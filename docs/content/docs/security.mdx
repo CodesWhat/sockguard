@@ -965,7 +965,7 @@ Every request is stamped with a proxy-generated canonical `X-Request-Id` and log
 
 `path` is the client-controlled URL path exactly as received and is retained for forensic replay. Detection logic, SIEM grouping, and policy analysis should use `normalized_path`, which is the canonical path after Sockguard strips Docker API version prefixes and resolves dot segments with `path.Clean`, on the path net/http already decoded once, before rule evaluation.
 
-When `log.audit.enabled` is true, Sockguard also emits a dedicated JSON audit event with a stable schema: request ID, client request ID, trace ID, trace parent/span IDs, sampled flag, raw and normalized path, decision, machine-readable `reason_code`, human-readable reason, matched rule, selected profile, flattened actor and transport identity fields, ownership context, and final HTTP status. Upstream reverse-proxy errors overwrite the audit reason code with bounded values such as `upstream_socket_unreachable` or `upstream_response_rejected_by_policy`, so the terminal result remains explicit even after an allow decision has already been made.
+When `log.audit.enabled` is true, Sockguard also emits a dedicated JSON audit event with a stable schema: request ID, client request ID, trace ID, trace parent/span IDs, sampled flag, raw and normalized path, decision, machine-readable `reason_code`, human-readable reason, matched rule, selected profile, flattened actor and transport identity fields (including the unix peer UID, GID and PID on unix-socket listeners), ownership context, and final HTTP status. Upstream reverse-proxy errors overwrite the audit reason code with bounded values such as `upstream_socket_unreachable` or `upstream_response_rejected_by_policy`, so the terminal result remains explicit even after an allow decision has already been made.
 
 The audit `ownership` object is emitted on every event. If `ownership.owner` is configured, that owner identifier is repeated in every audit record, not only resource ownership decisions, so it should be a non-secret tenant/workload label suitable for the audit sink.
 
@@ -1071,6 +1071,10 @@ For workloads where caller identity is part of the security boundary, listen
 on a unix socket and use `clients.unix_peer_profiles` with `uids`/`gids`.
 `SO_PEERCRED` is supplied by the kernel and cannot be spoofed from within
 the calling container — that is the hard-isolation path.
+The same credentials are recorded on every access log line (`peer_uid`,
+`peer_gid`, `peer_pid`) and audit event (`actor_peer_uid`, `actor_peer_gid`,
+`actor_peer_pid`), so each decision is attributable to a local user even when
+several users share one profile.
 
 ### Unix container-label identity
 
