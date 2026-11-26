@@ -770,6 +770,15 @@ type ContainerCreateRequestBodyConfig struct {
 	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
 	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
 
+	// AllowedBindPropagation is an opt-in allowlist of the mount propagation
+	// modes (private, rprivate, shared, rshared, slave, rslave) a bind in
+	// HostConfig.Binds or HostConfig.Mounts may end up with. Empty, the
+	// default, checks nothing. A bind that names no propagation is held to the
+	// mode dockerd picks: rprivate, or rslave when its source is within the
+	// daemon root (DockerRootDir from GET /info, read only when the verdict
+	// depends on it; a failed read refuses the create).
+	AllowedBindPropagation []string `mapstructure:"allowed_bind_propagation"`
+
 	// DenyPublishedPorts refuses a create that publishes a port: HostConfig.PortBindings with at least one binding, or HostConfig.PublishAllPorts.
 	// Default false.
 	DenyPublishedPorts bool `mapstructure:"deny_published_ports"`
@@ -878,6 +887,12 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// lists them. allow_log_path stays a separate gate.
 	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
 	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
+
+	// AllowedBindPropagation is container_create's allowlist, held against the
+	// propagation options of mounts[] and volumes[] entries and against
+	// rootfs_propagation. A bind that names none gets Podman's default,
+	// rprivate. Default empty: off.
+	AllowedBindPropagation []string `mapstructure:"allowed_bind_propagation"`
 
 	// DenyPublishedPorts refuses a create that publishes a port: portmappings, or publish_image_ports: true.
 	// Default false.
@@ -1317,6 +1332,12 @@ type ServiceRequestBodyConfig struct {
 	// lists them. allow_log_path stays a separate gate.
 	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
 	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
+
+	// AllowedBindPropagation is container_create's allowlist, held against
+	// ContainerSpec.Mounts[].BindOptions.Propagation. A bind that names none is
+	// held to dockerd's default, judged against the daemon root of the daemon
+	// sockguard talks to. Default empty: off.
+	AllowedBindPropagation []string `mapstructure:"allowed_bind_propagation"`
 
 	// DenyPublishedPorts refuses a create that publishes a port: any EndpointSpec.Ports entry, ingress or host mode.
 	// Default false.

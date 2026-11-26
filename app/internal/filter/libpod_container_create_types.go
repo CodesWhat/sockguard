@@ -102,6 +102,10 @@ type libpodContainerCreateRequest struct {
 	ConmonPidFile  string                `json:"conmon_pid_file"`
 	BaseHostsFile  string                `json:"base_hosts_file"`
 
+	// RootfsPropagation is the root filesystem's mount propagation, checked
+	// by allowed_bind_propagation.
+	RootfsPropagation string `json:"rootfs_propagation"`
+
 	// LogConfiguration and HealthLogDestination are the two places a create
 	// names a host path for the daemon to write logs to: the container's log
 	// file, and the directory healthcheck results go into. See
