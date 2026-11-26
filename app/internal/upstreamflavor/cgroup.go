@@ -9,7 +9,7 @@ import (
 	"net/http"
 )
 
-// maxInfoBodyBytes caps the /info body ProbeCgroupVersion will read. Real
+// maxInfoBodyBytes caps the /info body fetchInfo will read. Real
 // responses run to tens of kilobytes; the limit stops a hostile or broken
 // upstream from streaming into memory.
 const maxInfoBodyBytes = 4 << 20
@@ -23,29 +23,9 @@ const infoURL = "http://docker/info"
 // tell, and an older daemon that predates the field is cgroup v1 only in
 // practice but says nothing, which this package does not guess at.
 func ProbeCgroupVersion(ctx context.Context, client *http.Client) (string, error) {
-	if client == nil {
-		return "", errors.New("upstream cgroup version: no upstream client")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, infoURL, nil)
+	body, err := fetchInfo(ctx, client, "upstream cgroup version")
 	if err != nil {
-		return "", fmt.Errorf("upstream cgroup version: build GET /info: %w", err)
-	}
-	probeClient := *client
-	probeClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := probeClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("upstream cgroup version: GET /info: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("upstream cgroup version: GET /info returned HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxInfoBodyBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("upstream cgroup version: read /info response: %w", err)
-	}
-	if len(body) > maxInfoBodyBytes {
-		return "", fmt.Errorf("upstream cgroup version: /info response exceeds %d bytes", maxInfoBodyBytes)
+		return "", err
 	}
 	var payload struct {
 		CgroupVersion json.RawMessage `json:"CgroupVersion"`
@@ -63,4 +43,34 @@ func ProbeCgroupVersion(ctx context.Context, client *http.Client) (string, error
 	default:
 		return "", fmt.Errorf("upstream cgroup version: /info reported unrecognized CgroupVersion %q", version)
 	}
+}
+
+// fetchInfo reads the GET /info body, capped at maxInfoBodyBytes. subject
+// prefixes every error so each caller keeps its own wording.
+func fetchInfo(ctx context.Context, client *http.Client, subject string) ([]byte, error) {
+	if client == nil {
+		return nil, fmt.Errorf("%s: no upstream client", subject)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, infoURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%s: build GET /info: %w", subject, err)
+	}
+	probeClient := *client
+	probeClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := probeClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%s: GET /info: %w", subject, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s: GET /info returned HTTP %d", subject, resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxInfoBodyBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("%s: read /info response: %w", subject, err)
+	}
+	if len(body) > maxInfoBodyBytes {
+		return nil, fmt.Errorf("%s: /info response exceeds %d bytes", subject, maxInfoBodyBytes)
+	}
+	return body, nil
 }

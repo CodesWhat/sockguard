@@ -21,6 +21,21 @@ func cc(rb *config.RequestBodyConfig) *config.ContainerCreateRequestBodyConfig {
 	return &rb.ContainerCreate
 }
 
+// propagationCheck holds for an allowed_bind_propagation list that is set and
+// lists neither shared nor rshared, the modes that let a mount propagate from
+// the container back to the host.
+func propagationCheck(path string, informational bool, get func(*config.RequestBodyConfig) []string) check {
+	return check{
+		path:          path,
+		expected:      "at least 1 entry, none of them shared or rshared",
+		informational: informational,
+		eval: func(rb *config.RequestBodyConfig) (bool, string) {
+			list := get(rb)
+			return len(list) > 0 && !slices.Contains(list, "shared") && !slices.Contains(list, "rshared"), entries(len(list))
+		},
+	}
+}
+
 const (
 	execNote = "Applies when a rule permits exec; with no exec rule the gate is never reached."
 	// optInNote marks the controls whose knob needs workload-specific values,
@@ -119,6 +134,11 @@ var controls = []Control{
 		emptyCheck("container_create.allowed_device_requests", func(rb *config.RequestBodyConfig) int { return len(cc(rb).AllowedDeviceRequests) }),
 		boolCheck("libpod_container_create.allow_device_requests", false, func(rb *config.RequestBodyConfig) bool { return rb.LibpodContainerCreate.AllowDeviceRequests }),
 	)},
+	{ID: "5.19", Title: "Mount propagation mode not set to shared", Category: CategoryEnforced, Evaluate: bodyControl(nil,
+		propagationCheck("container_create.allowed_bind_propagation", false, func(rb *config.RequestBodyConfig) []string { return cc(rb).AllowedBindPropagation }),
+		propagationCheck("libpod_container_create.allowed_bind_propagation", true, func(rb *config.RequestBodyConfig) []string { return rb.LibpodContainerCreate.AllowedBindPropagation }),
+		propagationCheck("service.allowed_bind_propagation", true, func(rb *config.RequestBodyConfig) []string { return rb.Service.AllowedBindPropagation }),
+	)},
 	{ID: "5.20", Title: "Host UTS namespace not shared", Category: CategoryEnforced, Evaluate: structuralControl(
 		"No knob: HostConfig.UTSMode host is rejected structurally.")},
 	{ID: "5.21", Title: "Default seccomp profile not disabled", Category: CategoryEnforced, Evaluate: bodyControl(nil,
@@ -185,7 +205,7 @@ var controls = []Control{
 	{ID: "4.x", Title: "Container images", Category: CategoryOutsideScope,
 		Reason: "Base image scanning, HEALTHCHECK and image freshness (4.6, 4.7) live in the image and registry. Recommended check: Trivy or Grype on the image and registry-side controls."},
 	{ID: "5.x", Title: "Container runtime, uninspectable", Category: CategoryOutsideScope,
-		Reason: "5.6 SSH in container, 5.14 restart policy, 5.18 ulimit override, 5.19 mount propagation, 5.26 runtime healthcheck and 5.27 updated image are not inspected. Recommended check: image scanner, dockerd flags and container-runtime audit."},
+		Reason: "5.6 SSH in container, 5.14 restart policy, 5.18 ulimit override, 5.26 runtime healthcheck and 5.27 updated image are not inspected. Recommended check: image scanner, dockerd flags and container-runtime audit."},
 	{ID: "6.x", Title: "Security operations", Category: CategoryOutsideScope,
 		Reason: "Image lifecycle policy is operational process. Recommended check: registry-side governance."},
 }
