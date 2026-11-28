@@ -1272,10 +1272,9 @@ func addVisibilityLabelFilters(r *http.Request, normPath string, selectors []com
 			}
 		}
 	}
-	// Recorded unconditionally, including the selectors already present
-	// because the client happened to send them: they are policy-enforced
-	// either way, and a later layer that drops client-supplied values would
-	// otherwise strip exactly the ones this loop did not have to write.
+	// Record the effective required selectors, including Swarm selectors
+	// narrowed by the client. Ownership preserves these while removing
+	// client values on managed keys.
 	r = dockerfilters.RecordInjectedSelectors(r, filterKey, injected)
 	if !changed {
 		return r, nil

@@ -144,13 +144,18 @@ func TestListLabelFilterVisibilityKeyCollision(t *testing.T) {
 func TestSwarmCollectionComposesOwnerAndVisibilityScopes(t *testing.T) {
 	t.Parallel()
 
-	client := `{"label":["project=demo","region=west"],"name":["web"]}`
-	got := forwardedFiltersFor(t, http.MethodHead, "/v1.53/services?filters="+url.QueryEscape(client),
-		Options{Owner: "team-a"},
-		visibility.Options{VisibleResourceLabels: []string{"region", "region=west"}},
-	)
-	assertFilterValues(t, got, "label", []string{ownerLabelForTest + "=team-a", "region=west", "project=demo"})
-	assertFilterValues(t, got, "name", []string{"web"})
+	const stackKey = "com.docker.stack.namespace"
+	for _, client := range []string{
+		`{"label":["project=demo","` + stackKey + `=sample"],"name":["web"]}`,
+		`{"label":{"project=demo":true,"` + stackKey + `=sample":true},"name":{"web":true}}`,
+	} {
+		got := forwardedFiltersFor(t, http.MethodHead, "/v1.53/services?filters="+url.QueryEscape(client),
+			Options{Owner: "team-a"},
+			visibility.Options{VisibleResourceLabels: []string{stackKey}},
+		)
+		assertFilterValues(t, got, "label", []string{ownerLabelForTest + "=team-a", stackKey + "=sample", "project=demo"})
+		assertFilterValues(t, got, "name", []string{"web"})
+	}
 }
 
 func TestEventsDropEveryClientLabelSelector(t *testing.T) {
