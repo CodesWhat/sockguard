@@ -9,7 +9,7 @@ import (
 
 func TestGatewayRegistryLimitsAndCleanup(t *testing.T) {
 	r := NewSessionRegistry()
-	key := SessionKey{"client", "profile"}
+	key := SessionKey{ClientIdentity: "client", Profile: "profile"}
 	s := r.Open(key, EndpointGRPC, "")
 	t.Cleanup(func() { r.Close(s.ID) })
 	var builds []*gatewayBuild
