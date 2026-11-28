@@ -141,6 +141,18 @@ func TestListLabelFilterVisibilityKeyCollision(t *testing.T) {
 	assertFilterValues(t, got, "label", []string{ownerLabelForTest + "=team-a", "tier=prod", "region=eu"})
 }
 
+func TestSwarmCollectionComposesOwnerAndVisibilityScopes(t *testing.T) {
+	t.Parallel()
+
+	client := `{"label":["project=demo","region=west"],"name":["web"]}`
+	got := forwardedFiltersFor(t, http.MethodHead, "/v1.53/services?filters="+url.QueryEscape(client),
+		Options{Owner: "team-a"},
+		visibility.Options{VisibleResourceLabels: []string{"region", "region=west"}},
+	)
+	assertFilterValues(t, got, "label", []string{ownerLabelForTest + "=team-a", "region=west", "project=demo"})
+	assertFilterValues(t, got, "name", []string{"web"})
+}
+
 func TestEventsDropEveryClientLabelSelector(t *testing.T) {
 	t.Parallel()
 	client := `{"label":["a=b","com.docker.compose.service=b"],"type":["container"]}`

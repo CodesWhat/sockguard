@@ -59,6 +59,7 @@ const (
 	reasonCodeVisibilityFilterInvalid       = "visibility_filter_invalid"
 	reasonCodeVisibilityFilterKeyInvalid    = "visibility_filter_key_invalid"
 	reasonCodeVisibilityPodmanVolumeFilter  = "visibility_podman_volume_filter_unscopeable"
+	reasonCodeVisibilitySwarmLabelScope     = "visibility_swarm_labels_unscopeable"
 	reasonCodeVisibilityPolicyLookupFailed  = "visibility_policy_lookup_failed"
 	reasonCodeVisibilityPolicyHidResource   = "visibility_policy_hid_resource"
 	reasonCodeVisibilityResponseTooLarge    = "visibility_response_too_large"
@@ -484,6 +485,13 @@ func resolveEffectivePolicy(opts Options, profiles map[string]compiledPolicy, de
 func handleVisibilityListRequest(logger *slog.Logger, next http.Handler, deps visibilityDeps, w http.ResponseWriter, r *http.Request, normPath string, policy *compiledPolicy, hasSelectors, hasPatterns bool) {
 	if hasSelectors {
 		forwarded, err := addVisibilityLabelFilters(r, normPath, policy.selectors)
+		if errors.Is(err, errSwarmLabelScope) {
+			// An impossible conjunction cannot be sent to the Swarm label map
+			// in any rollout mode without widening the policy.
+			logging.SetDeniedWithCode(w, r, reasonCodeVisibilitySwarmLabelScope, err.Error(), nil)
+			_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: err.Error()})
+			return
+		}
 		if err != nil {
 			logging.SetDeniedWithCode(w, r, filterErrorReasonCode(err), err.Error(), nil)
 			_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error()})
@@ -1239,17 +1247,29 @@ func addVisibilityLabelFilters(r *http.Request, normPath string, selectors []com
 		return r, err
 	}
 	filterKey := visibilityLabelFilterKey(normPath)
-	injected := make([]string, 0, len(selectors))
+	var injected []string
 	changed := false
-	for _, selector := range selectors {
-		value := selector.key
-		if selector.hasValue {
-			value += "=" + selector.value
+	if isSwarmLabelCollection(normPath) {
+		filters[filterKey], injected, err = swarmLabelFilters(filters[filterKey], selectors)
+		if err != nil {
+			return r, err
 		}
-		injected = append(injected, value)
-		if !slices.Contains(filters[filterKey], value) {
-			filters[filterKey] = append(filters[filterKey], value)
-			changed = true
+		// Re-encode even when the effective labels already appeared in the
+		// input. Moby's map folding can read keys from a legacy filter
+		// object that Decode treated as disabled.
+		changed = true
+	} else {
+		injected = make([]string, 0, len(selectors))
+		for _, selector := range selectors {
+			value := selector.key
+			if selector.hasValue {
+				value += "=" + selector.value
+			}
+			injected = append(injected, value)
+			if !slices.Contains(filters[filterKey], value) {
+				filters[filterKey] = append(filters[filterKey], value)
+				changed = true
+			}
 		}
 	}
 	// Recorded unconditionally, including the selectors already present
