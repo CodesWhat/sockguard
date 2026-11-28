@@ -32,6 +32,11 @@ func TestStoredServiceMountPolicy(t *testing.T) {
 		{"missing version", "?rollback=previous", `{}`, known, known, "", http.StatusBadRequest, 0},
 		{"stale version", "?version=6&rollback=previous", `{}`, known, known, "", http.StatusConflict, 1},
 		{"ordinary update", "?version=7", `{"TaskTemplate":{"Resources":{"Limits":{"NanoCPUs":1}}}}`, other, other, "", http.StatusNoContent, 0},
+		{"ordinary update with explicit pause", "?version=7", `{"updateconfig":{"failureaction":"pause"},"TaskTemplate":{"Resources":{"Limits":{"NanoCPUs":1}}}}`, other, other, "audit", http.StatusNoContent, 0},
+		{"malformed update JSON in warn", "?version=7", `{"UpdateConfig":`, known, known, "warn", http.StatusBadRequest, 0},
+		{"invalid failure action type in audit", "?version=7", `{"UpdateConfig":{"FailureAction":5}}`, known, known, "audit", http.StatusBadRequest, 0},
+		{"repeated update config in warn", "?version=7", `{"UpdateConfig":{},"updateconfig":{}}`, known, known, "warn", http.StatusBadRequest, 0},
+		{"repeated failure action in audit", "?version=7", `{"UpdateConfig":{"FailureAction":"pause","FailureAction":"pause"}}`, known, known, "audit", http.StatusBadRequest, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lookups := 0
@@ -71,8 +76,11 @@ func TestStoredServiceMountPolicy(t *testing.T) {
 			if strings.Contains(rec.Body.String(), "/srv/") || strings.Contains(meta.Reason, "/srv/") {
 				t.Error("stored mount source exposed in denial diagnostics")
 			}
-			if tc.status == http.StatusNoContent && tc.rollout != "" && meta.Decision != logging.DecisionWouldDeny {
+			if strings.HasSuffix(tc.name, "continues") && meta.Decision != logging.DecisionWouldDeny {
 				t.Errorf("decision = %q, want would-deny", meta.Decision)
+			}
+			if tc.status == http.StatusBadRequest && tc.rollout != "" && meta.Decision != string(ActionDeny) {
+				t.Errorf("decision = %q, want hard deny", meta.Decision)
 			}
 		})
 	}

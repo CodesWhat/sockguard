@@ -34,8 +34,21 @@ func (g *resourceLimitGuard) guardStoredServiceMounts(w http.ResponseWriter, r *
 				"service update denied: request body could not be read", verbosity)
 			return nil
 		}
-		var proposed serviceNetworkTargets
-		if json.Unmarshal(body, &proposed) != nil || !proposed.failureActionIsRollback() {
+		if len(body) == 0 {
+			return g
+		}
+		if rejectAmbiguousBodyKeys(body) != nil {
+			g.denyServiceGuard(w, r, http.StatusBadRequest, reasonCodeRequestBodyAmbiguous,
+				ambiguousRequestBodyStaticReason("service update"), verbosity)
+			return nil
+		}
+		var proposed serviceUpdateIntent
+		if json.Unmarshal(body, &proposed) != nil {
+			g.denyServiceGuard(w, r, http.StatusBadRequest, reasonCodeRequestBodyInspectionFailed,
+				"service update denied: automatic rollback intent could not be inspected", verbosity)
+			return nil
+		}
+		if !proposed.failureActionIsRollback() {
 			return g
 		}
 	}
