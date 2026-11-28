@@ -628,6 +628,8 @@ Malformed selectors (invalid IPs, malformed URIs, non-hex SPKI pins, pins that a
 
 Output files: `ca.pem`, `ca-key.pem`, `server-cert.pem`, `server-key.pem`, and `client-<name>.pem` with `client-<name>-key.pem` per client. The printed snippet sets `listen.tls.cert_file`, `key_file` and `client_ca_file`, a `clients.client_certificate_profiles` entry with `common_names: [<name>]` per client, and a `clients.profiles` entry with `ownership.owner: <name>` for you to add rules to. Rerunning is safe: it reuses the CA and valid certificates and adds new clients. A client named `X-key` is refused next to (or after) client `X`, because `X`'s key file `client-X-key.pem` is `X-key`'s certificate file, and `--force` does not override that. See [Bootstrapping mTLS material](/security#bootstrapping-mtls-material) for the identity binding.
 
+Bootstrap reuses a client certificate only when it has the requested CommonName, exactly one DNS SAN matching that name, and no IP, URI, or email SANs. If a client certificate has additional identities, use `--force` to reissue the server and listed client certificates under the existing CA.
+
 ## Per-Client ACLs And Profiles
 
 `clients.allowed_cidrs` is a coarse TCP-client gate evaluated before the global rule set. Requests whose source IP is outside every configured CIDR are denied with `403` and never reach the health handler or the rule evaluator. The allowlist is hot-reloadable and applies to the dedicated admin listener as well: a successful reload swaps the main and admin chains together, and a rejected reload changes neither.
@@ -1754,7 +1756,9 @@ Every request also carries trace correlation fields. If a caller sends a valid W
 Audit logs use a separate sink from the access logger:
 
 - `log.audit.format`: currently only `json` is accepted.
-- `log.audit.output`: same sink options as the main logger (`stderr`, `stdout`, or `file:/absolute/path`).
+- `log.audit.output`: same sink options as the main logger (`stderr`, `stdout`, or a local file path).
+
+Sockguard creates log files with mode `0600`. Startup rejects an existing regular file if its mode grants permissions to the group or other users. Configure any service or rotation job that pre-creates `log.output` or `log.audit.output` files to use mode `0600` and the Sockguard user's ownership.
 
 File sinks (`log.output` and `log.audit.output` set to a path) buffer in memory and survive transient write errors such as a full disk. Unwritten bytes stay in a bounded 4 MiB pending buffer and are retried on the next flush, so records land once and in order after storage recovers. If the buffer fills during a long outage, new records are refused whole and counted. Sockguard prints a rate-limited line (at most one a minute) to stderr, independent of the failing sink, when a write fails and when it recovers. Audit events that never reach the sink are counted separately from queue drops (`AuditLogger.LostEvents`), and a failed final flush at shutdown is reported by the close error with the number of bytes lost.
 
@@ -2123,7 +2127,7 @@ never flagged.
 | `SOCKGUARD_LOG_ACCESS_LOG`                     | `log.access_log`                      | `true`                          | Emit one structured access-log line per request with method, path, decision, latency, and trace fields.     |
 | `SOCKGUARD_LOG_AUDIT_ENABLED`                  | `log.audit.enabled`                   | `false`                         | Emit dedicated audit events with stable schema, separate from the operational log.                           |
 | `SOCKGUARD_LOG_AUDIT_FORMAT`                   | `log.audit.format`                    | `json`                          | Audit event format. JSON is required for SIEM ingestion; `text` exists for local debug only.                 |
-| `SOCKGUARD_LOG_AUDIT_OUTPUT`                   | `log.audit.output`                    | `stderr`                        | Audit sink: `stderr`, `stdout`, or a file path. File paths must already exist with writable permissions.    |
+| `SOCKGUARD_LOG_AUDIT_OUTPUT`                   | `log.audit.output`                    | `stderr`                        | Audit sink: `stderr`, `stdout`, or a local file path. Existing regular files must be owner-only.           |
 
 ### Health and observability
 
