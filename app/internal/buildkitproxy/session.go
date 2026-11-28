@@ -65,6 +65,11 @@ type SessionKey struct {
 	UpstreamIndex  int
 }
 
+// samePrincipal compares the client and profile for budgets shared across upstreams.
+func (key SessionKey) samePrincipal(other SessionKey) bool {
+	return key.ClientIdentity == other.ClientIdentity && key.Profile == other.Profile
+}
+
 // RefState is Phase 3+'s per-solve-ref ownership record: which session
 // produced a given BuildKit ref, so a later Control/Status or
 // FileSend/DiffCopy call naming that ref can be checked against the session
@@ -466,7 +471,7 @@ func (r *SessionRegistry) admitSolve(s *Session, buildkitSessionID, ref string, 
 func (r *SessionRegistry) purgeExpiredUploadKeysForPrincipalLocked(principal SessionKey, now time.Time) int {
 	total := 0
 	for scope, ids := range r.uploadKeys {
-		if scope.Principal != principal {
+		if !scope.Principal.samePrincipal(principal) {
 			continue
 		}
 		for id, state := range ids {
