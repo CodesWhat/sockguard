@@ -35,19 +35,10 @@ import (
 //     names its host paths in the mount data rather than in `device`, so a
 //     check that only reads `device` never sees them.
 //
-// All three are host-root-equivalent for the same reason a bind of "/" is:
-// they are the host's own storage or its own kernel state, read and written
-// outside every namespace boundary. So the rule is not "which types are
-// dangerous" — a list like that loses to the next filesystem name — but
-// "which types provably do not name a local host path". That set is
-// localVolumeAllowedRemoteTypes: the network filesystems, whose device is a
-// server export, and tmpfs, which ignores the device and allocates its own
-// pages. Everything else, including a request that declares no type at all,
-// has to name a device that passes bindPathAllowed, and the overlay-style
-// directory options in "o" are checked against the same allowlist whatever
-// the type says. Every caller here runs each path through the same
-// bindPathAllowed the bind checks use, so there is a single allowlist and a
-// single place an operator widens it.
+// Each modeled host-backed type requires an exact source grant. Unmodeled
+// types are denied because the meaning of their device and options is not
+// known. Overlay directories in "o" require exact grants independently of
+// the volume's declared type.
 
 // localVolumeDriverName is the volume driver Docker and Podman fall back to
 // when a create request names none, so an empty driver name selects it. The
@@ -73,30 +64,22 @@ var localVolumeBindFilesystemTypes = map[string]bool{
 	"bind": true,
 }
 
-// localVolumeAllowedRemoteTypes is the type allowlist: the "type" values
-// whose device provably is not a local host path. The network filesystems
-// take a server export ("nfs-server:/exports", "//host/share") and tmpfs
-// ignores the device entirely and allocates its own pages, so a device under
-// one of these never names local storage and is left alone.
-//
-// It is an allowlist and not a denylist on purpose. Every other type — ext4,
-// xfs, btrfs and vfat over a block device, proc and sysfs and cgroup and
-// every other pseudo-filesystem that ignores the device and mounts host
-// kernel state, overlay, and any kernel filesystem driver that does not exist
-// yet — mounts something of the host's, so all of them fall to the device
-// check below. A type this set does not name is denied unless its device is
-// allowlisted, which is the direction a new filesystem name has to fail in.
-//
-// The cost of the narrow set is a false deny: a working `type=9p` or
-// `type=virtiofs` volume now needs its device spelled in
-// allowed_bind_mounts. That is the fail-closed side, and an operator clears
-// it with one allowlist entry.
+// localVolumeAllowedRemoteTypes names the types whose device denotes a remote
+// export or is unused (tmpfs).
 var localVolumeAllowedRemoteTypes = map[string]bool{
 	"nfs":   true,
 	"nfs4":  true,
 	"cifs":  true,
 	"smb3":  true,
 	"tmpfs": true,
+}
+
+// For these filesystems the policy knows which options identify host paths.
+// Restrict the list to block-backed filesystems and modeled overlay layers.
+var localVolumeHostFilesystemTypes = map[string]bool{
+	"btrfs": true, "exfat": true, "ext2": true, "ext3": true, "ext4": true,
+	"f2fs": true, "iso9660": true, "ntfs": true, "ntfs3": true, "overlay": true,
+	"squashfs": true, "udf": true, "vfat": true, "xfs": true,
 }
 
 // localVolumeHostPathOptions are the "o" keys whose value is a host path (or
@@ -128,8 +111,10 @@ var localVolumeHostPathOptions = map[string]bool{
 // iteration order neither daemon promises. Collecting them all and checking
 // each one is the only answer that does not depend on that order.
 type localVolumeOptions struct {
-	types   []string
-	devices []string
+	types         []string
+	devices       []string
+	primaryDevice bool
+	ambiguousOpts bool
 	// hostPaths are the paths named by an "o" key in
 	// localVolumeHostPathOptions, each carrying the key it came from so the
 	// denial can say which option reached the host.
@@ -161,9 +146,8 @@ func parseLocalVolumeOptions(driver string, options map[string]string) (localVol
 	for key, value := range options {
 		switch strings.ToLower(strings.TrimSpace(key)) {
 		case "device":
-			if device := strings.TrimSpace(value); device != "" {
-				parsed.devices = append(parsed.devices, device)
-			}
+			parsed.primaryDevice = true
+			parsed.devices = append(parsed.devices, value)
 		case "type":
 			fsType := strings.ToLower(strings.TrimSpace(value))
 			parsed.types = append(parsed.types, fsType)
@@ -171,9 +155,14 @@ func parseLocalVolumeOptions(driver string, options map[string]string) (localVol
 				parsed.bind = true
 			}
 		case "o":
+			// The daemon's mount-flag parser and the overlay parser disagree
+			// about escaped commas. Refuse these before either can reinterpret
+			// the option boundaries.
+			if strings.Contains(value, `\,`) || strings.ContainsRune(value, 0) {
+				parsed.ambiguousOpts = true
+			}
 			for _, option := range strings.Split(value, ",") {
-				option = strings.TrimSpace(option)
-				if localVolumeBindMountOptions[strings.ToLower(option)] {
+				if localVolumeBindMountOptions[strings.ToLower(strings.TrimSpace(option))] {
 					parsed.bind = true
 					continue
 				}
@@ -189,9 +178,7 @@ func parseLocalVolumeOptions(driver string, options map[string]string) (localVol
 				}
 				name = strings.ToLower(strings.TrimSpace(name))
 				if name == "device" {
-					if device := strings.TrimSpace(optionValue); device != "" {
-						parsed.devices = append(parsed.devices, device)
-					}
+					parsed.devices = append(parsed.devices, optionValue)
 					continue
 				}
 				// overlayfs names its layer directories here rather than in
@@ -201,8 +188,11 @@ func parseLocalVolumeOptions(driver string, options map[string]string) (localVol
 				if !localVolumeHostPathOptions[name] {
 					continue
 				}
-				for _, dir := range splitOverlayDirList(optionValue) {
-					if dir = strings.TrimSpace(dir); dir != "" {
+				if !strings.HasSuffix(name, "+") && strings.HasSuffix(optionValue, `\`) {
+					parsed.ambiguousOpts = true
+				}
+				for _, dir := range overlayOptionPaths(name, optionValue) {
+					if dir != "" || name != "lowerdir" {
 						parsed.hostPaths = append(parsed.hostPaths, localVolumeHostPath{option: name, path: dir})
 					}
 				}
@@ -210,6 +200,7 @@ func parseLocalVolumeOptions(driver string, options map[string]string) (localVol
 		}
 	}
 
+	slices.Sort(parsed.types)
 	slices.Sort(parsed.devices)
 	slices.SortFunc(parsed.hostPaths, func(a, b localVolumeHostPath) int {
 		if c := strings.Compare(a.option, b.option); c != 0 {
@@ -218,6 +209,18 @@ func parseLocalVolumeOptions(driver string, options map[string]string) (localVol
 		return strings.Compare(a.path, b.path)
 	})
 	return parsed, true
+}
+
+func overlayOptionPaths(name, value string) []string {
+	switch name {
+	case "lowerdir":
+		return splitOverlayDirList(value)
+	case "upperdir", "workdir":
+		return splitEscapedOverlayPaths(value, 0)
+	default:
+		// The modern append options take one literal, unescaped path.
+		return []string{value}
+	}
 }
 
 // splitOverlayDirList splits an overlayfs directory list the way the kernel's
@@ -229,6 +232,11 @@ func parseLocalVolumeOptions(driver string, options map[string]string) (localVol
 // A trailing backslash escapes nothing, so it is kept as itself rather than
 // dropped: the value that gets checked has to be the value the kernel sees.
 func splitOverlayDirList(value string) []string {
+	return splitEscapedOverlayPaths(value, ':')
+}
+
+// A zero separator decodes a single escaped path without splitting it.
+func splitEscapedOverlayPaths(value string, separator byte) []string {
 	var (
 		dirs    []string
 		current strings.Builder
@@ -242,7 +250,7 @@ func splitOverlayDirList(value string) []string {
 			escaped = false
 		case c == '\\':
 			escaped = true
-		case c == ':':
+		case separator != 0 && c == separator:
 			dirs = append(dirs, current.String())
 			current.Reset()
 		default:
@@ -255,20 +263,9 @@ func splitOverlayDirList(value string) []string {
 	return append(dirs, current.String())
 }
 
-// mountsHostFilesystem reports whether the options ask the kernel to mount
-// something of the host's — its storage over a block device, or its kernel
-// state through a pseudo-filesystem that ignores the device. That is every
-// type localVolumeAllowedRemoteTypes does not name, and it is also the
-// absent-type case: the local driver with a device and no type builds a mount
-// request the daemon rejects, so denying it costs a working configuration
-// nothing and keeps the gate from turning on a field the request can simply
-// omit.
-//
-// A map carrying two spellings of the type key ("type" and "Type") is one
-// request with two live entries whose precedence neither daemon promises, so
-// a single non-allowlisted type among them is enough. That is the
-// conservative direction: the request is denied unless every type it names is
-// one this build can prove reaches no local path.
+// mountsHostFilesystem is conservative when several spellings of the type
+// key are present or the type is omitted. Any device in a request like this
+// is checked as a possible host source.
 func (o localVolumeOptions) mountsHostFilesystem() bool {
 	for _, fsType := range o.types {
 		if !localVolumeAllowedRemoteTypes[fsType] {
@@ -292,14 +289,8 @@ func localVolumeBindDevices(driver string, options map[string]string) []string {
 	return parsed.devices
 }
 
-// normalizeLocalVolumeDevice resolves a device the way the daemon's mount(2)
-// call does, which is not the same as normalizeBindMount: mount(2) resolves a
-// relative source against the daemon's working directory, and every packaged
-// unit file leaves that at "/", so "dev/sda1" reaches the node "/dev/sda1"
-// names. The value is rooted and then cleaned, which collapses "//dev/sda1",
-// "/dev/./sda1" and "/dev/../dev/sda1" onto the same "/dev/sda1" the plain
-// spelling produces. It reports false only for an empty device, which asks
-// for nothing.
+// normalizeLocalVolumeDevice formats a device for denial messages. Policy
+// comparisons use the original path and never use this display spelling.
 func normalizeLocalVolumeDevice(device string) (string, bool) {
 	trimmed := strings.TrimSpace(device)
 	if trimmed == "" {
@@ -312,42 +303,21 @@ func normalizeLocalVolumeDevice(device string) (string, bool) {
 }
 
 // denyLocalVolumeBindDeviceReason checks every host path a local volume driver
-// options map reaches against allowedBindMounts, using the same prefix rule
-// (bindPathAllowed) a HostConfig.Binds entry or a Type: "bind" mount is
+// options map reaches against allowedBindMounts, using the same exact path rule
+// (hostMountPathAllowed) a HostConfig.Binds entry or a Type: "bind" mount is
 // checked against. The allowlist is a path allowlist only, so a read-only
 // request is neither required nor consulted here, exactly as it is not for a
 // "/host:/ctr:ro" bind.
 //
-// There are three ways in and they are checked in order, so a map that asks
-// for more than one keeps the wording of the first.
-//
-// A bind ("type":"none"/"bind", or an "o" carrying bind/rbind) normalizes
-// with normalizeBindMount, so "/srv/../etc" is compared as "/etc", and a
-// device that is not an absolute path is denied rather than skipped — the one
-// place this differs from the bind checks, which skip a source
-// normalizeBindMount rejects because a relative source in Binds is a named
-// volume and not a host path at all, whereas an options map that has already
-// asked for a bind is naming a device the daemon resolves against its own
-// working directory.
-//
-// A type outside localVolumeAllowedRemoteTypes is the second way: it is not a
-// bind, so nothing above sees it, but it mounts the host's own storage
-// (ext4/xfs/btrfs over a block node) or the host's own kernel state (proc,
-// sysfs, cgroup, debugfs and the rest, which ignore the device entirely and
-// mount it anyway), and both reach the data an allowlisted bind is there to
-// bound. The device is compared as a path whatever it spells, so a bare
-// "proc" is checked as "/proc" and denied unless the allowlist names it.
-//
-// An overlay-style "o" directory is the third, and it runs whatever the type
-// says because "lowerdir=/" reaches the host's root under any type name that
-// gets it past the second check. An operator who genuinely wants any of the
-// three lists the path in the same allowed_bind_mounts. subject names the
-// endpoint for the denial message so it matches the wording each inspector's
-// other denials use.
+// Every declared type must be understood even when the device has an exact
+// grant, since a filesystem such as proc can ignore the device entirely.
 func denyLocalVolumeBindDeviceReason(driver string, options map[string]string, allowedBindMounts []string, subject string) string {
 	parsed, local := parseLocalVolumeOptions(driver, options)
 	if !local {
 		return ""
+	}
+	if parsed.ambiguousOpts {
+		return fmt.Sprintf("%s denied: ambiguous local volume mount options", subject)
 	}
 
 	if parsed.bind {
@@ -356,7 +326,7 @@ func denyLocalVolumeBindDeviceReason(driver string, options map[string]string, a
 			if !ok {
 				return fmt.Sprintf("%s denied: bind mount source %q is not allowlisted", subject, device)
 			}
-			if !bindPathAllowed(source, allowedBindMounts) {
+			if !hostMountPathAllowed(device, allowedBindMounts) {
 				return fmt.Sprintf("%s denied: bind mount source %q is not allowlisted", subject, source)
 			}
 		}
@@ -372,10 +342,18 @@ func denyLocalVolumeBindDeviceReason(driver string, options map[string]string, a
 			if !ok {
 				source = device
 			}
-			if !ok || !bindPathAllowed(source, allowedBindMounts) {
+			if !ok || !hostMountPathAllowed(device, allowedBindMounts) {
 				return fmt.Sprintf("%s denied: local volume device %q is not allowlisted", subject, source)
 			}
 		}
+	}
+	for _, fsType := range parsed.types {
+		if !localVolumeAllowedRemoteTypes[fsType] && !localVolumeBindFilesystemTypes[fsType] && !localVolumeHostFilesystemTypes[fsType] {
+			return fmt.Sprintf("%s denied: local volume filesystem type %q is not supported", subject, fsType)
+		}
+	}
+	if !parsed.primaryDevice && (parsed.bind || (len(parsed.types) > 0 && parsed.mountsHostFilesystem())) {
+		return fmt.Sprintf("%s denied: local volume mount requires a primary device", subject)
 	}
 
 	for _, hostPath := range parsed.hostPaths {
@@ -383,7 +361,7 @@ func denyLocalVolumeBindDeviceReason(driver string, options map[string]string, a
 		if !ok {
 			source = hostPath.path
 		}
-		if !ok || !bindPathAllowed(source, allowedBindMounts) {
+		if !ok || !hostMountPathAllowed(hostPath.path, allowedBindMounts) {
 			return fmt.Sprintf("%s denied: local volume %s path %q is not allowlisted", subject, hostPath.option, source)
 		}
 	}

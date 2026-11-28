@@ -421,6 +421,9 @@ func runAllowedInspection(activePolicy runtimePolicy, logger *slog.Logger, w htt
 
 func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *mutationEngine) runtimePolicy {
 	cfg = cfg.normalized()
+	libpodContainer := newLibpodContainerCreatePolicy(cfg.LibpodContainerCreate)
+	libpodPod := newLibpodPodCreatePolicy(cfg.LibpodPodCreate)
+	libpodPod.container = libpodContainer
 	all := []requestInspectPolicy{
 		// The two admission-mutation entries are registered BEFORE
 		// container_create/service in this same slice, at the same
@@ -439,7 +442,7 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 		// normalized path — see TestInspectorRoutingIsPathExclusive), so a
 		// crafted body can never reach the wrong family's gates regardless
 		// of which shape it carries.
-		{http.MethodPost, matchesLibpodContainerCreateInspection, inspectSeverityCritical, newLibpodContainerCreatePolicy(cfg.LibpodContainerCreate).inspect, "failed to inspect libpod container create request body", "unable to inspect libpod container create request body"},
+		{http.MethodPost, matchesLibpodContainerCreateInspection, inspectSeverityCritical, libpodContainer.inspect, "failed to inspect libpod container create request body", "unable to inspect libpod container create request body"},
 		// Docker 24 applies a HostConfig sent as the start body below API 1.24,
 		// after every create check has passed, so a start body is refused
 		// outright. It is not a create inspector and shares no config.
@@ -482,7 +485,7 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 		// again here: matchesExecInspection above already covers both the
 		// Docker-compat and libpod exec paths against the single shared
 		// execPolicy entry (design doc decision C3).
-		{http.MethodPost, matchesLibpodPodCreateInspection, inspectSeverityCritical, newLibpodPodCreatePolicy(cfg.LibpodPodCreate).inspect, "failed to inspect libpod pod create request body", "unable to inspect libpod pod create request body"},
+		{http.MethodPost, matchesLibpodPodCreateInspection, inspectSeverityCritical, libpodPod.inspect, "failed to inspect libpod pod create request body", "unable to inspect libpod pod create request body"},
 		{http.MethodPost, matchesLibpodVolumeInspection, inspectSeverityMedium, newVolumePolicy(cfg.LibpodVolume).inspectLibpod, "failed to inspect libpod volume create request body", "unable to inspect libpod volume create request body"},
 		{http.MethodPost, matchesLibpodNetworkInspection, inspectSeverityHigh, newNetworkPolicy(cfg.LibpodNetwork).inspectLibpod, "failed to inspect libpod network request body", "unable to inspect libpod network request body"},
 		{http.MethodPost, matchesLibpodSecretInspection, inspectSeverityMedium, newLibpodSecretPolicy(cfg.LibpodSecret).inspect, "failed to inspect libpod secret create request", "unable to inspect libpod secret create request"},

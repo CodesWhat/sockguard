@@ -2,6 +2,7 @@ package filter
 
 import (
 	"fmt"
+	"strings"
 )
 
 // libpod_container_create_rootfs.go gates the host-filesystem fields of
@@ -18,7 +19,7 @@ import (
 // rootfs, every overlay_volumes source, every overlay upper and work
 // directory, and init_path are host paths the container reads, writes or
 // executes, so they're held to the same allowed_bind_mounts allowlist bind
-// sources already are (bindPathAllowed), and fail closed: a non-empty value
+// sources already are (hostMountPathAllowed), and fail closed: a non-empty value
 // that doesn't normalize to an allowlisted absolute path is denied, including a
 // relative or otherwise malformed path. conmon_pid_file is a host path the
 // daemon writes conmon's PID to, not one the container reads, so no allowlist
@@ -113,7 +114,7 @@ func (p libpodContainerCreatePolicy) denyHostPathReason(req libpodContainerCreat
 
 // denyRootfsReason holds a non-empty rootfs to allowedBindMounts. An empty
 // rootfs is the image-based create's default and does nothing, so it passes; a
-// non-empty one that doesn't normalize to an allowlisted absolute path is
+// non-empty one without an exact absolute path grant is
 // denied, so a relative or malformed path fails closed. With rootfs_overlay the
 // path is an overlay lowerdir, so it also can't carry an overlay
 // metacharacter. Without it the path is only ever handed over as a path, where
@@ -122,11 +123,11 @@ func (p libpodContainerCreatePolicy) denyRootfsReason(rootfs string, overlay boo
 	if rootfs == "" {
 		return ""
 	}
-	if source, ok := normalizeBindMount(rootfs); !ok || !bindPathAllowed(source, p.allowedBindMounts) {
-		return fmt.Sprintf("libpod container create denied: rootfs path %q is not allowlisted (add it to allowed_bind_mounts)", rootfs)
-	}
 	if overlay && hasOverlayOptionMetacharacter(rootfs) {
 		return fmt.Sprintf("libpod container create denied: rootfs path %q contains a comma or backslash, which rootfs_overlay can't mount safely", rootfs)
+	}
+	if !hostMountPathAllowed(rootfs, p.allowedBindMounts) {
+		return fmt.Sprintf("libpod container create denied: rootfs path %q is not allowlisted (add it to allowed_bind_mounts)", rootfs)
 	}
 	return ""
 }
@@ -142,17 +143,50 @@ func (p libpodContainerCreatePolicy) denyOverlayVolumeReason(volumes []libpodOve
 		if reason := denyMountSourceMutationReason(volume.Options, false, p.allowMountSourceMutation, "libpod container create"); reason != "" {
 			return reason
 		}
-		if source, ok := normalizeBindMount(volume.Source); !ok || !bindPathAllowed(source, p.allowedBindMounts) {
-			return fmt.Sprintf("libpod container create denied: overlay volume source %q is not allowlisted (add it to allowed_bind_mounts)", volume.Source)
-		}
 		if hasOverlayOptionMetacharacter(volume.Source) {
 			return fmt.Sprintf("libpod container create denied: overlay volume source %q contains a comma or backslash", volume.Source)
+		}
+		if !hostMountPathAllowed(volume.Source, p.allowedBindMounts) {
+			return fmt.Sprintf("libpod container create denied: overlay volume source %q is not allowlisted (add it to allowed_bind_mounts)", volume.Source)
 		}
 		if denyReason := denyOverlayDirOptionsReason(volume.Options, p.allowedBindMounts, "libpod container create"); denyReason != "" {
 			return denyReason
 		}
 	}
 	return ""
+}
+
+// denyNamedVolumeDriverOptionsReason holds the "volume-opt" options of a
+// volumes entry to the same host-path rules as POST /libpod/volumes/create.
+//
+// When a container names a volume that doesn't exist, Podman creates it and
+// turns every option that starts with "volume-opt" into a driver option, split
+// on the first two "=" (libpod/runtime_ctr.go, util.ParseDriverOpts). The
+// prefix is not followed by "=" in the check, so "volume-optx=device=/etc"
+// counts. On the local driver those options are mount options, so
+// "volume-opt=o=bind" and "volume-opt=device=/etc" bind the host's /etc into
+// the new volume. An option Podman can't split is an error on its side and is
+// left to it.
+func denyNamedVolumeDriverOptionsReason(options []string, allowedBindMounts []string) string {
+	var driverOpts map[string]string
+	for _, option := range options {
+		if !strings.HasPrefix(option, "volume-opt") {
+			continue
+		}
+		_, rest, _ := strings.Cut(option, "=")
+		key, value, ok := strings.Cut(rest, "=")
+		if !ok {
+			continue
+		}
+		if driverOpts == nil {
+			driverOpts = make(map[string]string)
+		}
+		driverOpts[key] = value
+	}
+	if len(driverOpts) == 0 {
+		return ""
+	}
+	return denyLocalVolumeBindDeviceReason("", driverOpts, allowedBindMounts, "libpod container create")
 }
 
 // denyNamedVolumeOverlayReason holds every upper and work directory a volumes
@@ -170,6 +204,9 @@ func (p libpodContainerCreatePolicy) denyNamedVolumeOverlayReason(volumes []libp
 		if denyReason := denyOverlayDirOptionsReason(volume.Options, p.allowedBindMounts, "libpod container create"); denyReason != "" {
 			return denyReason
 		}
+		if reason := denyNamedVolumeDriverOptionsReason(volume.Options, p.allowedBindMounts); reason != "" {
+			return reason
+		}
 	}
 	return ""
 }
@@ -180,7 +217,7 @@ func (p libpodContainerCreatePolicy) denyInitPathReason(initPath string) string 
 	if initPath == "" {
 		return ""
 	}
-	if source, ok := normalizeBindMount(initPath); !ok || !bindPathAllowed(source, p.allowedBindMounts) {
+	if !hostMountPathAllowed(initPath, p.allowedBindMounts) {
 		return fmt.Sprintf("libpod container create denied: init_path %q is not allowlisted (add it to allowed_bind_mounts)", initPath)
 	}
 	return ""

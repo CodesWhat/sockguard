@@ -234,9 +234,7 @@ type containerCreateMountTmpfsOptions struct {
 // "image" (image-trust-checked in enforce mode, see denyImageMountReason).
 // Any other value — including future Docker Mount types this proxy has never
 // seen — is denied fail-closed by denyUnknownMountTypeReason rather than
-// silently passing through unchecked the way an unrecognized Type used to
-// (extractAndValidateBindSource returns ok=false for it, which the bind-mount
-// loop above treated as "nothing to check" rather than "deny").
+// silently passing through unchecked.
 var knownContainerCreateMountTypes = map[string]bool{
 	"bind":   true,
 	"volume": true,

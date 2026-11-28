@@ -92,7 +92,7 @@ func TestPluginPolicyInspectSetDeniesDisallowedMountAndDevice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inspect() error = %v", err)
 	}
-	if reason != `plugin set denied: bind mount source "/denied" is not allowlisted` {
+	if reason != `plugin set denied: bind mount setting "mybind.source" is not allowlisted` {
 		t.Fatalf("reason = %q", reason)
 	}
 }
@@ -104,7 +104,7 @@ func TestPluginPolicyInspectSetAllowsBodyAndPreservesIt(t *testing.T) {
 		AllowedSetEnvPrefixes: []string{"DEBUG="},
 	})
 
-	payload := []byte(`["mybind.source=/allowed","mydevice.path=/dev/allowed","DEBUG=1"]`)
+	payload := []byte(`["mybind.source=/allowed","mydevice.path=/dev/allowed","DEBUG.value=1"]`)
 	req := httptest.NewRequest(http.MethodPost, "/plugins/acme/set", bytes.NewReader(payload))
 
 	reason, err := policy.inspect(nil, req, NormalizePath(req.URL.Path))
@@ -129,13 +129,13 @@ func TestPluginPolicyInspectSetDeniesUnallowlistedSettingPrefix(t *testing.T) {
 		AllowedSetEnvPrefixes: []string{"DEBUG="},
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "/plugins/acme/set", bytes.NewBufferString(`["HTTP_PROXY=http://proxy.internal:3128"]`))
+	req := httptest.NewRequest(http.MethodPost, "/plugins/acme/set", bytes.NewBufferString(`["HTTP_PROXY.value=http://proxy.internal:3128"]`))
 
 	reason, err := policy.inspect(nil, req, NormalizePath(req.URL.Path))
 	if err != nil {
 		t.Fatalf("inspect() error = %v", err)
 	}
-	if reason != `plugin set denied: setting "HTTP_PROXY=http://proxy.internal:3128" is not allowlisted` {
+	if reason != `plugin set denied: setting "HTTP_PROXY.value" is not allowlisted` {
 		t.Fatalf("reason = %q", reason)
 	}
 }
@@ -151,7 +151,7 @@ func TestPluginPolicyInspectSetDeniesNonAssignmentSetting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inspect() error = %v", err)
 	}
-	if reason != `plugin set denied: setting "not-an-assignment" is not an allowed assignment` {
+	if reason != `plugin set denied: setting is not an allowed assignment` {
 		t.Fatalf("reason = %q", reason)
 	}
 }
@@ -168,9 +168,7 @@ func TestPluginPolicyInspectCreateDeniesHostNetwork(t *testing.T) {
 			Type string `json:"Type"`
 		}{Type: "host"},
 		PropagatedMount: "/allowed",
-		Mounts: []struct {
-			Source string `json:"Source"`
-		}{{Source: "/allowed"}},
+		Mounts:          []pluginCreateMount{{Type: "bind", Source: "/allowed"}},
 		Linux: struct {
 			Capabilities    []string `json:"Capabilities"`
 			AllowAllDevices bool     `json:"AllowAllDevices"`
@@ -273,9 +271,7 @@ func TestPluginPolicyInspectCreateAllowsAndPreservesBody(t *testing.T) {
 
 	payload := mustPluginCreateContextTar(t, pluginCreateConfig{
 		PropagatedMount: "/allowed",
-		Mounts: []struct {
-			Source string `json:"Source"`
-		}{{Source: "/allowed"}},
+		Mounts:          []pluginCreateMount{{Type: "bind", Source: "/allowed"}},
 		Linux: struct {
 			Capabilities    []string `json:"Capabilities"`
 			AllowAllDevices bool     `json:"AllowAllDevices"`
@@ -347,37 +343,6 @@ func TestPluginPolicyInspectCreateMultipartNoBoundaryStillInspected(t *testing.T
 	}
 	if reason != `plugin create denied: capability "SYS_ADMIN" is not allowlisted` {
 		t.Fatalf("reason = %q, want SYS_ADMIN denial (bypass via empty boundary)", reason)
-	}
-}
-
-func TestParsePluginSetting(t *testing.T) {
-	tests := []struct {
-		name     string
-		key      string
-		value    string
-		wantKind pluginSettingType
-		want     string
-		wantOK   bool
-	}{
-		{name: "mount source", key: "mymount.source", value: "/safe/../safe", wantKind: pluginSettingMount, want: "/safe", wantOK: true},
-		{name: "device path", key: "mydevice.path", value: "/dev/null", wantKind: pluginSettingDevice, want: "/dev/null", wantOK: true},
-		{name: "uppercase env ignored", key: "DEBUG", value: "1", wantKind: pluginSettingUnknown, wantOK: false},
-		{name: "device shorthand", key: "foo", value: "/dev/ttyS0", wantKind: pluginSettingDevice, want: "/dev/ttyS0", wantOK: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			kind, got, ok := parsePluginSetting(tt.key, tt.value)
-			if kind != tt.wantKind {
-				t.Fatalf("kind = %v, want %v", kind, tt.wantKind)
-			}
-			if got != tt.want {
-				t.Fatalf("value = %q, want %q", got, tt.want)
-			}
-			if ok != tt.wantOK {
-				t.Fatalf("ok = %v, want %v", ok, tt.wantOK)
-			}
-		})
 	}
 }
 
@@ -797,31 +762,6 @@ func TestNormalizePluginSetEnvPrefixesDeduplicates(t *testing.T) {
 	// Only DEBUG= and INFO= should survive (deduplicated + trimmed).
 	if len(got) != 2 {
 		t.Fatalf("normalizePluginSetEnvPrefixes() = %v, want 2 entries", got)
-	}
-}
-
-func TestParsePluginSettingMountShorthand(t *testing.T) {
-	// Lower-case key that is not all-caps (not uppercase env) with /path value.
-	kind, val, ok := parsePluginSetting("mymount", "/safe/data")
-	if !ok {
-		t.Fatal("parsePluginSetting() ok=false for mount shorthand")
-	}
-	if kind != pluginSettingMount {
-		t.Fatalf("kind = %v, want pluginSettingMount", kind)
-	}
-	if val != "/safe/data" {
-		t.Fatalf("value = %q, want /safe/data", val)
-	}
-}
-
-func TestParsePluginSettingEmptyKeyOrValue(t *testing.T) {
-	kind, _, ok := parsePluginSetting("", "/val")
-	if ok || kind != pluginSettingUnknown {
-		t.Fatal("expected unknown for empty key")
-	}
-	kind, _, ok = parsePluginSetting("key", "")
-	if ok || kind != pluginSettingUnknown {
-		t.Fatal("expected unknown for empty value")
 	}
 }
 
@@ -1295,30 +1235,6 @@ func TestExtractPluginConfigFromTarReaderTruncatedBody(t *testing.T) {
 	// Accept any outcome — either we get line 539 or we may already have config found.
 	// The key assertion is that this doesn't panic.
 	_ = err
-}
-
-func TestParsePluginSettingSourceNormalizationFails(t *testing.T) {
-	// Exercises line 616: .source key with relative path → normalizeBindMount fails.
-	kind, normalized, matched := parsePluginSetting("volume.source", "relative/path")
-	if matched {
-		t.Fatalf("parsePluginSetting() matched=true, want false; kind=%v, normalized=%q", kind, normalized)
-	}
-}
-
-func TestParsePluginSettingPathNormalizationFails(t *testing.T) {
-	// Exercises line 621: .path key with relative path → normalizeBindMount fails.
-	kind, normalized, matched := parsePluginSetting("dev.path", "relative/path")
-	if matched {
-		t.Fatalf("parsePluginSetting() matched=true, want false; kind=%v, normalized=%q", kind, normalized)
-	}
-}
-
-func TestParsePluginSettingEnvWithNoSpecialValue(t *testing.T) {
-	// Exercises line 639: lowercase key, value doesn't start with / or /dev/ → unknown.
-	kind, normalized, matched := parsePluginSetting("myenv", "somevalue")
-	if matched {
-		t.Fatalf("parsePluginSetting() matched=true, want false; kind=%v, normalized=%q", kind, normalized)
-	}
 }
 
 // mustPluginCreateContextPayloadWithConfig builds a gzip tar (or plain tar) with a given config.json content.

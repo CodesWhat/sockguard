@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Require exact canonical host mount sources for container, volume, pod, service, and plugin requests. List each trusted source and audit existing host-backed resources. Docker plugin settings require an explicit `.source`, `.path`, or `.value` field.
+
 ### Removed
 
 - The Homebrew cask is deprecated and no longer published. Release archives still include the macOS binaries, but the `codeswhat/tap/sockguard` cask gets no new versions; run Sockguard from the Docker image.
