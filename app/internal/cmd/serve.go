@@ -1994,12 +1994,13 @@ func withResourceLimitGuard(cfg *config.Config, res *upstream.Resolver, logger *
 	warnIfResourceLimitRequireWithoutAllowResourceUpdates(cfg, logger)
 	rt := upstreamResolverFor(res, cfg)
 	return filter.ResourceLimitGuardWithOptions(logger, filter.ResourceLimitGuardOptions{
-		PolicyConfig:     servePolicyConfig(cfg, res),
-		Profiles:         clientProfiles,
-		ResolveProfile:   clientacl.RequestProfile,
-		InspectContainer: filter.NewDockerContainerUpdateInspectorWithRoundTripper(rt),
-		InspectService:   filter.NewDockerServiceInspectorWithRoundTripper(rt),
-		InspectNetwork:   filter.NewDockerNetworkInspectorWithRoundTripper(rt),
+		PolicyConfig:             servePolicyConfig(cfg, res),
+		Profiles:                 clientProfiles,
+		ResolveProfile:           clientacl.RequestProfile,
+		InspectContainer:         filter.NewDockerContainerUpdateInspectorWithRoundTripper(rt),
+		InspectService:           filter.NewDockerServiceInspectorWithRoundTripper(rt),
+		CheckStoredServiceMounts: true,
+		InspectNetwork:           filter.NewDockerNetworkInspectorWithRoundTripper(rt),
 	})
 }
 

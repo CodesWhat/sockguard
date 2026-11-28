@@ -122,7 +122,7 @@ func (g *resourceLimitGuard) guardServiceNetworks(w http.ResponseWriter, r *http
 		if !valid && !ownedByRequirements {
 			// A repeated rollback value is ambiguous, so it can't be treated as
 			// an ordinary update that skips the stored-spec check.
-			g.denyServiceNetwork(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
+			g.denyServiceGuard(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
 				"service update denied: rollback query parameter must have exactly one value", policy.DenyResponseVerbosity)
 			return false
 		}
@@ -130,7 +130,7 @@ func (g *resourceLimitGuard) guardServiceNetworks(w http.ResponseWriter, r *http
 			if _, ok := serviceVersionQuery(r); !ok && !ownedByRequirements {
 				// Without exactly one numeric version the rollback target can't be
 				// pinned to the state the caller inspected.
-				g.denyServiceNetwork(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
+				g.denyServiceGuard(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
 					"service update denied: a single numeric version query parameter is required", policy.DenyResponseVerbosity)
 				return false
 			}
@@ -149,11 +149,11 @@ func (g *resourceLimitGuard) guardServiceNetworks(w http.ResponseWriter, r *http
 	body, err := readBoundedBodyUnchecked(r, maxServiceBodyBytes)
 	if err != nil {
 		if isBodyTooLargeError(err) {
-			g.denyServiceNetwork(w, r, http.StatusRequestEntityTooLarge, reasonCodeRequestBodyTooLarge,
+			g.denyServiceGuard(w, r, http.StatusRequestEntityTooLarge, reasonCodeRequestBodyTooLarge,
 				fmt.Sprintf("service denied: request body exceeds %d byte limit", maxServiceBodyBytes), policy.DenyResponseVerbosity)
 			return false
 		}
-		g.denyServiceNetwork(w, r, http.StatusBadRequest, reasonCodeRequestBodyInspectionFailed,
+		g.denyServiceGuard(w, r, http.StatusBadRequest, reasonCodeRequestBodyInspectionFailed,
 			"service denied: request body could not be read", policy.DenyResponseVerbosity)
 		return false
 	}
@@ -188,7 +188,7 @@ func (g *resourceLimitGuard) guardServiceAutomaticRollbackNetworks(w http.Respon
 	if _, ok := serviceVersionQuery(r); !ok {
 		// Docker requires exactly one numeric version on an update. Without it
 		// the inspected spec can't be pinned to the state the caller saw.
-		g.denyServiceNetwork(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
+		g.denyServiceGuard(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
 			"service update denied: a single numeric version query parameter is required", policy.DenyResponseVerbosity)
 		return false
 	}
@@ -208,14 +208,14 @@ func (g *resourceLimitGuard) guardServiceAutomaticRollbackNetworks(w http.Respon
 // service does not exist (the daemon will 404 it itself).
 func (g *resourceLimitGuard) inspectServiceForRollbackNetworks(w http.ResponseWriter, r *http.Request, id string, policy PolicyConfig, kind string) (*ServiceInspectResult, bool) {
 	if g.inspectService == nil {
-		g.denyServiceNetwork(w, r, http.StatusBadGateway, reasonCodeRequestBodyInspectionFailed,
+		g.denyServiceGuard(w, r, http.StatusBadGateway, reasonCodeRequestBodyInspectionFailed,
 			"service denied: network verification unavailable", policy.DenyResponseVerbosity)
 		return nil, false
 	}
 	current, found, err := g.inspectService(r.Context(), id)
 	if err != nil {
 		logRequestError(g.logger, r, slog.LevelError, "failed to inspect service for "+kind+" rollback host-network guard", err)
-		g.denyServiceNetwork(w, r, http.StatusBadGateway, reasonCodeRequestBodyInspectionFailed,
+		g.denyServiceGuard(w, r, http.StatusBadGateway, reasonCodeRequestBodyInspectionFailed,
 			"service denied: network verification unavailable", policy.DenyResponseVerbosity)
 		return nil, false
 	}
@@ -226,7 +226,7 @@ func (g *resourceLimitGuard) inspectServiceForRollbackNetworks(w http.ResponseWr
 	// service that changed since the caller inspected it is refused rather
 	// than judged on a spec the caller never saw.
 	if version, ok := serviceVersionQuery(r); ok && version != current.Version {
-		g.denyServiceNetwork(w, r, http.StatusConflict, reasonCodeResourceLimitPolicyStateChanged,
+		g.denyServiceGuard(w, r, http.StatusConflict, reasonCodeResourceLimitPolicyStateChanged,
 			"service update denied: the service state changed since it was inspected; retry with the current version", policy.DenyResponseVerbosity)
 		return nil, false
 	}
@@ -282,29 +282,29 @@ func (g *resourceLimitGuard) resolvesToHostNetwork(r *http.Request, targets []st
 func (g *resourceLimitGuard) guardNetworkTargets(w http.ResponseWriter, r *http.Request, targets []string, verbosity DenyResponseVerbosity) bool {
 	host, err := g.resolvesToHostNetwork(r, targets)
 	if err != nil {
-		g.denyServiceNetwork(w, r, http.StatusBadGateway, reasonCodeRequestBodyInspectionFailed,
+		g.denyServiceGuard(w, r, http.StatusBadGateway, reasonCodeRequestBodyInspectionFailed,
 			"service denied: network verification unavailable", verbosity)
 		return false
 	}
 	if host {
-		return !g.denyServiceNetwork(w, r, http.StatusForbidden, reasonCodeRequestBodyPolicyDenied,
+		return !g.denyServiceGuard(w, r, http.StatusForbidden, reasonCodeRequestBodyPolicyDenied,
 			"service denied: host network is not allowed", verbosity)
 	}
 	return true
 }
 
-// denyServiceNetwork writes the guard's denial. A 403 policy denial honors the
+// denyServiceGuard writes the guard's denial. A 403 policy denial honors the
 // profile's warn/audit pass-through like the body inspector it backs up; a
 // lookup or read failure never does. It reports whether a response was
 // written, so false means the request is to be forwarded.
-func (g *resourceLimitGuard) denyServiceNetwork(w http.ResponseWriter, r *http.Request, status int, reasonCode, reason string, verbosity DenyResponseVerbosity) bool {
+func (g *resourceLimitGuard) denyServiceGuard(w http.ResponseWriter, r *http.Request, status int, reasonCode, reason string, verbosity DenyResponseVerbosity) bool {
 	if status == http.StatusForbidden && logging.MetaForRequest(w, r).AllowsPassThrough() {
 		logging.SetWouldDenyWithCode(w, r, reasonCode, reason, nil)
 		return false
 	}
 	logging.SetDeniedWithCode(w, r, reasonCode, reason, nil)
 	if err := httpjson.Write(w, status, denyResponse(r, reason, verbosity)); err != nil {
-		logRequestError(g.logger, r, slog.LevelError, "failed to encode service network denial response", err)
+		logRequestError(g.logger, r, slog.LevelError, "failed to encode service guard denial response", err)
 	}
 	return true
 }
