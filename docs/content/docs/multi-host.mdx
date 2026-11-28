@@ -83,7 +83,7 @@ upstream:
 <Callout type="warn">
 All endpoints in the list MUST point to the same logical Docker daemon or Swarm cluster. This is active/passive redundancy — not load balancing or fan-out across different daemons.
 
-Local containers, exec sessions, volumes and BuildKit sessions stay with their daemon. A Swarm manager failover can leave those resources unavailable on the next request. A workflow spanning multiple requests, such as a BuildKit session and its build, needs those requests to reach the same manager.
+Local containers, exec sessions, volumes and BuildKit sessions stay with their daemon. A Swarm manager failover can leave those resources unavailable on the next request. A BuildKit workflow spanning multiple requests must use the same configured upstream entry. Start the workflow again if failover changes that entry, even when both entries address the same engine.
 
 Use direct daemon addresses for requests subject to daemon-local policy. If an endpoint is a VIP, load balancer or DNS name that can select different daemons, it must keep all upstream connections from the same Sockguard instance on the same backend, including while requests are in flight. Affinity within a single TCP connection is insufficient because policy lookups and forwarding can use different connections. Prefer direct manager addresses so Sockguard can control when requests switch.
 

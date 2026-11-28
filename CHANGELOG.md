@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Keep upstream policy lookups and request forwarding on the same daemon during failover, including upgraded connections. BuildKit admission limits still apply across endpoints.
 - Require exact canonical host mount sources for container, volume, pod, service, and plugin requests. List each trusted source and audit existing host-backed resources. Docker plugin settings require an explicit `.source`, `.path`, or `.value` field. Enforce mode denies remote plugin pull and upgrade. Local volume driver mounts accept only supported source formats and mount options.
 
 ### Removed
