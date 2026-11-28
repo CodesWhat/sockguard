@@ -2,7 +2,9 @@ package filter
 
 import (
 	"fmt"
+	"net/netip"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -82,6 +84,17 @@ var localVolumeHostFilesystemTypes = map[string]bool{
 	"squashfs": true, "udf": true, "vfat": true, "xfs": true,
 }
 
+// Only generic mount flags and modeled path options may accompany local
+// host-backed filesystems. Driver-specific options can select additional host
+// resources independently of the primary device.
+var localVolumeGenericMountFlags = map[string]bool{
+	"ro": true, "rw": true, "dev": true, "nodev": true,
+	"exec": true, "noexec": true, "suid": true, "nosuid": true,
+	"sync": true, "async": true, "dirsync": true,
+	"atime": true, "noatime": true, "diratime": true, "nodiratime": true,
+	"relatime": true, "norelatime": true, "strictatime": true, "nostrictatime": true,
+}
+
 // localVolumeHostPathOptions are the "o" keys whose value is a host path (or
 // a colon-separated list of them) rather than a flag or a tunable. They are
 // overlayfs's layer directories, which is the one filesystem in wide use that
@@ -101,20 +114,16 @@ var localVolumeHostPathOptions = map[string]bool{
 	"workdir":   true,
 }
 
-// localVolumeOptions is the decoded view of a local driver options map: every
-// device it names, every filesystem type it names, and whether it asks for a
-// bind. Types and devices are plural because the map is keyed
-// case-insensitively here (the two daemons do not agree on whether they
-// lowercase keys before dispatch, and a key spelled in a case this check
-// missed would be a hole rather than a rejected request), so "device" and
-// "Device" are two live entries whose relative precedence is a Go map
-// iteration order neither daemon promises. Collecting them all and checking
-// each one is the only answer that does not depend on that order.
+// localVolumeOptions collects mount sources before applying the type-specific
+// policy. The mount keys must be canonical: Docker and Podman can interpret
+// alternative spellings differently. An additional device may come from "o".
 type localVolumeOptions struct {
 	types         []string
 	devices       []string
 	primaryDevice bool
+	ambiguousKeys bool
 	ambiguousOpts bool
+	unmodeledOpts bool
 	// hostPaths are the paths named by an "o" key in
 	// localVolumeHostPathOptions, each carrying the key it came from so the
 	// denial can say which option reached the host.
@@ -144,13 +153,20 @@ func parseLocalVolumeOptions(driver string, options map[string]string) (localVol
 	}
 
 	for key, value := range options {
-		switch strings.ToLower(strings.TrimSpace(key)) {
+		canonicalKey := strings.ToLower(strings.TrimSpace(key))
+		if (canonicalKey == "type" || canonicalKey == "o" || canonicalKey == "device") && key != canonicalKey {
+			parsed.ambiguousKeys = true
+		}
+		switch canonicalKey {
 		case "device":
 			parsed.primaryDevice = true
 			parsed.devices = append(parsed.devices, value)
 		case "type":
 			fsType := strings.ToLower(strings.TrimSpace(value))
 			parsed.types = append(parsed.types, fsType)
+			if value != fsType {
+				parsed.ambiguousOpts = true
+			}
 			if localVolumeBindFilesystemTypes[fsType] {
 				parsed.bind = true
 			}
@@ -174,6 +190,8 @@ func parseLocalVolumeOptions(driver string, options map[string]string) (localVol
 				// "device" option does.
 				name, optionValue, hasValue := strings.Cut(option, "=")
 				if !hasValue {
+					flag := strings.TrimSpace(option)
+					parsed.unmodeledOpts = parsed.unmodeledOpts || (flag != "" && !localVolumeGenericMountFlags[flag])
 					continue
 				}
 				name = strings.ToLower(strings.TrimSpace(name))
@@ -186,6 +204,7 @@ func parseLocalVolumeOptions(driver string, options map[string]string) (localVol
 				// "device" does and are checked against the same allowlist
 				// whatever the type says.
 				if !localVolumeHostPathOptions[name] {
+					parsed.unmodeledOpts = true
 					continue
 				}
 				if !strings.HasSuffix(name, "+") && strings.HasSuffix(optionValue, `\`) {
@@ -316,6 +335,9 @@ func denyLocalVolumeBindDeviceReason(driver string, options map[string]string, a
 	if !local {
 		return ""
 	}
+	if parsed.ambiguousKeys {
+		return fmt.Sprintf("%s denied: local mount options require canonical type, device, and o keys", subject)
+	}
 	if parsed.ambiguousOpts {
 		return fmt.Sprintf("%s denied: ambiguous local volume mount options", subject)
 	}
@@ -366,5 +388,77 @@ func denyLocalVolumeBindDeviceReason(driver string, options map[string]string, a
 		}
 	}
 
+	if parsed.mountsHostFilesystem() && parsed.unmodeledOpts {
+		return fmt.Sprintf("%s denied: local volume contains unsupported host filesystem mount options", subject)
+	}
+	if fsType := options["type"]; localVolumeAllowedRemoteTypes[fsType] && !validRemoteVolumeMount(fsType, options) {
+		return fmt.Sprintf("%s denied: unsupported %s volume source or mount options", subject, fsType)
+	}
+
 	return ""
+}
+
+// Remote filesystem sources are arguments to the daemon's mount helper.
+// Each accepted option is a complete flag or a typed value for that filesystem.
+var (
+	volumeHostName   = regexp.MustCompile(`^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.?$`)
+	volumeRemotePath = regexp.MustCompile(`^/[A-Za-z0-9._~/-]*$`)
+	nfsVolumeOption  = regexp.MustCompile(`^(hard|soft|softerr|intr|nointr|lock|nolock|tcp|udp|bg|fg|cto|nocto|ac|noac|` +
+		`(vers|nfsvers)=[234](\.[0-2])?|(proto|mountproto)=(tcp|udp)6?|` +
+		`(port|mountport|rsize|wsize|timeo|retrans|actimeo|acregmin|acregmax|acdirmin|acdirmax)=[0-9]+|` +
+		`sec=(none|sys|krb5|krb5i|krb5p))$`)
+	smbVolumeOption = regexp.MustCompile(`^(guest|seal|serverino|noserverino|noperm|nounix|` +
+		`vers=(1\.0|2\.0|2\.1|3\.0|3\.02|3\.1\.1|default)|` +
+		`(uid|gid|port|actimeo)=[0-9]+|(file_mode|dir_mode)=0?[0-7]{3,4}|` +
+		`(username|user|password|pass|domain)=[A-Za-z0-9._@%+=!-]+|` +
+		`sec=(none|krb5i?|ntlmsspi?))$`)
+	tmpfsVolumeOption = regexp.MustCompile(`^(noswap|(size|nr_blocks|nr_inodes)=[0-9]+[kKmMgGtT]?|` +
+		`size=[0-9]+%|(uid|gid)=[0-9]+|mode=0?[0-7]{3,4})$`)
+)
+
+func validVolumeServer(host string) bool {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.Zone() == ""
+	}
+	if len(host) > 2 && host[0] == '[' && host[len(host)-1] == ']' {
+		ip, err := netip.ParseAddr(host[1 : len(host)-1])
+		return err == nil && ip.Is6() && ip.Zone() == ""
+	}
+	return len(host) <= 254 && volumeHostName.MatchString(host)
+}
+
+func validRemoteVolumeMount(fsType string, options map[string]string) bool {
+	optionPattern := nfsVolumeOption
+	switch fsType {
+	case "smb3", "cifs":
+		optionPattern = smbVolumeOption
+	case "tmpfs":
+		optionPattern = tmpfsVolumeOption
+	}
+
+	hasAddr := false
+	for option := range strings.SplitSeq(options["o"], ",") {
+		if option == "" || localVolumeGenericMountFlags[option] {
+			continue
+		}
+		if addr, ok := strings.CutPrefix(option, "addr="); ok && fsType != "tmpfs" && validVolumeServer(addr) {
+			hasAddr = true
+			continue
+		}
+		if !optionPattern.MatchString(option) {
+			return false
+		}
+	}
+	device := options["device"]
+	switch fsType {
+	case "tmpfs":
+		return device == "" || device == "tmpfs" || device == "none"
+	case "smb3", "cifs":
+		unc, ok := strings.CutPrefix(device, "//")
+		host, share, found := strings.Cut(unc, "/")
+		return ok && found && validVolumeServer(host) && share != "" && share[0] != '/' && volumeRemotePath.MatchString("/"+share)
+	default:
+		host, export, found := strings.Cut(device, ":/")
+		return found && ((host == "" && hasAddr) || validVolumeServer(host)) && volumeRemotePath.MatchString("/"+export)
+	}
 }
