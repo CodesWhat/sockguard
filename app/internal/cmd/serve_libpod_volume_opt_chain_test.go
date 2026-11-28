@@ -96,7 +96,7 @@ func TestServeChainLibpodVolumeOptCannotBindAHostPath(t *testing.T) {
 	}{
 		{"bind of a host path", nil, bind("/etc"), false},
 		{"bind of a host path outside the allowlist", []string{"/srv/data"}, bind("/etc"), false},
-		{"bind of an allowlisted host path", []string{"/srv/data"}, bind("/srv/data/app"), true},
+		{"bind of an allowlisted host path", []string{"/srv/data/app"}, bind("/srv/data/app"), true},
 		{"traversal out of the allowlist", []string{"/srv/data"}, bind("/srv/data/../../etc"), false},
 		{"device without a bind option", []string{"/srv/data"}, `"Options":["volume-opt=type=none","volume-opt=device=/etc"]`, false},
 		{"option key with a suffix after volume-opt", nil, `"Options":["volume-optx=o=bind","volume-optx=device=/etc","volume-optx=type=none"]`, false},

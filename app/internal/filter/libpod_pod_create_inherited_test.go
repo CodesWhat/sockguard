@@ -17,7 +17,7 @@ func TestLibpodPodCreateInheritedFieldsUseTheContainerGates(t *testing.T) {
 		{name: "no inherited fields", body: `{"name":"p"}`},
 		{name: "image allowlist without image volumes", container: LibpodContainerCreateOptions{AllowedImages: []string{"alpine:3"}}, body: `{"name":"p"}`},
 		{name: "bind mount refused by default", body: `{"mounts":[{"type":"bind","source":"/etc","destination":"/h"}]}`, wantReason: `libpod pod create denied: bind mount source "/etc" is not allowlisted`},
-		{name: "bind mount on the allowlist", container: LibpodContainerCreateOptions{AllowedBindMounts: []string{"/srv"}}, body: `{"mounts":[{"type":"bind","source":"/srv/data","destination":"/d"}]}`},
+		{name: "bind mount on the allowlist", container: LibpodContainerCreateOptions{AllowedBindMounts: []string{"/srv/data"}}, body: `{"mounts":[{"type":"bind","source":"/srv/data","destination":"/d"}]}`},
 		{name: "bind mount off the allowlist", container: LibpodContainerCreateOptions{AllowedBindMounts: []string{"/srv"}}, body: `{"mounts":[{"type":"bind","source":"/etc","destination":"/d"}]}`, wantReason: `libpod pod create denied: bind mount source "/etc" is not allowlisted`},
 		{name: "relative bind source", container: LibpodContainerCreateOptions{AllowedBindMounts: []string{"/srv"}}, body: `{"mounts":[{"type":"bind","source":"../etc","destination":"/d"}]}`, wantReason: `libpod pod create denied: bind mount source "../etc" is not an absolute path`},
 		{name: "rbind option on another type", body: `{"mounts":[{"type":"none","source":"/","destination":"/h","options":["rbind"]}]}`, wantReason: `libpod pod create denied: bind mount source "/" is not allowlisted`},
@@ -91,8 +91,8 @@ func TestLibpodPodCreateInheritedVolumeFieldsUseTheContainerGates(t *testing.T) 
 		wantContains string
 	}{
 		{name: "overlay volume source off the allowlist", body: `{"overlay_volumes":[{"source":"/etc","destination":"/o"}]}`, wantContains: `libpod pod create denied: overlay volume source "/etc" is not allowlisted`},
-		{name: "overlay volume source on the allowlist", container: LibpodContainerCreateOptions{AllowedBindMounts: []string{"/srv"}}, body: `{"overlay_volumes":[{"source":"/srv/a","destination":"/o"}]}`},
-		{name: "overlay volume upperdir off the allowlist", container: LibpodContainerCreateOptions{AllowedBindMounts: []string{"/srv"}}, body: `{"overlay_volumes":[{"source":"/srv/a","destination":"/o","options":["upperdir=/etc"]}]}`, wantContains: "libpod pod create denied"},
+		{name: "overlay volume source on the allowlist", container: LibpodContainerCreateOptions{AllowedBindMounts: []string{"/srv/a"}}, body: `{"overlay_volumes":[{"source":"/srv/a","destination":"/o"}]}`},
+		{name: "overlay volume upperdir off the allowlist", container: LibpodContainerCreateOptions{AllowedBindMounts: []string{"/srv/a"}}, body: `{"overlay_volumes":[{"source":"/srv/a","destination":"/o","options":["upperdir=/etc"]}]}`, wantContains: "libpod pod create denied"},
 		{name: "named volume overlay upperdir off the allowlist", body: `{"volumes":[{"Name":"v","Dest":"/v","Options":["O","upperdir=/etc","workdir=/etc"]}]}`, wantContains: "libpod pod create denied"},
 		{name: "named volume without host options", body: `{"volumes":[{"Name":"v","Dest":"/v"}]}`},
 		{name: "volumes_from refused", body: `{"volumes_from":["other"]}`, wantContains: "libpod pod create denied: VolumesFrom is not allowed"},

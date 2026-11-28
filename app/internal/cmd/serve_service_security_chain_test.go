@@ -196,7 +196,7 @@ func TestServeChainServiceMountTemplates(t *testing.T) {
 			daemon := &serviceChainDaemon{}
 			addr := portainerPresetChain(t, daemon, func(cfg *config.Config) {
 				cfg.RequestBody.Service.AllowAllRegistries = true
-				cfg.RequestBody.Service.AllowedBindMounts = []string{"/srv/data"}
+				cfg.RequestBody.Service.AllowedBindMounts = []string{"/srv/data/app"}
 			})
 			status, reason := postServiceThroughChain(t, addr, tt.path, tt.body)
 			if tt.wantReason == "" {

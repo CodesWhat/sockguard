@@ -120,7 +120,7 @@ func hostConfigOf(t *testing.T, doc map[string]any) map[string]any {
 }
 
 func TestBindRemapContainerCreateRewritesBindsAndMounts(t *testing.T) {
-	opts := bindRemapOptions(mutationSurfaceContainerCreate, []string{"/srv/runner/builds"})
+	opts := bindRemapOptions(mutationSurfaceContainerCreate, []string{"/srv/runner/builds/j1", "/srv/runner/builds/j2", "/srv/runner/builds/j3"})
 	body := `{"Image":"alpine:3.21","HostConfig":{"Binds":["/builds/j1:/work:ro","/srv/runner/builds/j2:/other"],"Mounts":[{"Type":"bind","Source":"/builds/j3","Target":"/m"},{"Type":"volume","Source":"vol","Target":"/v"}]}}`
 	status, doc := serveBindRemap(t, opts, "/v1.53/containers/create", body)
 	if status != http.StatusNoContent {
@@ -209,7 +209,7 @@ func TestBindRemapAbsentFieldsAreNoop(t *testing.T) {
 }
 
 func TestBindRemapCaseVariantKeysRewrittenInPlace(t *testing.T) {
-	opts := bindRemapOptions(mutationSurfaceContainerCreate, []string{"/srv/runner/builds"})
+	opts := bindRemapOptions(mutationSurfaceContainerCreate, []string{"/srv/runner/builds/x", "/srv/runner/builds/y"})
 	body := `{"Image":"alpine:3.21","hostconfig":{"binds":["/builds/x:/w"],"mounts":[{"type":"BIND","source":"/builds/y","target":"/m"}]}}`
 	status, doc := serveBindRemap(t, opts, "/containers/create", body)
 	if status != http.StatusNoContent {
@@ -225,7 +225,7 @@ func TestBindRemapCaseVariantKeysRewrittenInPlace(t *testing.T) {
 }
 
 func TestBindRemapWarnModeDoesNotRewrite(t *testing.T) {
-	opts := bindRemapOptions(mutationSurfaceContainerCreate, []string{"/builds"})
+	opts := bindRemapOptions(mutationSurfaceContainerCreate, []string{"/builds/x"})
 	opts.Mutation.Rules[0].Mode = "audit"
 	body := `{"Image":"alpine:3.21","HostConfig":{"Binds":["/builds/x:/w"]}}`
 	status, doc := serveBindRemap(t, opts, "/containers/create", body)
@@ -240,7 +240,7 @@ func TestBindRemapWarnModeDoesNotRewrite(t *testing.T) {
 func TestBindRemapOwnershipReferencesUnaffected(t *testing.T) {
 	// A named volume (what ownership scopes) is never touched, even when its
 	// name looks like the mapped path's last segment.
-	opts := bindRemapOptions(mutationSurfaceContainerCreate, []string{"/srv/runner/builds"})
+	opts := bindRemapOptions(mutationSurfaceContainerCreate, []string{"/srv/runner/builds/x"})
 	body := `{"Image":"alpine:3.21","HostConfig":{"Binds":["builds:/work","/builds/x:/w"],"Mounts":[{"Type":"volume","Source":"builds","Target":"/v"}]}}`
 	status, doc := serveBindRemap(t, opts, "/containers/create", body)
 	if status != http.StatusNoContent {
@@ -257,7 +257,7 @@ func TestBindRemapOwnershipReferencesUnaffected(t *testing.T) {
 }
 
 func TestBindRemapLibpodMounts(t *testing.T) {
-	opts := bindRemapOptions(mutationSurfaceLibpodContainerCreate, []string{"/srv/runner/builds"})
+	opts := bindRemapOptions(mutationSurfaceLibpodContainerCreate, []string{"/srv/runner/builds/a", "/srv/runner/builds/v"})
 	body := `{"image":"alpine:3.21","systemd":"false","mounts":[{"type":"bind","source":"/builds/a","destination":"/a"},{"type":"tmpfs","destination":"/t","options":["noexec","nosuid","nodev"]},{"type":"volume","source":"/builds/v","destination":"/v","options":["rbind"]}]}`
 	status, doc := serveBindRemap(t, opts, "/v5.0.0/libpod/containers/create", body)
 	if status != http.StatusNoContent {
@@ -290,7 +290,7 @@ func TestBindRemapLibpodTraversalAndAllowlist(t *testing.T) {
 
 func TestBindRemapSurfaceIsolation(t *testing.T) {
 	// A container_create rule never touches libpod bodies and vice versa.
-	opts := bindRemapOptions(mutationSurfaceContainerCreate, []string{"/builds"})
+	opts := bindRemapOptions(mutationSurfaceContainerCreate, []string{"/builds/a"})
 	body := `{"image":"alpine:3.21","systemd":"false","mounts":[{"type":"bind","source":"/builds/a","destination":"/a"}]}`
 	status, doc := serveBindRemap(t, opts, "/libpod/containers/create", body)
 	if status != http.StatusNoContent {
@@ -310,7 +310,7 @@ func TestRemapBindSourceEngineKindString(t *testing.T) {
 const libpodOverlayBase = `{"image":"alpine:3.21","systemd":"false",`
 
 func TestBindRemapLibpodOverlayVolumes(t *testing.T) {
-	opts := bindRemapOptions(mutationSurfaceLibpodContainerCreate, []string{"/srv/runner/builds"})
+	opts := bindRemapOptions(mutationSurfaceLibpodContainerCreate, []string{"/srv/runner/builds/lower", "/srv/runner/builds/up", "/srv/runner/builds/work", "/srv/runner/builds/vup", "/srv/runner/builds/vwork"})
 	body := libpodOverlayBase + `"overlay_volumes":[{"source":"/builds/lower","destination":"/o","options":["upperdir=/builds/up","workdir=/builds/work","private"]}],"volumes":[{"Name":"v","Dest":"/v","Options":["O","upperdir=/builds/vup","workdir=/builds/vwork"]}]}`
 	status, doc := serveBindRemap(t, opts, "/libpod/containers/create", body)
 	if status != http.StatusNoContent {
@@ -375,7 +375,7 @@ func TestBindRemapLibpodOverlayBypassesDenied(t *testing.T) {
 }
 
 func TestBindRemapLibpodOverlayLeavesRootfsAndDriverOptions(t *testing.T) {
-	opts := bindRemapOptions(mutationSurfaceLibpodContainerCreate, []string{"/builds", "/srv/runner/builds"})
+	opts := bindRemapOptions(mutationSurfaceLibpodContainerCreate, []string{"/builds/root", "/builds/d"})
 	body := libpodOverlayBase + `"rootfs":"/builds/root","volumes":[{"Name":"v","Dest":"/v","Options":["volume-opt=device=/builds/d"]}]}`
 	status, doc := serveBindRemap(t, opts, "/libpod/containers/create", body)
 	if status != http.StatusNoContent {
@@ -390,7 +390,7 @@ func TestBindRemapLibpodOverlayLeavesRootfsAndDriverOptions(t *testing.T) {
 }
 
 func TestBindRemapContainerCreateSurfaceIgnoresOverlayVolumes(t *testing.T) {
-	opts := bindRemapOptions(mutationSurfaceContainerCreate, []string{"/builds"})
+	opts := bindRemapOptions(mutationSurfaceContainerCreate, []string{"/builds/l"})
 	body := libpodOverlayBase + `"overlay_volumes":[{"source":"/builds/l","destination":"/o"}]}`
 	status, doc := serveBindRemap(t, opts, "/libpod/containers/create", body)
 	if status != http.StatusNoContent {

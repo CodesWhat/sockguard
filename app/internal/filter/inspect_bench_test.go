@@ -68,12 +68,10 @@ func BenchmarkInspectPolicies(b *testing.B) {
 		{"Name":"device","Value":["/dev/allowed"]},
 		{"Name":"capabilities","Value":["NET_ADMIN"]}
 	]`)
-	pluginSetBody := []byte(`["mybind.source=/allowed","mydevice.path=/dev/allowed","DEBUG=1"]`)
+	pluginSetBody := []byte(`["mybind.source=/allowed","mydevice.path=/dev/allowed","DEBUG.value=1"]`)
 	pluginCreateBody := mustPluginCreateContextTar(b, pluginCreateConfig{
 		PropagatedMount: "/allowed",
-		Mounts: []struct {
-			Source string `json:"Source"`
-		}{{Source: "/allowed"}},
+		Mounts:          []pluginCreateMount{{Type: "bind", Source: "/allowed"}},
 		Linux: struct {
 			Capabilities    []string `json:"Capabilities"`
 			AllowAllDevices bool     `json:"AllowAllDevices"`

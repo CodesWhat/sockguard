@@ -61,7 +61,7 @@ func TestDenyNamedVolumeDriverOptionsReason(t *testing.T) {
 		{"no options", nil, nil, false},
 		{"unrelated option", []string{"ro"}, nil, false},
 		{"bind outside the list", []string{"volume-opt=type=none", "volume-opt=o=bind", "volume-opt=device=/etc"}, []string{"/srv"}, true},
-		{"bind inside the list", []string{"volume-opt=type=none", "volume-opt=o=bind", "volume-opt=device=/srv/a"}, []string{"/srv"}, false},
+		{"bind inside the list", []string{"volume-opt=type=none", "volume-opt=o=bind", "volume-opt=device=/srv/a"}, []string{"/srv/a"}, false},
 		{"option Podman cannot split is left to it", []string{"volume-opt=device"}, nil, false},
 		{"prefix without a separator counts", []string{"volume-optx=type=none", "volume-optx=o=bind", "volume-optx=device=/etc"}, nil, true},
 		{"non-host option", []string{"volume-opt=size=64m"}, nil, false},

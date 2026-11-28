@@ -75,13 +75,11 @@ type pluginCreateConfig struct {
 	Network struct {
 		Type string `json:"Type"`
 	} `json:"Network"`
-	PropagatedMount string `json:"PropagatedMount"`
-	IpcHost         bool   `json:"IpcHost"`
-	PidHost         bool   `json:"PidHost"`
-	Mounts          []struct {
-		Source string `json:"Source"`
-	} `json:"Mounts"`
-	Linux struct {
+	PropagatedMount string              `json:"PropagatedMount"`
+	IpcHost         bool                `json:"IpcHost"`
+	PidHost         bool                `json:"PidHost"`
+	Mounts          []pluginCreateMount `json:"Mounts"`
+	Linux           struct {
 		Capabilities    []string `json:"Capabilities"`
 		AllowAllDevices bool     `json:"AllowAllDevices"`
 		Devices         []struct {
@@ -90,8 +88,14 @@ type pluginCreateConfig struct {
 	} `json:"Linux"`
 }
 
+type pluginCreateMount struct {
+	Type    string   `json:"Type"`
+	Source  string   `json:"Source"`
+	Options []string `json:"Options"`
+}
+
 func newPluginPolicy(opts PluginOptions) pluginPolicy {
-	allowedMounts := normalizePluginPaths(opts.AllowedBindMounts)
+	allowedMounts := compileHostMountGrants(opts.AllowedBindMounts)
 	allowedDevices := normalizePluginPaths(opts.AllowedDevices)
 	allowedCapabilities := normalizePluginCapabilities(opts.AllowedCapabilities)
 	allowedSetEnvPrefixes := normalizePluginSetEnvPrefixes(opts.AllowedSetEnvPrefixes)
@@ -211,23 +215,30 @@ func (p pluginPolicy) inspectPluginSet(logger *slog.Logger, r *http.Request) (st
 	for _, setting := range settings {
 		key, value, ok := strings.Cut(setting, "=")
 		if !ok {
-			return fmt.Sprintf("plugin set denied: setting %q is not an allowed assignment", setting), nil
+			return "plugin set denied: setting is not an allowed assignment", nil
 		}
-		if kind, normalized, matched := parsePluginSetting(key, value); matched {
-			switch kind {
-			case pluginSettingMount:
-				if !bindPathAllowed(normalized, p.allowedBindMounts) {
-					return fmt.Sprintf("plugin set denied: bind mount source %q is not allowlisted", normalized), nil
-				}
-			case pluginSettingDevice:
-				if !p.deviceAllowed(normalized) {
-					return fmt.Sprintf("plugin set denied: device path %q is not allowlisted", normalized), nil
-				}
+		// Docker derives the field of a bare setting from the installed
+		// manifest, so the setting name alone cannot distinguish a mount
+		// from an environment value or device.
+		dot := strings.LastIndexByte(key, '.')
+		if dot <= 0 {
+			return fmt.Sprintf("plugin set denied: setting %q needs an explicit .source, .path, or .value field", key), nil
+		}
+		switch key[dot+1:] {
+		case "source":
+			if !hostMountPathAllowed(value, p.allowedBindMounts) {
+				return fmt.Sprintf("plugin set denied: bind mount setting %q is not allowlisted", key), nil
 			}
-			continue
-		}
-		if !p.setEnvAllowed(setting) {
-			return fmt.Sprintf("plugin set denied: setting %q is not allowlisted", setting), nil
+		case "path":
+			if device, ok := normalizeBindMount(value); !ok || !p.deviceAllowed(device) {
+				return fmt.Sprintf("plugin set denied: device setting %q is not allowlisted", key), nil
+			}
+		case "value":
+			if !p.setEnvAllowed(key[:dot]+"="+value) && !p.setEnvAllowed(setting) {
+				return fmt.Sprintf("plugin set denied: setting %q is not allowlisted", key), nil
+			}
+		default:
+			return fmt.Sprintf("plugin set denied: setting %q is not an allowed assignment", key), nil
 		}
 	}
 
@@ -374,36 +385,34 @@ func (p pluginPolicy) denyCapabilityPrivilege(subject string, values []string) s
 	return ""
 }
 
-func (p pluginPolicy) denyBindMounts(propagatedMount string, mounts []struct {
-	Source string `json:"Source"`
-}) string {
-	if propagatedMount != "" {
-		source, ok := normalizeBindMount(propagatedMount)
-		if !ok || !bindPathAllowed(source, p.allowedBindMounts) {
-			if ok {
-				return fmt.Sprintf("plugin create denied: bind mount source %q is not allowlisted", source)
-			}
-		}
-	}
-
-	for _, mount := range mounts {
-		source, ok := normalizeBindMount(mount.Source)
-		if !ok || bindPathAllowed(source, p.allowedBindMounts) {
-			continue
-		}
+func (p pluginPolicy) denyBindMounts(propagatedMount string, mounts []pluginCreateMount) string {
+	// PropagatedMount is a path inside the plugin. Docker chooses the
+	// corresponding host source. Preserve its existing policy check.
+	if source, ok := normalizeBindMount(propagatedMount); ok && !bindPathAllowed(source, p.allowedBindMounts) {
 		return fmt.Sprintf("plugin create denied: bind mount source %q is not allowlisted", source)
 	}
-
+	for _, mount := range mounts {
+		switch mount.Type {
+		case "bind", "":
+		case "tmpfs":
+			if !slices.Contains(mount.Options, "bind") && !slices.Contains(mount.Options, "rbind") && (mount.Source == "" || mount.Source == "tmpfs") {
+				continue
+			}
+		default:
+			return fmt.Sprintf("plugin create denied: mount type %q cannot be inspected", mount.Type)
+		}
+		if !hostMountPathAllowed(mount.Source, p.allowedBindMounts) {
+			return fmt.Sprintf("plugin create denied: bind mount source %q is not allowlisted", mount.Source)
+		}
+	}
 	return ""
 }
 
 func (p pluginPolicy) denyBindMountValues(subject string, values []string) string {
 	for _, value := range values {
-		source, ok := normalizeBindMount(value)
-		if !ok || bindPathAllowed(source, p.allowedBindMounts) {
-			continue
+		if value != "" && !hostMountPathAllowed(value, p.allowedBindMounts) {
+			return fmt.Sprintf("%s denied: bind mount source %q is not allowlisted", subject, value)
 		}
-		return fmt.Sprintf("%s denied: bind mount source %q is not allowlisted", subject, source)
 	}
 	return ""
 }
@@ -570,53 +579,6 @@ func normalizePluginSetEnvPrefixes(values []string) []string {
 		normalized = append(normalized, trimmed)
 	}
 	return normalized
-}
-
-type pluginSettingType int
-
-const (
-	pluginSettingUnknown pluginSettingType = iota
-	pluginSettingMount
-	pluginSettingDevice
-)
-
-func parsePluginSetting(key, value string) (pluginSettingType, string, bool) {
-	trimmedKey := strings.TrimSpace(key)
-	trimmedValue := strings.TrimSpace(value)
-	if trimmedKey == "" || trimmedValue == "" {
-		return pluginSettingUnknown, "", false
-	}
-
-	lowerKey := strings.ToLower(trimmedKey)
-	switch {
-	case strings.HasSuffix(lowerKey, ".source"):
-		if source, ok := normalizeBindMount(trimmedValue); ok {
-			return pluginSettingMount, source, true
-		}
-		return pluginSettingUnknown, "", false
-	case strings.HasSuffix(lowerKey, ".path"):
-		if device, ok := normalizeBindMount(trimmedValue); ok {
-			return pluginSettingDevice, device, true
-		}
-		return pluginSettingUnknown, "", false
-	}
-
-	if strings.ToUpper(trimmedKey) == trimmedKey {
-		return pluginSettingUnknown, "", false
-	}
-
-	switch {
-	case strings.HasPrefix(trimmedValue, "/dev/"):
-		if device, ok := normalizeBindMount(trimmedValue); ok {
-			return pluginSettingDevice, device, true
-		}
-	case strings.HasPrefix(trimmedValue, "/"):
-		if source, ok := normalizeBindMount(trimmedValue); ok {
-			return pluginSettingMount, source, true
-		}
-	}
-
-	return pluginSettingUnknown, "", false
 }
 
 func normalizePluginPaths(values []string) []string {
