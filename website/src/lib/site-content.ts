@@ -530,4 +530,14 @@ export const roadmap: Milestone[] = [
       "Owner isolation now refuses Podman 6.2's volume rename route, closing a rename onto any volume name",
     ],
   },
+  {
+    version: "v2.4.10",
+    title: "Host Mount Policy",
+    emoji: "🔒",
+    status: "released",
+    items: [
+      "Requires an exact grant for each host mount source",
+      "Adds upgrade guidance for host-backed resources",
+    ],
+  },
 ];

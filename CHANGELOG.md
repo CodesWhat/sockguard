@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.10] - 2026-11-27
+
 ### Security
 
 - Check stored Swarm service mounts against current host path grants before permitting manual or automatic rollback.
