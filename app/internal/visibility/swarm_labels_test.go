@@ -28,7 +28,7 @@ func TestSwarmCollectionNormalizesManagedSelectors(t *testing.T) {
 		}{
 			{
 				name: "ordered",
-				json: `{"FILTER":["project=sample","region=east","tier=prod","origin=demo","region"],"name":["web"]}`,
+				json: `{"FILTER":["project=sample","region=west","tier=prod","origin=demo","region"],"name":["web"]}`,
 				want: []string{"project=sample", "origin=demo", "region=west", "tier=prod"},
 			},
 			{
@@ -97,5 +97,59 @@ func TestSwarmCollectionRefusesContradictoryProfileScope(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestSwarmCollectionPreservesStackNarrowing(t *testing.T) {
+	t.Parallel()
+	const stackKey = "com.docker.stack.namespace"
+
+	for _, client := range []string{
+		`{"label":["` + stackKey + `=sample","tier=prod","` + stackKey + `"]}`,
+		`{"label":{"` + stackKey + `=sample":true,"` + stackKey + `=disabled":false,"tier=prod":true}}`,
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/services?filters="+url.QueryEscape(client), nil)
+		forwarded, err := addVisibilityLabelFilters(req, "/services", []compiledSelector{{key: stackKey}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := dockerfilters.Decode(forwarded.URL.Query().Get("filters"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"tier=prod", stackKey + "=sample"}; !slices.Equal(decoded["label"], want) {
+			t.Errorf("forwarded labels = %v, want %v", decoded["label"], want)
+		}
+		if got := dockerfilters.InjectedSelectors(forwarded, "label"); !slices.Equal(got, []string{stackKey + "=sample"}) {
+			t.Errorf("trusted labels = %v, want the stack intersection", got)
+		}
+	}
+}
+
+func TestSwarmCollectionRefusesIncompatibleClientScope(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, required, client string
+	}{
+		{name: "array policy conflict", required: "team=one", client: `{"label":["team=two"]}`},
+		{name: "object policy conflict", required: "team=one", client: `{"label":{"team=two":true}}`},
+		{name: "array ambiguous values", required: "team", client: `{"label":["team=one","team=two"]}`},
+		{name: "object ambiguous values", required: "team", client: `{"label":{"team=one":true,"team=two":true}}`},
+		{name: "ambiguous negation", required: "team", client: `{"label":["team!=two"]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			h := middlewareWithDeps(logger, Options{VisibleResourceLabels: []string{tc.required}}, visibilityDeps{})(
+				http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }),
+			)
+			req := httptest.NewRequest(http.MethodGet, "/services?filters="+url.QueryEscape(tc.client), nil)
+			meta := &logging.RequestMeta{RolloutMode: "warn"}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req.WithContext(logging.WithMeta(req.Context(), meta)))
+			if rec.Code != http.StatusForbidden || meta.ReasonCode != "visibility_swarm_labels_unscopeable" {
+				t.Fatalf("status = %d, reason = %q", rec.Code, meta.ReasonCode)
+			}
+		})
 	}
 }
