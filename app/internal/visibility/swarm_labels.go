@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-var errSwarmLabelScope = errors.New("swarm label selectors cannot be combined with the required visibility scope")
+var errSwarmLabelScope = errors.New("visibility scope and Swarm label selectors are incompatible")
 
 func isSwarmLabelCollection(path string) bool {
 	switch path {
