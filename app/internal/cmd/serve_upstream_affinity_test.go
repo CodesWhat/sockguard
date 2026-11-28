@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -13,23 +14,39 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
 )
 
-func TestServeKeepsVisibilityLookupAndForwardingOnSameEndpoint(t *testing.T) {
-	const inspectPath = "/containers/example/json"
-	const clientPath = "/v1.52" + inspectPath
+func TestServeKeepsPolicyLookupAndForwardingOnSameEndpoint(t *testing.T) {
+	t.Run("visibility", func(t *testing.T) {
+		const path = "/containers/example/json"
+		cfg := config.Defaults()
+		cfg.Response.NamePatterns = []string{"example"}
+		checkServeUpstreamAffinity(t, cfg, http.MethodGet, path, path, "",
+			`{"Name":"/example","Config":{"Labels":{"team":"demo"}}}`)
+	})
+	t.Run("Swarm rollback", func(t *testing.T) {
+		cfg := config.Defaults()
+		checkServeUpstreamAffinity(t, cfg, http.MethodPost, "/services/example",
+			"/services/example/update?version=1&rollback=previous", "{}",
+			`{"ID":"example","Version":{"Index":1},"PreviousSpec":{"TaskTemplate":{"ContainerSpec":{"Image":"alpine"}}}}`)
+	})
+}
+
+func checkServeUpstreamAffinity(t *testing.T, cfg config.Config, method, inspectPath, route, requestBody, inspectResponse string) {
+	t.Helper()
+	clientPath := "/v1.52" + route
 	var activeChanged atomic.Bool
 	var primaryLookups, primaryForwards, standbyLookups, standbyForwards atomic.Int32
 	var resolver *upstream.Resolver
 	daemon := func(primary bool, lookups, forwards *atomic.Int32) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case inspectPath:
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == inspectPath:
 				lookups.Add(1)
 				if primary && activeChanged.CompareAndSwap(false, true) {
 					if err := resolver.CheckReachable(r.Context()); err != nil {
 						t.Errorf("change active selection: %v", err)
 					}
 				}
-			case clientPath:
+			case r.Method == method && r.URL.RequestURI() == clientPath:
 				forwards.Add(1)
 			default:
 				t.Errorf("unexpected upstream path %q", r.URL.Path)
@@ -37,7 +54,7 @@ func TestServeKeepsVisibilityLookupAndForwardingOnSameEndpoint(t *testing.T) {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"Name":"/example","Config":{"Labels":{"team":"demo"}}}`)
+			_, _ = io.WriteString(w, inspectResponse)
 		}
 	}
 	primary := httptest.NewServer(daemon(true, &primaryLookups, &primaryForwards))
@@ -64,11 +81,10 @@ func TestServeKeepsVisibilityLookupAndForwardingOnSameEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := config.Defaults()
 	cfg.Health.Enabled = false
 	cfg.Log.AccessLog = false
-	cfg.Response.NamePatterns = []string{"example"}
-	cfg.Rules = []config.RuleConfig{{Match: config.MatchConfig{Method: http.MethodGet, Path: inspectPath}, Action: "allow"}}
+	routePath, _, _ := strings.Cut(route, "?")
+	cfg.Rules = []config.RuleConfig{{Match: config.MatchConfig{Method: method, Path: routePath}, Action: "allow"}}
 	rules, err := compileRuleConfigsForTest(cfg.Rules)
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +100,11 @@ func TestServeKeepsVisibilityLookupAndForwardingOnSameEndpoint(t *testing.T) {
 	send := func() {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, clientPath, nil))
+		req := httptest.NewRequestWithContext(t.Context(), method, clientPath, strings.NewReader(requestBody))
+		if requestBody != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
 		}
