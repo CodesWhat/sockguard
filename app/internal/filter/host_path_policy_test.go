@@ -116,8 +116,6 @@ func TestHostPathGrantAtRequestBoundary(t *testing.T) {
 		{"/services/create", `{"TaskTemplate":{"ContainerSpec":{"Image":"alpine","Mounts":[{"Type":"bind","Source":"SOURCE","Target":"/work"}]}}}`},
 		{"/services/unit/update", `{"TaskTemplate":{"ContainerSpec":{"Image":"alpine","Mounts":[{"Type":"bind","Source":"SOURCE","Target":"/work"}]}}}`},
 		{"/plugins/unit/set", `["project.source=SOURCE"]`},
-		{"/plugins/pull", `[{"Name":"mount","Value":["SOURCE"]}]`},
-		{"/plugins/unit/upgrade", `[{"Name":"mount","Value":["SOURCE"]}]`},
 	} {
 		t.Run(test.path, func(t *testing.T) {
 			for _, source := range []struct {
@@ -135,5 +133,80 @@ func TestHostPathGrantAtRequestBoundary(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestBlockVolumeAllowsOnlyModeledMountOptions(t *testing.T) {
+	allowed := []string{"/srv/project/device"}
+	for _, tt := range []struct {
+		name string
+		opts string
+		deny bool
+	}{
+		{"generic flags", "ro,nodev", false},
+		{"unmodeled filesystem option", "ro,fixture_option=value", true},
+		{"unmodeled standalone flag", "ro,fixture_flag", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			options := map[string]string{"type": "ext4", "device": "/srv/project/device", "o": tt.opts}
+			reason := denyLocalVolumeBindDeviceReason("local", options, allowed, "volume create")
+			if denied := reason != ""; denied != tt.deny {
+				t.Fatalf("denied = %t, want %t (reason %q)", denied, tt.deny, reason)
+			}
+		})
+	}
+}
+
+func TestLocalVolumeRemoteMountContracts(t *testing.T) {
+	for _, tc := range []struct {
+		name, fsType, device, opts string
+		allow                      bool
+	}{
+		{"NFS export", "nfs", "files.example:/exports/project", "ro,vers=4.1,hard", true},
+		{"NFS addr export", "nfs4", ":/exports/project", "addr=files.example,rw,nolock", true},
+		{"NFS IPv6 export", "nfs", "[2001:db8::1]:/project", "proto=tcp", true},
+		{"NFS address required", "nfs", ":/exports/project", "rw", false},
+		{"NFS option-shaped source", "nfs", "-fixture:/project", "ro", false},
+		{"NFS opaque option", "nfs", "files.example:/project", "fixture_option=on", false},
+		{"NFS option with whitespace", "nfs", "files.example:/project", "ro, addr=files.example", false},
+		{"SMB share", "cifs", "//files.example/project", "vers=3.1.1,username=reader,uid=1000,file_mode=0640", true},
+		{"SMB guest share", "smb3", "//files.example/project", "guest,ro", true},
+		{"SMB missing share", "smb3", "//files.example/", "", false},
+		{"SMB opaque option", "cifs", "//files.example/project", "fixture_option=on", false},
+		{"tmpfs normal", "tmpfs", "tmpfs", "size=64m,mode=1777,uid=1000,gid=1000,nodev,noexec,nosuid", true},
+		{"tmpfs implicit source", "tmpfs", "", "size=25%", true},
+		{"tmpfs opaque option", "tmpfs", "tmpfs", "fixture_option=on", false},
+		{"tmpfs invalid size", "tmpfs", "tmpfs", "size=fixture", false},
+		{"host grant does not authorize an NFS source", "nfs", "/srv/project", "ro", false},
+		{"host grant does not authorize a tmpfs source", "tmpfs", "/srv/project", "ro", false},
+		{"unmodeled bind operation", "none", "/srv/project", "bind,fixture_option=on", false},
+		{"untyped opaque option", "", "", "fixture_option=on", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			options := map[string]string{"o": tc.opts}
+			if tc.fsType != "" {
+				options["type"] = tc.fsType
+			}
+			if tc.device != "" {
+				options["device"] = tc.device
+			}
+			reason := denyLocalVolumeBindDeviceReason("local", options, []string{"/srv/project"}, "volume create")
+			if allowed := reason == ""; allowed != tc.allow {
+				t.Fatalf("allowed = %t, want %t: %s", allowed, tc.allow, reason)
+			}
+		})
+	}
+}
+
+func TestLocalVolumeRequiresCanonicalMountKeys(t *testing.T) {
+	for _, opts := range []map[string]string{
+		{"Type": "tmpfs"},
+		{"type": "nfs", "device": "storage.example:/data", " O": "rw"},
+		{"type": "tmpfs", "DEVICE": "tmpfs"},
+		{"type": "tmpfs", "Type": "tmpfs"},
+	} {
+		if got := denyLocalVolumeBindDeviceReason("", opts, nil, "volume create"); got == "" {
+			t.Errorf("allowed noncanonical local mount keys %v", opts)
+		}
 	}
 }

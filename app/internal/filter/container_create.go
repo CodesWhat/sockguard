@@ -2142,7 +2142,13 @@ func cgroupPermOrder(c byte) int {
 // overlay directories its options name.
 func (p containerCreatePolicy) denyBindSpecReason(bind string) string {
 	if parts := strings.SplitN(bind, ":", 3); len(parts) == 3 {
-		if reason := denyMountSourceMutationReason(strings.FieldsFunc(parts[2], func(r rune) bool { return r == ',' || r == ':' }), false, p.allowMountSourceMutation, "container create"); reason != "" {
+		options := strings.FieldsFunc(parts[2], func(r rune) bool { return r == ',' || r == ':' })
+		if reason := denyMountSourceMutationReason(options, false, p.allowMountSourceMutation, "container create"); reason != "" {
+			return reason
+		}
+		// Podman can turn options on a legacy named-volume record into
+		// local volume driver options when it creates the volume.
+		if reason := denyNamedVolumeDriverOptionsReason(options, p.allowedBindMounts, "container create"); reason != "" {
 			return reason
 		}
 	}

@@ -438,10 +438,10 @@ func TestLocalVolumeDeviceMounts(t *testing.T) {
 			wantReason: `volume create denied: local volume device "/dev/sda1" is not allowlisted`,
 		},
 		{
-			name:       "the option keys are case-insensitive",
+			name:       "noncanonical option keys are refused",
 			driver:     "Local",
 			options:    map[string]string{"Type": "ext4", "Device": "/dev/sda1"},
-			wantReason: `volume create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `volume create denied: local mount options require canonical type, device, and o keys`,
 		},
 		{
 			name:       "a doubled leading slash normalizes onto the same device",
@@ -486,16 +486,16 @@ func TestLocalVolumeDeviceMounts(t *testing.T) {
 			wantReason: `volume create denied: local volume device "/dev/sdd" is not allowlisted`,
 		},
 		{
-			name:       "the sorted device is the one reported",
+			name:       "conflicting device keys are refused",
 			driver:     "local",
 			options:    map[string]string{"type": "ext4", "device": "/dev/sdz", "Device": "/dev/sda"},
-			wantReason: `volume create denied: local volume device "/dev/sda" is not allowlisted`,
+			wantReason: `volume create denied: local mount options require canonical type, device, and o keys`,
 		},
 		{
-			name:       "a case-variant type key denies on the spelling that is not exempt",
+			name:       "conflicting type keys are refused",
 			driver:     "local",
 			options:    map[string]string{"type": "tmpfs", "Type": "ext4", "device": "/dev/sda1"},
-			wantReason: `volume create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `volume create denied: local mount options require canonical type, device, and o keys`,
 		},
 		{
 			name:       "a device with no type is denied because the daemon would reject the bind-less mount anyway",
@@ -532,29 +532,34 @@ func TestLocalVolumeDeviceMounts(t *testing.T) {
 			options: map[string]string{"type": "ext4", "device": "/dev/mapper/vg0-data"},
 		},
 		{
-			name:    "nfs is left alone even with a dev device",
-			driver:  "local",
-			options: map[string]string{"type": "nfs", "device": "/dev/sda1"},
+			name:       "nfs rejects a host device",
+			driver:     "local",
+			options:    map[string]string{"type": "nfs", "device": "/dev/sda1"},
+			wantReason: `volume create denied: unsupported nfs volume source or mount options`,
 		},
 		{
-			name:    "nfs4 is left alone even with a dev device",
-			driver:  "local",
-			options: map[string]string{"type": "nfs4", "device": "/dev/sda1"},
+			name:       "nfs4 rejects a host device",
+			driver:     "local",
+			options:    map[string]string{"type": "nfs4", "device": "/dev/sda1"},
+			wantReason: `volume create denied: unsupported nfs4 volume source or mount options`,
 		},
 		{
-			name:    "cifs is left alone even with a dev device",
-			driver:  "local",
-			options: map[string]string{"type": "cifs", "device": "/dev/sda1"},
+			name:       "cifs rejects a host device",
+			driver:     "local",
+			options:    map[string]string{"type": "cifs", "device": "/dev/sda1"},
+			wantReason: `volume create denied: unsupported cifs volume source or mount options`,
 		},
 		{
-			name:    "smb3 is left alone even with a dev device",
-			driver:  "local",
-			options: map[string]string{"type": "smb3", "device": "/dev/sda1"},
+			name:       "smb3 rejects a host device",
+			driver:     "local",
+			options:    map[string]string{"type": "smb3", "device": "/dev/sda1"},
+			wantReason: `volume create denied: unsupported smb3 volume source or mount options`,
 		},
 		{
-			name:    "tmpfs is left alone even with a dev device",
-			driver:  "local",
-			options: map[string]string{"type": "tmpfs", "o": "size=100m", "device": "/dev/sda1"},
+			name:       "tmpfs rejects a host device",
+			driver:     "local",
+			options:    map[string]string{"type": "tmpfs", "o": "size=100m", "device": "/dev/sda1"},
+			wantReason: `volume create denied: unsupported tmpfs volume source or mount options`,
 		},
 		{
 			name:    "an nfs addr option is not a device token",
@@ -633,7 +638,7 @@ func TestLocalVolumeDeviceMounts(t *testing.T) {
 			name:       "a second spelling of the type key cannot launder a pseudo-filesystem",
 			driver:     "local",
 			options:    map[string]string{"type": "nfs", "Type": "proc", "device": "proc"},
-			wantReason: `volume create denied: local volume device "/proc" is not allowlisted`,
+			wantReason: `volume create denied: local mount options require canonical type, device, and o keys`,
 		},
 
 		// overlay names its host paths in the mount data, not in the mount
@@ -978,7 +983,7 @@ func TestLocalVolumeHostFilesystemEntryPoints(t *testing.T) {
 		{
 			name:       "a second type key cannot launder a pseudo-filesystem",
 			options:    `{"type":"nfs","Type":"proc","device":"proc"}`,
-			wantSuffix: ` denied: local volume device "/proc" is not allowlisted`,
+			wantSuffix: ` denied: local mount options require canonical type, device, and o keys`,
 		},
 		{
 			name:    "a real nfs export still passes",

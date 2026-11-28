@@ -107,7 +107,7 @@ func TestSharedQueryInspectorsDecideIdentically(t *testing.T) {
 		{"container_remove_malformed_query", http.MethodDelete, "/containers/abc?force=%zz", nil, remove.inspect, "", true},
 		{"swarm_update_rotation_denied", http.MethodPost, "/swarm/update?version=11&rotateManagerToken=2", []byte(`{}`), swarm.inspect, "swarm update denied: manager token rotation is not allowed", false},
 		{"plugin_pull_denied_registry", http.MethodPost, "/plugins/pull?remote=evil.example.com/net:latest", nil, plugin.inspect, `plugin pull denied: registry "evil.example.com" is not allowlisted`, false},
-		{"plugin_upgrade_allowed_registry", http.MethodPost, "/plugins/abc/upgrade?remote=ghcr.io/org/net:latest", nil, plugin.inspect, "", false},
+		{"plugin_upgrade_unverified_manifest", http.MethodPost, "/plugins/abc/upgrade?remote=ghcr.io/org/net:latest", nil, plugin.inspect, "plugin upgrade denied: remote plugin manifest cannot be verified", false},
 		{"libpod_secret_custom_driver_denied", http.MethodPost, "/libpod/secrets/create?driver=shell-driver&name=s1", []byte(`"c2VjcmV0"`), libpodSecret.inspect, `libpod secret create denied: driver "shell-driver" is not allowed`, false},
 		{"libpod_container_update_restart_query", http.MethodPost, "/libpod/containers/abc/update?restartPolicy=always", []byte(`{}`), containerUpdate.inspectLibpod, "libpod container update denied: restart policy changes are not allowed (restartpolicy)", false},
 	}
