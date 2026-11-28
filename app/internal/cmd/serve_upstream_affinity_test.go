@@ -24,6 +24,7 @@ func TestServeKeepsPolicyLookupAndForwardingOnSameEndpoint(t *testing.T) {
 	})
 	t.Run("Swarm rollback", func(t *testing.T) {
 		cfg := config.Defaults()
+		cfg.RequestBody.Service.AllowHostNetwork = true
 		checkServeUpstreamAffinity(t, cfg, http.MethodPost, "/services/example",
 			"/services/example/update?version=1&rollback=previous", "{}",
 			`{"ID":"example","Version":{"Index":1},"PreviousSpec":{"TaskTemplate":{"ContainerSpec":{"Image":"alpine"}}}}`)

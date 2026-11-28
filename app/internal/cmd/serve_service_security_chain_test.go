@@ -44,7 +44,10 @@ func (d *serviceChainDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		doc := map[string]any{"ID": "web", "Version": map[string]int{"Index": 1}, "Spec": map[string]any{}}
 		if d.previousTarget != "" {
-			doc["PreviousSpec"] = map[string]any{"TaskTemplate": map[string]any{"Networks": []map[string]string{{"Target": d.previousTarget}}}}
+			doc["PreviousSpec"] = map[string]any{"TaskTemplate": map[string]any{
+				"ContainerSpec": map[string]string{"Image": "example.invalid/app:1"},
+				"Networks":      []map[string]string{{"Target": d.previousTarget}},
+			}}
 		}
 		_ = json.NewEncoder(w).Encode(doc)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/networks/"):
