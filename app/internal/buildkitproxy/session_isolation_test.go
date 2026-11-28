@@ -123,7 +123,7 @@ func TestDaemonSessionIsolation(t *testing.T) {
 
 func TestDaemonSessionNamespaceSecretAndTupleBoundaries(t *testing.T) {
 	registry := NewSessionRegistry()
-	key := SessionKey{"client", "profile"}
+	key := SessionKey{ClientIdentity: "client", Profile: "profile"}
 	if registry.daemonSessionID(key, "session") == NewSessionRegistry().daemonSessionID(key, "session") {
 		t.Fatal("independent registries use a predictable session namespace")
 	}
@@ -132,9 +132,9 @@ func TestDaemonSessionNamespaceSecretAndTupleBoundaries(t *testing.T) {
 		key SessionKey
 		id  string
 	}{
-		{SessionKey{"ab", "c"}, "d"}, {SessionKey{"a", "bc"}, "d"},
-		{SessionKey{"a", "b"}, "cd"}, {SessionKey{"a\x00b", "c"}, "d"},
-		{SessionKey{"a", "b\x00c"}, "d"},
+		{SessionKey{ClientIdentity: "ab", Profile: "c"}, "d"}, {SessionKey{ClientIdentity: "a", Profile: "bc"}, "d"},
+		{SessionKey{ClientIdentity: "a", Profile: "b"}, "cd"}, {SessionKey{ClientIdentity: "a\x00b", Profile: "c"}, "d"},
+		{SessionKey{ClientIdentity: "a", Profile: "b\x00c"}, "d"},
 	} {
 		id := registry.daemonSessionID(tuple.key, tuple.id)
 		if _, ok := canonicalBuildkitSessionID(id); !ok || seen[id] {
@@ -180,5 +180,34 @@ func TestSessionNamespaceExpansionIsBoundedBeforeAdmission(t *testing.T) {
 	b.handleStream(rec, newFramedGRPCRequest(t, "/moby.buildkit.v1.Control/Solve", &control.SolveRequest{Ref: "r", Session: "s"}))
 	if rec.Header().Get("Grpc-Status") != "8" || len(daemon.history) != 0 || b.registry.OwnsRef(b.session.Key, "r") || b.registry.HasAdmittedSolve(b.session.Key, "s") {
 		t.Fatal("oversized session rewrite reached the daemon or published admission")
+	}
+}
+
+func TestBuildkitSessionWorkflowIsScopedToDaemon(t *testing.T) {
+	t.Parallel()
+
+	registry := NewSessionRegistry()
+	primary := SessionKey{ClientIdentity: "client", Profile: "builder"}
+	standby := SessionKey{ClientIdentity: "client", Profile: "builder", UpstreamIndex: 1}
+	const callbackID = "session-one"
+	const ref = "build-one"
+	primarySession := registry.Open(primary, EndpointGRPC, "")
+	t.Cleanup(func() { registry.Close(primarySession.ID) })
+	if result := registry.admitSolve(primarySession, callbackID, ref, nil, 8, 8); result != solveAdmissionSucceeded {
+		t.Fatalf("admit Solve = %v, want success", result)
+	}
+	if !registry.HasAdmittedSolve(primary, callbackID) || !registry.OwnsRef(primary, ref) {
+		t.Fatal("same-endpoint registry lost the admitted solve")
+	}
+	if registry.HasAdmittedSolve(standby, callbackID) || registry.OwnsRef(standby, ref) {
+		t.Fatal("standby endpoint inherited the primary endpoint's solve")
+	}
+	a := captureSessionUpgrade(t, registry, primary, callbackID).Get(sessionUUIDHeader)
+	b := captureSessionUpgrade(t, registry, standby, callbackID).Get(sessionUUIDHeader)
+	if a == "" || b == "" || a == b {
+		t.Fatalf("daemon callback session IDs = %q and %q, want different", a, b)
+	}
+	if daemonBuildRef(primary, ref) == daemonBuildRef(standby, ref) {
+		t.Fatal("configured endpoints received the same daemon build ref")
 	}
 }
