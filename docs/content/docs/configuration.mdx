@@ -1750,7 +1750,9 @@ Every request also carries trace correlation fields. If a caller sends a valid W
 Audit logs use a separate sink from the access logger:
 
 - `log.audit.format`: currently only `json` is accepted.
-- `log.audit.output`: same sink options as the main logger (`stderr`, `stdout`, or `file:/absolute/path`).
+- `log.audit.output`: same sink options as the main logger (`stderr`, `stdout`, or a local file path).
+
+Sockguard creates log files with mode `0600`. Startup rejects an existing regular file if its mode grants permissions to the group or other users. Configure any service or rotation job that pre-creates `log.output` or `log.audit.output` files to use mode `0600` and the Sockguard user's ownership.
 
 File sinks (`log.output` and `log.audit.output` set to a path) buffer in memory and survive transient write errors such as a full disk. Unwritten bytes stay in a bounded 4 MiB pending buffer and are retried on the next flush, so records land once and in order after storage recovers. If the buffer fills during a long outage, new records are refused whole and counted. Sockguard prints a rate-limited line (at most one a minute) to stderr, independent of the failing sink, when a write fails and when it recovers. Audit events that never reach the sink are counted separately from queue drops (`AuditLogger.LostEvents`), and a failed final flush at shutdown is reported by the close error with the number of bytes lost.
 
@@ -2119,7 +2121,7 @@ never flagged.
 | `SOCKGUARD_LOG_ACCESS_LOG`                     | `log.access_log`                      | `true`                          | Emit one structured access-log line per request with method, path, decision, latency, and trace fields.     |
 | `SOCKGUARD_LOG_AUDIT_ENABLED`                  | `log.audit.enabled`                   | `false`                         | Emit dedicated audit events with stable schema, separate from the operational log.                           |
 | `SOCKGUARD_LOG_AUDIT_FORMAT`                   | `log.audit.format`                    | `json`                          | Audit event format. JSON is required for SIEM ingestion; `text` exists for local debug only.                 |
-| `SOCKGUARD_LOG_AUDIT_OUTPUT`                   | `log.audit.output`                    | `stderr`                        | Audit sink: `stderr`, `stdout`, or a file path. File paths must already exist with writable permissions.    |
+| `SOCKGUARD_LOG_AUDIT_OUTPUT`                   | `log.audit.output`                    | `stderr`                        | Audit sink: `stderr`, `stdout`, or a local file path. Existing regular files must be owner-only.           |
 
 ### Health and observability
 

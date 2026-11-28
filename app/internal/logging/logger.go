@@ -75,15 +75,20 @@ func outputWriter(output string) (io.Writer, io.Closer, error) {
 	case "stdout":
 		return os.Stdout, nil, nil
 	default:
-		// 0o600: audit logs routinely carry client IPs, user agents,
-		// request paths with query strings, and the specific deny
-		// reason a policy emitted. Locking them down to owner-only
-		// read/write matches how the Chainguard base image runs as
-		// a single identity and keeps log-scrape sidecars from
-		// grabbing request metadata they weren't granted access to.
+		// The creation mode only protects new files. Check the opened file
+		// before buffering any request or audit metadata for writing.
 		f, err := os.OpenFile(normalized, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G304 -- arbitrary local output paths are an explicit configuration feature and normalizeOutput rejects unsafe values.
 		if err != nil {
 			return nil, nil, fmt.Errorf("open log output %q: %w", normalized, err)
+		}
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return nil, nil, fmt.Errorf("stat log output %q: %w", normalized, err)
+		}
+		if mode := info.Mode(); mode.IsRegular() && mode.Perm()&0o077 != 0 {
+			_ = f.Close()
+			return nil, nil, fmt.Errorf("log output %q has permissions %04o; use an owner-only file (0600)", normalized, mode.Perm())
 		}
 		w := newBufferedFileWriter(f, logBufferSize, logFlushInterval)
 		return w, w, nil
