@@ -1,0 +1,79 @@
+package filter
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+)
+
+func TestStoredServiceMountPolicy(t *testing.T) {
+	const (
+		known = `{"TaskTemplate":{"ContainerSpec":{"Mounts":[{"Type":"bind","Source":"/srv/approved"}]},"Resources":{"Limits":{"NanoCPUs":1}}}}`
+		other = `{"TaskTemplate":{"ContainerSpec":{"Mounts":[{"Type":"bind","Source":"/srv/unlisted"}]},"Resources":{"Limits":{"NanoCPUs":1}}}}`
+	)
+	for _, tc := range []struct {
+		name, target, body, current, previous string
+		rollout                               string
+		status, lookups                       int
+	}{
+		{"manual allowed", "?version=7&rollback=previous", `{}`, other, known, "", http.StatusNoContent, 1},
+		{"manual policy denial", "?version=7&rollback=previous", `{}`, known, other, "", http.StatusForbidden, 1},
+		{"automatic allowed", "?version=7", `{"UpdateConfig":{"FailureAction":"rollback"},"TaskTemplate":{"Resources":{"Limits":{"NanoCPUs":1}}}}`, known, other, "", http.StatusNoContent, 1},
+		{"automatic policy denial", "?version=7", `{"UpdateConfig":{"FailureAction":"rollback"}}`, other, known, "", http.StatusForbidden, 1},
+		{"warn continues", "?version=7&rollback=previous", `{}`, known, other, "warn", http.StatusNoContent, 1},
+		{"audit continues", "?version=7&rollback=previous", `{}`, known, other, "audit", http.StatusNoContent, 1},
+		{"unavailable in audit", "?version=7&rollback=previous", `{}`, known, `{}`, "audit", http.StatusBadGateway, 1},
+		{"no rollback target", "?version=7&rollback=previous", `{}`, known, `null`, "", http.StatusConflict, 1},
+		{"missing version", "?rollback=previous", `{}`, known, known, "", http.StatusBadRequest, 0},
+		{"stale version", "?version=6&rollback=previous", `{}`, known, known, "", http.StatusConflict, 1},
+		{"ordinary update", "?version=7", `{"TaskTemplate":{"Resources":{"Limits":{"NanoCPUs":1}}}}`, other, other, "", http.StatusNoContent, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lookups := 0
+			inspector := NewDockerServiceInspectorWithRoundTripper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				lookups++
+				if r.Method != http.MethodGet || r.URL.Path != "/services/example" {
+					t.Errorf("inspect request = %s %s", r.Method, r.URL.Path)
+				}
+				doc := fmt.Sprintf(`{"Version":{"Index":7},"Spec":%s,"PreviousSpec":%s}`, tc.current, tc.previous)
+				return dockerInspectResponse(http.StatusOK, doc), nil
+			}))
+			h := ResourceLimitGuardWithOptions(testLogger(), ResourceLimitGuardOptions{
+				PolicyConfig: PolicyConfig{
+					DenyResponseVerbosity: DenyResponseVerbosityVerbose,
+					Service:               ServiceOptions{AllowedBindMounts: []string{"/srv/approved"}, RequireCPULimit: true, NetworkExposure: NetworkExposureOptions{DenyPublishedPorts: true}},
+				},
+				InspectService:           inspector,
+				CheckStoredServiceMounts: true,
+			})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.RawQuery != strings.TrimPrefix(tc.target, "?") {
+					t.Errorf("forwarded query = %q", r.URL.RawQuery)
+				}
+				body, err := io.ReadAll(r.Body)
+				if err != nil || string(body) != tc.body {
+					t.Errorf("forwarded body = %q, error = %v", body, err)
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			req := httptest.NewRequest(http.MethodPost, "/services/example/update"+tc.target, strings.NewReader(tc.body))
+			meta := &logging.RequestMeta{RolloutMode: tc.rollout}
+			req = req.WithContext(logging.WithMeta(req.Context(), meta))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.status || lookups != tc.lookups {
+				t.Fatalf("status/queries = %d/%d, want %d/%d (body %q)", rec.Code, lookups, tc.status, tc.lookups, rec.Body.String())
+			}
+			if strings.Contains(rec.Body.String(), "/srv/") || strings.Contains(meta.Reason, "/srv/") {
+				t.Error("stored mount source exposed in denial diagnostics")
+			}
+			if tc.status == http.StatusNoContent && tc.rollout != "" && meta.Decision != logging.DecisionWouldDeny {
+				t.Errorf("decision = %q, want would-deny", meta.Decision)
+			}
+		})
+	}
+}
