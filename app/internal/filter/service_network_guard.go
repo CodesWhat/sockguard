@@ -83,7 +83,11 @@ type serviceNetworkTargets struct {
 	TaskTemplate struct {
 		Networks []serviceNetwork `json:"Networks"`
 	} `json:"TaskTemplate"`
-	Networks     []serviceNetwork `json:"Networks"`
+	Networks []serviceNetwork `json:"Networks"`
+	serviceUpdateIntent
+}
+
+type serviceUpdateIntent struct {
 	UpdateConfig *struct {
 		FailureAction string `json:"FailureAction"`
 	} `json:"UpdateConfig"`
@@ -92,7 +96,7 @@ type serviceNetworkTargets struct {
 // failureActionIsRollback reports whether the body asks for the daemon's
 // automatic rollback, which reactivates the service's current (pre-update)
 // spec when the update fails.
-func (req serviceNetworkTargets) failureActionIsRollback() bool {
+func (req serviceUpdateIntent) failureActionIsRollback() bool {
 	return req.UpdateConfig != nil && strings.EqualFold(strings.TrimSpace(req.UpdateConfig.FailureAction), "rollback")
 }
 
