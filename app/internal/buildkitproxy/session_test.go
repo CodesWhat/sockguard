@@ -696,3 +696,25 @@ func TestSessionRegistryAdmitSolveNoUploadIDsLeavesUploadKeysNil(t *testing.T) {
 		t.Fatalf("uploadKeys = %v after a Solve with no upload ids, want nil (never allocated)", reg.uploadKeys)
 	}
 }
+
+func TestUploadBudgetSpansConfiguredUpstreams(t *testing.T) {
+	reg := NewSessionRegistry()
+	primaryKey := SessionKey{ClientIdentity: "client", Profile: "profile"}
+	standbyKey := SessionKey{ClientIdentity: "client", Profile: "profile", UpstreamIndex: 1}
+	primary := reg.Open(primaryKey, EndpointGRPC, "")
+	standby := reg.Open(standbyKey, EndpointGRPC, "")
+	t.Cleanup(func() { reg.Close(primary.ID); reg.Close(standby.ID) })
+
+	if got := reg.admitSolve(primary, testBuildkitSessionID, "primary", []string{"first"}, 0, 1); got != solveAdmissionSucceeded {
+		t.Fatalf("first admission = %v", got)
+	}
+	if got := reg.admitSolve(standby, testBuildkitSessionID, "standby", []string{"second"}, 0, 1); got != solveAdmissionUploadLimitExceeded {
+		t.Fatalf("second admission = %v, want shared budget exhaustion", got)
+	}
+	if !reg.ConsumeUploadKey(primaryKey, testBuildkitSessionID, "first") {
+		t.Fatal("primary upload was unavailable")
+	}
+	if got := reg.admitSolve(standby, testBuildkitSessionID, "standby", []string{"second"}, 0, 1); got != solveAdmissionSucceeded {
+		t.Fatalf("admission after capacity released = %v", got)
+	}
+}

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Check stored Swarm service rollback mounts against exact host path grants. Keep the stored policy lookup and forwarding on the same upstream endpoint, including when upstream health changes. BuildKit admission limits still apply across endpoints.
 - Require exact canonical host mount source grants for new container, local-volume, Podman pod, Swarm service, and Docker plugin requests. List each trusted source explicitly and audit previously admitted host-backed resources before allowing untrusted clients. Docker plugin settings now require an explicit `.source`, `.path`, or `.value` field. Enforce mode denies remote plugin pull and upgrade. Local volume driver mounts accept only supported source formats and mount options.
 
 ## [3.0.0-rc.10] - 2026-11-27
