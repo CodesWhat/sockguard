@@ -48,6 +48,7 @@ func NewWithTransport(rt http.RoundTripper, logger *slog.Logger, opts Options) *
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = "http"
 			pr.Out.URL.Host = "docker"
+			pr.Out.Host = pr.Out.URL.Host
 			// Every request the read-side filters act on passes through here
 			// exactly once, and this is the last point before the wire, so the
 			// conditional headers are dropped once rather than at each of the
