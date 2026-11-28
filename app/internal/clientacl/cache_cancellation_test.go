@@ -60,12 +60,12 @@ func TestClientCacheWaiterCancellationPreservesSharedLookup(t *testing.T) {
 				workers.Go(func() {
 					cache.mu.Lock()
 					close(joining)
-					client, found, err := cache.resolveAndStoreLocked(ctx, addr)
+					client, found, err := cache.resolveAndStoreLocked(ctx, clientCacheKey{addr: addr})
 					done <- result{client, found, err}
 				})
 				<-joining
 				cache.mu.Lock()
-				_, inFlight := cache.inFlight[addr]
+				_, inFlight := cache.inFlight[clientCacheKey{addr: addr}]
 				cache.mu.Unlock()
 				if !inFlight {
 					t.Fatal("joining waiter removed the shared lookup")
