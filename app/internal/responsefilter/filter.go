@@ -301,6 +301,18 @@ func (f *Filter) modifyContainerInspect(resp *http.Response) error {
 		if err := redactNestedValueIfPresent(payload, "Config", "Secrets", []any{}); err != nil {
 			return rejectResponse(err)
 		}
+		if err := redactOptionMap(payload, "HostConfig", "LogConfig", "Config"); err != nil {
+			return rejectResponse(err)
+		}
+	}
+	if f.redactsVolumes() {
+		hostConfig, _, err := nestedMapValue(payload, "HostConfig")
+		if err != nil {
+			return rejectResponse(err)
+		}
+		if err := redactMountDriverOptions(hostConfig); err != nil {
+			return rejectResponse(err)
+		}
 	}
 	if f.opts.RedactMountPaths {
 		// Docker and Podman both expose the host-side files bind-mounted over
@@ -568,23 +580,15 @@ func (f *Filter) redactVolume(volume map[string]any) error {
 	if f.opts.RedactMountPaths {
 		redactStringField(volume, "Mountpoint")
 	}
-	return redactVolumeDriverOptions(volume)
+	return redactOptionMap(volume, "Options")
 }
 
-// redactVolumeDriverOptions blanks the values of a volume's driver Options
-// map and keeps the keys. The local driver's options carry host paths
-// (device) and, for CIFS and NFS volumes, credentials (o). Clients decode the
-// map as map[string]string, so the string placeholder decodes cleanly and the
-// UI still shows which options are set. A missing or null Options is left
-// alone; any other shape is rejected so an unexpected body fails closed.
-func redactVolumeDriverOptions(volume map[string]any) error {
-	value, ok := volume["Options"]
-	if !ok || value == nil {
-		return nil
-	}
-	options, ok := value.(map[string]any)
-	if !ok {
-		return fmt.Errorf("volume Options has unexpected type %T", value)
+// redactOptionMap masks every value while keeping the option keys and a
+// string value type. A missing or null object is preserved.
+func redactOptionMap(payload map[string]any, path ...string) error {
+	options, found, err := nestedMapValue(payload, path...)
+	if err != nil || !found {
+		return err
 	}
 	for key := range options {
 		options[key] = redactedValue
@@ -1174,12 +1178,15 @@ func streamArrayResponse(resp *http.Response, mutate func(map[string]any) error,
 	return nil
 }
 
-// redactContainerSpec applies env/mount/secret-config redactions to a swarm
-// ContainerSpec. Both /services and /tasks responses surface the same shape
-// under different parent keys, so they share this helper.
+// redactContainerSpec applies redactions common to Swarm container specs.
 func (f *Filter) redactContainerSpec(containerSpec map[string]any) error {
 	if f.opts.RedactContainerEnv {
 		redactArrayField(containerSpec, "Env")
+	}
+	if f.redactsVolumes() {
+		if err := redactMountDriverOptions(containerSpec); err != nil {
+			return err
+		}
 	}
 	if f.opts.RedactMountPaths {
 		if err := redactMountObjects(containerSpec, "Mounts"); err != nil {
@@ -1197,19 +1204,28 @@ func (f *Filter) redactContainerSpec(containerSpec map[string]any) error {
 	return nil
 }
 
+func (f *Filter) redactSwarmTaskSpec(taskSpec map[string]any) error {
+	if f.opts.RedactSensitiveData {
+		if err := redactOptionMap(taskSpec, "LogDriver", "Options"); err != nil {
+			return err
+		}
+	}
+	containerSpec, found, err := nestedMapValue(taskSpec, "ContainerSpec")
+	if err != nil || !found {
+		return err
+	}
+	return f.redactContainerSpec(containerSpec)
+}
+
 func (f *Filter) redactServicePayload(payload map[string]any) error {
-	// A service inspect surfaces both the active Spec and the PreviousSpec (the
-	// spec before the most recent update). Both carry the same ContainerSpec
-	// shape (env, mount sources, secret/config references), so PreviousSpec must
-	// be redacted too — otherwise an update leaves the prior secrets/host paths
-	// readable under PreviousSpec.
+	// PreviousSpec keeps the task template from before the last update.
 	for _, specKey := range []string{"Spec", "PreviousSpec"} {
-		containerSpec, found, err := nestedMapValue(payload, specKey, "TaskTemplate", "ContainerSpec")
+		taskSpec, found, err := nestedMapValue(payload, specKey, "TaskTemplate")
 		if err != nil {
 			return err
 		}
 		if found {
-			if err := f.redactContainerSpec(containerSpec); err != nil {
+			if err := f.redactSwarmTaskSpec(taskSpec); err != nil {
 				return err
 			}
 		}
@@ -1223,12 +1239,12 @@ func (f *Filter) redactServicePayload(payload map[string]any) error {
 }
 
 func (f *Filter) redactTaskPayload(payload map[string]any) error {
-	containerSpec, found, err := nestedMapValue(payload, "Spec", "ContainerSpec")
+	taskSpec, found, err := nestedMapValue(payload, "Spec")
 	if err != nil {
 		return err
 	}
 	if found {
-		if err := f.redactContainerSpec(containerSpec); err != nil {
+		if err := f.redactSwarmTaskSpec(taskSpec); err != nil {
 			return err
 		}
 	}
@@ -1895,6 +1911,12 @@ func redactNestedValueIfPresent(payload map[string]any, objectKey, fieldKey stri
 		object[fieldKey] = replacement
 	}
 	return nil
+}
+
+func redactMountDriverOptions(payload map[string]any) error {
+	return mapObjectArray(payload, "Mounts", func(mount map[string]any) error {
+		return redactOptionMap(mount, "VolumeOptions", "DriverConfig", "Options")
+	})
 }
 
 func redactMountObjects(payload map[string]any, field string) error {

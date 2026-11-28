@@ -66,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Mask configured volume and logging driver option values in Docker container and Swarm workload responses while preserving driver names and option keys.
 - Require the sensitive-read acknowledgement for policies that permit Podman volume export, artifact extraction, or systemd unit generation.
 - Use the daemon HTTP authority for ordinary requests so forwarding agrees with metadata checks and upgrades.
 - Recheck unresolved client identities on the next request so container-label ACLs apply as soon as the upstream resolves the caller.
