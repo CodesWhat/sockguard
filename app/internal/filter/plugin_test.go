@@ -867,9 +867,9 @@ func TestPluginPolicyInspectUpgradeNoRemote(t *testing.T) {
 	// Privileges: network=host → denied.
 	req := httptest.NewRequest(http.MethodPost, "/plugins/acme/upgrade", bytes.NewBufferString(`[{"Name":"network","Value":["host"]}]`))
 
-	reason, err := policy.inspectPluginUpgrade(nil, req)
+	reason, err := policy.inspect(nil, req, "/plugins/acme/upgrade")
 	if err != nil {
-		t.Fatalf("inspectPluginUpgrade() error = %v", err)
+		t.Fatalf("inspect() error = %v", err)
 	}
 	if reason == "" {
 		t.Fatal("expected denial for host network privilege without remote")
@@ -882,9 +882,9 @@ func TestPluginPolicyInspectUpgradeDeniedRemote(t *testing.T) {
 		AllowedRegistries: []string{"myregistry.example.com"},
 	})
 	req := httptest.NewRequest(http.MethodPost, "/plugins/acme/upgrade?remote=badregistry.io/plugin:latest", nil)
-	reason, err := policy.inspectPluginUpgrade(nil, req)
+	reason, err := policy.inspect(nil, req, "/plugins/acme/upgrade")
 	if err != nil {
-		t.Fatalf("inspectPluginUpgrade() error = %v", err)
+		t.Fatalf("inspect() error = %v", err)
 	}
 	if reason == "" {
 		t.Fatal("expected denial for unapproved remote registry")
@@ -1272,5 +1272,16 @@ func TestPluginPolicyInspectCreateEmptyBodyReturnsEmpty(t *testing.T) {
 	}
 	if reason != "" {
 		t.Fatalf("reason = %q, want empty", reason)
+	}
+}
+
+func TestRemotePluginAdmissionRequiresVerifiedManifest(t *testing.T) {
+	policy := newPluginPolicy(PluginOptions{AllowAllRegistries: true})
+	for _, path := range []string{"/plugins/pull", "/plugins/example/upgrade"} {
+		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader("[]"))
+		reason, err := policy.inspect(testLogger(), request, path)
+		if err != nil || reason == "" {
+			t.Fatalf("%s: denial = %q, error = %v", path, reason, err)
+		}
 	}
 }

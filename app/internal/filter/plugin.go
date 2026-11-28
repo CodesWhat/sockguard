@@ -126,9 +126,9 @@ func (p pluginPolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPa
 
 	switch {
 	case normalizedPath == "/plugins/pull":
-		return p.inspectPluginPull(logger, r)
+		return p.inspectRemotePlugin(logger, r, "plugin pull")
 	case isPluginUpgradePath(normalizedPath):
-		return p.inspectPluginUpgrade(logger, r)
+		return p.inspectRemotePlugin(logger, r, "plugin upgrade")
 	case isPluginSetPath(normalizedPath):
 		return p.inspectPluginSet(logger, r)
 	case normalizedPath == "/plugins/create":
@@ -138,26 +138,19 @@ func (p pluginPolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPa
 	}
 }
 
-func (p pluginPolicy) inspectPluginPull(logger *slog.Logger, r *http.Request) (string, error) {
+func (p pluginPolicy) inspectRemotePlugin(logger *slog.Logger, r *http.Request, subject string) (string, error) {
 	query := logging.RequestQuery(r)
 	if remote := strings.TrimSpace(query.Get("remote")); remote != "" {
-		if denyReason := p.imagePolicy.denyReasonForReference(remote, "plugin pull"); denyReason != "" {
+		if denyReason := p.imagePolicy.denyReasonForReference(remote, subject); denyReason != "" {
 			return denyReason, nil
 		}
 	}
-
-	return p.inspectPrivileges(logger, r, "plugin pull")
-}
-
-func (p pluginPolicy) inspectPluginUpgrade(logger *slog.Logger, r *http.Request) (string, error) {
-	query := logging.RequestQuery(r)
-	if remote := strings.TrimSpace(query.Get("remote")); remote != "" {
-		if denyReason := p.imagePolicy.denyReasonForReference(remote, "plugin upgrade"); denyReason != "" {
-			return denyReason, nil
-		}
+	if reason, err := p.inspectPrivileges(logger, r, subject); reason != "" || err != nil {
+		return reason, err
 	}
-
-	return p.inspectPrivileges(logger, r, "plugin upgrade")
+	// The body contains the caller's requested privileges, not the remote
+	// manifest. It cannot authorize the daemon's eventual mount configuration.
+	return subject + " denied: remote plugin manifest cannot be verified", nil
 }
 
 func (p pluginPolicy) inspectPrivileges(logger *slog.Logger, r *http.Request, subject string) (string, error) {

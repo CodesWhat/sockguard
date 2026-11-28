@@ -167,7 +167,7 @@ func (p libpodContainerCreatePolicy) denyOverlayVolumeReason(volumes []libpodOve
 // "volume-opt=o=bind" and "volume-opt=device=/etc" bind the host's /etc into
 // the new volume. An option Podman can't split is an error on its side and is
 // left to it.
-func denyNamedVolumeDriverOptionsReason(options []string, allowedBindMounts []string) string {
+func denyNamedVolumeDriverOptionsReason(options []string, allowedBindMounts []string, subject string) string {
 	var driverOpts map[string]string
 	for _, option := range options {
 		if !strings.HasPrefix(option, "volume-opt") {
@@ -186,7 +186,7 @@ func denyNamedVolumeDriverOptionsReason(options []string, allowedBindMounts []st
 	if len(driverOpts) == 0 {
 		return ""
 	}
-	return denyLocalVolumeBindDeviceReason("", driverOpts, allowedBindMounts, "libpod container create")
+	return denyLocalVolumeBindDeviceReason("", driverOpts, allowedBindMounts, subject)
 }
 
 // denyNamedVolumeOverlayReason holds every upper and work directory a volumes
@@ -204,7 +204,7 @@ func (p libpodContainerCreatePolicy) denyNamedVolumeOverlayReason(volumes []libp
 		if denyReason := denyOverlayDirOptionsReason(volume.Options, p.allowedBindMounts, "libpod container create"); denyReason != "" {
 			return denyReason
 		}
-		if denyReason := denyNamedVolumeDriverOptionsReason(volume.Options, p.allowedBindMounts); denyReason != "" {
+		if denyReason := denyNamedVolumeDriverOptionsReason(volume.Options, p.allowedBindMounts, "libpod container create"); denyReason != "" {
 			return denyReason
 		}
 	}

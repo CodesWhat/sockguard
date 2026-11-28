@@ -3767,3 +3767,23 @@ func TestRejectDuplicateCaseVariantJSONValueMatchesByteForm(t *testing.T) {
 		})
 	}
 }
+
+func TestCompatNamedVolumeOptionsShareTheVolumePolicy(t *testing.T) {
+	policy := newContainerCreatePolicy(ContainerCreateOptions{})
+	for _, tt := range []struct {
+		name    string
+		options string
+		deny    bool
+	}{
+		{"ordinary named volume", "ro", false},
+		{"size option", "volume-opt=size=10g", false},
+		{"unmodeled filesystem", "volume-opt=type=unknown-fixture-filesystem", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reason := policy.denyBindSpecReason("project:/data:" + tt.options)
+			if denied := reason != ""; denied != tt.deny {
+				t.Fatalf("denied = %t, want %t (reason %q)", denied, tt.deny, reason)
+			}
+		})
+	}
+}

@@ -68,7 +68,7 @@ func TestDenyNamedVolumeDriverOptionsReason(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := denyNamedVolumeDriverOptionsReason(tt.options, tt.allowed)
+			got := denyNamedVolumeDriverOptionsReason(tt.options, tt.allowed, "libpod container create")
 			if (got != "") != tt.denied {
 				t.Errorf("denyNamedVolumeDriverOptionsReason(%q) = %q, denied want %v", tt.options, got, tt.denied)
 			}
