@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/testhelp"
+	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
 )
 
 func mustAddr(t *testing.T, s string) netip.Addr {
@@ -294,24 +295,27 @@ func TestClientCacheDoesNotCacheErrors(t *testing.T) {
 	}
 }
 
-func TestClientCacheCachesNotFound(t *testing.T) {
-	var calls atomic.Int32
+func TestClientCacheRechecksAnUnresolvedIdentity(t *testing.T) {
+	calls := 0
 	resolver := func(_ context.Context, _ netip.Addr) (resolvedClient, bool, error) {
-		calls.Add(1)
-		return resolvedClient{}, false, nil
+		calls++
+		if calls == 1 {
+			return resolvedClient{}, false, nil
+		}
+		return resolvedClient{ID: "newly-resolved"}, true, nil
 	}
-
-	cache := newClientCache(10*time.Second, 4, time.Now, resolver)
-	ip := mustAddr(t, "10.0.0.99")
-
-	if _, found, err := cache.Lookup(context.Background(), ip); err != nil || found {
-		t.Fatalf("first lookup = (%v, found=%v), want (nil, found=false)", err, found)
+	now := time.Unix(1_700_000_000, 0)
+	cache := newClientCache(10*time.Second, 4, func() time.Time { return now }, resolver)
+	addr := mustAddr(t, "10.0.0.99")
+	if _, found, err := cache.Lookup(t.Context(), addr); err != nil || found {
+		t.Fatalf("first lookup: found=%v, err=%v", found, err)
 	}
-	if _, found, err := cache.Lookup(context.Background(), ip); err != nil || found {
-		t.Fatalf("second lookup = (%v, found=%v), want (nil, found=false)", err, found)
+	client, found, err := cache.Lookup(t.Context(), addr)
+	if err != nil || !found || client.ID != "newly-resolved" {
+		t.Fatalf("second lookup: id=%q, found=%v, err=%v", client.ID, found, err)
 	}
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("resolver calls for cached not-found = %d, want 1", got)
+	if _, found, err := cache.Lookup(t.Context(), addr); err != nil || !found || calls != 2 {
+		t.Fatalf("cached positive lookup: found=%v, err=%v, resolver calls=%d", found, err, calls)
 	}
 }
 
@@ -455,7 +459,7 @@ func fakeDockerClient(t *testing.T, handler http.Handler) *http.Client {
 func seedCacheEntry(c *clientCache, addr netip.Addr, client resolvedClient, at time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.storeLocked(addr, client, true, at)
+	c.storeLocked(clientCacheKey{addr: addr}, client, at)
 }
 
 // TestClientCacheVerifiesCachedAddressOwnership pins the cache hit-path
@@ -738,7 +742,7 @@ func TestStoreLocked_DrainScansPastFirstFreshEntry(t *testing.T) {
 	seedCacheEntry(cache, d, resolvedClient{ID: "d"}, baseNow.Add(ttl+time.Millisecond))
 
 	cache.mu.Lock()
-	_, bStillPresent := cache.entries[b]
+	_, bStillPresent := cache.entries[clientCacheKey{addr: b}]
 	n := len(cache.entries)
 	cache.mu.Unlock()
 
@@ -782,7 +786,7 @@ func TestStoreLocked_DrainRemovesEntryExactlyAtTTLBoundary(t *testing.T) {
 	seedCacheEntry(cache, d, resolvedClient{ID: "d"}, baseNow.Add(ttl))
 
 	cache.mu.Lock()
-	_, bStillPresent := cache.entries[b]
+	_, bStillPresent := cache.entries[clientCacheKey{addr: b}]
 	n := len(cache.entries)
 	cache.mu.Unlock()
 
@@ -810,5 +814,58 @@ func TestStoreLocked_ZeroMaxSizeSkipsEmptyEvictionLoop(t *testing.T) {
 
 	if _, _, err := cache.Lookup(context.Background(), mustAddr(t, "10.0.4.1")); err != nil {
 		t.Fatalf("Lookup() with maxSize=0 must not fail: %v", err)
+	}
+}
+
+func TestClientCacheScopesMetadataAndPendingResolutionToEndpoint(t *testing.T) {
+	t.Parallel()
+
+	resolver, err := upstream.New([]upstream.Endpoint{{Name: "primary"}, {Name: "standby"}}, upstream.Options{
+		Interval: -1,
+		Probe: func(_ context.Context, ep upstream.Endpoint) error {
+			if ep.Name == "primary" {
+				return errors.New("test marks primary inactive")
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := resolver.PinRequest(t.Context())
+	if err := resolver.CheckReachable(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	second := resolver.PinRequest(t.Context())
+	started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	addr := mustAddr(t, "192.0.2.1")
+	cache := newClientCache(time.Minute, 8, time.Now, func(ctx context.Context, _ netip.Addr) (resolvedClient, bool, error) {
+		if upstream.PinnedEndpoint(ctx) == upstream.PinnedEndpoint(first) {
+			close(started)
+			<-release
+			return resolvedClient{ID: "primary"}, true, nil
+		}
+		return resolvedClient{ID: "standby"}, true, nil
+	})
+	go func() {
+		defer close(done)
+		got, found, err := cache.Lookup(first, addr)
+		if got.ID != "primary" || !found || err != nil {
+			t.Errorf("primary lookup = %q, found=%v, err=%v", got.ID, found, err)
+		}
+	}()
+	t.Cleanup(func() {
+		close(release)
+		<-done
+	})
+	<-started
+
+	ctx, cancel := context.WithTimeout(second, time.Second)
+	defer cancel()
+	for range 2 {
+		got, found, err := cache.Lookup(ctx, addr)
+		if got.ID != "standby" || !found || err != nil {
+			t.Fatalf("standby lookup = %q, found=%v, err=%v", got.ID, found, err)
+		}
 	}
 }

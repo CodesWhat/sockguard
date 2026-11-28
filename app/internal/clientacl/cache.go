@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
 )
 
 // Each inbound request from an allowed CIDR used to fire one upstream
@@ -15,7 +17,7 @@ import (
 // load for normal traffic. The cache below coalesces those lookups via
 // singleflight (concurrent callers share one in-flight request) and
 // short-term TTL caching (repeated callers within the window share the
-// last result). Both knobs are kept small so dynamic IP reassignment
+// last resolved identity). Both knobs are kept small so dynamic IP reassignment
 // still works — the goal is to flatten amplification, not to memoize
 // forever.
 const (
@@ -25,12 +27,16 @@ const (
 
 type clientCacheEntry struct {
 	client resolvedClient
-	found  bool
 	at     time.Time
 }
 
+type clientCacheKey struct {
+	endpoint upstream.EndpointIdentity
+	addr     netip.Addr
+}
+
 type clientCacheNode struct {
-	addr  netip.Addr
+	key   clientCacheKey
 	entry clientCacheEntry
 }
 
@@ -52,7 +58,7 @@ type clientCache struct {
 	// nil when label ACLs are disabled.
 	augment func(resolvedClient) resolvedClient
 	// verifyLive re-checks a cached client against current daemon state before
-	// trusting a found=true cache HIT. It asks whether that container ID still
+	// trusting a cache hit. It asks whether that container ID still
 	// holds this very address — existence alone is not enough. Docker releases
 	// a container's IP back to IPAM the moment it stops, while the stopped
 	// container stays inspectable, so an existence-only check would still let
@@ -71,9 +77,9 @@ type clientCache struct {
 	verifyLive func(ctx context.Context, id string, addr netip.Addr) bool
 
 	mu       sync.Mutex
-	entries  map[netip.Addr]*list.Element // value: *clientCacheNode
+	entries  map[clientCacheKey]*list.Element // value: *clientCacheNode
 	order    *list.List
-	inFlight map[netip.Addr]*clientLookup
+	inFlight map[clientCacheKey]*clientLookup
 }
 
 func newClientCache(
@@ -87,17 +93,16 @@ func newClientCache(
 		maxSize:  maxSize,
 		now:      now,
 		resolve:  resolve,
-		entries:  make(map[netip.Addr]*list.Element),
+		entries:  make(map[clientCacheKey]*list.Element),
 		order:    list.New(),
-		inFlight: make(map[netip.Addr]*clientLookup),
+		inFlight: make(map[clientCacheKey]*clientLookup),
 	}
 }
 
 // Lookup returns the resolvedClient for addr, using cached state when fresh
 // and verifyLive-confirmed (see clientCache.verifyLive), and coalescing
-// concurrent misses into one upstream call. Errors are never cached — a
-// transient upstream blip should recover on the next caller instead of being
-// pinned to a stale failure verdict.
+// concurrent misses into one upstream call. Unresolved identities and errors
+// are never cached so the next request can see newly applied labels.
 //
 // Cache hits do NOT promote the entry to the LRU front: the hit-path
 // critical section is map-lookup + two scalar reads, no list write.
@@ -108,19 +113,20 @@ func newClientCache(
 // only degrade the eviction order under sustained pressure — a
 // trade we accept given the small (256/1024) cap.
 func (c *clientCache) Lookup(ctx context.Context, addr netip.Addr) (resolvedClient, bool, error) {
+	key := clientCacheKey{endpoint: upstream.PinnedEndpoint(ctx), addr: addr}
 	for {
 		now := c.now()
 
 		c.mu.Lock()
-		if elem, ok := c.entries[addr]; ok {
+		if elem, ok := c.entries[key]; ok {
 			node := elem.Value.(*clientCacheNode)
 			if now.Sub(node.entry.at) < c.ttl {
 				entry := node.entry
 				c.mu.Unlock()
-				// Re-verify a found=true hit against current daemon state before
+				// Re-verify a cached identity against current daemon state before
 				// trusting it — see the verifyLive doc comment on clientCache.
-				if !entry.found || c.verifyLive == nil || c.verifyLive(ctx, entry.client.ID, addr) {
-					return entry.client, entry.found, nil
+				if c.verifyLive == nil || c.verifyLive(ctx, entry.client.ID, addr) {
+					return entry.client, true, nil
 				}
 
 				// The cached container no longer answers at addr — it was removed,
@@ -129,30 +135,30 @@ func (c *clientCache) Lookup(ctx context.Context, addr netip.Addr) (resolvedClie
 				// the stale entry only if another caller has not refreshed it while
 				// verification was in progress.
 				c.mu.Lock()
-				current, exists := c.entries[addr]
+				current, exists := c.entries[key]
 				if !exists {
-					return c.resolveAndStoreLocked(ctx, addr)
+					return c.resolveAndStoreLocked(ctx, key)
 				}
 				currentEntry := current.Value.(*clientCacheNode).entry
-				if current != elem || currentEntry.at != entry.at || currentEntry.client.ID != entry.client.ID || currentEntry.found != entry.found {
+				if current != elem || currentEntry.at != entry.at || currentEntry.client.ID != entry.client.ID {
 					c.mu.Unlock()
 					continue
 				}
-				delete(c.entries, addr)
+				delete(c.entries, key)
 				c.order.Remove(current)
-				return c.resolveAndStoreLocked(ctx, addr)
+				return c.resolveAndStoreLocked(ctx, key)
 			}
 		}
 
-		return c.resolveAndStoreLocked(ctx, addr)
+		return c.resolveAndStoreLocked(ctx, key)
 	}
 }
 
-// resolveAndStoreLocked joins or creates the in-flight lookup for addr. The
-// caller must hold c.mu so the cache miss and in-flight registration are one
+// resolveAndStoreLocked joins or creates the in-flight lookup for the client
+// and endpoint. The caller must hold c.mu so miss detection and registration are one
 // atomic decision; the helper always releases the lock before returning.
-func (c *clientCache) resolveAndStoreLocked(ctx context.Context, addr netip.Addr) (resolvedClient, bool, error) {
-	if call, ok := c.inFlight[addr]; ok {
+func (c *clientCache) resolveAndStoreLocked(ctx context.Context, key clientCacheKey) (resolvedClient, bool, error) {
+	if call, ok := c.inFlight[key]; ok {
 		c.mu.Unlock()
 		select {
 		case <-call.done:
@@ -162,19 +168,19 @@ func (c *clientCache) resolveAndStoreLocked(ctx context.Context, addr netip.Addr
 		}
 	}
 	call := &clientLookup{done: make(chan struct{})}
-	c.inFlight[addr] = call
+	c.inFlight[key] = call
 	c.mu.Unlock()
 
-	client, found, err := c.resolve(ctx, addr)
+	client, found, err := c.resolve(ctx, key.addr)
 	if err == nil && found && c.augment != nil {
 		client = c.augment(client)
 	}
 
 	c.mu.Lock()
-	if err == nil {
-		c.storeLocked(addr, client, found, c.now())
+	if err == nil && found {
+		c.storeLocked(key, client, c.now())
 	}
-	delete(c.inFlight, addr)
+	delete(c.inFlight, key)
 	call.client = client
 	call.found = found
 	call.err = err
@@ -184,9 +190,9 @@ func (c *clientCache) resolveAndStoreLocked(ctx context.Context, addr netip.Addr
 	return client, found, err
 }
 
-func (c *clientCache) storeLocked(addr netip.Addr, client resolvedClient, found bool, at time.Time) {
-	entry := clientCacheEntry{client: client, found: found, at: at}
-	if elem, ok := c.entries[addr]; ok {
+func (c *clientCache) storeLocked(key clientCacheKey, client resolvedClient, at time.Time) {
+	entry := clientCacheEntry{client: client, at: at}
+	if elem, ok := c.entries[key]; ok {
 		elem.Value.(*clientCacheNode).entry = entry
 		c.order.MoveToFront(elem)
 		return
@@ -197,7 +203,7 @@ func (c *clientCache) storeLocked(addr netip.Addr, client resolvedClient, found 
 			node := e.Value.(*clientCacheNode)
 			prev := e.Prev()
 			if at.Sub(node.entry.at) >= c.ttl {
-				delete(c.entries, node.addr)
+				delete(c.entries, node.key)
 				c.order.Remove(e)
 			}
 			e = prev
@@ -206,10 +212,10 @@ func (c *clientCache) storeLocked(addr netip.Addr, client resolvedClient, found 
 		for c.order.Len() > 0 && len(c.entries) >= c.maxSize {
 			tail := c.order.Back()
 			tailNode := tail.Value.(*clientCacheNode)
-			delete(c.entries, tailNode.addr)
+			delete(c.entries, tailNode.key)
 			c.order.Remove(tail)
 		}
 	}
-	node := &clientCacheNode{addr: addr, entry: entry}
-	c.entries[addr] = c.order.PushFront(node)
+	node := &clientCacheNode{key: key, entry: entry}
+	c.entries[key] = c.order.PushFront(node)
 }

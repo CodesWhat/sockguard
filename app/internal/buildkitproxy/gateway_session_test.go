@@ -9,7 +9,7 @@ import (
 
 func TestGatewayRegistryLimitsAndCleanup(t *testing.T) {
 	r := NewSessionRegistry()
-	key := SessionKey{"client", "profile"}
+	key := SessionKey{ClientIdentity: "client", Profile: "profile"}
 	s := r.Open(key, EndpointGRPC, "")
 	t.Cleanup(func() { r.Close(s.ID) })
 	var builds []*gatewayBuild
@@ -68,5 +68,34 @@ func TestFrontendGatewayRequiresBothGrants(t *testing.T) {
 				t.Fatal("gateway grant enabled another execution path")
 			}
 		}
+	}
+}
+
+func TestGatewayBuildBudgetSpansConfiguredUpstreams(t *testing.T) {
+	r := NewSessionRegistry()
+	primaryKey := SessionKey{ClientIdentity: "client", Profile: "profile"}
+	standbyKey := SessionKey{ClientIdentity: "client", Profile: "profile", UpstreamIndex: 1}
+	primary := r.Open(primaryKey, EndpointGRPC, "")
+	standby := r.Open(standbyKey, EndpointGRPC, "")
+	t.Cleanup(func() { r.Close(primary.ID); r.Close(standby.ID) })
+
+	var active *gatewayBuild
+	for i := range maxGatewayBuildsPerPrincipal {
+		session := primary
+		if i%2 != 0 {
+			session = standby
+		}
+		build, denial := r.beginGatewayBuild(t.Context(), session, fmt.Sprintf("standard-%d", i), "session", allowAllPolicy)
+		if denial != nil {
+			t.Fatalf("build %d: %v", i, denial)
+		}
+		active = build
+	}
+	if _, denial := r.beginGatewayBuild(t.Context(), standby, "queued", "session", allowAllPolicy); denial == nil {
+		t.Fatal("expected the shared build budget to be exhausted")
+	}
+	r.endGatewayBuild(active)
+	if _, denial := r.beginGatewayBuild(t.Context(), primary, "queued", "session", allowAllPolicy); denial != nil {
+		t.Fatalf("released build slot was unavailable: %v", denial)
 	}
 }

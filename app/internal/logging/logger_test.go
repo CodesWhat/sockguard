@@ -2,6 +2,7 @@ package logging
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,6 +81,75 @@ func TestNewFileOutput(t *testing.T) {
 	}
 	if got := info.Mode().Perm(); got != 0o600 {
 		t.Fatalf("log file mode = %04o, want 0600", got)
+	}
+}
+
+func TestExistingFileSinkPermissions(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, sink := range []struct {
+		name string
+		open func(string) (io.Closer, error)
+	}{
+		{"main", func(path string) (io.Closer, error) {
+			logger, closer, err := New("info", "text", path)
+			if err == nil {
+				logger.Info("new entry")
+			}
+			return closer, err
+		}},
+		{"audit", func(path string) (io.Closer, error) {
+			logger, closer, err := NewAudit("json", path)
+			if err == nil {
+				logger.log(auditEvent{EventType: "new entry"})
+			}
+			return closer, err
+		}},
+	} {
+		t.Run(sink.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name string
+				mode os.FileMode
+			}{
+				{"owner only", 0o600},
+				{"group readable", 0o640},
+				{"other readable", 0o604},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					path := sink.name + ".log"
+					const original = "existing entry\n"
+					if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Chmod(path, tc.mode); err != nil {
+						t.Fatal(err)
+					}
+					closer, err := sink.open(path)
+					if closer != nil {
+						if closeErr := closer.Close(); closeErr != nil {
+							t.Fatal(closeErr)
+						}
+					}
+					data, readErr := os.ReadFile(path)
+					if readErr != nil {
+						t.Fatal(readErr)
+					}
+					if tc.mode == 0o600 {
+						if err != nil || !strings.HasPrefix(string(data), original) || !strings.Contains(string(data), "new entry") {
+							t.Errorf("opening owner-only file returned %v, file contents %q", err, data)
+						}
+					} else if err == nil || !strings.Contains(err.Error(), "owner-only") || closer != nil || string(data) != original {
+						t.Errorf("opening file with mode %04o returned %v, file contents %q", tc.mode, err, data)
+					}
+					info, statErr := os.Stat(path)
+					if statErr != nil {
+						t.Fatal(statErr)
+					}
+					if mode := info.Mode().Perm(); mode != tc.mode {
+						t.Errorf("file mode = %04o, want %04o", mode, tc.mode)
+					}
+				})
+			}
+		})
 	}
 }
 

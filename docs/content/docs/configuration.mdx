@@ -630,6 +630,8 @@ Malformed selectors (invalid IPs, malformed URIs, non-hex SPKI pins, pins that a
 
 Output files: `ca.pem`, `ca-key.pem`, `server-cert.pem`, `server-key.pem`, and `client-<name>.pem` with `client-<name>-key.pem` per client. The printed snippet sets `listen.tls.cert_file`, `key_file` and `client_ca_file`, a `clients.client_certificate_profiles` entry with `common_names: [<name>]` per client, and a `clients.profiles` entry with `ownership.owner: <name>` for you to add rules to. Rerunning is safe: it reuses the CA and valid certificates and adds new clients. A client named `X-key` is refused next to (or after) client `X`, because `X`'s key file `client-X-key.pem` is `X-key`'s certificate file, and `--force` does not override that. See [Bootstrapping mTLS material](/security#bootstrapping-mtls-material) for the identity binding.
 
+Bootstrap reuses a client certificate only when it has the requested CommonName, exactly one DNS SAN matching that name, and no IP, URI, or email SANs. If a client certificate has additional identities, use `--force` to reissue the server and listed client certificates under the existing CA.
+
 ## Per-Client ACLs And Profiles
 
 `clients.allowed_cidrs` is a coarse TCP-client gate evaluated before the global rule set. Requests whose source IP is outside every configured CIDR are denied with `403` and never reach the health handler or the rule evaluator. The allowlist is hot-reloadable and applies to the dedicated admin listener as well: a successful reload swaps the main and admin chains together, and a rejected reload changes neither.
@@ -642,6 +644,10 @@ com.sockguard.allow.post=/containers/*/restart
 ```
 
 Every comma-separated path in a label must start with `/`, exactly as a rule's `match.path` must. Label values are globs, not regexes, and the same dialect applies: `*` stops at a `/`, `**` spans any number of segments, and `/**` is the catch-all. A path without the leading slash is refused rather than compiled, because the two families it splits into are both wrong and only one of them is obviously so. A rootless single-star path such as `containers/*` matches nothing at all, so the grant silently does nothing. A rootless path carrying `**` does the opposite: `**` alone spans every segment including the leading slash, so a label reading `com.sockguard.allow.get=**` would hand that client every `GET` the global policy allows instead of the narrow grant it looks like. Sockguard refuses the whole label set for that container, logs the offending label and path at error level, and answers `502` for its requests until the label is fixed. This is the same fail-closed path a label whose pattern cannot be compiled already takes; labels never pass through config validation, so it is the only place the shape is checked.
+
+Concurrent requests for an unresolved source address share one upstream lookup.
+Sockguard caches resolved identities and checks again on the next request after
+an unresolved lookup.
 
 **Unix socket limit:** container-label ACLs require a TCP listener and resolve
 callers by source IP. They do not resolve a Unix peer PID to a container, even on
@@ -1752,7 +1758,9 @@ Every request also carries trace correlation fields. If a caller sends a valid W
 Audit logs use a separate sink from the access logger:
 
 - `log.audit.format`: currently only `json` is accepted.
-- `log.audit.output`: same sink options as the main logger (`stderr`, `stdout`, or `file:/absolute/path`).
+- `log.audit.output`: same sink options as the main logger (`stderr`, `stdout`, or a local file path).
+
+Sockguard creates log files with mode `0600`. Startup rejects an existing regular file if its mode grants permissions to the group or other users. Configure any service or rotation job that pre-creates `log.output` or `log.audit.output` files to use mode `0600` and the Sockguard user's ownership.
 
 File sinks (`log.output` and `log.audit.output` set to a path) buffer in memory and survive transient write errors such as a full disk. Unwritten bytes stay in a bounded 4 MiB pending buffer and are retried on the next flush, so records land once and in order after storage recovers. If the buffer fills during a long outage, new records are refused whole and counted. Sockguard prints a rate-limited line (at most one a minute) to stderr, independent of the failing sink, when a write fails and when it recovers. Audit events that never reach the sink are counted separately from queue drops (`AuditLogger.LostEvents`), and a failed final flush at shutdown is reported by the close error with the number of bytes lost.
 
@@ -2121,7 +2129,7 @@ never flagged.
 | `SOCKGUARD_LOG_ACCESS_LOG`                     | `log.access_log`                      | `true`                          | Emit one structured access-log line per request with method, path, decision, latency, and trace fields.     |
 | `SOCKGUARD_LOG_AUDIT_ENABLED`                  | `log.audit.enabled`                   | `false`                         | Emit dedicated audit events with stable schema, separate from the operational log.                           |
 | `SOCKGUARD_LOG_AUDIT_FORMAT`                   | `log.audit.format`                    | `json`                          | Audit event format. JSON is required for SIEM ingestion; `text` exists for local debug only.                 |
-| `SOCKGUARD_LOG_AUDIT_OUTPUT`                   | `log.audit.output`                    | `stderr`                        | Audit sink: `stderr`, `stdout`, or a file path. File paths must already exist with writable permissions.    |
+| `SOCKGUARD_LOG_AUDIT_OUTPUT`                   | `log.audit.output`                    | `stderr`                        | Audit sink: `stderr`, `stdout`, or a local file path. Existing regular files must be owner-only.           |
 
 ### Health and observability
 
@@ -2192,8 +2200,9 @@ such as `MB` are rejected rather than guessed. The ceiling exists because every
 buffered body lives in memory, and several can be in flight at once, so size the
 limit against the memory you are willing to give the proxy times your expected
 concurrent list calls. The same limit covers the visibility and owner-isolation
-list filters, `GET /system/df`, inspect bodies, and the lookups the client ACL and
-resource-limit guard make against the daemon. It also bounds decompressed bytes
+list filters, `GET /system/df`, and metadata lookups for ownership, visibility,
+client ACLs, and resource limits. Ownership lookups for canonical networks,
+exact secrets and pinned images also keep their 1 MiB upper bound. It also bounds decompressed bytes
 when an intermediary compresses a response.
 
 A response over the limit is still refused, fail-closed, with `502 Bad Gateway`.

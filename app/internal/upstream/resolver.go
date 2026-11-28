@@ -80,6 +80,7 @@ func (e Endpoint) newTransport(responseHeaderTimeout time.Duration) *http.Transp
 }
 
 type endpointState struct {
+	index     int
 	ep        Endpoint
 	transport *http.Transport
 	// longTransport is the same endpoint without a response-header deadline. It
@@ -186,6 +187,7 @@ func New(endpoints []Endpoint, opts Options) (*Resolver, error) {
 	states := make([]*endpointState, len(endpoints))
 	for i, ep := range endpoints {
 		states[i] = &endpointState{
+			index:         i,
 			ep:            ep,
 			transport:     ep.newTransport(headerTimeout),
 			longTransport: ep.newTransport(0),
@@ -339,15 +341,13 @@ func (r *Resolver) activeState() *endpointState {
 	return nil
 }
 
-// RoundTrip implements http.RoundTripper, routing the request to the active
-// endpoint's pooled transport. A request that fails for a request-scoped reason
-// (client disconnect, or the per-request request_timeout deadline firing) does
-// NOT demote the endpoint — those say nothing about upstream reachability, and
-// demoting on them would flap a healthy primary on every long-running request.
+// RoundTrip implements http.RoundTripper, routing the request to its pinned
+// endpoint's pooled transport, or the active endpoint if unpinned. A client
+// disconnect or request_timeout deadline leaves endpoint health unchanged.
 func (r *Resolver) RoundTrip(req *http.Request) (*http.Response, error) {
-	s := r.activeState()
-	if s == nil {
-		return nil, ErrNoEndpoints
+	s, err := r.requestState(PinnedEndpoint(req.Context()))
+	if err != nil {
+		return nil, err
 	}
 	resp, err := s.transportFor(req).RoundTrip(s.ep.requestWithBasePath(req))
 	if err != nil && !isRequestScopedError(err) {
@@ -362,18 +362,24 @@ func (r *Resolver) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
-// DialRequest selects and dials one active endpoint, and returns a cloned
-// request with that exact endpoint's base path applied. Raw HTTP upgrade
-// callers must use the returned request rather than consulting Active after
-// the dial, because a concurrent health transition can select another endpoint
-// with a different prefix.
+// DialRequest dials the pinned endpoint from ctx or req, falling back to
+// active selection when neither is pinned. It returns a cloned request with
+// the same endpoint's base path applied. Raw HTTP upgrade callers must use the returned request.
+// A concurrent health transition can change Active to a different endpoint.
 func (r *Resolver) DialRequest(ctx context.Context, req *http.Request) (net.Conn, *http.Request, error) {
 	if req == nil || req.URL == nil {
 		return nil, nil, errors.New("upstream: request URL is nil")
 	}
-	s := r.activeState()
-	if s == nil {
-		return nil, nil, ErrNoEndpoints
+	pinned := PinnedEndpoint(ctx)
+	if requestPin := PinnedEndpoint(req.Context()); requestPin.resolver != nil {
+		if pinned.resolver != nil && pinned != requestPin {
+			return nil, nil, errors.New("upstream: conflicting endpoint affinity for raw dial")
+		}
+		pinned = requestPin
+	}
+	s, err := r.requestState(pinned)
+	if err != nil {
+		return nil, nil, err
 	}
 	upstreamReq := s.ep.requestWithBasePath(req)
 	conn, err := s.ep.dial(ctx)

@@ -59,6 +59,7 @@ const (
 	reasonCodeVisibilityFilterInvalid       = "visibility_filter_invalid"
 	reasonCodeVisibilityFilterKeyInvalid    = "visibility_filter_key_invalid"
 	reasonCodeVisibilityPodmanVolumeFilter  = "visibility_podman_volume_filter_unscopeable"
+	reasonCodeVisibilitySwarmLabelScope     = "visibility_swarm_labels_unscopeable"
 	reasonCodeVisibilityPolicyLookupFailed  = "visibility_policy_lookup_failed"
 	reasonCodeVisibilityPolicyHidResource   = "visibility_policy_hid_resource"
 	reasonCodeVisibilityResponseTooLarge    = "visibility_response_too_large"
@@ -484,6 +485,13 @@ func resolveEffectivePolicy(opts Options, profiles map[string]compiledPolicy, de
 func handleVisibilityListRequest(logger *slog.Logger, next http.Handler, deps visibilityDeps, w http.ResponseWriter, r *http.Request, normPath string, policy *compiledPolicy, hasSelectors, hasPatterns bool) {
 	if hasSelectors {
 		forwarded, err := addVisibilityLabelFilters(r, normPath, policy.selectors)
+		if errors.Is(err, errSwarmLabelScope) {
+			// An impossible conjunction cannot be sent to the Swarm label map
+			// in any rollout mode without widening the policy.
+			logging.SetDeniedWithCode(w, r, reasonCodeVisibilitySwarmLabelScope, err.Error(), nil)
+			_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: err.Error()})
+			return
+		}
 		if err != nil {
 			logging.SetDeniedWithCode(w, r, filterErrorReasonCode(err), err.Error(), nil)
 			_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error()})
@@ -1231,7 +1239,14 @@ func addVisibilityLabelFilters(r *http.Request, normPath string, selectors []com
 		query = r.URL.Query()
 		encodedFilters = query.Get("filters")
 	}
-	filters, err := dockerfilters.Decode(encodedFilters)
+	swarmList := isSwarmLabelCollection(normPath)
+	var filters map[string][]string
+	var err error
+	if swarmList {
+		filters, err = dockerfilters.DecodeSwarm(encodedFilters)
+	} else {
+		filters, err = dockerfilters.Decode(encodedFilters)
+	}
 	if err != nil {
 		return r, err
 	}
@@ -1239,23 +1254,31 @@ func addVisibilityLabelFilters(r *http.Request, normPath string, selectors []com
 		return r, err
 	}
 	filterKey := visibilityLabelFilterKey(normPath)
-	injected := make([]string, 0, len(selectors))
+	var injected []string
 	changed := false
-	for _, selector := range selectors {
-		value := selector.key
-		if selector.hasValue {
-			value += "=" + selector.value
+	if swarmList {
+		filters[filterKey], injected, err = swarmLabelFilters(filters[filterKey], selectors)
+		if err != nil {
+			return r, err
 		}
-		injected = append(injected, value)
-		if !slices.Contains(filters[filterKey], value) {
-			filters[filterKey] = append(filters[filterKey], value)
-			changed = true
+		changed = true
+	} else {
+		injected = make([]string, 0, len(selectors))
+		for _, selector := range selectors {
+			value := selector.key
+			if selector.hasValue {
+				value += "=" + selector.value
+			}
+			injected = append(injected, value)
+			if !slices.Contains(filters[filterKey], value) {
+				filters[filterKey] = append(filters[filterKey], value)
+				changed = true
+			}
 		}
 	}
-	// Recorded unconditionally, including the selectors already present
-	// because the client happened to send them: they are policy-enforced
-	// either way, and a later layer that drops client-supplied values would
-	// otherwise strip exactly the ones this loop did not have to write.
+	// Record the effective required selectors, including Swarm selectors
+	// narrowed by the client. Ownership preserves these while removing
+	// client values on managed keys.
 	r = dockerfilters.RecordInjectedSelectors(r, filterKey, injected)
 	if !changed {
 		return r, nil
@@ -1697,7 +1720,7 @@ func (i upstreamInspector) inspectResource(ctx context.Context, kind dockerresou
 	if err != nil {
 		return nil, false, err
 	}
-	defer func() { _, _ = io.Copy(io.Discard, resp.Body); _ = resp.Body.Close() }()
+	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, false, nil
@@ -1706,7 +1729,11 @@ func (i upstreamInspector) inspectResource(ctx context.Context, kind dockerresou
 		return nil, false, fmt.Errorf("inspect %s %q returned status %d", kind, identifier, resp.StatusCode)
 	}
 
-	labels, err := dockerresource.DecodeLabels(resp.Body, kind)
+	body, err := httpjson.ReadResponseBody(resp, filter.ResponseBodyLimit())
+	if err != nil {
+		return nil, false, fmt.Errorf("inspect %s %q: %w", kind, identifier, err)
+	}
+	labels, err := dockerresource.DecodeLabels(bytes.NewReader(body), kind)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1722,7 +1749,7 @@ func (i upstreamInspector) inspectExec(ctx context.Context, identifier string) (
 	if err != nil {
 		return "", false, err
 	}
-	defer func() { _, _ = io.Copy(io.Discard, resp.Body); _ = resp.Body.Close() }()
+	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return "", false, nil
@@ -1731,10 +1758,14 @@ func (i upstreamInspector) inspectExec(ctx context.Context, identifier string) (
 		return "", false, fmt.Errorf("inspect exec %q returned status %d", identifier, resp.StatusCode)
 	}
 
+	body, err := httpjson.ReadResponseBody(resp, filter.ResponseBodyLimit())
+	if err != nil {
+		return "", false, fmt.Errorf("inspect exec %q: %w", identifier, err)
+	}
 	var payload struct {
 		ContainerID string `json:"ContainerID"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&payload); err != nil {
 		return "", false, err
 	}
 	if payload.ContainerID == "" {
@@ -1761,7 +1792,7 @@ func (i upstreamInspector) inspectResourceMeta(ctx context.Context, kind dockerr
 	if err != nil {
 		return nil, false, err
 	}
-	defer func() { _, _ = io.Copy(io.Discard, resp.Body); _ = resp.Body.Close() }()
+	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, false, nil
@@ -1769,7 +1800,11 @@ func (i upstreamInspector) inspectResourceMeta(ctx context.Context, kind dockerr
 	if resp.StatusCode != http.StatusOK {
 		return nil, false, fmt.Errorf("inspect meta %s %q returned status %d", kind, identifier, resp.StatusCode)
 	}
-	meta, err := decodeResourceMeta(resp.Body, kind)
+	body, err := httpjson.ReadResponseBody(resp, filter.ResponseBodyLimit())
+	if err != nil {
+		return nil, false, fmt.Errorf("inspect meta %s %q: %w", kind, identifier, err)
+	}
+	meta, err := decodeResourceMeta(bytes.NewReader(body), kind)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1789,7 +1824,7 @@ func (i upstreamInspector) inspectResourceDetails(ctx context.Context, kind dock
 	if err != nil {
 		return nil, false, err
 	}
-	defer func() { _, _ = io.Copy(io.Discard, resp.Body); _ = resp.Body.Close() }()
+	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, false, nil
@@ -1797,7 +1832,11 @@ func (i upstreamInspector) inspectResourceDetails(ctx context.Context, kind dock
 	if resp.StatusCode != http.StatusOK {
 		return nil, false, fmt.Errorf("inspect %s %q returned status %d", kind, identifier, resp.StatusCode)
 	}
-	details, err := decodeResourceDetails(resp.Body, kind)
+	body, err := httpjson.ReadResponseBody(resp, filter.ResponseBodyLimit())
+	if err != nil {
+		return nil, false, fmt.Errorf("inspect %s %q: %w", kind, identifier, err)
+	}
+	details, err := decodeResourceDetails(bytes.NewReader(body), kind)
 	if err != nil {
 		return nil, false, err
 	}
