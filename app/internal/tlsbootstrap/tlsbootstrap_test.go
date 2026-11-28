@@ -1,9 +1,12 @@
 package tlsbootstrap
 
 import (
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -189,6 +192,63 @@ func TestBootstrapIdempotentRerunAndAddClient(t *testing.T) {
 	pool.AddCert(ca)
 	if _, err := loadCert(t, filepath.Join(dir, ClientCertFileName("b"))).Verify(x509.VerifyOptions{Roots: pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		t.Errorf("client b under original CA: %v", err)
+	}
+}
+
+func TestBootstrapRequiresExactClientSANsOnReuse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		add  func(*x509.Certificate)
+	}{
+		{"extra DNS", func(c *x509.Certificate) { c.DNSNames = append(c.DNSNames, "second.example") }},
+		{"extra IP", func(c *x509.Certificate) { c.IPAddresses = []net.IP{net.IPv4(192, 0, 2, 1)} }},
+		{"extra URI", func(c *x509.Certificate) { c.URIs = []*url.URL{{Scheme: "https", Host: "identity.example"}} }},
+		{"extra email", func(c *x509.Certificate) { c.EmailAddresses = []string{"client@example.invalid"} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "pki")
+			o := opts(dir, "a")
+			if _, err := Bootstrap(o); err != nil {
+				t.Fatal(err)
+			}
+			ca, _, _, err := loadOrCreateCA(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, ClientCertFileName("a"))
+			leaf := loadCert(t, path)
+			tc.add(leaf)
+			der, err := x509.CreateCertificate(rand.Reader, leaf, ca.cert, leaf.PublicKey, ca.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			before := readAll(t, dir)
+			if _, err := Bootstrap(o); err == nil || !strings.Contains(err.Error(), "exactly one DNS SAN") || !strings.Contains(err.Error(), "--force") {
+				t.Fatalf("reuse error = %v, want a client SAN error with reissue guidance", err)
+			}
+			if !equalMaps(before, readAll(t, dir)) {
+				t.Fatal("refused run changed files")
+			}
+		})
+	}
+}
+
+func TestBootstrapReusesServerWithAdditionalSANs(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "pki")
+	o := opts(dir, "a")
+	o.ServerNames = append(o.ServerNames, "second.example", "192.0.2.1")
+	if _, err := Bootstrap(o); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Bootstrap(opts(dir, "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Server != ActionReused || len(res.CreatedFiles) != 0 {
+		t.Fatalf("rerun result = %+v, want existing server certificate reused", res)
 	}
 }
 
