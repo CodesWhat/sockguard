@@ -33,7 +33,7 @@ func TestSwarmCollectionNormalizesManagedSelectors(t *testing.T) {
 			},
 			{
 				name: "legacy",
-				json: `{"FILTER":{"region=west":true,"region=east":false,"tier=prod":true},"name":{"web":true}}`,
+				json: `{"FILTER":{"region=west":true,"tier=prod":true},"name":{"web":true}}`,
 				want: []string{"region=west", "tier=prod"},
 			},
 		} {
@@ -106,7 +106,7 @@ func TestSwarmCollectionPreservesStackNarrowing(t *testing.T) {
 
 	for _, client := range []string{
 		`{"label":["` + stackKey + `=sample","tier=prod","` + stackKey + `"]}`,
-		`{"label":{"` + stackKey + `=sample":true,"` + stackKey + `=disabled":false,"tier=prod":true}}`,
+		`{"label":{"` + stackKey + `=sample":true,"tier=prod":true}}`,
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/services?filters="+url.QueryEscape(client), nil)
 		forwarded, err := addVisibilityLabelFilters(req, "/services", []compiledSelector{{key: stackKey}})
@@ -149,6 +149,40 @@ func TestSwarmCollectionRefusesIncompatibleClientScope(t *testing.T) {
 			h.ServeHTTP(rec, req.WithContext(logging.WithMeta(req.Context(), meta)))
 			if rec.Code != http.StatusForbidden || meta.ReasonCode != "visibility_swarm_labels_unscopeable" {
 				t.Fatalf("status = %d, reason = %q", rec.Code, meta.ReasonCode)
+			}
+		})
+	}
+}
+
+func TestSwarmCollectionRefusesFalseLegacyFilterEntries(t *testing.T) {
+	t.Parallel()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	h := middlewareWithDeps(logger, Options{VisibleResourceLabels: []string{"team"}}, visibilityDeps{})(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }),
+	)
+	for _, tc := range []struct {
+		name, method, path, filters string
+	}{
+		{name: "managed label", method: http.MethodGet, path: "/services", filters: `{"label":{"team=one":false}}`},
+		{name: "unrelated label", method: http.MethodGet, path: "/tasks", filters: `{"label":{"project=demo":false}}`},
+		{name: "unrelated name filter", method: http.MethodHead, path: "/nodes", filters: `{"node.label":{"team=one":true},"name":{"worker":false}}`},
+		{name: "service mode", method: http.MethodGet, path: "/services", filters: `{"mode":{"global":false}}`},
+		{name: "non-Swarm collection", method: http.MethodGet, path: "/containers/json", filters: `{"label":{"team=one":false}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequest(tc.method, tc.path+"?filters="+url.QueryEscape(tc.filters), nil)
+			meta := &logging.RequestMeta{RolloutMode: "warn"}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req.WithContext(logging.WithMeta(req.Context(), meta)))
+
+			wantStatus, wantReason := http.StatusBadRequest, "visibility_filter_invalid"
+			if tc.path == "/containers/json" {
+				wantStatus, wantReason = http.StatusNoContent, ""
+			}
+			if rec.Code != wantStatus || meta.ReasonCode != wantReason {
+				t.Fatalf("status = %d, reason = %q, want %d and %q", rec.Code, meta.ReasonCode, wantStatus, wantReason)
 			}
 		})
 	}

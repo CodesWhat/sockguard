@@ -1239,7 +1239,14 @@ func addVisibilityLabelFilters(r *http.Request, normPath string, selectors []com
 		query = r.URL.Query()
 		encodedFilters = query.Get("filters")
 	}
-	filters, err := dockerfilters.Decode(encodedFilters)
+	swarmList := isSwarmLabelCollection(normPath)
+	var filters map[string][]string
+	var err error
+	if swarmList {
+		filters, err = dockerfilters.DecodeSwarm(encodedFilters)
+	} else {
+		filters, err = dockerfilters.Decode(encodedFilters)
+	}
 	if err != nil {
 		return r, err
 	}
@@ -1249,14 +1256,11 @@ func addVisibilityLabelFilters(r *http.Request, normPath string, selectors []com
 	filterKey := visibilityLabelFilterKey(normPath)
 	var injected []string
 	changed := false
-	if isSwarmLabelCollection(normPath) {
+	if swarmList {
 		filters[filterKey], injected, err = swarmLabelFilters(filters[filterKey], selectors)
 		if err != nil {
 			return r, err
 		}
-		// Re-encode even when the effective labels already appeared in the
-		// input. Moby's map folding can read keys from a legacy filter
-		// object that Decode treated as disabled.
 		changed = true
 	} else {
 		injected = make([]string, 0, len(selectors))
