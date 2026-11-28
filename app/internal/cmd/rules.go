@@ -377,6 +377,9 @@ var sensitiveExfilEndpoints = []sensitiveExfilEndpoint{
 	// GET /libpod/kube/generate is Podman's alias of the route above, served
 	// by the same handler, so it carries the same exfiltration risk.
 	{method: http.MethodGet, path: "/libpod/kube/generate"},
+	{method: http.MethodGet, path: "/libpod/volumes/sockguard-test/export"},
+	{method: http.MethodGet, path: filter.LibpodArtifactExtractPath, identifierShape: catalogIdentifierPath},
+	{method: http.MethodGet, path: filter.LibpodGenerateSystemdPath, identifierShape: catalogIdentifierPath},
 	// Two libpod-only POSTs whose risk is entirely in the RESPONSE, which is
 	// why neither gets a request-body inspector: verified against Podman
 	// v5.8.1's pkg/api/handlers/libpod/containers.go, Checkpoint reads only

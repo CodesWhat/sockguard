@@ -2319,3 +2319,34 @@ func TestFirstAllowedCatalogPathInstructionBudgetFailsClosed(t *testing.T) {
 		t.Fatalf("firstAllowedCatalogPath() witness = %q, want stable fail-closed catalog path", witness)
 	}
 }
+
+func TestValidateLibpodSensitiveReadFamilies(t *testing.T) {
+	for _, path := range []string{
+		"/libpod/volumes/fixture-volume/export",
+		"/libpod/artifacts/fixtures/artifact/extract",
+		"/libpod/generate/fixtures/container/systemd",
+	} {
+		t.Run(path, func(t *testing.T) {
+			cfg := config.Defaults()
+			cfg.Rules = []config.RuleConfig{
+				{Match: config.MatchConfig{Method: http.MethodGet, Path: path}, Action: "allow"},
+			}
+			if _, err := validateAndCompileRules(&cfg); err == nil ||
+				!strings.Contains(err.Error(), "insecure_allow_read_exfiltration") ||
+				!strings.Contains(err.Error(), "GET "+path) {
+				t.Errorf("expected read acknowledgement error for %s, got %v", path, err)
+			}
+
+			cfg.InsecureAllowReadExfiltration = true
+			if _, err := validateAndCompileRules(&cfg); err != nil {
+				t.Fatalf("acknowledged GET rule rejected: %v", err)
+			}
+
+			cfg.InsecureAllowReadExfiltration = false
+			cfg.Rules[0].Match.Method = http.MethodPost
+			if _, err := validateAndCompileRules(&cfg); err != nil {
+				t.Fatalf("POST rule rejected: %v", err)
+			}
+		})
+	}
+}
