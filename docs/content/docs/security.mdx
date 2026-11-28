@@ -1039,6 +1039,35 @@ current executable tests cannot express or explore adequately. Start with a boun
 contract, state assumptions and implementation correspondence, and define how CI
 will detect drift before introducing another maintained specification.
 
+## Host path grants
+
+Each `allowed_bind_mounts` entry grants one exact absolute path. List each
+source you intend to authorize. A directory grant permits mounting that
+directory and can expose its contents, including nested mounts. Each
+separately requested descendant needs its own entry. Clients must use the canonical spelling of the source. Docker plugin
+settings use `name.source=...`, `name.path=...`, or `name.value=...`. Plugin
+create checks its submitted mount types. Plugin pull and upgrade can inspect
+the mount source privilege values Docker provides.
+
+Pre-provision each granted path on the daemon host. Ensure only trusted
+operators can replace the path or change how any component resolves for the
+resource's lifetime. Keep nested mounts and mount propagation under trusted
+control. For Swarm, apply these requirements on every eligible worker.
+Use a daemon-managed volume or leave the grant empty when you cannot enforce
+those conditions. A read-only mount still exposes data from its source.
+
+Use enforce mode for admission control. Audit and warn modes record
+violations and forward requests.
+
+This policy applies to new submitted host-path declarations on inspected
+operations. Separately restrict operations you configured for body-blind
+write access and trust only the external volume drivers you intentionally
+authorize. After upgrading,
+audit existing containers, host-backed volumes, plugins, and current and
+previous Swarm service specs. Recreate resources whose stored sources you
+cannot trust. Existing resources may be started or mounted without submitting
+their source paths again.
+
 ## Known Limitations
 
 These are architectural constraints inherent to Sockguard's position in the

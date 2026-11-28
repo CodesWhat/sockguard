@@ -246,14 +246,7 @@ type libpodContainerCreatePolicy struct {
 }
 
 func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodContainerCreatePolicy {
-	allowedBindMounts := make([]string, 0, len(opts.AllowedBindMounts))
-	for _, bindMount := range opts.AllowedBindMounts {
-		normalized, ok := normalizeBindMount(bindMount)
-		if !ok || slices.Contains(allowedBindMounts, normalized) {
-			continue
-		}
-		allowedBindMounts = append(allowedBindMounts, normalized)
-	}
+	allowedBindMounts := compileHostMountGrants(opts.AllowedBindMounts)
 
 	allowedDevices := make([]string, 0, len(opts.AllowedDevices))
 	for _, device := range opts.AllowedDevices {
@@ -667,7 +660,7 @@ func (p libpodContainerCreatePolicy) denyBindMountReason(mounts []libpodMount) s
 		if !ok {
 			return fmt.Sprintf("libpod container create denied: bind mount source %q is not an absolute path", mount.Source)
 		}
-		if bindPathAllowed(source, p.allowedBindMounts) {
+		if hostMountPathAllowed(mount.Source, p.allowedBindMounts) {
 			continue
 		}
 		return fmt.Sprintf("libpod container create denied: bind mount source %q is not allowlisted", source)

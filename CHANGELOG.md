@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Require exact canonical host mount source grants for new container, local-volume, Podman pod, Swarm service, and Docker plugin requests. List each trusted source explicitly and audit previously admitted host-backed resources before allowing untrusted clients. Docker plugin settings now require an explicit `.source`, `.path`, or `.value` field.
+
 ## [3.0.0-rc.10] - 2026-11-27
 
 Carries the rest of dev/v3.2 that landed after rc.9: the security sweep fixes, the Node 26 move, the new fuzzers and the docs drift fixes.

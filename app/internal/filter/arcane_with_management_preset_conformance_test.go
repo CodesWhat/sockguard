@@ -114,7 +114,7 @@ func TestArcaneWithManagementPresetConformance(t *testing.T) {
 
 		// Management: container lifecycle and the updater.
 		{"container-create", http.MethodPost, "/containers/create?name=app", app + `,"HostConfig":{"RestartPolicy":{"Name":"unless-stopped"}}}`, true},
-		{"container-create-allowed-bind", http.MethodPost, "/containers/create", app + `,"HostConfig":{"Binds":["/opt/arcane/projects/app:/data"]}}`, true},
+		{"container-create-allowed-bind", http.MethodPost, "/containers/create", app + `,"HostConfig":{"Binds":["/opt/arcane/projects:/data"]}}`, true},
 		{"container-create-named-volume", http.MethodPost, "/containers/create", app + `,"HostConfig":{"Binds":["appdata:/data"]}}`, true},
 		{"container-start", http.MethodPost, "/containers/abc/start", "", true},
 		{"container-stop", http.MethodPost, "/containers/abc/stop", "", true},

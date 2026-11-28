@@ -182,7 +182,7 @@ func TestServeChainCompatMountFieldsNeedTheAllowlist(t *testing.T) {
 		return out
 	}
 	type gates = config.RequestBodyConfig
-	allowSrv := func(body *gates) { body.ContainerCreate.AllowedBindMounts = []string{"/srv/roots"} }
+	allowSrv := func(body *gates) { body.ContainerCreate.AllowedBindMounts = []string{"/srv/roots/d"} }
 	const (
 		denied   = "container create denied: "
 		injected = " contains a comma a Podman upstream reads as a mount field separator"

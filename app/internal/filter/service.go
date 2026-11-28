@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/imagefetch"
@@ -241,14 +240,7 @@ type serviceNetwork struct {
 }
 
 func newServicePolicy(opts ServiceOptions) servicePolicy {
-	allowed := make([]string, 0, len(opts.AllowedBindMounts))
-	for _, bindMount := range opts.AllowedBindMounts {
-		normalized, ok := normalizeBindMount(bindMount)
-		if !ok || slices.Contains(allowed, normalized) {
-			continue
-		}
-		allowed = append(allowed, normalized)
-	}
+	allowed := compileHostMountGrants(opts.AllowedBindMounts)
 
 	trustOpts := opts.ImageTrust
 	trustOpts.AllowAllRegistries = opts.AllowAllRegistries
@@ -544,7 +536,7 @@ func (p servicePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedP
 			// the policy must not read "cannot normalize" as "nothing to check".
 			return fmt.Sprintf("service denied: bind mount source %q must be an absolute path", mount.Source), nil
 		}
-		if bindPathAllowed(source, p.allowedBindMounts) {
+		if hostMountPathAllowed(mount.Source, p.allowedBindMounts) {
 			continue
 		}
 		return fmt.Sprintf("service denied: bind mount source %q is not allowlisted", source), nil
