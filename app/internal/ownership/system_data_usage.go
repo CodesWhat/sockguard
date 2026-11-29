@@ -2,6 +2,7 @@ package ownership
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/bodycodec"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
@@ -62,7 +64,11 @@ var errNotModifiedUnfilterable = errors.New(ownerNotModifiedRefusalMessage)
 // allowed-response path because two of their collection words also classify as
 // container names, and rollout handling for a foreign container verdict can
 // pass through directly.
-func serveOwnershipAllowed(logger *slog.Logger, next http.Handler, w http.ResponseWriter, r *http.Request, normPath string, opts Options) {
+func serveOwnershipAllowed(logger *slog.Logger, next http.Handler, w http.ResponseWriter, r *http.Request, normPath string, opts Options, inspectResource func(context.Context, dockerresource.Kind, string) (map[string]string, bool, error)) {
+	if isNetworkAttachmentRead(r.Method, normPath) && inspectResource != nil {
+		serveNetworkReadOwned(logger, next, w, r, opts, inspectResource)
+		return
+	}
 	if normPath == responsefilter.SystemDataUsagePath {
 		switch r.Method {
 		case http.MethodGet:
