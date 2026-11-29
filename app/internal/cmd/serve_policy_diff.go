@@ -38,10 +38,15 @@ func compareAdminPolicy(body []byte, snapshot *admin.PolicySnapshot) admin.Polic
 	if err != nil {
 		return admin.PolicyDiffResponse{Error: "candidate configuration could not be parsed"}
 	}
-	changes := config.PolicyChanges(snapshot.Config, candidate)
+	// Both sides are compared through the admin projection so a secret value
+	// (the OTLP exporter headers) cannot be probed by submitting guesses and
+	// watching whether anything changed. Reload still compares the full
+	// config; see config.AdminProjection.
+	active, candidate := config.AdminProjection(snapshot.Config), config.AdminProjection(candidate)
+	changes := config.PolicyChanges(active, candidate)
 	return admin.PolicyDiffResponse{
 		OK: true, BaseVersion: snapshot.Version, Changed: len(changes) > 0,
 		Changes: changes, UnknownKeys: len(unknown), Validation: "structural",
-		RestartRequired: len(reload.ImmutableDiff(snapshot.Config, candidate)) > 0,
+		RestartRequired: len(reload.ImmutableDiff(active, candidate)) > 0,
 	}
 }

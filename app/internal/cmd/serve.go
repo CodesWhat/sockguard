@@ -1824,7 +1824,10 @@ func policyConfigHash(cfg *config.Config) string {
 	if cfg == nil {
 		return ""
 	}
-	raw, err := json.Marshal(cfg)
+	// The digest is published through the admin version endpoint, so it is
+	// taken over the admin projection: with a secret value in the hash, anyone
+	// who could read it could check a guess for that value offline.
+	raw, err := json.Marshal(config.AdminProjection(cfg))
 	if err != nil {
 		return ""
 	}
