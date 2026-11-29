@@ -86,6 +86,76 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `response.visible_networks` now narrows the network routes too. `GET /networks` and `GET /networks/{id}` only showed containers' side of the boundary, so they listed every network on the host and each one's `Containers` map named every attached container with its addresses. They now show only the listed networks (a hidden one answers `404`, or a `would_deny` verdict under a profile in `warn` or `audit` mode), and the `Containers` map is cut down to the containers the full visibility policy lets through. A container the policy cannot look up is dropped and a failed lookup returns `502`. Config validation and the compiled policy also reject `visible_networks` entries with leading or trailing whitespace, which could never match an exact network name.
 - Document that signed policy bundles have no anti-rollback protection. A signature authenticates the candidate's content and signer, not that it is the latest approved policy, so an older signed candidate and bundle still verify while their signer is trusted, and Rekor inclusion does not enforce freshness. `security.mdx` and `configuration.mdx` now say so, and that deployment controls or an out-of-band artifact pin have to protect policy replacement.
 - Document that archive `allowed_paths` follows symlinks that already exist in the container. The check is lexical, and the engine resolves symlinks in the container's mount namespace at extraction, so a link from the image or a running process can send a write that passed the allowlist elsewhere in that container's filesystem. Sockguard doesn't resolve the path first because that would add a check-then-use race. Symlinks planted through the archive endpoint are already refused, and the effect stays inside the container.
+- Fixed `GET /swarm/unlockkey` ignoring swarm label visibility selectors.
+- Fixed `request_body.container_archive.allowed_paths` turning into no restriction when every configured entry normalized away. Blank or root-escaping entries are now a config error.
+- Fixed a `no-new-privileges` security option followed by `no-new-privileges=false` (or a mix of entries) being counted as hardened.
+- Fixed mutation config validation continuing past the rule-count and per-rule size limits, so the admin validate and policy-diff endpoints now report them.
+- Fixed warn and audit rollout profiles forwarding rule-denied writes without running the profile's enforce-mode admission mutations.
+- Fixed `POST /session` and `POST /grpc` reaching the daemon unmediated in warn and audit rollout without `insecure_accept_opaque_buildkit_tunnels`. The request now gets a 403 with reason code `buildkit_tunnel_unmediated`.
+- The read-only preset now denies `GET /containers/*/attach/ws`, which carries input to the container.
+- Admitting `GET /libpod/quadlets/{name}/file` now requires `insecure_allow_read_exfiltration`, like the other Podman file and artifact reads.
+- Fixed: the drydock-with-selfupdate preset now pins the exec User to unset (allowed_users: [""]), so the finalize exec can no longer be created with an explicit root or other User.
+- Docs: the build RUN gate reads the submitted Dockerfile only. An ONBUILD trigger stored in a base image's config is not inspected, so pin reviewed base images.
+- Fixed: owner isolation now checks the secrets named in a Swarm cluster volume create (`ClusterVolumeSpec.Secrets`), so a client can't point a storage plugin at another owner's secret.
+- Fixed: `POST /secrets/{id}/update` and `POST /configs/{id}/update` keep the proxy-managed owner label, so an owned secret or config can't be relabeled into another owner's scope.
+- Fixed: the container-create network-mode exemption now matches built-in names (`default`, `bridge`, `host`, `none`) exactly, so a case variant such as `Host` is treated as a network name and owner-checked.
+- Fixed: under owner isolation, a forced volume remove, a cluster volume update and Swarm service `Type: cluster` mounts are authorized against both the local and the cluster volume a name or ID can address, so a same-named owned local volume no longer hides another owner's cluster volume. Service cluster mounts with a `group:` source are denied.
+- Container updates checked by the resource limit guard are now forwarded to the container ID that was inspected, and a missing target is answered with 404 (resource_limit_target_not_found) instead of being forwarded by name.
+- Visibility-approved reads of containers, images and secrets are now forwarded by the immutable ID from the policy inspect, so a name that moves between the check and the daemon lookup can no longer reach a resource the policy did not see.
+- Owner isolation now forwards authorized container start, stop, kill, rename and delete requests (Docker and libpod) by the inspected container ID. DELETE with link=true keeps the name.
+- Native image batch export (GET /libpod/images/export) references are rewritten to inspected image IDs under visibility and owner isolation.
+- Resource identity pinning refuses a found resource with no usable ID with a 502 (visibility_identity_unavailable, owner_policy_lookup_failed or resource_limit_policy_lookup_failed).
+- Fixed: container create (Docker and native Podman) now holds a caller-supplied health-check command to allowed_commands/allowed_entrypoints. Only an empty test, ["NONE"], or an exec-form CMD matching allowed_commands passes; CMD-SHELL is denied.
+- Fixed: native Podman container and pod create, and Docker-compat bind specs, now apply the tmpfs privilege check to inline volume-opt options, matching POST /libpod/volumes/create.
+- Fixed: with image_trust.mode enforce, native Podman create denies image_volumes and image-type mounts, which carried a second unverified image.
+- Fixed: libpod pod create now checks the default seccomp and AppArmor profile against the allowlists when security_opt names none (no_infra pods excepted).
+- Fixed: with exec allowed_commands set, exec create denies a WorkingDir override, since relative script paths in an allowlisted argv resolved against it. Clients that set WorkingDir on an allowlisted exec must stop.
+- Fixed: plugin create now selects config.json the way dockerd does (clean then strip one slash, any entry type) and denies archives with an ambiguous or non-regular config entry, closing //config.json and /../config.json overrides.
+- fix(visibility): network inspect now applies label selectors and visible_networks to network names containing a slash
+- fix(responsefilter): network topology redaction now covers inspect responses for slash-bearing network names
+- fix(responsefilter): plugin inspect env, mount and device redaction now covers namespaced plugin names such as vendor/driver
+- fix(visibility): GET /containers/{name}/checkpoints is hidden for containers the visibility policy hides
+- fix(visibility): Podman POST /libpod/containers/{name}/checkpoint and /mount return 404 for hidden containers
+- fix(cmd): startup read-exfiltration and body-blind checks now model slash-bearing Docker container names for archive, export, logs, attach and exec
+- fix(proxy): follow-logs, stats, wait and archive on slash-bearing container aliases are classified as streams, so they skip the request deadline and ordinary concurrency slots
+- Fixed: wide JSON objects in container-create bodies no longer cost quadratic time in the case-variant key check.
+- Fixed: BuildKit gRPC frame buffers grow with bytes actually received instead of the length the client declares.
+- Fixed: access and audit log entries are now written for responses that are interrupted mid-copy, with response_interrupted set.
+- Fixed: owner-label mutation now bounds how long it waits for the request body, answering 408 owner_request_body_timeout.
+- Fixed: container-label ACL daemon lookups now run after the rate and concurrency limiters, so a throttled client no longer triggers a lookup per request. /health, /ready and /metrics are now answered ahead of the label check.
+- Changed: _anonymous is reserved and can no longer be used as a client profile name.
+- Fixed: request body temp-file spooling shares one process-wide storage budget.
+- Fixed `allowed_networks` and the service network checks treating `Host`, `NONE` or `Default` as the reserved network modes. dockerd matches those names exactly, so other spellings are now looked up as network names.
+- Fixed Swarm service rollback to a stored `PreviousSpec` skipping most of the service policy. The stored spec's mounts, image mounts, log driver, hardening, capabilities, sysctls and registry are now held to the same rules as a new spec, and rollback is refused when `allowed_images` is set.
+- Fixed `POST /nodes/*/update` letting a client delete protected node labels by omitting them. With `allow_label_mutation` off, the node is read at the request `version` and every label outside `allowed_label_keys` must come through unchanged. A missing or stale `version`, a missing node or a failed lookup is refused.
+- Fixed `POST /swarm/init` enabling manager autolock when `allow_auto_lock_managers` is off. The top-level `AutoLockManagers` and the spec's `EncryptionConfig` are both checked now, as swarm update already did.
+- Fixed `allow_swarm_scope: false` only checking the request's `Scope` field. Networks created with `overlay` or a plugin driver are swarm-scoped by driver, so any driver outside bridge, host, ipvlan, macvlan, none and null is now refused unless `allow_swarm_scope` is set.
+- Fixed `allow_disable_ipv4: false` being bypassed by the `com.docker.network.enable_ipv4` driver option when `EnableIPv4` is unset.
+- Fixed: container inspect now redacts host bind addresses in `HostConfig.PortBindings` under `redact_network_topology`, matching `NetworkSettings.Ports`.
+- Fixed: `redact_network_topology` now also blanks endpoint `IPAMConfig` static addresses and masks network driver `Options` (bridge names, bind addresses, parent interfaces) except an allowlist of behavior switches.
+- Fixed: `redact_sensitive_data` now masks secret driver `Options` on the Docker and libpod secret routes.
+- Fixed: scoped image lists, image inspect and `/system/df` no longer report daemon-wide container counts or the containerd store's per-manifest container IDs; `Containers` and `UsageData.RefCount` read `-1`.
+- Fixed: network list and inspect responses now narrow their `Containers` map, and a verbose inspect's `Services` map, under any visibility policy, not only `visible_networks`. Podman's native network inspect gets its `containers` map narrowed too.
+- Fixed: a volume create, or a Podman native network create, over an existing name that the visibility selectors hide is now refused with a 404 instead of returning the stored metadata.
+- Changed: Sockguard now logs a startup warning when a label selector is combined with name, image or network axes, because `/events` is constrained by the selectors alone.
+- Fixed: network reads (`GET /networks`, `GET /networks/{id}`, Podman `/libpod/networks/...`) under owner isolation no longer list containers that belong to other owners in the `Containers` map.
+- Fixed: a container, network, volume, service or pod that does not exist now gets the same local `404` as one the visibility policy hides, so a client can no longer tell a hidden name from an absent one (reason code `visibility_resource_not_found`).
+- Fixed: Podman pod inspect and list (`/libpod/pods/{id}/json`, `/libpod/pods/json`) no longer name the infra container or member containers that the visibility policy hides.
+- Fixed: `redact_network_topology` now also redacts container `HostConfig.Dns`, `DnsSearch` and `ExtraHosts` and Swarm service and task `Hosts` and `DNSConfig` nameservers and search domains.
+- Fixed: `redact_mount_paths` now also redacts `HostConfig.Devices[].PathOnHost`.
+- Fixed: `redact_container_env` now redacts image history `ENV` and `ARG` under any shell wrapper (`/bin/bash -c #(nop)`, `cmd /S /C #(nop)`) and the legacy `ContainerConfig.Cmd` build command on image inspect.
+- Fixed: `redact_sensitive_data` now redacts cluster volume secret references (`ClusterVolume.Spec.Secrets`).
+- Fixed: the admin policy diff, its `restart_required` flag and the `config_sha256` version digest no longer reflect OTLP header values, so they cannot be used to confirm a guessed credential. Reload still compares the full config.
+- Fixed: `POST /containers/{name}/start` with a non-empty `checkpoint` or `checkpoint-dir` query parameter is now refused with 403.
+- fix(filter): registry allowlists now read the first path component with Docker's rule (dot, port, localhost or any uppercase), so `Registry/app` no longer passes as Docker Hub on pull, distribution, plugin, service, image load or pod infra checks.
+- fix(filter): on a Podman upstream, and on native /libpod/images/pull, an unqualified image name is refused unless allow_all_registries is set, since registries.conf decides where it resolves. Write docker.io/library/busybox.
+- fix(buildkitproxy): a raw LLB Solve containing a nested BuildOp is denied even when allow_run_instructions is on, matching the frontend gateway.
+- fix(buildkitproxy): the Docker `moby` exporter is held to allowed_exporter_registries when push is enabled, same as `image`; cache and exporter registry hosts follow Docker's uppercase-domain rule.
+- fix(upstream): with a TCP endpoint prefix configured, a client path containing `..` (literal or percent-encoded) is refused with 400 before dialing, so a gateway cannot route it outside the prefix.
+- fix(clientacl): container-label ACL lookup fails closed (502) when two containers with different labels hold the caller's address in different networks, instead of using the first listed.
+- docs(config): container-label ACLs are set by whoever creates the container; use mTLS or CIDR profiles for children of a label-restricted creator.
+- Container delete now skips the ID pin only for the exact lowercase `link=true`, so `LINK=true` and other spellings can no longer delete a container by name.
+- Image save and export forward the submitted reference under visibility and owner isolation, so archives keep their RepoTags.
 
 ### Fixed
 
