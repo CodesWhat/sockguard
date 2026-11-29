@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -1099,23 +1100,41 @@ func (r upstreamResolver) resolveClient(ctx context.Context, addr netip.Addr) (r
 		return resolvedClient{}, false, err
 	}
 
-	for _, container := range containers {
-		if containerHasIP(container, addr) {
-			// Verify the container is still live before caching. A container that
-			// died between the list call and now may have already released its IP;
-			// caching stale labels would apply the wrong profile to the new owner.
-			if !r.isContainerLive(ctx, container.ID) {
-				return resolvedClient{}, false, fmt.Errorf("container %s no longer live after IP resolution; retry", container.ID)
-			}
-			return resolvedClient{
-				ID:     container.ID,
-				Name:   firstContainerName(container.Names),
-				Labels: container.Labels,
-			}, true, nil
+	// The list spans every network, and two containers can hold the same
+	// address in different ones. Taking the first match would hand this peer
+	// whichever container Docker happened to list first, and with it that
+	// container's label ACL. A peer address that more than one container
+	// claims is only safe to resolve when they all carry the same labels,
+	// since then no choice changes the outcome. Otherwise the lookup fails
+	// closed rather than guessing.
+	var match *listedContainer
+	for i := range containers {
+		container := &containers[i]
+		if !containerHasIP(*container, addr) {
+			continue
+		}
+		if match == nil {
+			match = container
+			continue
+		}
+		if !maps.Equal(match.Labels, container.Labels) {
+			return resolvedClient{}, false, fmt.Errorf("client address %s is held by more than one container with different labels; refusing to pick one", addr)
 		}
 	}
-
-	return resolvedClient{}, false, nil
+	if match == nil {
+		return resolvedClient{}, false, nil
+	}
+	// Verify the container is still live before caching. A container that
+	// died between the list call and now may have already released its IP;
+	// caching stale labels would apply the wrong profile to the new owner.
+	if !r.isContainerLive(ctx, match.ID) {
+		return resolvedClient{}, false, fmt.Errorf("container %s no longer live after IP resolution; retry", match.ID)
+	}
+	return resolvedClient{
+		ID:     match.ID,
+		Name:   firstContainerName(match.Names),
+		Labels: match.Labels,
+	}, true, nil
 }
 
 // isContainerLive performs a GET /containers/{id}/json and returns true only
