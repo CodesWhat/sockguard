@@ -114,6 +114,10 @@ type ownershipRequestReferences struct {
 	// in the access log under reasonCodeOwnerPolicyDeniedAccess, not the
 	// unconditional 400 a mutation error produces.
 	denyReason string
+	// volumeNamespaces marks a volume write whose daemon effect can reach
+	// both volume stores, so the target is authorized against the local and
+	// the cluster volume it can address. See volume_namespaces.go.
+	volumeNamespaces bool
 	// imagePushTag carries the ?tag= value of POST /images/{name}/push,
 	// captured by the mutation pass for the authorization pass: the
 	// Docker-compatible push route splits its subject between the path
@@ -271,6 +275,9 @@ func reuseRequestInspect(
 		skipMemo := (kind == dockerresource.KindSecret && exactSecretLookup(ctx)) ||
 			(kind == dockerresource.KindNetwork && networkDeleteName(ctx)) ||
 			(kind == dockerresource.KindImage && imageVolumeID(ctx))
+		if _, bothNamespaces := volumeNamespacesLabelKey(ctx); bothNamespaces && kind == dockerresource.KindVolume {
+			skipMemo = true
+		}
 		if labels, found, ok := logging.Meta(ctx).InspectedLabels(string(kind), identifier); ok && !skipMemo {
 			return labels, found, nil
 		}
@@ -538,6 +545,18 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 		return mutateServiceOwnershipBody(r, opts.LabelKey, opts.Owner)
 	case r.Method == http.MethodPost && (isNodeUpdatePath(normPath) || isSwarmUpdatePath(normPath)):
 		return nil, addOwnerLabelToBody(r, opts.LabelKey, opts.Owner)
+	case r.Method == http.MethodPost && isSecretOrConfigUpdatePath(normPath):
+		// The update replaces the stored labels with the body's, and every
+		// later ownership decision reads the stored owner label back. The
+		// target was already authorized as this owner's, so re-stamping the
+		// same value keeps a client from omitting or rewriting it while other
+		// labels still change. An admin scope (AllOwners) updates objects of
+		// any owner and must not take them over, so its body goes through
+		// unchanged.
+		if opts.AllOwners {
+			return nil, nil
+		}
+		return nil, addOwnerLabelToBody(r, opts.LabelKey, opts.Owner)
 	case r.Method == http.MethodPost && isImagePushRoutePath(r.Method, normPath):
 		return imagePushOwnershipReferences(r, normPath), nil
 	case isImageTagRoutePath(r.Method, normPath):
@@ -562,6 +581,8 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 		return mutateVolumeCreateOwnershipBody(r, opts.LabelKey, opts.Owner, "Labels")
 	case r.Method == http.MethodPost && normPath == libpodSecretCreatePath:
 		return mutateLibpodSecretCreateOwnershipRequest(r, opts)
+	case volumeWriteSpansNamespaces(r, normPath, opts.UpstreamFlavor):
+		return &ownershipRequestReferences{volumeNamespaces: true}, nil
 	case needsOwnerFilter(r.Method, normPath), libpodNeedsOwnerFilter(r.Method, normPath):
 		if opts.AllOwners {
 			return nil, nil
@@ -753,6 +774,9 @@ func allowPathOwnershipRequest(
 		return checkOwnedResource(ctx, inspectResource, dockerresource.KindNetwork, identifier, opts, false)
 	}
 	if identifier, ok := volumeIdentifier(method, normPath); ok {
+		if refs != nil && refs.volumeNamespaces {
+			ctx = withVolumeNamespaces(ctx, opts.LabelKey)
+		}
 		return checkOwnedResource(ctx, inspectResource, dockerresource.KindVolume, identifier, opts, false)
 	}
 	if identifier, ok := imageIdentifier(method, normPath); ok {
@@ -852,24 +876,31 @@ func checkEmbeddedOwnershipReferences(
 ) (ownershipVerdict, string, error) {
 	strictest := verdictPassThrough
 	for _, ref := range refs {
-		labels, found, err := inspectResource(ctx, ref.kind, ref.identifier)
+		kind, lookupCtx := ref.kind, ctx
+		if kind == kindClusterVolume {
+			// Swarm binds the cluster volume of this name, which the
+			// local-first inspect can hide behind a local volume of the same
+			// name. See volume_namespaces.go.
+			kind, lookupCtx = dockerresource.KindVolume, withVolumeNamespaces(ctx, opts.LabelKey)
+		}
+		labels, found, err := inspectResource(lookupCtx, kind, ref.identifier)
 		if err != nil {
 			return verdictPassThrough, "", err
 		}
 		if !found {
 			return verdictDenyMissing, fmt.Sprintf(
 				"owner policy could not resolve %s %q referenced by %s",
-				singularResource(ref.kind),
+				singularResource(kind),
 				ref.identifier,
 				ref.source,
 			), nil
 		}
 
-		allowUnowned := ref.kind == dockerresource.KindImage && opts.AllowUnownedImages
+		allowUnowned := kind == dockerresource.KindImage && opts.AllowUnownedImages
 		if !ownerMatches(labels, opts.LabelKey, opts.Owner, allowUnowned) {
 			return verdictDeny, fmt.Sprintf(
 				"owner policy denied access to %s %q referenced by %s",
-				singularResource(ref.kind),
+				singularResource(kind),
 				ref.identifier,
 				ref.source,
 			), nil
@@ -1366,12 +1397,27 @@ type embeddedRefCollector struct {
 	// request is authorized, so the literal text says nothing about which
 	// volume or network the service ends up on.
 	templated string
+	// clusterGroup is the source of the first service cluster mount that
+	// names a volume group. A group resolves to whichever volumes carry that
+	// group when the task is scheduled, so no volume exists to authorize.
+	clusterGroup string
 }
 
 // refuseTemplated records source when value holds a SwarmKit template.
 func (c *embeddedRefCollector) refuseTemplated(value, source string) {
 	if c.templated == "" && strings.Contains(value, "{{") {
 		c.templated = source
+	}
+}
+
+// refuseClusterGroup records source when value is a cluster volume group
+// reference. Swarm reads the "group:" prefix of a cluster mount's source as a
+// group name.
+func (c *embeddedRefCollector) refuseClusterGroup(value, source string) {
+	const prefix = "group:"
+	trimmed := strings.TrimSpace(value)
+	if c.clusterGroup == "" && len(trimmed) >= len(prefix) && strings.EqualFold(trimmed[:len(prefix)], prefix) {
+		c.clusterGroup = source
 	}
 }
 
@@ -1395,23 +1441,35 @@ func (c *embeddedRefCollector) add(kind dockerresource.Kind, identifier, source 
 	c.list = append(c.list, embeddedOwnershipReference{kind: kind, identifier: identifier, source: source})
 }
 
+// isCustomNetworkMode reports whether a container create's NetworkMode, or an
+// EndpointsConfig key, can name a user-defined network the owner check has to
+// cover. dockerd compares the built-in modes (default, bridge, host, none, and
+// the container: prefix) with exact, case-sensitive string tests and resolves
+// every other value as a network name by exact lookup, so "Host" or "BRIDGE"
+// is an ordinary name that may belong to another owner. Only the exact
+// spellings are exempt; ingress and docker_gwbridge are the built-in swarm
+// networks, which carry no owner label.
+//
+// The "container:" and "ns:" prefixes are namespace joins only in their
+// lowercase form. A "Container:x" mode is a network name for dockerd, and it
+// is still collected as a namespace target separately, so both checks run.
 func isCustomNetworkMode(raw string) bool {
-	mode := strings.TrimSpace(raw)
-	if mode == "" {
+	if strings.TrimSpace(raw) == "" {
 		return false
 	}
-	if _, ok := filter.ContainerNamespaceRef(mode); ok {
-		return false
-	}
-	if strings.HasPrefix(strings.ToLower(mode), "ns:") {
-		return false
-	}
-	switch strings.ToLower(mode) {
+	switch raw {
 	case "default", "bridge", "host", "none", "ingress", "docker_gwbridge":
 		return false
-	default:
-		return true
 	}
+	if strings.HasPrefix(raw, "container:") {
+		if _, ok := filter.ContainerNamespaceRef(raw); ok {
+			return false
+		}
+	}
+	if strings.HasPrefix(raw, "ns:") {
+		return false
+	}
+	return true
 }
 
 func addOwnerLabelToServiceBody(r *http.Request, labelKey, owner string) error {
@@ -1437,13 +1495,15 @@ func mutateServiceOwnershipBody(r *http.Request, labelKey, owner string) (*owner
 		}
 		containerLabels[labelKey] = owner
 		var overflow bool
-		var templated string
-		refs.embeddedResources, overflow, templated = collectServiceEmbeddedReferencesWithTemplates(decoded)
+		var templated, group string
+		refs.embeddedResources, overflow, templated, group = collectServiceEmbeddedReferencesWithTemplates(decoded)
 		switch {
 		case overflow:
 			refs.denyReason = fmt.Sprintf(embeddedReferencesDenyTooMany, "service spec")
 		case templated != "":
 			refs.denyReason = fmt.Sprintf("owner policy denied SwarmKit template in %s: templates expand after authorization", templated)
+		case group != "":
+			refs.denyReason = fmt.Sprintf("owner policy denied cluster volume group in %s: a group resolves to volumes that can't be authorized before scheduling", group)
 		}
 		return nil
 	})
@@ -1451,13 +1511,14 @@ func mutateServiceOwnershipBody(r *http.Request, labelKey, owner string) (*owner
 }
 
 func collectServiceEmbeddedReferences(decoded map[string]any) ([]embeddedOwnershipReference, bool) {
-	list, overflow, _ := collectServiceEmbeddedReferencesWithTemplates(decoded)
+	list, overflow, _, _ := collectServiceEmbeddedReferencesWithTemplates(decoded)
 	return list, overflow
 }
 
 // collectServiceEmbeddedReferencesWithTemplates also returns where a templated
-// volume source or network target was found, or "".
-func collectServiceEmbeddedReferencesWithTemplates(decoded map[string]any) ([]embeddedOwnershipReference, bool, string) {
+// volume source or network target was found, and where a cluster volume group
+// source was, or "" for each.
+func collectServiceEmbeddedReferencesWithTemplates(decoded map[string]any) ([]embeddedOwnershipReference, bool, string, string) {
 	refs := &embeddedRefCollector{}
 	for _, taskTemplate := range filter.FoldedObjects(decoded, "TaskTemplate") {
 		for _, containerSpec := range filter.FoldedObjects(taskTemplate, "ContainerSpec") {
@@ -1468,12 +1529,27 @@ func collectServiceEmbeddedReferencesWithTemplates(decoded map[string]any) ([]em
 			for _, mounts := range filter.FoldedArrays(containerSpec, "Mounts") {
 				for _, value := range mounts {
 					mount, ok := value.(map[string]any)
-					if !ok || !filter.FoldedStringEquals(mount, "Type", "volume") {
+					if !ok {
+						continue
+					}
+					// A cluster mount binds the Swarm cluster volume of that
+					// name, which a local volume of the same name can shadow
+					// in the generic inspect. It is authorized against every
+					// volume the source can address. See volume_namespaces.go.
+					kind := dockerresource.KindVolume
+					switch {
+					case filter.FoldedStringEquals(mount, "Type", "volume"):
+					case filter.FoldedStringEquals(mount, "Type", "cluster"):
+						kind = kindClusterVolume
+					default:
 						continue
 					}
 					for _, source := range filter.FoldedStrings(mount, "Source") {
 						refs.refuseTemplated(source, "service TaskTemplate.ContainerSpec.Mounts")
-						refs.add(dockerresource.KindVolume, source, "service TaskTemplate.ContainerSpec.Mounts")
+						if kind == kindClusterVolume {
+							refs.refuseClusterGroup(source, "service TaskTemplate.ContainerSpec.Mounts")
+						}
+						refs.add(kind, source, "service TaskTemplate.ContainerSpec.Mounts")
 					}
 				}
 			}
@@ -1490,7 +1566,7 @@ func collectServiceEmbeddedReferencesWithTemplates(decoded map[string]any) ([]em
 		// named only here is attached the same way.
 		appendServiceNetworkReferences(refs, taskTemplate, "service TaskTemplate.Networks.Target")
 	}
-	return refs.list, refs.overflow, refs.templated
+	return refs.list, refs.overflow, refs.templated, refs.clusterGroup
 }
 
 // isServiceNetworkReference reports whether a service network Target names a
@@ -1877,6 +1953,11 @@ func (u upstreamInspector) inspectResource(ctx context.Context, kind dockerresou
 	if !ok {
 		return nil, false, fmt.Errorf("unsupported resource kind %q", kind)
 	}
+	volumeLabelKey, bothNamespaces := volumeNamespacesLabelKey(ctx)
+	bothNamespaces = bothNamespaces && kind == dockerresource.KindVolume
+	if bothNamespaces {
+		target = volumeNamespacesListPath(identifier)
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+target, nil) // #nosec G704 -- InspectPath accepts only a validated engine resource identifier.
 	if err != nil {
@@ -1895,7 +1976,7 @@ func (u upstreamInspector) inspectResource(ctx context.Context, kind dockerresou
 	if exact {
 		limit = min(limit, secretLookupMaxBody)
 	}
-	if canonicalNetwork || exactImage {
+	if canonicalNetwork || exactImage || bothNamespaces {
 		limit = min(limit, maxOwnershipBodyBytes)
 	}
 
@@ -1920,6 +2001,9 @@ func (u upstreamInspector) inspectResource(ctx context.Context, kind dockerresou
 		return nil, false, fmt.Errorf("inspect %s %q: %w", kind, identifier, err)
 	}
 	reader := bytes.NewReader(body)
+	if bothNamespaces {
+		return decodeVolumeNamespaces(reader, identifier, volumeLabelKey)
+	}
 	if exact {
 		return decodeExactSecret(reader, identifier)
 	}
