@@ -384,6 +384,12 @@ var sensitiveExfilEndpoints = []sensitiveExfilEndpoint{
 	{method: http.MethodGet, path: "/libpod/kube/generate"},
 	{method: http.MethodGet, path: "/libpod/volumes/sockguard-test/export"},
 	{method: http.MethodGet, path: filter.LibpodArtifactExtractPath, identifierShape: catalogIdentifierPath},
+	// GET /libpod/quadlets/{name}/file returns the installed unit file as
+	// stored, which can carry Secret=, Environment= and other references the
+	// installer wrote. Podman's {name} is one segment, so it keeps the
+	// default shape. The sibling /exists and /json reads return no file
+	// content and stay out of the catalog.
+	{method: http.MethodGet, path: filter.LibpodQuadletFilePath},
 	{method: http.MethodGet, path: filter.LibpodGenerateSystemdPath, identifierShape: catalogIdentifierPath},
 	// Two libpod-only POSTs whose risk is entirely in the RESPONSE, which is
 	// why neither gets a request-body inspector: verified against Podman

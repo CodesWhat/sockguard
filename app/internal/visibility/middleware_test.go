@@ -1153,6 +1153,34 @@ func TestRequestVisibleSwarmInspect(t *testing.T) {
 	}
 }
 
+func TestRequestVisibleSwarmUnlockKeyFollowsSwarmLabels(t *testing.T) {
+	t.Parallel()
+	selectors := []compiledSelector{{key: "cluster", value: "prod", hasValue: true}}
+	for _, tt := range []struct {
+		name    string
+		labels  map[string]string
+		visible bool
+	}{
+		{name: "visible swarm", labels: map[string]string{"cluster": "prod"}, visible: true},
+		{name: "hidden swarm", labels: map[string]string{"cluster": "other"}, visible: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			deps := visibilityDeps{
+				inspectResource: func(_ context.Context, kind dockerresource.Kind, _ string) (map[string]string, bool, error) {
+					if kind != dockerresource.KindSwarm {
+						t.Fatalf("unexpected kind=%s", kind)
+					}
+					return tt.labels, true, nil
+				},
+			}
+			visible, err := requestVisible(context.Background(), "/swarm/unlockkey", selectors, deps)
+			if err != nil || visible != tt.visible {
+				t.Fatalf("err=%v visible=%v, want nil/%v", err, visible, tt.visible)
+			}
+		})
+	}
+}
+
 // ---- requestVisible exec path: exec not found → pass through ----
 
 func TestRequestVisibleExecNotFound(t *testing.T) {
@@ -1754,6 +1782,7 @@ func TestMiddlewareReturnsNotFoundForInvisibleExpandedReadTargets(t *testing.T) 
 		{name: "config inspect", target: "/v1.53/configs/cfg-1", kind: dockerresource.KindConfig, identifier: "cfg-1"},
 		{name: "node inspect", target: "/v1.53/nodes/node-1", kind: dockerresource.KindNode, identifier: "node-1"},
 		{name: "swarm inspect", target: "/v1.53/swarm", kind: dockerresource.KindSwarm, identifier: ""},
+		{name: "swarm unlock key", target: "/v1.53/swarm/unlockkey", kind: dockerresource.KindSwarm, identifier: ""},
 	}
 
 	for _, tt := range tests {

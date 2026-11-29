@@ -1732,8 +1732,11 @@ func nodeInspectIdentifier(normPath string) (string, bool) {
 	return singleSegmentIdentifier(normPath, "/nodes/")
 }
 
+// isSwarmInspectPath matches the reads of Swarm-wide state. The unlock key is
+// the cluster's autolock credential, so it follows the same label scope as the
+// Swarm inspect it belongs to rather than depending on response redaction.
 func isSwarmInspectPath(normPath string) bool {
-	return normPath == "/swarm"
+	return normPath == "/swarm" || normPath == "/swarm/unlockkey"
 }
 
 func (i upstreamInspector) inspectResource(ctx context.Context, kind dockerresource.Kind, identifier string) (map[string]string, bool, error) {

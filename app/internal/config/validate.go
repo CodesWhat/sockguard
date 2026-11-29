@@ -1197,7 +1197,11 @@ func validateMutationsConfig(cfg *Config) []string {
 	rules := cfg.Mutations.Rules
 
 	if len(rules) > maxMutationRules {
-		errs = append(errs, fmt.Sprintf("mutations.rules must contain at most %d entries, got %d", maxMutationRules, len(rules)))
+		// Report the count and stop. Walking an oversized list would run the
+		// per-rule checks and the pairwise overlap checks over input the
+		// operator already has to shrink, and this validator also serves the
+		// admin validate and policy-diff endpoints inside the proxy process.
+		return []string{fmt.Sprintf("mutations.rules must contain at most %d entries, got %d", maxMutationRules, len(rules))}
 	}
 
 	ids := make(map[string]struct{}, len(rules))
@@ -1219,6 +1223,17 @@ func validateMutationsConfig(cfg *Config) []string {
 
 		if _, ok := ParseRolloutMode(rule.Mode); !ok {
 			errs = append(errs, fmt.Sprintf("%s.mode must be one of enforce|warn|audit, got %q", prefix, rule.Mode))
+		}
+
+		// Only four surfaces exist, so a longer list holds duplicates or unknown
+		// values. Report the size once instead of one diagnostic per entry.
+		if len(rule.Surfaces) > len(validMutationSurfaces) {
+			errs = append(errs, fmt.Sprintf("%s.surfaces must contain at most %d entries, got %d", prefix, len(validMutationSurfaces), len(rule.Surfaces)))
+			continue
+		}
+		if rule.InjectLabels != nil && len(rule.InjectLabels.Labels) > maxMutationLabelsPerRule {
+			errs = append(errs, fmt.Sprintf("%s.inject_labels.labels must contain at most %d entries, got %d", prefix, maxMutationLabelsPerRule, len(rule.InjectLabels.Labels)))
+			continue
 		}
 
 		errs = append(errs, validateMutationSurfaces(prefix, rule.Surfaces)...)
@@ -1258,6 +1273,7 @@ func validateMutationsConfig(cfg *Config) []string {
 
 	if totalLabels > maxMutationLabelsTotal {
 		errs = append(errs, fmt.Sprintf("mutations.rules: total inject_labels.labels entries across all rules must not exceed %d, got %d", maxMutationLabelsTotal, totalLabels))
+		return errs
 	}
 
 	errs = append(errs, validateMutationLabelOverlaps(labelClaims)...)
@@ -2069,6 +2085,7 @@ func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
 			errs = append(errs, fmt.Sprintf("%s.request_body.build.allowed_podman_controls[%d] is not a supported control", prefix, i))
 		}
 	}
+	errs = append(errs, validateContainerArchiveConfig(prefix, cfg.ContainerArchive)...)
 	errs = append(errs, validateContainerCreateConfig(prefix, cfg.ContainerCreate)...)
 	errs = append(errs, validateLibpodContainerCreateConfig(prefix, cfg.LibpodContainerCreate)...)
 	errs = append(errs, validateExecConfig(prefix, cfg.Exec)...)
@@ -2080,6 +2097,20 @@ func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
 	errs = append(errs, validateLibpodPodCreateConfig(prefix, cfg.LibpodPodCreate)...)
 	errs = append(errs, validateLogDriverEntries(prefix, "libpod_play_kube", cfg.LibpodPlayKube.AllowedLogDrivers, cfg.LibpodPlayKube.AllowedLogEndpointOptions)...)
 	errs = append(errs, validateBuildkitConfig(prefix, cfg.Buildkit)...)
+	return errs
+}
+
+// validateContainerArchiveConfig rejects allowed_paths entries that cannot
+// normalize to a container path. An omitted list stays unrestricted, but a
+// configured list is a restriction: dropping its unusable entries would
+// shrink it, and an all-unusable list would silently grant every destination.
+func validateContainerArchiveConfig(prefix string, cfg ContainerArchiveRequestBodyConfig) []string {
+	var errs []string
+	for i, entry := range cfg.AllowedPaths {
+		if !filter.ValidContainerArchiveAllowedPath(entry) {
+			errs = append(errs, fmt.Sprintf("%s.container_archive.allowed_paths[%d] %q must be a non-empty container path that stays within the container root", prefix, i, entry))
+		}
+	}
 	return errs
 }
 

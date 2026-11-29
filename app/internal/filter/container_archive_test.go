@@ -391,6 +391,42 @@ func TestContainerArchiveDeniesUnallowlistedTargetPath(t *testing.T) {
 	}
 }
 
+func TestContainerArchiveConfiguredButUnusableAllowedPathsFailClosed(t *testing.T) {
+	for _, allowed := range [][]string{{" "}, {"../etc"}, {"", "../etc", "\t"}} {
+		for _, target := range []string{"/etc", "/", "relative"} {
+			payload := mustContainerArchiveTar(t, containerArchiveTestEntry{name: "file.txt", body: "ok"})
+			req := httptest.NewRequest(http.MethodPut, "/containers/abc/archive?path="+url.QueryEscape(target), bytes.NewReader(payload))
+			reason, err := newContainerArchivePolicy(ContainerArchiveOptions{AllowedPaths: allowed}).inspect(nil, req, "/containers/abc/archive")
+			if err != nil {
+				t.Fatalf("inspect(%q, %q) error = %v", allowed, target, err)
+			}
+			if !strings.Contains(reason, "is not allowlisted") {
+				t.Fatalf("allowed=%q target=%q reason = %q, want not allowlisted denial", allowed, target, reason)
+			}
+		}
+	}
+}
+
+func TestContainerArchiveOmittedAllowedPathsStayUnrestricted(t *testing.T) {
+	payload := mustContainerArchiveTar(t, containerArchiveTestEntry{name: "file.txt", body: "ok"})
+	req := httptest.NewRequest(http.MethodPut, "/containers/abc/archive?path=%2Fetc", bytes.NewReader(payload))
+	reason, err := newContainerArchivePolicy(ContainerArchiveOptions{}).inspect(nil, req, "/containers/abc/archive")
+	if err != nil || reason != "" {
+		t.Fatalf("inspect() = %q, %v; want allowed", reason, err)
+	}
+}
+
+func TestValidContainerArchiveAllowedPath(t *testing.T) {
+	for value, want := range map[string]bool{
+		"/app": true, "app/uploads": true, "/": true, "/../etc": true,
+		"": false, "  ": false, "../etc": false, "..": false,
+	} {
+		if got := ValidContainerArchiveAllowedPath(value); got != want {
+			t.Errorf("ValidContainerArchiveAllowedPath(%q) = %v, want %v", value, got, want)
+		}
+	}
+}
+
 func TestContainerArchiveEmptyBodyAllowedReturnsEmpty(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPut, "/containers/abc/archive?path=app", strings.NewReader(""))
 
