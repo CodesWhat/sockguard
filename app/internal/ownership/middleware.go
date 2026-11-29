@@ -478,8 +478,9 @@ func middlewareWithPullCheck(
 			if !verdict.denied() {
 				// Bind what was authorized to the resource that was inspected,
 				// so a name the daemon resolves again can't land on another
-				// owner's replacement.
-				if !pinOwnedContainer(logger, w, r, normPath) || !pinImageBatchExport(logger, w, r, normPath) {
+				// owner's replacement. Image export references are not pinned:
+				// an archive saved by ID has no RepoTags.
+				if !pinOwnedContainer(logger, w, r, normPath) {
 					return
 				}
 				// Warn and audit rollouts forward what enforce would refuse, so

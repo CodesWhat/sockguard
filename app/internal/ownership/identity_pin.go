@@ -9,7 +9,6 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
-	"github.com/codeswhat/sockguard/v3/app/internal/imageselector"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
@@ -81,36 +80,6 @@ func pinOwnedContainer(logger *slog.Logger, w http.ResponseWriter, r *http.Reque
 	if meta != nil {
 		meta.NormPath = filter.NormalizePath(pinned)
 	}
-	return true
-}
-
-// pinImageBatchExport binds the references of a native image export to the
-// images the owner check inspected.
-func pinImageBatchExport(logger *slog.Logger, w http.ResponseWriter, r *http.Request, normPath string) bool {
-	if normPath != libpodPrefix+"images/export" {
-		return true
-	}
-	query, err := imageselector.Parse(r.URL.RawQuery)
-	if err != nil {
-		denyIdentityUnavailable(logger, w, r)
-		return false
-	}
-	meta := logging.Meta(r.Context())
-	rewritten, ok := query.Rewrite("references", func(reference string) (string, bool) {
-		id, found, inspected := meta.InspectedIdentity(string(dockerresource.KindImage), reference)
-		switch {
-		case !inspected:
-			return reference, true
-		case !found || !dockerresource.ValidID(id):
-			return "", false
-		}
-		return id, true
-	})
-	if !ok {
-		denyIdentityUnavailable(logger, w, r)
-		return false
-	}
-	r.URL.RawQuery = rewritten
 	return true
 }
 

@@ -199,33 +199,32 @@ func TestOwnershipRefusesContainerActionWithoutUsableIdentity(t *testing.T) {
 	}
 }
 
-func TestOwnershipPinsLibpodImageExportReferences(t *testing.T) {
+// Saving by image ID drops RepoTags, so the export forwards the references as
+// submitted. The owner check in front of it still refuses a foreign image.
+func TestOwnershipLibpodImageExportForwardsSubmittedReferences(t *testing.T) {
 	t.Parallel()
-	imageID := "7777777777777777777777777777777777777777777777777777777777777777"
-	imageBody := func(id string) string {
-		return `{"Id":"sha256:` + id + `","RepoTags":["app:latest"],"Config":{"Labels":{"com.sockguard.owner":"job-123"}}}`
+	imageBody := func(owner string) string {
+		return `{"Id":"sha256:7777777777777777777777777777777777777777777777777777777777777777","RepoTags":["app:latest"],"Config":{"Labels":{"com.sockguard.owner":"` + owner + `"}}}`
 	}
-	daemon := &queueDaemon{queues: map[string][]string{
-		"/images/app:latest/json": {imageBody(imageID), imageBody(pinOtherID)},
-	}}
-	out := serveOwned(t, daemon, http.MethodGet, "/libpod/images/export?references=app:latest&compress=true")
-	if !out.reached {
-		t.Fatalf("not forwarded: status %d body %s", out.status, out.body)
-	}
-	if want := "references=sha256%3A" + imageID + "&compress=true"; out.gotQuery != want {
-		t.Fatalf("forwarded query = %q, want %q", out.gotQuery, want)
-	}
-}
-
-func TestOwnershipRefusesLibpodImageExportWithoutUsableIdentity(t *testing.T) {
-	t.Parallel()
-	daemon := &queueDaemon{queues: map[string][]string{
-		"/images/app:latest/json": {`{"RepoTags":["app:latest"],"Config":{"Labels":{"com.sockguard.owner":"job-123"}}}`},
-	}}
-	out := serveOwned(t, daemon, http.MethodGet, "/libpod/images/export?references=app:latest")
-	if out.reached || out.status != http.StatusBadGateway {
-		t.Fatalf("status = %d reached = %v; want 502 and no forward", out.status, out.reached)
-	}
+	t.Run("owned image keeps its tag", func(t *testing.T) {
+		t.Parallel()
+		daemon := &queueDaemon{queues: map[string][]string{"/images/app:latest/json": {imageBody("job-123")}}}
+		out := serveOwned(t, daemon, http.MethodGet, "/libpod/images/export?references=app:latest&compress=true")
+		if !out.reached {
+			t.Fatalf("not forwarded: status %d body %s", out.status, out.body)
+		}
+		if want := "references=app:latest&compress=true"; out.gotQuery != want {
+			t.Fatalf("forwarded query = %q, want %q", out.gotQuery, want)
+		}
+	})
+	t.Run("foreign image is refused", func(t *testing.T) {
+		t.Parallel()
+		daemon := &queueDaemon{queues: map[string][]string{"/images/app:latest/json": {imageBody("someone-else")}}}
+		out := serveOwned(t, daemon, http.MethodGet, "/libpod/images/export?references=app:latest")
+		if out.reached || (out.status != http.StatusForbidden && out.status != http.StatusNotFound) {
+			t.Fatalf("status = %d reached = %v; want a local denial and no forward", out.status, out.reached)
+		}
+	})
 }
 
 func TestOwnershipMissingContainerIsNotForwardedByName(t *testing.T) {
