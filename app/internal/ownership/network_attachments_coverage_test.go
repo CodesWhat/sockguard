@@ -87,8 +87,10 @@ func TestNarrowNetworkAttachmentsErrorsAndMemo(t *testing.T) {
 		"list item attachments":   {`[{"Containers":"oops"}]`, denyAll},
 		"list item lookup error":  {`[{"Containers":{"c1":{}}}]`, failing},
 		"array entry lookup fail": {`{"containers":[{"id":"c1"}]}`, failing},
+		"services lookup error":   {`{"Services":{"web":{}}}`, failing},
+		"services not an object":  {`{"Services":"oops"}`, denyAll},
 	} {
-		if out, err := narrowNetworkAttachments([]byte(tc.body), tc.owned); err == nil {
+		if out, err := narrowNetworkAttachments([]byte(tc.body), tc.owned, tc.owned); err == nil {
 			t.Errorf("%s: err = nil, out = %s, want a fail-closed error", name, out)
 		}
 	}

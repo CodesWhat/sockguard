@@ -35,6 +35,14 @@ import (
 // dropped as well: the map is a disclosure, so what the policy cannot vouch
 // for stays out. A failed lookup fails the whole response closed.
 //
+// A verbose Swarm network inspect carries the same disclosure under two more
+// keys. Services is keyed by service name and each entry holds the service's
+// VIP, ports and tasks (task names, endpoint IDs and endpoint IPs); it is cut
+// down to the services that carry this proxy's owner label, judged exactly as a
+// direct service inspect would judge them. Peers lists the overlay's peer nodes
+// by host name and IP. Nothing ties a peer to one owner's workload, so the
+// owner cannot vouch for any of them and the list is emptied.
+//
 // Podman's native routes are covered too, where the same map can appear under
 // a lowercase key and, on older builds, as an array of entries that carry the
 // container ID rather than a map keyed by it.
@@ -126,7 +134,20 @@ func (o *ownerFilterWriter) flushNetworkAttachments(ctx context.Context, opts Op
 		memo[id] = v
 		return v, nil
 	}
-	filtered, err := narrowNetworkAttachments(body, owned)
+	serviceMemo := make(map[string]bool)
+	ownedService := func(name string) (bool, error) {
+		if v, ok := serviceMemo[name]; ok {
+			return v, nil
+		}
+		labels, found, err := inspectResource(ctx, dockerresource.KindService, name)
+		if err != nil {
+			return false, err
+		}
+		v := found && len(labels) > 0 && labels[opts.LabelKey] == opts.Owner
+		serviceMemo[name] = v
+		return v, nil
+	}
+	filtered, err := narrowNetworkAttachments(body, owned, ownedService)
 	if err != nil {
 		return err
 	}
@@ -141,8 +162,8 @@ func (o *ownerFilterWriter) flushNetworkAttachments(ctx context.Context, opts Op
 
 // narrowNetworkAttachments rewrites a network inspect body (one object) or a
 // network list body (an array of objects) so its attachment maps hold only the
-// containers owned reports as the caller's.
-func narrowNetworkAttachments(body []byte, owned func(id string) (bool, error)) ([]byte, error) {
+// containers and services owned and ownedService report as the caller's.
+func narrowNetworkAttachments(body []byte, owned, ownedService func(string) (bool, error)) ([]byte, error) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
 		return nil, errors.New("decode network response: empty body")
@@ -153,7 +174,7 @@ func narrowNetworkAttachments(body []byte, owned func(id string) (bool, error)) 
 			return nil, fmt.Errorf("decode network list response: %w", err)
 		}
 		for _, item := range items {
-			if err := narrowNetworkItemAttachments(item, owned); err != nil {
+			if err := narrowNetworkItemAttachments(item, owned, ownedService); err != nil {
 				return nil, err
 			}
 		}
@@ -163,13 +184,13 @@ func narrowNetworkAttachments(body []byte, owned func(id string) (bool, error)) 
 	if err := json.Unmarshal(trimmed, &item); err != nil {
 		return nil, fmt.Errorf("decode network response: %w", err)
 	}
-	if err := narrowNetworkItemAttachments(item, owned); err != nil {
+	if err := narrowNetworkItemAttachments(item, owned, ownedService); err != nil {
 		return nil, err
 	}
 	return json.Marshal(item)
 }
 
-func narrowNetworkItemAttachments(item map[string]json.RawMessage, owned func(id string) (bool, error)) error {
+func narrowNetworkItemAttachments(item map[string]json.RawMessage, owned, ownedService func(string) (bool, error)) error {
 	for _, key := range [...]string{"Containers", "containers"} {
 		raw, ok := item[key]
 		if !ok || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
@@ -180,6 +201,16 @@ func narrowNetworkItemAttachments(item map[string]json.RawMessage, owned func(id
 			return fmt.Errorf("network %s: %w", key, err)
 		}
 		item[key] = narrowed
+	}
+	if raw, ok := item["Services"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		narrowed, err := narrowAttachmentValue(raw, ownedService)
+		if err != nil {
+			return fmt.Errorf("network Services: %w", err)
+		}
+		item["Services"] = narrowed
+	}
+	if raw, ok := item["Peers"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		item["Peers"] = json.RawMessage("[]")
 	}
 	return nil
 }

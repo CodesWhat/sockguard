@@ -110,9 +110,18 @@ func narrowNetworkMembers(ctx context.Context, deps visibilityDeps, policy *comp
 			return err
 		}
 	}
-	return narrowNetworkMap(item, "Services", func(name string) (bool, error) {
+	if err := narrowNetworkMap(item, "Services", func(name string) (bool, error) {
 		return serviceVisibleOnNetwork(ctx, deps, policy, name, memo)
-	})
+	}); err != nil {
+		return err
+	}
+	// Peers names the overlay's peer nodes by host name and IP. Nothing ties a
+	// peer to a workload the policy lets the caller see, so the policy cannot
+	// vouch for any of them and the list is emptied.
+	if raw, ok := item["Peers"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		item["Peers"] = json.RawMessage("[]")
+	}
+	return nil
 }
 
 // narrowNetworkMap replaces item[key], a JSON object, with the entries whose
