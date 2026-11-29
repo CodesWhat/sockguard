@@ -975,6 +975,11 @@ no `concurrency` block), the default of `32` streams per profile still applies.
 Under `warn` and `audit` rollout the over-cap stream is admitted and logged as
 `would_deny`.
 
+`_anonymous` is reserved. It is the key the limiter files callers with no
+resolved profile under, so a profile named `_anonymous` is refused at startup
+rather than sharing its rate, concurrency and priority settings with every
+unassigned caller.
+
 ### Combining both mechanisms
 
 Rate limiting and concurrency caps can coexist on the same profile. The rate
