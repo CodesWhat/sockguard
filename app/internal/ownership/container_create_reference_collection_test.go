@@ -2,6 +2,7 @@ package ownership
 
 import (
 	"encoding/json"
+	"net/http"
 	"reflect"
 	"testing"
 
@@ -66,5 +67,64 @@ func TestContainerCreateReferenceCollectionChecksEveryCaseVariant(t *testing.T) 
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("references = %#v, want %#v", got, want)
+	}
+}
+
+// TestContainerCreateNetworkModeExemptsOnlyExactBuiltins pins dockerd's exact,
+// case-sensitive mode semantics: "Host" or "BRIDGE" resolves as an ordinary
+// network name, so it has to reach the owner check in both create fields.
+func TestContainerCreateNetworkModeExemptsOnlyExactBuiltins(t *testing.T) {
+	t.Parallel()
+	exempt := []string{"default", "bridge", "host", "none", "ingress", "docker_gwbridge", "container:sidecar", "ns:/proc/1/ns/net", "", "  "}
+	for _, mode := range exempt {
+		decoded := map[string]any{
+			"HostConfig":       map[string]any{"NetworkMode": mode},
+			"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{mode: map[string]any{}}},
+		}
+		for _, ref := range containerCreateEmbeddedOwnershipReferences(decoded) {
+			if ref.kind == dockerresource.KindNetwork {
+				t.Errorf("mode %q produced network reference %+v, want none", mode, ref)
+			}
+		}
+	}
+	checked := []string{"Default", "BRIDGE", "Host", "None", "INGRESS", "Docker_gwbridge", "Container:sidecar", "NS:/x", " bridge", " container:sidecar"}
+	for _, mode := range checked {
+		decoded := map[string]any{
+			"HostConfig":       map[string]any{"NetworkMode": mode},
+			"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{mode: map[string]any{}}},
+		}
+		var sources []string
+		for _, ref := range containerCreateEmbeddedOwnershipReferences(decoded) {
+			if ref.kind == dockerresource.KindNetwork {
+				sources = append(sources, ref.source)
+			}
+		}
+		// The identifier is deduplicated, so the endpoint key collapses into
+		// the NetworkMode reference with the same name.
+		if want := "container HostConfig.NetworkMode"; len(sources) != 1 || sources[0] != want {
+			t.Errorf("mode %q network reference sources = %v, want [%s]", mode, sources, want)
+		}
+	}
+}
+
+func TestMiddlewareDeniesCaseVariantNetworkOwnedByAnotherOwner(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ network, body string }{
+		{"Bridge", `{"Image":"busybox","HostConfig":{"NetworkMode":"Bridge"}}`},
+		{"HOST", `{"Image":"busybox","NetworkingConfig":{"EndpointsConfig":{"HOST":{}}}}`},
+	} {
+		res := map[string]map[string]inspectResult{
+			"networks": {tc.network: ownerLabel("job-999")},
+			"images":   {"busybox": ownerLabel("job-123")},
+		}
+		code, forwarded, _ := embeddedTestRun(t, Options{}, res, http.MethodPost, "/containers/create", tc.body)
+		if code != http.StatusForbidden || forwarded {
+			t.Errorf("%s foreign: status = %d forwarded = %v, want 403 not forwarded", tc.network, code, forwarded)
+		}
+		res["networks"][tc.network] = ownerLabel("job-123")
+		code, forwarded, _ = embeddedTestRun(t, Options{}, res, http.MethodPost, "/containers/create", tc.body)
+		if code != http.StatusOK || !forwarded {
+			t.Errorf("%s owned: status = %d forwarded = %v, want 200 forwarded", tc.network, code, forwarded)
+		}
 	}
 }

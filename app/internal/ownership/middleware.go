@@ -1395,23 +1395,35 @@ func (c *embeddedRefCollector) add(kind dockerresource.Kind, identifier, source 
 	c.list = append(c.list, embeddedOwnershipReference{kind: kind, identifier: identifier, source: source})
 }
 
+// isCustomNetworkMode reports whether a container create's NetworkMode, or an
+// EndpointsConfig key, can name a user-defined network the owner check has to
+// cover. dockerd compares the built-in modes (default, bridge, host, none, and
+// the container: prefix) with exact, case-sensitive string tests and resolves
+// every other value as a network name by exact lookup, so "Host" or "BRIDGE"
+// is an ordinary name that may belong to another owner. Only the exact
+// spellings are exempt; ingress and docker_gwbridge are the built-in swarm
+// networks, which carry no owner label.
+//
+// The "container:" and "ns:" prefixes are namespace joins only in their
+// lowercase form. A "Container:x" mode is a network name for dockerd, and it
+// is still collected as a namespace target separately, so both checks run.
 func isCustomNetworkMode(raw string) bool {
-	mode := strings.TrimSpace(raw)
-	if mode == "" {
+	if strings.TrimSpace(raw) == "" {
 		return false
 	}
-	if _, ok := filter.ContainerNamespaceRef(mode); ok {
-		return false
-	}
-	if strings.HasPrefix(strings.ToLower(mode), "ns:") {
-		return false
-	}
-	switch strings.ToLower(mode) {
+	switch raw {
 	case "default", "bridge", "host", "none", "ingress", "docker_gwbridge":
 		return false
-	default:
-		return true
 	}
+	if strings.HasPrefix(raw, "container:") {
+		if _, ok := filter.ContainerNamespaceRef(raw); ok {
+			return false
+		}
+	}
+	if strings.HasPrefix(raw, "ns:") {
+		return false
+	}
+	return true
 }
 
 func addOwnerLabelToServiceBody(r *http.Request, labelKey, owner string) error {
