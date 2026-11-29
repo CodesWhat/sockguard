@@ -1645,13 +1645,14 @@ func readSubresourceIdentifier(normPath, prefix string, suffixes ...string) (str
 
 // containerReadIdentifier matches every GET/HEAD container read endpoint that
 // discloses or exfiltrates container data — inspect (/json), logs, stats, top,
-// filesystem changes, export, archive (read), and websocket attach — so the
-// visibility gate hides all of them for a hidden container, not just /json.
+// filesystem changes, export, archive (read), websocket attach, and the
+// experimental checkpoint listing — so the visibility gate hides all of them
+// for a hidden container, not just /json.
 // The visibility middleware only runs on GET/HEAD, so the write variants of
 // attach/archive never reach this matcher.
 func containerReadIdentifier(normPath string) (string, bool) {
 	return readSubresourceIdentifier(normPath, "/containers/",
-		"json", "logs", "stats", "top", "changes", "export", "archive", "attach/ws")
+		"json", "logs", "stats", "top", "changes", "export", "archive", "attach/ws", "checkpoints")
 }
 
 // imageReadIdentifier matches every GET image read endpoint that discloses or
@@ -1662,8 +1663,18 @@ func imageReadIdentifier(normPath string) (string, bool) {
 	return readSubresourceIdentifier(normPath, "/images/", "json", "history", "get", "attestations")
 }
 
+// networkInspectIdentifier matches GET/HEAD /networks/{id}. dockerd registers
+// it as /networks/{id:.*}, so a network named "a/b" is addressable and the
+// identifier is the whole remainder. Taking only a single segment left such a
+// name outside the label check and the next handler treated it as visible.
+// Podman's native /libpod/networks routes keep a single-segment {name} and use
+// libpodNetworkInspectIdentifier.
 func networkInspectIdentifier(normPath string) (string, bool) {
-	return singleSegmentIdentifier(normPath, "/networks/")
+	rest, ok := strings.CutPrefix(normPath, "/networks/")
+	if !ok || rest == "" {
+		return "", false
+	}
+	return rest, true
 }
 
 func volumeInspectIdentifier(normPath string) (string, bool) {
