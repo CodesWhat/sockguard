@@ -501,39 +501,7 @@ func (p servicePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedP
 		}
 	}
 
-	if reason := p.denyMountReason(req.TaskTemplate.ContainerSpec.Mounts); reason != "" {
-		return reason, nil
-	}
-
-	if denyReason := p.denyImageMountReason(req.TaskTemplate.ContainerSpec.Mounts); denyReason != "" {
-		return denyReason, nil
-	}
-
-	if logDriver := req.TaskTemplate.LogDriver; logDriver != nil {
-		if denyReason := p.logDrivers.denyMapReason("service", logDriver.Name, logDriver.Options); denyReason != "" {
-			return denyReason, nil
-		}
-	}
-
-	// Identity/privilege rails: ContainerSpec carries swarm equivalents of the
-	// container-create hardening knobs (User, Privileges.NoNewPrivileges,
-	// ReadOnly, CapabilityDrop). Enforce them so service create/update is not a
-	// bypass of require_non_root_user and friends.
-	if denyReason := p.denyHardeningReason(req.TaskTemplate.ContainerSpec); denyReason != "" {
-		return denyReason, nil
-	}
-
-	// Swarm task containers can grant Linux capabilities and set sysctls via
-	// ContainerSpec, exactly like /containers/create — enforce the same rails so
-	// service create/update is not a bypass of the container-create policy.
-	if denyReason := capabilityAddDenyReason(req.TaskTemplate.ContainerSpec.CapabilityAdd, p.allowAllCapabilities, p.allowedCapabilities, "service"); denyReason != "" {
-		return denyReason, nil
-	}
-	if !p.allowSysctls && len(req.TaskTemplate.ContainerSpec.Sysctls) > 0 {
-		return "service denied: setting sysctls is not allowed", nil
-	}
-
-	if denyReason := p.imagePolicy.denyReasonForReference(strings.TrimSpace(req.TaskTemplate.ContainerSpec.Image), "service"); denyReason != "" {
+	if denyReason := p.denyContainerSpecReason(req.TaskTemplate.ContainerSpec, req.TaskTemplate.LogDriver); denyReason != "" {
 		return denyReason, nil
 	}
 
@@ -576,6 +544,49 @@ func (p servicePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedP
 	}
 
 	return "", nil
+}
+
+// denyContainerSpecReason applies every workload rule that reads only a
+// ContainerSpec and its log driver: mounts, image mounts, log driver, the
+// hardening rails, capabilities, sysctls and the registry gate. Service
+// create and update judge the submitted spec with it, and a stored rollback
+// judges the spec the daemon would re-apply with the same call, so the two
+// can't drift apart. Host-network targets, the image allowlist and image trust
+// need request or daemon state and stay with their callers.
+func (p servicePolicy) denyContainerSpecReason(spec serviceContainerSpec, logDriver *serviceLogDriver) string {
+	if reason := p.denyMountReason(spec.Mounts); reason != "" {
+		return reason
+	}
+
+	if denyReason := p.denyImageMountReason(spec.Mounts); denyReason != "" {
+		return denyReason
+	}
+
+	if logDriver != nil {
+		if denyReason := p.logDrivers.denyMapReason("service", logDriver.Name, logDriver.Options); denyReason != "" {
+			return denyReason
+		}
+	}
+
+	// Identity/privilege rails: ContainerSpec carries swarm equivalents of the
+	// container-create hardening knobs (User, Privileges.NoNewPrivileges,
+	// ReadOnly, CapabilityDrop). Enforce them so service create/update is not a
+	// bypass of require_non_root_user and friends.
+	if denyReason := p.denyHardeningReason(spec); denyReason != "" {
+		return denyReason
+	}
+
+	// Swarm task containers can grant Linux capabilities and set sysctls via
+	// ContainerSpec, exactly like /containers/create — enforce the same rails so
+	// service create/update is not a bypass of the container-create policy.
+	if denyReason := capabilityAddDenyReason(spec.CapabilityAdd, p.allowAllCapabilities, p.allowedCapabilities, "service"); denyReason != "" {
+		return denyReason
+	}
+	if !p.allowSysctls && len(spec.Sysctls) > 0 {
+		return "service denied: setting sysctls is not allowed"
+	}
+
+	return p.imagePolicy.denyReasonForReference(strings.TrimSpace(spec.Image), "service")
 }
 
 func (p servicePolicy) denyMountReason(mounts []serviceMount) string {

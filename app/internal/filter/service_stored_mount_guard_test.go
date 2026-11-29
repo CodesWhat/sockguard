@@ -177,3 +177,95 @@ func TestStoredServiceMountGuardLookupFailures(t *testing.T) {
 		})
 	}
 }
+
+// TestStoredServiceWorkloadPolicy holds the spec the daemon re-applies on a
+// rollback to the same workload rules a submitted spec answers to, not just
+// its mounts.
+func TestStoredServiceWorkloadPolicy(t *testing.T) {
+	spec := func(container string) string {
+		return `{"TaskTemplate":{"ContainerSpec":` + container + `,"Resources":{"Limits":{"NanoCPUs":1}}}}`
+	}
+	const (
+		clean   = `{"Image":"nginx:1","User":"1000","ReadOnly":true,"CapabilityDrop":["ALL"],"Privileges":{"NoNewPrivileges":true}}`
+		manual  = "?version=7&rollback=previous"
+		auto    = "?version=7"
+		autoReq = `{"UpdateConfig":{"FailureAction":"rollback"},"TaskTemplate":{"Resources":{"Limits":{"NanoCPUs":1}}}}`
+	)
+	hardened := ServiceOptions{
+		AllowOfficial:              true,
+		AllowedCapabilities:        []string{"NET_BIND_SERVICE"},
+		RequireNonRootUser:         true,
+		RequireNoNewPrivileges:     true,
+		RequireReadonlyRootfs:      true,
+		RequireDropAllCapabilities: true,
+		DenyUnconfinedSeccomp:      true,
+		DenyCustomSeccompProfiles:  true,
+		DenyUnconfinedAppArmor:     true,
+		DenySelinuxDisable:         true,
+		DenySelinuxLabelOverride:   true,
+		AllowedLogDrivers:          []string{"json-file"},
+	}
+	withContainer := func(field string) string {
+		return strings.Replace(clean, `"Image":"nginx:1",`, `"Image":"nginx:1",`+field+`,`, 1)
+	}
+	for _, tc := range []struct {
+		name     string
+		target   string
+		body     string
+		current  string
+		previous string
+		service  ServiceOptions
+		rollout  string
+		status   int
+	}{
+		{"compliant previous spec", manual, `{}`, spec(clean), spec(clean), hardened, "", http.StatusNoContent},
+		{"allowed capability", manual, `{}`, spec(clean), spec(withContainer(`"CapabilityAdd":["NET_BIND_SERVICE"]`)), hardened, "", http.StatusNoContent},
+		{"added capability", manual, `{}`, spec(clean), spec(withContainer(`"CapabilityAdd":["SYS_ADMIN"]`)), hardened, "", http.StatusForbidden},
+		{"sysctls", manual, `{}`, spec(clean), spec(withContainer(`"Sysctls":{"net.ipv4.ip_forward":"1"}`)), hardened, "", http.StatusForbidden},
+		{"root user", manual, `{}`, spec(clean), spec(strings.Replace(clean, `"User":"1000"`, `"User":"root"`, 1)), hardened, "", http.StatusForbidden},
+		{"writable rootfs", manual, `{}`, spec(clean), spec(strings.Replace(clean, `"ReadOnly":true`, `"ReadOnly":false`, 1)), hardened, "", http.StatusForbidden},
+		{"capabilities not dropped", manual, `{}`, spec(clean), spec(strings.Replace(clean, `"CapabilityDrop":["ALL"]`, `"CapabilityDrop":[]`, 1)), hardened, "", http.StatusForbidden},
+		{"new privileges", manual, `{}`, spec(clean), spec(strings.Replace(clean, `"NoNewPrivileges":true`, `"NoNewPrivileges":false`, 1)), hardened, "", http.StatusForbidden},
+		{"unconfined seccomp", manual, `{}`, spec(clean), spec(strings.Replace(clean, `"NoNewPrivileges":true`, `"NoNewPrivileges":true,"Seccomp":{"Mode":"unconfined"}`, 1)), hardened, "", http.StatusForbidden},
+		{"disabled apparmor", manual, `{}`, spec(clean), spec(strings.Replace(clean, `"NoNewPrivileges":true`, `"NoNewPrivileges":true,"AppArmor":{"Mode":"disabled"}`, 1)), hardened, "", http.StatusForbidden},
+		{"selinux disabled", manual, `{}`, spec(clean), spec(strings.Replace(clean, `"NoNewPrivileges":true`, `"NoNewPrivileges":true,"SELinuxContext":{"Disable":true}`, 1)), hardened, "", http.StatusForbidden},
+		{"unlisted registry", manual, `{}`, spec(clean), spec(strings.Replace(clean, "nginx:1", "evil.example/app:1", 1)), hardened, "", http.StatusForbidden},
+		{"unlisted log driver", manual, `{}`, spec(clean), `{"TaskTemplate":{"ContainerSpec":` + clean + `,"LogDriver":{"Name":"syslog"},"Resources":{"Limits":{"NanoCPUs":1}}}}`, hardened, "", http.StatusForbidden},
+		{"image allowlist refuses stored rollback", manual, `{}`, spec(clean), spec(clean), ServiceOptions{AllowedImages: []string{"nginx:1"}}, "", http.StatusForbidden},
+		{"previous spec violation, current compliant, automatic rollback", auto, autoReq, spec(clean), spec(withContainer(`"CapabilityAdd":["SYS_ADMIN"]`)), hardened, "", http.StatusNoContent},
+		{"current spec violation restored by automatic rollback", auto, autoReq, spec(withContainer(`"CapabilityAdd":["SYS_ADMIN"]`)), spec(clean), hardened, "", http.StatusForbidden},
+		{"warn forwards the violation", manual, `{}`, spec(clean), spec(withContainer(`"CapabilityAdd":["SYS_ADMIN"]`)), hardened, "warn", http.StatusNoContent},
+		{"policy with no workload rules", manual, `{}`, spec(clean), spec(withContainer(`"CapabilityAdd":["SYS_ADMIN"],"Sysctls":{"a":"b"}`)), ServiceOptions{AllowAllRegistries: true, AllowAllCapabilities: true, AllowSysctls: true}, "", http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inspector := NewDockerServiceInspectorWithRoundTripper(roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return dockerInspectResponse(http.StatusOK, fmt.Sprintf(`{"Version":{"Index":7},"Spec":%s,"PreviousSpec":%s}`, tc.current, tc.previous)), nil
+			}))
+			svc := tc.service
+			svc.AllowHostNetwork = true
+			h := ResourceLimitGuardWithOptions(testLogger(), ResourceLimitGuardOptions{
+				PolicyConfig:             PolicyConfig{DenyResponseVerbosity: DenyResponseVerbosityVerbose, Service: svc},
+				InspectService:           inspector,
+				CheckStoredServiceMounts: true,
+			})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			req := httptest.NewRequest(http.MethodPost, "/services/example/update"+tc.target, strings.NewReader(tc.body))
+			meta := &logging.RequestMeta{RolloutMode: tc.rollout}
+			req = req.WithContext(logging.WithMeta(req.Context(), meta))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d (body %q)", rec.Code, tc.status, rec.Body.String())
+			}
+			for _, leaked := range []string{"SYS_ADMIN", "evil.example", "syslog", "ip_forward"} {
+				if strings.Contains(rec.Body.String(), leaked) || strings.Contains(meta.Reason, leaked) {
+					t.Errorf("stored spec value %q exposed in denial diagnostics", leaked)
+				}
+			}
+			if tc.rollout == "warn" && meta.Decision != logging.DecisionWouldDeny {
+				t.Errorf("decision = %q, want would-deny", meta.Decision)
+			}
+		})
+	}
+}

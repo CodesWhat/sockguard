@@ -894,12 +894,15 @@ type ServiceInspectResult struct {
 	// same two rollbacks re-apply.
 	SpecPublishedPorts         int
 	PreviousSpecPublishedPorts int
-	specMounts                 *storedServiceMountSpec
-	previousSpecMounts         *storedServiceMountSpec
+	specStored                 *storedServiceSpec
+	previousSpecStored         *storedServiceSpec
 }
 
-type storedServiceMountSpec struct {
-	Mounts []serviceMount `json:"Mounts"`
+// storedServiceSpec is the container-runtime workload of a stored Spec or
+// PreviousSpec, narrowed to what servicePolicy.denyContainerSpecReason reads.
+type storedServiceSpec struct {
+	Container serviceContainerSpec
+	LogDriver *serviceLogDriver
 }
 
 // ServiceInspectFunc looks up a service's current version/spec/previous-spec
@@ -940,10 +943,11 @@ func NewDockerServiceInspectorWithRoundTripper(rt http.RoundTripper) ServiceInsp
 
 		type resourceLimits struct {
 			TaskTemplate struct {
-				Runtime               string                  `json:"Runtime"`
-				ContainerSpec         *storedServiceMountSpec `json:"ContainerSpec"`
-				PluginSpec            *json.RawMessage        `json:"PluginSpec"`
-				NetworkAttachmentSpec *json.RawMessage        `json:"NetworkAttachmentSpec"`
+				Runtime               string                `json:"Runtime"`
+				ContainerSpec         *serviceContainerSpec `json:"ContainerSpec"`
+				LogDriver             *serviceLogDriver     `json:"LogDriver"`
+				PluginSpec            *json.RawMessage      `json:"PluginSpec"`
+				NetworkAttachmentSpec *json.RawMessage      `json:"NetworkAttachmentSpec"`
 				Resources             struct {
 					Limits struct {
 						NanoCPUs int64 `json:"NanoCPUs"`
@@ -964,19 +968,20 @@ func NewDockerServiceInspectorWithRoundTripper(rt http.RoundTripper) ServiceInsp
 		if decoded.Version.Index == nil {
 			return ServiceInspectResult{}, false, fmt.Errorf("service inspect has no version index")
 		}
-		mounts := func(spec resourceLimits) *storedServiceMountSpec {
+		stored := func(spec resourceLimits) *storedServiceSpec {
 			task := spec.TaskTemplate
 			if (task.Runtime != "" && task.Runtime != "container") ||
-				task.PluginSpec != nil || task.NetworkAttachmentSpec != nil {
+				task.PluginSpec != nil || task.NetworkAttachmentSpec != nil ||
+				task.ContainerSpec == nil {
 				return nil
 			}
-			return task.ContainerSpec
+			return &storedServiceSpec{Container: *task.ContainerSpec, LogDriver: task.LogDriver}
 		}
 
 		result := ServiceInspectResult{
 			Version:      *decoded.Version.Index,
 			SpecNanoCPUs: decoded.Spec.TaskTemplate.Resources.Limits.NanoCPUs,
-			specMounts:   mounts(decoded.Spec),
+			specStored:   stored(decoded.Spec),
 		}
 		var networks struct {
 			Spec         exposureServiceSpec  `json:"Spec"`
@@ -990,7 +995,7 @@ func NewDockerServiceInspectorWithRoundTripper(rt http.RoundTripper) ServiceInsp
 		if decoded.PreviousSpec != nil {
 			result.HasPreviousSpec = true
 			result.PreviousSpecNanoCPUs = decoded.PreviousSpec.TaskTemplate.Resources.Limits.NanoCPUs
-			result.previousSpecMounts = mounts(*decoded.PreviousSpec)
+			result.previousSpecStored = stored(*decoded.PreviousSpec)
 			if networks.PreviousSpec != nil {
 				result.PreviousSpecNetworkTargets = networks.PreviousSpec.targets()
 				result.PreviousSpecPublishedPorts = networks.PreviousSpec.published()

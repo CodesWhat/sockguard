@@ -7,8 +7,9 @@ import (
 	"strings"
 )
 
-// guardStoredServiceMounts checks the mount portion of the daemon-owned
-// rollback spec. For a rollback it returns a request-local guard carrying
+// guardStoredServiceMounts checks the daemon-owned rollback spec against the
+// workload rules of the service policy (mounts, capabilities, sysctls, the
+// hardening and confinement rails, log driver, registry). For a rollback it returns a request-local guard carrying
 // that same snapshot for the existing network, exposure and CPU checks.
 func (g *resourceLimitGuard) guardStoredServiceMounts(w http.ResponseWriter, r *http.Request, normPath string, policy PolicyConfig) *resourceLimitGuard {
 	id, isUpdate := serviceUpdateIdentifier(normPath)
@@ -78,32 +79,40 @@ func (g *resourceLimitGuard) guardStoredServiceMounts(w http.ResponseWriter, r *
 			"service update denied: the service state changed since it was inspected; retry with the current version", verbosity)
 		return nil
 	}
-	stored := current.specMounts
+	stored := current.specStored
 	if manual {
 		if !current.HasPreviousSpec {
 			g.denyServiceGuard(w, r, http.StatusConflict, reasonCodeResourceLimitPolicyStateChanged,
 				"service update denied: no previous service spec is available", verbosity)
 			return nil
 		}
-		stored = current.previousSpecMounts
+		stored = current.previousSpecStored
 	}
 	if stored == nil {
 		g.denyServiceGuard(w, r, http.StatusBadGateway, reasonCodeRequestBodyInspectionFailed, unavailable, verbosity)
 		return nil
 	}
-	for _, mount := range stored.Mounts {
+	for _, mount := range stored.Container.Mounts {
 		if strings.EqualFold(strings.TrimSpace(mount.Type), "npipe") {
 			g.denyServiceGuard(w, r, http.StatusBadGateway, reasonCodeRequestBodyInspectionFailed, unavailable, verbosity)
 			return nil
 		}
 	}
-	mountPolicy := servicePolicy{
-		allowedBindMounts:           compileHostMountGrants(policy.Service.AllowedBindMounts),
-		allowTmpfsPrivilegedOptions: policy.Service.AllowTmpfsPrivilegedOptions,
-	}
-	if mountPolicy.denyMountReason(stored.Mounts) != "" &&
+	// The daemon re-applies the stored spec whole, so it answers to every
+	// workload rule a submitted spec does. Image trust is the one it can't
+	// answer here: that needs a live signature lookup bound to the digest the
+	// daemon will pull, which a stored tag can't give.
+	storedPolicy := policy.Service
+	storedPolicy.ImageTrust = ImageTrustOptions{}
+	checker := newServicePolicy(storedPolicy)
+	if len(checker.allowedImages) > 0 {
+		if g.denyServiceGuard(w, r, http.StatusForbidden, reasonCodeRequestBodyPolicyDenied,
+			"service update denied: stored rollback is not supported with allowed_images", verbosity) {
+			return nil
+		}
+	} else if checker.denyContainerSpecReason(stored.Container, stored.LogDriver) != "" &&
 		g.denyServiceGuard(w, r, http.StatusForbidden, reasonCodeRequestBodyPolicyDenied,
-			"service update denied: stored rollback mounts violate the service mount policy", verbosity) {
+			"service update denied: stored rollback spec violates the service policy", verbosity) {
 		return nil
 	}
 
