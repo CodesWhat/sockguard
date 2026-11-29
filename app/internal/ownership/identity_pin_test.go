@@ -136,14 +136,31 @@ func TestOwnershipActionFollowsInspectedContainerWhenNameMoves(t *testing.T) {
 func TestOwnershipDeleteLinkKeepsTheNameForTheDaemon(t *testing.T) {
 	t.Parallel()
 	// DELETE ?link=true removes a link alias, not the container. Forwarding the
-	// ID would delete the container instead, so the name stays as sent.
-	for _, query := range []string{"link=true", "link=1", "LINK=true", "force=true&Link=T", "link=bogus"} {
+	// ID would delete it instead, so the name stays as sent. Docker reads the
+	// key case-sensitively, so only the exact lowercase spelling counts.
+	for _, query := range []string{"link=true", "link=1", "force=true&link=T", "link=bogus"} {
 		t.Run(query, func(t *testing.T) {
 			t.Parallel()
 			daemon := &queueDaemon{queues: map[string][]string{"/containers/web/json": {ownedContainer(pinOwnedID, "job-123")}}}
 			out := serveOwned(t, daemon, http.MethodDelete, "/containers/web?"+query)
 			if !out.reached || out.gotPath != "/containers/web" {
 				t.Fatalf("reached = %v forwarded %q, want /containers/web unchanged", out.reached, out.gotPath)
+			}
+		})
+	}
+}
+
+// dockerd ignores a link key in any other case and deletes the container by
+// name, so those spellings must still be bound to the inspected ID.
+func TestOwnershipDeletePinsOtherSpellingsOfLink(t *testing.T) {
+	t.Parallel()
+	for _, query := range []string{"LINK=true", "Link=1", "force=true&Link=T", "link=false", "link=0"} {
+		t.Run(query, func(t *testing.T) {
+			t.Parallel()
+			daemon := &queueDaemon{queues: map[string][]string{"/containers/web/json": {ownedContainer(pinOwnedID, "job-123")}}}
+			out := serveOwned(t, daemon, http.MethodDelete, "/containers/web?"+query)
+			if want := "/containers/" + pinOwnedID; out.gotPath != want {
+				t.Fatalf("reached = %v forwarded %q (status %d), want %q", out.reached, out.gotPath, out.status, want)
 			}
 		})
 	}

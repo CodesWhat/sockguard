@@ -4,7 +4,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
@@ -40,15 +39,12 @@ func removesLinkAlias(r *http.Request) bool {
 	if err != nil {
 		return true
 	}
-	// Podman decodes query keys case-insensitively, so every spelling counts.
-	for key, vs := range values {
-		if !strings.EqualFold(key, "link") {
-			continue
-		}
-		for _, v := range vs {
-			if parsed, perr := strconv.ParseBool(v); perr != nil || parsed {
-				return true
-			}
+	// Docker reads the key case-sensitively, so only the exact lowercase
+	// spelling can remove an alias. Any other spelling is ignored by dockerd,
+	// which would then delete the container by name; those requests stay pinned.
+	for _, v := range values["link"] {
+		if parsed, perr := strconv.ParseBool(v); perr != nil || parsed {
+			return true
 		}
 	}
 	return false
