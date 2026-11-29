@@ -3,6 +3,7 @@ package visibility
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerfilters"
@@ -73,13 +74,11 @@ const podmanEventsDenyReason = "events denied: this upstream is Podman, whose GE
 //
 // The three branches are the three things Podman's filter semantics allow:
 //
-//   - No selectors (a patterns-only policy): forwarded untouched, exactly as
-//     it is on a Docker upstream. Pattern axes do not reach this endpoint on
-//     either engine — needsPatternResponseFilter covers the four
-//     container/image list endpoints and nothing else — and
-//     compileVisibilityPolicies already warns at startup that a patterns-only
-//     policy leaves the event stream unrestricted.
-//   - One selector: written as the sole `label` filter value.
+//   - No selectors (a patterns-only policy): nothing to inject. The name, image
+//     and network axes are enforced on the stream itself, see events_stream.go,
+//     exactly as on a Docker upstream.
+//   - One selector: written as the sole `label` filter value, and the stream
+//     filtered by any other axis.
 //   - Two or more: refused, without contacting the upstream, so no event
 //     belonging to another tenant is ever read.
 //
@@ -91,10 +90,10 @@ const podmanEventsDenyReason = "events denied: this upstream is Podman, whose GE
 // unfiltered stream — the exact disclosure this closes — runs for as long as
 // the client holds the connection, and there is no after-the-fact measurement
 // of a stream the operator can weigh against it.
-func handlePodmanCompatEventsRequest(next http.Handler, w http.ResponseWriter, r *http.Request, policy *compiledPolicy) {
+func handlePodmanCompatEventsRequest(logger *slog.Logger, next http.Handler, w http.ResponseWriter, r *http.Request, policy *compiledPolicy) {
 	switch len(policy.selectors) {
 	case 0:
-		next.ServeHTTP(w, r)
+		serveFilteredEvents(logger, next, w, r, policy)
 	case 1:
 		forwarded, err := setPodmanEventLabelFilter(r, policy.selectors[0])
 		if err != nil {
@@ -102,7 +101,7 @@ func handlePodmanCompatEventsRequest(next http.Handler, w http.ResponseWriter, r
 			_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error()})
 			return
 		}
-		next.ServeHTTP(w, forwarded)
+		serveFilteredEvents(logger, next, w, forwarded, policy)
 	default:
 		denyPodmanCompatEvents(w, r)
 	}
