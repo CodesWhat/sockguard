@@ -1887,3 +1887,44 @@ func TestExecStartRecheckConfigUserCountsAsUnset(t *testing.T) {
 		})
 	}
 }
+
+// TestExecCreateWorkingDirectoryWithCommandAllowlist proves a pinned argv is
+// not enough when the client can pick the directory a relative script path
+// resolves against: with allowed_commands set a WorkingDir override is denied
+// on both the Docker-compat and libpod create routes, and without it the field
+// stays unconstrained.
+func TestExecCreateWorkingDirectoryWithCommandAllowlist(t *testing.T) {
+	const denied = "exec denied: working directory override is not allowed with allowed_commands"
+	pinned := newExecPolicy(ExecOptions{
+		AllowedCommands: [][]string{{"node", "dist/finalize.js"}},
+		AllowRootUser:   true,
+	})
+	blind := newExecPolicy(ExecOptions{AllowRootUser: true, AllowBlindWrites: true})
+	for _, tc := range []struct {
+		name   string
+		policy execPolicy
+		path   string
+		body   string
+		want   string
+	}{
+		{"no override", pinned, "/containers/abc/exec", `{"Cmd":["node","dist/finalize.js"]}`, ""},
+		{"empty override", pinned, "/containers/abc/exec", `{"Cmd":["node","dist/finalize.js"],"WorkingDir":""}`, ""},
+		{"override", pinned, "/containers/abc/exec", `{"Cmd":["node","dist/finalize.js"],"WorkingDir":"/tmp/x"}`, denied},
+		{"override, other letter case", pinned, "/containers/abc/exec", `{"Cmd":["node","dist/finalize.js"],"workingdir":"/tmp/x"}`, denied},
+		{"relative override", pinned, "/containers/abc/exec", `{"Cmd":["node","dist/finalize.js"],"WorkingDir":"../x"}`, denied},
+		{"libpod override", pinned, "/libpod/containers/abc/exec", `{"Cmd":["node","dist/finalize.js"],"WorkingDir":"/tmp/x"}`, denied},
+		{"override with a disallowed command", pinned, "/containers/abc/exec", `{"Cmd":["sh"],"WorkingDir":"/tmp/x"}`, denied},
+		{"blind writes carry no argv pin to subvert", blind, "/containers/abc/exec", `{"Cmd":["sh"],"WorkingDir":"/tmp/x"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			reason, err := tc.policy.inspectCreate(testLogger(), req)
+			if err != nil {
+				t.Fatalf("inspectCreate() error = %v", err)
+			}
+			if reason != tc.want {
+				t.Fatalf("inspectCreate() reason = %q, want %q", reason, tc.want)
+			}
+		})
+	}
+}
