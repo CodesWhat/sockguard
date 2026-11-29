@@ -18,6 +18,13 @@ type ImagePullOptions struct {
 	AllowAllRegistries bool
 	AllowOfficial      bool
 	AllowedRegistries  []string
+	// PodmanUpstream is set from the resolved upstream flavor, not from
+	// config. An unqualified name is Docker Hub on dockerd. On Podman it is
+	// resolved through registries.conf, which sockguard cannot read, so a
+	// registry restriction cannot be applied to it and it is refused. The
+	// native libpod pull route is Podman by definition and always behaves this
+	// way. The zero value is dockerd.
+	PodmanUpstream bool
 }
 
 type imagePullPolicy struct {
@@ -25,6 +32,7 @@ type imagePullPolicy struct {
 	allowAllRegistries bool
 	allowOfficial      bool
 	allowedRegistries  []string
+	podman             bool
 	io                 ioDeps
 }
 
@@ -43,6 +51,7 @@ func newImagePullPolicy(opts ImagePullOptions) imagePullPolicy {
 		allowAllRegistries: opts.AllowAllRegistries,
 		allowOfficial:      opts.AllowOfficial,
 		allowedRegistries:  allowed,
+		podman:             opts.PodmanUpstream,
 		io:                 defaultIODeps(),
 	}
 }
@@ -155,6 +164,8 @@ func (p imagePullPolicy) inspectLibpod(_ *slog.Logger, r *http.Request, normaliz
 	if p.allowAllRegistries {
 		return "", nil
 	}
+	// The native route only exists on Podman.
+	p.podman = true
 	raw, _, ok := queryparam.Scalar(logging.RequestQuery(r), "reference")
 	if !ok {
 		return ambiguousQueryReason(libpodImagePullSubject, "reference"), nil
@@ -298,6 +309,9 @@ func (p imagePullPolicy) denyReasonForReference(fromImage, subject string) strin
 	if p.allowAllRegistries {
 		return ""
 	}
+	if p.podman && !ref.qualified {
+		return fmt.Sprintf("%s denied: unqualified image reference %q is resolved by Podman through registries.conf; name the registry", subject, fromImage)
+	}
 	if p.allowOfficial && ref.official {
 		return ""
 	}
@@ -339,6 +353,9 @@ func (p imagePullPolicy) denyReasonForTrustReference(imageRef, subject string) s
 type parsedImageReference struct {
 	registry string
 	official bool
+	// qualified is true when the reference names its registry. An unqualified
+	// one is Docker Hub on dockerd and whatever registries.conf says on Podman.
+	qualified bool
 }
 
 func parseImageReference(value string) (parsedImageReference, bool) {
@@ -361,9 +378,11 @@ func parseImageReference(value string) (parsedImageReference, bool) {
 
 	registry := "docker.io"
 	repository := parts
+	qualified := false
 	if len(parts) > 1 && looksLikeRegistryComponent(parts[0]) {
 		registry, _ = normalizeRegistryHost(parts[0])
 		repository = parts[1:]
+		qualified = true
 	}
 	for _, segment := range repository {
 		if strings.TrimSpace(segment) == "" {
@@ -373,13 +392,20 @@ func parseImageReference(value string) (parsedImageReference, bool) {
 
 	official := registry == "docker.io" && (len(repository) == 1 || (len(repository) == 2 && repository[0] == "library"))
 	return parsedImageReference{
-		registry: registry,
-		official: official,
+		registry:  registry,
+		official:  official,
+		qualified: qualified,
 	}, true
 }
 
+// looksLikeRegistryComponent is the distribution grammar's test for a first
+// path component being a registry rather than a Docker Hub namespace: a dot, a
+// port, "localhost", or any uppercase letter. Docker and Podman both follow it
+// (reference.splitDockerDomain), so every registry decision here shares this
+// one definition. A looser test would let a reference such as `Registry/app`
+// read as Docker Hub while the engine dials a host named Registry.
 func looksLikeRegistryComponent(value string) bool {
-	return strings.Contains(value, ".") || strings.Contains(value, ":") || strings.EqualFold(value, "localhost")
+	return strings.ContainsAny(value, ".:") || strings.EqualFold(value, "localhost") || value != strings.ToLower(value)
 }
 
 func normalizeRegistryHost(value string) (string, bool) {

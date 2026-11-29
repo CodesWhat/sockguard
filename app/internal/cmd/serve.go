@@ -1326,6 +1326,7 @@ func withFilter(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger,
 	warnIfReadExfiltrationEnabled(cfg, rules, clientProfiles, logger)
 	opts := serveFilterOptions(cfg, res, clientProfiles)
 	opts.Build.PodmanUpstream = flavor == upstreamflavor.Podman
+	opts.ImagePull.PodmanUpstream = flavor == upstreamflavor.Podman
 	opts.ImagePush.PodmanUpstream = flavor == upstreamflavor.Podman
 	opts.ContainerCreate.UpstreamCgroupV1Func = upstreamCgroupV1
 	opts.ContainerCreate.PodmanUpstream = flavor == upstreamflavor.Podman
@@ -1333,6 +1334,7 @@ func withFilter(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger,
 	profiles := make(map[string]filter.Policy, len(opts.Profiles))
 	for name, profile := range opts.Profiles {
 		profile.Build.PodmanUpstream = flavor == upstreamflavor.Podman
+		profile.ImagePull.PodmanUpstream = flavor == upstreamflavor.Podman
 		profile.ImagePush.PodmanUpstream = flavor == upstreamflavor.Podman
 		profile.ContainerCreate.UpstreamCgroupV1Func = upstreamCgroupV1
 		profile.ContainerCreate.PodmanUpstream = flavor == upstreamflavor.Podman

@@ -1058,3 +1058,22 @@ func TestNew_ErrorHandlerNamesBufferedBodySettingWhenResponseTooLarge(t *testing
 		}
 	}
 }
+
+func TestNew_ErrorHandlerMapsPathEscapeToBadRequest(t *testing.T) {
+	t.Parallel()
+	rp := NewWithOptions("/tmp/does-not-matter.sock", testLogger(), Options{})
+
+	meta := &logging.RequestMeta{Decision: "allow", ReasonCode: "matched_allow_rule", Reason: "allow"}
+	req := httptest.NewRequest(http.MethodGet, "/containers/json", nil)
+	req = req.WithContext(logging.WithMeta(req.Context(), meta))
+	rec := httptest.NewRecorder()
+
+	rp.ErrorHandler(rec, req, fmt.Errorf("wrapped: %w", upstream.ErrPathEscapesPrefix))
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+	if meta.ReasonCode != reasonCodeUpstreamPathRejected {
+		t.Fatalf("ReasonCode = %q, want %q", meta.ReasonCode, reasonCodeUpstreamPathRejected)
+	}
+}
