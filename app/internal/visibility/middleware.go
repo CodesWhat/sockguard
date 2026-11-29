@@ -508,7 +508,7 @@ func handleVisibilityListRequest(logger *slog.Logger, next http.Handler, deps vi
 	// exist to narrow, so the length counts the containers or images this
 	// policy hides and the ETag fingerprints them. See
 	// forwardHeadWithoutUpstreamRepresentation.
-	if normPath == networkListPath && policy.networkAxisAppliesToNetworks(normPath) {
+	if normPath == networkListPath {
 		if r.Method == http.MethodHead {
 			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
 			return
@@ -677,13 +677,23 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
 		return
 	}
-	if policy.networkAxisAppliesToNetworks(normPath) {
+	if isNetworkInspectPath(normPath) {
 		if r.Method == http.MethodHead {
 			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
 			return
 		}
 		filterResponseThroughWriter(logger, next, w, r, "visibility network inspect filter failed", func(fw *patternFilterWriter) error {
 			return fw.flushNetworkInspect(r.Context(), deps, policy, w, r)
+		})
+		return
+	}
+	if _, native := libpodNetworkInspectIdentifier(normPath); native && !strings.HasSuffix(normPath, "/exists") {
+		if r.Method == http.MethodHead {
+			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
+			return
+		}
+		filterResponseThroughWriter(logger, next, w, r, "visibility network inspect filter failed", func(fw *patternFilterWriter) error {
+			return fw.flushLibpodNetworkInspect(r.Context(), deps, policy)
 		})
 		return
 	}
