@@ -1464,3 +1464,34 @@ func TestLibpodImageMountDenialExplainsActivePolicy(t *testing.T) {
 		})
 	}
 }
+
+// TestLibpodContainerCreateInlineTmpfsVolumeOptions holds the volume-opt
+// options of a volumes[] entry to the tmpfs rule POST /libpod/volumes/create
+// applies, so an inline volume can't ask the local driver for exec, suid or
+// dev when the standalone route would refuse it.
+func TestLibpodContainerCreateInlineTmpfsVolumeOptions(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		options LibpodContainerCreateOptions
+		volume  string
+		denied  bool
+	}{
+		{"exec, suid and dev", LibpodContainerCreateOptions{}, `"volume-opt=type=tmpfs","volume-opt=device=tmpfs","volume-opt=o=exec,suid,dev"`, true},
+		{"kernel defaults", LibpodContainerCreateOptions{}, `"volume-opt=type=tmpfs","volume-opt=device=tmpfs"`, true},
+		{"restricted", LibpodContainerCreateOptions{}, `"volume-opt=type=tmpfs","volume-opt=device=tmpfs","volume-opt=o=noexec,nosuid,nodev"`, false},
+		{"opted in", LibpodContainerCreateOptions{AllowTmpfsPrivilegedOptions: true}, `"volume-opt=type=tmpfs","volume-opt=o=exec"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.options.AllowSystemdMode = true
+			policy := newLibpodContainerCreatePolicy(tc.options)
+			body := `{"image":"alpine","volumes":[{"Name":"v","Dest":"/v","Options":[` + tc.volume + `]}]}`
+			reason := inspectLibpod(t, policy, []byte(body))
+			if (reason != "") != tc.denied {
+				t.Fatalf("reason = %q, denied want %v", reason, tc.denied)
+			}
+			if tc.denied && !strings.Contains(reason, "tmpfs") {
+				t.Fatalf("reason = %q, want a tmpfs denial", reason)
+			}
+		})
+	}
+}

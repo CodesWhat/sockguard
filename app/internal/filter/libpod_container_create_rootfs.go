@@ -167,7 +167,13 @@ func (p libpodContainerCreatePolicy) denyOverlayVolumeReason(volumes []libpodOve
 // "volume-opt=o=bind" and "volume-opt=device=/etc" bind the host's /etc into
 // the new volume. An option Podman can't split is an error on its side and is
 // left to it.
-func denyNamedVolumeDriverOptionsReason(options []string, allowedBindMounts []string, subject string) string {
+//
+// The decoded options get both halves of the local volume gate that
+// POST /libpod/volumes/create applies: the host-path rule, and the tmpfs rule
+// (allow_tmpfs_privileged_options), since "volume-opt=type=tmpfs" with
+// "volume-opt=o=exec,suid,dev" asks the local driver for the flags that option
+// exists to refuse. optionKey names the config key the tmpfs denial points at.
+func denyNamedVolumeDriverOptionsReason(options []string, allowedBindMounts []string, allowTmpfsPrivileged bool, subject, optionKey string) string {
 	var driverOpts map[string]string
 	for _, option := range options {
 		if !strings.HasPrefix(option, "volume-opt") {
@@ -186,7 +192,10 @@ func denyNamedVolumeDriverOptionsReason(options []string, allowedBindMounts []st
 	if len(driverOpts) == 0 {
 		return ""
 	}
-	return denyLocalVolumeBindDeviceReason("", driverOpts, allowedBindMounts, subject)
+	if reason := denyLocalVolumeBindDeviceReason("", driverOpts, allowedBindMounts, subject); reason != "" {
+		return reason
+	}
+	return denyLocalVolumeTmpfsPrivilegeReason("", driverOpts, allowTmpfsPrivileged, subject, optionKey)
 }
 
 // denyNamedVolumeOverlayReason holds every upper and work directory a volumes
@@ -204,7 +213,7 @@ func (p libpodContainerCreatePolicy) denyNamedVolumeOverlayReason(volumes []libp
 		if denyReason := denyOverlayDirOptionsReason(volume.Options, p.allowedBindMounts, "libpod container create"); denyReason != "" {
 			return denyReason
 		}
-		if denyReason := denyNamedVolumeDriverOptionsReason(volume.Options, p.allowedBindMounts, "libpod container create"); denyReason != "" {
+		if denyReason := denyNamedVolumeDriverOptionsReason(volume.Options, p.allowedBindMounts, p.allowTmpfsPrivilegedOptions, "libpod container create", tmpfsOptionKeyLibpod); denyReason != "" {
 			return denyReason
 		}
 	}
