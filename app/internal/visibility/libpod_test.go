@@ -123,6 +123,11 @@ func TestMiddlewareLibpodPodListAndInspectVisibility(t *testing.T) {
 			})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				nextCalled = true
 				w.WriteHeader(tt.innerStatus)
+				if tt.innerStatus == http.StatusOK {
+					// A real pod inspect answers with a JSON object, which the
+					// pod filter walks; an empty 200 would fail closed.
+					_, _ = w.Write([]byte(`{"Id":"pod-1"}`))
+				}
 			}))
 
 			req := httptest.NewRequest(http.MethodGet, "/libpod/pods/pod-1/json", nil)

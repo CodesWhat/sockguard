@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -365,7 +366,61 @@ func TestMiddlewareReturnsInternalServerErrorWhenResolvedProfileIsMissing(t *tes
 	}
 }
 
-func TestMiddlewarePassesThroughWhenInspectTargetIsMissing(t *testing.T) {
+// A resource the daemon cannot find must get byte-for-byte the response a
+// hidden one gets. The daemon's own 404 differs in body and headers, so
+// forwarding it would let a client tell a hidden name from an absent one.
+func TestMiddlewareAnswersMissingInspectTargetLikeHiddenOne(t *testing.T) {
+	t.Parallel()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	labels := map[string]map[string]string{
+		"hidden":  {"com.sockguard.visible": "false"},
+		"visible": {"com.sockguard.visible": "true"},
+	}
+	deps := visibilityDeps{
+		inspectResource: func(_ context.Context, _ dockerresource.Kind, id string) (map[string]string, bool, error) {
+			l, ok := labels[id]
+			return l, ok, nil
+		},
+	}
+	for _, path := range []string{
+		"/v1.53/containers/%s/json",
+		"/v1.53/containers/%s/logs",
+		"/v1.53/networks/%s",
+		"/v1.53/volumes/%s",
+		"/v1.53/services/%s",
+		"/v5.0.0/libpod/pods/%s/json",
+		"/v5.0.0/libpod/containers/%s/exists",
+	} {
+		serve := func(name string) (int, http.Header, string, bool) {
+			nextCalled := false
+			handler := middlewareWithDeps(logger, Options{
+				VisibleResourceLabels: []string{"com.sockguard.visible=true"},
+			}, deps)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				nextCalled = true
+				w.Header().Set("Api-Version", "1.53")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"message":"No such object: ` + name + `"}`))
+			}))
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, strings.Replace(path, "%s", name, 1), nil))
+			return rec.Code, rec.Header(), rec.Body.String(), nextCalled
+		}
+		hiddenCode, hiddenHeader, hiddenBody, hiddenNext := serve("hidden")
+		missingCode, missingHeader, missingBody, missingNext := serve("absent")
+		if hiddenNext || missingNext {
+			t.Fatalf("%s: request reached the daemon (hidden=%v missing=%v)", path, hiddenNext, missingNext)
+		}
+		if hiddenCode != http.StatusNotFound || missingCode != hiddenCode || missingBody != hiddenBody {
+			t.Errorf("%s: missing = %d %q, hidden = %d %q", path, missingCode, missingBody, hiddenCode, hiddenBody)
+		}
+		if !reflect.DeepEqual(missingHeader, hiddenHeader) {
+			t.Errorf("%s: missing headers %v differ from hidden %v", path, missingHeader, hiddenHeader)
+		}
+	}
+}
+
+func TestMiddlewareForwardsMissingInspectTargetInWarnRollout(t *testing.T) {
 	t.Parallel()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	nextCalled := false
@@ -382,14 +437,12 @@ func TestMiddlewarePassesThroughWhenInspectTargetIsMissing(t *testing.T) {
 	}))
 
 	req := httptest.NewRequest(http.MethodGet, "/v1.53/containers/missing/json", nil)
+	req = req.WithContext(logging.WithMeta(req.Context(), &logging.RequestMeta{RolloutMode: "warn"}))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
-	if !nextCalled {
-		t.Fatal("expected missing inspect target to pass through to upstream")
-	}
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNoContent)
+	if !nextCalled || rec.Code != http.StatusNoContent {
+		t.Fatalf("warn rollout: nextCalled=%v status=%d, want the daemon to answer", nextCalled, rec.Code)
 	}
 }
 
