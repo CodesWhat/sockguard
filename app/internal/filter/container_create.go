@@ -2793,27 +2793,31 @@ func normalizeContainerCreateDevicePath(value string) (string, bool) {
 	return path.Clean(value), true
 }
 
-// hasNoNewPrivileges returns true when SecurityOpt contains an entry that
-// turns on Docker's no-new-privileges flag. Docker accepts both
-// "no-new-privileges" (treated as true) and "no-new-privileges:true".
+// hasNoNewPrivileges returns true when SecurityOpt turns on Docker's
+// no-new-privileges flag and nothing in the list turns it back off. Docker
+// accepts both "no-new-privileges" (treated as true) and
+// "no-new-privileges:true", and applies the entries in order, so a later
+// "no-new-privileges:false" overrides an earlier affirmative one. Every
+// no-new-privileges entry therefore has to be affirmative: an entry that is
+// false, malformed or otherwise not exactly true makes the effective value
+// unverifiable, and the request is treated as not requiring the flag.
 func hasNoNewPrivileges(securityOpt []string) bool {
+	affirmative := false
 	for _, raw := range securityOpt {
 		entry := strings.TrimSpace(raw)
 		if entry == "" {
 			continue
 		}
 		key, value, hasValue := splitSecurityOptKV(entry)
-		if !strings.EqualFold(key, "no-new-privileges") {
+		if !strings.EqualFold(strings.TrimSpace(key), "no-new-privileges") {
 			continue
 		}
-		if !hasValue {
-			return true
+		if hasValue && !strings.EqualFold(strings.TrimSpace(value), "true") {
+			return false
 		}
-		if strings.EqualFold(strings.TrimSpace(value), "true") {
-			return true
-		}
+		affirmative = true
 	}
-	return false
+	return affirmative
 }
 
 // isNonRootUser returns true when the Config.User value clearly references a

@@ -2959,6 +2959,13 @@ func TestHasNoNewPrivilegesEdgeCases(t *testing.T) {
 		{"colon false", []string{"no-new-privileges:false"}, false},
 		{"case insensitive key match", []string{"No-New-Privileges:true"}, true},
 		{"different key ignored", []string{"seccomp=unconfined"}, false},
+		{"true then false is not affirmative", []string{"no-new-privileges:true", "no-new-privileges:false"}, false},
+		{"false then true is not affirmative", []string{"no-new-privileges:false", "no-new-privileges:true"}, false},
+		{"bare then false is not affirmative", []string{"no-new-privileges", "no-new-privileges=false"}, false},
+		{"true then malformed is not affirmative", []string{"no-new-privileges=true", "no-new-privileges=maybe"}, false},
+		{"true then empty value is not affirmative", []string{"no-new-privileges=true", "no-new-privileges="}, false},
+		{"repeated true stays affirmative", []string{"no-new-privileges:true", "seccomp=default", "no-new-privileges=true"}, true},
+		{"mixed bare and true stays affirmative", []string{"no-new-privileges", "no-new-privileges:true"}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
