@@ -99,6 +99,9 @@ type libpodPodCreateRequest struct {
 	InfraImage         string          `json:"infra_image"`
 	InfraConmonPidFile string          `json:"infra_conmon_pid_file"`
 	HostsFile          string          `json:"hostsFile"`
+	// NoInfra is PodBasicConfig.NoInfra. A pod without an infra container
+	// has no container to confine, see denySecurityOptReason.
+	NoInfra bool `json:"no_infra"`
 
 	// Mounts, Devices, SecurityOpt and Sysctl land on the infra container
 	// and are inherited by the pod's members. See
