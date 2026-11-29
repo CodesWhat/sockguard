@@ -278,11 +278,12 @@ func (b *bucket) full(now time.Time) bool {
 // wired in as defense-in-depth so future changes to the key space cannot
 // create an OOM vector via attacker-influenced identities.
 //
-// Hot-path design: AllowN uses sync.Map so the steady-state bucket lookup
-// (Load only) is lock-free after warm-up. New bucket creation uses
-// LoadOrStore to avoid a separate mutex without introducing a TOCTOU window.
+// Admissions share a read lock so concurrent requests can charge their
+// buckets independently. Eviction takes the write lock before checking idle
+// state and removing a bucket, so an admission never charges a retired bucket.
 type Limiter struct {
-	buckets         sync.Map // map[string]*bucket; lock-free reads on warm path
+	evictionMu      sync.RWMutex
+	buckets         sync.Map // map[string]*bucket; concurrent lookup and creation
 	tokensPerSecond float64
 	burst           float64
 	now             nowFn
@@ -333,6 +334,9 @@ func (l *Limiter) Stop() {
 // burst back early; it is dropped on a later tick once refill has filled it.
 // Retention is bounded by burst/tokens_per_second per key. Exposed for tests.
 func (l *Limiter) evict(ttl time.Duration) {
+	l.evictionMu.Lock()
+	defer l.evictionMu.Unlock()
+
 	now := l.now()
 	l.buckets.Range(func(key, val any) bool {
 		b := val.(*bucket)
@@ -346,11 +350,12 @@ func (l *Limiter) evict(ttl time.Duration) {
 // AllowN checks whether clientID may proceed at the given token cost.
 // If clientID is empty the request is bucketed under AnonymousClientID.
 //
-// Hot path: Load is lock-free for existing buckets (sync.Map read-path).
-// Cold path (new client): LoadOrStore races to store a fresh bucket; if two
-// goroutines race, one wins and the other discards its candidate — both use
-// the winner's bucket thereafter.
+// LoadOrStore ensures concurrent admissions for a new client charge the same
+// bucket. Holding the read lock through the charge keeps that bucket live.
 func (l *Limiter) AllowN(clientID string, cost float64) (ok bool, retryAfter int) {
+	l.evictionMu.RLock()
+	defer l.evictionMu.RUnlock()
+
 	if clientID == "" {
 		clientID = AnonymousClientID
 	}
