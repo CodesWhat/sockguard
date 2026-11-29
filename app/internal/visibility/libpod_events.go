@@ -1,6 +1,7 @@
 package visibility
 
 import (
+	"log/slog"
 	"net/http"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
@@ -64,23 +65,21 @@ const libpodEventsDenyReason = "libpod events denied: " +
 // The three branches are the three things the endpoint's filter semantics
 // allow:
 //
-//   - No selectors (a patterns-only policy): forwarded untouched, exactly as
-//     the Docker-compat /events is. Pattern axes reach neither endpoint —
-//     needsPatternResponseFilter covers the four container/image list
-//     endpoints and nothing else — and compileVisibilityPolicies already warns
-//     at startup that a patterns-only policy leaves the event stream
-//     unrestricted.
-//   - One selector: injected as the sole `label` filter value.
+//   - No selectors (a patterns-only policy): nothing to inject. The name, image
+//     and network axes are enforced on the stream itself, see events_stream.go,
+//     exactly as on a Docker upstream.
+//   - One selector: injected as the sole `label` filter value, and the stream
+//     filtered by any other axis.
 //   - Two or more: refused. See libpodEventsDenyReason.
 //
 // Like denyLibpodSystemDataUsage, the refusal does not honor
 // RequestMeta.AllowsPassThrough. A warn-mode deployment forwarding the
 // unfiltered stream is the exact disclosure this closes, and a stream is not a
 // verdict an operator can measure the impact of after the fact.
-func handleLibpodVisibilityEventsRequest(next http.Handler, w http.ResponseWriter, r *http.Request, policy *compiledPolicy) {
+func handleLibpodVisibilityEventsRequest(logger *slog.Logger, next http.Handler, w http.ResponseWriter, r *http.Request, policy *compiledPolicy) {
 	switch len(policy.selectors) {
 	case 0:
-		next.ServeHTTP(w, r)
+		serveFilteredEvents(logger, next, w, r, policy)
 	case 1:
 		forwarded, err := setPodmanEventLabelFilter(r, policy.selectors[0])
 		if err != nil {
@@ -88,7 +87,7 @@ func handleLibpodVisibilityEventsRequest(next http.Handler, w http.ResponseWrite
 			_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error()})
 			return
 		}
-		next.ServeHTTP(w, forwarded)
+		serveFilteredEvents(logger, next, w, forwarded, policy)
 	default:
 		denyLibpodEvents(w, r)
 	}

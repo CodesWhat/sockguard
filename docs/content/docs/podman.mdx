@@ -1057,8 +1057,9 @@ selectors, because two injected values would stream every event matching
 problem: the owner label and visibility label are two constraints under that
 disjunctive key, so Sockguard refuses the request with `403` and reason code
 `owner_visibility_podman_events_unscopeable` rather than forwarding an
-owner-only or OR-widened stream. A patterns-only policy is forwarded untouched,
-as it is on Docker. On a Docker upstream nothing about `/events` changes. See
+owner-only or OR-widened stream. A name, image or network axis is enforced on the
+stream itself, as it is on Docker, so a patterns-only policy streams only the
+events those axes allow. On a Docker upstream nothing about `/events` changes. See
 [Security](/security) for the operator-facing version of this.
 
 The Docker-compat `GET /secrets` is the other one. Podman serves it from

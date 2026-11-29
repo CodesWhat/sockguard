@@ -320,7 +320,7 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, deps visibilityDeps) 
 			// refusal when the policy carries more. Docker upstreams take the
 			// ordinary list path here, unchanged. See podmanEventsDenyReason.
 			if podmanUpstream && normPath == compatEventsPath {
-				handlePodmanCompatEventsRequest(next, w, r, &effectivePolicy)
+				handlePodmanCompatEventsRequest(logger, next, w, r, &effectivePolicy)
 				return
 			}
 			// The Docker-compat GET /secrets is the second endpoint whose
@@ -384,7 +384,7 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, deps visibilityDeps) 
 			// policy has more selectors than the shape can express. See
 			// libpodEventsDenyReason.
 			if r.Method == http.MethodGet && normPath == LibpodEventsPath {
-				handleLibpodVisibilityEventsRequest(next, w, r, &effectivePolicy)
+				handleLibpodVisibilityEventsRequest(logger, next, w, r, &effectivePolicy)
 				return
 			}
 			if handleVisibilityImageExportRequest(logger, next, deps, w, r, normPath, &effectivePolicy) {
@@ -421,8 +421,6 @@ func compileVisibilityPolicies(logger *slog.Logger, opts Options) (compiledPolic
 	warnNetworksWithoutSelectors(logger, "default", defaultPolicy)
 	defaultWarned := defaultPolicy.hasNameOrImagePatterns() && len(defaultPolicy.selectors) == 0
 	defaultNetworksWarned := len(defaultPolicy.networks) > 0 && len(defaultPolicy.selectors) == 0
-	warnMixedPolicyEvents(logger, "default", defaultPolicy)
-	defaultMixedWarned := defaultPolicy.eventsAxisGap()
 	merged := make(map[string]compiledPolicy, len(opts.Profiles))
 	for name, policy := range opts.Profiles {
 		compiled, err := compilePolicy(policy.VisibleResourceLabels, policy.NamePatterns, policy.ImagePatterns, policy.Networks)
@@ -445,9 +443,6 @@ func compileVisibilityPolicies(logger *slog.Logger, opts Options) (compiledPolic
 		if !defaultNetworksWarned {
 			warnNetworksWithoutSelectors(logger, "profile "+name, mergedPolicy)
 		}
-		if !defaultMixedWarned {
-			warnMixedPolicyEvents(logger, "profile "+name, mergedPolicy)
-		}
 		merged[name] = mergedPolicy
 	}
 	return defaultPolicy, merged, true
@@ -457,56 +452,34 @@ func compileVisibilityPolicies(logger *slog.Logger, opts Options) (compiledPolic
 // policy carries name/image patterns but no label selector. Pattern response
 // filtering only covers /containers/json, /libpod/containers/json,
 // /images/json and /libpod/images/json (see needsPatternResponseFilter); every
-// other visibility-aware list endpoint — /events in particular — is
-// constrained solely by the label selectors injected into the upstream
-// filter. So a patterns-only policy silently leaves /events (and /networks,
-// /volumes, /services, …) unrestricted.
+// other visibility-aware list endpoint is constrained solely by the label
+// selectors injected into the upstream filter. So a patterns-only policy
+// silently leaves /volumes, /services and the rest unrestricted. GET /events is
+// the exception: its records are filtered by the name and image axes as they
+// stream (see events_stream.go).
 func warnPatternsWithoutSelectors(logger *slog.Logger, scope string, policy compiledPolicy) {
 	if logger == nil || !policy.hasNameOrImagePatterns() || len(policy.selectors) > 0 {
 		return
 	}
 	logger.Warn("visibility name/image patterns are set without any visible_resource_labels selector; "+
 		"pattern filtering only applies to containers and images (/containers/json, /libpod/containers/json, /images/json, /libpod/images/json, and the "+
-		"matching sections of /system/df), so /events and the other list endpoints stay unrestricted. "+
+		"matching sections of /system/df) and the per-event filter on /events, so the other list endpoints stay unrestricted. "+
 		"Add a label selector to constrain them",
 		"scope", scope)
 }
 
 // warnNetworksWithoutSelectors is the visible_networks sibling of
 // warnPatternsWithoutSelectors. The network axis is read from container list
-// items and inspect bodies only, so /events and every non-container list stay
-// unrestricted unless a label selector constrains them.
+// items, inspect bodies and the event stream, so every other non-container list
+// stays unrestricted unless a label selector constrains it.
 func warnNetworksWithoutSelectors(logger *slog.Logger, scope string, policy compiledPolicy) {
 	if logger == nil || len(policy.networks) == 0 || len(policy.selectors) > 0 {
 		return
 	}
 	logger.Warn("visibility visible_networks is set without any visible_resource_labels selector; "+
 		"the network axis only applies to containers (/containers/json, /libpod/containers/json, per-container reads, and the "+
-		"containers section of /system/df), so /events and the other list endpoints stay unrestricted. "+
+		"containers section of /system/df) and the per-event filter on /events, so the other list endpoints stay unrestricted. "+
 		"Add a label selector to constrain them",
-		"scope", scope)
-}
-
-// eventsAxisGap reports whether a policy pairs label selectors with a name,
-// image or network axis. GET /events is constrained by the selectors alone (the
-// event stream carries each container's attributes but is not parsed per
-// event), so a container that matches the selectors and fails another axis
-// still appears in the stream.
-func (p *compiledPolicy) eventsAxisGap() bool {
-	return len(p.selectors) > 0 && (p.hasNameOrImagePatterns() || len(p.networks) > 0)
-}
-
-// warnMixedPolicyEvents is the counterpart of the two warnings above for a
-// policy that does have a label selector: the selector does constrain
-// /events, but the other axes do not.
-func warnMixedPolicyEvents(logger *slog.Logger, scope string, policy compiledPolicy) {
-	if logger == nil || !policy.eventsAxisGap() {
-		return
-	}
-	logger.Warn("visibility policy combines visible_resource_labels with name, image or network axes; "+
-		"/events is constrained by the label selectors only, so an event for a container that matches the selectors "+
-		"but fails the name, image or network axis is still delivered, attributes included. "+
-		"Express the whole boundary as label selectors if the event stream must match it",
 		"scope", scope)
 }
 
@@ -591,6 +564,12 @@ func handleVisibilityListRequest(logger *slog.Logger, next http.Handler, deps vi
 		filterResponseThroughWriter(logger, next, w, r, "visibility pattern list filter failed", func(fw *patternFilterWriter) error {
 			return fw.flushFiltered(normPath, policy)
 		})
+		return
+	}
+	if normPath == compatEventsPath {
+		// A long-lived stream cannot be buffered, so the name, image and network
+		// axes are applied to each event as it arrives. See events_stream.go.
+		serveFilteredEvents(logger, next, w, r, policy)
 		return
 	}
 	next.ServeHTTP(w, r)
