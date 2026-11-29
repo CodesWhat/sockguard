@@ -744,6 +744,9 @@ func TestNormalizePluginConfigPath(t *testing.T) {
 		{name: "dot path", input: "/.", want: ""},
 		{name: "subdir", input: "plugin/config.json", want: "plugin/config.json"},
 		{name: "dot-dot collapsed", input: "plugin/../config.json", want: "config.json"},
+		{name: "doubled leading slash", input: "//config.json", want: "config.json"},
+		{name: "leading slash and parent", input: "/../config.json", want: "config.json"},
+		{name: "surrounding space", input: " config.json ", want: "config.json"},
 	}
 
 	for _, tt := range tests {
@@ -1283,5 +1286,72 @@ func TestRemotePluginAdmissionRequiresVerifiedManifest(t *testing.T) {
 		if err != nil || reason == "" {
 			t.Fatalf("%s: denial = %q, error = %v", path, reason, err)
 		}
+	}
+}
+
+// TestExtractPluginConfigMatchesDockerEntrySelection builds archives whose
+// config.json entries dockerd and a plain prefix trim read differently and
+// checks Sockguard refuses every ambiguous one, while a single canonical
+// regular config.json still comes back whole.
+func TestExtractPluginConfigMatchesDockerEntrySelection(t *testing.T) {
+	const benign = `{"Linux":{"Capabilities":[]}}`
+	const evil = `{"Linux":{"Capabilities":["CAP_SYS_ADMIN"]}}`
+	type entry struct {
+		name string
+		typ  byte
+		body string
+	}
+	reg := func(name, body string) entry { return entry{name, tar.TypeReg, body} }
+	for _, tc := range []struct {
+		name    string
+		entries []entry
+		want    string
+		wantOK  bool
+	}{
+		{"single root config", []entry{reg("config.json", benign)}, benign, true},
+		{"single rooted config", []entry{reg("/config.json", benign), reg("rootfs/a", "x")}, benign, true},
+		{"dot-prefixed config", []entry{reg("./config.json", benign)}, benign, true},
+		{"config after rootfs", []entry{reg("rootfs/a", "x"), reg("config.json", benign)}, benign, true},
+		{"nested config.json is rootfs content", []entry{reg("config.json", benign), reg("rootfs/config.json", evil)}, benign, true},
+		{"doubled slash overrides the first", []entry{reg("config.json", benign), reg("//config.json", evil)}, "", false},
+		{"doubled slash alone is the config dockerd reads, so it is the one inspected", []entry{reg("//config.json", evil)}, evil, true},
+		{"parent traversal alias", []entry{reg("config.json", benign), reg("/../config.json", evil)}, "", false},
+		{"dot alias second", []entry{reg("config.json", benign), reg("./config.json", evil)}, "", false},
+		{"exact duplicate", []entry{reg("config.json", benign), reg("config.json", evil)}, "", false},
+		{"contiguous entry with data", []entry{reg("config.json", benign), {"config.json", tar.TypeCont, evil}}, "", false},
+		{"contiguous entry alone", []entry{{"config.json", tar.TypeCont, evil}}, "", false},
+		{"symlink named config.json", []entry{reg("config.json", benign), {"config.json", tar.TypeSymlink, ""}}, "", false},
+		{"surrounding space alias", []entry{reg("config.json", benign), reg(" config.json", evil)}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			tw := tar.NewWriter(&buf)
+			for _, e := range tc.entries {
+				h := &tar.Header{Name: e.name, Typeflag: e.typ, Mode: 0o644}
+				if e.typ == tar.TypeSymlink {
+					h.Linkname = "elsewhere"
+				} else {
+					h.Size = int64(len(e.body))
+				}
+				if err := tw.WriteHeader(h); err != nil {
+					t.Fatalf("write header %q: %v", e.name, err)
+				}
+				if e.typ != tar.TypeSymlink {
+					if _, err := tw.Write([]byte(e.body)); err != nil {
+						t.Fatalf("write body %q: %v", e.name, err)
+					}
+				}
+			}
+			if err := tw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			got, ok, err := defaultIODeps().extractPluginConfigFromTarReader(tar.NewReader(&buf))
+			if err != nil {
+				t.Fatalf("extractPluginConfigFromTarReader() error = %v", err)
+			}
+			if ok != tc.wantOK || string(got) != tc.want {
+				t.Fatalf("extractPluginConfigFromTarReader() = (%q, %v), want (%q, %v)", got, ok, tc.want, tc.wantOK)
+			}
+		})
 	}
 }
