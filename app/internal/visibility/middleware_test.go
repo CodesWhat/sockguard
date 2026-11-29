@@ -113,6 +113,57 @@ func TestPatternsWithoutSelectorsWarningNamesEveryFilteredListPath(t *testing.T)
 	}
 }
 
+// dockerd registers GET /networks/{id:.*}, so a network named "team/net" is
+// addressable. It has to reach the same label check as a single-segment name,
+// or the next handler would treat the unclassified inspect as visible.
+func TestMiddlewareHidesSlashBearingNetworkInspect(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		path        string
+		wantName    string
+		labels      map[string]string
+		wantVisible bool
+	}{
+		{"/v1.53/networks/team/net", "team/net", map[string]string{"com.sockguard.visible": "false"}, false},
+		{"/v1.53/networks/team/net", "team/net", map[string]string{"com.sockguard.visible": "true"}, true},
+		{"/v1.53/networks/plain", "plain", map[string]string{"com.sockguard.visible": "false"}, false},
+	} {
+		t.Run(tc.path+"/"+tc.labels["com.sockguard.visible"], func(t *testing.T) {
+			t.Parallel()
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			var inspected string
+			nextCalled := false
+			handler := middlewareWithDeps(logger, Options{
+				VisibleResourceLabels: []string{"com.sockguard.visible=true"},
+			}, visibilityDeps{
+				inspectResource: func(_ context.Context, kind dockerresource.Kind, identifier string) (map[string]string, bool, error) {
+					if kind != dockerresource.KindNetwork {
+						t.Errorf("inspect kind = %q, want %q", kind, dockerresource.KindNetwork)
+					}
+					inspected = identifier
+					return tc.labels, true, nil
+				},
+			})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				nextCalled = true
+				w.WriteHeader(http.StatusOK)
+			}))
+
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+
+			if inspected != tc.wantName {
+				t.Fatalf("inspected network %q, want %q", inspected, tc.wantName)
+			}
+			if nextCalled != tc.wantVisible {
+				t.Fatalf("next called = %v, want %v (status %d)", nextCalled, tc.wantVisible, rec.Code)
+			}
+			if !tc.wantVisible && rec.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
+			}
+		})
+	}
+}
+
 func TestMiddlewareReturnsNotFoundForInvisibleContainerInspect(t *testing.T) {
 	t.Parallel()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -158,6 +209,8 @@ func TestMiddlewareHidesContainerReadSubresources(t *testing.T) {
 		"/v1.53/containers/abc123/export",
 		"/v1.53/containers/abc123/archive?path=/etc",
 		"/v1.53/containers/abc123/attach/ws",
+		"/v1.53/containers/abc123/checkpoints?dir=/tmp",
+		"/v1.53/containers/link/abc123/checkpoints",
 	} {
 		t.Run(path, func(t *testing.T) {
 			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -846,9 +899,9 @@ func TestNetworkInspectIdentifierBranches(t *testing.T) {
 	if _, ok := networkInspectIdentifier("/networks/"); ok {
 		t.Fatal("empty rest should not match")
 	}
-	// Contains slash (sub-path)
-	if _, ok := networkInspectIdentifier("/networks/net/sub"); ok {
-		t.Fatal("sub-path should not match")
+	// dockerd routes /networks/{id:.*}, so a slash-bearing name is one identifier.
+	if id, ok := networkInspectIdentifier("/networks/team/net"); !ok || id != "team/net" {
+		t.Fatalf("slash-bearing network = (%q, %v), want (team/net, true)", id, ok)
 	}
 	if id, ok := networkInspectIdentifier("/networks/create"); !ok || id != "create" {
 		t.Fatalf("keyword-named resource = (%q, %v), want (create, true)", id, ok)

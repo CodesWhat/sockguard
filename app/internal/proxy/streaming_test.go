@@ -32,6 +32,13 @@ func TestIsStreamingRequest(t *testing.T) {
 		{"libpod pod top stream", http.MethodGet, "/libpod/pods/abc/top?stream=true", true},
 		{"libpod top one-shot", http.MethodGet, "/libpod/containers/abc/top", false},
 		{"docker top stream ignored", http.MethodGet, "/containers/abc/top?stream=true", false},
+		{"slash-bearing alias logs follow", http.MethodGet, "/containers/link/abc/logs?follow=1", true},
+		{"slash-bearing alias logs no follow", http.MethodGet, "/containers/link/abc/logs", false},
+		{"slash-bearing alias stats default streams", http.MethodGet, "/v1.45/containers/link/abc/stats", true},
+		{"slash-bearing alias stats one-shot", http.MethodGet, "/containers/link/abc/stats?stream=0", false},
+		{"slash-bearing alias wait", http.MethodPost, "/containers/link/abc/wait", true},
+		{"slash-bearing alias attach ws", http.MethodGet, "/containers/link/abc/attach/ws", true},
+		{"empty name logs", http.MethodGet, "/containers//logs?follow=1", false},
 		{"wait", http.MethodPost, "/containers/abc/wait", true},
 		{"libpod wait", http.MethodPost, "/libpod/containers/abc/wait", true},
 		{"attach", http.MethodPost, "/containers/abc/attach", true},
@@ -99,6 +106,8 @@ func TestIsStreamingRequestParityWithLongLived(t *testing.T) {
 			"/libpod/containers/abc/top?stream=true",
 			"/libpod/pods/abc/top?stream=true",
 			"/containers/abc/attach/ws",
+			"/containers/link/abc/logs?follow=1",
+			"/containers/link/abc/stats",
 		} {
 			req := httptest.NewRequest(http.MethodGet, target, nil)
 			if !longLivedClassification(httptest.NewRecorder(), req, podman) {

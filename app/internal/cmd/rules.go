@@ -40,7 +40,7 @@ type catalogPathExclusion struct {
 }
 
 var bodySensitiveWriteEndpoints = []bodySensitiveWriteEndpoint{
-	{method: http.MethodPost, path: "/containers/sockguard-test/exec"},
+	{method: http.MethodPost, path: "/containers/sockguard-test/exec", identifierShape: catalogIdentifierPath},
 	{method: http.MethodPost, path: "/exec/sockguard-test/start"},
 	{method: http.MethodPost, path: "/containers/sockguard-test/update"},
 	{method: http.MethodPut, path: "/containers/sockguard-test/archive"},
@@ -278,13 +278,18 @@ var buildkitTunnelEndpoints = []buildkitTunnelEndpoint{
 	{method: http.MethodPost, path: "/moby.buildkit.v1.Control/Solve"},
 }
 
+// Docker registers every per-container route as /containers/{name:.*}/<action>
+// (moby api/server/router/container), so a legacy link alias such as "a/b" is
+// addressable. Each Docker-compat container entry below therefore carries
+// catalogIdentifierPath; Podman's libpod routes use a single-segment {name}
+// and keep the default shape.
 var sensitiveExfilEndpoints = []sensitiveExfilEndpoint{
-	{method: http.MethodGet, path: "/containers/sockguard-test/archive"},
-	{method: http.MethodGet, path: "/containers/sockguard-test/export"},
+	{method: http.MethodGet, path: "/containers/sockguard-test/archive", identifierShape: catalogIdentifierPath},
+	{method: http.MethodGet, path: "/containers/sockguard-test/export", identifierShape: catalogIdentifierPath},
 	// Validation only sees method+path, not query strings, so treat the
 	// path-level logs surface conservatively rather than trying to special-case
 	// follow=1 or other streaming toggles here.
-	{method: http.MethodGet, path: "/containers/sockguard-test/logs"},
+	{method: http.MethodGet, path: "/containers/sockguard-test/logs", identifierShape: catalogIdentifierPath},
 	// Container top accepts caller-selected ps_args and returns process command
 	// lines without response redaction. A version-prefixed request normalizes to
 	// this same Docker-compatible path before rule matching. Docker registers
@@ -293,14 +298,14 @@ var sensitiveExfilEndpoints = []sensitiveExfilEndpoint{
 	// still reachable. Podman's two libpod top routes below use {name}, which
 	// is a single segment, so they keep the default shape.
 	{method: http.MethodGet, path: "/containers/sockguard-test/top", identifierShape: catalogIdentifierPath},
-	{method: http.MethodGet, path: "/containers/sockguard-test/attach/ws"},
+	{method: http.MethodGet, path: "/containers/sockguard-test/attach/ws", identifierShape: catalogIdentifierPath},
 	// GET /containers/{name}/checkpoints?dir=<host path> lists the entries of
 	// a caller-selected directory on the daemon host (experimental only), so it
 	// is a host-directory enumeration primitive.
 	{method: http.MethodGet, path: "/containers/sockguard-test/checkpoints", identifierShape: catalogIdentifierPath},
 	{method: http.MethodGet, path: "/services/sockguard-test/logs"},
 	{method: http.MethodGet, path: "/tasks/sockguard-test/logs"},
-	{method: http.MethodPost, path: "/containers/sockguard-test/attach"},
+	{method: http.MethodPost, path: "/containers/sockguard-test/attach", identifierShape: catalogIdentifierPath},
 	{method: http.MethodGet, path: "/images/get"},
 	{method: http.MethodGet, path: "/images/sockguard-test/get", identifierShape: catalogIdentifierPath},
 	// Registry pushes are writes at the Docker API layer, but they read local

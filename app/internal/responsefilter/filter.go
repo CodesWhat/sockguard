@@ -2170,12 +2170,12 @@ func isTaskInspectPath(normPath string) bool {
 	return rest != "" && !strings.Contains(rest, "/")
 }
 
+// isNetworkInspectPath matches GET /networks/{id}. dockerd registers the route
+// as /networks/{id:.*}, so a network name may itself contain slashes and the
+// whole remainder is the identifier.
 func isNetworkInspectPath(normPath string) bool {
-	if !strings.HasPrefix(normPath, "/networks/") {
-		return false
-	}
-	rest := strings.TrimPrefix(normPath, "/networks/")
-	return rest != "" && !strings.Contains(rest, "/")
+	rest, ok := strings.CutPrefix(normPath, "/networks/")
+	return ok && rest != ""
 }
 
 func isSecretInspectPath(normPath string) bool {
@@ -2194,13 +2194,16 @@ func isConfigInspectPath(normPath string) bool {
 	return rest != "" && !strings.Contains(rest, "/")
 }
 
+// isPluginInspectPath matches GET /plugins/{name}/json. dockerd registers it as
+// /plugins/{name:.*}/json, so a namespaced plugin such as "vendor/driver:tag"
+// is addressable and the name is everything before the final "/json".
 func isPluginInspectPath(normPath string) bool {
-	if !strings.HasPrefix(normPath, "/plugins/") {
+	rest, ok := strings.CutPrefix(normPath, "/plugins/")
+	if !ok {
 		return false
 	}
-	rest := strings.TrimPrefix(normPath, "/plugins/")
-	identifier, tail, ok := strings.Cut(rest, "/")
-	return ok && identifier != "" && tail == "json"
+	name, ok := strings.CutSuffix(rest, "/json")
+	return ok && name != ""
 }
 
 func isNodeInspectPath(normPath string) bool {
