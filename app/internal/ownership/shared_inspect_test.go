@@ -14,6 +14,9 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/visibility"
 )
 
+// countingDaemonID is the immutable ID countingDaemon reports for every container.
+const countingDaemonID = "4444444444444444444444444444444444444444444444444444444444444444"
+
 // countingDaemon is an http.RoundTripper standing in for the Docker daemon. It
 // records every request path it serves.
 type countingDaemon struct {
@@ -25,7 +28,7 @@ func (d *countingDaemon) RoundTrip(r *http.Request) (*http.Response, error) {
 	d.mu.Lock()
 	d.paths = append(d.paths, r.Method+" "+r.URL.Path)
 	d.mu.Unlock()
-	body := `{"Config":{"Labels":{"env":"prod","com.sockguard.owner":"job-123"}},"Name":"/web","Image":"sha256:abc"}`
+	body := `{"Id":"` + countingDaemonID + `","Config":{"Labels":{"env":"prod","com.sockguard.owner":"job-123"}},"Name":"/web","Image":"sha256:abc"}`
 	return &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -67,9 +70,13 @@ func TestVisibilityAndOwnershipShareOneInspectPerRequest(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
 	}
-	// One shared inspect plus the proxied call itself.
-	if got := daemon.count("GET /containers/web/json"); got != 2 {
-		t.Fatalf("daemon saw %d GET /containers/web/json, want 2 (one inspect + the proxied call); paths: %v", got, daemon.paths)
+	// One shared inspect by name. The proxied call itself is bound to the
+	// inspected ID, so the daemon never resolves the name a second time.
+	if got := daemon.count("GET /containers/web/json"); got != 1 {
+		t.Fatalf("daemon saw %d GET /containers/web/json, want 1 (the shared inspect); paths: %v", got, daemon.paths)
+	}
+	if got := daemon.count("GET /containers/" + countingDaemonID + "/json"); got != 1 {
+		t.Fatalf("daemon saw %d proxied calls by ID, want 1; paths: %v", got, daemon.paths)
 	}
 }
 

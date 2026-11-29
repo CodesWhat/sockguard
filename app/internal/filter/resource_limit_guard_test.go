@@ -26,7 +26,33 @@ type resourceGuardOutcome struct {
 	meta          *logging.RequestMeta
 }
 
+// testContainerID is the immutable ID the stubbed container inspectors report.
+const testContainerID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+// withTestContainerID gives a stubbed inspector that returns a container the ID
+// the guard now requires, leaving the stub's other fields alone.
+func withTestContainerID(inspect ContainerUpdateInspectFunc) ContainerUpdateInspectFunc {
+	if inspect == nil {
+		return nil
+	}
+	return func(ctx context.Context, id string) (ContainerUpdateInspectResult, bool, error) {
+		result, found, err := inspect(ctx, id)
+		if found && err == nil && result.ID == "" {
+			result.ID = testContainerID
+		}
+		return result, found, err
+	}
+}
+
 func runResourceGuardRequest(t *testing.T, opts ResourceLimitGuardOptions, method, target, body, rolloutMode string) resourceGuardOutcome {
+	t.Helper()
+
+	opts.InspectContainer = withTestContainerID(opts.InspectContainer)
+	return runResourceGuardRequestRaw(t, opts, method, target, body, rolloutMode)
+}
+
+// runResourceGuardRequestRaw runs the guard with the inspector exactly as given.
+func runResourceGuardRequestRaw(t *testing.T, opts ResourceLimitGuardOptions, method, target, body, rolloutMode string) resourceGuardOutcome {
 	t.Helper()
 
 	opts.DenyResponseVerbosity = DenyResponseVerbosityVerbose
@@ -791,6 +817,84 @@ func dockerInspectResponse(status int, body string) *http.Response {
 	}
 }
 
+// TestResourceLimitGuardPinsUpdateToInspectedContainer proves the update is
+// forwarded to the container whose limits were read: the daemon resolves a name
+// again when it applies the update, and a name that moved in between would
+// otherwise send the patch to a container nothing was checked against.
+func TestResourceLimitGuardPinsUpdateToInspectedContainer(t *testing.T) {
+	tests := []struct {
+		name     string
+		target   string
+		inspect  string
+		wantPath string
+	}{
+		{
+			name:     "docker name",
+			target:   "/containers/legacy/update",
+			inspect:  "/containers/legacy/json",
+			wantPath: "/containers/" + testContainerID + "/update",
+		},
+		{
+			name:     "docker versioned name keeps the version",
+			target:   "/v1.52/containers/legacy/update",
+			inspect:  "/containers/legacy/json",
+			wantPath: "/v1.52/containers/" + testContainerID + "/update",
+		},
+		{
+			name:     "libpod name",
+			target:   "/v5.0.0/libpod/containers/legacy/update",
+			inspect:  "/containers/legacy/json",
+			wantPath: "/v5.0.0/libpod/containers/" + testContainerID + "/update",
+		},
+		{
+			name:     "docker slash-bearing name",
+			target:   "/containers/parent/child/update",
+			inspect:  "/containers/parent%2Fchild/json",
+			wantPath: "/containers/" + testContainerID + "/update",
+		},
+		{
+			name:     "already the ID",
+			target:   "/containers/" + testContainerID + "/update",
+			inspect:  "/containers/" + testContainerID + "/json",
+			wantPath: "/containers/" + testContainerID + "/update",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.EscapedPath() != tt.inspect {
+					t.Fatalf("inspect path = %q, want %q", r.URL.EscapedPath(), tt.inspect)
+				}
+				return dockerInspectResponse(http.StatusOK, `{"Id":"`+testContainerID+`","HostConfig":{"Memory":1073741824}}`), nil
+			})
+			opts := ResourceLimitGuardOptions{
+				PolicyConfig:     PolicyConfig{ContainerUpdate: ContainerUpdateOptions{AllowResourceUpdates: true, RequireMemoryLimit: true}},
+				InspectContainer: NewDockerContainerUpdateInspectorWithRoundTripper(rt),
+			}
+			meta := &logging.RequestMeta{}
+			req := httptest.NewRequest(http.MethodPost, tt.target, strings.NewReader(`{}`))
+			req = req.WithContext(logging.WithMeta(req.Context(), meta))
+			rec := httptest.NewRecorder()
+			var gotPath, gotNorm string
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotPath = r.URL.Path
+				gotNorm = meta.NormPath
+				w.WriteHeader(guardedRequestAllowedStatus)
+			})
+			ResourceLimitGuardWithOptions(testLogger(), opts)(next).ServeHTTP(rec, req)
+			if rec.Code != guardedRequestAllowedStatus {
+				t.Fatalf("status = %d, want forwarded; body: %s", rec.Code, rec.Body.String())
+			}
+			if gotPath != tt.wantPath {
+				t.Fatalf("forwarded path = %q, want %q", gotPath, tt.wantPath)
+			}
+			if gotNorm != "" && gotNorm != NormalizePath(tt.wantPath) {
+				t.Fatalf("meta NormPath = %q, want %q", gotNorm, NormalizePath(tt.wantPath))
+			}
+		})
+	}
+}
+
 func TestResourceLimitGuardContainerInspectFailuresFailClosed(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -801,13 +905,34 @@ func TestResourceLimitGuardContainerInspectFailuresFailClosed(t *testing.T) {
 		wantForward int
 	}{
 		{
-			name: "not found passes through",
+			// A name the daemon cannot resolve now may resolve by the time the
+			// forwarded update arrives, to a container nothing was checked
+			// against, so the miss is answered instead of forwarded.
+			name: "not found is answered, not forwarded",
 			transport: func(*http.Request) (*http.Response, error) {
 				return dockerInspectResponse(http.StatusNotFound, `{}`), nil
 			},
-			wantStatus:  guardedRequestAllowedStatus,
-			wantResult:  "allow",
-			wantForward: 1,
+			wantStatus: http.StatusNotFound,
+			wantCode:   reasonCodeResourceLimitTargetNotFound,
+			wantResult: "invalid",
+		},
+		{
+			name: "inspect without an ID is refused",
+			transport: func(*http.Request) (*http.Response, error) {
+				return dockerInspectResponse(http.StatusOK, `{"HostConfig":{"Memory":1073741824}}`), nil
+			},
+			wantStatus: http.StatusBadGateway,
+			wantCode:   reasonCodeResourceLimitPolicyLookupFailed,
+			wantResult: "lookup_failed",
+		},
+		{
+			name: "inspect with an ID that is not a path segment is refused",
+			transport: func(*http.Request) (*http.Response, error) {
+				return dockerInspectResponse(http.StatusOK, `{"Id":"../../x","HostConfig":{"Memory":1073741824}}`), nil
+			},
+			wantStatus: http.StatusBadGateway,
+			wantCode:   reasonCodeResourceLimitPolicyLookupFailed,
+			wantResult: "lookup_failed",
 		},
 		{
 			name: "daemon 500",
@@ -857,7 +982,7 @@ func TestResourceLimitGuardContainerInspectFailuresFailClosed(t *testing.T) {
 				}
 				return tt.transport(r)
 			})
-			out := runResourceGuardRequest(t, ResourceLimitGuardOptions{
+			out := runResourceGuardRequestRaw(t, ResourceLimitGuardOptions{
 				PolicyConfig:     PolicyConfig{ContainerUpdate: ContainerUpdateOptions{AllowResourceUpdates: true, RequireMemoryLimit: true}},
 				InspectContainer: NewDockerContainerUpdateInspectorWithRoundTripper(rt),
 			}, http.MethodPost, "/containers/lookup/update", `{}`, "")
@@ -1510,9 +1635,9 @@ func TestResourceLimitGuardPolicyDeniedLogsEncodeError(t *testing.T) {
 	})
 	handler := ResourceLimitGuardWithOptions(logger, ResourceLimitGuardOptions{
 		PolicyConfig: PolicyConfig{ContainerUpdate: ContainerUpdateOptions{AllowResourceUpdates: true, RequireMemoryLimit: true}},
-		InspectContainer: func(context.Context, string) (ContainerUpdateInspectResult, bool, error) {
+		InspectContainer: withTestContainerID(func(context.Context, string) (ContainerUpdateInspectResult, bool, error) {
 			return ContainerUpdateInspectResult{}, true, nil
-		},
+		}),
 	})(next)
 
 	// Memory:0 cannot fabricate compliance against a weak (zero-value)

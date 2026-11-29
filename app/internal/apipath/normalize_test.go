@@ -434,3 +434,38 @@ func BenchmarkNormalizePathAdversarial(b *testing.B) {
 		})
 	}
 }
+
+func TestPinIdentifier(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		path       string
+		prefix     string
+		identifier string
+		id         string
+		want       string
+		wantOK     bool
+	}{
+		{"action", "/containers/web/start", "/containers/", "web", "abc", "/containers/abc/start", true},
+		{"bare name", "/containers/web", "/containers/", "web", "abc", "/containers/abc", true},
+		{"version kept", "/v1.45/containers/web/json", "/containers/", "web", "abc", "/v1.45/containers/abc/json", true},
+		{"libpod", "/v5.0.0/libpod/containers/web/stop", "/libpod/containers/", "web", "abc", "/v5.0.0/libpod/containers/abc/stop", true},
+		{"slash name", "/containers/a/b/stop", "/containers/", "a/b", "abc", "/containers/abc/stop", true},
+		{"namespaced image", "/images/registry.io/team/app/json", "/images/", "registry.io/team/app", "sha256:abc", "/images/sha256:abc/json", true},
+		{"canonical form is forwarded", "/containers//web/../web/stop/", "/containers/", "web", "abc", "/containers/abc/stop", true},
+		{"identifier is a longer name", "/containers/webby/stop", "/containers/", "web", "abc", "", false},
+		{"wrong prefix", "/images/web/json", "/containers/", "web", "abc", "", false},
+		{"identifier absent", "/containers/other/stop", "/containers/", "web", "abc", "", false},
+		{"empty id", "/containers/web/stop", "/containers/", "web", "", "", false},
+		{"empty identifier", "/containers//stop", "/containers/", "", "abc", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := PinIdentifier(tt.path, tt.prefix, tt.identifier, tt.id)
+			if ok != tt.wantOK || got != tt.want {
+				t.Fatalf("PinIdentifier = %q, %v; want %q, %v", got, ok, tt.want, tt.wantOK)
+			}
+		})
+	}
+}

@@ -89,7 +89,7 @@ func TestBuildServeHandlerAppliesAssignedProfileResourceLimit(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/containers/demo/json":
 			inspectCalls.Add(1)
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"HostConfig":{"Memory":0}}`)
+			_, _ = io.WriteString(w, `{"Id":"9999999999999999999999999999999999999999999999999999999999999999","HostConfig":{"Memory":0}}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/containers/demo/update":
 			updateCalls.Add(1)
 			w.WriteHeader(http.StatusNoContent)

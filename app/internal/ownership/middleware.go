@@ -483,6 +483,13 @@ func middlewareWithPullCheck(
 				return
 			}
 			if !verdict.denied() {
+				// Bind what was authorized to the resource that was inspected,
+				// so a name the daemon resolves again can't land on another
+				// owner's replacement. Image export references are not pinned:
+				// an archive saved by ID has no RepoTags.
+				if !pinOwnedContainer(logger, w, r, normPath) {
+					return
+				}
 				// Warn and audit rollouts forward what enforce would refuse, so
 				// they do not untag either.
 				if pull, libpod := isImagePullDestinations(refsImageDestinations(refs)); pull && post != nil && !logging.MetaForRequest(w, r).AllowsPassThrough() {
@@ -1981,6 +1988,9 @@ func (u upstreamInspector) inspectResource(ctx context.Context, kind dockerresou
 	}
 
 	if resp.StatusCode == http.StatusNotFound {
+		if kind == dockerresource.KindContainer || kind == dockerresource.KindImage {
+			logging.Meta(ctx).RecordInspectedIdentity(string(kind), identifier, "", false)
+		}
 		return nil, false, nil
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -2017,7 +2027,23 @@ func (u upstreamInspector) inspectResource(ctx context.Context, kind dockerresou
 	if err != nil {
 		return nil, false, err
 	}
+	recordResolvedIdentity(ctx, kind, identifier, body)
 	return labels, true, nil
+}
+
+// recordResolvedIdentity leaves the immutable ID an inspect resolved identifier
+// to on the request, for the identity pin that runs after authorization. Only
+// containers and images are pinned. An inspect body without a usable ID is
+// recorded as found with an empty ID, which the pin treats as a refusal.
+func recordResolvedIdentity(ctx context.Context, kind dockerresource.Kind, identifier string, body []byte) {
+	if kind != dockerresource.KindContainer && kind != dockerresource.KindImage {
+		return
+	}
+	id, err := dockerresource.DecodeID(bytes.NewReader(body), kind)
+	if err != nil || !dockerresource.ValidID(id) {
+		id = ""
+	}
+	logging.Meta(ctx).RecordInspectedIdentity(string(kind), identifier, id, true)
 }
 
 func (u upstreamInspector) inspectExec(ctx context.Context, identifier string) (string, bool, error) {

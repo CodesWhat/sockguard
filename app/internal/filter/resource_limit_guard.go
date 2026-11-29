@@ -59,6 +59,7 @@ const (
 	reasonCodeResourceLimitPolicyDenied       = "resource_limit_policy_denied"
 	reasonCodeResourceLimitPolicyLookupFailed = "resource_limit_policy_lookup_failed"
 	reasonCodeResourceLimitPolicyStateChanged = "resource_limit_policy_state_changed"
+	reasonCodeResourceLimitTargetNotFound     = "resource_limit_target_not_found"
 )
 
 const (
@@ -378,10 +379,16 @@ func (g *resourceLimitGuard) guardContainerUpdate(w http.ResponseWriter, r *http
 		return
 	}
 	if !found {
-		// The target container does not exist; the forwarded update will
-		// itself 404 at the daemon. Matches exec's and ownership's existing
-		// not-found convention — this sub-check simply doesn't apply.
-		g.respondAllow(w, r, next, rp)
+		// Forwarding the name would let the daemon resolve it to a container
+		// that appeared after this lookup, one whose limits were never read,
+		// so the miss is answered here.
+		g.respondHardDeny(w, r, http.StatusNotFound, reasonCodeResourceLimitTargetNotFound,
+			"container update denied: target container was not found", policy.DenyResponseVerbosity, rp)
+		return
+	}
+	if !pinContainerUpdateTarget(r, normPath, id, current.ID) {
+		g.respondHardDeny(w, r, http.StatusBadGateway, reasonCodeResourceLimitPolicyLookupFailed,
+			"container update denied: target container identity could not be inspected", policy.DenyResponseVerbosity, rp)
 		return
 	}
 
@@ -428,6 +435,34 @@ func (g *resourceLimitGuard) guardContainerUpdate(w http.ResponseWriter, r *http
 		return
 	}
 	g.respondAllow(w, r, next, rp)
+}
+
+// pinContainerUpdateTarget points the update at the container whose limits the
+// guard just read. The daemon resolves a name or ID prefix again when it applies
+// the update, so a name that moved in between would send the patch to a
+// container nothing was checked against. It reports false when the daemon gave
+// no usable ID or the path has an unexpected shape.
+func pinContainerUpdateTarget(r *http.Request, normPath, identifier, id string) bool {
+	if !dockerresource.ValidID(id) {
+		return false
+	}
+	if id == identifier {
+		return true
+	}
+	prefix := "/containers/"
+	if strings.HasPrefix(normPath, libpodPathPrefix+"containers/") {
+		prefix = libpodPathPrefix + "containers/"
+	}
+	pinned, ok := apipath.PinIdentifier(r.URL.Path, prefix, identifier, id)
+	if !ok {
+		return false
+	}
+	r.URL.Path = pinned
+	r.URL.RawPath = ""
+	if meta := logging.Meta(r.Context()); meta != nil {
+		meta.NormPath = NormalizePath(pinned)
+	}
+	return true
 }
 
 func overlayLibpodContainerUpdateResources(effective *containerCreateHostConfig, patch libpodContainerUpdateResourcePatch) {
@@ -520,6 +555,11 @@ func containerUpdateRequirementsList(cu ContainerUpdateOptions) string {
 // ContainerUpdateInspectResult carries the container-update-relevant subset of
 // GET /containers/{id}/json's HostConfig.
 type ContainerUpdateInspectResult struct {
+	// ID is the immutable container ID the daemon resolved the requested name
+	// to. The guard forwards the update to this ID, so the limits it judged are
+	// those of the container that receives the write. Empty when the daemon
+	// sent none, which the guard treats as an unusable lookup.
+	ID        string
 	Memory    int64
 	NanoCpus  int64
 	CpuQuota  int64
@@ -567,6 +607,7 @@ func NewDockerContainerUpdateInspectorWithRoundTripper(rt http.RoundTripper) Con
 		}
 
 		var decoded struct {
+			ID         string `json:"Id"`
 			HostConfig struct {
 				Memory    int64  `json:"Memory"`
 				NanoCpus  int64  `json:"NanoCpus"`
@@ -580,6 +621,7 @@ func NewDockerContainerUpdateInspectorWithRoundTripper(rt http.RoundTripper) Con
 			return ContainerUpdateInspectResult{}, false, err
 		}
 		return ContainerUpdateInspectResult{
+			ID:        decoded.ID,
 			Memory:    decoded.HostConfig.Memory,
 			NanoCpus:  decoded.HostConfig.NanoCpus,
 			CpuQuota:  decoded.HostConfig.CpuQuota,

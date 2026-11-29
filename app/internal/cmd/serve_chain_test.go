@@ -456,6 +456,10 @@ func TestFullProxyChainHijackDenied(t *testing.T) {
 	}
 }
 
+// chainVisibleContainerID is the immutable ID the full-chain fake daemon reports
+// for the container named "visible". The proxied read is bound to it.
+const chainVisibleContainerID = "8888888888888888888888888888888888888888888888888888888888888888"
+
 func TestBuildServeHandlerExercisesClientACLVisibilityFilterAndResponseFilter(t *testing.T) {
 	socketPath := shortSocketPath(t, "chain-full")
 	_ = os.Remove(socketPath)
@@ -472,11 +476,13 @@ func TestBuildServeHandlerExercisesClientACLVisibilityFilterAndResponseFilter(t 
 		case "/containers/visible/json":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{
+				"Id":"`+chainVisibleContainerID+`",
 				"Config":{"Labels":{"com.sockguard.client":"watchtower"}}
 			}`)
-		case "/v1.45/containers/visible/json":
+		case "/v1.45/containers/" + chainVisibleContainerID + "/json":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{
+				"Id":"`+chainVisibleContainerID+`",
 				"Config":{
 					"Env":["SECRET=value"],
 					"Labels":{"com.sockguard.client":"watchtower"}
@@ -591,7 +597,7 @@ func TestBuildServeHandlerExercisesClientACLVisibilityFilterAndResponseFilter(t 
 	}
 
 	mu.Lock()
-	gotVersioned := upstreamHits["/v1.45/containers/visible/json"]
+	gotVersioned := upstreamHits["/v1.45/containers/"+chainVisibleContainerID+"/json"]
 	gotInspect := upstreamHits["/containers/visible/json"]
 	mu.Unlock()
 	if gotInspect != 1 {

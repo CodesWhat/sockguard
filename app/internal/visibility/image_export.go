@@ -133,6 +133,8 @@ func handleVisibilityLibpodImageExport(logger *slog.Logger, next http.Handler, d
 		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
 		return true
 	}
+	// The references go out as submitted. Saving by image ID drops RepoTags,
+	// so a pinned batch would load untagged.
 	next.ServeHTTP(w, r)
 	return true
 }

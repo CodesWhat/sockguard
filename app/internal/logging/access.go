@@ -81,6 +81,10 @@ type RequestMeta struct {
 	// request only. Written and read through RecordInspectedLabels and
 	// InspectedLabels.
 	inspectedLabels map[string]InspectedLabelsRecord
+	// inspectedIdentities records the immutable ID each successful inspect
+	// resolved a name to. Written and read through RecordInspectedIdentity and
+	// InspectedIdentity.
+	inspectedIdentities map[string]inspectedIdentityRecord
 	// queryRaw / queryValues / queryErr memoize one url.ParseQuery of the
 	// request's query string so the middlewares and inspectors that each
 	// read it pay for a single parse. Written and read only through
