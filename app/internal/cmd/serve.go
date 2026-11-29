@@ -1171,6 +1171,14 @@ func effectiveShutdownGracePeriod(cfg *config.Config) time.Duration {
 	return d
 }
 
+// reasonCodeBuildkitTunnelUnmediated marks a POST /session or POST /grpc that
+// reached the tunnel dispatch point with neither request_body.buildkit
+// mediation for its policy nor the global opaque-tunnel acknowledgment.
+const (
+	reasonCodeBuildkitTunnelUnmediated = "buildkit_tunnel_unmediated"
+	buildkitTunnelUnmediatedReason     = "BuildKit session/gRPC tunnels need request_body.buildkit mediation or insecure_accept_opaque_buildkit_tunnels"
+)
+
 // withBuildkitMediator intercepts POST /session and POST /grpc once
 // request_body.buildkit is configured for the request's effective policy
 // (global, or the client profile clientacl resolved), handing them to
@@ -1182,11 +1190,14 @@ func effectiveShutdownGracePeriod(cfg *config.Config) time.Duration {
 // bidirectional-copy point for attach/exec, downstream of filter's own
 // admission of those paths.
 //
-// When the resolved policy is NOT configured (the legacy
-// insecure_accept_opaque_buildkit_tunnels path, or a request that reached
-// here without either flag somehow — filter's admission gate makes that
-// combination unreachable in practice), this layer is a no-op and the
-// request falls through to next unchanged, exactly like Phase 1.
+// When the resolved policy is NOT configured, only the legacy
+// insecure_accept_opaque_buildkit_tunnels acknowledgment lets the request
+// through to next unchanged, exactly like Phase 1. Without it the request is
+// refused here. Startup validation only counts statically allowed tunnel
+// routes, and a warn or audit profile forwards a request its rules denied, so
+// a tunnel can reach this layer with neither a mediation policy nor the
+// global opt-in; the gate has to hold at the dispatch point in every rollout
+// mode.
 func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, flavor upstreamflavor.Flavor) func(http.Handler) http.Handler {
 	warnIfOpaqueBuildkitTunnelDeprecated(cfg, logger)
 	defaultPolicy := cfg.RequestBody.Buildkit.ToPolicy(cfg.RequestBody.Build)
@@ -1208,6 +1219,8 @@ func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *sl
 		profilePolicies[profile.Name] = policy
 	}
 	mediator := buildkitproxy.NewMediator(res, logger)
+	//nolint:staticcheck // SA1019: this is the deprecated acknowledgment's own enforcement point
+	opaqueTunnelsAcknowledged := cfg.InsecureAcceptOpaqueBuildkitTunnels
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1225,6 +1238,11 @@ func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *sl
 				}
 			}
 			if !policy.Configured() {
+				if !opaqueTunnelsAcknowledged {
+					logging.SetDeniedWithCode(w, r, reasonCodeBuildkitTunnelUnmediated, buildkitTunnelUnmediatedReason, filter.NormalizePath)
+					_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: "request denied by sockguard policy"})
+					return
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
