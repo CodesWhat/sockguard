@@ -37,8 +37,12 @@ type swarmPolicy struct {
 }
 
 type swarmInitRequest struct {
-	ForceNewCluster bool            `json:"ForceNewCluster"`
-	Spec            swarmSpecConfig `json:"Spec"`
+	ForceNewCluster bool `json:"ForceNewCluster"`
+	// AutoLockManagers is init's own field, separate from the spec's
+	// EncryptionConfig. The daemon honors either one when it creates the
+	// cluster.
+	AutoLockManagers bool            `json:"AutoLockManagers"`
+	Spec             swarmSpecConfig `json:"Spec"`
 }
 
 type swarmJoinRequest struct {
@@ -61,7 +65,10 @@ type swarmUnlockRequest struct {
 }
 
 type swarmSpecConfig struct {
-	CAConfig swarmCAConfig `json:"CAConfig"`
+	CAConfig         swarmCAConfig `json:"CAConfig"`
+	EncryptionConfig struct {
+		AutoLockManagers bool `json:"AutoLockManagers"`
+	} `json:"EncryptionConfig"`
 }
 
 type swarmCAConfig struct {
@@ -130,6 +137,9 @@ func (p swarmPolicy) inspectInit(logger *slog.Logger, r *http.Request) (string, 
 	}
 	if !p.allowSigningCAUpdate && hasSwarmSigningCAUpdate(req.Spec.CAConfig) {
 		return "swarm init denied: signing CA updates are not allowed", nil
+	}
+	if !p.allowAutoLockManagers && (req.AutoLockManagers || req.Spec.EncryptionConfig.AutoLockManagers) {
+		return "swarm init denied: manager autolock is not allowed", nil
 	}
 
 	return "", nil
