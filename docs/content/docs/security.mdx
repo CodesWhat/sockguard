@@ -832,7 +832,8 @@ not admit an unlabeled batch member. A visibility-only policy uses the same
 bounded selector decoder for native export and requires every member to satisfy
 the active label and name/image-pattern axes. A foreign, unlabeled, missing, or
 hidden member stops the whole request in `enforce` mode, and the original query
-is forwarded byte-for-byte only after all checks pass. Visibility-only export
+is forwarded byte-for-byte only after all checks pass, apart from the ID-prefix
+rewrite of a native removal described below. Visibility-only export
 treats a missing member as hidden rather than relying on Podman's later lookup.
 Those are verdicts, so a `warn` or `audit` profile records the would-be denial
 and forwards instead. A lookup failure is not a verdict and is not staged: it
@@ -844,6 +845,36 @@ Podman's `References` and `Images` key spellings are matched with Unicode case
 folding. Sockguard combines every spelling in arrival order, deduplicates exact
 decoded identifiers for lookup, and refuses more than 256 selected values before
 deduplication so one action cannot amplify into unbounded daemon inspect work.
+
+Native batch removal is bound to what the preflight inspected, with a
+different mechanism per kind of member, because Podman reads them differently.
+A member that is an image ID or an ID prefix removes the image, and a name or
+tag only untags that name unless it was the image's last one. So a tag can't be
+rewritten to the ID the inspect returned: on an image that carries several tags
+the ID spelling is refused where the tag spelling untags.
+
+- **ID prefixes are pinned.** A member that is a hex prefix of the inspected
+  image ID goes to the daemon as the full bare ID, in place and in the same key
+  spelling, so a later lookup of the prefix can't land on another image. Podman
+  already reads such a member as an ID, so nothing else about the removal
+  changes.
+- **Names and tags are held, not rewritten.** They are forwarded as sent, which
+  keeps the untag behavior. For the whole request Sockguard holds the keyed
+  name locks for every name the member can resolve to, the same keys a retag,
+  pull, commit, build or load of that name takes, so one of those routes
+  through the same instance can't move the name between the owner check and
+  the removal. A short name holds both `docker.io/library/<name>` and
+  `localhost/<name>`. Like the other create-by-name races, this is scoped to
+  one Sockguard instance: a tag moved by a client that bypasses Sockguard, or
+  by another instance on the same daemon, is still a residual race. A batch
+  that needs more than 64 locks is refused with `503` and
+  `owner_name_lock_capacity`, and one that waits too long for a name another
+  request holds with `owner_name_lock_timeout`.
+- **Full IDs, digests and `name@digest` are left alone.** They name content, not
+  a pointer that can move.
+- **No usable identity is a refusal.** If an inspected member comes back without
+  a usable ID, or two inspects of the same member disagree, the request is
+  refused with `502` and `owner_policy_lookup_failed`.
 
 Native batch removal is admitted only when its complete effect remains inside
 that named-image set. An empty `images` list enters Podman's collection-removal
@@ -976,7 +1007,8 @@ A container, image or secret named by a mutable name, tag or ID prefix is resolv
 - **No usable ID is a refusal.** If a found resource comes back with an ID that is empty, is not a single safe path segment, or differs between two inspects of the same name inside one request, the request is refused with a `502` and reason code `visibility_identity_unavailable`, `owner_policy_lookup_failed` or `resource_limit_policy_lookup_failed`, depending on which layer noticed. Nothing is forwarded on a guess.
 - **Link removal is left alone.** `DELETE /containers/{name}?link=true` removes a legacy link alias rather than the container, so the name is forwarded unchanged in that case. Only the exact lowercase `link` key with a true value counts, because dockerd reads the key case-sensitively and ignores `LINK=true`. Every other spelling is pinned to the ID like any other delete.
 - **Image save and export are not pinned.** `GET /images/{name}/get`, `GET /libpod/images/{name}/get` and `GET /libpod/images/export` forward the reference as submitted under both visibility and owner isolation, because an archive saved by ID has no `RepoTags` and would load untagged. The visibility or owner check still runs first, but a retag between that check and the daemon's read is a residual race.
-- **Not covered yet.** Batch image removal (`DELETE /libpod/images/remove`) and the owner-isolation write routes for images, secrets and other resource kinds keep resolving names at the daemon. Pinning removal to an ID changes untag semantics for multi-tag images on Podman, so it is tracked as follow-up work.
+- **Batch image removal is bound per member kind.** `DELETE /libpod/images/remove` pins ID-prefix members to the full inspected ID. Name and tag members are not rewritten, because an ID spelling is refused on a multi-tag image where a tag only untags, so they are held in the keyed name locks for the request instead. That closes the race against other clients of the same instance and leaves a retag from outside it as a residual race. See [Layer 6](/security#layer-6-owner-label-isolation).
+- **Not covered yet.** The owner-isolation write routes for secrets and other resource kinds keep resolving names at the daemon.
 
 ### Layer 8: Structured Access And Audit Logging
 
