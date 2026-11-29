@@ -262,7 +262,23 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, deps visibilityDeps) 
 
 			hasSelectors := len(effectivePolicy.selectors) > 0
 			hasPatterns := effectivePolicy.hasPatternAxes()
-			if (!hasSelectors && !hasPatterns) || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+			if !hasSelectors && !hasPatterns {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				// Visibility is read-side, with two Podman POSTs the exception:
+				// checkpoint ?export=1 streams the container's memory dump and
+				// mount returns its rootfs path on the daemon host. Both
+				// disclose a container's data, so they get the same hidden-
+				// container 404 as the GET export they sit beside. Every other
+				// write is scoped by ownership, not visibility.
+				if r.Method == http.MethodPost && isLibpodContainerDataPostSuffix(r.URL.Path) {
+					if normPath := normalizedPathForRequest(w, r); isLibpodContainerDataPost(normPath) {
+						handleVisibilityInspectRequest(logger, next, deps, w, r, normPath, &effectivePolicy)
+						return
+					}
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -1357,6 +1373,9 @@ func requestVisibleWithPolicy(ctx context.Context, normPath string, policy *comp
 		return resourceVisibleWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
 	}
 	if identifier, ok := libpodContainerReadIdentifier(normPath); ok {
+		return resourceVisibleWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
+	}
+	if identifier, ok := libpodContainerDataPostIdentifier(normPath); ok {
 		return resourceVisibleWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
 	}
 	if identifier, ok := imageReadIdentifier(normPath); ok {
