@@ -1413,6 +1413,12 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 		return reason, nil
 	}
 
+	if createReq.Healthcheck != nil {
+		if reason := p.launch.healthcheckDenyReason(createReq.Healthcheck.Test, "container create", "Healthcheck"); reason != "" {
+			return reason, nil
+		}
+	}
+
 	if reason := p.allowedImages.denyReason(createReq.Image, "container create"); reason != "" {
 		return reason, nil
 	}
@@ -2135,7 +2141,7 @@ func (p containerCreatePolicy) denyBindSpecReason(bind string) string {
 		}
 		// Podman can turn options on a legacy named-volume record into
 		// local volume driver options when it creates the volume.
-		if reason := denyNamedVolumeDriverOptionsReason(options, p.allowedBindMounts, "container create"); reason != "" {
+		if reason := denyNamedVolumeDriverOptionsReason(options, p.allowedBindMounts, p.allowTmpfsPrivilegedOptions, "container create", tmpfsOptionKeyCompat); reason != "" {
 			return reason
 		}
 	}

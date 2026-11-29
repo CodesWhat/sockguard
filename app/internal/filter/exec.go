@@ -27,19 +27,25 @@ var (
 // ExecInspectResult captures the effective exec command metadata Docker stores
 // after POST /containers/{id}/exec and returns from GET /exec/{id}/json.
 //
-// Env is populated only on the exec-create path: Docker's GET /exec/{id}/json
-// ProcessConfig does not expose the exec's environment, so the exec-start
-// re-check (inspectExisting) always leaves it nil. That is safe rather than a
-// gap — exec instances are immutable after creation (same reasoning already
-// documented for Cmd/Privileged/User above inspectExisting), so there is
-// nothing for a start-time Env re-check to catch that create-time didn't
-// already see.
+// Env and WorkingDir are populated only on the exec-create path: Docker's
+// GET /exec/{id}/json ProcessConfig does not expose the exec's environment or
+// working directory, so the exec-start re-check (inspectExisting) always
+// leaves them empty. For a session created through this proxy that is safe
+// rather than a gap — exec instances are immutable after creation (same
+// reasoning already documented for Cmd/Privileged/User above
+// inspectExisting), so there is nothing for a start-time re-check to catch
+// that create-time didn't already see. A session created some other way, with
+// a different policy or no proxy, carries no admission record, and start
+// cannot read the Env or WorkingDir it was given.
 type ExecInspectResult struct {
 	ContainerID string
 	Command     []string
 	Privileged  bool
 	User        string
 	Env         []string
+	// WorkingDir is the exec's WorkingDir override. Like Env it is populated
+	// only on the exec-create path: GET /exec/{id}/json does not report it.
+	WorkingDir string
 }
 
 // ExecInspectFunc looks up an existing exec instance by id.
@@ -158,6 +164,11 @@ type execCreateRequest struct {
 	// body could not be inspected" branch in inspectCreate — the same
 	// outcome as any other malformed exec-create body.
 	Env []string `json:"Env"`
+	// WorkingDir is the directory Docker starts the exec in. Relative argv
+	// tokens, a "./tool" argv[0] or an interpreter's script path, resolve
+	// against it, so an argv allowlist that matched the tokens approved
+	// nothing about which file they name. See denyReasonForUser.
+	WorkingDir string `json:"WorkingDir"`
 }
 
 type execInspectResponse struct {
@@ -318,6 +329,7 @@ func (p execPolicy) inspectCreate(logger *slog.Logger, r *http.Request) (string,
 		Privileged: req.Privileged,
 		User:       req.User,
 		Env:        req.Env,
+		WorkingDir: req.WorkingDir,
 	}), nil
 }
 
@@ -396,6 +408,14 @@ func (p execPolicy) denyReasonForUser(result ExecInspectResult, allowlistUser st
 	}
 	if reason := p.envDenyReason(result.Env); reason != "" {
 		return reason
+	}
+	// An argv allowlist pins tokens, not the files they name: a relative
+	// script path or "./tool" resolves against the exec's working directory,
+	// so a client that may set WorkingDir picks which file the approved argv
+	// runs. With commands pinned the exec runs in the container's own working
+	// directory, which is the one an operator wrote the allowlist against.
+	if len(p.allowedCommands) > 0 && result.WorkingDir != "" {
+		return "exec denied: working directory override is not allowed with allowed_commands"
 	}
 	if len(p.allowedCommands) == 0 {
 		// allowBlindWrites is true here (the guard above would have returned

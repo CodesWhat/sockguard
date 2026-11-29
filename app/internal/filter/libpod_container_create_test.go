@@ -1464,3 +1464,79 @@ func TestLibpodImageMountDenialExplainsActivePolicy(t *testing.T) {
 		})
 	}
 }
+
+// TestLibpodContainerCreateInlineTmpfsVolumeOptions holds the volume-opt
+// options of a volumes[] entry to the tmpfs rule POST /libpod/volumes/create
+// applies, so an inline volume can't ask the local driver for exec, suid or
+// dev when the standalone route would refuse it.
+func TestLibpodContainerCreateInlineTmpfsVolumeOptions(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		options LibpodContainerCreateOptions
+		volume  string
+		denied  bool
+	}{
+		{"exec, suid and dev", LibpodContainerCreateOptions{}, `"volume-opt=type=tmpfs","volume-opt=device=tmpfs","volume-opt=o=exec,suid,dev"`, true},
+		{"kernel defaults", LibpodContainerCreateOptions{}, `"volume-opt=type=tmpfs","volume-opt=device=tmpfs"`, true},
+		{"restricted", LibpodContainerCreateOptions{}, `"volume-opt=type=tmpfs","volume-opt=device=tmpfs","volume-opt=o=noexec,nosuid,nodev"`, false},
+		{"opted in", LibpodContainerCreateOptions{AllowTmpfsPrivilegedOptions: true}, `"volume-opt=type=tmpfs","volume-opt=o=exec"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.options.AllowSystemdMode = true
+			policy := newLibpodContainerCreatePolicy(tc.options)
+			body := `{"image":"alpine","volumes":[{"Name":"v","Dest":"/v","Options":[` + tc.volume + `]}]}`
+			reason := inspectLibpod(t, policy, []byte(body))
+			if (reason != "") != tc.denied {
+				t.Fatalf("reason = %q, denied want %v", reason, tc.denied)
+			}
+			if tc.denied && !strings.Contains(reason, "tmpfs") {
+				t.Fatalf("reason = %q, want a tmpfs denial", reason)
+			}
+		})
+	}
+}
+
+// TestLibpodImageTrustEnforceRefusesSecondaryImageSources proves that the
+// image volumes and image mounts of a native create, each a second image the
+// verifier never sees, are refused under enforce, before the primary image is
+// verified. warn mode and mode off make no such promise and pass.
+func TestLibpodImageTrustEnforceRefusesSecondaryImageSources(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		mode       imagetrust.Mode
+		fields     string
+		wantReason string
+	}{
+		{"image volume", imagetrust.ModeEnforce, `"image_volumes":[{"source":"registry.example.com/base:latest","destination":"/base"}]`, "libpod container create denied: image volumes are not covered by image trust verification"},
+		{"image mount", imagetrust.ModeEnforce, `"mounts":[{"type":"image","source":"registry.example.com/base:latest","destination":"/base"}]`, `libpod container create denied: image mount source "registry.example.com/base:latest" is not covered by image trust verification`},
+		{"image mount, other letter case", imagetrust.ModeEnforce, `"mounts":[{"type":"IMAGE","source":"registry.example.com/base:latest","destination":"/base"}]`, `libpod container create denied: image mount source "registry.example.com/base:latest" is not covered by image trust verification`},
+		{"no secondary image", imagetrust.ModeEnforce, `"mounts":[{"type":"tmpfs","destination":"/t","options":["noexec","nosuid","nodev"]}]`, ""},
+		{"warn mode", imagetrust.ModeWarn, `"image_volumes":[{"source":"registry.example.com/base:latest","destination":"/base"}]`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mv := &mockImageVerifier{}
+			policy := libpodContainerCreatePolicy{
+				allowSystemdMode:            true,
+				allowTmpfsPrivilegedOptions: true,
+				imageTrustVerifier:          mv,
+				imageTrustRegistry:          allowAllRegistryPolicy(),
+				imageFetcher:                oneCandidateFetcher(),
+				imageTrustCfg:               imagetrust.Config{Mode: tc.mode},
+			}
+			body := `{"image":"registry.example.com/myapp:v1","systemd":"false",` + tc.fields + `}`
+			reason := inspectLibpod(t, policy, []byte(body))
+			if tc.wantReason != "" {
+				if reason != tc.wantReason {
+					t.Fatalf("reason = %q, want %q", reason, tc.wantReason)
+				}
+				if mv.lastCalled != "" {
+					t.Fatalf("verifier called for %q before the secondary image was refused", mv.lastCalled)
+				}
+				return
+			}
+			if strings.Contains(reason, "not covered by image trust") {
+				t.Fatalf("reason = %q, want no image-trust coverage denial", reason)
+			}
+		})
+	}
+}

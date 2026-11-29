@@ -3785,6 +3785,9 @@ func TestCompatNamedVolumeOptionsShareTheVolumePolicy(t *testing.T) {
 		{"ordinary named volume", "ro", false},
 		{"size option", "volume-opt=size=10g", false},
 		{"unmodeled filesystem", "volume-opt=type=unknown-fixture-filesystem", true},
+		{"tmpfs with exec", "volume-opt=type=tmpfs,volume-opt=o=exec", true},
+		{"tmpfs with kernel defaults", "volume-opt=type=tmpfs,volume-opt=device=tmpfs", true},
+		{"tmpfs noexec alone leaves suid and dev", "volume-opt=type=tmpfs,volume-opt=o=noexec", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			reason := policy.denyBindSpecReason("project:/data:" + tt.options)

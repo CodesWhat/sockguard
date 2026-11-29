@@ -373,6 +373,10 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 		}
 	}
 
+	if denyReason := p.denyImageSourceTrustReason(createReq); denyReason != "" {
+		return denyReason, nil
+	}
+
 	if !p.allowPrivileged && createReq.Privileged {
 		return "libpod container create denied: privileged containers are not allowed", nil
 	}
@@ -611,6 +615,29 @@ func (p libpodContainerCreatePolicy) denyNamespaceSharingReason(req libpodContai
 		}
 		if !slices.Contains(p.allowedNamespaceSharingContainers, ref) {
 			return fmt.Sprintf("libpod container create denied: namespace-sharing target %q is not in the allowed list", ref)
+		}
+	}
+	return ""
+}
+
+// denyImageSourceTrustReason is the native twin of denyImageMountReason on the
+// Docker route. Image trust verifies and pins the one image in the create
+// body's "image" field, but image_volumes[] and mounts[] of type image each
+// mount the filesystem of a different image, which is never verified. In
+// enforce mode that content would reach the workload under a policy that
+// promises every image is signed, so the create is refused until each source
+// can be verified and pinned. warn mode and mode off don't claim that, and are
+// left alone.
+func (p libpodContainerCreatePolicy) denyImageSourceTrustReason(req libpodContainerCreateRequest) string {
+	if p.imageTrustCfg.Mode != imagetrust.ModeEnforce {
+		return ""
+	}
+	if len(req.ImageVolumes) > 0 {
+		return "libpod container create denied: image volumes are not covered by image trust verification"
+	}
+	for _, mount := range req.Mounts {
+		if strings.EqualFold(mount.Type, "image") {
+			return fmt.Sprintf("libpod container create denied: image mount source %q is not covered by image trust verification", mount.Source)
 		}
 	}
 	return ""

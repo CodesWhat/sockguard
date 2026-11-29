@@ -512,6 +512,19 @@ func (io_ ioDeps) extractPluginConfigFromGzipReader(reader io.Reader) ([]byte, b
 	return config, ok, err
 }
 
+// extractPluginConfigFromTarReader returns the plugin's config.json, or
+// ok=false when the archive has no single, canonical, regular one.
+//
+// dockerd untars a plugin create body through splitConfigRootFSFromTar, which
+// takes the entry's name as path.Clean(name) with ONE leading "/" removed, and
+// treats every header with that name as the config whatever its type, the last
+// one winning. Sockguard has to approve the bytes Docker will persist, so it
+// reads the name the same way and refuses any archive where the two could
+// disagree: an entry named config.json by either reading must be the only one,
+// and must be a regular file spelled so that Docker's reading agrees. That
+// leaves out a "//config.json" or "/../config.json" that Docker folds onto the
+// root config but a plain prefix trim does not, a second copy that overrides
+// the first, and a non-regular (contiguous, sparse) entry that carries data.
 func (io_ ioDeps) extractPluginConfigFromTarReader(tr *tar.Reader) ([]byte, bool, error) {
 	var config []byte
 	found := false
@@ -528,13 +541,11 @@ func (io_ ioDeps) extractPluginConfigFromTarReader(tr *tar.Reader) ([]byte, bool
 			return nil, false, fmt.Errorf("read tar entry: %w", err)
 		}
 
-		if header.Typeflag != tar.TypeReg {
+		dockerName := pluginDockerEntryName(header.Name)
+		if dockerName != pluginConfigName && normalizePluginConfigPath(header.Name) != pluginConfigName {
 			continue
 		}
-		if normalizePluginConfigPath(header.Name) != pluginConfigName {
-			continue
-		}
-		if found {
+		if found || header.Typeflag != tar.TypeReg || dockerName != pluginConfigName {
 			return nil, false, nil
 		}
 
@@ -550,12 +561,27 @@ func (io_ ioDeps) extractPluginConfigFromTarReader(tr *tar.Reader) ([]byte, bool
 	}
 }
 
+// pluginDockerEntryName is the name dockerd gives a plugin archive entry when
+// it splits config.json from rootfs/: path.Clean, then one leading "/" off. No
+// trimming, so a name with surrounding space stays what it is.
+func pluginDockerEntryName(name string) string {
+	cleaned := path.Clean(name)
+	if path.IsAbs(cleaned) {
+		cleaned = cleaned[1:]
+	}
+	return cleaned
+}
+
+// normalizePluginConfigPath is the wider reading of an entry name: trimmed of
+// surrounding space first, then cleaned the way pluginDockerEntryName does. An
+// entry it maps to config.json but dockerd does not is still a candidate, so
+// the archive that holds it is refused rather than guessed at.
 func normalizePluginConfigPath(value string) string {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
 		return ""
 	}
-	cleaned := path.Clean(strings.TrimPrefix(trimmed, "/"))
+	cleaned := pluginDockerEntryName(trimmed)
 	if cleaned == "." || cleaned == "" {
 		return ""
 	}
