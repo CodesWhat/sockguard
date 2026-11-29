@@ -11,8 +11,10 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerclient"
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerfilters"
@@ -27,6 +29,7 @@ const DefaultLabelKey = "com.sockguard.owner"
 
 const (
 	reasonCodeOwnerRequestInvalid                    = "owner_request_invalid"
+	reasonCodeOwnerRequestBodyTimeout                = "owner_request_body_timeout"
 	reasonCodeOwnerPolicyLookupFailed                = "owner_policy_lookup_failed"
 	reasonCodeOwnerPolicyDeniedAccess                = "owner_policy_denied_access"
 	reasonCodeOwnerVisibilityPodmanEventsUnscopeable = "owner_visibility_podman_events_unscopeable"
@@ -159,6 +162,10 @@ type Options struct {
 	Owner              string
 	LabelKey           string
 	AllowUnownedImages bool
+	// BodyReadTimeout bounds how long this layer waits on the client for a
+	// request body it has to read before forwarding. Zero uses
+	// defaultBodyReadTimeout, which mirrors the filter's inspection deadline.
+	BodyReadTimeout time.Duration
 	// AllowCrossOwnerNamespaceSharing restores the pre-v1.5 pass-through
 	// behavior for POST /containers/create: by default (false), every
 	// HostConfig.NetworkMode/PidMode/IpcMode/UTSMode/UsernsMode/CgroupnsMode
@@ -385,7 +392,7 @@ func middlewareWithPullCheck(
 			if opts.AllOwners {
 				// Stamp creates while skipping resource owner comparisons.
 				// mutateOwnershipRequest skips list filters for AllOwners.
-				adminRefs, err := mutateOwnershipRequest(r, normPath, opts)
+				adminRefs, err := mutateOwnershipRequestBounded(logger, w, r, normPath, opts)
 				if err != nil {
 					denyOwnershipMutation(w, r, err)
 					return
@@ -431,7 +438,7 @@ func middlewareWithPullCheck(
 				return
 			}
 
-			refs, err := mutateOwnershipRequest(r, normPath, opts)
+			refs, err := mutateOwnershipRequestBounded(logger, w, r, normPath, opts)
 			if err != nil {
 				denyOwnershipMutation(w, r, err)
 				return
@@ -505,6 +512,35 @@ func (o Options) normalized() Options {
 	return o
 }
 
+// defaultBodyReadTimeout bounds how long the ownership layer waits on a client
+// for a request body it has to read before forwarding (a create body, a commit
+// config, a membership change). It mirrors the filter's inspection deadline,
+// which is cleared before this layer runs, so without it a client that stalls
+// mid-body holds its admission slot for as long as it likes.
+const defaultBodyReadTimeout = 30 * time.Second
+
+// mutateOwnershipRequestBounded runs mutateOwnershipRequest under a connection
+// read deadline, cleared again before the request is forwarded so a streaming
+// upstream exchange isn't cut short. A stalled read surfaces as an error
+// wrapping os.ErrDeadlineExceeded, which denyOwnershipMutation answers with 408.
+// A writer that can't set deadlines (tests, wrapped transports) runs unbounded
+// as before.
+func mutateOwnershipRequestBounded(logger *slog.Logger, w http.ResponseWriter, r *http.Request, normPath string, opts Options) (*ownershipRequestReferences, error) {
+	timeout := opts.BodyReadTimeout
+	if timeout <= 0 {
+		timeout = defaultBodyReadTimeout
+	}
+	rc := http.NewResponseController(w)
+	if err := rc.SetReadDeadline(time.Now().Add(timeout)); err == nil {
+		defer func() {
+			if err := rc.SetReadDeadline(time.Time{}); err != nil && logger != nil {
+				logger.Error("ownership: failed to clear body read deadline", "error", err)
+			}
+		}()
+	}
+	return mutateOwnershipRequest(r, normPath, opts)
+}
+
 // mutateOwnershipRequest injects the owner label and extracts every resource
 // identifier embedded in container/service create or update and network
 // membership bodies during the same bounded decode pass. Authorization must
@@ -575,6 +611,12 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 // denyOwnershipMutation writes the 400 for a request body the ownership layer
 // could not rewrite.
 func denyOwnershipMutation(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		const message = "request body read timed out"
+		logging.SetDeniedWithCode(w, r, reasonCodeOwnerRequestBodyTimeout, message, nil)
+		_ = httpjson.Write(w, http.StatusRequestTimeout, httpjson.ErrorResponse{Message: message})
+		return
+	}
 	reasonCode := reasonCodeOwnerRequestInvalid
 	var ambiguous *ambiguousBodyKeyError
 	if errors.As(err, &ambiguous) {
