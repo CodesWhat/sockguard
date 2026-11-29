@@ -29,6 +29,11 @@ const volumeCreateForeignResponseReason = "owner policy denied access to volume"
 // holds and denies one another owner or nobody holds. Docker and Podman both
 // decode the body's keys case-insensitively, so every case variant of Name is
 // collected.
+//
+// A Swarm cluster volume is created from the same body. Each entry of
+// ClusterVolumeSpec.Secrets names a Swarm secret the daemon hands to the CSI
+// plugin, so every one is authorized like a secret a service mounts: it must
+// resolve and carry this owner's label.
 func mutateVolumeCreateOwnershipBody(r *http.Request, labelKey, owner, labelField string) (*ownershipRequestReferences, error) {
 	refs := &ownershipRequestReferences{}
 	err := mutateJSONBody(r, func(decoded map[string]any) error {
@@ -41,12 +46,38 @@ func mutateVolumeCreateOwnershipBody(r *http.Request, labelKey, owner, labelFiel
 			appendEmbeddedOwnershipReference(&refs.existingResources, dockerresource.KindVolume, name, "volume create Name")
 			refs.addLockName(dockerresource.KindVolume, name)
 		}
+		secrets, overflow := collectClusterVolumeSecretReferences(decoded)
+		refs.embeddedResources = secrets
+		if overflow {
+			refs.denyReason = fmt.Sprintf(embeddedReferencesDenyTooMany, "volume create")
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return refs, nil
+}
+
+// collectClusterVolumeSecretReferences returns the Swarm secrets a volume
+// create's ClusterVolumeSpec.Secrets entries name. Docker decodes the body's
+// keys case-insensitively, so every case variant of each key is read.
+func collectClusterVolumeSecretReferences(decoded map[string]any) ([]embeddedOwnershipReference, bool) {
+	collector := &embeddedRefCollector{}
+	for _, spec := range filter.FoldedObjects(decoded, "ClusterVolumeSpec") {
+		for _, entries := range filter.FoldedArrays(spec, "Secrets") {
+			for _, value := range entries {
+				entry, ok := value.(map[string]any)
+				if !ok {
+					continue
+				}
+				for _, secret := range filter.FoldedStrings(entry, "Secret") {
+					collector.add(dockerresource.KindSecret, secret, "volume create ClusterVolumeSpec.Secrets")
+				}
+			}
+		}
+	}
+	return collector.list, collector.overflow
 }
 
 // serveVolumeCreateOwned forwards a volume create and checks the volume it
