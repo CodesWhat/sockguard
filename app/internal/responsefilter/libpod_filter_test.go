@@ -3,6 +3,7 @@ package responsefilter
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -1722,4 +1723,168 @@ func TestLibpodPodInspectCreateCommand(t *testing.T) {
 		body := libpodBodyForTest(t, allRedactions, path, `{"Id":"abc","Name":"web"}`)
 		assertAbsent(t, "pod inspect", body, "CreateCommand")
 	})
+}
+
+// libpodPodInspectUpstream is shaped like libpod/define.InspectPodData at
+// Podman v5.8.1: lowercase mounts/devices tags, untagged capitalized
+// InfraConfig names, InspectMount.Source and InspectDevice.PathOnHost.
+const libpodPodInspectUpstream = `{
+  "Id":"abc","Name":"web","State":"Running","Hostname":"web-host",
+  "CreateCommand":["podman","pod","create","-v","/srv/secret:/data"],
+  "InfraContainerID":"infra1",
+  "mounts":[
+    {"Type":"bind","Source":"/srv/secret","Destination":"/data","Driver":"","Mode":"","Options":["rbind"],"RW":true,"Propagation":"rprivate"},
+    {"Type":"volume","Name":"vol1","Source":"/var/lib/containers/storage/volumes/vol1/_data","Destination":"/v","Driver":"local","Mode":"","Options":[],"RW":true,"Propagation":""}
+  ],
+  "devices":[{"PathOnHost":"/dev/host-secret-dev","PathInContainer":"/dev/x","CgroupPermissions":"rwm"}],
+  "InfraConfig":{
+    "PortBindings":{"80/tcp":[{"HostIp":"10.9.8.7","HostPort":"8080"}]},
+    "HostNetwork":false,
+    "StaticIP":"10.88.5.4","StaticMAC":"aa:bb:cc:dd:ee:ff",
+    "DNSServer":["10.0.0.53"],"DNSSearch":["corp.internal"],"DNSOption":["ndots:2"],
+    "HostAdd":["db.internal:10.1.2.3"],"HostsFile":"/srv/secret-hosts",
+    "NoManageHosts":false,"Networks":["podman"],"NetworkOptions":{"podman":["alias=web"]}
+  },
+  "Containers":[{"Id":"infra1","Name":"web-infra","State":"running"}]
+}`
+
+func TestLibpodPodInspectMountAndNetworkRedaction(t *testing.T) {
+	t.Parallel()
+
+	const path = "/v5.8.1/libpod/pods/web/json"
+	mountSecrets := []string{"/srv/secret", "/var/lib/containers/storage/volumes", "/dev/host-secret-dev", "/srv/secret-hosts"}
+	networkSecrets := []string{"10.9.8.7", "10.88.5.4", "aa:bb:cc:dd:ee:ff", "10.0.0.53", "corp.internal", "db.internal", "10.1.2.3"}
+
+	for _, tc := range []struct {
+		name         string
+		opts         Options
+		mountGone    bool
+		networkGone  bool
+		commandClear bool
+	}{
+		{"mount paths only", Options{RedactMountPaths: true}, true, false, true},
+		{"network topology only", Options{RedactNetworkTopology: true}, false, true, false},
+		{"all redactions", allRedactions, true, true, true},
+		{"env only clears just the command", Options{RedactContainerEnv: true}, false, false, true},
+		{"redactions off", Options{}, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			body := libpodBodyForTest(t, tc.opts, path, libpodPodInspectUpstream)
+			for _, secret := range mountSecrets {
+				if got := !strings.Contains(body, secret); got != tc.mountGone {
+					t.Errorf("%q removed = %t, want %t (body %s)", secret, got, tc.mountGone, body)
+				}
+			}
+			for _, secret := range networkSecrets {
+				if got := !strings.Contains(body, secret); got != tc.networkGone {
+					t.Errorf("%q removed = %t, want %t (body %s)", secret, got, tc.networkGone, body)
+				}
+			}
+			if got := strings.Contains(body, `"CreateCommand":[]`); got != tc.commandClear {
+				t.Errorf("CreateCommand cleared = %t, want %t", got, tc.commandClear)
+			}
+			// Fields that are neither a host path nor an address survive.
+			assertPresent(t, "pod inspect", body,
+				`"Name":"web"`, `"Destination":"/data"`, `"PathInContainer":"/dev/x"`,
+				`"Networks":["podman"]`, `"NetworkOptions":{"podman":["alias=web"]}`,
+				`"DNSOption":["ndots:2"]`, `"HostPort":"8080"`)
+		})
+	}
+
+	t.Run("redacted shape", func(t *testing.T) {
+		t.Parallel()
+		body := libpodBodyForTest(t, allRedactions, path, libpodPodInspectUpstream)
+		var got struct {
+			Mounts []struct{ Source string } `json:"mounts"`
+			Infra  struct {
+				PortBindings map[string][]struct{ HostIp string }
+				StaticIP     string
+				StaticMAC    string
+				DNSServer    []string
+				DNSSearch    []string
+				HostAdd      []string
+				HostsFile    string
+			} `json:"InfraConfig"`
+		}
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(got.Mounts) != 2 || got.Mounts[0].Source != redactedValue || got.Mounts[1].Source != redactedValue {
+			t.Errorf("mounts = %+v, want both Sources redacted", got.Mounts)
+		}
+		if ip := got.Infra.PortBindings["80/tcp"][0].HostIp; ip != "0.0.0.0" {
+			t.Errorf("HostIp = %q, want 0.0.0.0", ip)
+		}
+		if got.Infra.StaticIP != "" || got.Infra.StaticMAC != "" {
+			t.Errorf("static addresses = %q/%q, want empty", got.Infra.StaticIP, got.Infra.StaticMAC)
+		}
+		if len(got.Infra.DNSServer)+len(got.Infra.DNSSearch)+len(got.Infra.HostAdd) != 0 {
+			t.Errorf("DNS/host lists not emptied: %+v", got.Infra)
+		}
+		if got.Infra.HostsFile != redactedValue {
+			t.Errorf("HostsFile = %q, want %q", got.Infra.HostsFile, redactedValue)
+		}
+	})
+
+	t.Run("absent and null fields are not added", func(t *testing.T) {
+		t.Parallel()
+		for _, upstream := range []string{
+			`{"Id":"abc","Name":"web"}`,
+			`{"Id":"abc","mounts":null,"devices":null,"InfraConfig":null}`,
+			`{"Id":"abc","InfraConfig":{}}`,
+		} {
+			body := libpodBodyForTest(t, allRedactions, path, upstream)
+			assertAbsent(t, "pod inspect", body, "HostsFile", "StaticIP", "DNSServer", redactedValue)
+		}
+	})
+}
+
+func TestLibpodPodInspectMalformedFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	const path = "/v5.8.1/libpod/pods/web/json"
+	for _, tc := range []struct {
+		name     string
+		opts     Options
+		upstream string
+	}{
+		{"mounts not an array", Options{RedactMountPaths: true}, `{"mounts":"/srv/secret"}`},
+		{"mount entry not an object", Options{RedactMountPaths: true}, `{"mounts":["/srv/secret"]}`},
+		{"devices not an array", Options{RedactMountPaths: true}, `{"devices":{"PathOnHost":"/dev/x"}}`},
+		{"device entry not an object", Options{RedactMountPaths: true}, `{"devices":["/dev/x"]}`},
+		{"InfraConfig not an object (mounts)", Options{RedactMountPaths: true}, `{"InfraConfig":"10.0.0.1"}`},
+		{"InfraConfig not an object (network)", Options{RedactNetworkTopology: true}, `{"InfraConfig":["10.0.0.1"]}`},
+		{"PortBindings not an object", Options{RedactNetworkTopology: true}, `{"InfraConfig":{"PortBindings":["80"]}}`},
+		{"PortBindings host ip not an address", Options{RedactNetworkTopology: true}, `{"InfraConfig":{"PortBindings":{"80/tcp":[{"HostIp":"not-an-ip"}]}}}`},
+		{"DNSServer not an array", Options{RedactNetworkTopology: true}, `{"InfraConfig":{"DNSServer":"10.0.0.53"}}`},
+		{"DNSSearch not an array", Options{RedactNetworkTopology: true}, `{"InfraConfig":{"DNSSearch":"corp"}}`},
+		{"HostAdd not an array", Options{RedactNetworkTopology: true}, `{"InfraConfig":{"HostAdd":"h:1.2.3.4"}}`},
+		{"body not an object", Options{RedactNetworkTopology: true}, `["x"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			resp := newResponseForTest(t, http.MethodGet, path, tc.upstream)
+			err := New(tc.opts).ModifyResponse(resp)
+			if !errors.Is(err, ErrResponseRejected) {
+				t.Fatalf("ModifyResponse error = %v, want ErrResponseRejected", err)
+			}
+		})
+	}
+}
+
+func TestLibpodPodInspectNoRedactionsPassesBodyThrough(t *testing.T) {
+	t.Parallel()
+
+	resp := newResponseForTest(t, http.MethodGet, "/v5.8.1/libpod/pods/web/json", libpodPodInspectUpstream)
+	if err := New(Options{}).modifyLibpodPodInspect(resp); err != nil {
+		t.Fatalf("modifyLibpodPodInspect: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if string(body) != libpodPodInspectUpstream {
+		t.Errorf("body was rewritten with every redaction off: %s", body)
+	}
 }

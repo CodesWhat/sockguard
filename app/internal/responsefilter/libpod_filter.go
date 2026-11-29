@@ -179,10 +179,9 @@ func isLibpodNetworkInspectPath(method, normPath string) bool {
 //   - GET /libpod/system/df is refused by the ownership and visibility
 //     middlewares instead; see LibpodSystemDataUsageDenyReason.
 //   - GET /libpod/pods/{id}/json has no Docker-compat equivalent to inherit a
-//     handler from; only its CreateCommand is redacted (modifyLibpodPodInspect).
+//     handler from, so modifyLibpodPodInspect redacts it field by field:
 //     libpod/define.InspectPodData spells its bind-mount array as lowercase
-//     "mounts" and carries infra network configuration under InfraConfig,
-//     which stay a known limitation in the Podman guide.
+//     "mounts" and carries infra network configuration under InfraConfig.
 //   - GET /libpod/containers/showmounted returns a bare
 //     map[containerID]hostMountpoint built from runtime.GetAllContainers(),
 //     so it is a host-path disclosure AND a cross-owner enumeration in one
@@ -232,23 +231,103 @@ func (f *Filter) modifyLibpodResponse(method, normPath string, resp *http.Respon
 	return nil
 }
 
-// modifyLibpodPodInspect rewrites GET /libpod/pods/{id}/json. InspectPodData
-// carries CreateCommand, the full `podman pod create` command line, which
-// repeats every -e value and -v host path; it is cleared under the same
-// options that clear a container's Config.CreateCommand, and only when the
-// key is present.
+// modifyLibpodPodInspect rewrites GET /libpod/pods/{id}/json
+// (libpod/define.InspectPodData, checked against Podman v5.8.1 source).
+//
+// InspectPodData is not a renamed container body. Its keys are a mix of
+// untagged capitalized names and lowercase snake_case tags, so the container
+// inspect rewrite cannot be reused as is:
+//
+//   - CreateCommand, the full `podman pod create` command line, repeats every
+//     -e value and -v host path. It is cleared under the options that clear a
+//     container's Config.CreateCommand (redact_container_env or
+//     redact_mount_paths), and only when the key is present.
+//   - Under redact_mount_paths: the lowercase "mounts" array (InspectMount,
+//     whose Source is the host path of a bind or volume), the lowercase
+//     "devices" array (InspectDevice.PathOnHost), and InfraConfig.HostsFile,
+//     the host file the infra container's /etc/hosts is built from.
+//   - Under redact_network_topology: the infra container's network
+//     configuration under InfraConfig, which has no json tags and so keeps its
+//     Go names: PortBindings (HostIp bind addresses), StaticIP, StaticMAC,
+//     DNSServer, DNSSearch and HostAdd. These are the pod-level counterparts
+//     of HostConfig.PortBindings, Dns, DnsSearch, ExtraHosts and the
+//     NetworkSettings addresses redactContainerNetworkTopology empties.
+//     Networks and NetworkOptions name networks, not addresses, and stay, as
+//     NetworkSettings.Networks keys do on container inspect.
+//
+// A present field of an unexpected type fails closed through rejectResponse.
 func (f *Filter) modifyLibpodPodInspect(resp *http.Response) error {
-	if !f.opts.RedactContainerEnv && !f.opts.RedactMountPaths {
+	if !f.opts.RedactContainerEnv && !f.opts.RedactMountPaths && !f.opts.RedactNetworkTopology {
 		return nil
 	}
 	payload, err := decodeResponseObject(resp)
 	if err != nil {
 		return rejectResponse(err)
 	}
-	if _, present := payload["CreateCommand"]; present {
-		payload["CreateCommand"] = []string{}
+	if f.opts.RedactContainerEnv || f.opts.RedactMountPaths {
+		if _, present := payload["CreateCommand"]; present {
+			payload["CreateCommand"] = []string{}
+		}
+	}
+	if f.opts.RedactMountPaths {
+		if err := redactLibpodPodMountPaths(payload); err != nil {
+			return rejectResponse(err)
+		}
+	}
+	if f.opts.RedactNetworkTopology {
+		if err := redactLibpodPodNetworkTopology(payload); err != nil {
+			return rejectResponse(err)
+		}
 	}
 	return writeResponseBody(resp, payload)
+}
+
+// libpodPodInfraConfig returns InspectPodData.InfraConfig, or nil when the key
+// is absent or null. A present value that is not an object is an error.
+func libpodPodInfraConfig(payload map[string]any) (map[string]any, error) {
+	value, ok := payload["InfraConfig"]
+	if !ok || value == nil {
+		return nil, nil
+	}
+	infra, ok := value.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("pod InfraConfig has unexpected type %T", value)
+	}
+	return infra, nil
+}
+
+func redactLibpodPodMountPaths(payload map[string]any) error {
+	if err := redactMountObjects(payload, "mounts"); err != nil {
+		return err
+	}
+	if err := redactReferenceObjects(payload, "devices", "PathOnHost"); err != nil {
+		return err
+	}
+	infra, err := libpodPodInfraConfig(payload)
+	if err != nil {
+		return err
+	}
+	if infra != nil {
+		redactStringField(infra, "HostsFile")
+	}
+	return nil
+}
+
+func redactLibpodPodNetworkTopology(payload map[string]any) error {
+	infra, err := libpodPodInfraConfig(payload)
+	if err != nil || infra == nil {
+		return err
+	}
+	if err := redactPortBindingMap(infra, "pod InfraConfig.PortBindings", "PortBindings"); err != nil {
+		return err
+	}
+	redactTypedAddressFields(infra, "StaticIP", "StaticMAC")
+	for _, key := range [...]string{"DNSServer", "DNSSearch", "HostAdd"} {
+		if err := redactStringArrayField(infra, "pod InfraConfig."+key, key); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // modifyLibpodVolumeList rewrites GET /libpod/volumes/json.
