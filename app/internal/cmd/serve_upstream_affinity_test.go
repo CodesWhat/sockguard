@@ -19,20 +19,25 @@ func TestServeKeepsPolicyLookupAndForwardingOnSameEndpoint(t *testing.T) {
 		const path = "/containers/example/json"
 		cfg := config.Defaults()
 		cfg.Response.NamePatterns = []string{"example"}
-		checkServeUpstreamAffinity(t, cfg, http.MethodGet, path, path, "",
-			`{"Name":"/example","Config":{"Labels":{"team":"demo"}}}`)
+		// The approved read is bound to the inspected ID, so the forwarded path
+		// differs from the one the client sent.
+		const id = "abababababababababababababababababababababababababababababababab"
+		checkServeUpstreamAffinity(t, cfg, http.MethodGet, path, path, "/containers/"+id+"/json", "",
+			`{"Id":"`+id+`","Name":"/example","Config":{"Labels":{"team":"demo"}}}`)
 	})
 	t.Run("Swarm rollback", func(t *testing.T) {
 		cfg := config.Defaults()
+		const route = "/services/example/update?version=1&rollback=previous"
 		checkServeUpstreamAffinity(t, cfg, http.MethodPost, "/services/example",
-			"/services/example/update?version=1&rollback=previous", "{}",
+			route, route, "{}",
 			`{"ID":"example","Version":{"Index":1},"PreviousSpec":{"TaskTemplate":{"ContainerSpec":{"Image":"alpine"}}}}`)
 	})
 }
 
-func checkServeUpstreamAffinity(t *testing.T, cfg config.Config, method, inspectPath, route, requestBody, inspectResponse string) {
+func checkServeUpstreamAffinity(t *testing.T, cfg config.Config, method, inspectPath, route, forwardRoute, requestBody, inspectResponse string) {
 	t.Helper()
 	clientPath := "/v1.52" + route
+	forwardPath := "/v1.52" + forwardRoute
 	var activeChanged atomic.Bool
 	var primaryLookups, primaryForwards, standbyLookups, standbyForwards atomic.Int32
 	var resolver *upstream.Resolver
@@ -46,7 +51,7 @@ func checkServeUpstreamAffinity(t *testing.T, cfg config.Config, method, inspect
 						t.Errorf("change active selection: %v", err)
 					}
 				}
-			case r.Method == method && r.URL.RequestURI() == clientPath:
+			case r.Method == method && r.URL.RequestURI() == forwardPath:
 				forwards.Add(1)
 			default:
 				t.Errorf("unexpected upstream path %q", r.URL.Path)

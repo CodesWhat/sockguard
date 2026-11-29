@@ -208,6 +208,10 @@ type resourceMeta struct {
 }
 
 type resourceDetails struct {
+	// id is the immutable ID the daemon resolved the requested name to, read
+	// from the same inspect response as the labels and metadata. Empty when
+	// the response carried none or an unusable one.
+	id     string
 	labels map[string]string
 	meta   *resourceMeta
 }
@@ -674,6 +678,9 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
 		return
 	}
+	if !pinVisibleRead(logger, w, r, normPath) {
+		return
+	}
 	if policy.networkAxisAppliesToNetworks(normPath) {
 		if r.Method == http.MethodHead {
 			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
@@ -1100,15 +1107,34 @@ func newVisibilityDepsClient(client *http.Client) visibilityDeps {
 		},
 	)
 	lookupDetails := func(ctx context.Context, kind dockerresource.Kind, identifier string) (*resourceDetails, bool, error) {
-		return detailsCache.Lookup(ctx, string(kind), identifier)
+		details, found, err := detailsCache.Lookup(ctx, string(kind), identifier)
+		if err == nil {
+			// Leave the identity this inspect resolved on the request, so the
+			// request that policy approves is forwarded to that resource and
+			// not to whatever the daemon resolves the same name to later.
+			id := ""
+			if found && details != nil && dockerresource.ValidID(details.id) {
+				id = details.id
+			}
+			logging.Meta(ctx).RecordInspectedIdentity(string(kind), identifier, id, found)
+		}
+		return details, found, err
+	}
+	pinnedKind := func(kind dockerresource.Kind) bool {
+		return kind == dockerresource.KindContainer || kind == dockerresource.KindImage || kind == dockerresource.KindSecret
 	}
 	return visibilityDeps{
 		inspectResource: func(ctx context.Context, kind dockerresource.Kind, identifier string) (map[string]string, bool, error) {
 			labels, found, err := func() (map[string]string, bool, error) {
-				if kind == dockerresource.KindContainer || kind == dockerresource.KindImage {
+				if pinnedKind(kind) {
 					details, found, err := lookupDetails(ctx, kind, identifier)
 					if err != nil || !found {
 						return nil, found, err
+					}
+					// The request's later layers see it by its ID once the
+					// path is pinned, so give them the same labels under it.
+					if dockerresource.ValidID(details.id) && details.id != identifier {
+						logging.Meta(ctx).RecordInspectedLabels(string(kind), details.id, details.labels, true)
 					}
 					return details.labels, true, nil
 				}
@@ -1813,7 +1839,7 @@ func (i upstreamInspector) inspectResourceMeta(ctx context.Context, kind dockerr
 
 func (i upstreamInspector) inspectResourceDetails(ctx context.Context, kind dockerresource.Kind, identifier string) (*resourceDetails, bool, error) {
 	requestPath, ok := dockerresource.InspectPath(kind, identifier)
-	if !ok || kind != dockerresource.KindContainer && kind != dockerresource.KindImage {
+	if !ok || kind != dockerresource.KindContainer && kind != dockerresource.KindImage && kind != dockerresource.KindSecret {
 		return nil, false, fmt.Errorf("unsupported resource kind %q for combined inspect", kind)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+requestPath, nil)
@@ -1847,6 +1873,7 @@ func decodeResourceDetails(body io.Reader, kind dockerresource.Kind) (*resourceD
 	switch kind {
 	case dockerresource.KindContainer:
 		var payload struct {
+			ID        string   `json:"Id"`
 			Name      string   `json:"Name"`
 			Names     []string `json:"Names"`
 			Image     string   `json:"Image"`
@@ -1867,11 +1894,13 @@ func decodeResourceDetails(body io.Reader, kind dockerresource.Kind) (*resourceD
 			names = []string{payload.Name}
 		}
 		return &resourceDetails{
+			id:     payload.ID,
 			labels: payload.Config.Labels,
 			meta:   &resourceMeta{names: names, image: inspectContainerImageRef(payload.Config.Image, payload.ImageName, payload.Image), networks: inspectNetworkNames(payload.NetworkSettings)},
 		}, nil
 	case dockerresource.KindImage:
 		var payload struct {
+			ID       string   `json:"Id"`
 			RepoTags []string `json:"RepoTags"`
 			Config   struct {
 				Labels map[string]string `json:"Labels"`
@@ -1888,9 +1917,21 @@ func decodeResourceDetails(body io.Reader, kind dockerresource.Kind) (*resourceD
 			labels = payload.ContainerConfig.Labels
 		}
 		return &resourceDetails{
+			id:     payload.ID,
 			labels: labels,
 			meta:   &resourceMeta{repoTags: payload.RepoTags},
 		}, nil
+	case dockerresource.KindSecret:
+		var payload struct {
+			ID   string `json:"ID"`
+			Spec struct {
+				Labels map[string]string `json:"Labels"`
+			} `json:"Spec"`
+		}
+		if err := json.NewDecoder(body).Decode(&payload); err != nil {
+			return nil, err
+		}
+		return &resourceDetails{id: payload.ID, labels: payload.Spec.Labels}, nil
 	default:
 		return nil, fmt.Errorf("unsupported resource kind %q for combined inspect", kind)
 	}
