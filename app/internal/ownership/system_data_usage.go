@@ -73,6 +73,17 @@ func serveOwnershipAllowed(logger *slog.Logger, next http.Handler, w http.Respon
 			return
 		}
 	}
+	if r.Method == http.MethodGet {
+		if project, what, ok := responsefilter.ImageMetadataProjection(normPath); ok {
+			serveRewrittenResponse(logger, next, w, r, what, func(o *ownerFilterWriter) ([]string, error) {
+				return o.flushRewritten(func(body []byte) ([]byte, []string, error) {
+					projected, err := project(body)
+					return projected, nil, err
+				})
+			})
+			return
+		}
+	}
 	if r.Method == http.MethodPost && (normPath == "/volumes/create" || normPath == libpodVolumeCreatePath) {
 		serveVolumeCreateOwned(logger, next, w, r, opts)
 		return
@@ -179,6 +190,16 @@ func forwardHeadWithoutUpstreamRepresentation(logger *slog.Logger, next http.Han
 // an oversized or undecodable body into a fail-closed 502 — the same shape the
 // visibility middleware's response filter uses for /containers/json.
 func filterSystemDataUsageResponse(logger *slog.Logger, next http.Handler, w http.ResponseWriter, r *http.Request, opts Options) {
+	serveRewrittenResponse(logger, next, w, r, "system data usage", func(o *ownerFilterWriter) ([]string, error) {
+		return o.flushOwned(opts)
+	})
+}
+
+// serveRewrittenResponse buffers the upstream response, lets flush rewrite it,
+// and converts an oversized, undecodable or revalidation response into the
+// fail-closed 502 filterSystemDataUsageResponse has always produced. what
+// names the response in log lines.
+func serveRewrittenResponse(logger *slog.Logger, next http.Handler, w http.ResponseWriter, r *http.Request, what string, flush func(*ownerFilterWriter) ([]string, error)) {
 	interceptingW := newOwnerFilterWriter(w)
 	next.ServeHTTP(interceptingW, r)
 
@@ -191,15 +212,15 @@ func filterSystemDataUsageResponse(logger *slog.Logger, next http.Handler, w htt
 		return
 	}
 
-	dropped, err := interceptingW.flushOwned(opts)
+	dropped, err := flush(interceptingW)
 	if fresh := responsefilter.FirstSightSystemDataUsageSections(dropped); len(fresh) > 0 {
-		logger.WarnContext(r.Context(), "owner system data usage filter dropped unclassifiable response sections",
+		logger.WarnContext(r.Context(), "owner "+what+" filter dropped unclassifiable response sections",
 			"sections", logging.SafeString(strings.Join(fresh, ",")),
 			"note", "this build cannot classify these sections by owner, so they are hidden rather than forwarded",
 			"path", logging.SafeString(r.URL.Path))
 	}
 	if err != nil {
-		logger.ErrorContext(r.Context(), "owner system data usage filter failed", "error", logging.SafeString(err.Error()))
+		logger.ErrorContext(r.Context(), "owner "+what+" filter failed", "error", logging.SafeString(err.Error()))
 		if !interceptingW.headerWritten {
 			reasonCode, message := reasonCodeOwnerResponseFilterFail, "owner response filter failed"
 			switch {
@@ -273,6 +294,17 @@ func (o *ownerFilterWriter) Write(b []byte) (int, error) {
 // classify and therefore removed, so the caller can log them once. See
 // responsefilter.FilterSystemDataUsage.
 func (o *ownerFilterWriter) flushOwned(opts Options) ([]string, error) {
+	return o.flushRewritten(func(body []byte) ([]byte, []string, error) {
+		return responsefilter.FilterSystemDataUsage(body, func(section responsefilter.SystemDataUsageSection, item json.RawMessage) (bool, error) {
+			return systemDataUsageItemOwned(section, item, opts)
+		})
+	})
+}
+
+// flushRewritten is flushOwned's buffering core: it settles the statuses that
+// carry no body to rewrite, decodes the buffered bytes, hands them to rewrite
+// and writes the result with the upstream's representation headers cleared.
+func (o *ownerFilterWriter) flushRewritten(rewrite func([]byte) ([]byte, []string, error)) ([]string, error) {
 	// A 304 is refused rather than forwarded, the same way an undecodable
 	// /system/df body is. It carries nothing to classify by owner, and
 	// confirming the client's cached copy hands back a host inventory that was
@@ -318,9 +350,7 @@ func (o *ownerFilterWriter) flushOwned(opts Options) ([]string, error) {
 		return nil, err
 	}
 
-	filtered, dropped, err := responsefilter.FilterSystemDataUsage(body, func(section responsefilter.SystemDataUsageSection, item json.RawMessage) (bool, error) {
-		return systemDataUsageItemOwned(section, item, opts)
-	})
+	filtered, dropped, err := rewrite(body)
 	if err != nil {
 		return nil, err
 	}

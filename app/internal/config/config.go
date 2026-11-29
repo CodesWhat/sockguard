@@ -483,8 +483,10 @@ type ResponseConfig struct {
 	ImagePatterns []string `mapstructure:"image_patterns"`
 	// VisibleNetworks is a list of exact, case-sensitive network names. A
 	// container is visible only if it is attached to at least one of them, and
-	// GET /networks and GET /networks/{id} show only the listed networks, with
-	// each Containers map narrowed to visible containers. It is ANDed with the
+	// GET /networks and GET /networks/{id} show only the listed networks. Each
+	// network's membership (Containers, and a verbose inspect's Services) is
+	// narrowed to what the policy lets through under any visibility policy, not
+	// only this axis. It is ANDed with the
 	// other container axes. Empty means no network-based filtering.
 	VisibleNetworks []string `mapstructure:"visible_networks"`
 	// RedactHostTopology redacts GET /info fields that fingerprint the host's

@@ -1291,7 +1291,12 @@ func redactSecretPayload(payload map[string]any) error {
 		return err
 	}
 	redactByteField(spec, "Data")
-	return nil
+	// Spec.Driver.Options is the external secret driver's own settings: on
+	// Podman the shell driver's commands and the file driver's host storage
+	// directory, on Swarm whatever the plugin was configured with. The driver
+	// name and the option keys stay so clients can still tell which driver
+	// holds the secret.
+	return redactOptionMap(spec, "Driver", "Options")
 }
 
 func redactConfigPayload(payload map[string]any) error {
@@ -2223,6 +2228,12 @@ func redactContainerNetworkTopology(payload map[string]any) error {
 		if mode, ok := host["NetworkMode"].(string); ok && strings.HasPrefix(mode, "ns:") {
 			host["NetworkMode"] = ""
 		}
+		// HostConfig.PortBindings is the configured twin of
+		// NetworkSettings.Ports: the same "port/proto" to {HostIp, HostPort}
+		// shape, carrying the host address each port was asked to bind to.
+		if err := redactPortBindingMap(host, "HostConfig.PortBindings", "PortBindings"); err != nil {
+			return err
+		}
 	}
 	// Ports[].IP on a list entry is the host bind address, a netip.Addr in
 	// current Docker clients, so it reads "" like the other typed addresses.
@@ -2257,7 +2268,7 @@ func redactContainerNetworkTopology(payload map[string]any) error {
 		"LinkLocalIPv6Address",
 		"MacAddress",
 	)
-	if err := redactPortBindingHostIPs(networkSettings); err != nil {
+	if err := redactPortBindingMap(networkSettings, "NetworkSettings.Ports", "Ports"); err != nil {
 		return err
 	}
 	redactArrayField(networkSettings, "SecondaryIPAddresses")
@@ -2308,6 +2319,35 @@ func redactContainerNetworkTopology(payload map[string]any) error {
 		redactArrayField(network, "SecondaryIPAddresses")
 		redactArrayField(network, "SecondaryIPv6Addresses")
 		redactArrayField(network, "AdditionalMACAddresses")
+		// IPAMConfig is the address the endpoint was configured with, copied
+		// into the returned settings next to the runtime addresses above.
+		if err := redactEndpointIPAMConfig(network); err != nil {
+			return fmt.Errorf("NetworkSettings.Networks[%s]: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// redactEndpointIPAMConfig clears the static addresses of an endpoint's
+// IPAMConfig. Docker's EndpointIPAMConfig holds IPv4Address, IPv6Address and
+// the LinkLocalIPs list; Podman's InspectAdditionalNetwork carries the same
+// keys in a string map. Strings read "" and lists empty, the daemon's own
+// spelling of unset, and the key set is left in place.
+func redactEndpointIPAMConfig(endpoint map[string]any) error {
+	config, found, err := nestedMapValue(endpoint, "IPAMConfig")
+	if err != nil || !found {
+		return err
+	}
+	for key, value := range config {
+		switch value.(type) {
+		case string:
+			config[key] = ""
+		case []any:
+			config[key] = []any{}
+		case nil:
+		default:
+			return fmt.Errorf("IPAMConfig.%s has unexpected type %T", key, value)
+		}
 	}
 	return nil
 }
@@ -2316,7 +2356,45 @@ func redactContainerNetworkTopology(payload map[string]any) error {
 // indexes into. It sits here rather than at the /networks call site so a key
 // added to the function below is added a line away from the list that has to
 // name it.
-var networkTopologyItemFields = []string{"IPAM", "Status", "Containers", "Peers", "Services"}
+var networkTopologyItemFields = []string{"IPAM", "Status", "Containers", "Peers", "Services", "Options"}
+
+// networkOptionsKeptKeys are the driver options whose values describe behavior
+// rather than the host's layout: switches, a gateway mode, the MTU, an overlay
+// VXLAN list. Every other key is blanked. The bridge name, the host binding
+// addresses, a macvlan or ipvlan parent interface and a third-party driver's
+// own settings all name something on the host, and a driver this proxy has
+// never seen can carry anything, so the list says what is safe to show and not
+// what is secret.
+var networkOptionsKeptKeys = map[string]struct{}{
+	"com.docker.network.bridge.default_bridge":       {},
+	"com.docker.network.bridge.enable_icc":           {},
+	"com.docker.network.bridge.enable_ip_masquerade": {},
+	"com.docker.network.bridge.gateway_mode_ipv4":    {},
+	"com.docker.network.bridge.gateway_mode_ipv6":    {},
+	"com.docker.network.bridge.inhibit_ipv4":         {},
+	"com.docker.network.driver.mtu":                  {},
+	"com.docker.network.driver.overlay.vxlanid_list": {},
+	"encrypted":    {},
+	"ipvlan_flag":  {},
+	"ipvlan_mode":  {},
+	"macvlan_mode": {},
+}
+
+// redactNetworkDriverOptions masks the value of every network driver option
+// outside networkOptionsKeptKeys and keeps the keys. A missing or null Options
+// is left alone; any other shape is rejected.
+func redactNetworkDriverOptions(payload map[string]any) error {
+	options, found, err := nestedMapValue(payload, "Options")
+	if err != nil || !found {
+		return err
+	}
+	for key := range options {
+		if _, keep := networkOptionsKeptKeys[key]; !keep {
+			options[key] = redactedValue
+		}
+	}
+	return nil
+}
 
 func redactNetworkTopology(payload map[string]any) error {
 	ipamValue, ok := payload["IPAM"]
@@ -2375,6 +2453,10 @@ func redactNetworkTopology(payload map[string]any) error {
 				return fmt.Errorf("services entry %q: %w", name, err)
 			}
 		}
+	}
+
+	if err := redactNetworkDriverOptions(payload); err != nil {
+		return err
 	}
 
 	if peersValue, ok := payload["Peers"]; ok && peersValue != nil {
@@ -2493,23 +2575,25 @@ func redactPortSummaryIPs(payload map[string]any) error {
 	})
 }
 
-// redactPortBindingHostIPs rewrites HostIp in NetworkSettings.Ports, a map of
-// "port/proto" to a (possibly null) list of {HostIp, HostPort} bindings.
-func redactPortBindingHostIPs(networkSettings map[string]any) error {
-	portsValue, ok := networkSettings["Ports"]
+// redactPortBindingMap rewrites HostIp in parent[field], a map of "port/proto"
+// to a (possibly null) list of {HostIp, HostPort} bindings. It serves both
+// NetworkSettings.Ports (what is bound) and HostConfig.PortBindings (what was
+// asked for). where names the field for the fail-closed error.
+func redactPortBindingMap(parent map[string]any, where, field string) error {
+	portsValue, ok := parent[field]
 	if !ok || portsValue == nil {
 		return nil
 	}
 	ports, ok := portsValue.(map[string]any)
 	if !ok {
-		return fmt.Errorf("NetworkSettings.Ports has unexpected type %T", portsValue)
+		return fmt.Errorf("%s has unexpected type %T", where, portsValue)
 	}
 	for port := range ports {
 		err := mapObjectArray(ports, port, func(binding map[string]any) error {
 			return unspecifyBindAddress(binding, "HostIp")
 		})
 		if err != nil {
-			return fmt.Errorf("NetworkSettings.Ports: %w", err)
+			return fmt.Errorf("%s: %w", where, err)
 		}
 	}
 	return nil

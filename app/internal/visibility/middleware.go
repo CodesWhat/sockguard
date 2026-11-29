@@ -267,6 +267,16 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, deps visibilityDeps) 
 				return
 			}
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				// A create that names an existing volume or native network is
+				// answered with that resource, so it reads like an inspect and
+				// gets the same label check first.
+				if r.Method == http.MethodPost && hasSelectors {
+					createPath := normalizedPathForRequest(w, r)
+					if kind, ok := createPreflightKind(createPath); ok {
+						handleVisibilityCreatePreflight(logger, next, w, r, deps, &effectivePolicy, createPath, kind)
+						return
+					}
+				}
 				// Visibility is read-side, with two Podman POSTs the exception:
 				// checkpoint ?export=1 streams the container's memory dump and
 				// mount returns its rootfs path on the daemon host. Both
@@ -406,6 +416,8 @@ func compileVisibilityPolicies(logger *slog.Logger, opts Options) (compiledPolic
 	warnNetworksWithoutSelectors(logger, "default", defaultPolicy)
 	defaultWarned := defaultPolicy.hasNameOrImagePatterns() && len(defaultPolicy.selectors) == 0
 	defaultNetworksWarned := len(defaultPolicy.networks) > 0 && len(defaultPolicy.selectors) == 0
+	warnMixedPolicyEvents(logger, "default", defaultPolicy)
+	defaultMixedWarned := defaultPolicy.eventsAxisGap()
 	merged := make(map[string]compiledPolicy, len(opts.Profiles))
 	for name, policy := range opts.Profiles {
 		compiled, err := compilePolicy(policy.VisibleResourceLabels, policy.NamePatterns, policy.ImagePatterns, policy.Networks)
@@ -427,6 +439,9 @@ func compileVisibilityPolicies(logger *slog.Logger, opts Options) (compiledPolic
 		}
 		if !defaultNetworksWarned {
 			warnNetworksWithoutSelectors(logger, "profile "+name, mergedPolicy)
+		}
+		if !defaultMixedWarned {
+			warnMixedPolicyEvents(logger, "profile "+name, mergedPolicy)
 		}
 		merged[name] = mergedPolicy
 	}
@@ -464,6 +479,29 @@ func warnNetworksWithoutSelectors(logger *slog.Logger, scope string, policy comp
 		"the network axis only applies to containers (/containers/json, /libpod/containers/json, per-container reads, and the "+
 		"containers section of /system/df), so /events and the other list endpoints stay unrestricted. "+
 		"Add a label selector to constrain them",
+		"scope", scope)
+}
+
+// eventsAxisGap reports whether a policy pairs label selectors with a name,
+// image or network axis. GET /events is constrained by the selectors alone (the
+// event stream carries each container's attributes but is not parsed per
+// event), so a container that matches the selectors and fails another axis
+// still appears in the stream.
+func (p *compiledPolicy) eventsAxisGap() bool {
+	return len(p.selectors) > 0 && (p.hasNameOrImagePatterns() || len(p.networks) > 0)
+}
+
+// warnMixedPolicyEvents is the counterpart of the two warnings above for a
+// policy that does have a label selector: the selector does constrain
+// /events, but the other axes do not.
+func warnMixedPolicyEvents(logger *slog.Logger, scope string, policy compiledPolicy) {
+	if logger == nil || !policy.eventsAxisGap() {
+		return
+	}
+	logger.Warn("visibility policy combines visible_resource_labels with name, image or network axes; "+
+		"/events is constrained by the label selectors only, so an event for a container that matches the selectors "+
+		"but fails the name, image or network axis is still delivered, attributes included. "+
+		"Express the whole boundary as label selectors if the event stream must match it",
 		"scope", scope)
 }
 
@@ -524,7 +562,7 @@ func handleVisibilityListRequest(logger *slog.Logger, next http.Handler, deps vi
 	// exist to narrow, so the length counts the containers or images this
 	// policy hides and the ETag fingerprints them. See
 	// forwardHeadWithoutUpstreamRepresentation.
-	if normPath == networkListPath && policy.networkAxisAppliesToNetworks(normPath) {
+	if normPath == networkListPath {
 		if r.Method == http.MethodHead {
 			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
 			return
@@ -534,7 +572,10 @@ func handleVisibilityListRequest(logger *slog.Logger, next http.Handler, deps vi
 		})
 		return
 	}
-	if hasPatterns && needsPatternResponseFilter(normPath) && policy.patternFilterApplies(normPath) {
+	// Every image list is rewritten, whatever axes the policy has: the
+	// container count on each item covers containers the policy may hide. See
+	// image_metadata.go.
+	if responsefilter.IsImageListPath(normPath) || (hasPatterns && needsPatternResponseFilter(normPath) && policy.patternFilterApplies(normPath)) {
 		if r.Method == http.MethodHead {
 			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
 			return
@@ -690,13 +731,33 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
 		return
 	}
-	if policy.networkAxisAppliesToNetworks(normPath) {
+	if isNetworkInspectPath(normPath) {
 		if r.Method == http.MethodHead {
 			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
 			return
 		}
 		filterResponseThroughWriter(logger, next, w, r, "visibility network inspect filter failed", func(fw *patternFilterWriter) error {
 			return fw.flushNetworkInspect(r.Context(), deps, policy, w, r)
+		})
+		return
+	}
+	if _, native := libpodNetworkInspectIdentifier(normPath); native && !strings.HasSuffix(normPath, "/exists") {
+		if r.Method == http.MethodHead {
+			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
+			return
+		}
+		filterResponseThroughWriter(logger, next, w, r, "visibility network inspect filter failed", func(fw *patternFilterWriter) error {
+			return fw.flushLibpodNetworkInspect(r.Context(), deps, policy)
+		})
+		return
+	}
+	if responsefilter.IsImageInspectPath(normPath) {
+		if r.Method == http.MethodHead {
+			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
+			return
+		}
+		filterResponseThroughWriter(logger, next, w, r, "visibility image inspect filter failed", func(fw *patternFilterWriter) error {
+			return fw.flushImageInspect()
 		})
 		return
 	}
@@ -934,6 +995,11 @@ func (p *patternFilterWriter) flushFiltered(normPath string, policy *compiledPol
 			out.WriteByte(',')
 		}
 		first = false
+		if responsefilter.IsImageListPath(normPath) {
+			if raw, err = responsefilter.ScopeImageSummary(raw); err != nil {
+				return err
+			}
+		}
 		out.Write(raw)
 	}
 	out.WriteByte(']')

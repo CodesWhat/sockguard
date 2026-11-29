@@ -125,12 +125,16 @@ type systemDataUsageShape struct {
 	section  SystemDataUsageSection
 	usageKey string // Engine API >= 1.52 wrapper object
 	arrayKey string // Engine API <= 1.51 bare array
+	// project rewrites an item that survived the keep predicate, to drop
+	// daemon-wide figures that still describe the items it removed. Nil
+	// leaves the item as the daemon wrote it.
+	project func(json.RawMessage) (json.RawMessage, error)
 }
 
 var systemDataUsageShapes = []systemDataUsageShape{
 	{section: SystemDataUsageContainers, usageKey: "ContainerUsage", arrayKey: "Containers"},
-	{section: SystemDataUsageImages, usageKey: "ImageUsage", arrayKey: "Images"},
-	{section: SystemDataUsageVolumes, usageKey: "VolumeUsage", arrayKey: "Volumes"},
+	{section: SystemDataUsageImages, usageKey: "ImageUsage", arrayKey: "Images", project: ScopeImageSummary},
+	{section: SystemDataUsageVolumes, usageKey: "VolumeUsage", arrayKey: "Volumes", project: ScopeVolumeSummary},
 }
 
 const (
@@ -212,12 +216,12 @@ func FilterSystemDataUsage(body []byte, keep SystemDataUsageKeepFunc) ([]byte, [
 
 	for _, shape := range systemDataUsageShapes {
 		keepItem := func(item json.RawMessage) (bool, error) { return keep(shape.section, item) }
-		if err := filterSystemDataUsageSection(payload, shape.usageKey, shape.arrayKey, keepItem); err != nil {
+		if err := filterSystemDataUsageSection(payload, shape.usageKey, shape.arrayKey, keepItem, shape.project); err != nil {
 			return nil, nil, err
 		}
 	}
 
-	if err := filterSystemDataUsageSection(payload, buildCacheUsageKey, buildCacheArrayKey, dropSystemDataUsageItem); err != nil {
+	if err := filterSystemDataUsageSection(payload, buildCacheUsageKey, buildCacheArrayKey, dropSystemDataUsageItem, nil); err != nil {
 		return nil, nil, err
 	}
 
@@ -291,16 +295,16 @@ func FirstSightSystemDataUsageSections(sections []string) []string {
 // are unclassifiable, so they never survive. See FilterSystemDataUsage.
 func dropSystemDataUsageItem(json.RawMessage) (bool, error) { return false, nil }
 
-func filterSystemDataUsageSection(payload map[string]json.RawMessage, usageKey, arrayKey string, keepItem func(json.RawMessage) (bool, error)) error {
+func filterSystemDataUsageSection(payload map[string]json.RawMessage, usageKey, arrayKey string, keepItem func(json.RawMessage) (bool, error), project func(json.RawMessage) (json.RawMessage, error)) error {
 	if raw, ok := payload[usageKey]; ok && !isJSONNull(raw) {
-		filtered, err := filterSystemDataUsageWrapper(raw, usageKey, keepItem)
+		filtered, err := filterSystemDataUsageWrapper(raw, usageKey, keepItem, project)
 		if err != nil {
 			return err
 		}
 		payload[usageKey] = filtered
 	}
 	if raw, ok := payload[arrayKey]; ok && !isJSONNull(raw) {
-		filtered, _, err := filterSystemDataUsageArray(raw, arrayKey, keepItem)
+		filtered, _, err := filterSystemDataUsageArray(raw, arrayKey, keepItem, project)
 		if err != nil {
 			return err
 		}
@@ -311,7 +315,7 @@ func filterSystemDataUsageSection(payload map[string]json.RawMessage, usageKey, 
 
 // filterSystemDataUsageWrapper filters the Items array of an Engine API >= 1.52
 // per-section usage object and rewrites that object's aggregate totals.
-func filterSystemDataUsageWrapper(raw json.RawMessage, key string, keepItem func(json.RawMessage) (bool, error)) (json.RawMessage, error) {
+func filterSystemDataUsageWrapper(raw json.RawMessage, key string, keepItem func(json.RawMessage) (bool, error), project func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error) {
 	var usage map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &usage); err != nil {
 		return nil, fmt.Errorf("decode %s %s: %w", SystemDataUsagePath, key, err)
@@ -321,7 +325,7 @@ func filterSystemDataUsageWrapper(raw json.RawMessage, key string, keepItem func
 	// means the section disclosed nothing and the recomputed count is 0.
 	kept := 0
 	if items, ok := usage[usageItemsKey]; ok && !isJSONNull(items) {
-		filtered, count, err := filterSystemDataUsageArray(items, key+"."+usageItemsKey, keepItem)
+		filtered, count, err := filterSystemDataUsageArray(items, key+"."+usageItemsKey, keepItem, project)
 		if err != nil {
 			return nil, err
 		}
@@ -341,7 +345,7 @@ func filterSystemDataUsageWrapper(raw json.RawMessage, key string, keepItem func
 	return marshalJSONPreservingEscapes(usage)
 }
 
-func filterSystemDataUsageArray(raw json.RawMessage, label string, keepItem func(json.RawMessage) (bool, error)) (json.RawMessage, int, error) {
+func filterSystemDataUsageArray(raw json.RawMessage, label string, keepItem func(json.RawMessage) (bool, error), project func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, int, error) {
 	var items []json.RawMessage
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return nil, 0, fmt.Errorf("decode %s %s: %w", SystemDataUsagePath, label, err)
@@ -356,6 +360,11 @@ func filterSystemDataUsageArray(raw json.RawMessage, label string, keepItem func
 			return nil, 0, fmt.Errorf("filter %s %s: %w", SystemDataUsagePath, label, err)
 		}
 		if keep {
+			if project != nil {
+				if item, err = project(item); err != nil {
+					return nil, 0, fmt.Errorf("project %s %s: %w", SystemDataUsagePath, label, err)
+				}
+			}
 			kept = append(kept, item)
 		}
 	}
