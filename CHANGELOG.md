@@ -71,6 +71,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enforce required label selectors on Swarm collection requests with or without owner isolation, and keep caller filters on unrelated keys.
 - Refuse existing main and audit log files that grant access to a group or other users.
 - Verify that a reused client certificate has only the requested identity during TLS bootstrap.
+- Mask configured volume and logging driver option values in Docker container and Swarm workload responses while preserving driver names and option keys.
+- Require the sensitive-read acknowledgement for policies that permit Podman volume export, artifact extraction, or systemd unit generation.
+- Use the daemon HTTP authority for ordinary requests so forwarding agrees with metadata checks and upgrades.
 - Recheck unresolved client identities on the next request so container-label ACLs apply as soon as the upstream resolves the caller.
 - Keep submitted remote URLs and raw registry discovery errors out of denial responses and logs. Denials retain their existing reason codes.
 - Bound daemon inspect responses used by owner isolation and visibility so oversized metadata fails closed.

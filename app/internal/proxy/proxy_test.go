@@ -75,6 +75,40 @@ func TestNew_ErrorHandler(t *testing.T) {
 	}
 }
 
+type authorityRecordingTransport struct {
+	host string
+}
+
+func (rt *authorityRecordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rt.host = req.Host
+	return &http.Response{
+		StatusCode: http.StatusNoContent,
+		Header:     make(http.Header),
+		Body:       http.NoBody,
+		Request:    req,
+	}, nil
+}
+
+func TestReverseProxyUsesDaemonHost(t *testing.T) {
+	t.Parallel()
+
+	transport := &authorityRecordingTransport{}
+	rp := NewWithTransport(transport, testLogger(), Options{})
+	req := httptest.NewRequest(http.MethodGet, "http://client.example/version", nil)
+	rec := httptest.NewRecorder()
+	rp.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNoContent)
+	}
+	if transport.host != "docker" {
+		t.Errorf("upstream Host = %q, want docker", transport.host)
+	}
+	if req.Host != "client.example" {
+		t.Errorf("inbound Host = %q, want client.example", req.Host)
+	}
+}
+
 func TestReverseProxyPreservesUpstreamBasePath(t *testing.T) {
 	t.Parallel()
 	requestURI := make(chan string, 1)
