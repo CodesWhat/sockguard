@@ -239,8 +239,9 @@ rules:
     action: allow
 
   # Networks — per-job bridge networks are created before containers
-  # start and torn down afterwards. Custom IPAM and swarm-scope are
-  # denied by the network body-inspection defaults.
+  # start and torn down afterwards. Custom IPAM, custom drivers and swarm
+  # scope (a declared scope or the overlay driver) are denied by the network
+  # body-inspection defaults.
   - match: { method: GET, path: "/networks" }
     action: allow
   - match: { method: GET, path: "/networks/*" }

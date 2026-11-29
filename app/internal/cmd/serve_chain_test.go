@@ -625,7 +625,7 @@ func TestBuildServeHandlerExercisesOwnershipForNodesAndSwarm(t *testing.T) {
 			_, _ = io.WriteString(w, `{"ID":"node-owned","Spec":{"Labels":{"com.sockguard.owner":"job-123"}}}`)
 		case "/nodes/node-claim":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"Spec":{"Labels":{}}}`)
+			_, _ = io.WriteString(w, `{"Version":{"Index":42},"Spec":{"Labels":{}}}`)
 		case "/v1.45/nodes/node-claim/update":
 			w.Header().Set("Content-Type", "application/json")
 			if err := json.NewDecoder(r.Body).Decode(&gotNodeUpdateBody); err != nil {
@@ -743,8 +743,8 @@ func TestBuildServeHandlerExercisesOwnershipForNodesAndSwarm(t *testing.T) {
 	if gotNodeInspect != 1 || gotVersionedNodeInspect != 1 {
 		t.Fatalf("node inspect hits = (%d inspect, %d proxied), want 1/1", gotNodeInspect, gotVersionedNodeInspect)
 	}
-	if gotNodeClaimInspect != 1 || gotNodeClaimUpdate != 1 {
-		t.Fatalf("node claim hits = (%d inspect, %d proxied), want 1/1", gotNodeClaimInspect, gotNodeClaimUpdate)
+	if gotNodeClaimInspect != 2 || gotNodeClaimUpdate != 1 {
+		t.Fatalf("node claim hits = (%d inspect, %d proxied), want 2/1 (ownership claim plus label replacement check)", gotNodeClaimInspect, gotNodeClaimUpdate)
 	}
 	if gotSwarmInspect != 1 || gotSwarmUpdate != 1 {
 		t.Fatalf("swarm hits = (%d inspect, %d proxied), want 1/1", gotSwarmInspect, gotSwarmUpdate)

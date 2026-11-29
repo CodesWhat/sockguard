@@ -43,6 +43,10 @@ func (f *exposureNetworks) inspect(_ context.Context, ref string) (NetworkInspec
 		return NetworkInspectResult{Name: "podman", Driver: "bridge"}, true, nil
 	case exposureHostNetID:
 		return NetworkInspectResult{Name: "host", Driver: "host"}, true, nil
+	case "Host", "HOST", "None", "Default":
+		// Ordinary custom networks whose names differ from the reserved
+		// modes only by case. dockerd resolves these by exact name.
+		return NetworkInspectResult{ID: "ee55ff66001122334455667788990011", Name: ref, Driver: "bridge"}, true, nil
 	case "missing":
 		return NetworkInspectResult{}, false, nil
 	case "boom":
@@ -207,6 +211,14 @@ func TestNetworkExposureDockerCreateNetworks(t *testing.T) {
 		{name: "host stays with allow_host_network when it is on", path: p, body: mode("host"), opts: only, allowHost: true, wantStatus: ok, wantLookups: nil},
 		{name: "host network named by ID refused while allow_host_network is off", path: p, body: mode(exposureHostNetID), opts: only, wantStatus: deny, wantLookups: []string{exposureHostNetID}},
 		{name: "host network named by ID with the host gate on", path: p, body: mode(exposureHostNetID), opts: only, allowHost: true, wantStatus: ok, wantLookups: []string{exposureHostNetID}},
+		{name: "Host is a custom network name, not the host gate", path: p, body: mode("Host"), opts: only, allowHost: true, wantStatus: deny, wantLookups: []string{"Host"}},
+		{name: "HOST is a custom network name, not the host gate", path: p, body: mode("HOST"), opts: only, wantStatus: deny, wantLookups: []string{"HOST"}},
+		{name: "Host listed exactly is admitted as that network", path: p, body: mode("Host"), opts: nets("Host"), wantStatus: ok, wantLookups: []string{"Host"}},
+		{name: "Host listed as host does not cover the custom network", path: p, body: mode("Host"), opts: nets("host"), allowHost: true, wantStatus: deny, wantLookups: []string{"Host"}},
+		{name: "None is a custom network name and is looked up", path: p, body: mode("None"), opts: only, wantStatus: deny, wantLookups: []string{"None"}},
+		{name: "Default is a custom network name, not the default bridge", path: p, body: mode("Default"), opts: nets("bridge"), wantStatus: deny, wantLookups: []string{"Default"}},
+		{name: "padded host is not the reserved mode", path: p, body: mode(" host"), opts: only, allowHost: true, wantStatus: deny, wantLookups: []string{" host"}},
+		{name: "Host endpoint key is a custom network name", path: p, body: endpoints("proxy", "Host", "proxy"), opts: only, allowHost: true, wantStatus: deny, wantLookups: []string{"proxy", "Host"}},
 		{name: "unknown network is refused", path: p, body: mode("missing"), opts: only, wantStatus: deny, wantLookups: []string{"missing"}},
 		{name: "lookup failure fails closed", path: p, body: mode("boom"), opts: only, wantStatus: bad, wantLookups: []string{"boom"}},
 		{name: "no inspector fails closed", path: p, body: mode("proxy"), opts: only, noInspector: true, wantStatus: bad},
@@ -297,6 +309,7 @@ func TestNetworkExposureServiceCreateAndUpdate(t *testing.T) {
 		{name: "net: literal host refused", path: create, body: spec("host", ""), opts: only, wantStatus: deny},
 		{name: "net: host ID refused", path: create, body: spec(exposureHostNetID, ""), opts: only, wantStatus: deny, skipLookupCk: true},
 		{name: "net: host ID with the host gate on is the host gate's call", path: create, body: spec(exposureHostNetID, ""), opts: only, allowHost: true, wantStatus: ok, skipLookupCk: true},
+		{name: "net: Host is a custom network, not the host gate", path: create, body: spec("Host", ""), opts: only, allowHost: true, wantStatus: deny, skipLookupCk: true},
 		{name: "net: unknown", path: create, body: spec("missing", ""), opts: only, wantStatus: deny, wantLookups: []string{"missing"}},
 		{name: "net: lookup failure", path: create, body: spec("boom", ""), opts: only, wantStatus: bad, skipLookupCk: true},
 		{name: "net: no inspector", path: create, body: spec("proxy", ""), opts: only, noInspector: true, wantStatus: bad},
@@ -410,6 +423,7 @@ func exposureConnectCases(only NetworkExposureOptions) []connectCase {
 		{name: "docker connect to an unlisted network by ID", path: "/networks/" + backendNetworkID + "/connect", docker: only, wantStatus: deny, wantLookups: []string{backendNetworkID}},
 		{name: "docker connect, listed string resolving elsewhere", path: "/networks/abc123/connect", docker: nets("abc123"), wantStatus: deny, wantLookups: []string{"abc123"}},
 		{name: "docker connect to the host network by ID", path: "/networks/" + exposureHostNetID + "/connect", docker: only, wantStatus: deny, wantLookups: []string{exposureHostNetID}},
+		{name: "docker connect to Host is a custom network, not the host gate", path: "/networks/Host/connect", docker: only, allowHost: true, wantStatus: deny, wantLookups: []string{"Host"}},
 		{name: "docker connect, unknown network", path: "/networks/missing/connect", docker: only, wantStatus: deny, wantLookups: []string{"missing"}},
 		{name: "docker connect, lookup failure", path: "/networks/boom/connect", docker: only, wantStatus: bad, wantLookups: []string{"boom"}},
 		{name: "docker connect, no inspector", path: "/networks/proxy/connect", docker: only, noInspector: true, wantStatus: bad},

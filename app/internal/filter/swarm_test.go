@@ -767,3 +767,37 @@ func TestSwarmUpdateAllowsRotationParamsWithDaemonFalsyValues(t *testing.T) {
 		}
 	}
 }
+
+// swarm init carries manager autolock in its own top-level field as well as
+// in the spec's EncryptionConfig, and the daemon honors either.
+func TestSwarmInitManagerAutolock(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		opts  SwarmOptions
+		body  string
+		allow bool
+	}{
+		{name: "top-level autolock denied", body: `{"AutoLockManagers":true}`},
+		{name: "spec autolock denied", body: `{"Spec":{"EncryptionConfig":{"AutoLockManagers":true}}}`},
+		{name: "both denied", body: `{"AutoLockManagers":true,"Spec":{"EncryptionConfig":{"AutoLockManagers":true}}}`},
+		{name: "autolock off allowed", body: `{"AutoLockManagers":false,"Spec":{"EncryptionConfig":{"AutoLockManagers":false}}}`, allow: true},
+		{name: "no autolock fields allowed", body: `{"ListenAddr":"0.0.0.0:2377"}`, allow: true},
+		{name: "top-level autolock allowed when configured", opts: SwarmOptions{AllowAutoLockManagers: true}, body: `{"AutoLockManagers":true}`, allow: true},
+		{name: "spec autolock allowed when configured", opts: SwarmOptions{AllowAutoLockManagers: true}, body: `{"Spec":{"EncryptionConfig":{"AutoLockManagers":true}}}`, allow: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/swarm/init", strings.NewReader(tt.body))
+			reason, err := newSwarmPolicy(tt.opts).inspect(nil, req, "/swarm/init")
+			if err != nil {
+				t.Fatalf("inspect() error = %v", err)
+			}
+			want := "swarm init denied: manager autolock is not allowed"
+			if tt.allow {
+				want = ""
+			}
+			if reason != want {
+				t.Fatalf("reason = %q, want %q", reason, want)
+			}
+		})
+	}
+}
