@@ -3,6 +3,7 @@ package filter
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -45,6 +46,7 @@ func TestCompileRuleRejectsBadBodyConstraints(t *testing.T) {
 		"empty field name":  {"": {"team-app-*"}},
 		"no patterns":       {"name": {}},
 		"control character": {"name": {"team\u0000app"}},
+		"control in field":  {"\u0001name": {"team-app-*"}},
 		// The matcher's fold is Unicode simple case folding, not ToLower:
 		// these two names address one field even though their lowercasings
 		// differ.
@@ -338,4 +340,64 @@ func FuzzRuleBodyMatch(f *testing.F) {
 			t.Fatalf("body %q: oracle sees a string under name = %v, matcher action = %s", body, stringUnderName, action)
 		}
 	})
+}
+
+func TestFormatBodyRendersSortedConstraints(t *testing.T) {
+	if got := FormatBody(nil); got != "" {
+		t.Fatalf("FormatBody(nil) = %q, want empty", got)
+	}
+	got := FormatBody(map[string][]string{
+		"name":  {"team-app-*"},
+		"image": {"alpine*", "busybox"},
+	})
+	if want := "image=alpine*|busybox name=team-app-*"; got != want {
+		t.Fatalf("FormatBody() = %q, want %q", got, want)
+	}
+}
+
+func TestCompiledRuleReportsBodyAndQueryConstraints(t *testing.T) {
+	scoped, err := CompileRule(Rule{Methods: []string{"POST"}, Pattern: "/x", Action: ActionAllow,
+		Query: map[string][]string{"trace": {"on"}}, Body: map[string][]string{"name": {"a"}}})
+	if err != nil {
+		t.Fatalf("CompileRule: %v", err)
+	}
+	plain, err := CompileRule(Rule{Methods: []string{"POST"}, Pattern: "/x", Action: ActionAllow})
+	if err != nil {
+		t.Fatalf("CompileRule: %v", err)
+	}
+	if !scoped.HasBody() || !scoped.HasQuery() {
+		t.Fatal("a constrained rule must report both constraint kinds")
+	}
+	if plain.HasBody() || plain.HasQuery() {
+		t.Fatal("a bare rule must report neither")
+	}
+}
+
+func TestBodyStateReadableIsTheEvaluationsWitness(t *testing.T) {
+	if !(BodyState{}).Readable() {
+		t.Fatal("a read body is readable")
+	}
+	if (BodyState{unread: true}).Readable() {
+		t.Fatal("an unread body is not readable")
+	}
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("read boom") }
+
+func TestNewRequestBodyMarksWhatItCannotRead(t *testing.T) {
+	if !newRequestBody(nil).unread {
+		t.Fatal("a request with no body at all must read unreadable")
+	}
+	req := httptest.NewRequest(http.MethodPost, "/libpod/containers/create", failingReader{})
+	if !newRequestBody(req).unread {
+		t.Fatal("a body that fails its read must read unreadable")
+	}
+}
+
+func TestBodyStringValueRefusesMalformedStringText(t *testing.T) {
+	if _, ok := bodyStringValue(json.RawMessage(`"unterminated`)); ok {
+		t.Fatal("an unterminated JSON string has no string value")
+	}
 }
