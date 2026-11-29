@@ -74,8 +74,11 @@ var errEventStreamEnded = errors.New("visibility event stream ended")
 
 // streamEvent is the part of an event record the axes read. Docker and Podman's
 // compat endpoint carry the attributes under Actor; Podman's native libpod
-// shape carries Name and Image beside a top-level Attributes map. Both are read
-// so one filter serves every spelling. encoding/json matches keys without
+// shape carries Name and Image as top-level fields. Both are read so one filter
+// serves every spelling. The libpod shape also carries a top-level Attributes
+// map, but that is the container's labels, which its creator controls, so it is
+// deliberately not decoded: a label named `name` or `image` must never stand in
+// for the real value. encoding/json matches keys without
 // regard to case, which is what makes `Type` cover both `Type` and `type`.
 type streamEvent struct {
 	Type  string `json:"Type"`
@@ -83,17 +86,13 @@ type streamEvent struct {
 		ID         string            `json:"ID"`
 		Attributes map[string]string `json:"Attributes"`
 	} `json:"Actor"`
-	Name       string            `json:"Name"`
-	Image      string            `json:"Image"`
-	Attributes map[string]string `json:"Attributes"`
+	Name  string `json:"Name"`
+	Image string `json:"Image"`
 }
 
-// attr reads one attribute, preferring the Docker location.
+// attr reads one daemon-stamped attribute from Actor.Attributes.
 func (e *streamEvent) attr(key string) string {
-	if v, ok := e.Actor.Attributes[key]; ok {
-		return v
-	}
-	return e.Attributes[key]
+	return e.Actor.Attributes[key]
 }
 
 // eventVisible reports whether the policy's name, image and network axes let
