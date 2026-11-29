@@ -2267,6 +2267,7 @@ func validateRegistryHostEntries(prefix, entries string, registries []string) []
 
 func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBodyConfig) []string {
 	var errs []string
+	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
 	errs = append(errs, validateCreateLaunchConfig(prefix+".container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)
 	errs = append(errs, validateCreateImageAllowlist(prefix+".container_create.allowed_images", cfg.AllowedImages)...)
 	errs = append(errs, validateHostMountGrants(prefix, "container_create.allowed_bind_mounts", cfg.AllowedBindMounts)...)
@@ -2315,6 +2316,7 @@ func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBody
 // equivalent's allowed_namespace_sharing_containers.
 func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreateRequestBodyConfig) []string {
 	var errs []string
+	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".libpod_container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
 	errs = append(errs, validateCreateLaunchConfig(prefix+".libpod_container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)
 	errs = append(errs, validateCreateImageAllowlist(prefix+".libpod_container_create.allowed_images", cfg.AllowedImages)...)
 	errs = append(errs, validateHostMountGrants(prefix, "libpod_container_create.allowed_bind_mounts", cfg.AllowedBindMounts)...)
@@ -2337,8 +2339,21 @@ func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreat
 	return errs
 }
 
+// validateNumericUserRequiresNonRoot rejects require_numeric_user without
+// require_non_root_user: the strict check only runs under the non-root rail,
+// so on its own it would look enforced and do nothing.
+func validateNumericUserRequiresNonRoot(path string, numeric, nonRoot bool) []string {
+	if numeric && !nonRoot {
+		return []string{fmt.Sprintf("%s.require_numeric_user requires require_non_root_user to be true", path)}
+	}
+	return nil
+}
+
 func validateExecConfig(prefix string, cfg ExecRequestBodyConfig) []string {
 	var errs []string
+	if cfg.RequireNumericUser && cfg.AllowRootUser && len(cfg.AllowedUsers) == 0 {
+		errs = append(errs, fmt.Sprintf("%s.exec.require_numeric_user has no effect unless allow_root_user is false or allowed_users is set", prefix))
+	}
 	for i, command := range cfg.AllowedCommands {
 		if validExecCommand(command) {
 			continue
@@ -2349,6 +2364,10 @@ func validateExecConfig(prefix string, cfg ExecRequestBodyConfig) []string {
 	for i, user := range cfg.AllowedUsers {
 		if user != strings.TrimSpace(user) {
 			errs = append(errs, fmt.Sprintf("%s.exec.allowed_users entry %d must not have leading or trailing whitespace", prefix, i+1))
+			continue
+		}
+		if cfg.RequireNumericUser && user != "" && !filter.IsNumericUserSpec(user) {
+			errs = append(errs, fmt.Sprintf("%s.exec.allowed_users entry %d must be a numeric uid[:gid] when require_numeric_user is set", prefix, i+1))
 			continue
 		}
 		if _, dup := seenUsers[user]; dup {
@@ -2436,6 +2455,7 @@ func validateImagePushConfig(prefix string, cfg ImagePushRequestBodyConfig) []st
 
 func validateServiceConfig(prefix string, cfg ServiceRequestBodyConfig) []string {
 	var errs []string
+	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".service", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
 	errs = append(errs, validateCreateImageAllowlist(prefix+".service.allowed_images", cfg.AllowedImages)...)
 	errs = append(errs, validateHostMountGrants(prefix, "service.allowed_bind_mounts", cfg.AllowedBindMounts)...)
 	errs = append(errs, validateRegistryHostEntries(prefix, "service.allowed_registries", cfg.AllowedRegistries)...)

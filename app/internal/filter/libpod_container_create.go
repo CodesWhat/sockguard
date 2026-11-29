@@ -82,7 +82,12 @@ type LibpodContainerCreateOptions struct {
 
 	DenySelinuxDisable bool
 
-	RequireNonRootUser    bool
+	RequireNonRootUser bool
+	// RequireNumericUser, under RequireNonRootUser, accepts only a numeric
+	// uid[:gid] User and denies a name: the engine resolves a name through the
+	// image's passwd file, which Sockguard can't read, so a non-root-looking
+	// name may still be UID 0. Default false keeps names accepted.
+	RequireNumericUser    bool
 	RequireReadonlyRootfs bool
 	RequireMemoryLimit    bool
 	RequireCPULimit       bool
@@ -211,6 +216,7 @@ type libpodContainerCreatePolicy struct {
 	denySelinuxDisable bool
 
 	requireNonRootUser    bool
+	requireNumericUser    bool
 	requireReadonlyRootfs bool
 	requireMemoryLimit    bool
 	requireCPULimit       bool
@@ -281,6 +287,7 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		denyUnconfinedAppArmor:            opts.DenyUnconfinedAppArmor,
 		denySelinuxDisable:                opts.DenySelinuxDisable,
 		requireNonRootUser:                opts.RequireNonRootUser,
+		requireNumericUser:                opts.RequireNumericUser,
 		requireReadonlyRootfs:             opts.RequireReadonlyRootfs,
 		requireMemoryLimit:                opts.RequireMemoryLimit,
 		requireCPULimit:                   opts.RequireCPULimit,
@@ -433,6 +440,9 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	}
 	if p.requireNonRootUser && !isNonRootUser(createReq.User) {
 		return "libpod container create denied: non-root user is required (set User to a non-zero UID or non-root username)", nil
+	}
+	if p.requireNonRootUser && p.requireNumericUser && !IsNumericUserSpec(createReq.User) {
+		return "libpod container create denied: User must be a numeric uid[:gid] when require_numeric_user is set", nil
 	}
 	if p.requireReadonlyRootfs && !createReq.ReadOnlyFilesystem {
 		return "libpod container create denied: read-only root filesystem is required (set read_only_filesystem to true)", nil
