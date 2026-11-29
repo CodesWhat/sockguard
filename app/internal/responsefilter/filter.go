@@ -390,6 +390,9 @@ func (f *Filter) modifyImageInspect(resp *http.Response) error {
 				return rejectResponse(err)
 			}
 		}
+		if err := redactLegacyBuildCommand(payload); err != nil {
+			return rejectResponse(err)
+		}
 	}
 	if f.opts.RedactMountPaths {
 		if err := redactGraphDriverData(payload); err != nil {
@@ -398,6 +401,42 @@ func (f *Filter) modifyImageInspect(resp *http.Response) error {
 	}
 
 	return writeResponseBody(resp, payload)
+}
+
+// redactLegacyBuildCommand classifies ContainerConfig.Cmd the way image history
+// classifies CreatedBy. The classic builder records the build step that
+// produced the image in that deprecated field, so an image whose last step was
+// an ENV or ARG carries its values there even with both Env arrays emptied.
+// The command is joined with spaces, matching how history shows it. When the
+// classification changes it, the whole command becomes one redacted element;
+// a command that is not a value-bearing build step is left alone. Config.Cmd
+// is the image's runtime command, a separate field, and is untouched.
+func redactLegacyBuildCommand(payload map[string]any) error {
+	containerConfig, found, err := nestedMapValue(payload, "ContainerConfig")
+	if err != nil || !found {
+		return err
+	}
+	value, present := containerConfig["Cmd"]
+	if !present || value == nil {
+		return nil
+	}
+	elements, ok := value.([]any)
+	if !ok {
+		return fmt.Errorf("ContainerConfig.Cmd has unexpected type %T", value)
+	}
+	parts := make([]string, len(elements))
+	for i, element := range elements {
+		part, ok := element.(string)
+		if !ok {
+			return fmt.Errorf("ContainerConfig.Cmd entry has unexpected type %T", element)
+		}
+		parts[i] = part
+	}
+	joined := strings.Join(parts, " ")
+	if redacted := redactHistoryCreatedBy(joined); redacted != joined {
+		containerConfig["Cmd"] = []any{redacted}
+	}
+	return nil
 }
 
 // modifyImageHistory rewrites GET /images/{name}/history (and the libpod
@@ -438,9 +477,7 @@ func isCreatedByKey(key string) bool {
 func redactHistoryCreatedBy(createdBy string) string {
 	s := strings.TrimSpace(createdBy)
 	body := strings.TrimSpace(strings.TrimSuffix(s, "# buildkit"))
-	if rest, ok := strings.CutPrefix(body, "/bin/sh -c #(nop)"); ok {
-		body = strings.TrimSpace(rest)
-	}
+	body = stripClassicMetadataShell(body)
 	for _, keyword := range [...]string{"ENV", "ARG"} {
 		if len(body) > len(keyword) && strings.EqualFold(body[:len(keyword)], keyword) {
 			switch body[len(keyword)] {
@@ -464,6 +501,30 @@ func redactHistoryCreatedBy(createdBy string) string {
 		return createdBy
 	}
 	return "<redacted>"
+}
+
+// classicMetadataMarker is the comment the classic builder puts after the
+// shell invocation of a metadata-only layer ("#(nop) ENV K=v"). The shell is
+// whatever the image's SHELL instruction set, or cmd /S /C on Windows, so the
+// marker is matched on its own rather than behind a fixed "/bin/sh -c".
+const classicMetadataMarker = "#(nop)"
+
+// stripClassicMetadataShell returns the instruction after the classic
+// builder's shell prefix and "#(nop)" marker, or body unchanged when there is
+// no such marker. The marker must start a token, so "echo#(nop)" is not one.
+func stripClassicMetadataShell(body string) string {
+	for offset := 0; offset < len(body); {
+		index := strings.Index(body[offset:], classicMetadataMarker)
+		if index < 0 {
+			return body
+		}
+		index += offset
+		if index == 0 || body[index-1] == ' ' || body[index-1] == '\t' || body[index-1] == '\n' {
+			return strings.TrimSpace(body[index+len(classicMetadataMarker):])
+		}
+		offset = index + len(classicMetadataMarker)
+	}
+	return body
 }
 
 func (f *Filter) modifyContainerList(resp *http.Response) error {
@@ -579,6 +640,20 @@ func (f *Filter) redactsVolumes() bool {
 func (f *Filter) redactVolume(volume map[string]any) error {
 	if f.opts.RedactMountPaths {
 		redactStringField(volume, "Mountpoint")
+	}
+	if f.opts.RedactSensitiveData {
+		// A cluster volume names the secrets its storage plugin is given. They
+		// are the same references redact_sensitive_data removes from services
+		// and tasks; the secret material itself needs a separate endpoint.
+		spec, found, err := nestedMapValue(volume, "ClusterVolume", "Spec")
+		if err != nil {
+			return err
+		}
+		if found {
+			if err := redactReferenceObjects(spec, "Secrets", "Key", "Secret"); err != nil {
+				return err
+			}
+		}
 	}
 	return redactOptionMap(volume, "Options")
 }
@@ -1182,6 +1257,22 @@ func streamArrayResponse(resp *http.Response, mutate func(map[string]any) error,
 func (f *Filter) redactContainerSpec(containerSpec map[string]any) error {
 	if f.opts.RedactContainerEnv {
 		redactArrayField(containerSpec, "Env")
+	}
+	if f.opts.RedactNetworkTopology {
+		if err := redactStringArrayField(containerSpec, "ContainerSpec.Hosts", "Hosts"); err != nil {
+			return err
+		}
+		dnsConfig, found, err := nestedMapValue(containerSpec, "DNSConfig")
+		if err != nil {
+			return err
+		}
+		if found {
+			for _, key := range [...]string{"Nameservers", "Search"} {
+				if err := redactStringArrayField(dnsConfig, "ContainerSpec.DNSConfig."+key, key); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	if f.redactsVolumes() {
 		if err := redactMountDriverOptions(containerSpec); err != nil {
@@ -2004,6 +2095,11 @@ func redactHostConfigMountSources(payload map[string]any) error {
 	if err := redactBindMountObjects(hostConfig, "Mounts"); err != nil {
 		return err
 	}
+	// A device mapping's host half is a host path like a bind source. The
+	// container-side path and cgroup permissions stay.
+	if err := redactReferenceObjects(hostConfig, "Devices", "PathOnHost"); err != nil {
+		return err
+	}
 
 	bindsValue, ok := hostConfig["Binds"]
 	if !ok || bindsValue == nil {
@@ -2233,6 +2329,13 @@ func redactContainerNetworkTopology(payload map[string]any) error {
 		// shape, carrying the host address each port was asked to bind to.
 		if err := redactPortBindingMap(host, "HostConfig.PortBindings", "PortBindings"); err != nil {
 			return err
+		}
+		// Configured resolvers, search domains and static host mappings name
+		// addresses and hosts of the network the workload sits on.
+		for _, key := range [...]string{"Dns", "DnsSearch", "ExtraHosts"} {
+			if err := redactStringArrayField(host, "HostConfig."+key, key); err != nil {
+				return err
+			}
 		}
 	}
 	// Ports[].IP on a list entry is the host bind address, a netip.Addr in
@@ -2488,6 +2591,20 @@ func redactArrayField(payload map[string]any, key string) {
 	if _, ok := value.([]any); ok {
 		payload[key] = []any{}
 	}
+}
+
+// redactStringArrayField empties an array field, failing closed on any other
+// non-null type. label names the field in the error.
+func redactStringArrayField(payload map[string]any, label, key string) error {
+	value, ok := payload[key]
+	if !ok || value == nil {
+		return nil
+	}
+	if _, ok := value.([]any); !ok {
+		return fmt.Errorf("%s has unexpected type %T", label, value)
+	}
+	payload[key] = []any{}
+	return nil
 }
 
 func redactNetworkAddressFields(payload map[string]any, stringKeys, numberKeys []string) {

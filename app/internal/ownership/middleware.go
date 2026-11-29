@@ -489,7 +489,7 @@ func middlewareWithPullCheck(
 					servePullWithOwnerCheck(logger, next, w, r, refs.imageDestinations, libpod, opts, post)
 					return
 				}
-				serveOwnershipAllowed(logger, next, w, r, normPath, opts)
+				serveOwnershipAllowed(logger, next, w, r, normPath, opts, inspectResource)
 				return
 			}
 

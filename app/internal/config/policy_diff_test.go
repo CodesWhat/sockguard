@@ -102,3 +102,55 @@ func TestValidatePolicyDiffPath(t *testing.T) {
 		})
 	}
 }
+
+func TestAdminProjectionMasksSecretValuesOnly(t *testing.T) {
+	t.Parallel()
+	cfg := Defaults()
+	cfg.OTLP.Headers = map[string]string{"Authorization": "Bearer s3cret", "X-Team": "ops"}
+	cfg.Response.RedactContainerEnv = false
+
+	got := AdminProjection(&cfg)
+	if len(got.OTLP.Headers) != 2 {
+		t.Fatalf("header names = %v, want both kept", got.OTLP.Headers)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leaked := range []string{"s3cret", "ops\""} {
+		if strings.Contains(string(raw), leaked) {
+			t.Fatalf("projection still carries %q: %s", leaked, raw)
+		}
+	}
+	if got.Response.RedactContainerEnv {
+		t.Fatal("projection dropped a non-secret field")
+	}
+	if cfg.OTLP.Headers["Authorization"] != "Bearer s3cret" {
+		t.Fatal("projection modified its input")
+	}
+	if AdminProjection(nil) != nil {
+		t.Fatal("AdminProjection(nil) must stay nil")
+	}
+	empty := Defaults()
+	empty.OTLP.Headers = nil
+	if AdminProjection(&empty).OTLP.Headers != nil {
+		t.Fatal("a nil header map must stay nil")
+	}
+}
+
+func TestPolicyChangesOverProjectionIgnoreHeaderValuesButNotNames(t *testing.T) {
+	t.Parallel()
+	mk := func(h map[string]string) *Config {
+		c := Defaults()
+		c.OTLP.Headers = h
+		return AdminProjection(&c)
+	}
+	same := PolicyChanges(mk(map[string]string{"Authorization": "a"}), mk(map[string]string{"Authorization": "b"}))
+	if len(same) != 0 {
+		t.Fatalf("changed header value reported: %v", same)
+	}
+	added := PolicyChanges(mk(map[string]string{"Authorization": "a"}), mk(map[string]string{"Authorization": "a", "X-New": "b"}))
+	if len(added) != 1 || added[0].Path != "otlp.headers" {
+		t.Fatalf("added header name not reported: %v", added)
+	}
+}

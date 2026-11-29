@@ -62,6 +62,7 @@ const (
 	reasonCodeVisibilitySwarmLabelScope     = "visibility_swarm_labels_unscopeable"
 	reasonCodeVisibilityPolicyLookupFailed  = "visibility_policy_lookup_failed"
 	reasonCodeVisibilityPolicyHidResource   = "visibility_policy_hid_resource"
+	reasonCodeVisibilityResourceNotFound    = "visibility_resource_not_found"
 	reasonCodeVisibilityResponseTooLarge    = "visibility_response_too_large"
 	reasonCodeVisibilityPodmanEvents        = "visibility_podman_events_unscopeable"
 	reasonCodeVisibilityPodmanSecretList    = "visibility_podman_secret_list_unscopeable" // #nosec G101 -- reason code, not a credential
@@ -572,6 +573,9 @@ func handleVisibilityListRequest(logger *slog.Logger, next http.Handler, deps vi
 		})
 		return
 	}
+	if normPath == libpodPodListPath && handlePodRead(logger, next, deps, w, r, normPath, policy) {
+		return
+	}
 	// Every image list is rewritten, whatever axes the policy has: the
 	// container count on each item covers containers the policy may hide. See
 	// image_metadata.go.
@@ -704,11 +708,25 @@ func clearUpstreamRepresentationHeaders(header http.Header) {
 // visibility check and either forwards the request or returns 404 when the
 // resource fails the policy.
 func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps visibilityDeps, w http.ResponseWriter, r *http.Request, normPath string, policy *compiledPolicy) {
-	visible, err := requestVisibleWithPolicy(r.Context(), normPath, policy, deps)
+	visible, missing, err := requestVisibilityWithPolicy(r.Context(), normPath, policy, deps)
 	if err != nil {
 		logger.ErrorContext(r.Context(), "visibility policy lookup failed", "error", logging.SafeString(err.Error()), "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPolicyLookupFailed, "visibility policy lookup failed", nil)
 		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "visibility policy lookup failed"})
+		return
+	}
+	if missing {
+		// The daemon's own 404 differs from the local one a hidden resource
+		// gets (message text, headers), so forwarding it would let a client
+		// tell a hidden name from an absent one. Answer both locally. Warn and
+		// audit rollouts have no verdict to record here, since the policy hid
+		// nothing, and forward so the daemon answers as it always did.
+		if logging.MetaForRequest(w, r).AllowsPassThrough() {
+			next.ServeHTTP(w, r)
+			return
+		}
+		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityResourceNotFound, "visibility policy resource not found", nil)
+		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
 		return
 	}
 	if !visible {
@@ -729,6 +747,9 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 		}
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPolicyHidResource, reason, nil)
 		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
+		return
+	}
+	if handlePodRead(logger, next, deps, w, r, normPath, policy) {
 		return
 	}
 	if isNetworkInspectPath(normPath) {
@@ -1425,30 +1446,39 @@ func visibilityLabelFilterKey(normPath string) string {
 	return "label"
 }
 
-// requestVisibleWithPolicy checks the full policy (label selectors AND name/
-// image patterns) for a single-resource inspect or log path. Returns true if
-// the resource should be visible, false if it should be hidden.
+// requestVisibleWithPolicy is requestVisibilityWithPolicy folded to a bool in
+// which a resource the daemon cannot find counts as visible.
 func requestVisibleWithPolicy(ctx context.Context, normPath string, policy *compiledPolicy, deps visibilityDeps) (bool, error) {
+	visible, missing, err := requestVisibilityWithPolicy(ctx, normPath, policy, deps)
+	return visible || missing, err
+}
+
+// requestVisibilityWithPolicy checks the full policy (label selectors AND
+// name/image patterns) for a single-resource inspect or log path. visible is
+// true if the resource should be shown. missing is true when the daemon has no
+// such resource: the caller answers that exactly as it answers a hidden one,
+// because a daemon's own not-found tells a client which names exist.
+func requestVisibilityWithPolicy(ctx context.Context, normPath string, policy *compiledPolicy, deps visibilityDeps) (visible, missing bool, err error) {
 	hasSelectors := len(policy.selectors) > 0
 	hasPatterns := policy.hasPatternAxes()
 
 	if !hasSelectors && !hasPatterns {
-		return true, nil
+		return true, false, nil
 	}
 	if identifier, ok := containerReadIdentifier(normPath); ok {
-		return resourceVisibleWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
+		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
 	}
 	if identifier, ok := libpodContainerReadIdentifier(normPath); ok {
-		return resourceVisibleWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
+		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
 	}
 	if identifier, ok := libpodContainerDataPostIdentifier(normPath); ok {
-		return resourceVisibleWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
+		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
 	}
 	if identifier, ok := imageReadIdentifier(normPath); ok {
-		return resourceVisibleWithPolicy(ctx, deps, dockerresource.KindImage, identifier, policy)
+		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindImage, identifier, policy)
 	}
 	if identifier, ok := libpodImageReadIdentifier(normPath); ok {
-		return resourceVisibleWithPolicy(ctx, deps, dockerresource.KindImage, identifier, policy)
+		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindImage, identifier, policy)
 	}
 	// Both exec-inspect spellings resolve through the same upstream inspector:
 	// Podman serves GET /exec/{id}/json and GET /libpod/exec/{id}/json from one
@@ -1461,48 +1491,48 @@ func requestVisibleWithPolicy(ctx context.Context, normPath string, policy *comp
 	if isExecInspect {
 		containerID, found, err := deps.inspectExec(ctx, execID)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		if !found {
-			return true, nil
+			return false, true, nil
 		}
-		return resourceVisibleWithPolicy(ctx, deps, dockerresource.KindContainer, containerID, policy)
+		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, containerID, policy)
 	}
 	// Pattern axes only apply to containers and images. All other resource
 	// kinds use label-selector checks only.
 	if !hasSelectors {
 		// No label selectors and no applicable pattern axes → visible.
-		return true, nil
+		return true, false, nil
 	}
 	if identifier, ok := networkInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindNetwork, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindNetwork, identifier, policy.selectors)
 	}
 	if identifier, ok := volumeInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindVolume, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindVolume, identifier, policy.selectors)
 	}
 	if identifier, ok := serviceInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindService, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindService, identifier, policy.selectors)
 	}
 	if identifier, ok := serviceLogsIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindService, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindService, identifier, policy.selectors)
 	}
 	if identifier, ok := taskInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindTask, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindTask, identifier, policy.selectors)
 	}
 	if identifier, ok := taskLogsIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindTask, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindTask, identifier, policy.selectors)
 	}
 	if identifier, ok := secretInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindSecret, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindSecret, identifier, policy.selectors)
 	}
 	if identifier, ok := configInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindConfig, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindConfig, identifier, policy.selectors)
 	}
 	if identifier, ok := nodeInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindNode, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindNode, identifier, policy.selectors)
 	}
 	if isSwarmInspectPath(normPath) {
-		return resourceVisible(ctx, deps, dockerresource.KindSwarm, "", policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindSwarm, "", policy.selectors)
 	}
 	// libpod route family (#148 PR5): containers, images, volumes and secrets
 	// are checked against their Docker-compat inspect path (Podman's compat
@@ -1513,31 +1543,39 @@ func requestVisibleWithPolicy(ctx context.Context, normPath string, policy *comp
 	// design doc C6) may return a single-element array-wrapped response,
 	// pods because they have no Docker-compat equivalent at all.
 	if identifier, ok := libpodPodReadIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindLibpodPod, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindLibpodPod, identifier, policy.selectors)
 	}
 	if identifier, ok := libpodNetworkInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindLibpodNetwork, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindLibpodNetwork, identifier, policy.selectors)
 	}
 	if identifier, ok := libpodVolumeInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindVolume, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindVolume, identifier, policy.selectors)
 	}
 	if identifier, ok := libpodSecretInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindSecret, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindSecret, identifier, policy.selectors)
 	}
-	return true, nil
+	return true, false, nil
 }
 
 // resourceVisibleWithPolicy checks both label selectors and name/image pattern
-// axes for a single container or image resource.
+// axes for a single container or image resource. A missing resource counts as
+// visible; see resourceVisibilityWithPolicy for the distinction.
 func resourceVisibleWithPolicy(ctx context.Context, deps visibilityDeps, kind dockerresource.Kind, identifier string, policy *compiledPolicy) (bool, error) {
+	visible, missing, err := resourceVisibilityWithPolicy(ctx, deps, kind, identifier, policy)
+	return visible || missing, err
+}
+
+// resourceVisibilityWithPolicy is resourceVisibleWithPolicy with the missing
+// case reported apart from the visible one.
+func resourceVisibilityWithPolicy(ctx context.Context, deps visibilityDeps, kind dockerresource.Kind, identifier string, policy *compiledPolicy) (visible, missing bool, err error) {
 	visible, found, err := lookupResourceVisibilityWithPolicy(ctx, deps, kind, identifier, policy)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if !found {
-		return true, nil
+		return false, true, nil
 	}
-	return visible, nil
+	return visible, false, nil
 }
 
 // lookupResourceVisibilityWithPolicy reports visibility and existence
@@ -1650,14 +1688,21 @@ func anyRepoTagMatches(repoTags []string, patterns []compiledPattern, transform 
 }
 
 func resourceVisible(ctx context.Context, deps visibilityDeps, kind dockerresource.Kind, identifier string, selectors []compiledSelector) (bool, error) {
+	visible, missing, err := resourceVisibility(ctx, deps, kind, identifier, selectors)
+	return visible || missing, err
+}
+
+// resourceVisibility checks one resource against the label selectors alone and
+// reports a resource the daemon cannot find as missing rather than visible.
+func resourceVisibility(ctx context.Context, deps visibilityDeps, kind dockerresource.Kind, identifier string, selectors []compiledSelector) (visible, missing bool, err error) {
 	labels, found, err := deps.inspectResource(ctx, kind, identifier)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if !found {
-		return true, nil
+		return false, true, nil
 	}
-	return matchesSelectors(labels, selectors), nil
+	return matchesSelectors(labels, selectors), false, nil
 }
 
 func matchesSelectors(labels map[string]string, selectors []compiledSelector) bool {

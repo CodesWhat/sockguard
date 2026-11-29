@@ -123,3 +123,54 @@ func TestContainerStartDoesNotTouchExecStart(t *testing.T) {
 		t.Fatalf("inspect() = %q, %v, want no opinion", reason, err)
 	}
 }
+
+// A start that restores from a checkpoint carries no body, so the selector has
+// to be refused before the empty-body early return.
+func TestContainerStartRefusesCheckpointSelectors(t *testing.T) {
+	denied := []string{
+		"/containers/abc/start?checkpoint=cp1",
+		"/v1.45/containers/abc/start?checkpoint=cp1",
+		"/containers/abc/start?checkpoint=../../etc",
+		"/containers/abc/start?checkpoint-dir=/var/tmp",
+		"/containers/abc/start?checkpoint=cp1&checkpoint-dir=/var/tmp",
+		"/containers/abc/start?Checkpoint=cp1",
+		"/containers/abc/start?CHECKPOINT-DIR=/x",
+		"/containers/abc/start?checkpoint=&checkpoint=cp1",
+		"/containers/a/b/start?checkpoint=cp1",
+		"/containers/abc/start?detachKeys=ctrl-c&checkpoint=cp1",
+	}
+	for _, target := range denied {
+		t.Run(target, func(t *testing.T) {
+			status, reached := startThroughMiddleware(t, http.MethodPost, target, nil, false)
+			if status != http.StatusForbidden || reached {
+				t.Fatalf("status = %d, reached = %v, want 403 and not reached", status, reached)
+			}
+			status, reached = startThroughMiddleware(t, http.MethodPost, target, strings.NewReader(`{}`), false)
+			if status != http.StatusForbidden || reached {
+				t.Fatalf("with a short body: status = %d, reached = %v, want 403 and not reached", status, reached)
+			}
+		})
+	}
+
+	allowed := []string{
+		"/containers/abc/start",
+		"/containers/abc/start?detachKeys=ctrl-c",
+		"/containers/abc/start?checkpoint=",
+		"/containers/abc/start?checkpoint-dir=",
+		"/containers/abc/start?checkpointer=x",
+	}
+	for _, target := range allowed {
+		t.Run(target, func(t *testing.T) {
+			status, reached := startThroughMiddleware(t, http.MethodPost, target, nil, false)
+			if status != http.StatusNoContent || !reached {
+				t.Fatalf("status = %d, reached = %v, want 204 and reached", status, reached)
+			}
+		})
+	}
+
+	// Only the container start route is subject to it.
+	status, reached := startThroughMiddleware(t, http.MethodPost, "/containers/abc/stop?checkpoint=cp1", nil, false)
+	if status != http.StatusNoContent || !reached {
+		t.Fatalf("stop: status = %d, reached = %v, want it untouched", status, reached)
+	}
+}
