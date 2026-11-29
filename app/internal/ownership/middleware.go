@@ -538,6 +538,18 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 		return mutateServiceOwnershipBody(r, opts.LabelKey, opts.Owner)
 	case r.Method == http.MethodPost && (isNodeUpdatePath(normPath) || isSwarmUpdatePath(normPath)):
 		return nil, addOwnerLabelToBody(r, opts.LabelKey, opts.Owner)
+	case r.Method == http.MethodPost && isSecretOrConfigUpdatePath(normPath):
+		// The update replaces the stored labels with the body's, and every
+		// later ownership decision reads the stored owner label back. The
+		// target was already authorized as this owner's, so re-stamping the
+		// same value keeps a client from omitting or rewriting it while other
+		// labels still change. An admin scope (AllOwners) updates objects of
+		// any owner and must not take them over, so its body goes through
+		// unchanged.
+		if opts.AllOwners {
+			return nil, nil
+		}
+		return nil, addOwnerLabelToBody(r, opts.LabelKey, opts.Owner)
 	case r.Method == http.MethodPost && isImagePushRoutePath(r.Method, normPath):
 		return imagePushOwnershipReferences(r, normPath), nil
 	case isImageTagRoutePath(r.Method, normPath):
