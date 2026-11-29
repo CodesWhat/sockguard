@@ -1212,10 +1212,25 @@ func (w *decodedKeyWalk) check(v any, skipKeyCheck bool) error {
 		}
 		if !skipKeyCheck {
 			keys := make([]string, 0, len(t))
+			// A wide object is checked by hashing, not by comparing pairs:
+			// the sibling count is client-controlled, and the pairwise form
+			// is O(n^2). See caseVariantFoldFanoutLimit.
+			var folded map[string]string
+			if len(t) >= caseVariantFoldFanoutLimit {
+				folded = make(map[string]string, len(t))
+			}
 			for k := range t {
-				for _, prev := range keys {
-					if strings.EqualFold(prev, k) {
+				if folded != nil {
+					canonical := canonicalFoldKey(k)
+					if prev, duplicate := folded[canonical]; duplicate {
 						return duplicateCaseVariantKeysError(prev, k)
+					}
+					folded[canonical] = k
+				} else {
+					for _, prev := range keys {
+						if strings.EqualFold(prev, k) {
+							return duplicateCaseVariantKeysError(prev, k)
+						}
 					}
 				}
 				keys = append(keys, k)
