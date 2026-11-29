@@ -22,6 +22,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/certmatch"
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerclient"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
@@ -261,7 +262,8 @@ type connectionIdentity struct {
 // Middleware applies client CIDR admission checks and optional per-client
 // label ACLs resolved from the caller container's source IP.
 func Middleware(upstreamSocket string, logger *slog.Logger, opts Options) func(http.Handler) http.Handler {
-	return middlewareWithDeps(logger, opts, newACLResolveClient(upstreamSocket, resolvedLabelPrefix(opts)))
+	client := dockerclient.New(upstreamSocket)
+	return middlewareWithImageInspector(logger, opts, newACLResolveClientForClient(client, resolvedLabelPrefix(opts)), upstreamResolver{client: client}.imageLabels)
 }
 
 // MiddlewareWithRoundTripper is Middleware over the shared upstream RoundTripper
@@ -273,7 +275,8 @@ func MiddlewareWithRoundTripper(rt http.RoundTripper, logger *slog.Logger, opts 
 		// daemon client nor a lookup cache.
 		return middlewareWithDeps(logger, opts, nil)
 	}
-	return middlewareWithDeps(logger, opts, newACLResolveClientForClient(dockerclient.NewWithRoundTripper(rt), resolvedLabelPrefix(opts)))
+	client := dockerclient.NewWithRoundTripper(rt)
+	return middlewareWithImageInspector(logger, opts, newACLResolveClientForClient(client, resolvedLabelPrefix(opts)), upstreamResolver{client: client}.imageLabels)
 }
 
 // resolvedLabelPrefix replicates the label-prefix resolution from
@@ -290,6 +293,13 @@ func resolvedLabelPrefix(opts Options) string {
 }
 
 func middlewareWithDeps(logger *slog.Logger, opts Options, resolveClient func(context.Context, netip.Addr) (resolvedClient, bool, error)) func(http.Handler) http.Handler {
+	return middlewareWithImageInspector(logger, opts, resolveClient, nil)
+}
+
+// middlewareWithImageInspector is middlewareWithDeps plus the upstream image
+// inspect the delegation check needs. A nil inspector makes a container create
+// from a label-restricted caller fail closed.
+func middlewareWithImageInspector(logger *slog.Logger, opts Options, resolveClient func(context.Context, netip.Addr) (resolvedClient, bool, error), inspectImage imageLabelInspector) func(http.Handler) http.Handler {
 	compiled, err := compileOptions(opts)
 	if err != nil {
 		logger.Error("invalid client ACL config", "error", err)
@@ -336,6 +346,7 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, resolveClient func(co
 				w:             w,
 				r:             r,
 				clientIP:      clientIP,
+				inspectImage:  inspectImage,
 			})
 		})
 	}
@@ -389,6 +400,7 @@ type labelACLRequest struct {
 	w             http.ResponseWriter
 	r             *http.Request
 	clientIP      netip.Addr
+	inspectImage  imageLabelInspector
 }
 
 // evaluateLabelACL resolves the client's container labels (when enabled),
@@ -435,7 +447,7 @@ func evaluateLabelACL(req labelACLRequest) {
 	if action == filter.ActionAllow {
 		// The request is inside the caller's own grants. A create or update
 		// that carries ACL labels must not widen them for the new workload.
-		message, inspectErr := delegationDenial(w, r, client.Labels, compiled.labelPrefix)
+		message, inspectErr := delegationDenial(w, r, client.Labels, compiled.labelPrefix, req.inspectImage)
 		if message == "" {
 			next.ServeHTTP(w, r)
 			return
@@ -473,10 +485,6 @@ func resolveLabelACLRules(client resolvedClient, labelPrefix string) ([]*filter.
 		return client.labelACLRules, client.hasLabelACLRules, client.labelACLErr
 	}
 	return compileContainerLabelRules(client.Labels, labelPrefix)
-}
-
-func newACLResolveClient(upstreamSocket, labelPrefix string) func(context.Context, netip.Addr) (resolvedClient, bool, error) {
-	return newACLResolveClientForClient(dockerclient.New(upstreamSocket), labelPrefix)
 }
 
 func newACLResolveClientForClient(client *http.Client, labelPrefix string) func(context.Context, netip.Addr) (resolvedClient, bool, error) {
@@ -1197,6 +1205,31 @@ func (r upstreamResolver) resolveClient(ctx context.Context, addr netip.Addr) (r
 		Name:   firstContainerName(match.Names),
 		Labels: match.Labels,
 	}, true, nil
+}
+
+// imageLabels performs GET /images/{ref}/json and returns the labels baked
+// into the image, the ones the daemon copies onto a container created from it.
+// Podman answers the same compat route. Every failure is an error, a 404
+// included, so the delegation check treats an unreadable image as a denial.
+func (r upstreamResolver) imageLabels(ctx context.Context, ref string) (map[string]string, error) {
+	path, ok := dockerresource.InspectPath(dockerresource.KindImage, ref)
+	if !ok {
+		return nil, fmt.Errorf("no inspect path for image %q", ref)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build image inspect request: %w", err)
+	}
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		return nil, fmt.Errorf("docker image inspect status %d", resp.StatusCode)
+	}
+	return dockerresource.DecodeLabels(io.LimitReader(resp.Body, filter.ResponseBodyLimit()), dockerresource.KindImage)
 }
 
 // isContainerLive performs a GET /containers/{id}/json and returns true only

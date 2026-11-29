@@ -1,9 +1,12 @@
 package clientacl
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -87,15 +90,23 @@ type delegationRun struct {
 	reasonCode string
 }
 
+// noImageLabels is an inspector for an image that carries no labels.
+func noImageLabels(context.Context, string) (map[string]string, error) { return nil, nil }
+
 func runDelegation(t *testing.T, callerLabels map[string]string, method, path, body, mode string) delegationRun {
 	t.Helper()
+	return runDelegationWith(t, callerLabels, noImageLabels, method, path, body, mode)
+}
+
+func runDelegationWith(t *testing.T, callerLabels map[string]string, inspect imageLabelInspector, method, path, body, mode string) delegationRun {
+	t.Helper()
 	var out delegationRun
-	handler := middlewareWithDeps(testLogger(), Options{
+	handler := middlewareWithImageInspector(testLogger(), Options{
 		ContainerLabels: ContainerLabelOptions{Enabled: true, LabelPrefix: testPrefix},
 	}, fakeResolver{
 		found:  true,
 		client: resolvedClient{Labels: callerLabels},
-	}.resolveClient)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	}.resolveClient, inspect)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		out.nextCalls++
 		if r.Body != nil {
 			b, _ := io.ReadAll(r.Body)
@@ -282,4 +293,196 @@ func TestDelegationConcurrentRequests(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestDelegationInspectsImageLabels(t *testing.T) {
+	caller := map[string]string{
+		testPrefix + "post": "/containers/create,/libpod/containers/create,/libpod/pods/create",
+		testPrefix + "get":  "/containers/json,/events",
+	}
+	wideImage := map[string]string{testPrefix + "get": "/**"}
+	narrowImage := map[string]string{testPrefix + "get": "/events"}
+	inspector := func(labels map[string]string, err error, seen *string) imageLabelInspector {
+		return func(_ context.Context, ref string) (map[string]string, error) {
+			if seen != nil {
+				*seen = ref
+			}
+			return labels, err
+		}
+	}
+	tests := []struct {
+		name    string
+		inspect imageLabelInspector
+		path    string
+		body    string
+		denied  bool
+		msg     string
+	}{
+		{"docker image wider than caller", inspector(wideImage, nil, nil), "/containers/create", `{"Image":"app:1"}`, true, delegationDeniedMessage},
+		{"docker image narrower", inspector(narrowImage, nil, nil), "/containers/create", `{"Image":"app:1"}`, false, ""},
+		{"docker image without labels", inspector(nil, nil, nil), "/containers/create", `{"Image":"app:1"}`, false, ""},
+		{"docker image wide label overridden narrower by body", inspector(wideImage, nil, nil), "/containers/create", `{"Image":"app:1","Labels":{"com.sockguard.allow.get":"/events"}}`, false, ""},
+		{"docker image narrow label overridden wider by body", inspector(narrowImage, nil, nil), "/containers/create", `{"Image":"app:1","Labels":{"com.sockguard.allow.get":"/**"}}`, true, delegationDeniedMessage},
+		{"docker image wide label on another key survives body", inspector(wideImage, nil, nil), "/containers/create", `{"Image":"app:1","Labels":{"com.sockguard.allow.head":"/events"}}`, true, delegationDeniedMessage},
+		{"docker image malformed grant", inspector(map[string]string{testPrefix + "get": "events"}, nil, nil), "/containers/create", `{"Image":"app:1"}`, true, delegationDeniedMessage},
+		{"docker image non-ACL labels ignored", inspector(map[string]string{"maintainer": "x"}, nil, nil), "/containers/create", `{"Image":"app:1"}`, false, ""},
+		{"docker inspect error", inspector(nil, errors.New("boom"), nil), "/containers/create", `{"Image":"app:1"}`, true, delegationUninspectableMsg},
+		{"docker image missing", inspector(nil, errors.New("docker image inspect status 404"), nil), "/containers/create", `{"Image":"gone:1","Labels":{"app":"x"}}`, true, delegationUninspectableMsg},
+		{"docker no image skips inspect", inspector(nil, errors.New("must not be called"), nil), "/containers/create", `{"Labels":{"app":"x"}}`, false, ""},
+		{"libpod image wider than caller", inspector(wideImage, nil, nil), "/v5.0.0/libpod/containers/create", `{"image":"app:1"}`, true, delegationDeniedMessage},
+		{"libpod image narrower", inspector(narrowImage, nil, nil), "/libpod/containers/create", `{"image":"app:1"}`, false, ""},
+		{"libpod inspect error", inspector(nil, errors.New("boom"), nil), "/libpod/containers/create", `{"image":"app:1"}`, true, delegationUninspectableMsg},
+		{"libpod rootfs has no image", inspector(nil, errors.New("must not be called"), nil), "/libpod/containers/create", `{"rootfs":"/r"}`, false, ""},
+		{"pod infra image wider", inspector(wideImage, nil, nil), "/libpod/pods/create", `{"infra_image":"pause:1"}`, true, delegationDeniedMessage},
+		{"pod labels wider", inspector(nil, nil, nil), "/libpod/pods/create", `{"labels":{"com.sockguard.allow.get":"/**"}}`, true, delegationDeniedMessage},
+		{"pod without infra image", inspector(nil, errors.New("must not be called"), nil), "/libpod/pods/create", `{"labels":{"app":"x"}}`, false, ""},
+		{"nil inspector fails closed", nil, "/containers/create", `{"Image":"app:1"}`, true, delegationUninspectableMsg},
+		{"nil inspector without image is fine", nil, "/containers/create", `{"Labels":{"app":"x"}}`, false, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := runDelegationWith(t, caller, tt.inspect, http.MethodPost, tt.path, tt.body, "enforce")
+			if tt.denied {
+				if got.status != http.StatusForbidden || got.nextCalls != 0 || got.reasonCode != reasonCodeClientLabelACLDelegationDenied {
+					t.Fatalf("status=%d next=%d code=%q, want 403/0/%s", got.status, got.nextCalls, got.reasonCode, reasonCodeClientLabelACLDelegationDenied)
+				}
+				if !strings.Contains(got.respBody, tt.msg) {
+					t.Fatalf("body = %q, want %q", got.respBody, tt.msg)
+				}
+				return
+			}
+			if got.status != http.StatusCreated || got.nextCalls != 1 || got.nextBody != tt.body {
+				t.Fatalf("status=%d next=%d body=%q, want forwarded untouched", got.status, got.nextCalls, got.nextBody)
+			}
+		})
+	}
+}
+
+func TestDelegationInspectsTheReferencedImage(t *testing.T) {
+	var seen string
+	caller := map[string]string{testPrefix + "post": "/containers/create"}
+	got := runDelegationWith(t, caller, func(_ context.Context, ref string) (map[string]string, error) {
+		seen = ref
+		return nil, nil
+	}, http.MethodPost, "/containers/create", `{"Image":"ghcr.io/acme/app:1"}`, "enforce")
+	if got.status != http.StatusCreated || seen != "ghcr.io/acme/app:1" {
+		t.Fatalf("status=%d inspected=%q, want 201 and the body's image", got.status, seen)
+	}
+}
+
+func TestDelegationImageInspectRolloutMode(t *testing.T) {
+	caller := map[string]string{testPrefix + "post": "/containers/create"}
+	wide := func(context.Context, string) (map[string]string, error) {
+		return map[string]string{testPrefix + "get": "/**"}, nil
+	}
+	body := `{"Image":"app:1"}`
+	got := runDelegationWith(t, caller, wide, http.MethodPost, "/containers/create", body, "warn")
+	if got.status != http.StatusCreated || got.nextCalls != 1 || got.nextBody != body {
+		t.Fatalf("status=%d next=%d body=%q, want forwarded with body intact", got.status, got.nextCalls, got.nextBody)
+	}
+	if got.meta.Decision != logging.DecisionWouldDeny || got.reasonCode != reasonCodeClientLabelACLDelegationDenied {
+		t.Fatalf("meta = %+v, want would_deny/%s", got.meta, reasonCodeClientLabelACLDelegationDenied)
+	}
+}
+
+func TestDelegationPlayKube(t *testing.T) {
+	yaml := "apiVersion: v1\nkind: Pod\nmetadata:\n  labels:\n    com.sockguard.allow.get: /**\n"
+	all := map[string]string{}
+	for _, m := range grantMethods {
+		all[testPrefix+strings.ToLower(m)] = "/**"
+	}
+	partial := map[string]string{}
+	for k, v := range all {
+		partial[k] = v
+	}
+	delete(partial, testPrefix+"trace")
+	allowKube := func(labels map[string]string) map[string]string {
+		out := map[string]string{}
+		for k, v := range labels {
+			out[k] = v
+		}
+		out[testPrefix+"post"] = "/libpod/**"
+		return out
+	}
+
+	for _, path := range []string{"/libpod/play/kube", "/v5.0.0/libpod/kube/play"} {
+		t.Run("denied for narrower caller "+path, func(t *testing.T) {
+			caller := map[string]string{testPrefix + "post": "/libpod/**", testPrefix + "get": "/containers/**"}
+			got := runDelegation(t, caller, http.MethodPost, path, yaml, "enforce")
+			if got.status != http.StatusForbidden || got.nextCalls != 0 || got.reasonCode != reasonCodeClientLabelACLDelegationDenied {
+				t.Fatalf("status=%d next=%d code=%q, want 403/0/%s", got.status, got.nextCalls, got.reasonCode, reasonCodeClientLabelACLDelegationDenied)
+			}
+			if !strings.Contains(got.respBody, "kube YAML") {
+				t.Fatalf("body = %q, want the kube message", got.respBody)
+			}
+		})
+	}
+	t.Run("denied when one method is missing", func(t *testing.T) {
+		got := runDelegation(t, allowKube(partial), http.MethodPost, "/libpod/play/kube", yaml, "enforce")
+		if got.status != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", got.status)
+		}
+	})
+	t.Run("allowed for an unrestricted caller", func(t *testing.T) {
+		got := runDelegation(t, all, http.MethodPost, "/libpod/play/kube", yaml, "enforce")
+		if got.status != http.StatusCreated || got.nextCalls != 1 || got.nextBody != yaml {
+			t.Fatalf("status=%d next=%d body=%q, want forwarded with body intact", got.status, got.nextCalls, got.nextBody)
+		}
+	})
+	t.Run("warn mode forwards and records would-deny", func(t *testing.T) {
+		caller := map[string]string{testPrefix + "post": "/libpod/**"}
+		got := runDelegation(t, caller, http.MethodPost, "/libpod/play/kube", yaml, "warn")
+		if got.nextCalls != 1 || got.meta.Decision != logging.DecisionWouldDeny {
+			t.Fatalf("next=%d meta=%+v, want forwarded and would_deny", got.nextCalls, got.meta)
+		}
+	})
+}
+
+func TestUpstreamResolverImageLabels(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.EscapedPath()
+		switch {
+		case strings.Contains(gotPath, "missing"):
+			http.NotFound(w, r)
+		case strings.Contains(gotPath, "garbled"):
+			_, _ = w.Write([]byte(`{"Config":`))
+		default:
+			_, _ = w.Write([]byte(`{"Config":{"Labels":{"com.sockguard.allow.get":"/**"}}}`))
+		}
+	}))
+	defer srv.Close()
+	rewrite := func(ref string) (map[string]string, error) {
+		return upstreamResolver{client: &http.Client{Transport: rewriteTo{base: srv.URL}}}.imageLabels(context.Background(), ref)
+	}
+
+	labels, err := rewrite("ghcr.io/acme/app:1")
+	if err != nil || labels[testPrefix+"get"] != "/**" {
+		t.Fatalf("labels=%v err=%v, want the baked grant", labels, err)
+	}
+	if gotPath != "/images/ghcr.io%2Facme%2Fapp:1/json" {
+		t.Fatalf("path = %q, want an escaped image inspect path", gotPath)
+	}
+	if _, err := rewrite("missing:1"); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("err = %v, want a 404 error", err)
+	}
+	if _, err := rewrite("garbled:1"); err == nil {
+		t.Fatal("want a decode error")
+	}
+	if _, err := (upstreamResolver{client: &http.Client{Transport: rewriteTo{base: "http://127.0.0.1:1"}}}).imageLabels(context.Background(), "x"); err == nil {
+		t.Fatal("want a transport error")
+	}
+}
+
+// rewriteTo sends every request to base, keeping the path.
+type rewriteTo struct{ base string }
+
+func (rt rewriteTo) RoundTrip(r *http.Request) (*http.Response, error) {
+	u, err := url.Parse(rt.base)
+	if err != nil {
+		return nil, err
+	}
+	r2 := r.Clone(r.Context())
+	r2.URL.Scheme, r2.URL.Host = u.Scheme, u.Host
+	return http.DefaultTransport.RoundTrip(r2)
 }

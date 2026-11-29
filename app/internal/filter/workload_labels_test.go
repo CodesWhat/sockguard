@@ -118,3 +118,52 @@ func TestSubmittedWorkloadLabelsRejectsMalformedBodies(t *testing.T) {
 		})
 	}
 }
+
+func TestSubmittedWorkloadSpec(t *testing.T) {
+	tests := []struct {
+		name        string
+		method      string
+		path        string
+		body        string
+		wantApplies bool
+		want        SubmittedWorkload
+		wantErr     bool
+	}{
+		{"docker create image", http.MethodPost, "/containers/create", `{"Image":"app:1","Labels":{"a":"b"}}`, true, SubmittedWorkload{Image: "app:1", Labels: []map[string]string{{"a": "b"}}}, false},
+		{"libpod create image", http.MethodPost, "/v5.0.0/libpod/containers/create", `{"image":"app:2","labels":{"a":"b"}}`, true, SubmittedWorkload{Image: "app:2", Labels: []map[string]string{{"a": "b"}}}, false},
+		{"libpod pod create infra image", http.MethodPost, "/libpod/pods/create", `{"infra_image":"pause:1","labels":{"a":"b"}}`, true, SubmittedWorkload{Image: "pause:1", Labels: []map[string]string{{"a": "b"}}}, false},
+		{"libpod pod create without infra image", http.MethodPost, "/libpod/pods/create", `{"labels":{"a":"b"}}`, true, SubmittedWorkload{Labels: []map[string]string{{"a": "b"}}}, false},
+		{"service has no image", http.MethodPost, "/services/create", `{"TaskTemplate":{"ContainerSpec":{"Image":"x","Labels":{"t":"2"}}}}`, true, SubmittedWorkload{Labels: []map[string]string{{"t": "2"}, nil}}, false},
+		{"play kube is opaque", http.MethodPost, "/libpod/play/kube", "apiVersion: v1\nkind: Pod\n", true, SubmittedWorkload{Opaque: true}, false},
+		{"kube play alias is opaque", http.MethodPost, "/v5.0.0/libpod/kube/play", "apiVersion: v1\n", true, SubmittedWorkload{Opaque: true}, false},
+		{"play kube get is ignored", http.MethodGet, "/libpod/play/kube", "", false, SubmittedWorkload{}, false},
+		{"malformed pod create", http.MethodPost, "/libpod/pods/create", `{`, true, SubmittedWorkload{}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var rdr io.Reader
+			if tt.body != "" {
+				rdr = strings.NewReader(tt.body)
+			}
+			req := httptest.NewRequest(tt.method, tt.path, rdr)
+			got, applies, err := SubmittedWorkloadSpec(httptest.NewRecorder(), req)
+			if applies != tt.wantApplies {
+				t.Fatalf("applies = %v, want %v", applies, tt.wantApplies)
+			}
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !tt.wantErr && !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("spec = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSubmittedWorkloadLabelsIgnoresPlayKube(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/libpod/play/kube", strings.NewReader("kind: Pod"))
+	sets, applies, err := SubmittedWorkloadLabels(httptest.NewRecorder(), req)
+	if applies || err != nil || sets != nil {
+		t.Fatalf("got sets=%v applies=%v err=%v, want not applicable", sets, applies, err)
+	}
+}
