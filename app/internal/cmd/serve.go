@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -1017,6 +1018,25 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	}
 	if runtime.metrics != nil {
 		layers = append(layers, namedServeHandlerLayer("withMetricsEndpoint", withMetricsEndpoint(cfg, runtime.metrics)))
+	}
+	// The local endpoints above are answered before the label layer that now
+	// sits behind the rate limiter, so a label allowlist would stop applying to
+	// them. Re-apply the label stage in front of exactly those paths, keeping
+	// the base behavior (no rate limiting on them, label ACL still enforced).
+	if cfg.Clients.ContainerLabels.Enabled {
+		var localPaths []string
+		if cfg.Health.Enabled {
+			localPaths = append(localPaths, cfg.Health.Path)
+		}
+		if runtime.readiness != nil {
+			localPaths = append(localPaths, cfg.Health.Readiness.Path)
+		}
+		if runtime.metrics != nil {
+			localPaths = append(localPaths, cfg.Metrics.Path)
+		}
+		if len(localPaths) > 0 {
+			layers = append(layers, namedServeHandlerLayer("withLocalEndpointLabelACL", onlyForGETPaths(localPaths, withClientACLStage(cfg, resolver, logger, clientacl.StageLabels))))
+		}
 	}
 	// withListenerAdmission is appended BEFORE withClientACL so it executes
 	// AFTER it: append order is reversed at composition time (see
@@ -2429,6 +2449,22 @@ func pathInterceptor(path string, target, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// onlyForGETPaths applies mw to GET requests whose path is in paths and passes
+// every other request straight through, matching how pathInterceptor selects
+// the local endpoints it answers.
+func onlyForGETPaths(paths []string, mw func(http.Handler) http.Handler) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		guarded := mw(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && slices.Contains(paths, r.URL.Path) {
+				guarded.ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // listenerAddr returns a human-readable address for logging.
