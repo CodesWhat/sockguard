@@ -63,6 +63,13 @@ type ExecOptions struct {
 	// checked in addition to AllowRootUser, not instead of it. Default empty
 	// means no pin.
 	AllowedUsers []string
+	// RequireNumericUser accepts only a numeric uid[:gid] exec User wherever
+	// AllowRootUser:false or AllowedUsers would otherwise judge it by name, and
+	// denies a name: the engine resolves it through the target image's passwd
+	// file, which Sockguard can't read, so a non-root-looking name may still be
+	// UID 0. An unset User is left to those two checks. Default false keeps
+	// names accepted.
+	RequireNumericUser bool
 	// AllowedCommands is an allowlist of exec argv templates. Each token is a
 	// sockguard glob (see internal/glob): "*" matches a run of non-slash
 	// characters, "**" matches any sequence. A command is allowed when its
@@ -123,6 +130,7 @@ type execPolicy struct {
 	allowRootUser      bool
 	allowedUsers       []string
 	allowedUsersSet    bool
+	requireNumericUser bool
 	allowedCommands    []execCommandMatcher
 	allowedEnvVars     []string
 	deniedEnvVars      []string
@@ -204,6 +212,7 @@ func newExecPolicy(opts ExecOptions) execPolicy {
 		allowRootUser:      opts.AllowRootUser,
 		allowedUsers:       normalizeExecUsers(opts.AllowedUsers),
 		allowedUsersSet:    len(opts.AllowedUsers) > 0,
+		requireNumericUser: opts.RequireNumericUser,
 		allowedCommands:    allowed,
 		allowedEnvVars:     normalizeExecEnvNames(opts.AllowedEnvVars),
 		deniedEnvVars:      normalizeExecEnvNames(opts.DeniedEnvVars),
@@ -402,6 +411,9 @@ func (p execPolicy) denyReasonForUser(result ExecInspectResult, allowlistUser st
 	}
 	if !p.allowRootUser && isRootUser(result.User) {
 		return "exec denied: root exec user is not allowed"
+	}
+	if p.requireNumericUser && (!p.allowRootUser || p.allowedUsersSet) && result.User != "" && !IsNumericUserSpec(result.User) {
+		return "exec denied: exec User must be a numeric uid[:gid] when require_numeric_user is set"
 	}
 	if p.allowedUsersSet && !slices.Contains(p.allowedUsers, allowlistUser) {
 		return "exec denied: exec user is not allowlisted"

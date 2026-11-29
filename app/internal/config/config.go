@@ -681,6 +681,7 @@ type ContainerCreateRequestBodyConfig struct {
 
 	RequireNoNewPrivileges     bool     `mapstructure:"require_no_new_privileges"`
 	RequireNonRootUser         bool     `mapstructure:"require_non_root_user"`
+	RequireNumericUser         bool     `mapstructure:"require_numeric_user"`
 	RequireReadonlyRootfs      bool     `mapstructure:"require_readonly_rootfs"`
 	RequireDropAllCapabilities bool     `mapstructure:"require_drop_all_capabilities"`
 	AllowAllCapabilities       bool     `mapstructure:"allow_all_capabilities"`
@@ -831,6 +832,7 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	DenySelinuxDisable bool `mapstructure:"deny_selinux_disable"`
 
 	RequireNonRootUser    bool `mapstructure:"require_non_root_user"`
+	RequireNumericUser    bool `mapstructure:"require_numeric_user"`
 	RequireReadonlyRootfs bool `mapstructure:"require_readonly_rootfs"`
 	RequireMemoryLimit    bool `mapstructure:"require_memory_limit"`
 	RequireCPULimit       bool `mapstructure:"require_cpu_limit"`
@@ -1000,6 +1002,12 @@ type ExecRequestBodyConfig struct {
 	// allow_root_user, which still decides whether a root or empty User
 	// passes. Default empty means no pin.
 	AllowedUsers []string `mapstructure:"allowed_users"`
+	// RequireNumericUser accepts only a numeric uid[:gid] exec User where
+	// allow_root_user: false or allowed_users would otherwise judge it by
+	// name, and denies a name. The engine resolves a name through the target
+	// image's passwd file, which Sockguard can't read, so a non-root-looking
+	// name may still be UID 0. Default false keeps names accepted.
+	RequireNumericUser bool `mapstructure:"require_numeric_user"`
 	// AllowedEnvVars, when non-empty, restricts the exec-create Env array to
 	// these variable names — matched by name only (the substring before the
 	// first "="), exact string comparison, case-sensitive; the value is
@@ -1248,6 +1256,7 @@ type ServiceRequestBodyConfig struct {
 	AllowedCapabilities        []string `mapstructure:"allowed_capabilities"`
 	AllowSysctls               bool     `mapstructure:"allow_sysctls"`
 	RequireNonRootUser         bool     `mapstructure:"require_non_root_user"`
+	RequireNumericUser         bool     `mapstructure:"require_numeric_user"`
 	RequireNoNewPrivileges     bool     `mapstructure:"require_no_new_privileges"`
 	RequireReadonlyRootfs      bool     `mapstructure:"require_readonly_rootfs"`
 	RequireDropAllCapabilities bool     `mapstructure:"require_drop_all_capabilities"`

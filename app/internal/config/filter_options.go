@@ -126,6 +126,7 @@ func (c ContainerCreateRequestBodyConfig) ToFilterOptions() filter.ContainerCrea
 		AllowedDeviceCgroupRules:          c.AllowedDeviceCgroupRules,
 		RequireNoNewPrivileges:            c.RequireNoNewPrivileges,
 		RequireNonRootUser:                c.RequireNonRootUser,
+		RequireNumericUser:                c.RequireNumericUser,
 		RequireReadonlyRootfs:             c.RequireReadonlyRootfs,
 		RequireDropAllCapabilities:        c.RequireDropAllCapabilities,
 		AllowAllCapabilities:              c.AllowAllCapabilities,
@@ -189,6 +190,7 @@ func (c LibpodContainerCreateRequestBodyConfig) ToFilterOptions() filter.LibpodC
 		DenyUnconfinedAppArmor:            c.DenyUnconfinedAppArmor,
 		DenySelinuxDisable:                c.DenySelinuxDisable,
 		RequireNonRootUser:                c.RequireNonRootUser,
+		RequireNumericUser:                c.RequireNumericUser,
 		RequireReadonlyRootfs:             c.RequireReadonlyRootfs,
 		RequireMemoryLimit:                c.RequireMemoryLimit,
 		RequireCPULimit:                   c.RequireCPULimit,
@@ -249,13 +251,14 @@ func (c ImageTrustConfig) toFilterOptions() filter.ImageTrustOptions {
 
 func (c ExecRequestBodyConfig) ToFilterOptions() filter.ExecOptions {
 	return filter.ExecOptions{
-		AllowPrivileged:  c.AllowPrivileged,
-		AllowRootUser:    c.AllowRootUser,
-		AllowedUsers:     c.AllowedUsers,
-		AllowedCommands:  c.AllowedCommands,
-		AllowedEnvVars:   c.AllowedEnvVars,
-		DeniedEnvVars:    c.DeniedEnvVars,
-		AllowedEnvValues: c.AllowedEnvValues,
+		AllowPrivileged:    c.AllowPrivileged,
+		AllowRootUser:      c.AllowRootUser,
+		AllowedUsers:       c.AllowedUsers,
+		RequireNumericUser: c.RequireNumericUser,
+		AllowedCommands:    c.AllowedCommands,
+		AllowedEnvVars:     c.AllowedEnvVars,
+		DeniedEnvVars:      c.DeniedEnvVars,
+		AllowedEnvValues:   c.AllowedEnvValues,
 	}
 }
 
@@ -399,6 +402,7 @@ func (c ServiceRequestBodyConfig) ToFilterOptions() filter.ServiceOptions {
 		AllowedCapabilities:        c.AllowedCapabilities,
 		AllowSysctls:               c.AllowSysctls,
 		RequireNonRootUser:         c.RequireNonRootUser,
+		RequireNumericUser:         c.RequireNumericUser,
 		RequireNoNewPrivileges:     c.RequireNoNewPrivileges,
 		RequireReadonlyRootfs:      c.RequireReadonlyRootfs,
 		RequireDropAllCapabilities: c.RequireDropAllCapabilities,

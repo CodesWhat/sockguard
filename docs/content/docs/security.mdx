@@ -1089,6 +1089,19 @@ previous Swarm service specs. Recreate resources whose stored sources you
 cannot trust. Existing resources may be started or mounted without submitting
 their source paths again.
 
+### Numeric-only users
+
+`require_non_root_user` and `exec.allow_root_user: false` judge a `User` by
+name and by numeric UID 0. A name other than `root` passes, but the engine
+resolves it through the image's own account database, which Sockguard can't
+read, so an untrusted client can name an account the image maps to UID 0. Set
+`require_numeric_user` on `container_create`, `libpod_container_create` and
+`service` (under `require_non_root_user`) and on `exec` (under
+`allow_root_user: false` or `allowed_users`) to accept only a numeric
+`uid[:gid]` and deny names with a reason naming the field. It's off by
+default, so existing policies don't change. The exec start re-check applies it
+to the stored `User` too. See [Symbolic users](/configuration#symbolic-users).
+
 ## Known Limitations
 
 These are architectural constraints inherent to Sockguard's position in the

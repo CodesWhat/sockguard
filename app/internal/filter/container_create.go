@@ -101,8 +101,13 @@ type ContainerCreateOptions struct {
 	AllowDeviceCgroupRules   bool
 	AllowedDeviceCgroupRules []string
 
-	RequireNoNewPrivileges     bool
-	RequireNonRootUser         bool
+	RequireNoNewPrivileges bool
+	RequireNonRootUser     bool
+	// RequireNumericUser, under RequireNonRootUser, accepts only a numeric
+	// uid[:gid] User and denies a name: the engine resolves a name through the
+	// image's passwd file, which Sockguard can't read, so a non-root-looking
+	// name may still be UID 0. Default false keeps names accepted.
+	RequireNumericUser         bool
 	RequireReadonlyRootfs      bool
 	RequireDropAllCapabilities bool
 	AllowAllCapabilities       bool
@@ -279,6 +284,7 @@ type containerCreatePolicy struct {
 
 	requireNoNewPrivileges            bool
 	requireNonRootUser                bool
+	requireNumericUser                bool
 	requireReadonlyRootfs             bool
 	requireDropAllCapabilities        bool
 	allowAllCapabilities              bool
@@ -378,6 +384,7 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 		allowedDeviceCgroupRules:          allowedDeviceCgroupRules,
 		requireNoNewPrivileges:            opts.RequireNoNewPrivileges,
 		requireNonRootUser:                opts.RequireNonRootUser,
+		requireNumericUser:                opts.RequireNumericUser,
 		requireReadonlyRootfs:             opts.RequireReadonlyRootfs,
 		requireDropAllCapabilities:        opts.RequireDropAllCapabilities,
 		allowAllCapabilities:              opts.AllowAllCapabilities,
@@ -2590,6 +2597,9 @@ func (p containerCreatePolicy) denyHardeningReason(req containerCreateRequest) s
 	if p.requireNonRootUser && !isNonRootUser(req.User) {
 		return "container create denied: non-root user is required (set Config.User to a non-zero UID or non-root username)"
 	}
+	if p.requireNonRootUser && p.requireNumericUser && !IsNumericUserSpec(req.User) {
+		return "container create denied: Config.User must be a numeric uid[:gid] when require_numeric_user is set"
+	}
 	if p.requireReadonlyRootfs && !req.HostConfig.ReadonlyRootfs {
 		return "container create denied: read-only root filesystem is required (set HostConfig.ReadonlyRootfs to true)"
 	}
@@ -2862,6 +2872,28 @@ func isNonRootUser(user string) bool {
 		return false
 	}
 	return true
+}
+
+// IsNumericUserSpec reports whether user is a plain numeric uid or uid:gid,
+// each part ASCII digits that fit an unsigned 32-bit id. It is stricter than
+// the root check on purpose and does not trim: a padded " 1000", a signed
+// "+1000", a name, an empty part, or a third ":" field is something the engine
+// may resolve through the image's passwd or group file instead, so none of
+// them count as numeric.
+func IsNumericUserSpec(user string) bool {
+	uid, gid, hasGID := strings.Cut(user, ":")
+	if !isNumericID(uid) {
+		return false
+	}
+	return !hasGID || isNumericID(gid)
+}
+
+func isNumericID(id string) bool {
+	if id == "" || id[0] < '0' || id[0] > '9' {
+		return false
+	}
+	_, err := strconv.ParseUint(id, 10, 32)
+	return err == nil
 }
 
 // isNumericRootUID reports whether userPart is the numeric UID 0. It parses

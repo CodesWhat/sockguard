@@ -40,7 +40,12 @@ type ServiceOptions struct {
 	// swarm task containers, enforced against ContainerSpec.User,
 	// ContainerSpec.Privileges.NoNewPrivileges, ContainerSpec.ReadOnly, and
 	// ContainerSpec.CapabilityDrop respectively.
-	RequireNonRootUser         bool
+	RequireNonRootUser bool
+	// RequireNumericUser, under RequireNonRootUser, accepts only a numeric
+	// uid[:gid] User and denies a name: the engine resolves a name through the
+	// image's passwd file, which Sockguard can't read, so a non-root-looking
+	// name may still be UID 0. Default false keeps names accepted.
+	RequireNumericUser         bool
 	RequireNoNewPrivileges     bool
 	RequireReadonlyRootfs      bool
 	RequireDropAllCapabilities bool
@@ -107,6 +112,7 @@ type servicePolicy struct {
 	allowedCapabilities         []string
 	allowSysctls                bool
 	requireNonRootUser          bool
+	requireNumericUser          bool
 	requireNoNewPrivileges      bool
 	requireReadonlyRootfs       bool
 	requireDropAllCapabilities  bool
@@ -261,6 +267,7 @@ func newServicePolicy(opts ServiceOptions) servicePolicy {
 		allowedCapabilities:        normalizeCapabilityList(opts.AllowedCapabilities),
 		allowSysctls:               opts.AllowSysctls,
 		requireNonRootUser:         opts.RequireNonRootUser,
+		requireNumericUser:         opts.RequireNumericUser,
 		requireNoNewPrivileges:     opts.RequireNoNewPrivileges,
 		requireReadonlyRootfs:      opts.RequireReadonlyRootfs,
 		requireDropAllCapabilities: opts.RequireDropAllCapabilities,
@@ -354,6 +361,9 @@ func (p servicePolicy) denyHardeningReason(spec serviceContainerSpec) string {
 	}
 	if p.requireNonRootUser && !isNonRootUser(spec.User) {
 		return "service denied: non-root user is required (set ContainerSpec.User to a non-zero UID or non-root username)"
+	}
+	if p.requireNonRootUser && p.requireNumericUser && !IsNumericUserSpec(spec.User) {
+		return "service denied: ContainerSpec.User must be a numeric uid[:gid] when require_numeric_user is set"
 	}
 	if p.requireReadonlyRootfs && !spec.ReadOnly {
 		return "service denied: read-only root filesystem is required (set ContainerSpec.ReadOnly to true)"
