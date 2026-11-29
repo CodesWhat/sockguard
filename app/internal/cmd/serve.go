@@ -990,6 +990,17 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	// happen at line rate. The teardown closure halts the sampler + Limiter
 	// eviction goroutines bound to this chain — callers must invoke it when
 	// the chain is replaced (hot reload) or torn down at shutdown.
+	//
+	// Container-label ACL resolution is the one client-ACL step that reaches
+	// the Docker daemon (an IP-to-container lookup, then a live revalidation).
+	// It is appended here, ahead of withRateLimit, so it executes after it: a
+	// client that has spent its quota or its concurrency cap is refused before
+	// it can cause another daemon call. The cheap, process-local half of client
+	// ACL (CIDR admission and profile selection) still runs first, below, so
+	// the limiter keys on the resolved profile.
+	if cfg.Clients.ContainerLabels.Enabled {
+		layers = append(layers, namedServeHandlerLayer("withClientLabelACL", withClientACLStage(cfg, resolver, logger, clientacl.StageLabels)))
+	}
 	teardown := func() {}
 	limiterStateActive := false
 	if rlMiddleware, stop, hasLimiterState := buildRateLimitMiddleware(cfg, logger, runtime); rlMiddleware != nil {
@@ -1013,7 +1024,7 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	// clientacl.RequestProfile to already be resolved.
 	layers = append(layers, namedServeHandlerLayer("withListenerAdmission", withListenerAdmission(cfg)))
 	layers = append(layers,
-		namedServeHandlerLayer("withClientACL", withClientACL(cfg, resolver, logger)),
+		namedServeHandlerLayer("withClientACL", withClientACLStage(cfg, resolver, logger, clientacl.StageIdentity)),
 		namedServeHandlerLayer("withUpstreamAffinity", withUpstreamAffinity(resolver)),
 	)
 	// withRequestTargetGuard executes before endpoint selection and client ACL
@@ -1562,8 +1573,20 @@ func withMetrics(registry *metrics.Registry) func(http.Handler) http.Handler {
 }
 
 func withClientACL(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger) func(http.Handler) http.Handler {
-	warnIfLabelACLEnabled(cfg, logger)
-	return clientacl.MiddlewareWithRoundTripper(upstreamResolverFor(res, cfg), logger, serveClientACLOptions(cfg))
+	return withClientACLStage(cfg, res, logger, clientacl.StageAll)
+}
+
+// withClientACLStage builds the client ACL middleware for one stage. The serve
+// chain splits it into an identity layer (CIDR admission, profile selection)
+// and a label layer placed behind the rate limiter; StageAll keeps the
+// single-layer behavior for callers that compose their own chain.
+func withClientACLStage(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, stage clientacl.Stage) func(http.Handler) http.Handler {
+	if stage != clientacl.StageIdentity {
+		warnIfLabelACLEnabled(cfg, logger)
+	}
+	opts := serveClientACLOptions(cfg)
+	opts.Stage = stage
+	return clientacl.MiddlewareWithRoundTripper(upstreamResolverFor(res, cfg), logger, opts)
 }
 
 // A version-prefixed rule pattern (e.g. "/v1.45/...") used to only draw a
