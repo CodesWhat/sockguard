@@ -199,8 +199,8 @@ func isRemoteContextRef(value string) bool {
 // registryHostFromImageRef extracts the registry authority from an
 // image-like reference, using the same disambiguation rule Docker's own
 // reference grammar uses: split on the first '/'; if that first component
-// contains neither '.' nor ':' and isn't exactly "localhost", it is NOT a
-// registry host at all (it's the first path segment of a repository name on
+// contains neither '.' nor ':', isn't exactly "localhost" and has no uppercase
+// letter, it is NOT a registry host at all (it's the first path segment of a repository name on
 // the default registry, e.g. "library/alpine") — so the ref resolves to
 // "docker.io". Duplicated here in miniature rather than imported from
 // internal/filter or internal/config: this package is a dependency-light
@@ -216,7 +216,10 @@ func registryHostFromImageRef(ref string) (host string, ok bool) {
 	}
 
 	first, _, hasSlash := strings.Cut(ref, "/")
-	if !hasSlash || (!strings.ContainsAny(first, ".:") && first != "localhost") {
+	if hasSlash && first == "" {
+		return "", false
+	}
+	if !hasSlash || (!strings.ContainsAny(first, ".:") && first != "localhost" && first == strings.ToLower(first)) {
 		return "docker.io", true
 	}
 	host = strings.ToLower(first)
@@ -271,6 +274,9 @@ func evaluateSolveRequest(payload []byte, policy Policy) (*control.SolveRequest,
 		return nil, d
 	}
 	if d := checkSolveDefinitionSources(req.GetDefinition(), solvePolicy); d != nil {
+		return nil, d
+	}
+	if d := checkSolveDefinitionNested(req.GetDefinition()); d != nil {
 		return nil, d
 	}
 	if d := checkSolveCache(req, solvePolicy); d != nil {
@@ -451,6 +457,23 @@ func checkSolveDefinitionSources(def *pb.Definition, policy SolvePolicy) *mediat
 	return nil
 }
 
+// checkSolveDefinitionNested refuses a BuildOp whatever RUN policy is in
+// force. It loads a second LLB graph from a filesystem result inside the
+// daemon, so the source, session and exec checks that walk this definition
+// never see the operations that graph runs or the sources it fetches. The
+// frontend gateway refuses the same shape (checkGatewayDefinition), and the
+// direct Solve path has to hold the same line: allow_run_instructions
+// approves exec digests, not a graph that cannot be read.
+func checkSolveDefinitionNested(def *pb.Definition) *mediationDenial {
+	for _, raw := range def.GetDef() {
+		op := &pb.Op{}
+		if err := proto.Unmarshal(raw, op); err != nil || hasUnknownFields(op) || op.GetBuild() != nil {
+			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "nested daemon-resolved builds cannot be inspected")
+		}
+	}
+	return nil
+}
+
 // checkSolveCache enforces the cache import/export allowlists. The
 // deprecated pre-0.4.0 singular cache-ref fields (CacheOptions.
 // ExportRefDeprecated/ImportRefsDeprecated/ExportAttrsDeprecated) are denied
@@ -539,7 +562,7 @@ func checkSolveExporters(req *control.SolveRequest, solvePolicy SolvePolicy) *me
 		if !slices.Contains(solvePolicy.AllowedExporters, exp.GetType()) {
 			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "exporter type is not permitted")
 		}
-		if exp.GetType() != "image" {
+		if !exporterMayPush(exp.GetType()) {
 			continue
 		}
 
@@ -571,6 +594,15 @@ func checkSolveExporters(req *control.SolveRequest, solvePolicy SolvePolicy) *me
 		return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "session-based exporter negotiation is not supported")
 	}
 	return nil
+}
+
+// exporterMayPush reports whether an exporter type runs BuildKit's image
+// exporter, the only one that honors push and name. "moby" is Docker's
+// spelling of it: the daemon's worker hands the same attributes to the image
+// exporter, so a destination named under either spelling is a registry write
+// and gets the same allowlist check.
+func exporterMayPush(exporterType string) bool {
+	return exporterType == "image" || exporterType == "moby"
 }
 
 // checkSolveSourcePolicy denies any Solve carrying a non-empty source

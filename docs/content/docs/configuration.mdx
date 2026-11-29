@@ -256,7 +256,7 @@ request_body:
         allowed_cache_export_types: []      # Cache.Exports[].Type allowlist; empty = deny
         allowed_cache_registries: []        # registry host allowlist for "registry"-typed cache entries
         allowed_exporters: []               # Exporters[].Type allowlist (e.g. image, oci, local); empty = deny
-        allowed_exporter_registries: []     # registry host allowlist for an "image" exporter with push=true
+        allowed_exporter_registries: []     # registry host allowlist for an "image" or "moby" exporter with push=true
     session:
       health: false  # passthrough grpc.health.v1.Health/{Check,Watch}
       auth:
@@ -2375,7 +2375,7 @@ multiple entries via the env var; e.g.
 | `SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_SOLVE_ALLOWED_CACHE_EXPORT_TYPES` | `request_body.buildkit.control.solve.allowed_cache_export_types` | *empty* | Comma-separated `Cache.Exports[].Type` allowlist. Empty = deny all.          |
 | `SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_SOLVE_ALLOWED_CACHE_REGISTRIES` | `request_body.buildkit.control.solve.allowed_cache_registries` | *empty* | Comma-separated registry-host allowlist for a `registry`-typed cache import/export entry's `ref` attribute. |
 | `SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_SOLVE_ALLOWED_EXPORTERS` | `request_body.buildkit.control.solve.allowed_exporters` | *empty* | Comma-separated `Exporters[].Type` allowlist (e.g. `image,oci,local`). Empty = deny all. |
-| `SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_SOLVE_ALLOWED_EXPORTER_REGISTRIES` | `request_body.buildkit.control.solve.allowed_exporter_registries` | *empty* | Comma-separated registry-host allowlist consulted only when an `image`-typed exporter's `push` attr parses `true`; a plain local tag/load never checks this list. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_SOLVE_ALLOWED_EXPORTER_REGISTRIES` | `request_body.buildkit.control.solve.allowed_exporter_registries` | *empty* | Comma-separated registry-host allowlist consulted only when an `image`- or `moby`-typed exporter's `push` attr parses `true` (`moby` is Docker's spelling of the same exporter); a plain local tag/load never checks this list. |
 | `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_HEALTH`               | `request_body.buildkit.session.health`                  | `false` | Allow the passthrough `grpc.health.v1.Health/{Check,Watch}` RPCs.            |
 | `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_AUTH_ALLOW`           | `request_body.buildkit.session.auth.allow`              | `false` | Allow `moby.filesync.v1.Auth`'s `Credentials`/`FetchToken`/`GetTokenAuthority`/`VerifyTokenAuthority` RPCs, subject to the three allowlists below. |
 | `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_AUTH_ALLOWED_REGISTRIES` | `request_body.buildkit.session.auth.allowed_registries` | *empty* | Comma-separated exact registry-host allowlist every `Auth` RPC's `Host` must match. |
