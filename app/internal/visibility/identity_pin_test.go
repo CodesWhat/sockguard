@@ -129,12 +129,6 @@ func TestVisibilityPinsApprovedReadsToInspectedIdentity(t *testing.T) {
 			wantPath: "/images/sha256:" + pinVisibleID + "/history",
 		},
 		{
-			name:     "libpod single image export",
-			target:   "/libpod/images/app:latest/get",
-			resolve:  map[string][]string{"/images/app:latest/json": {pinImageBody(pinVisibleID, visible)}},
-			wantPath: "/libpod/images/sha256:" + pinVisibleID + "/get",
-		},
-		{
 			name:     "secret inspect",
 			target:   "/secrets/db",
 			resolve:  map[string][]string{"/secrets/db": {pinSecretBody("abc123", visible)}},
@@ -246,32 +240,61 @@ func TestVisibilityLeavesReadsAlonePolicyNeverInspected(t *testing.T) {
 	}
 }
 
-func TestVisibilityPinsLibpodImageExportReferences(t *testing.T) {
+// Saving by image ID produces an archive with no RepoTags, so the save and
+// export routes forward the reference as submitted. The visibility inspect
+// still runs in front of them.
+func TestVisibilityImageSaveForwardsSubmittedReference(t *testing.T) {
 	t.Parallel()
 	otherID := "3333333333333333333333333333333333333333333333333333333333333333"
-	daemon := &pinDaemon{resolutions: map[string][]string{
-		"/images/app:latest/json": {pinImageBody(pinVisibleID, `{"env":"prod"}`), pinImageBody(pinHiddenID, `{"env":"secret"}`)},
-		"/images/db:1/json":       {pinImageBody(otherID, `{"env":"prod"}`)},
-	}}
-	out := servePinned(t, daemon, Options{VisibleResourceLabels: []string{"env=prod"}}, http.MethodGet,
-		"/libpod/images/export?references=app:latest&references=db:1&compress=true")
-	if !out.reached {
-		t.Fatalf("not forwarded: status %d body %s", out.status, out.body)
+	tests := []struct {
+		name      string
+		target    string
+		resolve   map[string][]string
+		wantPath  string
+		wantQuery string
+	}{
+		{
+			name:     "libpod image save",
+			target:   "/libpod/images/app:latest/get",
+			resolve:  map[string][]string{"/images/app:latest/json": {pinImageBody(pinVisibleID, `{"env":"prod"}`)}},
+			wantPath: "/libpod/images/app:latest/get",
+		},
+		{
+			name:   "libpod batch export",
+			target: "/libpod/images/export?references=app:latest&references=db:1&compress=true",
+			resolve: map[string][]string{
+				"/images/app:latest/json": {pinImageBody(pinVisibleID, `{"env":"prod"}`)},
+				"/images/db:1/json":       {pinImageBody(otherID, `{"env":"prod"}`)},
+			},
+			wantPath:  "/libpod/images/export",
+			wantQuery: "references=app:latest&references=db:1&compress=true",
+		},
 	}
-	want := "references=sha256%3A" + pinVisibleID + "&references=sha256%3A" + otherID + "&compress=true"
-	if out.gotQuery != want {
-		t.Fatalf("forwarded query = %q, want %q", out.gotQuery, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			daemon := &pinDaemon{resolutions: tt.resolve}
+			out := servePinned(t, daemon, Options{VisibleResourceLabels: []string{"env=prod"}}, http.MethodGet, tt.target)
+			if !out.reached {
+				t.Fatalf("not forwarded: status %d body %s", out.status, out.body)
+			}
+			if out.gotPath != tt.wantPath || out.gotQuery != tt.wantQuery {
+				t.Fatalf("forwarded %q?%q, want %q?%q", out.gotPath, out.gotQuery, tt.wantPath, tt.wantQuery)
+			}
+			if len(out.inspected) == 0 {
+				t.Fatal("visibility inspect did not run in front of the save route")
+			}
+		})
 	}
 }
 
-func TestVisibilityRefusesLibpodImageExportWithoutUsableIdentity(t *testing.T) {
+func TestVisibilityImageSaveStillHidesHiddenImage(t *testing.T) {
 	t.Parallel()
 	daemon := &pinDaemon{resolutions: map[string][]string{
-		"/images/app:latest/json": {`{"RepoTags":["app:latest"],"Config":{"Labels":{"env":"prod"}}}`},
+		"/images/app:latest/json": {pinImageBody(pinHiddenID, `{"env":"secret"}`)},
 	}}
-	out := servePinned(t, daemon, Options{VisibleResourceLabels: []string{"env=prod"}}, http.MethodGet,
-		"/libpod/images/export?references=app:latest")
-	if out.status != http.StatusBadGateway || out.reached {
-		t.Fatalf("status = %d reached = %v; want 502 and no forward", out.status, out.reached)
+	out := servePinned(t, daemon, Options{VisibleResourceLabels: []string{"env=prod"}}, http.MethodGet, "/libpod/images/app:latest/get")
+	if out.reached || out.status != http.StatusNotFound {
+		t.Fatalf("status = %d reached = %v; want 404 and no forward", out.status, out.reached)
 	}
 }

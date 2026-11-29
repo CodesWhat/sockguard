@@ -3,12 +3,12 @@ package visibility
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
-	"github.com/codeswhat/sockguard/v3/app/internal/imageselector"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
@@ -29,7 +29,15 @@ type pinTarget struct {
 
 // readPinTarget classifies the reads requestVisibleWithPolicy resolves through
 // an immutable-ID-bearing inspect: containers, images and secrets.
+//
+// Image save routes (GET /images/{name}/get and the libpod spelling) are left
+// out on purpose. An archive saved by ID carries no RepoTags, so pinning the
+// reference would make `docker save repo:tag` and `podman save` load untagged.
+// They keep the visibility inspect check and forward the reference as sent.
 func readPinTarget(normPath string) (pinTarget, bool) {
+	if isImageSavePath(normPath) {
+		return pinTarget{}, false
+	}
 	if identifier, ok := containerReadIdentifier(normPath); ok {
 		return pinTarget{dockerresource.KindContainer, "/containers/", identifier}, true
 	}
@@ -49,6 +57,13 @@ func readPinTarget(normPath string) (pinTarget, bool) {
 		return pinTarget{dockerresource.KindSecret, libpodPrefix + "secrets/", identifier}, true
 	}
 	return pinTarget{}, false
+}
+
+// isImageSavePath reports the single-image save routes, which forward the
+// reference as submitted rather than the inspected image ID.
+func isImageSavePath(normPath string) bool {
+	return strings.HasPrefix(normPath, "/images/") && strings.HasSuffix(normPath, "/get") ||
+		strings.HasPrefix(normPath, libpodPrefix+"images/") && strings.HasSuffix(normPath, "/get")
 }
 
 // pinVisibleRead binds a read the policy just approved to the resource the
@@ -93,45 +108,4 @@ func pinVisibleRead(logger *slog.Logger, w http.ResponseWriter, r *http.Request,
 		meta.NormPath = filter.NormalizePath(pinned)
 	}
 	return true
-}
-
-// pinImageBatchReferences rewrites the selected references of a native image
-// batch (key "references" on export) to the image IDs the policy inspected.
-// A reference the policy never inspected, because no image axis applies, has no
-// decision to bind and stays as sent. It reports whether the request may go on;
-// on false the response is written.
-func pinImageBatchReferences(logger *slog.Logger, w http.ResponseWriter, r *http.Request, key string) bool {
-	query, err := imageselector.Parse(r.URL.RawQuery)
-	if err != nil {
-		writeInvalidImageExportQuery(w, r, err)
-		return false
-	}
-	meta := logging.Meta(r.Context())
-	missing := false
-	rewritten, ok := query.Rewrite(key, func(reference string) (string, bool) {
-		id, found, inspected := meta.InspectedIdentity(string(dockerresource.KindImage), reference)
-		switch {
-		case !inspected:
-			return reference, true
-		case !found:
-			missing = true
-			return "", false
-		case !dockerresource.ValidID(id):
-			return "", false
-		}
-		return id, true
-	})
-	if ok {
-		r.URL.RawQuery = rewritten
-		return true
-	}
-	if missing {
-		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityResourceMissing, "visibility policy could not resolve resource", nil)
-		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
-		return false
-	}
-	logger.ErrorContext(r.Context(), "visibility identity pin failed", "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
-	logging.SetDeniedWithCode(w, r, reasonCodeVisibilityIdentityUnknown, identityUnavailableMessage, nil)
-	_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: identityUnavailableMessage})
-	return false
 }

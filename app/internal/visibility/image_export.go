@@ -133,12 +133,8 @@ func handleVisibilityLibpodImageExport(logger *slog.Logger, next http.Handler, d
 		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
 		return true
 	}
-	// Every member passed on the image the lookup resolved it to. Podman
-	// resolves each tag again when it builds the archive, so the batch goes
-	// out naming those images by ID.
-	if !pinImageBatchReferences(logger, w, r, "references") {
-		return true
-	}
+	// The references go out as submitted. Saving by image ID drops RepoTags,
+	// so a pinned batch would load untagged.
 	next.ServeHTTP(w, r)
 	return true
 }
