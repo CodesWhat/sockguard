@@ -400,6 +400,8 @@ func compileVisibilityPolicies(logger *slog.Logger, opts Options) (compiledPolic
 	warnNetworksWithoutSelectors(logger, "default", defaultPolicy)
 	defaultWarned := defaultPolicy.hasNameOrImagePatterns() && len(defaultPolicy.selectors) == 0
 	defaultNetworksWarned := len(defaultPolicy.networks) > 0 && len(defaultPolicy.selectors) == 0
+	warnMixedPolicyEvents(logger, "default", defaultPolicy)
+	defaultMixedWarned := defaultPolicy.eventsAxisGap()
 	merged := make(map[string]compiledPolicy, len(opts.Profiles))
 	for name, policy := range opts.Profiles {
 		compiled, err := compilePolicy(policy.VisibleResourceLabels, policy.NamePatterns, policy.ImagePatterns, policy.Networks)
@@ -421,6 +423,9 @@ func compileVisibilityPolicies(logger *slog.Logger, opts Options) (compiledPolic
 		}
 		if !defaultNetworksWarned {
 			warnNetworksWithoutSelectors(logger, "profile "+name, mergedPolicy)
+		}
+		if !defaultMixedWarned {
+			warnMixedPolicyEvents(logger, "profile "+name, mergedPolicy)
 		}
 		merged[name] = mergedPolicy
 	}
@@ -458,6 +463,29 @@ func warnNetworksWithoutSelectors(logger *slog.Logger, scope string, policy comp
 		"the network axis only applies to containers (/containers/json, /libpod/containers/json, per-container reads, and the "+
 		"containers section of /system/df), so /events and the other list endpoints stay unrestricted. "+
 		"Add a label selector to constrain them",
+		"scope", scope)
+}
+
+// eventsAxisGap reports whether a policy pairs label selectors with a name,
+// image or network axis. GET /events is constrained by the selectors alone (the
+// event stream carries each container's attributes but is not parsed per
+// event), so a container that matches the selectors and fails another axis
+// still appears in the stream.
+func (p *compiledPolicy) eventsAxisGap() bool {
+	return len(p.selectors) > 0 && (p.hasNameOrImagePatterns() || len(p.networks) > 0)
+}
+
+// warnMixedPolicyEvents is the counterpart of the two warnings above for a
+// policy that does have a label selector: the selector does constrain
+// /events, but the other axes do not.
+func warnMixedPolicyEvents(logger *slog.Logger, scope string, policy compiledPolicy) {
+	if logger == nil || !policy.eventsAxisGap() {
+		return
+	}
+	logger.Warn("visibility policy combines visible_resource_labels with name, image or network axes; "+
+		"/events is constrained by the label selectors only, so an event for a container that matches the selectors "+
+		"but fails the name, image or network axis is still delivered, attributes included. "+
+		"Express the whole boundary as label selectors if the event stream must match it",
 		"scope", scope)
 }
 

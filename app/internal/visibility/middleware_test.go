@@ -2946,3 +2946,46 @@ func TestInspectResourceRecordsOnlySuccessfulLookups(t *testing.T) {
 		}
 	})
 }
+
+// TestWarnMixedPolicyEvents covers the policies the other two events warnings
+// stay silent for: a label selector does constrain /events, but a name, image
+// or network axis next to it does not.
+func TestWarnMixedPolicyEvents(t *testing.T) {
+	t.Parallel()
+	const marker = "/events is constrained by the label selectors only"
+	for _, tc := range []struct {
+		name      string
+		opts      Options
+		wantScope []string
+		wantCount int
+	}{
+		{"selector with name pattern", Options{VisibleResourceLabels: []string{"env=prod"}, NamePatterns: []string{"prod-*"}}, []string{"scope=default"}, 1},
+		{"selector with image pattern", Options{VisibleResourceLabels: []string{"env=prod"}, ImagePatterns: []string{"team/*"}}, []string{"scope=default"}, 1},
+		{"selector with network", Options{VisibleResourceLabels: []string{"env=prod"}, Networks: []string{"proxy"}}, []string{"scope=default"}, 1},
+		{"selector only", Options{VisibleResourceLabels: []string{"env=prod"}}, nil, 0},
+		{"patterns only keep their own warning", Options{NamePatterns: []string{"prod-*"}}, nil, 0},
+		{"profiles inherit the default's warning", Options{
+			VisibleResourceLabels: []string{"env=prod"}, NamePatterns: []string{"prod-*"},
+			Profiles: map[string]Policy{"p": {}},
+		}, []string{"scope=default"}, 1},
+		{"profile adds an axis to a selector default", Options{
+			VisibleResourceLabels: []string{"env=prod"},
+			Profiles:              map[string]Policy{"p": {Networks: []string{"edge"}}},
+		}, []string{`scope="profile p"`}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			logger, buf := warnCapturingLogger()
+			_ = middlewareWithDeps(logger, tc.opts, visibilityDeps{})
+			got := buf.String()
+			if n := strings.Count(got, marker); n != tc.wantCount {
+				t.Fatalf("warning fired %d times, want %d; log: %s", n, tc.wantCount, got)
+			}
+			for _, scope := range tc.wantScope {
+				if !strings.Contains(got, scope) {
+					t.Errorf("log output = %q, want %s", got, scope)
+				}
+			}
+		})
+	}
+}
