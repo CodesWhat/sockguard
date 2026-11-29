@@ -58,8 +58,11 @@ path and you need the finalize callback to complete cleanly.
 # (drydock's exec create sets no User field, and sockguard treats an empty
 # User as root, so allow_root_user must be true or the finalize exec is
 # denied before allowed_commands is ever checked)
-# allowed_commands pins exec to the single finalize entrypoint argv, so the
-# root-user allowance is safe: only that exact command can run
+# allowed_users=[""] pins the exec User to unset, so an explicit User (root
+# included) is refused and the finalize command always runs as the container's
+# own configured user
+# allowed_commands pins exec to the single finalize entrypoint argv, so only
+# that exact command can run
 # allowed_env_vars pins exec Env to the six DD_SELF_UPDATE_* names. Without it
 # the argv pin is not enough on its own: NODE_OPTIONS could --require arbitrary
 # code under the pinned node command

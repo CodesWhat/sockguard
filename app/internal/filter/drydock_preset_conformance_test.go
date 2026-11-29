@@ -250,6 +250,13 @@ func TestDrydockPresetConformance(t *testing.T) {
 			// Exact value pinning prevents the finalize callback from becoming
 			// an SSRF primitive even when argv and variable names are valid.
 			presetCase{"finalize-exec-denied-attacker-url", http.MethodPost, "/containers/abc/exec", drydockFinalizeExecCreateBodyWithAttackerURL, false},
+			// allowed_users: [""] pins the exec User to unset. allow_root_user
+			// is true only so the empty User passes, so an explicit User, root
+			// or otherwise, must not ride in on it with the pinned argv.
+			presetCase{"finalize-exec-denied-explicit-root", http.MethodPost, "/containers/abc/exec", drydockFinalizeExecBodyWithUser("root"), false},
+			presetCase{"finalize-exec-denied-explicit-uid-zero", http.MethodPost, "/containers/abc/exec", drydockFinalizeExecBodyWithUser("0:0"), false},
+			presetCase{"finalize-exec-denied-explicit-nonroot", http.MethodPost, "/containers/abc/exec", drydockFinalizeExecBodyWithUser("node"), false},
+			presetCase{"finalize-exec-allowed-empty-user", http.MethodPost, "/containers/abc/exec", drydockFinalizeExecBodyWithUser(""), true},
 			// The exec inspect rule is present (start needs a daemon, so not asserted).
 			presetCase{"exec-inspect", http.MethodGet, "/exec/abc/json", "", true},
 		)
@@ -257,6 +264,12 @@ func TestDrydockPresetConformance(t *testing.T) {
 			fireDrydockCase(t, handler, c)
 		}
 	})
+}
+
+// drydockFinalizeExecBodyWithUser is the pinned finalize argv with an explicit
+// User field, as a client other than drydock's helper could send it.
+func drydockFinalizeExecBodyWithUser(user string) string {
+	return `{"User":"` + user + `","Cmd":["node","dist/triggers/providers/docker/self-update-finalize-entrypoint.js"]}`
 }
 
 // TestDrydockPresetNetworkConnectAllowEndpointConfigEscapeHatch proves the
