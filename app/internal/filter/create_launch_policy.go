@@ -43,6 +43,39 @@ func (p createLaunchPolicy) denyReason(command, entrypoint, env []string, subjec
 	return ""
 }
 
+// commandRestricted reports whether the profile pins what a workload may run,
+// which is the condition under which a caller-defined health-check command has
+// to be held to the same policy as the primary process.
+func (p createLaunchPolicy) commandRestricted() bool {
+	return len(p.commands.allowedCommands) > 0 || len(p.entrypoints.allowedCommands) > 0
+}
+
+// healthcheckDenyReason holds a caller-supplied health-check test to the
+// command policy. A health check is a second process the daemon starts inside
+// the workload on a timer, so a profile that pins command and entrypoint must
+// pin it too. Only three shapes pass: an absent or empty test (the image's own
+// check, if any), the exact one-element "NONE" that disables the check, and
+// the exec form "CMD" whose argv matches an allowed_commands entry. The shell
+// form "CMD-SHELL" and any other first element are refused, because the string
+// is interpreted by a shell the policy cannot model and an unknown prefix is
+// run as the command by some engines.
+func (p createLaunchPolicy) healthcheckDenyReason(test []string, subject, field string) string {
+	if !p.commandRestricted() || len(test) == 0 {
+		return ""
+	}
+	if len(test) == 1 && test[0] == "NONE" {
+		return ""
+	}
+	if test[0] == "CMD" {
+		for _, allowed := range p.commands.allowedCommands {
+			if allowed.matches(test[1:]) {
+				return ""
+			}
+		}
+	}
+	return subject + " denied: " + field + " command must be explicitly allowlisted in allowed_commands (exec form only)"
+}
+
 func (p createLaunchPolicy) envRestricted() bool {
 	return len(p.commands.allowedEnvVars) > 0 || len(p.commands.deniedEnvVars) > 0 || len(p.commands.allowedEnvValues) > 0
 }
@@ -60,5 +93,18 @@ func (p createLaunchPolicy) denyLibpodReason(req libpodContainerCreateRequest) s
 	for name, value := range req.Env {
 		env = append(env, name+"="+value)
 	}
-	return p.denyReason(req.Command, req.Entrypoint, env, "libpod container create")
+	if reason := p.denyReason(req.Command, req.Entrypoint, env, "libpod container create"); reason != "" {
+		return reason
+	}
+	if req.HealthConfig != nil {
+		if reason := p.healthcheckDenyReason(req.HealthConfig.Test, "libpod container create", "healthconfig"); reason != "" {
+			return reason
+		}
+	}
+	if req.StartupHealthConfig != nil {
+		if reason := p.healthcheckDenyReason(req.StartupHealthConfig.Test, "libpod container create", "startupHealthConfig"); reason != "" {
+			return reason
+		}
+	}
+	return ""
 }

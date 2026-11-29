@@ -1413,6 +1413,12 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 		return reason, nil
 	}
 
+	if createReq.Healthcheck != nil {
+		if reason := p.launch.healthcheckDenyReason(createReq.Healthcheck.Test, "container create", "Healthcheck"); reason != "" {
+			return reason, nil
+		}
+	}
+
 	if reason := p.allowedImages.denyReason(createReq.Image, "container create"); reason != "" {
 		return reason, nil
 	}
