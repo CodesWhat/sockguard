@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
 // maxContainerStartBodyBytes bounds the read that decides whether a start
@@ -54,9 +56,44 @@ func matchesContainerStartInspection(normalizedPath string) bool {
 
 const containerStartBodyDeniedReason = "container start denied: a request body longer than 7 bytes or of unknown length is not allowed (Docker applies a HostConfig sent with start on older API versions)"
 
+const containerStartCheckpointDeniedReason = "container start denied: restoring from a checkpoint (checkpoint, checkpoint-dir) is not allowed"
+
+// containerStartCheckpointQuery reports whether a start request selects a
+// checkpoint to restore from.
+//
+// An experimental daemon reads `checkpoint` and `checkpoint-dir` off the start
+// query, joins them into a path on the daemon host and looks there, so a caller
+// picks which host path is probed and reads what the daemon says about it back
+// out of the error. Nothing else in the request names that path and no policy
+// here governs it, which is why the selectors are refused outright instead of
+// narrowed: a start that restores state is a different operation from the
+// plain start this route is admitted as. It has to run before the empty-body
+// early return in inspect, because a start that restores carries no body.
+//
+// The daemon reads the query with net/http's case-sensitive Form, but the key
+// is matched case-insensitively here and every value is checked, so no
+// spelling the daemon or a later parser might fold together gets past. An empty
+// value selects nothing and is let through.
+func containerStartCheckpointQuery(r *http.Request) bool {
+	for key, values := range logging.RequestQuery(r) {
+		if !strings.EqualFold(key, "checkpoint") && !strings.EqualFold(key, "checkpoint-dir") {
+			continue
+		}
+		for _, value := range values {
+			if value != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (p containerStartPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
 	if r == nil || r.Method != http.MethodPost || !isContainerStartPath(normalizedPath) {
 		return "", nil
+	}
+	if containerStartCheckpointQuery(r) {
+		return containerStartCheckpointDeniedReason, nil
 	}
 	if r.Body == nil || r.Body == http.NoBody {
 		return "", nil
