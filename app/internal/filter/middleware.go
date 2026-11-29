@@ -148,6 +148,14 @@ type Options struct {
 	// because mutation config is not part of PolicyConfig/per-profile
 	// overrides (v1 has a single mutation authority).
 	Mutation MutationOptions
+	// ExecSessions, when non-nil, turns on the exec session registry: exec
+	// start and resize are refused for a session this proxy did not admit
+	// under the same client profile. It is global, shared by the default policy
+	// and every profile, because the point is to tell profiles apart. Nil
+	// (the default) leaves exec start and resize unchanged. The caller owns
+	// recording sessions, by running ExecSessionRegistry.ModifyResponse on
+	// the upstream responses.
+	ExecSessions *ExecSessionRegistry
 }
 
 // Policy defines a named request policy profile that can override the global
@@ -253,9 +261,11 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 	// profile: mutation config is global, not per-profile (see
 	// Options.Mutation's doc comment).
 	mutationEng := newMutationEngine(opts.Mutation)
+	opts.Exec.sessions = opts.ExecSessions
 	defaultPolicy := compileRuntimePolicy(rules, opts.PolicyConfig, mutationEng)
 	profilePolicies := make(map[string]runtimePolicy, len(opts.Profiles))
 	for name, profile := range opts.Profiles {
+		profile.Exec.sessions = opts.ExecSessions
 		profilePolicies[name] = compileRuntimePolicy(profile.Rules, profile.PolicyConfig, mutationEng)
 	}
 
@@ -645,7 +655,8 @@ func matchesExecInspection(normalizedPath string) bool {
 	// Covers both the Docker-compat and libpod exec families — see the
 	// shared execPolicy/ExecOptions doc comments (#148 design doc C3).
 	return isExecCreatePath(normalizedPath) || isExecStartPath(normalizedPath) ||
-		isLibpodExecCreatePath(normalizedPath) || isLibpodExecStartPath(normalizedPath)
+		isLibpodExecCreatePath(normalizedPath) || isLibpodExecStartPath(normalizedPath) ||
+		isExecResizePath(normalizedPath)
 }
 
 func matchesImagePullInspection(normalizedPath string) bool {

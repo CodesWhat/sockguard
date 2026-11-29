@@ -673,6 +673,12 @@ type serveRuntime struct {
 	// scoped like the metrics registry: otlp.* is reload-immutable, so every
 	// reloaded chain shares the one exporter.
 	otlp *otlp.Exporter
+	// execSessions is the opt-in registry of exec sessions this process
+	// admitted (nil unless exec_sessions.enabled). Process-scoped like the
+	// exporter: exec_sessions.* is reload-immutable, and the registry has to
+	// outlive the chain rebuilds a hot reload does, or every reload would
+	// orphan the sessions clients still hold.
+	execSessions *filter.ExecSessionRegistry
 }
 
 func newServeRuntime(cfg *config.Config, logger *slog.Logger, deps *serveDeps) (*serveRuntime, error) {
@@ -680,6 +686,7 @@ func newServeRuntime(cfg *config.Config, logger *slog.Logger, deps *serveDeps) (
 	if cfg.Metrics.Enabled {
 		runtime.metrics = metrics.NewRegistry()
 	}
+	runtime.execSessions = newExecSessionRegistry(cfg)
 	if cfg.OTLP.Enabled {
 		exporter, err := newOTLPExporter(cfg.OTLP)
 		if err != nil {
@@ -708,6 +715,22 @@ func newServeRuntime(cfg *config.Config, logger *slog.Logger, deps *serveDeps) (
 		runtime.readiness = health.NewReadinessMonitorWithRoundTripper(label, resolver, deps.now(), logger, timeout)
 	}
 	return runtime, nil
+}
+
+// newExecSessionRegistry builds the exec session registry from
+// exec_sessions.*, or returns nil when the feature is off. The TTL was
+// validated at config load; a value that no longer parses falls back to the
+// package default rather than disabling the control.
+func newExecSessionRegistry(cfg *config.Config) *filter.ExecSessionRegistry {
+	if !cfg.ExecSessions.Enabled {
+		return nil
+	}
+	ttl, _ := time.ParseDuration(cfg.ExecSessions.TTL)
+	return filter.NewExecSessionRegistry(filter.ExecSessionRegistryOptions{
+		TTL:            ttl,
+		MaxEntries:     cfg.ExecSessions.MaxEntries,
+		ResolveProfile: clientacl.RequestProfile,
+	})
 }
 
 // startResolver launches the resolver's background health/failover probe loop.
@@ -869,14 +892,30 @@ func attachRuntimeInspectors(cfg *config.Config, res *upstream.Resolver, policy 
 }
 
 func newServeUpstreamHandler(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, runtime *serveRuntime) http.Handler {
+	hook := serveResponseHook{filter: serveResponseFilter(cfg), sessions: runtime.execSessions}
 	rp := proxy.NewWithTransport(upstreamResolverFor(res, cfg), logger, proxy.Options{
-		ModifyResponse: serveResponseFilter(cfg).ModifyResponse,
+		ModifyResponse: hook.ModifyResponse,
 	})
 	// Bound finite upstream requests with a total deadline when configured.
 	// Wrapping the proxy itself (rather than adding a chain layer) keeps the
 	// deadline off the hijack path: HijackHandler short-circuits before this
 	// handler runs.
 	return withUpstreamRequestTimeout(cfg, runtime, rp)
+}
+
+// serveResponseHook is the proxy's response hook: the exec session recorder
+// ahead of the response filter. The recorder runs first so it reads the
+// daemon's exec-create body before any redaction. A nil sessions registry (the
+// default) makes the recorder a no-op, and it never fails a response.
+type serveResponseHook struct {
+	filter   *responsefilter.Filter
+	sessions *filter.ExecSessionRegistry
+}
+
+func (h serveResponseHook) ModifyResponse(resp *http.Response) error {
+	// The recorder never fails a response, so its error is dropped.
+	_ = h.sessions.ModifyResponse(resp)
+	return h.filter.ModifyResponse(resp)
 }
 
 func withUpstreamRequestTimeout(cfg *config.Config, runtime *serveRuntime, next http.Handler) http.Handler {
@@ -951,7 +990,7 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 		namedServeHandlerLayer("withResourceLimitGuard", withResourceLimitGuard(cfg, resolver, logger, clientProfiles)),
 		namedServeHandlerLayer("withOwnership", withOwnership(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime), runtime.ownerNameLocks)),
 		namedServeHandlerLayer("withVisibility", withVisibility(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime))),
-		namedServeHandlerLayer("withFilter", withFilter(cfg, resolver, logger, rules, clientProfiles, runtimeUpstreamFlavor(runtime), runtimeCgroupV1Func(runtime), runtimeUpstreamCapabilities(runtime).ProbedDocker)),
+		namedServeHandlerLayer("withFilter", withFilterExecSessions(cfg, resolver, logger, rules, clientProfiles, runtimeUpstreamFlavor(runtime), runtimeCgroupV1Func(runtime), runtimeUpstreamCapabilities(runtime).ProbedDocker, runtime.execSessions)),
 		// withFormBodyGuard is appended right AFTER withFilter so it executes
 		// immediately BEFORE it. Every layer above reads request parameters
 		// from the URL query, and both engines also read them from a form
@@ -1353,9 +1392,16 @@ func withVisibility(cfg *config.Config, res *upstream.Resolver, logger *slog.Log
 }
 
 func withFilter(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, rules []*filter.CompiledRule, clientProfiles map[string]filter.Policy, flavor upstreamflavor.Flavor, upstreamCgroupV1 func() bool, probedDocker bool) func(http.Handler) http.Handler {
+	return withFilterExecSessions(cfg, res, logger, rules, clientProfiles, flavor, upstreamCgroupV1, probedDocker, nil)
+}
+
+// withFilterExecSessions is withFilter plus the process-scoped exec session
+// registry (nil leaves exec start and resize as they were).
+func withFilterExecSessions(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, rules []*filter.CompiledRule, clientProfiles map[string]filter.Policy, flavor upstreamflavor.Flavor, upstreamCgroupV1 func() bool, probedDocker bool, execSessions *filter.ExecSessionRegistry) func(http.Handler) http.Handler {
 	warnIfBodyBlindWritesEnabled(cfg, logger)
 	warnIfReadExfiltrationEnabled(cfg, rules, clientProfiles, logger)
 	opts := serveFilterOptions(cfg, res, clientProfiles)
+	opts.ExecSessions = execSessions
 	opts.Build.PodmanUpstream = flavor == upstreamflavor.Podman
 	opts.ImagePull.PodmanUpstream = flavor == upstreamflavor.Podman
 	opts.ImagePush.PodmanUpstream = flavor == upstreamflavor.Podman

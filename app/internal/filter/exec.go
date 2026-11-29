@@ -116,6 +116,11 @@ type ExecOptions struct {
 	// do (#148 design doc decision C3) — see isLibpodExecCreatePath's
 	// call site in inspect below.
 	InspectStartLibpod ExecInspectFunc
+
+	// sessions is the opt-in registry of exec sessions this proxy admitted.
+	// MiddlewareWithOptions fills it from Options.ExecSessions so every
+	// profile shares one registry. Nil leaves start and resize as they were.
+	sessions *ExecSessionRegistry
 }
 
 type execPolicy struct {
@@ -131,6 +136,7 @@ type execPolicy struct {
 	inspectStart       ExecInspectFunc
 	inspectStartLibpod ExecInspectFunc
 	inspectTarget      ExecTargetInspectFunc
+	sessions           *ExecSessionRegistry
 }
 
 // execCommandMatcher is a compiled allowlist entry: one anchored regex per
@@ -212,6 +218,7 @@ func newExecPolicy(opts ExecOptions) execPolicy {
 		inspectStart:       opts.InspectStart,
 		inspectStartLibpod: opts.InspectStartLibpod,
 		inspectTarget:      opts.InspectTarget,
+		sessions:           opts.sessions,
 	}
 }
 
@@ -289,7 +296,16 @@ func (p execPolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPath
 		}
 		return p.inspectCreate(logger, r)
 	case isExecStartPath(normalizedPath) || isLibpodExecStartPath(normalizedPath):
+		// The registry check comes first: a session this proxy never admitted
+		// is refused before any upstream lookup is spent on it.
+		if err := p.sessionDenyError(r, normalizedPath); err != nil {
+			return "", err
+		}
 		return p.inspectExisting(r.Context(), normalizedPath)
+	case isExecResizePath(normalizedPath):
+		// Resize carries no command, user or env, so the registry is its only
+		// gate. With the registry off it is not inspected at all.
+		return "", p.sessionDenyError(r, normalizedPath)
 	default:
 		return "", nil
 	}
@@ -533,19 +549,11 @@ func isExecStartPath(normalizedPath string) bool {
 // (see ExecOptions.InspectStartLibpod's doc comment), so the caller needs to
 // know which one to use.
 func execStartIdentifier(normalizedPath string) (id string, isLibpod bool, ok bool) {
-	prefix := "/exec/"
-	if strings.HasPrefix(normalizedPath, libpodPathPrefix+"exec/") {
-		prefix = libpodPathPrefix + "exec/"
-		isLibpod = true
-	} else if !strings.HasPrefix(normalizedPath, prefix) {
+	id, ok = execActionIdentifier(normalizedPath, "start")
+	if !ok {
 		return "", false, false
 	}
-	rest := strings.TrimPrefix(normalizedPath, prefix)
-	id, tail, cut := strings.Cut(rest, "/")
-	if !cut || id == "" || tail != "start" {
-		return "", false, false
-	}
-	return id, isLibpod, true
+	return id, strings.HasPrefix(normalizedPath, libpodPathPrefix+"exec/"), true
 }
 
 // NewDockerExecInspector returns an exec inspector backed by the Docker unix

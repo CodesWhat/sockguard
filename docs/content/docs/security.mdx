@@ -1172,6 +1172,27 @@ there is no later point at which the environment could change. Once an exec
 is created with an allowed `Env`, that environment is fixed for the life of
 the exec instance.
 
+That reasoning holds only for a session created through this proxy under the
+same policy. A client that can start an exec it did not create through Sockguard
+(one made earlier under a looser profile, by another path to the daemon, or by
+another client) gets whatever `Env` and `WorkingDir` that exec was created with,
+and the start-time re-check cannot see either. Set `exec_sessions.enabled: true`
+to close that: Sockguard then records the exec ID and the client profile of each
+successful create it forwards, and refuses `POST /exec/*/start` and
+`POST /exec/*/resize` (and the `/libpod/exec/*` spellings) with reason code
+`exec_session_not_admitted` for an ID it does not hold under the calling
+profile. An unknown ID and another profile's ID are refused identically.
+
+The registry is in memory, bounded by `exec_sessions.max_entries` with
+least-recently-used eviction, and expires idle sessions after
+`exec_sessions.ttl`. So it is per process: sessions created before a restart, or
+through another Sockguard instance in front of the same daemon, are unknown and
+refused, and a client that held such a session has to create it again. That is
+the tradeoff of the opt-in, and the default is off. A client with create access
+can fill the registry and push other clients' idle sessions out early; the
+refusal is a clean `403`, never a start. See
+[Configuration](/configuration#yaml-config-recommended) for the settings.
+
 **Hijacked-stream redaction limits.** Sockguard's response filter, including
 the `response.redact_container_env`, `response.redact_mount_paths`,
 `response.redact_network_topology`, `response.redact_host_topology`, and

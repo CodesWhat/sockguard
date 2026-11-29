@@ -43,6 +43,7 @@ var ImmutableFields = []string{
 	"health",
 	"metrics",
 	"otlp",
+	"exec_sessions",
 	"admin",
 	"policy_bundle.enabled",
 	"policy_bundle.allowed_signing_keys",
@@ -115,6 +116,9 @@ func ImmutableDiff(oldCfg, newCfg *config.Config) []string {
 	}
 	if !reflect.DeepEqual(oldCfg.OTLP, newCfg.OTLP) {
 		changed = append(changed, "otlp")
+	}
+	if !reflect.DeepEqual(oldCfg.ExecSessions, newCfg.ExecSessions) {
+		changed = append(changed, "exec_sessions")
 	}
 	if !reflect.DeepEqual(oldCfg.Admin, newCfg.Admin) {
 		changed = append(changed, "admin")
