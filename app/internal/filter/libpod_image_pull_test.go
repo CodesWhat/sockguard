@@ -45,8 +45,22 @@ func TestLibpodImagePullInspect(t *testing.T) {
 			rawQuery: "reference=ghcr.io/acme/app:v1.2.3",
 		},
 		{
-			name:     "allows a Docker Hub official image when allow_official is set",
+			// Podman resolves a short name through registries.conf, which
+			// sockguard cannot read, so allow_official cannot vouch for it.
+			name:        "denies an unqualified name even when allow_official is set",
+			opts:        ImagePullOptions{AllowOfficial: true},
+			rawQuery:    "reference=busybox:latest",
+			wantDeny:    true,
+			wantReasonC: "unqualified",
+		},
+		{
+			name:     "allows a qualified Docker Hub official image when allow_official is set",
 			opts:     ImagePullOptions{AllowOfficial: true},
+			rawQuery: "reference=docker.io/library/busybox:latest",
+		},
+		{
+			name:     "allows an unqualified name when every registry is allowed",
+			opts:     ImagePullOptions{AllowAllRegistries: true},
 			rawQuery: "reference=busybox:latest",
 		},
 		{
