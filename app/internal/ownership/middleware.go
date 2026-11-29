@@ -497,6 +497,13 @@ func middlewareWithPullCheck(
 				if !pinOwnedContainer(logger, w, r, normPath) {
 					return
 				}
+				// Native batch removal binds ID-prefix members to the full
+				// inspected ID. Names stay as sent, since an ID spelling
+				// would fail on a multi-tag image where a tag only untags;
+				// the keyed locks hold them still instead.
+				if !pinImageBatchRemoval(logger, w, r, normPath) {
+					return
+				}
 				// Warn and audit rollouts forward what enforce would refuse, so
 				// they do not untag either.
 				if pull, libpod := isImagePullDestinations(refsImageDestinations(refs)); pull && post != nil && !logging.MetaForRequest(w, r).AllowsPassThrough() {

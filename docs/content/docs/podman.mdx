@@ -826,7 +826,11 @@ same way they cover Docker-compat:
   `References`, `Images`, and Unicode-equivalent spellings; Sockguard combines
   every spelling in arrival order before checking, deduplicates exact decoded
   identifiers for lookup, and refuses more than 256 selected values before
-  deduplication. Native batch removal also requires `noprune=true`;
+  deduplication. Native batch removal pins ID-prefix members to the full
+  inspected ID and holds the name locks for tag members instead of rewriting
+  them, so an untag stays an untag; see
+  [Owner Label Isolation](/security#layer-6-owner-label-isolation). Native
+  batch removal also requires `noprune=true`;
   `force=true` and `lookupManifest=true` are refused because they can act on
   containers, parent images, or a manifest object outside the named-image
   preflight. Different case spellings and repetitions are evaluated
