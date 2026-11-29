@@ -433,7 +433,24 @@ func evaluateLabelACL(req labelACLRequest) {
 
 	action, _, _ := filter.Evaluate(rules, r)
 	if action == filter.ActionAllow {
-		next.ServeHTTP(w, r)
+		// The request is inside the caller's own grants. A create or update
+		// that carries ACL labels must not widen them for the new workload.
+		message, inspectErr := delegationDenial(w, r, client.Labels, compiled.labelPrefix)
+		if message == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if inspectErr != nil {
+			logger.WarnContext(r.Context(), "client label ACL delegation check could not inspect the request body",
+				"error", inspectErr, "client_ip", clientIP.String(), "client_container", clientName(client))
+		}
+		if logging.MetaForRequest(w, r).AllowsPassThrough() {
+			logging.SetWouldDenyWithCode(w, r, reasonCodeClientLabelACLDelegationDenied, message, filter.NormalizePath)
+			next.ServeHTTP(w, r)
+			return
+		}
+		logging.SetDeniedWithCode(w, r, reasonCodeClientLabelACLDelegationDenied, message, filter.NormalizePath)
+		_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: message})
 		return
 	}
 
@@ -1024,37 +1041,12 @@ func compileContainerLabelRulesWith(
 		}
 		hasACLLabels = true
 
-		method, ok := labelMethod(key, labelPrefix)
-		if !ok {
-			return nil, true, fmt.Errorf("unsupported client ACL label %q", key)
-		}
-
-		value := labels[key]
-		patterns := splitLabelPatterns(value)
-		if len(patterns) == 0 {
-			return nil, true, fmt.Errorf("empty client ACL label %q", key)
+		method, patterns, err := parseLabelGrant(key, labels[key], labelPrefix)
+		if err != nil {
+			return nil, true, err
 		}
 
 		for _, pattern := range patterns {
-			// A label path has to be rooted for the same reason a configured
-			// match.path does, plus one more: labels never pass through
-			// config.Validate, so this is the only place the shape is checked.
-			// It matters most for the deep wildcards. A rootless single-star
-			// pattern like "containers/*" now simply matches nothing, but "**"
-			// compiles to "^(?s:.*)$" and "*/**" to "^[^/]*(/(?s:.*))?$", both
-			// of which match straight across the leading slash. A label reading
-			// `com.sockguard.allow.get=**` would therefore grant every GET the
-			// global policy allows instead of the one relative path its author
-			// appears to have written, which defeats the per-client boundary
-			// the label exists to draw. Refusing is fail-closed: the caller
-			// logs this and answers 502 without reaching the proxy, exactly as
-			// it does for a pattern that fails to compile.
-			if !strings.HasPrefix(pattern, "/") {
-				return nil, true, fmt.Errorf(
-					"client ACL label %q path %q must start with '/': sockguard matches labels against the rooted request path, so write it as %q",
-					key, pattern, "/"+pattern)
-			}
-
 			rule, err := compileRule(filter.Rule{
 				Methods: []string{method},
 				Pattern: pattern,
@@ -1070,6 +1062,44 @@ func compileContainerLabelRulesWith(
 	}
 
 	return rules, hasACLLabels, nil
+}
+
+// parseLabelGrant validates one ACL label and returns the HTTP method its key
+// names and the glob patterns its value lists. It is the single definition of
+// a well-formed grant: the rule compiler and the delegation check both go
+// through it, so a label one accepts is a label the other accepts.
+func parseLabelGrant(key, value, labelPrefix string) (string, []string, error) {
+	method, ok := labelMethod(key, labelPrefix)
+	if !ok {
+		return "", nil, fmt.Errorf("unsupported client ACL label %q", key)
+	}
+
+	patterns := splitLabelPatterns(value)
+	if len(patterns) == 0 {
+		return "", nil, fmt.Errorf("empty client ACL label %q", key)
+	}
+
+	for _, pattern := range patterns {
+		// A label path has to be rooted for the same reason a configured
+		// match.path does, plus one more: labels never pass through
+		// config.Validate, so this is the only place the shape is checked.
+		// It matters most for the deep wildcards. A rootless single-star
+		// pattern like "containers/*" now simply matches nothing, but "**"
+		// compiles to "^(?s:.*)$" and "*/**" to "^[^/]*(/(?s:.*))?$", both
+		// of which match straight across the leading slash. A label reading
+		// `com.sockguard.allow.get=**` would therefore grant every GET the
+		// global policy allows instead of the one relative path its author
+		// appears to have written, which defeats the per-client boundary
+		// the label exists to draw. Refusing is fail-closed: the caller
+		// logs this and answers 502 without reaching the proxy, exactly as
+		// it does for a pattern that fails to compile.
+		if !strings.HasPrefix(pattern, "/") {
+			return "", nil, fmt.Errorf(
+				"client ACL label %q path %q must start with '/': sockguard matches labels against the rooted request path, so write it as %q",
+				key, pattern, "/"+pattern)
+		}
+	}
+	return method, patterns, nil
 }
 
 func labelMethod(key, labelPrefix string) (string, bool) {
