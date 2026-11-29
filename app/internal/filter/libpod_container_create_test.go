@@ -1495,3 +1495,48 @@ func TestLibpodContainerCreateInlineTmpfsVolumeOptions(t *testing.T) {
 		})
 	}
 }
+
+// TestLibpodImageTrustEnforceRefusesSecondaryImageSources proves that the
+// image volumes and image mounts of a native create, each a second image the
+// verifier never sees, are refused under enforce, before the primary image is
+// verified. warn mode and mode off make no such promise and pass.
+func TestLibpodImageTrustEnforceRefusesSecondaryImageSources(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		mode       imagetrust.Mode
+		fields     string
+		wantReason string
+	}{
+		{"image volume", imagetrust.ModeEnforce, `"image_volumes":[{"source":"registry.example.com/base:latest","destination":"/base"}]`, "libpod container create denied: image volumes are not covered by image trust verification"},
+		{"image mount", imagetrust.ModeEnforce, `"mounts":[{"type":"image","source":"registry.example.com/base:latest","destination":"/base"}]`, `libpod container create denied: image mount source "registry.example.com/base:latest" is not covered by image trust verification`},
+		{"image mount, other letter case", imagetrust.ModeEnforce, `"mounts":[{"type":"IMAGE","source":"registry.example.com/base:latest","destination":"/base"}]`, `libpod container create denied: image mount source "registry.example.com/base:latest" is not covered by image trust verification`},
+		{"no secondary image", imagetrust.ModeEnforce, `"mounts":[{"type":"tmpfs","destination":"/t","options":["noexec","nosuid","nodev"]}]`, ""},
+		{"warn mode", imagetrust.ModeWarn, `"image_volumes":[{"source":"registry.example.com/base:latest","destination":"/base"}]`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mv := &mockImageVerifier{}
+			policy := libpodContainerCreatePolicy{
+				allowSystemdMode:            true,
+				allowTmpfsPrivilegedOptions: true,
+				imageTrustVerifier:          mv,
+				imageTrustRegistry:          allowAllRegistryPolicy(),
+				imageFetcher:                oneCandidateFetcher(),
+				imageTrustCfg:               imagetrust.Config{Mode: tc.mode},
+			}
+			body := `{"image":"registry.example.com/myapp:v1","systemd":"false",` + tc.fields + `}`
+			reason := inspectLibpod(t, policy, []byte(body))
+			if tc.wantReason != "" {
+				if reason != tc.wantReason {
+					t.Fatalf("reason = %q, want %q", reason, tc.wantReason)
+				}
+				if mv.lastCalled != "" {
+					t.Fatalf("verifier called for %q before the secondary image was refused", mv.lastCalled)
+				}
+				return
+			}
+			if strings.Contains(reason, "not covered by image trust") {
+				t.Fatalf("reason = %q, want no image-trust coverage denial", reason)
+			}
+		})
+	}
+}
