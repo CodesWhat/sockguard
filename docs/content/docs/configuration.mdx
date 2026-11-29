@@ -1867,6 +1867,17 @@ Classic build `buildargs` cannot contain `BUILDKIT_SYNTAX` while
 be constrained by scanning the submitted Dockerfile. This applies to both Docker
 and Podman build routes.
 
+The `RUN` gate reads the Dockerfile text the client submits, including its own
+`ONBUILD RUN` lines. It does not resolve the base image: an `ONBUILD` trigger
+stored in a `FROM` image's config is added by the builder when that image is
+built on, and Sockguard never reads image configs for build admission. With
+`allow_run_instructions: false`, a base image that carries an `ONBUILD RUN`
+trigger can still execute it inside the builder. The execution is confined to
+the builder's workload, the same place `RUN` would have run. Control it by
+choosing the base images: build with `pull` off, pull reviewed images first
+through the checked `POST /images/create`, and pin them by digest, since a tag
+does not say what triggers an image carries.
+
 ### Podman RUN build controls
 
 **v2.4:** on a Podman upstream, when `request_body.build.allow_run_instructions` is true,
