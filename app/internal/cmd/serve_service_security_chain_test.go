@@ -45,7 +45,7 @@ func (d *serviceChainDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		doc := map[string]any{"ID": "web", "Version": map[string]int{"Index": 1}, "Spec": map[string]any{}}
 		if d.previousTarget != "" {
 			doc["PreviousSpec"] = map[string]any{"TaskTemplate": map[string]any{
-				"ContainerSpec": map[string]string{"Image": "example.invalid/app:1"},
+				"ContainerSpec": map[string]string{"Image": "alpine:3"},
 				"Networks":      []map[string]string{{"Target": d.previousTarget}},
 			}}
 		}

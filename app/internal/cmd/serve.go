@@ -839,6 +839,9 @@ func attachRuntimeInspectors(cfg *config.Config, res *upstream.Resolver, policy 
 	// path above, even though both are checked against the SAME execPolicy
 	// (#148 design doc decision C3) — see ExecOptions.InspectStartLibpod.
 	policy.Exec.InspectStartLibpod = filter.NewLibpodExecInspectorWithRoundTripper(upstreamResolverFor(res, cfg))
+	// A node update replaces the whole label map, so the node policy reads
+	// the labels the node holds before judging the map that replaces them.
+	policy.Node.InspectNode = filter.NewDockerNodeInspectorWithRoundTripper(upstreamResolverFor(res, cfg))
 	// insecure_allow_body_blind_writes is a global, not-per-profile setting
 	// (validateBodyBlindWriteRulesForPolicy in rules.go says as much), so it
 	// is wired here rather than through RequestBodyConfig.ToFilterOptions —
