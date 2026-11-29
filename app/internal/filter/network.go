@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -238,8 +239,16 @@ func (p networkPolicy) inspectCreate(logger *slog.Logger, r *http.Request, body 
 	if !p.allowDriverOptions && len(req.Options) > 0 {
 		return "network create denied: driver options are not allowed", nil
 	}
-	if req.EnableIPv4 != nil && !*req.EnableIPv4 && !p.allowDisableIPv4 {
-		return "network create denied: disabling IPv4 (EnableIPv4: false) is not allowed", nil
+	if !p.allowDisableIPv4 {
+		if req.EnableIPv4 != nil && !*req.EnableIPv4 {
+			return "network create denied: disabling IPv4 (EnableIPv4: false) is not allowed", nil
+		}
+		// An unset EnableIPv4 falls back to this driver option in dockerd
+		// (daemon.createNetwork), so allow_driver_options can't be a way
+		// around allow_disable_ipv4.
+		if req.EnableIPv4 == nil && networkOptionDisablesIPv4(req.Options) {
+			return "network create denied: disabling IPv4 (" + networkEnableIPv4Option + ") is not allowed", nil
+		}
 	}
 
 	return "", nil
@@ -444,6 +453,10 @@ func isNetworkActionPathUnder(prefix string, normalizedPath string, action strin
 	return ok && networkID != "" && tail == action
 }
 
+// networkEnableIPv4Option is netlabel.EnableIPv4. dockerd reads it from the
+// driver options when the request carries no EnableIPv4 field.
+const networkEnableIPv4Option = "com.docker.network.enable_ipv4"
+
 // localScopeNetworkDrivers are the built-in drivers that create host-local
 // networks. dockerd looks drivers up by exact name, so "Bridge" is a plugin
 // lookup, not the bridge driver, and stays out of this set. Anything else is
@@ -456,6 +469,23 @@ var localScopeNetworkDrivers = map[string]bool{
 	"macvlan": true,
 	"none":    true,
 	"null":    true,
+}
+
+// networkOptionDisablesIPv4 reports whether the driver options turn IPv4 off
+// the way dockerd would read them: the value goes through strconv.ParseBool,
+// and one that doesn't parse is refused by the daemon, so it is treated as a
+// disable here rather than guessed at.
+func networkOptionDisablesIPv4(options map[string]any) bool {
+	raw, ok := options[networkEnableIPv4Option]
+	if !ok {
+		return false
+	}
+	value, isString := raw.(string)
+	if !isString {
+		return true
+	}
+	enabled, err := strconv.ParseBool(value)
+	return err != nil || !enabled
 }
 
 func isBuiltinNetworkDriver(driver string) bool {
