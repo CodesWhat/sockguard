@@ -262,6 +262,16 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, deps visibilityDeps) 
 
 			hasSelectors := len(effectivePolicy.selectors) > 0
 			hasPatterns := effectivePolicy.hasPatternAxes()
+			// A create that names an existing volume or native network is
+			// answered with that resource, so it reads like an inspect and
+			// gets the same label check first.
+			if r.Method == http.MethodPost && hasSelectors {
+				createPath := normalizedPathForRequest(w, r)
+				if kind, ok := createPreflightKind(createPath); ok {
+					handleVisibilityCreatePreflight(logger, next, w, r, deps, &effectivePolicy, createPath, kind)
+					return
+				}
+			}
 			if (!hasSelectors && !hasPatterns) || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 				next.ServeHTTP(w, r)
 				return
