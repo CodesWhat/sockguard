@@ -96,6 +96,7 @@ func validateBasic(cfg *Config, mode validateMode) []string {
 	errs = append(errs, validateResponse(cfg)...)
 	errs = append(errs, validateHealthMetrics(cfg)...)
 	errs = append(errs, validateOTLP(cfg, mode)...)
+	errs = append(errs, validateExecSessions(cfg.ExecSessions)...)
 	if cfg.Admin.Enabled {
 		errs = append(errs, validateAdmin(cfg, mode)...)
 	}
@@ -2804,6 +2805,26 @@ func validateCreateLaunchConfig(prefix string, commands, entrypoints [][]string,
 		if !validExecEnvValue(entry) {
 			errs = append(errs, fmt.Sprintf("%s.allowed_env_values entry %d must be NAME=VALUE", prefix, i+1))
 		}
+	}
+	return errs
+}
+
+// maxExecSessionEntries caps exec_sessions.max_entries so a typo cannot ask
+// for an unbounded registry.
+const maxExecSessionEntries = 1_000_000
+
+// validateExecSessions checks the exec_sessions.* block. A disabled block is
+// not validated beyond its types.
+func validateExecSessions(c ExecSessionsConfig) []string {
+	if !c.Enabled {
+		return nil
+	}
+	var errs []string
+	if d, err := time.ParseDuration(c.TTL); err != nil || d <= 0 {
+		errs = append(errs, fmt.Sprintf("exec_sessions.ttl must be a positive duration, got %q", c.TTL))
+	}
+	if c.MaxEntries < 1 || c.MaxEntries > maxExecSessionEntries {
+		errs = append(errs, fmt.Sprintf("exec_sessions.max_entries must be between 1 and %d, got %d", maxExecSessionEntries, c.MaxEntries))
 	}
 	return errs
 }

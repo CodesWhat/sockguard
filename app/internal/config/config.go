@@ -107,6 +107,7 @@ type Config struct {
 	Health                        HealthConfig       `mapstructure:"health"`
 	Metrics                       MetricsConfig      `mapstructure:"metrics"`
 	OTLP                          OTLPConfig         `mapstructure:"otlp"`
+	ExecSessions                  ExecSessionsConfig `mapstructure:"exec_sessions"`
 	Admin                         AdminConfig        `mapstructure:"admin"`
 	Reload                        ReloadConfig       `mapstructure:"reload"`
 	PolicyBundle                  PolicyBundleConfig `mapstructure:"policy_bundle"`
@@ -1988,6 +1989,25 @@ type OTLPConfig struct {
 	TLS         OTLPTLSConfig `mapstructure:"tls"`
 }
 
+// ExecSessionsConfig configures the opt-in registry of exec sessions this
+// proxy admitted. When enabled, POST /exec/{id}/start and /exec/{id}/resize
+// (and the libpod spellings) are refused for an ID that was not created
+// through this process under the same client profile, which makes the
+// create-time Env and WorkingDir checks binding at start: Docker's exec
+// inspect does not report either. The registry is in memory, so a restart, or a
+// session created through another instance or straight against the daemon,
+// leaves the ID unknown and refused. The whole exec_sessions.* block is
+// reload-immutable.
+type ExecSessionsConfig struct {
+	Enabled bool `mapstructure:"enabled"`
+	// TTL is how long a session stays registered without a successful start or
+	// resize (Go duration). Each admitted use renews it.
+	TTL string `mapstructure:"ttl"`
+	// MaxEntries bounds the registry; when full the least recently used
+	// session is evicted.
+	MaxEntries int `mapstructure:"max_entries"`
+}
+
 // OTLPTLSConfig is the client-side TLS configuration for the OTLP exporter.
 type OTLPTLSConfig struct {
 	// CAFile verifies the collector's certificate. Empty uses the system roots.
@@ -2077,7 +2097,7 @@ func (cfg AdminListenConfig) Configured() bool {
 // on SIGHUP. A reload that mutates any immutable field — listen.*, server.*,
 // upstream.socket, upstream.endpoints, upstream.failover, upstream.flavor,
 // upstream.response_header_timeout,
-// log.*, health.*, metrics.*, otlp.*, admin.* — is rejected; the running config is
+// log.*, health.*, metrics.*, otlp.*, exec_sessions.*, admin.* — is rejected; the running config is
 // preserved and the operator must restart sockguard to pick the new values up.
 // (The endpoint set, failover policy, and flavor are pinned because the
 // long-lived Resolver and engine-specific handler chain are built once at
@@ -2370,6 +2390,11 @@ func Defaults() Config {
 			FlushInterval: "2s",
 			SampleRatio:   1.0,
 			ServiceName:   "sockguard",
+		},
+		ExecSessions: ExecSessionsConfig{
+			Enabled:    false,
+			TTL:        "1h",
+			MaxEntries: 4096,
 		},
 		Admin: AdminConfig{
 			Enabled:           false,
