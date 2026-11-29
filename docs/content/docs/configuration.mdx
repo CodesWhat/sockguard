@@ -1773,6 +1773,8 @@ Every audit event includes an `ownership` object with `enabled`, `owner`, and `l
 
 Audit events intentionally preserve both the proxy-generated canonical `request_id` and any caller-supplied `client_request_id`. Upstream proxy failures rewrite the audit `reason_code` to bounded terminal values such as `upstream_socket_unreachable` or `upstream_response_rejected_by_policy` so the final outcome is explicit even after a request was policy-allowed.
 
+A request whose response was cut off mid-copy, for example when the daemon drops the connection after sending headers, still gets its access log entry and audit event. Both carry `response_interrupted: true`, the policy decision, and the status Sockguard had already sent (`0` if none). The client connection is still aborted as before.
+
 ## Rule Matching
 
 Rules are evaluated in order. **First match wins.** If no rule matches, the request is denied.

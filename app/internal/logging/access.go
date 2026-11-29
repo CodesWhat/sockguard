@@ -614,61 +614,75 @@ func AccessLogMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 			if identity, ok := inbound.FromContext(r.Context()); ok {
 				meta.ListenerName = identity.Name
 			}
-			next.ServeHTTP(rc, r)
+			// Logged from a defer so a request whose handler chain unwinds
+			// instead of returning (a response copy that failed after the
+			// daemon had already acted) still leaves its entry. Declared after
+			// the pool returns above, it runs first, while meta is still live.
+			// It never calls recover: the panic, and the server's abort
+			// semantics, continue.
+			completed := false
+			defer func() {
+				interrupted := !completed
+				latency := time.Since(start)
 
-			latency := time.Since(start)
+				// Determine client address
+				client := r.RemoteAddr
+				if client == "" {
+					client = "unix"
+				}
+				latencyMS := float64(latency.Microseconds()) / 1000.0
 
-			// Determine client address
-			client := r.RemoteAddr
-			if client == "" {
-				client = "unix"
-			}
-			latencyMS := float64(latency.Microseconds()) / 1000.0
-
-			attrBuf := getAccessLogAttrs()
-			attrs := attrBuf[:0]
-			attrs = appendCorrelationAttrs(attrs, r, meta)
-			attrs = append(
-				attrs,
-				slog.Int("status", meta.EffectiveStatus(rc.status)),
-				slog.Float64("latency_ms", latencyMS),
-				slog.Int("bytes", rc.bytes),
-				slog.String("client", SafeString(client)),
-			)
-			if meta.Mutation != nil && len(meta.Mutation.Rules) > 0 {
-				attrs = append(attrs,
-					slog.String("mutation_rule_ids", joinMutationRuleIDs(meta.Mutation.Rules)),
-					slog.Bool("mutation_changed", meta.Mutation.ActualChanged),
+				attrBuf := getAccessLogAttrs()
+				attrs := attrBuf[:0]
+				attrs = appendCorrelationAttrs(attrs, r, meta)
+				attrs = append(
+					attrs,
+					slog.Int("status", meta.EffectiveStatus(rc.status)),
+					slog.Float64("latency_ms", latencyMS),
+					slog.Int("bytes", rc.bytes),
+					slog.String("client", SafeString(client)),
 				)
-			}
-			defer putAccessLogAttrs(attrBuf)
+				if interrupted {
+					attrs = append(attrs, slog.Bool("response_interrupted", true))
+				}
+				if meta.Mutation != nil && len(meta.Mutation.Rules) > 0 {
+					attrs = append(attrs,
+						slog.String("mutation_rule_ids", joinMutationRuleIDs(meta.Mutation.Rules)),
+						slog.Bool("mutation_changed", meta.Mutation.ActualChanged),
+					)
+				}
+				defer putAccessLogAttrs(attrBuf)
 
-			switch meta.Decision {
-			case DecisionDeny:
-				logger.LogAttrs(r.Context(), slog.LevelWarn, "request_denied", attrs...)
-			case DecisionWouldDeny:
-				// Warn mode: loud so operators see what would have been
-				// blocked. Audit mode: silent INFO so a dry-run does not
-				// page on-call. The Prometheus deny counter still fires
-				// in both modes with mode={warn,audit} labels.
-				if meta.RolloutMode == "warn" {
-					logger.LogAttrs(r.Context(), slog.LevelWarn, "request_would_deny", attrs...)
-				} else {
-					logger.LogAttrs(r.Context(), slog.LevelInfo, "request_would_deny", attrs...)
+				switch meta.Decision {
+				case DecisionDeny:
+					logger.LogAttrs(r.Context(), slog.LevelWarn, "request_denied", attrs...)
+				case DecisionWouldDeny:
+					// Warn mode: loud so operators see what would have been
+					// blocked. Audit mode: silent INFO so a dry-run does not
+					// page on-call. The Prometheus deny counter still fires
+					// in both modes with mode={warn,audit} labels.
+					if meta.RolloutMode == "warn" {
+						logger.LogAttrs(r.Context(), slog.LevelWarn, "request_would_deny", attrs...)
+					} else {
+						logger.LogAttrs(r.Context(), slog.LevelInfo, "request_would_deny", attrs...)
+					}
+				default:
+					// An allowed request that had at least one warn-mode
+					// mutation rule evaluated (regardless of whether it would
+					// have applied) is elevated to WARN, matching how a
+					// warn-rollout policy deny is elevated above — a warn-mode
+					// mutation rule is only useful if an operator actually
+					// notices it firing before switching it to enforce.
+					if meta.Mutation != nil && meta.Mutation.HasWarnEvaluation {
+						logger.LogAttrs(r.Context(), slog.LevelWarn, "request", attrs...)
+					} else {
+						logger.LogAttrs(r.Context(), slog.LevelInfo, "request", attrs...)
+					}
 				}
-			default:
-				// An allowed request that had at least one warn-mode
-				// mutation rule evaluated (regardless of whether it would
-				// have applied) is elevated to WARN, matching how a
-				// warn-rollout policy deny is elevated above — a warn-mode
-				// mutation rule is only useful if an operator actually
-				// notices it firing before switching it to enforce.
-				if meta.Mutation != nil && meta.Mutation.HasWarnEvaluation {
-					logger.LogAttrs(r.Context(), slog.LevelWarn, "request", attrs...)
-				} else {
-					logger.LogAttrs(r.Context(), slog.LevelInfo, "request", attrs...)
-				}
-			}
+			}()
+
+			next.ServeHTTP(rc, r)
+			completed = true
 		})
 	}
 }
