@@ -582,7 +582,9 @@ an image entry does not grant permission to pull from its registry or override
 a service registry denial.
 
 With a list enabled, Docker/Swarm/Podman image mounts and native Podman `rootfs` and
-nonempty `image_volumes` are denied. Swarm updates carrying a `rollback` query
+nonempty `image_volumes` are denied. Native Podman `image_volumes` and `image`-type
+`mounts` are also denied while `image_trust.mode` is `enforce`, because image trust
+verifies only the create body's `image` field and a second image would be unverified. Swarm updates carrying a `rollback` query
 parameter and specs requesting `UpdateConfig.FailureAction: rollback` are also
 denied, because a stored rollback spec can select an image absent from the
 submitted body. Submit an ordinary update naming an allowed image instead.
@@ -1955,6 +1957,35 @@ active, native `env_host`, `httpproxy`, `secret_env` and `envmerge` additions ar
 refused because their values can't be checked from the request. Set host/proxy
 imports to false and leave secret/merge additions empty. Ordinary image and daemon
 defaults remain outside this request-field policy.
+
+A health check is a second process the daemon runs inside the container on a timer,
+so while `allowed_commands` or `allowed_entrypoints` is set the request's health
+check is held to the same pin: Docker `Config.Healthcheck.Test` and native
+`healthconfig.Test` and `startupHealthConfig.Test`. An absent or empty test (the
+image's own check), the exact `["NONE"]`, and an exec-form `["CMD", ...]` whose
+arguments match an `allowed_commands` entry pass. `CMD-SHELL` and any other form
+are denied, since Sockguard can't model the shell string.
+
+### Exec working directory
+
+While `request_body.exec.allowed_commands` is set, an exec create that sets
+`WorkingDir` is denied. A relative script path or `./tool` in an allowlisted argv
+resolves against the exec's working directory, so letting the client choose it
+would let the approved argv run a different file. Leave `WorkingDir` unset and
+the exec starts in the container's own working directory. Docker's exec inspect
+does not report the working directory or environment, so the start-time re-check
+can't verify either for a session that wasn't created through this proxy under
+the same policy; keep exec creation and start behind the same profile.
+
+### Symbolic users
+
+`require_non_root_user` and `request_body.exec.allow_root_user: false` compare the
+requested user to root by name and by numeric UID 0. A name other than `root`
+is accepted as non-root, because the account database that maps names to UIDs
+lives inside the image or container and Sockguard doesn't read it, so an image
+that maps another name to UID 0 would still run as root. Where that matters, set
+`request_body.exec.allowed_users` to numeric UIDs and send a numeric `User` on
+create, and keep `allowed_images` pinned to images you've checked.
 
 ### Rules that match no known route
 
