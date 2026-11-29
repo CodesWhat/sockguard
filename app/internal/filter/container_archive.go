@@ -26,7 +26,12 @@ type ContainerArchiveOptions struct {
 }
 
 type containerArchivePolicy struct {
-	allowedPaths       []string
+	allowedPaths []string
+	// restrictPaths records that the operator configured an allowed_paths
+	// list at all. Entries that fail to normalize are dropped from
+	// allowedPaths, so an all-invalid list leaves it empty; without this flag
+	// that would read as "no restriction" and grant every destination.
+	restrictPaths      bool
 	allowSetID         bool
 	allowDeviceNodes   bool
 	allowEscapingLinks bool
@@ -36,6 +41,7 @@ type containerArchivePolicy struct {
 func newContainerArchivePolicy(opts ContainerArchiveOptions) containerArchivePolicy {
 	return containerArchivePolicy{
 		allowedPaths:       normalizeContainerArchiveAllowedPaths(opts.AllowedPaths),
+		restrictPaths:      len(opts.AllowedPaths) > 0,
 		allowSetID:         opts.AllowSetID,
 		allowDeviceNodes:   opts.AllowDeviceNodes,
 		allowEscapingLinks: opts.AllowEscapingLinks,
@@ -79,7 +85,7 @@ func (p containerArchivePolicy) inspect(_ *slog.Logger, r *http.Request, normali
 	if !ok {
 		return "container archive denied: target path must stay within the container path", nil
 	}
-	if len(p.allowedPaths) > 0 && !strings.HasPrefix(targetValue, "/") {
+	if p.restrictPaths && !strings.HasPrefix(targetValue, "/") {
 		// Podman resolves a relative archive target against the container's
 		// configured WorkingDir, not against the container root. Without a
 		// daemon lookup there is no sound way to compare that effective path
@@ -216,12 +222,7 @@ func normalizeContainerArchiveEntryPath(value string) (string, bool) {
 func normalizeContainerArchiveAllowedPaths(values []string) []string {
 	allowed := make([]string, 0, len(values))
 	for _, value := range values {
-		trimmed := strings.TrimSpace(value)
-		if trimmed == "" {
-			continue
-		}
-		trimmed = strings.TrimPrefix(path.Clean(trimmed), "/")
-		normalized, ok := normalizeContainerArchiveRelativePath(trimmed)
+		normalized, ok := normalizeContainerArchiveAllowedPath(value)
 		if !ok || containerArchivePathInList(normalized, allowed) {
 			continue
 		}
@@ -230,8 +231,26 @@ func normalizeContainerArchiveAllowedPaths(values []string) []string {
 	return allowed
 }
 
+func normalizeContainerArchiveAllowedPath(value string) (string, bool) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return "", false
+	}
+	trimmed = strings.TrimPrefix(path.Clean(trimmed), "/")
+	return normalizeContainerArchiveRelativePath(trimmed)
+}
+
+// ValidContainerArchiveAllowedPath reports whether an
+// request_body.container_archive.allowed_paths entry normalizes to a usable
+// container path. Config validation uses it so an unusable entry is rejected
+// at startup and reload instead of being silently dropped.
+func ValidContainerArchiveAllowedPath(value string) bool {
+	_, ok := normalizeContainerArchiveAllowedPath(value)
+	return ok
+}
+
 func (p containerArchivePolicy) targetPathAllowed(targetPath string) bool {
-	if len(p.allowedPaths) == 0 || targetPath == "" {
+	if !p.restrictPaths {
 		return true
 	}
 	return containerArchivePathInList(targetPath, p.allowedPaths)

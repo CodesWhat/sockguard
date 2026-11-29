@@ -2069,6 +2069,7 @@ func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
 			errs = append(errs, fmt.Sprintf("%s.request_body.build.allowed_podman_controls[%d] is not a supported control", prefix, i))
 		}
 	}
+	errs = append(errs, validateContainerArchiveConfig(prefix, cfg.ContainerArchive)...)
 	errs = append(errs, validateContainerCreateConfig(prefix, cfg.ContainerCreate)...)
 	errs = append(errs, validateLibpodContainerCreateConfig(prefix, cfg.LibpodContainerCreate)...)
 	errs = append(errs, validateExecConfig(prefix, cfg.Exec)...)
@@ -2080,6 +2081,20 @@ func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
 	errs = append(errs, validateLibpodPodCreateConfig(prefix, cfg.LibpodPodCreate)...)
 	errs = append(errs, validateLogDriverEntries(prefix, "libpod_play_kube", cfg.LibpodPlayKube.AllowedLogDrivers, cfg.LibpodPlayKube.AllowedLogEndpointOptions)...)
 	errs = append(errs, validateBuildkitConfig(prefix, cfg.Buildkit)...)
+	return errs
+}
+
+// validateContainerArchiveConfig rejects allowed_paths entries that cannot
+// normalize to a container path. An omitted list stays unrestricted, but a
+// configured list is a restriction: dropping its unusable entries would
+// shrink it, and an all-unusable list would silently grant every destination.
+func validateContainerArchiveConfig(prefix string, cfg ContainerArchiveRequestBodyConfig) []string {
+	var errs []string
+	for i, entry := range cfg.AllowedPaths {
+		if !filter.ValidContainerArchiveAllowedPath(entry) {
+			errs = append(errs, fmt.Sprintf("%s.container_archive.allowed_paths[%d] %q must be a non-empty container path that stays within the container root", prefix, i, entry))
+		}
+	}
 	return errs
 }
 
