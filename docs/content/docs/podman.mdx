@@ -889,6 +889,8 @@ same way they cover Docker-compat:
   `redact_mount_paths` to `GET /libpod/images/{name}/json`,
   `redact_mount_paths` to
   `GET /libpod/volumes/json` and `GET /libpod/volumes/{name}/json`,
+  `redact_container_env`, `redact_mount_paths` and `redact_network_topology`
+  to `GET /libpod/pods/{id}/json`,
   `redact_network_topology` to `GET /libpod/networks/json`,
   `GET /libpod/networks/{id}/json` and its bare `GET /libpod/networks/{id}`
   alias, and `redact_sensitive_data` to `GET /libpod/secrets/json` and
@@ -1096,6 +1098,7 @@ handler runs. Where they don't, the libpod field names are pinned separately:
 | libpod read | Option | What is redacted |
 |---|---|---|
 | `GET /libpod/containers/{id}/json` | `redact_container_env`, `redact_mount_paths`, `redact_network_topology`, `redact_sensitive_data` | `Config.Env`; `Config.CreateCommand`, the whole `podman run` command line with every `-e` value and `-v` host path in it, under `redact_container_env` or `redact_mount_paths`; `Config.Secrets` under `redact_sensitive_data`; `Mounts[].Source`, `HostConfig.Binds`, the daemon storage paths `LogPath` and every value under `GraphDriver.Data`, and the native host paths `Rootfs`, `ResolvConfPath`, `HostnamePath`, `HostsPath`, `StaticDir`, `OCIConfigPath`, `ConmonPidFile`, and `PidFile`; `HostConfig.NetworkMode`, the `NetworkSettings` address block and each `Networks` entry — the remaining fields use Docker's json tags, plus libpod's own `AdditionalMACAddresses` list, which has no compat counterpart |
+| `GET /libpod/pods/{id}/json` | `redact_container_env`, `redact_mount_paths`, `redact_network_topology` | `libpod/define.InspectPodData`, which is not a renamed container body. `CreateCommand`, the `podman pod create` command line with every `-e` value and `-v` host path, is cleared to `[]` under `redact_container_env` or `redact_mount_paths`. Under `redact_mount_paths`: `Source` on every entry of the lowercase `mounts` array, `PathOnHost` on the lowercase `devices` array, and `InfraConfig.HostsFile`. Under `redact_network_topology`, in the infra container's `InfraConfig` (which has no json tags, so it keeps Go names): `PortBindings` host bind addresses become the unspecified address, `StaticIP` and `StaticMAC` become `""`, and `DNSServer`, `DNSSearch` and `HostAdd` become `[]`. `Networks` and `NetworkOptions` name networks rather than addresses and stay, like the `NetworkSettings.Networks` keys on container inspect. A present field of an unexpected type is refused rather than passed through. |
 | `GET /libpod/images/{name}/json` | `redact_container_env`, `redact_mount_paths` | `Config.Env` and every value under `GraphDriver.Data`. `*libimage.ImageData`'s `Config` field is `*ociv1.ImageConfig`, whose `Env` carries the identical json tag Docker's compat handler uses, and its `GraphDriver` field is the same `{Name, Data}` shape container inspect redacts, so the same handler runs on both routes. There is no `Mounts`, `HostConfig`, or `NetworkSettings` on this shape, so `redact_network_topology` has nothing to do here. The list route `GET /libpod/images/json` is unaffected — `ImageSummary` has neither field |
 | `GET /libpod/volumes/json`, `GET /libpod/volumes/{name}/json` | `redact_mount_paths`, `redact_sensitive_data` | `Mountpoint` under `redact_mount_paths`; every value in the driver `Options` map (keys stay) under either option. The list body is a bare array, not Docker's `{"Volumes": [...]}` envelope |
 | `GET /libpod/networks/json`, `GET /libpod/networks/{id}/json`, `GET /libpod/networks/{id}` | `redact_network_topology` | Podman v4 and later: `subnets`, `routes`, `network_dns_servers`, `network_interface`, and inspect's `containers` map. Podman v2.2.1-v3.4.4: the raw CNI plugin's host `bridge` or macvlan `master`; plugin-level and IPAM-nested `dns.nameservers`, `dns.domain`, and `dns.search`; plus IPAM `routes`, `ranges`, static `addresses`, and backward-compatible flat `subnet`, `gateway`, `rangeStart`, and `rangeEnd`. List's top-level and per-plugin `Bytes` fields are removed because they are base64 copies of the complete raw conflist/plugin and would retain the same topology |
@@ -1262,17 +1265,6 @@ land):
   instead of an enforced distinction.
 - Range-overlap analysis for `idmappings` — `allow_custom_id_mappings` is a
   blunt allow/deny gate for this release, not a range-aware check.
-- Field-level response redaction for `GET /libpod/pods/{id}/json` beyond
-  `CreateCommand`. `CreateCommand`, the `podman pod create` command line, is
-  cleared to `[]` under `redact_container_env` or `redact_mount_paths`, like a
-  container's `Config.CreateCommand`. The rest of `InspectPodData` is not a
-  renamed container body: it spells its bind-mount array as lowercase `mounts`
-  and carries the infra container's network configuration under `InfraConfig`.
-  Under `redact_mount_paths` or `redact_network_topology`, a pod inspect still
-  returns host bind-mount sources and the infra container's addresses. Owner
-  isolation and visibility policy do cover the path, so a caller only sees
-  its own pods; what is missing is the field-level rewrite inside a pod it
-  is entitled to inspect.
 - Response redaction for `GET /libpod/info`. Every field the `/info`
   redactors rewrite is a Docker Engine field Podman does not have: there is
   no `Swarm` object (Podman has no swarm) and none of the
