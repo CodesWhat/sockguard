@@ -150,16 +150,22 @@ func (n *networkRefs) add(ref string) {
 // are the default bridge, "none" joins nothing, "host" is the host gate's
 // (see enforceNetworkRefs) and anything else names a network.
 //
+// The reserved spellings match exactly. dockerd compares them verbatim, so
+// "Host", "NONE" and " default" are ordinary network names it resolves, and
+// folding their case here would skip the lookup (or swap in the built-in
+// network) for a network the allowlist never saw.
+//
 // container:<id> and ns:<path> join a namespace that already exists, on
 // whatever network the engine put it, which the allowlist can't vouch for.
-// slirp4netns and pasta are Podman's host-stack modes, no named network.
+// slirp4netns and pasta are Podman's host-stack modes, no named network. Those
+// refusals stay case-insensitive since refusing a lookalike is the safe side.
 func dockerNetworkModeRefs(mode string, into *networkRefs) {
 	lower := strings.ToLower(strings.TrimSpace(mode))
 	switch {
-	case lower == "" || lower == "default":
+	case mode == "" || mode == "default":
 		into.add("bridge")
-	case lower == "none":
-	case lower == "host":
+	case mode == "none":
+	case mode == "host":
 		into.add("host")
 	case strings.HasPrefix(lower, "container:"), strings.HasPrefix(lower, "ns:"),
 		lower == "slirp4netns", lower == "pasta", strings.HasPrefix(lower, "service:"):
@@ -501,7 +507,9 @@ func (g *resourceLimitGuard) enforceNetworkRefs(w http.ResponseWriter, r *http.R
 	}
 	for _, ref := range refs.refs {
 		bound := refs.bound[ref]
-		if strings.EqualFold(ref, "host") {
+		// Only the exact reserved name is the host network. dockerd resolves
+		// "Host" as an ordinary network name, so it goes through the lookup.
+		if ref == "host" {
 			if allowHost {
 				if !g.requireSameNetwork(w, r, subject, ref, bound, NetworkInspectResult{Name: "host", Driver: "host"}, verbosity) {
 					return false
@@ -533,7 +541,7 @@ func (g *resourceLimitGuard) enforceNetworkRefs(w http.ResponseWriter, r *http.R
 			}
 			continue
 		}
-		if strings.EqualFold(strings.TrimSpace(network.Driver), "host") || strings.EqualFold(network.Name, "host") {
+		if network.Driver == "host" || network.Name == "host" {
 			if allowHost {
 				if !g.requireSameNetwork(w, r, subject, ref, bound, network, verbosity) {
 					return false
