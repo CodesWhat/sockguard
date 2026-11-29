@@ -1960,6 +1960,10 @@ func validateClientProfile(index int, profile ClientProfileConfig, profilesByNam
 		// "admit every profile" wildcard (#149) and cannot double as a
 		// concrete profile name.
 		errs = append(errs, fmt.Sprintf("%s.name must not be %q (reserved as the listener allowed_profiles wildcard)", prefix, WildcardProfile))
+	case AnonymousProfile:
+		// The limiter files requests that matched no profile under this key;
+		// a profile named the same would share its budgets with them.
+		errs = append(errs, fmt.Sprintf("%s.name must not be %q (reserved as the accounting key for requests matching no profile)", prefix, AnonymousProfile))
 	default:
 		if _, exists := profilesByName[name]; exists {
 			errs = append(errs, uniqueValueError(prefix+".name", name))

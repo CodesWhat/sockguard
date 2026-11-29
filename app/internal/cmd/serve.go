@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -993,6 +994,17 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	// happen at line rate. The teardown closure halts the sampler + Limiter
 	// eviction goroutines bound to this chain — callers must invoke it when
 	// the chain is replaced (hot reload) or torn down at shutdown.
+	//
+	// Container-label ACL resolution is the one client-ACL step that reaches
+	// the Docker daemon (an IP-to-container lookup, then a live revalidation).
+	// It is appended here, ahead of withRateLimit, so it executes after it: a
+	// client that has spent its quota or its concurrency cap is refused before
+	// it can cause another daemon call. The cheap, process-local half of client
+	// ACL (CIDR admission and profile selection) still runs first, below, so
+	// the limiter keys on the resolved profile.
+	if cfg.Clients.ContainerLabels.Enabled {
+		layers = append(layers, namedServeHandlerLayer("withClientLabelACL", withClientACLStage(cfg, resolver, logger, clientacl.StageLabels)))
+	}
 	teardown := func() {}
 	limiterStateActive := false
 	if rlMiddleware, stop, hasLimiterState := buildRateLimitMiddleware(cfg, logger, runtime); rlMiddleware != nil {
@@ -1010,13 +1022,32 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	if runtime.metrics != nil {
 		layers = append(layers, namedServeHandlerLayer("withMetricsEndpoint", withMetricsEndpoint(cfg, runtime.metrics)))
 	}
+	// The local endpoints above are answered before the label layer that now
+	// sits behind the rate limiter, so a label allowlist would stop applying to
+	// them. Re-apply the label stage in front of exactly those paths, keeping
+	// the base behavior (no rate limiting on them, label ACL still enforced).
+	if cfg.Clients.ContainerLabels.Enabled {
+		var localPaths []string
+		if cfg.Health.Enabled {
+			localPaths = append(localPaths, cfg.Health.Path)
+		}
+		if runtime.readiness != nil {
+			localPaths = append(localPaths, cfg.Health.Readiness.Path)
+		}
+		if runtime.metrics != nil {
+			localPaths = append(localPaths, cfg.Metrics.Path)
+		}
+		if len(localPaths) > 0 {
+			layers = append(layers, namedServeHandlerLayer("withLocalEndpointLabelACL", onlyForGETPaths(localPaths, withClientACLStage(cfg, resolver, logger, clientacl.StageLabels))))
+		}
+	}
 	// withListenerAdmission is appended BEFORE withClientACL so it executes
 	// AFTER it: append order is reversed at composition time (see
 	// buildServeHandlerChainWithRuntime), and admission needs
 	// clientacl.RequestProfile to already be resolved.
 	layers = append(layers, namedServeHandlerLayer("withListenerAdmission", withListenerAdmission(cfg)))
 	layers = append(layers,
-		namedServeHandlerLayer("withClientACL", withClientACL(cfg, resolver, logger)),
+		namedServeHandlerLayer("withClientACL", withClientACLStage(cfg, resolver, logger, clientacl.StageIdentity)),
 		namedServeHandlerLayer("withUpstreamAffinity", withUpstreamAffinity(resolver)),
 	)
 	// withRequestTargetGuard executes before endpoint selection and client ACL
@@ -1585,8 +1616,20 @@ func withMetrics(registry *metrics.Registry) func(http.Handler) http.Handler {
 }
 
 func withClientACL(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger) func(http.Handler) http.Handler {
-	warnIfLabelACLEnabled(cfg, logger)
-	return clientacl.MiddlewareWithRoundTripper(upstreamResolverFor(res, cfg), logger, serveClientACLOptions(cfg))
+	return withClientACLStage(cfg, res, logger, clientacl.StageAll)
+}
+
+// withClientACLStage builds the client ACL middleware for one stage. The serve
+// chain splits it into an identity layer (CIDR admission, profile selection)
+// and a label layer placed behind the rate limiter; StageAll keeps the
+// single-layer behavior for callers that compose their own chain.
+func withClientACLStage(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, stage clientacl.Stage) func(http.Handler) http.Handler {
+	if stage != clientacl.StageIdentity {
+		warnIfLabelACLEnabled(cfg, logger)
+	}
+	opts := serveClientACLOptions(cfg)
+	opts.Stage = stage
+	return clientacl.MiddlewareWithRoundTripper(upstreamResolverFor(res, cfg), logger, opts)
 }
 
 // A version-prefixed rule pattern (e.g. "/v1.45/...") used to only draw a
@@ -2432,6 +2475,22 @@ func pathInterceptor(path string, target, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// onlyForGETPaths applies mw to GET requests whose path is in paths and passes
+// every other request straight through, matching how pathInterceptor selects
+// the local endpoints it answers.
+func onlyForGETPaths(paths []string, mw func(http.Handler) http.Handler) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		guarded := mw(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && slices.Contains(paths, r.URL.Path) {
+				guarded.ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // listenerAddr returns a human-readable address for logging.

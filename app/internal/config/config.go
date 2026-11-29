@@ -45,6 +45,12 @@ const (
 	// behavior. It cannot be combined with concrete profile names and is a
 	// reserved profile name (clients.profiles entries may not use it).
 	WildcardProfile = "*"
+	// AnonymousProfile is the accounting key the rate limiter gives a request
+	// that matched no client profile (ratelimit.AnonymousClientID). It is a
+	// reserved profile name: a profile configured under it would share its rate
+	// and concurrency budgets, and its priority tier, with every unassigned
+	// caller.
+	AnonymousProfile = "_anonymous"
 	// MaxListeners bounds Config.Listeners: a small, operator-authored cap
 	// that keeps validation's all-pairs uniqueness check, metrics
 	// cardinality, and log/health fan-out proportionate.

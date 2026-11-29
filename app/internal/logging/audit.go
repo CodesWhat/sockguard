@@ -160,6 +160,14 @@ type auditEvent struct {
 	// recycled that pooled record back into mutationRecordPool for reuse
 	// by an unrelated request.
 	Mutation *auditMutationRecord `json:"mutation,omitempty"`
+	// ResponseInterrupted is true when the handler chain unwound without
+	// returning, which is how a failed response copy aborts a request served
+	// by httputil.ReverseProxy (it panics with http.ErrAbortHandler). The
+	// request still reached the policy decision recorded here, and the
+	// daemon may already have acted on it, so the event is written anyway.
+	// Status is whatever the proxy had sent before the abort, or 0 when
+	// nothing had been sent.
+	ResponseInterrupted bool `json:"response_interrupted,omitempty"`
 }
 
 type auditOwnershipContext struct {
@@ -282,49 +290,61 @@ func AuditLogMiddleware(logger *AuditLogger, opts AuditOptions) func(http.Handle
 				defer putResponseCapture(rc)
 			}
 
+			// The event is emitted from a defer so a request whose handler
+			// chain unwinds instead of returning (a response copy that failed
+			// after the daemon had already acted) still leaves its record.
+			// The defer is declared after the pool returns above, so it runs
+			// first and reads meta before it is recycled. It never calls
+			// recover: the panic, and the server's abort semantics, continue.
+			completed := false
+			defer func() {
+				interrupted := !completed
+				actorRemoteAddr, actorSourceIP := auditActorIdentity(r)
+				transportListener, transportScheme, transportProtocol := auditTransportIdentity(r, listener)
+				listenerName := ""
+				if identity, ok := inbound.FromContext(r.Context()); ok {
+					listenerName = identity.Name
+				}
+				// Deep-copy before the event is ever handed to logger.log — see
+				// auditEvent.Mutation's doc comment for why the pooled
+				// MutationRecord itself must never be referenced here.
+				mutationRecord := newAuditMutationRecord(meta.Mutation)
+				event := auditEvent{
+					EventType:           "http_request",
+					Timestamp:           logger.now(),
+					RequestID:           requestIDFromRequest(r),
+					ClientRequestID:     clientRequestIDForRequest(r, meta),
+					TraceID:             meta.TraceID,
+					TraceParentID:       meta.TraceParentID,
+					TraceSpanID:         meta.TraceSpanID,
+					TraceSampled:        traceSampled(meta.TraceFlags),
+					Method:              requestMethod(r),
+					RawPath:             requestPath(r),
+					NormalizedPath:      meta.NormPath,
+					Decision:            meta.Decision,
+					ReasonCode:          meta.ReasonCode,
+					Reason:              meta.Reason,
+					MatchedRule:         meta.Rule,
+					SelectedProfile:     meta.Profile,
+					RolloutMode:         meta.RolloutMode,
+					Status:              meta.EffectiveStatus(rc.status),
+					ActorRemoteAddr:     actorRemoteAddr,
+					ActorSourceIP:       actorSourceIP,
+					TransportListener:   transportListener,
+					TransportScheme:     transportScheme,
+					TransportProtocol:   transportProtocol,
+					ListenerName:        listenerName,
+					OwnershipContext:    auditOwnershipFor(ownershipContext, opts, meta.Profile),
+					ResourcePolicy:      auditResourcePolicyContextFrom(meta.ResourcePolicy),
+					Mutation:            mutationRecord,
+					ResponseInterrupted: interrupted,
+				}
+
+				logger.log(event)
+			}()
+
 			next.ServeHTTP(rc, r)
-
-			actorRemoteAddr, actorSourceIP := auditActorIdentity(r)
-			transportListener, transportScheme, transportProtocol := auditTransportIdentity(r, listener)
-			listenerName := ""
-			if identity, ok := inbound.FromContext(r.Context()); ok {
-				listenerName = identity.Name
-			}
-			// Deep-copy before the event is ever handed to logger.log — see
-			// auditEvent.Mutation's doc comment for why the pooled
-			// MutationRecord itself must never be referenced here.
-			mutationRecord := newAuditMutationRecord(meta.Mutation)
-			event := auditEvent{
-				EventType:         "http_request",
-				Timestamp:         logger.now(),
-				RequestID:         requestIDFromRequest(r),
-				ClientRequestID:   clientRequestIDForRequest(r, meta),
-				TraceID:           meta.TraceID,
-				TraceParentID:     meta.TraceParentID,
-				TraceSpanID:       meta.TraceSpanID,
-				TraceSampled:      traceSampled(meta.TraceFlags),
-				Method:            requestMethod(r),
-				RawPath:           requestPath(r),
-				NormalizedPath:    meta.NormPath,
-				Decision:          meta.Decision,
-				ReasonCode:        meta.ReasonCode,
-				Reason:            meta.Reason,
-				MatchedRule:       meta.Rule,
-				SelectedProfile:   meta.Profile,
-				RolloutMode:       meta.RolloutMode,
-				Status:            meta.EffectiveStatus(rc.status),
-				ActorRemoteAddr:   actorRemoteAddr,
-				ActorSourceIP:     actorSourceIP,
-				TransportListener: transportListener,
-				TransportScheme:   transportScheme,
-				TransportProtocol: transportProtocol,
-				ListenerName:      listenerName,
-				OwnershipContext:  auditOwnershipFor(ownershipContext, opts, meta.Profile),
-				ResourcePolicy:    auditResourcePolicyContextFrom(meta.ResourcePolicy),
-				Mutation:          mutationRecord,
-			}
-
-			logger.log(event)
+			completed = true
 		})
 	}
 }

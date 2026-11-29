@@ -48,7 +48,28 @@ type Options struct {
 	// audit). Profiles absent from the map are treated as enforce. Set by
 	// the serve wiring from cfg.Clients.Profiles[*].Mode.
 	ProfileModes map[string]string
+	// Stage selects which half of client ACL the middleware runs. The zero
+	// value runs both in one layer.
+	Stage Stage
 }
+
+// Stage names a half of client ACL. Identity selection (allowed CIDRs and
+// profile selectors) reads only the connection and never leaves the process.
+// Label evaluation resolves the caller's container through the Docker daemon.
+// Splitting them lets a deployment place its rate and concurrency limits
+// between the two, so a client that has exhausted its quota is refused before
+// it can cause another daemon lookup.
+type Stage int
+
+const (
+	// StageAll runs identity selection and then label evaluation.
+	StageAll Stage = iota
+	// StageIdentity runs allowed-CIDR admission and profile selection only.
+	StageIdentity
+	// StageLabels runs container-label evaluation only. It expects an
+	// identity stage to have stamped the request's profile and rollout mode.
+	StageLabels
+)
 
 // ContainerLabelOptions configures opt-in ACLs loaded from the caller
 // container's labels after resolving the client by source IP.
@@ -247,6 +268,11 @@ func Middleware(upstreamSocket string, logger *slog.Logger, opts Options) func(h
 // (typically an *upstream.Resolver) so container-label ACL resolution follows
 // the same active endpoint as the proxied request under failover.
 func MiddlewareWithRoundTripper(rt http.RoundTripper, logger *slog.Logger, opts Options) func(http.Handler) http.Handler {
+	if opts.Stage == StageIdentity {
+		// Identity selection never resolves a container, so it needs neither a
+		// daemon client nor a lookup cache.
+		return middlewareWithDeps(logger, opts, nil)
+	}
 	return middlewareWithDeps(logger, opts, newACLResolveClientForClient(dockerclient.NewWithRoundTripper(rt), resolvedLabelPrefix(opts)))
 }
 
@@ -275,23 +301,29 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, resolveClient func(co
 		}
 	}
 
-	if len(compiled.allowedCIDRs) == 0 && !compiled.labelsOn && !compiled.hasProfileSelection() {
+	runIdentity := opts.Stage != StageLabels
+	runLabels := opts.Stage != StageIdentity && compiled.labelsOn
+	identityNeeded := runIdentity && (len(compiled.allowedCIDRs) > 0 || compiled.hasProfileSelection())
+	if !identityNeeded && !runLabels {
 		return func(next http.Handler) http.Handler { return next }
 	}
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			clientIP, ipOK := remoteIP(r.RemoteAddr)
-			if !enforceAllowedCIDRs(compiled, clientIP, ipOK, w, r) {
-				return
+			if runIdentity {
+				if !enforceAllowedCIDRs(compiled, clientIP, ipOK, w, r) {
+					return
+				}
+
+				var ok bool
+				r, ok = applyProfileSelection(compiled, logger, w, r, clientIP, ipOK)
+				if !ok {
+					return
+				}
 			}
 
-			r, ok := applyProfileSelection(compiled, logger, w, r, clientIP, ipOK)
-			if !ok {
-				return
-			}
-
-			if !compiled.labelsOn || !ipOK {
+			if !runLabels || !ipOK {
 				next.ServeHTTP(w, r)
 				return
 			}
