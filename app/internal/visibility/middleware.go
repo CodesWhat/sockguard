@@ -518,7 +518,10 @@ func handleVisibilityListRequest(logger *slog.Logger, next http.Handler, deps vi
 		})
 		return
 	}
-	if hasPatterns && needsPatternResponseFilter(normPath) && policy.patternFilterApplies(normPath) {
+	// Every image list is rewritten, whatever axes the policy has: the
+	// container count on each item covers containers the policy may hide. See
+	// image_metadata.go.
+	if responsefilter.IsImageListPath(normPath) || (hasPatterns && needsPatternResponseFilter(normPath) && policy.patternFilterApplies(normPath)) {
 		if r.Method == http.MethodHead {
 			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
 			return
@@ -681,6 +684,16 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 		}
 		filterResponseThroughWriter(logger, next, w, r, "visibility network inspect filter failed", func(fw *patternFilterWriter) error {
 			return fw.flushNetworkInspect(r.Context(), deps, policy, w, r)
+		})
+		return
+	}
+	if responsefilter.IsImageInspectPath(normPath) {
+		if r.Method == http.MethodHead {
+			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
+			return
+		}
+		filterResponseThroughWriter(logger, next, w, r, "visibility image inspect filter failed", func(fw *patternFilterWriter) error {
+			return fw.flushImageInspect()
 		})
 		return
 	}
@@ -918,6 +931,11 @@ func (p *patternFilterWriter) flushFiltered(normPath string, policy *compiledPol
 			out.WriteByte(',')
 		}
 		first = false
+		if responsefilter.IsImageListPath(normPath) {
+			if raw, err = responsefilter.ScopeImageSummary(raw); err != nil {
+				return err
+			}
+		}
 		out.Write(raw)
 	}
 	out.WriteByte(']')
