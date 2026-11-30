@@ -191,7 +191,7 @@ func FuzzSwarm(f *testing.F) {
 func FuzzPlugin(f *testing.F) {
 	f.Add("/plugins/pull", "remote=registry.example.com%2Facme%2Fplugin%3A1.0", []byte(`[{"Name":"network","Value":["bridge"]}]`))
 	f.Add("/plugins/acme/upgrade", "remote=registry.example.com%2Facme%2Fplugin%3A1.0", []byte(`[{"Name":"mount","Value":["/allowed"]}]`))
-	f.Add("/plugins/acme/set", "", []byte(`["mybind.source=/allowed","mydevice.path=/dev/allowed","DEBUG=1"]`))
+	f.Add("/plugins/acme/set", "", []byte(`["mybind.source=/allowed","mydevice.path=/dev/allowed","DEBUG.value=1"]`))
 	f.Add("/plugins/create", "name=acme%2Fplugin", mustPluginCreateContextPayload(f, `{"Mounts":[{"Source":"/allowed"}],"Linux":{"Capabilities":["NET_ADMIN"],"Devices":[{"Path":"/dev/allowed"}]}}`, false))
 	f.Add("/plugins/create", "name=acme%2Fplugin", mustPluginCreateContextPayload(f, `{`, true))
 

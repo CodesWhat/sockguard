@@ -107,12 +107,12 @@ func TestDaemonBuildRefTupleBoundaries(t *testing.T) {
 		key SessionKey
 		ref string
 	}{
-		{SessionKey{"ab", "c"}, "d"},
-		{SessionKey{"a", "bc"}, "d"},
-		{SessionKey{"a", "b"}, "cd"},
-		{SessionKey{"a\x00b", "c"}, "d"},
-		{SessionKey{"a", "b\x00c"}, "d"},
-		{SessionKey{"a", "b"}, "\x00cd"},
+		{SessionKey{ClientIdentity: "ab", Profile: "c"}, "d"},
+		{SessionKey{ClientIdentity: "a", Profile: "bc"}, "d"},
+		{SessionKey{ClientIdentity: "a", Profile: "b"}, "cd"},
+		{SessionKey{ClientIdentity: "a\x00b", Profile: "c"}, "d"},
+		{SessionKey{ClientIdentity: "a", Profile: "b\x00c"}, "d"},
+		{SessionKey{ClientIdentity: "a", Profile: "b"}, "\x00cd"},
 	}
 	seen := make(map[string]bool)
 	for _, tuple := range tuples {

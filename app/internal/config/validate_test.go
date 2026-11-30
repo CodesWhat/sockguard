@@ -2517,3 +2517,10 @@ func TestValidateExecAllowedUsers(t *testing.T) {
 		})
 	}
 }
+
+func TestBindGrantConfigurationRequiresCanonicalPaths(t *testing.T) {
+	config := ContainerCreateRequestBodyConfig{AllowedBindMounts: []string{"/srv/project/."}}
+	if problems := validateContainerCreateConfig("request_body", config); len(problems) != 1 {
+		t.Fatalf("configuration returned %v, want a noncanonical path error", problems)
+	}
+}

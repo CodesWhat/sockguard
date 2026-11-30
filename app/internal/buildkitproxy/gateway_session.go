@@ -35,7 +35,13 @@ func (r *SessionRegistry) beginGatewayBuild(ctx context.Context, s *Session, ref
 	if builds[ref] != nil {
 		return nil, deny(grpcCodePermissionDenied, "buildkit_ref_not_owned", "frontend build ref is already active")
 	}
-	if len(builds) >= maxGatewayBuildsPerPrincipal {
+	active := 0
+	for key, upstreamBuilds := range r.gatewayBuilds {
+		if key.samePrincipal(s.Key) {
+			active += len(upstreamBuilds)
+		}
+	}
+	if active >= maxGatewayBuildsPerPrincipal {
 		return nil, deny(grpcCodeResourceExhausted, "buildkit_ref_limit_exceeded", "too many active frontend builds")
 	}
 	deadlineCtx, stopTimer := context.WithTimeout(ctx, maxGatewayBuildDuration)

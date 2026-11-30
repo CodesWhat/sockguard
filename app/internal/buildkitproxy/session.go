@@ -56,11 +56,18 @@ func canonicalBuildkitSessionID(id string) (string, bool) {
 // BuildKit session identifier by itself. ClientIdentity and Profile are
 // resolved by cmd/serve.go's wiring layer from a verified certificate
 // fingerprint, captured Unix peer credentials, or a normalized remote host
-// fallback. Cross-endpoint capabilities add the BuildKit session identifier
-// as a third, untrusted-but-correlating component in buildkitSessionKey.
+// fallback. UpstreamIndex keeps state from different daemon endpoints separate.
+// Cross-tunnel capabilities add the untrusted BuildKit session identifier in
+// buildkitSessionKey for correlation.
 type SessionKey struct {
 	ClientIdentity string
 	Profile        string
+	UpstreamIndex  int
+}
+
+// samePrincipal compares the client and profile for budgets shared across upstreams.
+func (key SessionKey) samePrincipal(other SessionKey) bool {
+	return key.ClientIdentity == other.ClientIdentity && key.Profile == other.Profile
 }
 
 // RefState is Phase 3+'s per-solve-ref ownership record: which session
@@ -161,28 +168,17 @@ type SessionRegistry struct {
 	gatewayBuilds map[SessionKey]map[string]*gatewayBuild
 	refChanged    chan struct{}
 
-	// refOwners is Phase 3's ref-ownership index: which SessionKey (client
-	// identity + profile — see SessionKey's doc comment) admitted a given
-	// BuildKit ref via an admitted Solve, so a later Control/Status call naming that ref
-	// can be checked with OwnsRef against the identity+profile that ran the
-	// Solve, NOT against the single connection/Session.ID that happened to
-	// carry it. buildx typically opens Solve and Status as two concurrent
-	// streams on the very same hijacked connection, so in the common case
-	// this coincides with a single Session — but per the #185 Phase 3
-	// synthesis ("belongs to an admitted Solve from the same client
-	// identity + profile"), ownership is deliberately scoped to the wider
-	// key, not the narrower connection, so it survives a client reconnecting
-	// mid-build without granting any ownership across DIFFERENT identities
-	// or profiles. The map value is a refcount, not a set-membership bool,
-	// because more than one live Session sharing the same SessionKey may
-	// each PutRef the same ref string (harmless — same trust boundary); Close
-	// only removes the contribution the session it's closing actually made.
+	// refOwners records the client, profile, and upstream endpoint of an
+	// admitted Solve. Status may share the same tunnel or arrive after the
+	// client reconnects with the same key. Counts let multiple live tunnels
+	// under one key own a ref without dropping it when only one closes.
 	refOwners map[SessionKey]map[string]int
 
 	// solveSessions binds session-side capabilities to the BuildKit session
 	// identifier named by Control/Solve and presented by POST /session. The
 	// caller-supplied identifier is safe only as the final component of this
-	// key; Principal remains the trusted client identity plus policy profile.
+	// key. Principal holds the trusted client identity, policy profile, and
+	// upstream endpoint.
 	solveSessions map[buildkitSessionKey]int
 
 	// uploadKeys is Phase 5 (issue #185)'s one-use Upload/Pull credential index:
@@ -475,7 +471,7 @@ func (r *SessionRegistry) admitSolve(s *Session, buildkitSessionID, ref string, 
 func (r *SessionRegistry) purgeExpiredUploadKeysForPrincipalLocked(principal SessionKey, now time.Time) int {
 	total := 0
 	for scope, ids := range r.uploadKeys {
-		if scope.Principal != principal {
+		if !scope.Principal.samePrincipal(principal) {
 			continue
 		}
 		for id, state := range ids {

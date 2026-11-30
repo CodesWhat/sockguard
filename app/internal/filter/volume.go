@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 )
 
@@ -101,14 +100,7 @@ type volumeClusterSpec struct {
 }
 
 func newVolumePolicy(opts VolumeOptions) volumePolicy {
-	allowed := make([]string, 0, len(opts.AllowedBindMounts))
-	for _, bindMount := range opts.AllowedBindMounts {
-		normalized, ok := normalizeBindMount(bindMount)
-		if !ok || slices.Contains(allowed, normalized) {
-			continue
-		}
-		allowed = append(allowed, normalized)
-	}
+	allowed := compileHostMountGrants(opts.AllowedBindMounts)
 
 	return volumePolicy{
 		allowCustomDrivers:          opts.AllowCustomDrivers,

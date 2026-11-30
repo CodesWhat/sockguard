@@ -130,32 +130,32 @@ func TestContainerCreateVolumeMountInlineBind(t *testing.T) {
 		{
 			name:       "device outside the allowlist is denied",
 			body:       `{"HostConfig":{"Mounts":[{"Type":"volume","Source":"vol","VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"type":"none","o":"bind","device":"/"}}}}]}}`,
-			wantReason: `container create denied: bind mount source "/" is not allowlisted`,
+			wantReason: `container create denied: bind mount source "/" is noncanonical or not allowlisted`,
 		},
 		{
-			name:       "traversal out of the allowlist is normalized before the check",
+			name:       "traversal out of the allowlist is denied by its submitted spelling",
 			body:       `{"HostConfig":{"Mounts":[{"Type":"volume","Source":"vol","VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"type":"none","o":"bind","device":"/safe/../etc"}}}}]}}`,
-			wantReason: `container create denied: bind mount source "/etc" is not allowlisted`,
+			wantReason: `container create denied: bind mount source "/safe/../etc" is noncanonical or not allowlisted`,
 		},
 		{
-			name:       "traversal back into the allowlist passes",
+			name:       "noncanonical path to an exact grant is denied",
 			body:       `{"HostConfig":{"Mounts":[{"Type":"volume","Source":"vol","VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"type":"none","o":"bind","device":"/etc/../safe/data"}}}}]}}`,
-			wantReason: "",
+			wantReason: `container create denied: bind mount source "/etc/../safe/data" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "relative device is denied rather than skipped",
 			body:       `{"HostConfig":{"Mounts":[{"Type":"volume","Source":"vol","VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"o":"bind","device":"etc"}}}}]}}`,
-			wantReason: `container create denied: bind mount source "etc" is not allowlisted`,
+			wantReason: `container create denied: bind mount source "etc" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "empty driver name is still the local driver",
 			body:       `{"HostConfig":{"Mounts":[{"Type":"volume","Source":"vol","VolumeOptions":{"DriverConfig":{"Options":{"type":"none","o":"bind","device":"/denied"}}}}]}}`,
-			wantReason: `container create denied: bind mount source "/denied" is not allowlisted`,
+			wantReason: `container create denied: bind mount source "/denied" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "rbind is a bind",
 			body:       `{"HostConfig":{"Mounts":[{"Type":"volume","Source":"vol","VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"o":"rw,rbind","device":"/denied"}}}}]}}`,
-			wantReason: `container create denied: bind mount source "/denied" is not allowlisted`,
+			wantReason: `container create denied: bind mount source "/denied" is noncanonical or not allowlisted`,
 		},
 		{
 			name: "non-bind local options are untouched",
@@ -176,7 +176,7 @@ func TestContainerCreateVolumeMountInlineBind(t *testing.T) {
 		{
 			name:       "denied bind mount still denies",
 			body:       `{"HostConfig":{"Mounts":[{"Type":"bind","Source":"/denied"}]}}`,
-			wantReason: `container create denied: bind mount source "/denied" is not allowlisted`,
+			wantReason: `container create denied: bind mount source "/denied" is noncanonical or not allowlisted`,
 		},
 		{
 			name: "allowlisted Binds entry is unaffected",
@@ -191,7 +191,7 @@ func TestContainerCreateVolumeMountInlineBind(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			policy := newContainerCreatePolicy(ContainerCreateOptions{AllowedBindMounts: []string{"/safe"}})
+			policy := newContainerCreatePolicy(ContainerCreateOptions{AllowedBindMounts: []string{"/safe/data"}})
 			req := httptest.NewRequest(http.MethodPost, "/containers/create", strings.NewReader(tt.body))
 
 			reason, err := policy.inspect(testLogger(), req, "/containers/create")
@@ -226,13 +226,13 @@ func TestServiceMountInlineBind(t *testing.T) {
 			name:       "device outside the allowlist is denied on create",
 			path:       "/services/create",
 			body:       `{"TaskTemplate":{"ContainerSpec":{"Image":"nginx:latest","Mounts":[{"Type":"volume","Source":"vol","VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"type":"none","o":"bind","device":"/"}}}}]}}}`,
-			wantReason: `service denied: bind mount source "/" is not allowlisted`,
+			wantReason: `service denied: bind mount source "/" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "device outside the allowlist is denied on update",
 			path:       "/v1.53/services/web/update?version=7",
 			body:       `{"TaskTemplate":{"ContainerSpec":{"Image":"nginx:latest","Mounts":[{"Type":"volume","Source":"vol","VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"o":"rw,rbind","device":"/var/run"}}}}]}}}`,
-			wantReason: `service denied: bind mount source "/var/run" is not allowlisted`,
+			wantReason: `service denied: bind mount source "/var/run" is noncanonical or not allowlisted`,
 		},
 		{
 			name: "non-bind local options are untouched",
@@ -253,7 +253,7 @@ func TestServiceMountInlineBind(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			policy := newServicePolicy(ServiceOptions{AllowOfficial: true, AllowedBindMounts: []string{"/safe"}})
+			policy := newServicePolicy(ServiceOptions{AllowOfficial: true, AllowedBindMounts: []string{"/safe/data"}})
 			req := httptest.NewRequest(http.MethodPost, tt.path, strings.NewReader(tt.body))
 
 			reason, err := policy.inspect(testLogger(), req, NormalizePath(req.URL.Path))
@@ -280,41 +280,41 @@ func TestVolumeCreateInlineBind(t *testing.T) {
 	}{
 		{
 			name:       "driver options stay denied outright when the knob is off",
-			opts:       VolumeOptions{AllowedBindMounts: []string{"/safe"}},
+			opts:       VolumeOptions{AllowedBindMounts: []string{"/safe/data"}},
 			body:       `{"Name":"vol","Driver":"local","DriverOpts":{"type":"none","o":"bind","device":"/safe/data"}}`,
 			wantReason: "volume create denied: driver options are not allowed",
 		},
 		{
 			name: "allowlisted device passes",
-			opts: VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe"}},
+			opts: VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe/data"}},
 			body: `{"Name":"vol","Driver":"local","DriverOpts":{"type":"none","o":"bind","device":"/safe/data"}}`,
 		},
 		{
 			name:       "device outside the allowlist is denied",
-			opts:       VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe"}},
+			opts:       VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe/data"}},
 			body:       `{"Name":"vol","Driver":"local","DriverOpts":{"type":"none","o":"bind","device":"/var/run"}}`,
-			wantReason: `volume create denied: bind mount source "/var/run" is not allowlisted`,
+			wantReason: `volume create denied: bind mount source "/var/run" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "the Opts spelling is checked too",
-			opts:       VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe"}},
+			opts:       VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe/data"}},
 			body:       `{"Name":"vol","Opts":{"type":"none","o":"bind","device":"/var/run"}}`,
-			wantReason: `volume create denied: bind mount source "/var/run" is not allowlisted`,
+			wantReason: `volume create denied: bind mount source "/var/run" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "an empty allowlist denies every device",
 			opts:       VolumeOptions{AllowDriverOpts: true},
 			body:       `{"Name":"vol","Driver":"local","DriverOpts":{"type":"none","o":"bind","device":"/safe/data"}}`,
-			wantReason: `volume create denied: bind mount source "/safe/data" is not allowlisted`,
+			wantReason: `volume create denied: bind mount source "/safe/data" is noncanonical or not allowlisted`,
 		},
 		{
 			name: "non-bind local options are untouched",
-			opts: VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe"}},
+			opts: VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe/data"}},
 			body: `{"Name":"vol","Driver":"local","DriverOpts":{"type":"tmpfs","o":"size=100m,noexec,nosuid,nodev","device":"tmpfs"}}`,
 		},
 		{
 			name: "non-local driver is untouched",
-			opts: VolumeOptions{AllowCustomDrivers: true, AllowDriverOpts: true, AllowedBindMounts: []string{"/safe"}},
+			opts: VolumeOptions{AllowCustomDrivers: true, AllowDriverOpts: true, AllowedBindMounts: []string{"/safe/data"}},
 			body: `{"Name":"vol","Driver":"rexray","DriverOpts":{"type":"none","o":"bind","device":"/var/run"}}`,
 		},
 	}
@@ -347,18 +347,18 @@ func TestLibpodVolumeCreateInlineBind(t *testing.T) {
 	}{
 		{
 			name: "allowlisted device passes",
-			opts: VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe"}},
+			opts: VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe/data"}},
 			body: `{"Name":"vol","Driver":"local","Options":{"type":"none","o":"bind","device":"/safe/data"}}`,
 		},
 		{
 			name:       "device outside the allowlist is denied",
-			opts:       VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe"}},
+			opts:       VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe/data"}},
 			body:       `{"Name":"vol","Driver":"local","Options":{"type":"none","o":"bind","device":"/var/run"}}`,
-			wantReason: `libpod volume create denied: bind mount source "/var/run" is not allowlisted`,
+			wantReason: `libpod volume create denied: bind mount source "/var/run" is noncanonical or not allowlisted`,
 		},
 		{
 			name: "non-bind local options are untouched",
-			opts: VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe"}},
+			opts: VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe/data"}},
 			body: `{"Name":"vol","Driver":"local","Options":{"type":"tmpfs","o":"size=100m,noexec,nosuid,nodev"}}`,
 		},
 	}
@@ -379,16 +379,16 @@ func TestLibpodVolumeCreateInlineBind(t *testing.T) {
 	}
 }
 
-// TestNewVolumePolicyNormalizesAndDeduplicatesAllowedBindMounts proves the
+// TestNewVolumePolicyKeepsExactAllowedBindMounts proves the
 // volume policy pre-processes its allowlist the same way
 // newContainerCreatePolicy does, so the two cannot drift into disagreeing
 // about what "/srv/data/" or a repeated entry means.
-func TestNewVolumePolicyNormalizesAndDeduplicatesAllowedBindMounts(t *testing.T) {
+func TestNewVolumePolicyKeepsExactAllowedBindMounts(t *testing.T) {
 	policy := newVolumePolicy(VolumeOptions{
 		AllowedBindMounts: []string{"/srv/data/", "/srv/data", "relative", "", "/var/lib/../lib/sockguard"},
 	})
 
-	want := []string{"/srv/data", "/var/lib/sockguard"}
+	want := []string{"/srv/data"}
 	if !reflect.DeepEqual(policy.allowedBindMounts, want) {
 		t.Fatalf("allowedBindMounts = %#v, want %#v", policy.allowedBindMounts, want)
 	}
@@ -400,7 +400,7 @@ func TestNewVolumePolicyNormalizesAndDeduplicatesAllowedBindMounts(t *testing.T)
 // invisible to every check above, but reaches the same data an allowlisted
 // bind is there to bound.
 func TestLocalVolumeDeviceMounts(t *testing.T) {
-	allowed := []string{"/safe", "/dev/sdb1", "/dev/mapper"}
+	allowed := []string{"/dev/sdb1", "/dev/mapper/vg0-data", "/safe/disk.img", "/safe/loopback", "/safe/ovl", "/safe/a", "/safe/a:b", "/safe/d", "/safe/l", "/safe/l1", "/safe/l2", "/safe/u", "/safe/w"}
 
 	tests := []struct {
 		name       string
@@ -412,114 +412,114 @@ func TestLocalVolumeDeviceMounts(t *testing.T) {
 			name:       "ext4 over a raw block device is denied",
 			driver:     "local",
 			options:    map[string]string{"type": "ext4", "device": "/dev/sda1"},
-			wantReason: `volume create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev/sda1" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "xfs over a raw block device is denied",
 			driver:     "local",
 			options:    map[string]string{"type": "xfs", "device": "/dev/nvme0n1p2"},
-			wantReason: `volume create denied: local volume device "/dev/nvme0n1p2" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev/nvme0n1p2" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "btrfs over a raw block device is denied",
 			driver:     "local",
 			options:    map[string]string{"type": "btrfs", "device": "/dev/vg0/data"},
-			wantReason: `volume create denied: local volume device "/dev/vg0/data" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev/vg0/data" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "vfat over a raw block device is denied",
 			driver:     "local",
 			options:    map[string]string{"type": "vfat", "device": "/dev/sdc1"},
-			wantReason: `volume create denied: local volume device "/dev/sdc1" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev/sdc1" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "an empty driver name is still the local driver",
 			options:    map[string]string{"type": "ext4", "device": "/dev/sda1"},
-			wantReason: `volume create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev/sda1" is noncanonical or not allowlisted`,
 		},
 		{
-			name:       "the option keys are case-insensitive",
+			name:       "noncanonical option keys are refused",
 			driver:     "Local",
 			options:    map[string]string{"Type": "ext4", "Device": "/dev/sda1"},
-			wantReason: `volume create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `volume create denied: local mount options require canonical type, device, and o keys`,
 		},
 		{
-			name:       "a doubled leading slash normalizes onto the same device",
+			name:       "a doubled leading slash is denied by its submitted spelling",
 			driver:     "local",
 			options:    map[string]string{"type": "ext4", "device": "//dev/sda1"},
-			wantReason: `volume create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "//dev/sda1" is noncanonical or not allowlisted`,
 		},
 		{
-			name:       "a dot segment normalizes onto the same device",
+			name:       "a dot segment is denied by its submitted spelling",
 			driver:     "local",
 			options:    map[string]string{"type": "ext4", "device": "/dev/./sda1"},
-			wantReason: `volume create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev/./sda1" is noncanonical or not allowlisted`,
 		},
 		{
-			name:       "a traversal back into dev normalizes onto the same device",
+			name:       "a traversal back into dev is denied by its submitted spelling",
 			driver:     "local",
 			options:    map[string]string{"type": "ext4", "device": "/dev/../dev/sda1"},
-			wantReason: `volume create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev/../dev/sda1" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "a relative device resolves against the daemon working directory",
 			driver:     "local",
 			options:    map[string]string{"type": "ext4", "device": "dev/sda1"},
-			wantReason: `volume create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "dev/sda1" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "dev itself is a device path",
 			driver:     "local",
 			options:    map[string]string{"type": "ext4", "device": "/dev"},
-			wantReason: `volume create denied: local volume device "/dev" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "a device token inside o is checked too",
 			driver:     "local",
 			options:    map[string]string{"type": "btrfs", "o": "rw,device=/dev/sdd,noatime", "device": "/safe/loopback"},
-			wantReason: `volume create denied: local volume device "/dev/sdd" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev/sdd" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "the o device token is case-insensitive",
 			driver:     "local",
 			options:    map[string]string{"type": "ext4", "o": "rw,Device=/dev/sdd"},
-			wantReason: `volume create denied: local volume device "/dev/sdd" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev/sdd" is noncanonical or not allowlisted`,
 		},
 		{
-			name:       "the sorted device is the one reported",
+			name:       "conflicting device keys are refused",
 			driver:     "local",
 			options:    map[string]string{"type": "ext4", "device": "/dev/sdz", "Device": "/dev/sda"},
-			wantReason: `volume create denied: local volume device "/dev/sda" is not allowlisted`,
+			wantReason: `volume create denied: local mount options require canonical type, device, and o keys`,
 		},
 		{
-			name:       "a case-variant type key denies on the spelling that is not exempt",
+			name:       "conflicting type keys are refused",
 			driver:     "local",
 			options:    map[string]string{"type": "tmpfs", "Type": "ext4", "device": "/dev/sda1"},
-			wantReason: `volume create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `volume create denied: local mount options require canonical type, device, and o keys`,
 		},
 		{
 			name:       "a device with no type is denied because the daemon would reject the bind-less mount anyway",
 			driver:     "local",
 			options:    map[string]string{"device": "/dev/sda1"},
-			wantReason: `volume create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev/sda1" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "an empty type is the absent-type case",
 			driver:     "local",
 			options:    map[string]string{"type": "", "device": "/dev/sda1"},
-			wantReason: `volume create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev/sda1" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "a sibling of an allowlisted device is still denied",
 			driver:     "local",
 			options:    map[string]string{"type": "ext4", "device": "/dev/sdb10"},
-			wantReason: `volume create denied: local volume device "/dev/sdb10" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev/sdb10" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "a bind of a device node keeps the bind wording",
 			driver:     "local",
 			options:    map[string]string{"type": "none", "o": "bind", "device": "/dev/sda1"},
-			wantReason: `volume create denied: bind mount source "/dev/sda1" is not allowlisted`,
+			wantReason: `volume create denied: bind mount source "/dev/sda1" is noncanonical or not allowlisted`,
 		},
 		{
 			name:    "an allowlisted block device passes",
@@ -527,34 +527,39 @@ func TestLocalVolumeDeviceMounts(t *testing.T) {
 			options: map[string]string{"type": "ext4", "device": "/dev/sdb1"},
 		},
 		{
-			name:    "a device under an allowlisted directory passes",
+			name:    "an explicitly granted device under /dev passes",
 			driver:  "local",
 			options: map[string]string{"type": "ext4", "device": "/dev/mapper/vg0-data"},
 		},
 		{
-			name:    "nfs is left alone even with a dev device",
-			driver:  "local",
-			options: map[string]string{"type": "nfs", "device": "/dev/sda1"},
+			name:       "nfs rejects a host device",
+			driver:     "local",
+			options:    map[string]string{"type": "nfs", "device": "/dev/sda1"},
+			wantReason: `volume create denied: unsupported nfs volume source or mount options`,
 		},
 		{
-			name:    "nfs4 is left alone even with a dev device",
-			driver:  "local",
-			options: map[string]string{"type": "nfs4", "device": "/dev/sda1"},
+			name:       "nfs4 rejects a host device",
+			driver:     "local",
+			options:    map[string]string{"type": "nfs4", "device": "/dev/sda1"},
+			wantReason: `volume create denied: unsupported nfs4 volume source or mount options`,
 		},
 		{
-			name:    "cifs is left alone even with a dev device",
-			driver:  "local",
-			options: map[string]string{"type": "cifs", "device": "/dev/sda1"},
+			name:       "cifs rejects a host device",
+			driver:     "local",
+			options:    map[string]string{"type": "cifs", "device": "/dev/sda1"},
+			wantReason: `volume create denied: unsupported cifs volume source or mount options`,
 		},
 		{
-			name:    "smb3 is left alone even with a dev device",
-			driver:  "local",
-			options: map[string]string{"type": "smb3", "device": "/dev/sda1"},
+			name:       "smb3 rejects a host device",
+			driver:     "local",
+			options:    map[string]string{"type": "smb3", "device": "/dev/sda1"},
+			wantReason: `volume create denied: unsupported smb3 volume source or mount options`,
 		},
 		{
-			name:    "tmpfs is left alone even with a dev device",
-			driver:  "local",
-			options: map[string]string{"type": "tmpfs", "o": "size=100m", "device": "/dev/sda1"},
+			name:       "tmpfs rejects a host device",
+			driver:     "local",
+			options:    map[string]string{"type": "tmpfs", "o": "size=100m", "device": "/dev/sda1"},
+			wantReason: `volume create denied: unsupported tmpfs volume source or mount options`,
 		},
 		{
 			name:    "an nfs addr option is not a device token",
@@ -565,16 +570,16 @@ func TestLocalVolumeDeviceMounts(t *testing.T) {
 			name:       "a traversal out of dev is still checked as the path it lands on",
 			driver:     "local",
 			options:    map[string]string{"type": "ext4", "device": "/dev/../elsewhere"},
-			wantReason: `volume create denied: local volume device "/elsewhere" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev/../elsewhere" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "a device outside dev is checked too, not left to the daemon",
 			driver:     "local",
 			options:    map[string]string{"type": "ext4", "device": "/srv/disk.img"},
-			wantReason: `volume create denied: local volume device "/srv/disk.img" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/srv/disk.img" is noncanonical or not allowlisted`,
 		},
 		{
-			name:    "a device under an allowlisted directory outside dev passes",
+			name:    "an explicitly granted device outside /dev passes",
 			driver:  "local",
 			options: map[string]string{"type": "ext4", "device": "/safe/disk.img"},
 		},
@@ -597,43 +602,43 @@ func TestLocalVolumeDeviceMounts(t *testing.T) {
 			name:       "proc mounts host kernel state and is denied",
 			driver:     "local",
 			options:    map[string]string{"type": "proc", "device": "proc"},
-			wantReason: `volume create denied: local volume device "/proc" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "proc" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "sysfs is denied",
 			driver:     "local",
 			options:    map[string]string{"type": "sysfs", "device": "sysfs"},
-			wantReason: `volume create denied: local volume device "/sysfs" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "sysfs" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "cgroup is denied",
 			driver:     "local",
 			options:    map[string]string{"type": "cgroup", "device": "cgroup"},
-			wantReason: `volume create denied: local volume device "/cgroup" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "cgroup" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "debugfs with the conventional none device is denied",
 			driver:     "local",
 			options:    map[string]string{"type": "debugfs", "device": "none"},
-			wantReason: `volume create denied: local volume device "/none" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "none" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "a filesystem name this build has never heard of is denied",
 			driver:     "local",
 			options:    map[string]string{"type": "somefsfromthefuture", "device": "whatever"},
-			wantReason: `volume create denied: local volume device "/whatever" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "whatever" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "9p is not on the remote allowlist, so its tag is checked as a path",
 			driver:     "local",
 			options:    map[string]string{"type": "9p", "device": "hostshare", "o": "trans=virtio"},
-			wantReason: `volume create denied: local volume device "/hostshare" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "hostshare" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "a second spelling of the type key cannot launder a pseudo-filesystem",
 			driver:     "local",
 			options:    map[string]string{"type": "nfs", "Type": "proc", "device": "proc"},
-			wantReason: `volume create denied: local volume device "/proc" is not allowlisted`,
+			wantReason: `volume create denied: local mount options require canonical type, device, and o keys`,
 		},
 
 		// overlay names its host paths in the mount data, not in the mount
@@ -643,37 +648,37 @@ func TestLocalVolumeDeviceMounts(t *testing.T) {
 			name:       "an overlay lowerdir of the host root is denied",
 			driver:     "local",
 			options:    map[string]string{"type": "overlay", "device": "/safe/ovl", "o": "lowerdir=/,upperdir=/safe/u,workdir=/safe/w"},
-			wantReason: `volume create denied: local volume lowerdir path "/" is not allowlisted`,
+			wantReason: `volume create denied: local volume lowerdir path "/" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "an overlay upperdir outside the allowlist is denied",
 			driver:     "local",
 			options:    map[string]string{"type": "overlay", "device": "/safe/ovl", "o": "lowerdir=/safe/l,upperdir=/etc,workdir=/safe/w"},
-			wantReason: `volume create denied: local volume upperdir path "/etc" is not allowlisted`,
+			wantReason: `volume create denied: local volume upperdir path "/etc" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "an overlay workdir outside the allowlist is denied",
 			driver:     "local",
 			options:    map[string]string{"type": "overlay", "device": "/safe/ovl", "o": "lowerdir=/safe/l,upperdir=/safe/u,workdir=/var/tmp"},
-			wantReason: `volume create denied: local volume workdir path "/var/tmp" is not allowlisted`,
+			wantReason: `volume create denied: local volume workdir path "/var/tmp" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "one bad entry in a colon-separated lowerdir list is enough",
 			driver:     "local",
 			options:    map[string]string{"type": "overlay", "device": "/safe/ovl", "o": "lowerdir=/safe/a:/etc"},
-			wantReason: `volume create denied: local volume lowerdir path "/etc" is not allowlisted`,
+			wantReason: `volume create denied: local volume lowerdir path "/etc" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "the kernel's append spellings are checked too",
 			driver:     "local",
 			options:    map[string]string{"type": "overlay", "device": "/safe/ovl", "o": "lowerdir=/safe/a,lowerdir+=/,datadir+=/safe/d"},
-			wantReason: `volume create denied: local volume lowerdir+ path "/" is not allowlisted`,
+			wantReason: `volume create denied: local volume lowerdir+ path "/" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "an overlay directory is checked whatever the type claims to be",
 			driver:     "local",
 			options:    map[string]string{"type": "nfs", "device": "nfs-server:/exports", "o": "addr=10.0.0.1,lowerdir=/"},
-			wantReason: `volume create denied: local volume lowerdir path "/" is not allowlisted`,
+			wantReason: `volume create denied: local volume lowerdir path "/" is noncanonical or not allowlisted`,
 		},
 		{
 			name:    "an overlay entirely inside the allowlist passes",
@@ -716,17 +721,17 @@ func TestContainerCreateVolumeMountBlockDevice(t *testing.T) {
 		{
 			name:       "an ext4 block device outside the allowlist is denied",
 			body:       `{"HostConfig":{"Mounts":[{"Type":"volume","Source":"vol","VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"type":"ext4","device":"/dev/sda1"}}}}]}}`,
-			wantReason: `container create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `container create denied: local volume device "/dev/sda1" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "a device with no type is denied because the daemon would reject the bind-less mount anyway",
 			body:       `{"HostConfig":{"Mounts":[{"Type":"volume","Source":"vol","VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"device":"/dev/sda1"}}}}]}}`,
-			wantReason: `container create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `container create denied: local volume device "/dev/sda1" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "a btrfs member device inside o is denied",
 			body:       `{"HostConfig":{"Mounts":[{"Type":"volume","Source":"vol","VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"type":"btrfs","o":"device=/dev/sdd"}}}}]}}`,
-			wantReason: `container create denied: local volume device "/dev/sdd" is not allowlisted`,
+			wantReason: `container create denied: local volume device "/dev/sdd" is noncanonical or not allowlisted`,
 		},
 		{
 			name: "an allowlisted block device passes",
@@ -771,13 +776,13 @@ func TestServiceMountBlockDevice(t *testing.T) {
 			name:       "an ext4 block device is denied on create",
 			path:       "/services/create",
 			body:       `{"TaskTemplate":{"ContainerSpec":{"Image":"nginx:latest","Mounts":[{"Type":"volume","Source":"vol","VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"type":"ext4","device":"/dev/sda1"}}}}]}}}`,
-			wantReason: `service denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `service denied: local volume device "/dev/sda1" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "an xfs block device is denied on update",
 			path:       "/v1.53/services/web/update?version=7",
 			body:       `{"TaskTemplate":{"ContainerSpec":{"Image":"nginx:latest","Mounts":[{"Type":"volume","Source":"vol","VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"type":"xfs","device":"/dev/nvme0n1p2"}}}}]}}}`,
-			wantReason: `service denied: local volume device "/dev/nvme0n1p2" is not allowlisted`,
+			wantReason: `service denied: local volume device "/dev/nvme0n1p2" is noncanonical or not allowlisted`,
 		},
 		{
 			name: "an allowlisted block device passes",
@@ -827,19 +832,19 @@ func TestVolumeCreateBlockDevice(t *testing.T) {
 			name:       "an ext4 block device is denied",
 			opts:       VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe"}},
 			body:       `{"Name":"vol","Driver":"local","DriverOpts":{"type":"ext4","device":"/dev/sda1"}}`,
-			wantReason: `volume create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev/sda1" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "the Opts spelling is checked too",
 			opts:       VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe"}},
 			body:       `{"Name":"vol","Opts":{"type":"xfs","device":"/dev/sda1"}}`,
-			wantReason: `volume create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev/sda1" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "an empty allowlist denies every block device",
 			opts:       VolumeOptions{AllowDriverOpts: true},
 			body:       `{"Name":"vol","Driver":"local","DriverOpts":{"type":"ext4","device":"/dev/sdb1"}}`,
-			wantReason: `volume create denied: local volume device "/dev/sdb1" is not allowlisted`,
+			wantReason: `volume create denied: local volume device "/dev/sdb1" is noncanonical or not allowlisted`,
 		},
 		{
 			name: "an allowlisted block device passes",
@@ -888,13 +893,13 @@ func TestLibpodVolumeCreateBlockDevice(t *testing.T) {
 			name:       "an xfs block device is denied",
 			opts:       VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe"}},
 			body:       `{"Name":"vol","Driver":"local","Options":{"type":"xfs","device":"/dev/nvme0n1"}}`,
-			wantReason: `libpod volume create denied: local volume device "/dev/nvme0n1" is not allowlisted`,
+			wantReason: `libpod volume create denied: local volume device "/dev/nvme0n1" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "a device with no type is denied because the daemon would reject the bind-less mount anyway",
 			opts:       VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: []string{"/safe"}},
 			body:       `{"Name":"vol","Driver":"local","Options":{"device":"/dev/sda1"}}`,
-			wantReason: `libpod volume create denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantReason: `libpod volume create denied: local volume device "/dev/sda1" is noncanonical or not allowlisted`,
 		},
 		{
 			name: "an allowlisted block device passes",
@@ -933,7 +938,7 @@ func TestLibpodVolumeCreateBlockDevice(t *testing.T) {
 // the one that needs no opt-in — it has no allow_driver_opts gate in front of
 // it — so it is the surface that matters most.
 func TestLocalVolumeHostFilesystemEntryPoints(t *testing.T) {
-	allowed := []string{"/safe", "/dev/sdb1"}
+	allowed := []string{"/dev/sdb1", "/safe/ovl", "/safe/l", "/safe/u", "/safe/w"}
 
 	tests := []struct {
 		name       string
@@ -943,42 +948,42 @@ func TestLocalVolumeHostFilesystemEntryPoints(t *testing.T) {
 		{
 			name:       "proc",
 			options:    `{"type":"proc","device":"proc"}`,
-			wantSuffix: ` denied: local volume device "/proc" is not allowlisted`,
+			wantSuffix: ` denied: local volume device "proc" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "sysfs",
 			options:    `{"type":"sysfs","device":"sysfs"}`,
-			wantSuffix: ` denied: local volume device "/sysfs" is not allowlisted`,
+			wantSuffix: ` denied: local volume device "sysfs" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "cgroup",
 			options:    `{"type":"cgroup","device":"cgroup"}`,
-			wantSuffix: ` denied: local volume device "/cgroup" is not allowlisted`,
+			wantSuffix: ` denied: local volume device "cgroup" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "debugfs",
 			options:    `{"type":"debugfs","device":"none"}`,
-			wantSuffix: ` denied: local volume device "/none" is not allowlisted`,
+			wantSuffix: ` denied: local volume device "none" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "overlay lowerdir of the host root",
 			options:    `{"type":"overlay","device":"/safe/ovl","o":"lowerdir=/,upperdir=/safe/u,workdir=/safe/w"}`,
-			wantSuffix: ` denied: local volume lowerdir path "/" is not allowlisted`,
+			wantSuffix: ` denied: local volume lowerdir path "/" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "overlay whose device is not allowlisted either",
 			options:    `{"type":"overlay","device":"overlay","o":"lowerdir=/,upperdir=/safe/u,workdir=/safe/w"}`,
-			wantSuffix: ` denied: local volume device "/overlay" is not allowlisted`,
+			wantSuffix: ` denied: local volume device "overlay" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "ext4 over a raw block device",
 			options:    `{"type":"ext4","device":"/dev/sda1"}`,
-			wantSuffix: ` denied: local volume device "/dev/sda1" is not allowlisted`,
+			wantSuffix: ` denied: local volume device "/dev/sda1" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "a second type key cannot launder a pseudo-filesystem",
 			options:    `{"type":"nfs","Type":"proc","device":"proc"}`,
-			wantSuffix: ` denied: local volume device "/proc" is not allowlisted`,
+			wantSuffix: ` denied: local mount options require canonical type, device, and o keys`,
 		},
 		{
 			name:    "a real nfs export still passes",
@@ -1157,13 +1162,44 @@ func TestContainerCreateTmpfsDriverSelection(t *testing.T) {
 	}
 }
 
-func TestLocalVolumeOverlayDenialOrder(t *testing.T) {
-	for _, tt := range []struct{ options, want string }{
-		{"lowerdir=/z:/a", `volume create denied: local volume lowerdir path "/a" is not allowlisted`},
-		{"upperdir=/a,lowerdir=/z", `volume create denied: local volume lowerdir path "/z" is not allowlisted`},
+func TestLocalVolumeOverlaySinglePathsUseExactGrants(t *testing.T) {
+	for _, tt := range []struct{ options, path string }{
+		{`upperdir=/fixtures/name:part`, `/fixtures/name:part`},
+		{`workdir=/fixtures/name\:part`, `/fixtures/name:part`},
+		{`lowerdir+=/fixtures/name:part`, `/fixtures/name:part`},
+		{`datadir+=/fixtures/name:part`, `/fixtures/name:part`},
 	} {
 		t.Run(tt.options, func(t *testing.T) {
-			got := denyLocalVolumeBindDeviceReason("local", map[string]string{"type": "overlay", "device": "/safe/overlay", "o": tt.options}, []string{"/safe"}, "volume create")
+			options := map[string]string{"type": "overlay", "device": "/fixtures/device", "o": tt.options}
+			if got := denyLocalVolumeBindDeviceReason("local", options, []string{"/fixtures/device", tt.path}, "volume create"); got != "" {
+				t.Fatalf("denied an explicitly granted path: %q", got)
+			}
+		})
+	}
+}
+
+func TestLocalVolumeHostBackedMountRequiresPrimarySource(t *testing.T) {
+	for _, tt := range []struct{ name, fsType, options string }{
+		{"bind", "none", "bind"},
+		{"block filesystem", "ext4", ""},
+		{"overlay", "overlay", "lowerdir=/fixtures/layer"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			options := map[string]string{"type": tt.fsType, "o": tt.options}
+			if got := denyLocalVolumeBindDeviceReason("local", options, []string{"/fixtures/layer"}, "volume create"); got == "" {
+				t.Fatal("permitted a host-backed mount without a primary source")
+			}
+		})
+	}
+}
+
+func TestLocalVolumeOverlayDenialOrder(t *testing.T) {
+	for _, tt := range []struct{ options, want string }{
+		{"lowerdir=/z:/a", `volume create denied: local volume lowerdir path "/a" is noncanonical or not allowlisted`},
+		{"upperdir=/a,lowerdir=/z", `volume create denied: local volume lowerdir path "/z" is noncanonical or not allowlisted`},
+	} {
+		t.Run(tt.options, func(t *testing.T) {
+			got := denyLocalVolumeBindDeviceReason("local", map[string]string{"type": "overlay", "device": "/safe/overlay", "o": tt.options}, []string{"/safe/overlay"}, "volume create")
 			if got != tt.want {
 				t.Fatalf("denial=%q, want %q", got, tt.want)
 			}
