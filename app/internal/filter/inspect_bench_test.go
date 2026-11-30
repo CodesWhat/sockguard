@@ -13,7 +13,7 @@ func BenchmarkInspectPolicies(b *testing.B) {
 	secretPolicy := newSecretPolicy(SecretOptions{})
 	configPolicy := newConfigPolicy(ConfigOptions{})
 	servicePolicy := newServicePolicy(ServiceOptions{
-		AllowedBindMounts: []string{"/srv/services"},
+		AllowedBindMounts: []string{"/srv/services/web"},
 		AllowOfficial:     true,
 	})
 	swarmPolicy := newSwarmPolicy(SwarmOptions{
@@ -90,6 +90,8 @@ func BenchmarkInspectPolicies(b *testing.B) {
 		name        string
 		makeRequest func() *http.Request
 		inspect     func(*http.Request, string) (string, error)
+		// wantDeny is the exact deny reason the case must produce; empty means allow.
+		wantDeny string
 	}{
 		{
 			name: "volume_create",
@@ -162,6 +164,7 @@ func BenchmarkInspectPolicies(b *testing.B) {
 			inspect: func(req *http.Request, normalizedPath string) (string, error) {
 				return pluginPolicy.inspect(nil, req, normalizedPath)
 			},
+			wantDeny: "plugin pull denied: remote plugin manifest cannot be verified",
 		},
 		{
 			name: "plugin_set",
@@ -185,7 +188,7 @@ func BenchmarkInspectPolicies(b *testing.B) {
 
 	for _, tt := range cases {
 		b.Run(tt.name, func(b *testing.B) {
-			benchmarkInspectPolicy(b, tt.makeRequest, tt.inspect)
+			benchmarkInspectPolicyExpect(b, tt.makeRequest, tt.inspect, tt.wantDeny)
 		})
 	}
 }
@@ -196,6 +199,18 @@ func benchmarkInspectPolicy(
 	inspect func(*http.Request, string) (string, error),
 ) {
 	b.Helper()
+	benchmarkInspectPolicyExpect(b, makeRequest, inspect, "")
+}
+
+// benchmarkInspectPolicyExpect runs the benchmark loop and requires every
+// iteration to return exactly wantDeny; an empty wantDeny means allow.
+func benchmarkInspectPolicyExpect(
+	b *testing.B,
+	makeRequest func() *http.Request,
+	inspect func(*http.Request, string) (string, error),
+	wantDeny string,
+) {
+	b.Helper()
 
 	req := makeRequest()
 	normalizedPath := NormalizePath(req.URL.Path)
@@ -203,8 +218,8 @@ func benchmarkInspectPolicy(
 	if err != nil {
 		b.Fatalf("inspect() error = %v", err)
 	}
-	if denyReason != "" {
-		b.Fatalf("inspect() denyReason = %q, want allow", denyReason)
+	if denyReason != wantDeny {
+		b.Fatalf("inspect() denyReason = %q, want %q", denyReason, wantDeny)
 	}
 
 	b.ReportAllocs()
@@ -216,8 +231,8 @@ func benchmarkInspectPolicy(
 		if err != nil {
 			b.Fatalf("inspect() error = %v", err)
 		}
-		if denyReason != "" {
-			b.Fatalf("inspect() denyReason = %q, want allow", denyReason)
+		if denyReason != wantDeny {
+			b.Fatalf("inspect() denyReason = %q, want %q", denyReason, wantDeny)
 		}
 	}
 }
@@ -247,7 +262,7 @@ func BenchmarkInspectContainerCreate(b *testing.B) {
 		AllowSysctls:           true,
 	})
 	strict := newContainerCreatePolicy(ContainerCreateOptions{
-		AllowedBindMounts:          []string{"/srv"},
+		AllowedBindMounts:          []string{"/srv/data"},
 		AllowedDevices:             []string{"/dev/null"},
 		AllowedCapabilities:        []string{"NET_BIND_SERVICE"},
 		RequireNoNewPrivileges:     true,
