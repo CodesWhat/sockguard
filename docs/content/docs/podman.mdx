@@ -234,8 +234,8 @@ directory as the container's whole root filesystem, every `overlay_volumes`
 source is a host directory overlay-mounted inside the container, and
 `init_path` is a host binary bind-mounted in and run as PID 1. All three are
 held to the same `request_body.libpod_container_create.allowed_bind_mounts`
-list that `mounts` bind sources use: the path has to be one of those entries
-or sit under one, or the create is refused. A relative or malformed value
+list that `mounts` bind sources use: the source must exactly match one of those
+entries, or the create is refused. A relative or malformed value
 never matches an absolute allowlist entry, so it's refused too.
 
 An overlay names two more host paths, and they're in its options instead of a
@@ -457,12 +457,12 @@ the same as on a container create. That goes for a pod created with
 the field. podman-remote only sends it for `--infra-conmon-pidfile`, so an
 ordinary pod create is unchanged. Releases up to 2.2.9 forwarded it.
 
-The rest of the host-path exposure on a pod create isn't gated yet. A pod's
-`overlay_volumes`, `mounts`, `volumes`, `image_volumes`, `volumes_from` and
-`pod_devices` attach to its infra container. Those are tracked with the pod's
-other mount and device gaps. `rootfs` and `init_path` aren't reachable on a pod
-create: a `PodSpecGenerator` has no such field, and the infra container is
-built from an image.
+A pod's `mounts`, `overlay_volumes` and `volumes` attach to its infra container,
+and a pod create holds them to the same `allowed_bind_mounts` grants a container
+create uses. Its `pod_devices` are held to `allowed_devices`. `image_volumes` and
+`volumes_from` name images and containers, not host paths. `rootfs` and
+`init_path` aren't reachable on a pod create: a `PodSpecGenerator` has no such
+field, and the infra container is built from an image.
 
 ## The Uninspected Blind-Write Surface: `play/kube` and Manifests
 

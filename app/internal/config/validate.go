@@ -2260,6 +2260,16 @@ func validateHostPathEntries(prefix, entries string, paths []string) []string {
 	return errs
 }
 
+func validateHostMountGrants(prefix, field string, paths []string) []string {
+	var errs []string
+	for _, source := range paths {
+		if !filter.IsCanonicalHostMountPath(source) {
+			errs = append(errs, fmt.Sprintf("%s.%s entries must be canonical absolute host paths, got %q", prefix, field, source))
+		}
+	}
+	return errs
+}
+
 // validateRegistryHostEntries flags any entries that don't normalize to a
 // bare registry host via normalizeAllowedRegistryHost.
 func validateRegistryHostEntries(prefix, entries string, registries []string) []string {
@@ -2301,7 +2311,7 @@ func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBody
 	var errs []string
 	errs = append(errs, validateCreateLaunchConfig(prefix+".container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)
 	errs = append(errs, validateCreateImageAllowlist(prefix+".container_create.allowed_images", cfg.AllowedImages)...)
-	errs = append(errs, validateHostPathEntries(prefix, "container_create.allowed_bind_mounts", cfg.AllowedBindMounts)...)
+	errs = append(errs, validateHostMountGrants(prefix, "container_create.allowed_bind_mounts", cfg.AllowedBindMounts)...)
 	errs = append(errs, validateHostPathEntries(prefix, "container_create.allowed_devices", cfg.AllowedDevices)...)
 	errs = append(errs, validateGroupAddEntries(prefix, "container_create.allowed_group_add", cfg.AllowedGroupAdd)...)
 	errs = append(errs, validateExtraHostEntries(prefix, "container_create.allowed_extra_hosts", cfg.AllowedExtraHosts)...)
@@ -2351,7 +2361,7 @@ func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreat
 	var errs []string
 	errs = append(errs, validateCreateLaunchConfig(prefix+".libpod_container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)
 	errs = append(errs, validateCreateImageAllowlist(prefix+".libpod_container_create.allowed_images", cfg.AllowedImages)...)
-	errs = append(errs, validateHostPathEntries(prefix, "libpod_container_create.allowed_bind_mounts", cfg.AllowedBindMounts)...)
+	errs = append(errs, validateHostMountGrants(prefix, "libpod_container_create.allowed_bind_mounts", cfg.AllowedBindMounts)...)
 	errs = append(errs, validateHostPathEntries(prefix, "libpod_container_create.allowed_devices", cfg.AllowedDevices)...)
 	errs = append(errs, validateGroupAddEntries(prefix, "libpod_container_create.allowed_group_add", cfg.AllowedGroupAdd)...)
 	errs = append(errs, validateExtraHostEntries(prefix, "libpod_container_create.allowed_extra_hosts", cfg.AllowedExtraHosts)...)
@@ -2473,7 +2483,7 @@ func validateImagePushConfig(prefix string, cfg ImagePushRequestBodyConfig) []st
 func validateServiceConfig(prefix string, cfg ServiceRequestBodyConfig) []string {
 	var errs []string
 	errs = append(errs, validateCreateImageAllowlist(prefix+".service.allowed_images", cfg.AllowedImages)...)
-	errs = append(errs, validateHostPathEntries(prefix, "service.allowed_bind_mounts", cfg.AllowedBindMounts)...)
+	errs = append(errs, validateHostMountGrants(prefix, "service.allowed_bind_mounts", cfg.AllowedBindMounts)...)
 	errs = append(errs, validateRegistryHostEntries(prefix, "service.allowed_registries", cfg.AllowedRegistries)...)
 	errs = append(errs, validateLogDriverEntries(prefix, "service", cfg.AllowedLogDrivers, cfg.AllowedLogEndpointOptions)...)
 	errs = append(errs, validateNetworkExposureEntries(prefix, "service", cfg.AllowedPortHostIPs, cfg.AllowedNetworks)...)
@@ -2494,7 +2504,7 @@ func validateSwarmConfig(prefix string, cfg SwarmRequestBodyConfig) []string {
 func validatePluginConfig(prefix string, cfg PluginRequestBodyConfig) []string {
 	var errs []string
 	errs = append(errs, validateRegistryHostEntries(prefix, "plugin.allowed_registries", cfg.AllowedRegistries)...)
-	errs = append(errs, validateHostPathEntries(prefix, "plugin.allowed_bind_mounts", cfg.AllowedBindMounts)...)
+	errs = append(errs, validateHostMountGrants(prefix, "plugin.allowed_bind_mounts", cfg.AllowedBindMounts)...)
 	errs = append(errs, validateHostPathEntries(prefix, "plugin.allowed_devices", cfg.AllowedDevices)...)
 	for _, capability := range cfg.AllowedCapabilities {
 		if validPluginCapability(capability) {

@@ -89,7 +89,7 @@ func TestLibpodVolumeInspectLibpodOptionsGate(t *testing.T) {
 		// spelling must NOT trip the gate.
 		{"docker-shaped DriverOpts ignored", VolumeOptions{}, `{"DriverOpts":{"o":"bind"}}`, false},
 		{"default denies libpod Options", VolumeOptions{}, `{"Options":{"o":"bind"}}`, true},
-		{"allowed permits libpod Options", VolumeOptions{AllowDriverOpts: true}, `{"Options":{"o":"bind"}}`, false},
+		{"allowed permits libpod Options", VolumeOptions{AllowDriverOpts: true}, `{"Options":{"size":"10g"}}`, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

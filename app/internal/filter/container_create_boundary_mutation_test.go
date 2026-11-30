@@ -237,9 +237,9 @@ func TestRecordSiblingKeyFanoutLimitBoundary(t *testing.T) {
 
 func TestDenyBindSpecReasonPartCountBoundaries(t *testing.T) {
 	t.Parallel()
-	policy := newContainerCreatePolicy(ContainerCreateOptions{AllowedBindMounts: []string{"/srv/roots"}})
+	policy := newContainerCreatePolicy(ContainerCreateOptions{AllowedBindMounts: []string{"/srv/roots/a"}})
 	permissive := newContainerCreatePolicy(ContainerCreateOptions{
-		AllowedBindMounts:        []string{"/srv/roots"},
+		AllowedBindMounts:        []string{"/srv/roots/a"},
 		AllowMountSourceMutation: true,
 	})
 	const mutates = `container create denied: mount option %q mutates its source and requires allow_mount_source_mutation`

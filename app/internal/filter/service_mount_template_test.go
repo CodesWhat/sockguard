@@ -11,7 +11,7 @@ import (
 // SwarmKit expands Go templates in mount fields after the request is judged,
 // so the policy refuses templates wherever they can reach a host path.
 func TestServiceInspectMountTemplatesAndUnnormalizableSources(t *testing.T) {
-	policy := newServicePolicy(ServiceOptions{AllowedBindMounts: []string{"/srv/data"}, AllowAllRegistries: true})
+	policy := newServicePolicy(ServiceOptions{AllowedBindMounts: []string{"/srv/data/app"}, AllowAllRegistries: true})
 	mount := func(m map[string]any) string {
 		raw, err := json.Marshal(map[string]any{"TaskTemplate": map[string]any{"ContainerSpec": map[string]any{
 			"Image": "alpine", "Mounts": []any{m},
@@ -40,7 +40,7 @@ func TestServiceInspectMountTemplatesAndUnnormalizableSources(t *testing.T) {
 			"VolumeOptions": map[string]any{"DriverConfig": map[string]any{"Name": "other", "Options": map[string]string{"x": "{{.Task.ID}}"}}}}), want: "template expressions are not allowed in volume driver options"},
 		{name: "relative bind source is denied, not skipped", body: mount(map[string]any{"Type": "bind", "Source": "etc", "Target": "/h"}), want: "must be an absolute path"},
 		{name: "empty bind source is denied", body: mount(map[string]any{"Type": "bind", "Source": "", "Target": "/h"}), want: "must be an absolute path"},
-		{name: "empty Type is a bind to SwarmKit", body: mount(map[string]any{"Source": "/etc", "Target": "/h"}), want: `bind mount source "/etc" is not allowlisted`},
+		{name: "empty Type is a bind to SwarmKit", body: mount(map[string]any{"Source": "/etc", "Target": "/h"}), want: `bind mount source "/etc" is noncanonical or not allowlisted`},
 		{name: "volume name template stays allowed", body: mount(map[string]any{"Type": "volume", "Source": "{{.Service.Name}}-{{.Task.Slot}}", "Target": "/d"})},
 		{name: "plain allowlisted bind", body: mount(map[string]any{"Type": "bind", "Source": "/srv/data/app", "Target": "/h"})},
 		{name: "tmpfs target template is not a host path", body: mount(map[string]any{"Type": "tmpfs", "Target": "/{{.Task.Slot}}"})},

@@ -1124,7 +1124,7 @@ func TestMiddlewareAllowsAllowlistedContainerCreateBindMounts(t *testing.T) {
 	handler := MiddlewareWithOptions(rules, testLogger(), Options{
 		PolicyConfig: PolicyConfig{
 			ContainerCreate: ContainerCreateOptions{
-				AllowedBindMounts: []string{"/srv/sockguard"},
+				AllowedBindMounts: []string{"/srv/sockguard/data", "/srv/sockguard/config"},
 			},
 		},
 	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

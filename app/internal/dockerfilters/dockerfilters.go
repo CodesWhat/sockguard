@@ -6,6 +6,7 @@ package dockerfilters
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -24,13 +25,10 @@ import (
 //     the Docker daemon, e.g.
 //     `{"label":{"com.sockguard.owner=alice":true}}`. We flatten the
 //     object's keys into a sorted []string so downstream code sees one
-//     deterministic shape. The boolean is Docker's own enable flag for the
-//     entry: both dockerd and Podman install a legacy-object filter key only
-//     when its value is true, so a `false` entry is not a filter at all and
-//     we drop it. Keeping it regardless of the boolean let a client send
-//     `{"label":{"com.example.visible=true":false}}` to make a later
-//     "selector already present" check believe an injected selector was
-//     already in the query, forwarding the request unfiltered.
+//     deterministic shape. Decode drops false-valued entries so the caller
+//     does not mistake one for an active policy selector. Use DecodeSwarm
+//     when rewriting Swarm collection filters, whose boolean semantics vary
+//     by filter.
 //
 // Any other encoding returns an error: a filter type we don't know how to
 // render safely is a fail-fast, not a silent drop, so a future Docker API
@@ -44,6 +42,18 @@ import (
 const MaxEncodedBytes = 64 * 1024
 
 func Decode(encoded string) (map[string][]string, error) {
+	return decode(encoded, false)
+}
+
+// DecodeSwarm refuses false-valued legacy entries before selector rewriting.
+// Swarm collection filters can read entries by map key or by boolean value.
+// Converting false entries to array values, or dropping them, can change
+// which resources the daemon returns.
+func DecodeSwarm(encoded string) (map[string][]string, error) {
+	return decode(encoded, true)
+}
+
+func decode(encoded string, rejectFalse bool) (map[string][]string, error) {
 	filters := make(map[string][]string)
 	if encoded == "" {
 		return filters, nil
@@ -76,10 +86,10 @@ func Decode(encoded string) (map[string][]string, error) {
 				if !ok {
 					return nil, fmt.Errorf("decode filters: unexpected %s filter value type %T", key, enabled)
 				}
-				// A false-valued legacy entry is not installed by Docker's
-				// or Podman's own filter parsers; treat it as absent rather
-				// than as a present filter value.
 				if !boolEnabled {
+					if rejectFalse {
+						return nil, errors.New("decode filters: Swarm collections require true values in legacy filter objects")
+					}
 					continue
 				}
 				values = append(values, item)
