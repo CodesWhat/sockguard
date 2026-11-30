@@ -1,16 +1,28 @@
 ---
 # Lefthook configuration for sockguard monorepo.
 #
-# Pre-push pipeline (piped = sequential, fail-fast):
+# Pre-push pipeline (piped = sequential, fail-fast).
+#
+# Full suites run in CI, not on the laptop. Local pushes test only the Go
+# packages the branch changed (diffed against the nearest origin/dev/* or
+# origin/main, or $SOCKGUARD_PREPUSH_BASE), run only the fuzzers in those
+# packages, and skip the GoReleaser snapshot unless release config changed.
+# CI's Go CI / Go Test job still runs the full race suite and the 96% coverage
+# floor, so nothing required changes. SOCKGUARD_PREPUSH_FULL=1 brings back the
+# full local run (everything, plus the coverage floor).
+#
 #   1. Clean-tree check (no stray artifacts before push)
-#   2. GoReleaser snapshot dry-run (full release pipeline, skip publish)
+#   2. GoReleaser snapshot dry-run (full release pipeline, skip publish);
+#      only when release config changed
 #   3. Go lint
 #   4. Qlty whole-repository check (the same gate CI's "Go CI / Qlty Check"
 #      job runs, through scripts/ci/go-qlty.sh)
-#   5. Go unit/race tests and the CI production coverage floor
+#   5. Go race tests for the changed packages (full suite + coverage floor
+#      with SOCKGUARD_PREPUSH_FULL=1; always in CI)
 #   6. Compile integration and Podman build-tag boundaries
 #   7. Go vulnerability scan (govulncheck — reachable CVEs in deps + stdlib)
-#   8. Go fuzz smoke (5 s per fuzzer, all 8 fuzzers) — tier 0 of the
+#   8. Go fuzz smoke (5 s per fuzzer, only fuzzers in changed packages; all 8
+#      with SOCKGUARD_PREPUSH_FULL=1) — tier 0 of the
 #      fuzz strategy. Catches broken fuzz drivers and stale seed corpora
 #      before the push even leaves the machine. Real coverage tiers:
 #      6 of the 8 (all but FuzzLoadYAML and FuzzHijackBidirectionalStream)
@@ -63,9 +75,17 @@ pre-push:
     # Full release dry-run — mirrors what release-from-tag.yml runs in CI,
     # minus publish. Catches goreleaser config, build, archive, and dirty-tree
     # bugs locally before they surface in a tagged release. Uses the same
-    # fixed adapter the GoReleaser Config CI gate runs.
+    # fixed adapter the GoReleaser Config CI gate runs, which still runs it on
+    # every PR. Locally it only runs when the push touches release config
+    # (.goreleaser*, Dockerfile*, go.mod/go.sum, go-release-check.sh) or
+    # SOCKGUARD_PREPUSH_FULL=1 is set. An unresolvable base fails open (runs).
     goreleaser-snapshot:
       run: ./scripts/ci/go-release-check.sh
+      skip:
+        - run: |
+            [ "${SOCKGUARD_PREPUSH_FULL:-}" != "1" ] &&
+            files="$(./scripts/ci/go-test-changed.sh --files 2>/dev/null)" &&
+            ! printf '%s\n' "${files}" | grep -Eq '(^|/)(\.goreleaser[^/]*|Dockerfile[^/]*|go\.mod|go\.sum)$|^scripts/ci/go-release-check\.sh$'
       priority: 1
       timeout: 3m
 
@@ -86,8 +106,12 @@ pre-push:
       priority: 3
       timeout: 4m
 
+    # Changed packages only, race-enabled; CI's Go Test job runs the full suite
+    # and the 96% production coverage floor (scripts/ci/go-test.sh).
+    # go.mod/go.sum changes also compile every package. SOCKGUARD_PREPUSH_FULL=1
+    # runs go-test.sh here, floor included.
     go-test:
-      run: ./scripts/ci/go-test.sh
+      run: ./scripts/ci/go-test-changed.sh
       priority: 4
       timeout: 3m
 
@@ -115,7 +139,9 @@ pre-push:
       priority: 6
       timeout: 2m
 
-    # Fuzz smoke — 5 s per fuzzer, all 8 in series. Tier 0 of the fuzz
+    # Fuzz smoke — 5 s per fuzzer, only the fuzzers whose package changed
+    # (same changed-package set as go-test; SOCKGUARD_PREPUSH_FULL=1 runs all
+    # 8 in series). Tier 0 of the fuzz
     # strategy: catches broken fuzz drivers and stale seed corpora before
     # the push leaves the machine. Real coverage: 6 of the 8 (all but
     # FuzzLoadYAML and FuzzHijackBidirectionalStream) get the 60 s ci-verify
@@ -126,7 +152,13 @@ pre-push:
     # crashing inputs, watchdog timeouts, and every other failure stay fatal.
     go-fuzz:
       run: |
-        cd app && set -e
+        set -e
+        if [ "${SOCKGUARD_PREPUSH_FULL:-}" = "1" ]; then
+          changed="./..."
+        else
+          changed="$(./scripts/ci/go-test-changed.sh --list)"
+        fi
+        cd app
         for entry in \
           "FuzzPathMatch ./internal/filter/" \
           "FuzzGlobToRegex ./internal/filter/" \
@@ -139,6 +171,11 @@ pre-push:
           set -- $entry
           fuzzer="$1"
           package="$2"
+          if [ "${changed}" != "./..." ] &&
+             ! printf '%s\n' "${changed}" | grep -Fxq "${package%/}"; then
+            echo "${fuzzer}: ${package} unchanged, skipping"
+            continue
+          fi
           log="$(mktemp)"
           attempt=1
 
