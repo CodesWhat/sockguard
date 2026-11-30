@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-11-30
+
+v3.0.0 promotes v3.0.0-rc.11 unchanged in behavior. The v3 line removes the insecure endpoint TLS setting and the unverified `DOCKER_TLS` fallback deprecated in v2.1, moves the Go module to `github.com/codeswhat/sockguard/v3`, and carries the compatibility and hardening work from the release candidates, along with the v2.4.5 through v2.4.10 security fixes. The per-candidate notes follow below. The [migration guide](https://getsockguard.com/docs/migration#from-sockguard-v2-to-v3) covers the upgrade from v2.4.
+
 ## [3.0.0-rc.11] - 2026-11-30
 
 Carries the v3.0 fix for the private host path report, and the v2.4.10 release history merged forward.
