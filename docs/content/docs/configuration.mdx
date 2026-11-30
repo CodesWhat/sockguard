@@ -500,6 +500,10 @@ See [`configs/multi-listener.yaml`](https://github.com/CodesWhat/sockguard/blob/
 
 ## Request Body Policy Reference
 
+Each `allowed_bind_mounts` entry grants the exact daemon-host source named in the policy. Use its canonical absolute spelling and keep the source and its ancestors under operator control. See [Host path grants](/security#host-path-grants).
+
+For a Swarm rollback, Sockguard reads the service at the requested version and checks the stored mount declarations against the current service policy. This applies to both manual rollback and updates that request automatic rollback.
+
 All request-inspection policy fields under `request_body` default to the safest value unless noted. List fields default to empty lists.
 
 **Version boundaries:** image admission, create launch-field policies and route

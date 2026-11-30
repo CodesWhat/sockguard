@@ -543,4 +543,14 @@ export const roadmap: Milestone[] = [
       "The combined candidate needs a 4-hour exact-source soak, TLS/security checks, published-image conformance. GA follows rc.10 after that validation, plus final release gates; opaque BuildKit removal remains undecided",
     ],
   },
+  {
+    version: "v2.4.10",
+    title: "Host Mount Policy",
+    emoji: "🔒",
+    status: "released",
+    items: [
+      "Requires an exact grant for each host mount source",
+      "Adds upgrade guidance for host-backed resources",
+    ],
+  },
 ];

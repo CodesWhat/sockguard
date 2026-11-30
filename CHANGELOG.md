@@ -7,10 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0-rc.11] - 2026-11-30
+
+Carries the v3.0 fix for the private host path report, and the v2.4.10 release history merged forward.
+
 ### Security
 
 - Check stored Swarm service rollback mounts against exact host path grants. Keep the stored policy lookup and forwarding on the same upstream endpoint, including when upstream health changes. BuildKit admission limits still apply across endpoints.
-- Require exact canonical host mount source grants for new container, local-volume, Podman pod, Swarm service, and Docker plugin requests. List each trusted source explicitly and audit previously admitted host-backed resources before allowing untrusted clients. Docker plugin settings now require an explicit `.source`, `.path`, or `.value` field. Enforce mode denies remote plugin pull and upgrade. Local volume driver mounts accept only supported source formats and mount options.
+- Require exact canonical host mount source grants for new container, local-volume, Podman pod, Swarm service, and Docker plugin requests. List each trusted source explicitly and audit previously admitted host-backed resources before allowing untrusted clients. Docker plugin settings now require an explicit `.source`, `.path`, or `.value` field. Enforce mode denies remote plugin pull and upgrade. Local volume driver mounts accept only supported source formats and mount options. Thanks to [GeiserX](https://github.com/GeiserX) for the report and patch proposals. [Security advisory](https://github.com/CodesWhat/sockguard/security/advisories/GHSA-mf7f-7vq6-9w8f)
+
+## [2.4.10] - 2026-11-30
+
+### Security
+
+- Check stored Swarm service mounts against current host path grants before permitting manual or automatic rollback.
+- Keep upstream policy lookups and request forwarding on the same daemon during failover, including upgraded connections. BuildKit admission limits still apply across endpoints.
+- Require exact canonical host mount sources for container, volume, pod, service, and plugin requests. List each trusted source and audit existing host-backed resources. Docker plugin settings require an explicit `.source`, `.path`, or `.value` field. Enforce mode denies remote plugin pull and upgrade. Local volume driver mounts accept only supported source formats and mount options. Thanks to [GeiserX](https://github.com/GeiserX) for the report and patch proposals. [Security advisory](https://github.com/CodesWhat/sockguard/security/advisories/GHSA-mf7f-7vq6-9w8f)
+
+### Removed
+
+- The Homebrew cask is deprecated and no longer published. Release archives still include the macOS binaries, but the `codeswhat/tap/sockguard` cask gets no new versions; run Sockguard from the Docker image.
 
 ## [3.0.0-rc.10] - 2026-11-27
 
