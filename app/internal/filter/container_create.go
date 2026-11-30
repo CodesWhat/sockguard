@@ -2291,8 +2291,7 @@ func (p containerCreatePolicy) denyBindMountReason(hostConfig containerCreateHos
 		if !strings.EqualFold(mount.Type, "bind") {
 			continue
 		}
-		source, ok := normalizeBindMount(mount.Source)
-		if !ok {
+		if _, ok := normalizeBindMount(mount.Source); !ok {
 			// Podman sets an empty bind source to the destination
 			// ({"Type":"bind","Target":"/etc"} binds host /etc) and resolves a
 			// relative one against the daemon's working directory, both host
@@ -2306,7 +2305,7 @@ func (p containerCreatePolicy) denyBindMountReason(hostConfig containerCreateHos
 		if hostMountPathAllowed(mount.Source, p.allowedBindMounts) {
 			continue
 		}
-		return fmt.Sprintf("container create denied: bind mount source %q is not allowlisted", source)
+		return fmt.Sprintf("container create denied: bind mount source %q is noncanonical or not allowlisted", mount.Source)
 	}
 
 	return ""

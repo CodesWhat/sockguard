@@ -656,14 +656,13 @@ func (p libpodContainerCreatePolicy) denyBindMountReason(mounts []libpodMount) s
 			}
 			continue
 		}
-		source, ok := normalizeBindMount(mount.Source)
-		if !ok {
+		if _, ok := normalizeBindMount(mount.Source); !ok {
 			return fmt.Sprintf("libpod container create denied: bind mount source %q is not an absolute path", mount.Source)
 		}
 		if hostMountPathAllowed(mount.Source, p.allowedBindMounts) {
 			continue
 		}
-		return fmt.Sprintf("libpod container create denied: bind mount source %q is not allowlisted", source)
+		return fmt.Sprintf("libpod container create denied: bind mount source %q is noncanonical or not allowlisted", mount.Source)
 	}
 	return ""
 }
