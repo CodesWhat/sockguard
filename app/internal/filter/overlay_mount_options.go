@@ -67,7 +67,7 @@ func isOverlayDirOption(option string) bool {
 // denyOverlayDirOptionReason holds one mount option to allowedBindMounts when
 // Podman would read it as an overlay upper or work directory, and returns ""
 // for every other option. The directory has to be an absolute path with no
-// overlay metacharacter in it that is an allowlist entry or sits under one. An
+// overlay metacharacter in it that exactly matches an allowlist entry. An
 // option that names no directory, or a relative one, is refused whatever the
 // allowlist holds: Podman rejects an empty value and ignores a missing one,
 // and a relative value resolves against a directory this proxy can't see.
@@ -77,13 +77,13 @@ func denyOverlayDirOptionReason(option string, allowedBindMounts []string, subje
 		return ""
 	}
 	_, dir, _ := strings.Cut(option, "=")
-	normalized, ok := normalizeBindMount(dir)
+	_, ok := normalizeBindMount(dir)
 	switch {
 	case !ok:
 		return fmt.Sprintf("%s denied: overlay option %q does not name an absolute path", subject, option)
 	case hasOverlayOptionMetacharacter(dir):
 		return fmt.Sprintf("%s denied: overlay option %q contains a comma or backslash", subject, option)
-	case !bindPathAllowed(normalized, allowedBindMounts):
+	case !hostMountPathAllowed(dir, allowedBindMounts):
 		return fmt.Sprintf("%s denied: overlay option %q is not allowlisted (add its directory to allowed_bind_mounts)", subject, option)
 	}
 	return ""

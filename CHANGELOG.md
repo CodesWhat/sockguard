@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.10] - 2026-11-30
+
+### Security
+
+- Check stored Swarm service mounts against current host path grants before permitting manual or automatic rollback.
+- Keep upstream policy lookups and request forwarding on the same daemon during failover, including upgraded connections. BuildKit admission limits still apply across endpoints.
+- Require exact canonical host mount sources for container, volume, pod, service, and plugin requests. List each trusted source and audit existing host-backed resources. Docker plugin settings require an explicit `.source`, `.path`, or `.value` field. Enforce mode denies remote plugin pull and upgrade. Local volume driver mounts accept only supported source formats and mount options. Thanks to [GeiserX](https://github.com/GeiserX) for the report and patch proposals. [Security advisory](https://github.com/CodesWhat/sockguard/security/advisories/GHSA-mf7f-7vq6-9w8f)
+
+### Removed
+
+- The Homebrew cask is deprecated and no longer published. Release archives still include the macOS binaries, but the `codeswhat/tap/sockguard` cask gets no new versions; run Sockguard from the Docker image.
+
 ## [2.4.9] - 2026-11-23
 
 v2.4.9 fixes an owner-isolation gap on Podman's manifest list and volume rename routes. It carries v2.4.8.

@@ -43,7 +43,7 @@
 <hr>
 
 > [!NOTE]
-> **v2.4.9 is the latest stable release.** It fixes an owner-isolation gap on Podman's manifest list and volume rename routes. It carries v2.4.8. See [CHANGELOG.md](CHANGELOG.md) for the complete release notes.
+> **v2.4.10 is the latest stable release.** It requires exact host mount grants. Review the [host path grant requirements](https://getsockguard.com/docs/security#host-path-grants) before upgrading. See [CHANGELOG.md](CHANGELOG.md) for the complete release notes.
 
 <h2 align="center">Contents</h2>
 
@@ -289,6 +289,10 @@ Two more bundled configs ship alongside the workload presets and are not counted
 
 Each example pairs a downstream Docker API consumer with a `sockguard.yaml` overlay and a short README covering audience, exposed API surface, and security tradeoffs.
 
+Bind-mount grants use exact daemon-host paths. List each trusted source and keep
+its path and ancestors under operator control on each eligible host. See the
+[host path grant requirements](https://getsockguard.com/docs/security#host-path-grants).
+
 ### Policy surfaces
 
 Rules can cover method/path filters, body-aware write inspection, declarative admission mutation (fail-closed label injection and image remapping), read-side redaction and visibility, per-client profile selection, rate limits, concurrency caps, owner-label isolation, rollout modes, hot reload, signed policy bundles, and admin validation.
@@ -417,14 +421,7 @@ Bundled presets and ready-to-run compose stacks are summarized in [Supported Pro
 
 <h2 align="center" id="cli">CLI</h2>
 
-Install the latest stable native binary on macOS or Linux through the CodesWhat Homebrew tap:
-
-```bash
-brew install --cask codeswhat/tap/sockguard
-sockguard version
-```
-
-The cask installs only the `sockguard` command; it does not create a service, grant Docker socket access, or generate a policy. The macOS binary is not yet Apple notarized, so the cask removes quarantine from only its staged binary after Homebrew verifies the archive checksum; see the [getting-started guide](https://getsockguard.com/docs/getting-started) for the trust boundary. That checksum only proves the downloaded archive is intact, not who published it, so it's not a substitute for Apple Developer ID signing/notarization; if your policy requires notarization or you don't want the quarantine bypass, use the container image or verify the GitHub Releases binary with cosign instead. Container deployment remains the recommended production path.
+The container image is the supported install path; see the [getting-started guide](https://getsockguard.com/docs/getting-started). Native binaries are also attached to each [GitHub release](https://github.com/CodesWhat/sockguard/releases), with cosign signatures you can verify.
 
 ```bash
 sockguard serve                                     # Start proxy (default)
@@ -532,6 +529,7 @@ Added in 2.2.11: native Podman container and pod creates refuse caller-selected 
 | **v2.4.7** ✅ | OpenTelemetry and Go Security Fixes | Updates OpenTelemetry to 1.47.0 for GHSA-q7gw-24fr-5p69 and builds with Go 1.27.4 for GO-2026-6859. |
 | **v2.4.8** ✅ | Security Backports | Backports request-filter, owner-isolation, audit-log and shutdown security fixes, and fixes random Buildx build failures. |
 | **v2.4.9** ✅ | Owner Isolation Fix | Owner isolation now refuses Podman's libpod manifest list writes and the Podman 6.2 volume rename route, which had no owner check. |
+| **v2.4.10** ✅ | Host Mount Policy | Requires an exact grant for each host mount source. Review existing host-backed resources after upgrading. |
 | **v2.x** | Supply Chain | `egress-policy: block` with curated allow-lists on high-privilege release jobs |
 | **v2.x** | Policy Refinement | Named rule path aliases and further response-policy refinement |
 | **v2.x** | Internals | Container-create ownership reference collectors are separated into bind, mount and endpoint helpers with the same isolation checks. Code-review backlog: collapse the config → filter-options → policy translation layers behind a single source of truth; profiling-gated JSON redaction fast path |

@@ -26,7 +26,7 @@ func FuzzControlRefFrame(f *testing.F) {
 		if proto.Unmarshal(payload, &original) != nil || original.Ref == "" || hasUnknownFields(&original) {
 			return
 		}
-		ref := daemonBuildRef(SessionKey{"client", "profile"}, original.Ref)
+		ref := daemonBuildRef(SessionKey{ClientIdentity: "client", Profile: "profile"}, original.Ref)
 		session := ""
 		if original.Session != "" {
 			session = "sg-scoped-session"

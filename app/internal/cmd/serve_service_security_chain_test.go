@@ -44,7 +44,10 @@ func (d *serviceChainDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		doc := map[string]any{"ID": "web", "Version": map[string]int{"Index": 1}, "Spec": map[string]any{}}
 		if d.previousTarget != "" {
-			doc["PreviousSpec"] = map[string]any{"TaskTemplate": map[string]any{"Networks": []map[string]string{{"Target": d.previousTarget}}}}
+			doc["PreviousSpec"] = map[string]any{"TaskTemplate": map[string]any{
+				"ContainerSpec": map[string]string{"Image": "example.invalid/app:1"},
+				"Networks":      []map[string]string{{"Target": d.previousTarget}},
+			}}
 		}
 		_ = json.NewEncoder(w).Encode(doc)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/networks/"):
@@ -196,7 +199,7 @@ func TestServeChainServiceMountTemplates(t *testing.T) {
 			daemon := &serviceChainDaemon{}
 			addr := portainerPresetChain(t, daemon, func(cfg *config.Config) {
 				cfg.RequestBody.Service.AllowAllRegistries = true
-				cfg.RequestBody.Service.AllowedBindMounts = []string{"/srv/data"}
+				cfg.RequestBody.Service.AllowedBindMounts = []string{"/srv/data/app"}
 			})
 			status, reason := postServiceThroughChain(t, addr, tt.path, tt.body)
 			if tt.wantReason == "" {

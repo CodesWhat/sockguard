@@ -48,6 +48,7 @@ type LibpodPodCreateOptions struct {
 }
 
 type libpodPodCreatePolicy struct {
+	container                   libpodContainerCreatePolicy
 	allowHostNetwork            bool
 	allowHostPID                bool
 	allowHostIPC                bool
@@ -80,15 +81,18 @@ type libpodPodCreatePolicy struct {
 // conmon_pid_file: a host path conmon writes its PID to. See
 // denyInfraConmonPidFileReason.
 type libpodPodCreateRequest struct {
-	NetNS              libpodNamespace `json:"netns"`
-	PidNS              libpodNamespace `json:"pidns"`
-	IpcNS              libpodNamespace `json:"ipcns"`
-	UserNS             libpodNamespace `json:"userns"`
-	UtsNS              libpodNamespace `json:"utsns"`
-	SharedNamespaces   []string        `json:"shared_namespaces"`
-	InfraImage         string          `json:"infra_image"`
-	InfraConmonPidFile string          `json:"infra_conmon_pid_file"`
-	HostsFile          string          `json:"hostsFile"`
+	Mounts             []libpodMount         `json:"mounts"`
+	OverlayVolumes     []libpodOverlayVolume `json:"overlay_volumes"`
+	Volumes            []libpodVolume        `json:"volumes"`
+	NetNS              libpodNamespace       `json:"netns"`
+	PidNS              libpodNamespace       `json:"pidns"`
+	IpcNS              libpodNamespace       `json:"ipcns"`
+	UserNS             libpodNamespace       `json:"userns"`
+	UtsNS              libpodNamespace       `json:"utsns"`
+	SharedNamespaces   []string              `json:"shared_namespaces"`
+	InfraImage         string                `json:"infra_image"`
+	InfraConmonPidFile string                `json:"infra_conmon_pid_file"`
+	HostsFile          string                `json:"hostsFile"`
 }
 
 func newLibpodPodCreatePolicy(opts LibpodPodCreateOptions) libpodPodCreatePolicy {
@@ -149,6 +153,17 @@ func (p libpodPodCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	}
 	if !isLibpodHostsFileSelector(req.HostsFile) {
 		return "libpod pod create denied: setting hostsFile to a host path is not allowed", nil
+	}
+
+	// Podman copies these mount specifications to the pod's infra container.
+	if reason := p.container.denyBindMountReason(req.Mounts); reason != "" {
+		return strings.Replace(reason, "libpod container create", "libpod pod create", 1), nil
+	}
+	if reason := p.container.denyOverlayVolumeReason(req.OverlayVolumes); reason != "" {
+		return strings.Replace(reason, "libpod container create", "libpod pod create", 1), nil
+	}
+	if reason := p.container.denyNamedVolumeOverlayReason(req.Volumes); reason != "" {
+		return strings.Replace(reason, "libpod container create", "libpod pod create", 1), nil
 	}
 
 	// Cross-owner namespace-sharing checks and owner-label injection (design

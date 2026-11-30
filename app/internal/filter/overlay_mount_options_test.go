@@ -8,7 +8,7 @@ import "testing"
 // a case-sensitive "upperdir" or "workdir" prefix, with the value taken from
 // after the first "=".
 func TestDenyOverlayDirOptionReason(t *testing.T) {
-	allowed := []string{"/srv/roots"}
+	allowed := []string{"/srv/roots", "/srv/roots/upper", "/srv/roots/work"}
 	tests := []struct {
 		name       string
 		option     string
@@ -29,11 +29,11 @@ func TestDenyOverlayDirOptionReason(t *testing.T) {
 		{name: "prefixed key is not Podman's option", option: "xupperdir=/etc", allowed: allowed},
 		{name: "volume-opt carrying the word is not Podman's option", option: "volume-opt=upperdir=/etc", allowed: allowed},
 
-		{name: "upperdir under the allowlist", option: "upperdir=/srv/roots/upper", allowed: allowed},
-		{name: "workdir under the allowlist", option: "workdir=/srv/roots/work", allowed: allowed},
+		{name: "exact upperdir grant", option: "upperdir=/srv/roots/upper", allowed: allowed},
+		{name: "exact workdir grant", option: "workdir=/srv/roots/work", allowed: allowed},
 		{name: "upperdir that is an allowlist entry", option: "upperdir=/srv/roots", allowed: allowed},
-		{name: "upperdir that cleans to an allowlisted path", option: "upperdir=/srv/roots/a/../upper", allowed: allowed},
-		{name: "upperdir with / allowlisted", option: "upperdir=/etc", allowed: []string{"/"}},
+		{name: "noncanonical upperdir with an exact grant", option: "upperdir=/srv/roots/a/../upper", allowed: allowed, wantReason: `create denied: overlay option "upperdir=/srv/roots/a/../upper" is not allowlisted (add its directory to allowed_bind_mounts)`},
+		{name: "root grant does not allow a descendant", option: "upperdir=/etc", allowed: []string{"/"}, wantReason: `create denied: overlay option "upperdir=/etc" is not allowlisted (add its directory to allowed_bind_mounts)`},
 
 		{
 			name:       "upperdir off the allowlist",
@@ -141,7 +141,7 @@ func TestDenyOverlayDirOptionReason(t *testing.T) {
 // directory behind a later one. Podman keeps the last upperdir it reads, but
 // every one is checked here.
 func TestDenyOverlayDirOptionsReasonChecksEveryOption(t *testing.T) {
-	allowed := []string{"/srv/roots"}
+	allowed := []string{"/srv/roots", "/srv/roots/upper", "/srv/roots/work"}
 	options := []string{"O", "upperdir=/etc", "upperdir=/srv/roots/upper", "workdir=/srv/roots/work"}
 	want := `create denied: overlay option "upperdir=/etc" is not allowlisted (add its directory to allowed_bind_mounts)`
 	if got := denyOverlayDirOptionsReason(options, allowed, "create"); got != want {
@@ -180,25 +180,25 @@ func TestContainerCreateBindOverlayOptions(t *testing.T) {
 		{name: "named volume mounted at a path called workdir", binds: `"myvol:/workdir:ro"`},
 		{name: "allowlisted host path read-only", allowed: []string{"/srv/data"}, binds: `"/srv/data:/d:ro"`},
 		{name: "allowlisted host path with propagation", allowed: []string{"/srv/data"}, binds: `"/srv/data:/d:rshared,Z"`},
-		{name: "allowlisted host path whose name holds a comma", allowed: []string{"/srv/data"}, binds: `"/srv/data/a,b:/d:ro"`},
+		{name: "allowlisted host path whose name holds a comma", allowed: []string{"/srv/data/a,b"}, binds: `"/srv/data/a,b:/d:ro"`},
 
 		// A plain overlay, and one whose directories are allowlisted.
 		{name: "named volume overlay", binds: `"myvol:/d:O"`},
 		{name: "allowlisted host path overlay", allowed: []string{"/srv/data"}, binds: `"/srv/data:/d:O"`},
 		{
 			name:    "named volume overlay with allowlisted directories",
-			allowed: []string{"/srv/roots"},
+			allowed: []string{"/srv/roots/upper", "/srv/roots/work"},
 			binds:   `"myvol:/d:O,upperdir=/srv/roots/upper,workdir=/srv/roots/work"`,
 		},
 		{
 			name:    "host path overlay with allowlisted directories",
-			allowed: []string{"/srv"},
+			allowed: []string{"/srv/data", "/srv/roots/upper", "/srv/roots/work"},
 			binds:   `"/srv/data:/d:O,upperdir=/srv/roots/upper,workdir=/srv/roots/work"`,
 		},
 
 		{
 			name:       "named volume overlay with its upper directory in /etc",
-			allowed:    []string{"/srv/roots"},
+			allowed:    []string{"/srv/roots/upper", "/srv/roots/work"},
 			binds:      `"myvol:/d:O,upperdir=/etc,workdir=/mnt"`,
 			wantReason: `container create denied: overlay option "upperdir=/etc" is not allowlisted (add its directory to allowed_bind_mounts)`,
 		},
@@ -215,19 +215,19 @@ func TestContainerCreateBindOverlayOptions(t *testing.T) {
 		},
 		{
 			name:       "overlay with only its work directory off the allowlist",
-			allowed:    []string{"/srv/roots"},
+			allowed:    []string{"/srv/roots/upper", "/srv/roots/work"},
 			binds:      `"myvol:/d:O,upperdir=/srv/roots/upper,workdir=/mnt"`,
 			wantReason: `container create denied: overlay option "workdir=/mnt" is not allowlisted (add its directory to allowed_bind_mounts)`,
 		},
 		{
 			name:       "overlay directories ahead of the overlay flag",
-			allowed:    []string{"/srv/roots"},
+			allowed:    []string{"/srv/roots/upper", "/srv/roots/work"},
 			binds:      `"myvol:/d:upperdir=/etc,workdir=/mnt,O"`,
 			wantReason: `container create denied: overlay option "upperdir=/etc" is not allowlisted (add its directory to allowed_bind_mounts)`,
 		},
 		{
 			name:       "overlay with a suffixed upperdir key",
-			allowed:    []string{"/srv/roots"},
+			allowed:    []string{"/srv/roots/upper", "/srv/roots/work"},
 			binds:      `"myvol:/d:O,upperdirX=/etc,workdir=/srv/roots/work"`,
 			wantReason: `container create denied: overlay option "upperdirX=/etc" is not allowlisted (add its directory to allowed_bind_mounts)`,
 		},
@@ -239,7 +239,7 @@ func TestContainerCreateBindOverlayOptions(t *testing.T) {
 		},
 		{
 			name:       "overlay with a backslash in its upper directory",
-			allowed:    []string{"/srv/roots"},
+			allowed:    []string{"/srv/roots/upper", "/srv/roots/work"},
 			binds:      `"myvol:/d:O,upperdir=/srv/roots/..\\/etc,workdir=/srv/roots/work"`,
 			wantReason: `container create denied: overlay option "upperdir=/srv/roots/..\\/etc" contains a comma or backslash`,
 		},
@@ -247,7 +247,7 @@ func TestContainerCreateBindOverlayOptions(t *testing.T) {
 			// An entry with a fourth field is one Podman re-splits when it
 			// resolves Windows paths, so every field after the second is read.
 			name:       "overlay directories in a fourth field",
-			allowed:    []string{"/srv/roots"},
+			allowed:    []string{"/srv/roots/upper", "/srv/roots/work"},
 			binds:      `"C:/src:/d:O,upperdir=/etc,workdir=/mnt"`,
 			wantReason: `container create denied: overlay option "upperdir=/etc" is not allowlisted (add its directory to allowed_bind_mounts)`,
 		},
@@ -255,7 +255,7 @@ func TestContainerCreateBindOverlayOptions(t *testing.T) {
 			// The same entry with the directory first, so the field before it
 			// ends in ":" and not ",".
 			name:       "overlay directory leading a fourth field",
-			allowed:    []string{"/srv/roots"},
+			allowed:    []string{"/srv/roots/upper", "/srv/roots/work"},
 			binds:      `"C:/src:/d:upperdir=/etc,O,workdir=/srv/roots/work"`,
 			wantReason: `container create denied: overlay option "upperdir=/etc" is not allowlisted (add its directory to allowed_bind_mounts)`,
 		},
@@ -282,7 +282,7 @@ func TestContainerCreateBindOverlayOptions(t *testing.T) {
 		{
 			// The source allowlist still answers first.
 			name:       "host path overlay off the allowlist",
-			allowed:    []string{"/srv/data"},
+			allowed:    []string{"/srv/data/upper", "/srv/data/work"},
 			binds:      `"/etc:/d:O,upperdir=/srv/data/upper,workdir=/srv/data/work"`,
 			wantReason: `container create denied: bind mount source "/etc" is not allowlisted`,
 		},
@@ -329,7 +329,7 @@ func TestContainerCreateVolumesKeysAreBindSpecs(t *testing.T) {
 		{name: "key overlaying a volume", body: `{"Image":"a","Volumes":{"myvol:/d:O":{}}}`},
 		{
 			name:    "key overlaying a volume onto allowlisted directories",
-			allowed: []string{"/srv/roots"},
+			allowed: []string{"/srv/roots/upper", "/srv/roots/work"},
 			body:    `{"Image":"a","Volumes":{"myvol:/d:O,upperdir=/srv/roots/upper,workdir=/srv/roots/work":{}}}`,
 		},
 
@@ -361,7 +361,7 @@ func TestContainerCreateVolumesKeysAreBindSpecs(t *testing.T) {
 			name:       "key that climbs out of the allowlist",
 			allowed:    []string{"/srv/data"},
 			body:       `{"Image":"a","Volumes":{"/srv/data/../../etc:/h":{}}}`,
-			wantReason: `container create denied: bind mount source "/etc" is not allowlisted`,
+			wantReason: `container create denied: bind mount source "/srv/data/../../etc" is not allowlisted`,
 		},
 		{
 			name:       "key under a lower-case field name",
@@ -370,7 +370,7 @@ func TestContainerCreateVolumesKeysAreBindSpecs(t *testing.T) {
 		},
 		{
 			name:       "key overlaying a volume with its upper directory in /etc",
-			allowed:    []string{"/srv/roots"},
+			allowed:    []string{"/srv/roots/upper", "/srv/roots/work"},
 			body:       `{"Image":"a","Volumes":{"myvol:/d:O,upperdir=/etc,workdir=/mnt":{}}}`,
 			wantReason: `container create denied: overlay option "upperdir=/etc" is not allowlisted (add its directory to allowed_bind_mounts)`,
 		},

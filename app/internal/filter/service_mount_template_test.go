@@ -11,7 +11,7 @@ import (
 // SwarmKit expands Go templates in mount fields after the request is judged,
 // so the policy refuses templates wherever they can reach a host path.
 func TestServiceInspectMountTemplatesAndUnnormalizableSources(t *testing.T) {
-	policy := newServicePolicy(ServiceOptions{AllowedBindMounts: []string{"/srv/data"}, AllowAllRegistries: true})
+	policy := newServicePolicy(ServiceOptions{AllowedBindMounts: []string{"/srv/data/app"}, AllowAllRegistries: true})
 	mount := func(m map[string]any) string {
 		raw, err := json.Marshal(map[string]any{"TaskTemplate": map[string]any{"ContainerSpec": map[string]any{
 			"Image": "alpine", "Mounts": []any{m},

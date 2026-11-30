@@ -58,11 +58,12 @@ func (r *trackingReadCloser) Close() error {
 	return nil
 }
 
-func TestNewContainerCreatePolicyNormalizesAndDeduplicatesAllowedBindMounts(t *testing.T) {
+func TestNewContainerCreatePolicyKeepsOnlyDistinctCanonicalMountGrants(t *testing.T) {
 	policy := newContainerCreatePolicy(ContainerCreateOptions{
 		AllowedBindMounts: []string{
 			"",
 			"relative",
+			"/safe",
 			"/safe",
 			"/safe/",
 			"/safe/../safe",
@@ -70,7 +71,7 @@ func TestNewContainerCreatePolicyNormalizesAndDeduplicatesAllowedBindMounts(t *t
 		},
 	})
 
-	want := []string{"/safe", "/allowed"}
+	want := []string{"/safe"}
 	if len(policy.allowedBindMounts) != len(want) {
 		t.Fatalf("allowedBindMounts length = %d, want %d (%v)", len(policy.allowedBindMounts), len(want), policy.allowedBindMounts)
 	}
@@ -93,7 +94,7 @@ func TestContainerCreatePolicyInspectAllowsPermissiveBodyWithoutForbiddenFields(
 		AllowHostIPC:           true,
 		AllowHostUserNS:        true,
 		AllowSysctls:           true,
-		AllowedBindMounts:      []string{"/"},
+		AllowedBindMounts:      []string{"/var/run"},
 		AllowAllDevices:        true,
 		AllowDeviceRequests:    true,
 		AllowDeviceCgroupRules: true,
@@ -1476,56 +1477,6 @@ func FuzzContainerCreateEndpointConfigGates(f *testing.F) {
 			}
 		}
 	})
-}
-
-func TestExtractAndValidateBindSource(t *testing.T) {
-	tests := []struct {
-		name   string
-		bind   string
-		mount  containerCreateMount
-		want   string
-		wantOK bool
-	}{
-		{
-			name:   "bind string",
-			bind:   "/source:/target:ro",
-			want:   "/source",
-			wantOK: true,
-		},
-		{
-			name:   "bind string missing separator",
-			bind:   "/source",
-			wantOK: false,
-		},
-		{
-			name:   "bind mount entry",
-			mount:  containerCreateMount{Type: "bind", Source: "/safe/../allowed"},
-			want:   "/allowed",
-			wantOK: true,
-		},
-		{
-			name:   "non-bind mount entry",
-			mount:  containerCreateMount{Type: "volume", Source: "/allowed"},
-			wantOK: false,
-		},
-		{
-			name:   "bind mount with relative source",
-			mount:  containerCreateMount{Type: "bind", Source: "relative"},
-			wantOK: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, ok := extractAndValidateBindSource(tt.bind, tt.mount)
-			if ok != tt.wantOK {
-				t.Fatalf("ok = %v, want %v", ok, tt.wantOK)
-			}
-			if got != tt.want {
-				t.Fatalf("source = %q, want %q", got, tt.want)
-			}
-		})
-	}
 }
 
 func TestNormalizeContainerCreateBindMount(t *testing.T) {
@@ -3722,6 +3673,26 @@ func TestRejectDuplicateCaseVariantJSONValueMatchesByteForm(t *testing.T) {
 			valueErr := RejectDuplicateCaseVariantJSONValue(decoded)
 			if (valueErr != nil) != (byteErr != nil) {
 				t.Fatalf("RejectDuplicateCaseVariantJSONValue() error = %v, want the byte form's verdict %v", valueErr, byteErr)
+			}
+		})
+	}
+}
+
+func TestCompatNamedVolumeOptionsShareTheVolumePolicy(t *testing.T) {
+	policy := newContainerCreatePolicy(ContainerCreateOptions{})
+	for _, tt := range []struct {
+		name    string
+		options string
+		deny    bool
+	}{
+		{"ordinary named volume", "ro", false},
+		{"size option", "volume-opt=size=10g", false},
+		{"unmodeled filesystem", "volume-opt=type=unknown-fixture-filesystem", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reason := policy.denyBindSpecReason("project:/data:" + tt.options)
+			if denied := reason != ""; denied != tt.deny {
+				t.Fatalf("denied = %t, want %t (reason %q)", denied, tt.deny, reason)
 			}
 		})
 	}

@@ -441,7 +441,7 @@ func imageTrustEnforcePolicy() containerCreatePolicy {
 // the policy denies. Both directions are asserted for every entry, so this
 // fails whichever way a field goes missing.
 func TestContainerCreateDecodedFieldsAreTheInspectedFields(t *testing.T) {
-	bindPolicy := newContainerCreatePolicy(ContainerCreateOptions{AllowedBindMounts: []string{"/srv"}})
+	bindPolicy := newContainerCreatePolicy(ContainerCreateOptions{AllowedBindMounts: []string{"/srv/data"}})
 	devicePolicy := newContainerCreatePolicy(ContainerCreateOptions{AllowedDevices: []string{"/dev/null"}})
 	deviceRequestPolicy := func(entry AllowedDeviceRequestEntry) containerCreatePolicy {
 		return newContainerCreatePolicy(ContainerCreateOptions{AllowedDeviceRequests: []AllowedDeviceRequestEntry{entry}})

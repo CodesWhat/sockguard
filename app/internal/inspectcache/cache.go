@@ -5,6 +5,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/codeswhat/sockguard/v2/app/internal/upstream"
 )
 
 // DefaultTTL and DefaultMaxSize match the small, burst-flattening cache
@@ -34,11 +36,12 @@ type lookup[V any] struct {
 }
 
 type key struct {
+	endpoint   upstream.EndpointIdentity
 	kind       string
 	identifier string
 }
 
-// Cache coalesces concurrent upstream inspect calls for the same resource
+// Cache coalesces concurrent inspect calls for the same resource and endpoint
 // and, when constructed with a positive TTL, memoizes successful (found)
 // results for that duration. A non-positive TTL disables memoization
 // entirely: only genuinely concurrent callers share a result (via the
@@ -97,7 +100,7 @@ func New[V any](
 // trades 1–2 allocs per call for that invariant.
 func (c *Cache[V]) Lookup(ctx context.Context, kind, identifier string) (V, bool, error) {
 	now := c.now()
-	cacheKey := key{kind: kind, identifier: identifier}
+	cacheKey := key{endpoint: upstream.PinnedEndpoint(ctx), kind: kind, identifier: identifier}
 
 	c.mu.Lock()
 	if elem, ok := c.entries[cacheKey]; ok {
