@@ -440,6 +440,16 @@ func appendCorrelationAttrs(attrs []slog.Attr, r *http.Request, meta *RequestMet
 	if identity, ok := inbound.FromContext(r.Context()); ok && identity.Name != "" {
 		attrs = append(attrs, slog.String("listener_name", SafeString(identity.Name)))
 	}
+	if peer, ok := inbound.PeerCredentialsFromContext(r.Context()); ok {
+		attrs = append(attrs,
+			slog.Uint64("peer_uid", uint64(peer.UID)),
+			slog.Uint64("peer_gid", uint64(peer.GID)),
+		)
+		// 0 means the peer's PID isn't visible from this PID namespace.
+		if peer.PID > 0 {
+			attrs = append(attrs, slog.Int64("peer_pid", int64(peer.PID)))
+		}
+	}
 
 	if meta != nil {
 		attrs = append(attrs,
