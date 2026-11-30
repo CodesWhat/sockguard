@@ -7,7 +7,7 @@ toolchain go1.27.4
 require (
 	github.com/codeswhat/sockguard/v3 v3.0.0
 	github.com/docker/docker v28.5.2+incompatible
-	github.com/moby/moby/api v1.56.1
+	github.com/moby/moby/api v1.57.0
 )
 
 require (
