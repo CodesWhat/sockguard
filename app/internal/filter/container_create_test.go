@@ -3778,6 +3778,9 @@ func TestCompatNamedVolumeOptionsShareTheVolumePolicy(t *testing.T) {
 		{"ordinary named volume", "ro", false},
 		{"size option", "volume-opt=size=10g", false},
 		{"unmodeled filesystem", "volume-opt=type=unknown-fixture-filesystem", true},
+		{"nfs device keeps its colon", "volume-opt=type=nfs,volume-opt=o=addr=10.0.0.1,volume-opt=device=:/exports/data", false},
+		{"bind device outside the grants", "volume-opt=type=none,volume-opt=o=bind,volume-opt=device=/etc", true},
+		{"source mutation option", "O,upperdir=/etc", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			reason := policy.denyBindSpecReason("project:/data:" + tt.options)

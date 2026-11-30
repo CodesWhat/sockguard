@@ -2177,7 +2177,10 @@ func (p containerCreatePolicy) denyBindSpecReason(bind string) string {
 		}
 		// Podman can turn options on a legacy named-volume record into
 		// local volume driver options when it creates the volume.
-		if reason := denyNamedVolumeDriverOptionsReason(options, p.allowedBindMounts, "container create"); reason != "" {
+		// Driver option values can hold ":" (an NFS device is ":/exports/data"),
+		// so this list splits on "," only.
+		driverOptions := strings.Split(parts[2], ",")
+		if reason := denyNamedVolumeDriverOptionsReason(driverOptions, p.allowedBindMounts, "container create"); reason != "" {
 			return reason
 		}
 	}
