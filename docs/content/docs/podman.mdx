@@ -424,12 +424,13 @@ the same as on a container create. That goes for a pod created with
 the field. podman-remote only sends it for `--infra-conmon-pidfile`, so an
 ordinary pod create is unchanged. Releases up to 2.2.9 forwarded it.
 
-The rest of the host-path exposure on a pod create isn't gated yet. A pod's
-`overlay_volumes`, `mounts`, `volumes`, `image_volumes`, `volumes_from` and
-`pod_devices` attach to its infra container. Those are tracked with the pod's
-other mount and device gaps. `rootfs` and `init_path` aren't reachable on a pod
-create: a `PodSpecGenerator` has no such field, and the infra container is
-built from an image.
+A pod's `mounts`, `overlay_volumes` and `volumes` attach to its infra container,
+and a pod create holds them to the same `allowed_bind_mounts` grants a container
+create uses. The pod's `pod_devices` aren't checked against a device allowlist
+yet, and that gap is tracked separately. `image_volumes` and `volumes_from` name
+images and containers, not host paths. `rootfs` and `init_path` aren't reachable
+on a pod create: a `PodSpecGenerator` has no such field, and the infra container
+is built from an image.
 
 ## The Uninspected Blind-Write Surface: `play/kube` and Manifests
 
