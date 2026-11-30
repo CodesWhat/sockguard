@@ -18,6 +18,10 @@ function cleanEnv(extra = {}) {
   }
   env.GIT_CONFIG_NOSYSTEM = "1";
   env.GIT_CONFIG_GLOBAL = "/dev/null";
+  // The fixture is a standalone module: ignore the runner's Go overrides.
+  env.GOFLAGS = "";
+  env.GOWORK = "off";
+  env.GOTOOLCHAIN = "local";
   return { ...env, ...extra };
 }
 
@@ -142,6 +146,35 @@ describe("go-test-changed.sh", () => {
     assert.match(result.stderr, /go\.mod\/go\.sum changed, compiling every package/);
     assert.match(result.stdout, /example\.test\/app\/internal\/a\s+(\(cached\)|[\d.]+s)?/);
     assert.match(result.stdout, /example\.test\/app\/internal\/b/);
+  });
+
+  it("keeps a package when go list cannot run at all", (t) => {
+    const bin = mkdtempSync(join(tmpdir(), "go-test-changed-bin-"));
+    t.after(() => rmSync(bin, { recursive: true, force: true }));
+    writeFileSync(join(bin, "go"), "#!/bin/sh\necho 'go: toolchain unavailable' >&2\nexit 1\n");
+    chmodSync(join(bin, "go"), 0o755);
+    const result = run(["--list"], {
+      SOCKGUARD_PREPUSH_BASE: "origin/main",
+      PATH: `${bin}:${process.env.PATH}`,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "./internal/a\n./internal/b\n");
+  });
+
+  it("drops a directory whose files are all excluded by build constraints", (t) => {
+    const bin = mkdtempSync(join(tmpdir(), "go-test-changed-bin-"));
+    t.after(() => rmSync(bin, { recursive: true, force: true }));
+    writeFileSync(
+      join(bin, "go"),
+      "#!/bin/sh\necho 'package x: build constraints exclude all Go files in x' >&2\nexit 1\n",
+    );
+    chmodSync(join(bin, "go"), 0o755);
+    const result = run(["--list"], {
+      SOCKGUARD_PREPUSH_BASE: "origin/main",
+      PATH: `${bin}:${process.env.PATH}`,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "");
   });
 
   it("falls back to the whole module when there is no usable base", () => {

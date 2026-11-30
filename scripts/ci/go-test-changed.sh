@@ -132,15 +132,19 @@ ${rel}
   esac
 done <<<"${changed_files}"
 
-# Drop directories that are not buildable packages under the default tags
-# (tagged-only integration packages are compiled by the go-tagged-compile hook).
+# Drop directories that Go says have no files under the default tags
+# (tagged-only integration packages are compiled by the go-tagged-compile
+# hook). Any other go list outcome, including a failure to run go at all, keeps
+# the package: if buildability can't be determined, test it.
 buildable=""
 if [ -n "${packages}" ]; then
   while IFS= read -r pkg; do
-    if (cd "${module_directory}" && go list "${pkg}" >/dev/null 2>&1); then
-      buildable="${buildable:+${buildable}
+    list_err="$(cd "${module_directory}" && go list "${pkg}" 2>&1 >/dev/null)" || true
+    case "${list_err}" in
+      *"build constraints exclude all Go files"*) continue ;;
+    esac
+    buildable="${buildable:+${buildable}
 }${pkg}"
-    fi
   done < <(printf '%s\n' "${packages}" | sort)
 fi
 
