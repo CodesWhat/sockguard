@@ -344,28 +344,18 @@ func denyLocalVolumeBindDeviceReason(driver string, options map[string]string, a
 
 	if parsed.bind {
 		for _, device := range parsed.devices {
-			source, ok := normalizeBindMount(device)
-			if !ok {
-				return fmt.Sprintf("%s denied: bind mount source %q is not allowlisted", subject, device)
-			}
-			if !hostMountPathAllowed(device, allowedBindMounts) {
-				return fmt.Sprintf("%s denied: bind mount source %q is not allowlisted", subject, source)
+			if _, ok := normalizeBindMount(device); !ok || !hostMountPathAllowed(device, allowedBindMounts) {
+				return fmt.Sprintf("%s denied: bind mount source %q is noncanonical or not allowlisted", subject, device)
 			}
 		}
 	}
 
 	if parsed.mountsHostFilesystem() {
 		for _, device := range parsed.devices {
-			// normalizeLocalVolumeDevice only refuses an empty value, which
-			// parseLocalVolumeOptions already drops. Reporting the raw
-			// spelling in that case keeps the message honest rather than
-			// quoting an empty path.
-			source, ok := normalizeLocalVolumeDevice(device)
-			if !ok {
-				source = device
-			}
-			if !ok || !hostMountPathAllowed(device, allowedBindMounts) {
-				return fmt.Sprintf("%s denied: local volume device %q is not allowlisted", subject, source)
+			// The message quotes the submitted spelling, not a cleaned one, so
+			// a noncanonical path is not reported as if it were the grant.
+			if _, ok := normalizeLocalVolumeDevice(device); !ok || !hostMountPathAllowed(device, allowedBindMounts) {
+				return fmt.Sprintf("%s denied: local volume device %q is noncanonical or not allowlisted", subject, device)
 			}
 		}
 	}
@@ -379,12 +369,8 @@ func denyLocalVolumeBindDeviceReason(driver string, options map[string]string, a
 	}
 
 	for _, hostPath := range parsed.hostPaths {
-		source, ok := normalizeLocalVolumeDevice(hostPath.path)
-		if !ok {
-			source = hostPath.path
-		}
-		if !ok || !hostMountPathAllowed(hostPath.path, allowedBindMounts) {
-			return fmt.Sprintf("%s denied: local volume %s path %q is not allowlisted", subject, hostPath.option, source)
+		if _, ok := normalizeLocalVolumeDevice(hostPath.path); !ok || !hostMountPathAllowed(hostPath.path, allowedBindMounts) {
+			return fmt.Sprintf("%s denied: local volume %s path %q is noncanonical or not allowlisted", subject, hostPath.option, hostPath.path)
 		}
 	}
 

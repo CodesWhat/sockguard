@@ -33,7 +33,7 @@ func TestServiceInspectDeniesBindMountSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inspect() error = %v", err)
 	}
-	if denyReason == "" || !strings.Contains(denyReason, `bind mount source "/etc" is not allowlisted`) {
+	if denyReason == "" || !strings.Contains(denyReason, `bind mount source "/etc" is noncanonical or not allowlisted`) {
 		t.Fatalf("denyReason = %q, want bind mount denial", denyReason)
 	}
 }

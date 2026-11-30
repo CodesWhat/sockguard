@@ -3,11 +3,9 @@ title: Roadmap
 description: Sockguard's shipped v1.7, v2.0, v2.1, v2.2, v2.3, and v2.4 work and later direction.
 ---
 
-Sockguard v2.4 is the current stable feature line, with v2.4.9 the latest
-release. v2.4.9 refuses libpod manifest list writes and
-`POST /libpod/volumes/{name}/rename` (Podman 6.2) under owner isolation. It
-carries v2.4.8, v2.4.7 and v2.4.6, including the malformed zstd frame fix, and
-all earlier v2.4 work.
+Sockguard v2.4 is the current stable feature line, with v2.4.10 the latest
+release. Host mount sources now require exact grants. See the
+[host path grant requirements](/security#host-path-grants) before upgrading.
 
 The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
 release under the MIT license; 2.2.x and earlier remain Apache-2.0. v2.3.1 is a
@@ -159,6 +157,10 @@ from source and a client-only request capture, not a live-daemon reproduction.
 | Proxy hardening | Socket cleanup is inode-owned, method-aware resource routing covers keyword names, generated response errors clear stale representation headers, inspected bodies retain deadlines through logging and metrics, and request metric labels have finite cardinality |
 | Release surfaces | README, docs, website, Helm metadata, verification assets, and migration guidance agree on v2.0.0; release blobs use sigstore bundles only and published metadata is read back before the release succeeds |
 
+## Shipped in v2.4.10
+
+- Host mount sources now require exact grants for container, volume, pod, service and plugin requests. Stored Swarm service mounts are checked again on rollback, and upstream policy lookups stay on the daemon that forwards the request. Review existing host-backed resources after upgrading.
+
 ## Shipped in v2.4.9
 
 - Owner isolation refuses the libpod manifest list writes (`POST /libpod/manifests/create`, and `POST`, `PUT` and `DELETE /libpod/manifests/{name}` with `/add`, `/push` and `/registry/{destination}`) and `POST /libpod/volumes/{name}/rename` (Podman 6.2). They had no owner check.
@@ -242,8 +244,8 @@ See [Security](/security#standard-buildx-dockerfile-builds).
 
 ## v3 compatibility boundary
 
-The current candidate, [v3.0.0-rc.8](https://github.com/CodesWhat/sockguard/releases/tag/v3.0.0-rc.8),
-is published with the combined compatibility/hardening work and v2.4.5, v2.4.6 and v2.4.7 security fixes. The insecure endpoint
+The current candidate, [v3.0.0-rc.11](https://github.com/CodesWhat/sockguard/releases/tag/v3.0.0-rc.11),
+is published with the combined compatibility/hardening work and v2.4.5 through v2.4.10 security fixes. The insecure endpoint
 TLS setting and unverified `DOCKER_TLS` fallback deprecated in v2.1 are rejected.
 The [deprecation ledger](/deprecations) owns the exact contracts. All v2 lines
 retain those settings; the opaque BuildKit acknowledgment's removal version
@@ -256,12 +258,12 @@ Candidate release routing targets `dev/v3.0`. See
 [migration](/migration#from-sockguard-v2-to-v3-release-candidate) for explicit
 image and Go installation commands and TLS configuration changes.
 
-The combined `v3.0.0-rc.8` is published with the completed hardening work,
-the v2.4.5, v2.4.6 and v2.4.7 security fixes and Go 1.27.4. It includes owner-scoped Podman
+The combined `v3.0.0-rc.11` is published with the completed hardening work,
+the v2.4.5 through v2.4.10 security fixes and Go 1.27.4. It includes owner-scoped Podman
 build refusals and complete build-argument history redaction. Its candidate-only
-behavior changes require a fresh 14-day bake from publication, fresh four-hour
-soak and TLS/security checks on its exact source, and conformance against its
-published image. GA is no earlier than 14 days after rc.8 publishes, plus all required final release gates.
+behavior changes require a fresh four-hour soak and TLS/security checks on
+its exact source, and conformance against its published image. GA follows rc.11
+after that candidate validation, plus all required final release gates.
 The v2.3 and v2.4 clocks don't cover v3; those candidate sources, stable channels
 and their existing validation remain separate.
 

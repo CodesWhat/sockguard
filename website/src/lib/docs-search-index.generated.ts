@@ -268,6 +268,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [15,"Shipped in v2.2.0","shipped-in-v220"],
   [15,"Shipped in v2.1.0","shipped-in-v210"],
   [15,"Shipped in v2.0.0","shipped-in-v200"],
+  [15,"Shipped in v2.4.10","shipped-in-v2410"],
   [15,"Shipped in v2.4.9","shipped-in-v249"],
   [15,"Shipped in v2.4.8","shipped-in-v248"],
   [15,"Shipped in v2.4.7","shipped-in-v247"],
