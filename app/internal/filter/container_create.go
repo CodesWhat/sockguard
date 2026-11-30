@@ -101,6 +101,13 @@ type ContainerCreateOptions struct {
 	AllowDeviceCgroupRules   bool
 	AllowedDeviceCgroupRules []string
 
+	// AllowedGroupAdd lists the canonical numeric gids HostConfig.GroupAdd may
+	// carry; AllowedExtraHosts lists the host:address entries HostConfig.ExtraHosts
+	// may carry (host may be a glob, address matched exactly). Empty denies the
+	// field outright.
+	AllowedGroupAdd   []string
+	AllowedExtraHosts []string
+
 	RequireNoNewPrivileges     bool
 	RequireNonRootUser         bool
 	RequireReadonlyRootfs      bool
@@ -275,6 +282,8 @@ type containerCreatePolicy struct {
 	allowDeviceRequests      bool
 	allowedDeviceRequests    []allowedDeviceRequestEntry
 	allowDeviceCgroupRules   bool
+	allowedGroupAdd          map[string]struct{}
+	allowedExtraHosts        []extraHostEntry
 	allowedDeviceCgroupRules []string
 
 	requireNoNewPrivileges            bool
@@ -379,6 +388,8 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 		allowMountSourceMutation:          opts.AllowMountSourceMutation,
 		allowAllDevices:                   opts.AllowAllDevices,
 		allowedDevices:                    allowedDevices,
+		allowedGroupAdd:                   canonicalGIDAllowlist(opts.AllowedGroupAdd),
+		allowedExtraHosts:                 extraHostAllowlist(opts.AllowedExtraHosts),
 		allowDeviceRequests:               opts.AllowDeviceRequests,
 		allowedDeviceRequests:             allowedDeviceRequests,
 		allowDeviceCgroupRules:            opts.AllowDeviceCgroupRules,
@@ -1489,10 +1500,20 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 		return "container create denied: custom cgroup parent is not allowed", nil
 	}
 	if len(createReq.HostConfig.GroupAdd) > 0 {
-		return "container create denied: supplemental group IDs are not allowed", nil
+		if len(p.allowedGroupAdd) == 0 {
+			return "container create denied: supplemental group IDs are not allowed", nil
+		}
+		if reason := denyListEntries("container create", "GroupAdd entry", createReq.HostConfig.GroupAdd, groupAddVerdict(p.allowedGroupAdd)); reason != "" {
+			return reason, nil
+		}
 	}
 	if len(createReq.HostConfig.ExtraHosts) > 0 {
-		return "container create denied: ExtraHosts is not allowed", nil
+		if len(p.allowedExtraHosts) == 0 {
+			return "container create denied: ExtraHosts is not allowed", nil
+		}
+		if reason := denyListEntries("container create", "ExtraHosts entry", createReq.HostConfig.ExtraHosts, extraHostVerdict(p.allowedExtraHosts)); reason != "" {
+			return reason, nil
+		}
 	}
 	if len(createReq.HostConfig.Links) > 0 {
 		return "container create denied: legacy container links (HostConfig.Links) are not allowed", nil

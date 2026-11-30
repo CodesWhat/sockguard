@@ -2273,12 +2273,38 @@ func validateRegistryHostEntries(prefix, entries string, registries []string) []
 	return errs
 }
 
+// validateGroupAddEntries flags allowed_group_add entries that aren't
+// canonical numeric gids.
+func validateGroupAddEntries(prefix, entries string, gids []string) []string {
+	var errs []string
+	for _, gid := range gids {
+		if !filter.CanonicalGID(gid) {
+			errs = append(errs, fmt.Sprintf("%s.%s entries must be canonical numeric gids (digits only, no leading zeros, at most 4294967295), got %q", prefix, entries, gid))
+		}
+	}
+	return errs
+}
+
+// validateExtraHostEntries flags allowed_extra_hosts entries that aren't a
+// well-formed host:address with an IP or host-gateway address.
+func validateExtraHostEntries(prefix, entries string, hosts []string) []string {
+	var errs []string
+	for _, entry := range hosts {
+		if _, _, ok := filter.ParseExtraHostPattern(entry); !ok {
+			errs = append(errs, fmt.Sprintf("%s.%s entries must be host:address with a plain hostname (letters, digits, '.', '-', '_', '*' glob) and an IP or host-gateway address, got %q", prefix, entries, entry))
+		}
+	}
+	return errs
+}
+
 func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBodyConfig) []string {
 	var errs []string
 	errs = append(errs, validateCreateLaunchConfig(prefix+".container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)
 	errs = append(errs, validateCreateImageAllowlist(prefix+".container_create.allowed_images", cfg.AllowedImages)...)
 	errs = append(errs, validateHostPathEntries(prefix, "container_create.allowed_bind_mounts", cfg.AllowedBindMounts)...)
 	errs = append(errs, validateHostPathEntries(prefix, "container_create.allowed_devices", cfg.AllowedDevices)...)
+	errs = append(errs, validateGroupAddEntries(prefix, "container_create.allowed_group_add", cfg.AllowedGroupAdd)...)
+	errs = append(errs, validateExtraHostEntries(prefix, "container_create.allowed_extra_hosts", cfg.AllowedExtraHosts)...)
 	errs = append(errs, validateLogDriverEntries(prefix, "container_create", cfg.AllowedLogDrivers, cfg.AllowedLogEndpointOptions)...)
 	errs = append(errs, validateNetworkExposureEntries(prefix, "container_create", cfg.AllowedPortHostIPs, cfg.AllowedNetworks)...)
 	for i, entry := range cfg.AllowedDeviceRequests {
@@ -2327,6 +2353,8 @@ func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreat
 	errs = append(errs, validateCreateImageAllowlist(prefix+".libpod_container_create.allowed_images", cfg.AllowedImages)...)
 	errs = append(errs, validateHostPathEntries(prefix, "libpod_container_create.allowed_bind_mounts", cfg.AllowedBindMounts)...)
 	errs = append(errs, validateHostPathEntries(prefix, "libpod_container_create.allowed_devices", cfg.AllowedDevices)...)
+	errs = append(errs, validateGroupAddEntries(prefix, "libpod_container_create.allowed_group_add", cfg.AllowedGroupAdd)...)
+	errs = append(errs, validateExtraHostEntries(prefix, "libpod_container_create.allowed_extra_hosts", cfg.AllowedExtraHosts)...)
 	errs = append(errs, validateExactDeviceIDs(prefix+".libpod_container_create.allowed_gpus", cfg.AllowedGPUs)...)
 	for i, name := range cfg.AllowedCDIDevices {
 		if !filter.IsQualifiedCDIDevice(name) {
