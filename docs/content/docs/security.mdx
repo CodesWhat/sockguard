@@ -1071,10 +1071,19 @@ For workloads where caller identity is part of the security boundary, listen
 on a unix socket and use `clients.unix_peer_profiles` with `uids`/`gids`.
 `SO_PEERCRED` is supplied by the kernel and cannot be spoofed from within
 the calling container — that is the hard-isolation path.
-The same credentials are recorded on every access log line (`peer_uid`,
-`peer_gid`, `peer_pid`) and audit event (`actor_peer_uid`, `actor_peer_gid`,
-`actor_peer_pid`), so each decision is attributable to a local user even when
-several users share one profile.
+The same credentials are recorded in the access log (`peer_uid`, `peer_gid`,
+`peer_pid`) and the audit event (`actor_peer_uid`, `actor_peer_gid`,
+`actor_peer_pid`) for requests on a unix-socket listener, so a decision can be
+tied to a local user even when several users share one profile. TCP requests
+carry none of these fields, and the PID fields are omitted when the kernel
+reports PID `0` (a caller in a PID namespace Sockguard can't see).
+
+The credentials are those of the process that opened the connection, read once
+when it was accepted. A connected socket can be handed to another process, for
+example over `SCM_RIGHTS` or by inheritance across `fork`/`exec`, and requests
+written through it later still carry the original connector's credentials. Treat
+them as identifying the connection's peer, not necessarily whoever wrote each
+request.
 
 ### Unix container-label identity
 
