@@ -1046,7 +1046,10 @@ will detect drift before introducing another maintained specification.
 Each `allowed_bind_mounts` entry grants one exact absolute path. List each
 source you intend to authorize. A directory grant permits mounting that
 directory and can expose its contents, including nested mounts. Each
-separately requested descendant needs its own entry. Clients must use the canonical spelling of the source. Docker plugin
+separately requested descendant needs its own entry. Plugin `PropagatedMount` is the
+exception. It's a path inside the plugin, and Docker picks its host source under its
+own plugin directory, so Sockguard keeps the existing parent-grant check for it.
+Plugin `Mounts` sources use exact matching like every other grant. Clients must use the canonical spelling of the source. Docker plugin
 settings use `name.source=...`, `name.path=...`, or `name.value=...`. Plugin
 create checks its submitted mount types. Enforce mode refuses remote plugin
 pull and upgrade until their manifests can be verified.
