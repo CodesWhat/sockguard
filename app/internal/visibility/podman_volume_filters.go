@@ -3,10 +3,10 @@ package visibility
 import (
 	"net/http"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerfilters"
-	"github.com/codeswhat/sockguard/v2/app/internal/filter"
-	"github.com/codeswhat/sockguard/v2/app/internal/httpjson"
-	"github.com/codeswhat/sockguard/v2/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerfilters"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
 // refuseUnsupportedPodmanVolumeFilters answers 403 and reports true when a

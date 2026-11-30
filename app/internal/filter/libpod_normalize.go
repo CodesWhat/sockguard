@@ -3,7 +3,7 @@ package filter
 import (
 	"strings"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/apipath"
+	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 )
 
 // libpodPathPrefix is the literal namespace prefix for Podman's native
@@ -208,6 +208,18 @@ func containerSubresourcePath(normalizedPath string, subresource string) (libpod
 func isLibpodContainerUpdatePath(normalizedPath string) bool {
 	libpod, ok := containerSubresourcePath(normalizedPath, "update")
 	return ok && libpod
+}
+
+// isLibpodContainerRestorePath matches POST /libpod/containers/{name}/restore.
+func isLibpodContainerRestorePath(normalizedPath string) bool {
+	libpod, ok := containerSubresourcePath(normalizedPath, "restore")
+	return ok && libpod
+}
+
+// isLibpodQuadletInstallPath matches POST /libpod/quadlets, the only quadlet
+// write route in the catalog that installs a unit.
+func isLibpodQuadletInstallPath(normalizedPath string) bool {
+	return normalizedPath == libpodPathPrefix+"quadlets"
 }
 
 // isLibpodContainerRemovePath matches DELETE /libpod/containers/{name}, which

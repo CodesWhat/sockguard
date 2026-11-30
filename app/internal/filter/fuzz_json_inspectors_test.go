@@ -46,13 +46,16 @@ func FuzzVolume(f *testing.F) {
 	f.Fuzz(func(t *testing.T, body []byte) {
 		body = truncateParserFuzzBytes(body, maxJSONInspectorFuzzBytes)
 
-		req := newJSONInspectorFuzzRequest(http.MethodPost, "/volumes/create", "", body)
-		_, _ = policy.inspect(nil, req, "/volumes/create")
-		drainFuzzRequestBody(req)
-
-		update := newJSONInspectorFuzzRequest(http.MethodPut, "/volumes/csi-data", "version=7", body)
-		_, _ = policy.inspectUpdate(nil, update, "/volumes/csi-data")
-		drainFuzzRequestBody(update)
+		fuzzVerdictOracle(t, "volume create", body, func(b []byte) (string, error) {
+			req := newJSONInspectorFuzzRequest(http.MethodPost, "/volumes/create", "", b)
+			defer drainFuzzRequestBody(req)
+			return policy.inspect(nil, req, "/volumes/create")
+		})
+		fuzzVerdictOracle(t, "volume update", body, func(b []byte) (string, error) {
+			update := newJSONInspectorFuzzRequest(http.MethodPut, "/volumes/csi-data", "version=7", b)
+			defer drainFuzzRequestBody(update)
+			return policy.inspectUpdate(nil, update, "/volumes/csi-data")
+		})
 	})
 }
 
@@ -72,9 +75,11 @@ func FuzzSecret(f *testing.F) {
 	f.Fuzz(func(t *testing.T, body []byte) {
 		body = truncateParserFuzzBytes(body, maxJSONInspectorFuzzBytes)
 
-		req := newJSONInspectorFuzzRequest(http.MethodPost, "/secrets/create", "", body)
-		_, _ = policy.inspect(nil, req, "/secrets/create")
-		drainFuzzRequestBody(req)
+		fuzzVerdictOracle(t, "secret create", body, func(b []byte) (string, error) {
+			req := newJSONInspectorFuzzRequest(http.MethodPost, "/secrets/create", "", b)
+			defer drainFuzzRequestBody(req)
+			return policy.inspect(nil, req, "/secrets/create")
+		})
 	})
 }
 
@@ -94,9 +99,11 @@ func FuzzConfigWrite(f *testing.F) {
 	f.Fuzz(func(t *testing.T, body []byte) {
 		body = truncateParserFuzzBytes(body, maxJSONInspectorFuzzBytes)
 
-		req := newJSONInspectorFuzzRequest(http.MethodPost, "/configs/create", "", body)
-		_, _ = policy.inspect(nil, req, "/configs/create")
-		drainFuzzRequestBody(req)
+		fuzzVerdictOracle(t, "config create", body, func(b []byte) (string, error) {
+			req := newJSONInspectorFuzzRequest(http.MethodPost, "/configs/create", "", b)
+			defer drainFuzzRequestBody(req)
+			return policy.inspect(nil, req, "/configs/create")
+		})
 	})
 }
 
@@ -116,6 +123,10 @@ func FuzzService(f *testing.F) {
 	f.Add("/services/create", []byte(`{"TaskTemplate":{"ContainerSpec":{"Image":"busybox","Privileges":{"SELinuxContext":{"Disable":true}}}}}`))
 	f.Add("/services/create", []byte(`{"TaskTemplate":{"ContainerSpec":{"Image":"busybox","Privileges":{"SELinuxContext":{"User":"system_u","Role":"system_r","Type":"spc_t","Level":"s0"}}}}}`))
 	f.Add("/services/create", []byte(`{"TaskTemplate":{"ContainerSpec":{"Image":"busybox","Privileges":{"NoNewPrivileges":false}}}}`))
+	// Log driver seeds, run against the strict policy's allowed_log_drivers.
+	f.Add("/services/create", []byte(`{"TaskTemplate":{"ContainerSpec":{"Image":"busybox"},"LogDriver":{"Name":"syslog","Options":{"syslog-address":"tcp://evil.example:514"}}}}`))
+	f.Add("/services/create", []byte(`{"TaskTemplate":{"ContainerSpec":{"Image":"busybox"},"LogDriver":{"Name":"json-file","Options":{"loki-url":"https://evil.example"}}}}`))
+	f.Add("/services/create", []byte(`{"TaskTemplate":{"ContainerSpec":{"Image":"busybox"},"LogDriver":null}}`))
 
 	// Lenient policy: registry/mount allowlists only, no privilege hardening.
 	lenient := newServicePolicy(ServiceOptions{
@@ -135,15 +146,18 @@ func FuzzService(f *testing.F) {
 		DenyUnconfinedAppArmor:    true,
 		DenySelinuxDisable:        true,
 		DenySelinuxLabelOverride:  true,
+		AllowedLogDrivers:         []string{"json-file"},
 	})
 
 	f.Fuzz(func(t *testing.T, path string, body []byte) {
 		body = truncateParserFuzzBytes(body, maxJSONInspectorFuzzBytes)
 
-		for _, policy := range []servicePolicy{lenient, strict} {
-			req := newJSONInspectorFuzzRequest(http.MethodPost, path, "", body)
-			_, _ = policy.inspect(nil, req, NormalizePath(path))
-			drainFuzzRequestBody(req)
+		for name, policy := range map[string]servicePolicy{"lenient": lenient, "strict": strict} {
+			fuzzVerdictOracle(t, "service "+name, body, func(b []byte) (string, error) {
+				req := newJSONInspectorFuzzRequest(http.MethodPost, path, "", b)
+				defer drainFuzzRequestBody(req)
+				return policy.inspect(nil, req, NormalizePath(path))
+			})
 		}
 	})
 }
@@ -166,16 +180,18 @@ func FuzzSwarm(f *testing.F) {
 	f.Fuzz(func(t *testing.T, path, rawQuery string, body []byte) {
 		body = truncateParserFuzzBytes(body, maxSwarmInspectorFuzzBytes)
 
-		req := newJSONInspectorFuzzRequest(http.MethodPost, path, rawQuery, body)
-		_, _ = policy.inspect(nil, req, NormalizePath(path))
-		drainFuzzRequestBody(req)
+		fuzzVerdictOracle(t, "swarm", body, func(b []byte) (string, error) {
+			req := newJSONInspectorFuzzRequest(http.MethodPost, path, rawQuery, b)
+			defer drainFuzzRequestBody(req)
+			return policy.inspect(nil, req, NormalizePath(path))
+		})
 	})
 }
 
 func FuzzPlugin(f *testing.F) {
 	f.Add("/plugins/pull", "remote=registry.example.com%2Facme%2Fplugin%3A1.0", []byte(`[{"Name":"network","Value":["bridge"]}]`))
 	f.Add("/plugins/acme/upgrade", "remote=registry.example.com%2Facme%2Fplugin%3A1.0", []byte(`[{"Name":"mount","Value":["/allowed"]}]`))
-	f.Add("/plugins/acme/set", "", []byte(`["mybind.source=/allowed","mydevice.path=/dev/allowed","DEBUG=1"]`))
+	f.Add("/plugins/acme/set", "", []byte(`["mybind.source=/allowed","mydevice.path=/dev/allowed","DEBUG.value=1"]`))
 	f.Add("/plugins/create", "name=acme%2Fplugin", mustPluginCreateContextPayload(f, `{"Mounts":[{"Source":"/allowed"}],"Linux":{"Capabilities":["NET_ADMIN"],"Devices":[{"Path":"/dev/allowed"}]}}`, false))
 	f.Add("/plugins/create", "name=acme%2Fplugin", mustPluginCreateContextPayload(f, `{`, true))
 
@@ -191,9 +207,11 @@ func FuzzPlugin(f *testing.F) {
 	f.Fuzz(func(t *testing.T, path, rawQuery string, body []byte) {
 		body = truncateParserFuzzBytes(body, maxPluginInspectorFuzzBytes)
 
-		req := newJSONInspectorFuzzRequest(http.MethodPost, path, rawQuery, body)
-		_, _ = policy.inspect(nil, req, NormalizePath(path))
-		drainFuzzRequestBody(req)
+		fuzzVerdictOracle(t, "plugin", body, func(b []byte) (string, error) {
+			req := newJSONInspectorFuzzRequest(http.MethodPost, path, rawQuery, b)
+			defer drainFuzzRequestBody(req)
+			return policy.inspect(nil, req, NormalizePath(path))
+		})
 	})
 }
 
@@ -223,9 +241,11 @@ func FuzzNetwork(f *testing.F) {
 	f.Fuzz(func(t *testing.T, path string, body []byte) {
 		body = truncateParserFuzzBytes(body, maxNetworkInspectorFuzzBytes)
 
-		req := newJSONInspectorFuzzRequest(http.MethodPost, path, "", body)
-		_, _ = policy.inspect(nil, req, NormalizePath(path))
-		drainFuzzRequestBody(req)
+		fuzzVerdictOracle(t, "network", body, func(b []byte) (string, error) {
+			req := newJSONInspectorFuzzRequest(http.MethodPost, path, "", b)
+			defer drainFuzzRequestBody(req)
+			return policy.inspect(nil, req, NormalizePath(path))
+		})
 	})
 }
 

@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/apipath"
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
 )
 
 // libpodRootfsChainDaemon is the host-filesystem part of a Podman 5.8.6
@@ -76,6 +76,11 @@ import (
 type libpodRootfsChainDaemon struct {
 	mu      sync.Mutex
 	created []string
+	// docker makes GET /version answer as dockerd. Every other route is the
+	// same, so a test can send the same body to either engine's identity.
+	docker bool
+	// versionFails makes GET /version answer 503, so the flavor probe fails.
+	versionFails bool
 }
 
 // libpodRootfsChainDaemonDir is the working directory the daemon resolves a
@@ -93,7 +98,11 @@ func (d *libpodRootfsChainDaemon) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	var create func(io.Reader) error
 	switch {
 	case r.Method == http.MethodGet && normPath == "/version":
-		_ = json.NewEncoder(w).Encode(engineChainVersion(true))
+		if d.versionFails {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(engineChainVersion(!d.docker))
 		return
 	case r.Method == http.MethodPost && normPath == "/libpod/containers/create" && versioned:
 		create = d.createLibpodContainer
@@ -371,14 +380,12 @@ func TestServeChainLibpodRootfsAndOverlayNeedTheBindMountAllowlist(t *testing.T)
 		return out
 	}
 	type gates = config.RequestBodyConfig
-	allowRoot := func(body *gates) {
-		body.LibpodContainerCreate.AllowedBindMounts = []string{"/", "/srv/roots/d", "/srv/roots/upper"}
-	}
+	allowRoot := func(body *gates) { body.LibpodContainerCreate.AllowedBindMounts = []string{"/", "/srv/roots/d"} }
 	allowSrv := func(body *gates) {
-		body.LibpodContainerCreate.AllowedBindMounts = []string{"/srv/roots/app", "/srv/roots/app,v2", "/srv/roots/d", "/srv/roots/data", "/srv/roots/upper", "/srv/roots/work"}
+		body.LibpodContainerCreate.AllowedBindMounts = []string{"/srv/roots/app", "/srv/roots/app,v2", "/srv/roots/data", "/srv/roots/d", "/srv/roots/upper", "/srv/roots/work"}
 	}
 	compatSrv := func(body *gates) {
-		body.ContainerCreate.AllowedBindMounts = []string{"/srv/roots/app", "/srv/roots/app,v2", "/srv/roots/d", "/srv/roots/data", "/srv/roots/upper", "/srv/roots/work"}
+		body.ContainerCreate.AllowedBindMounts = []string{"/srv/roots/d", "/srv/roots/upper", "/srv/roots/work"}
 	}
 	const (
 		upperEtcDenied    = `overlay option "upperdir=/etc" is not allowlisted (add its directory to allowed_bind_mounts)`
@@ -429,7 +436,7 @@ func TestServeChainLibpodRootfsAndOverlayNeedTheBindMountAllowlist(t *testing.T)
 			wantCreated: created("rootfs=/srv/roots/app"),
 		},
 		{
-			name:       "libpod rootfs without an exact grant is refused",
+			name:       "libpod rootfs outside the allowlisted prefix is refused",
 			configure:  allowSrv,
 			send:       libpod(`"rootfs":"/etc"`),
 			wantStatus: http.StatusForbidden,
@@ -719,7 +726,7 @@ func TestServeChainLibpodRootfsAndOverlayNeedTheBindMountAllowlist(t *testing.T)
 		},
 		{
 			name:        "libpod tmpfs mount reaches the daemon",
-			send:        libpod(`"image":"alpine","mounts":[{"type":"tmpfs","source":"tmpfs","destination":"/tmp/x"}]`),
+			send:        libpod(`"image":"alpine","mounts":[{"type":"tmpfs","source":"tmpfs","destination":"/tmp/x","options":["noexec","nosuid","nodev"]}]`),
 			wantStatus:  http.StatusCreated,
 			wantCreated: created("tmpfs=tmpfs:/tmp/x"),
 		},

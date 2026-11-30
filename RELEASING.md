@@ -12,14 +12,14 @@ Maintenance releases publish their versioned assets, Go module, chart digest and
 
    Use the active `dev/vX.Y` branch, or a `maintenance/X.Y.x` branch, for a prerelease. Use `main` for the current stable line. An older supported line uses its exact `maintenance/X.Y.x` branch head.
 
-   ```
+   ```bash
    git status            # must be clean
    git log --oneline -3  # confirm HEAD is what you intend to tag
    ```
 
 2. **Go checks**
 
-   ```
+   ```bash
    cd app
    go test ./...
    golangci-lint run
@@ -27,7 +27,7 @@ Maintenance releases publish their versioned assets, Go module, chart digest and
 
 3. **Vulnerability scan** — zero reachable vulnerabilities required before tagging
 
-   ```
+   ```bash
    # Install once: go install golang.org/x/vuln/cmd/govulncheck@latest
    cd app && govulncheck ./...
    ```
@@ -46,11 +46,13 @@ Maintenance releases publish their versioned assets, Go module, chart digest and
 
 6. **Sync release metadata** — sockguard does not hardcode its binary version in source. The binary's `sockguard version` output is injected at build time via goreleaser ldflags:
 
+   ```text
+   -X github.com/codeswhat/sockguard/v3/app/internal/version.Version={{.Version}}
+   -X github.com/codeswhat/sockguard/v3/app/internal/version.Commit={{.FullCommit}}
+   -X github.com/codeswhat/sockguard/v3/app/internal/version.BuildDate={{.CommitDate}}
    ```
-   -X github.com/codeswhat/sockguard/v2/app/internal/version.Version={{.Version}}
-   -X github.com/codeswhat/sockguard/v2/app/internal/version.Commit={{.FullCommit}}
-   -X github.com/codeswhat/sockguard/v2/app/internal/version.BuildDate={{.CommitDate}}
-   ```
+
+   These linker examples match the v3 development module. Use `/v2` on v2 source branches. The v3 snapshot template is `3.0.0-dev`; only snapshot dry-runs use it, while tagged builds inject the exact release version. It does not inherit a v2 version from an older tag. Revisit that development label when preparing the next release line.
 
    On v2.4 and later, `BuildDate` is the UTC source commit date, and builds use `-trimpath` and `-buildvcs=false`. Follow the target branch's `app/.goreleaser.yaml`: older v2.2/v2.3 branches retain their existing build-date settings. The [reproduction procedure](docs/content/docs/verification.mdx#reproducible-go-binaries) applies to the v2.4 binary contract, not retroactively to older artifacts.
 
@@ -59,12 +61,12 @@ Maintenance releases publish their versioned assets, Go module, chart digest and
    - `website/src/lib/site-config.ts` — current stable version shown by the site
    - `website/src/lib/site-content.ts` and `README.md` — roadmap/current-release copy
    - `chart/sockguard/Chart.yaml` and `chart/sockguard/values.yaml` — lockstep chart/application versions plus the two-stage image digest state (see [Helm chart](#helm-chart) below)
+   - `examples/compose/**` — the `codeswhat/sockguard:<version>` default in each compose file; `scripts/release-metadata.test.mjs` fails when one lags the site version
    - `docs/content/docs/roadmap.mdx` — served on the docs site; it went stale for a full release line because it wasn't on this list
    - `SECURITY.md` — the supported-versions table: the line being cut goes to the top marked supported, the previous minor line stays supported, everything older is unsupported. It went stale twice in three days (#421, #431) because nothing in this procedure named it.
    - `renovate.json` — `baseBranchPatterns` names the dev branch of the line being cut (`dev/vX.Y` for `vX.Y.0`, the maintenance branch for a maintenance cut). `release-cut.yml` asserts this before creating the tag, so a stale value fails the cut; the v2.2.0 dispatch failed exactly there because this step did not name the file.
-   - Star chart — dispatch `starchart.yml` with `--ref` set to the branch being released, and let it commit (or confirm "chart unchanged") before tagging. The workflow is dispatch-only and commits to whatever branch it was dispatched on: a `release: [published]` trigger would never fire on this repo's own cuts, because GoReleaser publishes the release with `GITHUB_TOKEN` and GitHub suppresses workflow runs caused by that credential (CodesWhat/.github#36). Without this step the released README ships the previous release's chart.
 
-   `scripts/release-metadata.test.mjs` enforces that the website version, website roadmap, docs roadmap, Helm chart/application versions, README latest-stable banner, and CHANGELOG release heading all agree with each other. It never reads the tag itself, so it stays green even if all of those files are stale relative to what's actually being tagged. `scripts/verify-tag-release-metadata.mjs` closes that gap by comparing the tag against `website/src/lib/site-config.ts`, `chart/sockguard/Chart.yaml`, `chart/sockguard/values.yaml`, `SECURITY.md`, and the CHANGELOG heading directly, and runs as a gate in both `release-cut.yml` (before the tag is pushed) and `release-from-tag.yml` (right after the tag-format assertion, before any artifact builds) — so skipping this step now hard-fails the cut instead of shipping a mislabeled release the way v1.7.1 did (#304). For a stable tag it requires exact agreement across all five surfaces, including an empty prepublication Helm image pin and a `SECURITY.md` supported-versions table whose first row is the tag's own `X.Y.x` line marked `:white_check_mark:`; for a prerelease tag (`vX.Y.Z-rc.N`) it only requires the CHANGELOG heading, since the website, chart, and SECURITY.md correctly still show the current stable version while an rc soaks.
+   `scripts/release-metadata.test.mjs` enforces that the website version, website roadmap, docs roadmap, Helm chart/application versions, README latest-stable banner, and CHANGELOG release heading all agree with each other. It never reads the tag itself, so it stays green even if all of those files are stale relative to what's actually being tagged. `scripts/verify-tag-release-metadata.mjs` closes that gap by comparing the tag against `go.mod`, `website/src/lib/site-config.ts`, `chart/sockguard/Chart.yaml`, `chart/sockguard/values.yaml`, `SECURITY.md`, and the CHANGELOG heading directly, and runs as a gate in both `release-cut.yml` (before the tag is pushed) and `release-from-tag.yml` (right after the tag-format assertion, before any artifact builds) — so skipping this step now hard-fails the cut instead of shipping a mislabeled release the way v1.7.1 did (#304). For a stable tag it requires exact agreement across all five surfaces, including an empty prepublication Helm image pin and a `SECURITY.md` supported-versions table whose first row is the tag's own `X.Y.x` line marked `:white_check_mark:`; both stable and prerelease tags must match the Go module major (no suffix for v0/v1, `/vN` for v2 and later). For a prerelease tag (`vX.Y.Z-rc.N`) it requires the CHANGELOG heading, since the website, chart, and SECURITY.md correctly still show the current stable version while an rc soaks.
 
 7. **Lefthook pre-push** — runs automatically on `git push`. Sequence: clean-tree → goreleaser snapshot → go-lint → go-test → go-fuzz smoke → lockfile-dedupe → knip → biome → ts-test → build → zizmor. The push is blocked if any step fails. Branch CI independently runs the same GoReleaser snapshot.
 
@@ -89,7 +91,7 @@ This automatically triggers `release-from-tag.yml`.
 
 **Manual path** (fallback if you can't use the workflow):
 
-```
+```bash
 git tag -a v<version> -m "v<version>"
 git push origin v<version>
 ```
@@ -130,13 +132,13 @@ When a fix applies to the current stable release while a later release candidate
 1. Land and tag the stable patch from `main`; wait for `release-from-tag.yml` and its published-artifact verification to pass.
 2. Merge the stable tag commit forward into the active development branch. Resolve CHANGELOG, site version, roadmap, and chart metadata deliberately — do not drop the stable release history during conflict resolution.
 3. Add an exact prerelease CHANGELOG heading, run the full gates again, and cut the next RC with the explicit `release_tag` workflow input.
-4. Keep the next minor milestone marked as prerelease/next until its soak completes. For the active v2.3 line, a candidate that only carries fixes already released on v2.2 keeps the existing GA date; a v2.3-only behavior change restarts the 14-day window. Every new candidate still needs a fresh four-hour soak and TLS scan on its exact head before stable promotion.
+4. Keep the next minor milestone marked as prerelease/next until its soak completes. For the active v2.3 line, a candidate that only carries fixes already released on v2.2 keeps the existing GA date; a v2.3-only behavior change restarts the 14-day window. Every new candidate still needs a fresh four-hour soak and TLS scan on its exact head before stable promotion. The first v3 candidate has its own minimum 14-day bake from publication and published-image conformance; v2.3/v2.4 clocks do not cover v3. Candidate-only behavior fixes restart its window.
 
 ---
 
 ## Helm chart
 
-The chart is in `chart/sockguard/`. It is not auto-published by any current workflow. Keep `version` and `appVersion` equal to the stable release version. This is a release contract, not an independently versioned chart line.
+The chart is in `chart/sockguard/`. From v3.0.0 the `publish-chart` job in `release-from-tag.yml` publishes it (see [Publishing the chart](#publishing-the-chart)); earlier tags published no chart. Keep `version` and `appVersion` equal to the stable release version. This is a release contract, not an independently versioned chart line.
 
 The image pin uses a two-stage flow because the immutable image digest does not exist until after the release is published:
 
@@ -151,7 +153,51 @@ For a failed maintenance pin, start from the matching `maintenance/X.Y.x` branch
 
 The test accepts only an empty prepublication image tag or `<appVersion>@sha256:<digest>` with 64 lowercase hexadecimal characters. Do not advance `main` past the release tag solely for this follow-up; the next release metadata PR clears the pin before its tag is cut.
 
-There is no chart-release workflow at this time. If a Helm repository is available, package and publish the chart only after the Docker images are live.
+### Publishing the chart
+
+The `publish-chart` job pushes the chart to `oci://ghcr.io/codeswhat/charts/sockguard` for a stable tag cut from the default branch. It uses the same gate as the global `latest` tag (`verify-ci`'s `latest` output), so prereleases and `maintenance/X.Y.x` tags publish nothing and an older patch can never move the chart channel.
+
+Chart publishing is isolated from the image release. No other job needs `publish-chart`: `verify-published` (QA-6) and `pin-chart-digest` run whether or not the chart publishes, so a chart failure never skips or reddens the image and tarball checks or the pin. The chart's own checks are the `publish-chart` and `verify-chart` jobs.
+
+1. It waits for the `release` job, then re-resolves the image's multi-arch manifest-list digest from GHCR and refuses any digest the release job did not publish.
+2. The tagged tree still has the prepublication empty `image.tag`, because `pin-chart-digest` writes the pin to the development branch only after verification. `publish-chart` applies the same `scripts/pin-chart-image-digest.mjs` pin to its own throwaway checkout (nothing is committed), runs `helm lint` and `helm package`, then `scripts/assert-chart-release.mjs` reads Chart.yaml and values back out of the package and requires chart `version` == `appVersion` == the tag, and `image.tag` == `<version>@<digest>`.
+3. `scripts/ci/chart-oci.sh push` never overwrites a version. It treats only a definite "not found" as absent and fails on anything else (auth, rate limit, network). Between `helm push` attempts it looks for the version again, so a push that errored after landing is adopted, not repeated. It reads the registry digest from helm's `Digest:` line.
+4. `chart-oci.sh verify-contents` requires `CHART_PACKAGE` to point to this run's locally built package. It pulls the published version and compares every regular file path and its contents with that package, ignoring archive timestamps and compression metadata. Extra, missing, changed, duplicate or linked files fail before signing. It then runs `assert-chart-release.mjs` on the pulled chart to check the tag and image digest, whether this run pushed it or found it already there.
+5. It checks, through the packages API, that the package is public and linked to `CodesWhat/sockguard` (the `org.opencontainers.image.source` annotation helm sets from `Chart.yaml`'s `sources` is what links it), and fails with the settings URL if not.
+6. It signs the digest with cosign keyless (same workflow identity as the image) and verifies the signature. If the version already existed and its signature already verifies, it signs nothing.
+7. The `verify-chart` job runs the documented `cosign verify` against the chart through `scripts/verify-published-release.sh --chart-only`.
+
+`.github/workflows/chart-publish-rehearsal.yml` rehearses steps 2 to 4 on every pull request that touches the chart, the release workflow or these scripts: it pushes to a `registry:2` service container through the same `chart-oci.sh`. It is path-filtered and is not a required check.
+
+Helm is installed from a version-pinned tarball whose SHA-256 is checked in the workflow (`HELM_VERSION` and `HELM_SHA256` in both the release job and the rehearsal; a test keeps them equal); bump both together. Only this job and `release` hold `packages: write`.
+
+#### No chart if `main` moved past the tag
+
+`publish-chart` runs only when the tag's commit is the default branch HEAD (`verify-ci`'s `latest` output). If anything merged to `main` between the tag and the release workflow's check, `latest` is false and no chart publishes, with no failure to point at: `publish-chart` and `verify-chart` just show as skipped. The image and everything else still release. To recover, rerun the `release-from-tag.yml` run only if `main` is back at the tag commit; otherwise publish the chart by hand: with the chart pinned as in step 2, `helm push` it to `oci://ghcr.io/codeswhat/charts`, `cosign sign` the digest helm prints, and run `scripts/verify-published-release.sh --chart-only --tag <tag>`.
+
+#### First publish: package visibility
+
+A new GHCR package is created private and unlinked, and nothing in the push can change that. On the first chart publish, `publish-chart` fails at "Check the package is public and linked to the repository" with the exact settings URL. In `https://github.com/orgs/CodesWhat/packages/container/charts%2Fsockguard/settings`, set visibility to Public and connect the repository `CodesWhat/sockguard`, then rerun the failed job. If the packages API refuses the workflow token, the same step fails with the same instructions. Later releases reuse the package and only re-check it.
+
+#### Recovering a failed `publish-chart`
+
+Rerunning the job is safe. An existing version is never overwritten:
+
+- Pushed but visibility check failed: fix the settings above and rerun. The rerun adopts the pushed version, re-checks its contents and signs it.
+- Pushed but unsigned (job died before or during signing): rerun. It checks the contents of the existing version, signs that digest and verifies it.
+- Already signed and verifying: rerun succeeds without signing again.
+- Existing version whose file contents differ from the locally built package or whose tag/image pin is wrong: the rerun fails. Delete that one package version in GitHub, then rerun, or hand-publish as above.
+
+---
+
+## Recovering a partially published release
+
+If the GoReleaser step dies mid-upload (network drop, runner shutdown, a 5xx from GitHub), the tag and a GitHub release with some assets can exist while others are missing. Don't delete the release or move the tag. After a release is published, rerun failed jobs only, never "Re-run all jobs", because that would replace archives whose digests users may already have verified.
+
+1. Open the failed `release-from-tag` run and confirm the `goreleaser` job is the one that failed, not signing or the Docker publish.
+2. Rerun the failed jobs on the same run, using "Re-run failed jobs" only. Never use "Re-run all jobs" once a release is published: `replace_existing_artifacts` would replace archives whose digests users may already have verified. GoReleaser is configured with `release.replace_existing_artifacts: true` (and `replace_existing_draft: true`), so it replaces assets that already exist under the same name instead of failing on them, and uploads the missing ones. A rerun replays the original tag commit, so it publishes the same source.
+3. Compare the release's asset list with the previous release's, or run `scripts/verify-published-release.sh --tag <tag>`, before announcing anything.
+4. If a rerun can't recover it (for example the release was deleted by hand), recreate the release from the tag and rerun, or build the missing assets locally from the tag with `goreleaser release --clean --release-notes=../release-notes.md` in `app/` and upload them with `gh release upload <tag> <files> --clobber`. Re-sign anything you upload by hand so the checksum and bundle files still match.
 
 ---
 
@@ -161,4 +207,4 @@ Do not delete the bad release or the tag — that breaks `go install` version pi
 
 1. Revert the merge commit that introduced the bug: `git revert <merge-sha>`
 2. Tag a patch release following the normal process
-3. Edit the bad release on GitHub: prepend a warning to the release notes and link to the patched version (e.g. _"⚠️ This release contains a known issue — upgrade to v<patch>."_)
+3. Edit the bad release on GitHub: prepend a warning to the release notes and link to the patched version (e.g. *"⚠️ This release contains a known issue — upgrade to v<patch>."*)

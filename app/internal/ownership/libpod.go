@@ -2,11 +2,13 @@ package ownership
 
 import (
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerresource"
-	"github.com/codeswhat/sockguard/v2/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/queryparam"
 )
 
 // libpod.go holds the owner-label mutation and cross-owner reference
@@ -72,6 +74,9 @@ func mutateLibpodContainerCreateOwnershipBody(r *http.Request, labelKey, owner s
 
 		refs.namespaceContainers = libpodNamespaceRefs(decoded)
 		refs.libpodCreate = libpodContainerCreateReferences(decoded)
+		for _, name := range filter.FoldedStrings(decoded, "name") {
+			refs.addLockName(dockerresource.KindContainer, name)
+		}
 
 		for _, image := range filter.FoldedStrings(decoded, "image") {
 			appendEmbeddedOwnershipReference(&refs.embeddedResources, dockerresource.KindImage, image, "libpod container create image")
@@ -118,6 +123,9 @@ func mutateLibpodPodCreateOwnershipBody(r *http.Request, labelKey, owner string)
 
 		refs.namespaceContainers = libpodNamespaceRefs(decoded)
 		refs.libpodCreate = libpodPodCreateReferences(decoded)
+		for _, name := range filter.FoldedStrings(decoded, "name") {
+			refs.addLockName(dockerresource.KindLibpodPod, name)
+		}
 
 		for _, infraImage := range filter.FoldedStrings(decoded, "infra_image") {
 			appendEmbeddedOwnershipReference(&refs.embeddedResources, dockerresource.KindImage, infraImage, "libpod pod create infra_image")
@@ -167,3 +175,36 @@ func libpodNamespaceContainerRef(ns map[string]any) (string, bool) {
 	}
 	return "", false
 }
+
+// isLibpodContainerRestorePath reports whether normPath is
+// POST /libpod/containers/{name}/restore.
+func isLibpodContainerRestorePath(normPath string) bool {
+	name, ok := strings.CutPrefix(normPath, libpodPrefix+"containers/")
+	if !ok {
+		return false
+	}
+	name, ok = strings.CutSuffix(name, "/restore")
+	return ok && name != "" && !strings.Contains(name, "/")
+}
+
+// libpodContainerRestoreOwnershipReferences returns the pod a restore would
+// put the container in. Restore takes `pod` from the query and hands it to
+// RestoreOptions.Pod, so the container joins that pod whoever owns it, the
+// same reference a create's `pod` field is. The container in the path is
+// checked as for any container route. `pod` is decoded by gorilla/schema, so a
+// repeated or re-cased parameter is refused rather than guessed at. Read from
+// Podman 5.8.1 pkg/api/handlers/libpod/containers.go Restore.
+func libpodContainerRestoreOwnershipReferences(query url.Values) *ownershipRequestReferences {
+	pod, _, ok := queryparam.Scalar(query, "pod")
+	switch {
+	case !ok:
+		return &ownershipRequestReferences{denyReason: libpodRestoreDenyAmbiguousPod}
+	case pod == "":
+		return nil
+	}
+	refs := &ownershipRequestReferences{}
+	appendEmbeddedOwnershipReference(&refs.embeddedResources, dockerresource.KindLibpodPod, pod, "libpod container restore pod")
+	return refs
+}
+
+const libpodRestoreDenyAmbiguousPod = "owner policy denied container restore with an ambiguous pod parameter"

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WORKFLOW = path.join(ROOT, ".github", "workflows", "ci-verify.yml");
 const LEFTHOOK = path.join(ROOT, "lefthook.yml");
-const SHARED_SHA = "5094cf2f723fe22303b8944658e972bc9ec898a6";
+const SHARED_SHA = "684a6b931e7802f1985e2cb4f6ea0c95861988e3";
 
 // Every fixed adapter the reusable go-ci/node-ci jobs invoke by convention
 // (./scripts/ci/<name>.sh). Markers are substrings that must survive in the
@@ -47,8 +47,9 @@ const FIXED_SCRIPTS = new Map([
 ]);
 
 // The exact 28-fuzzer inventory currently scheduled in the branch-CI fuzz
-// matrix (Tier 1). This lives only as the go-ci caller's fuzzers-json input
-// — never hardcoded inside scripts/ci/go-fuzz.sh, which is caller-agnostic.
+// matrix (Tier 1). The list lives in .github/ci-fuzzers.json, which the
+// changes job narrows per PR into the go-ci caller's fuzzers-json input —
+// never hardcoded inside scripts/ci/go-fuzz.sh, which is caller-agnostic.
 const FUZZERS = [
   ["FuzzPathMatch", "./internal/filter/"],
   ["FuzzGlobToRegex", "./internal/filter/"],
@@ -122,7 +123,7 @@ const GO_INPUTS = [
 ];
 
 const NODE_INPUTS = [
-  "node-version: 24",
+  "node-version: 26",
   "lockfile-path: package-lock.json",
   "lint-check-name: Biome Lint",
   "test-check-name: TS Test",
@@ -216,10 +217,13 @@ function assertReusableCaller(source) {
   assert.ok(jobSection(source, "commit-message"), "commit-message must remain local");
   assert.ok(jobSection(source, "docker"), "Docker Build must remain local");
 
-  const inventory = go.match(/&& '(\[.*?\])' \|\| '\[\]'/u)?.[1];
-  assert.ok(inventory, "go-ci must keep its conditional fuzz inventory in the caller");
+  assert.match(
+    go,
+    /^ {6}fuzzers-json: \$\{\{ needs\.changes\.outputs\.fuzzers_json \|\| '\[\]' \}\}$/mu,
+    "go-ci must take its fuzz list from the changes job",
+  );
   assert.deepEqual(
-    JSON.parse(inventory),
+    JSON.parse(fs.readFileSync(path.join(ROOT, ".github", "ci-fuzzers.json"), "utf8")),
     FUZZERS.map(([name, pkg]) => ({ name, pkg })),
   );
 

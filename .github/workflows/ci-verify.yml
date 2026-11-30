@@ -44,10 +44,11 @@ jobs:
       contents: read
     outputs:
       docs_only: ${{ steps.filter.outputs.docs_only }}
+      fuzzers_json: ${{ steps.fuzzers.outputs.fuzzers_json }}
     steps:
       # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: audit
           disable-sudo: true
@@ -112,6 +113,38 @@ jobs:
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # Per-PR fuzzing is scoped to the packages the PR touches. The full
+      # matrix runs on the weekly schedule and on pushes to main, and the
+      # nightly and monthly fuzz workflows carry it too. The list lives in
+      # .github/ci-fuzzers.json; the selection is scripts/ci/select-fuzzers.sh.
+      - name: Select fuzzers
+        id: fuzzers
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BASE_REF: ${{ github.base_ref }}
+          DOCS_ONLY: ${{ steps.filter.outputs.docs_only }}
+        run: |
+          set -uo pipefail
+          # No `-e`: a failed selection must fall back to the full list.
+          list=.github/ci-fuzzers.json
+
+          if [ "${EVENT_NAME}" = "schedule" ] || { [ "${EVENT_NAME}" = "push" ] && [ "${REF}" = "refs/heads/main" ]; }; then
+            echo "fuzzers_json=$(jq -c . "${list}")" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "${EVENT_NAME}" != "pull_request" ] || [ "${DOCS_ONLY}" = "true" ]; then
+            echo "fuzzers_json=[]" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! git fetch --quiet origin "${BASE_REF}" || ! selected="$(bash scripts/ci/select-fuzzers.sh "origin/${BASE_REF}" "${list}")" || [ -z "${selected}" ]; then
+            echo "::warning::changes: could not select fuzzers, running every fuzzer"
+            selected="$(jq -c . "${list}")"
+          fi
+          echo "fuzzers_json=${selected}" >> "$GITHUB_OUTPUT"
+
   # Reusable-workflow callers (CodesWhat/.github frozen SHA). Each job below
   # runs the caller repo's own scripts/ci/*.sh so the underlying commands
   # stay identical to what branch CI ran before this migration; only the
@@ -131,7 +164,9 @@ jobs:
     # ever failed, the default gate would turn this whole call into an
     # auto-passing skip and let a PR merge with no Go lint or tests at all.
     # Under `!cancelled()` a failed gate leaves docs_only empty instead,
-    # which fails open into the full fuzz list below.
+    # which runs every job below. The fuzz list is empty in that case (the
+    # nightly and monthly workflows still run it), because only the changes
+    # job can read .github/ci-fuzzers.json.
     if: ${{ !cancelled() }}
     # go-ci.yml's nested codeql job declares security-events: write even
     # though run-codeql stays unset here — GitHub validates a called
@@ -141,13 +176,16 @@ jobs:
       actions: read
       contents: read
       security-events: write
-    uses: CodesWhat/.github/.github/workflows/go-ci.yml@5094cf2f723fe22303b8944658e972bc9ec898a6  # main, 2026-10-31 (CodesWhat/.github#56)
+    uses: CodesWhat/.github/.github/workflows/go-ci.yml@684a6b931e7802f1985e2cb4f6ea0c95861988e3  # main, 2026-11-27
     with:
       module-directory: app
       go-version-file: go.mod
       go-cache-dependency-path: go.sum
       lint-check-name: Go Lint
       test-check-name: Go Test
+      # The pinned shared scanner exposes no sudo/container-disable input.
+      # Its read-only/offline exception is source-bound in the security docs
+      # and scripts/testdata/shared-workflow-security.json.
       run-workflow-security: true
       # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
       workflow-security-egress-policy: audit
@@ -161,12 +199,16 @@ jobs:
       # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
       qlty-egress-policy: audit
       # An empty list produces no matrix jobs at all: go-ci.yml's fuzz job
-      # is gated on `fromJSON(inputs.fuzzers-json)[0] != null`. On a
-      # docs-only PR that is 29 jobs and ~67 runner-minutes not spent
-      # fuzzing Go code the PR did not touch. None of these is a required
-      # context, so nothing to report skipped-green here.
-      fuzzers-json: >-
-        ${{ needs.changes.outputs.docs_only != 'true' && (github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && '[{"name":"FuzzPathMatch","pkg":"./internal/filter/"},{"name":"FuzzGlobToRegex","pkg":"./internal/filter/"},{"name":"FuzzGlobToRegexString","pkg":"./internal/filter/"},{"name":"FuzzNormalizePath","pkg":"./internal/filter/"},{"name":"FuzzCompileRule","pkg":"./internal/filter/"},{"name":"FuzzBuild","pkg":"./internal/filter/"},{"name":"FuzzContainerCreate","pkg":"./internal/filter/"},{"name":"FuzzExec","pkg":"./internal/filter/"},{"name":"FuzzImagePull","pkg":"./internal/filter/"},{"name":"FuzzVolume","pkg":"./internal/filter/"},{"name":"FuzzSecret","pkg":"./internal/filter/"},{"name":"FuzzConfigWrite","pkg":"./internal/filter/"},{"name":"FuzzService","pkg":"./internal/filter/"},{"name":"FuzzSwarm","pkg":"./internal/filter/"},{"name":"FuzzPlugin","pkg":"./internal/filter/"},{"name":"FuzzNetwork","pkg":"./internal/filter/"},{"name":"FuzzReadUnaryGRPCMessage","pkg":"./internal/buildkitproxy/"},{"name":"FuzzControlRefFrame","pkg":"./internal/buildkitproxy/"},{"name":"FuzzEvaluateGatewayRequest","pkg":"./internal/buildkitproxy/"},{"name":"FuzzFilterGatewayPong","pkg":"./internal/buildkitproxy/"},{"name":"FuzzEvaluateGetSecretRequest","pkg":"./internal/buildkitproxy/"},{"name":"FuzzEvaluateSolveRequest","pkg":"./internal/buildkitproxy/"},{"name":"FuzzEvaluateStatusRequest","pkg":"./internal/buildkitproxy/"},{"name":"FuzzRewriteSessionAdvertisement","pkg":"./internal/buildkitproxy/"},{"name":"FuzzValidateUpgradeRequest","pkg":"./internal/buildkitproxy/"},{"name":"FuzzFilterControlResponseMessage","pkg":"./internal/buildkitproxy/"},{"name":"FuzzDecode","pkg":"./internal/dockerfilters/"},{"name":"FuzzProxyHeadersAndBody","pkg":"./internal/proxy/"},{"name":"FuzzHijackHeadersAndBody","pkg":"./internal/proxy/"},{"name":"FuzzPathRoutingDifferential","pkg":"./internal/differential/"},{"name":"FuzzVisibilityFilter","pkg":"./internal/visibility/"},{"name":"FuzzLibpodPathIdentifiers","pkg":"./internal/visibility/"}]' || '[]' }}
+      # is gated on `fromJSON(inputs.fuzzers-json)[0] != null`. The fuzz
+      # matrix was about two thirds of this workflow's job-minutes on every
+      # PR, and the nightly and monthly fuzz workflows already run the whole
+      # list, so a PR fuzzes only the packages it touches. The changes job
+      # picks them from .github/ci-fuzzers.json (scripts/ci/select-fuzzers.sh):
+      # everything when the diff can't be read or go.mod/go.sum change, and
+      # nothing on a docs-only PR. The weekly schedule and pushes to main run
+      # the full list. None of these is a required context, so nothing to
+      # report skipped-green here.
+      fuzzers-json: ${{ needs.changes.outputs.fuzzers_json || '[]' }}
 
   # Coverage reporting split (Scott, 2026-11-02): Codecov reports coverage, Qlty
   # Cloud grades maintainability. This job only reports. The vendor-free
@@ -189,7 +231,7 @@ jobs:
     steps:
       # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: audit
 
@@ -257,7 +299,7 @@ jobs:
         goarch: [amd64, arm64]
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: audit
           disable-sudo: true
@@ -294,7 +336,7 @@ jobs:
       contents: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: audit
           disable-sudo: true
@@ -334,9 +376,9 @@ jobs:
     if: github.event_name != 'schedule'
     permissions:
       contents: read
-    uses: CodesWhat/.github/.github/workflows/node-ci.yml@5094cf2f723fe22303b8944658e972bc9ec898a6  # main, 2026-10-31 (CodesWhat/.github#56)
+    uses: CodesWhat/.github/.github/workflows/node-ci.yml@684a6b931e7802f1985e2cb4f6ea0c95861988e3  # main, 2026-11-27
     with:
-      node-version: 24
+      node-version: 26
       lockfile-path: package-lock.json
       lint-check-name: Biome Lint
       test-check-name: TS Test
@@ -344,6 +386,86 @@ jobs:
       run-lint: true
       run-test: true
       run-build: true
+
+  website-browser:
+    name: "Website Browser Checks"
+    needs: changes
+    # Not gated on docs_only, unlike go-ci and docker: the suite drives the
+    # built docs export as well as the marketing site, and a docs-only diff
+    # (an .mdx edit, a docs/ component) is exactly what can break those
+    # pages. node-ci's Build Workspaces runs on every PR for the same reason.
+    # `!cancelled()` keeps the job running if the gate job itself fails, and
+    # the job reports a real status (never a missing check) on every PR, so
+    # it can be made a required context without the path-filter deadlock.
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    # The official Playwright image ships the browsers (/ms-playwright, with
+    # PLAYWRIGHT_BROWSERS_PATH set) and every system library, so nothing hits
+    # apt or Playwright's CDN at runtime. That install used to blow the job
+    # timeout on a slow Ubuntu mirror. The image tag and the lockfile's
+    # playwright-core must move together; the guard step below enforces it.
+    # `--user 1001` is the runner uid, per Playwright's CI docs, so Firefox
+    # doesn't refuse a root-owned HOME.
+    container:
+      image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
+      options: --user 1001
+    env:
+      PLAYWRIGHT_IMAGE_VERSION: 1.64.1
+    permissions:
+      contents: read
+    steps:
+      # Audit mode. Harden Runner skips container jobs on GitHub-hosted
+      # runners (it prints a notice and exits without monitoring), so this
+      # step is a no-op here. It stays so the job keeps the same shape as its
+      # siblings and the workflow policy tests keep seeing one on every job.
+      - name: Harden Runner
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build static export
+        run: npm run build
+
+      - name: Check Playwright image matches the lockfile
+        run: |
+          locked=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")
+          if [ "$locked" != "$PLAYWRIGHT_IMAGE_VERSION" ]; then
+            echo "::error::package-lock.json pins playwright-core $locked but the job image is Playwright $PLAYWRIGHT_IMAGE_VERSION. Update the container image tag and PLAYWRIGHT_IMAGE_VERSION together."
+            exit 1
+          fi
+
+      - name: Run browser checks (Chromium, Firefox, WebKit)
+        working-directory: website
+        env:
+          CI: "true"
+        run: npm run test:e2e
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: playwright-report
+          path: |
+            website/playwright-report/
+            website/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
 
   shellcheck:
     name: "Shellcheck"
@@ -356,10 +478,10 @@ jobs:
     steps:
       # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: audit
-          disable-sudo: true
+          disable-sudo-and-containers: true
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -387,7 +509,7 @@ jobs:
       # and drydock (the org's own harden-runner precedent) keeps its CodeQL
       # job on audit for the same reason. Revisit in stage 2.
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: audit
 
@@ -397,7 +519,7 @@ jobs:
           persist-credentials: false
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
+        uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
         with:
           languages: actions, go, javascript-typescript
           queries: security-and-quality
@@ -413,7 +535,7 @@ jobs:
         working-directory: app
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
+        uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
 
   dependency-review:
     name: "Dependency Review"
@@ -430,10 +552,10 @@ jobs:
     steps:
       # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: audit
-          disable-sudo: true
+          disable-sudo-and-containers: true
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -468,10 +590,10 @@ jobs:
     steps:
       # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: audit
-          disable-sudo: true
+          disable-sudo-and-containers: true
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -504,7 +626,7 @@ jobs:
       # GitHub-release binary fetch, none of which resolve to a single
       # documented endpoint set. Revisit in stage 2.
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: audit
 
@@ -525,10 +647,10 @@ jobs:
     steps:
       # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: audit
-          disable-sudo: true
+          disable-sudo-and-containers: true
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -569,24 +691,20 @@ jobs:
             esac
           fi
 
-          types='feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert'
-          pattern="^(${types})(\\(\\w[\\w-]*\\))?!?:\\s.+\$"
-
+          msg_file="$(mktemp)"
+          trap 'rm -f "$msg_file"' EXIT
           failed=0
+          subjects="$(git log --format=%s "origin/${BASE_REF}..HEAD")"
           while IFS= read -r msg; do
-            first_line="$(echo "${msg}" | head -n1)"
-            # Merge, revert, and fixup!/squash! autosquash commits are exempt.
-            if echo "${first_line}" | grep -qP '^(Merge |Revert |fixup! |squash! )'; then
-              continue
-            fi
-            if ! echo "${first_line}" | grep -qP "${pattern}"; then
-              echo "::error::Non-conventional commit: ${first_line}"
+            [ -n "$msg" ] || continue
+            printf '%s\n' "$msg" > "$msg_file"
+            if ! node scripts/validate-commit-msg.mjs "$msg_file"; then
               failed=1
             fi
-          done < <(git log --format=%s "origin/${BASE_REF}..HEAD")
+          done <<< "$subjects"
 
           if [ "${failed}" -eq 1 ]; then
-            echo "::error::Some commits don't follow Conventional Commits format. Expected: <type>(scope): description — no emoji. Allowed types: ${types//|/, }"
+            echo "::error::Some commits don't follow the commit message convention."
             exit 1
           fi
 
@@ -601,6 +719,8 @@ jobs:
     if: ${{ !cancelled() && github.event_name != 'schedule' && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     permissions:
       contents: read
       security-events: write
@@ -610,7 +730,7 @@ jobs:
       # Chainguard's CDN endpoints — not a fixed set. Same reasoning as
       # security-grype.yml's grype-image job. Revisit in stage 2.
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: audit
 
@@ -621,6 +741,16 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Log in to Docker Hub
+        # Authenticated pulls avoid Docker Hub's anonymous toomanyrequests
+        # limit on shared runner IPs. Skipped unless both credentials are
+        # present (fork PRs, Dependabot).
+        if: ${{ env.DOCKERHUB_LOGIN == 'true' }}
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6  # v4.7.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # Single-arch build to verify Dockerfile builds correctly.
       # Multi-arch (amd64 + arm64) is handled by the release workflow.
@@ -645,6 +775,7 @@ jobs:
         uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439  # v7.4.2
         id: grype
         with:
+          grype-version: v0.121.0
           image: sockguard:ci
           severity-cutoff: high
           fail-build: true
@@ -653,7 +784,7 @@ jobs:
       - name: Upload Grype SARIF to code scanning
         # Code scanning uploads require GHAS, not available on free private repos.
         if: always() && github.event.repository.visibility == 'public'
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
+        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
         with:
           sarif_file: ${{ steps.grype.outputs.sarif }}
           category: grype-image
@@ -662,6 +793,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
+          consumer_image="curlimages/curl:8.12.1@sha256:94e9e444bcba979c2ea12e27ae39bee4cd10bc7041a472c4727a558e213744e6"
+          docker pull "${consumer_image}" >/dev/null
 
           runtime_volume="sockguard-ci-runtime-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           runtime_container="sockguard-ci-runtime-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -696,3 +830,7 @@ jobs:
           test "$(sudo stat -c '%u:%g %a' "${runtime_socket}")" = "65532:65532 600"
           test "$(sudo curl --fail --silent --show-error \
             --unix-socket "${runtime_socket}" http://localhost/_ping)" = "OK"
+          test "$(docker run --rm --user 65532:65532 \
+            --volume "${runtime_volume}:/var/run/sockguard:ro" \
+            "${consumer_image}" --fail --silent --show-error --max-time 10 \
+            --unix-socket /var/run/sockguard/sockguard.sock http://localhost/_ping)" = "OK"

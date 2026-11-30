@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/inbound"
+	"github.com/codeswhat/sockguard/v3/app/internal/inbound"
 )
 
 type contextKey int
@@ -77,6 +77,10 @@ type RequestMeta struct {
 	// other request, and on a load the inspector did not let through. Set
 	// only by filter's imageLoadPolicy.inspect.
 	ImageLoad *ImageLoadRecord
+	// inspectedLabels memoizes successful single-resource inspects for this
+	// request only. Written and read through RecordInspectedLabels and
+	// InspectedLabels.
+	inspectedLabels map[string]InspectedLabelsRecord
 	// queryRaw / queryValues / queryErr memoize one url.ParseQuery of the
 	// request's query string so the middlewares and inspectors that each
 	// read it pay for a single parse. Written and read only through
@@ -86,6 +90,32 @@ type RequestMeta struct {
 	queryValues url.Values
 	queryErr    error
 	queryParsed bool
+	// HijackedStatus is the status line of a response written straight to a
+	// hijacked connection, which bypasses WriteHeader and so never reaches the
+	// capturing wrappers. 0 means the response went through WriteHeader. Set
+	// only through SetHijackedStatus and read through EffectiveStatus.
+	HijackedStatus int
+}
+
+// SetHijackedStatus records the status of a response the proxy wrote directly
+// to a hijacked connection, so the access log, audit log, metrics and trace
+// span report it instead of the wrapper's initial 200. A nil meta or a
+// non-positive code is ignored.
+func (m *RequestMeta) SetHijackedStatus(code int) {
+	if m == nil || code <= 0 {
+		return
+	}
+	m.HijackedStatus = code
+}
+
+// EffectiveStatus returns the status a completed request should be reported
+// with: the hijacked response's status when one was recorded, and captured (the
+// last WriteHeader value) otherwise.
+func (m *RequestMeta) EffectiveStatus(captured int) int {
+	if m != nil && m.HijackedStatus > 0 {
+		return m.HijackedStatus
+	}
+	return captured
 }
 
 // ImageLoadRecord is what the filter read from an image archive on its way to
@@ -107,6 +137,16 @@ type ImageLoadRecord struct {
 	// not read it. So References is not the names that daemon assigns. The
 	// filter lets the archive through only where every registry is allowed.
 	LegacyNames bool
+	// OwnerLabelKey is the label key OwnerLabels was read under. Empty means
+	// the filter was not told ownership is active and read nothing, which
+	// owner isolation treats as unread rather than as no labels.
+	OwnerLabelKey string
+	// OwnerLabels are the non-empty values of OwnerLabelKey across every image
+	// config the archive carries. An image with no such label adds nothing.
+	OwnerLabels []string
+	// ConfigsUnreadable reports that an image config the archive references
+	// could not be read, so OwnerLabels may be missing a value.
+	ConfigsUnreadable bool
 }
 
 // Decision values written into RequestMeta.Decision. Allow is not stamped
@@ -590,7 +630,7 @@ func AccessLogMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 			attrs = appendCorrelationAttrs(attrs, r, meta)
 			attrs = append(
 				attrs,
-				slog.Int("status", rc.status),
+				slog.Int("status", meta.EffectiveStatus(rc.status)),
 				slog.Float64("latency_ms", latencyMS),
 				slog.Int("bytes", rc.bytes),
 				slog.String("client", SafeString(client)),

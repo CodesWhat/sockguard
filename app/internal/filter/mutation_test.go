@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/imagetrust"
-	"github.com/codeswhat/sockguard/v2/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/imagetrust"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
 func TestMutationChainInjectsRequiredLabelBeforeContainerPolicy(t *testing.T) {
@@ -180,6 +180,7 @@ func TestMutationChainImageTrustEvaluatesRemappedTarget(t *testing.T) {
 		allowDeviceCgroupRules: true,
 		allowSysctls:           true,
 		imageTrustVerifier:     verifier,
+		imageTrustRegistry:     allowAllRegistryPolicy(),
 		imageFetcher:           oneCandidateFetcher(),
 		imageTrustCfg:          imagetrust.Config{Mode: imagetrust.ModeEnforce},
 	}

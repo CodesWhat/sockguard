@@ -204,8 +204,8 @@ func (p libpodContainerCreatePolicy) denyNamedVolumeOverlayReason(volumes []libp
 		if denyReason := denyOverlayDirOptionsReason(volume.Options, p.allowedBindMounts, "libpod container create"); denyReason != "" {
 			return denyReason
 		}
-		if reason := denyNamedVolumeDriverOptionsReason(volume.Options, p.allowedBindMounts, "libpod container create"); reason != "" {
-			return reason
+		if denyReason := denyNamedVolumeDriverOptionsReason(volume.Options, p.allowedBindMounts, "libpod container create"); denyReason != "" {
+			return denyReason
 		}
 	}
 	return ""

@@ -3,8 +3,11 @@ package config
 import (
 	"os"
 	"regexp"
+	"strings"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/upstreamflavor"
+	"github.com/codeswhat/sockguard/v3/app/internal/bytesize"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
 
 // HardenedListenSocketMode is the only supported unix-socket permission mode
@@ -97,6 +100,7 @@ type Config struct {
 	Ownership                     OwnershipConfig    `mapstructure:"ownership"`
 	Health                        HealthConfig       `mapstructure:"health"`
 	Metrics                       MetricsConfig      `mapstructure:"metrics"`
+	OTLP                          OTLPConfig         `mapstructure:"otlp"`
 	Admin                         AdminConfig        `mapstructure:"admin"`
 	Reload                        ReloadConfig       `mapstructure:"reload"`
 	PolicyBundle                  PolicyBundleConfig `mapstructure:"policy_bundle"`
@@ -151,7 +155,7 @@ type Config struct {
 	// InsecureAcceptOpaqueBuildkitTunnels acknowledges opening POST /session,
 	// POST /grpc, or a direct BuildKit Control-service method path. Both
 	// endpoints are unversioned opaque hijacked streams: dockerd's embedded
-	// BuildKit frontend/session bridge, still used by current Buildx (0.36.0)
+	// BuildKit frontend/session bridge, still used by current Buildx (0.39.1)
 	// even though Engine API 1.53 deprecated them. Unlike the bounded exec
 	// escape hatch InsecureAllowBodyBlindWrites covers, these streams carry
 	// secrets, SSH agent forwarding, and arbitrary file sync with no request
@@ -409,21 +413,13 @@ type UpstreamEndpoint struct {
 	// ("tcp://host:2376").
 	Address string `mapstructure:"address"`
 	// TLS configures the client certificate, key, and CA used to dial a remote
-	// daemon over TLS. Required for tcp:// endpoints unless an insecure opt-in
-	// below is set. Meaningless for unix sockets.
+	// daemon over TLS. Required for tcp:// endpoints unless
+	// insecure_allow_plain_tcp is set. Meaningless for unix sockets.
 	TLS UpstreamTLSConfig `mapstructure:"tls"`
 	// InsecureAllowPlainTCP permits a tcp:// endpoint with no TLS material,
 	// exposing the Docker API in plaintext to anyone on the path. Mirrors the
 	// listener-side insecure_allow_plain_tcp acknowledgement.
 	InsecureAllowPlainTCP bool `mapstructure:"insecure_allow_plain_tcp"`
-	// InsecureSkipTLSVerify disables verification of the remote daemon's server
-	// certificate (self-signed homelab daemons). Dangerous in production: it
-	// defeats authentication of the upstream.
-	//
-	// Deprecated: configure tls.ca_file with the daemon's issuing CA instead.
-	// This field remains accepted with unchanged behavior in v2.1 and will be
-	// removed in v3.0.0.
-	InsecureSkipTLSVerify bool `mapstructure:"insecure_skip_tls_verify"`
 }
 
 // UpstreamTLSConfig is the client-side TLS material for dialing a remote daemon.
@@ -485,6 +481,12 @@ type ResponseConfig struct {
 	// does not match at least one pattern are hidden. Empty means no image-based
 	// filtering.
 	ImagePatterns []string `mapstructure:"image_patterns"`
+	// VisibleNetworks is a list of exact, case-sensitive network names. A
+	// container is visible only if it is attached to at least one of them, and
+	// GET /networks and GET /networks/{id} show only the listed networks, with
+	// each Containers map narrowed to visible containers. It is ANDed with the
+	// other container axes. Empty means no network-based filtering.
+	VisibleNetworks []string `mapstructure:"visible_networks"`
 	// RedactHostTopology redacts GET /info fields that fingerprint the host's
 	// container runtime plumbing: Containerd, FirewallBackend,
 	// DiscoveredDevices, and NRI. Separate from RedactNetworkTopology (which
@@ -493,11 +495,35 @@ type ResponseConfig struct {
 	RedactHostTopology bool `mapstructure:"redact_host_topology"`
 	// AllowAttestationStatements permits GET /images/{name}/attestations
 	// responses that include the full in-toto statement content
-	// (?statement=true). Engine API 1.53 added this endpoint; broad allow
+	// (?statement=true). Engine API 1.55 added this endpoint; broad allow
 	// rules such as "/images/**" (portainer.yaml) admit it at the rule-engine
 	// layer without knowing it exists, so this response-layer gate closes
 	// that gap independent of the rule set. Default false.
 	AllowAttestationStatements bool `mapstructure:"allow_attestation_statements"`
+	// MaxBufferedBody caps the upstream response bodies sockguard buffers to
+	// filter or redact them: container, image and other list responses, inspect
+	// bodies and GET /system/df. A body over the cap is refused with a 502 that
+	// names this setting. A size string ("8MiB", "32MiB", "1GiB") or a byte
+	// count; default 8MiB, maximum 256MiB. Large hosts with thousands of
+	// containers or images need it raised.
+	MaxBufferedBody string `mapstructure:"max_buffered_body"`
+}
+
+// DefaultMaxBufferedBody is the response.max_buffered_body default, in the
+// spelling the config file would use.
+const DefaultMaxBufferedBody = "8MiB"
+
+// MaxBufferedBodyBytes returns response.max_buffered_body in bytes. An unset or
+// unparseable value (validation rejects the latter) yields the default.
+func (r ResponseConfig) MaxBufferedBodyBytes() int64 {
+	if strings.TrimSpace(r.MaxBufferedBody) == "" {
+		return filter.MaxResponseBodyBytes
+	}
+	n, err := bytesize.Parse(r.MaxBufferedBody)
+	if err != nil {
+		return filter.MaxResponseBodyBytes
+	}
+	return n
 }
 
 // RequestBodyConfig configures request-body inspection policies.
@@ -514,6 +540,7 @@ type RequestBodyConfig struct {
 	// doc, decision C3).
 	Exec             ExecRequestBodyConfig             `mapstructure:"exec"`
 	ImagePull        ImagePullRequestBodyConfig        `mapstructure:"image_pull"`
+	ImagePush        ImagePushRequestBodyConfig        `mapstructure:"image_push"`
 	Build            BuildRequestBodyConfig            `mapstructure:"build"`
 	ContainerUpdate  ContainerUpdateRequestBodyConfig  `mapstructure:"container_update"`
 	ContainerRemove  ContainerRemoveRequestBodyConfig  `mapstructure:"container_remove"`
@@ -540,6 +567,11 @@ type RequestBodyConfig struct {
 	// equivalent, so this is its own top-level key rather than reusing
 	// container_create). #148.
 	LibpodPodCreate LibpodPodCreateRequestBodyConfig `mapstructure:"libpod_pod_create"`
+	// LibpodPlayKube configures the log driver allowlist for the logDriver and
+	// logOptions query parameters of POST /libpod/play/kube (and its
+	// /libpod/kube/play alias). The YAML body is not inspected, so this block
+	// does not stand in for insecure_allow_body_blind_writes.
+	LibpodPlayKube LibpodPlayKubeRequestBodyConfig `mapstructure:"libpod_play_kube"`
 	// LibpodVolume, LibpodNetwork, and LibpodSecret configure body/query
 	// inspection for the libpod-native volume/network/secret create
 	// endpoints (POST /libpod/volumes/create, /libpod/networks/create,
@@ -569,6 +601,16 @@ type ContainerRemoveRequestBodyConfig struct {
 	AllowForce         bool `mapstructure:"allow_force"`
 	AllowRemoveVolumes bool `mapstructure:"allow_remove_volumes"`
 	AllowRemoveLinks   bool `mapstructure:"allow_remove_links"`
+}
+
+// LibpodPlayKubeRequestBodyConfig configures query inspection for
+// POST /libpod/play/kube.
+type LibpodPlayKubeRequestBodyConfig struct {
+	// AllowedLogDrivers allowlists the logDriver query parameter and
+	// AllowedLogEndpointOptions lists the destination options logOptions may
+	// carry. Same semantics as the container_create fields. Default off.
+	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
+	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
 }
 
 // LibpodPodCreateRequestBodyConfig configures body inspection for
@@ -652,6 +694,12 @@ type ContainerCreateRequestBodyConfig struct {
 	DenyUnconfinedAppArmor  bool     `mapstructure:"deny_unconfined_apparmor"`
 	AllowHostUserNS         bool     `mapstructure:"allow_host_userns"`
 	AllowHostCgroupNS       bool     `mapstructure:"allow_host_cgroupns"`
+	// AllowHostCgroupNSOnCgroupV1 allows HostConfig.CgroupnsMode=host (not
+	// ns:<path>) only when the upstream daemon reports CgroupVersion "1" in
+	// GET /info, read once at startup from every endpoint. On cgroup v1 "host"
+	// is the daemon default that docker inspect reports and recreate tools
+	// replay. Unknown or mixed versions deny. Default false.
+	AllowHostCgroupNSOnCgroupV1 bool `mapstructure:"allow_host_cgroupns_on_cgroup_v1"`
 	// RestrictNamespaceSharing gates HostConfig.NetworkMode/PidMode/IpcMode/
 	// UTSMode/UsernsMode/CgroupnsMode values of the form "container:<ref>"
 	// (join another container's namespace) against
@@ -689,16 +737,38 @@ type ContainerCreateRequestBodyConfig struct {
 	// alone or ahead of an "=". Podman writes the container's output to that
 	// path on the daemon host. dockerd has no such option. Default false.
 	AllowLogPath bool `mapstructure:"allow_log_path"`
-
 	// AllowRuntimeAnnotations permits HostConfig.Annotations keys under
 	// run.oci., which switch OCI runtime behavior on, and the three
 	// io.podman.annotations. keys Podman acts on (cid-file, autoremove,
 	// autoremove-image). Podman maps HostConfig.Annotations into the
 	// container's annotations, and removes the cid-file path when the
-	// container is removed, and dockerd copies the map into the OCI runtime
-	// spec, where crun honors run.oci.* keys. Applies to every upstream.
-	// Other annotation keys pass. Default false.
+	// container is removed. Applies to a Podman upstream and to one that
+	// is not known to be Docker. Other annotation keys pass. Default false.
 	AllowRuntimeAnnotations bool `mapstructure:"allow_runtime_annotations"`
+
+	// AllowedLogDrivers is an opt-in allowlist for HostConfig.LogConfig.Type (and a "driver" entry in LogConfig.Config). Empty, the default,
+	// enforces nothing. An empty driver selects the daemon default and is always
+	// allowed. While it is set, the log destination options (syslog-address,
+	// gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint,
+	// awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions
+	// lists them. allow_log_path stays a separate gate.
+	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
+	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
+
+	// DenyPublishedPorts refuses a create that publishes a port: HostConfig.PortBindings with at least one binding, or HostConfig.PublishAllPorts.
+	// Default false.
+	DenyPublishedPorts bool `mapstructure:"deny_published_ports"`
+	// AllowedPortHostIPs, when set, requires every published port's host IP to
+	// be listed. An empty host IP binds every interface and counts as 0.0.0.0, so it passes only when 0.0.0.0 is listed. IPv4-mapped IPv6 addresses compare equal to their IPv4 form.
+	// Default empty: any host IP.
+	AllowedPortHostIPs []string `mapstructure:"allowed_port_host_ips"`
+	// AllowedNetworks, when set, requires every network the container joins to
+	// resolve, through the daemon, to a listed network name. A network named
+	// by ID or ID prefix is checked by the name it resolves to. "none" always
+	// passes, "host" stays under allow_host_network, and a mode that joins an
+	// existing namespace (container:<id>, ns:<path>, slirp4netns, pasta) is
+	// refused. POST /networks/{id}/connect is held to this list too. Default empty: any network.
+	AllowedNetworks []string `mapstructure:"allowed_networks"`
 }
 
 // LibpodContainerCreateRequestBodyConfig configures body inspection for
@@ -780,14 +850,35 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// other's route. Default false.
 	AllowLogPath bool `mapstructure:"allow_log_path"`
 
-	// AllowRuntimeAnnotations permits "annotations" keys under run.oci.,
-	// which switch OCI runtime behavior on, and the io.podman.annotations.
-	// keys Podman acts on (cid-file, autoremove, autoremove-image). Other
-	// annotation keys, including the io.podman.annotations. markers
-	// podman-remote sends, are not gated. Same name as
-	// container_create.allow_runtime_annotations, and neither opens the
-	// other's route. Default false.
-	AllowRuntimeAnnotations bool `mapstructure:"allow_runtime_annotations"`
+	// AllowedLogDrivers is an opt-in allowlist for log_configuration.driver and .options. Empty, the default,
+	// enforces nothing. An empty driver selects the daemon default and is always
+	// allowed. While it is set, the log destination options (syslog-address,
+	// gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint,
+	// awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions
+	// lists them. allow_log_path stays a separate gate.
+	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
+	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
+
+	// DenyPublishedPorts refuses a create that publishes a port: portmappings, or publish_image_ports: true.
+	// Default false.
+	DenyPublishedPorts bool `mapstructure:"deny_published_ports"`
+	// AllowedPortHostIPs, when set, requires every published port's host IP to
+	// be listed. An empty host IP binds every interface and counts as 0.0.0.0, so it passes only when 0.0.0.0 is listed. IPv4-mapped IPv6 addresses compare equal to their IPv4 form.
+	// Default empty: any host IP.
+	AllowedPortHostIPs []string `mapstructure:"allowed_port_host_ips"`
+	// AllowedNetworks, when set, requires every network the container joins to
+	// resolve, through the daemon, to a listed network name. A network named
+	// by ID or ID prefix is checked by the name it resolves to. "none" always
+	// passes, "host" stays under allow_host_network, and a mode that joins an
+	// existing namespace (container:<id>, ns:<path>, slirp4netns, pasta) is
+	// refused. POST /libpod/networks/{name}/connect is held to this list too. Default empty: any network.
+	AllowedNetworks []string `mapstructure:"allowed_networks"`
+
+	// AllowTmpfsPrivilegedOptions permits a mounts[] entry of type tmpfs
+	// whose options re-enable exec, dev or suid (last option wins). Same
+	// name as container_create.allow_tmpfs_privileged_options, and neither
+	// opens the other's route. Default false.
+	AllowTmpfsPrivilegedOptions bool `mapstructure:"allow_tmpfs_privileged_options"`
 
 	// AllowedRuntimes, AllowDeviceCgroupRules, AllowedDeviceCgroupRules,
 	// AllowDeviceRequests and DenyUnconfinedSystemPaths are the libpod
@@ -799,6 +890,34 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	AllowedDeviceCgroupRules  []string `mapstructure:"allowed_device_cgroup_rules"`
 	AllowDeviceRequests       bool     `mapstructure:"allow_device_requests"`
 	DenyUnconfinedSystemPaths bool     `mapstructure:"deny_unconfined_system_paths"`
+
+	// AllowedGPUs lists the exact gpus entries a libpod create may carry, and
+	// AllowedCDIDevices the exact fully qualified CDI names (vendor/class=name)
+	// it may carry in devices. Both are byte-for-byte matches, default empty
+	// (deny), and are skipped by allow_device_requests and allow_all_devices.
+	AllowedGPUs       []string `mapstructure:"allowed_gpus"`
+	AllowedCDIDevices []string `mapstructure:"allowed_cdi_devices"`
+
+	// AllowUnifiedCgroupSettings permits a non-empty "unified" map, raw
+	// cgroup v2 knobs Podman writes straight into the container's cgroup.
+	// No Docker Engine API analog. Default false.
+	AllowUnifiedCgroupSettings bool `mapstructure:"allow_unified_cgroup_settings"`
+
+	// AllowEnvHost permits "env_host": true, which copies the Podman
+	// daemon's environment into the container. No Docker Engine API analog.
+	// Default false.
+	AllowEnvHost bool `mapstructure:"allow_env_host"`
+
+	// AllowStorageOpts permits a non-empty "storage_opts" map, the
+	// container's own storage options (a rootfs size quota, for one).
+	// Default false.
+	AllowStorageOpts bool `mapstructure:"allow_storage_opts"`
+
+	// AllowRuntimeAnnotations permits "annotations" keys under run.oci., which
+	// switch OCI runtime behavior on. Other annotation keys, including the
+	// io.podman.annotations. markers podman-remote sends, are not gated.
+	// Default false.
+	AllowRuntimeAnnotations bool `mapstructure:"allow_runtime_annotations"`
 }
 
 // ImageTrustConfig configures cosign signature verification for images
@@ -817,6 +936,13 @@ type ImageTrustConfig struct {
 	RequireRekorInclusion bool `mapstructure:"require_rekor_inclusion"`
 	// VerifyTimeout overrides the default 10s end-to-end image-trust deadline.
 	VerifyTimeout string `mapstructure:"verify_timeout"`
+	// AllowAllRegistries permits signature discovery against any registry the
+	// client names. Default false.
+	AllowAllRegistries bool `mapstructure:"allow_all_registries"`
+	// AllowOfficial permits Docker Hub official images (docker.io/library/*).
+	AllowOfficial bool `mapstructure:"allow_official"`
+	// AllowedRegistries lists registry hosts signature discovery may contact.
+	AllowedRegistries []string `mapstructure:"allowed_registries"`
 }
 
 // SigningKeyConfig is one entry in image_trust.allowed_signing_keys.
@@ -843,6 +969,16 @@ type AllowedDeviceRequest struct {
 	Driver              string     `mapstructure:"driver"`
 	AllowedCapabilities [][]string `mapstructure:"allowed_capabilities"`
 	MaxCount            *int       `mapstructure:"max_count"`
+	// DeviceIDs, when set, pins the request to these exact device IDs (for
+	// example CDI names like nvidia.com/gpu=0). Matching is byte for byte; a
+	// request with no IDs or a non-zero Count is denied against this entry.
+	DeviceIDs []string `mapstructure:"device_ids"`
+	// Count, when set, requires the request Count to equal it exactly.
+	Count *int `mapstructure:"count"`
+	// Options, when non-empty, lists the only DeviceRequest Options entries
+	// the request may carry. Keys and values match byte for byte; any other
+	// entry is denied. A request with no Options still matches.
+	Options map[string]string `mapstructure:"options"`
 }
 
 // ExecRequestBodyConfig configures body inspection for exec creation/start.
@@ -850,6 +986,12 @@ type ExecRequestBodyConfig struct {
 	AllowPrivileged bool       `mapstructure:"allow_privileged"`
 	AllowRootUser   bool       `mapstructure:"allow_root_user"`
 	AllowedCommands [][]string `mapstructure:"allowed_commands"`
+	// AllowedUsers, when non-empty, pins the exec User to these exact values
+	// (whitespace-trimmed, case-sensitive, no group stripping). The empty
+	// string is a valid entry meaning "User unset". It applies on top of
+	// allow_root_user, which still decides whether a root or empty User
+	// passes. Default empty means no pin.
+	AllowedUsers []string `mapstructure:"allowed_users"`
 	// AllowedEnvVars, when non-empty, restricts the exec-create Env array to
 	// these variable names — matched by name only (the substring before the
 	// first "="), exact string comparison, case-sensitive; the value is
@@ -878,6 +1020,24 @@ type ImagePullRequestBodyConfig struct {
 	AllowAllRegistries bool     `mapstructure:"allow_all_registries"`
 	AllowOfficial      bool     `mapstructure:"allow_official"`
 	AllowedRegistries  []string `mapstructure:"allowed_registries"`
+}
+
+// ImagePushRequestBodyConfig configures the registry allowlist for image,
+// plugin and manifest pushes. It is active only when AllowedRegistries is
+// non-empty; absent or empty leaves pushes as they were.
+type ImagePushRequestBodyConfig struct {
+	AllowedRegistries []string `mapstructure:"allowed_registries"`
+	// RegistryAliases maps a host a client may name to the host the daemon
+	// reaches for it. The target is what AllowedRegistries is checked against.
+	// It is a list of pairs rather than a map: Viper splits map keys on "."
+	// and registry hosts are full of dots, so a host-keyed map does not load.
+	RegistryAliases []ImagePushRegistryAlias `mapstructure:"registry_aliases"`
+}
+
+// ImagePushRegistryAlias is one registry_aliases entry.
+type ImagePushRegistryAlias struct {
+	From string `mapstructure:"from"`
+	To   string `mapstructure:"to"`
 }
 
 // BuildRequestBodyConfig configures inspection for POST /build.
@@ -1121,6 +1281,30 @@ type ServiceRequestBodyConfig struct {
 	// require RequireCPULimit. Both default false (opt-in).
 	RequireCPULimit     bool `mapstructure:"require_cpu_limit"`
 	RequireCPULimitHard bool `mapstructure:"require_cpu_limit_hard"`
+
+	// AllowedLogDrivers is an opt-in allowlist for TaskTemplate.LogDriver. Empty, the default,
+	// enforces nothing. An empty driver selects the daemon default and is always
+	// allowed. While it is set, the log destination options (syslog-address,
+	// gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint,
+	// awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions
+	// lists them. allow_log_path stays a separate gate.
+	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
+	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
+
+	// DenyPublishedPorts refuses a create that publishes a port: any EndpointSpec.Ports entry, ingress or host mode.
+	// Default false.
+	DenyPublishedPorts bool `mapstructure:"deny_published_ports"`
+	// AllowedPortHostIPs, when set, requires every published port's host IP to
+	// be listed. A service has no host IP field and a published port binds every interface on every node, so with this set any published port is refused unless 0.0.0.0 is listed.
+	// Default empty: any host IP.
+	AllowedPortHostIPs []string `mapstructure:"allowed_port_host_ips"`
+	// AllowedNetworks, when set, requires every network the service joins to
+	// resolve, through the daemon, to a listed network name. A network named
+	// by ID or ID prefix is checked by the name it resolves to. "none" always
+	// passes, "host" stays under allow_host_network, and a mode that joins an
+	// existing namespace (container:<id>, ns:<path>, slirp4netns, pasta) is
+	// refused. On update, the spec a rollback would re-apply is checked as well. Default empty: any network.
+	AllowedNetworks []string `mapstructure:"allowed_networks"`
 }
 
 // SwarmRequestBodyConfig configures inspection for swarm writes.
@@ -1450,6 +1634,9 @@ type ClientProfileConfig struct {
 	RequestBody RequestBodyConfig           `mapstructure:"request_body"`
 	Rules       []RuleConfig                `mapstructure:"rules"`
 	Limits      LimitsConfig                `mapstructure:"limits"`
+	// Ownership overrides the root ownership block for requests this profile
+	// selects. Unset fields inherit the root values.
+	Ownership ClientProfileOwnershipConfig `mapstructure:"ownership"`
 
 	// Profile request-body blocks live inside a slice, so Viper does not apply
 	// Config's reflected leaf defaults or root-level endpoint_config provenance
@@ -1478,9 +1665,9 @@ type LimitsConfig struct {
 //
 // TokensPerSecond is the continuous refill rate. Burst is the bucket capacity
 // (maximum tokens that may accumulate). If Burst is zero it defaults to
-// TokensPerSecond (smooth rate with no burst allowance). If Burst is less than
-// TokensPerSecond after the zero-default replacement it is invalid — startup
-// fails with a clear error.
+// max(1, TokensPerSecond) (smooth rate with no burst allowance, and never less
+// than one request's cost). An explicit Burst below 1 or below TokensPerSecond
+// is invalid — startup fails with a clear error.
 //
 // EndpointCosts optionally weights specific endpoints higher than the default
 // 1 token per request. Use it to apply tighter budgets to expensive Docker
@@ -1511,6 +1698,16 @@ type ConcurrencyConfig struct {
 	// MaxInflight is the maximum number of simultaneous in-flight requests
 	// allowed for a single client. Must be > 0.
 	MaxInflight int64 `mapstructure:"max_inflight"`
+	// MaxStreams caps the open-ended streams (events, followed logs, streaming
+	// stats, wait, attach, exec start) one profile may hold open at once. Those
+	// requests skip max_inflight and the global gate so a few `docker events`
+	// or `logs -f` sessions cannot exhaust them, which makes this the bound on
+	// them instead. Build, prune, pull/push/load and export/archive are not
+	// streams and keep counting against max_inflight. The count is per profile,
+	// so clients sharing a profile (or the anonymous bucket) share the cap, and
+	// total streams are bounded per profile rather than globally. Unset
+	// defaults to 32; 0 disables the cap.
+	MaxStreams *int64 `mapstructure:"max_streams"`
 }
 
 // ClientProfileResponseConfig configures per-profile visibility control on
@@ -1523,6 +1720,96 @@ type ClientProfileResponseConfig struct {
 	// ImagePatterns is a per-profile glob pattern list matched against container
 	// Image fields and image RepoTags. See ResponseConfig.ImagePatterns.
 	ImagePatterns []string `mapstructure:"image_patterns"`
+	// VisibleNetworks is a per-profile network-name list. See
+	// ResponseConfig.VisibleNetworks.
+	VisibleNetworks []string `mapstructure:"visible_networks"`
+	// The Redact* overrides replace the matching root response.redact_* value
+	// for requests this profile serves. nil inherits the root value; a set
+	// value wins in either direction, so a profile can turn a redaction off
+	// (Portainer needing env) or on (root off, one consumer hardened). See
+	// ResponseConfig.RedactionSettings and ClientProfileResponseConfig.ApplyRedaction.
+	RedactContainerEnv    *bool `mapstructure:"redact_container_env"`
+	RedactMountPaths      *bool `mapstructure:"redact_mount_paths"`
+	RedactNetworkTopology *bool `mapstructure:"redact_network_topology"`
+	RedactSensitiveData   *bool `mapstructure:"redact_sensitive_data"`
+	RedactHostTopology    *bool `mapstructure:"redact_host_topology"`
+}
+
+// RedactionSettings is the resolved on/off state of the five response
+// redactions for one scope: the root, or a profile's root-merged view.
+type RedactionSettings struct {
+	ContainerEnv    bool
+	MountPaths      bool
+	NetworkTopology bool
+	SensitiveData   bool
+	HostTopology    bool
+}
+
+// RedactionSettings returns the root redaction state.
+func (c ResponseConfig) RedactionSettings() RedactionSettings {
+	return RedactionSettings{
+		ContainerEnv:    c.RedactContainerEnv,
+		MountPaths:      c.RedactMountPaths,
+		NetworkTopology: c.RedactNetworkTopology,
+		SensitiveData:   c.RedactSensitiveData,
+		HostTopology:    c.RedactHostTopology,
+	}
+}
+
+// ApplyRedaction returns base with this profile's non-nil overrides applied.
+func (p ClientProfileResponseConfig) ApplyRedaction(base RedactionSettings) RedactionSettings {
+	override := func(dst *bool, v *bool) {
+		if v != nil {
+			*dst = *v
+		}
+	}
+	override(&base.ContainerEnv, p.RedactContainerEnv)
+	override(&base.MountPaths, p.RedactMountPaths)
+	override(&base.NetworkTopology, p.RedactNetworkTopology)
+	override(&base.SensitiveData, p.RedactSensitiveData)
+	override(&base.HostTopology, p.RedactHostTopology)
+	return base
+}
+
+// redactionKeys pairs each setting with its config key, in a fixed order.
+func (s RedactionSettings) redactionKeys() [5]struct {
+	key string
+	on  bool
+} {
+	return [5]struct {
+		key string
+		on  bool
+	}{
+		{"redact_container_env", s.ContainerEnv},
+		{"redact_mount_paths", s.MountPaths},
+		{"redact_network_topology", s.NetworkTopology},
+		{"redact_sensitive_data", s.SensitiveData},
+		{"redact_host_topology", s.HostTopology},
+	}
+}
+
+// EnabledKeys lists the config keys of the redactions that are on.
+func (s RedactionSettings) EnabledKeys() []string {
+	var keys []string
+	for _, k := range s.redactionKeys() {
+		if k.on {
+			keys = append(keys, k.key)
+		}
+	}
+	return keys
+}
+
+// DisabledRelativeTo lists the config keys of redactions that are off in s but
+// on in root, in a fixed order.
+func (s RedactionSettings) DisabledRelativeTo(root RedactionSettings) []string {
+	var keys []string
+	rk := root.redactionKeys()
+	for i, k := range s.redactionKeys() {
+		if rk[i].on && !k.on {
+			keys = append(keys, k.key)
+		}
+	}
+	return keys
 }
 
 // OwnershipConfig configures per-proxy resource ownership labeling and
@@ -1545,6 +1832,82 @@ type OwnershipConfig struct {
 	// and denied too (consistent with every other container-targeting
 	// ownership check), so only a same-owner ref is allowed when this is false.
 	AllowCrossOwnerNamespaceSharing bool `mapstructure:"allow_cross_owner_namespace_sharing"`
+	// InsecureAllowWeakOwnerSelection acknowledges that a client profile
+	// carrying its own ownership.owner (or scope: all) may be selected by a
+	// weak selector: clients.source_ip_profiles or clients.default_profile.
+	// A source IP on a shared bridge is spoofable by any container on it, and
+	// default_profile is what every unmatched client gets, so by default the
+	// validator refuses that combination. Setting this true accepts it for
+	// per-profile owners. It never admits scope: all on a weak selector.
+	InsecureAllowWeakOwnerSelection bool `mapstructure:"insecure_allow_weak_owner_selection"`
+}
+
+// ClientProfileOwnershipConfig is a client profile's ownership override.
+// Every field is optional and an unset field inherits the root ownership
+// block. label_key is deliberately absent: it stays one key per instance, so
+// no profile can stamp resources another profile's filter never looks at.
+type ClientProfileOwnershipConfig struct {
+	// Owner is a pointer so "unset" (inherit ownership.owner) and an explicit
+	// empty string (refused by validation) are distinguishable.
+	Owner                           *string `mapstructure:"owner"`
+	AllowUnownedImages              *bool   `mapstructure:"allow_unowned_images"`
+	AllowCrossOwnerNamespaceSharing *bool   `mapstructure:"allow_cross_owner_namespace_sharing"`
+	// Scope is "" (the profile's own owner) or "all" (every owner's
+	// resources are visible and actionable; creates are still stamped with
+	// the effective owner).
+	Scope string `mapstructure:"scope"`
+}
+
+// OwnershipScopeAll is the ClientProfileOwnershipConfig.Scope value that
+// lifts owner scoping for a profile.
+const OwnershipScopeAll = "all"
+
+// EffectiveOwnership is the ownership a request runs under after a profile's
+// override is merged over the root ownership block.
+type EffectiveOwnership struct {
+	Owner                           string
+	AllowUnownedImages              bool
+	AllowCrossOwnerNamespaceSharing bool
+	AllOwners                       bool
+}
+
+// EffectiveOwnership merges profile over the root ownership block. A nil
+// profile yields the root values.
+func (c *Config) EffectiveOwnership(profile *ClientProfileConfig) EffectiveOwnership {
+	eff := EffectiveOwnership{
+		Owner:                           c.Ownership.Owner,
+		AllowUnownedImages:              c.Ownership.AllowUnownedImages,
+		AllowCrossOwnerNamespaceSharing: c.Ownership.AllowCrossOwnerNamespaceSharing,
+	}
+	if profile == nil {
+		return eff
+	}
+	o := profile.Ownership
+	if o.Owner != nil {
+		eff.Owner = *o.Owner
+	}
+	if o.AllowUnownedImages != nil {
+		eff.AllowUnownedImages = *o.AllowUnownedImages
+	}
+	if o.AllowCrossOwnerNamespaceSharing != nil {
+		eff.AllowCrossOwnerNamespaceSharing = *o.AllowCrossOwnerNamespaceSharing
+	}
+	eff.AllOwners = o.Scope == OwnershipScopeAll
+	return eff
+}
+
+// OwnershipActive reports whether the root or any client profile has an
+// effective owner, i.e. whether owner scoping is in force for some request.
+func (c *Config) OwnershipActive() bool {
+	if c.Ownership.Owner != "" {
+		return true
+	}
+	for i := range c.Clients.Profiles {
+		if c.EffectiveOwnership(&c.Clients.Profiles[i]).Owner != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // HealthConfig configures the health check endpoint.
@@ -1559,6 +1922,10 @@ type HealthConfig struct {
 type HealthWatchdogConfig struct {
 	Enabled  bool   `mapstructure:"enabled"`
 	Interval string `mapstructure:"interval"`
+	// ExitAfter makes the process exit non-zero once the upstream has been
+	// continuously unreachable for this long, so an orchestrator restarts it.
+	// "0s" (the default) never exits.
+	ExitAfter string `mapstructure:"exit_after"`
 }
 
 // HealthReadinessConfig configures the optional readiness endpoint. Unlike the
@@ -1579,9 +1946,41 @@ type MetricsConfig struct {
 	Path    string `mapstructure:"path"`
 }
 
+// OTLPConfig configures the opt-in OTLP/HTTP JSON trace exporter. The whole
+// otlp.* block is reload-immutable. Header values are secrets: every surface
+// that renders config redacts them (keys are kept).
+type OTLPConfig struct {
+	Enabled bool `mapstructure:"enabled"`
+	// Endpoint is the full collector URL including the path, e.g.
+	// https://collector:4318/v1/traces.
+	Endpoint string `mapstructure:"endpoint"`
+	// Headers are sent on every export request. Values are secrets.
+	Headers map[string]string `mapstructure:"headers"`
+	// Timeout bounds each export HTTP request (Go duration).
+	Timeout string `mapstructure:"timeout"`
+	// QueueSize bounds the in-memory span queue.
+	QueueSize int64 `mapstructure:"queue_size"`
+	// BatchSize is the maximum number of spans per export request.
+	BatchSize int64 `mapstructure:"batch_size"`
+	// FlushInterval is how long the worker waits to fill a batch (Go duration).
+	FlushInterval string `mapstructure:"flush_interval"`
+	// SampleRatio in [0,1] applies to new root traces only.
+	SampleRatio float64 `mapstructure:"sample_ratio"`
+	// ServiceName is the service.name resource attribute.
+	ServiceName string        `mapstructure:"service_name"`
+	TLS         OTLPTLSConfig `mapstructure:"tls"`
+}
+
+// OTLPTLSConfig is the client-side TLS configuration for the OTLP exporter.
+type OTLPTLSConfig struct {
+	// CAFile verifies the collector's certificate. Empty uses the system roots.
+	CAFile             string `mapstructure:"ca_file"`
+	InsecureSkipVerify bool   `mapstructure:"insecure_skip_verify"`
+}
+
 // AdminConfig configures the admin HTTP endpoints (POST <path> for
-// candidate-config validation, GET <policy_version_path> for the active
-// policy generation counter).
+// candidate-config validation, POST <policy_diff_path> for a read-only
+// comparison, GET <policy_version_path> for the active generation counter).
 //
 // By default the admin endpoints ride the main listener and therefore
 // inherit its CIDR allowlist, mTLS, and rate-limit posture. When Listen is
@@ -1607,6 +2006,9 @@ type AdminConfig struct {
 	// /admin/policy/version. Must differ from Path, health.path, and
 	// metrics.path when those endpoints are enabled.
 	PolicyVersionPath string `mapstructure:"policy_version_path"`
+	// PolicyDiffPath shares the admin access boundary and body limit. Its
+	// normalized path must not collide with another enabled endpoint.
+	PolicyDiffPath string `mapstructure:"policy_diff_path"`
 	// Listen optionally moves the admin endpoints to a dedicated listener
 	// instead of sharing the main proxy listener. Configure either Socket
 	// (unix) or Address (TCP, optionally wrapped in TLS). When unset, the
@@ -1658,7 +2060,7 @@ func (cfg AdminListenConfig) Configured() bool {
 // on SIGHUP. A reload that mutates any immutable field — listen.*, server.*,
 // upstream.socket, upstream.endpoints, upstream.failover, upstream.flavor,
 // upstream.response_header_timeout,
-// log.*, health.*, metrics.*, admin.* — is rejected; the running config is
+// log.*, health.*, metrics.*, otlp.*, admin.* — is rejected; the running config is
 // preserved and the operator must restart sockguard to pick the new values up.
 // (The endpoint set, failover policy, and flavor are pinned because the
 // long-lived Resolver and engine-specific handler chain are built once at
@@ -1738,7 +2140,7 @@ type MutationsConfig struct {
 }
 
 // MutationRuleConfig is one declarative admission-mutation rule. Exactly one
-// of InjectLabels/RemapImage must be set; validate.go enforces this and the
+// of InjectLabels/RemapImage/RemapBindSource must be set; validate.go enforces this and the
 // remaining bounds (rule/label counts, key/value sizes, surface/action
 // compatibility, overlap rejection, owner-label-key reservation).
 type MutationRuleConfig struct {
@@ -1757,6 +2159,22 @@ type MutationRuleConfig struct {
 	// RemapImage configures a single string-field image replace mutation.
 	// Mutually exclusive with InjectLabels.
 	RemapImage *ImageRemapMutationConfig `mapstructure:"remap_image"`
+	// RemapBindSource configures a host-path prefix rewrite of bind-mount
+	// sources, for Docker-out-of-Docker runners. Mutually exclusive with
+	// InjectLabels and RemapImage.
+	RemapBindSource *BindSourceRemapMutationConfig `mapstructure:"remap_bind_source"`
+}
+
+// BindSourceRemapMutationConfig rewrites a bind-mount source from the path a
+// Docker-out-of-Docker client sees (From) to the path the daemon's host sees
+// (To). Both must be absolute, already-clean paths with no ":", ",", control
+// characters or NUL. A source matches only on a path-component boundary
+// (From "/builds" matches "/builds" and "/builds/x", never "/builds2"), and
+// a ".." component in a matching source is refused. Valid on the
+// container_create and libpod_container_create surfaces.
+type BindSourceRemapMutationConfig struct {
+	From string `mapstructure:"from"`
+	To   string `mapstructure:"to"`
 }
 
 // InjectLabelsMutationConfig unconditionally sets/replaces the configured
@@ -1786,6 +2204,12 @@ type RuleConfig struct {
 type MatchConfig struct {
 	Method string `mapstructure:"method"`
 	Path   string `mapstructure:"path"`
+	// Query optionally constrains the request query string. The rule matches
+	// only when every listed key is present and every occurrence of it equals
+	// one of its patterns (exact text, or "*" for any run of characters).
+	// Keys not listed are unconstrained. A query that does not parse never
+	// satisfies an allow rule and always satisfies a deny rule.
+	Query map[string][]string `mapstructure:"query"`
 }
 
 // Defaults returns a Config with sensible defaults.
@@ -1842,6 +2266,7 @@ func Defaults() Config {
 			// (even with `/secrets/*` and `/swarm/unlockkey` redacted) that
 			// a honest security product should not hand a denied caller.
 			DenyVerbosity:         "minimal",
+			MaxBufferedBody:       DefaultMaxBufferedBody,
 			RedactContainerEnv:    true,
 			RedactMountPaths:      true,
 			RedactNetworkTopology: true,
@@ -1904,8 +2329,9 @@ func Defaults() Config {
 			Enabled: true,
 			Path:    "/health",
 			Watchdog: HealthWatchdogConfig{
-				Enabled:  false,
-				Interval: "5s",
+				Enabled:   false,
+				Interval:  "5s",
+				ExitAfter: "0s",
 			},
 			Readiness: HealthReadinessConfig{
 				Enabled:  false,
@@ -1918,11 +2344,22 @@ func Defaults() Config {
 			Enabled: false,
 			Path:    "/metrics",
 		},
+		OTLP: OTLPConfig{
+			Enabled:       false,
+			Headers:       map[string]string{},
+			Timeout:       "5s",
+			QueueSize:     2048,
+			BatchSize:     256,
+			FlushInterval: "2s",
+			SampleRatio:   1.0,
+			ServiceName:   "sockguard",
+		},
 		Admin: AdminConfig{
 			Enabled:           false,
 			Path:              "/admin/validate",
 			MaxRequestBytes:   524288,
 			PolicyVersionPath: "/admin/policy/version",
+			PolicyDiffPath:    "/admin/policy/diff",
 			Listen: AdminListenConfig{
 				ListenConfig: ListenConfig{
 					// Socket and Address both default to "" so the admin endpoints

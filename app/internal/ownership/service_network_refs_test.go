@@ -3,13 +3,14 @@ package ownership
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerresource"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 )
 
 const embeddedTestLabel = "com.sockguard.owner"
@@ -43,7 +44,10 @@ func TestServiceTaskTemplateNetworksAreCollected(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &decoded); err != nil {
 			t.Fatal(err)
 		}
-		got := serviceEmbeddedOwnershipReferences(decoded)
+		got, overflow := collectServiceEmbeddedReferences(decoded)
+		if overflow {
+			t.Fatal("unexpected overflow")
+		}
 		var ids []string
 		for _, ref := range got {
 			if ref.kind != dockerresource.KindNetwork {
@@ -54,6 +58,23 @@ func TestServiceTaskTemplateNetworksAreCollected(t *testing.T) {
 		if want := []string{"net-a", "id1234"}; !reflect.DeepEqual(ids, want) {
 			t.Fatalf("ids = %v, want %v (deduplicated across both locations)", ids, want)
 		}
+	}
+}
+
+func TestServiceTaskTemplateNetworksShareTheReferenceLimit(t *testing.T) {
+	t.Parallel()
+	var top, inner []string
+	for i := range embeddedReferencesMax {
+		top = append(top, fmt.Sprintf(`{"Target":"top-%d"}`, i))
+	}
+	inner = append(inner, `{"Target":"inner-extra"}`)
+	body := `{"Networks":[` + strings.Join(top, ",") + `],"TaskTemplate":{"Networks":[` + strings.Join(inner, ",") + `]}}`
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if _, overflow := collectServiceEmbeddedReferences(decoded); !overflow {
+		t.Fatal("combined top-level and TaskTemplate networks over the limit did not overflow")
 	}
 }
 
@@ -178,14 +199,14 @@ func TestServiceNetworkTargetsExemptOnlyExactHostAndBridge(t *testing.T) {
 	t.Parallel()
 	for _, target := range []string{"host", "bridge"} {
 		decoded := map[string]any{"TaskTemplate": map[string]any{"Networks": []any{map[string]any{"Target": target}}}}
-		got := serviceEmbeddedOwnershipReferences(decoded)
-		if len(got) != 0 {
-			t.Errorf("exact %q produced refs %v, want none", target, got)
+		got, overflow := collectServiceEmbeddedReferences(decoded)
+		if overflow || len(got) != 0 {
+			t.Errorf("exact %q produced refs %v (overflow %v), want none", target, got, overflow)
 		}
 	}
 	for _, target := range []string{"Host", "BRIDGE", "default", "Default", "None", "none", "INGRESS", "ingress", "docker_gwbridge"} {
 		decoded := map[string]any{"Networks": []any{map[string]any{"Target": target}}}
-		got := serviceEmbeddedOwnershipReferences(decoded)
+		got, _ := collectServiceEmbeddedReferences(decoded)
 		if len(got) != 1 || got[0].kind != dockerresource.KindNetwork || got[0].identifier != target {
 			t.Errorf("target %q refs = %v, want one network ref", target, got)
 		}
@@ -216,18 +237,6 @@ func TestMiddlewareChecksBuiltinNamedServiceNetworks(t *testing.T) {
 					t.Fatalf("owned: status = %d forwarded = %v, want 200 forwarded", code, forwarded)
 				}
 			})
-		}
-	}
-}
-
-// TestServiceNetworkReferenceSkipsBlankTargets pins that an empty or
-// whitespace-only Target names nothing to authorize, while the case variants
-// of the built-ins do.
-func TestServiceNetworkReferenceSkipsBlankTargets(t *testing.T) {
-	t.Parallel()
-	for target, want := range map[string]bool{"": false, "   ": false, "host": false, "bridge": false, "Host": true, "overlay-a": true} {
-		if got := isServiceNetworkReference(target); got != want {
-			t.Errorf("isServiceNetworkReference(%q) = %v, want %v", target, got, want)
 		}
 	}
 }

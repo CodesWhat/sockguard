@@ -3,9 +3,9 @@ package ownership
 import (
 	"net/http"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerfilters"
-	"github.com/codeswhat/sockguard/v2/app/internal/httpjson"
-	"github.com/codeswhat/sockguard/v2/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerfilters"
+	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
 const reasonCodeOwnerFilterKeyInvalid = "owner_filter_key_invalid"

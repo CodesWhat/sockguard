@@ -68,10 +68,13 @@ jobs:
           - { name: FuzzContainerCreate,           pkg: ./internal/filter/ }
           - { name: FuzzExec,                      pkg: ./internal/filter/ }
           - { name: FuzzImagePull,                 pkg: ./internal/filter/ }
+          - { name: FuzzImagePush,                 pkg: ./internal/filter/ }
           - { name: FuzzVolume,                    pkg: ./internal/filter/ }
           - { name: FuzzSecret,                    pkg: ./internal/filter/ }
           - { name: FuzzConfigWrite,               pkg: ./internal/filter/ }
           - { name: FuzzService,                   pkg: ./internal/filter/ }
+          - { name: FuzzLogDriverPolicy,           pkg: ./internal/filter/ }
+          - { name: FuzzNetworkExposure,           pkg: ./internal/filter/ }
           - { name: FuzzSwarm,                     pkg: ./internal/filter/ }
           - { name: FuzzPlugin,                    pkg: ./internal/filter/ }
           - { name: FuzzNetwork,                   pkg: ./internal/filter/ }
@@ -110,7 +113,40 @@ jobs:
           - { name: FuzzCatalogReachability,       pkg: ./internal/cmd/ }
           - { name: FuzzFormBodyGuardCoversNetHTTP, pkg: ./internal/cmd/ }
           - { name: FuzzValidateServerShutdownGrace, pkg: ./internal/config/ }
+          - { name: FuzzReadUnaryGRPCMessage,         pkg: ./internal/buildkitproxy/ }
+          - { name: FuzzControlRefFrame,              pkg: ./internal/buildkitproxy/ }
+          - { name: FuzzEvaluateGatewayRequest,       pkg: ./internal/buildkitproxy/ }
+          - { name: FuzzFilterGatewayPong,            pkg: ./internal/buildkitproxy/ }
+          - { name: FuzzEvaluateGetSecretRequest,     pkg: ./internal/buildkitproxy/ }
+          - { name: FuzzEvaluateSolveRequest,         pkg: ./internal/buildkitproxy/ }
+          - { name: FuzzEvaluateStatusRequest,        pkg: ./internal/buildkitproxy/ }
+          - { name: FuzzRewriteSessionAdvertisement,  pkg: ./internal/buildkitproxy/ }
+          - { name: FuzzValidateUpgradeRequest,       pkg: ./internal/buildkitproxy/ }
+          - { name: FuzzFilterControlResponseMessage, pkg: ./internal/buildkitproxy/ }
+          - { name: FuzzLibpodPathIdentifiers,        pkg: ./internal/visibility/ }
+          - { name: FuzzDecodeLabels,                 pkg: ./internal/dockerresource/ }
+          - { name: FuzzCompileContainerLabelRules,   pkg: ./internal/clientacl/ }
+          - { name: FuzzTlogEntryFromAnnotation,      pkg: ./internal/imagefetch/ }
+          - { name: FuzzPemCertToDER,                 pkg: ./internal/imagefetch/ }
+          - { name: FuzzBuildBundle,                  pkg: ./internal/imagefetch/ }
+          - { name: FuzzDockerfileInspect,            pkg: ./internal/dockerfileinspect/ }
+          - { name: FuzzCertificateURIStrings,        pkg: ./internal/certmatch/ }
+          - { name: FuzzNormalizeSubjectPublicKeySHA256Pin, pkg: ./internal/pkipin/ }
           - { name: FuzzCompileKeyless,            pkg: ./internal/sigverify/ }
+          - { name: FuzzRegistryAuthHeader,                  pkg: ./internal/filter/ }
+          - { name: FuzzRegistryConfigHeader,                pkg: ./internal/filter/ }
+          - { name: FuzzLibpodPodCreate,                     pkg: ./internal/filter/ }
+          - { name: FuzzLibpodVolumeCreate,                  pkg: ./internal/filter/ }
+          - { name: FuzzLibpodNetworkCreate,                 pkg: ./internal/filter/ }
+          - { name: FuzzRemapBindSourcePath,                 pkg: ./internal/filter/ }
+          - { name: FuzzDeviceRequestGrant,                  pkg: ./internal/filter/ }
+          - { name: FuzzExecAllowedUsers,                    pkg: ./internal/filter/ }
+          - { name: FuzzPolicySuggest,                       pkg: ./internal/cmd/ }
+          - { name: FuzzValidateFsutilPath,                  pkg: ./internal/buildkitproxy/ }
+          - { name: FuzzParseGRPCPath,                       pkg: ./internal/buildkitproxy/ }
+          - { name: FuzzReadGRPCFrame,                       pkg: ./internal/buildkitproxy/ }
+          - { name: FuzzValidateFileSyncRequestPacket,       pkg: ./internal/buildkitproxy/ }
+          - { name: FuzzDecode,                              pkg: ./internal/dockerfilters/ }
 
     steps:
       # Stays audit for stage 1: this job already has an open, in-repo
@@ -121,7 +157,7 @@ jobs:
       # with the otherwise-identical quality-fuzz-nightly.yml job.
       - name: Harden Runner
         if: ${{ inputs.skip_harden_runner != true }}
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: audit
 
@@ -161,6 +197,7 @@ jobs:
           go test -run='^$' \
             -fuzz="^${FUZZER}\$" \
             -fuzztime="${FUZZTIME}" \
+            -fuzzminimizetime=5s \
             -timeout="${TEST_TIMEOUT}" \
             "${PKG}"
 

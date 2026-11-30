@@ -3,10 +3,10 @@ package ownership
 import (
 	"net/http"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerfilters"
-	"github.com/codeswhat/sockguard/v2/app/internal/filter"
-	"github.com/codeswhat/sockguard/v2/app/internal/httpjson"
-	"github.com/codeswhat/sockguard/v2/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerfilters"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
 const reasonCodeOwnerPodmanVolumeFilterUnscopeable = "owner_podman_volume_filter_unscopeable"

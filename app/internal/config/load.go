@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 
 	mapstructure "github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/boundedio"
+	"github.com/codeswhat/sockguard/v3/app/internal/boundedio"
 )
 
 // MaxConfigFileBytes caps every YAML configuration file read from disk.
@@ -24,6 +25,16 @@ func ReadFile(path string) ([]byte, error) {
 // Load reads config from the given YAML file path, applies env var overrides,
 // and returns the merged Config. A missing file is OK; parse errors are not.
 func Load(configPath string) (*Config, error) {
+	cfg, _, err := LoadWithData(configPath)
+	return cfg, err
+}
+
+// LoadWithData is Load that also returns the exact YAML bytes it parsed (nil
+// for an empty path or a missing file), so a caller can inspect the same
+// bytes (for example UnknownKeysBytes) without a second read that could see a
+// different file.
+func LoadWithData(configPath string) (*Config, []byte, error) {
+	var fileData []byte
 	v := viper.New()
 
 	// Full config precedence across the serve path is:
@@ -41,12 +52,13 @@ func Load(configPath string) (*Config, error) {
 			if os.IsNotExist(err) {
 				// File doesn't exist — that's fine, use defaults
 			} else {
-				return nil, err
+				return nil, nil, err
 			}
 		} else {
+			fileData = data
 			v.SetConfigType("yaml")
 			if err := v.ReadConfig(bytes.NewReader(data)); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 	}
@@ -55,25 +67,34 @@ func Load(configPath string) (*Config, error) {
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
 
+	if err := rejectRemovedUpstreamTLS(v); err != nil {
+		return nil, nil, err
+	}
+
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	if err := rejectEmptyEnvExecAllowedUsers(); err != nil {
+		return nil, nil, err
+	}
+
+	restoreCaseSensitiveKeys(&cfg, fileData)
 
 	applyCompatEnvAliases(&cfg)
 
 	if err := decodeMutationsStrict(v, &cfg); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if len(cfg.Rules) == 0 {
 		cfg.Rules = defaults.Rules
 	}
 
-	cfg.explicitLegacyListen = explicitLegacyListenFile(configPath)
-	applyEndpointConfigProvenance(&cfg, explicitEndpointConfigFile(configPath))
+	cfg.explicitLegacyListen = explicitLegacyListenFile(fileData)
+	applyEndpointConfigProvenance(&cfg, explicitEndpointConfigFile(fileData))
 
-	return &cfg, nil
+	return &cfg, fileData, nil
 }
 
 // legacyListenKeys are the dotted config paths under listen: whose presence
@@ -103,17 +124,16 @@ var legacyListenKeys = []string{
 }
 
 // explicitLegacyListenFile reports whether any legacyListenKeys entry was
-// set via the YAML file at configPath or a SOCKGUARD_LISTEN_* environment
+// set in fileData (the YAML bytes LoadWithData already read, so a file
+// replaced after that read cannot change the answer) or a SOCKGUARD_LISTEN_* environment
 // variable. It uses a second, defaults-free Viper instance so
 // registerDefaults' leaf registrations (which would make every key
 // unconditionally "set") cannot mask the answer.
-func explicitLegacyListenFile(configPath string) bool {
+func explicitLegacyListenFile(fileData []byte) bool {
 	pv := viper.New()
-	if configPath != "" {
-		if data, err := ReadFile(configPath); err == nil {
-			pv.SetConfigType("yaml")
-			_ = pv.ReadConfig(bytes.NewReader(data))
-		}
+	if fileData != nil {
+		pv.SetConfigType("yaml")
+		_ = pv.ReadConfig(bytes.NewReader(fileData))
 	}
 	pv.SetEnvPrefix("SOCKGUARD")
 	pv.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
@@ -206,17 +226,15 @@ type endpointConfigPresenceDocument struct {
 
 // explicitEndpointConfigFile is explicitLegacyListenFile's #186 counterpart:
 // reports, for each endpoint_config group, whether any of its keys was set
-// via the YAML file at configPath or a matching SOCKGUARD_* environment
+// in fileData (the bytes LoadWithData already read) or a matching SOCKGUARD_* environment
 // variable, using a second, defaults-free Viper instance so registerDefaults'
 // leaf registrations cannot mask the answer. Both groups are answered from
 // one pass so the file is read once.
-func explicitEndpointConfigFile(configPath string) endpointConfigProvenance {
+func explicitEndpointConfigFile(fileData []byte) endpointConfigProvenance {
 	pv := viper.New()
-	if configPath != "" {
-		if data, err := ReadFile(configPath); err == nil {
-			pv.SetConfigType("yaml")
-			_ = pv.ReadConfig(bytes.NewReader(data))
-		}
+	if fileData != nil {
+		pv.SetConfigType("yaml")
+		_ = pv.ReadConfig(bytes.NewReader(fileData))
 	}
 	pv.SetEnvPrefix("SOCKGUARD")
 	pv.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
@@ -449,10 +467,16 @@ func LoadBytes(data []byte) (*Config, error) {
 		}
 	}
 
+	if err := rejectRemovedUpstreamTLS(v); err != nil {
+		return nil, err
+	}
+
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, err
 	}
+
+	restoreCaseSensitiveKeys(&cfg, data)
 
 	if err := decodeMutationsStrict(v, &cfg); err != nil {
 		return nil, err
@@ -466,4 +490,41 @@ func LoadBytes(data []byte) (*Config, error) {
 	applyEndpointConfigProvenance(&cfg, explicitEndpointConfigBytes(data))
 
 	return &cfg, nil
+}
+
+// rejectRemovedUpstreamTLS checks key presence, including false and null, so a
+// removed option cannot be silently discarded by the permissive config decoder.
+func rejectRemovedUpstreamTLS(v *viper.Viper) error {
+	var endpoints []map[string]any
+	if err := v.UnmarshalKey("upstream.endpoints", &endpoints); err != nil {
+		return err
+	}
+	for i, endpoint := range endpoints {
+		for key := range endpoint {
+			if strings.EqualFold(key, "insecure_skip_tls_verify") {
+				return fmt.Errorf("upstream.endpoints[%d].insecure_skip_tls_verify was removed in v3.0.0; remove the setting and configure tls.ca_file to verify the daemon", i)
+			}
+		}
+	}
+	return nil
+}
+
+const execAllowedUsersEnv = "SOCKGUARD_REQUEST_BODY_EXEC_ALLOWED_USERS"
+
+// rejectEmptyEnvExecAllowedUsers refuses an empty comma field in the env form
+// of request_body.exec.allowed_users. The empty entry means "User unset" and
+// can only be written in YAML as [""], but a trailing or doubled comma in the
+// env value (app, or app,,1000) would add it by accident and admit the
+// container's default user, which is root for most images. It runs at load
+// time because Validate can't tell an env-sourced "" from a deliberate YAML
+// one. Whitespace-only fields are left to the padding check in validate.go.
+func rejectEmptyEnvExecAllowedUsers() error {
+	raw, ok := os.LookupEnv(execAllowedUsersEnv)
+	if !ok || raw == "" {
+		return nil
+	}
+	if slices.Contains(strings.Split(raw, ","), "") {
+		return fmt.Errorf("%s has an empty entry (trailing or doubled comma); the unset-User entry can only be written in YAML as [\"\"]", execAllowedUsersEnv)
+	}
+	return nil
 }

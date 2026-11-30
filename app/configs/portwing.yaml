@@ -20,17 +20,19 @@
 # Redaction posture — redact_mount_paths and redact_container_env are DISABLED
 # here because in the production tri-tool topology (sockguard → Portwing → drydock)
 # Portwing forwards container inspect data to drydock whose update detection reads
-# HostConfig.Binds and Config.Env to recreate containers. If sockguard redacts
-# those fields to "<redacted>", drydock faithfully forwards the placeholder into
-# POST /containers/create and dockerd rejects with 400. Operators running Portwing
+# HostConfig.Binds and Config.Env to recreate containers. Environment redaction
+# clears Config.Env, so recreation loses the original environment. Mount-path
+# redaction replaces sensitive host-path bind sources with "<redacted>"; replaying those binds into
+# POST /containers/create makes dockerd reject the create with 400. Operators running Portwing
 # in standalone mode (not paired with drydock) can safely flip both to true:
 #
 #   response:
 #     redact_mount_paths: true
 #     redact_container_env: true
 #
-# redact_network_topology is also disabled for the same reason: drydock's clone
-# logic reconstructs NetworkMode from the inspect spec.
+# redact_network_topology is also disabled so drydock sees the real attached
+# addresses in the inspect spec. NetworkMode and network IDs are not redacted
+# in v3.0 either way.
 #
 # Exec: this preset denies all exec paths. To allow interactive exec sessions
 # through Portwing (e.g. for a terminal-over-websocket feature), use the
@@ -84,9 +86,10 @@ request_body:
     allow_force: true
   container_create:
     # cgroup v1 hosts only (e.g. Synology): a recreate replays
-    # HostConfig.CgroupnsMode "host", which is denied by default. Uncommenting
-    # this widens create to the host cgroup namespace.
-    # allow_host_cgroupns: true
+    # HostConfig.CgroupnsMode "host", which is denied by default. Uncomment
+    # to allow it only while GET /info reports CgroupVersion "1" on every
+    # upstream endpoint (there "host" is the daemon default, so nothing widens).
+    # allow_host_cgroupns_on_cgroup_v1: true
     allowed_bind_mounts: []
     allowed_runtimes:
       - runc

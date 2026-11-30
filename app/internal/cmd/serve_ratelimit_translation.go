@@ -3,8 +3,8 @@ package cmd
 import (
 	"log/slog"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
-	"github.com/codeswhat/sockguard/v2/app/internal/ratelimit"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/ratelimit"
 )
 
 // warnAssignedProfilesWithoutLimits flags profiles that operators bound to a
@@ -64,7 +64,7 @@ func configLimitsToRateLimitOptions(profileName string, cfg config.LimitsConfig,
 	if cfg.Rate != nil {
 		burst := cfg.Rate.Burst
 		if burst == 0 {
-			burst = cfg.Rate.TokensPerSecond
+			burst = max(1, cfg.Rate.TokensPerSecond)
 		}
 		var costs []ratelimit.EndpointCost
 		if len(cfg.Rate.EndpointCosts) > 0 {
@@ -84,8 +84,13 @@ func configLimitsToRateLimitOptions(profileName string, cfg config.LimitsConfig,
 		}
 	}
 	if cfg.Concurrency != nil {
+		maxStreams := int64(ratelimit.DefaultMaxStreams)
+		if cfg.Concurrency.MaxStreams != nil {
+			maxStreams = *cfg.Concurrency.MaxStreams
+		}
 		opts.Concurrency = &ratelimit.ConcurrencyOptions{
 			MaxInflight: cfg.Concurrency.MaxInflight,
+			MaxStreams:  maxStreams,
 		}
 	}
 	return opts

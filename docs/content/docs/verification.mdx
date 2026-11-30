@@ -101,6 +101,38 @@ cosign verify \
 # image: ghcr.io/codeswhat/sockguard@sha256:...
 ```
 
+## Verifying the Helm chart
+
+From v3.0.0, stable releases also publish the Helm chart to
+`oci://ghcr.io/codeswhat/charts/sockguard`. It is signed by the same
+release workflow and identity as the image, so the verification command
+is the same one with the chart reference:
+
+```bash
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/CodesWhat/sockguard/.github/workflows/release-from-tag.yml@refs/tags/.+$' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  ghcr.io/codeswhat/charts/sockguard:<TAG>
+```
+
+`<TAG>` is the release version without the leading `v` (for example
+`3.0.0`). The chart version, its `appVersion` and the release tag are
+always the same number. To install the exact artifact you verified,
+resolve its digest and install by digest:
+
+```bash
+digest=$(docker buildx imagetools inspect \
+  ghcr.io/codeswhat/charts/sockguard:<TAG> --format '{{json .Manifest.Digest}}' \
+  | tr -d '"')
+
+helm install sockguard "oci://ghcr.io/codeswhat/charts/sockguard@${digest}"
+```
+
+The chart's default `image.tag` is the release version pinned to that
+release's multi-arch image digest, so the installed image is the one
+signed by the same release. Release candidates and maintenance patches do
+not publish a chart.
+
 ## If verification fails
 
 **Do not run the image.** Treat a verification failure as a potential
@@ -242,10 +274,13 @@ The script exports the same committed tree into two different directories, uses
 the exact `toolchain` pinned by that tree's `go.mod`, and builds with two separate,
 initially empty Go build caches. Go may download the pinned toolchain and modules;
 module versions and checksums come from `go.mod` and `go.sum`. The shared module
-download cache isn't an independent supply-chain verification.
+download cache isn't an independent supply-chain verification. The linker package
+is derived from that exported tree's module declaration, so the v3 procedure also
+rebuilds v2.4 refs with their `/v2` version package.
 
 The [GoReleaser configuration](https://github.com/CodesWhat/sockguard/blob/dev/v2.4/app/.goreleaser.yaml)
-and reproduction command use `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`,
+defines the v2.4 contract; the [v3 candidate configuration](https://github.com/CodesWhat/sockguard/blob/v3.0.0-rc.6/app/.goreleaser.yaml)
+uses the corresponding `/v3` linker package. Both and the reproduction command use `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`,
 `-s -w`, and explicit version, full source commit and UTC commit-time metadata.
 `BuildDate` now means the source commit date, not the release workflow's start time.
 AMD64 uses `GOAMD64=v1`; ARM64 uses `GOARM64=v8.0`. The procedure clears ambient Go

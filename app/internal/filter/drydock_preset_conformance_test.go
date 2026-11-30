@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
-	"github.com/codeswhat/sockguard/v2/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 )
 
 // The finalize exec argv drydock issues during self-update. It must match the
@@ -365,6 +365,7 @@ func compileDrydockRules(t *testing.T, rules []config.RuleConfig) []*filter.Comp
 		cr, err := filter.CompileRule(filter.Rule{
 			Methods: methods,
 			Pattern: rule.Match.Path,
+			Query:   rule.Match.Query,
 			Action:  filter.Action(rule.Action),
 			Reason:  rule.Reason,
 			Index:   i,

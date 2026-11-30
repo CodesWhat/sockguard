@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/apipath"
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerfilters"
-	"github.com/codeswhat/sockguard/v2/app/internal/testhelp"
+	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerfilters"
+	"github.com/codeswhat/sockguard/v3/app/internal/testhelp"
 )
 
 const (
@@ -630,8 +630,7 @@ func TestBodiesRealClientsSendStillReachTheDaemon(t *testing.T) {
 		},
 		{
 			// podman-remote build with additional contexts. The filter's
-			// own blind-write acknowledgment still governs it when no owner
-			// policy is active.
+			// own blind-write acknowledgment still governs it when no owner policy is active.
 			name:         "multipart body on Podman's native build without owner policy",
 			withoutOwner: true,
 			wantStatus:   http.StatusOK,

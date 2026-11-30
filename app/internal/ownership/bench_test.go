@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/upstreamflavor"
+	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
 
 // benchmarkContainerCreateBody is a realistic ~3.9 KB POST /containers/create

@@ -10,6 +10,46 @@ const rootModule = new URL("../go.mod", import.meta.url);
 const nestedModule = new URL("../app/go.mod", import.meta.url);
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
+// The retry backoff is injectable so the retry tests do not wait on a real clock.
+const retryDelayMs = (attempt) => {
+  const override = Object.fromEntries(Object.entries(process.env)).GO_LIST_RETRY_DELAY_MS;
+  return override === undefined ? attempt * 1_000 : Number(override);
+};
+
+function goList(args) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return execFileSync("go", ["list", ...args], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        stdio: "pipe",
+        timeout: 120_000,
+      });
+    } catch (error) {
+      const stderr = String(error.stderr ?? "");
+      const download = (stderr.match(/https:\/\/[^\s"']+/g) ?? []).some((address) => {
+        try {
+          return ["https://proxy.golang.org", "https://storage.googleapis.com"].includes(
+            new URL(address).origin,
+          );
+        } catch {
+          return false;
+        }
+      });
+      const transient =
+        /TLS handshake timeout|i\/o timeout|connection reset by peer|unexpected EOF|stream error:.*INTERNAL_ERROR|:\s*(?:408|429|500|502|503|504)\s/.test(
+          stderr,
+        ) ||
+        (/golang\.org\/toolchain@/.test(stderr) && /403 Forbidden/.test(stderr));
+      if (attempt === 3 || error.status !== 1 || !download || !transient) {
+        throw error;
+      }
+      console.error(`Go download failed; retrying go list (${attempt + 1}/3)`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, retryDelayMs(attempt));
+    }
+  }
+}
+
 const pathEntryExists = (path) => {
   try {
     lstatSync(path);
@@ -34,7 +74,7 @@ const gosecArgs = (workflow) =>
 test("the repository root is the canonical Go module root", () => {
   assert.ok(existsSync(rootModule), "go.mod must live at the repository root");
   assert.ok(!existsSync(nestedModule), "app must not declare a mismatched nested module");
-  assert.match(readFileSync(rootModule, "utf8"), /^module github\.com\/codeswhat\/sockguard\/v2$/m);
+  assert.match(readFileSync(rootModule, "utf8"), /^module github\.com\/codeswhat\/sockguard\/v3$/m);
 });
 
 test("temporary staged compatibility packages are absent from the final tree", () => {
@@ -49,7 +89,11 @@ test("temporary staged compatibility packages are absent from the final tree", (
   assert.equal(hasTemporaryInternalCopy(read("Dockerfile")), false);
 
   const workflow = read(".github/workflows/ci-verify.yml");
-  assert.match(workflow, /"name":"FuzzDecode","pkg":"\.\/internal\/dockerfilters\/"/);
+  assert.ok(
+    JSON.parse(read(".github/ci-fuzzers.json")).some(
+      (fuzzer) => fuzzer.name === "FuzzDecode" && fuzzer.pkg === "./internal/dockerfilters/",
+    ),
+  );
   // The reusable Go Fuzz job cds into module-directory (app) before running
   // the caller-owned fuzzer, same as the old inline working-directory: app.
   assert.match(workflow, /^ {6}module-directory: app$/m);
@@ -68,15 +112,10 @@ test("temporary Docker COPY detection covers equivalent forms", () => {
 });
 
 test("the binary has the package path implied by its repository directory", () => {
-  const packageInfo = JSON.parse(
-    execFileSync("go", ["list", "-json", "./app/cmd/sockguard"], {
-      cwd: repoRoot,
-      encoding: "utf8",
-    }),
-  );
+  const packageInfo = JSON.parse(goList(["-json", "./app/cmd/sockguard"]));
 
-  assert.equal(packageInfo.ImportPath, "github.com/codeswhat/sockguard/v2/app/cmd/sockguard");
-  assert.equal(packageInfo.Module.Path, "github.com/codeswhat/sockguard/v2");
+  assert.equal(packageInfo.ImportPath, "github.com/codeswhat/sockguard/v3/app/cmd/sockguard");
+  assert.equal(packageInfo.Module.Path, "github.com/codeswhat/sockguard/v3");
   assert.equal(packageInfo.Module.Dir, repoRoot);
 });
 
@@ -115,7 +154,7 @@ test("container and coverage tooling preserve app as the package subdirectory", 
   const goTestScript = read("scripts/ci/go-test.sh");
   assert.match(
     goTestScript,
-    /grep -vE 'github\.com\/codeswhat\/sockguard\/v2\/app\/internal\/\(differential\|testcert\|testhelp\|buildkitproto\)\/'/,
+    /grep -vE 'github\.com\/codeswhat\/sockguard\/v3\/app\/internal\/\(differential\|testcert\|testhelp\|buildkitproto\)\/'/,
   );
 });
 
@@ -129,13 +168,7 @@ test("Gosec scans canonical app packages with audited suppressions", () => {
   assert.match(args, /(?:^|\s)\.\/app\/\.\.\.(?:\s|$)/);
   assert.doesNotMatch(args, /(?:^|\s)-(?:no-fail|exclude|exclude-dir|exclude-rules)(?:=|\s|$)/);
 
-  const packages = execFileSync("go", ["list", "./app/..."], {
-    cwd: repoRoot,
-    encoding: "utf8",
-  })
-    .trim()
-    .split("\n")
-    .filter(Boolean);
+  const packages = goList(["./app/..."]).trim().split("\n").filter(Boolean);
   assert.ok(packages.length > 0, "Gosec target must resolve at least one canonical package");
 
   const generated = execFileSync("git", ["ls-files", "app"], {
@@ -183,4 +216,22 @@ test("the pre-push hook compiles every integration build-tag boundary", () => {
     hook,
     /go test -run='\^\$' -tags=podmanintegration \.\/integration\/\.\.\. \.\/internal\/cmd\/\.\.\./,
   );
+});
+
+test("every release linker targets the v3 version package", () => {
+  const versionPackage = "github.com/codeswhat/sockguard/v3/app/internal/version";
+  for (const path of ["Dockerfile", "app/.goreleaser.yaml"]) {
+    for (const field of ["Version", "Commit", "BuildDate"]) {
+      assert.ok(
+        read(path).includes(`-X ${versionPackage}.${field}=`),
+        `${path} must inject ${field} into v3`,
+      );
+    }
+  }
+});
+
+test("reproduction derives its linker package from the exported source module", () => {
+  const script = read("scripts/ci/go-reproducible.sh");
+  assert.match(script, /module_path=.*first\/go\.mod/);
+  assert.match(script, /version_package="\$\{module_path\}\/app\/internal\/version"/);
 });

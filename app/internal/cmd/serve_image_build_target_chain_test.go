@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
 )
 
 // serveBuild is the build endpoint of both engines: POST /build, and Podman's
@@ -83,33 +83,13 @@ func imageBuildChainStep(name, target, reference, wantImage string, wantStatus i
 	}
 }
 
-// expectOwnedBuildRefused turns a build step into the refusal every build gets
-// under owner isolation. A step whose name nothing held, an unlabeled image
-// held or the caller's own can only check the refusal, so the name is compared
-// before and after instead.
-func expectOwnedBuildRefused(t *testing.T, daemon *imageNameChainDaemon, step *imageNameChainStep) {
-	t.Helper()
-	step.wantStatus = http.StatusForbidden
-	if step.wantImage != "" {
-		return
-	}
-	reference := step.reference
-	before := daemon.nameTarget(reference)
-	step.reference = ""
-	t.Cleanup(func() {
-		if reference != "" && daemon.nameTarget(reference) != before {
-			t.Errorf("refused build moved %s from %q to %q", reference, before, daemon.nameTarget(reference))
-		}
-	})
-}
-
 // TestServeChainRefusesOwnerScopedDockerBuilds sends builds through the
 // production handler chain to a daemon-shaped image store.
 //
-// A build can take any local image as its FROM source, and the owner stamp
-// then labels the copy as the caller's, so no build is admitted while owner
-// isolation is active, whatever it names, pulls or exports. Every case asserts
-// on the daemon's state: the build never reached it and no name moved.
+// A Docker build can take any local image as its FROM source, and the owner
+// stamp then labels the copy as the caller's, so no build is admitted while
+// owner isolation is active, whatever it names, pulls or exports. Every case
+// asserts on the daemon's state: the build never reached it and no name moved.
 func TestServeChainRefusesOwnerScopedDockerBuilds(t *testing.T) {
 	denyUnowned := func(cfg *config.Config) { cfg.Ownership.AllowUnownedImages = false }
 	outputs := func(value string) string { return "&outputs=" + url.QueryEscape(value) }
@@ -139,6 +119,13 @@ func TestServeChainRefusesOwnerScopedDockerBuilds(t *testing.T) {
 		{name: "unlabeled holder follows allow_unowned_images", step: imageBuildChainStep("", "/v1.45/build?t=shared%2Fbase", "shared/base:latest", "", http.StatusOK)},
 		{name: "new name is created", step: imageBuildChainStep("", "/v1.45/build?t=mine%2Fnew%3Av2", "mine/new:v2", "", http.StatusOK)},
 		{name: "caller rebuilds its own name", step: imageBuildChainStep("", "/v1.45/build?t=mine%3Astable&t=mine%2Fnew", "mine:stable", "", http.StatusOK)},
+		// The daemon pulls each FROM image and rebinds its name; the FROM names
+		// sit in the build context, which the owner layer doesn't read.
+		{name: "pull of the base images", step: imageBuildChainStep("", "/v1.45/build?pull=1&t=mine%2Fnew", "", "", http.StatusForbidden)},
+		{name: "pull under another spelling of the key", step: imageBuildChainStep("", "/build?Pull=true", "", "", http.StatusForbidden)},
+		{name: "pullpolicy always", step: imageBuildChainStep("", "/v1.45/build?pullpolicy=always&t=mine%2Fnew", "", "", http.StatusForbidden)},
+		{name: "pullpolicy missing", step: imageBuildChainStep("", "/v1.45/build?pullpolicy=missing&t=mine%2Fnew", "mine/new:latest", "", http.StatusOK)},
+		{name: "pull switched off", step: imageBuildChainStep("", "/v1.45/build?pull=0&t=mine%2Fnew", "mine/new:latest", "", http.StatusOK)},
 		{name: "build that names nothing", step: imageBuildChainStep("", "/v1.45/build", "", "", http.StatusOK)},
 		{name: "output that names nothing", step: imageBuildChainStep("", "/v1.45/build?version=2"+outputs(`[{"Type":"local","Attrs":{}}]`), "", "", http.StatusOK)},
 	}
@@ -147,7 +134,20 @@ func TestServeChainRefusesOwnerScopedDockerBuilds(t *testing.T) {
 			daemon := newImageBuildChainDaemon()
 			addr := newImageNameChain(t, daemon, tt.configure)
 			tt.step.name = tt.name
-			expectOwnedBuildRefused(t, daemon, &tt.step)
+			tt.step.wantStatus = http.StatusForbidden
+			if tt.step.wantImage == "" {
+				// A name nothing held, an unlabeled image held or the caller's
+				// own: the refusal is all the step can check, so the name is
+				// compared before and after instead.
+				reference := tt.step.reference
+				before := daemon.nameTarget(reference)
+				tt.step.reference = ""
+				defer func() {
+					if reference != "" && daemon.nameTarget(reference) != before {
+						t.Errorf("refused build moved %s from %q to %q", reference, before, daemon.nameTarget(reference))
+					}
+				}()
+			}
 
 			runImageNameChainStep(t, addr, daemon, tt.step)
 
@@ -158,9 +158,8 @@ func TestServeChainRefusesOwnerScopedDockerBuilds(t *testing.T) {
 	}
 }
 
-// TestServeChainRefusesOwnerScopedPodmanBuilds replays the builds on a
-// Podman-shaped store, native and compat routes alike: every one is refused
-// under owner isolation and no name moves.
+// TestServeChainRefusesOwnerScopedPodmanBuilds checks the production chain
+// against a Podman-shaped store, including requests whose output names are safe.
 func TestServeChainRefusesOwnerScopedPodmanBuilds(t *testing.T) {
 	tests := []struct {
 		name string
@@ -175,7 +174,9 @@ func TestServeChainRefusesOwnerScopedPodmanBuilds(t *testing.T) {
 			step: imageBuildChainStep("", "/v5.0.0/libpod/build?t=containers-storage%3Anginx%3Aprod", "localhost/nginx:prod", imageTagChainVictimID, http.StatusForbidden),
 		},
 		{name: "native build with a manifest list name", step: imageBuildChainStep("", "/v5.0.0/libpod/build?t=mine%2Fnew&manifest=nginx%3Aprod", "localhost/nginx:prod", imageTagChainVictimID, http.StatusForbidden)},
-		{name: "native build onto a name nothing holds", step: imageBuildChainStep("", "/v5.0.0/libpod/build?t=mine%2Fnew%3Av2&nsoptions=%5B%7B%22Name%22%3A%22network%22%7D%5D", "localhost/mine/new:v2", "", http.StatusOK)},
+		{name: "native build onto a name nothing holds", step: imageBuildChainStep("", "/v5.0.0/libpod/build?t=mine%2Fnew%3Av2&nsoptions=%5B%7B%22Name%22%3A%22network%22%7D%5D", "", "", http.StatusForbidden)},
+		{name: "compat build with pullpolicy never", step: imageBuildChainStep("", "/build?pullpolicy=never", "", "", http.StatusForbidden)},
+		{name: "daemon host build with blind writes acknowledged", step: imageBuildChainStep("", "/libpod/local/build?pullpolicy=never", "", "", http.StatusForbidden)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -187,14 +188,20 @@ func TestServeChainRefusesOwnerScopedPodmanBuilds(t *testing.T) {
 			}
 			daemon.shortNameAliases = map[string]string{"nginx": "docker.io/library/nginx"}
 			daemon.enforceDockerHubOff = true
-			addr := newImageNameChain(t, daemon, nil)
+			addr := newImageNameChain(t, daemon, func(cfg *config.Config) {
+				cfg.InsecureAllowBodyBlindWrites = true
+				cfg.Rules = append([]config.RuleConfig{{Match: config.MatchConfig{Method: http.MethodPost, Path: "/libpod/local/build"}, Action: "allow"}}, cfg.Rules...)
+			})
 			tt.step.name = tt.name
-			expectOwnedBuildRefused(t, daemon, &tt.step)
 
 			runImageNameChainStep(t, addr, daemon, tt.step)
-
-			if daemon.sawRequest(http.MethodPost, "/build") || daemon.sawRequest(http.MethodPost, "/libpod/build") {
-				t.Errorf("refused build reached the daemon; daemon saw %v", daemon.requests)
+			for _, path := range []string{"/build", "/libpod/build", "/libpod/local/build"} {
+				if daemon.sawRequest(http.MethodPost, path) {
+					t.Errorf("refused build reached daemon at %s", path)
+				}
+			}
+			if got := daemon.nameTarget("localhost/mine/new:v2"); got != "" {
+				t.Errorf("refused build created an image name: %q", got)
 			}
 		})
 	}

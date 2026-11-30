@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/apipath"
+	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 )
 
 // libpod_filter.go is filter.go's counterpart for Podman's native /libpod/
@@ -213,6 +213,8 @@ func (f *Filter) modifyLibpodResponse(method, normPath string, resp *http.Respon
 		// Checked against both source files rather than assumed; reusing
 		// modifyImageInspect is a verified decision, not the default.
 		return f.modifyImageInspect(resp)
+	case hasImageNameSuffix(normPath, LibpodPathPrefix+"/images/", "history"):
+		return f.modifyImageHistory(resp)
 	case normPath == libpodVolumeListPath:
 		return f.modifyLibpodVolumeList(resp)
 	case normPath == libpodNetworkListPath:
@@ -257,15 +259,12 @@ func (f *Filter) modifyLibpodPodInspect(resp *http.Response) error {
 // libpod body is a BARE ARRAY of volume objects. The element shape is the
 // same either way — VolumeListReport embeds VolumeConfigResponse embeds
 // libpod/define.InspectVolumeData, whose host path carries `json:"Mountpoint"`,
-// the identical key Docker uses.
+// the identical key Docker uses. It carries the same Options map too.
 func (f *Filter) modifyLibpodVolumeList(resp *http.Response) error {
-	if !f.opts.RedactMountPaths {
+	if !f.redactsVolumes() {
 		return nil
 	}
-	return streamArrayResponse(resp, func(volume map[string]any) error {
-		redactStringField(volume, "Mountpoint")
-		return nil
-	}, "Mountpoint")
+	return streamArrayResponse(resp, f.redactVolume, "Mountpoint", "Options")
 }
 
 // modifyLibpodNetworkList rewrites GET /libpod/networks/json. Podman v4 and

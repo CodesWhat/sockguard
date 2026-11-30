@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/filter"
-	"github.com/codeswhat/sockguard/v2/app/internal/logging"
-	"github.com/codeswhat/sockguard/v2/app/internal/proxy"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/proxy"
 )
 
 // gzipForTest compresses body the way an intermediary that ignores
@@ -256,7 +256,7 @@ func TestSystemDataUsageRefusesAnExpandingGzipBody(t *testing.T) {
 	if meta.ReasonCode != reasonCodeOwnerResponseTooLarge {
 		t.Fatalf("meta.ReasonCode = %q, want %q", meta.ReasonCode, reasonCodeOwnerResponseTooLarge)
 	}
-	if got := rec.Body.String(); !strings.Contains(got, ownerResponseTooLargeMessage) {
+	if got := rec.Body.String(); !strings.Contains(got, filter.ResponseTooLargeMessage()) {
 		t.Fatalf("body = %s, want the size refusal", got)
 	}
 }

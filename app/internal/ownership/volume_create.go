@@ -7,12 +7,12 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/bodycodec"
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerresource"
-	"github.com/codeswhat/sockguard/v2/app/internal/filter"
-	"github.com/codeswhat/sockguard/v2/app/internal/httpjson"
-	"github.com/codeswhat/sockguard/v2/app/internal/logging"
-	"github.com/codeswhat/sockguard/v2/app/internal/responsefilter"
+	"github.com/codeswhat/sockguard/v3/app/internal/bodycodec"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/responsefilter"
 )
 
 const volumeCreateForeignResponseReason = "owner policy denied access to volume"
@@ -39,6 +39,7 @@ func mutateVolumeCreateOwnershipBody(r *http.Request, labelKey, owner, labelFiel
 		labels[labelKey] = owner
 		for _, name := range filter.FoldedStrings(decoded, "Name") {
 			appendEmbeddedOwnershipReference(&refs.existingResources, dockerresource.KindVolume, name, "volume create Name")
+			refs.addLockName(dockerresource.KindVolume, name)
 		}
 		return nil
 	})
@@ -71,10 +72,10 @@ func serveCreateResponseOwned(logger *slog.Logger, next http.Handler, w http.Res
 
 	if interceptingW.overflow {
 		logger.ErrorContext(r.Context(), "owner "+kind+" create check: upstream response exceeds size limit",
-			"limit_bytes", filter.MaxResponseBodyBytes, "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
-		logging.SetDeniedWithCode(w, r, reasonCodeOwnerResponseTooLarge, ownerResponseTooLargeMessage, nil)
+			"limit_bytes", filter.ResponseBodyLimit(), "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
+		logging.SetDeniedWithCode(w, r, reasonCodeOwnerResponseTooLarge, filter.ResponseTooLargeMessage(), nil)
 		responsefilter.ClearUpstreamRepresentationHeaders(w.Header())
-		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: ownerResponseTooLargeMessage})
+		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: filter.ResponseTooLargeMessage()})
 		return
 	}
 
@@ -110,7 +111,7 @@ func serveCreateResponseOwned(logger *slog.Logger, next http.Handler, w http.Res
 // this proxy's owner label. Docker's response is volume.Volume and Podman's
 // compat and native responses carry the same Labels key.
 func volumeCreateResponseOwned(header http.Header, raw []byte, opts Options) (bool, error) {
-	body, err := bodycodec.Bytes(header, raw, filter.MaxResponseBodyBytes)
+	body, err := bodycodec.Bytes(header, raw, filter.ResponseBodyLimit())
 	if err != nil {
 		return false, err
 	}
@@ -144,6 +145,7 @@ func mutateLibpodNetworkCreateOwnershipBody(r *http.Request, labelKey, owner str
 		labels[labelKey] = owner
 		for _, name := range filter.FoldedStrings(decoded, "name") {
 			appendEmbeddedOwnershipReference(&refs.existingResources, dockerresource.KindNetwork, name, "network create name")
+			refs.addLockName(dockerresource.KindNetwork, name)
 		}
 		return nil
 	})
@@ -166,7 +168,7 @@ func serveLibpodNetworkCreateOwned(logger *slog.Logger, next http.Handler, w htt
 // labels carry this proxy's owner label. The native handler answers with
 // types.Network, whose labels key is lowercase.
 func libpodNetworkCreateResponseOwned(header http.Header, raw []byte, opts Options) (bool, error) {
-	body, err := bodycodec.Bytes(header, raw, filter.MaxResponseBodyBytes)
+	body, err := bodycodec.Bytes(header, raw, filter.ResponseBodyLimit())
 	if err != nil {
 		return false, err
 	}

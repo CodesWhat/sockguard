@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/health"
-	"github.com/codeswhat/sockguard/v2/app/internal/inbound"
-	"github.com/codeswhat/sockguard/v2/app/internal/metrics"
-	"github.com/codeswhat/sockguard/v2/app/internal/proxy"
+	"github.com/codeswhat/sockguard/v3/app/internal/health"
+	"github.com/codeswhat/sockguard/v3/app/internal/inbound"
+	"github.com/codeswhat/sockguard/v3/app/internal/metrics"
+	"github.com/codeswhat/sockguard/v3/app/internal/proxy"
 )
 
 // auditSink stands in for the audit logger: the handler "emits" its event

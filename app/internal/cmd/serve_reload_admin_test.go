@@ -6,8 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
-	"github.com/codeswhat/sockguard/v2/app/internal/reload"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/reload"
 )
 
 func adminReloadFixture(t *testing.T, initialCIDRs []string) (*reloadCoordinatorFixture, *reload.SwappableHandler, config.Config) {
@@ -17,7 +17,7 @@ func adminReloadFixture(t *testing.T, initialCIDRs []string) (*reloadCoordinator
 	initial.Admin.Listen.Address = "127.0.0.1:0"
 	initial.Clients.AllowedCIDRs = initialCIDRs
 	f := newReloadCoordinatorFixture(t, &initial)
-	adminSwappable := reload.NewSwappableHandler(buildAdminHandlerChain(&initial, newDiscardLogger(), nil, nil))
+	adminSwappable := reload.NewSwappableHandler(buildAdminHandlerChain(&initial, newDiscardLogger(), nil, nil, nil))
 	f.coordinator.setAdminSwappable(adminSwappable)
 	return f, adminSwappable, initial
 }

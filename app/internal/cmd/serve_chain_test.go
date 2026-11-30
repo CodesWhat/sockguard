@@ -21,12 +21,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
-	"github.com/codeswhat/sockguard/v2/app/internal/filter"
-	"github.com/codeswhat/sockguard/v2/app/internal/logging"
-	"github.com/codeswhat/sockguard/v2/app/internal/proxy"
-	"github.com/codeswhat/sockguard/v2/app/internal/testcert"
-	"github.com/codeswhat/sockguard/v2/app/internal/testhelp"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/proxy"
+	"github.com/codeswhat/sockguard/v3/app/internal/testcert"
+	"github.com/codeswhat/sockguard/v3/app/internal/testhelp"
+	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
 )
 
 func TestBuildServeHandlerLibpodNetworkConnectUsesProductionUpstreamAndOwnership(t *testing.T) {
@@ -565,8 +566,8 @@ func TestBuildServeHandlerExercisesClientACLVisibilityFilterAndResponseFilter(t 
 	}
 
 	hostConfig, _ := payload["HostConfig"].(map[string]any)
-	if got, _ := hostConfig["NetworkMode"].(string); got != "<redacted>" {
-		t.Fatalf("HostConfig.NetworkMode = %q, want %q", got, "<redacted>")
+	if got, _ := hostConfig["NetworkMode"].(string); got != "bridge" {
+		t.Fatalf("HostConfig.NetworkMode = %q, want %q", got, "bridge")
 	}
 	binds, _ := hostConfig["Binds"].([]any)
 	if got, _ := binds[0].(string); got != "<redacted>:/run/secrets:ro" {
@@ -585,8 +586,8 @@ func TestBuildServeHandlerExercisesClientACLVisibilityFilterAndResponseFilter(t 
 	}
 	networks, _ := networkSettings["Networks"].(map[string]any)
 	bridge, _ := networks["bridge"].(map[string]any)
-	if got, _ := bridge["NetworkID"].(string); got != "<redacted>" {
-		t.Fatalf("NetworkSettings.Networks[bridge].NetworkID = %q, want %q", got, "<redacted>")
+	if got, _ := bridge["NetworkID"].(string); got != "deadbeef" {
+		t.Fatalf("NetworkSettings.Networks[bridge].NetworkID = %q, want %q", got, "deadbeef")
 	}
 
 	mu.Lock()
@@ -892,7 +893,7 @@ func newFullProxyChainHandler(t *testing.T, socketPath string, rules []config.Ru
 	logger := testhelp.NewTeeLogger(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}), collector)
 
 	var handler http.Handler = proxy.NewWithOptions(socketPath, logger, proxy.Options{})
-	handler = proxy.HijackHandler(socketPath, logger, handler)
+	handler = proxy.HijackHandlerWithDialer(upstream.NewSingleSocket(socketPath), 10*time.Minute, logger, handler)
 	handler = filter.MiddlewareWithOptions(compiled, logger, filter.Options{})(handler)
 	handler = logging.AccessLogMiddleware(logger)(handler)
 
@@ -908,6 +909,7 @@ func compileRuleConfigsForTest(rules []config.RuleConfig) ([]*filter.CompiledRul
 			Action:  filter.Action(rule.Action),
 			Reason:  rule.Reason,
 			Index:   i,
+			Query:   rule.Match.Query,
 		}
 
 		compiledRule, err := filter.CompileRule(spec)

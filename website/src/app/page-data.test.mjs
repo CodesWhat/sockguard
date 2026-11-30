@@ -4,6 +4,8 @@ import test from "node:test";
 import { SITE_CONFIG } from "../lib/site-config.ts";
 import { roadmap } from "../lib/site-content.ts";
 import {
+  COMPETITOR_VERSIONS,
+  COMPETITOR_VERSIONS_CHECKED_AT,
   comparisonCell,
   comparisonRows,
   MATRIX_FEATURES,
@@ -47,7 +49,7 @@ test("website features live in extracted data modules", () => {
 });
 
 test("website comparison rows live in extracted data modules", () => {
-  assert.equal(comparisonRows.length, 21);
+  assert.equal(comparisonRows.length, 23);
 
   const requestBodyRow = comparisonRows.find((row) => row.feature === "Request body inspection");
   assert.ok(requestBodyRow);
@@ -98,7 +100,7 @@ test("website comparison rows live in extracted data modules", () => {
   assert.equal(comparisonRows.at(-1)?.feature, "Hot-reload + admin API");
 });
 
-test("v2.4.10 is a released milestone and the current stable version", () => {
+test("v3.0.0 is a released milestone and the current stable version", () => {
   const v245 = roadmap.find((milestone) => milestone.version === "v2.4.5");
   assert.equal(v245?.status, "released");
   assert.ok(v245.items.some((item) => item.includes("sign prefix")));
@@ -116,7 +118,7 @@ test("v2.4.10 is a released milestone and the current stable version", () => {
   assert.equal(v249?.status, "released");
   assert.ok(v249.items.some((item) => item.includes("manifest")));
   assert.ok(v249.items.some((item) => item.includes("volume rename")));
-  assert.equal(SITE_CONFIG.version, "2.4.10");
+  assert.equal(SITE_CONFIG.version, "3.0.0");
 });
 
 test("opt-in Sockguard capabilities are labelled opt-in", () => {
@@ -139,7 +141,7 @@ test("opt-in Sockguard capabilities are labelled opt-in", () => {
   // ALLOW_* vars are documented but dead in the config they ship. LinuxServer's
   // own README says the opposite for its ALLOW_* vars ("these options work
   // even when POST=0"), so only the Tecnativa cell carries the caveat.
-  const granular = comparisonRows.find((row) => row.feature === "Granular POST ops");
+  const granular = comparisonRows.find((row) => row.feature === "Granular container write ops");
   assert.ok(granular);
   assert.equal(granular.tecnativa, "Documented only (POST gate blocks them)");
   assert.equal(granular.linuxserver, "Partial (ALLOW_* vars)");
@@ -214,14 +216,97 @@ test("route pages and the compare matrix agree on Sockguard's column", () => {
   assert.equal(comparisonCell("Per-client policies", "sockguard"), "yes");
 });
 
+test("the versions-checked line is the same on the site and in the README", () => {
+  // WEB-6: the site said 2026-09-05 while README.md said 2026-10-02. The site
+  // constant is the one date the compare pages show, so the README line must
+  // carry the same date and the same competitor versions.
+  const readme = readFileSync(new URL("../../../README.md", import.meta.url), "utf8");
+  const line = readme.split("\n").find((candidate) => candidate.includes("Versions checked"));
+  assert.ok(line, "README.md must carry a Versions checked line");
+  assert.ok(
+    line.includes(`Versions checked ${COMPETITOR_VERSIONS_CHECKED_AT}:`),
+    `README date differs from COMPETITOR_VERSIONS_CHECKED_AT (${COMPETITOR_VERSIONS_CHECKED_AT})`,
+  );
+  for (const [tool, version] of Object.entries(COMPETITOR_VERSIONS)) {
+    assert.ok(line.includes(` ${version}`), `README line is missing ${tool} ${version}`);
+  }
+});
+
+test("the README comparison table carries the same rows and cells as the site", () => {
+  // The README table and comparison-rows.ts drifted twice: rows added to one
+  // surface only, and the same row labelled differently on each. The site data
+  // is the source, so the README must list every row, in order, with the same
+  // label and the same cell text. Only the presentation differs: README shows
+  // a leading Yes/No as a glyph and may link or code-format words.
+  const readme = readFileSync(new URL("../../../README.md", import.meta.url), "utf8");
+  const normalize = (cell) =>
+    cell
+      .trim()
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replaceAll("`", "")
+      .replace(/^✅/, "Yes")
+      .replace(/^❌/, "No");
+  const lines = readme.split("\n");
+  const header = lines.findIndex((line) => line.startsWith("| Feature | Tecnativa |"));
+  assert.ok(header >= 0, "README.md must carry the comparison table");
+  const readmeRows = [];
+  for (let i = header + 2; i < lines.length && lines[i].startsWith("|"); i += 1) {
+    readmeRows.push(
+      lines[i]
+        .replace(/^\|\s*|\s*\|$/g, "")
+        .split(/ \| /)
+        .map(normalize),
+    );
+  }
+  assert.deepEqual(
+    readmeRows.map((cells) => cells[0]),
+    comparisonRows.map((row) => row.feature),
+    "README rows must match comparison-rows.ts in label and order",
+  );
+  for (const [index, row] of comparisonRows.entries()) {
+    assert.deepEqual(
+      readmeRows[index],
+      [
+        row.feature,
+        row.tecnativa,
+        row.linuxserver,
+        row.wollomatic,
+        row.elevenNotes,
+        row.cetusguard,
+        row.yorvogate,
+        row.sockguard,
+      ],
+      `README row "${row.feature}" differs from comparison-rows.ts`,
+    );
+  }
+});
+
+test("each compare page names itself an alternative in its title, H1 and lead", () => {
+  const dir = new URL("../lib/comparison-route-data/", import.meta.url);
+  const routeFiles = readdirSync(dir).filter((name) => name.endsWith(".tsx"));
+  assert.equal(routeFiles.length, 6);
+  for (const name of routeFiles) {
+    const source = readFileSync(new URL(name, dir), "utf8");
+    assert.match(source, /metadataTitle: "[^"]*alternative/, `${name} title`);
+    assert.match(source, /heroTitle: "[^"]*alternative/, `${name} H1`);
+    assert.match(
+      source,
+      /heroDescription: \(\s*<p>[\s\S]*?alternative[\s\S]*?<\/p>/,
+      `${name} lead`,
+    );
+    const head = source.slice(source.indexOf("metadataTitle"), source.indexOf("migrationTitle"));
+    assert.ok(!head.includes("\u2014"), `${name} title, description or lead has an em dash`);
+  }
+});
+
 test("roadmap data is valid and matches expected milestones", () => {
   assert.ok(roadmap.length > 0, "roadmap must be non-empty");
 
-  // v2.4.10 is the latest stable release.
+  // v3.0.0 is the latest stable release.
   const releasedMilestones = roadmap.filter((m) => m.status === "released");
   assert.ok(releasedMilestones.length > 0, "must have at least one released milestone");
   const latestReleased = releasedMilestones[releasedMilestones.length - 1];
-  assert.equal(latestReleased.version, "v2.4.10", "latest released milestone must be v2.4.10");
+  assert.equal(latestReleased.version, "v3.0.0", "latest released milestone must be v3.0.0");
   assert.equal(latestReleased.status, "released");
 
   // Must retain the previous stable milestones.
@@ -296,4 +381,49 @@ test("faqItems data is valid", () => {
       "each faq item must have a non-empty answer",
     );
   }
+});
+
+test("the hero stat snapshot is dated and the hero renders that date", async () => {
+  const { PROOF_SNAPSHOT } = await import("./data/proof.ts");
+  assert.match(PROOF_SNAPSHOT.checkedAt, /^\d{4}-\d{2}-\d{2}$/u);
+  assert.ok(!Number.isNaN(Date.parse(PROOF_SNAPSHOT.checkedAt)));
+  const hero = readFileSync(new URL("../components/hero.tsx", import.meta.url), "utf8");
+  assert.match(hero, /PROOF_SNAPSHOT\.checkedAt/u);
+});
+
+test("the home title names the category", () => {
+  assert.match(SITE_CONFIG.title, /Docker socket proxy/u);
+});
+
+test("theme provider follows the system preference until a stored choice exists", () => {
+  const provider = readFileSync(
+    new URL("../components/theme-provider.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(provider, /defaultTheme="system"/u);
+  assert.match(provider, /enableSystem/u);
+  // next-themes stores the choice under its default "theme" key. An override
+  // here would silently drop returning visitors' saved choice.
+  assert.doesNotMatch(provider, /storageKey/u);
+  const layout = readFileSync(new URL("./layout.tsx", import.meta.url), "utf8");
+  assert.match(layout, /suppressHydrationWarning/u);
+});
+
+test("the codeswhat.com backlink is in the site footers, the README and the hero install CTA", () => {
+  const LINE = "small, sharp tools from one developer and a lot of agents";
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+  for (const path of ["../components/footer.tsx", "../../../docs/src/components/footer.tsx"]) {
+    const source = read(path);
+    assert.ok(
+      source.includes('"https://codeswhat.com"'),
+      `${path} must define the codeswhat.com URL`,
+    );
+    assert.ok(source.includes("href={CODESWHAT_SITE}"), `${path} must link CODESWHAT_SITE`);
+    assert.ok(source.includes(LINE), `${path} must carry the backlink text`);
+  }
+  assert.ok(read("../../../README.md").includes(`[${LINE}](https://codeswhat.com)`));
+
+  // The hero install CTA targets the get-started section, which must exist.
+  assert.ok(read("../components/hero.tsx").includes('href="#get-started"'));
+  assert.ok(read("./page.tsx").includes('id="get-started"'));
 });

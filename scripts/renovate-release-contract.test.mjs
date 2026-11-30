@@ -84,7 +84,7 @@ describe("Renovate release branch contract", () => {
   it("targets exactly the active integration branch", () => {
     const config = renovateConfig();
 
-    assert.deepEqual(config.baseBranchPatterns, ["dev/v2.4"]);
+    assert.deepEqual(config.baseBranchPatterns, ["dev/v3.0"]);
     assert.equal(config.baseBranches, undefined);
   });
 
@@ -140,6 +140,15 @@ function runResolver(baseBranchPatterns, defaultBranch = "main") {
     env: { ...process.env, DEFAULT_BRANCH: defaultBranch },
   });
 }
+
+describe("Renovate concurrency limits", () => {
+  it("caps open PRs and branches so Renovate cannot flood the runner pool", () => {
+    const config = renovateConfig();
+    assert.ok(Number.isInteger(config.prConcurrentLimit) && config.prConcurrentLimit > 0);
+    assert.ok(Number.isInteger(config.branchConcurrentLimit) && config.branchConcurrentLimit > 0);
+    assert.ok(config.branchConcurrentLimit >= config.prConcurrentLimit);
+  });
+});
 
 describe("active development branch resolution", () => {
   it("resolves the repository's own configured branch", () => {

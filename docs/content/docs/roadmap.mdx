@@ -3,9 +3,11 @@ title: Roadmap
 description: Sockguard's shipped v1.7, v2.0, v2.1, v2.2, v2.3, and v2.4 work and later direction.
 ---
 
-Sockguard v2.4 is the current stable feature line, with v2.4.10 the latest
-release. Host mount sources now require exact grants. See the
-[host path grant requirements](/security#host-path-grants) before upgrading.
+Sockguard v3.0 is the current stable feature line, with v3.0.0 the latest
+release. It removes the insecure endpoint TLS settings deprecated in v2.1 and
+moves the Go module to `/v3`. See the
+[v3 migration guide](/migration#from-sockguard-v2-to-v3) before upgrading. The
+v2.4 line keeps receiving security fixes until v3.1 ships.
 
 The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
 release under the MIT license; 2.2.x and earlier remain Apache-2.0. v2.3.1 is a
@@ -157,6 +159,31 @@ from source and a client-only request capture, not a live-daemon reproduction.
 | Proxy hardening | Socket cleanup is inode-owned, method-aware resource routing covers keyword names, generated response errors clear stale representation headers, inspected bodies retain deadlines through logging and metrics, and request metric labels have finite cardinality |
 | Release surfaces | README, docs, website, Helm metadata, verification assets, and migration guidance agree on v2.0.0; release blobs use sigstore bundles only and published metadata is read back before the release succeeds |
 
+## Shipped in v2.4.10
+
+- Host mount sources now require exact grants for container, volume, pod, service and plugin requests. Stored Swarm service mounts are checked again on rollback, and upstream policy lookups stay on the daemon that forwards the request. Review existing host-backed resources after upgrading.
+
+## Shipped in v2.4.9
+
+- Owner isolation refuses the libpod manifest list writes (`POST /libpod/manifests/create`, and `POST`, `PUT` and `DELETE /libpod/manifests/{name}` with `/add`, `/push` and `/registry/{destination}`) and `POST /libpod/volumes/{name}/rename` (Podman 6.2). They had no owner check.
+
+## Shipped in v2.4.8
+
+v2.4.8 backports security fixes and a Buildx fix to the v2.4 line.
+
+- A reloaded `clients.allowed_cidrs` now applies to the dedicated admin listener.
+- Container create refuses the `writable-cgroups` security option, and inline seccomp profiles are gated under `deny_unconfined_seccomp`.
+- Service create and update resolve host-network targets by ID, prefix or name, and refuse Go template expressions (`{{`) in bind sources and volume driver options.
+- Container create refuses top-level `HostConfig` and `Resources` fields, `HostConfig.Links`, and runtime annotations unless `allow_runtime_annotations` is set.
+- Network connect and disconnect match the whole name. Builds are refused under `ownership.owner`, and owner checks cover `swarm/leave`, `swarm/unlockkey`, `Type: image` mounts, `TaskTemplate.Networks` and volume create.
+- Shutdown waits for hijacked exec and attach handlers before closing the audit sinks.
+- A mediated Buildx build no longer fails at random with "this ref does not belong to an admitted Solve".
+
+## Shipped in v2.4.7
+
+- OpenTelemetry 1.47.0 fixes the attribute value length limit bypass in GHSA-q7gw-24fr-5p69 / CVE-2026-128085. The affected tracing path has not been demonstrated in Sockguard.
+- Go 1.27.4 fixes GO-2026-6859 / CVE-2026-97054, a net/http header race that can crash an HTTP/1 server.
+
 ## Shipped in v2.4.6
 
 The application and Docker client compatibility modules use
@@ -217,14 +244,53 @@ attestations and filesystem-loaded nested BuildOps remain denied. The Docker
 integration suite exercises the supported workflow with provenance disabled.
 See [Security](/security#standard-buildx-dockerfile-builds).
 
-## v3 compatibility boundary
+## Shipped in v3.0.0
 
-v3.0.0 is the promised removal point for the insecure endpoint TLS setting and
-unverified `DOCKER_TLS` fallback deprecated in v2.1. No date or broader feature
-milestone is scheduled. The [deprecation ledger](/deprecations) owns the exact
-contracts and implementation checklist. The opaque BuildKit acknowledgment's
-future-major removal version remains undecided. Current v2 lines retain these
-settings.
+v3.0.0 promotes [v3.0.0-rc.11](https://github.com/CodesWhat/sockguard/releases/tag/v3.0.0-rc.11)
+unchanged in behavior, after candidate validation: conformance against the published
+image, TLS/security checks and a four-hour exact-source soak. It carries the combined
+compatibility/hardening work and the v2.4.5 through v2.4.10 security fixes. The insecure endpoint
+TLS setting and unverified `DOCKER_TLS` fallback deprecated in v2.1 are rejected.
+The [deprecation ledger](/deprecations) owns the exact contracts. All v2 lines
+retain those settings; the opaque BuildKit acknowledgment's removal version
+remains undecided.
+
+The module, imports, generated BuildKit descriptor options and release linker
+flags use `github.com/codeswhat/sockguard/v3`. The tag guard checks the module
+major; reproduction derives its linker package from the requested source.
+Release routing targets `dev/v3.0`. See
+[migration](/migration#from-sockguard-v2-to-v3) for image and Go installation
+commands and TLS configuration changes.
+
+The release includes the completed hardening work, the v2.4.5 through v2.4.10
+security fixes and Go 1.27.4. It includes owner-scoped Podman build refusals and
+complete build-argument history redaction. The v2.4 line stays supported for
+security fixes until v3.1 ships, through maintenance releases. The v2.3 and v2.4
+validation clocks don't cover v3.
+
+## v3.1 development validation
+
+The [November 6 mutation run](https://github.com/CodesWhat/sockguard/actions/runs/42288257125)
+completed all 43 packages at the source tree merged as `7dbc523f`. Its test
+efficacy was 97.9821%, above the unchanged 97.8% target: 6,361 killed and 131
+surviving mutants. The report also records 2,219 uncovered mutants and 62
+timeouts; timeouts are separate from kills. This is development-branch evidence,
+not a published v3.1 release or a statement-coverage score.
+
+## v3.2 development (unreleased)
+
+None of this is in a published release. It is merged on the v3.2 development line.
+
+| Track | What landed |
+| --- | --- |
+| Client presets | Dozzle, Dozzle with actions, Dozzle with shell, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockge, Komodo, Komodo with deploy, Jenkins and Woodpecker. |
+| GPU and CDI grants | Exact device grants with `device_ids`, `count`, `max_count` and `options`. |
+| Mutations | `mutations.rules[].remap_bind_source`. |
+| Exec | `exec.allowed_users`. |
+| Health and systemd | `health.watchdog.exit_after` and `sd_notify`. |
+| CLI | `sockguard tls bootstrap`, `sockguard match --profile/--source-ip/--body-file`, and `sockguard policy suggest --from`. |
+| Rootless Podman | The Quadlet kit with a Traefik example. |
+| Distribution | Homebrew cask retired. macOS binaries stay in the release archives. |
 
 ## Twelve-month direction
 
@@ -305,22 +371,3 @@ until the corresponding published images pass the real-daemon conformance
 matrix. New write transports stay denied when Sockguard cannot inspect them or
 require a narrowly named operator acknowledgement that makes the limitation
 visible.
-
-## Shipped in v2.4.7
-
-- OpenTelemetry 1.47.0 fixes the attribute value length limit bypass in GHSA-q7gw-24fr-5p69 / CVE-2026-128085. The affected tracing path has not been demonstrated in Sockguard.
-- Go 1.27.4 fixes GO-2026-6859 / CVE-2026-97054, a net/http header race that can crash an HTTP/1 server.
-
-## Shipped in v2.4.8
-
-- Security backports from the v2.5 work: reloaded `clients.allowed_cidrs` now reach the admin listener, container create refuses `writable-cgroups`, inline seccomp profiles and top-level `HostConfig` fields, service create and update resolve host-network targets and refuse SwarmKit templates, and owner isolation covers more network, container, swarm, volume and build routes.
-- Audit and access log sinks recover from a transient write error, and shutdown waits for hijacked exec and attach sessions before closing them.
-- A mediated Buildx build no longer fails at random with an unadmitted Solve ref.
-
-## Shipped in v2.4.9
-
-- Owner isolation now refuses the libpod manifest list writes and Podman 6.2's volume rename route. They had no owner check, so a tenant could change or delete another owner's manifest list, or rename its volume onto any name.
-
-## Shipped in v2.4.10
-
-- Require exact host mount source grants for new requests and document how to audit existing host-backed resources.

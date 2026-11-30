@@ -16,11 +16,11 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/buildkitproto/control"
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
-	"github.com/codeswhat/sockguard/v2/app/internal/h2conn"
-	"github.com/codeswhat/sockguard/v2/app/internal/testhelp"
-	"github.com/codeswhat/sockguard/v2/app/internal/upstream"
+	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproto/control"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/h2conn"
+	"github.com/codeswhat/sockguard/v3/app/internal/testhelp"
+	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
 )
 
 // bufferedH2Conn replays bytes a bufio.Reader already pulled off the wire
@@ -63,7 +63,7 @@ func startBuildkitDaemonStub(t *testing.T, calls *atomic.Int32) string {
 				if _, err := conn.Write([]byte("HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n\r\n")); err != nil {
 					return
 				}
-				h2conn.Serve(context.Background(), conn, h2conn.ServerConfig{Handler: handler})
+				_ = h2conn.Serve(context.Background(), conn, h2conn.ServerConfig{Handler: handler})
 			}()
 		}
 	}()

@@ -9,9 +9,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
-	"github.com/codeswhat/sockguard/v2/app/internal/filter"
-	"github.com/codeswhat/sockguard/v2/app/internal/upstream"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
 )
 
 // warnLabelACLOnce must fire only when container-label ACLs are enabled, and
@@ -449,7 +449,7 @@ func TestWithFilterWarnsReadExfiltration(t *testing.T) {
 		{Match: config.MatchConfig{Method: "GET", Path: "/containers/**"}, Action: "allow"},
 	}
 	cfg.Clients.Profiles = []config.ClientProfileConfig{{Name: "broad-reader", Rules: cfg.Rules}}
-	withFilter(&cfg, nil, logger, rules, map[string]filter.Policy{"broad-reader": {Rules: rules}}, "docker")
+	withFilter(&cfg, nil, logger, rules, map[string]filter.Policy{"broad-reader": {Rules: rules}}, "docker", nil, false)
 
 	if got := strings.Count(buf.String(), "insecure_allow_read_exfiltration is enabled"); got != 1 {
 		t.Fatalf("chain build warning count = %d, want 1; log: %q", got, buf.String())
@@ -468,7 +468,7 @@ func TestWithFilterWarnsReadExfiltration(t *testing.T) {
 	buf.Reset()
 	readExfiltrationWarnOnce = sync.Once{}
 	clean := config.Defaults()
-	withFilter(&clean, nil, logger, rules, map[string]filter.Policy{"broad-reader": {Rules: rules}}, "docker")
+	withFilter(&clean, nil, logger, rules, map[string]filter.Policy{"broad-reader": {Rules: rules}}, "docker", nil, false)
 	if strings.Contains(buf.String(), "insecure_allow_read_exfiltration is enabled") {
 		t.Fatalf("chain build without the acknowledgment logged: %q", buf.String())
 	}
@@ -523,7 +523,6 @@ func TestWarnInsecureUpstreamSpecs(t *testing.T) {
 		want string // substring expected in the log, "" means no log
 	}{
 		{name: "plain tcp", spec: upstream.EndpointSpec{Address: "tcp://daemon:2375", InsecureAllowPlainTCP: true}, want: "plaintext TCP"},
-		{name: "skip verify", spec: upstream.EndpointSpec{Address: "tcp://daemon:2376", InsecureSkipTLSVerify: true}, want: "skips TLS certificate verification"},
 		{name: "secure", spec: upstream.EndpointSpec{Address: "tcp://daemon:2376", CertFile: "c", KeyFile: "k"}, want: ""},
 		{name: "unix socket", spec: upstream.EndpointSpec{Address: "/var/run/docker.sock"}, want: ""},
 	}

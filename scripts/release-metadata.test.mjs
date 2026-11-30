@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 import { SITE_CONFIG } from "../website/src/lib/site-config.ts";
@@ -39,6 +39,23 @@ test("release-facing metadata agrees on the current stable version", () => {
   );
 });
 
+test("example compose files pin the current stable image", () => {
+  const root = new URL("../examples/compose/", import.meta.url);
+  const files = readdirSync(root, { recursive: true })
+    .filter((name) => /\.ya?ml$/u.test(name))
+    .map((name) => `examples/compose/${name}`);
+  const pins = [];
+  for (const file of files) {
+    for (const match of read(file).matchAll(/codeswhat\/sockguard:(\d+\.\d+\.\d+)(?![\w.-])/gu)) {
+      pins.push({ file, version: match[1] });
+    }
+  }
+  assert.ok(pins.length > 0, "expected at least one pinned sockguard image in examples/compose");
+  for (const { file, version } of pins) {
+    assert.equal(version, stableVersion, `${file} pins sockguard ${version}, not ${stableVersion}`);
+  }
+});
+
 test("the current stable version is the roadmap HEAD", () => {
   const milestone = roadmap.find(({ version }) => version === stableTag);
   assert.ok(milestone, `roadmap must include ${stableTag}`);
@@ -50,6 +67,22 @@ test("the current stable version is the roadmap HEAD", () => {
     stableTag,
     `${stableTag} must be the latest released milestone`,
   );
+});
+
+test("candidate migration examples select the same image and Go release", () => {
+  const migration = read("docs/content/docs/migration.mdx");
+  const image = migration.match(/Select `ghcr\.io\/codeswhat\/sockguard:(\d+\.\d+\.\d+-rc\.\d+)`/u);
+  const go = migration.match(
+    /go install github\.com\/codeswhat\/sockguard\/v\d+\/app\/cmd\/sockguard@v(\d+\.\d+\.\d+-rc\.\d+)/u,
+  );
+
+  if (!image && !go) return;
+
+  assert.ok(image && go, "candidate installation needs both image and Go examples");
+  assert.equal(image[1], go[1], "Docker and Go users must select the same candidate");
+  const current = migration.match(/The current candidate, \[v(\d+\.\d+\.\d+-rc\.\d+)\]/u);
+  assert.ok(current, "candidate examples need a declared current candidate");
+  assert.equal(image[1], current[1]);
 });
 
 test("README workflow badges reference existing workflow files", () => {

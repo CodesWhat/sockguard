@@ -488,7 +488,7 @@ export const roadmap: Milestone[] = [
     status: "released",
     items: [
       "A numeric user with a sign prefix such as +0 is now treated as root on Docker and Podman",
-      "request_body.exec.allow_root_user: false and require_non_root_user can no longer be bypassed to run as UID 0",
+      "request_body.exec.allow_root_user: false and require_non_root_user reject signed and padded numeric UID 0 forms; named users are resolved by the daemon against the image and may still map to UID 0",
     ],
   },
   {
@@ -538,6 +538,19 @@ export const roadmap: Milestone[] = [
     items: [
       "Requires an exact grant for each host mount source",
       "Adds upgrade guidance for host-backed resources",
+    ],
+  },
+  {
+    version: "v3.0.0",
+    title: "Verified TLS and Security Hardening",
+    emoji: "🔐",
+    status: "released",
+    items: [
+      "Promotes v3.0.0-rc.11 unchanged in behavior. Includes the combined compatibility/hardening work, v2.4.5 through v2.4.10 security fixes and Go 1.27.4",
+      "Rejects the deprecated endpoint skip-verification setting and unverified Docker TLS fallback; configure the daemon CA and verified TLS",
+      "Go imports, generated descriptors and release builds use /v3; 2.4.x keeps receiving security fixes until v3.1 ships",
+      "Owner-scoped Podman builds are refused and build-argument history entries are fully redacted when environment redaction is enabled",
+      "Opaque BuildKit acknowledgment removal remains undecided",
     ],
   },
 ];

@@ -33,48 +33,6 @@ func TestContainerCreateRequiresAnExactHostMountGrant(t *testing.T) {
 	}
 }
 
-func TestLibpodInheritedMountGrants(t *testing.T) {
-	for _, route := range []string{"/libpod/containers/create", "/libpod/pods/create"} {
-		t.Run(route, func(t *testing.T) {
-			allow, err := CompileRule(Rule{Methods: []string{http.MethodPost}, Pattern: route, Action: ActionAllow})
-			if err != nil {
-				t.Fatal(err)
-			}
-			options := Options{PolicyConfig: PolicyConfig{
-				DenyResponseVerbosity: DenyResponseVerbosityVerbose,
-				LibpodContainerCreate: LibpodContainerCreateOptions{
-					AllowedBindMounts: []string{"/srv/project"},
-					AllowSystemdMode:  true,
-				},
-			}}
-			handler := MiddlewareWithOptions([]*CompiledRule{allow}, testLogger(), options)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusNoContent)
-			}))
-			for _, test := range []struct {
-				name   string
-				body   string
-				status int
-			}{
-				{"configured mount", `{"mounts":[{"Type":"bind","Source":"/srv/project","Destination":"/project"}]}`, http.StatusNoContent},
-				{"unlisted mount", `{"mounts":[{"Type":"bind","Source":"/srv/project/logs","Destination":"/logs"}]}`, http.StatusForbidden},
-				{"unlisted overlay", `{"overlay_volumes":[{"source":"/srv/project/logs","destination":"/logs"}]}`, http.StatusForbidden},
-				{"ordinary volume", `{"volumes":[{"Name":"cache","Dest":"/cache"}]}`, http.StatusNoContent},
-				{"configured inline source", `{"volumes":[{"Name":"cache","Dest":"/cache","Options":["volume-opt=type=none","volume-opt=o=bind","volume-opt=device=/srv/project"]}]}`, http.StatusNoContent},
-				{"unlisted inline source", `{"volumes":[{"Name":"cache","Dest":"/cache","Options":["volume-opt=type=none","volume-opt=o=bind","volume-opt=device=/srv/project/cache"]}]}`, http.StatusForbidden},
-			} {
-				t.Run(test.name, func(t *testing.T) {
-					req := httptest.NewRequest(http.MethodPost, route, strings.NewReader(test.body))
-					rec := httptest.NewRecorder()
-					handler.ServeHTTP(rec, req)
-					if rec.Code != test.status {
-						t.Fatalf("status = %d, want %d: %s", rec.Code, test.status, rec.Body)
-					}
-				})
-			}
-		})
-	}
-}
-
 func TestPluginMountSettingRequiresAnExplicitField(t *testing.T) {
 	policy := newPluginPolicy(PluginOptions{
 		AllowedBindMounts:     []string{"/srv/project"},
@@ -137,6 +95,7 @@ func TestHostPathGrantAtRequestBoundary(t *testing.T) {
 	opts := Options{PolicyConfig: PolicyConfig{
 		ContainerCreate:       container,
 		LibpodContainerCreate: libpod,
+		LibpodPodCreate:       LibpodPodCreateOptions{Container: libpod},
 		Volume:                VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: grants},
 		LibpodVolume:          VolumeOptions{AllowDriverOpts: true, AllowedBindMounts: grants},
 		Service:               ServiceOptions{AllowOfficial: true, AllowedBindMounts: grants},

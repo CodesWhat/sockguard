@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
-	"github.com/codeswhat/sockguard/v2/app/internal/upstream"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
 )
 
 func TestServeKeepsPolicyLookupAndForwardingOnSameEndpoint(t *testing.T) {
@@ -24,7 +24,6 @@ func TestServeKeepsPolicyLookupAndForwardingOnSameEndpoint(t *testing.T) {
 	})
 	t.Run("Swarm rollback", func(t *testing.T) {
 		cfg := config.Defaults()
-		cfg.RequestBody.Service.AllowHostNetwork = true
 		checkServeUpstreamAffinity(t, cfg, http.MethodPost, "/services/example",
 			"/services/example/update?version=1&rollback=previous", "{}",
 			`{"ID":"example","Version":{"Index":1},"PreviousSpec":{"TaskTemplate":{"ContainerSpec":{"Image":"alpine"}}}}`)

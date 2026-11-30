@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/apipath"
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
 )
 
 const serviceChainHostNetworkID = "9f1c5b7d2a0e4c3b8d6a1f2e3c4b5a69aa00112233445566778899aabbccddee"

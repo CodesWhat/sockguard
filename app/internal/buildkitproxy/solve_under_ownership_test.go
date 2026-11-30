@@ -3,7 +3,7 @@ package buildkitproxy
 import (
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/buildkitproto/control"
+	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproto/control"
 )
 
 // TestEvaluateSolveRefusesEverySolveUnderOwnership pins the interim refusal:

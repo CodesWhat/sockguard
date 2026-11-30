@@ -2,11 +2,12 @@
 
 ## Supported Versions
 
-Security fixes ship on the latest supported patch of each line marked below. The current stable line is cut from `main`; an older supported line uses its matching `maintenance/X.Y.x` branch. After v3 ships, 2.4.x remains supported until v3.1 ships. 2.2.x reached end of life with the 2.3.2 release, and 2.3.x with the 2.4.0 release.
+Security fixes ship on the latest supported patch of each line marked below. The current stable line is cut from `main`; an older supported line uses its matching `maintenance/X.Y.x` branch. 2.4.x remains supported until v3.1 ships. 2.2.x reached end of life with the 2.3.2 release, and 2.3.x with the 2.4.0 release.
 
 | Version           | Supported          |
 | ----------------- | ------------------ |
-| 2.4.x (latest)    | :white_check_mark: |
+| 3.0.x (latest)    | :white_check_mark: |
+| 2.4.x             | :white_check_mark: |
 | 2.3.x             | :x:                |
 | 2.2.x             | :x:                |
 | 2.1.x             | :x:                |
@@ -40,7 +41,7 @@ release notes unless you prefer to stay anonymous.
 
 ## Scope
 
-**In scope**
+### In scope
 
 - The Go proxy at `app/` — filter engine, ownership middleware, client
   ACLs, hijack/upgrade handling, access log, `/health` endpoint, config
@@ -50,7 +51,7 @@ release notes unless you prefer to stay anonymous.
 - Any compiled binary distributed via a GitHub release tagged
   `v0.x.x` or `v1.x.x` or later.
 
-**Out of scope**
+### Out of scope
 
 - The marketing website under `website/` and anything served from
   `getsockguard.com`. Report bugs here via a regular GitHub issue.

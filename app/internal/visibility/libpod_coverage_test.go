@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerfilters"
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerresource"
-	"github.com/codeswhat/sockguard/v2/app/internal/filter"
-	"github.com/codeswhat/sockguard/v2/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerfilters"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
 // libpod_coverage_test.go closes the three libpod visibility gaps found by
@@ -1020,6 +1020,8 @@ var wantVisibilityUnscopeableReasonCodes = map[string]string{
 	filter.LibpodArtifactJSONPath:    "visibility_libpod_artifact_json_unscopeable",
 	filter.LibpodArtifactExtractPath: "visibility_libpod_artifact_extract_unscopeable",
 	filter.LibpodGenerateSystemdPath: "visibility_libpod_generate_systemd_unscopeable",
+	filter.LibpodGenerateKubePath:    "visibility_libpod_generate_kube_unscopeable",
+	filter.LibpodKubeGeneratePath:    "visibility_libpod_kube_generate_unscopeable",
 	filter.LibpodShowMountedPath:     "visibility_libpod_show_mounted_unscopeable",
 	filter.LibpodContainerStatsPath:  "visibility_libpod_container_stats_unscopeable",
 	filter.LibpodPodStatsPath:        "visibility_libpod_pod_stats_unscopeable",

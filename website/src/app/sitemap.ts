@@ -7,7 +7,6 @@ export const dynamic = "force-static";
 export default function sitemap(): MetadataRoute.Sitemap {
   const comparePages = getComparisonRouteSlugs().map((slug) => ({
     url: `${BASE_URL}/compare/${slug}`,
-    lastModified: new Date(),
     changeFrequency: "monthly" as const,
     priority: 0.8,
   }));
@@ -15,20 +14,17 @@ export default function sitemap(): MetadataRoute.Sitemap {
   return [
     {
       url: BASE_URL,
-      lastModified: new Date(),
       changeFrequency: "weekly" as const,
       priority: 1,
     },
     {
       url: `${BASE_URL}/compare`,
-      lastModified: new Date(),
       changeFrequency: "monthly" as const,
       priority: 0.9,
     },
     ...comparePages,
     {
       url: `${BASE_URL}/docs`,
-      lastModified: new Date(),
       changeFrequency: "weekly" as const,
       priority: 0.7,
     },
@@ -40,9 +36,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
       "configuration",
       "frontend-runner",
       "multi-host",
+      "swarm",
       "presets",
       "podman",
+      "rootless-quadlet",
       "cis-docker-benchmark",
+      "compliance-report",
       "observability",
       "admin",
       "migration",
@@ -52,7 +51,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
       "verification",
     ].map((slug) => ({
       url: `${BASE_URL}/docs/${slug}`,
-      lastModified: new Date(),
       changeFrequency: "weekly" as const,
       priority: 0.7,
     })),

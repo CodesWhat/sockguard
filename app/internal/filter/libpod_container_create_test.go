@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/imagetrust"
+	"github.com/codeswhat/sockguard/v3/app/internal/imagetrust"
 )
 
 // libpod_container_create_test.go tests the POST /libpod/containers/create
@@ -77,9 +77,9 @@ func inspectorDenyReason(t *testing.T, reason string, err error) string {
 	return reason
 }
 
-func TestNewLibpodContainerCreatePolicyKeepsOnlyDistinctCanonicalMountGrants(t *testing.T) {
+func TestNewLibpodContainerCreatePolicyKeepsExactAllowedBindMounts(t *testing.T) {
 	policy := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{
-		AllowedBindMounts: []string{"", "relative", "/safe", "/safe", "/safe/", "/safe/../safe", "/other/../allowed"},
+		AllowedBindMounts: []string{"", "relative", "/safe", "/safe/", "/safe/../safe", "/other/../allowed"},
 	})
 	want := []string{"/safe"}
 	if len(policy.allowedBindMounts) != len(want) {
@@ -264,7 +264,10 @@ func TestLibpodContainerCreateBindMountGate(t *testing.T) {
 		t.Fatal("want deny: bind source not allowlisted")
 	}
 
-	allow := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowedBindMounts: []string{"/tmp/bindsrc"}, AllowSystemdMode: true})
+	// The fixture's tmpfs mount carries no options, which the tmpfs gate
+	// refuses on its own; allow_tmpfs_privileged_options keeps this test on
+	// the bind source.
+	allow := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowedBindMounts: []string{"/tmp/bindsrc"}, AllowSystemdMode: true, AllowTmpfsPrivilegedOptions: true})
 	if reason := inspectLibpod(t, allow, body); reason != "" {
 		t.Fatalf("want allow: bind source allowlisted, got deny %q", reason)
 	}
@@ -741,6 +744,7 @@ func TestLibpodImageTrustEnforceDeniesOnVerifierError(t *testing.T) {
 		allowSystemdMode:      true,
 		allowCustomIDMappings: true,
 		imageTrustVerifier:    mv,
+		imageTrustRegistry:    allowAllRegistryPolicy(),
 		imageFetcher:          oneCandidateFetcher(),
 		imageTrustCfg:         imagetrust.Config{Mode: imagetrust.ModeEnforce},
 	}
@@ -767,6 +771,7 @@ func TestLibpodImageTrustEmptyImageDeniedWhenConfigured(t *testing.T) {
 		allowSystemdMode:      true,
 		allowCustomIDMappings: true,
 		imageTrustVerifier:    mv,
+		imageTrustRegistry:    allowAllRegistryPolicy(),
 		imageFetcher:          oneCandidateFetcher(),
 		imageTrustCfg:         imagetrust.Config{Mode: imagetrust.ModeEnforce},
 	}
@@ -793,6 +798,7 @@ func TestLibpodImageTrustEnforcePinsVerifiedDigest(t *testing.T) {
 		allowSystemdMode:      true,
 		allowCustomIDMappings: true,
 		imageTrustVerifier:    &mockImageVerifier{},
+		imageTrustRegistry:    allowAllRegistryPolicy(),
 		imageFetcher:          &mockSignatureFetcher{candidates: []imagetrust.Candidate{{DigestHex: "00", ImageDigest: digest}}},
 		imageTrustCfg:         imagetrust.Config{Mode: imagetrust.ModeEnforce},
 	}
@@ -857,8 +863,8 @@ func TestLibpodContainerCreateHostPathGatesLeaveFixturesAllowed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read fixture dir: %v", err)
 	}
-	policy := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{})
-	withFixtureBind := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowedBindMounts: []string{"/tmp/bindsrc"}})
+	policy := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowTmpfsPrivilegedOptions: true})
+	anyPath := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowedBindMounts: []string{"/tmp/bindsrc"}, AllowTmpfsPrivilegedOptions: true})
 	wantRefused := map[string]string{
 		"log_path.json":               "libpod container create denied: setting log_configuration.path is not allowed (set allow_log_path: true)",
 		"health_log_destination.json": `libpod container create denied: setting healthLogDestination to a host directory is not allowed (set allow_log_path: true, or use "local" or "events_logger")`,
@@ -877,7 +883,12 @@ func TestLibpodContainerCreateHostPathGatesLeaveFixturesAllowed(t *testing.T) {
 			if reason := policy.denyHostPathReason(req); reason != wantRefused[entry.Name()] {
 				t.Fatalf("fixture %s: host-path gates gave %q, want %q", entry.Name(), reason, wantRefused[entry.Name()])
 			}
-			if reason := withFixtureBind.denyBindMountReason(req.Mounts); reason != "" {
+			// The bind-source gate refuses a source that isn't an absolute
+			// path. With every path allowlisted that's the only way it can
+			// refuse, so a fixture failing here would mean podman-remote sent
+			// a relative bind source, or that a tmpfs mount's "tmpfs" source
+			// was read as a path.
+			if reason := anyPath.denyBindMountReason(req.Mounts); reason != "" {
 				t.Fatalf("fixture %s newly refused by the bind-source gate: %q", entry.Name(), reason)
 			}
 		})
@@ -1348,11 +1359,11 @@ func TestLibpodContainerCreateOverlayAndBindSourceGates(t *testing.T) {
 		// others name a filesystem, and their source isn't a path at all.
 		{
 			name:   "tmpfs mount with its usual source",
-			fields: `"image":"a","mounts":[{"type":"tmpfs","source":"tmpfs","destination":"/tmp/x"}]`,
+			fields: `"image":"a","mounts":[{"type":"tmpfs","source":"tmpfs","destination":"/tmp/x","options":["noexec","nosuid","nodev"]}]`,
 		},
 		{
 			name:   "tmpfs mount with no source",
-			fields: `"image":"a","mounts":[{"type":"tmpfs","destination":"/tmp/x","options":["size=64m"]}]`,
+			fields: `"image":"a","mounts":[{"type":"tmpfs","destination":"/tmp/x","options":["size=64m","noexec","nosuid","nodev"]}]`,
 		},
 		{
 			name:   "ramfs mount",
@@ -1416,6 +1427,10 @@ func FuzzLibpodContainerCreate(f *testing.F) {
 	f.Add([]byte(`{"netns":{"nsmode":"container","value":""}}`))
 	f.Add([]byte(`{"pod":"p","devices":[],"host_device_list":[{"path":"/dev/sda"}],"devices_from":["x"]}`))
 	f.Add([]byte(`{"resource_limits":{"devices":[{"allow":true,"type":"a","major":-1,"access":"rwm"}]}}`))
+	f.Add([]byte(`{"unified":{"memory.max":"max"},"env_host":true,"r_limits":[{"type":"RLIMIT_NOFILE","soft":1,"hard":2}],"pod":"p","dependencyContainers":["c"]}`))
+	f.Add([]byte(`{"pod":"p","netns":{"nsmode":"container","value":"c"}}`))
+	f.Add([]byte(`{"Unified":null,"ENV_HOST":false}`))
+	f.Add([]byte(`{"unified":{"a":1}}`))
 
 	policy := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{
 		AllowedBindMounts: []string{"/tmp"},
@@ -1429,4 +1444,23 @@ func FuzzLibpodContainerCreate(f *testing.F) {
 			_ = req.Body.Close()
 		}
 	})
+}
+
+func TestLibpodImageMountDenialExplainsActivePolicy(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		images []string
+		want   string
+	}{
+		{"unrestricted images", nil, `libpod container create denied: mount type "image" is not supported; use a constrained bind or overlay_volumes mount`},
+		{"allowlisted images", []string{"docker.io/library/alpine:3"}, "libpod container create denied: image mounts are not supported with allowed_images"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			policy := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowedImages: tt.images})
+			body := []byte(`{"image":"docker.io/library/alpine:3","systemd":"false","mounts":[{"type":"image","source":"other","destination":"/image"}]}`)
+			if got := inspectLibpod(t, policy, body); got != tt.want {
+				t.Fatalf("denial=%q, want %q", got, tt.want)
+			}
+		})
+	}
 }

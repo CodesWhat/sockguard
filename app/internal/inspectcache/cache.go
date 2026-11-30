@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/upstream"
+	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
 )
 
 // DefaultTTL and DefaultMaxSize match the small, burst-flattening cache

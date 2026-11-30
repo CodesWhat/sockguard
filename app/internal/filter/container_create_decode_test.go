@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/imagetrust"
+	"github.com/codeswhat/sockguard/v3/app/internal/imagetrust"
 	"github.com/sigstore/sigstore-go/pkg/verify"
 )
 
@@ -428,6 +428,7 @@ func imageTrustEnforcePolicy() containerCreatePolicy {
 	policy := newContainerCreatePolicy(ContainerCreateOptions{})
 	policy.imageTrustVerifier = refImageVerifier{}
 	policy.imageFetcher = oneCandidateFetcher()
+	policy.imageTrustRegistry = allowAllRegistryPolicy()
 	policy.imageTrustCfg = imagetrust.Config{Mode: imagetrust.ModeEnforce}
 	return policy
 }
@@ -721,14 +722,14 @@ func TestContainerCreateDecodedFieldsAreTheInspectedFields(t *testing.T) {
 		{
 			field:  "HostConfig.MaskedPaths",
 			policy: newContainerCreatePolicy(ContainerCreateOptions{DenyUnconfinedSystemPaths: true}),
-			deny:   `{"HostConfig":{"MaskedPaths":[]}}`,
-			allow:  `{"HostConfig":{"MaskedPaths":["/proc/kcore"]}}`,
+			deny:   `{"HostConfig":{"MaskedPaths":["/proc/kcore"]}}`,
+			allow:  `{"HostConfig":{"MaskedPaths":null}}`,
 		},
 		{
 			field:  "HostConfig.ReadonlyPaths",
 			policy: newContainerCreatePolicy(ContainerCreateOptions{DenyUnconfinedSystemPaths: true}),
-			deny:   `{"HostConfig":{"ReadonlyPaths":[]}}`,
-			allow:  `{"HostConfig":{"ReadonlyPaths":["/proc/sys"]}}`,
+			deny:   `{"HostConfig":{"ReadonlyPaths":["/proc/sys"]}}`,
+			allow:  `{"HostConfig":{"ReadonlyPaths":null}}`,
 		},
 	}
 

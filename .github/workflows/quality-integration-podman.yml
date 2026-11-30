@@ -73,7 +73,7 @@ jobs:
       SOCKGUARD_TEST_PODMAN_SOCKET: /tmp/sockguard-podman-major/podman.sock
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: audit
 
@@ -131,18 +131,26 @@ jobs:
           ' artifacts/podman/version.json
 
       - name: Pre-pull busybox sentinel image
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           ref=$(sed -nE 's/^[[:space:]]*const[[:space:]]+busyboxPinnedRef[[:space:]]*=[[:space:]]*"([^"]+)".*$/\1/p' app/integration/helpers_test.go)
           if [[ ! "$ref" =~ ^busybox:[[:alnum:]_.-]+@sha256:[0-9a-f]{64}$ ]]; then
             echo "invalid or unpinned busyboxPinnedRef: ${ref}" >&2
             exit 1
           fi
+          # Authenticated pull avoids Docker Hub's anonymous rate limit; skipped
+          # when credentials are absent (fork PRs, Dependabot).
+          if [[ -n "${DOCKERHUB_USERNAME}" && -n "${DOCKERHUB_TOKEN}" ]]; then
+            printf '%s' "${DOCKERHUB_TOKEN}" | docker exec -i sockguard-podman-major podman --storage-driver=vfs --cgroup-manager=cgroupfs --events-backend=file login --username "${DOCKERHUB_USERNAME}" --password-stdin docker.io
+          fi
           docker exec sockguard-podman-major podman --storage-driver=vfs --cgroup-manager=cgroupfs --events-backend=file pull "docker.io/library/${ref}"
 
       - name: Verify native socket is settled
         run: |
           streak=0
-          for _ in $(seq 1 60); do
+          for _ in $(seq 1 "${SOCKET_READY_ATTEMPTS:-60}"); do
             if curl --fail --silent --max-time 2 --unix-socket "$SOCKGUARD_TEST_PODMAN_SOCKET" \
               http://d/libpod/_ping >/dev/null; then
               streak=$((streak + 1))
@@ -192,7 +200,7 @@ jobs:
       # whichever Ubuntu archive mirror the runner region picks — not a
       # fixed, documented endpoint set. Revisit in stage 2.
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: audit
 
@@ -209,7 +217,15 @@ jobs:
 
       - name: Install podman
         run: |
-          sudo apt-get update
+          # The runner image's packages.microsoft.com source intermittently
+          # 403s and makes `apt-get update` exit 100. Podman comes from the
+          # Ubuntu archive, so drop that source and retry the update.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          for attempt in 1 2 3; do
+            sudo apt-get update && break
+            [ "$attempt" = 3 ] && exit 1
+            sleep 10
+          done
           sudo apt-get install -y podman
           podman version
 
@@ -317,6 +333,9 @@ jobs:
       # the same way dockerd does, so the same pinned digest keeps both
       # suites reproducible from the same registry content.
       - name: Pre-pull busybox sentinel image
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           ref=$(sed -nE 's/^[[:space:]]*const[[:space:]]+busyboxPinnedRef[[:space:]]*=[[:space:]]*"([^"]+)".*$/\1/p' app/integration/helpers_test.go)
           if [[ ! "$ref" =~ ^busybox:[[:alnum:]_.-]+@sha256:[0-9a-f]{64}$ ]]; then
@@ -324,6 +343,11 @@ jobs:
             exit 1
           fi
           echo "Pre-pulling pinned sentinel image (rootful): ${ref}"
+          # Authenticated pull avoids Docker Hub's anonymous rate limit; skipped
+          # when credentials are absent (fork PRs, Dependabot).
+          if [[ -n "${DOCKERHUB_USERNAME}" && -n "${DOCKERHUB_TOKEN}" ]]; then
+            printf '%s' "${DOCKERHUB_TOKEN}" | sudo podman -r --url unix:///run/podman/podman.sock login --username "${DOCKERHUB_USERNAME}" --password-stdin docker.io
+          fi
           sudo podman -r --url unix:///run/podman/podman.sock pull "${ref}"
 
       # Cheap insurance directly ahead of the suite: the pre-pull above is
@@ -363,7 +387,7 @@ jobs:
       # Stays audit for stage 1: same apt-get/mirror reasoning as the
       # rootful leg above. Revisit in stage 2.
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: audit
 
@@ -380,7 +404,15 @@ jobs:
 
       - name: Install podman
         run: |
-          sudo apt-get update
+          # The runner image's packages.microsoft.com source intermittently
+          # 403s and makes `apt-get update` exit 100. Podman comes from the
+          # Ubuntu archive, so drop that source and retry the update.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          for attempt in 1 2 3; do
+            sudo apt-get update && break
+            [ "$attempt" = 3 ] && exit 1
+            sleep 10
+          done
           sudo apt-get install -y podman uidmap
           podman version
 
@@ -447,6 +479,9 @@ jobs:
           echo "rootless podman service ready on ${runtime_dir}/podman/podman.sock"
 
       - name: Pre-pull busybox sentinel image
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           ref=$(sed -nE 's/^[[:space:]]*const[[:space:]]+busyboxPinnedRef[[:space:]]*=[[:space:]]*"([^"]+)".*$/\1/p' app/integration/helpers_test.go)
           if [[ ! "$ref" =~ ^busybox:[[:alnum:]_.-]+@sha256:[0-9a-f]{64}$ ]]; then
@@ -454,6 +489,11 @@ jobs:
             exit 1
           fi
           echo "Pre-pulling pinned sentinel image (rootless): ${ref}"
+          # Authenticated pull avoids Docker Hub's anonymous rate limit; skipped
+          # when credentials are absent (fork PRs, Dependabot).
+          if [[ -n "${DOCKERHUB_USERNAME}" && -n "${DOCKERHUB_TOKEN}" ]]; then
+            printf '%s' "${DOCKERHUB_TOKEN}" | podman --url "unix://${XDG_RUNTIME_DIR}/podman/podman.sock" login --username "${DOCKERHUB_USERNAME}" --password-stdin docker.io
+          fi
           podman --url "unix://${XDG_RUNTIME_DIR}/podman/podman.sock" pull "${ref}"
 
       - name: Run podman integration suite (rootless)

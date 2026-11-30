@@ -12,11 +12,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/admin"
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
-	"github.com/codeswhat/sockguard/v2/app/internal/logging"
-	"github.com/codeswhat/sockguard/v2/app/internal/policybundle"
-	"github.com/codeswhat/sockguard/v2/app/internal/reload"
+	"github.com/codeswhat/sockguard/v3/app/internal/admin"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/policybundle"
+	"github.com/codeswhat/sockguard/v3/app/internal/reload"
 )
 
 // discardLogger is a package-level slog.Logger that writes to io.Discard.
@@ -206,10 +206,11 @@ func (c *reloadCoordinator) reload() {
 	// diverted by a concurrent file swap (#8) or SOCKGUARD_* env vars (#16).
 	// Without a bundle, fall back to the normal file+env load.
 	var newCfg *config.Config
+	warnBytes := verifiedBytes
 	if verifiedBytes != nil {
 		newCfg, err = c.deps.loadConfigBytes(verifiedBytes)
 	} else {
-		newCfg, err = c.deps.loadConfig(c.cfgFile)
+		newCfg, warnBytes, err = loadConfigAndData(c.deps, c.cfgFile)
 	}
 	if err != nil {
 		c.logger.Warn("config reload rejected: load failed",
@@ -220,6 +221,7 @@ func (c *reloadCoordinator) reload() {
 		c.runtime.metrics.ObserveConfigReload("reject_load")
 		return
 	}
+	warnUnknownConfigKeys(c.logger, c.cfgFile, warnBytes)
 	if c.bundleVerifier != nil {
 		pinPolicyBundleTrust(newCfg, c.bundleTrust)
 	}
@@ -319,6 +321,19 @@ func (c *reloadCoordinator) reload() {
 		return
 	}
 
+	// A reload that switches allow_host_cgroupns_on_cgroup_v1 on has no probe
+	// result yet: setWanted closes the gate, and the probe runs before the new
+	// chain goes live so the option works from the first request after the swap.
+	if c.runtime.cgroupV1.setWanted(cgroupV1OptInConfigured(newCfg)) {
+		c.logger.Info("config reload enabled allow_host_cgroupns_on_cgroup_v1; probing upstream cgroup version",
+			"path", c.cfgFile,
+		)
+		if c.runtime.cgroupV1.refresh(c.rootCtx) {
+			// The probe errored; have the run loop retry on its backoff.
+			c.runtime.cgroupV1.kick()
+		}
+	}
+
 	newHandler, newTeardown, newLimiterStateActive := buildServeHandlerChainWithRuntime(serveHandlerBuild{
 		Cfg:         newCfg,
 		Logger:      c.logger,
@@ -334,8 +349,12 @@ func (c *reloadCoordinator) reload() {
 	// enforcing a stale clients.allowed_cidrs.
 	var newAdminHandler http.Handler
 	if c.adminSwappable != nil {
-		newAdminHandler = buildAdminHandlerChain(newCfg, c.logger, c.auditLogger, c.versioner)
+		newAdminHandler = buildAdminHandlerChain(newCfg, c.logger, c.auditLogger, c.versioner, c.runtime.otlp)
 	}
+
+	warnIfCreateAllowedWithResponseRedaction(newCfg, c.logger)
+	warnIfProfileDisablesRedaction(newCfg, c.logger)
+	warnIfQueryDenyRules(newCfg, c.logger)
 
 	// buildRateLimitMiddleware constructs a brand-new sampler and Limiter
 	// set on every call — there is no carry-over of consumed quota or
@@ -401,6 +420,7 @@ func (c *reloadCoordinator) reload() {
 	var newVersion int64
 	if c.versioner != nil {
 		snap := admin.PolicySnapshot{
+			Config:       newCfg,
 			LoadedAt:     c.deps.now(),
 			Rules:        len(newRules),
 			Profiles:     len(newCfg.Clients.Profiles),

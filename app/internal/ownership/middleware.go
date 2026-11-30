@@ -8,18 +8,19 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerclient"
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerfilters"
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerresource"
-	"github.com/codeswhat/sockguard/v2/app/internal/filter"
-	"github.com/codeswhat/sockguard/v2/app/internal/httpjson"
-	"github.com/codeswhat/sockguard/v2/app/internal/logging"
-	"github.com/codeswhat/sockguard/v2/app/internal/upstreamflavor"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerclient"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerfilters"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
 
 const DefaultLabelKey = "com.sockguard.owner"
@@ -140,11 +141,17 @@ type ownershipRequestReferences struct {
 	// reference, one the daemon can't resolve is no denial: the request then
 	// creates it. See checkExistingOwnershipReferences.
 	existingResources []embeddedOwnershipReference
+	// existingSharedResources are existingResources an unlabeled resource may
+	// satisfy, so only one labeled for a different owner is refused.
+	existingSharedResources []embeddedOwnershipReference
 	// libpodCreate carries what a libpod container or pod create names besides
 	// its image, its pod and its namespace targets: other containers,
 	// networks, named volumes and image volumes, or the reason the body is
 	// refused for how it names one. See libpod_create_references.go.
 	libpodCreate *libpodCreateReferences
+	// lockNames are the names the request creates or takes over, for the
+	// keyed create locks. See keyed_lock.go.
+	lockNames []lockName
 }
 
 // Options configures per-proxy resource ownership labeling and enforcement.
@@ -159,6 +166,15 @@ type Options struct {
 	// is denied if the referenced container is missing or does not belong to
 	// the configured owner. Set true to restore the old unchecked behavior.
 	AllowCrossOwnerNamespaceSharing bool
+	// AllOwners lifts owner scoping for the requests these options serve
+	// (client profile ownership.scope: all). Owner is still required: creates
+	// are stamped with it. Reads are not narrowed, no owner check is made on
+	// any resource a request names or references, and the owner-scoping
+	// refusals (host-wide libpod reads and writes, the Podman compat secret
+	// list) do not apply. The build refusals stay, because a build stamps its
+	// output with Owner. Body and path policy is not this layer's concern and
+	// is untouched.
+	AllOwners bool
 	// UpstreamFlavor is the engine behind the upstream socket, resolved at
 	// startup from upstream.flavor (see internal/upstreamflavor). It changes
 	// two things here. The Docker-compat GET /secrets is refused on Podman,
@@ -183,14 +199,25 @@ type Options struct {
 	// TestServeChainImageTagChecksTheLocalhostNameOnPodman is a second one.
 	UpstreamFlavor upstreamflavor.Flavor
 
-	// buildSourcesAuthorized lifts the refusal of builds under ownership.
-	// Nothing sets it in production: it exists so the build name
+	// buildSourcesAuthorized lifts the refusal of Docker builds under
+	// ownership. Nothing sets it in production: it exists so the build name
 	// authorization this package still implements stays under test until
 	// build sources can be authorized and the refusal is removed.
 	buildSourcesAuthorized bool
+	// UpstreamProbedDocker is true only when GET /version positively
+	// identified dockerd on every endpoint. Flavor can read Docker with no
+	// probe behind it, and the pull untag sends force=1 only on this evidence,
+	// because on Podman force removes the containers using the image.
+	UpstreamProbedDocker bool
 	// PodmanConjunctiveVolumeFilters is true only when all upstream endpoints
 	// positively report a released Podman version with AND across volume filter keys.
 	PodmanConjunctiveVolumeFilters bool
+	// Locks serializes create-by-name routes across owners. It is set only
+	// when more than one distinct owner shares the instance; nil leaves the
+	// single-owner path untouched. Every per-owner middleware of one instance
+	// has to share the same set, or two owners would hold different locks for
+	// one name.
+	Locks *KeyedLocks
 }
 
 type upstreamInspector struct {
@@ -221,7 +248,34 @@ func middlewareWithClient(client *http.Client, logger *slog.Logger, opts Options
 	// authorize a different resource after a delete/recreate or retag. Inspect
 	// every request instead; per-request embedded references are deduplicated
 	// before reaching this boundary.
-	return middlewareWithDeps(logger, opts, inspector.inspectResource, inspector.inspectExec)
+	//
+	// The one reuse allowed is within a single request: visibility, which runs
+	// first, leaves its successful inspect result on the request meta, and
+	// reading it back is the same inspect-then-proxy window the request
+	// already has. Cross-request caching stays forbidden.
+	inspectResource := reuseRequestInspect(inspector.inspectResource)
+	// The check after a pull inspects what the pull just wrote, so it takes
+	// the unmemoized inspect.
+	return middlewareWithPullCheck(logger, opts, inspectResource, inspector.inspectExec,
+		&postPullChecks{inspect: inspector.inspectPulledImage, untag: inspector.untagImage, retag: inspector.retagImage, list: inspector.listImages})
+}
+
+// reuseRequestInspect serves an inspect from the result visibility left on the
+// request meta, and dials through inspect otherwise.
+func reuseRequestInspect(
+	inspect func(context.Context, dockerresource.Kind, string) (map[string]string, bool, error),
+) func(context.Context, dockerresource.Kind, string) (map[string]string, bool, error) {
+	return func(ctx context.Context, kind dockerresource.Kind, identifier string) (map[string]string, bool, error) {
+		// Exact reference checks need identity data that the label-only memo
+		// does not retain. Fetch their inspect instead of reusing labels.
+		skipMemo := (kind == dockerresource.KindSecret && exactSecretLookup(ctx)) ||
+			(kind == dockerresource.KindNetwork && networkDeleteName(ctx)) ||
+			(kind == dockerresource.KindImage && imageVolumeID(ctx))
+		if labels, found, ok := logging.Meta(ctx).InspectedLabels(string(kind), identifier); ok && !skipMemo {
+			return labels, found, nil
+		}
+		return inspect(ctx, kind, identifier)
+	}
 }
 
 func middlewareWithDeps(
@@ -229,6 +283,19 @@ func middlewareWithDeps(
 	opts Options,
 	inspectResource func(context.Context, dockerresource.Kind, string) (map[string]string, bool, error),
 	inspectExec func(context.Context, string) (string, bool, error),
+) func(http.Handler) http.Handler {
+	return middlewareWithPullCheck(logger, opts, inspectResource, inspectExec, nil)
+}
+
+// middlewareWithPullCheck is middlewareWithDeps with the check that follows a
+// pull. A nil post leaves pulls unchecked, which is what a test that stubs
+// only the request-side inspects gets.
+func middlewareWithPullCheck(
+	logger *slog.Logger,
+	opts Options,
+	inspectResource func(context.Context, dockerresource.Kind, string) (map[string]string, bool, error),
+	inspectExec func(context.Context, string) (string, bool, error),
+	post *postPullChecks,
 ) func(http.Handler) http.Handler {
 	opts = opts.normalized()
 	if opts.Owner == "" {
@@ -265,7 +332,7 @@ func middlewareWithDeps(
 			// serveOwnershipAllowed gives for the two disk-usage reads:
 			// nothing here has a body-filtering step HEAD could legitimately
 			// need, so gating on GET alone would forward it to the daemon.
-			if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			if !opts.AllOwners && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 				if read, ok := filter.LookupLibpodUnscopeableRead(normPath); ok {
 					denyUnscopeableLibpodRead(w, r, read)
 					return
@@ -290,20 +357,64 @@ func middlewareWithDeps(
 			// names what it removes in a YAML body nothing parses. Like the
 			// read refusals above it is unconditional — a warn-mode
 			// measurement is worth nothing once the pods are gone.
-			if write, ok := filter.LookupLibpodUnscopeableWrite(r.Method, normPath); ok {
+			if write, ok := filter.LookupLibpodUnscopeableWrite(r.Method, normPath); ok && !opts.AllOwners {
 				denyUnscopeableLibpodWrite(w, r, write)
 				return
 			}
 
-			// A build can use any local image as a FROM source, and the owner
-			// stamp then labels the copy as this owner's. Nothing reads the
-			// Dockerfile's sources, so a build under ownership is refused until
-			// they can be authorized, on Docker's /build and on Podman's
-			// /libpod/build and /libpod/local/build alike. Refused before
-			// mutation or inspection, in every rollout mode.
-			if r.Method == http.MethodPost && isOwnedBuildPath(normPath) && !opts.buildSourcesAuthorized {
+			// Buildah can import a FROM archive outside the registry pull-policy
+			// path, so even pullpolicy=never cannot constrain its naming effects.
+			// Refuse before mutation or inspection, including warn/audit rollouts.
+			if r.Method == http.MethodPost && (normPath == libpodPrefix+"build" || normPath == libpodPrefix+"local/build" || (podmanUpstream && normPath == "/build")) {
+				logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyDeniedAccess, buildDenyPodman, nil)
+				_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: buildDenyPodman})
+				return
+			}
+
+			// A Docker build can use any local image as a FROM source, and the
+			// owner stamp then labels the copy as this owner's. Nothing reads
+			// the Dockerfile's sources, so a build under ownership is refused
+			// until they can be authorized. An upstream not identified as
+			// Podman is treated as Docker, which fails closed.
+			if r.Method == http.MethodPost && normPath == "/build" && !opts.buildSourcesAuthorized {
 				logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyDeniedAccess, buildDenyOwned, nil)
 				_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: buildDenyOwned})
+				return
+			}
+
+			if opts.AllOwners {
+				// Stamp creates while skipping resource owner comparisons.
+				// mutateOwnershipRequest skips list filters for AllOwners.
+				adminRefs, err := mutateOwnershipRequest(r, normPath, opts)
+				if err != nil {
+					denyOwnershipMutation(w, r, err)
+					return
+				}
+				// Image writes must still expose every destination for stamping
+				// and locking. Refusals about referenced resource owners, such
+				// as service volume templates, do not apply to admin scope.
+				reason := ""
+				if adminRefs != nil {
+					imageWrite := isImageCreateRoutePath(r.Method, normPath) || isImageLoadRoutePath(r.Method, normPath) ||
+						(r.Method == http.MethodPost && (isCommitPath(normPath) || normPath == "/build" || normPath == libpodPrefix+"build"))
+					if imageWrite {
+						reason = adminRefs.denyReason
+					}
+					if reason == "" && adminRefs.imageTag != nil {
+						reason = adminRefs.imageTag.denyReason
+					}
+				}
+				if reason != "" {
+					logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyDeniedAccess, reason, nil)
+					_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: reason})
+					return
+				}
+				release, ok := acquireCreateLocks(w, r, opts, adminRefs)
+				if !ok {
+					return
+				}
+				defer release()
+				next.ServeHTTP(w, r)
 				return
 			}
 
@@ -322,13 +433,7 @@ func middlewareWithDeps(
 
 			refs, err := mutateOwnershipRequest(r, normPath, opts)
 			if err != nil {
-				reasonCode := reasonCodeOwnerRequestInvalid
-				var ambiguous *ambiguousBodyKeyError
-				if errors.As(err, &ambiguous) {
-					reasonCode = filter.ReasonCodeRequestBodyAmbiguous
-				}
-				logging.SetDeniedWithCode(w, r, reasonCode, err.Error(), nil)
-				_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error()})
+				denyOwnershipMutation(w, r, err)
 				return
 			}
 
@@ -350,6 +455,15 @@ func middlewareWithDeps(
 			// it as a push of an image named "scp". Every path whose route view
 			// is an SCP route still starts with this prefix once cleaned, so
 			// the guard stays a cheap string compare and never skips one.
+			// Hold the names this request creates from the preflight below
+			// until the upstream response is finished, so another owner's
+			// create can't take a name between the lookup and the write.
+			release, locked := acquireCreateLocks(w, r, opts, refs)
+			if !locked {
+				return
+			}
+			defer release()
+
 			routePath := normPath
 			if r.Method == http.MethodPost && strings.HasPrefix(normPath, libpodPrefix+"images/scp") {
 				routePath = filter.NormalizePodmanRoutePath(r.URL.EscapedPath())
@@ -362,6 +476,12 @@ func middlewareWithDeps(
 				return
 			}
 			if !verdict.denied() {
+				// Warn and audit rollouts forward what enforce would refuse, so
+				// they do not untag either.
+				if pull, libpod := isImagePullDestinations(refsImageDestinations(refs)); pull && post != nil && !logging.MetaForRequest(w, r).AllowsPassThrough() {
+					servePullWithOwnerCheck(logger, next, w, r, refs.imageDestinations, libpod, opts, post)
+					return
+				}
 				serveOwnershipAllowed(logger, next, w, r, normPath, opts)
 				return
 			}
@@ -399,13 +519,21 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 		}
 		return &ownershipRequestReferences{imageBatch: batch}, nil
 	case r.Method == http.MethodPost && normPath == "/containers/create":
-		return mutateContainerCreateOwnershipBody(r, opts.LabelKey, opts.Owner, opts.UpstreamFlavor)
+		refs, err := mutateContainerCreateOwnershipBody(r, opts.LabelKey, opts.Owner, opts.UpstreamFlavor)
+		if refs != nil {
+			refs.addNameQueryLockNames(r, dockerresource.KindContainer)
+		}
+		return refs, err
 	case r.Method == http.MethodPost && isNetworkMembershipChangePath(normPath):
 		return extractNetworkMembershipOwnershipReferences(r)
+	case r.Method == http.MethodPost && normPath == "/secrets/create":
+		return mutateCompatSecretCreateOwnershipRequest(r, opts)
 	case r.Method == http.MethodPost && normPath == "/volumes/create":
 		return mutateVolumeCreateOwnershipBody(r, opts.LabelKey, opts.Owner, "Labels")
-	case r.Method == http.MethodPost && (normPath == "/networks/create" || normPath == "/secrets/create" || normPath == "/configs/create"):
-		return nil, addOwnerLabelToBody(r, opts.LabelKey, opts.Owner)
+	case r.Method == http.MethodPost && normPath == "/networks/create":
+		return mutateNamedCreateBody(r, opts.LabelKey, opts.Owner, dockerresource.KindNetwork)
+	case r.Method == http.MethodPost && normPath == "/configs/create":
+		return mutateNamedCreateBody(r, opts.LabelKey, opts.Owner, dockerresource.KindConfig)
 	case r.Method == http.MethodPost && (normPath == "/services/create" || isServiceUpdatePath(normPath)):
 		return mutateServiceOwnershipBody(r, opts.LabelKey, opts.Owner)
 	case r.Method == http.MethodPost && (isNodeUpdatePath(normPath) || isSwarmUpdatePath(normPath)):
@@ -415,15 +543,17 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 	case isImageTagRoutePath(r.Method, normPath):
 		return imageTagOwnershipReferences(r, normPath, opts.UpstreamFlavor), nil
 	case isImageCreateRoutePath(r.Method, normPath):
-		return imageCreateOwnershipReferences(r, normPath, opts.UpstreamFlavor), nil
+		return mutateImageCreateOwnershipRequest(r, normPath, opts)
 	case isImageLoadRoutePath(r.Method, normPath):
-		return imageLoadOwnershipReferences(r, normPath, opts.UpstreamFlavor), nil
+		return imageLoadOwnershipReferences(r, normPath, opts), nil
 	case r.Method == http.MethodPost && isCommitPath(normPath):
 		return mutateCommitOwnershipRequest(r, normPath, opts)
 	case r.Method == http.MethodPost && (normPath == "/build" || normPath == libpodPrefix+"build"):
 		return mutateBuildOwnershipRequest(r, normPath, opts)
 	case r.Method == http.MethodPost && normPath == libpodContainerCreatePath:
 		return mutateLibpodContainerCreateOwnershipBody(r, opts.LabelKey, opts.Owner)
+	case r.Method == http.MethodPost && isLibpodContainerRestorePath(normPath):
+		return libpodContainerRestoreOwnershipReferences(r.URL.Query()), nil
 	case r.Method == http.MethodPost && normPath == libpodPodCreatePath:
 		return mutateLibpodPodCreateOwnershipBody(r, opts.LabelKey, opts.Owner)
 	case r.Method == http.MethodPost && normPath == libpodNetworkCreatePath:
@@ -433,15 +563,30 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 	case r.Method == http.MethodPost && normPath == libpodSecretCreatePath:
 		return mutateLibpodSecretCreateOwnershipRequest(r, opts)
 	case needsOwnerFilter(r.Method, normPath), libpodNeedsOwnerFilter(r.Method, normPath):
-		return nil, addOwnerLabelFilter(r, opts.LabelKey, opts.Owner, opts.UpstreamFlavor == upstreamflavor.Podman)
+		if opts.AllOwners {
+			return nil, nil
+		}
+		return nil, addOwnerLabelFilter(r, normPath, opts.LabelKey, opts.Owner, opts.UpstreamFlavor == upstreamflavor.Podman)
 	default:
 		return nil, nil
 	}
 }
 
+// denyOwnershipMutation writes the 400 for a request body the ownership layer
+// could not rewrite.
+func denyOwnershipMutation(w http.ResponseWriter, r *http.Request, err error) {
+	reasonCode := reasonCodeOwnerRequestInvalid
+	var ambiguous *ambiguousBodyKeyError
+	if errors.As(err, &ambiguous) {
+		reasonCode = filter.ReasonCodeRequestBodyAmbiguous
+	}
+	logging.SetDeniedWithCode(w, r, reasonCode, err.Error(), nil)
+	_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error()})
+}
+
 func extractNetworkMembershipOwnershipReferences(r *http.Request) (*ownershipRequestReferences, error) {
 	refs := &ownershipRequestReferences{}
-	err := mutateJSONBody(r, func(decoded map[string]any) error {
+	err := inspectJSONBody(r, func(decoded map[string]any) error {
 		for _, identifier := range filter.FoldedStrings(decoded, "Container") {
 			appendEmbeddedOwnershipReference(&refs.embeddedResources, dockerresource.KindContainer, identifier, "network membership Container")
 		}
@@ -529,7 +674,15 @@ func allowOwnershipRequestUnprefixed(
 			strictest = verdictAllow
 		}
 
-		verdict, reason, err = checkExistingOwnershipReferences(ctx, inspectResource, refs.existingResources, opts)
+		verdict, reason, err = checkExistingOwnershipReferences(ctx, inspectResource, refs.existingResources, false, opts)
+		if err != nil || verdict.denied() {
+			return verdict, reason, err
+		}
+		if verdict == verdictAllow {
+			strictest = verdictAllow
+		}
+
+		verdict, reason, err = checkExistingOwnershipReferences(ctx, inspectResource, refs.existingSharedResources, true, opts)
 		if err != nil || verdict.denied() {
 			return verdict, reason, err
 		}
@@ -594,6 +747,9 @@ func allowPathOwnershipRequest(
 		return checkOwnedResource(ctx, inspectResource, dockerresource.KindContainer, containerID, opts, false)
 	}
 	if identifier, ok := networkIdentifier(method, normPath); ok {
+		if opts.UpstreamFlavor == upstreamflavor.Podman && method == http.MethodDelete {
+			ctx = withNetworkDeleteName(ctx)
+		}
 		return checkOwnedResource(ctx, inspectResource, dockerresource.KindNetwork, identifier, opts, false)
 	}
 	if identifier, ok := volumeIdentifier(method, normPath); ok {
@@ -613,6 +769,9 @@ func allowPathOwnershipRequest(
 		return checkOwnedResource(ctx, inspectResource, dockerresource.KindTask, identifier, opts, false)
 	}
 	if identifier, ok := secretIdentifier(method, normPath); ok {
+		if reason := refuseShadowableSecretName(identifier, opts); reason != "" {
+			return verdictDeny, reason, nil
+		}
 		return checkOwnedResource(ctx, inspectResource, dockerresource.KindSecret, identifier, opts, false)
 	}
 	if identifier, ok := configIdentifier(method, normPath); ok {
@@ -651,6 +810,9 @@ func allowPathOwnershipRequest(
 		return checkOwnedResource(ctx, inspectResource, dockerresource.KindLibpodPod, identifier, opts, false)
 	}
 	if identifier, ok := libpodNetworkIdentifier(method, normPath); ok {
+		if method == http.MethodDelete {
+			ctx = withNetworkDeleteName(ctx)
+		}
 		return checkOwnedResource(ctx, inspectResource, dockerresource.KindNetwork, identifier, opts, false)
 	}
 	if identifier, ok := libpodVolumeIdentifier(method, normPath); ok {
@@ -674,6 +836,9 @@ func allowPathOwnershipRequest(
 		return checkOwnedImageRoute(ctx, inspectResource, identifier, opts, refs, method, normPath)
 	}
 	if identifier, ok := libpodSecretIdentifier(method, normPath); ok {
+		if reason := refuseShadowableSecretName(identifier, opts); reason != "" {
+			return verdictDeny, reason, nil
+		}
 		return checkOwnedResource(ctx, inspectResource, dockerresource.KindSecret, identifier, opts, false)
 	}
 	return verdictPassThrough, "", nil
@@ -725,18 +890,26 @@ func checkExistingOwnershipReferences(
 	ctx context.Context,
 	inspectResource func(context.Context, dockerresource.Kind, string) (map[string]string, bool, error),
 	refs []embeddedOwnershipReference,
+	allowUnowned bool,
 	opts Options,
 ) (ownershipVerdict, string, error) {
 	strictest := verdictPassThrough
 	for _, ref := range refs {
-		labels, found, err := inspectResource(ctx, ref.kind, ref.identifier)
+		lookupCtx := ctx
+		if ref.kind == dockerresource.KindSecret {
+			// A create acts on a secret only if Store matches it, and Store
+			// matches an exact name or ID, never the ID prefix the inspect
+			// falls back to.
+			lookupCtx = withExactSecretLookup(ctx)
+		}
+		labels, found, err := inspectResource(lookupCtx, ref.kind, ref.identifier)
 		if err != nil {
 			return verdictPassThrough, "", err
 		}
 		if !found {
 			continue
 		}
-		if !ownerMatches(labels, opts.LabelKey, opts.Owner, false) {
+		if !ownerMatches(labels, opts.LabelKey, opts.Owner, allowUnowned) {
 			return verdictDeny, fmt.Sprintf(
 				"owner policy denied access to %s %q referenced by %s",
 				singularResource(ref.kind),
@@ -842,6 +1015,37 @@ func singularResource(kind dockerresource.Kind) string {
 	}
 }
 
+// mutateNamedCreateBody stamps the owner label on a create whose body names the
+// resource in a Name field, and records the name for the create locks.
+func mutateNamedCreateBody(r *http.Request, labelKey, owner string, kind dockerresource.Kind) (*ownershipRequestReferences, error) {
+	refs := &ownershipRequestReferences{}
+	err := mutateJSONBody(r, func(decoded map[string]any) error {
+		labels, err := filter.NestedObject(decoded, "Labels")
+		if err != nil {
+			return err
+		}
+		labels[labelKey] = owner
+		for _, name := range filter.FoldedStrings(decoded, "Name") {
+			refs.addLockName(kind, name)
+		}
+		return nil
+	})
+	return refs, err
+}
+
+// addNameQueryLockNames records every `name` query value, whatever its case,
+// as a name the request creates.
+func (refs *ownershipRequestReferences) addNameQueryLockNames(r *http.Request, kind dockerresource.Kind) {
+	for key, values := range r.URL.Query() {
+		if !strings.EqualFold(key, "name") {
+			continue
+		}
+		for _, value := range values {
+			refs.addLockName(kind, value)
+		}
+	}
+}
+
 func addOwnerLabelToBody(r *http.Request, labelKey, owner string) error {
 	return mutateJSONBody(r, func(decoded map[string]any) error {
 		labels, err := filter.NestedObject(decoded, "Labels")
@@ -873,54 +1077,108 @@ func mutateContainerCreateOwnershipBody(r *http.Request, labelKey, owner string,
 		}
 		labels[labelKey] = owner
 		refs.namespaceContainers = containerCreateNamespaceRefs(decoded)
+		var overflow bool
 		var hasImageMount bool
-		refs.embeddedResources, hasImageMount = collectContainerCreateEmbeddedReferencesWithImageMounts(decoded)
-		if hasImageMount && flavor != upstreamflavor.Docker {
-			// Podman, or an upstream not resolved as Docker, may resolve an
-			// image mount through a mutable name the preflight lookup cannot
-			// pin, so it is refused outright.
+		refs.embeddedResources, overflow, hasImageMount = collectContainerCreateEmbeddedReferencesWithImageMounts(decoded)
+		switch {
+		case overflow:
+			refs.denyReason = fmt.Sprintf(embeddedReferencesDenyTooMany, "container create")
+		case hasImageMount && flavor != upstreamflavor.Docker:
+			// Podman, or an upstream not positively identified as Docker, may
+			// resolve an image mount through a mutable name the preflight
+			// lookup cannot pin, so it is refused outright.
 			refs.denyReason = "owner policy denied image mounts on an upstream not identified as Docker"
+		}
+		if flavor == upstreamflavor.Podman {
+			refs.existingSharedResources = containerCreatePodmanNetworkNameReferences(decoded)
 		}
 		return nil
 	})
 	return refs, err
 }
 
-func containerCreateEmbeddedOwnershipReferences(decoded map[string]any) []embeddedOwnershipReference {
-	refs, _ := collectContainerCreateEmbeddedReferencesWithImageMounts(decoded)
+// podmanSwarmNetworkNames are the names isCustomNetworkMode leaves alone
+// because dockerd reads them as Swarm's own networks. Podman has no such
+// networks: a HostConfig.NetworkMode it doesn't know as one of its modes is a
+// network name, and so is every NetworkingConfig.EndpointsConfig key, so
+// ingress and docker_gwbridge are ordinary names anyone can create there.
+//
+// bridge, host, none and default are never looked up. Podman's compat layer
+// maps the name "bridge" to the default network ("podman"), which carries no
+// owner label, and the Docker CLI sends a "bridge" endpoint key on every
+// default-mode create, so a lookup would refuse them all (Podman 5.8.1 and
+// 6.1.1 pkg/api/handlers/compat/networks.go and containers_create.go).
+var podmanSwarmNetworkNames = [...]string{"ingress", "docker_gwbridge"}
+
+// containerCreatePodmanNetworkNameReferences returns the networks a
+// Docker-compatible create names as ingress or docker_gwbridge. They are
+// existing, shared resources rather than embedded references, and an unlabeled one
+// passes: a name nothing holds is no denial, and an unlabeled network is not
+// another owner's. Only a network labeled for a different owner is refused.
+func containerCreatePodmanNetworkNameReferences(decoded map[string]any) []embeddedOwnershipReference {
+	var refs []embeddedOwnershipReference
+	add := func(name, source string) {
+		appendEmbeddedOwnershipReference(&refs, dockerresource.KindNetwork, name, source)
+	}
+	for _, hostConfig := range filter.FoldedObjects(decoded, "HostConfig") {
+		for _, mode := range filter.FoldedStrings(hostConfig, "NetworkMode") {
+			if name := strings.TrimSpace(mode); slices.Contains(podmanSwarmNetworkNames[:], name) {
+				add(name, "container HostConfig.NetworkMode")
+			}
+		}
+	}
+	for _, networkingConfig := range filter.FoldedObjects(decoded, "NetworkingConfig") {
+		for _, endpoints := range filter.FoldedObjects(networkingConfig, "EndpointsConfig") {
+			for _, name := range slices.Sorted(maps.Keys(endpoints)) {
+				if slices.Contains(podmanSwarmNetworkNames[:], name) {
+					add(name, "container NetworkingConfig.EndpointsConfig")
+				}
+			}
+		}
+	}
 	return refs
 }
 
+func containerCreateEmbeddedOwnershipReferences(decoded map[string]any) []embeddedOwnershipReference {
+	refs, _ := collectContainerCreateEmbeddedReferences(decoded)
+	return refs
+}
+
+func collectContainerCreateEmbeddedReferences(decoded map[string]any) ([]embeddedOwnershipReference, bool) {
+	list, overflow, _ := collectContainerCreateEmbeddedReferencesWithImageMounts(decoded)
+	return list, overflow
+}
+
 // collectContainerCreateEmbeddedReferencesWithImageMounts also reports whether
-// the body carries a Type=image mount, whose source is collected as an image
-// reference here.
-func collectContainerCreateEmbeddedReferencesWithImageMounts(decoded map[string]any) ([]embeddedOwnershipReference, bool) {
-	var refs []embeddedOwnershipReference
+// the body carries a Type=image mount, which only a Docker upstream can have
+// authorized through the image references collected here.
+func collectContainerCreateEmbeddedReferencesWithImageMounts(decoded map[string]any) ([]embeddedOwnershipReference, bool, bool) {
+	refs := &embeddedRefCollector{}
 	hasImageMount := false
 	for _, image := range filter.FoldedStrings(decoded, "Image") {
-		appendEmbeddedOwnershipReference(&refs, dockerresource.KindImage, image, "container Image")
+		refs.add(dockerresource.KindImage, image, "container Image")
 	}
 
 	for _, hostConfig := range filter.FoldedObjects(decoded, "HostConfig") {
-		appendContainerBindOwnershipReferences(&refs, hostConfig)
-		if appendContainerMountOwnershipReferences(&refs, hostConfig) {
+		appendContainerBindOwnershipReferences(refs, hostConfig)
+		if appendContainerMountOwnershipReferences(refs, hostConfig) {
 			hasImageMount = true
 		}
-		appendContainerLinkOwnershipReferences(&refs, hostConfig)
+		appendContainerLinkOwnershipReferences(refs, hostConfig)
 
 		for _, mode := range filter.FoldedStrings(hostConfig, "NetworkMode") {
 			if !isCustomNetworkMode(mode) {
 				continue
 			}
-			appendEmbeddedOwnershipReference(&refs, dockerresource.KindNetwork, mode, "container HostConfig.NetworkMode")
+			refs.add(dockerresource.KindNetwork, mode, "container HostConfig.NetworkMode")
 		}
 	}
 
-	appendContainerNetworkEndpointReferences(&refs, decoded)
-	return refs, hasImageMount
+	appendContainerNetworkEndpointReferences(refs, decoded)
+	return refs.list, refs.overflow, hasImageMount
 }
 
-func appendContainerBindOwnershipReferences(refs *[]embeddedOwnershipReference, hostConfig map[string]any) {
+func appendContainerBindOwnershipReferences(refs *embeddedRefCollector, hostConfig map[string]any) {
 	for _, binds := range filter.FoldedArrays(hostConfig, "Binds") {
 		for _, value := range binds {
 			bind, ok := value.(string)
@@ -932,7 +1190,7 @@ func appendContainerBindOwnershipReferences(refs *[]embeddedOwnershipReference, 
 			if !ok || source == "" || strings.HasPrefix(source, "/") {
 				continue
 			}
-			appendEmbeddedOwnershipReference(refs, dockerresource.KindVolume, source, "container HostConfig.Binds")
+			refs.add(dockerresource.KindVolume, source, "container HostConfig.Binds")
 		}
 	}
 }
@@ -944,7 +1202,7 @@ func appendContainerBindOwnershipReferences(refs *[]embeddedOwnershipReference, 
 // lets every slash-bearing container route address it. The source is authorized
 // like any other container reference. dockerd resolves a leading "/" the same
 // as none and takes everything before the first ":" as the name.
-func appendContainerLinkOwnershipReferences(refs *[]embeddedOwnershipReference, hostConfig map[string]any) {
+func appendContainerLinkOwnershipReferences(refs *embeddedRefCollector, hostConfig map[string]any) {
 	for _, links := range filter.FoldedArrays(hostConfig, "Links") {
 		for _, value := range links {
 			link, ok := value.(string)
@@ -952,7 +1210,7 @@ func appendContainerLinkOwnershipReferences(refs *[]embeddedOwnershipReference, 
 				continue
 			}
 			source, _, _ := strings.Cut(link, ":")
-			appendEmbeddedOwnershipReference(refs, dockerresource.KindContainer, strings.TrimPrefix(strings.TrimSpace(source), "/"), "container HostConfig.Links")
+			refs.add(dockerresource.KindContainer, strings.TrimPrefix(strings.TrimSpace(source), "/"), "container HostConfig.Links")
 		}
 	}
 }
@@ -962,7 +1220,7 @@ func appendContainerLinkOwnershipReferences(refs *[]embeddedOwnershipReference, 
 // image references, and reports whether it saw an image mount. An image mount
 // exposes another image's filesystem read-only, so it needs the same owner
 // check as the container's own Image.
-func appendContainerMountOwnershipReferences(refs *[]embeddedOwnershipReference, hostConfig map[string]any) bool {
+func appendContainerMountOwnershipReferences(refs *embeddedRefCollector, hostConfig map[string]any) bool {
 	hasImageMount := false
 	for _, mounts := range filter.FoldedArrays(hostConfig, "Mounts") {
 		for _, value := range mounts {
@@ -973,12 +1231,12 @@ func appendContainerMountOwnershipReferences(refs *[]embeddedOwnershipReference,
 			switch {
 			case filter.FoldedStringEquals(mount, "Type", "volume"):
 				for _, source := range filter.FoldedStrings(mount, "Source") {
-					appendEmbeddedOwnershipReference(refs, dockerresource.KindVolume, source, "container HostConfig.Mounts")
+					refs.add(dockerresource.KindVolume, source, "container HostConfig.Mounts")
 				}
 			case filter.FoldedStringEquals(mount, "Type", "image"):
 				hasImageMount = true
 				for _, source := range filter.FoldedStrings(mount, "Source") {
-					appendEmbeddedOwnershipReference(refs, dockerresource.KindImage, source, "container HostConfig.Mounts image source")
+					refs.add(dockerresource.KindImage, source, "container HostConfig.Mounts image source")
 				}
 			}
 		}
@@ -986,7 +1244,7 @@ func appendContainerMountOwnershipReferences(refs *[]embeddedOwnershipReference,
 	return hasImageMount
 }
 
-func appendContainerNetworkEndpointReferences(refs *[]embeddedOwnershipReference, decoded map[string]any) {
+func appendContainerNetworkEndpointReferences(refs *embeddedRefCollector, decoded map[string]any) {
 	for _, networkingConfig := range filter.FoldedObjects(decoded, "NetworkingConfig") {
 		for _, endpoints := range filter.FoldedObjects(networkingConfig, "EndpointsConfig") {
 			appendContainerEndpointMapReferences(refs, endpoints)
@@ -994,7 +1252,7 @@ func appendContainerNetworkEndpointReferences(refs *[]embeddedOwnershipReference
 	}
 }
 
-func appendContainerEndpointMapReferences(refs *[]embeddedOwnershipReference, endpoints map[string]any) {
+func appendContainerEndpointMapReferences(refs *embeddedRefCollector, endpoints map[string]any) {
 	names := make([]string, 0, len(endpoints))
 	for name := range endpoints {
 		names = append(names, name)
@@ -1002,14 +1260,14 @@ func appendContainerEndpointMapReferences(refs *[]embeddedOwnershipReference, en
 	slices.Sort(names)
 	for _, name := range names {
 		if isCustomNetworkMode(name) {
-			appendEmbeddedOwnershipReference(refs, dockerresource.KindNetwork, name, "container NetworkingConfig.EndpointsConfig")
+			refs.add(dockerresource.KindNetwork, name, "container NetworkingConfig.EndpointsConfig")
 		}
 		endpoint, ok := endpoints[name].(map[string]any)
 		if !ok {
 			continue
 		}
 		for _, networkID := range filter.FoldedStrings(endpoint, "NetworkID") {
-			appendEmbeddedOwnershipReference(refs, dockerresource.KindNetwork, networkID, "container NetworkingConfig.EndpointsConfig.NetworkID")
+			refs.add(dockerresource.KindNetwork, networkID, "container NetworkingConfig.EndpointsConfig.NetworkID")
 		}
 	}
 }
@@ -1082,6 +1340,61 @@ func appendEmbeddedOwnershipReference(refs *[]embeddedOwnershipReference, kind d
 	*refs = append(*refs, embeddedOwnershipReference{kind: kind, identifier: identifier, source: source})
 }
 
+// embeddedReferencesMax bounds the resources one compat container create or
+// service spec is checked for. Each costs an inspect and the body is the
+// client's to fill, the same bound libpod creates and builds have.
+const embeddedReferencesMax = libpodCreateMaxReferences
+
+const embeddedReferencesDenyTooMany = "owner policy denied %s that names more resources than it can authorize"
+
+type embeddedRefKey struct {
+	kind       dockerresource.Kind
+	identifier string
+}
+
+// embeddedRefCollector gathers a body's embedded references in first-seen
+// order, deduplicated through a map, and stops growing at
+// embeddedReferencesMax distinct entries. overflow reports that a further
+// distinct reference was dropped, so the caller refuses the request instead of
+// authorizing a prefix of it.
+type embeddedRefCollector struct {
+	list     []embeddedOwnershipReference
+	seen     map[embeddedRefKey]struct{}
+	overflow bool
+	// templated is the source of the first service value holding a SwarmKit
+	// template. SwarmKit expands "{{...}}" in volume sources after the
+	// request is authorized, so the literal text says nothing about which
+	// volume or network the service ends up on.
+	templated string
+}
+
+// refuseTemplated records source when value holds a SwarmKit template.
+func (c *embeddedRefCollector) refuseTemplated(value, source string) {
+	if c.templated == "" && strings.Contains(value, "{{") {
+		c.templated = source
+	}
+}
+
+func (c *embeddedRefCollector) add(kind dockerresource.Kind, identifier, source string) {
+	identifier = strings.TrimSpace(identifier)
+	if identifier == "" {
+		return
+	}
+	key := embeddedRefKey{kind: kind, identifier: identifier}
+	if _, dup := c.seen[key]; dup {
+		return
+	}
+	if len(c.list) >= embeddedReferencesMax {
+		c.overflow = true
+		return
+	}
+	if c.seen == nil {
+		c.seen = make(map[embeddedRefKey]struct{})
+	}
+	c.seen[key] = struct{}{}
+	c.list = append(c.list, embeddedOwnershipReference{kind: kind, identifier: identifier, source: source})
+}
+
 func isCustomNetworkMode(raw string) bool {
 	mode := strings.TrimSpace(raw)
 	if mode == "" {
@@ -1114,15 +1427,22 @@ func mutateServiceOwnershipBody(r *http.Request, labelKey, owner string) (*owner
 			return err
 		}
 		serviceLabels[labelKey] = owner
+		for _, name := range filter.FoldedStrings(decoded, "Name") {
+			refs.addLockName(dockerresource.KindService, name)
+		}
 
 		containerLabels, err := filter.NestedObjectPath(decoded, "TaskTemplate", "ContainerSpec", "Labels")
 		if err != nil {
 			return err
 		}
 		containerLabels[labelKey] = owner
+		var overflow bool
 		var templated string
-		refs.embeddedResources, templated = collectServiceEmbeddedReferencesWithTemplates(decoded)
-		if templated != "" {
+		refs.embeddedResources, overflow, templated = collectServiceEmbeddedReferencesWithTemplates(decoded)
+		switch {
+		case overflow:
+			refs.denyReason = fmt.Sprintf(embeddedReferencesDenyTooMany, "service spec")
+		case templated != "":
 			refs.denyReason = fmt.Sprintf("owner policy denied SwarmKit template in %s: templates expand after authorization", templated)
 		}
 		return nil
@@ -1130,31 +1450,19 @@ func mutateServiceOwnershipBody(r *http.Request, labelKey, owner string) (*owner
 	return refs, err
 }
 
-func serviceEmbeddedOwnershipReferences(decoded map[string]any) []embeddedOwnershipReference {
-	refs, _ := collectServiceEmbeddedReferencesWithTemplates(decoded)
-	return refs
-}
-
-// refuseServiceTemplate records source in *templated when value holds a
-// SwarmKit template and nothing was recorded yet. SwarmKit expands "{{...}}"
-// in volume sources and network targets after the request is authorized, so
-// the literal text says nothing about which volume or network the service
-// ends up on.
-func refuseServiceTemplate(templated *string, value, source string) {
-	if *templated == "" && strings.Contains(value, "{{") {
-		*templated = source
-	}
+func collectServiceEmbeddedReferences(decoded map[string]any) ([]embeddedOwnershipReference, bool) {
+	list, overflow, _ := collectServiceEmbeddedReferencesWithTemplates(decoded)
+	return list, overflow
 }
 
 // collectServiceEmbeddedReferencesWithTemplates also returns where a templated
 // volume source or network target was found, or "".
-func collectServiceEmbeddedReferencesWithTemplates(decoded map[string]any) ([]embeddedOwnershipReference, string) {
-	var refs []embeddedOwnershipReference
-	var templated string
+func collectServiceEmbeddedReferencesWithTemplates(decoded map[string]any) ([]embeddedOwnershipReference, bool, string) {
+	refs := &embeddedRefCollector{}
 	for _, taskTemplate := range filter.FoldedObjects(decoded, "TaskTemplate") {
 		for _, containerSpec := range filter.FoldedObjects(taskTemplate, "ContainerSpec") {
 			for _, image := range filter.FoldedStrings(containerSpec, "Image") {
-				appendEmbeddedOwnershipReference(&refs, dockerresource.KindImage, image, "service TaskTemplate.ContainerSpec.Image")
+				refs.add(dockerresource.KindImage, image, "service TaskTemplate.ContainerSpec.Image")
 			}
 
 			for _, mounts := range filter.FoldedArrays(containerSpec, "Mounts") {
@@ -1164,25 +1472,25 @@ func collectServiceEmbeddedReferencesWithTemplates(decoded map[string]any) ([]em
 						continue
 					}
 					for _, source := range filter.FoldedStrings(mount, "Source") {
-						refuseServiceTemplate(&templated, source, "service TaskTemplate.ContainerSpec.Mounts")
-						appendEmbeddedOwnershipReference(&refs, dockerresource.KindVolume, source, "service TaskTemplate.ContainerSpec.Mounts")
+						refs.refuseTemplated(source, "service TaskTemplate.ContainerSpec.Mounts")
+						refs.add(dockerresource.KindVolume, source, "service TaskTemplate.ContainerSpec.Mounts")
 					}
 				}
 			}
 
-			appendServiceObjectReferences(&refs, containerSpec, "Secrets", "SecretID", "SecretName", dockerresource.KindSecret)
-			appendServiceObjectReferences(&refs, containerSpec, "Configs", "ConfigID", "ConfigName", dockerresource.KindConfig)
+			appendServiceObjectReferences(refs, containerSpec, "Secrets", "SecretID", "SecretName", dockerresource.KindSecret)
+			appendServiceObjectReferences(refs, containerSpec, "Configs", "ConfigID", "ConfigName", dockerresource.KindConfig)
 		}
 	}
 
-	appendServiceNetworkReferences(&refs, &templated, decoded, "service Networks.Target")
+	appendServiceNetworkReferences(refs, decoded, "service Networks.Target")
 	for _, taskTemplate := range filter.FoldedObjects(decoded, "TaskTemplate") {
 		// Docker prefers TaskTemplate.Networks over the deprecated top-level
 		// Networks and resolves its targets before scheduling, so an overlay
 		// named only here is attached the same way.
-		appendServiceNetworkReferences(&refs, &templated, taskTemplate, "service TaskTemplate.Networks.Target")
+		appendServiceNetworkReferences(refs, taskTemplate, "service TaskTemplate.Networks.Target")
 	}
-	return refs, templated
+	return refs.list, refs.overflow, refs.templated
 }
 
 // isServiceNetworkReference reports whether a service network Target names a
@@ -1198,7 +1506,7 @@ func isServiceNetworkReference(target string) bool {
 	return target != "host" && target != "bridge"
 }
 
-func appendServiceNetworkReferences(refs *[]embeddedOwnershipReference, templated *string, parent map[string]any, source string) {
+func appendServiceNetworkReferences(refs *embeddedRefCollector, parent map[string]any, source string) {
 	for _, networks := range filter.FoldedArrays(parent, "Networks") {
 		for _, value := range networks {
 			network, ok := value.(map[string]any)
@@ -1206,9 +1514,9 @@ func appendServiceNetworkReferences(refs *[]embeddedOwnershipReference, template
 				continue
 			}
 			for _, target := range filter.FoldedStrings(network, "Target") {
-				refuseServiceTemplate(templated, target, source)
+				refs.refuseTemplated(target, source)
 				if isServiceNetworkReference(target) {
-					appendEmbeddedOwnershipReference(refs, dockerresource.KindNetwork, target, source)
+					refs.add(dockerresource.KindNetwork, target, source)
 				}
 			}
 		}
@@ -1216,7 +1524,7 @@ func appendServiceNetworkReferences(refs *[]embeddedOwnershipReference, template
 }
 
 func appendServiceObjectReferences(
-	refs *[]embeddedOwnershipReference,
+	refs *embeddedRefCollector,
 	containerSpec map[string]any,
 	arrayKey, idKey, nameKey string,
 	kind dockerresource.Kind,
@@ -1234,7 +1542,7 @@ func appendServiceObjectReferences(
 				identifiers = filter.FoldedStrings(object, nameKey)
 			}
 			for _, identifier := range identifiers {
-				appendEmbeddedOwnershipReference(refs, kind, identifier, "service TaskTemplate.ContainerSpec."+arrayKey)
+				refs.add(kind, identifier, "service TaskTemplate.ContainerSpec."+arrayKey)
 			}
 		}
 	}
@@ -1318,13 +1626,12 @@ func addOwnerLabelToBuildQuery(r *http.Request, labelKey, owner string) error {
 	return nil
 }
 
-func addOwnerLabelFilter(r *http.Request, labelKey, owner string, podmanUpstream bool) error {
+func addOwnerLabelFilter(r *http.Request, normPath, labelKey, owner string, podmanUpstream bool) error {
 	query := r.URL.Query()
 	filters, err := dockerfilters.Decode(query.Get("filters"))
 	if err != nil {
 		return err
 	}
-	normPath := filter.NormalizePath(r.URL.Path)
 	filterKey := ownerFilterKey(normPath)
 	label := labelKey + "=" + owner
 	// Which client-supplied values under this key survive:
@@ -1427,9 +1734,48 @@ func isNegatedSelector(selector string) bool {
 	return strings.HasSuffix(strings.TrimSpace(key), "!")
 }
 
+// mutateJSONBody decodes the request body, runs mutate on the decoded object,
+// and replaces the body with the re-marshaled result.
 func mutateJSONBody(r *http.Request, mutate func(map[string]any) error) error {
+	_, decoded, err := decodeOwnershipJSONBody(r)
+	if err != nil {
+		return err
+	}
+	if err := mutate(decoded); err != nil {
+		return err
+	}
+
+	encoded, err := json.Marshal(decoded)
+	if err != nil {
+		return fmt.Errorf("encode request body: %w", err)
+	}
+	r.ContentLength = int64(len(encoded))
+	r.Body = io.NopCloser(bytes.NewReader(encoded))
+	return nil
+}
+
+// inspectJSONBody runs the same read, decode and ambiguity checks as
+// mutateJSONBody for a read-only callback, then restores the original bytes
+// so the daemon receives the body exactly as the client sent it.
+func inspectJSONBody(r *http.Request, inspect func(map[string]any) error) error {
+	body, decoded, err := decodeOwnershipJSONBody(r)
+	if err != nil {
+		return err
+	}
+	if err := inspect(decoded); err != nil {
+		return err
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	return nil
+}
+
+// decodeOwnershipJSONBody reads the bounded request body and decodes it into
+// an object, refusing ambiguous keys. It returns the raw bytes alongside the
+// decoded tree.
+func decodeOwnershipJSONBody(r *http.Request) ([]byte, map[string]any, error) {
 	if r.Body == nil {
-		return fmt.Errorf("request body is required")
+		return nil, nil, fmt.Errorf("request body is required")
 	}
 	// Read one byte past the limit so we can distinguish at-limit from
 	// over-limit without giving the client room to OOM the proxy.
@@ -1438,13 +1784,13 @@ func mutateJSONBody(r *http.Request, mutate func(map[string]any) error) error {
 		err = closeErr
 	}
 	if err != nil {
-		return fmt.Errorf("read request body: %w", err)
+		return nil, nil, fmt.Errorf("read request body: %w", err)
 	}
 	if int64(len(body)) > maxOwnershipBodyBytes {
-		return fmt.Errorf("request body exceeds %d byte limit", maxOwnershipBodyBytes)
+		return nil, nil, fmt.Errorf("request body exceeds %d byte limit", maxOwnershipBodyBytes)
 	}
 	if len(body) == 0 {
-		return fmt.Errorf("request body is required")
+		return nil, nil, fmt.Errorf("request body is required")
 	}
 	// UseNumber preserves JSON numbers as json.Number (underlying string)
 	// instead of coercing them to float64. That matters because the default
@@ -1456,14 +1802,14 @@ func mutateJSONBody(r *http.Request, mutate func(map[string]any) error) error {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	if err := dec.Decode(&decoded); err != nil {
-		return fmt.Errorf("decode request body: %w", err)
+		return nil, nil, fmt.Errorf("decode request body: %w", err)
 	}
 	// json.Decode into map[string]any does not error on a JSON null literal —
 	// it simply leaves the map as nil. Reject it explicitly: a null body is
 	// not a valid Docker API payload, and passing nil to the mutate callback
 	// would panic when it tries to write into the map.
 	if decoded == nil {
-		return fmt.Errorf("decode request body: JSON null is not a valid object")
+		return nil, nil, fmt.Errorf("decode request body: JSON null is not a valid object")
 	}
 	// Owner-label stamping re-marshals the whole body through a map, and
 	// json.Marshal re-sorts the keys — so a duplicate case-variant key (e.g.
@@ -1472,18 +1818,15 @@ func mutateJSONBody(r *http.Request, mutate func(map[string]any) error) error {
 	// already cleared past its check. Reject such a body fail-closed before we
 	// touch it. See filter.RejectDuplicateCaseVariantJSONKeys.
 	//
-	// The check runs against the tree decoded just above rather than against
-	// the raw bytes. The byte-taking form parses the body into a second,
-	// identical map[string]any that it walks and throws away, which measured
-	// as 39% of this pass's allocated bytes and 43% of its allocations on a
-	// realistic container-create body. Same walk, same verdict, one decode.
-	//
-	// A key Podman 6's decoder lowercases onto its sibling is refused with
-	// those, in every rollout mode like them, for the same reason: the sort
-	// would decide which of the two that decoder honors.
+	// Scan the original bytes because decoding into a map collapses identical
+	// repeated keys. Keep the decoded-tree check for decoder-divergent key
+	// diagnostics, preserving their ordering and rollout behavior.
+	if repeated := filter.RejectRepeatedJSONKeys(body); repeated != nil {
+		return nil, nil, fmt.Errorf("ambiguous request body: %w", repeated)
+	}
 	repeated, divergent := filter.InspectJSONValueKeys(decoded)
 	if repeated != nil {
-		return fmt.Errorf("ambiguous request body: %w", repeated)
+		return nil, nil, fmt.Errorf("ambiguous request body: %w", repeated)
 	}
 	// The same walk finds a key holding a character the engines' JSON
 	// decoders match to a field name differently. Stamping doesn't make such
@@ -1508,23 +1851,13 @@ func mutateJSONBody(r *http.Request, mutate func(map[string]any) error) error {
 		// which is where imageLoadOwnershipReferences reads it too.
 		meta := logging.Meta(r.Context())
 		if !meta.AllowsPassThrough() {
-			return refusal
+			return nil, nil, refusal
 		}
 		meta.Decision = logging.DecisionWouldDeny
 		meta.ReasonCode = filter.ReasonCodeRequestBodyAmbiguous
 		meta.Reason = refusal.reason
 	}
-	if err := mutate(decoded); err != nil {
-		return err
-	}
-
-	encoded, err := json.Marshal(decoded)
-	if err != nil {
-		return fmt.Errorf("encode request body: %w", err)
-	}
-	r.ContentLength = int64(len(encoded))
-	r.Body = io.NopCloser(bytes.NewReader(encoded))
-	return nil
+	return body, decoded, nil
 }
 
 // ambiguousBodyKeyError is the refusal of a body for a key holding a
@@ -1555,13 +1888,26 @@ func (u upstreamInspector) inspectResource(ctx context.Context, kind dockerresou
 	}
 	defer func() { _, _ = io.Copy(io.Discard, resp.Body); _ = resp.Body.Close() }()
 
+	exact := kind == dockerresource.KindSecret && exactSecretLookup(ctx)
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, false, nil
 	}
 	if resp.StatusCode != http.StatusOK {
+		if exact && secretLookupAmbiguousPrefix(resp.Body) {
+			return nil, false, nil
+		}
 		return nil, false, fmt.Errorf("inspect %s %q: upstream returned %s", kind, identifier, resp.Status)
 	}
 
+	if exact {
+		return decodeExactSecret(resp.Body, identifier)
+	}
+	if kind == dockerresource.KindNetwork && networkDeleteName(ctx) {
+		return decodeNetworkDeleteName(resp.Body, identifier)
+	}
+	if kind == dockerresource.KindImage && imageVolumeID(ctx) {
+		return decodeImageVolumeID(resp.Body, identifier)
+	}
 	labels, err := dockerresource.DecodeLabels(resp.Body, kind)
 	if err != nil {
 		return nil, false, err

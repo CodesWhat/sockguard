@@ -8,8 +8,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
-	"github.com/codeswhat/sockguard/v2/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 )
 
 func TestServeChainUsesVerifiedPodmanVolumeSemantics(t *testing.T) {

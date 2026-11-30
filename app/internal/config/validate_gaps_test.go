@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/upstream"
+	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
 )
 
 // TestEndpointSpecMapping exercises the endpointSpec function which adapts a
@@ -19,7 +19,6 @@ func TestEndpointSpecMapping(t *testing.T) {
 			ServerName: "daemon.example.com",
 		},
 		InsecureAllowPlainTCP: true,
-		InsecureSkipTLSVerify: false,
 	}
 
 	got := endpointSpec(ep)
@@ -31,7 +30,6 @@ func TestEndpointSpecMapping(t *testing.T) {
 		KeyFile:               "/etc/certs/client-key.pem",
 		ServerName:            "daemon.example.com",
 		InsecureAllowPlainTCP: true,
-		InsecureSkipTLSVerify: false,
 	}
 
 	if got != want {

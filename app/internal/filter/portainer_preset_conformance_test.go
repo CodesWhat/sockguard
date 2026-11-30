@@ -9,8 +9,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
-	"github.com/codeswhat/sockguard/v2/app/internal/responsefilter"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/responsefilter"
 )
 
 // portainerInspectBody is a daemon-shaped GET /containers/{id}/json body with

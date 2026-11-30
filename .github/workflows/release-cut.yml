@@ -33,7 +33,7 @@ jobs:
       # PKG-1: block mode. Every host here showed up in this job's harden-runner
       # audit log for the v2.1.0, v2.1.0-rc.2 and v2.1.0-rc.1 cuts, except the
       # two Node download hosts, which a warm tool cache hides until the day
-      # the runner image stops shipping Node 24.
+      # the runner image stops shipping Node 26.
       #   github.com: Checkout, and Create and push release tag
       #   api.github.com: the curl loop in ./.github/actions/verify-ci-success
       #   raw.githubusercontent.com: Setup Node's actions/node-versions manifest
@@ -42,7 +42,7 @@ jobs:
       #   release-assets.githubusercontent.com: that same tarball, current host
       #   *.actions.githubusercontent.com: Actions runtime and log upload
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: block
           allowed-endpoints: >

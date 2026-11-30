@@ -45,6 +45,13 @@ health:
   enabled: true
   path: /health
 
+# Network topology redaction stays on (the default). It writes type-valid
+# empty values (IPAddress, Gateway, GlobalIPv6Address, IPv6Gateway,
+# MacAddress) instead of "<redacted>" and leaves NetworkMode and network IDs
+# alone, so Diun's ContainerList decoding works. Container addresses come back
+# empty, which Diun does not read. Mount paths and container env stay redacted
+# too (Diun reads neither).
+
 rules:
   # Health and metadata
   - match: { method: GET, path: "/_ping" }

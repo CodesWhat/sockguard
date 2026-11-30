@@ -4,8 +4,8 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/bodycodec"
-	requestfilter "github.com/codeswhat/sockguard/v2/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/bodycodec"
+	requestfilter "github.com/codeswhat/sockguard/v3/app/internal/filter"
 )
 
 // identityContentCoding is RFC 9110 §8.4.1's "no transformation" coding. It is
@@ -65,5 +65,5 @@ func PinIdentityAcceptEncoding(header http.Header) {
 // ownership middlewares read their buffered bodies through, so the three
 // layers cannot drift on the size cap or on which codings they accept.
 func decodedResponseReader(resp *http.Response) (io.Reader, error) {
-	return bodycodec.Reader(resp.Header, resp.Body, requestfilter.MaxResponseBodyBytes)
+	return bodycodec.Reader(resp.Header, resp.Body, requestfilter.ResponseBodyLimit())
 }

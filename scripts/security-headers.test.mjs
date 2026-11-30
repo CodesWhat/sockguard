@@ -31,6 +31,14 @@ describe("Vercel security headers", () => {
     );
   });
 
+  it("sets HSTS for two years including subdomains", () => {
+    const hsts = catchAllHeaders().get("strict-transport-security");
+    assert.ok(hsts, "Strict-Transport-Security header is required");
+    const maxAge = Number(/max-age=(\d+)/.exec(hsts)?.[1]);
+    assert.ok(maxAge >= 63072000, `HSTS max-age ${maxAge} is under two years`);
+    assert.match(hsts, /includeSubDomains/);
+  });
+
   it("enforces a restrictive content security policy", () => {
     const csp = catchAllHeaders().get("content-security-policy");
     assert.ok(csp, "Content-Security-Policy header is required");
@@ -45,7 +53,7 @@ describe("Vercel security headers", () => {
       "connect-src 'self' https://e.codeswhat.com",
       "font-src 'self' data:",
       "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: https://github.com https://img.shields.io https://pkg.go.dev",
+      "img-src 'self' data: https://api.star-history.com https://github.com https://img.shields.io https://qlty.sh https://www.bestpractices.dev",
     ]) {
       assert.match(
         csp,
@@ -54,10 +62,28 @@ describe("Vercel security headers", () => {
     }
 
     assert.doesNotMatch(csp, /'unsafe-eval'/);
-    // Retired star-chart hosts stay retired (#303): both failed silently at
-    // HTTP 200, which is why the chart is a committed SVG now. Same pattern
-    // as the Go Report Card removal in #283.
-    assert.doesNotMatch(csp, /(?:warpchart\.dev|star-history\.com)/iu);
+    // The Go Reference badge image is gone (footer text link only), so
+    // pkg.go.dev must not stay allowed as an image host.
+    assert.doesNotMatch(csp, /pkg\.go\.dev/u);
+    // Star History (X55) is the one allowed chart host, image-only. The
+    // other retired hosts from #303 stay out.
+    assert.match(csp, /(?:^|; )img-src [^;]*https:\/\/api\.star-history\.com(?:[ ;]|$)/u);
+    const sources = (directives) =>
+      csp
+        .split(/;\s*/u)
+        .filter((d) => directives(d.split(/\s+/u)[0]))
+        .flatMap((d) => d.split(/\s+/u).slice(1));
+    const isHost = (pattern) => (source) => pattern.test(source);
+    assert.ok(
+      !sources(() => true).some(
+        isHost(/^https?:\/\/(?:[^/]*\.)?(?:warpchart\.dev|www\.star-history\.com)(?:\/|$)/iu),
+      ),
+    );
+    assert.ok(
+      !sources((name) => name !== "img-src").some(
+        isHost(/^https?:\/\/(?:[^/]*\.)?star-history\.com(?:\/|$)/iu),
+      ),
+    );
     const scriptSrc = csp.match(/(?:^|; )script-src ([^;]+)/)?.[1];
     const connectSrc = csp.match(/(?:^|; )connect-src ([^;]+)/)?.[1];
     assert.equal(scriptSrc, "'self' 'unsafe-inline' https://e.codeswhat.com");

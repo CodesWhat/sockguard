@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/logging"
-	"github.com/codeswhat/sockguard/v2/app/internal/upstreamflavor"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
 
 var podmanVolumeListPaths = []string{"/volumes", "/v1.45/volumes", "/libpod/volumes/json", "/v5.8.1/libpod/volumes/json"}
@@ -55,6 +55,28 @@ func TestPodmanVolumeListRefusesNonLabelFilters(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestPodmanVolumeListHeadRefusesNonLabelFilters(t *testing.T) {
+	t.Parallel()
+	for _, path := range podmanVolumeListPaths {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			reached := false
+			meta := &logging.RequestMeta{RolloutMode: "warn"}
+			req := httptest.NewRequest(http.MethodHead, path+"?filters="+url.QueryEscape(`{"driver":["local"]}`), nil)
+			req = req.WithContext(logging.WithMeta(req.Context(), meta))
+			rec := httptest.NewRecorder()
+			podmanVolumeVisibilityHandler(upstreamflavor.Podman, &reached).ServeHTTP(rec, req)
+
+			if reached || rec.Code != http.StatusForbidden {
+				t.Fatalf("HEAD reached = %v status = %d, want refused with 403", reached, rec.Code)
+			}
+			if meta.ReasonCode != reasonCodeVisibilityPodmanVolumeFilter {
+				t.Fatalf("reason code = %q, want %q", meta.ReasonCode, reasonCodeVisibilityPodmanVolumeFilter)
+			}
+		})
 	}
 }
 

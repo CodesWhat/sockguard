@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/imagefetch"
-	"github.com/codeswhat/sockguard/v2/app/internal/imagetrust"
+	"github.com/codeswhat/sockguard/v3/app/internal/imagefetch"
+	"github.com/codeswhat/sockguard/v3/app/internal/imagetrust"
 )
 
 // libpod_container_create.go implements the POST /libpod/containers/create
@@ -120,10 +120,21 @@ type LibpodContainerCreateOptions struct {
 	// the daemon host. Default false. See denyLogPathReason.
 	AllowLogPath bool
 
-	// AllowRuntimeAnnotations permits "annotations" keys under run.oci. and
-	// the io.podman.annotations. keys Podman acts on (cid-file, autoremove,
-	// autoremove-image). Default false. See runtimeAnnotationsDenyReason.
-	AllowRuntimeAnnotations bool
+	// NetworkExposure holds the opt-in published-port and network gates. They
+	// run in the resource-limit guard, which can ask the daemon what a network
+	// reference resolves to. Zero value: unrestricted.
+	NetworkExposure NetworkExposureOptions
+
+	// AllowedLogDrivers and AllowedLogEndpointOptions are the libpod
+	// spelling of the same-named ContainerCreateOptions fields, checked
+	// against log_configuration.driver and .options. Default empty: off.
+	AllowedLogDrivers         []string
+	AllowedLogEndpointOptions []string
+
+	// AllowTmpfsPrivilegedOptions permits mounts[] entries of type tmpfs whose
+	// options end with exec, dev or suid enabled. Last option wins, as it does
+	// for ContainerCreateOptions.AllowTmpfsPrivilegedOptions. Default false.
+	AllowTmpfsPrivilegedOptions bool
 
 	// AllowedRuntimes allowlists oci_runtime values, mirroring
 	// ContainerCreateOptions.AllowedRuntimes: an empty oci_runtime selects
@@ -139,10 +150,34 @@ type LibpodContainerCreateOptions struct {
 	AllowDeviceCgroupRules   bool
 	AllowedDeviceCgroupRules []string
 	AllowDeviceRequests      bool
+	// AllowedGPUs is the exact-match allowlist for gpus entries and
+	// AllowedCDIDevices the one for fully qualified CDI names in the
+	// top-level devices array. Both are compared byte for byte; AllowDeviceRequests
+	// and AllowAllDevices remain the blanket opt-ins that skip them.
+	AllowedGPUs       []string
+	AllowedCDIDevices []string
 
 	// DenyUnconfinedSystemPaths denies unmask, the libpod spelling of
 	// systempaths=unconfined. Mirrors ContainerCreateOptions.
 	DenyUnconfinedSystemPaths bool
+
+	// AllowUnifiedCgroupSettings permits a non-empty "unified" map, raw
+	// cgroup v2 knobs written straight into the container's cgroup. Default
+	// false. See denyUnifiedCgroupReason.
+	AllowUnifiedCgroupSettings bool
+
+	// AllowEnvHost permits "env_host": true, which copies the Podman
+	// daemon's own environment into the container. Default false. See
+	// denyEnvHostReason.
+	AllowEnvHost bool
+
+	// AllowStorageOpts permits a non-empty "storage_opts" map. Default false.
+	// See denyStorageOptsReason.
+	AllowStorageOpts bool
+
+	// AllowRuntimeAnnotations permits "annotations" keys under run.oci.
+	// Default false. See denyRuntimeAnnotationsReason.
+	AllowRuntimeAnnotations bool
 }
 
 type libpodContainerCreatePolicy struct {
@@ -159,6 +194,8 @@ type libpodContainerCreatePolicy struct {
 	allowMountSourceMutation bool
 	allowAllDevices          bool
 	allowedDevices           []string
+
+	allowTmpfsPrivilegedOptions bool
 
 	restrictNamespaceSharing          bool
 	allowedNamespaceSharingContainers []string
@@ -185,19 +222,26 @@ type libpodContainerCreatePolicy struct {
 	allowSystemdMode      bool
 	allowCustomIDMappings bool
 	allowLogPath          bool
-
-	allowRuntimeAnnotations bool
+	logDrivers            logDriverPolicy
 
 	allowedRuntimes           []string
 	allowDeviceCgroupRules    bool
 	allowedDeviceCgroupRules  []string
 	allowDeviceRequests       bool
+	allowedGPUs               []string
+	allowedCDIDevices         []string
 	denyUnconfinedSystemPaths bool
+
+	allowUnifiedCgroupSettings bool
+	allowEnvHost               bool
+	allowStorageOpts           bool
+	allowRuntimeAnnotations    bool
 
 	imageTrustVerifier imageVerifier
 	imageFetcher       signatureFetcher
 	imageTrustCfg      imagetrust.Config
 	imageTrustTimeout  time.Duration
+	imageTrustRegistry imagePullPolicy
 	imageTrustInitErr  error
 }
 
@@ -246,19 +290,28 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		allowSystemdMode:                  opts.AllowSystemdMode,
 		allowCustomIDMappings:             opts.AllowCustomIDMappings,
 		allowLogPath:                      opts.AllowLogPath,
-		allowRuntimeAnnotations:           opts.AllowRuntimeAnnotations,
+		logDrivers:                        newLogDriverPolicy(opts.AllowedLogDrivers, opts.AllowedLogEndpointOptions),
+		allowTmpfsPrivilegedOptions:       opts.AllowTmpfsPrivilegedOptions,
 		allowedRuntimes:                   normalizeStringList(opts.AllowedRuntimes),
 		allowDeviceCgroupRules:            opts.AllowDeviceCgroupRules,
 		allowedDeviceCgroupRules:          canonicalDeviceCgroupAllowlist(opts.AllowedDeviceCgroupRules),
 		allowDeviceRequests:               opts.AllowDeviceRequests,
+		allowedGPUs:                       slices.Clone(opts.AllowedGPUs),
+		allowedCDIDevices:                 slices.Clone(opts.AllowedCDIDevices),
 		denyUnconfinedSystemPaths:         opts.DenyUnconfinedSystemPaths,
+
+		allowUnifiedCgroupSettings: opts.AllowUnifiedCgroupSettings,
+		allowEnvHost:               opts.AllowEnvHost,
+		allowStorageOpts:           opts.AllowStorageOpts,
+		allowRuntimeAnnotations:    opts.AllowRuntimeAnnotations,
 	}
 
-	itf := buildImageTrustFields(opts.ImageTrust)
+	itf := buildImageTrustFields(opts.ImageTrust, opts.AllowedImages)
 	p.imageTrustVerifier = itf.verifier
 	p.imageFetcher = itf.fetcher
 	p.imageTrustCfg = itf.cfg
 	p.imageTrustTimeout = itf.timeout
+	p.imageTrustRegistry = itf.registry
 	p.imageTrustInitErr = itf.initErr
 
 	return p
@@ -294,6 +347,9 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 
 	var createReq libpodContainerCreateRequest
 	if err := json.Unmarshal(body, &createReq); err != nil {
+		if reason := libpodNamespaceKeyReason("libpod container create", err); reason != "" {
+			return reason, nil
+		}
 		logRequestError(logger, r, slog.LevelDebug, "libpod container create request body is not valid JSON; denying", err)
 		return "libpod container create denied: malformed JSON request body", nil
 	}
@@ -326,10 +382,16 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	if denyReason := p.denyNamespaceSharingReason(createReq); denyReason != "" {
 		return denyReason, nil
 	}
+	if !p.allowTmpfsPrivilegedOptions && strings.EqualFold(strings.TrimSpace(createReq.ImageVolumeMode), "tmpfs") {
+		return "libpod container create denied: image_volume_mode \"tmpfs\" mounts the image's volumes as executable tmpfs; use \"bind\" or \"ignore\", or set request_body.libpod_container_create.allow_tmpfs_privileged_options", nil
+	}
 	if denyReason := p.denyBindMountReason(createReq.Mounts); denyReason != "" {
 		return denyReason, nil
 	}
 	if denyReason := p.denyHostPathReason(createReq); denyReason != "" {
+		return denyReason, nil
+	}
+	if denyReason := p.logDrivers.denyMapReason("libpod container create", createReq.LogConfiguration.Driver, createReq.LogConfiguration.Options); denyReason != "" {
 		return denyReason, nil
 	}
 	if denyReason := p.denyDeviceReason(createReq.Devices); denyReason != "" {
@@ -345,12 +407,6 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 		return denyReason, nil
 	}
 	if denyReason := capabilityAddDenyReason(createReq.CapAdd, p.allowAllCapabilities, p.allowedCapabilities, "libpod container create"); denyReason != "" {
-		return denyReason, nil
-	}
-	// SpecGenerator.Annotations reaches the OCI runtime, where crun honors
-	// run.oci.*, and Podman acts on its cid-file and autoremove keys, the same
-	// keys the Docker-compat create refuses in HostConfig.Annotations.
-	if denyReason := runtimeAnnotationsDenyReason(createReq.Annotations, p.allowRuntimeAnnotations, "libpod container create"); denyReason != "" {
 		return denyReason, nil
 	}
 	if denyReason := p.denySeccompInlineReason(createReq.SeccompProfile); denyReason != "" {
@@ -377,7 +433,7 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	if p.requireReadonlyRootfs && !createReq.ReadOnlyFilesystem {
 		return "libpod container create denied: read-only root filesystem is required (set read_only_filesystem to true)", nil
 	}
-	if denyReason := p.denyResourceLimitReason(createReq.ResourceLimits); denyReason != "" {
+	if denyReason := p.denyResourceLimitReason(overlayLibpodCreateUnified(createReq.ResourceLimits, createReq.Unified)); denyReason != "" {
 		return denyReason, nil
 	}
 	if !p.allowSysctls && len(createReq.Sysctl) > 0 {
@@ -389,6 +445,9 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	if denyReason := p.denyIDMappingsReason(createReq.IDMapping); denyReason != "" {
 		return denyReason, nil
 	}
+	if denyReason := p.denyResidualFieldsReason(createReq); denyReason != "" {
+		return denyReason, nil
+	}
 
 	if p.imageTrustVerifier != nil {
 		imageRef := strings.TrimSpace(createReq.Image)
@@ -397,6 +456,7 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 			fetcher:  p.imageFetcher,
 			cfg:      p.imageTrustCfg,
 			timeout:  p.imageTrustTimeout,
+			registry: p.imageTrustRegistry,
 		}
 		denyReason, verifiedDigest := verifyImageTrust(r.Context(), logger, fields, imageRef, "libpod container create")
 		if denyReason != "" {
@@ -471,7 +531,14 @@ func (p libpodContainerCreatePolicy) denyDockerParityReason(req libpodContainerC
 		}
 	}
 	if len(req.GPUs) > 0 && !p.allowDeviceRequests {
-		return "libpod container create denied: device requests are not allowed"
+		if len(p.allowedGPUs) == 0 {
+			return "libpod container create denied: device requests are not allowed"
+		}
+		for _, gpu := range req.GPUs {
+			if !slices.Contains(p.allowedGPUs, gpu) {
+				return fmt.Sprintf("libpod container create denied: gpus entry %q is not allowlisted", gpu)
+			}
+		}
 	}
 	if p.denyUnconfinedSystemPaths && len(req.Unmask) > 0 {
 		return "libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed"
@@ -569,6 +636,17 @@ func (p libpodContainerCreatePolicy) denyBindMountReason(mounts []libpodMount) s
 		if reason := denyMountSourceMutationReason(mount.Options, mount.Type == "tmpfs", p.allowMountSourceMutation, "libpod container create"); reason != "" {
 			return reason
 		}
+		if strings.EqualFold(mount.Type, "tmpfs") && !p.allowTmpfsPrivilegedOptions {
+			posture := tmpfsPostureOfList(mount.Options...)
+			if posture.enablesPrivilege() {
+				return "libpod container create denied: tmpfs mount enables exec, dev, or suid (set " + tmpfsOptionKeyLibpod + ": true)"
+			}
+			// Podman mounts a tmpfs executable, and gives /dev no default
+			// options, so a tmpfs here is only safe when it says so itself.
+			if !posture.podmanSafe(mount.Destination) {
+				return "libpod container create denied: " + tmpfsPodmanRefusal(mount.Destination, "request_body.libpod_container_create.allow_tmpfs_privileged_options")
+			}
+		}
 		bind := strings.EqualFold(mount.Type, "bind") || slices.Contains(mount.Options, "bind") || slices.Contains(mount.Options, "rbind")
 		if !bind {
 			switch mount.Type {
@@ -578,14 +656,13 @@ func (p libpodContainerCreatePolicy) denyBindMountReason(mounts []libpodMount) s
 			}
 			continue
 		}
-		source, ok := normalizeBindMount(mount.Source)
-		if !ok {
+		if _, ok := normalizeBindMount(mount.Source); !ok {
 			return fmt.Sprintf("libpod container create denied: bind mount source %q is not an absolute path", mount.Source)
 		}
 		if hostMountPathAllowed(mount.Source, p.allowedBindMounts) {
 			continue
 		}
-		return fmt.Sprintf("libpod container create denied: bind mount source %q is not allowlisted", source)
+		return fmt.Sprintf("libpod container create denied: bind mount source %q is noncanonical or not allowlisted", mount.Source)
 	}
 	return ""
 }
@@ -597,6 +674,14 @@ func (p libpodContainerCreatePolicy) denyDeviceReason(devices []libpodDevice) st
 		return ""
 	}
 	for _, device := range devices {
+		// A fully qualified CDI name is matched whole: it can carry a colon
+		// of its own, which the host-path split below would cut in half.
+		if qualifiedCDIDevice.MatchString(device.Path) {
+			if !slices.Contains(p.allowedCDIDevices, device.Path) {
+				return fmt.Sprintf("libpod container create denied: CDI device %q is not allowlisted", device.Path)
+			}
+			continue
+		}
 		rawHostPath, ok := splitLibpodDevicePath(device.Path)
 		hostPath, normOK := normalizeContainerCreateDevicePath(rawHostPath)
 		if !ok || !normOK || !bindPathAllowed(hostPath, p.allowedDevices) {
@@ -684,6 +769,29 @@ func (p libpodContainerCreatePolicy) denySelinuxReason(opts []string) string {
 		}
 	}
 	return ""
+}
+
+// overlayLibpodCreateUnified applies the cgroup v2 files of a create's
+// `unified` map to its resource limits. With allow_unified_cgroup_settings on,
+// Podman writes the map after the typed limits, so memory.max, cpu.max and
+// pids.max here have the last word, and "max" clears the limit a
+// require_* check would otherwise have counted. Without that option a
+// non-empty map is already refused.
+func overlayLibpodCreateUnified(limits libpodResourceLimits, unified map[string]string) libpodResourceLimits {
+	if value, ok := unified["memory.max"]; ok {
+		limits.Memory.Limit = parseCgroupLimit(value)
+	}
+	if value, ok := unified["pids.max"]; ok {
+		limits.Pids.Limit = parseCgroupLimit(value)
+	}
+	if value, ok := unified["cpu.max"]; ok {
+		quota, period, _ := strings.Cut(strings.TrimSpace(value), " ")
+		limits.CPU.Quota = parseCgroupLimit(quota)
+		if period = strings.TrimSpace(period); period != "" {
+			limits.CPU.Period = uint64(max(parseCgroupLimit(period), 0)) // #nosec G115 -- parseCgroupLimit never returns a negative value
+		}
+	}
+	return limits
 }
 
 // denyResourceLimitReason enforces requireMemoryLimit/requireCPULimit/

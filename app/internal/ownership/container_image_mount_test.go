@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerresource"
-	"github.com/codeswhat/sockguard/v2/app/internal/upstreamflavor"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
+	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
 
 func TestContainerImageMountSourcesAreCollected(t *testing.T) {
@@ -22,9 +22,9 @@ func TestContainerImageMountSourcesAreCollected(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &decoded); err != nil {
 			t.Fatal(err)
 		}
-		got, hasImage := collectContainerCreateEmbeddedReferencesWithImageMounts(decoded)
-		if !hasImage {
-			t.Fatalf("hasImage = %v", hasImage)
+		got, overflow, hasImage := collectContainerCreateEmbeddedReferencesWithImageMounts(decoded)
+		if overflow || !hasImage {
+			t.Fatalf("overflow = %v hasImage = %v", overflow, hasImage)
 		}
 		want := []embeddedOwnershipReference{
 			{dockerresource.KindImage, "theirs/app:latest", "container HostConfig.Mounts image source"},

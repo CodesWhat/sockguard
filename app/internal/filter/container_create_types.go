@@ -18,6 +18,17 @@ type AllowedDeviceRequestEntry struct {
 	Driver              string
 	AllowedCapabilities [][]string
 	MaxCount            *int
+	// DeviceIDs, when non-empty, pins the request to an exact set of device
+	// IDs (for example CDI names such as nvidia.com/gpu=0). Every ID in the
+	// request must equal a listed ID byte for byte, and a request with no IDs
+	// or with a non-zero Count (Docker rejects both together) is refused.
+	DeviceIDs []string
+	// Count, when non-nil, requires the request Count to equal it exactly.
+	Count *int
+	// Options, when non-empty, lists the only DeviceRequest Options entries a
+	// request may carry. Each request key and value must equal a listed pair
+	// byte for byte; a request with no Options still matches.
+	Options map[string]string
 }
 
 // allowedDeviceRequestEntry is the pre-processed form stored in
@@ -26,6 +37,9 @@ type allowedDeviceRequestEntry struct {
 	driver              string     // lowercase
 	allowedCapabilities [][]string // each inner slice sorted + deduped
 	maxCount            *int
+	deviceIDs           []string          // exact, case-sensitive; empty means unconstrained
+	count               *int              // exact request Count; nil means unconstrained
+	options             map[string]string // exact allowed Options entries; empty means unconstrained
 }
 
 // dockerDeviceRequest mirrors the Docker API HostConfig.DeviceRequests element.
@@ -139,9 +153,9 @@ type containerCreateHostConfig struct {
 	// MaskedPaths overrides the default set of paths that Docker masks inside
 	// the container. An empty slice signals systempaths=unconfined intent
 	// delivered via the direct API path (the Docker CLI converts
-	// --security-opt systempaths=unconfined to MaskedPaths=[] client-side).
-	// The pointer distinguishes "not set" (nil) from "explicitly set to empty"
-	// (non-nil, zero length).
+	// --security-opt systempaths=unconfined to MaskedPaths=[] client-side),
+	// and a non-empty one replaces the default set just the same. The pointer
+	// distinguishes "not set" (nil) from "explicitly supplied" (non-nil).
 	MaskedPaths   *[]string `json:"MaskedPaths"`
 	ReadonlyPaths *[]string `json:"ReadonlyPaths"`
 	// LogConfig carries the log driver's options. dockerd hands them to the
@@ -153,9 +167,11 @@ type containerCreateHostConfig struct {
 }
 
 // containerCreateLogConfig mirrors the Docker API HostConfig.LogConfig object,
-// narrowed to the option map the policy inspects. Type, the driver name, isn't
-// decoded: the one option the policy refuses is refused under every driver.
+// narrowed to the fields the policy inspects. The log path gate refuses its
+// option under every driver, so it reads Config alone; Type is the driver name
+// allowed_log_drivers checks.
 type containerCreateLogConfig struct {
+	Type   string            `json:"Type"`
 	Config map[string]string `json:"Config"`
 }
 
@@ -234,7 +250,9 @@ type containerCreateMountTmpfsOptions struct {
 // "image" (image-trust-checked in enforce mode, see denyImageMountReason).
 // Any other value — including future Docker Mount types this proxy has never
 // seen — is denied fail-closed by denyUnknownMountTypeReason rather than
-// silently passing through unchecked.
+// silently passing through unchecked the way an unrecognized Type used to
+// (extractAndValidateBindSource returns ok=false for it, which the bind-mount
+// loop above treated as "nothing to check" rather than "deny").
 var knownContainerCreateMountTypes = map[string]bool{
 	"bind":   true,
 	"volume": true,
@@ -366,6 +384,7 @@ func (r *containerCreateRequest) resetForReuse() {
 	h.Runtime = ""
 	h.MaskedPaths = nil
 	h.ReadonlyPaths = nil
+	h.LogConfig.Type = ""
 	clear(h.LogConfig.Config)
 }
 

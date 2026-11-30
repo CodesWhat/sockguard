@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerresource"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 )
 
 func TestExecInspectUsesEveryContainerVisibilityAxis(t *testing.T) {

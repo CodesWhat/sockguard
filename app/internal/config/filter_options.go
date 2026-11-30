@@ -3,7 +3,7 @@ package config
 import (
 	"strings"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 )
 
 // ToFilterOptions converts request-body config into filter middleware policy
@@ -29,16 +29,22 @@ func (c RequestBodyConfig) ToFilterOptions() filter.PolicyConfig {
 	// operator could widen and then forget. The libpod volume inspector is
 	// wired the same way from libpod_container_create.allowed_bind_mounts,
 	// keeping each API family on its own allowlist.
+	service := c.Service.ToFilterOptions()
+	service.AllowTmpfsPrivilegedOptions = c.ContainerCreate.AllowTmpfsPrivilegedOptions
+
 	volume := c.Volume.ToFilterOptions()
 	volume.AllowedBindMounts = c.ContainerCreate.AllowedBindMounts
+	volume.AllowTmpfsPrivilegedOptions = c.ContainerCreate.AllowTmpfsPrivilegedOptions
 	libpodVolume := c.LibpodVolume.ToFilterOptions()
 	libpodVolume.AllowedBindMounts = c.LibpodContainerCreate.AllowedBindMounts
+	libpodVolume.AllowTmpfsPrivilegedOptions = c.LibpodContainerCreate.AllowTmpfsPrivilegedOptions
 
 	return filter.PolicyConfig{
 		ContainerCreate:       containerCreate,
 		LibpodContainerCreate: c.LibpodContainerCreate.ToFilterOptions(),
 		Exec:                  c.Exec.ToFilterOptions(),
 		ImagePull:             c.ImagePull.ToFilterOptions(),
+		ImagePush:             c.ImagePush.ToFilterOptions(),
 		Build:                 c.Build.ToFilterOptions(),
 		ContainerUpdate:       c.ContainerUpdate.ToFilterOptions(),
 		ContainerRemove:       c.ContainerRemove.ToFilterOptions(),
@@ -48,11 +54,12 @@ func (c RequestBodyConfig) ToFilterOptions() filter.PolicyConfig {
 		Network:               c.Network.ToFilterOptions(),
 		Secret:                c.Secret.ToFilterOptions(),
 		Config:                c.Config.ToFilterOptions(),
-		Service:               c.Service.ToFilterOptions(),
+		Service:               service,
 		Swarm:                 c.Swarm.ToFilterOptions(),
 		Node:                  c.Node.ToFilterOptions(),
 		Plugin:                c.Plugin.ToFilterOptions(),
 		LibpodPodCreate:       c.LibpodPodCreate.ToFilterOptions(),
+		LibpodPlayKube:        c.LibpodPlayKube.ToFilterOptions(),
 		LibpodVolume:          libpodVolume,
 		LibpodNetwork:         c.LibpodNetwork.ToFilterOptions(),
 		LibpodSecret:          c.LibpodSecret.ToFilterOptions(),
@@ -71,6 +78,15 @@ func (c ContainerRemoveRequestBodyConfig) ToFilterOptions() filter.ContainerRemo
 		AllowForce:         c.AllowForce,
 		AllowRemoveVolumes: c.AllowRemoveVolumes,
 		AllowRemoveLinks:   c.AllowRemoveLinks,
+	}
+}
+
+// ToFilterOptions converts libpod_play_kube config into filter middleware
+// options.
+func (c LibpodPlayKubeRequestBodyConfig) ToFilterOptions() filter.LibpodPlayKubeOptions {
+	return filter.LibpodPlayKubeOptions{
+		AllowedLogDrivers:         c.AllowedLogDrivers,
+		AllowedLogEndpointOptions: c.AllowedLogEndpointOptions,
 	}
 }
 
@@ -124,6 +140,7 @@ func (c ContainerCreateRequestBodyConfig) ToFilterOptions() filter.ContainerCrea
 		DenyUnconfinedAppArmor:            c.DenyUnconfinedAppArmor,
 		AllowHostUserNS:                   c.AllowHostUserNS,
 		AllowHostCgroupNS:                 c.AllowHostCgroupNS,
+		AllowHostCgroupNSOnCgroupV1:       c.AllowHostCgroupNSOnCgroupV1,
 		RestrictNamespaceSharing:          c.RestrictNamespaceSharing,
 		AllowedNamespaceSharingContainers: c.AllowedNamespaceSharingContainers,
 		DenyNamespacePathMode:             c.DenyNamespacePathMode,
@@ -137,6 +154,9 @@ func (c ContainerCreateRequestBodyConfig) ToFilterOptions() filter.ContainerCrea
 		AllowTmpfsPrivilegedOptions:       c.AllowTmpfsPrivilegedOptions,
 		AllowLogPath:                      c.AllowLogPath,
 		AllowRuntimeAnnotations:           c.AllowRuntimeAnnotations,
+		AllowedLogDrivers:                 c.AllowedLogDrivers,
+		AllowedLogEndpointOptions:         c.AllowedLogEndpointOptions,
+		NetworkExposure:                   filter.NetworkExposureOptions{DenyPublishedPorts: c.DenyPublishedPorts, AllowedPortHostIPs: c.AllowedPortHostIPs, AllowedNetworks: c.AllowedNetworks},
 	}
 }
 
@@ -178,13 +198,22 @@ func (c LibpodContainerCreateRequestBodyConfig) ToFilterOptions() filter.LibpodC
 		ImageTrust:                        c.ImageTrust.toFilterOptions(),
 		AllowSystemdMode:                  c.AllowSystemdMode,
 		AllowCustomIDMappings:             c.AllowCustomIDMappings,
+		AllowTmpfsPrivilegedOptions:       c.AllowTmpfsPrivilegedOptions,
 		AllowLogPath:                      c.AllowLogPath,
-		AllowRuntimeAnnotations:           c.AllowRuntimeAnnotations,
+		AllowedLogDrivers:                 c.AllowedLogDrivers,
+		AllowedLogEndpointOptions:         c.AllowedLogEndpointOptions,
+		NetworkExposure:                   filter.NetworkExposureOptions{DenyPublishedPorts: c.DenyPublishedPorts, AllowedPortHostIPs: c.AllowedPortHostIPs, AllowedNetworks: c.AllowedNetworks},
 		AllowedRuntimes:                   c.AllowedRuntimes,
 		AllowDeviceCgroupRules:            c.AllowDeviceCgroupRules,
 		AllowedDeviceCgroupRules:          c.AllowedDeviceCgroupRules,
 		AllowDeviceRequests:               c.AllowDeviceRequests,
+		AllowedGPUs:                       c.AllowedGPUs,
+		AllowedCDIDevices:                 c.AllowedCDIDevices,
 		DenyUnconfinedSystemPaths:         c.DenyUnconfinedSystemPaths,
+		AllowUnifiedCgroupSettings:        c.AllowUnifiedCgroupSettings,
+		AllowEnvHost:                      c.AllowEnvHost,
+		AllowStorageOpts:                  c.AllowStorageOpts,
+		AllowRuntimeAnnotations:           c.AllowRuntimeAnnotations,
 	}
 }
 
@@ -212,6 +241,9 @@ func (c ImageTrustConfig) toFilterOptions() filter.ImageTrustOptions {
 		AllowedKeyless:        kl,
 		RequireRekorInclusion: c.RequireRekorInclusion,
 		VerifyTimeout:         c.VerifyTimeout,
+		AllowAllRegistries:    c.AllowAllRegistries,
+		AllowOfficial:         c.AllowOfficial,
+		AllowedRegistries:     c.AllowedRegistries,
 	}
 }
 
@@ -219,6 +251,7 @@ func (c ExecRequestBodyConfig) ToFilterOptions() filter.ExecOptions {
 	return filter.ExecOptions{
 		AllowPrivileged:  c.AllowPrivileged,
 		AllowRootUser:    c.AllowRootUser,
+		AllowedUsers:     c.AllowedUsers,
 		AllowedCommands:  c.AllowedCommands,
 		AllowedEnvVars:   c.AllowedEnvVars,
 		DeniedEnvVars:    c.DeniedEnvVars,
@@ -232,6 +265,24 @@ func (c ImagePullRequestBodyConfig) ToFilterOptions() filter.ImagePullOptions {
 		AllowAllRegistries: c.AllowAllRegistries,
 		AllowOfficial:      c.AllowOfficial,
 		AllowedRegistries:  c.AllowedRegistries,
+	}
+}
+
+func (c ImagePushRequestBodyConfig) ToFilterOptions() filter.ImagePushOptions {
+	var aliases map[string]string
+	if len(c.RegistryAliases) > 0 {
+		aliases = make(map[string]string, len(c.RegistryAliases))
+		for _, alias := range c.RegistryAliases {
+			// Validation refuses a repeated key; keeping the first is only a
+			// guard for a config that skipped it.
+			if _, dup := aliases[alias.From]; !dup {
+				aliases[alias.From] = alias.To
+			}
+		}
+	}
+	return filter.ImagePushOptions{
+		AllowedRegistries: c.AllowedRegistries,
+		RegistryAliases:   aliases,
 	}
 }
 
@@ -359,6 +410,9 @@ func (c ServiceRequestBodyConfig) ToFilterOptions() filter.ServiceOptions {
 		ImageTrust:                 c.ImageTrust.toFilterOptions(),
 		RequireCPULimit:            c.RequireCPULimit,
 		RequireCPULimitHard:        c.RequireCPULimitHard,
+		AllowedLogDrivers:          c.AllowedLogDrivers,
+		AllowedLogEndpointOptions:  c.AllowedLogEndpointOptions,
+		NetworkExposure:            filter.NetworkExposureOptions{DenyPublishedPorts: c.DenyPublishedPorts, AllowedPortHostIPs: c.AllowedPortHostIPs, AllowedNetworks: c.AllowedNetworks},
 	}
 }
 
@@ -436,6 +490,12 @@ func (c MutationsConfig) ToFilterOptions() filter.MutationOptions {
 				To:    r.RemapImage.To,
 			}
 		}
+		if r.RemapBindSource != nil {
+			opt.RemapBindSource = &filter.BindSourceRemapMutationOptions{
+				From: r.RemapBindSource.From,
+				To:   r.RemapBindSource.To,
+			}
+		}
 		rules = append(rules, opt)
 	}
 	return filter.MutationOptions{Rules: rules}
@@ -455,6 +515,9 @@ func toFilterAllowedDeviceRequests(entries []AllowedDeviceRequest) []filter.Allo
 			Driver:              e.Driver,
 			AllowedCapabilities: e.AllowedCapabilities,
 			MaxCount:            e.MaxCount,
+			DeviceIDs:           e.DeviceIDs,
+			Count:               e.Count,
+			Options:             e.Options,
 		})
 	}
 	return out

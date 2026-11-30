@@ -11,9 +11,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerresource"
-	"github.com/codeswhat/sockguard/v2/app/internal/httpjson"
-	"github.com/codeswhat/sockguard/v2/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
+	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
 // service_network_guard.go closes the host-network bypass servicePolicy.inspect
@@ -29,6 +29,7 @@ import (
 // NetworkInspectResult carries the part of GET /networks/{target} the host
 // network check needs.
 type NetworkInspectResult struct {
+	ID     string
 	Name   string
 	Driver string
 }
@@ -67,13 +68,14 @@ func NewDockerNetworkInspectorWithRoundTripper(rt http.RoundTripper) NetworkInsp
 			return NetworkInspectResult{}, false, err
 		}
 		var decoded struct {
+			ID     string `json:"Id"`
 			Name   string `json:"Name"`
 			Driver string `json:"Driver"`
 		}
 		if err := json.Unmarshal(body, &decoded); err != nil {
 			return NetworkInspectResult{}, false, err
 		}
-		return NetworkInspectResult{Name: decoded.Name, Driver: decoded.Driver}, true, nil
+		return NetworkInspectResult{ID: decoded.ID, Name: decoded.Name, Driver: decoded.Driver}, true, nil
 	}
 }
 
@@ -82,6 +84,20 @@ type serviceNetworkTargets struct {
 		Networks []serviceNetwork `json:"Networks"`
 	} `json:"TaskTemplate"`
 	Networks []serviceNetwork `json:"Networks"`
+	serviceUpdateIntent
+}
+
+type serviceUpdateIntent struct {
+	UpdateConfig *struct {
+		FailureAction string `json:"FailureAction"`
+	} `json:"UpdateConfig"`
+}
+
+// failureActionIsRollback reports whether the body asks for the daemon's
+// automatic rollback, which reactivates the service's current (pre-update)
+// spec when the update fails.
+func (req serviceUpdateIntent) failureActionIsRollback() bool {
+	return req.UpdateConfig != nil && strings.EqualFold(strings.TrimSpace(req.UpdateConfig.FailureAction), "rollback")
 }
 
 func (req serviceNetworkTargets) targets() []string {
@@ -110,7 +126,7 @@ func (g *resourceLimitGuard) guardServiceNetworks(w http.ResponseWriter, r *http
 		if !valid && !ownedByRequirements {
 			// A repeated rollback value is ambiguous, so it can't be treated as
 			// an ordinary update that skips the stored-spec check.
-			g.denyServiceNetwork(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
+			g.denyServiceGuard(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
 				"service update denied: rollback query parameter must have exactly one value", policy.DenyResponseVerbosity)
 			return false
 		}
@@ -118,7 +134,7 @@ func (g *resourceLimitGuard) guardServiceNetworks(w http.ResponseWriter, r *http
 			if _, ok := serviceVersionQuery(r); !ok && !ownedByRequirements {
 				// Without exactly one numeric version the rollback target can't be
 				// pinned to the state the caller inspected.
-				g.denyServiceNetwork(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
+				g.denyServiceGuard(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
 					"service update denied: a single numeric version query parameter is required", policy.DenyResponseVerbosity)
 				return false
 			}
@@ -137,11 +153,11 @@ func (g *resourceLimitGuard) guardServiceNetworks(w http.ResponseWriter, r *http
 	body, err := readBoundedBodyUnchecked(r, maxServiceBodyBytes)
 	if err != nil {
 		if isBodyTooLargeError(err) {
-			g.denyServiceNetwork(w, r, http.StatusRequestEntityTooLarge, reasonCodeRequestBodyTooLarge,
+			g.denyServiceGuard(w, r, http.StatusRequestEntityTooLarge, reasonCodeRequestBodyTooLarge,
 				fmt.Sprintf("service denied: request body exceeds %d byte limit", maxServiceBodyBytes), policy.DenyResponseVerbosity)
 			return false
 		}
-		g.denyServiceNetwork(w, r, http.StatusBadRequest, reasonCodeRequestBodyInspectionFailed,
+		g.denyServiceGuard(w, r, http.StatusBadRequest, reasonCodeRequestBodyInspectionFailed,
 			"service denied: request body could not be read", policy.DenyResponseVerbosity)
 		return false
 	}
@@ -152,36 +168,85 @@ func (g *resourceLimitGuard) guardServiceNetworks(w http.ResponseWriter, r *http
 		return true
 	}
 
-	return g.guardNetworkTargets(w, r, req.targets(), policy.DenyResponseVerbosity)
+	if !g.guardNetworkTargets(w, r, req.targets(), policy.DenyResponseVerbosity) {
+		return false
+	}
+
+	// An update with UpdateConfig.FailureAction=rollback can fail and make the
+	// daemon reactivate the service's current spec, which this request never
+	// carries. That spec may name the host network (created before the policy
+	// tightened, or out of band), so its targets get the same resolution.
+	// With a resource requirement configured, guardServiceWrite inspects the
+	// service for the automatic rollback anyway and resolves them there.
+	if id, isUpdate := serviceUpdateIdentifier(normalizedPath); isUpdate && req.failureActionIsRollback() &&
+		serviceRequirementsList(policy.Service) == "" {
+		return g.guardServiceAutomaticRollbackNetworks(w, r, id, policy)
+	}
+	return true
+}
+
+// guardServiceAutomaticRollbackNetworks resolves the networks of the service's
+// current spec, which an automatic rollback re-applies. A missing inspector or
+// a failed lookup fails closed with 502.
+func (g *resourceLimitGuard) guardServiceAutomaticRollbackNetworks(w http.ResponseWriter, r *http.Request, id string, policy PolicyConfig) bool {
+	if _, ok := serviceVersionQuery(r); !ok {
+		// Docker requires exactly one numeric version on an update. Without it
+		// the inspected spec can't be pinned to the state the caller saw.
+		g.denyServiceGuard(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
+			"service update denied: a single numeric version query parameter is required", policy.DenyResponseVerbosity)
+		return false
+	}
+	current, ok := g.inspectServiceForRollbackNetworks(w, r, id, policy, "automatic")
+	if !ok {
+		return false
+	}
+	if current == nil {
+		return true
+	}
+	return g.guardNetworkTargets(w, r, current.SpecNetworkTargets, policy.DenyResponseVerbosity)
+}
+
+// inspectServiceForRollbackNetworks looks the service up for a rollback
+// host-network check and pins it to the version the caller sent. It returns
+// ok=false when a response was written, and a nil result with ok=true when the
+// service does not exist (the daemon will 404 it itself).
+func (g *resourceLimitGuard) inspectServiceForRollbackNetworks(w http.ResponseWriter, r *http.Request, id string, policy PolicyConfig, kind string) (*ServiceInspectResult, bool) {
+	if g.inspectService == nil {
+		g.denyServiceGuard(w, r, http.StatusBadGateway, reasonCodeRequestBodyInspectionFailed,
+			"service denied: network verification unavailable", policy.DenyResponseVerbosity)
+		return nil, false
+	}
+	current, found, err := g.inspectService(r.Context(), id)
+	if err != nil {
+		logRequestError(g.logger, r, slog.LevelError, "failed to inspect service for "+kind+" rollback host-network guard", err)
+		g.denyServiceGuard(w, r, http.StatusBadGateway, reasonCodeRequestBodyInspectionFailed,
+			"service denied: network verification unavailable", policy.DenyResponseVerbosity)
+		return nil, false
+	}
+	if !found {
+		return nil, true
+	}
+	// Pin the targets resolved here to the version the caller sent, so a
+	// service that changed since the caller inspected it is refused rather
+	// than judged on a spec the caller never saw.
+	if version, ok := serviceVersionQuery(r); ok && version != current.Version {
+		g.denyServiceGuard(w, r, http.StatusConflict, reasonCodeResourceLimitPolicyStateChanged,
+			"service update denied: the service state changed since it was inspected; retry with the current version", policy.DenyResponseVerbosity)
+		return nil, false
+	}
+	return &current, true
 }
 
 // guardServiceRollbackNetworks resolves the networks of the service's stored
 // PreviousSpec, which ?rollback=previous re-applies in place of the body. A
 // missing inspector or a failed lookup fails closed with 502.
 func (g *resourceLimitGuard) guardServiceRollbackNetworks(w http.ResponseWriter, r *http.Request, id string, policy PolicyConfig) bool {
-	if g.inspectService == nil {
-		g.denyServiceNetwork(w, r, http.StatusBadGateway, reasonCodeRequestBodyInspectionFailed,
-			"service denied: network verification unavailable", policy.DenyResponseVerbosity)
+	current, ok := g.inspectServiceForRollbackNetworks(w, r, id, policy, "manual")
+	if !ok {
 		return false
 	}
-	current, found, err := g.inspectService(r.Context(), id)
-	if err != nil {
-		logRequestError(g.logger, r, slog.LevelError, "failed to inspect service for rollback host-network guard", err)
-		g.denyServiceNetwork(w, r, http.StatusBadGateway, reasonCodeRequestBodyInspectionFailed,
-			"service denied: network verification unavailable", policy.DenyResponseVerbosity)
-		return false
-	}
-	if !found {
-		// The daemon will itself 404 an unknown service.
+	if current == nil {
 		return true
-	}
-	// Pin the targets resolved here to the version the caller sent, so a
-	// service that changed since the caller inspected it is refused rather
-	// than judged on a PreviousSpec the caller never saw.
-	if version, ok := serviceVersionQuery(r); ok && version != current.Version {
-		g.denyServiceNetwork(w, r, http.StatusConflict, reasonCodeResourceLimitPolicyStateChanged,
-			"service update denied: the service state changed since it was inspected; retry with the current version", policy.DenyResponseVerbosity)
-		return false
 	}
 	return g.guardNetworkTargets(w, r, current.PreviousSpecNetworkTargets, policy.DenyResponseVerbosity)
 }
@@ -221,29 +286,29 @@ func (g *resourceLimitGuard) resolvesToHostNetwork(r *http.Request, targets []st
 func (g *resourceLimitGuard) guardNetworkTargets(w http.ResponseWriter, r *http.Request, targets []string, verbosity DenyResponseVerbosity) bool {
 	host, err := g.resolvesToHostNetwork(r, targets)
 	if err != nil {
-		g.denyServiceNetwork(w, r, http.StatusBadGateway, reasonCodeRequestBodyInspectionFailed,
+		g.denyServiceGuard(w, r, http.StatusBadGateway, reasonCodeRequestBodyInspectionFailed,
 			"service denied: network verification unavailable", verbosity)
 		return false
 	}
 	if host {
-		return !g.denyServiceNetwork(w, r, http.StatusForbidden, reasonCodeRequestBodyPolicyDenied,
+		return !g.denyServiceGuard(w, r, http.StatusForbidden, reasonCodeRequestBodyPolicyDenied,
 			"service denied: host network is not allowed", verbosity)
 	}
 	return true
 }
 
-// denyServiceNetwork writes the guard's denial. A 403 policy denial honors the
+// denyServiceGuard writes the guard's denial. A 403 policy denial honors the
 // profile's warn/audit pass-through like the body inspector it backs up; a
 // lookup or read failure never does. It reports whether a response was
 // written, so false means the request is to be forwarded.
-func (g *resourceLimitGuard) denyServiceNetwork(w http.ResponseWriter, r *http.Request, status int, reasonCode, reason string, verbosity DenyResponseVerbosity) bool {
+func (g *resourceLimitGuard) denyServiceGuard(w http.ResponseWriter, r *http.Request, status int, reasonCode, reason string, verbosity DenyResponseVerbosity) bool {
 	if status == http.StatusForbidden && logging.MetaForRequest(w, r).AllowsPassThrough() {
 		logging.SetWouldDenyWithCode(w, r, reasonCode, reason, nil)
 		return false
 	}
 	logging.SetDeniedWithCode(w, r, reasonCode, reason, nil)
 	if err := httpjson.Write(w, status, denyResponse(r, reason, verbosity)); err != nil {
-		logRequestError(g.logger, r, slog.LevelError, "failed to encode service network denial response", err)
+		logRequestError(g.logger, r, slog.LevelError, "failed to encode service guard denial response", err)
 	}
 	return true
 }

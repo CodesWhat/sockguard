@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
 func TestStoredServiceMountPolicy(t *testing.T) {
@@ -57,7 +57,7 @@ func TestStoredServiceMountPolicy(t *testing.T) {
 			h := ResourceLimitGuardWithOptions(testLogger(), ResourceLimitGuardOptions{
 				PolicyConfig: PolicyConfig{
 					DenyResponseVerbosity: DenyResponseVerbosityVerbose,
-					Service:               ServiceOptions{AllowedBindMounts: []string{"/srv/approved"}, RequireCPULimit: true, AllowHostNetwork: true},
+					Service:               ServiceOptions{AllowedBindMounts: []string{"/srv/approved"}, RequireCPULimit: true, NetworkExposure: NetworkExposureOptions{DenyPublishedPorts: true}},
 				},
 				InspectService:           inspector,
 				CheckStoredServiceMounts: true,
@@ -102,7 +102,7 @@ func TestStoredServiceMountGuardRequestBoundaries(t *testing.T) {
 	}{
 		{name: "service creation has no previous spec", path: "/services/create", body: strings.NewReader(`{}`), status: http.StatusNoContent},
 		{name: "empty update uses daemon defaults", path: "/services/example/update?version=7", status: http.StatusNoContent},
-		{name: "unreadable update body", path: "/services/example/update?version=7", body: &failingBody{}, status: http.StatusBadRequest},
+		{name: "unreadable update body", path: "/services/example/update?version=7", body: failingBody{}, status: http.StatusBadRequest},
 		{name: "declared body exceeds limit", path: "/services/example/update?version=7", body: strings.NewReader(`{}`), contentLength: maxServiceBodyBytes + 1, status: http.StatusRequestEntityTooLarge},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

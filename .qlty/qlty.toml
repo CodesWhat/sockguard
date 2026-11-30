@@ -57,17 +57,28 @@ default = true
 # own lefthook step and CI job, so a duplicate Go linter inside the Qlty gate
 # would just double-report the same findings.
 
+# Plugin pins (DEP-14), checked 2026-11-01 against qlty 0.665.0, whose bundled
+# runtimes are Go 1.22.0, Node 22.23.4 and Python 3.11.17. Each pin is the
+# version qlty resolved on that date, so CI and local runs stop drifting when a
+# plugin cuts a release that needs a newer runtime (the shfmt 3.13.1 failure
+# that needed Go >= 1.25). Bump a pin on purpose, in its own PR, and re-run
+# `qlty check --all`.
+
 [[plugin]]
 name = "actionlint"
+version = "1.7.9"
 
 [[plugin]]
 name = "checkov"
+version = "3.2.495"
 
 [[plugin]]
 name = "dockerfmt"
+version = "0.3.9"
 
 [[plugin]]
 name = "hadolint"
+version = "2.15.1"
 
 [[plugin]]
 name = "markdownlint"
@@ -79,14 +90,17 @@ version = "0.46.0"
 
 [[plugin]]
 name = "osv-scanner"
+version = "2.4.0"
 
 [[plugin]]
 name = "radarlint-iac"
 mode = "monitor"
+version = "2.0.0"
 
 [[plugin]]
 name = "ripgrep"
 mode = "comment"
+version = "14.1.1"
 
 [[plugin]]
 name = "shellcheck"
@@ -108,9 +122,11 @@ version = "3.8.0"
 
 [[plugin]]
 name = "trufflehog"
+version = "3.97.4"
 
 [[plugin]]
 name = "yamllint"
+version = "1.37.1"
 
 # app/internal/buildkitproto mirrors upstream moby/buildkit protobuf sources
 # and their protoc-gen-go output verbatim (see PROVENANCE.md there); the
@@ -216,44 +232,4 @@ set.ignored = true
 # hasn't caught up to the new scope name yet.
 [[triage]]
 match.rules = ["actionlint:permissions"]
-set.ignored = true
-
-# Formatting backlog, follow-up DEP-7c. 11 shell scripts still fail shfmt
-# after .editorconfig fixed the tabs-vs-spaces and switch-case-indent
-# mismatch for most of the tree (see .editorconfig); the remainder need a
-# per-file review before reformatting rather than a blind `qlty fmt`, since
-# case-indent conventions are inconsistent across the existing scripts.
-# Ignored here so enabling the plugin set doesn't block every PR on a
-# pre-existing backlog it didn't introduce; DEP-7c fixes the scripts and
-# removes this entry.
-[[triage]]
-match.rules = ["shfmt:fmt"]
-set.ignored = true
-
-# Formatting backlog, follow-up DEP-7c. 15 Markdown files (102 MD049, 14
-# MD034, 11 MD040, 10 MD022, 8 markdownlint:fmt, 5 MD038, 5 MD036, 5 MD032,
-# 4 MD028, 3 MD037, 1 MD029 -- 168 findings total) predate this PR.
-# markdownlint's own --fix rewrites prose byte-for-byte, including inside
-# inline code spans and `*`-wrapped literals (confirmed on CHANGELOG.md: it
-# collapsed a deliberate double space inside a quoted `issuer: ` code span
-# and ate the space before a literal trailing `libpod ` prefix), so applying
-# it blind against CHANGELOG.md's history and the docs/ pages risks
-# corrupting exactly the text these findings are about. Ignored here so
-# enabling the plugin set doesn't block every PR on a pre-existing backlog it
-# didn't introduce; DEP-7c reviews and fixes each file by hand and removes
-# this entry.
-[[triage]]
-match.rules = [
-  "markdownlint:fmt",
-  "markdownlint:MD022",
-  "markdownlint:MD028",
-  "markdownlint:MD029",
-  "markdownlint:MD032",
-  "markdownlint:MD034",
-  "markdownlint:MD036",
-  "markdownlint:MD037",
-  "markdownlint:MD038",
-  "markdownlint:MD040",
-  "markdownlint:MD049",
-]
 set.ignored = true

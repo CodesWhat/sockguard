@@ -7,12 +7,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/apipath"
-	requestfilter "github.com/codeswhat/sockguard/v2/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
+	requestfilter "github.com/codeswhat/sockguard/v3/app/internal/filter"
 )
 
 // streamArrayBufferPool keeps growable bytes.Buffer instances warm so that
@@ -42,6 +43,17 @@ const (
 // response because a protected payload could not be sanitized safely.
 var ErrResponseRejected = errors.New("upstream Docker response rejected by sockguard policy")
 
+// ErrResponseTooLarge marks a rejection because the upstream body was bigger
+// than response.max_buffered_body. It rides inside ErrResponseRejected, so
+// code that only asks "was this rejected" still works, and the proxy error
+// handler uses it to tell the client which setting to raise.
+var ErrResponseTooLarge = errors.New("upstream Docker response exceeds the buffered body limit")
+
+// responseTooLargeError builds the over-limit error with the limit in force.
+func responseTooLargeError() error {
+	return fmt.Errorf("%w: response body exceeds %d bytes", ErrResponseTooLarge, requestfilter.ResponseBodyLimit())
+}
+
 // Options configures response-side redaction policy.
 type Options struct {
 	RedactContainerEnv    bool
@@ -62,11 +74,46 @@ type Options struct {
 // Filter applies response redactions to selected Docker JSON response shapes.
 type Filter struct {
 	opts Options
+	// profiles holds one precomputed filter per client profile, built from the
+	// profile's effective (root merged with overrides) options. Each carries
+	// no profile table of its own. resolveProfile names the profile a request
+	// was assigned; an unnamed or unknown profile uses opts (the root).
+	profiles       map[string]*Filter
+	resolveProfile func(*http.Request) (string, bool)
 }
 
 // New constructs a response filter with the provided options.
 func New(opts Options) *Filter {
 	return &Filter{opts: opts}
+}
+
+// NewWithProfiles constructs a response filter whose options depend on the
+// client profile resolveProfile reports for the request. profiles maps a
+// profile name to its already-effective options; requests with no profile, or
+// one absent from the map, use root. The per-profile filters are built here,
+// once, so nothing is merged per request.
+func NewWithProfiles(root Options, profiles map[string]Options, resolveProfile func(*http.Request) (string, bool)) *Filter {
+	f := &Filter{opts: root, resolveProfile: resolveProfile}
+	if len(profiles) > 0 && resolveProfile != nil {
+		f.profiles = make(map[string]*Filter, len(profiles))
+		for name, opts := range profiles {
+			f.profiles[name] = &Filter{opts: opts}
+		}
+	}
+	return f
+}
+
+// forRequest returns the filter whose options apply to req.
+func (f *Filter) forRequest(req *http.Request) *Filter {
+	if f.resolveProfile == nil || len(f.profiles) == 0 {
+		return f
+	}
+	if name, ok := f.resolveProfile(req); ok {
+		if pf, found := f.profiles[name]; found {
+			return pf
+		}
+	}
+	return f
 }
 
 // Enabled reports whether any response-side policy is active.
@@ -85,6 +132,9 @@ func (f *Filter) Enabled() bool {
 func (f *Filter) ModifyResponse(resp *http.Response) error {
 	if f == nil || resp == nil || resp.Request == nil {
 		return nil
+	}
+	if pf := f.forRequest(resp.Request); pf != f {
+		return pf.ModifyResponse(resp)
 	}
 	method := resp.Request.Method
 
@@ -110,7 +160,7 @@ func (f *Filter) ModifyResponse(resp *http.Response) error {
 	// and Podman's libpod API mirrors both plus its own
 	// POST /libpod/containers/{id}/init ("container already initialized").
 	// Checked against the Engine API spec (moby/moby api/docs, through
-	// v1.56) and Podman's server route comments (containers/podman
+	// v1.57) and Podman's server route comments (containers/podman
 	// pkg/api/server/register_containers.go): restart, kill, pause and
 	// unpause document no 304 response on either API, so start/stop/init are
 	// the whole set today. Rejecting those turns a correct no-op into a 502
@@ -168,6 +218,8 @@ func (f *Filter) ModifyResponse(resp *http.Response) error {
 		return f.modifyContainerInspect(resp)
 	case isImageInspectPath(normPath):
 		return f.modifyImageInspect(resp)
+	case isImageHistoryPath(normPath):
+		return f.modifyImageHistory(resp)
 	case normPath == "/containers/json":
 		return f.modifyContainerList(resp)
 	case normPath == "/networks":
@@ -336,6 +388,72 @@ func (f *Filter) modifyImageInspect(resp *http.Response) error {
 	return writeResponseBody(resp, payload)
 }
 
+// modifyImageHistory rewrites GET /images/{name}/history (and the libpod
+// spelling). Each entry's CreatedBy is the instruction that built the layer,
+// so an ENV (or ARG) layer carries KEY=value pairs that redact_container_env
+// already empties on image inspect. Those instructions are replaced with
+// "ENV <redacted>" / "ARG <redacted>"; every other entry is left alone.
+func (f *Filter) modifyImageHistory(resp *http.Response) error {
+	if !f.opts.RedactContainerEnv {
+		return nil
+	}
+	// No itemFields: Podman's native history spells the key differently from
+	// Docker's (createdBy vs CreatedBy), so each entry is decoded whole and the
+	// key matched case-insensitively.
+	return streamArrayResponse(resp, func(entry map[string]any) error {
+		for key, value := range entry {
+			if !isCreatedByKey(key) {
+				continue
+			}
+			if createdBy, ok := value.(string); ok {
+				entry[key] = redactHistoryCreatedBy(createdBy)
+			}
+		}
+		return nil
+	})
+}
+
+func isCreatedByKey(key string) bool {
+	return strings.EqualFold(strings.ReplaceAll(key, "_", ""), "createdby")
+}
+
+// redactHistoryCreatedBy hides the values an image build baked into a layer's
+// CreatedBy: ENV and ARG instructions become "ENV <redacted>" / "ARG
+// <redacted>". Entries with a "|N KEY=value ..." build-arg prefix
+// (classic "|1 K=v /bin/sh -c ..." and BuildKit "RUN |1 K=v /bin/sh -c ...")
+// are replaced in full because the argument and command boundary is ambiguous.
+// Anything else is returned unchanged.
+func redactHistoryCreatedBy(createdBy string) string {
+	s := strings.TrimSpace(createdBy)
+	body := strings.TrimSpace(strings.TrimSuffix(s, "# buildkit"))
+	if rest, ok := strings.CutPrefix(body, "/bin/sh -c #(nop)"); ok {
+		body = strings.TrimSpace(rest)
+	}
+	for _, keyword := range [...]string{"ENV", "ARG"} {
+		if len(body) > len(keyword) && strings.EqualFold(body[:len(keyword)], keyword) {
+			switch body[len(keyword)] {
+			case ' ', '\t', '\n':
+				return keyword + " <redacted>"
+			}
+		}
+	}
+
+	// BuildKit joins raw argument values and command text with spaces, so
+	// their boundary cannot be recovered reliably. Redact the whole entry.
+	rest := strings.TrimPrefix(s, "RUN ")
+	if len(rest) < 2 || rest[0] != '|' {
+		return createdBy
+	}
+	digits := 1
+	for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
+		digits++
+	}
+	if digits == 1 || (digits < len(rest) && rest[digits] != ' ' && rest[digits] != '\t' && rest[digits] != '\n') {
+		return createdBy
+	}
+	return "<redacted>"
+}
+
 func (f *Filter) modifyContainerList(resp *http.Response) error {
 	if !f.opts.RedactMountPaths && !f.opts.RedactNetworkTopology {
 		return nil
@@ -345,12 +463,12 @@ func (f *Filter) modifyContainerList(resp *http.Response) error {
 	// the two option groups reach disjoint halves of an entry. With only
 	// redact_mount_paths on, NetworkSettings is the largest block in the body
 	// and nothing looks at it.
-	itemFields := make([]string, 0, 3)
+	itemFields := make([]string, 0, 4)
 	if f.opts.RedactMountPaths {
 		itemFields = append(itemFields, "Mounts")
 	}
 	if f.opts.RedactNetworkTopology {
-		itemFields = append(itemFields, "HostConfig", "NetworkSettings")
+		itemFields = append(itemFields, "HostConfig", "NetworkSettings", "Ports")
 	}
 	return streamArrayResponse(resp, func(container map[string]any) error {
 		if f.opts.RedactMountPaths {
@@ -391,7 +509,7 @@ func (f *Filter) modifyNetworkInspect(resp *http.Response) error {
 }
 
 func (f *Filter) modifyVolumeList(resp *http.Response) error {
-	if !f.opts.RedactMountPaths {
+	if !f.redactsVolumes() {
 		return nil
 	}
 
@@ -413,14 +531,16 @@ func (f *Filter) modifyVolumeList(resp *http.Response) error {
 		if !ok {
 			return rejectResponse(fmt.Errorf("volume entry has unexpected type %T", volumeValue))
 		}
-		redactStringField(volume, "Mountpoint")
+		if err := f.redactVolume(volume); err != nil {
+			return rejectResponse(err)
+		}
 	}
 
 	return writeResponseBody(resp, payload)
 }
 
 func (f *Filter) modifyVolumeInspect(resp *http.Response) error {
-	if !f.opts.RedactMountPaths {
+	if !f.redactsVolumes() {
 		return nil
 	}
 
@@ -429,8 +549,47 @@ func (f *Filter) modifyVolumeInspect(resp *http.Response) error {
 		return rejectResponse(err)
 	}
 
-	redactStringField(payload, "Mountpoint")
+	if err := f.redactVolume(payload); err != nil {
+		return rejectResponse(err)
+	}
 	return writeResponseBody(resp, payload)
+}
+
+// redactsVolumes reports whether any option rewrites a volume object.
+// Mountpoint follows redact_mount_paths, driver Options follow either
+// redact_mount_paths or redact_sensitive_data.
+func (f *Filter) redactsVolumes() bool {
+	return f.opts.RedactMountPaths || f.opts.RedactSensitiveData
+}
+
+// redactVolume applies the volume redactions to one volume object: Mountpoint
+// under redact_mount_paths, driver Options under either option.
+func (f *Filter) redactVolume(volume map[string]any) error {
+	if f.opts.RedactMountPaths {
+		redactStringField(volume, "Mountpoint")
+	}
+	return redactVolumeDriverOptions(volume)
+}
+
+// redactVolumeDriverOptions blanks the values of a volume's driver Options
+// map and keeps the keys. The local driver's options carry host paths
+// (device) and, for CIFS and NFS volumes, credentials (o). Clients decode the
+// map as map[string]string, so the string placeholder decodes cleanly and the
+// UI still shows which options are set. A missing or null Options is left
+// alone; any other shape is rejected so an unexpected body fails closed.
+func redactVolumeDriverOptions(volume map[string]any) error {
+	value, ok := volume["Options"]
+	if !ok || value == nil {
+		return nil
+	}
+	options, ok := value.(map[string]any)
+	if !ok {
+		return fmt.Errorf("volume Options has unexpected type %T", value)
+	}
+	for key := range options {
+		options[key] = redactedValue
+	}
+	return nil
 }
 
 // tableEntry describes one list or inspect endpoint that follows the uniform
@@ -552,7 +711,17 @@ var responseTable = []tableEntry{
 
 // dispatchTableEntry walks responseTable and calls the appropriate modify function
 // for the first entry whose path/inspect predicate matches normPath.
+//
+// Table-driven redaction is a read-side feature, so it only runs on GET. A
+// write on a table path (DELETE /services/{id}, POST /services/create) returns
+// an empty or non-resource body, and decoding that as the resource rejects or
+// rewrites a response the daemon got right. A GET that comes back 2xx with an
+// empty body is still rejected, on purpose: it is malformed, and relaying it
+// unredacted would fail open.
 func (f *Filter) dispatchTableEntry(normPath string, resp *http.Response) error {
+	if resp.Request.Method != http.MethodGet {
+		return nil
+	}
 	for _, e := range responseTable {
 		matched := (e.path != "" && normPath == e.path) ||
 			(e.inspect != nil && e.inspect(normPath))
@@ -623,6 +792,25 @@ func isImageInspectPath(normPath string) bool {
 	return rest[idx+1:] == "json"
 }
 
+// isImageHistoryPath reports whether normPath is /images/{name}/history. The
+// name may contain slashes, so it anchors on the last segment like
+// isImageInspectPath does.
+func isImageHistoryPath(normPath string) bool {
+	return hasImageNameSuffix(normPath, "/images/", "history")
+}
+
+func hasImageNameSuffix(normPath, prefix, last string) bool {
+	rest, ok := strings.CutPrefix(normPath, prefix)
+	if !ok {
+		return false
+	}
+	idx := strings.LastIndex(rest, "/")
+	if idx <= 0 {
+		return false
+	}
+	return rest[idx+1:] == last
+}
+
 // denyAttestationStatement reports whether resp is a
 // GET /images/{name}/attestations?statement=true response that must be
 // rejected under the current AllowAttestationStatements policy.
@@ -661,7 +849,7 @@ func redactFieldAnyShape(payload map[string]any, key string) {
 }
 
 func (f *Filter) modifySystemDataUsage(resp *http.Response) error {
-	if !f.opts.RedactMountPaths && !f.opts.RedactNetworkTopology {
+	if !f.opts.RedactMountPaths && !f.opts.RedactNetworkTopology && !f.opts.RedactSensitiveData {
 		return nil
 	}
 	return modifyMapResponse(resp, f.redactSystemDataUsagePayload)
@@ -867,11 +1055,11 @@ func streamArrayResponse(resp *http.Response, mutate func(map[string]any) error,
 		return rejectResponse(err)
 	}
 
-	// Enforce the same 8 MiB cap as withResponseBody. It counts decoded
+	// Enforce the same response.max_buffered_body cap as withResponseBody. It counts decoded
 	// bytes, so on a compressed body it is also the gzip-bomb guard.
 	limited := &io.LimitedReader{
 		R: decoded,
-		N: requestfilter.MaxResponseBodyBytes + 1,
+		N: requestfilter.ResponseBodyLimit() + 1,
 	}
 	dec := newJSONDecoder(limited)
 
@@ -904,7 +1092,7 @@ func streamArrayResponse(resp *http.Response, mutate func(map[string]any) error,
 		// we surface as a rejection. We add an explicit check here so that we
 		// can emit the same "response body exceeds N bytes" message.
 		if limited.N <= 0 {
-			return rejectResponse(fmt.Errorf("response body exceeds %d bytes", requestfilter.MaxResponseBodyBytes))
+			return rejectResponse(responseTooLargeError())
 		}
 
 		var elem map[string]any
@@ -965,7 +1153,7 @@ func streamArrayResponse(resp *http.Response, mutate func(map[string]any) error,
 
 	// Re-check the limit after consuming the closing token.
 	if limited.N <= 0 {
-		return rejectResponse(fmt.Errorf("response body exceeds %d bytes", requestfilter.MaxResponseBodyBytes))
+		return rejectResponse(responseTooLargeError())
 	}
 
 	// Clone the body out of the pooled buffer: ReverseProxy reads resp.Body
@@ -1045,8 +1233,6 @@ func (f *Filter) redactTaskPayload(payload map[string]any) error {
 		}
 	}
 	if f.opts.RedactNetworkTopology {
-		redactStringField(payload, "ServiceID")
-		redactStringField(payload, "NodeID")
 		if err := redactTaskStatus(payload); err != nil {
 			return err
 		}
@@ -1197,6 +1383,9 @@ func (f *Filter) redactSwarmPayload(payload map[string]any) error {
 	}
 	if f.opts.RedactNetworkTopology {
 		redactArrayField(payload, "DefaultAddrPool")
+		if err := redactAddressPoolBases(payload); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1208,18 +1397,26 @@ func (f *Filter) redactInfoPayload(payload map[string]any) error {
 		}
 	}
 
+	if f.opts.RedactNetworkTopology {
+		if err := redactAddressPoolBases(payload); err != nil {
+			return err
+		}
+	}
+
 	swarmInfo, found, err := nestedMapValue(payload, "Swarm")
 	if err != nil || !found {
 		return err
 	}
 	if f.opts.RedactNetworkTopology {
-		redactStringField(swarmInfo, "NodeID")
 		redactStringField(swarmInfo, "NodeAddr")
 		redactArrayField(swarmInfo, "RemoteManagers")
 		if cluster, found, err := nestedMapValue(swarmInfo, "Cluster"); err != nil {
 			return err
 		} else if found {
 			redactArrayField(cluster, "DefaultAddrPool")
+			if err := redactAddressPoolBases(cluster); err != nil {
+				return err
+			}
 		}
 	}
 	if f.opts.RedactSensitiveData {
@@ -1264,7 +1461,7 @@ func (f *Filter) redactSystemDataUsageContainers(payload map[string]any) error {
 }
 
 func (f *Filter) redactSystemDataUsageVolumes(payload map[string]any) error {
-	if !f.opts.RedactMountPaths {
+	if !f.redactsVolumes() {
 		return nil
 	}
 	volumes, err := systemDataUsageItems(payload, "VolumeUsage", "Volumes")
@@ -1272,7 +1469,9 @@ func (f *Filter) redactSystemDataUsageVolumes(payload map[string]any) error {
 		return err
 	}
 	for _, volume := range volumes {
-		redactStringField(volume, "Mountpoint")
+		if err := f.redactVolume(volume); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1383,7 +1582,6 @@ func redactVirtualIPs(payload map[string]any, keys ...string) error {
 		if !ok {
 			return fmt.Errorf("%s entry has unexpected type %T", strings.Join(keys, "."), value)
 		}
-		redactStringField(object, "NetworkID")
 		redactTypedAddressFields(object, "Addr")
 	}
 	return nil
@@ -1421,7 +1619,6 @@ func redactTaskStatus(payload map[string]any) error {
 	if err != nil || !found {
 		return err
 	}
-	redactStringField(containerStatus, "ContainerID")
 	redactNumberField(containerStatus, "PID")
 	return nil
 }
@@ -1444,7 +1641,6 @@ func redactTaskNetworkAttachments(payload map[string]any) error {
 		if network, found, err := nestedMapValue(attachment, "Network"); err != nil {
 			return err
 		} else if found {
-			redactStringField(network, "ID")
 			if ipam, found, err := nestedMapValue(network, "IPAMOptions"); err != nil {
 				return err
 			} else if found {
@@ -1552,12 +1748,13 @@ func withPooledResponseBody(resp *http.Response, get func() any, put func(any), 
 	buf := acquirePooledBuffer(get)
 	defer put(buf)
 
-	reader := &io.LimitedReader{R: decoded, N: requestfilter.MaxResponseBodyBytes + 1}
+	limit := requestfilter.ResponseBodyLimit()
+	reader := &io.LimitedReader{R: decoded, N: limit + 1}
 	if _, err := buf.ReadFrom(reader); err != nil {
 		return err
 	}
-	if int64(buf.Len()) > requestfilter.MaxResponseBodyBytes {
-		return fmt.Errorf("response body exceeds %d bytes", requestfilter.MaxResponseBodyBytes)
+	if int64(buf.Len()) > limit {
+		return responseTooLargeError()
 	}
 	return use(buf.Bytes())
 }
@@ -1722,15 +1919,50 @@ func redactMountObjects(payload map[string]any, field string) error {
 	return nil
 }
 
+// redactBindMountObjects is redactMountObjects except that entries whose Type is
+// volume, tmpfs, image or cluster keep their Source. Every other Type, including
+// a missing one, is redacted. HostConfig.Mounts carries the create-time spec, where a volume's
+// Source is its name rather than a host path.
+func redactBindMountObjects(payload map[string]any, field string) error {
+	mountsValue, ok := payload[field]
+	if !ok || mountsValue == nil {
+		return nil
+	}
+
+	mounts, ok := mountsValue.([]any)
+	if !ok {
+		return fmt.Errorf("%s has unexpected type %T", field, mountsValue)
+	}
+
+	for _, mountValue := range mounts {
+		mount, ok := mountValue.(map[string]any)
+		if !ok {
+			return fmt.Errorf("mount entry has unexpected type %T", mountValue)
+		}
+		switch mountType, _ := mount["Type"].(string); mountType {
+		case "volume", "tmpfs", "image", "cluster":
+			// Source is a name or empty, not a host path.
+		default:
+			// bind, npipe, a missing Type and anything unknown fail closed.
+			redactStringField(mount, "Source")
+		}
+	}
+
+	return nil
+}
+
 // redactHostConfigMountSources redacts host-path leaks from a container's
 // HostConfig: both the legacy string Binds ("/host/src:/ctr/dst") and the
 // structured Mounts array (each entry's "Source"). The structured Mounts API
 // (docker run --mount type=bind,source=...) surfaces the host source under
 // HostConfig.Mounts, a distinct field from the top-level runtime Mounts list,
 // so it must be redacted here too or the host path leaks despite RedactMountPaths.
-// MaskedPaths/ReadonlyPaths (the container's masked/read-only filesystem-path
-// hardening) are emptied too: they expose the exact security-hardening shape of
-// the container, which a read-side consumer under RedactMountPaths shouldn't see.
+// Entries of Type volume, tmpfs, image and cluster keep their Source (a volume's
+// is its name, not a host path); bind, npipe, a missing Type and unknown types
+// are redacted. MaskedPaths/ReadonlyPaths are left intact. They are
+// not mount paths, and emptying them breaks replay: moby applies the default
+// masked and read-only paths only when the field is nil, so an inspect-to-create
+// replay of "[]" disables the container's masking.
 func redactHostConfigMountSources(payload map[string]any) error {
 	hostConfigValue, ok := payload["HostConfig"]
 	if !ok || hostConfigValue == nil {
@@ -1742,12 +1974,9 @@ func redactHostConfigMountSources(payload map[string]any) error {
 		return fmt.Errorf("HostConfig has unexpected type %T", hostConfigValue)
 	}
 
-	if err := redactMountObjects(hostConfig, "Mounts"); err != nil {
+	if err := redactBindMountObjects(hostConfig, "Mounts"); err != nil {
 		return err
 	}
-
-	redactArrayField(hostConfig, "MaskedPaths")
-	redactArrayField(hostConfig, "ReadonlyPaths")
 
 	bindsValue, ok := hostConfig["Binds"]
 	if !ok || bindsValue == nil {
@@ -1961,10 +2190,20 @@ func isNodeInspectPath(normPath string) bool {
 }
 
 func redactContainerNetworkTopology(payload map[string]any) error {
-	if err := redactNestedStringValue(payload, "HostConfig", "NetworkMode"); err != nil {
+	if value, present := payload["HostConfig"]; present && value != nil {
+		host, ok := value.(map[string]any)
+		if !ok {
+			return fmt.Errorf("HostConfig has unexpected type %T", value)
+		}
+		if mode, ok := host["NetworkMode"].(string); ok && strings.HasPrefix(mode, "ns:") {
+			host["NetworkMode"] = ""
+		}
+	}
+	// Ports[].IP on a list entry is the host bind address, a netip.Addr in
+	// current Docker clients, so it reads "" like the other typed addresses.
+	if err := redactPortSummaryIPs(payload); err != nil {
 		return err
 	}
-
 	networkSettingsValue, ok := payload["NetworkSettings"]
 	if !ok || networkSettingsValue == nil {
 		return nil
@@ -1977,8 +2216,6 @@ func redactContainerNetworkTopology(payload map[string]any) error {
 	redactNetworkAddressFields(networkSettings,
 		[]string{
 			"Bridge",
-			"EndpointID",
-			"SandboxID",
 			"SandboxKey",
 		},
 		[]string{
@@ -1995,6 +2232,9 @@ func redactContainerNetworkTopology(payload map[string]any) error {
 		"LinkLocalIPv6Address",
 		"MacAddress",
 	)
+	if err := redactPortBindingHostIPs(networkSettings); err != nil {
+		return err
+	}
 	redactArrayField(networkSettings, "SecondaryIPAddresses")
 	redactArrayField(networkSettings, "SecondaryIPv6Addresses")
 	// AdditionalMACAddresses is a libpod-only field. Podman's
@@ -2021,10 +2261,7 @@ func redactContainerNetworkTopology(payload map[string]any) error {
 			return fmt.Errorf("NetworkSettings.Networks[%s] has unexpected type %T", name, networkValue)
 		}
 		redactNetworkAddressFields(network,
-			[]string{
-				"EndpointID",
-				"NetworkID",
-			},
+			nil,
 			[]string{
 				"GlobalIPv6PrefixLen",
 				"IPPrefixLen",
@@ -2054,7 +2291,7 @@ func redactContainerNetworkTopology(payload map[string]any) error {
 // indexes into. It sits here rather than at the /networks call site so a key
 // added to the function below is added a line away from the list that has to
 // name it.
-var networkTopologyItemFields = []string{"IPAM", "Status", "Containers", "Peers"}
+var networkTopologyItemFields = []string{"IPAM", "Status", "Containers", "Peers", "Services"}
 
 func redactNetworkTopology(payload map[string]any) error {
 	ipamValue, ok := payload["IPAM"]
@@ -2085,6 +2322,36 @@ func redactNetworkTopology(payload map[string]any) error {
 		payload["Containers"] = map[string]any{}
 	}
 
+	// Services is only present on GET /networks/{id}?verbose=true. Each entry
+	// carries the service VIP and every task's endpoint IP, both netip.Addr in
+	// current Docker clients. The map keys are service names and stay.
+	if servicesValue, ok := payload["Services"]; ok && servicesValue != nil {
+		services, ok := servicesValue.(map[string]any)
+		if !ok {
+			return fmt.Errorf("services field has unexpected type %T", servicesValue)
+		}
+		for name, serviceValue := range services {
+			service, ok := serviceValue.(map[string]any)
+			if !ok {
+				return fmt.Errorf("services entry %q has unexpected type %T", name, serviceValue)
+			}
+			redactTypedAddressFields(service, "VIP")
+			if err := mapObjectArray(service, "Tasks", func(task map[string]any) error {
+				redactTypedAddressFields(task, "EndpointIP")
+				if value, present := task["Info"]; present && value != nil {
+					info, ok := value.(map[string]any)
+					if !ok {
+						return fmt.Errorf("task info has unexpected type %T", value)
+					}
+					redactTypedAddressFields(info, "Host IP")
+				}
+				return nil
+			}); err != nil {
+				return fmt.Errorf("services entry %q: %w", name, err)
+			}
+		}
+	}
+
 	if peersValue, ok := payload["Peers"]; ok && peersValue != nil {
 		if _, ok := peersValue.([]any); !ok {
 			return fmt.Errorf("peers field has unexpected type %T", peersValue)
@@ -2092,20 +2359,6 @@ func redactNetworkTopology(payload map[string]any) error {
 		payload["Peers"] = []any{}
 	}
 
-	return nil
-}
-
-func redactNestedStringValue(payload map[string]any, objectKey, fieldKey string) error {
-	objectValue, ok := payload[objectKey]
-	if !ok || objectValue == nil {
-		return nil
-	}
-
-	object, ok := objectValue.(map[string]any)
-	if !ok {
-		return fmt.Errorf("%s has unexpected type %T", objectKey, objectValue)
-	}
-	redactStringField(object, fieldKey)
 	return nil
 }
 
@@ -2144,4 +2397,101 @@ func rejectResponse(err error) error {
 		return ErrResponseRejected
 	}
 	return fmt.Errorf("%w: %w", ErrResponseRejected, err)
+}
+
+// redactObjectArrayTypedAddresses blanks the named typed-address keys on every
+// object of payload[field]. A missing or null field is fine; any other shape
+// fails closed.
+func redactObjectArrayTypedAddresses(payload map[string]any, field string, keys ...string) error {
+	return mapObjectArray(payload, field, func(object map[string]any) error {
+		redactTypedAddressFields(object, keys...)
+		return nil
+	})
+}
+
+func mapObjectArray(payload map[string]any, field string, fn func(map[string]any) error) error {
+	value, ok := payload[field]
+	if !ok || value == nil {
+		return nil
+	}
+	items, ok := value.([]any)
+	if !ok {
+		return fmt.Errorf("%s has unexpected type %T", field, value)
+	}
+	for _, item := range items {
+		object, ok := item.(map[string]any)
+		if !ok {
+			return fmt.Errorf("%s entry has unexpected type %T", field, item)
+		}
+		if err := fn(object); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// unspecifyBindAddress replaces a published-port bind address with the
+// unspecified address of the same family. docker/cli only prints
+// host:public->private when the port IP is valid, so "" would collapse every
+// mapping to a bare container port. 0.0.0.0 and :: keep the mapping display
+// and hide which host interface is bound. An empty string is left as the
+// daemon sent it; anything unparseable fails closed.
+func unspecifyBindAddress(object map[string]any, key string) error {
+	value, ok := object[key]
+	if !ok || value == nil {
+		return nil
+	}
+	text, ok := value.(string)
+	if !ok {
+		return fmt.Errorf("%s has unexpected type %T", key, value)
+	}
+	if text == "" {
+		return nil
+	}
+	addr, err := netip.ParseAddr(text)
+	if err != nil {
+		return fmt.Errorf("%s is not an IP address", key)
+	}
+	if addr.Is4() {
+		object[key] = "0.0.0.0"
+	} else {
+		object[key] = "::"
+	}
+	return nil
+}
+
+// redactPortSummaryIPs rewrites Ports[].IP, the host bind address on container
+// list entries. PublicPort and PrivatePort stay: clients build links from them.
+func redactPortSummaryIPs(payload map[string]any) error {
+	return mapObjectArray(payload, "Ports", func(port map[string]any) error {
+		return unspecifyBindAddress(port, "IP")
+	})
+}
+
+// redactPortBindingHostIPs rewrites HostIp in NetworkSettings.Ports, a map of
+// "port/proto" to a (possibly null) list of {HostIp, HostPort} bindings.
+func redactPortBindingHostIPs(networkSettings map[string]any) error {
+	portsValue, ok := networkSettings["Ports"]
+	if !ok || portsValue == nil {
+		return nil
+	}
+	ports, ok := portsValue.(map[string]any)
+	if !ok {
+		return fmt.Errorf("NetworkSettings.Ports has unexpected type %T", portsValue)
+	}
+	for port := range ports {
+		err := mapObjectArray(ports, port, func(binding map[string]any) error {
+			return unspecifyBindAddress(binding, "HostIp")
+		})
+		if err != nil {
+			return fmt.Errorf("NetworkSettings.Ports: %w", err)
+		}
+	}
+	return nil
+}
+
+// redactAddressPoolBases blanks Base (a netip.Prefix in current Docker
+// clients) on each DefaultAddressPools entry.
+func redactAddressPoolBases(payload map[string]any) error {
+	return redactObjectArrayTypedAddresses(payload, "DefaultAddressPools", "Base")
 }

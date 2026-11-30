@@ -48,10 +48,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/apipath"
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerresource"
-	"github.com/codeswhat/sockguard/v2/app/internal/httpjson"
-	"github.com/codeswhat/sockguard/v2/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
+	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
 const (
@@ -90,7 +90,9 @@ type ResourceLimitGuardOptions struct {
 	// ?rollback=previous or an automatic-rollback-capable update; a nil value
 	// with an active requirement fails closed (does not panic).
 	InspectService ServiceInspectFunc
-	// CheckStoredServiceMounts applies mount policy to the stored rollback target.
+	// CheckStoredServiceMounts enables the exact host grant policy on the
+	// daemon-owned spec reactivated by either service rollback path. It
+	// requires an inspector that returns the stored container mount data.
 	CheckStoredServiceMounts bool
 	// InspectNetwork resolves a service's network targets (ID, ID prefix or
 	// name) so allow_host_network: false also holds for the host network
@@ -150,6 +152,34 @@ func (g *resourceLimitGuard) serve(w http.ResponseWriter, r *http.Request, next 
 	}
 
 	switch {
+	case matchesContainerCreateInspection(normPath):
+		if g.guardContainerCreateExposure(w, r, policy, false) {
+			next.ServeHTTP(w, r)
+		}
+	case isLibpodContainerCreatePath(normPath):
+		if g.guardContainerCreateExposure(w, r, policy, true) {
+			next.ServeHTTP(w, r)
+		}
+	case isLibpodPodCreatePath(normPath):
+		if g.guardPodCreateExposure(w, r, policy) {
+			next.ServeHTTP(w, r)
+		}
+	case isLibpodContainerRestorePath(normPath):
+		if g.guardRestoreExposure(w, r, policy) {
+			next.ServeHTTP(w, r)
+		}
+	case isLibpodQuadletInstallPath(normPath):
+		if g.guardQuadletExposure(w, r, policy) {
+			next.ServeHTTP(w, r)
+		}
+	case isLibpodPlayKubeCreatePath(normPath):
+		if g.guardPlayKubeExposure(w, r, policy) {
+			next.ServeHTTP(w, r)
+		}
+	case isNetworkActionPath(normPath, "connect"), isLibpodNetworkConnectPath(normPath):
+		if g.guardNetworkConnectExposure(w, r, normPath, policy) {
+			next.ServeHTTP(w, r)
+		}
 	case isContainerUpdatePath(normPath):
 		g.guardContainerUpdate(w, r, normPath, policy, false, next)
 	case isLibpodContainerUpdatePath(normPath):
@@ -162,6 +192,9 @@ func (g *resourceLimitGuard) serve(w http.ResponseWriter, r *http.Request, next 
 			}
 		}
 		if !g.guardServiceNetworks(w, r, normPath, policy) {
+			return
+		}
+		if !g.guardServiceExposure(w, r, normPath, policy) {
 			return
 		}
 		g.guardServiceWrite(w, r, normPath, policy, next)
@@ -234,6 +267,10 @@ type libpodContainerUpdateResourcePatch struct {
 	Pids *struct {
 		Limit int64 `json:"limit"`
 	} `json:"pids"`
+	// Unified is the cgroup v2 file map. The OCI runtime writes it after the
+	// typed resources above, key by key, so memory.max, cpu.max and pids.max
+	// here have the last word on the limit.
+	Unified map[string]string `json:"unified"`
 }
 
 // containerUpdateIdentifier extracts the {id} or {name} path segment from a
@@ -417,6 +454,43 @@ func overlayLibpodContainerUpdateResources(effective *containerCreateHostConfig,
 		limit := patch.Pids.Limit
 		effective.PidsLimit = &limit
 	}
+	overlayLibpodUnifiedResources(effective, patch.Unified)
+}
+
+// overlayLibpodUnifiedResources applies the cgroup v2 files of an update's
+// `unified` map the way the runtime does, after the typed resources. "max"
+// clears a limit. A value the runtime would reject is treated as clearing it,
+// so the guard never credits a limit that was not set.
+func overlayLibpodUnifiedResources(effective *containerCreateHostConfig, unified map[string]string) {
+	if value, ok := unified["memory.max"]; ok {
+		effective.Memory = parseCgroupLimit(value)
+	}
+	if value, ok := unified["pids.max"]; ok {
+		limit := parseCgroupLimit(value)
+		if limit == 0 {
+			limit = -1
+		}
+		effective.PidsLimit = &limit
+	}
+	if value, ok := unified["cpu.max"]; ok {
+		quota, period, _ := strings.Cut(strings.TrimSpace(value), " ")
+		effective.CpuQuota = parseCgroupLimit(quota)
+		if period = strings.TrimSpace(period); period != "" {
+			effective.CpuPeriod = parseCgroupLimit(period)
+		}
+		// NanoCpus is derived from CpuQuota/CpuPeriod, as above.
+		effective.NanoCpus = 0
+	}
+}
+
+// parseCgroupLimit reads a cgroup v2 limit file value: a positive decimal, or
+// "max" for none. Anything else reads as none (0).
+func parseCgroupLimit(value string) int64 {
+	n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
 
 func boundedUint64AsInt64(value uint64) int64 {
@@ -762,10 +836,15 @@ func (g *resourceLimitGuard) guardServiceRollbackTarget(w http.ResponseWriter, r
 		return false
 	}
 
-	if stateSource == "previous_spec" && !svc.AllowHostNetwork {
-		// The daemon re-applies the stored PreviousSpec whole, so its networks
-		// get the same host resolution a submitted body would.
-		host, err := g.resolvesToHostNetwork(r, current.PreviousSpecNetworkTargets)
+	if (stateSource == "previous_spec" || stateSource == "current_spec") && !svc.AllowHostNetwork {
+		// The daemon re-applies the stored PreviousSpec whole on a manual
+		// rollback, and the current Spec whole on an automatic one, so that
+		// spec's networks get the same host resolution a submitted body would.
+		targets := current.PreviousSpecNetworkTargets
+		if stateSource == "current_spec" {
+			targets = current.SpecNetworkTargets
+		}
+		host, err := g.resolvesToHostNetwork(r, targets)
 		if err != nil {
 			g.respondHardDeny(w, r, http.StatusBadGateway, reasonCodeResourceLimitPolicyLookupFailed,
 				"service update denied: resource requirement verification unavailable", verbosity, rp)
@@ -806,6 +885,15 @@ type ServiceInspectResult struct {
 	// PreviousSpecNetworkTargets lists PreviousSpec.TaskTemplate.Networks and
 	// PreviousSpec.Networks targets, which a manual rollback re-applies.
 	PreviousSpecNetworkTargets []string
+	// SpecNetworkTargets lists the current Spec.TaskTemplate.Networks and
+	// Spec.Networks targets, which an automatic rollback re-applies when an
+	// update fails.
+	SpecNetworkTargets []string
+	// SpecPublishedPorts and PreviousSpecPublishedPorts count the entries of
+	// Spec.EndpointSpec.Ports and PreviousSpec.EndpointSpec.Ports, which the
+	// same two rollbacks re-apply.
+	SpecPublishedPorts         int
+	PreviousSpecPublishedPorts int
 	specMounts                 *storedServiceMountSpec
 	previousSpecMounts         *storedServiceMountSpec
 }
@@ -873,7 +961,6 @@ func NewDockerServiceInspectorWithRoundTripper(rt http.RoundTripper) ServiceInsp
 		if err := json.Unmarshal(body, &decoded); err != nil {
 			return ServiceInspectResult{}, false, err
 		}
-
 		if decoded.Version.Index == nil {
 			return ServiceInspectResult{}, false, fmt.Errorf("service inspect has no version index")
 		}
@@ -885,23 +972,28 @@ func NewDockerServiceInspectorWithRoundTripper(rt http.RoundTripper) ServiceInsp
 			}
 			return task.ContainerSpec
 		}
+
 		result := ServiceInspectResult{
 			Version:      *decoded.Version.Index,
-			specMounts:   mounts(decoded.Spec),
 			SpecNanoCPUs: decoded.Spec.TaskTemplate.Resources.Limits.NanoCPUs,
+			specMounts:   mounts(decoded.Spec),
 		}
+		var networks struct {
+			Spec         exposureServiceSpec  `json:"Spec"`
+			PreviousSpec *exposureServiceSpec `json:"PreviousSpec"`
+		}
+		if err := json.Unmarshal(body, &networks); err != nil {
+			return ServiceInspectResult{}, false, err
+		}
+		result.SpecNetworkTargets = networks.Spec.targets()
+		result.SpecPublishedPorts = networks.Spec.published()
 		if decoded.PreviousSpec != nil {
 			result.HasPreviousSpec = true
-			result.previousSpecMounts = mounts(*decoded.PreviousSpec)
 			result.PreviousSpecNanoCPUs = decoded.PreviousSpec.TaskTemplate.Resources.Limits.NanoCPUs
-			var networks struct {
-				PreviousSpec *serviceNetworkTargets `json:"PreviousSpec"`
-			}
-			if err := json.Unmarshal(body, &networks); err != nil {
-				return ServiceInspectResult{}, false, err
-			}
+			result.previousSpecMounts = mounts(*decoded.PreviousSpec)
 			if networks.PreviousSpec != nil {
 				result.PreviousSpecNetworkTargets = networks.PreviousSpec.targets()
+				result.PreviousSpecPublishedPorts = networks.PreviousSpec.published()
 			}
 		}
 		return result, true, nil
@@ -916,12 +1008,13 @@ func NewDockerServiceInspectorWithRoundTripper(rt http.RoundTripper) ServiceInsp
 // MaxResponseBodyBytes+1, rejecting oversized payloads rather than risking
 // unbounded memory use on an inspect response.
 func readBoundedResponseBody(resp *http.Response) ([]byte, error) {
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBodyBytes+1))
+	limit := ResponseBodyLimit()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(body)) > MaxResponseBodyBytes {
-		return nil, fmt.Errorf("inspect response exceeds %d byte limit", MaxResponseBodyBytes)
+	if int64(len(body)) > limit {
+		return nil, fmt.Errorf("inspect response exceeds %d byte limit", limit)
 	}
 	return body, nil
 }

@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerfilters"
-	"github.com/codeswhat/sockguard/v2/app/internal/dockerresource"
-	"github.com/codeswhat/sockguard/v2/app/internal/filter"
-	"github.com/codeswhat/sockguard/v2/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerfilters"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
 // libpod_coverage_test.go covers the libpod paths this package's own
@@ -647,6 +647,8 @@ var wantOwnerUnscopeableReasonCodes = map[string]string{
 	filter.LibpodArtifactJSONPath:    "owner_libpod_artifact_json_unscopeable",
 	filter.LibpodArtifactExtractPath: "owner_libpod_artifact_extract_unscopeable",
 	filter.LibpodGenerateSystemdPath: "owner_libpod_generate_systemd_unscopeable",
+	filter.LibpodGenerateKubePath:    "owner_libpod_generate_kube_unscopeable",
+	filter.LibpodKubeGeneratePath:    "owner_libpod_kube_generate_unscopeable",
 	filter.LibpodShowMountedPath:     "owner_libpod_show_mounted_unscopeable",
 	filter.LibpodContainerStatsPath:  "owner_libpod_container_stats_unscopeable",
 	filter.LibpodPodStatsPath:        "owner_libpod_pod_stats_unscopeable",
@@ -827,6 +829,8 @@ func TestLibpodUnscopeableReadsWereNotCoveredByTheExistingIdentifiers(t *testing
 		wantOK         bool
 	}{
 		{path: filter.LibpodGenerateSystemdPath, classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
+		{path: filter.LibpodGenerateKubePath, classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
+		{path: filter.LibpodKubeGeneratePath, classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
 		{path: "/libpod/quadlets/json", classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
 		{path: filter.LibpodQuadletFilePath, classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
 		{path: filter.LibpodQuadletExistsPath, classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
@@ -1027,6 +1031,7 @@ var wantOwnerUnscopeableWriteReasonCodes = map[string]string{
 	"POST " + filter.LibpodPodPrunePath:               "owner_libpod_pod_prune_unscopeable",
 	"POST " + filter.LibpodSystemPrunePath:            "owner_libpod_system_prune_unscopeable",
 	"POST " + filter.LibpodSystemCheckPath:            "owner_libpod_system_check_unscopeable",
+	"POST " + filter.LibpodAutoUpdatePath:             "owner_libpod_autoupdate_unscopeable",
 	"DELETE /libpod/play/kube":                        "owner_libpod_kube_down_unscopeable",
 	"DELETE /libpod/kube/play":                        "owner_libpod_kube_down_unscopeable",
 }
@@ -1329,5 +1334,45 @@ func TestLibpodImageScpEmptySourceIsDeniedWithoutAnInspect(t *testing.T) {
 				t.Fatalf("meta = decision %q code %q, want %q and %q", meta.Decision, meta.ReasonCode, logging.DecisionDeny, reasonCodeOwnerPolicyDeniedAccess)
 			}
 		})
+	}
+}
+
+// TestLibpodAutoUpdateIsRefusedWhateverTheRequestCarries covers the request
+// shapes a caller controls on POST /libpod/autoupdate: dryRun, a forged owner
+// label filter, rollback and the versioned spelling. None of them narrows what
+// the daemon touches, so every shape is refused with zero upstream calls in
+// every rollout mode.
+func TestLibpodAutoUpdateIsRefusedWhateverTheRequestCarries(t *testing.T) {
+	t.Parallel()
+	queries := []string{
+		"",
+		"?dryRun=true",
+		"?dryRun=false&rollback=true",
+		`?filters=%7B%22label%22%3A%5B%22com.sockguard.owner%3Djob-123%22%5D%7D`,
+		"?authfile=%7B%7D",
+	}
+	for _, prefix := range []string{"", "/v5.8.1", "/v4.0.0"} {
+		for _, query := range queries {
+			for _, rolloutMode := range []string{"enforce", "warn", "audit"} {
+				t.Run(prefix+query+"/"+rolloutMode, func(t *testing.T) {
+					t.Parallel()
+					handler := middlewareWithDeps(testLogger(), Options{Owner: "job-123", LabelKey: "com.sockguard.owner"}, fakeInspector{}.inspectResource, fakeInspector{}.inspectExec)(
+						http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+							t.Fatal("auto-update reached the upstream")
+						}))
+					meta := &logging.RequestMeta{RolloutMode: rolloutMode}
+					req := httptest.NewRequest(http.MethodPost, prefix+filter.LibpodAutoUpdatePath+query, nil)
+					req = req.WithContext(logging.WithMeta(req.Context(), meta))
+					rec := httptest.NewRecorder()
+					handler.ServeHTTP(rec, req)
+					if rec.Code != http.StatusForbidden {
+						t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusForbidden, rec.Body.String())
+					}
+					if meta.ReasonCode != "owner_libpod_autoupdate_unscopeable" {
+						t.Fatalf("meta.ReasonCode = %q", meta.ReasonCode)
+					}
+				})
+			}
+		}
 	}
 }

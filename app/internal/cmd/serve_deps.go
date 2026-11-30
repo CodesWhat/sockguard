@@ -19,16 +19,19 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/verify"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
-	"github.com/codeswhat/sockguard/v2/app/internal/filter"
-	"github.com/codeswhat/sockguard/v2/app/internal/imagetrust"
-	"github.com/codeswhat/sockguard/v2/app/internal/logging"
-	"github.com/codeswhat/sockguard/v2/app/internal/policybundle"
-	"github.com/codeswhat/sockguard/v2/app/internal/upstreamflavor"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/imagetrust"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/policybundle"
+	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
 
 type serveDeps struct {
-	loadConfig          func(string) (*config.Config, error)
+	loadConfig func(string) (*config.Config, error)
+	// loadConfigData, when set, replaces loadConfig and also returns the YAML
+	// bytes it parsed so the unknown-key warning inspects those exact bytes.
+	loadConfigData      func(string) (*config.Config, []byte, error)
 	loadConfigBytes     func([]byte) (*config.Config, error)
 	readConfigBytes     func(string) ([]byte, error)
 	newLogger           func(string, string, string) (*slog.Logger, io.Closer, error)
@@ -57,7 +60,11 @@ type serveDeps struct {
 	// TestServeDepsBindTheRealUpstreamFlavorProbe), and tests that only care
 	// about listener lifecycle stub it rather than standing up a fake daemon.
 	// It probes every endpoint, including explicit-flavor configurations.
-	probeUpstream       func(context.Context, *http.Client) (upstreamflavor.Capabilities, error)
+	probeUpstream func(context.Context, *http.Client) (upstreamflavor.Capabilities, error)
+	// probeCgroupVersion reads the daemon's CgroupVersion from GET /info. It
+	// only runs when a cgroup-v1 opt-in is configured. Nil is treated as
+	// "unknown" so a bare serveDeps in a test fails closed.
+	probeCgroupVersion  func(context.Context, *http.Client) (string, error)
 	chown               func(string, int, int) error
 	buildBundleVerifier func(config.PolicyBundleConfig) (policybundle.Verifier, error)
 	loadBundleEntity    func(string) (verify.SignedEntity, error)
@@ -88,6 +95,7 @@ func newServeDeps() *serveDeps {
 		isAddrInUse:         isAddrInUse,
 		probeUnixSocket:     defaultProbeUnixSocket,
 		probeUpstream:       upstreamflavor.Probe,
+		probeCgroupVersion:  upstreamflavor.ProbeCgroupVersion,
 		chown:               os.Chown,
 		buildBundleVerifier: defaultBuildBundleVerifier,
 		loadBundleEntity:    policybundle.LoadBundle,

@@ -3,9 +3,9 @@ package cmd
 import (
 	"testing"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
-	"github.com/codeswhat/sockguard/v2/app/internal/ratelimit"
-	"github.com/codeswhat/sockguard/v2/app/internal/testhelp"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/ratelimit"
+	"github.com/codeswhat/sockguard/v3/app/internal/testhelp"
 )
 
 // TestConfigLimitsToRateLimitOptions_AllFields is a happy-path test for the
@@ -92,6 +92,20 @@ func TestConfigLimitsToRateLimitOptions_BurstZeroDefaultsToRate(t *testing.T) {
 	}
 }
 
+// A fractional rate with burst omitted resolves to a one-token bucket, not to
+// the fraction, which could never hold the one token a request costs.
+func TestConfigLimitsToRateLimitOptions_FractionalRateBurstFloorsAtOne(t *testing.T) {
+	cfg := config.LimitsConfig{
+		Rate: &config.RateLimitConfig{TokensPerSecond: 0.5},
+	}
+
+	opts := configLimitsToRateLimitOptions("p1", cfg, newDiscardLogger())
+
+	if opts.Rate == nil || opts.Rate.Burst != 1 {
+		t.Fatalf("Rate = %+v, want Burst 1", opts.Rate)
+	}
+}
+
 // TestConfigLimitsToRateLimitOptions_UnrecognizedPriorityLogsWarn pins the
 // Warn branch at serve_ratelimit_translation.go:57–62: an unrecognized
 // priority string must emit a warning containing the profile name and the
@@ -122,5 +136,28 @@ func TestConfigLimitsToRateLimitOptions_UnrecognizedPriorityLogsWarn(t *testing.
 	// is PriorityNormal (the zero value of ratelimit.Priority / iota = 0).
 	if opts.Priority != ratelimit.PriorityNormal {
 		t.Errorf("Priority = %v, want PriorityNormal", opts.Priority)
+	}
+}
+
+func TestConfigLimitsToRateLimitOptions_MaxStreams(t *testing.T) {
+	zero, eight := int64(0), int64(8)
+	tests := []struct {
+		name string
+		in   *int64
+		want int64
+	}{
+		{"unset defaults to 32", nil, ratelimit.DefaultMaxStreams},
+		{"zero disables the cap", &zero, 0},
+		{"explicit value", &eight, 8},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := configLimitsToRateLimitOptions("p", config.LimitsConfig{
+				Concurrency: &config.ConcurrencyConfig{MaxInflight: 4, MaxStreams: tc.in},
+			}, newDiscardLogger())
+			if opts.Concurrency == nil || opts.Concurrency.MaxStreams != tc.want {
+				t.Fatalf("MaxStreams = %+v, want %d", opts.Concurrency, tc.want)
+			}
+		})
 	}
 }

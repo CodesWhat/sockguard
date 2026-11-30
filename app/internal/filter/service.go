@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/imagefetch"
-	"github.com/codeswhat/sockguard/v2/app/internal/imagetrust"
+	"github.com/codeswhat/sockguard/v3/app/internal/imagefetch"
+	"github.com/codeswhat/sockguard/v3/app/internal/imagetrust"
 )
 
 const maxServiceBodyBytes = 1 << 20 // 1 MiB
@@ -18,12 +18,17 @@ const maxServiceBodyBytes = 1 << 20 // 1 MiB
 // ServiceOptions configures request-body inspection for service create/update.
 type ServiceOptions struct {
 	// AllowedImages is an opt-in exact image reference allowlist.
-	AllowedImages      []string
-	AllowHostNetwork   bool
-	AllowedBindMounts  []string
-	AllowAllRegistries bool
-	AllowOfficial      bool
-	AllowedRegistries  []string
+	AllowedImages     []string
+	AllowHostNetwork  bool
+	AllowedBindMounts []string
+	// AllowTmpfsPrivilegedOptions permits ContainerSpec tmpfs mounts whose
+	// TmpfsOptions.Options turn on exec, dev or suid. It is not a key of its
+	// own: ToFilterOptions cross-wires container_create's, since a service
+	// mount carries the same flags. Default false.
+	AllowTmpfsPrivilegedOptions bool
+	AllowAllRegistries          bool
+	AllowOfficial               bool
+	AllowedRegistries           []string
 	// AllowAllCapabilities / AllowedCapabilities mirror the container-create
 	// CapabilityAdd allowlist for swarm task containers (ContainerSpec).
 	AllowAllCapabilities bool
@@ -77,26 +82,41 @@ type ServiceOptions struct {
 	// reads them.
 	RequireCPULimit     bool
 	RequireCPULimitHard bool
+
+	// NetworkExposure holds the opt-in published-port and network gates. They
+	// run in the resource-limit guard, which can ask the daemon what a network
+	// reference resolves to. Zero value: unrestricted.
+	NetworkExposure NetworkExposureOptions
+
+	// AllowedLogDrivers allowlists TaskTemplate.LogDriver.Name, and
+	// AllowedLogEndpointOptions lists the destination options
+	// (logEndpointOptionKeys) it may carry. Default empty: off. An empty
+	// LogDriver selects the swarm default and is always allowed. See
+	// logDriverPolicy.
+	AllowedLogDrivers         []string
+	AllowedLogEndpointOptions []string
 }
 
 type servicePolicy struct {
-	allowedImages              createImageAllowlist
-	allowHostNetwork           bool
-	allowedBindMounts          []string
-	imagePolicy                imagePullPolicy
-	allowAllCapabilities       bool
-	allowedCapabilities        []string
-	allowSysctls               bool
-	requireNonRootUser         bool
-	requireNoNewPrivileges     bool
-	requireReadonlyRootfs      bool
-	requireDropAllCapabilities bool
-	denyUnconfinedSeccomp      bool
-	denyCustomSeccompProfiles  bool
-	denyUnconfinedAppArmor     bool
-	denySelinuxDisable         bool
-	denySelinuxLabelOverride   bool
-	imageTrust                 imageTrustFields
+	allowedImages               createImageAllowlist
+	allowHostNetwork            bool
+	allowedBindMounts           []string
+	allowTmpfsPrivilegedOptions bool
+	imagePolicy                 imagePullPolicy
+	allowAllCapabilities        bool
+	allowedCapabilities         []string
+	allowSysctls                bool
+	requireNonRootUser          bool
+	requireNoNewPrivileges      bool
+	requireReadonlyRootfs       bool
+	requireDropAllCapabilities  bool
+	denyUnconfinedSeccomp       bool
+	denyCustomSeccompProfiles   bool
+	denyUnconfinedAppArmor      bool
+	denySelinuxDisable          bool
+	denySelinuxLabelOverride    bool
+	imageTrust                  imageTrustFields
+	logDrivers                  logDriverPolicy
 }
 
 type serviceRequest struct {
@@ -111,6 +131,8 @@ type serviceRequest struct {
 		// checked for a "host" Target or the host-network deny can be
 		// bypassed by using this field instead of the deprecated one.
 		Networks []serviceNetwork `json:"Networks"`
+		// LogDriver is the task's log driver (moby TaskSpec.LogDriver).
+		LogDriver *serviceLogDriver `json:"LogDriver"`
 	} `json:"TaskTemplate"`
 	// Networks is the deprecated top-level ServiceSpec.Networks location.
 	Networks []serviceNetwork `json:"Networks"`
@@ -181,6 +203,16 @@ type serviceMount struct {
 	// which checks the device against the same allowlist a Type: "bind" mount
 	// is checked against.
 	VolumeOptions *serviceMountVolumeOptions `json:"VolumeOptions"`
+	// TmpfsOptions.Options are the mount flags of a tmpfs mount, in the same
+	// 1-or-2-element entry shape as container create's, and answer to the
+	// same allow_tmpfs_privileged_options gate.
+	TmpfsOptions *serviceMountTmpfsOptions `json:"TmpfsOptions"`
+}
+
+// serviceMountTmpfsOptions mirrors the swarm ContainerSpec Mount.TmpfsOptions
+// object, narrowed to the field the policy inspects.
+type serviceMountTmpfsOptions struct {
+	Options [][]string `json:"Options"`
 }
 
 // serviceMountVolumeOptions mirrors the swarm ContainerSpec Mount.VolumeOptions
@@ -197,6 +229,12 @@ type serviceMountVolumeDriverConfig struct {
 	Options map[string]string `json:"Options"`
 }
 
+// serviceLogDriver mirrors swarm TaskSpec.LogDriver (moby swarm.Driver).
+type serviceLogDriver struct {
+	Name    string            `json:"Name"`
+	Options map[string]string `json:"Options"`
+}
+
 type serviceNetwork struct {
 	Target string `json:"Target"`
 }
@@ -204,10 +242,16 @@ type serviceNetwork struct {
 func newServicePolicy(opts ServiceOptions) servicePolicy {
 	allowed := compileHostMountGrants(opts.AllowedBindMounts)
 
+	trustOpts := opts.ImageTrust
+	trustOpts.AllowAllRegistries = opts.AllowAllRegistries
+	trustOpts.AllowOfficial = opts.AllowOfficial
+	trustOpts.AllowedRegistries = opts.AllowedRegistries
+
 	return servicePolicy{
-		allowedImages:     newCreateImageAllowlist(opts.AllowedImages),
-		allowHostNetwork:  opts.AllowHostNetwork,
-		allowedBindMounts: allowed,
+		allowedImages:               newCreateImageAllowlist(opts.AllowedImages),
+		allowHostNetwork:            opts.AllowHostNetwork,
+		allowedBindMounts:           allowed,
+		allowTmpfsPrivilegedOptions: opts.AllowTmpfsPrivilegedOptions,
 		imagePolicy: newImagePullPolicy(ImagePullOptions{
 			AllowAllRegistries: opts.AllowAllRegistries,
 			AllowOfficial:      opts.AllowOfficial,
@@ -225,7 +269,8 @@ func newServicePolicy(opts ServiceOptions) servicePolicy {
 		denyUnconfinedAppArmor:     opts.DenyUnconfinedAppArmor,
 		denySelinuxDisable:         opts.DenySelinuxDisable,
 		denySelinuxLabelOverride:   opts.DenySelinuxLabelOverride,
-		imageTrust:                 buildImageTrustFields(opts.ImageTrust),
+		imageTrust:                 buildImageTrustFields(trustOpts, opts.AllowedImages),
+		logDrivers:                 newLogDriverPolicy(opts.AllowedLogDrivers, opts.AllowedLogEndpointOptions),
 	}
 }
 
@@ -464,6 +509,12 @@ func (p servicePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedP
 		return denyReason, nil
 	}
 
+	if logDriver := req.TaskTemplate.LogDriver; logDriver != nil {
+		if denyReason := p.logDrivers.denyMapReason("service", logDriver.Name, logDriver.Options); denyReason != "" {
+			return denyReason, nil
+		}
+	}
+
 	// Identity/privilege rails: ContainerSpec carries swarm equivalents of the
 	// container-create hardening knobs (User, Privileges.NoNewPrivileges,
 	// ReadOnly, CapabilityDrop). Enforce them so service create/update is not a
@@ -494,7 +545,13 @@ func (p servicePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedP
 	}
 	if p.imageTrust.verifier != nil {
 		imageRef := strings.TrimSpace(req.TaskTemplate.ContainerSpec.Image)
-		denyReason, verifiedDigest := verifyImageTrust(r.Context(), logger, p.imageTrust, imageRef, "service")
+		// A service is scoped by its own registry policy (allow_all_registries,
+		// allow_official, allowed_registries), the same one that gates the
+		// image above, so signature discovery contacts only a registry that
+		// policy already admits.
+		trustFields := p.imageTrust
+		trustFields.registry = p.imagePolicy
+		denyReason, verifiedDigest := verifyImageTrust(r.Context(), logger, trustFields, imageRef, "service")
 		if denyReason != "" {
 			return denyReason, nil
 		}
@@ -531,13 +588,26 @@ func (p servicePolicy) denyMountReason(mounts []serviceMount) string {
 			if denyReason := denyLocalVolumeBindDeviceReason(driverConfig.Name, driverConfig.Options, p.allowedBindMounts, "service"); denyReason != "" {
 				return denyReason
 			}
+			if denyReason := denyLocalVolumeTmpfsPrivilegeReason(driverConfig.Name, driverConfig.Options, p.allowTmpfsPrivilegedOptions, "service", tmpfsOptionKeyCompat); denyReason != "" {
+				return denyReason
+			}
+		}
+
+		if mount.TmpfsOptions != nil {
+			switch verdict, option := checkStructuredTmpfsOptions(mount.TmpfsOptions.Options); verdict {
+			case tmpfsStructuredMalformed:
+				return "service denied: malformed tmpfs mount option"
+			case tmpfsStructuredPrivileged:
+				if !p.allowTmpfsPrivilegedOptions {
+					return fmt.Sprintf("service denied: tmpfs mount option %q is not allowed", option)
+				}
+			}
 		}
 
 		if !serviceMountIsBind(mount.Type) {
 			continue
 		}
-		source, ok := normalizeBindMount(mount.Source)
-		if !ok {
+		if _, ok := normalizeBindMount(mount.Source); !ok {
 			// SwarmKit requires an absolute bind source, so a relative or empty
 			// one is not a named volume here; the daemon will reject it, and
 			// the policy must not read "cannot normalize" as "nothing to check".
@@ -546,7 +616,7 @@ func (p servicePolicy) denyMountReason(mounts []serviceMount) string {
 		if hostMountPathAllowed(mount.Source, p.allowedBindMounts) {
 			continue
 		}
-		return fmt.Sprintf("service denied: bind mount source %q is not allowlisted", source)
+		return fmt.Sprintf("service denied: bind mount source %q is noncanonical or not allowlisted", mount.Source)
 	}
 	return ""
 }

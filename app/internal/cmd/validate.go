@@ -8,18 +8,25 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/codeswhat/sockguard/v2/app/internal/config"
-	"github.com/codeswhat/sockguard/v2/app/internal/ui"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/ui"
 )
 
 var validateCmd = &cobra.Command{
 	Use:   "validate",
 	Short: "Validate configuration file",
-	Long:  "Parse and validate the sockguard configuration file, then print the effective rule set.",
+	Long:  "Parse and validate the sockguard configuration file, then print the effective rule set. V3 rejects insecure_skip_tls_verify and DOCKER_TLS without DOCKER_TLS_VERIFY.",
 	RunE:  runValidate,
 }
 
+var validateStrict bool
+
+// validateLoadConfig is a seam so tests can observe the single config read.
+var validateLoadConfig = config.LoadWithData
+
 func init() {
+	validateCmd.Flags().BoolVar(&validateStrict, "strict", false, "exit non-zero when the configuration file has unrecognized keys")
 	rootCmd.AddCommand(validateCmd)
 }
 
@@ -42,12 +49,23 @@ func runValidate(cmd *cobra.Command, args []string) error {
 	// stderr, leaving the report on stdout intact for anything parsing it.
 	warnUnknownEnvVars(slog.New(slog.NewTextHandler(errOut, nil)), cfgFile, os.Environ())
 
-	cfg, err := config.Load(cfgFile)
+	cfg, loadedBytes, err := validateLoadConfig(cfgFile)
 	if err != nil {
 		wrapped := fmt.Errorf("config load: %w", err)
 		printValidationFailure(errOut, stderrP, wrapped)
 		return wrapped
 	}
+
+	// Detection runs on the bytes Load parsed (no second read) and is purely
+	// advisory: a detection error never turns a passing validation into a
+	// failure.
+	var unknownKeys []string
+	if len(loadedBytes) > 0 {
+		if keys, kerr := config.UnknownKeysBytes(loadedBytes); kerr == nil {
+			unknownKeys = keys
+		}
+	}
+	logUnknownKeys(slog.New(slog.NewTextHandler(errOut, nil)), cfgFile, unknownKeys)
 
 	compatActive := config.ApplyCompat(cfg, discardLogger)
 
@@ -56,13 +74,25 @@ func runValidate(cmd *cobra.Command, args []string) error {
 		printValidationFailure(errOut, stderrP, err)
 		return err
 	}
+	if _, _, err := resolveUpstreamSpecs(cfg, os.LookupEnv, discardLogger); err != nil {
+		printValidationFailure(errOut, stderrP, err)
+		return err
+	}
 	warnLogger := slog.New(slog.NewTextHandler(errOut, nil))
 	warnIfRulesMatchNoKnownRoute(cfg, warnLogger)
 	warnIfCreateAllowedWithResponseRedaction(cfg, warnLogger)
+	warnIfProfileDisablesRedaction(cfg, warnLogger)
+	warnIfQueryDenyRules(cfg, warnLogger)
+	warnIfPingNotAllowed(cfg, warnLogger)
 
 	printHeader(out, stdoutP, cfg, compatActive)
 	printRules(out, stdoutP, cfg, len(compiled))
 	printClientProfiles(out, stdoutP, cfg)
+	if validateStrict && len(unknownKeys) > 0 {
+		err := fmt.Errorf("%d unrecognized configuration key(s) (--strict)", len(unknownKeys))
+		printValidationFailure(errOut, stderrP, err)
+		return err
+	}
 	fmt.Fprintf(out, "  %s %s\n", stdoutP.Green(ui.Check), stdoutP.Green("validation passed"))
 	return nil
 }
@@ -90,9 +120,18 @@ func printRules(out io.Writer, p *ui.Printer, cfg *config.Config, count int) {
 		if method == "" {
 			method = "*"
 		}
-		fmt.Fprintf(out, "    %s %s  %-6s %s\n", glyph, action, method, r.Match.Path)
+		fmt.Fprintf(out, "    %s %s  %-6s %s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query))
 	}
 	fmt.Fprintln(out)
+}
+
+// ruleQuerySuffix renders a rule's match.query as " ?signal=USR1|SIGUSR1" for
+// the rule listings, or "" when the rule has none.
+func ruleQuerySuffix(query map[string][]string) string {
+	if q := filter.FormatQuery(query); q != "" {
+		return " ?" + q
+	}
+	return ""
 }
 
 func printClientProfiles(out io.Writer, p *ui.Printer, cfg *config.Config) {
@@ -118,7 +157,7 @@ func printClientProfiles(out io.Writer, p *ui.Printer, cfg *config.Config) {
 			if method == "" {
 				method = "*"
 			}
-			fmt.Fprintf(out, "      %s %s  %-6s %s\n", glyph, action, method, r.Match.Path)
+			fmt.Fprintf(out, "      %s %s  %-6s %s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query))
 		}
 	}
 	fmt.Fprintln(out)
