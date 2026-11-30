@@ -2543,6 +2543,10 @@ func TestValidateGroupAddAndExtraHostAllowlists(t *testing.T) {
 		{"host empty address", func(c *Config) { c.RequestBody.ContainerCreate.AllowedExtraHosts = []string{"db:"} }, `"db:"`},
 		{"host bad address", func(c *Config) { c.RequestBody.ContainerCreate.AllowedExtraHosts = []string{"db:example.com"} }, `"db:example.com"`},
 		{"host glob address", func(c *Config) { c.RequestBody.ContainerCreate.AllowedExtraHosts = []string{"db:10.0.0.*"} }, `"db:10.0.0.*"`},
+		{"host semicolon", func(c *Config) {
+			c.RequestBody.ContainerCreate.AllowedExtraHosts = []string{"*.internal;google.com:10.0.0.1"}
+		}, `"*.internal;google.com:10.0.0.1"`},
+		{"libpod host semicolon", func(c *Config) { c.RequestBody.LibpodContainerCreate.AllowedExtraHosts = []string{"a;b:10.0.0.1"} }, `request_body.libpod_container_create.allowed_extra_hosts`},
 		{"libpod host", func(c *Config) { c.RequestBody.LibpodContainerCreate.AllowedExtraHosts = []string{":1.2.3.4"} }, `request_body.libpod_container_create.allowed_extra_hosts`},
 	}
 	for _, tt := range tests {

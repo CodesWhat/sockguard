@@ -62,14 +62,25 @@ func groupAddVerdict(allowed map[string]struct{}) func(string) string {
 	}
 }
 
-// ParseExtraHost splits a "host:address" entry the way the daemon does: on the
-// first colon only, because an IPv6 address carries colons of its own. Both
-// parts must be non-empty, and the address must be an IP or host-gateway. The
-// returned address is canonical (netip form) so equivalent IPv6 spellings
-// compare equal.
+// ParseExtraHost parses a request "host:address" entry. It splits on the first
+// colon only, because an IPv6 address carries colons of its own. The host must
+// be a plain hostname (see validExtraHostName) and the address an IP or
+// host-gateway. Podman splits the host part on ";" into several names, so
+// anything outside the hostname charset is malformed, not a glob. The returned
+// address is canonical (netip form) so equivalent IPv6 spellings compare equal.
 func ParseExtraHost(entry string) (host, address string, ok bool) {
+	return parseExtraHost(entry, false)
+}
+
+// ParseExtraHostPattern parses a configured allowed_extra_hosts entry: the
+// same grammar as ParseExtraHost, with "*" also allowed in the host as a glob.
+func ParseExtraHostPattern(entry string) (host, address string, ok bool) {
+	return parseExtraHost(entry, true)
+}
+
+func parseExtraHost(entry string, glob bool) (host, address string, ok bool) {
 	host, address, found := strings.Cut(entry, ":")
-	if !found || host == "" || address == "" || strings.ContainsAny(host, " \t\r\n") {
+	if !found || !validExtraHostName(host, glob) || address == "" {
 		return "", "", false
 	}
 	if address == hostGatewayAddress {
@@ -82,6 +93,24 @@ func ParseExtraHost(entry string) (host, address string, ok bool) {
 	return host, addr.String(), true
 }
 
+// validExtraHostName reports whether host is non-empty, at most 253 bytes, and
+// made of ASCII letters, digits, '.', '-' and '_' (plus '*' when glob).
+func validExtraHostName(host string, glob bool) bool {
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '.', c == '-', c == '_':
+		case c == '*' && glob:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 type extraHostEntry struct {
 	hostPattern string
 	address     string
@@ -92,7 +121,7 @@ type extraHostEntry struct {
 func extraHostAllowlist(entries []string) []extraHostEntry {
 	out := make([]extraHostEntry, 0, len(entries))
 	for _, entry := range entries {
-		if host, address, ok := ParseExtraHost(entry); ok {
+		if host, address, ok := ParseExtraHostPattern(entry); ok {
 			out = append(out, extraHostEntry{hostPattern: host, address: address})
 		}
 	}

@@ -2237,8 +2237,8 @@ func validateGroupAddEntries(prefix, entries string, gids []string) []string {
 func validateExtraHostEntries(prefix, entries string, hosts []string) []string {
 	var errs []string
 	for _, entry := range hosts {
-		if _, _, ok := filter.ParseExtraHost(entry); !ok {
-			errs = append(errs, fmt.Sprintf("%s.%s entries must be host:address with an IP or host-gateway address, got %q", prefix, entries, entry))
+		if _, _, ok := filter.ParseExtraHostPattern(entry); !ok {
+			errs = append(errs, fmt.Sprintf("%s.%s entries must be host:address with a plain hostname (letters, digits, '.', '-', '_', '*' glob) and an IP or host-gateway address, got %q", prefix, entries, entry))
 		}
 	}
 	return errs

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -67,11 +68,31 @@ func TestParseExtraHost(t *testing.T) {
 		{"db:fe80::1%eth0", "", "", false},
 		{"db:[::1]", "", "", false},
 		{"my host:10.0.0.5", "", "", false},
+		{"a.internal;google.com:10.0.0.1", "", "", false},
+		{"*.internal:10.0.0.1", "", "", false},
+		{"db,x:10.0.0.1", "", "", false},
+		{"dé:10.0.0.1", "", "", false},
+		{"my_host-1.Example:10.0.0.1", "my_host-1.Example", "10.0.0.1", true},
+		{strings.Repeat("a", 254) + ":10.0.0.1", "", "", false},
+		{strings.Repeat("a", 253) + ":10.0.0.1", strings.Repeat("a", 253), "10.0.0.1", true},
 	}
 	for _, tt := range tests {
 		host, addr, ok := ParseExtraHost(tt.in)
 		if ok != tt.wantOK || host != tt.wantHost || addr != tt.wantAddr {
 			t.Errorf("ParseExtraHost(%q) = (%q, %q, %v), want (%q, %q, %v)", tt.in, host, addr, ok, tt.wantHost, tt.wantAddr, tt.wantOK)
+		}
+	}
+}
+
+func TestParseExtraHostPattern(t *testing.T) {
+	for _, in := range []string{"*.internal:10.0.0.1", "*:host-gateway", "a*b:::1"} {
+		if _, _, ok := ParseExtraHostPattern(in); !ok {
+			t.Errorf("ParseExtraHostPattern(%q) rejected", in)
+		}
+	}
+	for _, in := range []string{"*.internal;google.com:10.0.0.1", "a b:10.0.0.1", ":10.0.0.1", "*.x:nope", "*.x:"} {
+		if _, _, ok := ParseExtraHostPattern(in); ok {
+			t.Errorf("ParseExtraHostPattern(%q) accepted", in)
 		}
 	}
 }
@@ -132,6 +153,9 @@ func TestContainerCreateExtraHostsAllowlist(t *testing.T) {
 		{"ipv6 allowed", []string{"db:::1"}, `["db:::1"]`, ""},
 		{"ipv6 equivalent spelling", []string{"db:2001:db8::1"}, `["db:2001:0db8:0:0:0:0:0:1"]`, ""},
 		{"ipv6 unmatched", []string{"db:2001:db8::1"}, `["db:2001:db8::2"]`, `container create denied: ExtraHosts entry "db:2001:db8::2" is not allowlisted`},
+		{"semicolon multi-name", []string{"*.internal:10.0.0.1"}, `["a.internal;google.com:10.0.0.1"]`, `container create denied: ExtraHosts entry "a.internal;google.com:10.0.0.1" is malformed, want host:address`},
+		{"glob in request host", []string{"*.internal:10.0.0.1"}, `["*.internal:10.0.0.1"]`, `container create denied: ExtraHosts entry "*.internal:10.0.0.1" is malformed, want host:address`},
+		{"config entry with semicolon ignored", []string{"*.internal;google.com:10.0.0.1"}, `["a.internal:10.0.0.1"]`, unset},
 		{"malformed no colon", []string{"*:host-gateway"}, `["db"]`, `container create denied: ExtraHosts entry "db" is malformed, want host:address`},
 		{"malformed empty host", []string{"*:host-gateway"}, `[":10.0.0.5"]`, `container create denied: ExtraHosts entry ":10.0.0.5" is malformed, want host:address`},
 		{"malformed empty address", []string{"*:host-gateway"}, `["db:"]`, `container create denied: ExtraHosts entry "db:" is malformed, want host:address`},
@@ -202,6 +226,7 @@ func TestLibpodContainerCreateGroupsAndHostAddAllowlist(t *testing.T) {
 		{"hostadd allowed glob", LibpodContainerCreateOptions{AllowedExtraHosts: []string{"*.internal:host-gateway"}}, `{"hostadd":["x.internal:host-gateway"]}`, ""},
 		{"hostadd ipv6", LibpodContainerCreateOptions{AllowedExtraHosts: []string{"db:::1"}}, `{"hostadd":["db:::1"]}`, ""},
 		{"hostadd unmatched", LibpodContainerCreateOptions{AllowedExtraHosts: []string{"*.internal:host-gateway"}}, `{"hostadd":["x.example:host-gateway"]}`, `libpod container create denied: hostadd entry "x.example:host-gateway" is not allowlisted`},
+		{"hostadd semicolon multi-name", LibpodContainerCreateOptions{AllowedExtraHosts: []string{"*.internal:10.0.0.1"}}, `{"hostadd":["a.internal;google.com:10.0.0.1"]}`, `libpod container create denied: hostadd entry "a.internal;google.com:10.0.0.1" is malformed, want host:address`},
 		{"hostadd malformed", LibpodContainerCreateOptions{AllowedExtraHosts: []string{"*:host-gateway"}}, `{"hostadd":["bad"]}`, `libpod container create denied: hostadd entry "bad" is malformed, want host:address`},
 	}
 	for _, tt := range tests {
