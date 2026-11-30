@@ -1,6 +1,6 @@
 ---
 title: Migration
-description: Upgrade to stable v2.4, evaluate the v3 release candidate, or migrate from another Docker socket proxy.
+description: Upgrade to stable v3.0, stay on v2.4, or migrate from another Docker socket proxy.
 ---
 
 ## Per-profile owners (unreleased v3.2, experimental)
@@ -17,10 +17,10 @@ Owner-scoped creates use bounded in-process create-name locks, including single-
 
 | Line | Availability | Upgrade guidance |
 | --- | --- | --- |
-| v2.4.10 | Published stable | Keep normal Docker, deb/rpm and binary release channels. |
+| v3.0.0 | Published stable | Select the `3.0.0` image or `/v3` Go tag and migrate the removed TLS settings below. Normal Docker, deb/rpm and binary release channels serve v3. |
+| v2.4.10 | Supported | Receives security fixes until v3.1 ships. |
 | v2.3.3 | End of life | The last v2.3 patch. It no longer receives security fixes, so upgrade to v2.4. |
 | v2.2.11 | End of life | The last v2.2 patch. It no longer receives security fixes, so upgrade to v2.4.10. |
-| v3.0.0-rc.11 | Published candidate | Select its image or `/v3` Go tag explicitly and migrate the removed TLS settings below. It carries the combined compatibility/hardening work and v2.4.5 through v2.4.10 security fixes; GA follows candidate validation. Stable channels serve v2.4.10. |
 
 ## From Sockguard v2.1 to v2.2
 
@@ -58,8 +58,8 @@ before enabling external frontend execution.
 
 ## Upgrading to v2.4
 
-v2.4 is the current stable line. Pull `codeswhat/sockguard:2.4.10` or the
-`latest` tag, install through deb/rpm or the release binaries, or run
+v2.4 is the maintenance line and receives security fixes until v3.1 ships. Pull
+`codeswhat/sockguard:2.4.10`, install through deb/rpm or the release binaries, or run
 `go install github.com/codeswhat/sockguard/v2/app/cmd/sockguard@v2.4.10`. Go
 source builds require Go 1.27. Don't copy v2.4-only settings into an older
 binary.
@@ -71,14 +71,14 @@ CHANGELOG. Built-in Buildx Dockerfile builds now use the mediated gateway;
 see [Security](/security#standard-buildx-dockerfile-builds). Unix container-label
 identity remains a documented limit; use distinct UID/GID client profiles.
 
-## From Sockguard v2 to v3 (release candidate)
+## From Sockguard v2 to v3
 
-The current candidate, [v3.0.0-rc.11](https://github.com/CodesWhat/sockguard/releases/tag/v3.0.0-rc.11),
-is published. It combines the compatibility and hardening work, including v2.4.5 through v2.4.10 security fixes and Go 1.27.4, with the TLS removals below.
-Use stable v2.4.10 for security-sensitive deployments while candidate validation continues. Published rc.6 retains its original identity; the combined fixes are in rc.11.
+[v3.0.0](https://github.com/CodesWhat/sockguard/releases/tag/v3.0.0) promotes
+v3.0.0-rc.11 unchanged in behavior. It combines the compatibility and hardening work, including v2.4.5 through v2.4.10 security fixes and Go 1.27.4, with the TLS removals below.
+Stay on v2.4.10 if you can't migrate yet; the v2.4 line receives security fixes until v3.1 ships.
 
 All v2 release lines retain their accepted settings.
-Before testing the v3 candidate:
+Before upgrading to v3:
 
 - Remove `upstream.endpoints[].insecure_skip_tls_verify` entirely, including
   explicit `false` or `null` values. Set `tls.ca_file` to the daemon's issuing CA
@@ -86,7 +86,7 @@ Before testing the v3 candidate:
 - For a TCP `DOCKER_HOST`, set `DOCKER_TLS_VERIFY=1` when `DOCKER_TLS` is non-empty.
   Any non-empty verification value, including `0` or `false`, still verifies the
   server. Certificate-directory precedence and optional client pairs are unchanged.
-- Validate with the exact v3 candidate binary before restarting. Startup and CLI validation
+- Validate with the exact v3 binary before restarting. Startup and CLI validation
   reject the old settings with migration guidance; rejected config reloads keep
   the active policy serving. Unix Docker hosts ignore TCP-only TLS environment
   variables, and explicit YAML endpoints still take precedence over Docker env.
@@ -96,20 +96,19 @@ Docker environment's existing plaintext behavior when neither TLS variable is
 set. The opaque BuildKit acknowledgment remains accepted; its removal target is
 still undecided.
 
-Select `ghcr.io/codeswhat/sockguard:3.0.0-rc.11` explicitly, download a platform
+Select `ghcr.io/codeswhat/sockguard:3.0.0` (or `latest`), download a platform
 binary from the release, or install with Go 1.27:
 
 ```bash
-go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.0.0-rc.11
+go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.0.0
 ```
 
-The candidate module is `github.com/codeswhat/sockguard/v3`. Go consumers must
-change Sockguard import prefixes from `/v2` to `/v3`. Published v2 install commands retain `/v2`; stable Docker channels
-serve v2.4.10.
+The v3 module is `github.com/codeswhat/sockguard/v3`. Go consumers must
+change Sockguard import prefixes from `/v2` to `/v3`. Published v2 install commands retain `/v2`.
 
-### Combined candidate
+### What v3 includes
 
-`v3.0.0-rc.11` is published with the compatibility and hardening work in one
+`v3.0.0` carries the compatibility and hardening work in one
 release. It includes the v2.4.5 through v2.4.10 security fixes and Go 1.27.4.
 
 - Owner-scoped Podman builds are refused on Docker-compatible, native and
@@ -132,10 +131,6 @@ release. It includes the v2.4.5 through v2.4.10 security fixes and Go 1.27.4.
 See the [configuration reference](/configuration) and [Podman guide](/podman)
 for the exact option scopes and the additional tmpfs and ownership restrictions.
 
-The combined candidate requires fresh exact-source four-hour soak and TLS/security
-checks, published-image conformance. GA follows rc.11 after candidate validation.
-Final release gates still apply; v2.3/v2.4 validation does not replace the
-combined candidate's evidence.
 
 ## Deprecation schedule
 

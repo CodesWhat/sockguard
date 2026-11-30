@@ -531,19 +531,6 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v3.0.0",
-    title: "Verified TLS and Security Hardening",
-    emoji: "🔐",
-    status: "candidate",
-    items: [
-      "Published v3.0.0-rc.11 candidate; select its image or /v3 Go tag explicitly. Includes the combined compatibility/hardening work, v2.4.5 through v2.4.10 security fixes and Go 1.27.4",
-      "Rejects the deprecated endpoint skip-verification setting and unverified Docker TLS fallback; configure the daemon CA and verified TLS",
-      "Go imports, generated descriptors and release builds use /v3; stable channels serve v2.4.10",
-      "The combined rc.11 includes the completed hardening work, v2.4.5 through v2.4.10 security fixes and Go 1.27.4; owner-scoped Podman builds are refused and build-argument history entries are fully redacted when environment redaction is enabled",
-      "The combined candidate needs a 4-hour exact-source soak, TLS/security checks, published-image conformance. GA follows rc.11 after that validation, plus final release gates; opaque BuildKit removal remains undecided",
-    ],
-  },
-  {
     version: "v2.4.10",
     title: "Host Mount Policy",
     emoji: "🔒",
@@ -551,6 +538,19 @@ export const roadmap: Milestone[] = [
     items: [
       "Requires an exact grant for each host mount source",
       "Adds upgrade guidance for host-backed resources",
+    ],
+  },
+  {
+    version: "v3.0.0",
+    title: "Verified TLS and Security Hardening",
+    emoji: "🔐",
+    status: "released",
+    items: [
+      "Promotes v3.0.0-rc.11 unchanged in behavior. Includes the combined compatibility/hardening work, v2.4.5 through v2.4.10 security fixes and Go 1.27.4",
+      "Rejects the deprecated endpoint skip-verification setting and unverified Docker TLS fallback; configure the daemon CA and verified TLS",
+      "Go imports, generated descriptors and release builds use /v3; 2.4.x keeps receiving security fixes until v3.1 ships",
+      "Owner-scoped Podman builds are refused and build-argument history entries are fully redacted when environment redaction is enabled",
+      "Opaque BuildKit acknowledgment removal remains undecided",
     ],
   },
 ];
