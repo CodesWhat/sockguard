@@ -830,19 +830,31 @@ func TestEventStreamSlowClientBlocksUpstream(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	// Read nothing and let the pipeline fill. TCP buffers absorb a bounded
-	// amount, so the count must level off far below what an unbounded queue
-	// would reach in the same time.
-	time.Sleep(300 * time.Millisecond)
-	mu.Lock()
-	first := sent
-	mu.Unlock()
-	time.Sleep(300 * time.Millisecond)
-	mu.Lock()
-	second := sent
-	mu.Unlock()
-	if second != first {
-		t.Fatalf("upstream kept producing against a client that is not reading: %d then %d events", first, second)
+	// Read nothing and let the pipeline fill. The socket buffers on the two
+	// hops absorb a bounded amount, and how fast they fill depends on how
+	// loaded the machine is, so no fixed sleep says "full". Wait for the count
+	// to stop moving, then require it to stay stopped. A writer that queued
+	// would never go quiet and the wait would time out.
+	counter := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return sent
+	}
+	const settle = time.Second
+	deadline := time.Now().Add(30 * time.Second)
+	last, lastChange := counter(), time.Now()
+	for time.Since(lastChange) < settle {
+		if time.Now().After(deadline) {
+			t.Fatalf("upstream never stopped producing against a client that is not reading: %d events", counter())
+		}
+		time.Sleep(25 * time.Millisecond)
+		if n := counter(); n != last {
+			last, lastChange = n, time.Now()
+		}
+	}
+	time.Sleep(settle / 2)
+	if now := counter(); now != last {
+		t.Fatalf("upstream kept producing against a client that is not reading: %d then %d events", last, now)
 	}
 	// Draining unblocks it.
 	br := bufio.NewReader(resp.Body)
@@ -851,12 +863,12 @@ func TestEventStreamSlowClientBlocksUpstream(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	time.Sleep(200 * time.Millisecond)
-	mu.Lock()
-	after := sent
-	mu.Unlock()
-	if after <= second {
-		t.Fatalf("upstream did not resume once the client read: %d then %d", second, after)
+	resumeBy := time.Now().Add(10 * time.Second)
+	for counter() <= last {
+		if time.Now().After(resumeBy) {
+			t.Fatalf("upstream did not resume once the client read: stuck at %d events", last)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
