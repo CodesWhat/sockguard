@@ -1073,10 +1073,11 @@ on a unix socket and use `clients.unix_peer_profiles` with `uids`/`gids`.
 the calling container — that is the hard-isolation path.
 The same credentials are recorded in the access log (`peer_uid`, `peer_gid`,
 `peer_pid`) and the audit event (`actor_peer_uid`, `actor_peer_gid`,
-`actor_peer_pid`) for requests on a unix-socket listener, so a decision can be
-tied to a local user even when several users share one profile. TCP requests
-carry none of these fields, and the PID fields are omitted when the kernel
-reports PID `0` (a caller in a PID namespace Sockguard can't see).
+`actor_peer_pid`) for unix-socket requests whose credentials Sockguard can
+read, so a decision can be tied to a local user even when several users share
+one profile. TCP requests carry none of these fields, a failed credential read
+omits them, and the PID fields are omitted when the kernel reports PID `0` (a
+caller in a PID namespace Sockguard can't see).
 
 The credentials are those of the process that opened the connection, read once
 when it was accepted. A connected socket can be handed to another process, for
