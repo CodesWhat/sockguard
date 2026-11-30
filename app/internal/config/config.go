@@ -670,6 +670,11 @@ type ContainerCreateRequestBodyConfig struct {
 	AllowedDeviceRequests    []AllowedDeviceRequest `mapstructure:"allowed_device_requests"`
 	AllowDeviceCgroupRules   bool                   `mapstructure:"allow_device_cgroup_rules"`
 	AllowedDeviceCgroupRules []string               `mapstructure:"allowed_device_cgroup_rules"`
+	// AllowedGroupAdd lists canonical numeric gids HostConfig.GroupAdd may
+	// carry; AllowedExtraHosts lists host:address entries HostConfig.ExtraHosts
+	// may carry. Default empty: each field is denied outright.
+	AllowedGroupAdd   []string `mapstructure:"allowed_group_add"`
+	AllowedExtraHosts []string `mapstructure:"allowed_extra_hosts"`
 
 	RequireNoNewPrivileges     bool     `mapstructure:"require_no_new_privileges"`
 	RequireNonRootUser         bool     `mapstructure:"require_non_root_user"`
@@ -804,6 +809,10 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	AllowMountSourceMutation bool     `mapstructure:"allow_mount_source_mutation"`
 	AllowAllDevices          bool     `mapstructure:"allow_all_devices"`
 	AllowedDevices           []string `mapstructure:"allowed_devices"`
+	// AllowedGroupAdd and AllowedExtraHosts gate groups and hostadd with the
+	// same grammar as the container_create fields. Default empty: denied.
+	AllowedGroupAdd   []string `mapstructure:"allowed_group_add"`
+	AllowedExtraHosts []string `mapstructure:"allowed_extra_hosts"`
 
 	// RestrictNamespaceSharing/AllowedNamespaceSharingContainers gate
 	// netns/pidns/ipcns/userns/utsns/cgroupns objects of the form

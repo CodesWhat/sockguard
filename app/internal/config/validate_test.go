@@ -2517,3 +2517,58 @@ func TestValidateExecAllowedUsers(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateGroupAddAndExtraHostAllowlists(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(*Config)
+		wantErr string
+	}{
+		{"valid container_create", func(c *Config) {
+			c.RequestBody.ContainerCreate.AllowedGroupAdd = []string{"0", "44", "4294967295"}
+			c.RequestBody.ContainerCreate.AllowedExtraHosts = []string{"host.docker.internal:host-gateway", "*.internal:10.0.0.1", "db:2001:db8::1"}
+		}, ""},
+		{"valid libpod", func(c *Config) {
+			c.RequestBody.LibpodContainerCreate.AllowedGroupAdd = []string{"995"}
+			c.RequestBody.LibpodContainerCreate.AllowedExtraHosts = []string{"*:host-gateway"}
+		}, ""},
+		{"gid name", func(c *Config) { c.RequestBody.ContainerCreate.AllowedGroupAdd = []string{"docker"} }, `request_body.container_create.allowed_group_add entries must be canonical numeric gids`},
+		{"gid leading zero", func(c *Config) { c.RequestBody.ContainerCreate.AllowedGroupAdd = []string{"044"} }, `"044"`},
+		{"gid plus", func(c *Config) { c.RequestBody.ContainerCreate.AllowedGroupAdd = []string{"+44"} }, `"+44"`},
+		{"gid space", func(c *Config) { c.RequestBody.ContainerCreate.AllowedGroupAdd = []string{" 44"} }, `" 44"`},
+		{"gid negative", func(c *Config) { c.RequestBody.ContainerCreate.AllowedGroupAdd = []string{"-1"} }, `"-1"`},
+		{"gid overflow", func(c *Config) { c.RequestBody.ContainerCreate.AllowedGroupAdd = []string{"4294967296"} }, `"4294967296"`},
+		{"libpod gid", func(c *Config) { c.RequestBody.LibpodContainerCreate.AllowedGroupAdd = []string{"wheel"} }, `request_body.libpod_container_create.allowed_group_add`},
+		{"host no colon", func(c *Config) { c.RequestBody.ContainerCreate.AllowedExtraHosts = []string{"db"} }, `request_body.container_create.allowed_extra_hosts entries must be host:address`},
+		{"host empty address", func(c *Config) { c.RequestBody.ContainerCreate.AllowedExtraHosts = []string{"db:"} }, `"db:"`},
+		{"host bad address", func(c *Config) { c.RequestBody.ContainerCreate.AllowedExtraHosts = []string{"db:example.com"} }, `"db:example.com"`},
+		{"host glob address", func(c *Config) { c.RequestBody.ContainerCreate.AllowedExtraHosts = []string{"db:10.0.0.*"} }, `"db:10.0.0.*"`},
+		{"libpod host", func(c *Config) { c.RequestBody.LibpodContainerCreate.AllowedExtraHosts = []string{":1.2.3.4"} }, `request_body.libpod_container_create.allowed_extra_hosts`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Defaults()
+			tt.mutate(&cfg)
+			err := Validate(&cfg)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Validate() = %v, want error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateGroupAddAllowlistRejectedInClientProfile(t *testing.T) {
+	cfg := Defaults()
+	cfg.Clients.Profiles = []ClientProfileConfig{{Name: "p"}}
+	cfg.Clients.Profiles[0].RequestBody.ContainerCreate.AllowedGroupAdd = []string{"docker"}
+	err := Validate(&cfg)
+	if err == nil || !strings.Contains(err.Error(), "allowed_group_add") || !strings.Contains(err.Error(), `"docker"`) {
+		t.Fatalf("Validate() = %v, want allowed_group_add error naming docker", err)
+	}
+}
