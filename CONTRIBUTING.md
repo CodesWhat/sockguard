@@ -150,16 +150,16 @@ refactor(proxy): simplify middleware chain
 
 ## Pre-push checks
 
-[Lefthook](https://github.com/evilmartians/lefthook) runs checks on every push:
+[Lefthook](https://github.com/evilmartians/lefthook) runs checks on every push. Full suites run in CI, not on your machine: a local push tests only the Go packages your branch changed (against the nearest `origin/dev/*` or `origin/main`, or `$SOCKGUARD_PREPUSH_BASE`), runs only the fuzzers in those packages, and skips the GoReleaser snapshot unless release config changed. CI's Go CI / Go Test job still runs the full race suite and the 96% coverage floor. Set `SOCKGUARD_PREPUSH_FULL=1` to run the full local suite (coverage floor, all 8 fuzzers, snapshot).
 
 | Step | What it does |
 |------|-------------|
 | `clean-tree` | Abort if there are uncommitted changes |
-| `goreleaser-snapshot` | Release dry-run (skipped if goreleaser not installed) |
+| `goreleaser-snapshot` | Release dry-run (only when `.goreleaser*`, `Dockerfile*`, `go.mod`/`go.sum` or `go-release-check.sh` changed) |
 | `go-lint` | golangci-lint on Go code |
-| `go-test` | Full test suite with race detector |
+| `go-test` | Race-detector tests for the changed packages (`go.mod`/`go.sum` changes also compile every package) |
 | `govulncheck` | Scan for known-vulnerable reachable deps and stdlib CVEs (skipped if not installed) |
-| `go-fuzz` | 5 s smoke run across a subset of fuzz targets |
+| `go-fuzz` | 5 s smoke run of the fuzz targets in changed packages |
 | `lockfile-dedupe` | Detect lockfile drift (`npm dedupe --dry-run`) |
 | `knip` | Unused files/exports/deps in TS workspaces |
 | `biome` | Biome lint and format check on TS/JS |
