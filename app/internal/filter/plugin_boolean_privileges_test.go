@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestPluginBooleanPrivilegesRequireTheirOwnGrant(t *testing.T) {
+func TestPluginRemoteDenialKeepsPrivilegeDiagnostics(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name  string
@@ -34,18 +34,18 @@ func TestPluginBooleanPrivilegesRequireTheirOwnGrant(t *testing.T) {
 					t.Fatal(err)
 				}
 				reached := false
-				handler := MiddlewareWithOptions([]*CompiledRule{allow}, testLogger(), Options{PolicyConfig: PolicyConfig{Plugin: options}})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				handler := MiddlewareWithOptions([]*CompiledRule{allow}, testLogger(), Options{PolicyConfig: PolicyConfig{Plugin: options, DenyResponseVerbosity: DenyResponseVerbosityVerbose}})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					reached = true
 					w.WriteHeader(http.StatusNoContent)
 				}))
 				rec := httptest.NewRecorder()
 				handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1.44"+endpoint, strings.NewReader(string(payload))))
-				want := http.StatusForbidden
+				wantReason := tc.name + " is not allowed"
 				if enabled {
-					want = http.StatusNoContent
+					wantReason = "remote plugin manifest cannot be verified"
 				}
-				if rec.Code != want || reached != enabled {
-					t.Errorf("%s %s grant=%v: reached=%v status=%d want=%d", tc.name, endpoint, enabled, reached, rec.Code, want)
+				if rec.Code != http.StatusForbidden || reached || !strings.Contains(strings.ToLower(rec.Body.String()), wantReason) {
+					t.Errorf("%s %s grant=%v: reached=%v status=%d response=%s, want denial with %q", tc.name, endpoint, enabled, reached, rec.Code, rec.Body, wantReason)
 				}
 			}
 		}

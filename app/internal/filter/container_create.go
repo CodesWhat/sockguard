@@ -267,14 +267,7 @@ type containerCreatePolicy struct {
 }
 
 func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy {
-	allowed := make([]string, 0, len(opts.AllowedBindMounts))
-	for _, bindMount := range opts.AllowedBindMounts {
-		normalized, ok := normalizeBindMount(bindMount)
-		if !ok || slices.Contains(allowed, normalized) {
-			continue
-		}
-		allowed = append(allowed, normalized)
-	}
+	allowed := compileHostMountGrants(opts.AllowedBindMounts)
 
 	allowedDevices := make([]string, 0, len(opts.AllowedDevices))
 	for _, device := range opts.AllowedDevices {
@@ -1949,7 +1942,13 @@ func cgroupPermOrder(c byte) int {
 // overlay directories its options name.
 func (p containerCreatePolicy) denyBindSpecReason(bind string) string {
 	if parts := strings.SplitN(bind, ":", 3); len(parts) == 3 {
-		if reason := denyMountSourceMutationReason(strings.FieldsFunc(parts[2], func(r rune) bool { return r == ',' || r == ':' }), false, p.allowMountSourceMutation, "container create"); reason != "" {
+		options := strings.FieldsFunc(parts[2], func(r rune) bool { return r == ',' || r == ':' })
+		if reason := denyMountSourceMutationReason(options, false, p.allowMountSourceMutation, "container create"); reason != "" {
+			return reason
+		}
+		// Podman can turn options on a legacy named-volume record into
+		// local volume driver options when it creates the volume.
+		if reason := denyNamedVolumeDriverOptionsReason(options, p.allowedBindMounts, "container create"); reason != "" {
 			return reason
 		}
 	}
@@ -1963,15 +1962,15 @@ func (p containerCreatePolicy) denyBindSpecReason(bind string) string {
 	if rawSource, _, hasDest := strings.Cut(bind, ":"); hasDest && strings.HasPrefix(rawSource, ".") {
 		return fmt.Sprintf("container create denied: bind mount source %q is not an absolute path", rawSource)
 	}
-	if source, ok := extractAndValidateBindSource(bind, containerCreateMount{}); ok && !bindPathAllowed(source, p.allowedBindMounts) {
-		return fmt.Sprintf("container create denied: bind mount source %q is not allowlisted", source)
-	}
 	// A Podman upstream reads the spec's third field as mount options and
 	// takes an overlay's upper and work directory from them, for a named
 	// volume as much as a host path. dockerd refuses those options itself.
 	// See overlay_mount_options.go.
 	if denyReason := denyBindOverlayReason(bind, p.allowedBindMounts, "container create"); denyReason != "" {
 		return denyReason
+	}
+	if source, hasDest := extractHostBindSource(bind); hasDest && !hostMountPathAllowed(source, p.allowedBindMounts) {
+		return fmt.Sprintf("container create denied: bind mount source %q is not allowlisted", source)
 	}
 	// On a Podman machine hosted on Windows (wsl, hyperv) Podman also re-joins
 	// a drive letter into a host path: "c:/:/h" binds /mnt/c, "c:/../../etc:/h"
@@ -2101,7 +2100,7 @@ func (p containerCreatePolicy) denyBindMountReason(hostConfig containerCreateHos
 			// than skipping it.
 			return fmt.Sprintf("container create denied: bind mount source %q is not an absolute path", mount.Source)
 		}
-		if bindPathAllowed(source, p.allowedBindMounts) {
+		if hostMountPathAllowed(mount.Source, p.allowedBindMounts) {
 			continue
 		}
 		return fmt.Sprintf("container create denied: bind mount source %q is not allowlisted", source)
@@ -2597,20 +2596,9 @@ func bindPathAllowed(source string, allowedPaths []string) bool {
 	return false
 }
 
-func extractAndValidateBindSource(bind string, mount containerCreateMount) (string, bool) {
-	if bind != "" {
-		source, _, ok := strings.Cut(bind, ":")
-		if !ok {
-			return "", false
-		}
-		return normalizeBindMount(source)
-	}
-
-	if !strings.EqualFold(mount.Type, "bind") {
-		return "", false
-	}
-
-	return normalizeBindMount(mount.Source)
+func extractHostBindSource(bind string) (string, bool) {
+	source, _, hasTarget := strings.Cut(bind, ":")
+	return source, hasTarget && strings.HasPrefix(source, "/")
 }
 
 func normalizeContainerCreateDevicePath(value string) (string, bool) {

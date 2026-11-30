@@ -537,6 +537,7 @@ type serveHandlerBuild struct {
 	Deps           *serveDeps
 	Runtime        *serveRuntime
 	Versioner      *admin.PolicyVersioner
+	resolver       *upstream.Resolver
 	ClientProfiles map[string]filter.Policy
 }
 
@@ -562,14 +563,14 @@ type serveHandlerBuild struct {
 // the rate-limit middleware is installed; see
 // buildServeHandlerLayersWithRuntime.
 func buildServeHandlerChainWithRuntime(b serveHandlerBuild) (http.Handler, func(), bool) {
-	resolver := runtimeResolver(b.Runtime, b.Cfg)
-	clientProfiles, err := buildServeClientProfiles(b.Cfg, resolver)
+	b.resolver = runtimeResolver(b.Runtime, b.Cfg)
+	clientProfiles, err := buildServeClientProfiles(b.Cfg, b.resolver)
 	if err != nil {
 		b.Logger.Error("invalid client profile config", "error", err)
 		return invalidClientProfileHandler(), func() {}, false
 	}
 
-	handler := newServeUpstreamHandler(b.Cfg, resolver, b.Logger, b.Runtime)
+	handler := newServeUpstreamHandler(b.Cfg, b.resolver, b.Logger, b.Runtime)
 	b.ClientProfiles = clientProfiles
 	layers, teardown, limiterStateActive := buildServeHandlerLayersWithRuntime(b)
 	for _, layer := range layers {
@@ -707,7 +708,7 @@ func buildServeClientProfiles(cfg *config.Config, res *upstream.Resolver) (map[s
 // attachRuntimeInspectors wires runtime-only policy inputs onto a PolicyConfig
 // shaped by config translation. The Docker-compat and libpod exec-start
 // inspectors issue their GET through the shared upstream resolver so identity
-// lookups follow the same active endpoint as the request they guard. The global
+// lookups follow the pinned endpoint for the request. The global
 // blind-write acknowledgment is attached here too because it is not part of a
 // profile's request_body block. Keeping this centralized gives the default
 // policy and every client profile the same runtime wiring.
@@ -793,7 +794,10 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	cfg, logger, auditLogger := b.Cfg, b.Logger, b.AuditLogger
 	runtime, versioner := b.Runtime, b.Versioner
 	rules, clientProfiles := b.Rules, b.ClientProfiles
-	resolver := runtimeResolver(runtime, cfg)
+	resolver := b.resolver
+	if resolver == nil {
+		resolver = runtimeResolver(runtime, cfg)
+	}
 	layers := []serveHandlerLayer{
 		// withBuildkitMediator sits even closer to the final proxy handler
 		// than withHijack: append order builds the chain inside-out (later
@@ -880,9 +884,10 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	layers = append(layers, namedServeHandlerLayer("withListenerAdmission", withListenerAdmission(cfg)))
 	layers = append(layers,
 		namedServeHandlerLayer("withClientACL", withClientACL(cfg, resolver, logger)),
+		namedServeHandlerLayer("withUpstreamAffinity", withUpstreamAffinity(resolver)),
 	)
-	// withRequestTargetGuard is appended AFTER withClientACL so it executes
-	// BEFORE it (append order is reversed at composition time). Every layer
+	// withRequestTargetGuard executes before endpoint selection and client ACL
+	// (append order is reversed at composition time). Every layer
 	// from clientacl inward matches policy against r.URL.Path, and a
 	// container-label grant of "/**" compiles to the same match-all matcher a
 	// configured rule does, so the unrooted shapes this rejects must not reach
@@ -965,11 +970,21 @@ func namedServeHandlerLayer(name string, with func(http.Handler) http.Handler) s
 	return serveHandlerLayer{name: name, with: with}
 }
 
+// withUpstreamAffinity binds dispatch and every daemon-side policy lookup to
+// the same configured endpoint. It must run before client ACL resolution.
+func withUpstreamAffinity(resolver *upstream.Resolver) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(resolver.PinRequest(r.Context())))
+		})
+	}
+}
+
 func withHijack(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		// Hijack handler: intercepts attach/exec endpoints for native bidirectional
 		// streaming with optimized buffers and TCP half-close signaling. Dials the
-		// same active upstream endpoint as the rest of the proxy.
+		// same pinned upstream endpoint as the rest of the request.
 		return proxy.HijackHandlerWithDialer(res, effectiveHijackInactivityTimeout(cfg), logger, next)
 	}
 }
@@ -1068,7 +1083,11 @@ func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *sl
 				return
 			}
 
-			key := buildkitproxy.SessionKey{ClientIdentity: principal, Profile: profileName}
+			key := buildkitproxy.SessionKey{
+				ClientIdentity: principal,
+				Profile:        profileName,
+				UpstreamIndex:  upstream.PinnedEndpoint(r.Context()).Index(),
+			}
 			switch normPath {
 			case "/grpc":
 				mediator.ServeGRPC(w, r, policy, key)
@@ -1740,12 +1759,13 @@ func withResourceLimitGuard(cfg *config.Config, res *upstream.Resolver, logger *
 	warnIfResourceLimitRequireWithoutAllowResourceUpdates(cfg, logger)
 	rt := upstreamResolverFor(res, cfg)
 	return filter.ResourceLimitGuardWithOptions(logger, filter.ResourceLimitGuardOptions{
-		PolicyConfig:     servePolicyConfig(cfg, res),
-		Profiles:         clientProfiles,
-		ResolveProfile:   clientacl.RequestProfile,
-		InspectContainer: filter.NewDockerContainerUpdateInspectorWithRoundTripper(rt),
-		InspectService:   filter.NewDockerServiceInspectorWithRoundTripper(rt),
-		InspectNetwork:   filter.NewDockerNetworkInspectorWithRoundTripper(rt),
+		PolicyConfig:             servePolicyConfig(cfg, res),
+		Profiles:                 clientProfiles,
+		ResolveProfile:           clientacl.RequestProfile,
+		InspectContainer:         filter.NewDockerContainerUpdateInspectorWithRoundTripper(rt),
+		InspectService:           filter.NewDockerServiceInspectorWithRoundTripper(rt),
+		CheckStoredServiceMounts: true,
+		InspectNetwork:           filter.NewDockerNetworkInspectorWithRoundTripper(rt),
 	})
 }
 

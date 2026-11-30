@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/codeswhat/sockguard/v2/app/internal/imagefetch"
@@ -203,14 +202,7 @@ type serviceNetwork struct {
 }
 
 func newServicePolicy(opts ServiceOptions) servicePolicy {
-	allowed := make([]string, 0, len(opts.AllowedBindMounts))
-	for _, bindMount := range opts.AllowedBindMounts {
-		normalized, ok := normalizeBindMount(bindMount)
-		if !ok || slices.Contains(allowed, normalized) {
-			continue
-		}
-		allowed = append(allowed, normalized)
-	}
+	allowed := compileHostMountGrants(opts.AllowedBindMounts)
 
 	return servicePolicy{
 		allowedImages:     newCreateImageAllowlist(opts.AllowedImages),
@@ -464,31 +456,8 @@ func (p servicePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedP
 		}
 	}
 
-	for _, mount := range req.TaskTemplate.ContainerSpec.Mounts {
-		if denyReason := denyServiceMountTemplateReason(mount); denyReason != "" {
-			return denyReason, nil
-		}
-		if mount.VolumeOptions != nil && mount.VolumeOptions.DriverConfig != nil {
-			driverConfig := mount.VolumeOptions.DriverConfig
-			if denyReason := denyLocalVolumeBindDeviceReason(driverConfig.Name, driverConfig.Options, p.allowedBindMounts, "service"); denyReason != "" {
-				return denyReason, nil
-			}
-		}
-
-		if !serviceMountIsBind(mount.Type) {
-			continue
-		}
-		source, ok := normalizeBindMount(mount.Source)
-		if !ok {
-			// SwarmKit requires an absolute bind source, so a relative or empty
-			// one is not a named volume here; the daemon will reject it, and
-			// the policy must not read "cannot normalize" as "nothing to check".
-			return fmt.Sprintf("service denied: bind mount source %q must be an absolute path", mount.Source), nil
-		}
-		if bindPathAllowed(source, p.allowedBindMounts) {
-			continue
-		}
-		return fmt.Sprintf("service denied: bind mount source %q is not allowlisted", source), nil
+	if reason := p.denyMountReason(req.TaskTemplate.ContainerSpec.Mounts); reason != "" {
+		return reason, nil
 	}
 
 	if denyReason := p.denyImageMountReason(req.TaskTemplate.ContainerSpec.Mounts); denyReason != "" {
@@ -550,6 +519,36 @@ func (p servicePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedP
 	}
 
 	return "", nil
+}
+
+func (p servicePolicy) denyMountReason(mounts []serviceMount) string {
+	for _, mount := range mounts {
+		if denyReason := denyServiceMountTemplateReason(mount); denyReason != "" {
+			return denyReason
+		}
+		if mount.VolumeOptions != nil && mount.VolumeOptions.DriverConfig != nil {
+			driverConfig := mount.VolumeOptions.DriverConfig
+			if denyReason := denyLocalVolumeBindDeviceReason(driverConfig.Name, driverConfig.Options, p.allowedBindMounts, "service"); denyReason != "" {
+				return denyReason
+			}
+		}
+
+		if !serviceMountIsBind(mount.Type) {
+			continue
+		}
+		source, ok := normalizeBindMount(mount.Source)
+		if !ok {
+			// SwarmKit requires an absolute bind source, so a relative or empty
+			// one is not a named volume here; the daemon will reject it, and
+			// the policy must not read "cannot normalize" as "nothing to check".
+			return fmt.Sprintf("service denied: bind mount source %q must be an absolute path", mount.Source)
+		}
+		if hostMountPathAllowed(mount.Source, p.allowedBindMounts) {
+			continue
+		}
+		return fmt.Sprintf("service denied: bind mount source %q is not allowlisted", source)
+	}
+	return ""
 }
 
 // rewriteServiceImage replaces TaskTemplate.ContainerSpec.Image with pinned,

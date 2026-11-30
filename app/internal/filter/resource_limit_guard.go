@@ -90,6 +90,8 @@ type ResourceLimitGuardOptions struct {
 	// ?rollback=previous or an automatic-rollback-capable update; a nil value
 	// with an active requirement fails closed (does not panic).
 	InspectService ServiceInspectFunc
+	// CheckStoredServiceMounts applies mount policy to the stored rollback target.
+	CheckStoredServiceMounts bool
 	// InspectNetwork resolves a service's network targets (ID, ID prefix or
 	// name) so allow_host_network: false also holds for the host network
 	// named by ID. A nil value fails closed (502) for any service that
@@ -102,13 +104,14 @@ type ResourceLimitGuardOptions struct {
 // rationale.
 func ResourceLimitGuardWithOptions(logger *slog.Logger, opts ResourceLimitGuardOptions) func(http.Handler) http.Handler {
 	g := &resourceLimitGuard{
-		defaultPolicy:    opts.normalized(),
-		profiles:         opts.Profiles,
-		resolveProfile:   opts.ResolveProfile,
-		inspectContainer: opts.InspectContainer,
-		inspectService:   opts.InspectService,
-		inspectNetwork:   opts.InspectNetwork,
-		logger:           logger,
+		defaultPolicy:            opts.normalized(),
+		profiles:                 opts.Profiles,
+		resolveProfile:           opts.ResolveProfile,
+		inspectContainer:         opts.InspectContainer,
+		inspectService:           opts.InspectService,
+		checkStoredServiceMounts: opts.CheckStoredServiceMounts,
+		inspectNetwork:           opts.InspectNetwork,
+		logger:                   logger,
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -118,13 +121,14 @@ func ResourceLimitGuardWithOptions(logger *slog.Logger, opts ResourceLimitGuardO
 }
 
 type resourceLimitGuard struct {
-	defaultPolicy    PolicyConfig
-	profiles         map[string]Policy
-	resolveProfile   func(*http.Request) (string, bool)
-	inspectContainer ContainerUpdateInspectFunc
-	inspectService   ServiceInspectFunc
-	inspectNetwork   NetworkInspectFunc
-	logger           *slog.Logger
+	defaultPolicy            PolicyConfig
+	profiles                 map[string]Policy
+	resolveProfile           func(*http.Request) (string, bool)
+	inspectContainer         ContainerUpdateInspectFunc
+	inspectService           ServiceInspectFunc
+	checkStoredServiceMounts bool
+	inspectNetwork           NetworkInspectFunc
+	logger                   *slog.Logger
 }
 
 func (g *resourceLimitGuard) serve(w http.ResponseWriter, r *http.Request, next http.Handler) {
@@ -151,6 +155,12 @@ func (g *resourceLimitGuard) serve(w http.ResponseWriter, r *http.Request, next 
 	case isLibpodContainerUpdatePath(normPath):
 		g.guardContainerUpdate(w, r, normPath, policy, true, next)
 	case isServiceWritePath(normPath):
+		if g.checkStoredServiceMounts {
+			g = g.guardStoredServiceMounts(w, r, normPath, policy)
+			if g == nil {
+				return
+			}
+		}
 		if !g.guardServiceNetworks(w, r, normPath, policy) {
 			return
 		}
@@ -796,6 +806,12 @@ type ServiceInspectResult struct {
 	// PreviousSpecNetworkTargets lists PreviousSpec.TaskTemplate.Networks and
 	// PreviousSpec.Networks targets, which a manual rollback re-applies.
 	PreviousSpecNetworkTargets []string
+	specMounts                 *storedServiceMountSpec
+	previousSpecMounts         *storedServiceMountSpec
+}
+
+type storedServiceMountSpec struct {
+	Mounts []serviceMount `json:"Mounts"`
 }
 
 // ServiceInspectFunc looks up a service's current version/spec/previous-spec
@@ -820,7 +836,7 @@ func NewDockerServiceInspectorWithRoundTripper(rt http.RoundTripper) ServiceInsp
 		if err != nil {
 			return ServiceInspectResult{}, false, err
 		}
-		defer func() { _, _ = io.Copy(io.Discard, resp.Body); _ = resp.Body.Close() }()
+		defer resp.Body.Close() //nolint:errcheck // The bounded response is complete or rejected.
 
 		if resp.StatusCode == http.StatusNotFound {
 			return ServiceInspectResult{}, false, nil
@@ -836,7 +852,11 @@ func NewDockerServiceInspectorWithRoundTripper(rt http.RoundTripper) ServiceInsp
 
 		type resourceLimits struct {
 			TaskTemplate struct {
-				Resources struct {
+				Runtime               string                  `json:"Runtime"`
+				ContainerSpec         *storedServiceMountSpec `json:"ContainerSpec"`
+				PluginSpec            *json.RawMessage        `json:"PluginSpec"`
+				NetworkAttachmentSpec *json.RawMessage        `json:"NetworkAttachmentSpec"`
+				Resources             struct {
 					Limits struct {
 						NanoCPUs int64 `json:"NanoCPUs"`
 					} `json:"Limits"`
@@ -845,7 +865,7 @@ func NewDockerServiceInspectorWithRoundTripper(rt http.RoundTripper) ServiceInsp
 		}
 		var decoded struct {
 			Version struct {
-				Index uint64 `json:"Index"`
+				Index *uint64 `json:"Index"`
 			} `json:"Version"`
 			Spec         resourceLimits  `json:"Spec"`
 			PreviousSpec *resourceLimits `json:"PreviousSpec"`
@@ -854,12 +874,25 @@ func NewDockerServiceInspectorWithRoundTripper(rt http.RoundTripper) ServiceInsp
 			return ServiceInspectResult{}, false, err
 		}
 
+		if decoded.Version.Index == nil {
+			return ServiceInspectResult{}, false, fmt.Errorf("service inspect has no version index")
+		}
+		mounts := func(spec resourceLimits) *storedServiceMountSpec {
+			task := spec.TaskTemplate
+			if (task.Runtime != "" && task.Runtime != "container") ||
+				task.PluginSpec != nil || task.NetworkAttachmentSpec != nil {
+				return nil
+			}
+			return task.ContainerSpec
+		}
 		result := ServiceInspectResult{
-			Version:      decoded.Version.Index,
+			Version:      *decoded.Version.Index,
+			specMounts:   mounts(decoded.Spec),
 			SpecNanoCPUs: decoded.Spec.TaskTemplate.Resources.Limits.NanoCPUs,
 		}
 		if decoded.PreviousSpec != nil {
 			result.HasPreviousSpec = true
+			result.previousSpecMounts = mounts(*decoded.PreviousSpec)
 			result.PreviousSpecNanoCPUs = decoded.PreviousSpec.TaskTemplate.Resources.Limits.NanoCPUs
 			var networks struct {
 				PreviousSpec *serviceNetworkTargets `json:"PreviousSpec"`
