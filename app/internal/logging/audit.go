@@ -131,6 +131,9 @@ type auditEvent struct {
 	Status            int                   `json:"status"`
 	ActorRemoteAddr   string                `json:"actor_remote_addr"`
 	ActorSourceIP     string                `json:"actor_source_ip"`
+	ActorPeerUID      *uint32               `json:"actor_peer_uid,omitempty"` // Unix peer credentials (auditPeerCredentials); nil on TCP.
+	ActorPeerGID      *uint32               `json:"actor_peer_gid,omitempty"`
+	ActorPeerPID      *int32                `json:"actor_peer_pid,omitempty"`
 	TransportListener string                `json:"transport_listener"`
 	TransportScheme   string                `json:"transport_scheme"`
 	TransportProtocol string                `json:"transport_protocol"`
@@ -300,6 +303,7 @@ func AuditLogMiddleware(logger *AuditLogger, opts AuditOptions) func(http.Handle
 			defer func() {
 				interrupted := !completed
 				actorRemoteAddr, actorSourceIP := auditActorIdentity(r)
+				peerUID, peerGID, peerPID := auditPeerCredentials(r)
 				transportListener, transportScheme, transportProtocol := auditTransportIdentity(r, listener)
 				listenerName := ""
 				if identity, ok := inbound.FromContext(r.Context()); ok {
@@ -330,6 +334,9 @@ func AuditLogMiddleware(logger *AuditLogger, opts AuditOptions) func(http.Handle
 					Status:              meta.EffectiveStatus(rc.status),
 					ActorRemoteAddr:     actorRemoteAddr,
 					ActorSourceIP:       actorSourceIP,
+					ActorPeerUID:        peerUID,
+					ActorPeerGID:        peerGID,
+					ActorPeerPID:        peerPID,
 					TransportListener:   transportListener,
 					TransportScheme:     transportScheme,
 					TransportProtocol:   transportProtocol,
@@ -503,6 +510,28 @@ func requestPath(r *http.Request) string {
 		return ""
 	}
 	return r.URL.Path
+}
+
+// auditPeerCredentials returns the kernel-reported credentials of r's Unix
+// peer (inbound.PeerCredentials), so each decision can be attributed to a
+// local user. They are fresh pointers so the asynchronously encoded event
+// never aliases request state, and nil when the connection carries none (TCP,
+// or credentials that could not be read). A root caller renders as 0; the PID
+// is nil when the kernel reports 0 (peer in a PID namespace we can't see).
+func auditPeerCredentials(r *http.Request) (*uint32, *uint32, *int32) {
+	if r == nil {
+		return nil, nil, nil
+	}
+	creds, ok := inbound.PeerCredentialsFromContext(r.Context())
+	if !ok {
+		return nil, nil, nil
+	}
+	uid, gid := creds.UID, creds.GID
+	if creds.PID <= 0 {
+		return &uid, &gid, nil
+	}
+	pid := creds.PID
+	return &uid, &gid, &pid
 }
 
 func auditActorIdentity(r *http.Request) (remoteAddr string, sourceIP string) {

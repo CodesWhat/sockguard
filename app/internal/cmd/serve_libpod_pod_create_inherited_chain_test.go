@@ -59,13 +59,13 @@ func TestServeChainLibpodPodCreateAppliesTheContainerGatesToInheritedFields(t *t
 			name:       "host bind mount",
 			body:       `{"name":"p","mounts":[{"type":"bind","source":"/etc","destination":"/h"}]}`,
 			open:       func(c *config.LibpodContainerCreateRequestBodyConfig) { c.AllowedBindMounts = []string{"/etc"} },
-			wantReason: `libpod pod create denied: bind mount source "/etc" is not allowlisted`,
+			wantReason: `libpod pod create denied: bind mount source "/etc" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "bind mount named by a bind option",
 			body:       `{"name":"p","mounts":[{"type":"none","source":"/","destination":"/h","options":["rbind"]}]}`,
 			open:       func(c *config.LibpodContainerCreateRequestBodyConfig) { c.AllowedBindMounts = []string{"/"} },
-			wantReason: `libpod pod create denied: bind mount source "/" is not allowlisted`,
+			wantReason: `libpod pod create denied: bind mount source "/" is noncanonical or not allowlisted`,
 		},
 		{
 			name:       "host device",

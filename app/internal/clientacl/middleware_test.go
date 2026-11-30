@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/inbound"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
@@ -797,6 +798,26 @@ func TestConnContextCapturesUnixPeerCredentials(t *testing.T) {
 	}
 	if creds.PID <= 0 {
 		t.Fatalf("PID = %d, want > 0", creds.PID)
+	}
+
+	// The same credentials are published for the access and audit loggers.
+	published, ok := inbound.PeerCredentialsFromContext(ctx)
+	if !ok {
+		t.Fatal("expected unix peer credentials published through inbound")
+	}
+	if want := (inbound.PeerCredentials{UID: creds.UID, GID: creds.GID, PID: creds.PID}); published != want {
+		t.Fatalf("inbound.PeerCredentialsFromContext() = %+v, want %+v", published, want)
+	}
+}
+
+func TestConnContextPublishesNoPeerCredentialsForTCP(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	ctx := ConnContext(context.Background(), server)
+	if got, ok := inbound.PeerCredentialsFromContext(ctx); ok {
+		t.Fatalf("inbound.PeerCredentialsFromContext() = %+v, true; want none for a non-unix connection", got)
 	}
 }
 

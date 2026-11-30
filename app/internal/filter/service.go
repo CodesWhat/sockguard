@@ -628,8 +628,7 @@ func (p servicePolicy) denyMountReason(mounts []serviceMount) string {
 		if !serviceMountIsBind(mount.Type) {
 			continue
 		}
-		source, ok := normalizeBindMount(mount.Source)
-		if !ok {
+		if _, ok := normalizeBindMount(mount.Source); !ok {
 			// SwarmKit requires an absolute bind source, so a relative or empty
 			// one is not a named volume here; the daemon will reject it, and
 			// the policy must not read "cannot normalize" as "nothing to check".
@@ -638,7 +637,7 @@ func (p servicePolicy) denyMountReason(mounts []serviceMount) string {
 		if hostMountPathAllowed(mount.Source, p.allowedBindMounts) {
 			continue
 		}
-		return fmt.Sprintf("service denied: bind mount source %q is not allowlisted", source)
+		return fmt.Sprintf("service denied: bind mount source %q is noncanonical or not allowlisted", mount.Source)
 	}
 	return ""
 }

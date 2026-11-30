@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-test("the local Go hook enforces the CI production coverage floor", () => {
+test("the local Go hook enforces the CI production coverage floor in full mode", () => {
   const root = path.resolve(import.meta.dirname, "..");
   const hooks = fs.readFileSync(path.join(root, "lefthook.yml"), "utf8");
   const command = /^ {4}go-test:\n {6}run: (.+)$/mu.exec(hooks)?.[1];
@@ -15,10 +15,12 @@ test("the local Go hook enforces the CI production coverage floor", () => {
     fs.mkdirSync(path.join(tmp, "app"));
     fs.mkdirSync(path.join(tmp, "bin"));
     fs.mkdirSync(path.join(tmp, "scripts", "ci"), { recursive: true });
-    fs.copyFileSync(
-      path.join(root, "scripts", "ci", "go-test.sh"),
-      path.join(tmp, "scripts", "ci", "go-test.sh"),
-    );
+    for (const script of ["go-test.sh", "go-test-changed.sh"]) {
+      fs.copyFileSync(
+        path.join(root, "scripts", "ci", script),
+        path.join(tmp, "scripts", "ci", script),
+      );
+    }
     fs.writeFileSync(
       path.join(tmp, "bin", "go"),
       [
@@ -48,6 +50,9 @@ test("the local Go hook enforces the CI production coverage floor", () => {
         env: {
           ...process.env,
           PATH: `${path.join(tmp, "bin")}:${process.env.PATH}`,
+          // The hook scopes to changed packages by default; the full run, with
+          // the coverage floor, is the SOCKGUARD_PREPUSH_FULL=1 escape hatch.
+          SOCKGUARD_PREPUSH_FULL: "1",
           COVERAGE_MIN: "96",
           FAKE_COVERAGE: coverage,
         },

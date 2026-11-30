@@ -3788,6 +3788,9 @@ func TestCompatNamedVolumeOptionsShareTheVolumePolicy(t *testing.T) {
 		{"tmpfs with exec", "volume-opt=type=tmpfs,volume-opt=o=exec", true},
 		{"tmpfs with kernel defaults", "volume-opt=type=tmpfs,volume-opt=device=tmpfs", true},
 		{"tmpfs noexec alone leaves suid and dev", "volume-opt=type=tmpfs,volume-opt=o=noexec", true},
+		{"nfs device keeps its colon", "volume-opt=type=nfs,volume-opt=o=addr=10.0.0.1,volume-opt=device=:/exports/data", false},
+		{"bind device outside the grants", "volume-opt=type=none,volume-opt=o=bind,volume-opt=device=/etc", true},
+		{"source mutation option", "O,upperdir=/etc", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			reason := policy.denyBindSpecReason("project:/data:" + tt.options)

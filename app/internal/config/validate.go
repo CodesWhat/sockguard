@@ -721,6 +721,7 @@ func validateRules(cfg *Config) []string {
 			errs = append(errs, versionPrefixRuleError(fmt.Sprintf("rule %d", i+1), r.Match.Path))
 		}
 		errs = append(errs, validateRuleQuery(fmt.Sprintf("rule %d: match.query", i+1), r.Match.Query)...)
+		errs = append(errs, validateRuleBody(fmt.Sprintf("rule %d: match.body", i+1), r.Match.Body)...)
 		switch r.Action {
 		case "allow", "deny":
 		default:
@@ -761,6 +762,58 @@ func validateRuleQuery(field string, query map[string][]string) []string {
 			continue
 		case hasControlRune(key):
 			errs = append(errs, fmt.Sprintf("%s key %q must not contain control characters", field, key))
+			continue
+		case len(patterns) == 0:
+			errs = append(errs, entry+" needs at least one pattern")
+			continue
+		}
+		for j, pattern := range patterns {
+			if hasControlRune(pattern) {
+				errs = append(errs, fmt.Sprintf("%s[%d] must not contain control characters, got %q", entry, j, pattern))
+			}
+		}
+	}
+	return errs
+}
+
+// validateRuleBody checks a rule's match.body map. Both engines bind a JSON
+// field from any spelling of its name, so the matcher resolves field names
+// case-insensitively and two rule keys that fold together are as ambiguous
+// here as they are for match.query.
+func validateRuleBody(field string, body map[string][]string) []string {
+	if len(body) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(body))
+	for key := range body {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	var errs []string
+	for i, key := range keys {
+		patterns := body[key]
+		entry := field + "." + key
+		// Pairwise EqualFold, not a ToLower map: the matcher weighs names by
+		// Unicode simple case folding, which equates pairs a lowercased map
+		// keeps apart (a final sigma and a medial one, for example). Rule
+		// maps are tiny, so the square is free.
+		ambiguous := false
+		for _, prev := range keys[:i] {
+			if key != "" && strings.EqualFold(prev, key) {
+				errs = append(errs, fmt.Sprintf("%s keys %q and %q differ only in letter case, which is ambiguous", field, prev, key))
+				ambiguous = true
+				break
+			}
+		}
+		if ambiguous {
+			continue
+		}
+		switch {
+		case key == "":
+			errs = append(errs, field+" must not have an empty field name")
+			continue
+		case hasControlRune(key):
+			errs = append(errs, fmt.Sprintf("%s field %q must not contain control characters", field, key))
 			continue
 		case len(patterns) == 0:
 			errs = append(errs, entry+" needs at least one pattern")
@@ -2266,6 +2319,30 @@ func validateRegistryHostEntries(prefix, entries string, registries []string) []
 	return errs
 }
 
+// validateGroupAddEntries flags allowed_group_add entries that aren't
+// canonical numeric gids.
+func validateGroupAddEntries(prefix, entries string, gids []string) []string {
+	var errs []string
+	for _, gid := range gids {
+		if !filter.CanonicalGID(gid) {
+			errs = append(errs, fmt.Sprintf("%s.%s entries must be canonical numeric gids (digits only, no leading zeros, at most 4294967295), got %q", prefix, entries, gid))
+		}
+	}
+	return errs
+}
+
+// validateExtraHostEntries flags allowed_extra_hosts entries that aren't a
+// well-formed host:address with an IP or host-gateway address.
+func validateExtraHostEntries(prefix, entries string, hosts []string) []string {
+	var errs []string
+	for _, entry := range hosts {
+		if _, _, ok := filter.ParseExtraHostPattern(entry); !ok {
+			errs = append(errs, fmt.Sprintf("%s.%s entries must be host:address with a plain hostname (letters, digits, '.', '-', '_', '*' glob) and an IP or host-gateway address, got %q", prefix, entries, entry))
+		}
+	}
+	return errs
+}
+
 func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBodyConfig) []string {
 	var errs []string
 	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
@@ -2273,6 +2350,8 @@ func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBody
 	errs = append(errs, validateCreateImageAllowlist(prefix+".container_create.allowed_images", cfg.AllowedImages)...)
 	errs = append(errs, validateHostMountGrants(prefix, "container_create.allowed_bind_mounts", cfg.AllowedBindMounts)...)
 	errs = append(errs, validateHostPathEntries(prefix, "container_create.allowed_devices", cfg.AllowedDevices)...)
+	errs = append(errs, validateGroupAddEntries(prefix, "container_create.allowed_group_add", cfg.AllowedGroupAdd)...)
+	errs = append(errs, validateExtraHostEntries(prefix, "container_create.allowed_extra_hosts", cfg.AllowedExtraHosts)...)
 	errs = append(errs, validateLogDriverEntries(prefix, "container_create", cfg.AllowedLogDrivers, cfg.AllowedLogEndpointOptions)...)
 	errs = append(errs, validateNetworkExposureEntries(prefix, "container_create", cfg.AllowedPortHostIPs, cfg.AllowedNetworks)...)
 	for i, entry := range cfg.AllowedDeviceRequests {
@@ -2322,6 +2401,8 @@ func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreat
 	errs = append(errs, validateCreateImageAllowlist(prefix+".libpod_container_create.allowed_images", cfg.AllowedImages)...)
 	errs = append(errs, validateHostMountGrants(prefix, "libpod_container_create.allowed_bind_mounts", cfg.AllowedBindMounts)...)
 	errs = append(errs, validateHostPathEntries(prefix, "libpod_container_create.allowed_devices", cfg.AllowedDevices)...)
+	errs = append(errs, validateGroupAddEntries(prefix, "libpod_container_create.allowed_group_add", cfg.AllowedGroupAdd)...)
+	errs = append(errs, validateExtraHostEntries(prefix, "libpod_container_create.allowed_extra_hosts", cfg.AllowedExtraHosts)...)
 	errs = append(errs, validateExactDeviceIDs(prefix+".libpod_container_create.allowed_gpus", cfg.AllowedGPUs)...)
 	for i, name := range cfg.AllowedCDIDevices {
 		if !filter.IsQualifiedCDIDevice(name) {
@@ -2513,6 +2594,7 @@ func validateRuleConfigs(rules []RuleConfig, prefix string) []string {
 			errs = append(errs, versionPrefixRuleError(rulePrefix, r.Match.Path))
 		}
 		errs = append(errs, validateRuleQuery(rulePrefix+".match.query", r.Match.Query)...)
+		errs = append(errs, validateRuleBody(rulePrefix+".match.body", r.Match.Body)...)
 		switch r.Action {
 		case "allow", "deny":
 		default:

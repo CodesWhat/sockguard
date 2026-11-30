@@ -179,7 +179,9 @@ Sockguard's own endpoints are answered before this check and never reach the dae
 - `HostConfig.DeviceRequests` unless explicitly allowed
 - `HostConfig.DeviceCgroupRules` unless explicitly allowed
 
-Five further `HostConfig` fields are denied unconditionally — no policy setting opts back in — because each one opens a namespace-escape or privilege-escalation path: `VolumesFrom`, `UTSMode: host`, a non-empty `CgroupParent`, `GroupAdd`, and `ExtraHosts`.
+Three further `HostConfig` fields are denied unconditionally — no policy setting opts back in — because each one opens a namespace-escape or privilege-escalation path: `VolumesFrom`, `UTSMode: host`, and a non-empty `CgroupParent`.
+
+`GroupAdd` and `ExtraHosts` are denied by default but can be allowlisted, so a recreate that replays inspect output (Watchtower, drydock, Portainer) can pass. `request_body.container_create.allowed_group_add` takes canonical numeric gids and each `GroupAdd` member must match one exactly. Names, `044`, `+44`, a leading space, `-1` and anything above `4294967295` are denied, because the daemon would apply a different gid than the one you matched, or resolve a name inside the container. A gid only means something next to the mounts and devices you allow, and gid numbers differ per host, so `0` and the host's `docker` gid need real care. `allowed_extra_hosts` takes `host:address` entries with a glob host and an exact IP or `host-gateway` address. ExtraHosts lets a client point a name at any address you allow, so keep entries narrow. `libpod_container_create` has the same keys for `groups` and `hostadd`.
 
 `host` isn't the only value that reaches a host namespace. On a Podman upstream, `ns:<path>` in `NetworkMode`, `PidMode`, `IpcMode`, `UsernsMode`, `CgroupnsMode` or `UTSMode` joins whatever namespace the path names on the daemon host, and `/proc/1/ns/pid` is the host's PID namespace. Podman's native `POST /libpod/containers/create` and `POST /libpod/pods/create` spell the same thing `{"nsmode": "path", "value": "<path>"}`. Sockguard holds a namespace joined by path to the gate `host` needs for that namespace: `allow_host_network`, `allow_host_pid`, `allow_host_ipc`, `allow_host_userns` and `allow_host_cgroupns` under `request_body.container_create`, those five plus `allow_host_uts` under `request_body.libpod_container_create`, and `allow_host_network`, `allow_host_pid`, `allow_host_ipc`, `allow_host_userns` and `allow_host_uts` under `request_body.libpod_pod_create`. That's every namespace either native body can set. A pod's five are its infra container's, and a container that joins the pod inherits them when the pod shares them or when it asks for the pod's, so a host namespace on a pod is gated where the pod is created. A pod spec has no `cgroupns`. All of them default to off. Before 2.2.6 the native routes had no gate for `utsns` and `cgroupns` on a container create, or for `pidns`, `ipcns`, `utsns` and `userns` on a pod create, and `host` or `path` there reached Podman whatever the other gates said. On the native routes a gate that's off is an allowlist: its namespace takes only the modes Podman has that keep the container out of the host's, so a mode sockguard doesn't know is refused. The [Podman page](/podman#namespace-modes-and-the-host-gates) lists every mode and what gates it.
 
@@ -1016,7 +1018,7 @@ Every request is stamped with a proxy-generated canonical `X-Request-Id` and log
 
 `path` is the client-controlled URL path exactly as received and is retained for forensic replay. Detection logic, SIEM grouping, and policy analysis should use `normalized_path`, which is the canonical path after Sockguard strips Docker API version prefixes and resolves dot segments with `path.Clean`, on the path net/http already decoded once, before rule evaluation.
 
-When `log.audit.enabled` is true, Sockguard also emits a dedicated JSON audit event with a stable schema: request ID, client request ID, trace ID, trace parent/span IDs, sampled flag, raw and normalized path, decision, machine-readable `reason_code`, human-readable reason, matched rule, selected profile, flattened actor and transport identity fields, ownership context, and final HTTP status. Upstream reverse-proxy errors overwrite the audit reason code with bounded values such as `upstream_socket_unreachable` or `upstream_response_rejected_by_policy`, so the terminal result remains explicit even after an allow decision has already been made.
+When `log.audit.enabled` is true, Sockguard also emits a dedicated JSON audit event with a stable schema: request ID, client request ID, trace ID, trace parent/span IDs, sampled flag, raw and normalized path, decision, machine-readable `reason_code`, human-readable reason, matched rule, selected profile, flattened actor and transport identity fields (including the unix peer UID, GID and PID on unix-socket listeners), ownership context, and final HTTP status. Upstream reverse-proxy errors overwrite the audit reason code with bounded values such as `upstream_socket_unreachable` or `upstream_response_rejected_by_policy`, so the terminal result remains explicit even after an allow decision has already been made.
 
 The audit `ownership` object is emitted on every event. If `ownership.owner` is configured, that owner identifier is repeated in every audit record, not only resource ownership decisions, so it should be a non-secret tenant/workload label suitable for the audit sink.
 
@@ -1095,7 +1097,10 @@ will detect drift before introducing another maintained specification.
 Each `allowed_bind_mounts` entry grants one exact absolute path. List each
 source you intend to authorize. A directory grant permits mounting that
 directory and can expose its contents, including nested mounts. Each
-separately requested descendant needs its own entry. Clients must use the canonical spelling of the source. Docker plugin
+separately requested descendant needs its own entry. Plugin `PropagatedMount` is the
+exception. It's a path inside the plugin, and Docker picks its host source under its
+own plugin directory, so Sockguard keeps the existing parent-grant check for it.
+Plugin `Mounts` sources use exact matching like every other grant. Clients must use the canonical spelling of the source. Docker plugin
 settings use `name.source=...`, `name.path=...`, or `name.value=...`. Plugin
 create checks its submitted mount types. Enforce mode refuses remote plugin
 pull and upgrade until their manifests can be verified.
@@ -1168,6 +1173,10 @@ For workloads where caller identity is part of the security boundary, listen
 on a unix socket and use `clients.unix_peer_profiles` with `uids`/`gids`.
 `SO_PEERCRED` is supplied by the kernel and cannot be spoofed from within
 the calling container — that is the hard-isolation path.
+The same credentials are recorded on every access log line (`peer_uid`,
+`peer_gid`, `peer_pid`) and audit event (`actor_peer_uid`, `actor_peer_gid`,
+`actor_peer_pid`), so each decision is attributable to a local user even when
+several users share one profile.
 
 ### Unix container-label identity
 

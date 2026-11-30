@@ -62,6 +62,10 @@ type LibpodContainerCreateOptions struct {
 	AllowMountSourceMutation bool
 	AllowAllDevices          bool
 	AllowedDevices           []string
+	// AllowedGroupAdd and AllowedExtraHosts gate groups and hostadd, same
+	// grammar as container_create's. Empty denies the field outright.
+	AllowedGroupAdd   []string
+	AllowedExtraHosts []string
 
 	// RestrictNamespaceSharing gates netns/pidns/ipcns/userns/utsns/cgroupns
 	// objects of the form {"nsmode":"container","value":"<ref>"} (join another
@@ -199,6 +203,8 @@ type libpodContainerCreatePolicy struct {
 	allowMountSourceMutation bool
 	allowAllDevices          bool
 	allowedDevices           []string
+	allowedGroupAdd          map[string]struct{}
+	allowedExtraHosts        []extraHostEntry
 
 	allowTmpfsPrivilegedOptions bool
 
@@ -277,6 +283,8 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		allowMountSourceMutation:          opts.AllowMountSourceMutation,
 		allowAllDevices:                   opts.AllowAllDevices,
 		allowedDevices:                    allowedDevices,
+		allowedGroupAdd:                   canonicalGIDAllowlist(opts.AllowedGroupAdd),
+		allowedExtraHosts:                 extraHostAllowlist(opts.AllowedExtraHosts),
 		restrictNamespaceSharing:          opts.RestrictNamespaceSharing,
 		allowedNamespaceSharingContainers: normalizeStringList(opts.AllowedNamespaceSharingContainers),
 		allowAllCapabilities:              opts.AllowAllCapabilities,
@@ -506,10 +514,20 @@ func (p libpodContainerCreatePolicy) denyDockerParityReason(req libpodContainerC
 		return "libpod container create denied: custom cgroup parent is not allowed"
 	}
 	if len(req.Groups) > 0 {
-		return "libpod container create denied: supplemental group IDs are not allowed"
+		if len(p.allowedGroupAdd) == 0 {
+			return "libpod container create denied: supplemental group IDs are not allowed"
+		}
+		if reason := denyListEntries("libpod container create", "groups entry", req.Groups, groupAddVerdict(p.allowedGroupAdd)); reason != "" {
+			return reason
+		}
 	}
 	if len(req.HostAdd) > 0 {
-		return "libpod container create denied: ExtraHosts is not allowed"
+		if len(p.allowedExtraHosts) == 0 {
+			return "libpod container create denied: ExtraHosts is not allowed"
+		}
+		if reason := denyListEntries("libpod container create", "hostadd entry", req.HostAdd, extraHostVerdict(p.allowedExtraHosts)); reason != "" {
+			return reason
+		}
 	}
 	if runtime := strings.TrimSpace(req.OCIRuntime); runtime != "" && !slices.Contains(p.allowedRuntimes, runtime) {
 		return fmt.Sprintf("libpod container create denied: runtime %q is not allowlisted", runtime)
@@ -693,14 +711,13 @@ func (p libpodContainerCreatePolicy) denyBindMountReason(mounts []libpodMount) s
 			}
 			continue
 		}
-		source, ok := normalizeBindMount(mount.Source)
-		if !ok {
+		if _, ok := normalizeBindMount(mount.Source); !ok {
 			return fmt.Sprintf("libpod container create denied: bind mount source %q is not an absolute path", mount.Source)
 		}
 		if hostMountPathAllowed(mount.Source, p.allowedBindMounts) {
 			continue
 		}
-		return fmt.Sprintf("libpod container create denied: bind mount source %q is not allowlisted", source)
+		return fmt.Sprintf("libpod container create denied: bind mount source %q is noncanonical or not allowlisted", mount.Source)
 	}
 	return ""
 }

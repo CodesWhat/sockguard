@@ -1277,3 +1277,26 @@ func TestRegisterDefaultsSkipsRulesOnlyAtTopLevel(t *testing.T) {
 		t.Fatalf("registerDefaults() top-level rules default = %v, want unset (top-level \"rules\" must be skipped)", v2.Get("rules"))
 	}
 }
+
+func TestLoadGroupAddAndExtraHostsFromEnv(t *testing.T) {
+	t.Setenv("SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_GROUP_ADD", "44,995")
+	t.Setenv("SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_EXTRA_HOSTS", "host.docker.internal:host-gateway,db:2001:db8::1")
+	t.Setenv("SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_GROUP_ADD", "44")
+	t.Setenv("SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_EXTRA_HOSTS", "*:host-gateway")
+
+	cfg, err := Load("/nonexistent/path.yaml")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	cc := cfg.RequestBody.ContainerCreate
+	if got := strings.Join(cc.AllowedGroupAdd, "|"); got != "44|995" {
+		t.Errorf("AllowedGroupAdd = %q", got)
+	}
+	if got := strings.Join(cc.AllowedExtraHosts, "|"); got != "host.docker.internal:host-gateway|db:2001:db8::1" {
+		t.Errorf("AllowedExtraHosts = %q", got)
+	}
+	lp := cfg.RequestBody.LibpodContainerCreate
+	if len(lp.AllowedGroupAdd) != 1 || lp.AllowedGroupAdd[0] != "44" || len(lp.AllowedExtraHosts) != 1 || lp.AllowedExtraHosts[0] != "*:host-gateway" {
+		t.Errorf("libpod = %v / %v", lp.AllowedGroupAdd, lp.AllowedExtraHosts)
+	}
+}

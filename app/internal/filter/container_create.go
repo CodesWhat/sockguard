@@ -101,6 +101,13 @@ type ContainerCreateOptions struct {
 	AllowDeviceCgroupRules   bool
 	AllowedDeviceCgroupRules []string
 
+	// AllowedGroupAdd lists the canonical numeric gids HostConfig.GroupAdd may
+	// carry; AllowedExtraHosts lists the host:address entries HostConfig.ExtraHosts
+	// may carry (host may be a glob, address matched exactly). Empty denies the
+	// field outright.
+	AllowedGroupAdd   []string
+	AllowedExtraHosts []string
+
 	RequireNoNewPrivileges bool
 	RequireNonRootUser     bool
 	// RequireNumericUser, under RequireNonRootUser, accepts only a numeric
@@ -280,6 +287,8 @@ type containerCreatePolicy struct {
 	allowDeviceRequests      bool
 	allowedDeviceRequests    []allowedDeviceRequestEntry
 	allowDeviceCgroupRules   bool
+	allowedGroupAdd          map[string]struct{}
+	allowedExtraHosts        []extraHostEntry
 	allowedDeviceCgroupRules []string
 
 	requireNoNewPrivileges            bool
@@ -378,6 +387,8 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 		allowMountSourceMutation:          opts.AllowMountSourceMutation,
 		allowAllDevices:                   opts.AllowAllDevices,
 		allowedDevices:                    allowedDevices,
+		allowedGroupAdd:                   canonicalGIDAllowlist(opts.AllowedGroupAdd),
+		allowedExtraHosts:                 extraHostAllowlist(opts.AllowedExtraHosts),
 		allowDeviceRequests:               opts.AllowDeviceRequests,
 		allowedDeviceRequests:             allowedDeviceRequests,
 		allowDeviceCgroupRules:            opts.AllowDeviceCgroupRules,
@@ -691,6 +702,18 @@ func RejectDuplicateCaseVariantJSONKeys(body []byte) error {
 	return s.scanValue(0, false)
 }
 
+// RejectDuplicateCaseVariantJSONKeysStrict is RejectDuplicateCaseVariantJSONKeys
+// with the data-map exemption withdrawn: a data map's sibling keys are weighed
+// for repeats exactly as a struct level's are. The exemption exists for the
+// inspectors, whose engines all read a map's keys the same way whatever the
+// spelling; a body whose repeated keys sit only inside a data map forwards
+// fine. The rule matcher promises something stricter — it will not guess at
+// any body holding a repeated key — and weighs these bodies unread.
+func RejectDuplicateCaseVariantJSONKeysStrict(body []byte) error {
+	s := caseVariantKeyScanner{body: body, weighDataMaps: true}
+	return s.scanValue(0, false)
+}
+
 // RejectDuplicateCaseVariantJSONValue is RejectDuplicateCaseVariantJSONKeys
 // against a body that has already been decoded — same sibling fold-check, same
 // data-map exemption, without parsing the same bytes a second time.
@@ -768,6 +791,10 @@ type caseVariantKeyScanner struct {
 	// scanBodyKeys.
 	deferDivergent bool
 	divergent      error
+	// weighDataMaps withdraws the data-map sibling exemption: every object's
+	// keys are weighed for repeats, not only a struct level's. See
+	// RejectDuplicateCaseVariantJSONKeysStrict.
+	weighDataMaps bool
 }
 
 // scanBodyKeys is RejectDuplicateCaseVariantJSONKeys with its two refusals
@@ -874,7 +901,12 @@ func (s *caseVariantKeyScanner) scanObject(depth int, skip bool) error {
 		// Only a struct level classifies its children, so a field named like
 		// an exempt one INSIDE a data map does not inherit the exemption —
 		// see checkDuplicateCaseVariantKeys, whose childSkip this mirrors.
-		if err := s.scanValue(depth+1, !skip && s.keyIsCaseSensitiveDataMapField(key)); err != nil {
+		// weighDataMaps withdraws the exemption entirely.
+		childSkip := !skip && s.keyIsCaseSensitiveDataMapField(key)
+		if s.weighDataMaps {
+			childSkip = false
+		}
+		if err := s.scanValue(depth+1, childSkip); err != nil {
 			return err
 		}
 	}
@@ -1489,10 +1521,20 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 		return "container create denied: custom cgroup parent is not allowed", nil
 	}
 	if len(createReq.HostConfig.GroupAdd) > 0 {
-		return "container create denied: supplemental group IDs are not allowed", nil
+		if len(p.allowedGroupAdd) == 0 {
+			return "container create denied: supplemental group IDs are not allowed", nil
+		}
+		if reason := denyListEntries("container create", "GroupAdd entry", createReq.HostConfig.GroupAdd, groupAddVerdict(p.allowedGroupAdd)); reason != "" {
+			return reason, nil
+		}
 	}
 	if len(createReq.HostConfig.ExtraHosts) > 0 {
-		return "container create denied: ExtraHosts is not allowed", nil
+		if len(p.allowedExtraHosts) == 0 {
+			return "container create denied: ExtraHosts is not allowed", nil
+		}
+		if reason := denyListEntries("container create", "ExtraHosts entry", createReq.HostConfig.ExtraHosts, extraHostVerdict(p.allowedExtraHosts)); reason != "" {
+			return reason, nil
+		}
 	}
 	if len(createReq.HostConfig.Links) > 0 {
 		return "container create denied: legacy container links (HostConfig.Links) are not allowed", nil
@@ -2163,7 +2205,10 @@ func (p containerCreatePolicy) denyBindSpecReason(bind string) string {
 		}
 		// Podman can turn options on a legacy named-volume record into
 		// local volume driver options when it creates the volume.
-		if reason := denyNamedVolumeDriverOptionsReason(options, p.allowedBindMounts, p.allowTmpfsPrivilegedOptions, "container create", tmpfsOptionKeyCompat); reason != "" {
+		// Driver option values can hold ":" (an NFS device is ":/exports/data"),
+		// so this list splits on "," only.
+		driverOptions := strings.Split(parts[2], ",")
+		if reason := denyNamedVolumeDriverOptionsReason(driverOptions, p.allowedBindMounts, p.allowTmpfsPrivilegedOptions, "container create", tmpfsOptionKeyCompat); reason != "" {
 			return reason
 		}
 	}
@@ -2306,8 +2351,7 @@ func (p containerCreatePolicy) denyBindMountReason(hostConfig containerCreateHos
 		if !strings.EqualFold(mount.Type, "bind") {
 			continue
 		}
-		source, ok := normalizeBindMount(mount.Source)
-		if !ok {
+		if _, ok := normalizeBindMount(mount.Source); !ok {
 			// Podman sets an empty bind source to the destination
 			// ({"Type":"bind","Target":"/etc"} binds host /etc) and resolves a
 			// relative one against the daemon's working directory, both host
@@ -2321,7 +2365,7 @@ func (p containerCreatePolicy) denyBindMountReason(hostConfig containerCreateHos
 		if hostMountPathAllowed(mount.Source, p.allowedBindMounts) {
 			continue
 		}
-		return fmt.Sprintf("container create denied: bind mount source %q is not allowlisted", source)
+		return fmt.Sprintf("container create denied: bind mount source %q is noncanonical or not allowlisted", mount.Source)
 	}
 
 	return ""

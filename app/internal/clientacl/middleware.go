@@ -25,6 +25,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
+	"github.com/codeswhat/sockguard/v3/app/internal/inbound"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/pkipin"
 )
@@ -658,6 +659,9 @@ func withConnectionIdentity(ctx context.Context, identity connectionIdentity) co
 }
 
 func withUnixPeerCredentials(ctx context.Context, creds unixPeerCredentials) context.Context {
+	// Also publish the credentials through inbound, which the access and
+	// audit loggers read to attribute each request to its Unix peer.
+	ctx = inbound.WithPeerCredentials(ctx, inbound.PeerCredentials{UID: creds.UID, GID: creds.GID, PID: creds.PID})
 	return withConnectionIdentity(ctx, connectionIdentity{unixPeer: &creds})
 }
 

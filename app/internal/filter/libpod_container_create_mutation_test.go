@@ -11,7 +11,7 @@ func TestLibpodContainerNamedVolumeDriverBindBoundary(t *testing.T) {
 		allowed []string
 		want    string
 	}{
-		{name: "host source refused", want: `libpod container create denied: bind mount source "/private" is not allowlisted`},
+		{name: "host source refused", want: `libpod container create denied: bind mount source "/private" is noncanonical or not allowlisted`},
 		{name: "host source granted", allowed: []string{"/private"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

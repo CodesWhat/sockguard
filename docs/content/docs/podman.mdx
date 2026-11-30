@@ -457,12 +457,12 @@ the same as on a container create. That goes for a pod created with
 the field. podman-remote only sends it for `--infra-conmon-pidfile`, so an
 ordinary pod create is unchanged. Releases up to 2.2.9 forwarded it.
 
-The rest of the host-path exposure on a pod create isn't gated yet. A pod's
-`overlay_volumes`, `mounts`, `volumes`, `image_volumes`, `volumes_from` and
-`pod_devices` attach to its infra container. Those are tracked with the pod's
-other mount and device gaps. `rootfs` and `init_path` aren't reachable on a pod
-create: a `PodSpecGenerator` has no such field, and the infra container is
-built from an image.
+A pod's `mounts`, `overlay_volumes` and `volumes` attach to its infra container,
+and a pod create holds them to the same `allowed_bind_mounts` grants a container
+create uses. Its `pod_devices` are held to `allowed_devices`. `image_volumes` and
+`volumes_from` name images and containers, not host paths. `rootfs` and
+`init_path` aren't reachable on a pod create: a `PodSpecGenerator` has no such
+field, and the infra container is built from an image.
 
 ## The Uninspected Blind-Write Surface: `play/kube` and Manifests
 
@@ -1328,8 +1328,9 @@ land):
 - `request_body.libpod_container_create.allowed_runtimes` gates `oci_runtime`
   the way `request_body.container_create.allowed_runtimes` gates
   `HostConfig.Runtime`. The same block gates the other libpod spellings of
-  fields the compat create refuses: `volumes_from`, `cgroup_parent`, `groups`
-  and `hostadd` are always denied, `device_cgroup_rule`, `gpus` and `unmask`
+  fields the compat create refuses: `volumes_from` and `cgroup_parent` are
+  always denied, `groups` and `hostadd` follow `allowed_group_add` and
+  `allowed_extra_hosts`, `device_cgroup_rule`, `gpus` and `unmask`
   follow `allow_device_cgroup_rules`/`allowed_device_cgroup_rules`,
   `allow_device_requests` and `deny_unconfined_system_paths`.
   `host_device_list` (which Podman uses as the device list when the container
