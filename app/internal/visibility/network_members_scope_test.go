@@ -163,3 +163,32 @@ func TestLibpodNetworkInspectContainersAreNarrowed(t *testing.T) {
 		t.Errorf("malformed containers status = %d, want 502", rec.Code)
 	}
 }
+
+func TestNetworkPeersAreEmptiedUnderMembershipNarrowing(t *testing.T) {
+	t.Parallel()
+	deps := scopeDeps(
+		map[string]map[string]string{"c-prod": {"tier": "prod"}},
+		map[string]map[string]string{"svc-prod": {"tier": "prod"}},
+	)
+	opts := Options{VisibleResourceLabels: []string{"tier=prod"}}
+	body := `{"Name":"shared","Id":"n1","Containers":{"c-prod":{"Name":"p"}},` +
+		`"Peers":[{"Name":"node-hidden-7","IP":"192.0.2.77"}],"Services":{"svc-prod":{"VIP":"10.0.0.2","Tasks":[]}}}`
+	for _, target := range []string{"/networks/shared", "/networks/shared?verbose=true", "/libpod/networks/shared/json"} {
+		rec := serveScoped(t, opts, deps, http.MethodGet, target, body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d; body %s", target, rec.Code, rec.Body.String())
+		}
+		var got map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if string(got["Peers"]) != "[]" {
+			t.Errorf("%s: Peers = %s, want []", target, got["Peers"])
+		}
+		for _, leaked := range []string{"node-hidden-7", "192.0.2.77"} {
+			if strings.Contains(rec.Body.String(), leaked) {
+				t.Errorf("%s: %q leaked: %s", target, leaked, rec.Body.String())
+			}
+		}
+	}
+}

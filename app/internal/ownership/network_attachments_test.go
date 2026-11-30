@@ -154,3 +154,74 @@ func TestNetworkAttachmentFilterLeavesErrorsAndOtherRoutesAlone(t *testing.T) {
 		t.Fatal("isNetworkAttachmentRead matched a route that carries no attachment map")
 	}
 }
+
+const attachSwarmBody = `{"Name":"shared","Id":"n1","Containers":{"c-mine":{"Name":"mine"}},` +
+	`"Peers":[{"Name":"node-other-9","IP":"192.0.2.99"}],` +
+	`"Services":{` +
+	`"svc-mine":{"VIP":"10.0.0.2/24","Ports":[],"LocalLBIndex":1,"Tasks":[{"Name":"svc-mine.1.a","EndpointID":"ep-mine","EndpointIP":"10.0.0.5","Info":{}}]},` +
+	`"svc-other":{"VIP":"10.0.0.3/24","Ports":[],"LocalLBIndex":2,"Tasks":[{"Name":"svc-other.1.b","EndpointID":"ep-other","EndpointIP":"10.0.0.6","Info":{}}]},` +
+	`"shared-endpoint":{"VIP":"10.0.0.4/24","Tasks":[]}}}`
+
+func TestNetworkInspectDropsOtherOwnersServicesAndPeers(t *testing.T) {
+	t.Parallel()
+	fi := attachInspector()
+	fi.resources[string(dockerresource.KindService)] = map[string]inspectResult{
+		"svc-mine":  ownerLabel("job-123"),
+		"svc-other": ownerLabel("job-999"),
+	}
+	for _, target := range []string{"/networks/shared?verbose=true", "/v1.45/networks/shared", "/libpod/networks/shared/json"} {
+		rec := serveAttach(t, fi, http.MethodGet, target, attachSwarmBody)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d: %s", target, rec.Code, rec.Body.String())
+		}
+		var got struct {
+			Services map[string]json.RawMessage
+			Peers    []json.RawMessage
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Services) != 1 || got.Services["svc-mine"] == nil {
+			t.Errorf("%s: Services = %v, want only svc-mine", target, got.Services)
+		}
+		if len(got.Peers) != 0 {
+			t.Errorf("%s: Peers = %v, want empty", target, got.Peers)
+		}
+		for _, leaked := range []string{"svc-other", "ep-other", "10.0.0.3", "10.0.0.6", "shared-endpoint", "node-other-9", "192.0.2.99"} {
+			if strings.Contains(rec.Body.String(), leaked) {
+				t.Errorf("%s: %q leaked: %s", target, leaked, rec.Body.String())
+			}
+		}
+	}
+}
+
+func TestNetworkListDropsOtherOwnersServicesAndPeers(t *testing.T) {
+	t.Parallel()
+	fi := attachInspector()
+	fi.resources[string(dockerresource.KindService)] = map[string]inspectResult{
+		"svc-mine":  ownerLabel("job-123"),
+		"svc-other": ownerLabel("job-999"),
+	}
+	rec := serveAttach(t, fi, http.MethodGet, "/networks", "["+attachSwarmBody+"]")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	for _, leaked := range []string{"svc-other", "ep-other", "node-other-9"} {
+		if strings.Contains(rec.Body.String(), leaked) {
+			t.Errorf("%q leaked: %s", leaked, rec.Body.String())
+		}
+	}
+}
+
+func TestNetworkServiceLookupFailureFailsClosed(t *testing.T) {
+	t.Parallel()
+	fi := attachInspector()
+	fi.resources[string(dockerresource.KindService)] = map[string]inspectResult{
+		"svc-mine":  ownerLabel("job-123"),
+		"svc-other": {err: errors.New("daemon down")},
+	}
+	rec := serveAttach(t, fi, http.MethodGet, "/networks/shared", attachSwarmBody)
+	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "svc-other") {
+		t.Fatalf("status = %d body = %s, want a fail-closed 502", rec.Code, rec.Body.String())
+	}
+}
