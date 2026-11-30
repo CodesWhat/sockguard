@@ -5,13 +5,14 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"math"
+	"strconv"
 
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
 // daemonBuildRef keeps daemon-global jobs and history in the same trust
-// boundary as Sockguard's client/profile ownership index. Length prefixes
-// keep distinct tuples distinct even when their components contain separators.
+// boundary as Sockguard's client, profile, and endpoint ownership index.
+// Length prefixes distinguish tuples whose components contain separators.
 func daemonBuildRef(key SessionKey, ref string) string {
 	h := sha256.New()
 	_, _ = h.Write([]byte("sockguard-build-ref-v1"))
@@ -20,6 +21,10 @@ func daemonBuildRef(key SessionKey, ref string) string {
 		binary.BigEndian.PutUint64(size[:], uint64(len(component)))
 		_, _ = h.Write(size[:])
 		_, _ = h.Write([]byte(component))
+	}
+	// Keep the existing ID namespace for the primary endpoint.
+	if key.UpstreamIndex != 0 {
+		_, _ = h.Write([]byte(strconv.Itoa(key.UpstreamIndex)))
 	}
 	return "sg-" + hex.EncodeToString(h.Sum(nil))
 }

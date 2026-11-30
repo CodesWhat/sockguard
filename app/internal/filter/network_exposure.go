@@ -481,7 +481,7 @@ func serviceNetworkRefs(targets []string) networkRefs {
 // pass-through like the inspectors do; it reports whether a response was
 // written, so false means the request carries on.
 func (g *resourceLimitGuard) exposureDeny(w http.ResponseWriter, r *http.Request, status int, reasonCode, reason string, verbosity DenyResponseVerbosity) bool {
-	return g.denyServiceNetwork(w, r, status, reasonCode, reason, verbosity)
+	return g.denyServiceGuard(w, r, status, reasonCode, reason, verbosity)
 }
 
 // enforceNetworkRefs checks every reference against allowed. It returns false

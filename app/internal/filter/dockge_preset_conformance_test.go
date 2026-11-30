@@ -82,7 +82,7 @@ func TestDockgePresetConformance(t *testing.T) {
 		{"volume-inspect", http.MethodGet, "/volumes/web_data", "", true},
 		{"volume-create", http.MethodPost, "/volumes/create", `{"Name":"web_data","Driver":"local"}`, true},
 		{"container-create", http.MethodPost, "/containers/create?name=web-app-1", `{"Image":"nginx"}`, true},
-		{"container-create-stack-bind", http.MethodPost, "/containers/create?name=web-app-1", `{"Image":"nginx","HostConfig":{"Binds":["/opt/stacks/web/data:/data"]}}`, true},
+		{"container-create-stack-bind", http.MethodPost, "/containers/create?name=web-app-1", `{"Image":"nginx","HostConfig":{"Binds":["/opt/stacks:/data"]}}`, true},
 		{"container-create-named-volume", http.MethodPost, "/containers/create?name=web-app-1", `{"Image":"nginx","HostConfig":{"Binds":["web_data:/data"]}}`, true},
 		{"container-start", http.MethodPost, "/containers/abc/start", "", true},
 

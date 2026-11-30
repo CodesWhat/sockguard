@@ -76,7 +76,7 @@ func TestKomodoDeployPresetConformance(t *testing.T) {
 		{"container-remove-old", http.MethodDelete, "/containers/app", "", true},
 		{"container-create-deployment", http.MethodPost, "/containers/create?name=app", `{"Image":"ghcr.io/owner/app:1.0","HostConfig":{"NetworkMode":"app_net","PortBindings":{"80/tcp":[{"HostPort":"8080"}]},"RestartPolicy":{"Name":"unless-stopped"}}}`, true},
 		{"container-create-named-volume", http.MethodPost, "/containers/create?name=app", `{"Image":"nginx","HostConfig":{"Binds":["app_data:/data"]}}`, true},
-		{"container-create-komodo-root-bind", http.MethodPost, "/containers/create?name=app", `{"Image":"nginx","HostConfig":{"Binds":["/etc/komodo/stacks/web/data:/data"]}}`, true},
+		{"container-create-komodo-root-bind", http.MethodPost, "/containers/create?name=app", `{"Image":"nginx","HostConfig":{"Binds":["/etc/komodo:/data"]}}`, true},
 		{"container-start", http.MethodPost, "/containers/abc/start", "", true},
 
 		// Container actions in the UI.

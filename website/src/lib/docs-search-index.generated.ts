@@ -304,6 +304,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [16,"Image Security","image-security"],
   [16,"Runtime Hardening","runtime-hardening"],
   [16,"Policy specification decision","policy-specification-decision"],
+  [16,"Host path grants","host-path-grants"],
   [16,"Known Limitations","known-limitations"],
   [16,"Unix container-label identity","unix-container-label-identity"],
   [16,"CI runner-access exception","ci-runner-access-exception"],

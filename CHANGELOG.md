@@ -70,6 +70,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Require exact canonical host mount source grants for new container, local-volume, Podman pod, Swarm service, and Docker plugin requests. List each trusted source explicitly and audit previously admitted host-backed resources before allowing untrusted clients. Docker plugin settings now require an explicit `.source`, `.path`, or `.value` field. Enforce mode denies remote plugin pull and upgrade. Local volume driver mounts accept only supported source formats and mount options.
+- Use one upstream endpoint per request for daemon policy lookups and forwarding, including upgrades. BuildKit session state stays with its configured endpoint, and client/profile admission limits still apply across endpoints.
+- Enforce required label selectors on Swarm collection requests with or without owner isolation, and keep caller filters on unrelated keys.
+- Refuse existing main and audit log files that grant access to a group or other users.
+- Verify that a reused client certificate has only the requested identity during TLS bootstrap.
 - Recheck unresolved client identities on the next request so container-label ACLs apply as soon as the upstream resolves the caller.
 - Keep submitted remote URLs and raw registry discovery errors out of denial responses and logs. Denials retain their existing reason codes.
 - Bound daemon inspect responses used by owner isolation and visibility so oversized metadata fails closed.

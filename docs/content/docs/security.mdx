@@ -235,7 +235,7 @@ Image-trust discovery stops before hostile registry material can grow without bo
 
 `POST /swarm/init`, `POST /swarm/join`, and `POST /swarm/update` are inspected by default. Sockguard blocks `ForceNewCluster`, external CA configuration, non-allowlisted join targets, token rotations, manager unlock-key rotations, manager autolock, and signing-CA updates unless explicitly allowed.
 
-`POST /plugins/pull`, `POST /plugins/*/upgrade`, `POST /plugins/*/set`, and `POST /plugins/create` are inspected by default. Sockguard constrains remote registries, privilege grants, plugin-set assignments, local plugin tar `config.json`, host mounts, device exposure, and capability requests unless explicitly allowed. `POST /plugins/create` takes a raw tar upload: Sockguard spools it to a temporary file, extracts `config.json`, and applies the same plugin policy it applies to `POST /plugins/pull`. Uploads without a parseable `config.json`, or whose `config.json` fails policy, are denied before the body reaches Docker. A `multipart/form-data` upload is refused before inspection (see [form bodies](#form-bodies-are-refused)), because Docker ignores the framing and untars the raw body.
+`POST /plugins/pull` and `POST /plugins/*/upgrade` are denied in enforce mode because Sockguard cannot verify the remote manifest. Use an administrator-controlled daemon workflow for remote plugin installation. `POST /plugins/*/set` checks qualified settings. `POST /plugins/create` inspects the raw tar that Docker reads and checks its `config.json` against plugin policy. Multipart uploads are refused before tar inspection.
 
 `POST /networks/create`, `POST /networks/*/connect`, and `POST /networks/*/disconnect` are inspected by default, as are Podman's native `POST /libpod/networks/create`, `POST /libpod/networks/*/connect`, `POST /libpod/networks/*/disconnect`, and `POST /libpod/networks/*/update` under the parallel `request_body.libpod_network` key (see the [Podman guide](/podman) for the libpod wire shapes, which are not Docker's). Sockguard blocks custom network drivers, swarm/ingress/attachable/config-only networks, custom IPAM drivers/config/options, driver options, and forced disconnects unless explicitly allowed. `request_body.network.allow_endpoint_config` gates endpoint static IP, MAC address, links, and driver options on `POST /networks/*/connect`'s `EndpointConfig` and `POST /containers/create`'s `NetworkingConfig.EndpointsConfig`; the separate `request_body.libpod_network.allow_endpoint_config` applies the same posture to native connect's top-level `static_ips`/`static_mac`/`aliases`/`options`. Docker Compose sets `Aliases: [serviceName]` on every endpoint it creates, so aliases default to allowed on both policy groups. They can still be denied explicitly with the corresponding `endpoint_config.allow_aliases: false` under the granular form; `allow_endpoint_config: true` admits them with the rest of the whole object.
 
@@ -910,7 +910,7 @@ Sockguard's response filter applies to known protected Docker JSON response shap
 Together with request-side visibility and exfiltration guardrails, the read-side layer narrows what callers can see:
 
 - Inject label visibility selectors into `GET /containers/json`, `GET /images/json`, `GET /networks`, `GET /volumes`, and `GET /events`
-- Inject label visibility selectors into `GET /services`, `GET /tasks`, `GET /secrets`, `GET /configs`, and `GET /nodes`
+- Inject label visibility selectors into `GET /services`, `GET /tasks`, `GET /secrets`, `GET /configs`, and `GET /nodes` with one required selector per label key. Sockguard keeps compatible caller narrowing and filters on unrelated keys. Conflicting selectors return `403`. Scoped Swarm lists reject legacy filter objects containing a false entry with `400`, since the engine can interpret those values differently across filter keys.
 - Filter `GET /system/df` items on the response, since that endpoint takes no `filters` parameter; selectors apply to all three sections and name/image patterns to containers and images, matching `GET /containers/json` and `GET /images/json`
 - Refuse `GET /libpod/system/df`, `GET /libpod/containers/showmounted`, `GET /libpod/containers/stats`, `GET /libpod/pods/stats`, `GET /libpod/manifests/*/exists`, `GET /libpod/manifests/*/json`, and `GET /libpod/secrets/json` with a `403`, since no policy axis can scope any of them: the first six carry no labels for a selector to read, and the secret list carries `Spec.Labels` but rejects the label filter with a `500` and has no response-side filter yet (see Layer 6 above)
 - Refuse `GET` and `HEAD /libpod/generate/{name}/systemd` with a `403` when the effective visibility policy has selectors or name/image patterns. The name may refer to a pod or container, and the unit bundle has no labels to filter.
@@ -928,7 +928,7 @@ Together with request-side visibility and exfiltration guardrails, the read-side
 - Redact service/task env, mount, secret/config-reference, and network metadata
 - Redact config payload data, plugin env/path metadata, node/swarm TLS material, swarm join/unlock material, and `/info` plus `/system/df` topology-sensitive fields
 
-**`GET /events` on a Podman upstream is scoped differently, because Podman reads the same filter differently.** Every injection above works by appending label selectors to the request's `filters` parameter and letting the daemon apply them, which is correct because dockerd requires *all* of them to match. Podman serves the Docker-compat `/events` and its own `/libpod/events` from one handler, and that handler evaluates several values under a single filter key **disjunctively** — its own source comments it as "Filters under the same key are disjunctive while each key must match". So on a Podman host, a visibility policy carrying **two or more** `response.visible_resource_labels` selectors turned into an OR on `/events`: the client received the union of every selector's events, including events for containers the policy hides, where the operator had written an AND. Owner isolation by itself was never exposed, because on event paths it writes the owner label as the only client-independent value (client `label` values are dropped there), and one value evaluates identically under either rule. Combining owner isolation with a visibility selector does require two values, however, so that conjunction is equally unrepresentable.
+**`GET /events` on a Podman upstream is scoped differently, because Podman reads the same filter differently.** On Docker's `/events`, Sockguard appends the visibility selectors to the request's `filters` parameter, and Docker requires all of them to match. Podman serves the Docker-compat `/events` and its own `/libpod/events` from one handler, and that handler evaluates several values under a single filter key **disjunctively** — its own source comments it as "Filters under the same key are disjunctive while each key must match". So on a Podman host, a visibility policy carrying **two or more** `response.visible_resource_labels` selectors turned into an OR on `/events`: the client received the union of every selector's events, including events for containers the policy hides, where the operator had written an AND. Owner isolation by itself was never exposed, because on event paths it writes the owner label as the only client-independent value (client `label` values are dropped there), and one value evaluates identically under either rule. Combining owner isolation with a visibility selector does require two values, however, so that conjunction is equally unrepresentable.
 
 Sockguard now resolves which engine the upstream is (see [`upstream.flavor`](/configuration#yaml-config-recommended)) and, when it is Podman, handles `/events` on that engine's terms: a visibility policy with one selector has it written as the sole `label` value — replacing any the client supplied, so a caller cannot OR its own value in beside it — and a policy with two or more is refused with `403` without the request ever reaching the daemon (`reason_code=visibility_podman_events_unscopeable` on the Docker-compat `/events` path, `reason_code=visibility_libpod_events_unscopeable` on Podman's native `/libpod/events`, so the log says which spelling the client used). When owner isolation is also active, even one visibility selector is refused with `403` (`reason_code=owner_visibility_podman_events_unscopeable`), because neither replacing it with the owner label nor appending the owner label preserves both constraints. The conjunction genuinely cannot be expressed: Podman's event filter accepts no second key to hold the extra selector, and the endpoint is a long-lived stream, so buffering the response and filtering it is not available either. Streaming a superset would be the dishonest alternative — a client watching an event stream cannot tell a quiet host from a filter that silently stopped applying. The refusal does not honor rollout mode for the same reason. Against a Docker upstream nothing changes: selectors are appended and ANDed exactly as before.
 
@@ -1040,6 +1040,39 @@ Revisit a formal model when a concrete policy-engine change needs properties the
 current executable tests cannot express or explore adequately. Start with a bounded
 contract, state assumptions and implementation correspondence, and define how CI
 will detect drift before introducing another maintained specification.
+
+## Host path grants
+
+Each `allowed_bind_mounts` entry grants one exact absolute path. List each
+source you intend to authorize. A directory grant permits mounting that
+directory and can expose its contents, including nested mounts. Each
+separately requested descendant needs its own entry. Clients must use the canonical spelling of the source. Docker plugin
+settings use `name.source=...`, `name.path=...`, or `name.value=...`. Plugin
+create checks its submitted mount types. Enforce mode refuses remote plugin
+pull and upgrade until their manifests can be verified.
+
+Pre-provision each granted path on the daemon host. Ensure only trusted
+operators can replace the path or change how any component resolves for the
+resource's lifetime. Keep nested mounts and mount propagation under trusted
+control. For Swarm, apply these requirements on every eligible worker.
+Use a daemon-managed volume or leave the grant empty when you cannot enforce
+those conditions. A read-only mount still exposes data from its source.
+
+Local volume driver mounts require canonical option keys and a supported
+filesystem, source format, and option set. Use daemon-managed named volumes
+for filesystem-specific options outside Sockguard policy.
+
+Use enforce mode for admission control. Audit and warn modes record
+violations and forward requests.
+
+This policy applies to new submitted host-path declarations on inspected
+operations. Separately restrict operations you configured for body-blind
+write access and trust only the external volume drivers you intentionally
+authorize. After upgrading,
+audit existing containers, host-backed volumes, plugins, and current and
+previous Swarm service specs. Recreate resources whose stored sources you
+cannot trust. Existing resources may be started or mounted without submitting
+their source paths again.
 
 ## Known Limitations
 

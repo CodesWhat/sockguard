@@ -77,11 +77,11 @@ func inspectorDenyReason(t *testing.T, reason string, err error) string {
 	return reason
 }
 
-func TestNewLibpodContainerCreatePolicyNormalizesAndDeduplicatesAllowedBindMounts(t *testing.T) {
+func TestNewLibpodContainerCreatePolicyKeepsExactAllowedBindMounts(t *testing.T) {
 	policy := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{
 		AllowedBindMounts: []string{"", "relative", "/safe", "/safe/", "/safe/../safe", "/other/../allowed"},
 	})
-	want := []string{"/safe", "/allowed"}
+	want := []string{"/safe"}
 	if len(policy.allowedBindMounts) != len(want) {
 		t.Fatalf("allowedBindMounts = %v, want %v", policy.allowedBindMounts, want)
 	}
@@ -864,7 +864,7 @@ func TestLibpodContainerCreateHostPathGatesLeaveFixturesAllowed(t *testing.T) {
 		t.Fatalf("read fixture dir: %v", err)
 	}
 	policy := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowTmpfsPrivilegedOptions: true})
-	anyPath := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowedBindMounts: []string{"/"}, AllowTmpfsPrivilegedOptions: true})
+	anyPath := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowedBindMounts: []string{"/tmp/bindsrc"}, AllowTmpfsPrivilegedOptions: true})
 	wantRefused := map[string]string{
 		"log_path.json":               "libpod container create denied: setting log_configuration.path is not allowed (set allow_log_path: true)",
 		"health_log_destination.json": `libpod container create denied: setting healthLogDestination to a host directory is not allowed (set allow_log_path: true, or use "local" or "events_logger")`,
@@ -907,12 +907,12 @@ func TestLibpodContainerCreateRootfsGate(t *testing.T) {
 		t.Fatal("want deny: rootfs / with no allowlisted bind mount")
 	}
 
-	allow := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowSystemdMode: true, AllowedBindMounts: []string{"/srv/roots"}})
+	allow := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowSystemdMode: true, AllowedBindMounts: []string{"/srv/roots/app"}})
 	if reason := inspectLibpod(t, allow, []byte(`{"systemd":"false","rootfs":"/srv/roots/app"}`)); reason != "" {
-		t.Fatalf("want allow: rootfs under an allowlisted prefix, got %q", reason)
+		t.Fatalf("want allow: rootfs with an exact grant, got %q", reason)
 	}
 	if reason := inspectLibpod(t, allow, []byte(`{"systemd":"false","rootfs":"/etc"}`)); reason == "" {
-		t.Fatal("want deny: rootfs outside the allowlisted prefix")
+		t.Fatal("want deny: rootfs without an exact grant")
 	}
 	if reason := inspectLibpod(t, allow, []byte(`{"systemd":"false","rootfs":"roots/app"}`)); reason == "" {
 		t.Fatal("want deny: a relative rootfs never normalizes to an allowlisted absolute path")
@@ -928,9 +928,9 @@ func TestLibpodContainerCreateRootfsGate(t *testing.T) {
 // TestLibpodContainerCreateOverlayVolumeGate holds every overlay_volumes source
 // to allowed_bind_mounts.
 func TestLibpodContainerCreateOverlayVolumeGate(t *testing.T) {
-	allow := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowSystemdMode: true, AllowedBindMounts: []string{"/srv/roots"}})
+	allow := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowSystemdMode: true, AllowedBindMounts: []string{"/srv/roots/d"}})
 	if reason := inspectLibpod(t, allow, []byte(`{"systemd":"false","image":"a","overlay_volumes":[{"source":"/srv/roots/d","destination":"/d"}]}`)); reason != "" {
-		t.Fatalf("want allow: overlay source under an allowlisted prefix, got %q", reason)
+		t.Fatalf("want allow: overlay source with an exact grant, got %q", reason)
 	}
 	if reason := inspectLibpod(t, allow, []byte(`{"systemd":"false","image":"a","overlay_volumes":[{"source":"/srv/roots/d","destination":"/d"},{"source":"/etc","destination":"/e"}]}`)); reason == "" {
 		t.Fatal("want deny: one overlay source off the allowlist")
@@ -947,9 +947,9 @@ func TestLibpodContainerCreateInitPathGate(t *testing.T) {
 	if reason := inspectLibpod(t, deny, []byte(`{"systemd":"false","image":"a","init":true,"init_path":"/opt/catatonit"}`)); reason == "" {
 		t.Fatal("want deny: init_path with no allowlisted bind mount")
 	}
-	allow := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowSystemdMode: true, AllowedBindMounts: []string{"/opt"}})
+	allow := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowSystemdMode: true, AllowedBindMounts: []string{"/opt/catatonit"}})
 	if reason := inspectLibpod(t, allow, []byte(`{"systemd":"false","image":"a","init":true,"init_path":"/opt/catatonit"}`)); reason != "" {
-		t.Fatalf("want allow: init_path under an allowlisted prefix, got %q", reason)
+		t.Fatalf("want allow: init_path with an exact grant, got %q", reason)
 	}
 }
 
@@ -1085,8 +1085,8 @@ func TestLibpodContainerCreateLogPathGate(t *testing.T) {
 // option string, and a bind source Podman resolves against its own working
 // directory.
 func TestLibpodContainerCreateOverlayAndBindSourceGates(t *testing.T) {
-	srv := []string{"/srv/roots"}
-	root := []string{"/"}
+	srv := []string{"/srv/roots/d", "/srv/roots/e", "/srv/roots/a:b", "/srv/roots/upper", "/srv/roots/work", "/srv/roots/app", "/srv/roots/app,v2"}
+	root := []string{"/", "/srv/roots/d", "/srv/roots/upper"}
 	tests := []struct {
 		name       string
 		allowed    []string

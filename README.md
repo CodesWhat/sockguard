@@ -298,6 +298,10 @@ Each example pairs a downstream Docker API consumer with a `sockguard.yaml` over
 
 ### Policy surfaces
 
+Bind-mount grants use exact daemon-host paths. List each trusted source and keep
+its path and ancestors under operator control on each eligible host. See the
+[host path grant requirements](https://getsockguard.com/docs/security#host-path-grants).
+
 Rules can cover method/path filters, body-aware write inspection, declarative admission mutation (fail-closed label injection and image remapping), read-side redaction and visibility, per-client profile selection, rate limits, concurrency caps, owner-label isolation, rollout modes, hot reload, signed policy bundles, and admin validation.
 
 <hr>

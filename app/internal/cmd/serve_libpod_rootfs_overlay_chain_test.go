@@ -380,9 +380,13 @@ func TestServeChainLibpodRootfsAndOverlayNeedTheBindMountAllowlist(t *testing.T)
 		return out
 	}
 	type gates = config.RequestBodyConfig
-	allowRoot := func(body *gates) { body.LibpodContainerCreate.AllowedBindMounts = []string{"/"} }
-	allowSrv := func(body *gates) { body.LibpodContainerCreate.AllowedBindMounts = []string{"/srv/roots"} }
-	compatSrv := func(body *gates) { body.ContainerCreate.AllowedBindMounts = []string{"/srv/roots"} }
+	allowRoot := func(body *gates) { body.LibpodContainerCreate.AllowedBindMounts = []string{"/", "/srv/roots/d"} }
+	allowSrv := func(body *gates) {
+		body.LibpodContainerCreate.AllowedBindMounts = []string{"/srv/roots/app", "/srv/roots/app,v2", "/srv/roots/data", "/srv/roots/d", "/srv/roots/upper", "/srv/roots/work"}
+	}
+	compatSrv := func(body *gates) {
+		body.ContainerCreate.AllowedBindMounts = []string{"/srv/roots/d", "/srv/roots/upper", "/srv/roots/work"}
+	}
 	const (
 		upperEtcDenied    = `overlay option "upperdir=/etc" is not allowlisted (add its directory to allowed_bind_mounts)`
 		libpodDenied      = "libpod container create denied: "
@@ -425,7 +429,7 @@ func TestServeChainLibpodRootfsAndOverlayNeedTheBindMountAllowlist(t *testing.T)
 			wantCreated: created("rootfs=/"),
 		},
 		{
-			name:        "libpod rootfs under an allowlisted prefix reaches the daemon",
+			name:        "libpod rootfs with an exact grant reaches the daemon",
 			configure:   allowSrv,
 			send:        libpod(`"rootfs":"/srv/roots/app"`),
 			wantStatus:  http.StatusCreated,
@@ -501,8 +505,10 @@ func TestServeChainLibpodRootfsAndOverlayNeedTheBindMountAllowlist(t *testing.T)
 			wantReason: `libpod container create denied: init_path "/usr/libexec/podman/catatonit" is not allowlisted (add it to allowed_bind_mounts)`,
 		},
 		{
-			name:        "libpod init_path under an allowlisted prefix reaches the daemon",
-			configure:   func(body *gates) { body.LibpodContainerCreate.AllowedBindMounts = []string{"/usr/libexec"} },
+			name: "libpod init_path with an exact grant reaches the daemon",
+			configure: func(body *gates) {
+				body.LibpodContainerCreate.AllowedBindMounts = []string{"/usr/libexec/podman/catatonit"}
+			},
 			send:        libpod(`"image":"alpine","init":true,"init_path":"/usr/libexec/podman/catatonit"`),
 			wantStatus:  http.StatusCreated,
 			wantCreated: created("init_path=/usr/libexec/podman/catatonit"),
