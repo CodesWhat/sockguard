@@ -148,6 +148,22 @@ jobs:
           - { name: FuzzReadGRPCFrame,                       pkg: ./internal/buildkitproxy/ }
           - { name: FuzzValidateFileSyncRequestPacket,       pkg: ./internal/buildkitproxy/ }
           - { name: FuzzDecode,                              pkg: ./internal/dockerfilters/ }
+          - { name: FuzzPullStreamScan,                     pkg: ./internal/ownership/ }
+          - { name: FuzzImagePushTag,                       pkg: ./internal/ownership/ }
+          - { name: FuzzQuotesBalanced,                     pkg: ./internal/ownership/ }
+          - { name: FuzzImageImportChangeRefusal,           pkg: ./internal/ownership/ }
+          - { name: FuzzImageDestination,                   pkg: ./internal/ownership/ }
+          - { name: FuzzImageDigestedDestination,           pkg: ./internal/ownership/ }
+          - { name: FuzzImageTagRequest,                    pkg: ./internal/ownership/ }
+          - { name: FuzzReadResponseBody,                   pkg: ./internal/httpjson/ }
+          - { name: FuzzQueryParam,                         pkg: ./internal/queryparam/ }
+          - { name: FuzzSplitOverlayDirList,                pkg: ./internal/filter/ }
+          - { name: FuzzOverlayDirOptions,                  pkg: ./internal/filter/ }
+          - { name: FuzzTmpfsPosture,                       pkg: ./internal/filter/ }
+          - { name: FuzzTmpfsStructuredOptions,             pkg: ./internal/filter/ }
+          - { name: FuzzLibpodPlayKubeQuery,                pkg: ./internal/filter/ }
+          - { name: FuzzStopGraceFromQuery,                 pkg: ./internal/proxy/ }
+          - { name: FuzzHasUnknownFields,                   pkg: ./internal/buildkitproxy/ }
 
     steps:
       # Stays audit for stage 1: this job already has an open, in-repo
@@ -172,6 +188,28 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+
+      - name: Resolve fuzz corpus cache
+        id: corpus
+        run: |
+          # The engine's own cache of coverage-expanding inputs lives under
+          # the Go build cache. Committed seeds and crashers are under
+          # testdata/ and stay with git, so they are not cached here.
+          dir="$(go env GOCACHE)/fuzz"
+          mkdir -p "${dir}"
+          echo "generated=${dir}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore fuzz corpus
+        # Cache entries are private to this repository. The key carries the
+        # run id because cache keys are immutable; restore-keys finds the
+        # newest entry for this fuzzer. Nightly and monthly share the prefix,
+        # so the daily run keeps the entry warm for the monthly one.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ steps.corpus.outputs.generated }}
+          key: fuzz-corpus-v1-${{ runner.os }}-${{ matrix.fuzzer.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            fuzz-corpus-v1-${{ runner.os }}-${{ matrix.fuzzer.name }}-
 
       - name: Resolve fuzz budget
         id: budget
@@ -201,6 +239,16 @@ jobs:
             -fuzzminimizetime=5s \
             -timeout="${TEST_TIMEOUT}" \
             "${PKG}"
+
+      - name: Save fuzz corpus
+        # always(), so the inputs found before a failure or a cancel are kept.
+        # A crashing input is written under testdata/, not this directory, and
+        # still goes out through the artifact upload below.
+        if: always() && steps.corpus.outputs.generated != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ steps.corpus.outputs.generated }}
+          key: fuzz-corpus-v1-${{ runner.os }}-${{ matrix.fuzzer.name }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload fuzz corpus on failure or cancel
         # `cancelled()` covers manual cancels and job-level timeout-minutes
