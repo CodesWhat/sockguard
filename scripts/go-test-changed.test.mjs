@@ -16,6 +16,9 @@ function cleanEnv(extra = {}) {
   for (const [key, value] of Object.entries(process.env)) {
     if (!key.startsWith("GIT_") && !key.startsWith("SOCKGUARD_PREPUSH_")) env[key] = value;
   }
+  // The org node-ci workflow exports MODULE_DIRECTORY for the Node module;
+  // inherited here it would point the script away from the fixture's app/.
+  delete env.MODULE_DIRECTORY;
   env.GIT_CONFIG_NOSYSTEM = "1";
   env.GIT_CONFIG_GLOBAL = "/dev/null";
   // The fixture is a standalone module: ignore the runner's Go overrides.
