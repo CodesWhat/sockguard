@@ -856,19 +856,22 @@ func TestEventStreamSlowClientBlocksUpstream(t *testing.T) {
 	if now := counter(); now != last {
 		t.Fatalf("upstream kept producing against a client that is not reading: %d then %d events", last, now)
 	}
-	// Draining unblocks it.
+	// Draining unblocks it. Keep reading until upstream makes progress rather
+	// than reading a fixed number of records: the client's receive buffer can
+	// be several MiB on Linux, and TCP does not reopen a closed window until a
+	// sizeable fraction of that buffer is free, so a few records leave the
+	// whole pipeline exactly as stalled as before. The loop ends as soon as the
+	// count moves. If it never does, the buffered data runs out, the read blocks
+	// and the timer closes the body so the test fails instead of hanging.
 	br := bufio.NewReader(resp.Body)
-	for range 8 {
-		if _, err := br.ReadString('\n'); err != nil {
-			t.Fatal(err)
-		}
-	}
-	resumeBy := time.Now().Add(10 * time.Second)
+	timer := time.AfterFunc(15*time.Second, func() { resp.Body.Close() })
+	defer timer.Stop()
+	drained := 0
 	for counter() <= last {
-		if time.Now().After(resumeBy) {
-			t.Fatalf("upstream did not resume once the client read: stuck at %d events", last)
+		if _, err := br.ReadString('\n'); err != nil {
+			t.Fatalf("upstream did not resume once the client read: stuck at %d events after draining %d records: %v", last, drained, err)
 		}
-		time.Sleep(10 * time.Millisecond)
+		drained++
 	}
 }
 
