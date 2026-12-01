@@ -2,11 +2,13 @@ package ownership
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -79,5 +81,71 @@ func TestOwnershipBodyReadsAreBoundedInTime(t *testing.T) {
 				t.Fatalf("reason code = %q, want %q", meta.ReasonCode, reasonCodeOwnerRequestBodyTimeout)
 			}
 		})
+	}
+}
+
+// deadlineRecordingWriter records every read deadline the middleware sets.
+type deadlineRecordingWriter struct {
+	*httptest.ResponseRecorder
+	mu        sync.Mutex
+	deadlines []time.Time
+}
+
+func (w *deadlineRecordingWriter) SetReadDeadline(t time.Time) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.deadlines = append(w.deadlines, t)
+	return nil
+}
+
+func (w *deadlineRecordingWriter) recorded() []time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]time.Time(nil), w.deadlines...)
+}
+
+// A valid create is read under a finite deadline that is cleared again before
+// the request is forwarded, so a streaming upstream exchange is not cut short
+// by the body read bound.
+func TestOwnershipClearsBodyReadDeadlineBeforeForwarding(t *testing.T) {
+	t.Parallel()
+	opts := Options{Owner: "job-123", LabelKey: "com.sockguard.owner", BodyReadTimeout: time.Minute}
+	w := &deadlineRecordingWriter{ResponseRecorder: httptest.NewRecorder()}
+	forwarded := false
+	handler := middlewareWithDeps(testLogger(), opts, fakeInspector{}.inspectResource, fakeInspector{}.inspectExec)(
+		http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			forwarded = true
+			var body struct{ Labels map[string]string }
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode forwarded body: %v", err)
+			}
+			if got := body.Labels["com.sockguard.owner"]; got != "job-123" {
+				t.Errorf("forwarded owner label = %q, want job-123", got)
+			}
+			got := w.recorded()
+			if len(got) != 2 {
+				t.Fatalf("read deadlines recorded before forwarding = %v, want a finite one then a cleared one", got)
+			}
+			if got[0].IsZero() || !got[0].After(time.Now()) {
+				t.Errorf("first deadline = %v, want a finite deadline in the future", got[0])
+			}
+			if !got[1].IsZero() {
+				t.Errorf("second deadline = %v, want it cleared to zero before forwarding", got[1])
+			}
+			rw.WriteHeader(http.StatusCreated)
+		}))
+
+	req := httptest.NewRequest(http.MethodPost, "/containers/create", strings.NewReader(`{"Labels":{"existing":"value"}}`))
+	req.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(w, req)
+
+	if !forwarded {
+		t.Fatalf("request was not forwarded: status = %d body = %s", w.Code, w.Body.String())
+	}
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusCreated)
+	}
+	if got := w.recorded(); len(got) != 2 {
+		t.Fatalf("read deadlines after the request = %v, want exactly two", got)
 	}
 }
