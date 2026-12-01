@@ -9,6 +9,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/lookupbudget"
 )
 
 // pods.go narrows the container references inside Podman's native pod reads.
@@ -173,6 +175,7 @@ func handlePodRead(logger *slog.Logger, next http.Handler, deps visibilityDeps, 
 		forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
 		return true
 	}
+	r = lookupbudget.Attach(r)
 	if inspect {
 		filterResponseThroughWriter(logger, next, w, r, "visibility pod inspect filter failed", func(fw *patternFilterWriter) error {
 			return fw.flushPodInspect(r.Context(), deps, policy)

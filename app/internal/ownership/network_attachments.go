@@ -16,6 +16,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/lookupbudget"
 	"github.com/codeswhat/sockguard/v3/app/internal/responsefilter"
 )
 
@@ -35,6 +36,12 @@ import (
 // dropped as well: the map is a disclosure, so what the policy cannot vouch
 // for stays out. A failed lookup fails the whole response closed.
 //
+// Each lookup that has to dial the daemon spends one of the request's
+// membership lookups (see lookupbudget), shared with the visibility layer. A
+// memo hit, or labels an earlier layer already left on the request, is free.
+// When the budget is spent the response is refused with a 502 before the
+// lookup that would exceed it, and before any of the body is written.
+//
 // A verbose Swarm network inspect carries the same disclosure under two more
 // keys. Services is keyed by service name and each entry holds the service's
 // VIP, ports and tasks (task names, endpoint IDs and endpoint IPs); it is cut
@@ -47,7 +54,15 @@ import (
 // a lowercase key and, on older builds, as an array of entries that carry the
 // container ID rather than a map keyed by it.
 
-const reasonCodeOwnerNetworkAttachmentFilterFail = "owner_network_attachments_filter_failed"
+const (
+	reasonCodeOwnerNetworkAttachmentFilterFail = "owner_network_attachments_filter_failed"
+	reasonCodeOwnerMembershipBudget            = "owner_membership_lookup_budget_exceeded"
+)
+
+// ownerMembershipBudgetRefusalMessage is the client-facing reason for refusing
+// a network response that names more members than the per-request lookup
+// budget covers.
+const ownerMembershipBudgetRefusalMessage = "response names more members than the membership lookup budget allows"
 
 // isNetworkAttachmentRead reports whether a request is a GET whose response body carries
 // network container attachments.
@@ -71,6 +86,7 @@ func isNetworkAttachmentRead(method, normPath string) bool {
 // serveNetworkReadOwned forwards a network read and narrows the attachments in
 // its response to this owner's containers.
 func serveNetworkReadOwned(logger *slog.Logger, next http.Handler, w http.ResponseWriter, r *http.Request, opts Options, inspectResource func(context.Context, dockerresource.Kind, string) (map[string]string, bool, error)) {
+	r = lookupbudget.Attach(r)
 	interceptingW := newOwnerFilterWriter(w)
 	next.ServeHTTP(interceptingW, r)
 
@@ -96,6 +112,8 @@ func serveNetworkReadOwned(logger *slog.Logger, next http.Handler, w http.Respon
 		fail(reasonCodeOwnerNotModified, ownerNotModifiedRefusalMessage)
 	case errors.Is(err, bodycodec.ErrTooLarge):
 		fail(reasonCodeOwnerResponseTooLarge, filter.ResponseTooLargeMessage())
+	case errors.Is(err, lookupbudget.ErrExceeded):
+		fail(reasonCodeOwnerMembershipBudget, ownerMembershipBudgetRefusalMessage)
 	default:
 		fail(reasonCodeOwnerNetworkAttachmentFilterFail, "owner response filter failed")
 	}
@@ -121,12 +139,23 @@ func (o *ownerFilterWriter) flushNetworkAttachments(ctx context.Context, opts Op
 		return err
 	}
 
+	// lookup is one membership inspect. Labels an earlier layer left on the
+	// request are reused without dialing, so they cost nothing; any other
+	// lookup spends one of the request's membership lookups first.
+	lookup := func(kind dockerresource.Kind, identifier string) (map[string]string, bool, error) {
+		if _, _, recorded := logging.Meta(ctx).InspectedLabels(string(kind), identifier); !recorded {
+			if err := lookupbudget.Charge(ctx); err != nil {
+				return nil, false, err
+			}
+		}
+		return inspectResource(ctx, kind, identifier)
+	}
 	memo := make(map[string]bool)
 	owned := func(id string) (bool, error) {
 		if v, ok := memo[id]; ok {
 			return v, nil
 		}
-		labels, found, err := inspectResource(ctx, dockerresource.KindContainer, id)
+		labels, found, err := lookup(dockerresource.KindContainer, id)
 		if err != nil {
 			return false, err
 		}
@@ -139,7 +168,7 @@ func (o *ownerFilterWriter) flushNetworkAttachments(ctx context.Context, opts Op
 		if v, ok := serviceMemo[name]; ok {
 			return v, nil
 		}
-		labels, found, err := inspectResource(ctx, dockerresource.KindService, name)
+		labels, found, err := lookup(dockerresource.KindService, name)
 		if err != nil {
 			return false, err
 		}

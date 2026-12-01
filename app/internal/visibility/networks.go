@@ -14,6 +14,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/lookupbudget"
 )
 
 // networks.go applies response.visible_networks to the networks themselves.
@@ -68,9 +69,14 @@ func newNetworkMemo() *networkMemo {
 // container named in a network's Containers map. A container that cannot be
 // found is hidden rather than shown: the map is a disclosure, so what the
 // policy cannot vouch for stays out. A failed lookup fails the whole response.
+// A lookup that has to dial the daemon spends one of the request's membership
+// lookups (see lookupbudget); a memo hit does not.
 func containerVisibleOnNetwork(ctx context.Context, deps visibilityDeps, policy *compiledPolicy, id string, memo *networkMemo) (bool, error) {
 	if visible, ok := memo.containers[id]; ok {
 		return visible, nil
+	}
+	if err := lookupbudget.Charge(ctx); err != nil {
+		return false, err
 	}
 	visible, found, err := lookupResourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, id, policy)
 	if err != nil {
@@ -87,6 +93,9 @@ func containerVisibleOnNetwork(ctx context.Context, deps visibilityDeps, policy 
 func serviceVisibleOnNetwork(ctx context.Context, deps visibilityDeps, policy *compiledPolicy, name string, memo *networkMemo) (bool, error) {
 	if visible, ok := memo.services[name]; ok {
 		return visible, nil
+	}
+	if err := lookupbudget.Charge(ctx); err != nil {
+		return false, err
 	}
 	visible, found, err := lookupResourceVisibilityWithPolicy(ctx, deps, dockerresource.KindService, name, policy)
 	if err != nil {

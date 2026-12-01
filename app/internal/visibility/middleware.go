@@ -24,6 +24,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/inspectcache"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/lookupbudget"
 	"github.com/codeswhat/sockguard/v3/app/internal/responsefilter"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
@@ -69,7 +70,14 @@ const (
 	reasonCodeVisibilityLibpodDataUsage     = "visibility_libpod_data_usage_unscopeable"
 	reasonCodeVisibilityLibpodEvents        = "visibility_libpod_events_unscopeable"
 	reasonCodeVisibilityNotModified         = "visibility_not_modified_unfilterable"
+
+	reasonCodeVisibilityMembershipBudget = "visibility_membership_lookup_budget_exceeded"
 )
+
+// membershipBudgetRefusalMessage is the client-facing reason for refusing a
+// network or pod response that names more members than the per-request lookup
+// budget covers.
+const membershipBudgetRefusalMessage = "response names more members than the membership lookup budget allows"
 
 // notModifiedRefusalMessage is the client-facing reason for the 304 refusal.
 // It names the upstream rather than the policy: no axis of the policy is
@@ -549,6 +557,7 @@ func handleVisibilityListRequest(logger *slog.Logger, next http.Handler, deps vi
 			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
 			return
 		}
+		r = lookupbudget.Attach(r)
 		filterResponseThroughWriter(logger, next, w, r, "visibility network list filter failed", func(fw *patternFilterWriter) error {
 			return fw.flushNetworkList(r.Context(), deps, policy)
 		})
@@ -616,6 +625,10 @@ func filterResponseThroughWriter(logger *slog.Logger, next http.Handler, w http.
 			// because the raw bytes fit and the decoded ones do not.
 			case errors.Is(err, bodycodec.ErrTooLarge):
 				reasonCode, message = reasonCodeVisibilityResponseTooLarge, filter.ResponseTooLargeMessage()
+			// A network or pod response that names more members than one
+			// request may look up is refused whole, never narrowed in part.
+			case errors.Is(err, lookupbudget.ErrExceeded):
+				reasonCode, message = reasonCodeVisibilityMembershipBudget, membershipBudgetRefusalMessage
 			}
 			logging.SetDeniedWithCode(w, r, reasonCode, message, nil)
 			clearUpstreamRepresentationHeaders(w.Header())
@@ -747,6 +760,7 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
 			return
 		}
+		r = lookupbudget.Attach(r)
 		filterResponseThroughWriter(logger, next, w, r, "visibility network inspect filter failed", func(fw *patternFilterWriter) error {
 			return fw.flushNetworkInspect(r.Context(), deps, policy, w, r)
 		})
@@ -757,6 +771,7 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
 			return
 		}
+		r = lookupbudget.Attach(r)
 		filterResponseThroughWriter(logger, next, w, r, "visibility network inspect filter failed", func(fw *patternFilterWriter) error {
 			return fw.flushLibpodNetworkInspect(r.Context(), deps, policy)
 		})
