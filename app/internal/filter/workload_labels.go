@@ -23,6 +23,10 @@ type SubmittedWorkload struct {
 	// request: libpod play/kube takes YAML that names many pods and images.
 	// Its body is not read.
 	Opaque bool
+	// Service marks a Swarm service create or update. The task containers
+	// inherit labels from an image the nodes pull, which this request's
+	// labels and Image cannot show, so the image's baked labels are unknown.
+	Service bool
 }
 
 // SubmittedWorkloadLabels returns the label maps a workload-creating request
@@ -66,6 +70,7 @@ func SubmittedWorkloadSpec(w http.ResponseWriter, r *http.Request) (spec Submitt
 	}
 	path := NormalizePath(r.URL.Path)
 	var decode func(body []byte) (SubmittedWorkload, error)
+	service := false
 	switch {
 	case matchesContainerCreateInspection(path):
 		decode = decodeDockerCreateWorkload
@@ -77,6 +82,7 @@ func SubmittedWorkloadSpec(w http.ResponseWriter, r *http.Request) (spec Submitt
 		return SubmittedWorkload{Opaque: true}, true, nil
 	case isServiceWritePath(path):
 		decode = decodeServiceWorkload
+		service = true
 	default:
 		return SubmittedWorkload{}, false, nil
 	}
@@ -86,12 +92,13 @@ func SubmittedWorkloadSpec(w http.ResponseWriter, r *http.Request) (spec Submitt
 		return SubmittedWorkload{}, true, err
 	}
 	if len(body) == 0 {
-		return SubmittedWorkload{}, true, nil
+		return SubmittedWorkload{Service: service}, true, nil
 	}
 	spec, err = decode(body)
 	if err != nil {
 		return SubmittedWorkload{}, true, fmt.Errorf("decode workload labels: %w", err)
 	}
+	spec.Service = service
 	return spec, true, nil
 }
 

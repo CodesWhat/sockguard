@@ -18,6 +18,7 @@ const (
 	delegationDeniedMessage    = "client label policy denied request: workload ACL labels exceed the caller's own"
 	delegationUninspectableMsg = "client label policy denied request: workload ACL labels could not be inspected"
 	delegationKubeDeniedMsg    = "client label policy denied request: kube YAML workload ACL labels cannot be inspected and the caller's grants are not unrestricted"
+	delegationServiceDeniedMsg = "client label policy denied request: Swarm service task image ACL labels cannot be inspected and the caller's grants are not unrestricted"
 )
 
 // imageLabelInspector returns the labels baked into the image ref names, read
@@ -55,7 +56,9 @@ var errNoImageInspector = errors.New("no image inspector configured")
 // child labels cannot be read soundly. It is refused unless the caller's own
 // grants are unrestricted, in which case nothing it hands out can be wider.
 // Swarm services are not image-inspected: the image is pulled and resolved on
-// the nodes, not necessarily the daemon this proxy fronts.
+// the nodes, not necessarily the daemon this proxy fronts, and the task
+// containers inherit its labels. A service create or update is refused for a
+// caller whose grants are not unrestricted, whatever labels the body carries.
 //
 // When the body cannot be read or decoded the daemon's view of it is unknown,
 // so the request is refused rather than waved through.
@@ -72,6 +75,10 @@ func delegationDenial(w http.ResponseWriter, r *http.Request, callerLabels map[s
 			return "", nil
 		}
 		return delegationKubeDeniedMsg, nil
+	}
+
+	if spec.Service && !newCallerGrants(callerLabels, labelPrefix).unrestricted() {
+		return delegationServiceDeniedMsg, nil
 	}
 
 	sets := spec.Labels

@@ -133,7 +133,7 @@ func TestSubmittedWorkloadSpec(t *testing.T) {
 		{"libpod create image", http.MethodPost, "/v5.0.0/libpod/containers/create", `{"image":"app:2","labels":{"a":"b"}}`, true, SubmittedWorkload{Image: "app:2", Labels: []map[string]string{{"a": "b"}}}, false},
 		{"libpod pod create infra image", http.MethodPost, "/libpod/pods/create", `{"infra_image":"pause:1","labels":{"a":"b"}}`, true, SubmittedWorkload{Image: "pause:1", Labels: []map[string]string{{"a": "b"}}}, false},
 		{"libpod pod create without infra image", http.MethodPost, "/libpod/pods/create", `{"labels":{"a":"b"}}`, true, SubmittedWorkload{Labels: []map[string]string{{"a": "b"}}}, false},
-		{"service has no image", http.MethodPost, "/services/create", `{"TaskTemplate":{"ContainerSpec":{"Image":"x","Labels":{"t":"2"}}}}`, true, SubmittedWorkload{Labels: []map[string]string{{"t": "2"}, nil}}, false},
+		{"service has no image", http.MethodPost, "/services/create", `{"TaskTemplate":{"ContainerSpec":{"Image":"x","Labels":{"t":"2"}}}}`, true, SubmittedWorkload{Labels: []map[string]string{{"t": "2"}, nil}, Service: true}, false},
 		{"play kube is opaque", http.MethodPost, "/libpod/play/kube", "apiVersion: v1\nkind: Pod\n", true, SubmittedWorkload{Opaque: true}, false},
 		{"kube play alias is opaque", http.MethodPost, "/v5.0.0/libpod/kube/play", "apiVersion: v1\n", true, SubmittedWorkload{Opaque: true}, false},
 		{"play kube get is ignored", http.MethodGet, "/libpod/play/kube", "", false, SubmittedWorkload{}, false},

@@ -161,10 +161,10 @@ func TestDelegationDeniesWiderChildLabels(t *testing.T) {
 		{"libpod child wider", "/v5.0.0/libpod/containers/create", `{"labels":{"com.sockguard.allow.get":"/**"}}`, true},
 		{"libpod child narrower", "/libpod/containers/create", `{"labels":{"com.sockguard.allow.get":"/events"}}`, false},
 		{"service container labels wider", "/services/create", `{"TaskTemplate":{"ContainerSpec":{"Labels":{"com.sockguard.allow.get":"/**"}}}}`, true},
-		{"service container labels narrower", "/services/create", `{"TaskTemplate":{"ContainerSpec":{"Labels":{"com.sockguard.allow.get":"/events"}}}}`, false},
+		{"service container labels narrower", "/services/create", `{"TaskTemplate":{"ContainerSpec":{"Labels":{"com.sockguard.allow.get":"/events"}}}}`, true},
 		{"service top-level labels wider", "/services/create", `{"Labels":{"com.sockguard.allow.get":"/**"}}`, true},
 		{"service update wider", "/services/web/update?version=3", `{"TaskTemplate":{"ContainerSpec":{"Labels":{"com.sockguard.allow.post":"/**"}}}}`, true},
-		{"service update narrower", "/services/web/update?version=3", `{"TaskTemplate":{"ContainerSpec":{"Labels":{"com.sockguard.allow.post":"/containers/create"}}}}`, false},
+		{"service update narrower", "/services/web/update?version=3", `{"TaskTemplate":{"ContainerSpec":{"Labels":{"com.sockguard.allow.post":"/containers/create"}}}}`, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -186,6 +186,54 @@ func TestDelegationDeniesWiderChildLabels(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Swarm task containers inherit the labels of an image the nodes pull, which
+// the manager cannot inspect. A label-restricted caller is refused a service
+// create or update even when the body carries no labels at all.
+func TestDelegationRefusesServicesForRestrictedCallers(t *testing.T) {
+	restricted := map[string]string{
+		testPrefix + "get":  "/containers/json,/events",
+		testPrefix + "post": "/services/create,/services/*/update",
+	}
+	unrestricted := map[string]string{}
+	for _, m := range grantMethods {
+		unrestricted[testPrefix+strings.ToLower(m)] = "/**"
+	}
+	paths := []string{"/services/create", "/v1.45/services/create", "/services/web/update?version=3"}
+	bodies := map[string]string{
+		"empty label map": `{"Labels":{},"TaskTemplate":{"ContainerSpec":{"Image":"app:1","Labels":{}}}}`,
+		"no labels":       `{"TaskTemplate":{"ContainerSpec":{"Image":"app:1"}}}`,
+		"empty body":      ``,
+	}
+	for _, path := range paths {
+		for name, body := range bodies {
+			t.Run("denied "+name+" "+path, func(t *testing.T) {
+				got := runDelegation(t, restricted, http.MethodPost, path, body, "enforce")
+				if got.status != http.StatusForbidden || got.nextCalls != 0 {
+					t.Fatalf("status=%d next=%d, want 403 and 0; body %s", got.status, got.nextCalls, got.respBody)
+				}
+				if got.reasonCode != reasonCodeClientLabelACLDelegationDenied || got.meta.Decision != logging.DecisionDeny {
+					t.Fatalf("meta = %+v, want deny/%s", got.meta, reasonCodeClientLabelACLDelegationDenied)
+				}
+				if !strings.Contains(got.respBody, "Swarm service") {
+					t.Fatalf("body = %q, want the service message", got.respBody)
+				}
+			})
+			t.Run("admitted for unrestricted "+name+" "+path, func(t *testing.T) {
+				got := runDelegation(t, unrestricted, http.MethodPost, path, body, "enforce")
+				if got.status != http.StatusCreated || got.nextCalls != 1 || got.nextBody != body {
+					t.Fatalf("status=%d next=%d body=%q, want forwarded with body intact", got.status, got.nextCalls, got.nextBody)
+				}
+			})
+		}
+	}
+	t.Run("warn mode forwards and records would-deny", func(t *testing.T) {
+		got := runDelegation(t, restricted, http.MethodPost, "/services/create", bodies["empty label map"], "warn")
+		if got.nextCalls != 1 || got.meta.Decision != logging.DecisionWouldDeny || got.reasonCode != reasonCodeClientLabelACLDelegationDenied {
+			t.Fatalf("next=%d meta=%+v, want forwarded and would_deny/%s", got.nextCalls, got.meta, reasonCodeClientLabelACLDelegationDenied)
+		}
+	})
 }
 
 func TestDelegationLeavesOtherRequestsAlone(t *testing.T) {
