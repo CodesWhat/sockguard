@@ -3,7 +3,6 @@ package ownership
 import (
 	"log/slog"
 	"net/http"
-	"strconv"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
@@ -41,8 +40,12 @@ func removesLinkAlias(r *http.Request) bool {
 	// Docker reads the key case-sensitively, so only the exact lowercase
 	// spelling can remove an alias. Any other spelling is ignored by dockerd,
 	// which would then delete the container by name; those requests stay pinned.
+	// The value goes through the same reader dockerd uses (httputils.BoolValue):
+	// "", "0", "no", "false" and "none" are false, anything else is true.
+	// Only a value dockerd reads as true keeps the name; every other one is
+	// pinned to the inspected ID.
 	for _, v := range values["link"] {
-		if parsed, perr := strconv.ParseBool(v); perr != nil || parsed {
+		if filter.DockerBoolQueryValue(v) {
 			return true
 		}
 	}

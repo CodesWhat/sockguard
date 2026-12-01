@@ -154,7 +154,7 @@ func TestOwnershipDeleteLinkKeepsTheNameForTheDaemon(t *testing.T) {
 // name, so those spellings must still be bound to the inspected ID.
 func TestOwnershipDeletePinsOtherSpellingsOfLink(t *testing.T) {
 	t.Parallel()
-	for _, query := range []string{"LINK=true", "Link=1", "force=true&Link=T", "link=false", "link=0"} {
+	for _, query := range []string{"LINK=true", "Link=1", "force=true&Link=T", "link=", "link=no", "link=none", "link=NO", "link=false", "link=0"} {
 		t.Run(query, func(t *testing.T) {
 			t.Parallel()
 			daemon := &queueDaemon{queues: map[string][]string{"/containers/web/json": {ownedContainer(pinOwnedID, "job-123")}}}
