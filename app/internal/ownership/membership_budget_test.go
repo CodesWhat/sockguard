@@ -106,25 +106,30 @@ func TestOwnerNetworkMembershipLookupsStopAtTheBudget(t *testing.T) {
 	}
 }
 
-// Owner isolation and visibility draw from one budget: each member costs a
-// lookup in both layers, so 128 members use all 256 and a 129th overflows in
-// whichever layer reaches it.
-func TestOwnerAndVisibilityShareOneMembershipBudget(t *testing.T) {
+// Owner isolation narrows a network response first and leaves each member's
+// labels on the request, so visibility reuses them: a member costs one daemon
+// lookup across both layers, and 256 distinct members pass the full chain.
+func TestOwnerAndVisibilityShareOneLookupPerMember(t *testing.T) {
 	t.Parallel()
 
-	rec, calls, _ := serveMembership(t, true, membershipNetworkBody(100, 28))
+	rec, calls, _ := serveMembership(t, true, membershipNetworkBody(200, 56))
 	if rec.Code != http.StatusOK || calls != 256 {
-		t.Fatalf("at the budget: status = %d, daemon lookups = %d, want 200 and 256", rec.Code, calls)
+		t.Fatalf("256 distinct members: status = %d, daemon lookups = %d, want 200 and 256", rec.Code, calls)
+	}
+	for _, kept := range []string{`"c0"`, `"c199"`, `"s0"`, `"s55"`} {
+		if !strings.Contains(rec.Body.String(), kept) {
+			t.Fatalf("member %s was dropped by the full chain: %.200s", kept, rec.Body.String())
+		}
 	}
 
-	rec, calls, reason := serveMembership(t, true, membershipNetworkBody(100, 29))
+	rec, calls, reason := serveMembership(t, true, membershipNetworkBody(200, 57))
 	if rec.Code != http.StatusBadGateway {
-		t.Fatalf("over the budget: status = %d, want 502; body %s", rec.Code, rec.Body.String())
+		t.Fatalf("257 distinct members: status = %d, want 502; body %s", rec.Code, rec.Body.String())
 	}
 	if calls != 256 {
-		t.Fatalf("over the budget: daemon lookups = %d, want 256 across both layers", calls)
+		t.Fatalf("257 distinct members: daemon lookups = %d, want 256 across both layers", calls)
 	}
-	if reason != "visibility_membership_lookup_budget_exceeded" {
+	if reason != "owner_membership_lookup_budget_exceeded" {
 		t.Fatalf("reason code = %q, want the layer that ran out", reason)
 	}
 	if strings.Contains(rec.Body.String(), "Containers") || strings.Contains(rec.Body.String(), "c0") {

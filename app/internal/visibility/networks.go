@@ -65,6 +65,48 @@ func newNetworkMemo() *networkMemo {
 	return &networkMemo{containers: make(map[string]bool), services: make(map[string]bool)}
 }
 
+// membershipDeps returns deps for judging one member named in a network or pod
+// response. Owner isolation narrows the same response one layer closer to the
+// daemon, so it has already inspected each member it kept and left the labels
+// on the request; a policy that reads labels alone takes them from there
+// instead of inspecting again. Every inspect that does reach the daemon spends
+// one of the request's membership lookups first, and refuses with
+// lookupbudget.ErrExceeded when none is left.
+//
+// Only labels are reused. The name and image axes need the full inspect, so
+// those still dial and are charged.
+func membershipDeps(ctx context.Context, deps visibilityDeps) visibilityDeps {
+	charged := deps
+	if deps.inspectResource != nil {
+		charged.inspectResource = func(ctx context.Context, kind dockerresource.Kind, identifier string) (map[string]string, bool, error) {
+			if labels, found, ok := logging.Meta(ctx).InspectedLabels(string(kind), identifier); ok {
+				return labels, found, nil
+			}
+			if err := lookupbudget.Charge(ctx); err != nil {
+				return nil, false, err
+			}
+			return deps.inspectResource(ctx, kind, identifier)
+		}
+	}
+	if deps.inspectResourceMeta != nil {
+		charged.inspectResourceMeta = func(ctx context.Context, kind dockerresource.Kind, identifier string) (*resourceMeta, bool, error) {
+			if err := lookupbudget.Charge(ctx); err != nil {
+				return nil, false, err
+			}
+			return deps.inspectResourceMeta(ctx, kind, identifier)
+		}
+	}
+	if deps.inspectResourceDetails != nil {
+		charged.inspectResourceDetails = func(ctx context.Context, kind dockerresource.Kind, identifier string) (*resourceDetails, bool, error) {
+			if err := lookupbudget.Charge(ctx); err != nil {
+				return nil, false, err
+			}
+			return deps.inspectResourceDetails(ctx, kind, identifier)
+		}
+	}
+	return charged
+}
+
 // containerVisibleOnNetwork reports whether the policy lets the caller see one
 // container named in a network's Containers map. A container that cannot be
 // found is hidden rather than shown: the map is a disclosure, so what the
@@ -75,10 +117,7 @@ func containerVisibleOnNetwork(ctx context.Context, deps visibilityDeps, policy 
 	if visible, ok := memo.containers[id]; ok {
 		return visible, nil
 	}
-	if err := lookupbudget.Charge(ctx); err != nil {
-		return false, err
-	}
-	visible, found, err := lookupResourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, id, policy)
+	visible, found, err := lookupResourceVisibilityWithPolicy(ctx, membershipDeps(ctx, deps), dockerresource.KindContainer, id, policy)
 	if err != nil {
 		return false, err
 	}
@@ -94,10 +133,7 @@ func serviceVisibleOnNetwork(ctx context.Context, deps visibilityDeps, policy *c
 	if visible, ok := memo.services[name]; ok {
 		return visible, nil
 	}
-	if err := lookupbudget.Charge(ctx); err != nil {
-		return false, err
-	}
-	visible, found, err := lookupResourceVisibilityWithPolicy(ctx, deps, dockerresource.KindService, name, policy)
+	visible, found, err := lookupResourceVisibilityWithPolicy(ctx, membershipDeps(ctx, deps), dockerresource.KindService, name, policy)
 	if err != nil {
 		return false, err
 	}

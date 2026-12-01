@@ -166,3 +166,45 @@ func TestPodListSharesOneBudgetAcrossPods(t *testing.T) {
 		t.Fatalf("status = %d, calls = %d, want 200 and 251", rec.Code, calls.Load())
 	}
 }
+
+// Labels an inner layer already left on the request stand in for the inspect:
+// a selector-only policy judges the member from them without a daemon lookup or
+// a charge, and a policy that also reads names still dials.
+func TestNetworkMembershipReusesRecordedLabels(t *testing.T) {
+	t.Parallel()
+	meta := &logging.RequestMeta{}
+	var cs []string
+	for i := range 300 {
+		id := fmt.Sprintf("c%d", i)
+		tier := "1"
+		if i%2 == 1 {
+			tier = "0"
+		}
+		meta.RecordInspectedLabels(string(dockerresource.KindContainer), id, map[string]string{"v": tier}, true)
+		cs = append(cs, fmt.Sprintf(`%q:{}`, id))
+	}
+	body := fmt.Sprintf(`{"Name":"shared","Containers":{%s}}`, strings.Join(cs, ","))
+
+	var calls atomic.Int64
+	rec := serveNetworkRead(t, budgetPolicy, countingDeps(&calls), http.StatusOK, body, http.MethodGet, "/networks/shared", meta)
+	if rec.Code != http.StatusOK || calls.Load() != 0 {
+		t.Fatalf("status = %d, member lookups = %d, want 200 and none", rec.Code, calls.Load())
+	}
+	if !strings.Contains(rec.Body.String(), `"c0"`) || strings.Contains(rec.Body.String(), `"c1"`) {
+		t.Fatalf("recorded labels were not applied to the members: %.200s", rec.Body.String())
+	}
+
+	calls.Store(0)
+	withName := Options{VisibleResourceLabels: []string{"v=1"}, NamePatterns: []string{"*"}}
+	deps := countingDeps(&calls)
+	deps.inspectResourceMeta = func(_ context.Context, _ dockerresource.Kind, _ string) (*resourceMeta, bool, error) {
+		calls.Add(1)
+		return &resourceMeta{names: []string{"/web"}}, true, nil
+	}
+	rec = serveNetworkRead(t, withName, deps, http.StatusOK, body, http.MethodGet, "/networks/shared", meta)
+	// Labels settle the 150 hidden members; the 150 that pass still need their
+	// name from the daemon.
+	if rec.Code != http.StatusOK || calls.Load() != 150 {
+		t.Fatalf("name axis: status = %d, lookups = %d, want 200 and 150 dials for the names", rec.Code, calls.Load())
+	}
+}

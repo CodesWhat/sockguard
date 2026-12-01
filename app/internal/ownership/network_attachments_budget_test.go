@@ -1,6 +1,7 @@
 package ownership
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -46,5 +47,57 @@ func TestNetworkAttachmentsReusedRequestLabelsAreFree(t *testing.T) {
 		if call.kind == dockerresource.KindContainer {
 			t.Fatalf("container %q was inspected although its labels were already on the request", call.id)
 		}
+	}
+}
+
+// A member the owner layer inspects leaves its labels on the request for the
+// visibility layer under the kind and key the response names it by, and a
+// lookup that fails leaves nothing there to reuse.
+func TestNetworkAttachmentsRecordMemberLabelsOnlyOnSuccess(t *testing.T) {
+	t.Parallel()
+	fi := &recordingInspector{resources: map[string]map[string]inspectResult{
+		string(dockerresource.KindNetwork): {"shared": ownerLabel("job-123")},
+		string(dockerresource.KindContainer): {
+			"c-mine":  ownerLabel("job-123"),
+			"c-other": ownerLabel("job-999"),
+			"c-down":  {err: errors.New("daemon down")},
+		},
+		string(dockerresource.KindService): {"svc-mine": ownerLabel("job-123")},
+	}}
+	serve := func(body string) *logging.RequestMeta {
+		meta := &logging.RequestMeta{}
+		opts := Options{Owner: "job-123", LabelKey: "com.sockguard.owner"}
+		handler := middlewareWithDeps(testLogger(), opts, fi.inspectResource, fi.inspectExec)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, body)
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/networks/shared", nil)
+		req = req.WithContext(logging.WithMeta(req.Context(), meta))
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+		return meta
+	}
+
+	meta := serve(`{"Name":"shared","Containers":{"c-mine":{},"c-other":{},"c-gone":{}},"Services":{"svc-mine":{}}}`)
+	for _, want := range []struct {
+		kind  dockerresource.Kind
+		id    string
+		found bool
+	}{
+		{dockerresource.KindContainer, "c-mine", true},
+		{dockerresource.KindContainer, "c-other", true},
+		{dockerresource.KindContainer, "c-gone", false},
+		{dockerresource.KindService, "svc-mine", true},
+	} {
+		_, found, ok := meta.InspectedLabels(string(want.kind), want.id)
+		if !ok || found != want.found {
+			t.Errorf("%s %q: recorded = %v found = %v, want recorded with found = %v", want.kind, want.id, ok, found, want.found)
+		}
+	}
+	if labels, _, _ := meta.InspectedLabels(string(dockerresource.KindContainer), "c-mine"); labels["com.sockguard.owner"] != "job-123" {
+		t.Errorf("recorded labels = %v, want the member's own", labels)
+	}
+
+	meta = serve(`{"Name":"shared","Containers":{"c-down":{}}}`)
+	if _, _, ok := meta.InspectedLabels(string(dockerresource.KindContainer), "c-down"); ok {
+		t.Error("a failed lookup was recorded as reusable")
 	}
 }
