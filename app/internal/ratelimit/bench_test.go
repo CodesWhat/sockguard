@@ -58,6 +58,20 @@ func BenchmarkLimiterAllowNParallel(b *testing.B) {
 	})
 }
 
+func BenchmarkLimiterAllowNParallelOneProfile(b *testing.B) {
+	l := newLimiterWithClock(100, 100, time.Now)
+	b.Cleanup(l.Stop)
+	const profile = "ci"
+	l.AllowN(profile, 1) //nolint:errcheck // Warm up the bucket.
+
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			l.AllowN(profile, 1) //nolint:errcheck // Charge and denial add no allocations.
+		}
+	})
+}
+
 // ---------------------------------------------------------------------------
 // BenchmarkLimiterAllowNHot
 //

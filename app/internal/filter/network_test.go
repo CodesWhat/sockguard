@@ -834,3 +834,86 @@ func TestNetworkInspectGatesSlashBearingNetworkNames(t *testing.T) {
 		}
 	}
 }
+
+// dockerd scopes a network by its driver, not by the Scope field, so with
+// allow_swarm_scope off a driver that can create a cluster-wide network is
+// refused even though the request says nothing about swarm.
+func TestNetworkInspectCreateEffectiveSwarmScope(t *testing.T) {
+	const swarmDenied = "network create denied: swarm scope is not allowed"
+	tests := []struct {
+		name       string
+		body       string
+		opts       NetworkOptions
+		wantReason string
+	}{
+		{name: "no driver", body: `{"Name":"app"}`},
+		{name: "bridge", body: `{"Name":"app","Driver":"bridge"}`},
+		{name: "macvlan", body: `{"Name":"app","Driver":"macvlan"}`},
+		{name: "ipvlan", body: `{"Name":"app","Driver":"ipvlan"}`},
+		{name: "host", body: `{"Name":"app","Driver":"host"}`},
+		{name: "none", body: `{"Name":"app","Driver":"none"}`},
+		{name: "overlay", body: `{"Name":"app","Driver":"overlay"}`, wantReason: `network create denied: driver "overlay" can create a swarm-scoped network and swarm scope is not allowed`},
+		{name: "overlay mixed case", body: `{"Name":"app","Driver":"Overlay"}`, wantReason: `network create denied: driver "Overlay" can create a swarm-scoped network and swarm scope is not allowed`},
+		{name: "overlay padded", body: `{"Name":"app","Driver":" overlay "}`, wantReason: `network create denied: driver "overlay" can create a swarm-scoped network and swarm scope is not allowed`},
+		{name: "bridge in another case is a plugin lookup", body: `{"Name":"app","Driver":"Bridge"}`, opts: NetworkOptions{AllowCustomDrivers: true}, wantReason: `network create denied: driver "Bridge" can create a swarm-scoped network and swarm scope is not allowed`},
+		{name: "custom driver allowed, scope unknown", body: `{"Name":"app","Driver":"weave"}`, opts: NetworkOptions{AllowCustomDrivers: true}, wantReason: `network create denied: driver "weave" can create a swarm-scoped network and swarm scope is not allowed`},
+		{name: "declared swarm scope", body: `{"Name":"app","Scope":"swarm"}`, wantReason: swarmDenied},
+		{name: "overlay with swarm scope allowed", body: `{"Name":"app","Driver":"overlay"}`, opts: NetworkOptions{AllowSwarmScope: true}},
+		{name: "custom driver with both allowed", body: `{"Name":"app","Driver":"weave"}`, opts: NetworkOptions{AllowCustomDrivers: true, AllowSwarmScope: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/networks/create", strings.NewReader(tt.body))
+			reason, err := newNetworkPolicy(tt.opts).inspect(nil, req, "/networks/create")
+			if err != nil {
+				t.Fatalf("inspect() error = %v", err)
+			}
+			if reason != tt.wantReason {
+				t.Fatalf("reason = %q, want %q", reason, tt.wantReason)
+			}
+		})
+	}
+}
+
+// With EnableIPv4 unset, dockerd reads com.docker.network.enable_ipv4 from the
+// driver options (strconv.ParseBool), so allow_driver_options must not turn
+// into a way around allow_disable_ipv4. A typed EnableIPv4 wins over the option.
+func TestNetworkInspectCreateEnableIPv4DriverOption(t *testing.T) {
+	const optDenied = "network create denied: disabling IPv4 (com.docker.network.enable_ipv4) is not allowed"
+	const typedDenied = "network create denied: disabling IPv4 (EnableIPv4: false) is not allowed"
+	withOpts := NetworkOptions{AllowDriverOptions: true}
+	tests := []struct {
+		name       string
+		body       string
+		opts       NetworkOptions
+		wantReason string
+	}{
+		{name: "option false", body: `{"Name":"app","Options":{"com.docker.network.enable_ipv4":"false"}}`, opts: withOpts, wantReason: optDenied},
+		{name: "option 0", body: `{"Name":"app","Options":{"com.docker.network.enable_ipv4":"0"}}`, opts: withOpts, wantReason: optDenied},
+		{name: "option F", body: `{"Name":"app","Options":{"com.docker.network.enable_ipv4":"F"}}`, opts: withOpts, wantReason: optDenied},
+		{name: "option False", body: `{"Name":"app","Options":{"com.docker.network.enable_ipv4":"False"}}`, opts: withOpts, wantReason: optDenied},
+		{name: "option FALSE", body: `{"Name":"app","Options":{"com.docker.network.enable_ipv4":"FALSE"}}`, opts: withOpts, wantReason: optDenied},
+		{name: "option unparseable", body: `{"Name":"app","Options":{"com.docker.network.enable_ipv4":"no"}}`, opts: withOpts, wantReason: optDenied},
+		{name: "option not a string", body: `{"Name":"app","Options":{"com.docker.network.enable_ipv4":false}}`, opts: withOpts, wantReason: optDenied},
+		{name: "option true", body: `{"Name":"app","Options":{"com.docker.network.enable_ipv4":"true"}}`, opts: withOpts},
+		{name: "option 1", body: `{"Name":"app","Options":{"com.docker.network.enable_ipv4":"1"}}`, opts: withOpts},
+		{name: "option T", body: `{"Name":"app","Options":{"com.docker.network.enable_ipv4":"T"}}`, opts: withOpts},
+		{name: "unrelated option", body: `{"Name":"app","Options":{"com.docker.network.bridge.name":"br0"}}`, opts: withOpts},
+		{name: "typed true overrides a false option", body: `{"Name":"app","EnableIPv4":true,"Options":{"com.docker.network.enable_ipv4":"false"}}`, opts: withOpts},
+		{name: "typed false denied with a true option", body: `{"Name":"app","EnableIPv4":false,"Options":{"com.docker.network.enable_ipv4":"true"}}`, opts: withOpts, wantReason: typedDenied},
+		{name: "option false allowed when configured", body: `{"Name":"app","Options":{"com.docker.network.enable_ipv4":"false"}}`, opts: NetworkOptions{AllowDriverOptions: true, AllowDisableIPv4: true}},
+		{name: "option false still needs driver options", body: `{"Name":"app","Options":{"com.docker.network.enable_ipv4":"false"}}`, wantReason: "network create denied: driver options are not allowed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/networks/create", strings.NewReader(tt.body))
+			reason, err := newNetworkPolicy(tt.opts).inspect(nil, req, "/networks/create")
+			if err != nil {
+				t.Fatalf("inspect() error = %v", err)
+			}
+			if reason != tt.wantReason {
+				t.Fatalf("reason = %q, want %q", reason, tt.wantReason)
+			}
+		})
+	}
+}

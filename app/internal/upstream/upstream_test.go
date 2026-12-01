@@ -2178,3 +2178,81 @@ func TestResolver_SetOnChange_ChainsAfterOptionsCallback(t *testing.T) {
 		t.Fatal("SetOnChange on a resolver without Options.OnChange never fired")
 	}
 }
+
+// Policy matches the path after path.Clean, which drops a ".." at the API
+// root, while the forwarded path is the prefix joined to the uncleaned
+// original. Through a gateway that cleans the joined path, `/../x/containers`
+// matches `/containers/**` here and resolves outside the prefix there.
+func TestPrefixedEndpointRefusesParentSegments(t *testing.T) {
+	t.Parallel()
+	var hits atomic.Int32
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(daemon.Close)
+	hostPort := strings.TrimPrefix(daemon.URL, "http://")
+
+	build := func(t *testing.T, suffix string) *Resolver {
+		t.Helper()
+		ep, err := BuildEndpoint(EndpointSpec{Address: "tcp://" + hostPort + suffix, InsecureAllowPlainTCP: true})
+		if err != nil {
+			t.Fatalf("BuildEndpoint: %v", err)
+		}
+		r, err := New([]Endpoint{ep}, Options{Interval: -1})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		return r
+	}
+
+	for _, tc := range []struct {
+		name   string
+		prefix string
+		target string
+		reject bool
+	}{
+		{"leading parent segment", "/api", "http://docker/../sibling/containers/json", true},
+		{"parent segment mid path", "/api", "http://docker/containers/json/../../../other", true},
+		{"encoded parent segment", "/api", "http://docker/%2e%2e/sibling/containers/json", true},
+		{"mixed case encoded parent segment", "/api", "http://docker/%2E%2e/sibling/containers/json", true},
+		{"encoded separator hiding a parent segment", "/api", "http://docker/a%2f../../b", true},
+		{"plain request", "/api", "http://docker/v1.47/containers/json", false},
+		{"dots inside a segment", "/api", "http://docker/containers/..hidden/json", false},
+		{"single dot segment", "/api", "http://docker/./containers/json", false},
+		{"no prefix is unaffected", "", "http://docker/../containers/json", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := build(t, tc.prefix)
+			req, err := http.NewRequest(http.MethodGet, tc.target, nil)
+			if err != nil {
+				t.Fatalf("NewRequest: %v", err)
+			}
+			before := hits.Load()
+			resp, err := r.RoundTrip(req)
+			if tc.reject {
+				if !errors.Is(err, ErrPathEscapesPrefix) {
+					t.Fatalf("RoundTrip err = %v, want ErrPathEscapesPrefix", err)
+				}
+				if hits.Load() != before {
+					t.Fatal("request reached the upstream")
+				}
+				if _, _, err := r.DialRequest(context.Background(), req); !errors.Is(err, ErrPathEscapesPrefix) {
+					t.Fatalf("DialRequest err = %v, want ErrPathEscapesPrefix", err)
+				}
+				rt, rtErr := r.EndpointRoundTripper(0)
+				if rtErr != nil {
+					t.Fatalf("EndpointRoundTripper: %v", rtErr)
+				}
+				if _, err := rt.RoundTrip(req); !errors.Is(err, ErrPathEscapesPrefix) {
+					t.Fatalf("endpoint RoundTrip err = %v, want ErrPathEscapesPrefix", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("RoundTrip: %v", err)
+			}
+			_ = resp.Body.Close()
+		})
+	}
+}

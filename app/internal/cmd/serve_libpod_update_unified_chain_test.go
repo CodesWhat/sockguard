@@ -19,6 +19,10 @@ import (
 // Manager.Set calls setUnified after setMemory, setCPU and setPids). So
 // {"unified":{"memory.max":"max"}} leaves the container with no memory limit
 // whatever "memory.limit" said.
+// libpodUpdateContainerID is the immutable ID the fake daemon reports for
+// container "c". The guard forwards the update to this ID, not the name.
+const libpodUpdateContainerID = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+
 type libpodUpdateCgroupDaemon struct {
 	mu     sync.Mutex
 	memory int64
@@ -35,11 +39,11 @@ func (d *libpodUpdateCgroupDaemon) ServeHTTP(w http.ResponseWriter, r *http.Requ
 		_ = json.NewEncoder(w).Encode(engineChainVersion(true))
 	case r.Method == http.MethodGet:
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"Id":         "sha256:1",
+			"Id":         libpodUpdateContainerID,
 			"Config":     map[string]any{"Labels": map[string]string{}},
 			"HostConfig": map[string]any{"Memory": d.memory},
 		})
-	case r.Method == http.MethodPost && norm == "/libpod/containers/c/update":
+	case r.Method == http.MethodPost && (norm == "/libpod/containers/c/update" || norm == "/libpod/containers/"+libpodUpdateContainerID+"/update"):
 		var body struct {
 			Memory *struct {
 				Limit *int64 `json:"limit"`

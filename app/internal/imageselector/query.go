@@ -87,3 +87,27 @@ func (q Query) References(key string) ([]string, error) {
 	}
 	return unique, nil
 }
+
+// Rewrite returns the query string with the value of every field whose key
+// matches key (case-insensitively, like References) replaced by replace(value).
+// Every other field keeps its key and value and its position. replace returns
+// ok=false to refuse the whole rewrite.
+func (q Query) Rewrite(key string, replace func(string) (string, bool)) (string, bool) {
+	var b strings.Builder
+	for i, field := range q {
+		value := field.Value
+		if strings.EqualFold(field.Key, key) {
+			var ok bool
+			if value, ok = replace(value); !ok {
+				return "", false
+			}
+		}
+		if i > 0 {
+			b.WriteByte('&')
+		}
+		b.WriteString(url.QueryEscape(field.Key))
+		b.WriteByte('=')
+		b.WriteString(url.QueryEscape(value))
+	}
+	return b.String(), true
+}

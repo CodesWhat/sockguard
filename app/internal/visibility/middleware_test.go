@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -113,6 +114,57 @@ func TestPatternsWithoutSelectorsWarningNamesEveryFilteredListPath(t *testing.T)
 	}
 }
 
+// dockerd registers GET /networks/{id:.*}, so a network named "team/net" is
+// addressable. It has to reach the same label check as a single-segment name,
+// or the next handler would treat the unclassified inspect as visible.
+func TestMiddlewareHidesSlashBearingNetworkInspect(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		path        string
+		wantName    string
+		labels      map[string]string
+		wantVisible bool
+	}{
+		{"/v1.53/networks/team/net", "team/net", map[string]string{"com.sockguard.visible": "false"}, false},
+		{"/v1.53/networks/team/net", "team/net", map[string]string{"com.sockguard.visible": "true"}, true},
+		{"/v1.53/networks/plain", "plain", map[string]string{"com.sockguard.visible": "false"}, false},
+	} {
+		t.Run(tc.path+"/"+tc.labels["com.sockguard.visible"], func(t *testing.T) {
+			t.Parallel()
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			var inspected string
+			nextCalled := false
+			handler := middlewareWithDeps(logger, Options{
+				VisibleResourceLabels: []string{"com.sockguard.visible=true"},
+			}, visibilityDeps{
+				inspectResource: func(_ context.Context, kind dockerresource.Kind, identifier string) (map[string]string, bool, error) {
+					if kind != dockerresource.KindNetwork {
+						t.Errorf("inspect kind = %q, want %q", kind, dockerresource.KindNetwork)
+					}
+					inspected = identifier
+					return tc.labels, true, nil
+				},
+			})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				nextCalled = true
+				w.WriteHeader(http.StatusOK)
+			}))
+
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+
+			if inspected != tc.wantName {
+				t.Fatalf("inspected network %q, want %q", inspected, tc.wantName)
+			}
+			if nextCalled != tc.wantVisible {
+				t.Fatalf("next called = %v, want %v (status %d)", nextCalled, tc.wantVisible, rec.Code)
+			}
+			if !tc.wantVisible && rec.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
+			}
+		})
+	}
+}
+
 func TestMiddlewareReturnsNotFoundForInvisibleContainerInspect(t *testing.T) {
 	t.Parallel()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -158,6 +210,8 @@ func TestMiddlewareHidesContainerReadSubresources(t *testing.T) {
 		"/v1.53/containers/abc123/export",
 		"/v1.53/containers/abc123/archive?path=/etc",
 		"/v1.53/containers/abc123/attach/ws",
+		"/v1.53/containers/abc123/checkpoints?dir=/tmp",
+		"/v1.53/containers/link/abc123/checkpoints",
 	} {
 		t.Run(path, func(t *testing.T) {
 			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -365,7 +419,61 @@ func TestMiddlewareReturnsInternalServerErrorWhenResolvedProfileIsMissing(t *tes
 	}
 }
 
-func TestMiddlewarePassesThroughWhenInspectTargetIsMissing(t *testing.T) {
+// A resource the daemon cannot find must get byte-for-byte the response a
+// hidden one gets. The daemon's own 404 differs in body and headers, so
+// forwarding it would let a client tell a hidden name from an absent one.
+func TestMiddlewareAnswersMissingInspectTargetLikeHiddenOne(t *testing.T) {
+	t.Parallel()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	labels := map[string]map[string]string{
+		"hidden":  {"com.sockguard.visible": "false"},
+		"visible": {"com.sockguard.visible": "true"},
+	}
+	deps := visibilityDeps{
+		inspectResource: func(_ context.Context, _ dockerresource.Kind, id string) (map[string]string, bool, error) {
+			l, ok := labels[id]
+			return l, ok, nil
+		},
+	}
+	for _, path := range []string{
+		"/v1.53/containers/%s/json",
+		"/v1.53/containers/%s/logs",
+		"/v1.53/networks/%s",
+		"/v1.53/volumes/%s",
+		"/v1.53/services/%s",
+		"/v5.0.0/libpod/pods/%s/json",
+		"/v5.0.0/libpod/containers/%s/exists",
+	} {
+		serve := func(name string) (int, http.Header, string, bool) {
+			nextCalled := false
+			handler := middlewareWithDeps(logger, Options{
+				VisibleResourceLabels: []string{"com.sockguard.visible=true"},
+			}, deps)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				nextCalled = true
+				w.Header().Set("Api-Version", "1.53")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"message":"No such object: ` + name + `"}`))
+			}))
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, strings.Replace(path, "%s", name, 1), nil))
+			return rec.Code, rec.Header(), rec.Body.String(), nextCalled
+		}
+		hiddenCode, hiddenHeader, hiddenBody, hiddenNext := serve("hidden")
+		missingCode, missingHeader, missingBody, missingNext := serve("absent")
+		if hiddenNext || missingNext {
+			t.Fatalf("%s: request reached the daemon (hidden=%v missing=%v)", path, hiddenNext, missingNext)
+		}
+		if hiddenCode != http.StatusNotFound || missingCode != hiddenCode || missingBody != hiddenBody {
+			t.Errorf("%s: missing = %d %q, hidden = %d %q", path, missingCode, missingBody, hiddenCode, hiddenBody)
+		}
+		if !reflect.DeepEqual(missingHeader, hiddenHeader) {
+			t.Errorf("%s: missing headers %v differ from hidden %v", path, missingHeader, hiddenHeader)
+		}
+	}
+}
+
+func TestMiddlewareForwardsMissingInspectTargetInWarnRollout(t *testing.T) {
 	t.Parallel()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	nextCalled := false
@@ -382,14 +490,12 @@ func TestMiddlewarePassesThroughWhenInspectTargetIsMissing(t *testing.T) {
 	}))
 
 	req := httptest.NewRequest(http.MethodGet, "/v1.53/containers/missing/json", nil)
+	req = req.WithContext(logging.WithMeta(req.Context(), &logging.RequestMeta{RolloutMode: "warn"}))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
-	if !nextCalled {
-		t.Fatal("expected missing inspect target to pass through to upstream")
-	}
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNoContent)
+	if !nextCalled || rec.Code != http.StatusNoContent {
+		t.Fatalf("warn rollout: nextCalled=%v status=%d, want the daemon to answer", nextCalled, rec.Code)
 	}
 }
 
@@ -846,9 +952,9 @@ func TestNetworkInspectIdentifierBranches(t *testing.T) {
 	if _, ok := networkInspectIdentifier("/networks/"); ok {
 		t.Fatal("empty rest should not match")
 	}
-	// Contains slash (sub-path)
-	if _, ok := networkInspectIdentifier("/networks/net/sub"); ok {
-		t.Fatal("sub-path should not match")
+	// dockerd routes /networks/{id:.*}, so a slash-bearing name is one identifier.
+	if id, ok := networkInspectIdentifier("/networks/team/net"); !ok || id != "team/net" {
+		t.Fatalf("slash-bearing network = (%q, %v), want (team/net, true)", id, ok)
 	}
 	if id, ok := networkInspectIdentifier("/networks/create"); !ok || id != "create" {
 		t.Fatalf("keyword-named resource = (%q, %v), want (create, true)", id, ok)
@@ -1097,6 +1203,34 @@ func TestRequestVisibleSwarmInspect(t *testing.T) {
 	visible, err := requestVisible(context.Background(), "/swarm", selectors, deps)
 	if err != nil || !visible {
 		t.Fatalf("err=%v visible=%v, want nil/true", err, visible)
+	}
+}
+
+func TestRequestVisibleSwarmUnlockKeyFollowsSwarmLabels(t *testing.T) {
+	t.Parallel()
+	selectors := []compiledSelector{{key: "cluster", value: "prod", hasValue: true}}
+	for _, tt := range []struct {
+		name    string
+		labels  map[string]string
+		visible bool
+	}{
+		{name: "visible swarm", labels: map[string]string{"cluster": "prod"}, visible: true},
+		{name: "hidden swarm", labels: map[string]string{"cluster": "other"}, visible: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			deps := visibilityDeps{
+				inspectResource: func(_ context.Context, kind dockerresource.Kind, _ string) (map[string]string, bool, error) {
+					if kind != dockerresource.KindSwarm {
+						t.Fatalf("unexpected kind=%s", kind)
+					}
+					return tt.labels, true, nil
+				},
+			}
+			visible, err := requestVisible(context.Background(), "/swarm/unlockkey", selectors, deps)
+			if err != nil || visible != tt.visible {
+				t.Fatalf("err=%v visible=%v, want nil/%v", err, visible, tt.visible)
+			}
+		})
 	}
 }
 
@@ -1701,6 +1835,7 @@ func TestMiddlewareReturnsNotFoundForInvisibleExpandedReadTargets(t *testing.T) 
 		{name: "config inspect", target: "/v1.53/configs/cfg-1", kind: dockerresource.KindConfig, identifier: "cfg-1"},
 		{name: "node inspect", target: "/v1.53/nodes/node-1", kind: dockerresource.KindNode, identifier: "node-1"},
 		{name: "swarm inspect", target: "/v1.53/swarm", kind: dockerresource.KindSwarm, identifier: ""},
+		{name: "swarm unlock key", target: "/v1.53/swarm/unlockkey", kind: dockerresource.KindSwarm, identifier: ""},
 	}
 
 	for _, tt := range tests {
@@ -2945,4 +3080,32 @@ func TestInspectResourceRecordsOnlySuccessfulLookups(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestMixedPolicyDoesNotWarnAboutEvents pins the removal of the old mixed-axis
+// /events warning: the stream is filtered by the name, image and network axes
+// now, so a selector next to one of them has nothing to warn about.
+func TestMixedPolicyDoesNotWarnAboutEvents(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		opts Options
+	}{
+		{"selector with name pattern", Options{VisibleResourceLabels: []string{"env=prod"}, NamePatterns: []string{"prod-*"}}},
+		{"selector with image pattern", Options{VisibleResourceLabels: []string{"env=prod"}, ImagePatterns: []string{"team/*"}}},
+		{"selector with network", Options{VisibleResourceLabels: []string{"env=prod"}, Networks: []string{"proxy"}}},
+		{"profile adds an axis to a selector default", Options{
+			VisibleResourceLabels: []string{"env=prod"},
+			Profiles:              map[string]Policy{"p": {Networks: []string{"edge"}}},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			logger, buf := warnCapturingLogger()
+			_ = middlewareWithDeps(logger, tc.opts, visibilityDeps{})
+			if got := buf.String(); got != "" {
+				t.Fatalf("log output = %q, want no warning for a mixed policy", got)
+			}
+		})
+	}
 }

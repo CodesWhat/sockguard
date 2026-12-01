@@ -14,6 +14,9 @@ import (
 type imageBatchOwnershipReferences struct {
 	identifiers  []string
 	denialReason string
+	// lockKeys are the image names a native batch removal can untag or
+	// delete, for the keyed locks. See imageBatchRemovalLockKeys.
+	lockKeys []lockKey
 }
 
 type imageBatchBoolPossibilities struct {
@@ -99,7 +102,11 @@ func parseImageBatchOwnershipReferences(r *http.Request, normPath string) (*imag
 		return &imageBatchOwnershipReferences{denialReason: "owner policy cannot safely authorize Docker-compatible multi-platform image export"}, nil
 	}
 
-	return &imageBatchOwnershipReferences{identifiers: identifiers}, nil
+	batch := &imageBatchOwnershipReferences{identifiers: identifiers}
+	if normPath == libpodPrefix+"images/remove" {
+		batch.lockKeys = imageBatchRemovalLockKeys(identifiers)
+	}
+	return batch, nil
 }
 
 // parseImageBatchBoolPossibilities mirrors the native Podman decoder's

@@ -20,6 +20,7 @@ const (
 	reasonCodeUpstreamResponseRejected  = "upstream_response_rejected_by_policy"
 	reasonCodeUpstreamResponseTooLarge  = "upstream_response_too_large"
 	reasonCodeUpstreamRequestTimeout    = "upstream_request_timeout"
+	reasonCodeUpstreamPathRejected      = "upstream_path_rejected"
 )
 
 // Options configures reverse-proxy behavior beyond the fixed upstream socket.
@@ -48,6 +49,7 @@ func NewWithTransport(rt http.RoundTripper, logger *slog.Logger, opts Options) *
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = "http"
 			pr.Out.URL.Host = "docker"
+			pr.Out.Host = pr.Out.URL.Host
 			// Every request the read-side filters act on passes through here
 			// exactly once, and this is the last point before the wire, so the
 			// conditional headers are dropped once rather than at each of the
@@ -92,6 +94,10 @@ func NewWithTransport(rt http.RoundTripper, logger *slog.Logger, opts Options) *
 			case errors.Is(err, responsefilter.ErrResponseRejected):
 				message = "upstream Docker response rejected by sockguard policy"
 				reasonCode = reasonCodeUpstreamResponseRejected
+			case errors.Is(err, upstream.ErrPathEscapesPrefix):
+				message = "request path is not valid for this upstream"
+				reasonCode = reasonCodeUpstreamPathRejected
+				status = http.StatusBadRequest
 			case errors.Is(err, context.DeadlineExceeded):
 				// The per-request upstream deadline (WithRequestTimeout) fired:
 				// the daemon accepted the request but did not finish it in time.

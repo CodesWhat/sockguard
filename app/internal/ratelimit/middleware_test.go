@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
@@ -343,6 +344,69 @@ func TestMiddleware_ConcurrentUnderRace(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestMiddlewareRefillsIndependentProfileBurstsAfterIdle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := mustMiddleware(t, newTestLogger(), nil, nil, MiddlewareOptions{
+			Profiles: map[string]ProfileOptions{
+				"ci":     {Rate: &RateOptions{TokensPerSecond: 1, Burst: 3}},
+				"deploy": {Rate: &RateOptions{TokensPerSecond: 1, Burst: 5}},
+			},
+			ResolveProfile: func(r *http.Request) (string, bool) {
+				return r.Header.Get("X-Test-Profile"), true
+			},
+		})(okHandler)
+		request := func(profile string) int {
+			r := httptest.NewRequest(http.MethodGet, "/containers/json", nil)
+			r.Header.Set("X-Test-Profile", profile)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			return w.Code
+		}
+		for range 3 {
+			if got := request("ci"); got != http.StatusOK {
+				t.Fatalf("initial ci burst returned status %d", got)
+			}
+		}
+		if got := request("ci"); got != http.StatusTooManyRequests {
+			t.Fatalf("exhausted ci profile returned status %d", got)
+		}
+		if got := request("deploy"); got != http.StatusOK {
+			t.Fatalf("deploy profile returned status %d after ci exhausted its burst", got)
+		}
+
+		time.Sleep(12 * time.Minute)
+		synctest.Wait()
+
+		type result struct {
+			profile string
+			status  int
+		}
+		const requestsPerProfile = 20
+		results := make(chan result, requestsPerProfile*2)
+		var wg sync.WaitGroup
+		for _, profile := range []string{"ci", "deploy"} {
+			for range requestsPerProfile {
+				wg.Go(func() { results <- result{profile, request(profile)} })
+			}
+		}
+		wg.Wait()
+		close(results)
+		admitted := map[string]int{}
+		for res := range results {
+			switch res.status {
+			case http.StatusOK:
+				admitted[res.profile]++
+			case http.StatusTooManyRequests:
+			default:
+				t.Errorf("profile %q returned unexpected status %d", res.profile, res.status)
+			}
+		}
+		if admitted["ci"] != 3 || admitted["deploy"] != 5 {
+			t.Errorf("admitted %v after idle, want ci=3 and deploy=5", admitted)
+		}
+	})
 }
 
 // ---------------------------------------------------------------------------

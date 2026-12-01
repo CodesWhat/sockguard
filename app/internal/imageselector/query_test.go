@@ -95,3 +95,24 @@ func TestQueryValuesMatchesParseQuery(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryRewrite(t *testing.T) {
+	t.Parallel()
+	query, err := Parse("compress=true&references=a%3Alatest&References=b&other=x%20y")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := query.Rewrite("references", func(v string) (string, bool) { return "id-" + v, true })
+	if !ok {
+		t.Fatal("rewrite refused")
+	}
+	if want := "compress=true&references=id-a%3Alatest&References=id-b&other=x+y"; got != want {
+		t.Fatalf("Rewrite = %q, want %q", got, want)
+	}
+	if _, ok := query.Rewrite("references", func(v string) (string, bool) { return "", v != "b" }); ok {
+		t.Fatal("rewrite succeeded after the callback refused a value")
+	}
+	if got, ok := (Query{}).Rewrite("references", nil); !ok || got != "" {
+		t.Fatalf("empty query = %q, %v", got, ok)
+	}
+}

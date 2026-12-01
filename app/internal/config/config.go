@@ -45,6 +45,12 @@ const (
 	// behavior. It cannot be combined with concrete profile names and is a
 	// reserved profile name (clients.profiles entries may not use it).
 	WildcardProfile = "*"
+	// AnonymousProfile is the accounting key the rate limiter gives a request
+	// that matched no client profile (ratelimit.AnonymousClientID). It is a
+	// reserved profile name: a profile configured under it would share its rate
+	// and concurrency budgets, and its priority tier, with every unassigned
+	// caller.
+	AnonymousProfile = "_anonymous"
 	// MaxListeners bounds Config.Listeners: a small, operator-authored cap
 	// that keeps validation's all-pairs uniqueness check, metrics
 	// cardinality, and log/health fan-out proportionate.
@@ -101,6 +107,7 @@ type Config struct {
 	Health                        HealthConfig       `mapstructure:"health"`
 	Metrics                       MetricsConfig      `mapstructure:"metrics"`
 	OTLP                          OTLPConfig         `mapstructure:"otlp"`
+	ExecSessions                  ExecSessionsConfig `mapstructure:"exec_sessions"`
 	Admin                         AdminConfig        `mapstructure:"admin"`
 	Reload                        ReloadConfig       `mapstructure:"reload"`
 	PolicyBundle                  PolicyBundleConfig `mapstructure:"policy_bundle"`
@@ -483,8 +490,10 @@ type ResponseConfig struct {
 	ImagePatterns []string `mapstructure:"image_patterns"`
 	// VisibleNetworks is a list of exact, case-sensitive network names. A
 	// container is visible only if it is attached to at least one of them, and
-	// GET /networks and GET /networks/{id} show only the listed networks, with
-	// each Containers map narrowed to visible containers. It is ANDed with the
+	// GET /networks and GET /networks/{id} show only the listed networks. Each
+	// network's membership (Containers, and a verbose inspect's Services) is
+	// narrowed to what the policy lets through under any visibility policy, not
+	// only this axis. It is ANDed with the
 	// other container axes. Empty means no network-based filtering.
 	VisibleNetworks []string `mapstructure:"visible_networks"`
 	// RedactHostTopology redacts GET /info fields that fingerprint the host's
@@ -678,6 +687,7 @@ type ContainerCreateRequestBodyConfig struct {
 
 	RequireNoNewPrivileges     bool     `mapstructure:"require_no_new_privileges"`
 	RequireNonRootUser         bool     `mapstructure:"require_non_root_user"`
+	RequireNumericUser         bool     `mapstructure:"require_numeric_user"`
 	RequireReadonlyRootfs      bool     `mapstructure:"require_readonly_rootfs"`
 	RequireDropAllCapabilities bool     `mapstructure:"require_drop_all_capabilities"`
 	AllowAllCapabilities       bool     `mapstructure:"allow_all_capabilities"`
@@ -832,6 +842,7 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	DenySelinuxDisable bool `mapstructure:"deny_selinux_disable"`
 
 	RequireNonRootUser    bool `mapstructure:"require_non_root_user"`
+	RequireNumericUser    bool `mapstructure:"require_numeric_user"`
 	RequireReadonlyRootfs bool `mapstructure:"require_readonly_rootfs"`
 	RequireMemoryLimit    bool `mapstructure:"require_memory_limit"`
 	RequireCPULimit       bool `mapstructure:"require_cpu_limit"`
@@ -1001,6 +1012,12 @@ type ExecRequestBodyConfig struct {
 	// allow_root_user, which still decides whether a root or empty User
 	// passes. Default empty means no pin.
 	AllowedUsers []string `mapstructure:"allowed_users"`
+	// RequireNumericUser accepts only a numeric uid[:gid] exec User where
+	// allow_root_user: false or allowed_users would otherwise judge it by
+	// name, and denies a name. The engine resolves a name through the target
+	// image's passwd file, which Sockguard can't read, so a non-root-looking
+	// name may still be UID 0. Default false keeps names accepted.
+	RequireNumericUser bool `mapstructure:"require_numeric_user"`
 	// AllowedEnvVars, when non-empty, restricts the exec-create Env array to
 	// these variable names — matched by name only (the substring before the
 	// first "="), exact string comparison, case-sensitive; the value is
@@ -1249,6 +1266,7 @@ type ServiceRequestBodyConfig struct {
 	AllowedCapabilities        []string `mapstructure:"allowed_capabilities"`
 	AllowSysctls               bool     `mapstructure:"allow_sysctls"`
 	RequireNonRootUser         bool     `mapstructure:"require_non_root_user"`
+	RequireNumericUser         bool     `mapstructure:"require_numeric_user"`
 	RequireNoNewPrivileges     bool     `mapstructure:"require_no_new_privileges"`
 	RequireReadonlyRootfs      bool     `mapstructure:"require_readonly_rootfs"`
 	RequireDropAllCapabilities bool     `mapstructure:"require_drop_all_capabilities"`
@@ -1980,6 +1998,25 @@ type OTLPConfig struct {
 	TLS         OTLPTLSConfig `mapstructure:"tls"`
 }
 
+// ExecSessionsConfig configures the opt-in registry of exec sessions this
+// proxy admitted. When enabled, POST /exec/{id}/start and /exec/{id}/resize
+// (and the libpod spellings) are refused for an ID that was not created
+// through this process under the same client profile, which makes the
+// create-time Env and WorkingDir checks binding at start: Docker's exec
+// inspect does not report either. The registry is in memory, so a restart, or a
+// session created through another instance or straight against the daemon,
+// leaves the ID unknown and refused. The whole exec_sessions.* block is
+// reload-immutable.
+type ExecSessionsConfig struct {
+	Enabled bool `mapstructure:"enabled"`
+	// TTL is how long a session stays registered without a successful start or
+	// resize (Go duration). Each admitted use renews it.
+	TTL string `mapstructure:"ttl"`
+	// MaxEntries bounds the registry; when full the least recently used
+	// session is evicted.
+	MaxEntries int `mapstructure:"max_entries"`
+}
+
 // OTLPTLSConfig is the client-side TLS configuration for the OTLP exporter.
 type OTLPTLSConfig struct {
 	// CAFile verifies the collector's certificate. Empty uses the system roots.
@@ -2069,7 +2106,7 @@ func (cfg AdminListenConfig) Configured() bool {
 // on SIGHUP. A reload that mutates any immutable field — listen.*, server.*,
 // upstream.socket, upstream.endpoints, upstream.failover, upstream.flavor,
 // upstream.response_header_timeout,
-// log.*, health.*, metrics.*, otlp.*, admin.* — is rejected; the running config is
+// log.*, health.*, metrics.*, otlp.*, exec_sessions.*, admin.* — is rejected; the running config is
 // preserved and the operator must restart sockguard to pick the new values up.
 // (The endpoint set, failover policy, and flavor are pinned because the
 // long-lived Resolver and engine-specific handler chain are built once at
@@ -2369,6 +2406,11 @@ func Defaults() Config {
 			FlushInterval: "2s",
 			SampleRatio:   1.0,
 			ServiceName:   "sockguard",
+		},
+		ExecSessions: ExecSessionsConfig{
+			Enabled:    false,
+			TTL:        "1h",
+			MaxEntries: 4096,
 		},
 		Admin: AdminConfig{
 			Enabled:           false,

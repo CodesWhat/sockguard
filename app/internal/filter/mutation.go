@@ -227,6 +227,17 @@ func newServiceMutationPolicy(engine *mutationEngine) mutationPolicy {
 	}
 }
 
+// hasEnforceRules reports whether an enforce-mode rule applies to the surface
+// this request resolves to.
+func (p mutationPolicy) hasEnforceRules(normalizedPath string) bool {
+	for _, rule := range p.engine.rulesFor(p.surface(normalizedPath)) {
+		if rule.mode == "enforce" {
+			return true
+		}
+	}
+	return false
+}
+
 // inspect applies every enforce-mode rule to the actual document, records
 // (without applying) every warn/audit-mode rule against an independent
 // cloned document, and commits the mutated body only if an enforce rule
@@ -244,10 +255,8 @@ func (p mutationPolicy) inspect(logger *slog.Logger, r *http.Request, normalized
 	// would forward the client's bytes with the mandatory rewrite skipped,
 	// which is not what was inspected. A surface with only warn or audit
 	// rules has nothing to skip.
-	for _, rule := range p.engine.rulesFor(p.surface(normalizedPath)) {
-		if rule.mode == "enforce" {
-			return reason, asHardRequestRejection(err)
-		}
+	if p.hasEnforceRules(normalizedPath) {
+		return reason, asHardRequestRejection(err)
 	}
 	return reason, err
 }

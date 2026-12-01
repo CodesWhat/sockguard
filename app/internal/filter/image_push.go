@@ -436,7 +436,7 @@ func parsePushDestination(value string, libpod bool) pushDestination {
 	parts := strings.Split(name, "/")
 	host, qualified := "docker.io", false
 	repository := parts
-	if len(parts) > 1 && pushLooksLikeDomain(parts[0]) {
+	if len(parts) > 1 && looksLikeRegistryComponent(parts[0]) {
 		if !pushDomainRE.MatchString(parts[0]) {
 			return invalid
 		}
@@ -452,15 +452,6 @@ func parsePushDestination(value string, libpod bool) pushDestination {
 		return invalid
 	}
 	return pushDestination{host: host, qualified: qualified}
-}
-
-// pushLooksLikeDomain is the distribution grammar's test for a first path
-// component being a registry: a dot, a port, "localhost", or any uppercase.
-// The uppercase case is the one looksLikeRegistryComponent leaves out, so a
-// reference it would read as Docker Hub is read as a registry here and held to
-// the allowlist by that name.
-func pushLooksLikeDomain(component string) bool {
-	return strings.ContainsAny(component, ".:") || component == "localhost" || component != strings.ToLower(component)
 }
 
 func allASCIIDigits(s string) bool {

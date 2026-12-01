@@ -107,6 +107,19 @@ while IFS= read -r file; do
     *) continue ;;
   esac
   dir="$(dirname "${file}")"
+  # A file under a nested module (app/compat) is not a package of this module,
+  # and `go test ./compat` from here fails with "does not contain package".
+  # That module has its own CI job.
+  nested=0
+  probe="${dir}"
+  while [ "${probe}" != "${module_directory}" ] && [ "${probe}" != "." ]; do
+    if [ -f "${probe}/go.mod" ]; then
+      nested=1
+      break
+    fi
+    probe="$(dirname "${probe}")"
+  done
+  [ "${nested}" -eq 0 ] || continue
   while [ "${dir}" != "${module_directory}" ] && [ "${dir}" != "." ]; do
     if [ -d "${dir}" ] && compgen -G "${dir}/*.go" >/dev/null; then
       break

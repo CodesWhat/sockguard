@@ -2959,6 +2959,13 @@ func TestHasNoNewPrivilegesEdgeCases(t *testing.T) {
 		{"colon false", []string{"no-new-privileges:false"}, false},
 		{"case insensitive key match", []string{"No-New-Privileges:true"}, true},
 		{"different key ignored", []string{"seccomp=unconfined"}, false},
+		{"true then false is not affirmative", []string{"no-new-privileges:true", "no-new-privileges:false"}, false},
+		{"false then true is not affirmative", []string{"no-new-privileges:false", "no-new-privileges:true"}, false},
+		{"bare then false is not affirmative", []string{"no-new-privileges", "no-new-privileges=false"}, false},
+		{"true then malformed is not affirmative", []string{"no-new-privileges=true", "no-new-privileges=maybe"}, false},
+		{"true then empty value is not affirmative", []string{"no-new-privileges=true", "no-new-privileges="}, false},
+		{"repeated true stays affirmative", []string{"no-new-privileges:true", "seccomp=default", "no-new-privileges=true"}, true},
+		{"mixed bare and true stays affirmative", []string{"no-new-privileges", "no-new-privileges:true"}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -3778,6 +3785,9 @@ func TestCompatNamedVolumeOptionsShareTheVolumePolicy(t *testing.T) {
 		{"ordinary named volume", "ro", false},
 		{"size option", "volume-opt=size=10g", false},
 		{"unmodeled filesystem", "volume-opt=type=unknown-fixture-filesystem", true},
+		{"tmpfs with exec", "volume-opt=type=tmpfs,volume-opt=o=exec", true},
+		{"tmpfs with kernel defaults", "volume-opt=type=tmpfs,volume-opt=device=tmpfs", true},
+		{"tmpfs noexec alone leaves suid and dev", "volume-opt=type=tmpfs,volume-opt=o=noexec", true},
 		{"nfs device keeps its colon", "volume-opt=type=nfs,volume-opt=o=addr=10.0.0.1,volume-opt=device=:/exports/data", false},
 		{"bind device outside the grants", "volume-opt=type=none,volume-opt=o=bind,volume-opt=device=/etc", true},
 		{"source mutation option", "O,upperdir=/etc", true},

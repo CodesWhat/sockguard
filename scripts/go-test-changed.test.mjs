@@ -140,6 +140,19 @@ describe("go-test-changed.sh", () => {
     assert.equal(result.stdout, "");
   });
 
+  it("ignores files under a nested module", () => {
+    write("app/nested/go.mod", "module example.test/app/nested\n\ngo 1.21\n");
+    write("app/nested/deep/n.go", "package deep\n\nfunc F() int { return 1 }\n");
+    const base = git(dir, "rev-parse", "HEAD");
+    commit("nested module");
+    const list = run(["--list"], { SOCKGUARD_PREPUSH_BASE: base });
+    assert.equal(list.status, 0, list.stderr);
+    assert.equal(list.stdout, "");
+    const result = run([], { SOCKGUARD_PREPUSH_BASE: base });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /no Go package changes/);
+  });
+
   it("compiles every package when go.mod changes", () => {
     write("go.mod", "module example.test\n\ngo 1.21\n\n// bumped\n");
     const base = git(dir, "rev-parse", "HEAD");

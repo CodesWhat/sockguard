@@ -86,3 +86,34 @@ func PolicyChanges(active, candidate *Config) []PolicyChange {
 	slices.SortFunc(changes, func(a, b PolicyChange) int { return strings.Compare(a.Path, b.Path) })
 	return changes
 }
+
+// AdminProjection returns the view of cfg that admin-visible comparisons use:
+// the change summary, the restart-required indicator and the policy version
+// digest.
+//
+// Those outputs are readable by whatever peer the admin listener admits, and
+// each one is a function of the whole config. A field whose value is a secret
+// would then act as an equality oracle: a candidate submitted to the diff
+// endpoint reports no change exactly when its value matches the running one,
+// and the digest lets the same guess be checked offline. So the secret values
+// are replaced with a fixed placeholder before anything is compared or hashed.
+// Names are kept, so adding or removing an entry still shows as a change; a
+// changed value does not.
+//
+// Today that is the OTLP exporter headers, whose values are credentials. The
+// input is not modified. Internal reload keeps comparing the full config, since
+// a changed credential there must still be rejected as needing a restart.
+func AdminProjection(cfg *Config) *Config {
+	if cfg == nil {
+		return nil
+	}
+	projected := *cfg
+	if cfg.OTLP.Headers != nil {
+		headers := make(map[string]string, len(cfg.OTLP.Headers))
+		for name := range cfg.OTLP.Headers {
+			headers[name] = "<redacted>"
+		}
+		projected.OTLP.Headers = headers
+	}
+	return &projected
+}

@@ -567,6 +567,7 @@ func TestMiddlewareLibpodListInjectsOwnerFilter(t *testing.T) {
 			handler := middlewareWithDeps(testLogger(), opts, fakeInspector{}.inspectResource, fakeInspector{}.inspectExec)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				gotQuery = r.URL.Query().Get("filters")
 				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`[]`))
 			}))
 
 			req := httptest.NewRequest(http.MethodGet, path, nil)

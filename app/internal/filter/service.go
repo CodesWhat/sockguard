@@ -40,7 +40,12 @@ type ServiceOptions struct {
 	// swarm task containers, enforced against ContainerSpec.User,
 	// ContainerSpec.Privileges.NoNewPrivileges, ContainerSpec.ReadOnly, and
 	// ContainerSpec.CapabilityDrop respectively.
-	RequireNonRootUser         bool
+	RequireNonRootUser bool
+	// RequireNumericUser, under RequireNonRootUser, accepts only a numeric
+	// uid[:gid] User and denies a name: the engine resolves a name through the
+	// image's passwd file, which Sockguard can't read, so a non-root-looking
+	// name may still be UID 0. Default false keeps names accepted.
+	RequireNumericUser         bool
 	RequireNoNewPrivileges     bool
 	RequireReadonlyRootfs      bool
 	RequireDropAllCapabilities bool
@@ -107,6 +112,7 @@ type servicePolicy struct {
 	allowedCapabilities         []string
 	allowSysctls                bool
 	requireNonRootUser          bool
+	requireNumericUser          bool
 	requireNoNewPrivileges      bool
 	requireReadonlyRootfs       bool
 	requireDropAllCapabilities  bool
@@ -261,6 +267,7 @@ func newServicePolicy(opts ServiceOptions) servicePolicy {
 		allowedCapabilities:        normalizeCapabilityList(opts.AllowedCapabilities),
 		allowSysctls:               opts.AllowSysctls,
 		requireNonRootUser:         opts.RequireNonRootUser,
+		requireNumericUser:         opts.RequireNumericUser,
 		requireNoNewPrivileges:     opts.RequireNoNewPrivileges,
 		requireReadonlyRootfs:      opts.RequireReadonlyRootfs,
 		requireDropAllCapabilities: opts.RequireDropAllCapabilities,
@@ -354,6 +361,9 @@ func (p servicePolicy) denyHardeningReason(spec serviceContainerSpec) string {
 	}
 	if p.requireNonRootUser && !isNonRootUser(spec.User) {
 		return "service denied: non-root user is required (set ContainerSpec.User to a non-zero UID or non-root username)"
+	}
+	if p.requireNonRootUser && p.requireNumericUser && !IsNumericUserSpec(spec.User) {
+		return "service denied: ContainerSpec.User must be a numeric uid[:gid] when require_numeric_user is set"
 	}
 	if p.requireReadonlyRootfs && !spec.ReadOnly {
 		return "service denied: read-only root filesystem is required (set ContainerSpec.ReadOnly to true)"
@@ -501,39 +511,7 @@ func (p servicePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedP
 		}
 	}
 
-	if reason := p.denyMountReason(req.TaskTemplate.ContainerSpec.Mounts); reason != "" {
-		return reason, nil
-	}
-
-	if denyReason := p.denyImageMountReason(req.TaskTemplate.ContainerSpec.Mounts); denyReason != "" {
-		return denyReason, nil
-	}
-
-	if logDriver := req.TaskTemplate.LogDriver; logDriver != nil {
-		if denyReason := p.logDrivers.denyMapReason("service", logDriver.Name, logDriver.Options); denyReason != "" {
-			return denyReason, nil
-		}
-	}
-
-	// Identity/privilege rails: ContainerSpec carries swarm equivalents of the
-	// container-create hardening knobs (User, Privileges.NoNewPrivileges,
-	// ReadOnly, CapabilityDrop). Enforce them so service create/update is not a
-	// bypass of require_non_root_user and friends.
-	if denyReason := p.denyHardeningReason(req.TaskTemplate.ContainerSpec); denyReason != "" {
-		return denyReason, nil
-	}
-
-	// Swarm task containers can grant Linux capabilities and set sysctls via
-	// ContainerSpec, exactly like /containers/create — enforce the same rails so
-	// service create/update is not a bypass of the container-create policy.
-	if denyReason := capabilityAddDenyReason(req.TaskTemplate.ContainerSpec.CapabilityAdd, p.allowAllCapabilities, p.allowedCapabilities, "service"); denyReason != "" {
-		return denyReason, nil
-	}
-	if !p.allowSysctls && len(req.TaskTemplate.ContainerSpec.Sysctls) > 0 {
-		return "service denied: setting sysctls is not allowed", nil
-	}
-
-	if denyReason := p.imagePolicy.denyReasonForReference(strings.TrimSpace(req.TaskTemplate.ContainerSpec.Image), "service"); denyReason != "" {
+	if denyReason := p.denyContainerSpecReason(req.TaskTemplate.ContainerSpec, req.TaskTemplate.LogDriver); denyReason != "" {
 		return denyReason, nil
 	}
 
@@ -576,6 +554,49 @@ func (p servicePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedP
 	}
 
 	return "", nil
+}
+
+// denyContainerSpecReason applies every workload rule that reads only a
+// ContainerSpec and its log driver: mounts, image mounts, log driver, the
+// hardening rails, capabilities, sysctls and the registry gate. Service
+// create and update judge the submitted spec with it, and a stored rollback
+// judges the spec the daemon would re-apply with the same call, so the two
+// can't drift apart. Host-network targets, the image allowlist and image trust
+// need request or daemon state and stay with their callers.
+func (p servicePolicy) denyContainerSpecReason(spec serviceContainerSpec, logDriver *serviceLogDriver) string {
+	if reason := p.denyMountReason(spec.Mounts); reason != "" {
+		return reason
+	}
+
+	if denyReason := p.denyImageMountReason(spec.Mounts); denyReason != "" {
+		return denyReason
+	}
+
+	if logDriver != nil {
+		if denyReason := p.logDrivers.denyMapReason("service", logDriver.Name, logDriver.Options); denyReason != "" {
+			return denyReason
+		}
+	}
+
+	// Identity/privilege rails: ContainerSpec carries swarm equivalents of the
+	// container-create hardening knobs (User, Privileges.NoNewPrivileges,
+	// ReadOnly, CapabilityDrop). Enforce them so service create/update is not a
+	// bypass of require_non_root_user and friends.
+	if denyReason := p.denyHardeningReason(spec); denyReason != "" {
+		return denyReason
+	}
+
+	// Swarm task containers can grant Linux capabilities and set sysctls via
+	// ContainerSpec, exactly like /containers/create — enforce the same rails so
+	// service create/update is not a bypass of the container-create policy.
+	if denyReason := capabilityAddDenyReason(spec.CapabilityAdd, p.allowAllCapabilities, p.allowedCapabilities, "service"); denyReason != "" {
+		return denyReason
+	}
+	if !p.allowSysctls && len(spec.Sysctls) > 0 {
+		return "service denied: setting sysctls is not allowed"
+	}
+
+	return p.imagePolicy.denyReasonForReference(strings.TrimSpace(spec.Image), "service")
 }
 
 func (p servicePolicy) denyMountReason(mounts []serviceMount) string {

@@ -456,6 +456,10 @@ func TestFullProxyChainHijackDenied(t *testing.T) {
 	}
 }
 
+// chainVisibleContainerID is the immutable ID the full-chain fake daemon reports
+// for the container named "visible". The proxied read is bound to it.
+const chainVisibleContainerID = "8888888888888888888888888888888888888888888888888888888888888888"
+
 func TestBuildServeHandlerExercisesClientACLVisibilityFilterAndResponseFilter(t *testing.T) {
 	socketPath := shortSocketPath(t, "chain-full")
 	_ = os.Remove(socketPath)
@@ -472,11 +476,13 @@ func TestBuildServeHandlerExercisesClientACLVisibilityFilterAndResponseFilter(t 
 		case "/containers/visible/json":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{
+				"Id":"`+chainVisibleContainerID+`",
 				"Config":{"Labels":{"com.sockguard.client":"watchtower"}}
 			}`)
-		case "/v1.45/containers/visible/json":
+		case "/v1.45/containers/" + chainVisibleContainerID + "/json":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{
+				"Id":"`+chainVisibleContainerID+`",
 				"Config":{
 					"Env":["SECRET=value"],
 					"Labels":{"com.sockguard.client":"watchtower"}
@@ -591,7 +597,7 @@ func TestBuildServeHandlerExercisesClientACLVisibilityFilterAndResponseFilter(t 
 	}
 
 	mu.Lock()
-	gotVersioned := upstreamHits["/v1.45/containers/visible/json"]
+	gotVersioned := upstreamHits["/v1.45/containers/"+chainVisibleContainerID+"/json"]
 	gotInspect := upstreamHits["/containers/visible/json"]
 	mu.Unlock()
 	if gotInspect != 1 {
@@ -625,7 +631,7 @@ func TestBuildServeHandlerExercisesOwnershipForNodesAndSwarm(t *testing.T) {
 			_, _ = io.WriteString(w, `{"ID":"node-owned","Spec":{"Labels":{"com.sockguard.owner":"job-123"}}}`)
 		case "/nodes/node-claim":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"Spec":{"Labels":{}}}`)
+			_, _ = io.WriteString(w, `{"Version":{"Index":42},"Spec":{"Labels":{}}}`)
 		case "/v1.45/nodes/node-claim/update":
 			w.Header().Set("Content-Type", "application/json")
 			if err := json.NewDecoder(r.Body).Decode(&gotNodeUpdateBody); err != nil {
@@ -743,8 +749,8 @@ func TestBuildServeHandlerExercisesOwnershipForNodesAndSwarm(t *testing.T) {
 	if gotNodeInspect != 1 || gotVersionedNodeInspect != 1 {
 		t.Fatalf("node inspect hits = (%d inspect, %d proxied), want 1/1", gotNodeInspect, gotVersionedNodeInspect)
 	}
-	if gotNodeClaimInspect != 1 || gotNodeClaimUpdate != 1 {
-		t.Fatalf("node claim hits = (%d inspect, %d proxied), want 1/1", gotNodeClaimInspect, gotNodeClaimUpdate)
+	if gotNodeClaimInspect != 2 || gotNodeClaimUpdate != 1 {
+		t.Fatalf("node claim hits = (%d inspect, %d proxied), want 2/1 (ownership claim plus label replacement check)", gotNodeClaimInspect, gotNodeClaimUpdate)
 	}
 	if gotSwarmInspect != 1 || gotSwarmUpdate != 1 {
 		t.Fatalf("swarm hits = (%d inspect, %d proxied), want 1/1", gotSwarmInspect, gotSwarmUpdate)

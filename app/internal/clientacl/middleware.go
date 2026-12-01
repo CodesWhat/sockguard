@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/certmatch"
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerclient"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/inbound"
@@ -48,7 +50,28 @@ type Options struct {
 	// audit). Profiles absent from the map are treated as enforce. Set by
 	// the serve wiring from cfg.Clients.Profiles[*].Mode.
 	ProfileModes map[string]string
+	// Stage selects which half of client ACL the middleware runs. The zero
+	// value runs both in one layer.
+	Stage Stage
 }
+
+// Stage names a half of client ACL. Identity selection (allowed CIDRs and
+// profile selectors) reads only the connection and never leaves the process.
+// Label evaluation resolves the caller's container through the Docker daemon.
+// Splitting them lets a deployment place its rate and concurrency limits
+// between the two, so a client that has exhausted its quota is refused before
+// it can cause another daemon lookup.
+type Stage int
+
+const (
+	// StageAll runs identity selection and then label evaluation.
+	StageAll Stage = iota
+	// StageIdentity runs allowed-CIDR admission and profile selection only.
+	StageIdentity
+	// StageLabels runs container-label evaluation only. It expects an
+	// identity stage to have stamped the request's profile and rollout mode.
+	StageLabels
+)
 
 // ContainerLabelOptions configures opt-in ACLs loaded from the caller
 // container's labels after resolving the client by source IP.
@@ -240,14 +263,21 @@ type connectionIdentity struct {
 // Middleware applies client CIDR admission checks and optional per-client
 // label ACLs resolved from the caller container's source IP.
 func Middleware(upstreamSocket string, logger *slog.Logger, opts Options) func(http.Handler) http.Handler {
-	return middlewareWithDeps(logger, opts, newACLResolveClient(upstreamSocket, resolvedLabelPrefix(opts)))
+	client := dockerclient.New(upstreamSocket)
+	return middlewareWithImageInspector(logger, opts, newACLResolveClientForClient(client, resolvedLabelPrefix(opts)), upstreamResolver{client: client}.imageLabels)
 }
 
 // MiddlewareWithRoundTripper is Middleware over the shared upstream RoundTripper
 // (typically an *upstream.Resolver) so container-label ACL resolution follows
 // the same active endpoint as the proxied request under failover.
 func MiddlewareWithRoundTripper(rt http.RoundTripper, logger *slog.Logger, opts Options) func(http.Handler) http.Handler {
-	return middlewareWithDeps(logger, opts, newACLResolveClientForClient(dockerclient.NewWithRoundTripper(rt), resolvedLabelPrefix(opts)))
+	if opts.Stage == StageIdentity {
+		// Identity selection never resolves a container, so it needs neither a
+		// daemon client nor a lookup cache.
+		return middlewareWithDeps(logger, opts, nil)
+	}
+	client := dockerclient.NewWithRoundTripper(rt)
+	return middlewareWithImageInspector(logger, opts, newACLResolveClientForClient(client, resolvedLabelPrefix(opts)), upstreamResolver{client: client}.imageLabels)
 }
 
 // resolvedLabelPrefix replicates the label-prefix resolution from
@@ -264,6 +294,13 @@ func resolvedLabelPrefix(opts Options) string {
 }
 
 func middlewareWithDeps(logger *slog.Logger, opts Options, resolveClient func(context.Context, netip.Addr) (resolvedClient, bool, error)) func(http.Handler) http.Handler {
+	return middlewareWithImageInspector(logger, opts, resolveClient, nil)
+}
+
+// middlewareWithImageInspector is middlewareWithDeps plus the upstream image
+// inspect the delegation check needs. A nil inspector makes a container create
+// from a label-restricted caller fail closed.
+func middlewareWithImageInspector(logger *slog.Logger, opts Options, resolveClient func(context.Context, netip.Addr) (resolvedClient, bool, error), inspectImage imageLabelInspector) func(http.Handler) http.Handler {
 	compiled, err := compileOptions(opts)
 	if err != nil {
 		logger.Error("invalid client ACL config", "error", err)
@@ -275,23 +312,29 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, resolveClient func(co
 		}
 	}
 
-	if len(compiled.allowedCIDRs) == 0 && !compiled.labelsOn && !compiled.hasProfileSelection() {
+	runIdentity := opts.Stage != StageLabels
+	runLabels := opts.Stage != StageIdentity && compiled.labelsOn
+	identityNeeded := runIdentity && (len(compiled.allowedCIDRs) > 0 || compiled.hasProfileSelection())
+	if !identityNeeded && !runLabels {
 		return func(next http.Handler) http.Handler { return next }
 	}
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			clientIP, ipOK := remoteIP(r.RemoteAddr)
-			if !enforceAllowedCIDRs(compiled, clientIP, ipOK, w, r) {
-				return
+			if runIdentity {
+				if !enforceAllowedCIDRs(compiled, clientIP, ipOK, w, r) {
+					return
+				}
+
+				var ok bool
+				r, ok = applyProfileSelection(compiled, logger, w, r, clientIP, ipOK)
+				if !ok {
+					return
+				}
 			}
 
-			r, ok := applyProfileSelection(compiled, logger, w, r, clientIP, ipOK)
-			if !ok {
-				return
-			}
-
-			if !compiled.labelsOn || !ipOK {
+			if !runLabels || !ipOK {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -304,6 +347,7 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, resolveClient func(co
 				w:             w,
 				r:             r,
 				clientIP:      clientIP,
+				inspectImage:  inspectImage,
 			})
 		})
 	}
@@ -357,6 +401,7 @@ type labelACLRequest struct {
 	w             http.ResponseWriter
 	r             *http.Request
 	clientIP      netip.Addr
+	inspectImage  imageLabelInspector
 }
 
 // evaluateLabelACL resolves the client's container labels (when enabled),
@@ -401,7 +446,24 @@ func evaluateLabelACL(req labelACLRequest) {
 
 	action, _, _ := filter.Evaluate(rules, r)
 	if action == filter.ActionAllow {
-		next.ServeHTTP(w, r)
+		// The request is inside the caller's own grants. A create or update
+		// that carries ACL labels must not widen them for the new workload.
+		message, inspectErr := delegationDenial(w, r, client.Labels, compiled.labelPrefix, req.inspectImage)
+		if message == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if inspectErr != nil {
+			logger.WarnContext(r.Context(), "client label ACL delegation check could not inspect the request body",
+				"error", inspectErr, "client_ip", clientIP.String(), "client_container", clientName(client))
+		}
+		if logging.MetaForRequest(w, r).AllowsPassThrough() {
+			logging.SetWouldDenyWithCode(w, r, reasonCodeClientLabelACLDelegationDenied, message, filter.NormalizePath)
+			next.ServeHTTP(w, r)
+			return
+		}
+		logging.SetDeniedWithCode(w, r, reasonCodeClientLabelACLDelegationDenied, message, filter.NormalizePath)
+		_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: message})
 		return
 	}
 
@@ -424,10 +486,6 @@ func resolveLabelACLRules(client resolvedClient, labelPrefix string) ([]*filter.
 		return client.labelACLRules, client.hasLabelACLRules, client.labelACLErr
 	}
 	return compileContainerLabelRules(client.Labels, labelPrefix)
-}
-
-func newACLResolveClient(upstreamSocket, labelPrefix string) func(context.Context, netip.Addr) (resolvedClient, bool, error) {
-	return newACLResolveClientForClient(dockerclient.New(upstreamSocket), labelPrefix)
 }
 
 func newACLResolveClientForClient(client *http.Client, labelPrefix string) func(context.Context, netip.Addr) (resolvedClient, bool, error) {
@@ -995,37 +1053,12 @@ func compileContainerLabelRulesWith(
 		}
 		hasACLLabels = true
 
-		method, ok := labelMethod(key, labelPrefix)
-		if !ok {
-			return nil, true, fmt.Errorf("unsupported client ACL label %q", key)
-		}
-
-		value := labels[key]
-		patterns := splitLabelPatterns(value)
-		if len(patterns) == 0 {
-			return nil, true, fmt.Errorf("empty client ACL label %q", key)
+		method, patterns, err := parseLabelGrant(key, labels[key], labelPrefix)
+		if err != nil {
+			return nil, true, err
 		}
 
 		for _, pattern := range patterns {
-			// A label path has to be rooted for the same reason a configured
-			// match.path does, plus one more: labels never pass through
-			// config.Validate, so this is the only place the shape is checked.
-			// It matters most for the deep wildcards. A rootless single-star
-			// pattern like "containers/*" now simply matches nothing, but "**"
-			// compiles to "^(?s:.*)$" and "*/**" to "^[^/]*(/(?s:.*))?$", both
-			// of which match straight across the leading slash. A label reading
-			// `com.sockguard.allow.get=**` would therefore grant every GET the
-			// global policy allows instead of the one relative path its author
-			// appears to have written, which defeats the per-client boundary
-			// the label exists to draw. Refusing is fail-closed: the caller
-			// logs this and answers 502 without reaching the proxy, exactly as
-			// it does for a pattern that fails to compile.
-			if !strings.HasPrefix(pattern, "/") {
-				return nil, true, fmt.Errorf(
-					"client ACL label %q path %q must start with '/': sockguard matches labels against the rooted request path, so write it as %q",
-					key, pattern, "/"+pattern)
-			}
-
 			rule, err := compileRule(filter.Rule{
 				Methods: []string{method},
 				Pattern: pattern,
@@ -1041,6 +1074,44 @@ func compileContainerLabelRulesWith(
 	}
 
 	return rules, hasACLLabels, nil
+}
+
+// parseLabelGrant validates one ACL label and returns the HTTP method its key
+// names and the glob patterns its value lists. It is the single definition of
+// a well-formed grant: the rule compiler and the delegation check both go
+// through it, so a label one accepts is a label the other accepts.
+func parseLabelGrant(key, value, labelPrefix string) (string, []string, error) {
+	method, ok := labelMethod(key, labelPrefix)
+	if !ok {
+		return "", nil, fmt.Errorf("unsupported client ACL label %q", key)
+	}
+
+	patterns := splitLabelPatterns(value)
+	if len(patterns) == 0 {
+		return "", nil, fmt.Errorf("empty client ACL label %q", key)
+	}
+
+	for _, pattern := range patterns {
+		// A label path has to be rooted for the same reason a configured
+		// match.path does, plus one more: labels never pass through
+		// config.Validate, so this is the only place the shape is checked.
+		// It matters most for the deep wildcards. A rootless single-star
+		// pattern like "containers/*" now simply matches nothing, but "**"
+		// compiles to "^(?s:.*)$" and "*/**" to "^[^/]*(/(?s:.*))?$", both
+		// of which match straight across the leading slash. A label reading
+		// `com.sockguard.allow.get=**` would therefore grant every GET the
+		// global policy allows instead of the one relative path its author
+		// appears to have written, which defeats the per-client boundary
+		// the label exists to draw. Refusing is fail-closed: the caller
+		// logs this and answers 502 without reaching the proxy, exactly as
+		// it does for a pattern that fails to compile.
+		if !strings.HasPrefix(pattern, "/") {
+			return "", nil, fmt.Errorf(
+				"client ACL label %q path %q must start with '/': sockguard matches labels against the rooted request path, so write it as %q",
+				key, pattern, "/"+pattern)
+		}
+	}
+	return method, patterns, nil
 }
 
 func labelMethod(key, labelPrefix string) (string, bool) {
@@ -1103,23 +1174,66 @@ func (r upstreamResolver) resolveClient(ctx context.Context, addr netip.Addr) (r
 		return resolvedClient{}, false, err
 	}
 
-	for _, container := range containers {
-		if containerHasIP(container, addr) {
-			// Verify the container is still live before caching. A container that
-			// died between the list call and now may have already released its IP;
-			// caching stale labels would apply the wrong profile to the new owner.
-			if !r.isContainerLive(ctx, container.ID) {
-				return resolvedClient{}, false, fmt.Errorf("container %s no longer live after IP resolution; retry", container.ID)
-			}
-			return resolvedClient{
-				ID:     container.ID,
-				Name:   firstContainerName(container.Names),
-				Labels: container.Labels,
-			}, true, nil
+	// The list spans every network, and two containers can hold the same
+	// address in different ones. Taking the first match would hand this peer
+	// whichever container Docker happened to list first, and with it that
+	// container's label ACL. A peer address that more than one container
+	// claims is only safe to resolve when they all carry the same labels,
+	// since then no choice changes the outcome. Otherwise the lookup fails
+	// closed rather than guessing.
+	var match *listedContainer
+	for i := range containers {
+		container := &containers[i]
+		if !containerHasIP(*container, addr) {
+			continue
+		}
+		if match == nil {
+			match = container
+			continue
+		}
+		if !maps.Equal(match.Labels, container.Labels) {
+			return resolvedClient{}, false, fmt.Errorf("client address %s is held by more than one container with different labels; refusing to pick one", addr)
 		}
 	}
+	if match == nil {
+		return resolvedClient{}, false, nil
+	}
+	// Verify the container is still live before caching. A container that
+	// died between the list call and now may have already released its IP;
+	// caching stale labels would apply the wrong profile to the new owner.
+	if !r.isContainerLive(ctx, match.ID) {
+		return resolvedClient{}, false, fmt.Errorf("container %s no longer live after IP resolution; retry", match.ID)
+	}
+	return resolvedClient{
+		ID:     match.ID,
+		Name:   firstContainerName(match.Names),
+		Labels: match.Labels,
+	}, true, nil
+}
 
-	return resolvedClient{}, false, nil
+// imageLabels performs GET /images/{ref}/json and returns the labels baked
+// into the image, the ones the daemon copies onto a container created from it.
+// Podman answers the same compat route. Every failure is an error, a 404
+// included, so the delegation check treats an unreadable image as a denial.
+func (r upstreamResolver) imageLabels(ctx context.Context, ref string) (map[string]string, error) {
+	path, ok := dockerresource.InspectPath(dockerresource.KindImage, ref)
+	if !ok {
+		return nil, fmt.Errorf("no inspect path for image %q", ref)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build image inspect request: %w", err)
+	}
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		return nil, fmt.Errorf("docker image inspect status %d", resp.StatusCode)
+	}
+	return dockerresource.DecodeLabels(io.LimitReader(resp.Body, filter.ResponseBodyLimit()), dockerresource.KindImage)
 }
 
 // isContainerLive performs a GET /containers/{id}/json and returns true only

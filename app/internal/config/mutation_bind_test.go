@@ -1,6 +1,10 @@
 package config
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
 
 func bindRule(id, from, to string, surfaces ...string) MutationRuleConfig {
 	return MutationRuleConfig{ID: id, Mode: "enforce", Surfaces: surfaces, RemapBindSource: &BindSourceRemapMutationConfig{From: from, To: to}}
@@ -113,5 +117,40 @@ func TestMutationsToFilterOptionsCarriesBindRemap(t *testing.T) {
 	got := opts.Rules[0].RemapBindSource
 	if got == nil || got.From != "/builds" || got.To != "/srv/a" {
 		t.Fatalf("RemapBindSource = %#v", got)
+	}
+}
+
+// An over-limit rule list returns the count diagnostic and nothing else. The
+// rules below overlap pairwise (every bind rule contains the next), so any
+// cross-rule walk would add overlap errors; this validator also runs inside
+// the admin validate and policy-diff endpoints.
+func TestValidateMutationsConfigOverLimitSkipsPerRuleAndPairwiseWork(t *testing.T) {
+	cfg := Defaults()
+	for i := 0; i < maxMutationRules+1; i++ {
+		cfg.Mutations.Rules = append(cfg.Mutations.Rules, bindRule(fmt.Sprintf("bind-%d", i), "/builds", "/builds/shared", "container_create"))
+	}
+	errs := validateMutationsConfig(&cfg)
+	if len(errs) != 1 || !strings.Contains(errs[0], "at most 64 entries, got 65") {
+		t.Fatalf("errs = %v, want only the rule-count diagnostic", errs)
+	}
+
+	cfg.Mutations.Rules = cfg.Mutations.Rules[:maxMutationRules]
+	if errs := validateMutationsConfig(&cfg); !containsSubstring(errs, "overlap") {
+		t.Fatalf("at the limit the overlap checks must still run, got %v", errs)
+	}
+}
+
+func TestValidateMutationsConfigOversizedRuleListsReportOnce(t *testing.T) {
+	surfaces := make([]string, 1000)
+	for i := range surfaces {
+		surfaces[i] = "container_create"
+	}
+	cfg := Defaults()
+	rule := bindRule("many-surfaces", "/builds", "/srv/b")
+	rule.Surfaces = surfaces
+	cfg.Mutations.Rules = []MutationRuleConfig{rule}
+	errs := validateMutationsConfig(&cfg)
+	if len(errs) != 1 || !strings.Contains(errs[0], "surfaces must contain at most 4 entries, got 1000") {
+		t.Fatalf("errs = %v, want one surfaces size diagnostic", errs)
 	}
 }

@@ -148,3 +148,58 @@ func TestCreateLaunchPolicyProfilesAndRollout(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateLaunchPolicyHealthchecks(t *testing.T) {
+	commands := [][]string{{"/app/server"}, {"/app/server", "--config", "/etc/**"}}
+	policy := PolicyConfig{
+		ContainerCreate:       ContainerCreateOptions{AllowedCommands: commands},
+		LibpodContainerCreate: LibpodContainerCreateOptions{AllowedCommands: commands},
+	}
+	unrestricted := PolicyConfig{}
+	for _, tc := range []struct {
+		name   string
+		test   any
+		denied bool
+	}{
+		{"exec form allowlisted", []string{"CMD", "/app/server"}, false},
+		{"exec form glob argument", []string{"CMD", "/app/server", "--config", "/etc/app.yaml"}, false},
+		{"exec form other binary", []string{"CMD", "curl", "-f", "http://localhost"}, true},
+		{"exec form extra argument", []string{"CMD", "/app/server", "evil"}, true},
+		{"exec form without argv", []string{"CMD"}, true},
+		{"shell form", []string{"CMD-SHELL", "/app/server"}, true},
+		{"disabled", []string{"NONE"}, false},
+		{"disabled with argument", []string{"NONE", "id"}, true},
+		{"lowercase disabled", []string{"none"}, true},
+		{"lowercase exec form", []string{"cmd", "/app/server"}, true},
+		{"unknown prefix", []string{"/bin/sh", "-c", "id"}, true},
+		{"empty first element", []string{"", "id"}, true},
+		{"inherited image check", []string{}, false},
+	} {
+		for _, native := range []bool{false, true} {
+			path := "/v1.47/containers/create"
+			bodies := []string{`{"Cmd":["/app/server"],"Healthcheck":{"Test":%s}}`}
+			if native {
+				path = "/v5.8.1/libpod/containers/create"
+				bodies = []string{
+					`{"systemd":"false","command":["/app/server"],"healthconfig":{"Test":%s}}`,
+					`{"systemd":"false","command":["/app/server"],"startupHealthConfig":{"Test":%s,"Successes":1}}`,
+				}
+			}
+			encoded, err := json.Marshal(tc.test)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, template := range bodies {
+				body := strings.Replace(template, "%s", string(encoded), 1)
+				t.Run(path+"/"+tc.name, func(t *testing.T) {
+					assertFilterCreateRoundTrip(t, path, body, policy, tc.denied)
+					// Without a command allowlist the health check is not gated.
+					assertFilterCreateRoundTrip(t, path, body, unrestricted, false)
+				})
+			}
+		}
+	}
+	// A pooled request must not carry one body's health check into the next.
+	assertFilterCreateRoundTrip(t, "/containers/create", `{"Cmd":["/app/server"],"Healthcheck":{"Test":["CMD-SHELL","id"]}}`, policy, true)
+	assertFilterCreateRoundTrip(t, "/containers/create", `{"Cmd":["/app/server"]}`, policy, false)
+}

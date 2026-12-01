@@ -356,10 +356,10 @@ func TestScopedListsDecodeThroughVisibilityAndOwnership(t *testing.T) {
 						w.Header().Set("Content-Type", "application/json")
 						_, _ = w.Write(body)
 					})
-					vis := visibility.MiddlewareWithRoundTripper(unreachable{}, logger, visibility.Options{
+					vis := visibility.MiddlewareWithRoundTripper(labelledDaemon{}, logger, visibility.Options{
 						VisibleResourceLabels: []string{visibleLabelKey + "=true"},
 					})
-					own := ownership.MiddlewareWithRoundTripper(unreachable{}, logger, ownership.Options{
+					own := ownership.MiddlewareWithRoundTripper(labelledDaemon{}, logger, ownership.Options{
 						Owner:    ownerLabelValue,
 						LabelKey: ownerLabelKey,
 					})
@@ -380,9 +380,30 @@ func TestScopedListsDecodeThroughVisibilityAndOwnership(t *testing.T) {
 	}
 }
 
-// unreachable fails any upstream inspect: list reads must not need one.
-type unreachable struct{}
+// labelledDaemon is the mock daemon visibility and ownership look resources up
+// in. A network read narrows its Containers and Services attachments by
+// inspecting each one, so a list that carries them needs a daemon that
+// answers. Every container and service it is asked about carries both the
+// visible label and the proxy's owner label; any other lookup fails, which the
+// filters must turn into a 502 rather than a leak.
+type labelledDaemon struct{}
 
-func (unreachable) RoundTrip(*http.Request) (*http.Response, error) {
-	return nil, fmt.Errorf("unexpected upstream round trip")
+func (labelledDaemon) RoundTrip(req *http.Request) (*http.Response, error) {
+	labels := fmt.Sprintf(`{%q:"true",%q:%q}`, visibleLabelKey, ownerLabelKey, ownerLabelValue)
+	var body string
+	switch {
+	case strings.HasPrefix(req.URL.Path, "/containers/"):
+		body = `{"Config":{"Labels":` + labels + `}}`
+	case strings.HasPrefix(req.URL.Path, "/services/"):
+		body = `{"Spec":{"Labels":` + labels + `}}`
+	default:
+		return nil, fmt.Errorf("unexpected upstream round trip: %s", req.URL.Path)
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Status:     "200 OK",
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+		Request:    req,
+	}, nil
 }

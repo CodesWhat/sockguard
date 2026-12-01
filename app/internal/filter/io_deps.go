@@ -16,6 +16,9 @@ type ioDeps struct {
 	ReadAllLimited  func(reader io.Reader, limit int64) ([]byte, error)
 	DrainReader     func(reader io.Reader) error
 	CloseReadCloser func(closer io.Closer) error
+	// SpoolBudget is the temp-storage budget body spools draw from. Nil means
+	// the process-wide budget.
+	SpoolBudget *spoolBudget
 }
 
 // defaultIODeps returns the production wiring backed by the os and io

@@ -108,8 +108,13 @@ type ContainerCreateOptions struct {
 	AllowedGroupAdd   []string
 	AllowedExtraHosts []string
 
-	RequireNoNewPrivileges     bool
-	RequireNonRootUser         bool
+	RequireNoNewPrivileges bool
+	RequireNonRootUser     bool
+	// RequireNumericUser, under RequireNonRootUser, accepts only a numeric
+	// uid[:gid] User and denies a name: the engine resolves a name through the
+	// image's passwd file, which Sockguard can't read, so a non-root-looking
+	// name may still be UID 0. Default false keeps names accepted.
+	RequireNumericUser         bool
 	RequireReadonlyRootfs      bool
 	RequireDropAllCapabilities bool
 	AllowAllCapabilities       bool
@@ -288,6 +293,7 @@ type containerCreatePolicy struct {
 
 	requireNoNewPrivileges            bool
 	requireNonRootUser                bool
+	requireNumericUser                bool
 	requireReadonlyRootfs             bool
 	requireDropAllCapabilities        bool
 	allowAllCapabilities              bool
@@ -389,6 +395,7 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 		allowedDeviceCgroupRules:          allowedDeviceCgroupRules,
 		requireNoNewPrivileges:            opts.RequireNoNewPrivileges,
 		requireNonRootUser:                opts.RequireNonRootUser,
+		requireNumericUser:                opts.RequireNumericUser,
 		requireReadonlyRootfs:             opts.RequireReadonlyRootfs,
 		requireDropAllCapabilities:        opts.RequireDropAllCapabilities,
 		allowAllCapabilities:              opts.AllowAllCapabilities,
@@ -1244,10 +1251,25 @@ func (w *decodedKeyWalk) check(v any, skipKeyCheck bool) error {
 		}
 		if !skipKeyCheck {
 			keys := make([]string, 0, len(t))
+			// A wide object is checked by hashing, not by comparing pairs:
+			// the sibling count is client-controlled, and the pairwise form
+			// is O(n^2). See caseVariantFoldFanoutLimit.
+			var folded map[string]string
+			if len(t) >= caseVariantFoldFanoutLimit {
+				folded = make(map[string]string, len(t))
+			}
 			for k := range t {
-				for _, prev := range keys {
-					if strings.EqualFold(prev, k) {
+				if folded != nil {
+					canonical := canonicalFoldKey(k)
+					if prev, duplicate := folded[canonical]; duplicate {
 						return duplicateCaseVariantKeysError(prev, k)
+					}
+					folded[canonical] = k
+				} else {
+					for _, prev := range keys {
+						if strings.EqualFold(prev, k) {
+							return duplicateCaseVariantKeysError(prev, k)
+						}
 					}
 				}
 				keys = append(keys, k)
@@ -1443,6 +1465,12 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 
 	if reason := p.launch.denyReason(createReq.Cmd, createReq.Entrypoint, createReq.Env, "container create"); reason != "" {
 		return reason, nil
+	}
+
+	if createReq.Healthcheck != nil {
+		if reason := p.launch.healthcheckDenyReason(createReq.Healthcheck.Test, "container create", "Healthcheck"); reason != "" {
+			return reason, nil
+		}
 	}
 
 	if reason := p.allowedImages.denyReason(createReq.Image, "container create"); reason != "" {
@@ -2180,7 +2208,7 @@ func (p containerCreatePolicy) denyBindSpecReason(bind string) string {
 		// Driver option values can hold ":" (an NFS device is ":/exports/data"),
 		// so this list splits on "," only.
 		driverOptions := strings.Split(parts[2], ",")
-		if reason := denyNamedVolumeDriverOptionsReason(driverOptions, p.allowedBindMounts, "container create"); reason != "" {
+		if reason := denyNamedVolumeDriverOptionsReason(driverOptions, p.allowedBindMounts, p.allowTmpfsPrivilegedOptions, "container create", tmpfsOptionKeyCompat); reason != "" {
 			return reason
 		}
 	}
@@ -2613,6 +2641,9 @@ func (p containerCreatePolicy) denyHardeningReason(req containerCreateRequest) s
 	if p.requireNonRootUser && !isNonRootUser(req.User) {
 		return "container create denied: non-root user is required (set Config.User to a non-zero UID or non-root username)"
 	}
+	if p.requireNonRootUser && p.requireNumericUser && !IsNumericUserSpec(req.User) {
+		return "container create denied: Config.User must be a numeric uid[:gid] when require_numeric_user is set"
+	}
 	if p.requireReadonlyRootfs && !req.HostConfig.ReadonlyRootfs {
 		return "container create denied: read-only root filesystem is required (set HostConfig.ReadonlyRootfs to true)"
 	}
@@ -2837,27 +2868,31 @@ func normalizeContainerCreateDevicePath(value string) (string, bool) {
 	return path.Clean(value), true
 }
 
-// hasNoNewPrivileges returns true when SecurityOpt contains an entry that
-// turns on Docker's no-new-privileges flag. Docker accepts both
-// "no-new-privileges" (treated as true) and "no-new-privileges:true".
+// hasNoNewPrivileges returns true when SecurityOpt turns on Docker's
+// no-new-privileges flag and nothing in the list turns it back off. Docker
+// accepts both "no-new-privileges" (treated as true) and
+// "no-new-privileges:true", and applies the entries in order, so a later
+// "no-new-privileges:false" overrides an earlier affirmative one. Every
+// no-new-privileges entry therefore has to be affirmative: an entry that is
+// false, malformed or otherwise not exactly true makes the effective value
+// unverifiable, and the request is treated as not requiring the flag.
 func hasNoNewPrivileges(securityOpt []string) bool {
+	affirmative := false
 	for _, raw := range securityOpt {
 		entry := strings.TrimSpace(raw)
 		if entry == "" {
 			continue
 		}
 		key, value, hasValue := splitSecurityOptKV(entry)
-		if !strings.EqualFold(key, "no-new-privileges") {
+		if !strings.EqualFold(strings.TrimSpace(key), "no-new-privileges") {
 			continue
 		}
-		if !hasValue {
-			return true
+		if hasValue && !strings.EqualFold(strings.TrimSpace(value), "true") {
+			return false
 		}
-		if strings.EqualFold(strings.TrimSpace(value), "true") {
-			return true
-		}
+		affirmative = true
 	}
-	return false
+	return affirmative
 }
 
 // isNonRootUser returns true when the Config.User value clearly references a
@@ -2881,6 +2916,28 @@ func isNonRootUser(user string) bool {
 		return false
 	}
 	return true
+}
+
+// IsNumericUserSpec reports whether user is a plain numeric uid or uid:gid,
+// each part ASCII digits that fit an unsigned 32-bit id. It is stricter than
+// the root check on purpose and does not trim: a padded " 1000", a signed
+// "+1000", a name, an empty part, or a third ":" field is something the engine
+// may resolve through the image's passwd or group file instead, so none of
+// them count as numeric.
+func IsNumericUserSpec(user string) bool {
+	uid, gid, hasGID := strings.Cut(user, ":")
+	if !isNumericID(uid) {
+		return false
+	}
+	return !hasGID || isNumericID(gid)
+}
+
+func isNumericID(id string) bool {
+	if id == "" || id[0] < '0' || id[0] > '9' {
+		return false
+	}
+	_, err := strconv.ParseUint(id, 10, 32)
+	return err == nil
 }
 
 // isNumericRootUID reports whether userPart is the numeric UID 0. It parses

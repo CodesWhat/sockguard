@@ -86,6 +86,28 @@ func libpodContainerReadIdentifier(normPath string) (string, bool) {
 		"json", "logs", "stats", "top", "changes", "export", "archive", "exists", "healthcheck")
 }
 
+// libpodContainerDataPostIdentifier matches the two Podman POSTs that disclose
+// a container's data rather than change it: /libpod/containers/{name}/checkpoint
+// (?export=1 returns a tar.gz of the process memory and filesystem changes) and
+// /libpod/containers/{name}/mount (returns the rootfs path on the daemon host).
+// Podman routes {name} as a single segment, so the identifier is split on the
+// first "/". The write half of the family stays with ownership.
+func libpodContainerDataPostIdentifier(normPath string) (string, bool) {
+	return suffixedIdentifierAny(normPath, libpodPrefix+"containers/", "checkpoint", "mount")
+}
+
+func isLibpodContainerDataPost(normPath string) bool {
+	_, ok := libpodContainerDataPostIdentifier(normPath)
+	return ok
+}
+
+// isLibpodContainerDataPostSuffix is the allocation-free prefilter the
+// middleware runs on the raw request path before it normalizes it, so ordinary
+// POSTs never pay for the classification.
+func isLibpodContainerDataPostSuffix(path string) bool {
+	return strings.HasSuffix(path, "/checkpoint") || strings.HasSuffix(path, "/mount")
+}
+
 // libpodImageReadIdentifier matches every GET libpod image read endpoint that
 // discloses or exfiltrates image data — inspect (/json), history, layer tree,
 // filesystem changes, single-image export (/get), and the /exists existence

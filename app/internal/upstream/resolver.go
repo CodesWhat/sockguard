@@ -19,6 +19,14 @@ import (
 // endpoints. Config validation prevents this in practice.
 var ErrNoEndpoints = errors.New("upstream: no endpoints configured")
 
+// ErrPathEscapesPrefix is returned for a request that carries a ".." path
+// segment through an endpoint with a configured base path. Policy matches the
+// path after path.Clean, which drops a ".." at the API root. The upstream path
+// is the prefix joined to the uncleaned original, and a gateway that cleans
+// that combination resolves the same ".." against the prefix instead, landing
+// on a route outside it. It is request-scoped: it never demotes an endpoint.
+var ErrPathEscapesPrefix = errors.New("upstream: request path would leave the configured endpoint prefix")
+
 // Dialer is the connect-only seam used by liveness checks. *Resolver implements
 // it without applying an HTTP base path because these probes exchange no HTTP.
 type Dialer interface {
@@ -281,6 +289,9 @@ type endpointRoundTripper struct {
 }
 
 func (rt endpointRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if err := rt.state.ep.confineToBasePath(req); err != nil {
+		return nil, err
+	}
 	return rt.state.transportFor(req).RoundTrip(rt.state.ep.requestWithBasePath(req))
 }
 
@@ -349,6 +360,9 @@ func (r *Resolver) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := s.ep.confineToBasePath(req); err != nil {
+		return nil, err
+	}
 	resp, err := s.transportFor(req).RoundTrip(s.ep.requestWithBasePath(req))
 	if err != nil && !isRequestScopedError(err) {
 		r.demote(s)
@@ -381,6 +395,9 @@ func (r *Resolver) DialRequest(ctx context.Context, req *http.Request) (net.Conn
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := s.ep.confineToBasePath(req); err != nil {
+		return nil, nil, err
+	}
 	upstreamReq := s.ep.requestWithBasePath(req)
 	conn, err := s.ep.dial(ctx)
 	if err != nil {
@@ -390,6 +407,22 @@ func (r *Resolver) DialRequest(ctx context.Context, req *http.Request) (net.Conn
 		return nil, nil, err
 	}
 	return conn, upstreamReq, nil
+}
+
+// confineToBasePath refuses a request whose path contains a ".." segment when
+// the endpoint has a base path. The decoded path is checked, so an encoded
+// "%2e%2e" is caught too, and a Docker API client never has a reason to send
+// one. Endpoints without a prefix are unaffected: there is nothing to leave.
+func (e Endpoint) confineToBasePath(req *http.Request) error {
+	if req == nil || req.URL == nil || (e.BasePath == "" && e.RawBasePath == "") {
+		return nil
+	}
+	for segment := range strings.SplitSeq(req.URL.Path, "/") {
+		if segment == ".." {
+			return ErrPathEscapesPrefix
+		}
+	}
+	return nil
 }
 
 func (e Endpoint) requestWithBasePath(req *http.Request) *http.Request {

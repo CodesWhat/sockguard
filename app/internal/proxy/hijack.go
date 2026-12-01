@@ -217,6 +217,12 @@ func upgradeHijackConnectionDialer(w http.ResponseWriter, r *http.Request, diale
 	upstreamConn, upstreamReq, err := dialer.DialRequest(ctx, upstreamReq)
 	if err != nil {
 		logger.Error("hijack: upstream dial failed", "error", logging.SafeString(err.Error()), "path", logging.SafeString(reqPath))
+		if errors.Is(err, upstream.ErrPathEscapesPrefix) {
+			if encErr := httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: "request path is not valid for this upstream"}); encErr != nil {
+				logger.Warn("hijack: failed to encode error response", "error", logging.SafeString(encErr.Error()), "path", logging.SafeString(reqPath))
+			}
+			return nil, false
+		}
 		writeHijackBadGateway(w, logger, reqPath, "upstream Docker socket unreachable")
 		return nil, false
 	}

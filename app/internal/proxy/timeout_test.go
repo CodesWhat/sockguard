@@ -279,6 +279,34 @@ func TestWithRequestTimeout_SkipsDeadlineForLongLivedRequest(t *testing.T) {
 	}
 }
 
+func TestWithRequestTimeout_SlashBearingContainerAliasMatchesPlainName(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		method string
+		target string
+	}{
+		{http.MethodGet, "/containers/link/abc/logs?follow=1"},
+		{http.MethodGet, "/containers/link/abc/stats"},
+		{http.MethodGet, "/containers/link/abc/export"},
+		{http.MethodGet, "/containers/link/abc/archive?path=/x"},
+		{http.MethodPut, "/containers/link/abc/archive?path=/x"},
+		{http.MethodPost, "/containers/link/abc/wait"},
+	} {
+		t.Run(tc.method+" "+tc.target, func(t *testing.T) {
+			t.Parallel()
+			hasDeadline := true
+			next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				_, hasDeadline = r.Context().Deadline()
+			})
+			WithRequestTimeoutForFlavor(next, 50*time.Millisecond, false).
+				ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(tc.method, tc.target, nil))
+			if hasDeadline {
+				t.Fatalf("%s %s got a context deadline, want the same exemption as a single-segment name", tc.method, tc.target)
+			}
+		})
+	}
+}
+
 func TestWithRequestTimeout_DisabledLeavesRequestUnbounded(t *testing.T) {
 	t.Parallel()
 	hasDeadline := true

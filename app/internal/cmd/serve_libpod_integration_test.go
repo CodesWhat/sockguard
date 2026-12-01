@@ -45,7 +45,7 @@ func TestLibpodContainerUpdateSideLookupUsesMutualTLSAndBasePath(t *testing.T) {
 		}
 		inspectCalls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"HostConfig":{"Memory":0}}`)
+		_, _ = io.WriteString(w, `{"Id":"9999999999999999999999999999999999999999999999999999999999999999","HostConfig":{"Memory":0}}`)
 	}))
 	srv.TLS = &tls.Config{
 		Certificates: []tls.Certificate{serverCert},
