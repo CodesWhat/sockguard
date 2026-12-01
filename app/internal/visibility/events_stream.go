@@ -2,6 +2,7 @@ package visibility
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -107,7 +108,7 @@ func (p *compiledPolicy) eventVisible(ev *streamEvent) bool {
 	case "image":
 		return p.imageEventVisible(ev)
 	case "network":
-		return p.networkNameVisible(firstNonEmpty(ev.attr("name"), ev.Name))
+		return p.networkNameVisible(cmp.Or(ev.attr("name"), ev.Name))
 	default:
 		return true
 	}
@@ -120,13 +121,13 @@ func (p *compiledPolicy) containerEventVisible(ev *streamEvent) bool {
 		return false
 	}
 	if len(p.namePatterns) > 0 {
-		name := strings.TrimPrefix(firstNonEmpty(ev.attr("name"), ev.Name), "/")
+		name := strings.TrimPrefix(cmp.Or(ev.attr("name"), ev.Name), "/")
 		if name == "" || !matchesAnyPattern(name, p.namePatterns) {
 			return false
 		}
 	}
 	if len(p.imagePatterns) > 0 {
-		image := firstNonEmpty(ev.attr("image"), ev.Image)
+		image := cmp.Or(ev.attr("image"), ev.Image)
 		if image == "" || !matchesAnyPattern(image, p.imagePatterns) {
 			return false
 		}
@@ -138,7 +139,7 @@ func (p *compiledPolicy) imageEventVisible(ev *streamEvent) bool {
 	if !p.hasNameOrImagePatterns() {
 		return true
 	}
-	ref := firstNonEmpty(ev.attr("name"), ev.Name, ev.Actor.ID)
+	ref := cmp.Or(ev.attr("name"), ev.Name, ev.Actor.ID)
 	if ref == "" {
 		return false
 	}
@@ -149,15 +150,6 @@ func (p *compiledPolicy) imageEventVisible(ev *streamEvent) bool {
 		return false
 	}
 	return true
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 // decodeStreamEvent parses one record. Anything that is not a single JSON
