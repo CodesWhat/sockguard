@@ -122,6 +122,10 @@ type Options struct {
 	// PodmanConjunctiveVolumeFilters is true only when all upstream endpoints
 	// positively report a released Podman version with AND across volume filter keys.
 	PodmanConjunctiveVolumeFilters bool
+	// BodyReadTimeout bounds how long this layer waits on the client for a
+	// request body it has to read before forwarding. Zero uses
+	// defaultBodyReadTimeout, which mirrors the filter's inspection deadline.
+	BodyReadTimeout time.Duration
 }
 
 // Policy defines per-profile visibility overrides.
@@ -278,7 +282,7 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, deps visibilityDeps) 
 				if r.Method == http.MethodPost && hasSelectors {
 					createPath := normalizedPathForRequest(w, r)
 					if kind, ok := createPreflightKind(createPath); ok {
-						handleVisibilityCreatePreflight(logger, next, w, r, deps, &effectivePolicy, createPath, kind)
+						handleVisibilityCreatePreflight(logger, next, w, r, deps, &effectivePolicy, createPath, kind, opts.BodyReadTimeout)
 						return
 					}
 				}

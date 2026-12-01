@@ -128,6 +128,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed: BuildKit gRPC frame buffers grow with bytes actually received instead of the length the client declares.
 - Fixed: access and audit log entries are now written for responses that are interrupted mid-copy, with response_interrupted set.
 - Fixed: owner-label mutation now bounds how long it waits for the request body, answering 408 owner_request_body_timeout.
+- Fixed: the visibility create preflight (volume and Podman network create) now reads the request body under a read deadline and answers a stalled body with 408 (`visibility_create_body_timeout`). In warn and audit rollout an over-1 MiB body is forwarded intact with would-deny recorded; enforce still answers 400.
 - Fixed: container-label ACL daemon lookups now run after the rate and concurrency limiters, so a throttled client no longer triggers a lookup per request. /health, /ready and /metrics are now answered ahead of the label check.
 - Changed: _anonymous is reserved and can no longer be used as a client profile name.
 - Fixed: request body temp-file spooling shares one process-wide storage budget.
