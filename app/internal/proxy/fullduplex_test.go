@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -51,6 +52,8 @@ func fullDuplexDaemon(t *testing.T, label string) string {
 // first 64 KiB goes out, then the client waits for the response headers before
 // sending the rest, which is what a full-duplex daemon makes possible and a
 // half-duplex proxy breaks.
+var errNoEarlyHeaders = errors.New("no response headers within 3s while the upload was still open")
+
 func streamFullDuplexUpload(t *testing.T, handler http.Handler) (count int, sum string, err error) {
 	t.Helper()
 	front := httptest.NewServer(handler)
@@ -86,7 +89,7 @@ func streamFullDuplexUpload(t *testing.T, handler http.Handler) (count int, sum 
 	case res = <-headers:
 	case <-time.After(3 * time.Second):
 		_ = pw.CloseWithError(io.ErrClosedPipe)
-		return 0, "", fmt.Errorf("no response headers within 3s while the upload was still open")
+		return 0, "", errNoEarlyHeaders
 	}
 	if res.err != nil {
 		_ = pw.Close()
@@ -132,8 +135,12 @@ func TestWithFullDuplexLetsDaemonAnswerBeforeUploadEnds(t *testing.T) {
 func TestWithoutFullDuplexBreaksEarlyResponse(t *testing.T) {
 	t.Parallel()
 	rp := NewWithOptions(fullDuplexDaemon(t, "nfd"), testLogger(), Options{})
-	if _, _, err := streamFullDuplexUpload(t, rp); err == nil {
+	_, _, err := streamFullDuplexUpload(t, rp)
+	if err == nil {
 		t.Fatal("upload through the bare proxy succeeded; the half-duplex failure this helper guards against no longer reproduces")
+	}
+	if !errors.Is(err, errNoEarlyHeaders) {
+		t.Fatalf("bare proxy failed for the wrong reason: %v", err)
 	}
 }
 

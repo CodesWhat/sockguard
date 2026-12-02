@@ -47,12 +47,13 @@ func (d fullDuplexBuildDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request)
 // context through the production chain with allow_run_instructions on, the one
 // setting that forwards a build body as a stream instead of spooling it. The
 // daemon answers before it has read the context, and the client holds back the
-// rest of the upload until the response headers arrive. Access logging is on
-// so the logging response wrapper is on the path the full-duplex call has to
-// reach the connection through.
+// rest of the upload until the response headers arrive. Access logging and
+// metrics are on so their response wrappers are on the path the full-duplex
+// call has to reach the connection through.
 func TestServeChainStreamedBuildSurvivesEarlyDaemonResponse(t *testing.T) {
 	addr := newEngineChain(t, "build-fd", fullDuplexBuildDaemon{t: t}, func(cfg *config.Config) {
 		cfg.Log.AccessLog = true
+		cfg.Metrics.Enabled = true
 		cfg.RequestBody.Build.AllowRunInstructions = true
 		cfg.Rules = []config.RuleConfig{
 			{Match: config.MatchConfig{Method: http.MethodPost, Path: "/build"}, Action: "allow"},
