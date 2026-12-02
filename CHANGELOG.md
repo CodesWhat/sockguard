@@ -210,6 +210,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stop `sockguard policy suggest` from emitting wildcard-root rules. A 12 to 64 character hex segment became `*` at any position, so a logged would-deny of `DELETE /aaaaaaaaaaaa/bbbbbbbbbbbb` or `GET /0123456789ab` produced `/*/*` and `/*` allow rules that, copied in, admit every DELETE or GET. An ID is now generalized only after a literal segment, and paths that start with an ID or have consecutive IDs are skipped and counted.
 - Make `sockguard policy suggest` suggest only rule-layer misses. Any `would_deny` record became an allow rule whatever denied it, so a would-deny from body inspection, ownership, visibility or rate limiting, or from a deliberate `action: deny` rule, was offered as "add this allow rule" (pasted above the deny, it overrides it). Only `reason_code: no_matching_allow_rule` is suggested now. The rest are counted in a header comment and the stderr summary, and rules are grouped and annotated by profile.
 
+### Documentation
+
+- Record a consumer conformance status for every bundled preset in the presets docs. Dozzle, Portwing and Portwing with exec are consumer-tested in CI against the live tool (`Quality: Dozzle Conformance`, `Quality: Tri-Tool Conformance`). Every other preset is unit-pinned against the consumer's call surface at a named version and has not been run against the live tool yet, and Autoheal has no conformance test.
+
 ## [3.0.0] - 2026-11-30
 
 v3.0.0 promotes v3.0.0-rc.11 unchanged in behavior. The v3 line removes the insecure endpoint TLS setting and the unverified `DOCKER_TLS` fallback deprecated in v2.1, moves the Go module to `github.com/codeswhat/sockguard/v3`, and carries the compatibility and hardening work from the release candidates, along with the v2.4.5 through v2.4.10 security fixes. The per-candidate notes follow below. The [migration guide](https://getsockguard.com/docs/migration#from-sockguard-v2-to-v3) covers the upgrade from v2.4.

@@ -5,6 +5,36 @@ description: Ready-made sockguard configs for drydock, drydock with self-update,
 
 Sockguard ships with ready-made config presets for common Docker consumers. All presets are bundled in the container image at `/etc/sockguard/`.
 
+## Consumer conformance status
+
+A preset's rules are only as good as the call list they were written from, so each one carries a status for how that list was checked.
+
+- **Consumer-tested** means a CI harness boots the real, published consumer behind the preset on a real Docker engine and asserts that its flows work and that nothing outside the preset's known routes shows up in sockguard's access log.
+- **Unit-pinned** means a Go test (`app/internal/filter/*_preset_conformance_test.go`) fires the consumer's Docker API call surface at the shipped preset and asserts what is admitted and what stays denied. The call list is read from the consumer's source at the version named in the test, so it can drift from newer releases. The consumer itself has not been run against the preset yet.
+
+| Preset | Status | Evidence |
+|---|---|---|
+| `dozzle` | Consumer-tested | `scripts/dozzle-conformance/`, run weekly by `Quality: Dozzle Conformance` against the published Dozzle v11.5.0 image |
+| `dozzle-with-actions`, `dozzle-with-shell` | Unit-pinned | Dozzle v11.5.0. The harness runs the base `dozzle` preset only, so the action and shell paths are not exercised live |
+| `portwing`, `portwing-with-exec` | Consumer-tested | `scripts/tri-tool-conformance/`, run by `Quality: Tri-Tool Conformance` with published sockguard, Portwing and drydock images. It runs the tri-tool bundle's copies of the two presets, which a config test keeps in line with `app/configs/` |
+| `portwing-with-compose`, `portwing-with-build`, `portwing-with-mediated-build` | Unit-pinned | The tri-tool harness does not run these variants. `portwing-with-compose` and `portwing-with-build` are also run through the integration suite against a real dockerd |
+| `drydock`, `drydock-with-selfupdate`, `drydock-with-compose`, `drydock-with-build`, `drydock-with-mediated-build` | Unit-pinned | The tri-tool harness runs drydock only behind Portwing, never against these presets, so no live drydock has been tested on its own socket. The self-update, compose and build variants are also run through the integration suite against a real dockerd, and the mediated build preset against a real `docker buildx` client |
+| `uptime-kuma` | Unit-pinned | Uptime Kuma 2.5.12, not yet tested against a live Uptime Kuma |
+| `beszel` | Unit-pinned | Beszel agent v0.21.2, not yet tested against a live Beszel |
+| `arcane`, `arcane-with-management` | Unit-pinned | Arcane v3.1.1, not yet tested against a live Arcane |
+| `dockge` | Unit-pinned | Dockge 1.5.0 and Docker Compose v5.8.0, not yet tested against a live Dockge |
+| `komodo`, `komodo-with-deploy` | Unit-pinned | Komodo Periphery v2.3.4, not yet tested against a live Komodo |
+| `jenkins` | Unit-pinned | Jenkins Docker plugin `1337.v3ca_fd1b_b_25ef`, not yet tested against a live Jenkins |
+| `woodpecker` | Unit-pinned | Woodpecker v3.21.0, not yet tested against a live Woodpecker |
+| `homarr` | Unit-pinned | Homarr v1.76.2, not yet tested against a live Homarr |
+| `diun`, `watchtower`, `portainer`, `traefik`, `homepage` | Unit-pinned | Not yet tested against a live Diun, Watchtower, Portainer, Traefik or Homepage |
+| `github-actions-runner`, `gitlab-runner`, `cis-docker-benchmark` | Unit-pinned | Run through the integration suite against a real dockerd, not against a live runner or the benchmark scanner |
+| `podman-readonly` | Unit-pinned | Run on both the Docker-compatible and native `/libpod` paths, with no live monitoring consumer |
+| `autoheal` | Not pinned | Compose example only. There is no conformance test yet |
+| `readonly` | Not pinned | Generic read-only policy with no named consumer |
+
+Moving a preset to consumer-tested means adding a harness like the Dozzle one and listing it here in the same change.
+
 ## Drydock (`drydock.yaml`)
 
 Optimized for the [drydock](https://github.com/CodesWhat/drydock) container update manager.
