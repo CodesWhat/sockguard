@@ -111,26 +111,29 @@ func (c auditLogCloser) Close() error {
 }
 
 type auditEvent struct {
-	EventType         string                `json:"event_type"`
-	Timestamp         string                `json:"timestamp"`
-	RequestID         string                `json:"request_id"`
-	ClientRequestID   string                `json:"client_request_id"`
-	TraceID           string                `json:"trace_id"`
-	TraceParentID     string                `json:"trace_parent_id"`
-	TraceSpanID       string                `json:"trace_span_id"`
-	TraceSampled      bool                  `json:"trace_sampled"`
-	Method            string                `json:"method"`
-	RawPath           string                `json:"raw_path"`        // Raw client URL path, for forensic replay.
-	NormalizedPath    string                `json:"normalized_path"` // Canonical policy path, for SIEM correlation.
-	Decision          string                `json:"decision"`
-	ReasonCode        string                `json:"reason_code"`
-	Reason            string                `json:"reason"`
-	MatchedRule       int                   `json:"matched_rule"`
-	SelectedProfile   string                `json:"selected_profile"`
-	RolloutMode       string                `json:"rollout_mode,omitempty"`
-	Status            int                   `json:"status"`
-	ActorRemoteAddr   string                `json:"actor_remote_addr"`
-	ActorSourceIP     string                `json:"actor_source_ip"`
+	EventType       string `json:"event_type"`
+	Timestamp       string `json:"timestamp"`
+	RequestID       string `json:"request_id"`
+	ClientRequestID string `json:"client_request_id"`
+	TraceID         string `json:"trace_id"`
+	TraceParentID   string `json:"trace_parent_id"`
+	TraceSpanID     string `json:"trace_span_id"`
+	TraceSampled    bool   `json:"trace_sampled"`
+	Method          string `json:"method"`
+	RawPath         string `json:"raw_path"`        // Raw client URL path, for forensic replay.
+	NormalizedPath  string `json:"normalized_path"` // Canonical policy path, for SIEM correlation.
+	Decision        string `json:"decision"`
+	ReasonCode      string `json:"reason_code"`
+	Reason          string `json:"reason"`
+	MatchedRule     int    `json:"matched_rule"`
+	SelectedProfile string `json:"selected_profile"`
+	RolloutMode     string `json:"rollout_mode,omitempty"`
+	Status          int    `json:"status"`
+	ActorRemoteAddr string `json:"actor_remote_addr"`
+	ActorSourceIP   string `json:"actor_source_ip"`
+	// ActorCredentialID is the id of the header credential that authenticated
+	// the request, when one did. Public, never the secret.
+	ActorCredentialID string                `json:"actor_credential_id,omitempty"`
 	ActorPeerUID      *uint32               `json:"actor_peer_uid,omitempty"` // Unix peer credentials (auditPeerCredentials); nil on TCP.
 	ActorPeerGID      *uint32               `json:"actor_peer_gid,omitempty"`
 	ActorPeerPID      *int32                `json:"actor_peer_pid,omitempty"`
@@ -334,6 +337,7 @@ func AuditLogMiddleware(logger *AuditLogger, opts AuditOptions) func(http.Handle
 					Status:              meta.EffectiveStatus(rc.status),
 					ActorRemoteAddr:     actorRemoteAddr,
 					ActorSourceIP:       actorSourceIP,
+					ActorCredentialID:   meta.CredentialID,
 					ActorPeerUID:        peerUID,
 					ActorPeerGID:        peerGID,
 					ActorPeerPID:        peerPID,

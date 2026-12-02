@@ -132,5 +132,8 @@ func replayAssignedProfiles(clients config.ClientsConfig) map[string]struct{} {
 	for _, assignment := range clients.SourceIPProfiles {
 		assigned[strings.TrimSpace(assignment.Profile)] = struct{}{}
 	}
+	for _, assignment := range clients.HeaderCredentialProfiles {
+		assigned[strings.TrimSpace(assignment.Profile)] = struct{}{}
+	}
 	return assigned
 }

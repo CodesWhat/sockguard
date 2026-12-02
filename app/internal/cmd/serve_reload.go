@@ -355,6 +355,7 @@ func (c *reloadCoordinator) reload() {
 	warnIfCreateAllowedWithResponseRedaction(newCfg, c.logger)
 	warnIfProfileDisablesRedaction(newCfg, c.logger)
 	warnIfQueryDenyRules(newCfg, c.logger)
+	warnIfHeaderCredentialsExpiring(newCfg, c.logger, time.Now())
 
 	// buildRateLimitMiddleware constructs a brand-new sampler and Limiter
 	// set on every call — there is no carry-over of consumed quota or

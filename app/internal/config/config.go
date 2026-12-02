@@ -245,6 +245,33 @@ type ListenConfig struct {
 	// SocketGID) posture — see validateSocketOwnership.
 	SocketUID *int `mapstructure:"socket_uid"`
 	SocketGID *int `mapstructure:"socket_gid"`
+	// HeaderCredentials sets how this listener treats the
+	// X-Sockguard-Credential header: "optional" (the default, also written
+	// as "") selects a client profile from a presented credential and falls
+	// back to the other selectors when none is presented; "required" denies a
+	// request that presents none and consults no other selector for it.
+	// Meaningful only when clients.header_credential_profiles is set, and
+	// reload-immutable like the rest of the listener.
+	HeaderCredentials string `mapstructure:"header_credentials"`
+}
+
+// Values of ListenConfig.HeaderCredentials.
+const (
+	HeaderCredentialsOptional = "optional"
+	HeaderCredentialsRequired = "required"
+)
+
+// RequiresHeaderCredentials reports whether this listener denies requests that
+// present no header credential.
+func (l ListenConfig) RequiresHeaderCredentials() bool {
+	return l.HeaderCredentials == HeaderCredentialsRequired
+}
+
+// AcceptsHeaderCredentials reports whether a header credential presented on
+// this listener can be honored: a unix socket, or TCP with TLS. A credential is
+// a bearer secret, so plaintext TCP never accepts one, loopback included.
+func (l ListenConfig) AcceptsHeaderCredentials() bool {
+	return l.Socket != "" || l.TLS.Complete()
 }
 
 // ListenerConfig is one entry in Config.Listeners: a named, independently
@@ -1598,7 +1625,12 @@ type ClientsConfig struct {
 	SourceIPProfiles          []ClientSourceIPProfileAssignmentConfig    `mapstructure:"source_ip_profiles"`
 	ClientCertificateProfiles []ClientCertificateProfileAssignmentConfig `mapstructure:"client_certificate_profiles"`
 	UnixPeerProfiles          []ClientUnixPeerProfileAssignmentConfig    `mapstructure:"unix_peer_profiles"`
-	Profiles                  []ClientProfileConfig                      `mapstructure:"profiles"`
+	// HeaderCredentialProfiles maps client credentials, presented in the
+	// X-Sockguard-Credential header, to named client profiles. Only digests are
+	// stored. A presented credential outranks every other selector and is never
+	// ignored: it selects its profile or the request is denied.
+	HeaderCredentialProfiles []ClientHeaderCredentialProfileConfig `mapstructure:"header_credential_profiles"`
+	Profiles                 []ClientProfileConfig                 `mapstructure:"profiles"`
 	// GlobalConcurrency configures a system-wide priority-aware concurrency
 	// gate shared across all profiles. Nil disables it.
 	GlobalConcurrency *GlobalConcurrencyConfig `mapstructure:"global_concurrency"`
@@ -1649,6 +1681,32 @@ type ClientUnixPeerProfileAssignmentConfig struct {
 	GIDs    []uint32 `mapstructure:"gids"`
 	PIDs    []int32  `mapstructure:"pids"`
 }
+
+// ClientHeaderCredentialProfileConfig maps a set of header credentials to a
+// named client profile. Several entries may name the same profile.
+type ClientHeaderCredentialProfileConfig struct {
+	Profile     string                         `mapstructure:"profile"`
+	Credentials []ClientHeaderCredentialConfig `mapstructure:"credentials"`
+}
+
+// ClientHeaderCredentialConfig is one credential: its public id, the SHA-256
+// digest of the whole credential string, and an optional expiry. The digest is
+// not a secret.
+type ClientHeaderCredentialConfig struct {
+	ID string `mapstructure:"id"`
+	// SHA256 is the lowercase hex SHA-256 of the credential string, with an
+	// optional "sha256:" prefix.
+	SHA256 string `mapstructure:"sha256"`
+	// Expires is an optional RFC 3339 time with an offset. Checked on every
+	// request, so an expiry takes effect without a reload.
+	Expires string `mapstructure:"expires"`
+}
+
+// Limits on header credentials, as sanity bounds.
+const (
+	MaxHeaderCredentialsPerEntry = 8
+	MaxHeaderCredentialsTotal    = 4096
+)
 
 // ClientProfileConfig defines a named per-client request policy profile.
 //

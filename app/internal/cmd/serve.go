@@ -213,6 +213,7 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 	warnIfQueryDenyRules(cfg, logger)
 	warnIfPingNotAllowed(cfg, logger)
 	warnIfMainListenerPlaintext(cfg, logger)
+	warnIfHeaderCredentialsExpiring(cfg, logger, time.Now())
 	runtime, err := newServeRuntime(cfg, logger, deps)
 	if err != nil {
 		return fmt.Errorf("upstream: %w", err)
@@ -2205,7 +2206,8 @@ func serveClientACLOptions(cfg *config.Config) clientacl.Options {
 			),
 			UnixPeers: clientUnixPeerProfiles(cfg.Clients.UnixPeerProfiles),
 		},
-		ProfileModes: clientProfileModes(cfg.Clients.Profiles),
+		ProfileModes:      clientProfileModes(cfg.Clients.Profiles),
+		HeaderCredentials: clientHeaderCredentialOptions(cfg),
 	}
 }
 

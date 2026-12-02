@@ -63,7 +63,7 @@ func UnknownKeysBytes(data []byte) ([]string, error) {
 
 	var md mapstructure.Metadata
 	var cfg Config
-	if err := v.Unmarshal(&cfg, func(c *mapstructure.DecoderConfig) {
+	if err := v.Unmarshal(&cfg, timestampsAsStrings, func(c *mapstructure.DecoderConfig) {
 		c.Metadata = &md
 		hook := c.DecodeHook
 		c.DecodeHook = func(from, to reflect.Value) (any, error) {
