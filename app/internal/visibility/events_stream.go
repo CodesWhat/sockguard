@@ -73,17 +73,19 @@ const maxEventRecordBytes = 1 << 20
 // upstream body, so the daemon connection does not outlive the client stream.
 var errEventStreamEnded = errors.New("visibility event stream ended")
 
-// streamEvent is the part of an event record the axes read. Docker and Podman's
-// compat endpoint carry the attributes under Actor; Podman's native libpod
-// shape carries Name and Image as top-level fields. Both are read so one filter
-// serves every spelling. The libpod shape also carries a top-level Attributes
-// map, but that is the container's labels, which its creator controls, so it is
-// deliberately not decoded: a label named `name` or `image` must never stand in
-// for the real value. encoding/json matches keys without
-// regard to case, which is what makes `Type` cover both `Type` and `type`.
+// streamEvent is the part of an event record the axes read. Docker and both
+// Podman spellings (/events and /libpod/events are one handler there) emit the
+// Docker shape, with the attributes under Actor. The top-level Name and Image
+// are kept as a fallback for older or non-HTTP encodings. A top-level
+// Attributes map is deliberately not decoded: it would be the container's
+// labels, which its creator controls, so a label named `name` or `image` must
+// never stand in for the real value. encoding/json matches keys without regard
+// to case, which is what makes `Type` cover both `Type` and `type`.
 type streamEvent struct {
-	Type  string `json:"Type"`
-	Actor struct {
+	Type   string `json:"Type"`
+	Action string `json:"Action"`
+	Status string `json:"status"`
+	Actor  struct {
 		ID         string            `json:"ID"`
 		Attributes map[string]string `json:"Attributes"`
 	} `json:"Actor"`
@@ -96,19 +98,62 @@ func (e *streamEvent) attr(key string) string {
 	return e.Actor.Attributes[key]
 }
 
+// action is the lower-cased event action, read from Action or the legacy
+// status spelling.
+func (e *streamEvent) action() string {
+	return strings.ToLower(cmp.Or(e.Action, e.Status))
+}
+
+// eventNamesContainer reports whether a non-container event identifies a
+// container. Docker's network connect/disconnect and volume mount/unmount
+// events carry the container ID, and Podman's network connect/disconnect
+// events carry the container name in `name`. Neither says anything about the
+// container's name, image or networks, so no configured axis can be decided
+// for it.
+func eventNamesContainer(typ string, ev *streamEvent) bool {
+	if ev.attr("container") != "" {
+		return true
+	}
+	switch typ {
+	case "network":
+		switch ev.action() {
+		case "connect", "disconnect":
+			return true
+		}
+		if _, ok := ev.Actor.Attributes["network"]; ok && ev.attr("name") != "" {
+			return true
+		}
+	case "volume":
+		switch ev.action() {
+		case "mount", "unmount":
+			return true
+		}
+	}
+	return false
+}
+
 // eventVisible reports whether the policy's name, image and network axes let
-// the event through. The label selectors are not consulted: they were already
-// handed to the daemon as event filters.
+// the event through. The label selectors are not consulted here: on Docker
+// they were already handed to the daemon as event filters, and the Podman
+// handlers check them with eventLabelsVisible.
+//
+// An event of another type that identifies a container is dropped, because the
+// container behind it cannot be judged from the event.
 func (p *compiledPolicy) eventVisible(ev *streamEvent) bool {
-	switch strings.ToLower(ev.Type) {
-	case "":
+	typ := strings.ToLower(ev.Type)
+	if typ == "" {
 		return false
+	}
+	if typ != "container" && eventNamesContainer(typ, ev) {
+		return false
+	}
+	switch typ {
 	case "container":
 		return p.containerEventVisible(ev)
 	case "image":
 		return p.imageEventVisible(ev)
 	case "network":
-		return p.networkNameVisible(cmp.Or(ev.attr("name"), ev.Name))
+		return p.networkNameVisible(cmp.Or(ev.attr("network"), ev.attr("name"), ev.Name))
 	default:
 		return true
 	}

@@ -71,8 +71,20 @@ func TestEventVisible(t *testing.T) {
 		{"container type is case-insensitive", byName, strings.Replace(dockerEvent("container", "start", "c1", map[string]string{"name": "db"}), `"Type":"container"`, `"Type":"Container"`, 1), false},
 		{"container events cannot satisfy a network axis", byNet, dockerEvent("container", "start", "c1", map[string]string{"name": "web-1"}), false},
 		{"network axis withholds container events even when the name matches", netAndName, dockerEvent("container", "start", "c1", map[string]string{"name": "web-1"}), false},
-		{"network event listed", byNet, dockerEvent("network", "connect", "n1", map[string]string{"name": "proxy", "container": "c1", "type": "bridge"}), true},
-		{"network event not listed", byNet, dockerEvent("network", "connect", "n1", map[string]string{"name": "backend", "container": "c1"}), false},
+		{"network create listed", byNet, dockerEvent("network", "create", "n1", map[string]string{"name": "proxy", "type": "bridge"}), true},
+		{"network connect names a container and is withheld", byNet, dockerEvent("network", "connect", "n1", map[string]string{"name": "proxy", "container": "c1", "type": "bridge"}), false},
+		{"network disconnect names a container and is withheld", byName, dockerEvent("network", "disconnect", "n1", map[string]string{"name": "proxy", "container": "c1"}), false},
+		{"network connect is withheld on the action alone", byName, dockerEvent("network", "connect", "n1", map[string]string{"name": "proxy"}), false},
+		{"legacy status-only network connect is withheld", byName, `{"Type":"network","status":"connect","Actor":{"Attributes":{"name":"proxy"}}}`, false},
+		{"podman network create listed", byNet, dockerEvent("network", "create", "n1", map[string]string{"name": "", "network": "proxy", "driver": "bridge"}), true},
+		{"podman network create unlisted", byNet, dockerEvent("network", "create", "n1", map[string]string{"name": "", "network": "backend", "driver": "bridge"}), false},
+		{"podman network connect names a container", byNet, dockerEvent("network", "connect", "c1", map[string]string{"name": "web", "network": "proxy"}), false},
+		{"podman network event with an unknown action still names a container by shape", byName, dockerEvent("network", "weird", "c1", map[string]string{"name": "web", "network": "proxy"}), false},
+		{"volume mount names a container", byName, dockerEvent("volume", "mount", "v1", map[string]string{"container": "c1", "driver": "local"}), false},
+		{"volume mount without attributes is withheld", byName, dockerEvent("volume", "mount", "v1", nil), false},
+		{"volume unmount is withheld", byName, dockerEvent("volume", "unmount", "v1", nil), false},
+		{"volume create passes", byName, dockerEvent("volume", "create", "v1", map[string]string{"driver": "local"}), true},
+		{"network event not listed", byNet, dockerEvent("network", "create", "n1", map[string]string{"name": "backend"}), false},
 		{"network event name is exact and case-sensitive", byNet, dockerEvent("network", "create", "n1", map[string]string{"name": "Proxy"}), false},
 		{"network event without a name fails closed", byNet, dockerEvent("network", "create", "n1", nil), false},
 		{"network event passes without a network axis", byName, dockerEvent("network", "create", "n1", map[string]string{"name": "anything"}), true},
@@ -586,10 +598,11 @@ func TestEventStreamMiddlewareFiltersByAxes(t *testing.T) {
 	web := dockerEvent("container", "start", "c1", map[string]string{"name": "web-1", "image": "ghcr.io/acme/web"})
 	db := dockerEvent("container", "start", "c2", map[string]string{"name": "db-1", "image": "ghcr.io/acme/web"})
 	other := dockerEvent("container", "start", "c3", map[string]string{"name": "web-2", "image": "nginx"})
-	netProxy := dockerEvent("network", "connect", "n1", map[string]string{"name": "proxy", "container": "c1"})
-	netOther := dockerEvent("network", "connect", "n2", map[string]string{"name": "backend", "container": "c1"})
+	netProxy := dockerEvent("network", "create", "n1", map[string]string{"name": "proxy"})
+	netOther := dockerEvent("network", "create", "n2", map[string]string{"name": "backend"})
+	netConnect := dockerEvent("network", "connect", "n1", map[string]string{"name": "proxy", "container": "c1"})
 	vol := dockerEvent("volume", "create", "v1", map[string]string{"driver": "local"})
-	all := []string{web, db, other, netProxy, netOther, vol}
+	all := []string{web, db, other, netProxy, netOther, netConnect, vol}
 
 	tests := []struct {
 		name   string

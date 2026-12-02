@@ -176,6 +176,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Owner isolation now drops other owners' services (VIP, task names, endpoint IDs and IPs) from verbose network inspect and list responses; a failed service lookup returns 502.
 - Network list and inspect responses return an empty Peers array under owner isolation or visibility narrowing, so overlay peer node names and IPs no longer leak.
 - Event name and image are now read only from the authoritative fields (`Actor.Attributes`, or libpod's top-level `Name`/`Image`). A container label can no longer spoof the name, image or network name on `/events` and `/libpod/events`.
+- A filtered event stream no longer forwards network connect/disconnect or volume mount/unmount events, which identify a container the axes cannot judge. Before, a client scoped by name, image or network patterns could read the IDs (and on Podman the names) of hidden containers from them. Podman network events are now judged by their `network` attribute.
 - The label ACL delegation check now counts `com.sockguard.allow.*` labels baked into the image. On container create and pod infra images, the image is inspected and merged under the body labels, and a failed inspect denies. Pod-create labels are checked, and `libpod/play/kube` is refused for label-restricted callers without unrestricted grants.
 
 ### Fixed
