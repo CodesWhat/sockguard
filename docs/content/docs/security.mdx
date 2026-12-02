@@ -1247,14 +1247,14 @@ to close that: Sockguard then records the exec ID and the client profile of each
 successful create it forwards, and refuses `POST /exec/*/start` and
 `POST /exec/*/resize` (and the `/libpod/exec/*` spellings) with reason code
 `exec_session_not_admitted` for an ID it does not hold under the calling
-profile. An unknown ID and another profile's ID are refused identically.
+profile. An unknown ID and another profile's ID are refused identically. The registry gates start and resize only. Exec inspect and Podman's kill and remove aren't checked against it and stay under visibility and ownership.
 
 The registry is in memory, bounded by `exec_sessions.max_entries` with
 least-recently-used eviction, and expires idle sessions after
 `exec_sessions.ttl`. So it is per process: sessions created before a restart, or
 through another Sockguard instance in front of the same daemon, are unknown and
 refused, and a client that held such a session has to create it again. That is
-the tradeoff of the opt-in, and the default is off. A client with create access
+the tradeoff of the opt-in, and the default is off. A session left idle past `exec_sessions.ttl` with no start or resize gets a `403` on its next resize, though expiry never closes a stream that's already open, so set `ttl` above your longest interactive session. A session admitted before a hot reload keeps the verdict it got at create time. A client with create access
 can fill the registry and push other clients' idle sessions out early; the
 refusal is a clean `403`, never a start. See
 [Configuration](/configuration#yaml-config-recommended) for the settings.
