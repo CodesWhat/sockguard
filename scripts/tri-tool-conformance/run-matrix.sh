@@ -1624,7 +1624,7 @@ store_poll_diagnose() {
     pw_body="${SCRATCH_DIR}/portwing-containers-response.json"
     if pw_status="$(printf 'X-Dd-Agent-Secret: %s\n' "$secret" | curl --silent --max-time 5 --output "$pw_body" \
       --write-out '%{http_code}' --header @- "http://127.0.0.1:4000/api/containers" 2>/dev/null)" &&
-      [[ "$pw_status" == 2* ]]; then
+      [[ $pw_status == 2* ]]; then
       if grep -q -F -- "$sentinel_name" "$pw_body" 2>/dev/null; then
         pw_verdict="Portwing's own /api/containers lists the sentinel (stall is after Portwing's inventory: event emit or drydock ingest)"
       else
