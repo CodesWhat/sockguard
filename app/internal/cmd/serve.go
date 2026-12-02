@@ -28,6 +28,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/clientacl"
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/headercredential"
 	"github.com/codeswhat/sockguard/v3/app/internal/health"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/inbound"
@@ -1121,6 +1122,10 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	if cfg.Log.AccessLog {
 		layers = append(layers, namedServeHandlerLayer("withAccessLog", withAccessLog(logger)))
 	}
+	// The carrier layer is appended last, so it is the outermost layer and
+	// runs before the access log, audit log, OTLP and every layer that can
+	// deny. It strips the client credential header unconditionally.
+	layers = append(layers, namedServeHandlerLayer("withCredentialCarrier", headercredential.Middleware()))
 	return layers, teardown, limiterStateActive
 }
 
@@ -2330,6 +2335,9 @@ func buildAdminHandlerChain(cfg *config.Config, logger *slog.Logger, auditLogger
 	if cfg.Log.AccessLog {
 		h = withAccessLog(logger)(h)
 	}
+	// Outermost: strip the client credential header before the access log or
+	// any other layer on the admin chain can see it.
+	h = headercredential.Middleware()(h)
 	return h
 }
 
