@@ -281,7 +281,8 @@ func reuseRequestInspect(
 		// does not retain. Fetch their inspect instead of reusing labels.
 		skipMemo := (kind == dockerresource.KindSecret && exactSecretLookup(ctx)) ||
 			(kind == dockerresource.KindNetwork && networkDeleteName(ctx)) ||
-			(kind == dockerresource.KindImage && imageVolumeID(ctx))
+			(kind == dockerresource.KindImage && imageVolumeID(ctx)) ||
+			(kind == dockerresource.KindImage && imageBatchInspectsFrom(ctx) != nil)
 		if _, bothNamespaces := volumeNamespacesLabelKey(ctx); bothNamespaces && kind == dockerresource.KindVolume {
 			skipMemo = true
 		}
@@ -498,10 +499,15 @@ func middlewareWithPullCheck(
 					return
 				}
 				// Native batch removal binds ID-prefix members to the full
-				// inspected ID. Names stay as sent, since an ID spelling
-				// would fail on a multi-tag image where a tag only untags;
-				// the keyed locks hold them still instead.
-				if !pinImageBatchRemoval(logger, w, r, normPath) {
+				// inspected ID and short names to the stored name the inspect
+				// resolved them to. Registry-qualified names stay as sent,
+				// since an ID spelling would fail on a multi-tag image where a
+				// tag only untags; the keyed locks hold them still instead.
+				var imageBatch *imageBatchOwnershipReferences
+				if refs != nil {
+					imageBatch = refs.imageBatch
+				}
+				if !pinImageBatchRemoval(logger, w, r, normPath, imageBatch) {
 					return
 				}
 				// Warn and audit rollouts forward what enforce would refuse, so
@@ -2077,6 +2083,9 @@ func (u upstreamInspector) inspectResource(ctx context.Context, kind dockerresou
 		return nil, false, err
 	}
 	recordResolvedIdentity(ctx, kind, identifier, body)
+	if sink := imageBatchInspectsFrom(ctx); sink != nil && kind == dockerresource.KindImage {
+		sink.record(identifier, body)
+	}
 	return labels, true, nil
 }
 
