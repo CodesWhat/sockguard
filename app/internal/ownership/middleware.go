@@ -2077,6 +2077,7 @@ func (u upstreamInspector) inspectResource(ctx context.Context, kind dockerresou
 		return nil, false, err
 	}
 	recordResolvedIdentity(ctx, kind, identifier, body)
+	recordMemberAttributes(ctx, kind, identifier, body)
 	return labels, true, nil
 }
 
