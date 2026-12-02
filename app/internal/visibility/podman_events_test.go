@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -229,6 +230,103 @@ func TestPodmanCompatEventsInjectsSingleSelector(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), `"ID":"hidden"`) {
 		t.Fatalf("body = %s, want the hidden event absent", rec.Body.String())
+	}
+}
+
+// legacyPodmanEventsUpstream is Podman before v5.7.0 (Ubuntu 24.04 ships 4.9,
+// Debian 13 ships 5.4): libpod/events/filters.go skips a label filter value
+// without "=" (`if len(filterValueSplit) < 2 { continue }`), so a key-only
+// value never matches and an event stream scoped by one is permanently empty.
+// Values are otherwise disjunctive, like podmanEventsUpstream.
+func legacyPodmanEventsUpstream(t *testing.T, events []eventForTest, gotLabels *[]string) http.Handler {
+	t.Helper()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		values := eventLabelFilterValues(t, r)
+		if gotLabels != nil {
+			*gotLabels = values
+		}
+		w.Header().Set("Content-Type", "application/json")
+		enc := json.NewEncoder(w)
+		for _, event := range events {
+			matched := len(values) == 0
+			for _, value := range values {
+				if !strings.Contains(value, "=") {
+					continue
+				}
+				if eventSelectorMatches(event.Labels, value) {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				if err := enc.Encode(event); err != nil {
+					t.Fatalf("encode event: %v", err)
+				}
+			}
+		}
+	})
+}
+
+// TestPodmanEventsKeyOnlySelectorNeverSetsTheDaemonFilter proves a key-only
+// selector is not sent as the daemon's label value on a Podman that predates
+// key-only event label matching, so it cannot leave the stream empty. The
+// daemon value is the first selector that carries a value; with none, the
+// label key is dropped and the in-stream check alone enforces the policy.
+func TestPodmanEventsKeyOnlySelectorNeverSetsTheDaemonFilter(t *testing.T) {
+	t.Parallel()
+	events := []eventForTest{
+		{ID: "mine", Labels: map[string]string{"a": "1", "b": "2"}},
+		{ID: "key-only", Labels: map[string]string{"a": "1", "b": "3"}},
+		{ID: "unrelated", Labels: map[string]string{"c": "1"}},
+	}
+	cases := []struct {
+		name       string
+		labels     []string
+		wantFilter []string
+		wantIDs    []string
+	}{
+		{"key-only first, valued second", []string{"a", "b=2"}, []string{"b=2"}, []string{"mine"}},
+		{"valued first, key-only second", []string{"b=2", "a"}, []string{"b=2"}, []string{"mine"}},
+		{"only a key-only selector", []string{"a"}, nil, []string{"mine", "key-only"}},
+		{"several key-only selectors", []string{"a", "b"}, nil, []string{"mine", "key-only"}},
+	}
+	for _, tc := range cases {
+		for _, path := range []string{"/v1.53/events", "/v5.0.0/libpod/events"} {
+			t.Run(tc.name+path, func(t *testing.T) {
+				t.Parallel()
+				var gotLabels []string
+				handler := middlewareWithDeps(podmanEventsTestLogger(), Options{
+					VisibleResourceLabels: tc.labels,
+					UpstreamFlavor:        upstreamflavor.Podman,
+				}, visibilityDeps{})(legacyPodmanEventsUpstream(t, events, &gotLabels))
+
+				// A client-supplied label value must not survive either way.
+				req := httptest.NewRequest(http.MethodGet, path+`?filters={"label":["c=1"]}`, nil)
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+				}
+				if !slices.Equal(gotLabels, tc.wantFilter) {
+					t.Fatalf("forwarded label filter = %v, want %v", gotLabels, tc.wantFilter)
+				}
+				var gotIDs []string
+				for _, line := range strings.Split(strings.TrimSpace(rec.Body.String()), "\n") {
+					if line == "" {
+						continue
+					}
+					var ev struct{ Actor struct{ ID string } }
+					if err := json.Unmarshal([]byte(line), &ev); err != nil {
+						t.Fatalf("decode %q: %v", line, err)
+					}
+					gotIDs = append(gotIDs, ev.Actor.ID)
+				}
+				if !slices.Equal(gotIDs, tc.wantIDs) {
+					t.Fatalf("delivered events = %v, want %v", gotIDs, tc.wantIDs)
+				}
+			})
+		}
 	}
 }
 
@@ -543,7 +641,7 @@ func TestEventLabelFilterKeyCoversBothSpellings(t *testing.T) {
 			}
 
 			req := httptest.NewRequest(http.MethodGet, path+`?filters={"label":["app=theirs"]}`, nil)
-			forwarded, err := setPodmanEventLabelFilter(req, selector)
+			forwarded, err := setPodmanEventLabelFilter(req, []compiledSelector{selector})
 			if err != nil {
 				t.Fatalf("setPodmanEventLabelFilter() error = %v", err)
 			}
