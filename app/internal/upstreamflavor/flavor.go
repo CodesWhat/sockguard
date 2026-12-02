@@ -84,8 +84,9 @@ const (
 	// podmanComponentMarker is matched as a case-insensitive substring rather
 	// than against the exact "Podman Engine" literal. Substring matching can
 	// only ever move the answer toward Podman, which is the fail-closed
-	// direction here: reading Docker as Podman costs a refused /events, while
-	// reading Podman as Docker reopens the disclosure this package exists to
+	// direction here: reading Docker as Podman costs a refused /events only
+	// for a selector on a key Podman stamps over labels, while reading Podman
+	// as Docker reopens the disclosure this package exists to
 	// close. No dockerd component name contains it ("Engine", "containerd",
 	// "runc", "docker-init").
 	podmanComponentMarker = "podman"
@@ -138,8 +139,8 @@ type versionPayload struct {
 // Every component is scanned before deciding, rather than returning on the
 // first hit, so the order components appear in never changes the answer. A
 // response naming both engines is ambiguous rather than resolved to either
-// one: silently picking Podman would refuse /events on what may be a real
-// Docker deployment, and silently picking Docker would reopen the exact
+// one: silently picking Podman would refuse some /events selectors on what
+// may be a real Docker deployment, and silently picking Docker would reopen the exact
 // disclosure this package exists to close. Both guesses are wrong in a
 // direction the operator can't see, so a dual match fails closed the same
 // way naming neither engine does.

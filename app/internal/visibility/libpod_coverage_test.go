@@ -926,7 +926,7 @@ func TestLibpodListRoutesAreNotSingleResourceIdentifiers(t *testing.T) {
 func TestLibpodEventsIsDeliberatelyAbsentFromTheLabelFilterSet(t *testing.T) {
 	t.Parallel()
 	if needsLibpodVisibilityLabelFilter(LibpodEventsPath) {
-		t.Fatalf("needsLibpodVisibilityLabelFilter(%q) = true; the append-style injection cannot express a multi-selector policy on Podman's disjunctive event filter — it is refused in libpod_events.go instead", LibpodEventsPath)
+		t.Fatalf("needsLibpodVisibilityLabelFilter(%q) = true; the append-style injection cannot express a multi-selector policy on Podman's disjunctive event filter — it is served by servePodmanEvents in podman_events.go instead", LibpodEventsPath)
 	}
 	if needsVisibilityLabelFilter(LibpodEventsPath) {
 		t.Fatalf("needsVisibilityLabelFilter(%q) = true, want false", LibpodEventsPath)

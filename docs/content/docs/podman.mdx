@@ -915,14 +915,17 @@ same way they cover Docker-compat:
   same thing.
   A visibility policy's selectors are ANDed by definition and the endpoint has
   no second filter key to hold the extra one, so sockguard sends the first
-  selector as the sole `label` value and checks every selector on each event
-  in the stream (Podman stamps a container's labels into its container events,
+  selector that carries a value as the sole `label` value and checks every
+  selector on each event in the stream. A key-only selector is never the
+  daemon's value, because Podman before v5.7.0 never matches one and would
+  stream nothing; when every selector is key-only the `label` filter is
+  dropped and the in-stream check alone enforces them (Podman stamps a container's labels into its container events,
   and only those). Owner isolation composes with this: it replaces the daemon's
   label value with the owner label, and the stream check still holds the
   visibility selectors, so nothing is refused. The one refusal left is a
   selector on a key Podman writes over a label of the same name in event
-  attributes (`image`, `name`, `podId`, `containerExitCode`, `exitCode`,
-  `network`, `error`): the stream can only read the stamped value, so the
+  attributes (`image`, `name`, `podId`, `containerExitCode`, `oomKilled`,
+  `exitCode`, `network`, `error`): the stream can only read the stamped value, so the
   request gets a `403` with `visibility_libpod_events_unscopeable`. Reporting a
   subset was rejected for the same reason an emptied `/libpod/system/df` was: a
   client watching an event stream cannot tell a quiet host from a filter that
@@ -1058,20 +1061,20 @@ Two endpoints are the exception, and they need `upstream.flavor: podman` set
 registers `GET /events` and `GET /libpod/events` on a single handler, so the
 Docker-compat spelling carries Podman's filter semantics, and Podman evaluates
 several values under one filter key disjunctively where dockerd ANDs them.
-Sockguard therefore writes the first `visible_resource_labels` selector as the
-sole `label` filter value, replacing whatever the client sent, and checks every
-selector on each event in the stream, since two injected values would stream
+Sockguard therefore writes the first `visible_resource_labels` selector that
+carries a value as the sole `label` filter value, replacing whatever the client
+sent, and checks every selector on each event in the stream, since two injected values would stream
 every event matching *either* one. Owner isolation composes with a visibility
 policy the same way: the owner label is the daemon's one value and the stream
 check keeps the visibility selectors. A name, image or network axis is enforced
 on the stream itself, as it is on Docker, so a patterns-only policy streams only
 the events those axes allow. The only `403` left is a selector on a key Podman
 overwrites in event attributes (`image`, `name`, `podId`,
-`containerExitCode`, `exitCode`, `network`, `error`), reported as
+`containerExitCode`, `oomKilled`, `exitCode`, `network`, `error`), reported as
 `visibility_podman_events_unscopeable` on `/events` and
 `visibility_libpod_events_unscopeable` on `/libpod/events`. A label-scoped
 Podman stream carries container events only, and a record larger than 1 MiB
-ends it. The check follows the event shape of Podman 5.8, so an upstream
+ends it. The key list was read from Podman 5.8.1 and 6.1.3, so an upstream
 misdetected as Docker, or a key a later Podman starts overwriting, is not
 covered. On a Docker upstream nothing about `/events` changes. See
 [Security](/security) for the operator-facing version of this.
