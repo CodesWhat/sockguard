@@ -523,6 +523,8 @@ All request-inspection policy fields under `request_body` default to the safest 
 
 Uploads that Sockguard has to read in full before forwarding (build contexts, image loads, container archives and plugin archives) are copied to a temporary file first. Those files share one 4 GiB budget across all requests in flight, reserved as the bytes arrive. A request that finds the budget full is refused with `503` and reason code `request_body_spool_unavailable`, in every rollout mode, and the space returns when the request ends.
 
+Build contexts are the exception when `request_body.build.allow_run_instructions` is `true`, since there is no Dockerfile to inspect, and for contexts over the 512 MiB spool limit. Those are forwarded as a stream. Sockguard turns on full duplex for the client connection right before proxying, so a daemon that answers while it is still reading the context (Docker Engine 29.5 and later does this for `POST /build`) doesn't cut the upload off. It happens only after every filter and inspector has admitted the request, and HTTP/2 connections are already full duplex.
+
 **Version boundaries:** image admission, create launch-field policies and route
 diagnostics require v2.4. See [Migration](/migration) for
 installation/version guidance and [Deprecations](/deprecations) for accepted
