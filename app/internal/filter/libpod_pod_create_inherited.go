@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"context"
 	"strings"
 )
 
@@ -28,8 +29,18 @@ import (
 
 // denyInheritedFieldsReason runs the container create gates over the pod's
 // inherited fields.
-func (p libpodPodCreatePolicy) denyInheritedFieldsReason(req libpodPodCreateRequest) string {
+func (p libpodPodCreatePolicy) denyInheritedFieldsReason(ctx context.Context, req libpodPodCreateRequest) string {
 	if reason := p.container.denyBindMountReason(req.Mounts); reason != "" {
+		return podCreateReason(reason)
+	}
+	// allowed_bind_propagation over the pod's mounts[] and volumes[], which are
+	// copied onto the infra container the same way allowed_bind_mounts is
+	// checked above. Podman always defaults a bind to rprivate, so this needs
+	// no daemon root lookup; ctx only carries the request logger.
+	if reason := p.container.denyBindPropagationReason(ctx, libpodContainerCreateRequest{
+		Mounts:  req.Mounts,
+		Volumes: req.Volumes,
+	}); reason != "" {
 		return podCreateReason(reason)
 	}
 	if len(req.Devices) > 0 {

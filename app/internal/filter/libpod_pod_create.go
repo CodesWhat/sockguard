@@ -176,7 +176,7 @@ func (p libpodPodCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	if denyReason := p.denyHostNamespaceReason(req); denyReason != "" {
 		return denyReason, nil
 	}
-	if denyReason := p.denyInheritedFieldsReason(req); denyReason != "" {
+	if denyReason := p.denyInheritedFieldsReason(r.Context(), req); denyReason != "" {
 		return denyReason, nil
 	}
 	if !p.allowSharedPIDNamespace && slices.ContainsFunc(req.SharedNamespaces, isSharedPIDNamespaceEntry) {
