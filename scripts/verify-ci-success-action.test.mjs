@@ -139,3 +139,48 @@ for (const step of [
     }
   });
 }
+
+// The old 10 minute wait gave up 43s before main's CI: Verify finished on the
+// cut that failed run 46355124146, so the wait budget has a floor.
+describe("verify-ci-success wait budget", () => {
+  const MIN_WAIT_SECONDS = 30 * 60;
+  const POLL_SECONDS = 15;
+  const input = (name) => {
+    const m = new RegExp(`^  ${name}:\\n(?:    .*\\n)*?    default: "(\\d+)"`, "mu").exec(source);
+    assert.ok(m, `${name} default not found`);
+    return Number(m[1]);
+  };
+
+  it("waits at least 30 minutes by default", () => {
+    assert.ok(input("max-wait-seconds") >= MIN_WAIT_SECONDS);
+  });
+
+  it("keeps the attempt cap from ending the wait before the deadline", () => {
+    assert.ok(input("max-attempts") * POLL_SECONDS >= input("max-wait-seconds"));
+  });
+
+  it("keeps the poll interval at 15 seconds", () => {
+    assert.match(source, /^ {8}sleep_seconds=15$/mu);
+  });
+
+  for (const file of ["release-cut.yml", "release-from-tag.yml"]) {
+    describe(file, () => {
+      const workflow = fs.readFileSync(
+        path.join(import.meta.dirname, "..", ".github", "workflows", file),
+        "utf8",
+      );
+
+      it("does not shrink the wait budget with an input override", () => {
+        assert.doesNotMatch(workflow, /^\s+max-(?:attempts|wait-seconds):/mu);
+      });
+
+      it("gives the polling job a timeout above the wait budget", () => {
+        const jobs = [...workflow.matchAll(/^ {4}timeout-minutes: (\d+)/gmu)];
+        const at = workflow.indexOf("./.github/actions/verify-ci-success");
+        const owner = jobs.filter((m) => m.index < at).at(-1);
+        assert.ok(owner, "polling job timeout not found");
+        assert.ok(Number(owner[1]) * 60 > input("max-wait-seconds"));
+      });
+    });
+  }
+});

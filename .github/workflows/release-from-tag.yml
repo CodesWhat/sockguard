@@ -20,7 +20,7 @@ jobs:
   verify-ci:
     name: "Release: Verify Prior CI Success"
     runs-on: ubuntu-24.04
-    timeout-minutes: 20  # Poll loop waits for prior branch CI status on tag SHA
+    timeout-minutes: 55  # Poll loop waits (40 min budget) for prior branch CI status on tag SHA
     permissions:
       contents: read
       actions: read

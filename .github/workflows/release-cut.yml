@@ -25,7 +25,7 @@ jobs:
   cut:
     name: "Release: Cut Tag"
     runs-on: ubuntu-24.04
-    timeout-minutes: 20  # Includes CI-success polling for target SHA before tagging
+    timeout-minutes: 55  # Includes CI-success polling (40 min budget) for target SHA before tagging
     permissions:
       actions: read
       contents: write  # Push the annotated release tag
@@ -101,10 +101,11 @@ jobs:
           echo "Target SHA: ${sha}"
 
       - name: Verify successful branch CI on target SHA
-        # No max-attempts override: a prior "20" (5 min) here cut the gate off
-        # 9s before a real CI: Verify run (~6m45s) succeeded on the target SHA,
-        # failing the v1.7.1 cut. Inherit the action's own 40-attempt (10 min)
-        # default instead of maintaining a second, driftable number here.
+        # No wait overrides: the action's own budget (40 min wall-clock) is the
+        # single number. A 20-attempt (5 min) cap cut the v1.7.1 cut off 9s
+        # before a real CI: Verify run succeeded, and the 40-attempt (10 min)
+        # default gave up at 04:54:38 on run 46355124146, 43s before main's
+        # CI: Verify finished. Keep the job timeout above that budget.
         uses: ./.github/actions/verify-ci-success
         with:
           workflow-file: ${{ env.CI_VERIFY_WORKFLOW_FILE }}
