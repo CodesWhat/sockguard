@@ -109,7 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Container updates checked by the resource limit guard are now forwarded to the container ID that was inspected, and a missing target is answered with 404 (resource_limit_target_not_found) instead of being forwarded by name.
 - Visibility-approved reads of containers, images and secrets are now forwarded by the immutable ID from the policy inspect, so a name that moves between the check and the daemon lookup can no longer reach a resource the policy did not see.
 - Owner isolation now forwards authorized container start, stop, kill, rename and delete requests (Docker and libpod) by the inspected container ID. DELETE with link=true keeps the name.
-- Native image batch export (GET /libpod/images/export) references are rewritten to inspected image IDs under visibility and owner isolation.
+- Native image batch export (GET /libpod/images/export) references are forwarded as submitted under visibility and owner isolation, not pinned to image IDs, because an archive saved by ID has no RepoTags. The owner and visibility checks still run first.
 - Resource identity pinning refuses a found resource with no usable ID with a 502 (visibility_identity_unavailable, owner_policy_lookup_failed or resource_limit_policy_lookup_failed).
 - Fixed: container create (Docker and native Podman) now holds a caller-supplied health-check command to allowed_commands/allowed_entrypoints. Only an empty test, ["NONE"], or an exec-form CMD matching allowed_commands passes; CMD-SHELL is denied.
 - Fixed: native Podman container and pod create, and Docker-compat bind specs, now apply the tmpfs privilege check to inline volume-opt options, matching POST /libpod/volumes/create.
@@ -129,7 +129,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed: access and audit log entries are now written for responses that are interrupted mid-copy, with response_interrupted set.
 - Fixed: owner-label mutation now bounds how long it waits for the request body, answering 408 owner_request_body_timeout.
 - Fixed: the visibility create preflight (volume and Podman network create) now reads the request body under a read deadline and answers a stalled body with 408 (`visibility_create_body_timeout`). In warn and audit rollout an over-1 MiB body is forwarded intact with would-deny recorded; enforce still answers 400.
-- Fixed: container-label ACL daemon lookups now run after the rate and concurrency limiters, so a throttled client no longer triggers a lookup per request. /health, /ready and /metrics are now answered ahead of the label check.
+- Fixed: container-label ACL daemon lookups now run after the rate and concurrency limiters, so a throttled client no longer triggers a lookup per request. /health, /ready and /metrics skip the rate limiter and still have the label ACL enforced.
 - Changed: _anonymous is reserved and can no longer be used as a client profile name.
 - Fixed: request body temp-file spooling shares one process-wide storage budget.
 - Fixed `allowed_networks` and the service network checks treating `Host`, `NONE` or `Default` as the reserved network modes. dockerd matches those names exactly, so other spellings are now looked up as network names.

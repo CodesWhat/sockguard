@@ -3,7 +3,7 @@ title: Rootless Podman and Quadlet
 description: Run sockguard as a rootless systemd user service in front of your own Podman socket, using Quadlet units, with a read-only policy and a CI smoke test.
 ---
 
-This is the rootless deployment kit for [Podman](/docs/podman). It runs
+This is the rootless deployment kit for [Podman](/podman). It runs
 sockguard as a Quadlet-managed container under your own user, in front of that
 user's `podman.socket`. Nothing needs root.
 
@@ -80,7 +80,7 @@ reads the Podman socket through sockguard and never touches `podman.sock`:
 
 | File | Purpose |
 |---|---|
-| `sockguard.yaml` | The [Traefik preset](/docs/presets#traefik-traefikyaml) with `upstream.socket` pointed at the kit's Podman socket mount and the listener in the kit's socket volume |
+| `sockguard.yaml` | The [Traefik preset](/presets#traefik-traefikyaml) with `upstream.socket` pointed at the kit's Podman socket mount and the listener in the kit's socket volume |
 | `traefik.container` | Traefik, on port 8080, with the filtered socket mounted read-only |
 | `traefik.network` | A private `traefik` network shared with the services it routes to |
 | `whoami.container` | A throwaway labelled backend to check the wiring |
@@ -119,10 +119,10 @@ doesn't start Traefik.
 ## Adjust the policy
 
 The bundled policy is read-only on purpose. Swap in one of the
-[presets](/docs/presets) (`podman-readonly.yaml` is the closest) or write your
+[presets](/presets) (`podman-readonly.yaml` is the closest) or write your
 own rules, then restart the unit. A rootless "privileged" container is still
 confined by your user namespace, but sockguard denies it by default either way.
-See [Rootful vs. Rootless](/docs/podman#rootful-vs-rootless).
+See [Rootful vs. Rootless](/podman#rootful-vs-rootless).
 
 ## Smoke test
 
