@@ -212,7 +212,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
-- Record a consumer conformance status for every bundled preset in the presets docs. Dozzle, Portwing and Portwing with exec are consumer-tested in CI against the live tool (`Quality: Dozzle Conformance`, `Quality: Tri-Tool Conformance`). Every other preset is unit-pinned against the consumer's call surface at a named version and has not been run against the live tool yet, and Autoheal has no conformance test.
+- Record a consumer conformance status for every bundled preset in the presets docs. Portwing and Portwing with exec are consumer-tested in CI through `Quality: Tri-Tool Conformance`. Dozzle has a harness scheduled weekly as `Quality: Dozzle Conformance` and one local run, with no CI run yet. The other presets are unit-pinned against the consumer's call surface, policy-pinned without a call-surface test, or not pinned (Autoheal), and the table names the version where a test records one.
 
 ## [3.0.0] - 2026-11-30
 
