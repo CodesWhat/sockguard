@@ -315,7 +315,7 @@ failure modes those runs exposed:
   live run. Portwing has no Docker-events subscription: its container
   inventory refreshes once at startup, then on a fixed tick defaulting to
   `DD_POLL_INTERVAL=300` seconds, so a sentinel created mid-run could never
-  reach drydock's store inside the assertion's 120s wait (drydock itself
+  reach drydock's store inside the assertion's 180s wait (drydock itself
   ingests a `container-added` agent event immediately — the bottleneck is
   purely Portwing's tick). The conformance overlay now sets
   `DD_POLL_INTERVAL=5` on the portwing service, test-only, keeping the
@@ -324,7 +324,12 @@ failure modes those runs exposed:
   client takes its refresh cadence from the `pollInterval` in drydock's
   WebSocket welcome, which drydock hardcodes to 300s with no override
   (`app/api/portwing-ws.ts`), so that row's store wait is 360s (one full
-  poll cycle plus slack) instead of 120s.
+  poll cycle plus slack) instead of 180s.
+  The poll also logs every attempt and, on the first miss and about every 15s
+  after, asks drydock to refresh its docker watchers' inventory
+  (`POST /api/v1/watchers/docker/<name>/<agent>/inventory`) where the drydock
+  version has that endpoint. The nudge only shortens the wait: the assertion
+  still passes only when the sentinel shows up in `/api/v1/containers`.
 - **The access-log wait's pipeline exit status** — RESOLVED in round 6.
   `wait_for_access_log_route` ended its pipeline with `grep -q`, which
   exits on the first match; when the route matched more than once (portwing

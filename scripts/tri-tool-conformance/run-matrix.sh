@@ -494,7 +494,7 @@ case "$ROW" in
     PORTWING_VERSION="${PORTWING_VERSION_INPUT:-latest}"
     DRYDOCK_VERSION="${DRYDOCK_VERSION_INPUT:-latest}"
     EXEC_ROW=0
-    STORE_SYNC_TIMEOUT=120
+    STORE_SYNC_TIMEOUT=180
     ;;
   current-edge)
     COMPOSE_FILES=("${BUNDLE_DIR}/docker-compose.edge-exec.yml" "${BUNDLE_DIR}/docker-compose.conformance-overlay.yml")
@@ -524,7 +524,7 @@ case "$ROW" in
     PORTWING_VERSION="0.8.1"
     DRYDOCK_VERSION="1.5.2"
     EXEC_ROW=0
-    STORE_SYNC_TIMEOUT=120
+    STORE_SYNC_TIMEOUT=180
     ;;
   *)
     echo "run-matrix.sh: unknown --row '${ROW}' (expected current-standard|current-edge|legacy-floor)" >&2
@@ -1607,6 +1607,49 @@ assert_exec() {
 store_poll_now() { printf '%s' "$SECONDS"; }
 store_poll_sleep() { sleep "$1"; }
 
+# Best-effort nudge for the store poll below: ask drydock to refresh the
+# inventory of each docker watcher it knows (POST
+# /api/v1/watchers/:type/:name[/:agent]/inventory), so a sentinel created
+# mid-run does not wait out a full Portwing tick that got delayed. This only
+# shortens the wait. It never decides the result: drydock versions without the
+# endpoint (the 1.5.2 floor) answer 404 here, a failed request is logged, and
+# the caller keeps polling /api/v1/containers for the sentinel itself, so the
+# assertion still passes only when the sentinel is in drydock's store.
+# $1 = seconds left in the poll window; every request is capped by it.
+store_poll_refresh() {
+  local budget="$1" per_request status path
+  local watchers_body="${SCRATCH_DIR}/watchers-response.json"
+  local refreshed=0 failed=0
+  per_request=$((budget < 10 ? budget : 10))
+  ((per_request > 0)) || return 0
+  if ! status="$(curl --silent --max-time "$per_request" --output "$watchers_body" \
+    --write-out '%{http_code}' "http://127.0.0.1:3000/api/v1/watchers?limit=200" 2>/dev/null)"; then
+    echo "   remote-update-trigger: rescan skipped, watcher list request failed" >&2
+    return 0
+  fi
+  case "$status" in
+    2??) ;;
+    *)
+      echo "   remote-update-trigger: rescan skipped, GET /api/v1/watchers returned ${status}" >&2
+      return 0
+      ;;
+  esac
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    if status="$(curl --silent --max-time "$per_request" --output /dev/null --write-out '%{http_code}' \
+      -X POST "http://127.0.0.1:3000/api/v1/watchers/${path}/inventory" 2>/dev/null)" &&
+      [[ "$status" == 2* ]]; then
+      refreshed=$((refreshed + 1))
+    else
+      failed=$((failed + 1))
+      echo "   remote-update-trigger: rescan of watcher ${path} answered ${status:-no response}" >&2
+    fi
+  done < <(jq -r '(.data // [])[]? | select(.type == "docker") |
+    "docker/\(.name | @uri)" + (if (.agent // "") != "" then "/\(.agent | @uri)" else "" end)' \
+    "$watchers_body" 2>/dev/null)
+  echo "   remote-update-trigger: asked drydock to rescan ${refreshed} docker watcher(s), ${failed} failed" >&2
+}
+
 assert_remote_update_trigger() {
   local name="remote-update-trigger"
 
@@ -1666,13 +1709,14 @@ assert_remote_update_trigger() {
   # paginated store envelope. Presence proves the sockguard-mediated sync
   # path end to end; ?limit=500 keeps the sentinel on page one even on a
   # busy daemon.
-  # STORE_SYNC_TIMEOUT is per-row: 120s where the overlay's DD_POLL_INTERVAL=5
-  # applies (standard mode), 360s on current-edge where drydock's welcome
+  # STORE_SYNC_TIMEOUT is per-row: 180s where the overlay's DD_POLL_INTERVAL=5
+  # applies (standard mode; two intermittent 120s timeouts on 2026-11-27 and
+  # 2026-11-30 passed on rerun, hence the headroom plus the rescan nudge), 360s on current-edge where drydock's welcome
   # pins the poll cycle at 300s (see the row-configuration comment).
   # Wall-clock deadline, not iteration counting: each iteration can spend up
   # to 10s inside curl --max-time on top of the 5s sleep, so counting
   # iterations would let a stalled store consume ~3x the advertised window.
-  local doc="" dd_id="" dd_agent="" remaining
+  local doc="" dd_id="" dd_agent="" remaining attempt=0
   local containers_body="${SCRATCH_DIR}/containers-response.json"
   local containers_status containers_jq_err
   local deadline=$(($(store_poll_now) + STORE_SYNC_TIMEOUT))
@@ -1736,6 +1780,15 @@ assert_remote_update_trigger() {
     fi
     remaining=$((deadline - $(store_poll_now)))
     ((remaining <= 0)) && break
+    attempt=$((attempt + 1))
+    echo "   remote-update-trigger: store poll ${attempt}: sentinel not in drydock's store yet (${containers_status}, $(jq -r '(.data | length) // "?"' "$containers_body" 2>/dev/null || echo '?') containers, ${remaining}s left)" >&2
+    # First miss, then roughly every 15s: nudge drydock to refresh instead of
+    # waiting only on the agent's own tick. Best-effort, see store_poll_refresh.
+    if ((attempt % 3 == 1)); then
+      store_poll_refresh "$remaining" || true
+      remaining=$((deadline - $(store_poll_now)))
+      ((remaining <= 0)) && break
+    fi
     store_poll_sleep $((remaining < 5 ? remaining : 5))
   done
   if [ -z "$doc" ]; then
