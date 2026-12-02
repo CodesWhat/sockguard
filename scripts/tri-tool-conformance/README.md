@@ -315,7 +315,7 @@ failure modes those runs exposed:
   live run. Portwing has no Docker-events subscription: its container
   inventory refreshes once at startup, then on a fixed tick defaulting to
   `DD_POLL_INTERVAL=300` seconds, so a sentinel created mid-run could never
-  reach drydock's store inside the assertion's 180s wait (drydock itself
+  reach drydock's store inside the assertion's 120s wait (drydock itself
   ingests a `container-added` agent event immediately — the bottleneck is
   purely Portwing's tick). The conformance overlay now sets
   `DD_POLL_INTERVAL=5` on the portwing service, test-only, keeping the
@@ -324,12 +324,19 @@ failure modes those runs exposed:
   client takes its refresh cadence from the `pollInterval` in drydock's
   WebSocket welcome, which drydock hardcodes to 300s with no override
   (`app/api/portwing-ws.ts`), so that row's store wait is 360s (one full
-  poll cycle plus slack) instead of 180s.
-  The poll also logs every attempt and, on the first miss and about every 15s
-  after, asks drydock to refresh its docker watchers' inventory
-  (`POST /api/v1/watchers/docker/<name>/<agent>/inventory`) where the drydock
-  version has that endpoint. The nudge only shortens the wait: the assertion
-  still passes only when the sentinel shows up in `/api/v1/containers`.
+  poll cycle plus slack) instead of 120s.
+  The poll logs every attempt, including polls that got no response from
+  drydock. **Open stall** (standard rows, 2026-11-27 run 46041919185 and
+  2026-11-30 run 46379732594 attempt 1, both passed on rerun): the 120s wait
+  expired even though sockguard's access log shows Portwing inventorying the
+  sentinel within 1s and re-inspecting it every 5s for the whole window, so
+  the stall is between Portwing's inventory and drydock's store (event emit or
+  ingest), not a slow tick; passing runs see the sentinel in about 5s. A longer
+  wait is not the fix. On timeout the FAIL message now reports how many polls
+  were answered versus unanswered, what drydock's store held, and whether
+  Portwing's own `GET /api/containers` (port 4000, shared secret) lists the
+  sentinel, so the next occurrence points at Portwing or drydock. Follow-up
+  for the Portwing and drydock owners.
 - **The access-log wait's pipeline exit status** — RESOLVED in round 6.
   `wait_for_access_log_route` ended its pipeline with `grep -q`, which
   exits on the first match; when the route matched more than once (portwing

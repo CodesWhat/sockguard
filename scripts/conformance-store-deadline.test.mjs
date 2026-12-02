@@ -62,11 +62,84 @@ for (const [label, delay, expected] of [
   });
 }
 
-for (const [label, appearsAfter, expected] of [
-  ["appears after several misses", 4, 0],
-  ["never appears", 1000, 1],
+const harness = (body) => `
+      set -euo pipefail
+      SCRATCH_DIR="$1"
+      STORE_SYNC_TIMEOUT=20
+      sentinel=fixture
+      printf 0 > "$SCRATCH_DIR/clock"
+      store_poll_now() { cat "$SCRATCH_DIR/clock"; }
+      store_poll_sleep() { printf '%s' "$(($(store_poll_now) + $1))" > "$SCRATCH_DIR/clock"; }
+      store_poll_diagnose() { printf 'diagnose-stub'; }
+      record_result() { printf '%s\\n' "$*"; }
+      ${body}
+      poll() {
+        local name=store-sync
+        ${polling}
+      }
+      poll
+    `;
+
+test("store poll logs every attempt and reports the counts when curl never gets a response", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "sockguard-store-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const result = spawnSync(
+    "bash",
+    [
+      "-c",
+      harness(
+        `curl() { echo 'curl: (28) Operation timed out' >&2; store_poll_sleep 10; return 28; }`,
+      ),
+      "fixture",
+      dir,
+    ],
+    { cwd: root, encoding: "utf8", timeout: 5000 },
+  );
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(
+    result.stderr,
+    /store poll 1: no response from drydock \(curl exit 28: curl: \(28\) Operation timed out/,
+  );
+  assert.match(result.stdout, /0 poll\(s\) answered, [1-9][0-9]* got no response; diagnose-stub/);
+});
+
+test("store poll logs a miss per answered attempt and keeps polling to the deadline", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "sockguard-store-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const result = spawnSync(
+    "bash",
+    [
+      "-c",
+      harness(`curl() {
+        store_poll_sleep 1
+        printf '%s' '{"data":[{"name":"other"}]}' > "$SCRATCH_DIR/containers-response.json"
+        printf 200
+      }`),
+      "fixture",
+      dir,
+    ],
+    { cwd: root, encoding: "utf8", timeout: 5000 },
+  );
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(
+    result.stderr,
+    /store poll 1: sentinel not in drydock's store yet \(200, 1 containers, \d+s left\)/,
+  );
+  assert.match(result.stderr, /store poll 3: sentinel not in drydock's store yet/);
+  assert.match(
+    result.stdout,
+    /within 20s \([1-9][0-9]* poll\(s\) answered, 0 got no response; diagnose-stub\)/,
+  );
+});
+
+for (const [label, portwingBody, verdict] of [
+  ["lists", '[{"Names":["/fixture"]}]', /Portwing's own \/api\/containers lists the sentinel/],
+  ["does not list", "[]", /does not list the sentinel/],
 ]) {
-  test(`store poll keeps polling and nudges a rescan when the sentinel ${label}`, (t) => {
+  test(`store poll diagnosis says whether Portwing ${label} the sentinel`, (t) => {
+    const fnStart = source.indexOf("store_poll_diagnose() {");
+    const fnEnd = source.indexOf("\n}\n", fnStart) + 3;
+    assert.ok(fnStart > 0 && fnEnd > fnStart, "store_poll_diagnose anchors moved in run-matrix.sh");
     const dir = mkdtempSync(join(tmpdir(), "sockguard-store-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const result = spawnSync(
@@ -76,106 +149,30 @@ for (const [label, appearsAfter, expected] of [
         `
       set -euo pipefail
       SCRATCH_DIR="$1"
-      STORE_SYNC_TIMEOUT=60
-      sentinel=fixture
-      printf 0 > "$SCRATCH_DIR/clock"
-      printf 0 > "$SCRATCH_DIR/polls"
-      printf 0 > "$SCRATCH_DIR/refreshes"
-      store_poll_now() { cat "$SCRATCH_DIR/clock"; }
-      store_poll_sleep() { printf '%s' "$(($(store_poll_now) + $1))" > "$SCRATCH_DIR/clock"; }
+      BUNDLE_DIR="$1"
+      printf secret > "$1/portwing_token.txt"
+      printf '%s' '{"data":[{"name":"other"}]}' > "$1/store.json"
+      ${source.slice(fnStart, fnEnd)}
       curl() {
-        local polls=$(($(cat "$SCRATCH_DIR/polls") + 1))
-        printf '%s' "$polls" > "$SCRATCH_DIR/polls"
-        store_poll_sleep 1
-        if ((polls >= ${appearsAfter})); then
-          printf '%s' '{"data":[{"name":"fixture","id":"id","agent":"agent"}]}' > "$SCRATCH_DIR/containers-response.json"
-        else
-          printf '%s' '{"data":[]}' > "$SCRATCH_DIR/containers-response.json"
-        fi
+        local out=""
+        while (($#)); do
+          case "$1" in --output) out="$2"; shift ;; esac
+          shift
+        done
+        cat > "$SCRATCH_DIR/headers"
+        printf '%s' '${portwingBody}' > "$out"
         printf 200
       }
-      # A rescan that fails must not change the outcome: it is only a nudge.
-      store_poll_refresh() {
-        printf '%s' "$(($(cat "$SCRATCH_DIR/refreshes") + 1))" > "$SCRATCH_DIR/refreshes"
-        return 1
-      }
-      record_result() { printf '%s\\n' "$*"; }
-      poll() {
-        local name=store-sync
-        ${polling}
-      }
-      poll
+      store_poll_diagnose "$1/store.json" fixture
     `,
         "fixture",
         dir,
       ],
       { cwd: root, encoding: "utf8", timeout: 5000 },
     );
-    assert.equal(result.status, expected, result.stdout + result.stderr);
-    assert.ok(
-      Number(readFileSync(join(dir, "refreshes"), "utf8")) >= 1,
-      "a miss must ask drydock to rescan",
-    );
-    assert.match(result.stderr, /store poll 1: sentinel not in drydock's store yet/);
-    if (expected) {
-      assert.match(result.stdout, /never appeared/);
-      assert.ok(
-        Number(readFileSync(join(dir, "polls"), "utf8")) >= 8,
-        "must keep polling across the window",
-      );
-    }
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /drydock store held 1 container\(s\) \[other\]/);
+    assert.match(result.stdout, verdict);
+    assert.equal(readFileSync(join(dir, "headers"), "utf8").trim(), "X-Dd-Agent-Secret: secret");
   });
 }
-
-test("store poll rescan posts to each docker watcher's inventory endpoint and tolerates failures", (t) => {
-  const fnStart = source.indexOf("store_poll_refresh() {");
-  const fnEnd = source.indexOf("\n}\n", fnStart) + 3;
-  assert.ok(fnStart > 0 && fnEnd > fnStart, "store_poll_refresh anchors moved in run-matrix.sh");
-  const dir = mkdtempSync(join(tmpdir(), "sockguard-store-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const result = spawnSync(
-    "bash",
-    [
-      "-c",
-      `
-      set -euo pipefail
-      SCRATCH_DIR="$1"
-      ${source.slice(fnStart, fnEnd)}
-      curl() {
-        local out="" url="" method=GET
-        while (($#)); do
-          case "$1" in
-            --output) out="$2"; shift ;;
-            -X) method="$2"; shift ;;
-            http*) url="$1" ;;
-          esac
-          shift
-        done
-        printf '%s %s\\n' "$method" "$url" >> "$SCRATCH_DIR/requests"
-        if [ "$method" = GET ]; then
-          printf '%s' '{"data":[{"type":"docker","name":"local","agent":"a b"},{"type":"docker","name":"plain"},{"type":"other","name":"x"}]}' > "$out"
-          printf 200
-        else
-          case "$url" in
-            *plain*) printf 404; return 0 ;;
-          esac
-          printf 200
-        fi
-      }
-      store_poll_refresh 30
-    `,
-      "fixture",
-      dir,
-    ],
-    { cwd: root, encoding: "utf8", timeout: 5000 },
-  );
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  const requests = readFileSync(join(dir, "requests"), "utf8").trim().split("\n");
-  assert.deepEqual(requests, [
-    "GET http://127.0.0.1:3000/api/v1/watchers?limit=200",
-    "POST http://127.0.0.1:3000/api/v1/watchers/docker/local/a%20b/inventory",
-    "POST http://127.0.0.1:3000/api/v1/watchers/docker/plain/inventory",
-  ]);
-  assert.match(result.stderr, /rescan of watcher docker\/plain answered 404/);
-  assert.match(result.stderr, /rescan 1 docker watcher\(s\), 1 failed/);
-});

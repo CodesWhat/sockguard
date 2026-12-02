@@ -19,7 +19,7 @@
 #      at startup and then on a fixed tick that defaults to 300s
 #      (portwing internal/config/config.go). The remote-update-trigger
 #      assertion creates its sentinel container mid-run and waits at most
-#      180s for it to reach drydock's store, so at the default cadence the
+#      120s for it to reach drydock's store, so at the default cadence the
 #      sentinel can never arrive in time. 5s keeps the assertion's full
 #      sentinel -> sockguard -> Portwing -> drydock round trip honest while
 #      removing an unrelated polling cadence as the limiting factor.
