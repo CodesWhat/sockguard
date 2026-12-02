@@ -197,6 +197,23 @@ func (p *compiledPolicy) imageEventVisible(ev *streamEvent) bool {
 	return true
 }
 
+// eventLabelsVisible reports whether a container event carries every label
+// selector. It is only used for the selectors a handler has chosen to verify
+// in the stream (Podman's disjunctive event filter cannot hold more than one),
+// and a nil set means the daemon already enforced them. Only container events
+// carry the container's labels in Actor.Attributes. Other types carry
+// daemon-set attributes such as a network's `driver`, which a selector on that
+// key would otherwise match, so they never satisfy a label selector.
+func eventLabelsVisible(ev *streamEvent, selectors []compiledSelector) bool {
+	if len(selectors) == 0 {
+		return true
+	}
+	if !strings.EqualFold(ev.Type, "container") {
+		return false
+	}
+	return matchesSelectors(ev.Actor.Attributes, selectors)
+}
+
 // decodeStreamEvent parses one record. Anything that is not a single JSON
 // object, or whose fields have the wrong types, is an error.
 func decodeStreamEvent(record []byte) (*streamEvent, error) {
@@ -211,14 +228,16 @@ func decodeStreamEvent(record []byte) (*streamEvent, error) {
 }
 
 // serveFilteredEvents runs next for an event stream, narrowing the response by
-// the policy's name, image and network axes when it has any. A policy without
-// them, and any method but GET, is forwarded untouched.
-func serveFilteredEvents(logger *slog.Logger, next http.Handler, w http.ResponseWriter, r *http.Request, policy *compiledPolicy) {
-	if r.Method != http.MethodGet || !policy.hasPatternAxes() {
+// the policy's name, image and network axes when it has any, and by selectors
+// when the caller passes some. selectors is the set verified in the stream: nil
+// means the daemon enforces them. A policy with nothing to check, and any
+// method but GET, is forwarded untouched.
+func serveFilteredEvents(logger *slog.Logger, next http.Handler, w http.ResponseWriter, r *http.Request, policy *compiledPolicy, selectors []compiledSelector) {
+	if r.Method != http.MethodGet || (!policy.hasPatternAxes() && len(selectors) == 0) {
 		next.ServeHTTP(w, r)
 		return
 	}
-	fw := newEventFilterWriter(logger, w, r, policy, maxEventRecordBytes)
+	fw := newEventFilterWriter(logger, w, r, policy, selectors, maxEventRecordBytes)
 	next.ServeHTTP(fw, r)
 	fw.finish()
 }
@@ -232,11 +251,13 @@ func serveFilteredEvents(logger *slog.Logger, next http.Handler, w http.Response
 // It deliberately has no Unwrap and no Hijack: exposing the underlying writer
 // would let a caller reach the connection past the filter.
 type eventFilterWriter struct {
-	w       http.ResponseWriter
-	r       *http.Request
-	logger  *slog.Logger
-	policy  *compiledPolicy
-	maxLine int
+	w      http.ResponseWriter
+	r      *http.Request
+	logger *slog.Logger
+	policy *compiledPolicy
+	// selectors are verified against each record's labels; see eventLabelsVisible.
+	selectors []compiledSelector
+	maxLine   int
 
 	// mu serializes Write, Flush and WriteHeader. httputil.ReverseProxy already
 	// does so, but a timer-driven flusher would not, and the buffers below are
@@ -249,8 +270,8 @@ type eventFilterWriter struct {
 	out         []byte
 }
 
-func newEventFilterWriter(logger *slog.Logger, w http.ResponseWriter, r *http.Request, policy *compiledPolicy, maxLine int) *eventFilterWriter {
-	return &eventFilterWriter{w: w, r: r, logger: logger, policy: policy, maxLine: maxLine}
+func newEventFilterWriter(logger *slog.Logger, w http.ResponseWriter, r *http.Request, policy *compiledPolicy, selectors []compiledSelector, maxLine int) *eventFilterWriter {
+	return &eventFilterWriter{w: w, r: r, logger: logger, policy: policy, selectors: selectors, maxLine: maxLine}
 }
 
 func (e *eventFilterWriter) Header() http.Header { return e.w.Header() }
@@ -375,7 +396,7 @@ func (e *eventFilterWriter) emit(record []byte) error {
 		e.end(0, reasonCodeVisibilityEventsMalformed, "visibility event stream ended: malformed event record")
 		return e.err
 	}
-	if !e.policy.eventVisible(ev) {
+	if !eventLabelsVisible(ev, e.selectors) || !e.policy.eventVisible(ev) {
 		return nil
 	}
 	e.out = append(append(e.out[:0], record...), '\n')

@@ -34,77 +34,84 @@ const compatEventsPath = "/events"
 // key but named the wrong path for the /libpod/events caller.
 //
 // internal/ownership's ownerFilterKey resolves the same literal for both
-// paths, so the sole-value marker recorded under this key is the one that
-// layer looks up.
+// paths.
 const eventLabelFilterKey = "label"
+
+// podmanStampedEventAttributes are the keys Podman writes into
+// Actor.Attributes over a container label of the same name (v5.8.1:
+// ConvertToEntitiesEvent stamps image, name and podId on every event,
+// containerExitCode, network and error when set, and exitCode on die). In-stream
+// label matching reads Actor.Attributes, so a selector on one of these keys
+// would be judged against the stamped value rather than the label.
+var podmanStampedEventAttributes = map[string]struct{}{
+	"image": {}, "name": {}, "podId": {}, "containerExitCode": {}, "exitCode": {}, "network": {}, "error": {},
+}
 
 // podmanEventsDenyReason is the operator-facing reason the middleware reports
 // when it refuses GET /events against a Podman upstream.
 //
-// The endpoint is scopeable with ONE selector and no more. Podman stamps a
-// container's labels onto its container events, and the `label` event filter
-// matches against exactly that map, so a single injected value isolates
-// correctly. What cannot be expressed is a policy with more than one
-// selector: libpod/events/filters.go's applyFilters carries the comment
-// "Filters under the same key are disjunctive while each key must match
-// (conjuctive)", and util.FiltersFromRequest flattens every value of the
-// `label` key into that one key, so two selectors are ORed. Visibility
-// selectors are ANDed by definition (a resource must satisfy every one), and
-// there is no second filter key to hold the extra selector —
-// generateEventFilter accepts only container, event/status, image, pod,
-// volume, type and label, and errors on anything else. Injecting two values
-// would therefore stream every event matching EITHER selector, which is
-// strictly more than the policy allows.
+// Podman's event filter evaluates every value under the `label` key
+// disjunctively (libpod/events/filters.go's applyFilters: "Filters under the
+// same key are disjunctive while each key must match"), and
+// generateEventFilter accepts no second key to hold another selector.
+// Visibility selectors are ANDed, so the daemon carries exactly one value and
+// every selector is checked per event by events_stream.go instead.
 //
-// Filtering the response instead is not available. /events is a long-lived
-// NDJSON stream — proxy.isLongLivedUpstreamRequest already exempts it from
-// the per-request upstream deadline for that reason — and this package's
-// response-side filtering buffers the whole body before rewriting it, which
-// would turn an event stream into a request that never returns.
-//
-// So it is refused. Streaming a superset would be the dishonest alternative:
-// a client watching an event stream cannot tell a quiet host from a filter
-// that silently stopped applying.
-const podmanEventsDenyReason = "events denied: this upstream is Podman, whose GET /events filters labels " +
-	"disjunctively, so a visibility policy with more than one visible_resource_labels selector cannot be " +
-	"enforced on it"
+// The one refusal left is a selector whose key Podman overwrites in the event's
+// attributes: the stream can only read the stamped value there, so the
+// selector would be judged against the container's real name or image and
+// could both hide and admit the wrong containers. A stream cannot be
+// retroactively corrected and a client cannot tell a quiet host from a filter
+// that stopped applying, so it is refused rather than approximated.
+const podmanEventsDenyReason = "events denied: this upstream is Podman, which writes its own image, name, podId, " +
+	"containerExitCode, exitCode, network and error attributes over a container label of the same name in each " +
+	"event, so a visible_resource_labels selector on one of those keys cannot be verified on the event stream"
 
 // handlePodmanCompatEventsRequest applies the visibility policy to
 // GET /events when the upstream is Podman.
 //
-// The three branches are the three things Podman's filter semantics allow:
-//
-//   - No selectors (a patterns-only policy): nothing to inject. The name, image
-//     and network axes are enforced on the stream itself, see events_stream.go,
-//     exactly as on a Docker upstream.
-//   - One selector: written as the sole `label` filter value, and the stream
-//     filtered by any other axis.
-//   - Two or more: refused, without contacting the upstream, so no event
-//     belonging to another tenant is ever read.
-//
-// The refusal does not consult RequestMeta.AllowsPassThrough, unlike the
-// hidden-resource 404 in handleVisibilityInspectRequest. Warn mode exists to
-// let an operator measure the impact of a deny before enforcing it, and that
-// trade works for a single request: one response goes out, one would_deny
-// record goes in the log. It does not work here. Forwarding means the
-// unfiltered stream — the exact disclosure this closes — runs for as long as
+// See servePodmanEvents for what is enforced where. The refusal does not
+// consult RequestMeta.AllowsPassThrough, unlike the hidden-resource 404 in
+// handleVisibilityInspectRequest. Warn mode exists to let an operator measure
+// the impact of a deny before enforcing it, and that trade works for a single
+// request: one response goes out, one would_deny record goes in the log. It
+// does not work here. Forwarding means an unverified stream runs for as long as
 // the client holds the connection, and there is no after-the-fact measurement
 // of a stream the operator can weigh against it.
 func handlePodmanCompatEventsRequest(logger *slog.Logger, next http.Handler, w http.ResponseWriter, r *http.Request, policy *compiledPolicy) {
-	switch len(policy.selectors) {
-	case 0:
-		serveFilteredEvents(logger, next, w, r, policy)
-	case 1:
-		forwarded, err := setPodmanEventLabelFilter(r, policy.selectors[0])
-		if err != nil {
-			logging.SetDeniedWithCode(w, r, filterErrorReasonCode(err), err.Error(), nil)
-			_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error()})
+	servePodmanEvents(logger, next, w, r, policy, denyPodmanCompatEvents)
+}
+
+// servePodmanEvents serves either Podman event spelling.
+//
+//   - No selectors (a patterns-only policy): nothing to inject. The name, image
+//     and network axes are enforced on the stream, see events_stream.go.
+//   - Any selector on a key Podman stamps over labels: refused through deny,
+//     before the upstream is contacted.
+//   - Otherwise the first selector is written as the sole `label` filter value,
+//     a sound narrowing under either the OR or the AND rule that also keeps the
+//     whole host's events from reaching the proxy, and every selector is
+//     verified on each event in the stream. Owner isolation composes with this:
+//     it replaces the daemon's label value with the owner label, and the stream
+//     check still holds the visibility selectors.
+func servePodmanEvents(logger *slog.Logger, next http.Handler, w http.ResponseWriter, r *http.Request, policy *compiledPolicy, deny func(http.ResponseWriter, *http.Request)) {
+	if len(policy.selectors) == 0 {
+		serveFilteredEvents(logger, next, w, r, policy, nil)
+		return
+	}
+	for _, sel := range policy.selectors {
+		if _, stamped := podmanStampedEventAttributes[sel.key]; stamped {
+			deny(w, r)
 			return
 		}
-		serveFilteredEvents(logger, next, w, forwarded, policy)
-	default:
-		denyPodmanCompatEvents(w, r)
 	}
+	forwarded, err := setPodmanEventLabelFilter(r, policy.selectors[0])
+	if err != nil {
+		logging.SetDeniedWithCode(w, r, filterErrorReasonCode(err), err.Error(), nil)
+		_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error()})
+		return
+	}
+	serveFilteredEvents(logger, next, w, forwarded, policy, policy.selectors)
 }
 
 // denyPodmanCompatEvents refuses the request with a 403.
@@ -159,9 +166,5 @@ func setPodmanEventLabelFilter(r *http.Request, selector compiledSelector) (*htt
 	}
 	query.Set("filters", string(encoded))
 	r.URL.RawQuery = query.Encode()
-	// Podman's event handler ORs repeated values under one key, so this
-	// selector has to remain the sole label value. A later owner-isolation
-	// layer sees the marker and refuses the request rather than dropping this
-	// visibility constraint or appending an owner value that would widen it.
-	return dockerfilters.RecordSoleValueFilter(r, eventLabelFilterKey), nil
+	return r, nil
 }

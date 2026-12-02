@@ -65,11 +65,13 @@ const (
 	reasonCodeVisibilityPolicyHidResource   = "visibility_policy_hid_resource"
 	reasonCodeVisibilityResourceNotFound    = "visibility_resource_not_found"
 	reasonCodeVisibilityResponseTooLarge    = "visibility_response_too_large"
-	reasonCodeVisibilityPodmanEvents        = "visibility_podman_events_unscopeable"
-	reasonCodeVisibilityPodmanSecretList    = "visibility_podman_secret_list_unscopeable" // #nosec G101 -- reason code, not a credential
-	reasonCodeVisibilityLibpodDataUsage     = "visibility_libpod_data_usage_unscopeable"
-	reasonCodeVisibilityLibpodEvents        = "visibility_libpod_events_unscopeable"
-	reasonCodeVisibilityNotModified         = "visibility_not_modified_unfilterable"
+	// The two events reason codes now mean a label selector on a key Podman
+	// overwrites in event attributes, which cannot be verified on the stream.
+	reasonCodeVisibilityPodmanEvents     = "visibility_podman_events_unscopeable"
+	reasonCodeVisibilityPodmanSecretList = "visibility_podman_secret_list_unscopeable" // #nosec G101 -- reason code, not a credential
+	reasonCodeVisibilityLibpodDataUsage  = "visibility_libpod_data_usage_unscopeable"
+	reasonCodeVisibilityLibpodEvents     = "visibility_libpod_events_unscopeable"
+	reasonCodeVisibilityNotModified      = "visibility_not_modified_unfilterable"
 
 	reasonCodeVisibilityMembershipBudget = "visibility_membership_lookup_budget_exceeded"
 )
@@ -328,9 +330,9 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, deps visibilityDeps) 
 			// handler Podman serves /libpod/events from, and it evaluates
 			// several values under one filter key disjunctively. The
 			// append-style injection below would widen that stream rather
-			// than narrow it, so it gets a single-selector replacement and a
-			// refusal when the policy carries more. Docker upstreams take the
-			// ordinary list path here, unchanged. See podmanEventsDenyReason.
+			// than narrow it, so it gets a single-selector replacement and
+			// every selector is verified per event. Docker upstreams take the
+			// ordinary list path here, unchanged. See servePodmanEvents.
 			if podmanUpstream && normPath == compatEventsPath {
 				handlePodmanCompatEventsRequest(logger, next, w, r, &effectivePolicy)
 				return
@@ -392,9 +394,8 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, deps visibilityDeps) 
 			// the same handler — but evaluates several values under one filter
 			// key disjunctively, so the append-style injection every other list
 			// endpoint uses would widen the stream instead of narrowing it. It
-			// gets its own single-selector injection, and a refusal when the
-			// policy has more selectors than the shape can express. See
-			// libpodEventsDenyReason.
+			// gets its own single-selector injection, with every selector
+			// verified per event. See servePodmanEvents.
 			if r.Method == http.MethodGet && normPath == LibpodEventsPath {
 				handleLibpodVisibilityEventsRequest(logger, next, w, r, &effectivePolicy)
 				return
@@ -582,7 +583,8 @@ func handleVisibilityListRequest(logger *slog.Logger, next http.Handler, deps vi
 	if normPath == compatEventsPath {
 		// A long-lived stream cannot be buffered, so the name, image and network
 		// axes are applied to each event as it arrives. See events_stream.go.
-		serveFilteredEvents(logger, next, w, r, policy)
+		// dockerd ANDs the injected selectors, so they are not re-checked in-stream.
+		serveFilteredEvents(logger, next, w, r, policy, nil)
 		return
 	}
 	next.ServeHTTP(w, r)
