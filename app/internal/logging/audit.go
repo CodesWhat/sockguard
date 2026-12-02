@@ -360,6 +360,9 @@ func AuditLogMiddleware(logger *AuditLogger, opts AuditOptions) func(http.Handle
 					ResponseInterrupted:   interrupted,
 				}
 
+				if meta.SkipAudit {
+					return
+				}
 				logger.log(event)
 			}()
 

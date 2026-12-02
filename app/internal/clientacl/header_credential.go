@@ -48,6 +48,12 @@ type HeaderCredentialOptions struct {
 	RequiredListeners []string
 	// Now is the clock expiry is checked against. Nil means time.Now.
 	Now func() time.Time
+	// Limiter throttles failed attempts per source. The serve runtime passes one
+	// so the budget survives a reload; nil gives this chain a private one.
+	Limiter *CredentialFailureLimiter
+	// OnAuthenticated is called once for each request a credential verified,
+	// with the profile and the credential id. Both come from config.
+	OnAuthenticated func(profile, credentialID string)
 }
 
 // HeaderCredentialProfileAssignment maps credentials to a named profile.
@@ -83,6 +89,8 @@ type compiledHeaderCredentials struct {
 	entries  map[string]headerCredentialEntry
 	required map[string]struct{}
 	now      func() time.Time
+	limiter  *CredentialFailureLimiter
+	onAuth   func(profile, credentialID string)
 	// compare is the digest comparison. It is a field so a test can assert that
 	// a known id and an unknown id both reach it.
 	compare func(a, b []byte) int
@@ -105,10 +113,15 @@ func compileHeaderCredentials(opts HeaderCredentialOptions) (*compiledHeaderCred
 		entries:  make(map[string]headerCredentialEntry),
 		required: make(map[string]struct{}, len(opts.RequiredListeners)),
 		now:      opts.Now,
+		limiter:  opts.Limiter,
+		onAuth:   opts.OnAuthenticated,
 		compare:  subtle.ConstantTimeCompare,
 	}
 	if compiled.now == nil {
 		compiled.now = time.Now
+	}
+	if compiled.limiter == nil {
+		compiled.limiter = NewCredentialFailureLimiter(compiled.now)
 	}
 	for _, name := range opts.RequiredListeners {
 		compiled.required[name] = struct{}{}
@@ -249,6 +262,16 @@ func denyHeaderCredential(w http.ResponseWriter, r *http.Request, code string) {
 	_ = httpjson.Write(w, http.StatusUnauthorized, httpjson.ErrorResponse{Message: credentialRejectedMessage})
 }
 
+// denyHeaderCredentialThrottled writes the 429 a source gets once its failure
+// budget is spent. Like the 401 it never says which check failed.
+func denyHeaderCredentialThrottled(w http.ResponseWriter, r *http.Request, retryAfter time.Duration) {
+	logging.SetDeniedWithCode(w, r, reasonCodeCredentialThrottled, credentialThrottledMessage, filter.NormalizePath)
+	h := w.Header()
+	h.Set("Retry-After", retryAfterSeconds(retryAfter))
+	h.Set("Connection", "close")
+	_ = httpjson.Write(w, http.StatusTooManyRequests, httpjson.ErrorResponse{Message: credentialThrottledMessage})
+}
+
 // applyHeaderCredential runs the credential check ahead of every other
 // selector. It returns handled=true when it wrote a denial or selected a
 // profile, and handled=false when the request presented no credential on an
@@ -257,8 +280,19 @@ func applyHeaderCredential(compiled compiledOptions, logger *slog.Logger, w http
 	decision := compiled.headerCredentials.evaluate(r)
 	switch {
 	case decision.denyCode != "":
-		logHeaderCredentialFailure(logger, r.Context(), decision)
-		denyHeaderCredential(w, r, decision.denyCode)
+		// The limiter is consulted only here, after the credential was refused,
+		// so a valid credential is never slowed by its source's failures.
+		verdict := compiled.headerCredentials.limiter.fail(credentialSource(r), decision.denyCode)
+		if verdict.emit {
+			logHeaderCredentialFailure(logger, r.Context(), decision, verdict.throttled)
+		} else if meta := logging.MetaForRequest(w, r); meta != nil {
+			meta.SkipAudit = true
+		}
+		if verdict.throttled {
+			denyHeaderCredentialThrottled(w, r, verdict.retryAfter)
+		} else {
+			denyHeaderCredential(w, r, decision.denyCode)
+		}
 		return r, true, false
 	case decision.selected:
 		logger.DebugContext(r.Context(), "client ACL profile matched", "profile", decision.profile, "strategy", profileMatchStrategyHeaderCredential, "credential_id", decision.credentialID)
@@ -266,6 +300,9 @@ func applyHeaderCredential(compiled compiledOptions, logger *slog.Logger, w http
 			meta.Profile = decision.profile
 			meta.RolloutMode = compiled.profileModes[decision.profile]
 			meta.CredentialID = decision.credentialID
+		}
+		if onAuth := compiled.headerCredentials.onAuth; onAuth != nil {
+			onAuth(decision.profile, decision.credentialID)
 		}
 		ctx := withProfile(r.Context(), decision.profile)
 		ctx = withCredentialID(ctx, decision.credentialID)
@@ -275,8 +312,11 @@ func applyHeaderCredential(compiled compiledOptions, logger *slog.Logger, w http
 	}
 }
 
-func logHeaderCredentialFailure(logger *slog.Logger, ctx context.Context, d headerCredentialDecision) {
+func logHeaderCredentialFailure(logger *slog.Logger, ctx context.Context, d headerCredentialDecision, throttled bool) {
 	attrs := []any{"reason_code", d.denyCode}
+	if throttled {
+		attrs = []any{"reason_code", reasonCodeCredentialThrottled, "cause", d.denyCode}
+	}
 	if d.presentedID != "" {
 		attrs = append(attrs, "credential_id_presented", d.presentedID)
 	}
