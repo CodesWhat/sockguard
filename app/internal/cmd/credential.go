@@ -1,0 +1,348 @@
+package cmd
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/spf13/cobra"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/headercredential"
+)
+
+// credentialNow is the clock the generator reads, replaced in tests.
+var credentialNow = time.Now
+
+const (
+	credentialFormatText = "text"
+	credentialFormatJSON = "json"
+
+	// credentialMaxValidDays keeps --valid-for arithmetic far from overflow
+	// and is longer than any credential should live.
+	credentialMaxValidDays = 36500
+
+	credentialFileMode os.FileMode = 0o600
+)
+
+var credentialCmd = &cobra.Command{
+	Use:   "credential",
+	Short: "Generate and inspect client header credentials",
+	Long: `Generate and inspect the client credentials a client presents in the
+X-Sockguard-Credential header.
+
+A credential is sgc1_<id>_<64 hex>. Sockguard stores only its SHA-256 digest,
+so the credential is shown once by "credential new" and cannot be recovered.
+These commands never edit the config file.`,
+}
+
+func init() {
+	credentialCmd.AddCommand(newCredentialNewCmd(), newCredentialHashCmd())
+	rootCmd.AddCommand(credentialCmd)
+}
+
+type credentialNewOptions struct {
+	profile  string
+	id       string
+	validFor string
+	expires  string
+	noExpiry bool
+	out      string
+	format   string
+}
+
+func newCredentialNewCmd() *cobra.Command {
+	var opts credentialNewOptions
+	cmd := &cobra.Command{
+		Use:   "new",
+		Short: "Generate a client credential and the config entry that admits it",
+		Long: `Generate a credential for a client profile and print it once, with the YAML
+entry to paste under clients.header_credential_profiles and the client-side
+setting that presents it.
+
+Choose the expiry deliberately: exactly one of --valid-for, --expires or
+--no-expiry is required. --valid-for takes a number of days (90d), weeks (12w)
+or a Go duration (720h). --expires takes an RFC 3339 time with an offset
+(2027-04-15T00:00:00Z) and must be in the future.
+
+--out FILE writes the credential to FILE (mode 0600, created exclusively, in a
+directory that group and others cannot access) and keeps it off stdout.
+--format json prints id, sha256, expires and the credential for scripts.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runCredentialNew(cmd, opts)
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&opts.profile, "profile", "", "client profile the credential selects (a clients.profiles name)")
+	f.StringVar(&opts.id, "id", "", "public credential id (default: 10 random base32 characters)")
+	f.StringVar(&opts.validFor, "valid-for", "", "lifetime from now, such as 90d, 12w or 720h")
+	f.StringVar(&opts.expires, "expires", "", "expiry as an RFC 3339 time with an offset")
+	f.BoolVar(&opts.noExpiry, "no-expiry", false, "issue a credential that never expires")
+	f.StringVar(&opts.out, "out", "", "write the credential to this file (0600, exclusive) instead of stdout")
+	f.StringVar(&opts.format, "format", credentialFormatText, "output format: text or json")
+	_ = cmd.MarkFlagRequired("profile")
+	return cmd
+}
+
+func newCredentialHashCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "hash",
+		Short: "Check a credential read from stdin and print its id and digest",
+		Long: `Read one credential on stdin, check that it has the sgc1_<id>_<64 hex> shape,
+and print its id and SHA-256 digest. It prints nothing secret. Use it to find
+the config entry for a credential, or to hash one you generated yourself:
+
+  echo "sgc1_myid_$(openssl rand -hex 32)" | sockguard credential hash`,
+		Args: cobra.NoArgs,
+		RunE: runCredentialHash,
+	}
+}
+
+type credentialJSON struct {
+	Credential string  `json:"credential,omitempty"`
+	File       string  `json:"file,omitempty"`
+	ID         string  `json:"id"`
+	SHA256     string  `json:"sha256"`
+	Expires    *string `json:"expires"`
+}
+
+func runCredentialNew(cmd *cobra.Command, opts credentialNewOptions) error {
+	if err := validateCredentialProfile(opts.profile); err != nil {
+		return err
+	}
+	if opts.format != credentialFormatText && opts.format != credentialFormatJSON {
+		return fmt.Errorf("--format must be %q or %q", credentialFormatText, credentialFormatJSON)
+	}
+	flags := cmd.Flags()
+	expiry, err := resolveCredentialExpiry(opts, flags.Changed("valid-for"), flags.Changed("expires"), credentialNow())
+	if err != nil {
+		return err
+	}
+
+	id := opts.id
+	if id == "" {
+		if id, err = headercredential.RandomID(); err != nil {
+			return err
+		}
+	} else if !headercredential.ValidID(id) {
+		return fmt.Errorf("--id %q is not a valid credential id (lowercase letters, digits and hyphens, 1 to %d characters, starting and ending with a letter or digit)", id, headercredential.MaxIDLen)
+	}
+
+	// Check the destination before generating, so a refused path costs nothing.
+	var out *credentialFile
+	if opts.out != "" {
+		if out, err = openCredentialFile(opts.out); err != nil {
+			return err
+		}
+	}
+	cred, err := headercredential.Generate(id)
+	if err != nil {
+		out.discard()
+		return err
+	}
+	if out != nil {
+		if err := out.write(cred.Wire() + "\n"); err != nil {
+			return err
+		}
+	}
+
+	var expires *string
+	if !expiry.IsZero() {
+		s := expiry.UTC().Format(time.RFC3339)
+		expires = &s
+	}
+	stdout := cmd.OutOrStdout()
+	if opts.format == credentialFormatJSON {
+		doc := credentialJSON{ID: id, SHA256: cred.DigestHex(), Expires: expires}
+		if out != nil {
+			doc.File = out.path
+		} else {
+			doc.Credential = cred.Wire()
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(doc)
+	}
+	writeCredentialText(stdout, cmd.ErrOrStderr(), opts.profile, cred, expires, out)
+	return nil
+}
+
+func writeCredentialText(stdout, stderr io.Writer, profile string, cred headercredential.Credential, expires *string, out *credentialFile) {
+	var b strings.Builder
+	if out == nil {
+		b.WriteString("Credential (shown once; Sockguard stores only its digest):\n\n")
+		fmt.Fprintf(&b, "  %s\n\n", cred.Wire())
+	}
+	b.WriteString("Config entry (add under clients.header_credential_profiles):\n\n")
+	// %q is a valid YAML double-quoted scalar for these values: a profile name
+	// is printable text, and an id, digest and RFC 3339 time need no escapes.
+	b.WriteString("clients:\n  header_credential_profiles:\n")
+	fmt.Fprintf(&b, "    - profile: %q\n      credentials:\n        - id: %q\n          sha256: %q\n", profile, cred.ID, cred.DigestHex())
+	if expires != nil {
+		fmt.Fprintf(&b, "          expires: %q\n", *expires)
+	}
+	if out == nil {
+		b.WriteString("\nClient side, Docker CLI (~/.docker/config.json):\n\n")
+		fmt.Fprintf(&b, "  {\"HttpHeaders\": {%q: %q}}\n", headercredential.HeaderName, cred.Wire())
+	}
+	_, _ = io.WriteString(stdout, b.String())
+	if out != nil {
+		fmt.Fprintf(stderr, "credential written to %s (mode 0600); it is not printed here\n", out.path)
+	}
+}
+
+func runCredentialHash(cmd *cobra.Command, _ []string) error {
+	raw, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), 4096))
+	if err != nil {
+		return fmt.Errorf("credential hash: read stdin: %w", err)
+	}
+	line := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+	cred, err := headercredential.Parse(line)
+	if err != nil {
+		return fmt.Errorf("credential hash: stdin is not a credential of the form sgc1_<id>_<64 lowercase hex>: %w", err)
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "id: %s\nsha256: %s\n", cred.ID, cred.DigestHex())
+	return nil
+}
+
+func validateCredentialProfile(profile string) error {
+	if strings.TrimSpace(profile) == "" || profile != strings.TrimSpace(profile) {
+		return errors.New("--profile must name a client profile, without leading or trailing space")
+	}
+	for _, r := range profile {
+		if unicode.IsControl(r) {
+			return errors.New("--profile must not contain control characters")
+		}
+	}
+	return nil
+}
+
+// resolveCredentialExpiry enforces "exactly one of --valid-for, --expires,
+// --no-expiry" and returns the expiry, or the zero time for no expiry.
+func resolveCredentialExpiry(opts credentialNewOptions, validForSet, expiresSet bool, now time.Time) (time.Time, error) {
+	chosen := 0
+	for _, set := range []bool{validForSet, expiresSet, opts.noExpiry} {
+		if set {
+			chosen++
+		}
+	}
+	if chosen != 1 {
+		return time.Time{}, errors.New("choose exactly one of --valid-for, --expires or --no-expiry")
+	}
+	switch {
+	case opts.noExpiry:
+		return time.Time{}, nil
+	case validForSet:
+		d, err := parseCredentialValidFor(opts.validFor)
+		if err != nil {
+			return time.Time{}, err
+		}
+		return now.Add(d).UTC().Truncate(time.Second), nil
+	default:
+		t, err := time.Parse(time.RFC3339, opts.expires)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("--expires %q is not an RFC 3339 time with an offset such as 2027-04-15T00:00:00Z", opts.expires)
+		}
+		if !t.After(now) {
+			return time.Time{}, fmt.Errorf("--expires %q is not in the future", opts.expires)
+		}
+		return t, nil
+	}
+}
+
+func parseCredentialValidFor(s string) (time.Duration, error) {
+	bad := fmt.Errorf("--valid-for %q must be a positive number of days (90d), weeks (12w) or a Go duration (720h)", s)
+	unit := time.Duration(0)
+	switch {
+	case strings.HasSuffix(s, "d"):
+		unit = 24 * time.Hour
+	case strings.HasSuffix(s, "w"):
+		unit = 7 * 24 * time.Hour
+	}
+	if unit != 0 {
+		n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSuffix(s, "d"), "w"))
+		if err != nil || n <= 0 || n > credentialMaxValidDays {
+			return 0, bad
+		}
+		if unit == 7*24*time.Hour && n > credentialMaxValidDays/7 {
+			return 0, bad
+		}
+		return time.Duration(n) * unit, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 || d > credentialMaxValidDays*24*time.Hour {
+		return 0, bad
+	}
+	return d, nil
+}
+
+// credentialFile is an exclusively created 0600 file that holds the
+// credential. It is created before the credential exists, so a refused path
+// is reported first, and is removed again if writing fails.
+type credentialFile struct {
+	path string
+	f    *os.File
+}
+
+func openCredentialFile(path string) (*credentialFile, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve --out: %w", err)
+	}
+	dir := filepath.Dir(abs)
+	info, err := os.Stat(dir)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("--out directory %s: %w", dir, err)
+	case !info.IsDir():
+		return nil, fmt.Errorf("--out directory %s is not a directory", dir)
+	case runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0:
+		return nil, fmt.Errorf("--out directory %s has mode %04o, looser than 0700; run chmod 700 on it or use another directory", dir, info.Mode().Perm())
+	}
+	f, err := os.OpenFile(abs, os.O_WRONLY|os.O_CREATE|os.O_EXCL, credentialFileMode) // #nosec G304 -- operator-chosen output path, created exclusively in a checked directory.
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil, fmt.Errorf("--out %s already exists; refusing to overwrite it", abs)
+		}
+		return nil, fmt.Errorf("create --out %s: %w", abs, err)
+	}
+	// The create mode is subject to the umask; make it exact.
+	if err := f.Chmod(credentialFileMode); err != nil {
+		_ = f.Close()
+		_ = os.Remove(abs)
+		return nil, fmt.Errorf("chmod --out %s: %w", abs, err)
+	}
+	return &credentialFile{path: abs, f: f}, nil
+}
+
+func (c *credentialFile) write(content string) error {
+	if c == nil {
+		return nil
+	}
+	if _, err := io.WriteString(c.f, content); err != nil {
+		c.discard()
+		return fmt.Errorf("write --out %s: %w", c.path, err)
+	}
+	if err := c.f.Close(); err != nil {
+		_ = os.Remove(c.path)
+		return fmt.Errorf("close --out %s: %w", c.path, err)
+	}
+	return nil
+}
+
+// discard closes and removes the file. It is safe on nil.
+func (c *credentialFile) discard() {
+	if c == nil {
+		return
+	}
+	_ = c.f.Close()
+	_ = os.Remove(c.path)
+}
