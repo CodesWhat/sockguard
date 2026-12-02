@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1224,11 +1225,18 @@ func TestPodmanLabelOnlyStreamEndsOnOversizedRecord(t *testing.T) {
 
 // A client that goes away stops the upstream copy under in-stream selectors
 // as well, even though every remaining event is dropped.
+//
+// The fake upstream deliberately ignores its own request context: it ends only
+// when a Write to the filter writer fails, so the test proves the writer
+// reports the disconnect (it checks the request context on every Write even
+// when the event is dropped). The deadline turns a regression into a failure
+// instead of a hang.
 func TestPodmanEventStreamClientDisconnectStopsUpstream(t *testing.T) {
 	t.Parallel()
 	visible := dockerEvent("container", "start", "c1", map[string]string{"a": "1"})
 	hidden := dockerEvent("container", "start", "c2", map[string]string{"a": "2"})
 	upstreamDone := make(chan struct{})
+	var endedByWriteError atomic.Bool
 	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(upstreamDone)
 		w.WriteHeader(http.StatusOK)
@@ -1236,12 +1244,14 @@ func TestPodmanEventStreamClientDisconnectStopsUpstream(t *testing.T) {
 		w.(http.Flusher).Flush()
 		tick := time.NewTicker(5 * time.Millisecond)
 		defer tick.Stop()
+		deadline := time.After(5 * time.Second)
 		for {
 			select {
-			case <-r.Context().Done():
+			case <-deadline:
 				return
 			case <-tick.C:
 				if _, err := io.WriteString(w, hidden+"\n"); err != nil {
+					endedByWriteError.Store(true)
 					return
 				}
 				w.(http.Flusher).Flush()
@@ -1268,7 +1278,10 @@ func TestPodmanEventStreamClientDisconnectStopsUpstream(t *testing.T) {
 	resp.Body.Close()
 	select {
 	case <-upstreamDone:
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("upstream was still being read after the client disconnected")
+	}
+	if !endedByWriteError.Load() {
+		t.Fatal("upstream ended on its deadline, not on a failed Write: the filter writer did not report the disconnect")
 	}
 }
