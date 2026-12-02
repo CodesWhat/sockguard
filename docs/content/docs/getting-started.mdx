@@ -133,6 +133,18 @@ sockguard policy suggest --from /var/log/sockguard/access.jsonl
 # sockguard's own health endpoint up, does the TLS material load
 sockguard verify -c /etc/sockguard/sockguard.yaml
 
+# Generate a CIS Docker Benchmark configuration report
+# (see the Compliance report page)
+sockguard report -c /etc/sockguard/sockguard.yaml -o markdown
+
+# Create a CA, server certificate and client certificates for mutual TLS
+# (see Configuration)
+sockguard tls bootstrap --dir /etc/sockguard/tls --server-name sockguard.example.com --client deployer
+
+# Run a pinned BuildKit frontend through the mediated gateway
+# (see the External frontend runner page)
+sockguard frontend --runtime-context frontend-runtime --opt context=https://build.example.com/Dockerfile --operations-file frontend-operations.jsonl docker/dockerfile@sha256:fe40cf4e92cd0c467be2cfc30657a680ae2398318afd50b0c80585784c604f28
+
 # Print version
 sockguard version
 ```
