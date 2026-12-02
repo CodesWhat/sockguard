@@ -14,6 +14,7 @@ import {
 } from "./data/comparison-rows.ts";
 import { faqItems } from "./data/faq.ts";
 import { features } from "./data/features.ts";
+import { TERMINAL } from "./data/terminal.ts";
 
 test("website features live in extracted data modules", () => {
   assert.equal(features.length, 19);
@@ -365,6 +366,16 @@ test("CLI demo keeps release-specific provenance explicitly illustrative", () =>
     )[1],
     logTime: "<rfc3339>",
   });
+});
+
+test("terminal demo renders the site config version in its banner", () => {
+  const banner = TERMINAL.scenes
+    .flatMap((scene) => scene.events)
+    .find((event) => event.s.includes("sockguard ") && event.s.includes("(commit "));
+  assert.ok(banner, "terminal demo must include the version banner");
+  assert.ok(banner.s.includes(`sockguard ${SITE_CONFIG.version} `));
+  assert.ok(banner.s.includes(SITE_CONFIG.cliDemo.goVersion));
+  assert.equal(TERMINAL.version, SITE_CONFIG.version);
 });
 
 test("faqItems data is valid", () => {

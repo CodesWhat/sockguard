@@ -101,7 +101,7 @@ the Go module to its v2 major-version path.
 | Track | Delivered |
 |---|---|
 | BuildKit RUN-instruction coverage | Raw-LLB ExecOps can be individually approved with `control.solve.allowed_exec_digests`. External frontend gateway Solves are mediated under the root build's policy, and the pinned companion runner executes the compiler outside the daemon. Unknown operations, opaque in-daemon frontends, interactive execution and daemon-resolved nested builds remain denied while RUN is restricted. Build refs and callback session IDs are scoped by client and profile |
-| Go module major-version path | The module declares `github.com/codeswhat/sockguard/v2`, with migrated imports, release linker flags and 11 regenerated BuildKit descriptors, so `go install github.com/codeswhat/sockguard/v2/app/cmd/sockguard@latest` resolves to the v2 line. Existing v2.2 tags retain their original metadata; Docker, Homebrew, deb and rpm installs are unchanged |
+| Go module major-version path | The module declares `github.com/codeswhat/sockguard/v2`, with migrated imports, release linker flags and 11 regenerated BuildKit descriptors, so `go install github.com/codeswhat/sockguard/v2/app/cmd/sockguard@latest` resolves to the v2 line. Existing v2.2 tags retain their original metadata; Docker, Homebrew (retired in v3), deb and rpm installs are unchanged |
 | License | Sockguard is MIT licensed from this release. Releases up to and including 2.2.x remain available under Apache-2.0 |
 | Carried fixes | Everything shipped on 2.2.x through 2.2.11 is on the v2.3 line |
 
