@@ -176,7 +176,9 @@ describe("verify-ci-success wait budget", () => {
 
       it("gives the polling job a timeout above the wait budget", () => {
         const jobs = [...workflow.matchAll(/^ {4}timeout-minutes: (\d+)/gmu)];
-        const at = workflow.indexOf("./.github/actions/verify-ci-success");
+        const step = /^\s+uses: \.\/\.github\/actions\/verify-ci-success$/mu.exec(workflow);
+        assert.ok(step, "verify-ci-success step not found");
+        const at = step.index;
         const owner = jobs.filter((m) => m.index < at).at(-1);
         assert.ok(owner, "polling job timeout not found");
         assert.ok(Number(owner[1]) * 60 > input("max-wait-seconds"));

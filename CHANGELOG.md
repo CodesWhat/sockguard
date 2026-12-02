@@ -180,6 +180,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The release cut and publisher now wait up to 45 minutes for the branch's `CI: Verify` run on the target SHA, up from about 10 minutes, and their job timeouts rise to 55 minutes. The old wait gave up 43 seconds before main's CI finished and failed a cut.
 - Fix response redaction rewriting writes on Swarm and other table-driven paths. It now runs on GET only, so `docker service rm` (`DELETE /services/{id}`, empty body) and the `POST /services/create`, `/secrets/create` and `/configs/create` replies pass through untouched instead of failing with "unexpected end of JSON input". GET redaction is unchanged, and a GET with an empty body is still refused.
 - Fix two docs accessibility failures Lighthouse reported on `/docs/getting-started` (accessibility 96 to 100). Code-block comments now render at a readable contrast on the dark code background, and the mobile docs bar button no longer overrides its visible "Docs" label with a longer `aria-label`.
 - Make the e2e static server gzip text assets and serve `/_next/static/` as immutable, as Vercel does, so a Lighthouse run against it measures the site and not a bare file server. Home scores 99 performance and 100 accessibility. The docs page scores 66 to 74 performance under mobile throttling and stays a follow-up.
