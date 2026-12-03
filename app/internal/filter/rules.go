@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"errors"
 	"net/http"
 	"regexp"
 	"slices"
@@ -39,6 +40,11 @@ type Rule struct {
 	Action  Action
 	Reason  string
 	Index   int
+	// Hold marks a deny rule that asks an operator instead of refusing
+	// outright (config action: hold). The rule's Action stays ActionDeny, so
+	// every site that only knows allow and deny reads a hold as a deny, the
+	// fail-closed default. CompileRule rejects Hold on any other Action.
+	Hold bool
 	// Query constrains the request query: every key must be present and every
 	// occurrence of it must match one of its patterns. See CompiledRule.matchesQuery.
 	Query map[string][]string
@@ -91,6 +97,31 @@ type CompiledRule struct {
 	Reason string
 	// Index is the original position of the source rule in the configured rule list.
 	Index int
+	// Hold is true for a rule configured as action: hold. Action is
+	// ActionDeny for those, so matching is deny-like: a constrained hold rule
+	// matches when its query or body cannot be evaluated, exactly as a deny
+	// rule does, and nothing can dodge it with an unreadable request.
+	Hold bool
+}
+
+// ProjectHoldToAllow returns rules with every hold rule read as an allow rule.
+// The startup exposure analyses (body-blind writes, read exfiltration, BuildKit
+// tunnels) use it: whatever an operator can approve must already be something
+// the operator was allowed to configure as allow. The input is not modified;
+// rules without a hold are shared, not copied.
+func ProjectHoldToAllow(rules []*CompiledRule) []*CompiledRule {
+	projected := make([]*CompiledRule, len(rules))
+	for i, rule := range rules {
+		if rule == nil || !rule.Hold {
+			projected[i] = rule
+			continue
+		}
+		clone := *rule
+		clone.Action = ActionAllow
+		clone.Hold = false
+		projected[i] = &clone
+	}
+	return projected
 }
 
 // NormalizePath canonicalizes a request path into the form policy rules are
@@ -113,6 +144,9 @@ func HasVersionPrefix(p string) bool {
 
 // CompileRule compiles a Rule into a CompiledRule for efficient matching.
 func CompileRule(r Rule) (*CompiledRule, error) {
+	if r.Hold && r.Action != ActionDeny {
+		return nil, errors.New("a hold rule must carry the deny action")
+	}
 	var methodMask httpMethodMask
 	var unknownMethods []string
 	matchAllMethods := false
@@ -153,6 +187,7 @@ func CompileRule(r Rule) (*CompiledRule, error) {
 		Action:          r.Action,
 		Reason:          r.Reason,
 		Index:           r.Index,
+		Hold:            r.Hold,
 	}
 
 	// The four fast paths compare bytes; the regex compares runes. Those agree

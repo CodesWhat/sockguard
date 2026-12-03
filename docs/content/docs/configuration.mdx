@@ -363,6 +363,15 @@ exec_sessions:
   ttl: 1h                # idle lifetime of a registered session; each admitted use renews it
   max_entries: 4096      # 1..1000000; the least recently used session is evicted when full
 
+approvals:
+  enabled: false         # opt-in: lets action: hold rules wait for an operator
+  wait: 30s              # how long a held request waits for a decision, 0s..55s
+  ask_ttl: 10m           # how long an unanswered ask stays open, 1m..1h
+  grant_ttl: 5m          # how long an approval can be claimed by a retry, 30s..1h
+  max_pending: 4         # open asks per client, 1..16
+  max_new_per_hour: 20   # new asks per client per hour, 1..240
+  max_body_bytes: 65536  # largest request body a hold can bind to, 1024..1048576
+
 admin:
   enabled: false
   path: /admin/validate
@@ -1522,6 +1531,7 @@ with `changed_fields=...`:
 - `metrics.*` — metrics endpoint and path
 - `otlp.*` — OTLP trace exporter settings
 - `exec_sessions.*` — exec session registry settings
+- `approvals.*` — operator approval settings for `action: hold` rules
 - `admin.*` — admin config (including `admin.listen.*`)
 - signed-policy trust material selected by `--policy-bundle-trust-config` is
   pinned outside the candidate and cannot be changed by hot reload
@@ -1810,6 +1820,15 @@ A request whose response was cut off mid-copy, for example when the daemon drops
 ## Rule Matching
 
 Rules are evaluated in order. **First match wins.** If no rule matches, the request is denied.
+
+### Hold rules
+
+A rule's `action` is `allow`, `deny` or `hold`. A `hold` rule matches the same way a `deny` rule does (including the fail-closed handling of a `match.query` or `match.body` constraint it can't evaluate), and the request is refused with reason code `matched_hold_rule`. It is the verdict an operator approval will override once approvals are wired in, and it never overrides anything else: body inspection, ownership, visibility, mutation and rate-limit gates still apply to the request.
+
+- A hold rule needs `approvals.enabled: true`, and `approvals.enabled` needs `admin.enabled: true` with a dedicated `admin.listen`: a unix socket, or a TCP address with complete mutual TLS and none of the `insecure_*` flags. In-band or plaintext admin is a validation error, and `admin.path`, `admin.policy_version_path` and `admin.policy_diff_path` must not equal or sit under `/admin/approvals`.
+- The startup safety checks treat a hold rule as an allow rule. A hold on a body-blind write, a read-exfiltration route or the BuildKit tunnel needs the same acknowledgment an allow rule needs.
+- Under a `warn` or `audit` [rollout mode](#rollout-modes) a hold rule is a would-deny, logged with `matched_hold_rule`, and the request is forwarded.
+- `approvals.*` is reload-immutable. Hold rules themselves reload like any other rule.
 
 ### Mount source changes and native mount types
 
@@ -2314,7 +2333,14 @@ never flagged.
 | `SOCKGUARD_EXEC_SESSIONS_ENABLED`              | `exec_sessions.enabled`               | `false`                         | Refuse exec start/resize for sessions this proxy did not admit under the same profile. See the `exec_sessions` notes above. |
 | `SOCKGUARD_EXEC_SESSIONS_TTL`                  | `exec_sessions.ttl`                   | `1h`                            | Idle lifetime of a registered session. Must be a positive Go duration.                                       |
 | `SOCKGUARD_EXEC_SESSIONS_MAX_ENTRIES`          | `exec_sessions.max_entries`           | `4096`                          | Registry bound, 1 to 1000000. The least recently used session is evicted when full.                         |
-| `SOCKGUARD_ADMIN_ENABLED`                      | `admin.enabled`                       | `false`                         | Serve the in-band `POST <admin.path>` candidate-config validation endpoint on the main listener.             |
+| `SOCKGUARD_APPROVALS_ENABLED`                  | `approvals.enabled`                   | `false`                         | Allow `action: hold` rules. Requires `admin.enabled` and a dedicated `admin.listen` (unix socket or mutual TLS). |
+| `SOCKGUARD_APPROVALS_WAIT`                     | `approvals.wait`                      | `30s`                           | How long a held request waits for a decision, `0s` to `55s`. |
+| `SOCKGUARD_APPROVALS_ASK_TTL`                  | `approvals.ask_ttl`                   | `10m`                           | How long an unanswered ask stays open, `1m` to `1h`. |
+| `SOCKGUARD_APPROVALS_GRANT_TTL`                | `approvals.grant_ttl`                 | `5m`                            | How long an approval can be claimed by a retry, `30s` to `1h`. |
+| `SOCKGUARD_APPROVALS_MAX_PENDING`              | `approvals.max_pending`               | `4`                             | Open asks per client, 1 to 16. |
+| `SOCKGUARD_APPROVALS_MAX_NEW_PER_HOUR`         | `approvals.max_new_per_hour`          | `20`                            | New asks per client per hour, 1 to 240. |
+| `SOCKGUARD_APPROVALS_MAX_BODY_BYTES`           | `approvals.max_body_bytes`            | `65536`                         | Largest request body a hold can bind to, 1024 to 1048576. |
+| `SOCKGUARD_ADMIN_ENABLED`                                          | `admin.enabled`                       | `false`                         | Serve the in-band `POST <admin.path>` candidate-config validation endpoint on the main listener.             |
 | `SOCKGUARD_ADMIN_PATH`                         | `admin.path`                          | `/admin/validate`               | Admin endpoint path. Must start with `/` and must differ from `health.path` and `metrics.path` when enabled. |
 | `SOCKGUARD_ADMIN_POLICY_VERSION_PATH`          | `admin.policy_version_path`           | `/admin/policy/version`         | Path of the read-only policy-version endpoint. Must start with `/` and not collide with other endpoint paths. |
 | `SOCKGUARD_ADMIN_POLICY_DIFF_PATH` | `admin.policy_diff_path` | `/admin/policy/diff` | Next v3.1: read-only comparison against the active generation, with field paths and change kinds only. |

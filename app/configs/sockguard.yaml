@@ -47,6 +47,16 @@ exec_sessions:
   ttl: 1h                        # Idle lifetime of a registered session; each admitted start/resize renews it
   max_entries: 4096              # Bound on tracked sessions; the least recently used one is evicted when full
 
+approvals:
+  enabled: false                 # Opt-in: lets `action: hold` rules wait for an operator (restart required)
+  wait: 30s                      # How long a held request waits for a decision, 0s to 55s
+  ask_ttl: 10m                   # How long an unanswered ask stays open, 1m to 1h
+  grant_ttl: 5m                  # How long an approval can be claimed by a retry, 30s to 1h
+  max_pending: 4                 # Open asks per client, 1 to 16
+  max_new_per_hour: 20           # New asks per client per hour, 1 to 240
+  max_body_bytes: 65536          # Largest request body a hold can bind to, 1024 to 1048576
+  # Requires admin.enabled and a dedicated admin.listen (a unix socket, or TCP with mutual TLS).
+
 admin:
   enabled: false                 # Opt-in: POST <path> validates a candidate YAML config
   path: /admin/validate          # Must not collide with health.path or metrics.path
@@ -61,7 +71,7 @@ reload:
   debounce: 250ms                # Coalesce a burst of fsnotify events into one reload
   # When enabled, sockguard watches THIS file via fsnotify and reloads on SIGHUP.
   # A reload that would mutate any IMMUTABLE field — listen.*, upstream.socket,
-  # log.*, health.*, metrics.*, otlp.*, exec_sessions.*, admin.* — is rejected; restart sockguard to apply
+  # log.*, health.*, metrics.*, otlp.*, exec_sessions.*, approvals.*, admin.* — is rejected; restart sockguard to apply
   # those. Everything else (rules, clients.profiles, response.*, request_body.*,
   # ownership.*) is rebuilt and atomically swapped without dropping in-flight
   # requests. NOTE: enabling this changes SIGHUP semantics — historically SIGHUP

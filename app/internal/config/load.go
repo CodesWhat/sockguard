@@ -86,6 +86,9 @@ func LoadWithData(configPath string) (*Config, []byte, error) {
 	if err := decodeMutationsStrict(v, &cfg); err != nil {
 		return nil, nil, err
 	}
+	if err := checkApprovalsStrict(v); err != nil {
+		return nil, nil, err
+	}
 
 	if len(cfg.Rules) == 0 {
 		cfg.Rules = defaults.Rules
@@ -353,6 +356,29 @@ func decodeMutationsStrict(v *viper.Viper, cfg *Config) error {
 	return nil
 }
 
+// checkApprovalsStrict checks the approvals subtree with the same strict
+// mapstructure settings decodeMutationsStrict uses: unknown keys are errors and
+// a mistyped value is not coerced. A typo'd key in a block that gates operator
+// approval must not be silently ignored.
+//
+// Unlike mutations, the strict decode only validates. Viper's subtree lookup
+// sees the file and the defaults but not SOCKGUARD_APPROVALS_* environment
+// overrides, so assigning its result would silently drop an env override that
+// the Config-wide decode already applied.
+func checkApprovalsStrict(v *viper.Viper) error {
+	strict := func(c *mapstructure.DecoderConfig) {
+		c.ErrorUnused = true
+		c.WeaklyTypedInput = false
+		c.DecodeHook = nil
+	}
+
+	var approvals ApprovalsConfig
+	if err := v.UnmarshalKey("approvals", &approvals, strict); err != nil {
+		return fmt.Errorf("decode approvals config: %w", err)
+	}
+	return nil
+}
+
 // setLoadDefaults registers every default value with the Viper instance.
 // Shared by Load (file-based, with env overlay) and LoadBytes (in-memory,
 // no env overlay) so the two paths cannot drift as the schema grows.
@@ -479,6 +505,9 @@ func LoadBytes(data []byte) (*Config, error) {
 	restoreCaseSensitiveKeys(&cfg, data)
 
 	if err := decodeMutationsStrict(v, &cfg); err != nil {
+		return nil, err
+	}
+	if err := checkApprovalsStrict(v); err != nil {
 		return nil, err
 	}
 

@@ -97,6 +97,7 @@ func validateBasic(cfg *Config, mode validateMode) []string {
 	errs = append(errs, validateHealthMetrics(cfg)...)
 	errs = append(errs, validateOTLP(cfg, mode)...)
 	errs = append(errs, validateExecSessions(cfg.ExecSessions)...)
+	errs = append(errs, validateApprovals(cfg)...)
 	if cfg.Admin.Enabled {
 		errs = append(errs, validateAdmin(cfg, mode)...)
 	}
@@ -723,9 +724,9 @@ func validateRules(cfg *Config) []string {
 		errs = append(errs, validateRuleQuery(fmt.Sprintf("rule %d: match.query", i+1), r.Match.Query)...)
 		errs = append(errs, validateRuleBody(fmt.Sprintf("rule %d: match.body", i+1), r.Match.Body)...)
 		switch r.Action {
-		case "allow", "deny":
+		case "allow", "deny", RuleActionHold:
 		default:
-			errs = append(errs, fmt.Sprintf("rule %d: %s", i+1, enumValueError("action", r.Action, "allow", "deny")))
+			errs = append(errs, fmt.Sprintf("rule %d: %s", i+1, enumValueError("action", r.Action, "allow", "deny", RuleActionHold)))
 		}
 	}
 	return errs
@@ -2596,9 +2597,9 @@ func validateRuleConfigs(rules []RuleConfig, prefix string) []string {
 		errs = append(errs, validateRuleQuery(rulePrefix+".match.query", r.Match.Query)...)
 		errs = append(errs, validateRuleBody(rulePrefix+".match.body", r.Match.Body)...)
 		switch r.Action {
-		case "allow", "deny":
+		case "allow", "deny", RuleActionHold:
 		default:
-			errs = append(errs, fmt.Sprintf("%s %s", rulePrefix, enumValueError("action", r.Action, "allow", "deny")))
+			errs = append(errs, fmt.Sprintf("%s %s", rulePrefix, enumValueError("action", r.Action, "allow", "deny", RuleActionHold)))
 		}
 	}
 	return errs
