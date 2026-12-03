@@ -89,6 +89,33 @@ func TestIsStreamingRequestForFlavorPodman(t *testing.T) {
 	}
 }
 
+// Docker reads a repeated parameter by its first value and Podman by its last,
+// so against a Podman upstream a logs or stats request that either reading
+// would stream is a stream.
+func TestIsStreamingRequestForFlavorPodmanRepeatedParameters(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		target         string
+		docker, podman bool
+	}{
+		{"/containers/abc/logs?follow=false&follow=true", false, true},
+		{"/containers/abc/logs?follow=true&follow=false", true, true},
+		{"/containers/abc/logs?follow=false", false, false},
+		{"/containers/abc/logs?follow=1", true, true},
+		{"/containers/abc/stats?stream=false&stream=true", false, true},
+		{"/containers/abc/stats?stream=false", false, false},
+		{"/containers/abc/stats", true, true},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.target, nil)
+		if got := IsStreamingRequestForFlavor(httptest.NewRecorder(), req, false); got != tc.docker {
+			t.Errorf("docker %s = %v, want %v", tc.target, got, tc.docker)
+		}
+		if got := IsStreamingRequestForFlavor(httptest.NewRecorder(), req, true); got != tc.podman {
+			t.Errorf("podman %s = %v, want %v", tc.target, got, tc.podman)
+		}
+	}
+}
+
 // Every genuine open-ended stream the deadline classifier exempts must also be
 // a stream for the concurrency caps. Finite heavy transfers are excluded on
 // purpose (see IsStreamingRequest).

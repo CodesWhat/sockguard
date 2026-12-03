@@ -396,8 +396,11 @@ func (c *reloadCoordinator) reload() {
 	// the old chain. The old sampler/eviction goroutines are still alive
 	// during that window — tearing them down after the swap is safe
 	// because they perform no per-request work for in-flight calls.
-	c.swappable.Swap(newHandler)
-	activateApprovalEpoch(c.runtime, approvalEpoch, c.logger)
+	//
+	// The approval epoch moves first. Activating it cancels every ask and
+	// unused approval the old chain made, so no approval granted under the old
+	// policy can be consumed once the new chain is the one clients reach.
+	swapAfterApprovalEpoch(c.runtime, approvalEpoch, c.logger, func() { c.swappable.Swap(newHandler) })
 	if newAdminHandler != nil {
 		c.adminSwappable.Swap(newAdminHandler)
 	}

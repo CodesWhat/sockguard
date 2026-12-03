@@ -494,6 +494,26 @@ func (r *Registry) Lookup(fp Fingerprint) (Entry, bool) {
 	return e.Entry, true
 }
 
+// Deduplicate answers a repeat of a live pending ask without an Insert. It
+// returns the pending entry and records the repeat as deduplicated, or reports
+// false when no pending ask for the fingerprint exists. A repeat costs nothing
+// against any cap.
+func (r *Registry) Deduplicate(fp Fingerprint) (Entry, bool) {
+	r.mu.Lock()
+	defer r.unlock()
+	if r.closed {
+		return Entry{}, false
+	}
+	now := r.clock.Now()
+	r.sweepLocked(now)
+	e, ok := r.byFP[fpKey{epoch: fp.Epoch, digest: fp.Digest}]
+	if !ok || e.State != StatePending {
+		return Entry{}, false
+	}
+	r.emitLocked(EventDeduplicated, e.Profile, e, now)
+	return e.Entry, true
+}
+
 // Consume claims an approval, once. Under one lock it checks that the entry
 // is approved and unexpired, that out is the digest recorded at ask time, and
 // flips the entry to consumed. A mismatched out revokes the approval and

@@ -133,6 +133,14 @@ func approvalReloadEpoch(runtime *serveRuntime) uint64 {
 	return runtime.approvals.ReserveEpoch()
 }
 
+// swapAfterApprovalEpoch activates the reloaded chain's approval epoch and only
+// then runs swap, which publishes the new chain. Revoking first means no
+// approval of the old policy outlives the moment the new policy is live.
+func swapAfterApprovalEpoch(runtime *serveRuntime, epoch uint64, logger *slog.Logger, swap func()) {
+	activateApprovalEpoch(runtime, epoch, logger)
+	swap()
+}
+
 // activateApprovalEpoch makes the reloaded chain's epoch the active one,
 // after the swap. Every ask and unused approval of the old chain is canceled
 // and its waiter woken as canceled. The only failures are a closed

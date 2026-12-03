@@ -127,8 +127,8 @@ func TestServeChainHoldRuleAsksAndRecordsMetrics(t *testing.T) {
 	scrape := httptest.NewRecorder()
 	runtime.metrics.Handler().ServeHTTP(scrape, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	for _, want := range []string{
-		`sockguard_approval_requests_total{outcome="requested",profile="default"} 1`,
-		`sockguard_approvals_pending{profile="default"} 1`,
+		`sockguard_approval_requests_total{outcome="requested",profile="_anonymous"} 1`,
+		`sockguard_approvals_pending{profile="_anonymous"} 1`,
 	} {
 		if !strings.Contains(scrape.Body.String(), want) {
 			t.Errorf("metrics missing %q", want)
@@ -242,5 +242,42 @@ func TestApprovalShutdownWakesHeldRequests(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("shutdown left a request blocked in its wait")
+	}
+}
+
+// A reload revokes the old chain's approvals before the new chain is
+// published, so no approval of the old policy can be consumed once clients
+// reach the new one.
+func TestSwapAfterApprovalEpochRevokesBeforePublishing(t *testing.T) {
+	cfg := approvalsTestConfig(t)
+	runtime, err := newServeRuntime(&cfg, newDiscardLogger(), newServeTestDeps())
+	if err != nil {
+		t.Fatalf("newServeRuntime: %v", err)
+	}
+	t.Cleanup(runtime.closeApprovals)
+
+	b := approvals.Binding{Epoch: runtime.approvals.Epoch(), Profile: "p", Principal: "u", Method: "POST", Path: "/x"}
+	fp := runtime.approvals.Fingerprint(b)
+	e, _, err := runtime.approvals.Insert(approvals.NewAsk{Fingerprint: fp, Profile: "p", Render: []byte("r")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.approvals.Decide(e.ID, approvals.Decision{Approve: true, Seen: e.RenderSHA256, Approver: "t"}); err != nil {
+		t.Fatal(err)
+	}
+
+	epoch := approvalReloadEpoch(runtime)
+	published := false
+	swapAfterApprovalEpoch(runtime, epoch, newDiscardLogger(), func() {
+		published = true
+		if got := runtime.approvals.Epoch(); got != epoch {
+			t.Errorf("active epoch at publish = %d, want %d", got, epoch)
+		}
+		if _, err := runtime.approvals.Consume(fp, approvals.Digest{}); err == nil {
+			t.Error("an approval of the old epoch was still consumable when the new chain was published")
+		}
+	})
+	if !published {
+		t.Fatal("the new chain was never published")
 	}
 }

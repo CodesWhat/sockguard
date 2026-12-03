@@ -1,10 +1,14 @@
 package filter
 
 import (
+	"bufio"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -43,6 +47,10 @@ type forwardedRequest struct {
 	Path   string
 	Query  string
 	Body   string
+	Header http.Header
+	// HasGetBody reports whether the forwarded request could be replayed by the
+	// transport.
+	HasGetBody bool
 }
 
 type holdHarness struct {
@@ -75,6 +83,9 @@ type holdHarnessConfig struct {
 	epoch        uint64
 	registry     *approvals.Registry
 	clock        *holdClock
+	// rules replaces the default rule set, and observer sees registry events.
+	rules    []*CompiledRule
+	observer func(approvals.Event)
 }
 
 func newHoldHarness(t *testing.T, cfg holdHarnessConfig) *holdHarness {
@@ -111,6 +122,7 @@ func newHoldHarness(t *testing.T, cfg holdHarnessConfig) *holdHarness {
 			Key:                  key,
 			Clock:                h.clock,
 			JanitorInterval:      -1,
+			Observer:             cfg.observer,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -157,6 +169,9 @@ func newHoldHarness(t *testing.T, cfg holdHarnessConfig) *holdHarness {
 		mustCompileRule(t, Rule{Methods: []string{"*"}, Pattern: "/**", Action: ActionDeny, Index: 7}),
 	}
 
+	if cfg.rules != nil {
+		rules = cfg.rules
+	}
 	opts := Options{
 		PolicyConfig: cfg.policyConfig,
 		Approvals:    h.opts,
@@ -177,7 +192,7 @@ func newHoldHarness(t *testing.T, cfg holdHarnessConfig) *holdHarness {
 		h.nextCalls.Add(1)
 		body, _ := io.ReadAll(r.Body)
 		h.mu.Lock()
-		h.forwarded = append(h.forwarded, forwardedRequest{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Body: string(body)})
+		h.forwarded = append(h.forwarded, forwardedRequest{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Body: string(body), Header: r.Header.Clone(), HasGetBody: r.GetBody != nil})
 		h.mu.Unlock()
 		if h.downstream != nil {
 			h.downstream(w, r)
@@ -549,7 +564,7 @@ func TestApprovalHoldNotHoldable(t *testing.T) {
 			if got := len(h.forwardedRequests()); got != 0 {
 				t.Fatalf("a non-holdable request reached the upstream (%d)", got)
 			}
-			if _, ok := h.observed.Load("default/not_holdable"); !ok {
+			if _, ok := h.observed.Load("_anonymous/not_holdable"); !ok {
 				t.Fatal("the not_holdable outcome was not observed")
 			}
 		})
@@ -931,5 +946,305 @@ func TestShortDuration(t *testing.T) {
 		if got := shortDuration(in); got != want {
 			t.Errorf("shortDuration(%v) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func holdExecRequest(name string) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, "/containers/"+name+"/exec", strings.NewReader(`{"Cmd":["sh","-c","id"],"AttachStdout":true}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.RemoteAddr = "@"
+	return r
+}
+
+type execPinHarness struct {
+	*holdHarness
+	current  atomic.Value
+	inspects atomic.Int64
+}
+
+func newExecPinHarness(t *testing.T, cfg holdHarnessConfig) *execPinHarness {
+	t.Helper()
+	e := &execPinHarness{}
+	e.current.Store(strings.Repeat("a", 64))
+	cfg.policyConfig = PolicyConfig{Exec: ExecOptions{
+		AllowRootUser:   true,
+		AllowedCommands: [][]string{{"sh", "-c", "id"}},
+		InspectTarget: func(context.Context, string) (ExecTargetInspectResult, bool, error) {
+			e.inspects.Add(1)
+			return ExecTargetInspectResult{ContainerID: e.current.Load().(string)}, true, nil
+		},
+	}}
+	e.holdHarness = newHoldHarness(t, cfg)
+	return e
+}
+
+// An approval of an exec create is bound to the immutable container ID the
+// inspector pinned, not to the name the client sent. A name that is re-pointed
+// at another container between the ask and the retry fails the consume.
+func TestApprovalHoldExecBindsThePinnedContainerID(t *testing.T) {
+	idA, idB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	h := newExecPinHarness(t, holdHarnessConfig{wait: 10 * time.Millisecond})
+
+	first := h.do(holdExecRequest("web"))
+	if first.reason() != reasonCodeApprovalPending {
+		t.Fatalf("first = %d %s, want a pending ask", first.status(), first.rec.Body.String())
+	}
+	asked, err := h.reg.Get(first.approvalID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(asked.Render)
+	if !strings.Contains(text, `exec container (pinned id): "`+idA+`"`) || !strings.Contains(text, "/containers/"+idA+"/exec") {
+		t.Fatalf("the rendering does not show the pinned container:\n%s", text)
+	}
+	h.decide(asked.ID, true)
+
+	// The name now resolves to a different container.
+	h.current.Store(idB)
+	res := h.do(holdExecRequest("web"))
+	if res.status() != http.StatusForbidden || res.reason() != reasonCodeApprovalStale {
+		t.Fatalf("retargeted retry = %d %s, want 403 approval_stale", res.status(), res.rec.Body.String())
+	}
+	if len(h.forwardedRequests()) != 0 {
+		t.Fatal("an approval for one container was used on another")
+	}
+
+	// The grant was revoked. A fresh ask for the new container is its own ask,
+	// and its approval forwards the pinned path.
+	again := h.do(holdExecRequest("web"))
+	if again.reason() != reasonCodeApprovalPending || again.approvalID() == first.approvalID() {
+		t.Fatalf("after revoke = %d %s, want a fresh ask", again.status(), again.rec.Body.String())
+	}
+	h.decide(again.approvalID(), true)
+	if res := h.do(holdExecRequest("web")); res.status() != http.StatusOK {
+		t.Fatalf("approved retry = %d %s", res.status(), res.rec.Body.String())
+	}
+	got := h.forwardedRequests()
+	if len(got) != 1 || got[0].Path != "/containers/"+idB+"/exec" {
+		t.Fatalf("forwarded = %+v, want the pinned path of the second container", got)
+	}
+}
+
+func TestApprovalHoldHoldScopeMustReadCleanly(t *testing.T) {
+	rules := []*CompiledRule{
+		mustCompileRule(t, Rule{Methods: []string{"POST"}, Pattern: "/containers/create", Action: ActionDeny, Hold: true, Index: 0,
+			Query: map[string][]string{"name": {"web"}}, Body: map[string][]string{"Image": {"alpine*"}}}),
+		mustCompileRule(t, Rule{Methods: []string{"*"}, Pattern: "/**", Action: ActionDeny, Index: 1}),
+	}
+	req := func(query, body string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/containers/create?"+query, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.RemoteAddr = "@"
+		return r
+	}
+	tests := []struct {
+		name  string
+		query string
+		body  string
+		want  string
+	}{
+		{"clean", "name=web", `{"Image":"alpine:3"}`, reasonCodeApprovalPending},
+		{"repeated query parameter", "name=web&name=db", `{"Image":"alpine:3"}`, reasonCodeApprovalNotHoldable},
+		{"query key in another case", "name=web&Name=db", `{"Image":"alpine:3"}`, reasonCodeApprovalNotHoldable},
+		{"body is not an object", "name=web", `["alpine"]`, reasonCodeApprovalNotHoldable},
+		// A body the rule's constraint does not match never matched the hold rule.
+		{"body does not match the rule", "name=web", `{"Image":"busybox"}`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHoldHarness(t, holdHarnessConfig{wait: 10 * time.Millisecond, rules: rules})
+			res := h.do(req(tt.query, tt.body))
+			if res.reason() != tt.want || (tt.want == "" && res.status() != http.StatusForbidden) {
+				t.Fatalf("status %d body %s, want %q", res.status(), res.rec.Body.String(), tt.want)
+			}
+			if tt.want != reasonCodeApprovalPending && len(h.reg.List()) != 0 {
+				t.Fatal("an out-of-scope request created an ask")
+			}
+		})
+	}
+}
+
+// The matcher reads the body for match.body before any inspector runs, so a
+// stalled body is bounded by the same deadline.
+func TestApprovalHoldBodyMatcherReadHasADeadline(t *testing.T) {
+	const testDeadline = 150 * time.Millisecond
+	prev := bodyReadTimeout
+	bodyReadTimeout = testDeadline
+	t.Cleanup(func() { bodyReadTimeout = prev })
+
+	rules := []*CompiledRule{
+		mustCompileRule(t, Rule{Methods: []string{"POST"}, Pattern: "/containers/create", Action: ActionDeny, Hold: true, Index: 0,
+			Body: map[string][]string{"Image": {"*"}}}),
+		mustCompileRule(t, Rule{Methods: []string{"*"}, Pattern: "/**", Action: ActionDeny, Index: 1}),
+	}
+	h := newHoldHarness(t, holdHarnessConfig{wait: time.Second, rules: rules})
+	server := httptest.NewServer(h.handler)
+	t.Cleanup(server.Close)
+
+	conn, err := net.Dial("tcp", strings.TrimPrefix(server.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	req := "POST /containers/create HTTP/1.1\r\nHost: sockguard.test\r\nContent-Type: application/json\r\n" +
+		fmt.Sprintf("Content-Length: %d\r\n", 1<<20) + "Connection: close\r\n\r\n"
+	if _, err := conn.Write([]byte(req)); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(5 * testDeadline)); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("no response to a stalled body: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), reasonCodeApprovalNotHoldable) {
+		t.Fatalf("status %d body %s, want 403 %s", resp.StatusCode, body, reasonCodeApprovalNotHoldable)
+	}
+	if len(h.reg.List()) != 0 {
+		t.Fatal("a stalled body created an ask")
+	}
+}
+
+// A repeat of a pending ask joins it without inspecting the daemon again, and
+// is counted as deduplicated.
+func TestApprovalHoldDuplicateOfPendingSkipsInspection(t *testing.T) {
+	var mu sync.Mutex
+	dedup := 0
+	h := newExecPinHarness(t, holdHarnessConfig{wait: 10 * time.Millisecond, observer: func(ev approvals.Event) {
+		if ev.Type == approvals.EventDeduplicated {
+			mu.Lock()
+			dedup++
+			mu.Unlock()
+		}
+	}})
+	if res := h.do(holdExecRequest("web")); res.reason() != reasonCodeApprovalPending {
+		t.Fatalf("first = %d %s", res.status(), res.rec.Body.String())
+	}
+	before := h.inspects.Load()
+	if before == 0 {
+		t.Fatal("the first request never inspected the target")
+	}
+	for i := 0; i < 3; i++ {
+		if res := h.do(holdExecRequest("web")); res.reason() != reasonCodeApprovalPending {
+			t.Fatalf("duplicate = %d %s", res.status(), res.rec.Body.String())
+		}
+	}
+	if got := h.inspects.Load(); got != before {
+		t.Fatalf("duplicates ran %d more inspections", got-before)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if dedup != 3 {
+		t.Fatalf("deduplicated events = %d, want 3", dedup)
+	}
+}
+
+func TestApprovalHoldUnprofiledRequestsUseTheAnonymousIdentity(t *testing.T) {
+	h := newHoldHarness(t, holdHarnessConfig{wait: 0})
+	if res := h.do(holdCreateRequest(holdAlpineBody)); res.reason() != reasonCodeApprovalPending {
+		t.Fatalf("unprofiled = %d %s", res.status(), res.rec.Body.String())
+	}
+	if got := h.reg.List(); len(got) != 1 || got[0].Profile != "_anonymous" {
+		t.Fatalf("entries = %+v, want one under _anonymous", got)
+	}
+	h.profile.Store("a")
+	if res := h.do(holdCreateRequest(`{"Image":"busybox"}`)); res.reason() != reasonCodeApprovalPending {
+		t.Fatalf("profiled = %d %s", res.status(), res.rec.Body.String())
+	}
+	profiles := map[string]int{}
+	for _, e := range h.reg.List() {
+		profiles[e.Profile]++
+	}
+	if profiles["_anonymous"] != 1 || profiles["a"] != 1 {
+		t.Fatalf("profiles = %v", profiles)
+	}
+}
+
+func TestApprovalHoldTrailersAndLongTargetsAreNotHoldable(t *testing.T) {
+	tests := map[string]func() *http.Request{
+		"declared trailer": func() *http.Request {
+			r := holdCreateRequest(holdAlpineBody)
+			r.Trailer = http.Header{"X-Sig": nil}
+			return r
+		},
+		"trailer header": func() *http.Request {
+			r := holdCreateRequest(holdAlpineBody)
+			r.Header.Set("Trailer", "X-Sig")
+			return r
+		},
+		"long query": func() *http.Request {
+			r := holdCreateRequest(holdAlpineBody)
+			r.URL.RawQuery = "name=" + strings.Repeat("a", approvals.MaxRenderBytes+1)
+			return r
+		},
+	}
+	for name, mk := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := newHoldHarness(t, holdHarnessConfig{wait: 10 * time.Millisecond})
+			res := h.do(mk())
+			if res.status() != http.StatusForbidden || res.reason() != reasonCodeApprovalNotHoldable {
+				t.Fatalf("status %d body %s, want approval_not_holdable", res.status(), res.rec.Body.String())
+			}
+			if len(h.reg.List()) != 0 || len(h.forwardedRequests()) != 0 {
+				t.Fatal("a non-holdable request was held or forwarded")
+			}
+		})
+	}
+}
+
+// An approval pays for one request: the forwarded request carries no
+// idempotency key and cannot be rebuilt by the transport.
+func TestApprovalHoldForwardedRequestCannotBeReplayed(t *testing.T) {
+	h := newHoldHarness(t, holdHarnessConfig{wait: 10 * time.Millisecond})
+	mk := func() *http.Request {
+		r := holdCreateRequest(holdAlpineBody)
+		r.Header.Set("Idempotency-Key", "k1")
+		r.Header.Set("X-Idempotency-Key", "k2")
+		return r
+	}
+	first := h.do(mk())
+	h.decide(first.approvalID(), true)
+	if res := h.do(mk()); res.status() != http.StatusOK {
+		t.Fatalf("approved retry = %d %s", res.status(), res.rec.Body.String())
+	}
+	got := h.forwardedRequests()
+	if len(got) != 1 {
+		t.Fatalf("forwarded %d requests", len(got))
+	}
+	if got[0].Header.Get("Idempotency-Key") != "" || got[0].Header.Get("X-Idempotency-Key") != "" || got[0].HasGetBody {
+		t.Fatalf("forwarded request is replayable: %+v", got[0])
+	}
+}
+
+// An approval that lands just after the wait ended is not forwarded by the
+// request that waited. The client is told it was approved and the retry uses
+// it.
+func TestApprovalHoldLateApprovalIsLeftForTheRetry(t *testing.T) {
+	h := newHoldHarness(t, holdHarnessConfig{wait: 5 * time.Second})
+	done := make(chan holdResult, 1)
+	go func() { done <- h.do(holdCreateRequest(holdAlpineBody)) }()
+	e := h.waitPending()
+	// The registry's clock runs past the wait before the operator decides.
+	h.clock.Advance(6 * time.Second)
+	h.decide(e.ID, true)
+
+	var res holdResult
+	select {
+	case res = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request never finished")
+	}
+	if res.reason() != reasonCodeApprovalPending || !strings.Contains(res.rec.Body.String(), "approved just after the wait ended") {
+		t.Fatalf("late approval = %d %s, want approval_pending naming the approval", res.status(), res.rec.Body.String())
+	}
+	if len(h.forwardedRequests()) != 0 {
+		t.Fatal("a late approval was forwarded by the request that had given up")
+	}
+	h.opts.Wait = 0
+	if retry := h.do(holdCreateRequest(holdAlpineBody)); retry.status() != http.StatusOK {
+		t.Fatalf("retry = %d %s, want the approval consumed", retry.status(), retry.rec.Body.String())
 	}
 }

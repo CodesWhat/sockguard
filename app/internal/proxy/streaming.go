@@ -50,13 +50,15 @@ func IsStreamingRequestForFlavor(w http.ResponseWriter, r *http.Request, podmanU
 		case podmanUpstream && matchContainerAction(path, "top"):
 			return podmanCompatBoolValue(r, "stream")
 		case matchContainerAction(path, "logs"):
-			return dockerBoolValue(r, "follow")
+			// Podman decodes a repeated parameter by its last value, Docker by
+			// its first, so against Podman either reading may stream.
+			return dockerBoolValue(r, "follow") || (podmanUpstream && podmanCompatBoolValue(r, "follow"))
 		case matchResourceAction(path, "services", "logs"), matchResourceAction(path, "tasks", "logs"):
 			return dockerBoolValue(r, "follow")
 		case nativeLibpod && path == "/containers/stats":
 			return podmanBoolValueOrDefault(r, "stream", true)
 		case matchContainerAction(path, "stats"):
-			return dockerBoolValueOrDefault(r, "stream", true)
+			return dockerBoolValueOrDefault(r, "stream", true) || (podmanUpstream && podmanCompatBoolValueOrDefault(r, "stream", true))
 		case strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/attach/ws"):
 			return true
 		}

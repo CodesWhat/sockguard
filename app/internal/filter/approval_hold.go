@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/approvals"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
@@ -54,7 +55,21 @@ const (
 	notHoldableMutatedTooLarge     = "its body is too large once rewritten"
 	notHoldableSpooled             = "its body was spooled to disk"
 	notHoldableRegistryUnavailable = "the approval registry could not take it"
+	notHoldableTrailers            = "it carries trailers"
+	notHoldableTarget              = "its request target is too long"
+	notHoldableScope               = "its query or body is not read the way the hold rule needs"
 )
+
+// holdAnonymousProfile is the identity a request with no client profile holds
+// under, in the fingerprint, the flood counters and the metrics. It is the
+// reserved name no configured profile may take, so one tenant's profile can
+// never share a budget with the unprofiled requests.
+const holdAnonymousProfile = "_anonymous"
+
+// maxHoldTargetBytes bounds the request target (path and query) a held request
+// may carry. The rendering refuses anything longer anyway; refusing here keeps
+// the strings from being held at all.
+const maxHoldTargetBytes = approvals.MaxRenderBytes
 
 // holdRedecidePasses bounds how often one request goes around the
 // consume-or-ask loop. Two covers an approval that lands between the consume
@@ -132,6 +147,11 @@ type holdRequest struct {
 	ruleIndex    int
 
 	profile string
+	// forwardPath is the path the request forwards after pre-flight, which is
+	// normPath unless an inspector pinned an identifier into it.
+	// execContainerID is the immutable container ID pinned into an exec create.
+	forwardPath     string
+	execContainerID string
 	// header, url and body are the request as it arrived, kept so the second
 	// pass can run on the original bytes: admission mutations are not
 	// guaranteed idempotent.
@@ -145,7 +165,7 @@ type holdRequest struct {
 // false when a response has already been written.
 func (h *holdRequest) run() bool {
 	a := h.a
-	h.profile = "default"
+	h.profile = holdAnonymousProfile
 	if h.meta != nil && h.meta.Profile != "" {
 		h.profile = h.meta.Profile
 	}
@@ -164,6 +184,13 @@ func (h *holdRequest) run() bool {
 	principal, err := a.Principal(h.r)
 	if err != nil || principal == "" {
 		return h.refuseNotHoldable(notHoldablePrincipal)
+	}
+	// The hold rule matched with deny-like semantics: a query or body it cannot
+	// read still matches. Only a request the rule's constraints read cleanly
+	// under allow-side semantics can be held, or an approval would waive a
+	// request the constraints never actually vetted.
+	if rule := h.holdRule(); rule == nil || !rule.HoldScopeHolds(h.url.RawQuery, h.body) {
+		return h.refuseNotHoldable(notHoldableScope)
 	}
 
 	upstream := 0
@@ -187,9 +214,18 @@ func (h *holdRequest) run() bool {
 		Body:          h.body,
 	})
 
-	// A remembered denial is answered before any inspector runs.
-	if e, ok := a.Registry.Lookup(fp); ok && e.State == approvals.StateDenied {
-		return h.refuseEntry(e, reasonCodeApprovalDenied, http.StatusForbidden)
+	// A remembered denial is answered before any inspector runs. So is a
+	// duplicate of a pending ask: it adds a waiter, not another round of
+	// daemon inspections, and is counted as deduplicated.
+	if e, ok := a.Registry.Lookup(fp); ok {
+		switch e.State {
+		case approvals.StateDenied:
+			return h.refuseEntry(e, reasonCodeApprovalDenied, http.StatusForbidden)
+		case approvals.StatePending:
+			if dup, ok := a.Registry.Deduplicate(fp); ok {
+				return h.await(dup, fp)
+			}
+		}
 	}
 
 	out, ok := h.preflight()
@@ -249,6 +285,15 @@ func (h *holdRequest) cheapRefusal() string {
 	if enc := strings.TrimSpace(h.r.Header.Get("Content-Encoding")); enc != "" && !strings.EqualFold(enc, "identity") {
 		return notHoldableEncoding
 	}
+	// A trailer arrives after the body and is not part of the fingerprint, so
+	// an approved request could carry different trailers than the one the
+	// operator saw.
+	if len(h.r.Trailer) > 0 || h.r.Header.Get("Trailer") != "" {
+		return notHoldableTrailers
+	}
+	if h.r.URL != nil && len(h.r.URL.EscapedPath())+len(h.r.URL.RawQuery) > maxHoldTargetBytes {
+		return notHoldableTarget
+	}
 	return ""
 }
 
@@ -280,6 +325,12 @@ func (h *holdRequest) readBody() string {
 		return notHoldableBodyUnreadable
 	}
 
+	// Declared trailers show up in r.Trailer as soon as the headers parse, but
+	// a chunked body can also announce them only once it has been read.
+	if len(h.r.Trailer) > 0 {
+		return notHoldableTrailers
+	}
+
 	h.body = bytes.Clone(body)
 	h.header = h.r.Header.Clone()
 	h.url = *h.r.URL
@@ -298,6 +349,7 @@ func (h *holdRequest) preflight() (approvals.Digest, bool) {
 		return approvals.Digest{}, false
 	}
 
+	pathBefore := h.r.URL.Path
 	reason, code, status, _ := runAllowedInspectionDetail(h.policy, h.logger, h.w, h.r, h.normPath)
 	if reason != "" {
 		if remove := closeSpooledRequestBody(h.logger, h.r); remove != nil {
@@ -323,7 +375,32 @@ func (h *holdRequest) preflight() (approvals.Digest, bool) {
 	if len(forwarded) == 0 {
 		h.r.Body = http.NoBody
 	}
-	return approvals.ForwardDigest(h.r.Method, h.normPath, h.r.URL.RawQuery, forwarded), true
+
+	// The exec inspector pins the container's immutable ID into the path it
+	// forwards. The digest and the rendering bind that path, not the name the
+	// client sent: a name can be re-pointed at another container between the
+	// ask and the retry, and the changed ID then fails the consume as stale.
+	h.forwardPath = h.normPath
+	h.execContainerID = ""
+	if h.r.URL.Path != pathBefore {
+		h.forwardPath = NormalizePath(h.r.URL.Path)
+		h.execContainerID = pinnedExecContainerID(h.forwardPath)
+	}
+	return approvals.ForwardDigest(h.r.Method, h.forwardPath, h.r.URL.RawQuery, forwarded), true
+}
+
+// pinnedExecContainerID returns the container named by an exec-create path the
+// inspector rewrote, or "".
+func pinnedExecContainerID(path string) string {
+	if name, ok := apipath.DockerContainerAction(path, "exec"); ok {
+		return name
+	}
+	if isLibpodExecCreatePath(path) {
+		rest := strings.TrimPrefix(path, libpodPathPrefix+"containers/")
+		name, _, _ := strings.Cut(rest, "/")
+		return name
+	}
+	return ""
 }
 
 // denyAsToday answers a pre-flight refusal the way the middleware answers it
@@ -352,12 +429,14 @@ func (h *holdRequest) ask(fp approvals.Fingerprint, out approvals.Digest, princi
 		Rule:      h.ruleIndex + 1,
 		Reason:    h.holdReason(),
 		Method:    h.r.Method,
-		Path:      h.normPath,
+		Path:      h.forwardPath,
 		RawPath:   h.url.EscapedPath(),
 		RawQuery:  h.r.URL.RawQuery,
 		Header:    h.header,
 		Body:      h.forwardedBody(),
 		Gates:     a.Gates,
+
+		ExecContainerID: h.execContainerID,
 	})
 	if err != nil {
 		h.refuseNotHoldable(notHoldableNotRenderable)
@@ -417,6 +496,10 @@ func (h *holdRequest) await(e approvals.Entry, fp approvals.Fingerprint) bool {
 		return h.refusePending(e)
 	case errors.Is(err, approvals.ErrClosed), errors.Is(err, approvals.ErrNotFound):
 		return h.refuseCancelled(&e)
+	case errors.Is(err, approvals.ErrDecidedAfterWait):
+		// The approval landed after this request's wait ended. It was not
+		// re-decided, so it is not forwarded: the retry consumes it.
+		return h.refuseApprovedLate(got)
 	}
 
 	switch got.State {
@@ -461,6 +544,9 @@ func (h *holdRequest) redecide(approved approvals.Entry, fp approvals.Fingerprin
 	if len(h.body) == 0 {
 		h.r.Body = http.NoBody
 	}
+	if rule := h.holdRule(); rule == nil || !rule.HoldScopeHolds(h.url.RawQuery, h.body) {
+		return h.refuse(reasonCodeApprovalStale, http.StatusForbidden, "the policy no longer holds this request the way it did. Ask again.", &approved)
+	}
 
 	out, ok := h.preflight()
 	if !ok {
@@ -489,6 +575,15 @@ func (h *holdRequest) redecide(approved approvals.Entry, fp approvals.Fingerprin
 // Everything downstream, visibility, ownership, the resource-limit guard and
 // the proxy, still runs on it.
 func (h *holdRequest) forward(e approvals.Entry) bool {
+	// Go's transport replays a request that carries an idempotency key, or one
+	// it can rebuild the body of, when a reused connection fails. An approval
+	// pays for one request, so neither is left on the forwarded request.
+	for name := range h.r.Header {
+		if strings.EqualFold(name, "Idempotency-Key") || strings.EqualFold(name, "X-Idempotency-Key") {
+			delete(h.r.Header, name)
+		}
+	}
+	h.r.GetBody = nil
 	if h.meta != nil {
 		h.meta.Decision = string(ActionAllow)
 		h.meta.ReasonCode = reasonCodeApprovedByOperator
@@ -505,12 +600,20 @@ func (h *holdRequest) listenerName() string {
 	return h.meta.ListenerName
 }
 
-// holdReason returns the configured reason of the matched hold rule.
-func (h *holdRequest) holdReason() string {
+// holdRule returns the matched hold rule, or nil when there is none.
+func (h *holdRequest) holdRule() *CompiledRule {
 	for _, rule := range h.policy.rules {
 		if rule != nil && rule.Hold && rule.Index == h.ruleIndex {
-			return rule.Reason
+			return rule
 		}
+	}
+	return nil
+}
+
+// holdReason returns the configured reason of the matched hold rule.
+func (h *holdRequest) holdReason() string {
+	if rule := h.holdRule(); rule != nil {
+		return rule.Reason
 	}
 	return ""
 }
@@ -537,6 +640,20 @@ func (h *holdRequest) refusePending(e approvals.Entry) bool {
 		msg += " Re-run the same command within " + shortDuration(a.GrantTTL) + " once approved."
 	} else {
 		msg += " Re-run the same command once approved."
+	}
+	return h.refuse(reasonCodeApprovalPending, http.StatusForbidden, msg, &e)
+}
+
+// refuseApprovedLate answers a request whose approval arrived just after its
+// wait ended. The code stays approval_pending: the client's next attempt is the
+// one that consumes the approval.
+func (h *holdRequest) refuseApprovedLate(e approvals.Entry) bool {
+	a := h.a
+	msg := "held for operator approval (hold " + e.ID + "). It was approved just after the wait ended."
+	if a.GrantTTL > 0 {
+		msg += " Re-run the same command within " + shortDuration(a.GrantTTL) + "."
+	} else {
+		msg += " Re-run the same command."
 	}
 	return h.refuse(reasonCodeApprovalPending, http.StatusForbidden, msg, &e)
 }

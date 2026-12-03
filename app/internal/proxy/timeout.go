@@ -410,6 +410,26 @@ func podmanCompatBoolValue(r *http.Request, key string) bool {
 	return false
 }
 
+// podmanCompatBoolValueOrDefault is podmanCompatBoolValue for a parameter
+// pre-populated with def: absent leaves def in force, and an explicit value is
+// decoded per case-folded key by its last repeat.
+func podmanCompatBoolValueOrDefault(r *http.Request, key string, def bool) bool {
+	present := false
+	for queryKey, values := range logging.RequestQuery(r) {
+		if !strings.EqualFold(queryKey, key) || len(values) == 0 {
+			continue
+		}
+		present = true
+		if podmanCompatBoolValue(r, key) {
+			return true
+		}
+	}
+	if !present {
+		return def
+	}
+	return false
+}
+
 // dockerBoolValue mirrors the daemon's api/server/httputils.BoolValue: a query
 // value is false only when empty or one of "0"/"no"/"false"/"none"
 // (case-insensitive), and true otherwise. Matching dockerd's own parsing keeps
