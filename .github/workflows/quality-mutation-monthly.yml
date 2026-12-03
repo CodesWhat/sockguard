@@ -131,6 +131,28 @@ jobs:
           GOFLAGS: ""
           PACKAGE: ${{ matrix.package }}
 
+      - name: Disk usage diagnostics
+        # The 2026-12-02 filter leg ran out of disk ("no space left on
+        # device" under /tmp/gremlins-*) after ~2.5h. Diagnostics only: record
+        # where the space went so a leaking timed-out mutant can be found.
+        # Every command is `|| true` so this step can never fail the job.
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Disk usage after Gremlins"
+            echo
+            echo '<details><summary>df, du and largest files</summary>'
+            echo
+            echo '```text'
+            df -h / || true
+            du -xsh "$(go env GOCACHE)" /tmp/gremlins-* "${RUNNER_TEMP}" 2>&1 || true
+            find /tmp -xdev -type f -size +50M -printf '%s %p\n' 2>/dev/null | sort -rn | head -15 || true
+            echo '```'
+            echo
+            echo '</details>'
+          } 2>&1 | tee -a "${GITHUB_STEP_SUMMARY}" || true
+
       - name: Summarize
         if: always()
         env:
