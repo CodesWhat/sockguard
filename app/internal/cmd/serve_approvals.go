@@ -141,8 +141,9 @@ func swapAfterApprovalEpoch(runtime *serveRuntime, epoch uint64, logger *slog.Lo
 	swap()
 }
 
-// activateApprovalEpoch makes the reloaded chain's epoch the active one,
-// after the swap. Every ask and unused approval of the old chain is canceled
+// activateApprovalEpoch makes the reloaded chain's epoch the active one. The
+// reload order is ReserveEpoch, build the chain, ActivateEpoch, then swap, so
+// this runs before the new chain is published. Every ask and unused approval of the old chain is canceled
 // and its waiter woken as canceled. The only failures are a closed
 // registry (shutdown) and an epoch that was never reserved; reloads are
 // serialized, so the second cannot happen, and both are logged.
