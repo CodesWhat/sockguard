@@ -64,7 +64,7 @@ func permissivePolicyConfig() filter.PolicyConfig {
 			AllowHostPID:           true,
 			AllowHostIPC:           true,
 			AllowHostUserNS:        true,
-			AllowedBindMounts:      []string{"/"},
+			AllowedBindMounts:      []string{"/srv/data"},
 			AllowAllDevices:        true,
 			AllowDeviceRequests:    true,
 			AllowDeviceCgroupRules: true,
