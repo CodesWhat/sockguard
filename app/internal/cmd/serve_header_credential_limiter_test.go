@@ -163,6 +163,7 @@ func TestPublishHeaderCredentialExpiry(t *testing.T) {
 		{Profile: "ci", Credentials: []config.ClientHeaderCredentialConfig{
 			{ID: "expiring", SHA256: strings.Repeat("a", 64), Expires: soon.Format(time.RFC3339)},
 			{ID: "forever", SHA256: strings.Repeat("b", 64)},
+			{ID: "zero", SHA256: strings.Repeat("e", 64), Expires: "0001-01-01T00:00:00Z"},
 		}},
 		{Profile: "ops", Credentials: []config.ClientHeaderCredentialConfig{
 			{ID: "later", SHA256: strings.Repeat("c", 64), Expires: later.Format(time.RFC3339)},
@@ -177,6 +178,9 @@ func TestPublishHeaderCredentialExpiry(t *testing.T) {
 	want := []string{
 		`sockguard_client_credential_expiry_timestamp_seconds{credential_id="expiring",profile="ci"} 1803859200`,
 		`sockguard_client_credential_expiry_timestamp_seconds{credential_id="later",profile="ops"} 1811851200`,
+		// An explicitly configured zero timestamp is an expiry in the distant past,
+		// not "no expiry", so it keeps its series.
+		`sockguard_client_credential_expiry_timestamp_seconds{credential_id="zero",profile="ci"} -62135596800`,
 	}
 	for _, line := range want {
 		if !strings.Contains(out, line) {

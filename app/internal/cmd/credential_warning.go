@@ -87,7 +87,7 @@ func publishHeaderCredentialExpiry(cfg *config.Config, registry *metrics.Registr
 	for _, entry := range cfg.Clients.HeaderCredentialProfiles {
 		for _, cred := range entry.Credentials {
 			expires, err := config.ParseHeaderCredentialExpiry(cred.Expires)
-			if err != nil || expires.IsZero() {
+			if err != nil || cred.Expires == "" {
 				continue
 			}
 			entries = append(entries, metrics.ClientCredentialExpiry{Profile: entry.Profile, CredentialID: cred.ID, Expires: expires})

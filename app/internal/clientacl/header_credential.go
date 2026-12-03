@@ -76,6 +76,11 @@ type HeaderCredentialAssignment struct {
 }
 
 type headerCredentialEntry struct {
+	// id is the configured credential id. Everything downstream that keeps an id
+	// (metrics series, request context, logs) takes this copy, never a substring
+	// of the incoming header, which would pin the whole presented credential in
+	// memory for as long as the id is held.
+	id        string
 	profile   string
 	digest    [sha256.Size]byte
 	expires   time.Time
@@ -142,7 +147,7 @@ func compileHeaderCredentials(opts HeaderCredentialOptions) (*compiledHeaderCred
 			if _, dup := compiled.entries[cred.ID]; dup {
 				return nil, fmt.Errorf("header credential id %q is configured twice", cred.ID)
 			}
-			compiled.entries[cred.ID] = headerCredentialEntry{profile: profile, digest: digest, expires: cred.Expires, hasExpiry: cred.HasExpiry}
+			compiled.entries[cred.ID] = headerCredentialEntry{id: cred.ID, profile: profile, digest: digest, expires: cred.Expires, hasExpiry: cred.HasExpiry}
 		}
 	}
 	return compiled, nil
@@ -165,8 +170,10 @@ type headerCredentialDecision struct {
 	presentedID string
 	// exposed is true when a credential matching a configured digest was
 	// presented on a transport that does not accept credentials. It has crossed
-	// the wire in the clear and must be rotated.
-	exposed bool
+	// the wire in the clear and must be rotated. exposedID is the configured id
+	// of that credential.
+	exposed   bool
+	exposedID string
 }
 
 // evaluate decides what a presented credential means. Nothing here is cached:
@@ -187,7 +194,9 @@ func (c *compiledHeaderCredentials) evaluate(r *http.Request) headerCredentialDe
 	}
 	if !headerCredentialTransportAccepted(r) {
 		decision.denyCode = reasonCodeCredentialTransportNotAllowed
-		decision.exposed = presented.State == headercredential.StatePresented && c.matches(presented)
+		if presented.State == headercredential.StatePresented {
+			decision.exposedID, decision.exposed = c.matches(presented)
+		}
 		return decision
 	}
 	if presented.State != headercredential.StatePresented {
@@ -211,20 +220,24 @@ func (c *compiledHeaderCredentials) evaluate(r *http.Request) headerCredentialDe
 	default:
 		decision.selected = true
 		decision.profile = entry.profile
-		decision.credentialID = presented.ID
+		decision.credentialID = entry.id
 	}
 	return decision
 }
 
-// matches reports whether a presented credential equals a configured one. It is
-// used only on the transport-denial path, to name an exposed credential.
-func (c *compiledHeaderCredentials) matches(presented headercredential.Presented) bool {
+// matches reports whether a presented credential equals a configured one, and
+// returns the configured id when it does. It is used only on the
+// transport-denial path, to name an exposed credential.
+func (c *compiledHeaderCredentials) matches(presented headercredential.Presented) (string, bool) {
 	entry, known := c.entries[presented.ID]
 	want := dummyDigest
 	if known {
 		want = entry.digest
 	}
-	return c.compare(presented.Digest[:], want[:]) == 1 && known
+	if c.compare(presented.Digest[:], want[:]) == 1 && known {
+		return entry.id, true
+	}
+	return "", false
 }
 
 func (c *compiledHeaderCredentials) listenerRequires(r *http.Request) bool {
@@ -283,6 +296,13 @@ func applyHeaderCredential(compiled compiledOptions, logger *slog.Logger, w http
 		// The limiter is consulted only here, after the credential was refused,
 		// so a valid credential is never slowed by its source's failures.
 		verdict := compiled.headerCredentials.limiter.fail(credentialSource(r), decision.denyCode)
+		// A confirmed plaintext exposure of a real credential is never sampled
+		// away: the sampling window is per source and cause, so junk failures
+		// from the same source could otherwise hide the one line that says a
+		// credential has to be rotated.
+		if decision.exposed {
+			verdict.emit = true
+		}
 		if verdict.emit {
 			logHeaderCredentialFailure(logger, r.Context(), decision, verdict.throttled)
 		} else if meta := logging.MetaForRequest(w, r); meta != nil {
@@ -323,7 +343,7 @@ func logHeaderCredentialFailure(logger *slog.Logger, ctx context.Context, d head
 	logger.WarnContext(ctx, "client credential rejected", attrs...)
 	if d.exposed {
 		logger.ErrorContext(ctx, "a configured client credential was presented over a transport that does not accept credentials, so it crossed the wire in the clear; rotate it",
-			"credential_id", d.presentedID)
+			"credential_id", d.exposedID)
 	}
 }
 

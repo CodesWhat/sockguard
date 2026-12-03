@@ -141,17 +141,27 @@ func (l *CredentialFailureLimiter) fail(source, cause string) credentialFailureV
 	return verdict
 }
 
-// credentialSource names who a failed attempt is charged to: the listener plus
-// the unix peer uid on a unix socket, the remote address on TCP (an IPv6 address
-// is cut to its /64, so one host cannot spread across a prefix it owns), and the
-// listener alone when neither is readable.
+// credentialSource names who a failed attempt is charged to. The listener's
+// network decides what can be trusted, before any address is parsed:
+//
+//   - On a unix socket the peer uid is the source when the kernel gave one, and
+//     the listener alone otherwise. RemoteAddr is never read there, so a client
+//     cannot pick its own bucket by what the address says.
+//   - Anywhere else a peer uid still wins, then the remote address (an IPv6
+//     address is cut to its /64, so one host cannot spread across a prefix it
+//     owns), and the listener alone when neither is readable.
 func credentialSource(r *http.Request) string {
 	listener := ""
+	unix := false
 	if identity, ok := inbound.FromContext(r.Context()); ok {
 		listener = identity.Name
+		unix = identity.Network == inbound.NetworkUnix
 	}
 	if creds, ok := unixPeerCredentialsFromContext(r.Context()); ok {
 		return fmt.Sprintf("%s|uid:%d", listener, creds.UID)
+	}
+	if unix {
+		return listener + "|"
 	}
 	if addr, ok := remoteIP(r.RemoteAddr); ok {
 		if addr.Is6() {
