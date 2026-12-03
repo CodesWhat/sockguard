@@ -169,7 +169,7 @@ func TestPodListSharesOneBudgetAcrossPods(t *testing.T) {
 
 // Labels an inner layer already left on the request stand in for the inspect:
 // a selector-only policy judges the member from them without a daemon lookup or
-// a charge, and a policy that also reads names still dials.
+// a charge, and a policy that also reads names still dials when no name and image metadata was left.
 func TestNetworkMembershipReusesRecordedLabels(t *testing.T) {
 	t.Parallel()
 	meta := &logging.RequestMeta{}
@@ -206,5 +206,127 @@ func TestNetworkMembershipReusesRecordedLabels(t *testing.T) {
 	// name from the daemon.
 	if rec.Code != http.StatusOK || calls.Load() != 150 {
 		t.Fatalf("name axis: status = %d, lookups = %d, want 200 and 150 dials for the names", rec.Code, calls.Load())
+	}
+}
+
+// networkBodyOf names the containers c0..c{n-1}.
+func networkBodyOf(n int) string {
+	return networkBody(n, 0)
+}
+
+// countingPatternDeps counts every dial the visibility layer makes for the
+// name, image and network axes, so a reuse path that dials shows up.
+func countingPatternDeps(calls *atomic.Int64) visibilityDeps {
+	return visibilityDeps{
+		inspectResource: func(_ context.Context, kind dockerresource.Kind, _ string) (map[string]string, bool, error) {
+			if kind == dockerresource.KindContainer {
+				calls.Add(1)
+			}
+			return map[string]string{"v": "1"}, true, nil
+		},
+		inspectResourceMeta: func(_ context.Context, _ dockerresource.Kind, _ string) (*resourceMeta, bool, error) {
+			calls.Add(1)
+			return &resourceMeta{names: []string{"/dialed"}, image: "dialed:1"}, true, nil
+		},
+		inspectResourceDetails: func(_ context.Context, _ dockerresource.Kind, _ string) (*resourceDetails, bool, error) {
+			calls.Add(1)
+			return &resourceDetails{labels: map[string]string{"v": "1"}, meta: &resourceMeta{names: []string{"/dialed"}, image: "dialed:1"}}, true, nil
+		},
+	}
+}
+
+// Name, image and network metadata that owner isolation left on the request
+// stand in for the inspect: the axes are judged from the record, nothing is
+// dialed and nothing is charged, so 300 members (over the 256 budget) pass.
+func TestNetworkMembershipReusesRecordedAttributes(t *testing.T) {
+	t.Parallel()
+	const members = 300
+	body := networkBodyOf(members)
+
+	seed := func() *logging.RequestMeta {
+		meta := &logging.RequestMeta{}
+		for i := range members {
+			id := fmt.Sprintf("c%d", i)
+			prefix := "web"
+			image := "web:1"
+			networks := []string{"front"}
+			if i%2 == 1 {
+				prefix = "db"
+				image = "db:1"
+				networks = []string{"back"}
+			}
+			meta.RecordInspectedLabels(string(dockerresource.KindContainer), id, map[string]string{"v": "1"}, true)
+			meta.RecordInspectedAttributes(string(dockerresource.KindContainer), id, logging.InspectedAttributes{
+				Names:    []string{fmt.Sprintf("/%s-%d", prefix, i)},
+				Image:    image,
+				Networks: networks,
+			})
+		}
+		return meta
+	}
+
+	tests := []struct {
+		name string
+		opts Options
+	}{
+		{"name patterns", Options{NamePatterns: []string{"web-*"}}},
+		{"labels and name patterns", Options{VisibleResourceLabels: []string{"v=1"}, NamePatterns: []string{"web-*"}}},
+		{"image patterns", Options{ImagePatterns: []string{"web:*"}}},
+		{"visible networks", Options{Networks: []string{"front", "shared"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var calls atomic.Int64
+			rec := serveNetworkRead(t, tt.opts, countingPatternDeps(&calls), http.StatusOK, body, http.MethodGet, "/networks/shared", seed())
+			if rec.Code != http.StatusOK || calls.Load() != 0 {
+				t.Fatalf("status = %d, dials = %d, want 200 and none; body %.200s", rec.Code, calls.Load(), rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), `"c0"`) || !strings.Contains(rec.Body.String(), `"c298"`) {
+				t.Fatalf("matching members were dropped: %.200s", rec.Body.String())
+			}
+			if strings.Contains(rec.Body.String(), `"c1"`) || strings.Contains(rec.Body.String(), `"c299"`) {
+				t.Fatalf("non-matching members were kept: %.200s", rec.Body.String())
+			}
+		})
+	}
+}
+
+// A member owner isolation found missing stays hidden without a dial.
+func TestNetworkMembershipRecordedNotFoundIsHiddenWithoutADial(t *testing.T) {
+	t.Parallel()
+	meta := &logging.RequestMeta{}
+	meta.RecordInspectedLabels(string(dockerresource.KindContainer), "c0", nil, false)
+
+	for name, opts := range map[string]Options{
+		"meta path":    {NamePatterns: []string{"*"}},
+		"details path": {VisibleResourceLabels: []string{"v=1"}, NamePatterns: []string{"*"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var calls atomic.Int64
+			rec := serveNetworkRead(t, opts, countingPatternDeps(&calls), http.StatusOK, networkBodyOf(1), http.MethodGet, "/networks/shared", meta)
+			if rec.Code != http.StatusOK || calls.Load() != 0 {
+				t.Fatalf("status = %d, dials = %d, want 200 and none", rec.Code, calls.Load())
+			}
+			if strings.Contains(rec.Body.String(), `"c0"`) {
+				t.Fatalf("a member recorded as missing was shown: %s", rec.Body.String())
+			}
+		})
+	}
+}
+
+// Labels alone are not a full record: with no attributes left, the pattern axes
+// dial and are charged as before.
+func TestNetworkMembershipWithoutRecordedAttributesStillDials(t *testing.T) {
+	t.Parallel()
+	meta := &logging.RequestMeta{}
+	for i := range 100 {
+		meta.RecordInspectedLabels(string(dockerresource.KindContainer), fmt.Sprintf("c%d", i), map[string]string{"v": "1"}, true)
+	}
+	var calls atomic.Int64
+	opts := Options{VisibleResourceLabels: []string{"v=1"}, NamePatterns: []string{"*"}}
+	rec := serveNetworkRead(t, opts, countingPatternDeps(&calls), http.StatusOK, networkBodyOf(100), http.MethodGet, "/networks/shared", meta)
+	if rec.Code != http.StatusOK || calls.Load() != 100 {
+		t.Fatalf("status = %d, dials = %d, want 200 and 100", rec.Code, calls.Load())
 	}
 }
