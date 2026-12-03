@@ -140,17 +140,17 @@ func TestRenderHidesSecrets(t *testing.T) {
 }
 
 func TestRenderEnvRedactionIsCaseInsensitiveAndNested(t *testing.T) {
-	got, err := Render(renderInput("/v1.45/containers/create", "", `{"env": ["A=1", "B="], "Config": {"ENV": ["C=2"]}}`))
+	got, err := Render(renderInput("/v1.45/containers/create", "", `{"env": ["A=1", "B="], "TaskTemplate": {"ContainerSpec": {"ENV": ["C=2"]}, "PluginSpec": {"Env": ["D=3"]}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(got.Text)
-	for _, want := range []string{`"A=<hidden>"`, `"B=<hidden>"`, `"C=<hidden>"`} {
+	for _, want := range []string{`"A=<hidden>"`, `"B=<hidden>"`, `"C=<hidden>"`, `"D=<hidden>"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("rendering lacks %s:\n%s", want, text)
 		}
 	}
-	for _, leak := range []string{`"A=1"`, `"C=2"`} {
+	for _, leak := range []string{`"A=1"`, `"C=2"`, `"D=3"`} {
 		if strings.Contains(text, leak) {
 			t.Errorf("rendering leaks %s", leak)
 		}
@@ -890,6 +890,44 @@ func TestRenderEnvRedactionFollowsShapeNotName(t *testing.T) {
 		if !strings.Contains(text, want+"\n") {
 			t.Errorf("rendering lacks %s:\n%s", want, text)
 		}
+	}
+}
+
+// A network or any other map entry named env is ordinary data. Hiding it would
+// hide the Aliases, IPAM settings and the rest of what the operator approves.
+func TestRenderEnvNamedKeysElsewhereAreShown(t *testing.T) {
+	for _, name := range []string{"env", "Env", "ENV"} {
+		t.Run("docker "+name, func(t *testing.T) {
+			_, text := renderText(t, "/v1.45/containers/create",
+				`{"Image":"a","Env":["K=v"],"NetworkingConfig":{"EndpointsConfig":{"`+name+`":{"Aliases":["db"],"IPAMConfig":{"IPv4Address":"10.0.0.5"}}}}}`)
+			for _, want := range []string{`Env[0] = "K=<hidden>"`, `Aliases[0] = "db"`, `IPv4Address = "10.0.0.5"`} {
+				if !strings.Contains(text, want) {
+					t.Errorf("rendering lacks %s:\n%s", want, text)
+				}
+			}
+			if strings.Count(text, "<hidden>") != 1 {
+				t.Errorf("rendering hid more than the Env list:\n%s", text)
+			}
+		})
+		t.Run("libpod "+name, func(t *testing.T) {
+			_, text := renderText(t, "/libpod/containers/create",
+				`{"env":{"SECRET":"hunter2"},"networks":{"`+name+`":{"aliases":["db"],"static_ips":["10.0.0.5"]}}}`)
+			if strings.Contains(text, "hunter2") {
+				t.Errorf("rendering leaks the env value:\n%s", text)
+			}
+			for _, want := range []string{`env.SECRET = "<hidden>"`, `"db"`, `"10.0.0.5"`} {
+				if !strings.Contains(text, want) {
+					t.Errorf("rendering lacks %s:\n%s", want, text)
+				}
+			}
+		})
+	}
+}
+
+func TestRenderEnvMapWithANonStringValueIsShownInFull(t *testing.T) {
+	_, text := renderText(t, "/libpod/containers/create", `{"env":{"A":"x","B":{"c":"visible"}}}`)
+	if strings.Contains(text, "<hidden>") || !strings.Contains(text, `"visible"`) {
+		t.Fatalf("a non-string env map was redacted:\n%s", text)
 	}
 }
 

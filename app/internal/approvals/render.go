@@ -538,21 +538,50 @@ type leafWalk struct {
 	zero   int
 }
 
-// envModeFor picks the redaction by shape, not by field name alone. A field
-// called Env holds environment values only when it is a list (Docker) or an
-// object (Podman). A string called Env, such as a label value, is not touched,
-// and neither is any other map.
-func envModeFor(key string, v any) envMode {
-	if !strings.EqualFold(key, "Env") {
+// envModeFor picks the redaction by position and shape. The engine reads
+// environment values at four places: the top-level Env of a container create
+// or exec create (Docker, a list of NAME=value strings), the top-level env of
+// a libpod create (a map of name to value), and Env under
+// TaskTemplate.ContainerSpec or TaskTemplate.PluginSpec of a service spec (a
+// list). A key called env anywhere else, such as a network named env, is
+// ordinary data and is shown. At a map position every value must be a string;
+// a map holding anything else is rendered in full.
+func (w *leafWalk) envModeFor(key string, v any) envMode {
+	if !strings.EqualFold(key, "Env") || !w.atEnvParent() {
 		return envNone
 	}
-	switch v.(type) {
+	switch t := v.(type) {
 	case []any:
 		return envList
 	case *jsonObject:
+		if len(w.stack) != 0 {
+			return envNone
+		}
+		for _, val := range t.vals {
+			if _, ok := val.(string); !ok {
+				return envNone
+			}
+		}
 		return envMap
 	}
 	return envNone
+}
+
+// atEnvParent reports whether the walk is at the root, or at
+// TaskTemplate.ContainerSpec or TaskTemplate.PluginSpec, the objects whose Env
+// the engine reads.
+func (w *leafWalk) atEnvParent() bool {
+	switch len(w.stack) {
+	case 0:
+		return true
+	case 2:
+		first, second := w.stack[0], w.stack[1]
+		if first.isIdx || second.isIdx || !strings.EqualFold(first.key, "TaskTemplate") {
+			return false
+		}
+		return strings.EqualFold(second.key, "ContainerSpec") || strings.EqualFold(second.key, "PluginSpec")
+	}
+	return false
 }
 
 func (w *leafWalk) walk(v any, mode envMode) error {
@@ -564,7 +593,7 @@ func (w *leafWalk) walk(v any, mode envMode) error {
 		for i, k := range t.keys {
 			child := mode
 			if child == envNone {
-				child = envModeFor(k, t.vals[i])
+				child = w.envModeFor(k, t.vals[i])
 			}
 			w.stack = append(w.stack, pathSeg{key: k})
 			err := w.walk(t.vals[i], child)
