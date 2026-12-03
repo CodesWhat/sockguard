@@ -1,0 +1,813 @@
+package approvals
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+var updateGolden = flag.Bool("update", false, "rewrite the golden rendering files")
+
+func renderInput(path, rawQuery, body string) RenderInput {
+	return RenderInput{
+		Profile:   "ci",
+		Listener:  "main",
+		Upstream:  "0",
+		Principal: "unix:1000;1000",
+		Source:    "unix:1000",
+		Rule:      3,
+		Reason:    "containers need a human",
+		Method:    http.MethodPost,
+		Path:      path,
+		RawQuery:  rawQuery,
+		Header: http.Header{
+			"Content-Type": {"application/json"},
+			"User-Agent":   {"Docker-Client/27.0"},
+			"X-Request-Id": {"abc"},
+		},
+		Body:  []byte(body),
+		Gates: []string{"ownership", "request_body"},
+	}
+}
+
+const dockerRunBody = `{
+  "Image": "alpine:3.20",
+  "Cmd": ["sh", "-c", "echo hi"],
+  "Env": ["TOKEN_NAME=s3cret", "PLAIN"],
+  "Labels": {"com.example.team": "ops"},
+  "Tty": true,
+  "OpenStdin": false,
+  "HostConfig": {
+    "Binds": ["/srv/data:/data:ro", "cache:/cache"],
+    "NetworkMode": "bridge",
+    "PortBindings": {"8080/tcp": [{"HostIp": "", "HostPort": "8080"}]},
+    "Memory": 536870912,
+    "PidsLimit": 100,
+    "Privileged": false
+  }
+}`
+
+const composeBody = `{
+  "Hostname": "web-1",
+  "Image": "nginx:1.27",
+  "Labels": {
+    "com.docker.compose.project": "shop",
+    "com.docker.compose.service": "web",
+    "com.docker.compose.version": "2.29.0"
+  },
+  "ExposedPorts": {"80/tcp": {}},
+  "HostConfig": {
+    "NetworkMode": "shop_default",
+    "RestartPolicy": {"Name": "unless-stopped", "MaximumRetryCount": 0},
+    "Mounts": [{"Type": "volume", "Source": "shop_data", "Target": "/var/www", "ReadOnly": false}],
+    "Memory": 268435456,
+    "PidsLimit": 200
+  },
+  "NetworkingConfig": {"EndpointsConfig": {"shop_default": {"Aliases": ["web"]}}}
+}`
+
+const execBody = `{"AttachStdin": true, "AttachStdout": true, "AttachStderr": true, "Tty": true, "User": "root", "Cmd": ["/bin/sh", "-c", "cat /etc/shadow"], "Env": ["DB_PASSWORD=hunter2"]}`
+
+func TestRenderGolden(t *testing.T) {
+	tests := []struct {
+		name  string
+		input RenderInput
+	}{
+		{"docker_run", renderInput("/v1.45/containers/create", "name=job", dockerRunBody)},
+		{"compose_create", renderInput("/v1.45/containers/create", "name=shop-web-1&platform=linux%2Famd64", composeBody)},
+		{"exec_create", renderInput("/v1.45/containers/abc123/exec", "", execBody)},
+		{"image_pull", func() RenderInput {
+			in := renderInput("/v1.45/images/create", "fromImage=alpine&tag=3.20", "")
+			in.Header.Set("X-Registry-Auth", base64.StdEncoding.EncodeToString([]byte(`{"user":"e"}`)))
+			return in
+		}()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Render(tt.input)
+			if err != nil {
+				t.Fatalf("Render() error = %v", err)
+			}
+			file := filepath.Join("testdata", "render_"+tt.name+".golden")
+			if *updateGolden {
+				if err := os.WriteFile(file, got.Text, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatalf("reading golden file (run with -update to create it): %v", err)
+			}
+			if !bytes.Equal(got.Text, want) {
+				t.Fatalf("rendering differs from %s.\n--- got ---\n%s\n--- want ---\n%s", file, got.Text, want)
+			}
+		})
+	}
+}
+
+func TestRenderHidesSecrets(t *testing.T) {
+	in := renderInput("/v1.45/containers/create", "", dockerRunBody)
+	in.Header.Set("X-Registry-Auth", "SECRETAUTH")
+	in.Header.Set("X-Registry-Config", "SECRETCONFIG")
+	got, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(got.Text)
+	for _, secret := range []string{"s3cret", "SECRETAUTH", "SECRETCONFIG"} {
+		if strings.Contains(text, secret) {
+			t.Errorf("rendering leaks %q", secret)
+		}
+	}
+	for _, want := range []string{`"TOKEN_NAME=<hidden>"`, `"PLAIN"`, `"X-Registry-Auth"`, `"X-Registry-Config"`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("rendering lacks %s", want)
+		}
+	}
+	// A command is shown in full: an exec approval that hides the argv
+	// approves nothing.
+	if !strings.Contains(text, `"echo hi"`) {
+		t.Error("rendering hides the command")
+	}
+}
+
+func TestRenderEnvRedactionIsCaseInsensitiveAndNested(t *testing.T) {
+	got, err := Render(renderInput("/v1.45/containers/create", "", `{"env": ["A=1", "B="], "Config": {"ENV": ["C=2"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(got.Text)
+	for _, want := range []string{`"A=<hidden>"`, `"B=<hidden>"`, `"C=<hidden>"`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("rendering lacks %s:\n%s", want, text)
+		}
+	}
+	for _, leak := range []string{`"A=1"`, `"C=2"`} {
+		if strings.Contains(text, leak) {
+			t.Errorf("rendering leaks %s", leak)
+		}
+	}
+}
+
+func TestRenderPrivilegedWithHostBindShowsBothFlagsAndBothLeaves(t *testing.T) {
+	body := `{"Image":"alpine","HostConfig":{"Privileged":true,"Binds":["/:/host"]}}`
+	got, err := Render(renderInput("/v1.45/containers/create", "", body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := map[string]string{}
+	for _, f := range got.Flags {
+		codes[f.Code] = f.Detail
+	}
+	if codes[FlagPrivileged] != "true" {
+		t.Errorf("flags = %v, want privileged", got.Flags)
+	}
+	if d := codes[FlagBindMount]; !strings.Contains(d, `"/"`) || !strings.Contains(d, `"/host"`) || !strings.Contains(d, `"rw"`) {
+		t.Errorf("bind flag = %q", d)
+	}
+	text := string(got.Text)
+	for _, want := range []string{"HostConfig.Privileged = true", `HostConfig.Binds[0] = "/:/host"`, `Image = "alpine"`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("rendering lacks leaf %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestContainerCreateFlags(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want []string // flag codes, in order
+	}{
+		{"empty", `{}`, []string{FlagMemoryUnlimited, FlagPidsUnlimited}},
+		{"limits set", `{"HostConfig":{"Memory":1,"PidsLimit":5}}`, nil},
+		{"pids -1 is unlimited", `{"HostConfig":{"Memory":1,"PidsLimit":-1}}`, []string{FlagPidsUnlimited}},
+		{"cap add", `{"HostConfig":{"Memory":1,"PidsLimit":5,"CapAdd":["SYS_ADMIN"]}}`, []string{FlagCapAdd}},
+		{"devices", `{"HostConfig":{"Memory":1,"PidsLimit":5,"Devices":[{"PathOnHost":"/dev/sda"}]}}`, []string{FlagDevices}},
+		{"device requests", `{"HostConfig":{"Memory":1,"PidsLimit":5,"DeviceRequests":[{"Count":-1}]}}`, []string{FlagDeviceRequests}},
+		{"every host namespace", `{"HostConfig":{"Memory":1,"PidsLimit":5,"NetworkMode":"host","PidMode":"host","IpcMode":"host","UTSMode":"host","UsernsMode":"host","CgroupnsMode":"host"}}`,
+			[]string{FlagHostNetwork, FlagHostPID, FlagHostIPC, FlagHostUTS, FlagHostUserns, FlagHostCgroupns}},
+		{"join another container", `{"HostConfig":{"Memory":1,"PidsLimit":5,"NetworkMode":"container:abc"}}`, []string{FlagContainerJoin}},
+		{"security opt", `{"HostConfig":{"Memory":1,"PidsLimit":5,"SecurityOpt":["seccomp=unconfined"]}}`, []string{FlagSecurityOpt}},
+		{"user", `{"User":"0","HostConfig":{"Memory":1,"PidsLimit":5}}`, []string{FlagUser}},
+		{"published ports", `{"HostConfig":{"Memory":1,"PidsLimit":5,"PortBindings":{"80/tcp":[{"HostPort":"80"}]}}}`, []string{FlagPublishedPorts}},
+		{"publish all", `{"HostConfig":{"Memory":1,"PidsLimit":5,"PublishAllPorts":true}}`, []string{FlagPublishedPorts}},
+		{"runtime", `{"HostConfig":{"Memory":1,"PidsLimit":5,"Runtime":"nvidia"}}`, []string{FlagRuntime}},
+		{"volumes from", `{"HostConfig":{"Memory":1,"PidsLimit":5,"VolumesFrom":["db:ro"]}}`, []string{FlagVolumesFrom}},
+		{"named volume bind", `{"HostConfig":{"Memory":1,"PidsLimit":5,"Binds":["data:/data"]}}`, []string{FlagVolumeMount}},
+		{"bind mount entry", `{"HostConfig":{"Memory":1,"PidsLimit":5,"Mounts":[{"Type":"bind","Source":"/etc","Target":"/e","ReadOnly":true}]}}`, []string{FlagBindMount}},
+		{"tmpfs mount entry", `{"HostConfig":{"Memory":1,"PidsLimit":5,"Mounts":[{"Type":"tmpfs","Target":"/t"}]}}`, []string{FlagMount}},
+		{"lowercase field names still flag", `{"hostconfig":{"memory":1,"pidslimit":5,"PRIVILEGED":true}}`, []string{FlagPrivileged}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Render(renderInput("/v1.45/containers/create", "", tt.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var codes []string
+			for _, f := range got.Flags {
+				codes = append(codes, f.Code)
+			}
+			if strings.Join(codes, ",") != strings.Join(tt.want, ",") {
+				t.Fatalf("flags = %v, want %v", codes, tt.want)
+			}
+		})
+	}
+}
+
+func TestBindFlagModes(t *testing.T) {
+	tests := []struct {
+		bind     string
+		wantCode string
+		wantMode string
+	}{
+		{"/srv:/data", FlagBindMount, `"rw"`},
+		{"/srv:/data:ro", FlagBindMount, `"ro"`},
+		{"/srv:/data:rw,z", FlagBindMount, `"rw,z"`},
+		{"vol:/data:ro", FlagVolumeMount, `"ro"`},
+		{"/just-a-path", FlagBindMount, `"rw"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.bind, func(t *testing.T) {
+			code, detail := bindFlag(tt.bind)
+			if code != tt.wantCode || !strings.HasSuffix(detail, tt.wantMode) {
+				t.Fatalf("bindFlag(%q) = %q, %q", tt.bind, code, detail)
+			}
+		})
+	}
+}
+
+func TestExecCreateFlags(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{"plain", `{"Cmd":["ls"]}`, nil},
+		{"privileged root tty stdin", execBody, []string{FlagPrivileged, FlagUser, FlagTTY, FlagStdin}},
+		{"user only", `{"User":"app","Cmd":["ls"]}`, []string{FlagUser}},
+	}
+	// execBody has no Privileged key, so add it for the full case.
+	tests[1].body = strings.Replace(execBody, `"Tty": true`, `"Tty": true, "Privileged": true`, 1)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Render(renderInput("/v1.45/containers/abc/exec", "", tt.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var codes []string
+			for _, f := range got.Flags {
+				codes = append(codes, f.Code)
+			}
+			if strings.Join(codes, ",") != strings.Join(tt.want, ",") {
+				t.Fatalf("flags = %v, want %v", codes, tt.want)
+			}
+		})
+	}
+}
+
+func TestFlagsOnlyForRoutesTheyAreDefinedFor(t *testing.T) {
+	body := `{"HostConfig":{"Privileged":true}}`
+	tests := []struct {
+		name   string
+		method string
+		path   string
+	}{
+		{"service create", http.MethodPost, "/v1.45/services/create"},
+		{"libpod container create", http.MethodPost, "/v5.0.0/libpod/containers/create"},
+		{"get on the create path", http.MethodGet, "/v1.45/containers/create"},
+		{"no version prefix still matches create", http.MethodPost, "/containers/create"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := renderInput(tt.path, "", body)
+			in.Method = tt.method
+			got, err := Render(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hasFlags := len(got.Flags) > 0
+			want := tt.name == "no version prefix still matches create"
+			if hasFlags != want {
+				t.Fatalf("flags = %v", got.Flags)
+			}
+		})
+	}
+}
+
+func TestRenderLeafListing(t *testing.T) {
+	body := `{
+		"s": "x", "n": 5, "f": 1.5, "t": true, "z": 0, "zf": 0.0, "nz": -0, "ze": 0e5, "tiny": 1e-999,
+		"fa": false, "nl": null, "es": "", "ea": [], "eo": {},
+		"arr": [1, [2, 0], {"k": "v", "e": ""}],
+		"weird key": 1, "dot.key": 2, "": 3
+	}`
+	got, err := Render(renderInput("/v1.45/containers/create", "", body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := listedLeaves(t, got.Text)
+	want := []string{
+		`s = "x"`, `n = 5`, `f = 1.5`, `t = true`, `tiny = 1e-999`,
+		`arr[0] = 1`, `arr[1][0] = 2`, `arr[2].k = "v"`,
+		`["weird key"] = 1`, `["dot.key"] = 2`, `[""] = 3`,
+	}
+	if strings.Join(listed, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("leaves =\n%s\nwant\n%s", strings.Join(listed, "\n"), strings.Join(want, "\n"))
+	}
+	if got.Leaves != len(want) {
+		t.Fatalf("Leaves = %d, want %d", got.Leaves, len(want))
+	}
+	// z, zf, nz, ze, fa, nl, es, ea, eo, arr[1][1], arr[2].e
+	if got.ZeroLeaves != 11 {
+		t.Fatalf("ZeroLeaves = %d, want 11", got.ZeroLeaves)
+	}
+	if !strings.Contains(string(got.Text), "leaves: 11 non-zero, 11 zero-valued (not listed)") {
+		t.Fatalf("counts line missing:\n%s", got.Text)
+	}
+}
+
+// listedLeaves returns the "path = value" lines after the marker.
+func listedLeaves(t *testing.T, text []byte) []string {
+	t.Helper()
+	_, after, ok := strings.Cut(string(text), "\n"+leavesMarker+"\n")
+	if !ok {
+		t.Fatalf("no leaf marker in:\n%s", text)
+	}
+	var out []string
+	for _, line := range strings.Split(strings.TrimSuffix(after, "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		out = append(out, strings.TrimPrefix(line, "  "))
+	}
+	return out
+}
+
+func TestRenderEmptyBodyHasNoLeaves(t *testing.T) {
+	got, err := Render(renderInput("/v1.45/images/create", "fromImage=alpine", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Leaves != 0 || got.ZeroLeaves != 0 || !strings.Contains(string(got.Text), "body: none\n") {
+		t.Fatalf("rendering = %+v\n%s", got, got.Text)
+	}
+}
+
+func TestRenderRefusals(t *testing.T) {
+	manyLeaves := func(n int) string {
+		var b strings.Builder
+		b.WriteString("{")
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, `"k%d":1`, i)
+		}
+		b.WriteString("}")
+		return b.String()
+	}
+	deep := strings.Repeat("[", maxRenderDepth+2) + "1" + strings.Repeat("]", maxRenderDepth+2)
+
+	tests := []struct {
+		name   string
+		mutate func(*RenderInput)
+		reason string
+	}{
+		{"257 leaves", func(in *RenderInput) { in.Body = []byte(manyLeaves(MaxRenderLeaves + 1)) }, ReasonTooManyLeaves},
+		{"over 32 KiB", func(in *RenderInput) {
+			// 100 values of 400 bytes each is under every other cap.
+			var b strings.Builder
+			b.WriteString("{")
+			for i := 0; i < 100; i++ {
+				if i > 0 {
+					b.WriteString(",")
+				}
+				fmt.Fprintf(&b, `"k%d":"%s"`, i, strings.Repeat("a", 400))
+			}
+			b.WriteString("}")
+			in.Body = []byte(b.String())
+		}, ReasonTooLarge},
+		{"oversize value", func(in *RenderInput) {
+			in.Body = []byte(`{"Image":"` + strings.Repeat("a", MaxRenderValueBytes+1) + `"}`)
+		}, ReasonValueTooLong},
+		{"value that is oversize only once escaped", func(in *RenderInput) {
+			in.Body = []byte(`{"Image":"` + strings.Repeat(`\u00e9`, 200) + `"}`) // 200 chars, 1200 escaped bytes
+		}, ReasonValueTooLong},
+		{"oversize path", func(in *RenderInput) {
+			in.Body = []byte(`{"` + strings.Repeat("a", MaxRenderPathBytes+1) + `":1}`)
+		}, ReasonPathTooLong},
+		{"path that is oversize only once escaped", func(in *RenderInput) {
+			in.Body = []byte(`{"` + strings.Repeat("é", 100) + `":1}`)
+		}, ReasonPathTooLong},
+		{"duplicate key", func(in *RenderInput) { in.Body = []byte(`{"Image":"a","Image":"b"}`) }, ReasonDuplicateKey},
+		{"case variant duplicate key", func(in *RenderInput) { in.Body = []byte(`{"Image":"a","image":"b"}`) }, ReasonDuplicateKey},
+		{"unicode fold duplicate key", func(in *RenderInput) { in.Body = []byte(`{"k":1,"\u212a":2}`) }, ReasonDuplicateKey},
+		{"nested duplicate key", func(in *RenderInput) { in.Body = []byte(`{"a":{"B":1,"b":2}}`) }, ReasonDuplicateKey},
+		{"duplicate key in array element", func(in *RenderInput) { in.Body = []byte(`{"a":[{"x":1,"X":1}]}`) }, ReasonDuplicateKey},
+		{"too deep", func(in *RenderInput) { in.Body = []byte(deep) }, ReasonTooDeep},
+		{"not json", func(in *RenderInput) { in.Body = []byte(`{"a":`) }, ReasonInvalidJSON},
+		{"whitespace only", func(in *RenderInput) { in.Body = []byte("  \n") }, ReasonInvalidJSON},
+		{"trailing data", func(in *RenderInput) { in.Body = []byte(`{"a":1} {"b":2}`) }, ReasonInvalidJSON},
+		{"trailing garbage", func(in *RenderInput) { in.Body = []byte(`{"a":1}x`) }, ReasonInvalidJSON},
+		{"body over 1 MiB", func(in *RenderInput) { in.Body = bytes.Repeat([]byte(" "), maxRenderBodyBytes+1) }, ReasonBodyTooLarge},
+		{"bad query escape in a value", func(in *RenderInput) { in.RawQuery = "a=%zz" }, ReasonInvalidQuery},
+		{"bad query escape in a key", func(in *RenderInput) { in.RawQuery = "%zz=1" }, ReasonInvalidQuery},
+		{"257 query pairs", func(in *RenderInput) {
+			parts := make([]string, MaxRenderLeaves+1)
+			for i := range parts {
+				parts[i] = fmt.Sprintf("k%d=v", i)
+			}
+			in.RawQuery = strings.Join(parts, "&")
+		}, ReasonTooManyLeaves},
+		{"query value over the cap", func(in *RenderInput) { in.RawQuery = "a=" + strings.Repeat("b", MaxRenderValueBytes+1) }, ReasonValueTooLong},
+		{"profile over the cap", func(in *RenderInput) { in.Profile = strings.Repeat("p", MaxRenderValueBytes+1) }, ReasonValueTooLong},
+		{"header name over the cap", func(in *RenderInput) { in.Header.Set("X-"+strings.Repeat("a", MaxRenderPathBytes), "1") }, ReasonValueTooLong},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := renderInput("/v1.45/containers/create", "", `{"Image":"alpine"}`)
+			tt.mutate(&in)
+			got, err := Render(in)
+			if !errors.Is(err, ErrNotRenderable) {
+				t.Fatalf("Render() error = %v, want ErrNotRenderable", err)
+			}
+			var re *RenderError
+			if !errors.As(err, &re) || re.Reason != tt.reason {
+				t.Fatalf("Render() error = %v, want reason %s", err, tt.reason)
+			}
+			if got.Text != nil {
+				t.Fatal("a refused rendering returned text")
+			}
+		})
+	}
+}
+
+func TestRenderAtTheBounds(t *testing.T) {
+	var leaves strings.Builder
+	leaves.WriteString("{")
+	for i := 0; i < MaxRenderLeaves; i++ {
+		if i > 0 {
+			leaves.WriteString(",")
+		}
+		fmt.Fprintf(&leaves, `"k%d":1`, i)
+	}
+	leaves.WriteString("}")
+
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"256 leaves", leaves.String()},
+		{"512 byte value", `{"Image":"` + strings.Repeat("a", MaxRenderValueBytes) + `"}`},
+		{"256 byte path", `{"` + strings.Repeat("a", MaxRenderPathBytes) + `":1}`},
+		{"depth at the limit", strings.Repeat("[", maxRenderDepth) + "1" + strings.Repeat("]", maxRenderDepth)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Render(renderInput("/v1.45/containers/create", "", tt.body))
+			if err != nil {
+				t.Fatalf("Render() error = %v", err)
+			}
+			if len(got.Text) > MaxRenderBytes {
+				t.Fatalf("rendering is %d bytes", len(got.Text))
+			}
+		})
+	}
+}
+
+func TestRenderEscapesHostileText(t *testing.T) {
+	hostile := []struct {
+		name string
+		raw  string
+	}{
+		{"ANSI clear screen", "\x1b[2J\x1b[H"},
+		{"bidi override", "safe\u202egnp.exe"},
+		{"bidi isolate", "\u2066x\u2069"},
+		{"newline forging a leaf line", "a\n  Privileged = true"},
+		{"newline forging the marker", "a\n" + leavesMarker + "\n"},
+		{"carriage return", "a\rb"},
+		{"nul", "a\x00b"},
+		{"line separator", "a\u2028b"},
+		{"zero width", "a\u200bb"},
+		{"look-alike", "p\u0430ypal"}, // Cyrillic a
+		{"quote and backslash", `a"b\c`},
+		{"invalid utf8", "a\xffb"},
+	}
+	for _, tt := range hostile {
+		t.Run(tt.name, func(t *testing.T) {
+			// Marshal the hostile text into the body, and percent-encode it
+			// into the query, the way a client could send it.
+			quoted, err := json.Marshal(tt.raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := `{"Image":` + string(quoted) + `,"Labels":{` + string(quoted) + `:"v"}}`
+			in := renderInput("/v1.45/containers/create", "x="+percentEncode(tt.raw), body)
+			in.Profile = tt.raw
+			in.Reason = tt.raw
+			in.Header.Set("X-Hostile", "v")
+			got, err := Render(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertSafeText(t, got.Text)
+			// The forged lines never become real ones.
+			if n := strings.Count(string(got.Text), "\n"+leavesMarker+"\n"); n != 1 {
+				t.Fatalf("leaf marker appears %d times:\n%s", n, got.Text)
+			}
+			for _, line := range listedLeaves(t, got.Text) {
+				if strings.HasPrefix(line, "Privileged") {
+					t.Fatalf("a forged leaf line appeared: %q", line)
+				}
+			}
+		})
+	}
+}
+
+// percentEncode escapes every byte of s, the way a client could.
+func percentEncode(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		fmt.Fprintf(&b, "%%%02X", s[i])
+	}
+	return b.String()
+}
+
+// assertSafeText fails unless every byte is printable ASCII or a newline.
+func assertSafeText(t *testing.T, text []byte) {
+	t.Helper()
+	for i, c := range text {
+		if c == '\n' || (c >= 0x20 && c <= 0x7e) {
+			continue
+		}
+		t.Fatalf("byte %#x at offset %d is not printable ASCII:\n%q", c, i, text)
+	}
+}
+
+func TestRenderDigestChangesWithAnyLeaf(t *testing.T) {
+	base := `{"Image":"alpine","Cmd":["ls","-l"],"HostConfig":{"Binds":["/a:/b"],"Memory":5}}`
+	baseline, err := Render(renderInput("/v1.45/containers/create", "name=x", base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if baseline.Digest() != RenderDigest(baseline.Text) {
+		t.Fatal("Digest() and RenderDigest disagree")
+	}
+
+	variants := map[string]string{
+		"string leaf":   `{"Image":"alpinf","Cmd":["ls","-l"],"HostConfig":{"Binds":["/a:/b"],"Memory":5}}`,
+		"array element": `{"Image":"alpine","Cmd":["ls","-a"],"HostConfig":{"Binds":["/a:/b"],"Memory":5}}`,
+		"number":        `{"Image":"alpine","Cmd":["ls","-l"],"HostConfig":{"Binds":["/a:/b"],"Memory":6}}`,
+		"bind source":   `{"Image":"alpine","Cmd":["ls","-l"],"HostConfig":{"Binds":["/c:/b"],"Memory":5}}`,
+		"added leaf":    `{"Image":"alpine","Cmd":["ls","-l"],"Tty":true,"HostConfig":{"Binds":["/a:/b"],"Memory":5}}`,
+		"removed leaf":  `{"Image":"alpine","Cmd":["ls","-l"],"HostConfig":{"Memory":5}}`,
+		"reordered key": `{"Cmd":["ls","-l"],"Image":"alpine","HostConfig":{"Binds":["/a:/b"],"Memory":5}}`,
+	}
+	for name, body := range variants {
+		t.Run(name, func(t *testing.T) {
+			got, err := Render(renderInput("/v1.45/containers/create", "name=x", body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Digest() == baseline.Digest() {
+				t.Fatal("the digest did not change")
+			}
+		})
+	}
+
+	for name, mutate := range map[string]func(*RenderInput){
+		"query":     func(in *RenderInput) { in.RawQuery = "name=y" },
+		"profile":   func(in *RenderInput) { in.Profile = "other" },
+		"upstream":  func(in *RenderInput) { in.Upstream = "1" },
+		"principal": func(in *RenderInput) { in.Principal = "unix:0;0" },
+		"rule":      func(in *RenderInput) { in.Rule = 4 },
+		"path":      func(in *RenderInput) { in.Path = "/v1.46/containers/create" },
+		"header":    func(in *RenderInput) { in.Header.Set("X-Extra", "1") },
+		"gates":     func(in *RenderInput) { in.Gates = nil },
+	} {
+		t.Run("envelope "+name, func(t *testing.T) {
+			in := renderInput("/v1.45/containers/create", "name=x", base)
+			mutate(&in)
+			got, err := Render(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Digest() == baseline.Digest() {
+				t.Fatal("the digest did not change")
+			}
+		})
+	}
+}
+
+func TestRenderIsDeterministic(t *testing.T) {
+	in := renderInput("/v1.45/containers/create", "a=1&b=2", dockerRunBody)
+	first, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		got, err := Render(in)
+		if err != nil || !bytes.Equal(got.Text, first.Text) {
+			t.Fatalf("run %d differs (err %v)", i, err)
+		}
+	}
+}
+
+func TestRenderRawPathShownOnlyWhenItDiffers(t *testing.T) {
+	in := renderInput("/v1.45/containers/create", "", "")
+	in.RawPath = in.Path
+	got, _ := Render(in)
+	if strings.Contains(string(got.Text), "raw_path") {
+		t.Fatal("raw_path shown for an identical path")
+	}
+	in.RawPath = "/v1.45//containers/%63reate"
+	got, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got.Text), `raw_path: "/v1.45//containers/%63reate"`) {
+		t.Fatalf("raw_path missing:\n%s", got.Text)
+	}
+}
+
+func TestRenderHeaderListing(t *testing.T) {
+	in := renderInput("/v1.45/images/create", "", "")
+	in.Header = http.Header{
+		"Content-Type":    {"application/json"},
+		"User-Agent":      {"x"},
+		"X-Request-Id":    {"1"},
+		"Traceparent":     {"00-a-b-01"},
+		"X-Registry-Auth": {"SECRET"},
+		"authorization":   {"Bearer SECRET"},
+		"X-Custom":        {"1", "2"},
+	}
+	got, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(got.Text)
+	want := "headers beyond the standard ones (names only, values are not shown):\n  \"Authorization\"\n  \"X-Custom\"\n  \"X-Registry-Auth\"\n"
+	if !strings.Contains(text, want) {
+		t.Fatalf("header listing wrong:\n%s", text)
+	}
+	if strings.Contains(text, "SECRET") {
+		t.Fatal("a header value leaked")
+	}
+}
+
+func TestSummaryDropsEveryLeafValue(t *testing.T) {
+	got, err := Render(renderInput("/v1.45/containers/create", "", dockerRunBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := Summary(got.Text)
+	if sum == nil {
+		t.Fatal("Summary() = nil")
+	}
+	s := string(sum)
+	for _, leak := range []string{"alpine:3.20", "echo hi", "Labels", leavesMarker} {
+		if strings.Contains(s, leak) {
+			t.Errorf("summary contains %q", leak)
+		}
+	}
+	for _, want := range []string{`profile: "ci"`, "flags:", "bind_mount", "leaves: "} {
+		if !strings.Contains(s, want) {
+			t.Errorf("summary lacks %q:\n%s", want, s)
+		}
+	}
+	if !bytes.HasPrefix(got.Text, sum) {
+		t.Fatal("summary is not a prefix of the rendering")
+	}
+}
+
+func TestSummaryOfUnrecognizedTextIsEmpty(t *testing.T) {
+	for _, text := range [][]byte{nil, []byte("hello"), []byte("--- leaves ---\nx"), []byte("a" + leavesMarker)} {
+		if got := Summary(text); got != nil {
+			t.Errorf("Summary(%q) = %q, want nil", text, got)
+		}
+	}
+}
+
+func TestRenderErrorMessage(t *testing.T) {
+	_, err := Render(renderInput("/p", "", `{"a":1,"A":2}`))
+	if err == nil || !strings.Contains(err.Error(), ReasonDuplicateKey) || !errors.Is(err, ErrNotRenderable) {
+		t.Fatalf("error = %v", err)
+	}
+	if strings.Contains(err.Error(), `"a"`) {
+		t.Fatal("the error carries request bytes")
+	}
+}
+
+func TestFoldKeyMatchesEqualFold(t *testing.T) {
+	keys := []string{"k", "K", "\u212a", "ss", "SS", "\u00df", "\u1e9e", "\u03c3", "\u03c2", "\u03a3", "a", "b", "", "é", "É"}
+	for _, a := range keys {
+		for _, b := range keys {
+			if got, want := foldKey(a) == foldKey(b), strings.EqualFold(a, b); got != want {
+				t.Errorf("foldKey(%q) == foldKey(%q) is %v, EqualFold is %v", a, b, got, want)
+			}
+		}
+	}
+}
+
+func TestNumberIsZero(t *testing.T) {
+	tests := map[string]bool{
+		"0": true, "-0": true, "0.0": true, "0.000": true, "0e5": true, "0E-3": true,
+		"1": false, "-1": false, "0.1": false, "10": false, "1e-999": false, "0.0001": false, "5e0": false,
+	}
+	for lit, want := range tests {
+		if got := numberIsZero(lit); got != want {
+			t.Errorf("numberIsZero(%q) = %v, want %v", lit, got, want)
+		}
+	}
+}
+
+func TestRouteKind(t *testing.T) {
+	tests := map[string]string{
+		"/containers/create":                  containerCreateRoute,
+		"/v1.45/containers/create":            containerCreateRoute,
+		"/v1.45/containers/abc/exec":          execCreateRoute,
+		"/containers/abc/exec":                execCreateRoute,
+		"/v1.45/containers/abc/start":         "",
+		"/v1.45/containers/create/extra":      "",
+		"/v1.45/exec/abc/start":               "",
+		"/libpod/containers/create":           "",
+		"/v5.0.0/libpod/containers/create":    "",
+		"/versions/containers/create":         "",
+		"/v1.45/containers/abc/exec/trailing": "",
+	}
+	for path, want := range tests {
+		if got := routeKind(path); got != want {
+			t.Errorf("routeKind(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func FuzzRenderRequest(f *testing.F) {
+	for _, body := range []string{
+		"", "{}", "[]", "null", dockerRunBody, composeBody, execBody,
+		`{"a":1,"A":2}`, `{"Env":["A=1"]}`, `{"k":"\u202e\u001b[2J"}`, `{"a":[[[[[1]]]]]}`,
+		`{"HostConfig":{"Privileged":true,"Binds":["/:/h"]}}`, "\xff\xfe", `{"a":1e999999}`,
+	} {
+		f.Add([]byte(body), "/v1.45/containers/create", "a=1&b=%zz", "X-Registry-Auth")
+	}
+	f.Add([]byte(execBody), "/containers/x/exec", "", "X-Y")
+	f.Add([]byte(""), "/images/create", "fromImage=a%00b", "")
+
+	f.Fuzz(func(t *testing.T, body []byte, path, rawQuery, header string) {
+		in := renderInput(path, rawQuery, "")
+		in.Body = body
+		in.RawPath = path + "/"
+		if header != "" {
+			in.Header.Set(header, "v")
+		}
+		got, err := Render(in)
+		if err != nil {
+			var re *RenderError
+			if !errors.Is(err, ErrNotRenderable) || !errors.As(err, &re) || got.Text != nil {
+				t.Fatalf("refusal is not a clean *RenderError: %v", err)
+			}
+			return
+		}
+		if len(got.Text) > MaxRenderBytes {
+			t.Fatalf("rendering is %d bytes, over the %d cap", len(got.Text), MaxRenderBytes)
+		}
+		assertSafeText(t, got.Text)
+		if got.Leaves > MaxRenderLeaves {
+			t.Fatalf("%d leaves listed", got.Leaves)
+		}
+		if n := bytes.Count(got.Text, []byte("\n"+leavesMarker+"\n")); n != 1 {
+			t.Fatalf("leaf marker appears %d times", n)
+		}
+		if listed := listedLeavesFuzz(got.Text); len(listed) != got.Leaves {
+			t.Fatalf("listed %d leaves, counted %d", len(listed), got.Leaves)
+		}
+		if Summary(got.Text) == nil {
+			t.Fatal("Summary() lost a valid rendering")
+		}
+		again, err := Render(in)
+		if err != nil || !bytes.Equal(again.Text, got.Text) {
+			t.Fatalf("rendering is not deterministic (err %v)", err)
+		}
+	})
+}
+
+func listedLeavesFuzz(text []byte) []string {
+	_, after, _ := strings.Cut(string(text), "\n"+leavesMarker+"\n")
+	var out []string
+	for _, line := range strings.Split(strings.TrimSuffix(after, "\n"), "\n") {
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
+}

@@ -1,0 +1,32 @@
+sockguard approval request
+profile: "ci"
+listener: "main"
+upstream: "0"
+principal: "unix:1000;1000"
+source: "unix:1000"
+rule: 3 reason: "containers need a human"
+method: "POST"
+path: "/v1.45/containers/create"
+query:
+  "name" = "shop-web-1"
+  "platform" = "linux/amd64"
+headers: none beyond the standard ones
+gates after approval: "ownership", "request_body"
+body: json, 589 bytes
+flags:
+  - volume_mount: type "volume" source "shop_data" to "/var/www" mode rw
+leaves: 13 non-zero, 3 zero-valued (not listed)
+--- leaves ---
+  Hostname = "web-1"
+  Image = "nginx:1.27"
+  Labels["com.docker.compose.project"] = "shop"
+  Labels["com.docker.compose.service"] = "web"
+  Labels["com.docker.compose.version"] = "2.29.0"
+  HostConfig.NetworkMode = "shop_default"
+  HostConfig.RestartPolicy.Name = "unless-stopped"
+  HostConfig.Mounts[0].Type = "volume"
+  HostConfig.Mounts[0].Source = "shop_data"
+  HostConfig.Mounts[0].Target = "/var/www"
+  HostConfig.Memory = 268435456
+  HostConfig.PidsLimit = 200
+  NetworkingConfig.EndpointsConfig.shop_default.Aliases[0] = "web"

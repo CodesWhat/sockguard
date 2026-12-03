@@ -1,0 +1,28 @@
+sockguard approval request
+profile: "ci"
+listener: "main"
+upstream: "0"
+principal: "unix:1000;1000"
+source: "unix:1000"
+rule: 3 reason: "containers need a human"
+method: "POST"
+path: "/v1.45/containers/abc123/exec"
+query: none
+headers: none beyond the standard ones
+gates after approval: "ownership", "request_body"
+body: json, 171 bytes
+flags:
+  - user: "root"
+  - tty: true
+  - stdin: true
+leaves: 9 non-zero, 0 zero-valued (not listed)
+--- leaves ---
+  AttachStdin = true
+  AttachStdout = true
+  AttachStderr = true
+  Tty = true
+  User = "root"
+  Cmd[0] = "/bin/sh"
+  Cmd[1] = "-c"
+  Cmd[2] = "cat /etc/shadow"
+  Env[0] = "DB_PASSWORD=<hidden>"
