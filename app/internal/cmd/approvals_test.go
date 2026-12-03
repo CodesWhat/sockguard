@@ -425,6 +425,42 @@ func TestApprovalsCLIApproveStopsWhenTheRenderingCannotBeShown(t *testing.T) {
 	}
 }
 
+// A rendering that does not hash to the digest the server reported is never
+// approved: the digest sent back is computed from the text that was shown.
+func TestApprovalsCLIApproveRefusesARenderingThatDoesNotMatchItsDigest(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef"
+	posted := false
+	sock := shortSocketPath(t, "approvals-mismatch")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posted = true
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"` + id + `","state":"pending","render":"POST /containers/create\n","render_sha256":"` + strings.Repeat("0", 64) + `"}`))
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	withTerminal(t, true)
+
+	for _, yes := range []bool{false, true} {
+		args := []string{"approve", id}
+		if yes {
+			args = append(args, "--yes")
+		}
+		out, err := runApprovalsCLI(t, sock, strings.NewReader("y\n"), args...)
+		if err == nil || !strings.Contains(err.Error(), "does not match the digest") {
+			t.Fatalf("yes=%v err = %v, want a digest mismatch\n%s", yes, err, out)
+		}
+	}
+	if posted {
+		t.Fatal("a decision was posted for a rendering that did not match its digest")
+	}
+}
+
 func TestIsCharDeviceRejectsDevNull(t *testing.T) {
 	f, err := os.Open(os.DevNull)
 	if err != nil {

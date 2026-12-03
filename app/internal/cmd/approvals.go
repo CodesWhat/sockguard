@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -234,6 +236,13 @@ is approved, with or without --yes.`,
 			if detail.State != "pending" {
 				return fmt.Errorf("approval %s is %s, not pending", shortID(id), termSafe(detail.State, false))
 			}
+			// The digest sent back is of the text that was just printed, not
+			// the one the server claims, so a rendering that does not hash to
+			// its digest is never approved.
+			seen := renderDigest(detail.Render)
+			if !strings.EqualFold(seen, detail.RenderSHA256) {
+				return errors.New("the rendering shown does not match the digest the admin listener reported, so nothing was approved")
+			}
 			if !yes {
 				// The prompt only means something when a person reads the
 				// rendering on a terminal and answers at the keyboard. Piped
@@ -253,7 +262,7 @@ is approved, with or without --yes.`,
 				}
 			}
 			payload, err := json.Marshal(map[string]any{
-				"decision": "approve", "seen": detail.RenderSHA256, "note": note, "remember": remember,
+				"decision": "approve", "seen": seen, "note": note, "remember": remember,
 			})
 			if err != nil {
 				return err
@@ -347,6 +356,13 @@ func decodeApprovalDetail(body []byte) (approvalDetailView, error) {
 		return d, errors.New("the admin listener returned no rendering to review")
 	}
 	return d, nil
+}
+
+// renderDigest is the lowercase hex SHA-256 of a rendering, the form the
+// registry stores and compares.
+func renderDigest(render string) string {
+	sum := sha256.Sum256([]byte(render))
+	return hex.EncodeToString(sum[:])
 }
 
 func shortID(id string) string {
