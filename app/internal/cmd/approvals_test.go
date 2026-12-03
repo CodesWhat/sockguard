@@ -425,6 +425,20 @@ func TestApprovalsCLIApproveStopsWhenTheRenderingCannotBeShown(t *testing.T) {
 	}
 }
 
+func TestIsCharDeviceRejectsDevNull(t *testing.T) {
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Skipf("no %s: %v", os.DevNull, err)
+	}
+	defer f.Close()
+	if isCharDevice(f) || approvalsIsTerminal(f) || approvalsOutIsTerminal(f) {
+		t.Fatalf("%s was accepted as a terminal", os.DevNull)
+	}
+	if isCharDevice(strings.NewReader("x")) {
+		t.Fatal("a non-file reader was accepted as a terminal")
+	}
+}
+
 func TestConfirmReportsAPromptThatCouldNotBeWritten(t *testing.T) {
 	if ok, err := confirm(strings.NewReader("y\n"), failingOut{}, "go? "); ok || err == nil {
 		t.Fatalf("confirm = %v, %v, want a refusal", ok, err)

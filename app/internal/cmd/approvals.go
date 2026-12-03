@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
 )
@@ -44,13 +45,15 @@ var (
 	approvalsOutIsTerminal = func(w io.Writer) bool { return isCharDevice(w) }
 )
 
+// isCharDevice reports whether v is an open terminal. A character-device mode
+// check is not enough: /dev/null is a character device too, and a prompt
+// answered from it is not a person at a keyboard.
 func isCharDevice(v any) bool {
 	f, ok := v.(*os.File)
 	if !ok {
 		return false
 	}
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+	return term.IsTerminal(int(f.Fd()))
 }
 
 // stickyWriter remembers the first write error, so a command that has to show
