@@ -36,15 +36,39 @@ const (
 	approvalsRequestTimeout = 20 * time.Second
 )
 
-// approvalsIsTerminal reports whether r is an interactive terminal. It is a
-// variable so tests can stand in for one.
-var approvalsIsTerminal = func(r io.Reader) bool {
-	f, ok := r.(*os.File)
+// approvalsIsTerminal reports whether r is an interactive terminal, and
+// approvalsOutIsTerminal the same for w. They are variables so tests can stand
+// in for one.
+var (
+	approvalsIsTerminal    = func(r io.Reader) bool { return isCharDevice(r) }
+	approvalsOutIsTerminal = func(w io.Writer) bool { return isCharDevice(w) }
+)
+
+func isCharDevice(v any) bool {
+	f, ok := v.(*os.File)
 	if !ok {
 		return false
 	}
 	fi, err := f.Stat()
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// stickyWriter remembers the first write error, so a command that has to show
+// the operator something before it acts can tell that it did not get shown.
+type stickyWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (s *stickyWriter) Write(p []byte) (int, error) {
+	if s.err != nil {
+		return 0, s.err
+	}
+	n, err := s.w.Write(p)
+	if err != nil {
+		s.err = err
+	}
+	return n, err
 }
 
 func init() { rootCmd.AddCommand(newApprovalsCommand()) }
@@ -172,8 +196,9 @@ func (c *approvalsCLI) approveCommand() *cobra.Command {
 terminal. The approval carries the digest of the rendering you were shown, so
 the server refuses it if the request is not exactly what you reviewed.
 
---yes skips the confirmation prompt. The request is still fetched and printed
-first.`,
+The prompt needs a terminal on both stdin and stdout. --yes skips it. The
+request is still fetched and printed first, and if it cannot be printed nothing
+is approved, with or without --yes.`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -194,18 +219,31 @@ first.`,
 			if err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
+			// Nothing is approved unless the operator was actually shown the
+			// request, so a rendering that could not be written stops here, with
+			// or without --yes.
+			shown := &stickyWriter{w: cmd.OutOrStdout()}
+			out := io.Writer(shown)
 			writeApprovalDetail(out, detail, time.Now())
+			if shown.err != nil {
+				return fmt.Errorf("could not show the request, so nothing was approved: %w", shown.err)
+			}
 			if detail.State != "pending" {
 				return fmt.Errorf("approval %s is %s, not pending", shortID(id), termSafe(detail.State, false))
 			}
 			if !yes {
-				if !approvalsIsTerminal(cmd.InOrStdin()) {
-					return errors.New("approve needs a terminal to confirm. Review the request above and pass --yes to approve without a prompt")
+				// The prompt only means something when a person reads the
+				// rendering on a terminal and answers at the keyboard. Piped
+				// output can be swallowed, and piped input can answer for them.
+				if !approvalsIsTerminal(cmd.InOrStdin()) || !approvalsOutIsTerminal(cmd.OutOrStdout()) {
+					return errors.New("approve needs a terminal on both stdin and stdout to confirm. Review the request above and pass --yes to approve without a prompt")
 				}
 				ok, err := confirm(cmd.InOrStdin(), out, "Approve this request? [y/N] ")
 				if err != nil {
 					return err
+				}
+				if shown.err != nil {
+					return fmt.Errorf("could not show the prompt, so nothing was approved: %w", shown.err)
 				}
 				if !ok {
 					return errors.New("not approved")
@@ -225,7 +263,7 @@ first.`,
 			if err := json.Unmarshal(resp, &decided); err != nil {
 				return fmt.Errorf("decode the decision: %w", err)
 			}
-			fmt.Fprintf(out, "approved %s. The client has to retry the request before %s.\n",
+			fmt.Fprintf(out, "approved %s. If the client got approval_pending, it has to retry the same request before %s.\n",
 				shortID(decided.ID), decided.Expires.Local().Format(time.RFC3339))
 			return nil
 		},
@@ -367,7 +405,9 @@ func relativeTime(t, now time.Time) string {
 }
 
 func confirm(in io.Reader, out io.Writer, prompt string) (bool, error) {
-	fmt.Fprint(out, prompt)
+	if _, err := fmt.Fprint(out, prompt); err != nil {
+		return false, fmt.Errorf("show the confirmation prompt: %w", err)
+	}
 	line, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil && (!errors.Is(err, io.EOF) || line == "") {
 		return false, fmt.Errorf("read the confirmation: %w", err)

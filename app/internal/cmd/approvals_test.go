@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/approvals"
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
 )
 
@@ -45,9 +46,26 @@ func runApprovalsCLI(t *testing.T, sock string, stdin io.Reader, args ...string)
 func withTerminal(t *testing.T, isTTY bool) {
 	t.Helper()
 	prev := approvalsIsTerminal
+	prevOut := approvalsOutIsTerminal
 	approvalsIsTerminal = func(io.Reader) bool { return isTTY }
-	t.Cleanup(func() { approvalsIsTerminal = prev })
+	approvalsOutIsTerminal = func(io.Writer) bool { return isTTY }
+	t.Cleanup(func() {
+		approvalsIsTerminal = prev
+		approvalsOutIsTerminal = prevOut
+	})
 }
+
+// withTerminals sets stdin and stdout independently.
+func withTerminals(t *testing.T, in, out bool) {
+	t.Helper()
+	withTerminal(t, in)
+	approvalsOutIsTerminal = func(io.Writer) bool { return out }
+}
+
+// failingOut is a stdout that refuses writes, such as a closed pipe.
+type failingOut struct{}
+
+func (failingOut) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 // approve fetches and prints the request, asks on a terminal, and approves
 // with the digest it showed. The held request is then forwarded once.
@@ -61,7 +79,7 @@ func TestApprovalsCLIApproveEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("approve: %v\n%s", err, out)
 	}
-	for _, want := range []string{"approval " + id, "digest", "Approve this request? [y/N]", "approved " + id[:12]} {
+	for _, want := range []string{"approval " + id, "digest", "Approve this request? [y/N]", "approved " + id[:12], "If the client got approval_pending"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -357,5 +375,58 @@ func TestApprovalsCLIClientTLSErrors(t *testing.T) {
 				t.Fatalf("clientTLS error = %v, want %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// A stdout that is not a terminal can't show the operator the prompt, so the
+// confirmation is refused even though stdin is a terminal.
+func TestApprovalsCLIApproveNeedsBothStdinAndStdoutTerminals(t *testing.T) {
+	env := newApprovalsAdminEnv(t)
+	sock := startApprovalsAdminSocket(t, env)
+	_, id := env.hold(t)
+
+	for _, tc := range []struct{ in, out bool }{{true, false}, {false, true}} {
+		withTerminals(t, tc.in, tc.out)
+		out, err := runApprovalsCLI(t, sock, strings.NewReader("y\n"), "approve", id)
+		if err == nil || !strings.Contains(err.Error(), "terminal") {
+			t.Fatalf("in=%v out=%v err = %v, want a terminal refusal\n%s", tc.in, tc.out, err, out)
+		}
+		if got, _ := env.runtime.approvals.Get(id); got.State != approvals.StatePending {
+			t.Fatalf("in=%v out=%v state = %s, want pending", tc.in, tc.out, got.State)
+		}
+	}
+}
+
+// The operator has to be shown the request before it is approved. When the
+// rendering can't be written, nothing is sent, --yes or not.
+func TestApprovalsCLIApproveStopsWhenTheRenderingCannotBeShown(t *testing.T) {
+	env := newApprovalsAdminEnv(t)
+	sock := startApprovalsAdminSocket(t, env)
+	_, id := env.hold(t)
+
+	for _, yes := range []bool{false, true} {
+		withTerminal(t, true)
+		cmd := newApprovalsCommand()
+		cmd.SetOut(failingOut{})
+		cmd.SetErr(io.Discard)
+		cmd.SetIn(strings.NewReader("y\n"))
+		args := []string{"--socket", sock, "approve", id}
+		if yes {
+			args = append(args, "--yes")
+		}
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		if err == nil || !strings.Contains(err.Error(), "nothing was approved") {
+			t.Fatalf("yes=%v err = %v, want nothing approved", yes, err)
+		}
+		if got, _ := env.runtime.approvals.Get(id); got.State != approvals.StatePending {
+			t.Fatalf("yes=%v state = %s, want pending", yes, got.State)
+		}
+	}
+}
+
+func TestConfirmReportsAPromptThatCouldNotBeWritten(t *testing.T) {
+	if ok, err := confirm(strings.NewReader("y\n"), failingOut{}, "go? "); ok || err == nil {
+		t.Fatalf("confirm = %v, %v, want a refusal", ok, err)
 	}
 }
