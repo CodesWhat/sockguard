@@ -84,3 +84,40 @@ func TestInspectedIdentity(t *testing.T) {
 		t.Fatal("nil meta recorded an identity")
 	}
 }
+
+func TestInspectedAttributesRoundTrip(t *testing.T) {
+	t.Parallel()
+	meta := &RequestMeta{}
+	if _, ok := meta.InspectedAttributes("container", "c1"); ok {
+		t.Fatal("nothing recorded, want ok=false")
+	}
+
+	names := []string{"/web"}
+	networks := []string{"front"}
+	meta.RecordInspectedAttributes("container", "c1", InspectedAttributes{Names: names, Image: "app:1", Networks: networks})
+	names[0] = "/mutated"
+	networks[0] = "mutated"
+
+	got, ok := meta.InspectedAttributes("container", "c1")
+	if !ok || got.Image != "app:1" || len(got.Names) != 1 || got.Names[0] != "/web" || len(got.Networks) != 1 || got.Networks[0] != "front" {
+		t.Fatalf("round trip = %+v, %v", got, ok)
+	}
+	got.Names[0] = "/changed"
+	got.Networks[0] = "changed"
+	again, _ := meta.InspectedAttributes("container", "c1")
+	if again.Names[0] != "/web" || again.Networks[0] != "front" {
+		t.Fatalf("returned slices alias the record: %+v", again)
+	}
+	if _, ok := meta.InspectedAttributes("service", "c1"); ok {
+		t.Fatal("record leaked across kinds")
+	}
+}
+
+func TestInspectedAttributesNilReceiver(t *testing.T) {
+	t.Parallel()
+	var meta *RequestMeta
+	meta.RecordInspectedAttributes("container", "c1", InspectedAttributes{Image: "app:1"})
+	if _, ok := meta.InspectedAttributes("container", "c1"); ok {
+		t.Fatal("nil receiver reported a record")
+	}
+}

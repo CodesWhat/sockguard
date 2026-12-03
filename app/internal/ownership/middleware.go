@@ -2086,6 +2086,7 @@ func (u upstreamInspector) inspectResource(ctx context.Context, kind dockerresou
 	if sink := imageBatchInspectsFrom(ctx); sink != nil && kind == dockerresource.KindImage {
 		sink.record(identifier, body)
 	}
+	recordMemberAttributes(ctx, kind, identifier, body)
 	return labels, true, nil
 }
 
