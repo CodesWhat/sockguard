@@ -31,7 +31,7 @@ function Quick() {
           {"  "}--name sockguard \{"\n"}
           {"  "}--read-only --cap-drop ALL \{"\n"}
           {"  "}--security-opt no-new-privileges:true \{"\n"}
-          {"  "}--group-add $(stat -c <V>&apos;%g&apos;</V> /var/run/docker.sock) \{"\n"}
+          {"  "}--group-add "$DOCKER_SOCK_GID" \{"\n"}
           {"  "}-v /var/run/docker.sock:/var/run/docker.sock:ro \{"\n"}
           {"  "}-v sockguard-socket:/var/run/sockguard \{"\n"}
           {"  "}-e SOCKGUARD_LISTEN_SOCKET=/var/run/sockguard/sockguard.sock \{"\n"}
@@ -180,6 +180,12 @@ export function GetStarted() {
           </button>
         ))}
       </div>
+      <p className="note">
+        Set the socket group before starting. On Linux, run{" "}
+        <code>export DOCKER_SOCK_GID=$(stat -Lc &apos;%g&apos; /var/run/docker.sock)</code>. On
+        macOS, use{" "}
+        <code>export DOCKER_SOCK_GID=$(stat -Lf &apos;%g&apos; /var/run/docker.sock)</code>.
+      </p>
       <noscript>
         <style>{"#panel-secure[hidden]{display:block;margin-top:24px}"}</style>
       </noscript>
@@ -207,6 +213,15 @@ export function GetStarted() {
           </TrackedLink>
         </p>
       </div>
+      <p className="note">
+        <TrackedLink
+          href="/docs/getting-started#installation"
+          ctaId="docs_root"
+          placement="get_started"
+        >
+          Install with Helm, a release binary, or go install →
+        </TrackedLink>
+      </p>
     </>
   );
 }

@@ -47,7 +47,7 @@ docker run -d \
 ```
 
 Sockguard runs as UID 65532 (Chainguard `nonroot`) inside the container.
-Set `DOCKER_SOCK_GID` before starting Compose (`export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)` on Linux; use `stat -f '%g'` on macOS), or replace `<docker-socket-gid>` in the `docker run` command with that numeric value. The hardening knobs that matter in practice are
+Set `DOCKER_SOCK_GID` before starting Compose (`export DOCKER_SOCK_GID=$(stat -Lc '%g' /var/run/docker.sock)` on Linux; use `stat -Lf '%g'` on macOS), or replace `<docker-socket-gid>` in the `docker run` command with that numeric value. The hardening knobs that matter in practice are
 `--read-only`, `--cap-drop=ALL`, `--security-opt no-new-privileges:true`, and
 your runtime's seccomp/AppArmor/SELinux defaults.
 

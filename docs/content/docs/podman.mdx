@@ -584,6 +584,9 @@ every Docker-compat exfiltration surface, plus the libpod-only entries below:
   `GET /libpod/containers/*/logs`, `GET /libpod/containers/*/top`,
   `POST /libpod/containers/*/attach`
 - `GET /libpod/pods/*/top`
+- `GET /libpod/volumes/*/export` and `GET /libpod/artifacts/*/extract` return volume or artifact contents.
+- `GET /libpod/quadlets/*/file` returns the Quadlet source. `GET /libpod/generate/*/systemd` returns generated unit files.
+- `POST /libpod/autoupdate` can restart units and returns an unredacted report. An allow rule for it requires both `insecure_allow_read_exfiltration` and `insecure_allow_body_blind_writes`.
 - `GET /libpod/images/export`, `GET /libpod/images/*/get`,
   `POST /libpod/images/*/push`
 - `POST /libpod/manifests/*/registry/*` and the deprecated backward-compat
