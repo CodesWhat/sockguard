@@ -155,7 +155,7 @@ func TestHeaderCredentialFailuresAreUniformAndCoded(t *testing.T) {
 
 	opts := credOptions("ci", good)
 	opts.Profiles[0].Credentials = append(opts.Profiles[0].Credentials, HeaderCredentialAssignment{
-		ID: expired.ID, SHA256: expired.DigestHex(), Expires: now.Add(-time.Second),
+		ID: expired.ID, SHA256: expired.DigestHex(), Expires: now.Add(-time.Second), HasExpiry: true,
 	})
 	opts.Now = func() time.Time { return now }
 
@@ -336,6 +336,7 @@ func TestHeaderCredentialExpiryBoundary(t *testing.T) {
 	now := expires.Add(-time.Nanosecond)
 	opts := credOptions("ci", cred)
 	opts.Profiles[0].Credentials[0].Expires = expires
+	opts.Profiles[0].Credentials[0].HasExpiry = true
 	opts.Now = func() time.Time { return now }
 	chain := newCredChain(t, testLogger(), Options{HeaderCredentials: opts})
 

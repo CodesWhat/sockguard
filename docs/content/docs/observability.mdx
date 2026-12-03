@@ -396,7 +396,7 @@ opt-in feature: see [Opt-in OTLP trace export](#opt-in-otlp-trace-export).
 
 ### Field reference
 
-When a header credential selects the client profile, the access log carries its public id as `client_credential_id` and the audit event as `actor_credential_id`. A failed credential logs `credential_id_presented` only when the presented value has a valid id, so an attacker-controlled string never reaches a log. The credential and its digest are never logged.
+When a header credential selects the client profile, the access log carries its public id as `client_credential_id` and the audit event as `actor_credential_id`. On a mutual-TLS listener the audit event also carries `actor_client_cert_sha256`, the SHA-256 of the verified client certificate leaf. A failed credential logs `credential_id_presented` only when the presented value has a valid id, so an attacker-controlled string never reaches a log. The credential and its digest are never logged.
 
 Every access log line, audit event, and upstream-error log carries:
 
@@ -485,7 +485,8 @@ when the request had a valid `traceparent`. The status is `ERROR` for 5xx
 responses; a policy deny is not an error. Attributes are an allowlist:
 `http.request.method`, `http.response.status_code`, `http.route`,
 `sockguard.normalized_path`, `sockguard.decision`, `sockguard.reason_code`,
-`sockguard.rule`, `sockguard.profile`, `sockguard.rollout_mode`,
+`sockguard.rule`, `sockguard.profile`, `sockguard.client_credential_id` (only when
+a header credential selected the profile), `sockguard.rollout_mode`,
 `sockguard.listener`, `network.peer.address` (host only), and
 `sockguard.request_id`. Resource attributes are `service.name` and
 `service.version`.

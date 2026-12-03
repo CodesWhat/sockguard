@@ -2,6 +2,8 @@ package logging
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -133,14 +135,20 @@ type auditEvent struct {
 	ActorSourceIP   string `json:"actor_source_ip"`
 	// ActorCredentialID is the id of the header credential that authenticated
 	// the request, when one did. Public, never the secret.
-	ActorCredentialID string                `json:"actor_credential_id,omitempty"`
-	ActorPeerUID      *uint32               `json:"actor_peer_uid,omitempty"` // Unix peer credentials (auditPeerCredentials); nil on TCP.
-	ActorPeerGID      *uint32               `json:"actor_peer_gid,omitempty"`
-	ActorPeerPID      *int32                `json:"actor_peer_pid,omitempty"`
-	TransportListener string                `json:"transport_listener"`
-	TransportScheme   string                `json:"transport_scheme"`
-	TransportProtocol string                `json:"transport_protocol"`
-	OwnershipContext  auditOwnershipContext `json:"ownership"`
+	ActorCredentialID string `json:"actor_credential_id,omitempty"`
+	// ActorClientCertSHA256 is the SHA-256 fingerprint (lowercase hex of the DER
+	// bytes) of the verified client certificate leaf. It is recorded only when a
+	// header credential selected the profile on a mutual-TLS connection, because
+	// there the certificate still authenticated the connection but no longer
+	// picked the profile, and the audit trail should say who held both.
+	ActorClientCertSHA256 string                `json:"actor_client_cert_sha256,omitempty"`
+	ActorPeerUID          *uint32               `json:"actor_peer_uid,omitempty"` // Unix peer credentials (auditPeerCredentials); nil on TCP.
+	ActorPeerGID          *uint32               `json:"actor_peer_gid,omitempty"`
+	ActorPeerPID          *int32                `json:"actor_peer_pid,omitempty"`
+	TransportListener     string                `json:"transport_listener"`
+	TransportScheme       string                `json:"transport_scheme"`
+	TransportProtocol     string                `json:"transport_protocol"`
+	OwnershipContext      auditOwnershipContext `json:"ownership"`
 	// ResourcePolicy is nil (omitted) for every request the #152 resource-limit
 	// guard passed through untouched. It is a fresh value built by
 	// auditResourcePolicyContextFrom below, never the pooled
@@ -317,38 +325,39 @@ func AuditLogMiddleware(logger *AuditLogger, opts AuditOptions) func(http.Handle
 				// MutationRecord itself must never be referenced here.
 				mutationRecord := newAuditMutationRecord(meta.Mutation)
 				event := auditEvent{
-					EventType:           "http_request",
-					Timestamp:           logger.now(),
-					RequestID:           requestIDFromRequest(r),
-					ClientRequestID:     clientRequestIDForRequest(r, meta),
-					TraceID:             meta.TraceID,
-					TraceParentID:       meta.TraceParentID,
-					TraceSpanID:         meta.TraceSpanID,
-					TraceSampled:        traceSampled(meta.TraceFlags),
-					Method:              requestMethod(r),
-					RawPath:             requestPath(r),
-					NormalizedPath:      meta.NormPath,
-					Decision:            meta.Decision,
-					ReasonCode:          meta.ReasonCode,
-					Reason:              meta.Reason,
-					MatchedRule:         meta.Rule,
-					SelectedProfile:     meta.Profile,
-					RolloutMode:         meta.RolloutMode,
-					Status:              meta.EffectiveStatus(rc.status),
-					ActorRemoteAddr:     actorRemoteAddr,
-					ActorSourceIP:       actorSourceIP,
-					ActorCredentialID:   meta.CredentialID,
-					ActorPeerUID:        peerUID,
-					ActorPeerGID:        peerGID,
-					ActorPeerPID:        peerPID,
-					TransportListener:   transportListener,
-					TransportScheme:     transportScheme,
-					TransportProtocol:   transportProtocol,
-					ListenerName:        listenerName,
-					OwnershipContext:    auditOwnershipFor(ownershipContext, opts, meta.Profile),
-					ResourcePolicy:      auditResourcePolicyContextFrom(meta.ResourcePolicy),
-					Mutation:            mutationRecord,
-					ResponseInterrupted: interrupted,
+					EventType:             "http_request",
+					Timestamp:             logger.now(),
+					RequestID:             requestIDFromRequest(r),
+					ClientRequestID:       clientRequestIDForRequest(r, meta),
+					TraceID:               meta.TraceID,
+					TraceParentID:         meta.TraceParentID,
+					TraceSpanID:           meta.TraceSpanID,
+					TraceSampled:          traceSampled(meta.TraceFlags),
+					Method:                requestMethod(r),
+					RawPath:               requestPath(r),
+					NormalizedPath:        meta.NormPath,
+					Decision:              meta.Decision,
+					ReasonCode:            meta.ReasonCode,
+					Reason:                meta.Reason,
+					MatchedRule:           meta.Rule,
+					SelectedProfile:       meta.Profile,
+					RolloutMode:           meta.RolloutMode,
+					Status:                meta.EffectiveStatus(rc.status),
+					ActorRemoteAddr:       actorRemoteAddr,
+					ActorSourceIP:         actorSourceIP,
+					ActorCredentialID:     meta.CredentialID,
+					ActorClientCertSHA256: auditClientCertFingerprint(r, meta.CredentialID),
+					ActorPeerUID:          peerUID,
+					ActorPeerGID:          peerGID,
+					ActorPeerPID:          peerPID,
+					TransportListener:     transportListener,
+					TransportScheme:       transportScheme,
+					TransportProtocol:     transportProtocol,
+					ListenerName:          listenerName,
+					OwnershipContext:      auditOwnershipFor(ownershipContext, opts, meta.Profile),
+					ResourcePolicy:        auditResourcePolicyContextFrom(meta.ResourcePolicy),
+					Mutation:              mutationRecord,
+					ResponseInterrupted:   interrupted,
 				}
 
 				logger.log(event)
@@ -548,6 +557,24 @@ func auditActorIdentity(r *http.Request) (remoteAddr string, sourceIP string) {
 		sourceIP = host
 	}
 	return remoteAddr, sourceIP
+}
+
+// auditClientCertFingerprint returns the verified client certificate leaf's
+// SHA-256 fingerprint when a header credential selected the profile and the
+// connection carried a verified certificate, and "" otherwise.
+func auditClientCertFingerprint(r *http.Request, credentialID string) string {
+	if credentialID == "" || r == nil || r.TLS == nil {
+		return ""
+	}
+	if len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {
+		return ""
+	}
+	leaf := r.TLS.VerifiedChains[0][0]
+	if leaf == nil || len(leaf.Raw) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(leaf.Raw)
+	return hex.EncodeToString(sum[:])
 }
 
 func auditListener(listener string) string {

@@ -332,6 +332,9 @@ func TestClientHeaderCredentialOptionsMapsConfig(t *testing.T) {
 	if c.ID != "tenant-a" || c.SHA256 != "sha256:"+cred.DigestHex() || !c.Expires.Equal(time.Date(2027, 4, 15, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("credential = %#v", c)
 	}
+	if !c.HasExpiry {
+		t.Fatalf("HasExpiry = false for a credential with expires set: %#v", c)
+	}
 	if len(got.RequiredListeners) != 1 || got.RequiredListeners[0] != "strict" {
 		t.Fatalf("RequiredListeners = %v, want [strict]", got.RequiredListeners)
 	}
@@ -363,6 +366,8 @@ func TestWarnIfHeaderCredentialsExpiring(t *testing.T) {
 			[]string{"has expired", "credential_id=gone"}, []string{"every header credential"}},
 		{"all expired", mk(config.ClientHeaderCredentialProfileConfig{Profile: "ci", Credentials: []config.ClientHeaderCredentialConfig{cred("gone", "2027-01-01T00:00:00Z")}}),
 			[]string{"has expired", "every header credential for a client profile has expired", "profile=ci"}, nil},
+		{"explicit zero timestamp is expired, not unexpiring", mk(config.ClientHeaderCredentialProfileConfig{Profile: "ci", Credentials: []config.ClientHeaderCredentialConfig{cred("zero", "0001-01-01T00:00:00Z")}}),
+			[]string{"has expired", "credential_id=zero", "every header credential for a client profile has expired"}, nil},
 		{"exactly now is expired", mk(config.ClientHeaderCredentialProfileConfig{Profile: "ci", Credentials: []config.ClientHeaderCredentialConfig{cred("edge", "2027-01-10T00:00:00Z")}}),
 			[]string{"has expired"}, nil},
 	}

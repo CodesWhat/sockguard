@@ -58,17 +58,22 @@ type HeaderCredentialProfileAssignment struct {
 
 // HeaderCredentialAssignment is one configured credential: a public id, the
 // SHA-256 digest of the whole credential string (optional "sha256:" prefix),
-// and an optional expiry (the zero time means it never expires).
+// and an optional expiry. HasExpiry says whether an expiry was configured at
+// all; it is separate from Expires so a configured timestamp that happens to be
+// the zero time (0001-01-01T00:00:00Z) is an expired credential, not an
+// unexpiring one.
 type HeaderCredentialAssignment struct {
-	ID      string
-	SHA256  string
-	Expires time.Time
+	ID        string
+	SHA256    string
+	Expires   time.Time
+	HasExpiry bool
 }
 
 type headerCredentialEntry struct {
-	profile string
-	digest  [sha256.Size]byte
-	expires time.Time
+	profile   string
+	digest    [sha256.Size]byte
+	expires   time.Time
+	hasExpiry bool
 }
 
 // compiledHeaderCredentials is the lookup structure built once per chain. The
@@ -124,7 +129,7 @@ func compileHeaderCredentials(opts HeaderCredentialOptions) (*compiledHeaderCred
 			if _, dup := compiled.entries[cred.ID]; dup {
 				return nil, fmt.Errorf("header credential id %q is configured twice", cred.ID)
 			}
-			compiled.entries[cred.ID] = headerCredentialEntry{profile: profile, digest: digest, expires: cred.Expires}
+			compiled.entries[cred.ID] = headerCredentialEntry{profile: profile, digest: digest, expires: cred.Expires, hasExpiry: cred.HasExpiry}
 		}
 	}
 	return compiled, nil
@@ -188,7 +193,7 @@ func (c *compiledHeaderCredentials) evaluate(r *http.Request) headerCredentialDe
 		decision.denyCode = reasonCodeCredentialUnknown
 	case !equal:
 		decision.denyCode = reasonCodeCredentialMismatch
-	case !entry.expires.IsZero() && !c.now().Before(entry.expires):
+	case entry.hasExpiry && !c.now().Before(entry.expires):
 		decision.denyCode = reasonCodeCredentialExpired
 	default:
 		decision.selected = true

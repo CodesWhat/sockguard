@@ -129,6 +129,7 @@ func buildSpanWithRoute(s logging.RequestSummary, route string) Span {
 	add("sockguard.reason_code", s.ReasonCode)
 	attrs = append(attrs, IntAttr("sockguard.rule", int64(s.Rule)))
 	add("sockguard.profile", s.Profile)
+	add("sockguard.client_credential_id", s.CredentialID)
 	add("sockguard.rollout_mode", s.RolloutMode)
 	add("sockguard.listener", s.Listener)
 	add("network.peer.address", s.PeerHost)

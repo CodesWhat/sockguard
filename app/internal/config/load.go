@@ -61,6 +61,9 @@ func LoadWithData(configPath string) (*Config, []byte, error) {
 			if err := v.ReadConfig(bytes.NewReader(data)); err != nil {
 				return nil, nil, err
 			}
+			if err := checkHeaderCredentialExpiryScalars(data); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
 
@@ -467,6 +470,9 @@ func LoadBytes(data []byte) (*Config, error) {
 		if err := v.ReadConfig(bytes.NewReader(data)); err != nil {
 			return nil, err
 		}
+		if err := checkHeaderCredentialExpiryScalars(data); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := rejectRemovedUpstreamTLS(v); err != nil {
@@ -534,12 +540,13 @@ func rejectEmptyEnvExecAllowedUsers() error {
 // timestampsAsStrings lets a string field accept an unquoted YAML timestamp.
 // YAML parses `expires: 2027-04-15T00:00:00Z` as a timestamp, not a string, and
 // the decoder would otherwise refuse it. The value is formatted back to RFC 3339
-// so the field validators see one spelling.
+// with its fractional seconds, so the field validators see one spelling and a
+// sub-second instant is not silently rounded.
 func timestampsAsStrings(c *mapstructure.DecoderConfig) {
 	hook := c.DecodeHook
 	c.DecodeHook = func(from, to reflect.Value) (any, error) {
 		if from.Type() == reflect.TypeFor[time.Time]() && to.Kind() == reflect.String {
-			return from.Interface().(time.Time).Format(time.RFC3339), nil
+			return from.Interface().(time.Time).Format(time.RFC3339Nano), nil
 		}
 		if hook == nil {
 			return from.Interface(), nil

@@ -15,8 +15,9 @@ const headerCredentialExpiryWarnWindow = 7 * 24 * time.Hour
 
 // clientHeaderCredentialOptions maps clients.header_credential_profiles and the
 // per-listener header_credentials mode onto clientacl's options. A credential
-// whose expires does not parse is left without an expiry here: validation
-// already refused it, so this only matters to callers that skip validation.
+// whose expires is set but does not parse is treated as already expired:
+// validation already refused it, so this only matters to callers that skip
+// validation, and failing closed is the safe answer there.
 func clientHeaderCredentialOptions(cfg *config.Config) clientacl.HeaderCredentialOptions {
 	opts := clientacl.HeaderCredentialOptions{}
 	for _, entry := range cfg.Clients.HeaderCredentialProfiles {
@@ -24,9 +25,10 @@ func clientHeaderCredentialOptions(cfg *config.Config) clientacl.HeaderCredentia
 		for _, cred := range entry.Credentials {
 			expires, _ := config.ParseHeaderCredentialExpiry(cred.Expires)
 			assignment.Credentials = append(assignment.Credentials, clientacl.HeaderCredentialAssignment{
-				ID:      cred.ID,
-				SHA256:  cred.SHA256,
-				Expires: expires,
+				ID:        cred.ID,
+				SHA256:    cred.SHA256,
+				Expires:   expires,
+				HasExpiry: cred.Expires != "",
 			})
 		}
 		opts.Profiles = append(opts.Profiles, assignment)
@@ -49,7 +51,7 @@ func warnIfHeaderCredentialsExpiring(cfg *config.Config, logger *slog.Logger, no
 		live := 0
 		for _, cred := range entry.Credentials {
 			expires, err := config.ParseHeaderCredentialExpiry(cred.Expires)
-			if err != nil || expires.IsZero() {
+			if err != nil || cred.Expires == "" {
 				live++
 				continue
 			}
