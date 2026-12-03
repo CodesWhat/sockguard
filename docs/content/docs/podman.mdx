@@ -830,8 +830,11 @@ same way they cover Docker-compat:
   every spelling in arrival order before checking, deduplicates exact decoded
   identifiers for lookup, and refuses more than 256 selected values before
   deduplication. Native batch removal pins ID-prefix members to the full
-  inspected ID and holds the name locks for tag members instead of rewriting
-  them, so an untag stays an untag; see
+  inspected ID, rewrites a short name to the `localhost/` or `docker.io/`
+  name the inspected image carries (and refuses one it can't bind, so
+  `podman rmi --no-prune app:1` on an image stored as `quay.io/team/app:1`
+  must be spelled in full), and holds the name locks for registry-qualified
+  tag members instead of rewriting them, so an untag stays an untag; see
   [Owner Label Isolation](/security#layer-6-owner-label-isolation). Native
   batch removal also requires `noprune=true`;
   `force=true` and `lookupManifest=true` are refused because they can act on
@@ -1389,8 +1392,9 @@ land):
   neither API family exposes a form whose recursive and platform/manifest
   effects can all be authorized. Use native batch removal with the safe
   controls above.
-  These checks do not make the daemon action transactional. A tag can be
-  rebound after its preflight inspect, and Podman can still partially apply an
+  These checks do not make the daemon action transactional. A qualified tag
+  can be rebound by a writer outside this instance after its preflight
+  inspect, and Podman can still partially apply an
   authorized multi-image delete if a later daemon-side operation fails.
 - The Docker-compatible retag route has one reading of its target on dockerd
   and two on Podman. On dockerd a name means one reference, and Sockguard
