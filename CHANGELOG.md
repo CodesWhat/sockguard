@@ -119,6 +119,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Event name and image are now read only from the authoritative fields (`Actor.Attributes`, or libpod's top-level `Name`/`Image`). A container label can no longer spoof the name, image or network name on `/events` and `/libpod/events`.
 - The label ACL delegation check now counts `com.sockguard.allow.*` labels baked into the image. On container create and pod infra images, the image is inspected and merged under the body labels, and a failed inspect denies. Pod-create labels are checked, and `libpod/play/kube` is refused for label-restricted callers without unrestricted grants.
 
+### Fixed
+
+- Stop `sockguard policy suggest` from emitting a rule for a would-deny path with an empty segment such as `/` or `/a//b`.
+
 ## [3.0.0] - 2026-11-30
 
 v3.0.0 promotes v3.0.0-rc.11 unchanged in behavior. The v3 line removes the insecure endpoint TLS setting and the unverified `DOCKER_TLS` fallback deprecated in v2.1, moves the Go module to `github.com/codeswhat/sockguard/v3`, and carries the compatibility and hardening work from the release candidates, along with the v2.4.5 through v2.4.10 security fixes. The per-candidate notes follow below. The [migration guide](https://getsockguard.com/docs/migration#from-sockguard-v2-to-v3) covers the upgrade from v2.4.
