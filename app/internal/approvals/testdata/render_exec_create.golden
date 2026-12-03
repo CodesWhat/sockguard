@@ -10,12 +10,13 @@ path: "/v1.45/containers/abc123/exec"
 query: none
 headers: none beyond the standard ones
 gates after approval: "ownership", "request_body"
+warning: ownership runs after approval and adds owner labels and may rewrite names, so what Docker receives differs from this view in exactly those ways
 body: json, 171 bytes
 flags:
   - user: "root"
   - tty: true
   - stdin: true
-leaves: 9 non-zero, 0 zero-valued (not listed)
+leaves: 9 listed, 0 zero-valued
 --- leaves ---
   AttachStdin = true
   AttachStdout = true

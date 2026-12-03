@@ -10,18 +10,20 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Rendering bounds (design note, section 10). A request that does not fit is
 // refused, never truncated: an operator must either see all of what they
 // approve or be told it can't be shown.
 const (
-	// MaxRenderLeaves is the most non-zero JSON leaves, and the most query
-	// pairs, a rendering lists.
+	// MaxRenderLeaves is the most JSON leaves, zero-valued ones included, and
+	// the most query pairs, a rendering lists.
 	MaxRenderLeaves = 256
 	// MaxRenderPathBytes bounds one rendered leaf path.
 	MaxRenderPathBytes = 256
@@ -69,6 +71,7 @@ func notRenderable(reason, format string, args ...any) error {
 const (
 	ReasonBodyTooLarge  = "body_too_large"
 	ReasonInvalidJSON   = "invalid_json"
+	ReasonInvalidUTF8   = "invalid_utf8"
 	ReasonDuplicateKey  = "duplicate_key"
 	ReasonTooDeep       = "too_deep"
 	ReasonTooManyLeaves = "too_many_leaves"
@@ -107,6 +110,11 @@ type RenderInput struct {
 	// Gates names the downstream gates that still apply after an approval,
 	// such as "ownership" or "request_body".
 	Gates []string
+	// ExecContainerID is the immutable container ID the exec inspector pinned
+	// for an exec create. The path carries the name as the client spelled it,
+	// and a name can be re-pointed between the ask and the retry, so the
+	// operator is shown the ID the approval is bound to.
+	ExecContainerID string
 }
 
 // Flag is one typed highlight. It is a reading aid: the leaf listing is the
@@ -123,8 +131,9 @@ type Rendering struct {
 	Text []byte
 	// Flags are the risk flags found in the request.
 	Flags []Flag
-	// Leaves counts the non-zero JSON leaves listed and ZeroLeaves the
-	// zero-valued ones that were counted but not listed.
+	// Leaves counts every JSON leaf listed and ZeroLeaves how many of those
+	// are zero-valued. Zero-valued leaves are listed, not skipped: an explicit
+	// zero can mean something other than an absent field.
 	Leaves     int
 	ZeroLeaves int
 }
@@ -162,6 +171,10 @@ var standardHeaders = map[string]struct{}{
 func Render(in RenderInput) (Rendering, error) {
 	var out Rendering
 
+	// The raw query is split before anything is quoted, so bound it first.
+	if len(in.RawQuery) > MaxRenderBytes {
+		return out, notRenderable(ReasonValueTooLong, "the query is %d bytes, over the %d byte limit", len(in.RawQuery), MaxRenderBytes)
+	}
 	tree, leaves, zero, err := readBody(in.Body)
 	if err != nil {
 		return out, err
@@ -201,6 +214,13 @@ func Render(in RenderInput) (Rendering, error) {
 		return out, err
 	}
 	b.WriteString("method: " + method + "\npath: " + path + "\n")
+	if in.ExecContainerID != "" {
+		id, err := quoteBounded("exec container id", in.ExecContainerID, MaxRenderValueBytes)
+		if err != nil {
+			return out, err
+		}
+		b.WriteString("exec container (pinned id): " + id + "\n")
+	}
 	if in.RawPath != "" && in.RawPath != in.Path {
 		raw, err := quoteBounded("raw_path", in.RawPath, MaxRenderValueBytes)
 		if err != nil {
@@ -250,6 +270,9 @@ func Render(in RenderInput) (Rendering, error) {
 		}
 		b.WriteString("gates after approval: " + strings.Join(quoted, ", ") + "\n")
 	}
+	if slices.Contains(in.Gates, "ownership") {
+		b.WriteString("warning: ownership runs after approval and adds owner labels and may rewrite names, so what Docker receives differs from this view in exactly those ways\n")
+	}
 
 	if len(in.Body) == 0 {
 		b.WriteString("body: none\n")
@@ -267,7 +290,7 @@ func Render(in RenderInput) (Rendering, error) {
 		}
 	}
 
-	b.WriteString("leaves: " + strconv.Itoa(len(leaves)) + " non-zero, " + strconv.Itoa(zero) + " zero-valued (not listed)\n")
+	b.WriteString("leaves: " + strconv.Itoa(len(leaves)) + " listed, " + strconv.Itoa(zero) + " zero-valued\n")
 	b.WriteString(leavesMarker + "\n")
 	for _, l := range leaves {
 		b.WriteString("  " + l.path + " = " + l.value + "\n")
@@ -375,14 +398,20 @@ func (o *jsonObject) get(name string) (any, bool) {
 
 type leaf struct{ path, value string }
 
-// readBody parses the body into a tree and lists its non-zero leaves. An empty
-// body has none.
+// readBody parses the body into a tree and lists its leaves, zero-valued ones
+// included. An empty body has none.
 func readBody(body []byte) (tree any, leaves []leaf, zero int, err error) {
 	if len(body) == 0 {
 		return nil, nil, 0, nil
 	}
 	if len(body) > maxRenderBodyBytes {
 		return nil, nil, 0, notRenderable(ReasonBodyTooLarge, "the body is %d bytes, over the %d byte limit", len(body), maxRenderBodyBytes)
+	}
+
+	// encoding/json turns an invalid byte into U+FFFD, so two bodies the engine
+	// could read differently would render identically. Refuse before decoding.
+	if !utf8.Valid(body) {
+		return nil, nil, 0, notRenderable(ReasonInvalidUTF8, "the body is not valid UTF-8")
 	}
 
 	dec := json.NewDecoder(bytes.NewReader(body))
@@ -396,7 +425,7 @@ func readBody(body []byte) (tree any, leaves []leaf, zero int, err error) {
 	}
 
 	w := leafWalk{}
-	if err := w.walk(tree, false); err != nil {
+	if err := w.walk(tree, envNone); err != nil {
 		return nil, nil, 0, err
 	}
 	return tree, w.leaves, w.zero, nil
@@ -490,22 +519,55 @@ type pathSeg struct {
 	isIdx bool
 }
 
+// envMode says how the walk redacts the values below an environment field.
+type envMode int
+
+const (
+	envNone envMode = iota
+	// envList is Docker's Env, a list of NAME=value strings: the name stays,
+	// the value is hidden.
+	envList
+	// envMap is Podman's native env, a map of name to value: the key stays and
+	// every value is hidden.
+	envMap
+)
+
 type leafWalk struct {
 	stack  []pathSeg
 	leaves []leaf
 	zero   int
 }
 
-func (w *leafWalk) walk(v any, redact bool) error {
+// envModeFor picks the redaction by shape, not by field name alone. A field
+// called Env holds environment values only when it is a list (Docker) or an
+// object (Podman). A string called Env, such as a label value, is not touched,
+// and neither is any other map.
+func envModeFor(key string, v any) envMode {
+	if !strings.EqualFold(key, "Env") {
+		return envNone
+	}
+	switch v.(type) {
+	case []any:
+		return envList
+	case *jsonObject:
+		return envMap
+	}
+	return envNone
+}
+
+func (w *leafWalk) walk(v any, mode envMode) error {
 	switch t := v.(type) {
 	case *jsonObject:
 		if len(t.keys) == 0 {
-			w.zero++
-			return nil
+			return w.emit("{}", true)
 		}
 		for i, k := range t.keys {
+			child := mode
+			if child == envNone {
+				child = envModeFor(k, t.vals[i])
+			}
 			w.stack = append(w.stack, pathSeg{key: k})
-			err := w.walk(t.vals[i], strings.EqualFold(k, "Env"))
+			err := w.walk(t.vals[i], child)
 			w.stack = w.stack[:len(w.stack)-1]
 			if err != nil {
 				return err
@@ -513,40 +575,30 @@ func (w *leafWalk) walk(v any, redact bool) error {
 		}
 	case []any:
 		if len(t) == 0 {
-			w.zero++
-			return nil
+			return w.emit("[]", true)
 		}
 		for i, e := range t {
 			w.stack = append(w.stack, pathSeg{index: i, isIdx: true})
-			err := w.walk(e, redact)
+			err := w.walk(e, mode)
 			w.stack = w.stack[:len(w.stack)-1]
 			if err != nil {
 				return err
 			}
 		}
 	case nil:
-		w.zero++
+		return w.emit("null", true)
 	case bool:
-		if !t {
-			w.zero++
-			return nil
-		}
-		return w.emit("true")
+		return w.emit(strconv.FormatBool(t), !t)
 	case json.Number:
-		if numberIsZero(string(t)) {
-			w.zero++
-			return nil
-		}
 		if len(t) > MaxRenderValueBytes {
 			return notRenderable(ReasonValueTooLong, "a number is %d bytes long", len(t))
 		}
-		return w.emit(string(t))
+		return w.emit(string(t), numberIsZero(string(t)))
 	case string:
-		if t == "" {
-			w.zero++
-			return nil
+		if mode == envMap {
+			return w.emit(strconv.QuoteToASCII(redactedEnvValue), t == "")
 		}
-		if redact {
+		if mode == envList {
 			if name, _, ok := strings.Cut(t, "="); ok {
 				t = name + "=" + redactedEnvValue
 			}
@@ -555,19 +607,24 @@ func (w *leafWalk) walk(v any, redact bool) error {
 		if err != nil {
 			return err
 		}
-		return w.emit(q)
+		return w.emit(q, t == "")
 	}
 	return nil
 }
 
-// emit lists one non-zero leaf at the current path.
-func (w *leafWalk) emit(value string) error {
+// emit lists one leaf at the current path. Every explicitly present leaf is
+// listed, zero-valued or not, so an explicit empty Entrypoint, a pids limit of
+// 0 or an empty masked-paths list is visible to the operator.
+func (w *leafWalk) emit(value string, zero bool) error {
 	if len(w.leaves) >= MaxRenderLeaves {
-		return notRenderable(ReasonTooManyLeaves, "the body has more than %d non-zero leaves", MaxRenderLeaves)
+		return notRenderable(ReasonTooManyLeaves, "the body has more than %d leaves", MaxRenderLeaves)
 	}
 	path, err := w.renderPath()
 	if err != nil {
 		return err
+	}
+	if zero {
+		w.zero++
 	}
 	w.leaves = append(w.leaves, leaf{path: path, value: value})
 	return nil

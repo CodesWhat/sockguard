@@ -11,12 +11,13 @@ query:
   "name" = "job"
 headers: none beyond the standard ones
 gates after approval: "ownership", "request_body"
+warning: ownership runs after approval and adds owner labels and may rewrite names, so what Docker receives differs from this view in exactly those ways
 body: json, 429 bytes
 flags:
   - bind_mount: host "/srv/data" to "/data" mode "ro"
   - volume_mount: host "cache" to "/cache" mode "rw"
   - published_ports: "8080/tcp" via "":"8080"
-leaves: 14 non-zero, 3 zero-valued (not listed)
+leaves: 17 listed, 3 zero-valued
 --- leaves ---
   Image = "alpine:3.20"
   Cmd[0] = "sh"
@@ -26,9 +27,12 @@ leaves: 14 non-zero, 3 zero-valued (not listed)
   Env[1] = "PLAIN"
   Labels["com.example.team"] = "ops"
   Tty = true
+  OpenStdin = false
   HostConfig.Binds[0] = "/srv/data:/data:ro"
   HostConfig.Binds[1] = "cache:/cache"
   HostConfig.NetworkMode = "bridge"
+  HostConfig.PortBindings["8080/tcp"][0].HostIp = ""
   HostConfig.PortBindings["8080/tcp"][0].HostPort = "8080"
   HostConfig.Memory = 536870912
   HostConfig.PidsLimit = 100
+  HostConfig.Privileged = false

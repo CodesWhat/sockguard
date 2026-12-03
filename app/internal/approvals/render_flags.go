@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 )
 
 // Risk flag codes.
@@ -32,6 +34,7 @@ const (
 	FlagPidsUnlimited    = "pids_unlimited"
 	FlagTTY              = "tty"
 	FlagStdin            = "stdin"
+	FlagClearsPaths      = "clears_default_paths"
 	flagValueSeparator   = ", "
 	containerCreateRoute = "container_create"
 	execCreateRoute      = "exec_create"
@@ -56,31 +59,23 @@ func riskFlags(method, path string, tree any) []Flag {
 }
 
 // routeKind names the route a normalized path belongs to, ignoring an API
-// version prefix such as /v1.45.
+// version prefix such as /v1.45. Exec create is classified the way the exec
+// inspector does: Docker's {name:.*} route lets the container name carry
+// slashes, and Podman has its own native exec route.
 func routeKind(path string) string {
-	segs := strings.Split(strings.Trim(path, "/"), "/")
-	if len(segs) > 0 && isVersionSegment(segs[0]) {
-		segs = segs[1:]
-	}
-	switch {
-	case len(segs) == 2 && segs[0] == "containers" && segs[1] == "create":
+	norm := apipath.StripVersionPrefix(path)
+	if norm == "/containers/create" {
 		return containerCreateRoute
-	case len(segs) == 3 && segs[0] == "containers" && segs[2] == "exec":
+	}
+	if _, ok := apipath.DockerContainerAction(norm, "exec"); ok {
 		return execCreateRoute
 	}
-	return ""
-}
-
-func isVersionSegment(s string) bool {
-	if len(s) < 2 || s[0] != 'v' {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		if c := s[i]; c != '.' && (c < '0' || c > '9') {
-			return false
+	if rest, ok := strings.CutPrefix(norm, "/libpod/containers/"); ok {
+		if _, tail, found := strings.Cut(rest, "/"); found && tail == "exec" {
+			return execCreateRoute
 		}
 	}
-	return true
+	return ""
 }
 
 func containerCreateFlags(root *jsonObject) []Flag {
@@ -97,6 +92,13 @@ func containerCreateFlags(root *jsonObject) []Flag {
 		}
 		for _, bind := range stringList(host, "Binds") {
 			add(bindFlag(bind))
+		}
+		for _, key := range []string{"MaskedPaths", "ReadonlyPaths"} {
+			if v, ok := host.get(key); ok {
+				if list, isList := v.([]any); isList && len(list) == 0 {
+					add(FlagClearsPaths, "an explicit empty "+key+" clears the default masked and readonly paths")
+				}
+			}
 		}
 		for _, m := range objectList(host, "Mounts") {
 			add(mountFlag(m))
@@ -129,6 +131,11 @@ func containerCreateFlags(root *jsonObject) []Flag {
 	}
 	if user := stringField(root, "User"); user != "" {
 		add(FlagUser, strconv.QuoteToASCII(user))
+	}
+	if vols := objectField(root, "Volumes"); vols != nil {
+		for _, key := range vols.keys {
+			add(volumesKeyFlag(key))
+		}
 	}
 	if ports := publishedPorts(host); ports != "" {
 		add(FlagPublishedPorts, ports)
@@ -168,11 +175,26 @@ func execCreateFlags(root *jsonObject) []Flag {
 	return flags
 }
 
+// volumesKeyFlag describes one key of the top-level Volumes map. The key is
+// normally a container path that becomes an anonymous volume. A key that
+// carries a source (src:dst) is read as a bind, so a host path smuggled
+// through this field is still flagged as one.
+func volumesKeyFlag(key string) (code, detail string) {
+	if strings.Contains(key, ":") {
+		return bindFlag(key)
+	}
+	return FlagVolumeMount, "anonymous volume at " + strconv.QuoteToASCII(key)
+}
+
 // bindFlag describes one HostConfig.Binds entry: source:target[:options]. A
 // source that starts with a slash is a host path, anything else a named
-// volume.
+// volume. An entry with no colon names only a destination, which is an
+// anonymous volume, not a host bind.
 func bindFlag(bind string) (code, detail string) {
 	parts := strings.SplitN(bind, ":", 3)
+	if len(parts) == 1 {
+		return FlagVolumeMount, "anonymous volume at " + strconv.QuoteToASCII(bind)
+	}
 	source := parts[0]
 	target, mode := "", "rw"
 	if len(parts) > 1 {
@@ -202,11 +224,53 @@ func mountFlag(m *jsonObject) (code, detail string) {
 		code = FlagBindMount
 	case "volume":
 		code = FlagVolumeMount
+		if device, ok := localDriverBind(m); ok {
+			// A local-driver volume with o=bind or a device option mounts a host
+			// path under a volume's name.
+			code = FlagBindMount
+			source = source + " (local driver, device " + device + ")"
+		}
 	default:
 		code = FlagMount
 	}
 	return code, "type " + strconv.QuoteToASCII(typ) + " source " + strconv.QuoteToASCII(source) +
 		" to " + strconv.QuoteToASCII(target) + " mode " + mode
+}
+
+// localDriverBind reports whether a volume mount uses the local driver with a
+// bind option (o=bind) or a device option, and returns the quoted device.
+func localDriverBind(m *jsonObject) (device string, ok bool) {
+	vo := objectField(m, "VolumeOptions")
+	if vo == nil {
+		return "", false
+	}
+	dc := objectField(vo, "DriverConfig")
+	if dc == nil {
+		return "", false
+	}
+	if name := stringField(dc, "Name"); name != "" && name != "local" {
+		return "", false
+	}
+	opts := objectField(dc, "Options")
+	if opts == nil {
+		return "", false
+	}
+	dev, hasDevice := opts.get("device")
+	devStr, _ := dev.(string)
+	bound := false
+	if o, has := opts.get("o"); has {
+		if os, isStr := o.(string); isStr {
+			for _, opt := range strings.Split(os, ",") {
+				if k, _, _ := strings.Cut(strings.TrimSpace(opt), "="); k == "bind" || k == "rbind" {
+					bound = true
+				}
+			}
+		}
+	}
+	if !bound && !hasDevice {
+		return "", false
+	}
+	return strconv.QuoteToASCII(devStr), true
 }
 
 func deviceList(host *jsonObject) string {

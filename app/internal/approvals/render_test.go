@@ -234,12 +234,13 @@ func TestBindFlagModes(t *testing.T) {
 		{"/srv:/data:ro", FlagBindMount, `"ro"`},
 		{"/srv:/data:rw,z", FlagBindMount, `"rw,z"`},
 		{"vol:/data:ro", FlagVolumeMount, `"ro"`},
-		{"/just-a-path", FlagBindMount, `"rw"`},
+		{"/just-a-path", FlagVolumeMount, ""},
+		{"/home/user/.ssh:/root/.ssh", FlagBindMount, `"rw"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.bind, func(t *testing.T) {
 			code, detail := bindFlag(tt.bind)
-			if code != tt.wantCode || !strings.HasSuffix(detail, tt.wantMode) {
+			if code != tt.wantCode || !strings.HasSuffix(detail, tt.wantMode) || (tt.wantMode == "" && !strings.Contains(detail, "anonymous volume")) {
 				t.Fatalf("bindFlag(%q) = %q, %q", tt.bind, code, detail)
 			}
 		})
@@ -317,8 +318,10 @@ func TestRenderLeafListing(t *testing.T) {
 	}
 	listed := listedLeaves(t, got.Text)
 	want := []string{
-		`s = "x"`, `n = 5`, `f = 1.5`, `t = true`, `tiny = 1e-999`,
-		`arr[0] = 1`, `arr[1][0] = 2`, `arr[2].k = "v"`,
+		`s = "x"`, `n = 5`, `f = 1.5`, `t = true`,
+		`z = 0`, `zf = 0.0`, `nz = -0`, `ze = 0e5`, `tiny = 1e-999`,
+		`fa = false`, `nl = null`, `es = ""`, `ea = []`, `eo = {}`,
+		`arr[0] = 1`, `arr[1][0] = 2`, `arr[1][1] = 0`, `arr[2].k = "v"`, `arr[2].e = ""`,
 		`["weird key"] = 1`, `["dot.key"] = 2`, `[""] = 3`,
 	}
 	if strings.Join(listed, "\n") != strings.Join(want, "\n") {
@@ -331,7 +334,7 @@ func TestRenderLeafListing(t *testing.T) {
 	if got.ZeroLeaves != 11 {
 		t.Fatalf("ZeroLeaves = %d, want 11", got.ZeroLeaves)
 	}
-	if !strings.Contains(string(got.Text), "leaves: 11 non-zero, 11 zero-valued (not listed)") {
+	if !strings.Contains(string(got.Text), "leaves: 22 listed, 11 zero-valued\n") {
 		t.Fatalf("counts line missing:\n%s", got.Text)
 	}
 }
@@ -744,6 +747,11 @@ func TestRouteKind(t *testing.T) {
 		"/v5.0.0/libpod/containers/create":    "",
 		"/versions/containers/create":         "",
 		"/v1.45/containers/abc/exec/trailing": "",
+		"/containers/app/web/exec":            execCreateRoute,
+		"/v1.45/containers/a/b/c/exec":        execCreateRoute,
+		"/libpod/containers/abc/exec":         execCreateRoute,
+		"/v5.0.0/libpod/containers/abc/exec":  execCreateRoute,
+		"/libpod/containers/a/b/exec":         "",
 	}
 	for path, want := range tests {
 		if got := routeKind(path); got != want {
@@ -810,4 +818,164 @@ func listedLeavesFuzz(text []byte) []string {
 		}
 	}
 	return out
+}
+
+func renderText(t *testing.T, path, body string) (Rendering, string) {
+	t.Helper()
+	got, err := Render(renderInput(path, "", body))
+	if err != nil {
+		t.Fatalf("Render() error = %v", err)
+	}
+	return got, string(got.Text)
+}
+
+func hasFlag(flags []Flag, code string) bool {
+	for _, f := range flags {
+		if f.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRenderEmptyMaskedAndReadonlyPathsAreShownAndFlagged(t *testing.T) {
+	for _, field := range []string{"MaskedPaths", "ReadonlyPaths"} {
+		t.Run(field, func(t *testing.T) {
+			got, text := renderText(t, "/v1.45/containers/create", `{"Image":"a","HostConfig":{"`+field+`":[]}}`)
+			if !strings.Contains(text, "HostConfig."+field+" = []\n") {
+				t.Fatalf("the empty list is not listed:\n%s", text)
+			}
+			if !hasFlag(got.Flags, FlagClearsPaths) {
+				t.Fatalf("flags = %v", got.Flags)
+			}
+		})
+	}
+	got, _ := renderText(t, "/v1.45/containers/create", `{"HostConfig":{"MaskedPaths":["/proc/kcore"]}}`)
+	if hasFlag(got.Flags, FlagClearsPaths) {
+		t.Fatalf("a non-empty list must not be flagged: %v", got.Flags)
+	}
+}
+
+func TestRenderEmptyObjectEntriesKeepTheirKeys(t *testing.T) {
+	got, text := renderText(t, "/v1.45/containers/create",
+		`{"Volumes":{"/data":{},"/srv/host:/mnt":{}},"ExposedPorts":{"80/tcp":{}}}`)
+	for _, want := range []string{`Volumes["/data"] = {}`, `Volumes["/srv/host:/mnt"] = {}`, `ExposedPorts["80/tcp"] = {}`} {
+		if !strings.Contains(text, want+"\n") {
+			t.Errorf("rendering lacks %s:\n%s", want, text)
+		}
+	}
+	var binds, anon int
+	for _, f := range got.Flags {
+		switch {
+		case f.Code == FlagBindMount && strings.Contains(f.Detail, `"/srv/host"`):
+			binds++
+		case f.Code == FlagVolumeMount && strings.Contains(f.Detail, "anonymous volume at \"/data\""):
+			anon++
+		}
+	}
+	if binds != 1 || anon != 1 {
+		t.Fatalf("flags = %v", got.Flags)
+	}
+}
+
+func TestRenderEnvRedactionFollowsShapeNotName(t *testing.T) {
+	_, text := renderText(t, "/libpod/containers/create",
+		`{"env":{"DB_PASSWORD":"hunter2","EMPTY":""},"labels":{"Env":"visible","team":"ops"}}`)
+	for _, leak := range []string{"hunter2"} {
+		if strings.Contains(text, leak) {
+			t.Fatalf("rendering leaks %s:\n%s", leak, text)
+		}
+	}
+	for _, want := range []string{`env.DB_PASSWORD = "<hidden>"`, `env.EMPTY = "<hidden>"`, `labels.Env = "visible"`, `labels.team = "ops"`} {
+		if !strings.Contains(text, want+"\n") {
+			t.Errorf("rendering lacks %s:\n%s", want, text)
+		}
+	}
+}
+
+func TestRenderListsEveryArgvPositionAndExplicitZero(t *testing.T) {
+	_, text := renderText(t, "/v1.45/containers/create",
+		`{"Entrypoint":[""],"Cmd":["a","","b"],"HostConfig":{"PidsLimit":0,"Memory":0}}`)
+	for _, want := range []string{`Entrypoint[0] = ""`, `Cmd[0] = "a"`, `Cmd[1] = ""`, `Cmd[2] = "b"`, `HostConfig.PidsLimit = 0`, `HostConfig.Memory = 0`} {
+		if !strings.Contains(text, want+"\n") {
+			t.Errorf("rendering lacks %s:\n%s", want, text)
+		}
+	}
+	_, text = renderText(t, "/v1.45/containers/abc/update", `{"PidsLimit":0}`)
+	if !strings.Contains(text, "PidsLimit = 0\n") {
+		t.Fatalf("an explicit zero on update is not shown:\n%s", text)
+	}
+}
+
+func TestRenderRefusesInvalidUTF8(t *testing.T) {
+	_, err := Render(renderInput("/v1.45/containers/create", "", "{\"Image\":\"a\xffb\"}"))
+	var re *RenderError
+	if !errors.As(err, &re) || re.Reason != ReasonInvalidUTF8 {
+		t.Fatalf("err = %v, want %s", err, ReasonInvalidUTF8)
+	}
+}
+
+func TestRenderExecRoutesGetExecFlags(t *testing.T) {
+	for _, path := range []string{"/v1.45/containers/app/web/exec", "/libpod/containers/abc/exec", "/v5.0.0/libpod/containers/abc/exec"} {
+		got, _ := renderText(t, path, `{"Privileged":true,"User":"root"}`)
+		if !hasFlag(got.Flags, FlagPrivileged) || !hasFlag(got.Flags, FlagUser) {
+			t.Errorf("%s: flags = %v", path, got.Flags)
+		}
+	}
+}
+
+func TestRenderFlagsALocalDriverVolumeThatBinds(t *testing.T) {
+	tests := map[string]string{
+		"o=bind":    `{"Type":"volume","Source":"v","Target":"/t","VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"type":"none","o":"bind","device":"/etc"}}}}`,
+		"device":    `{"Type":"volume","Source":"v","Target":"/t","VolumeOptions":{"DriverConfig":{"Options":{"device":"/etc"}}}}`,
+		"o=rbind,x": `{"Type":"volume","Source":"v","Target":"/t","VolumeOptions":{"DriverConfig":{"Options":{"o":"ro,rbind"}}}}`,
+	}
+	for name, mount := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, _ := renderText(t, "/v1.45/containers/create", `{"HostConfig":{"Mounts":[`+mount+`]}}`)
+			var found bool
+			for _, f := range got.Flags {
+				if f.Code == FlagBindMount && strings.Contains(f.Detail, "local driver") {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("flags = %v", got.Flags)
+			}
+		})
+	}
+	got, _ := renderText(t, "/v1.45/containers/create",
+		`{"HostConfig":{"Mounts":[{"Type":"volume","Source":"v","Target":"/t","VolumeOptions":{"DriverConfig":{"Name":"nfs","Options":{"device":"x"}}}}]}}`)
+	if hasFlag(got.Flags, FlagBindMount) {
+		t.Fatalf("a non-local driver must not be flagged as a bind: %v", got.Flags)
+	}
+}
+
+func TestRenderShowsTheOwnershipWarningAndPinnedExecContainer(t *testing.T) {
+	in := renderInput("/v1.45/containers/web/exec", "", `{"Cmd":["id"]}`)
+	in.ExecContainerID = "0123abcd"
+	got, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(got.Text)
+	if !strings.Contains(text, "warning: ownership runs after approval") {
+		t.Fatalf("ownership warning missing:\n%s", text)
+	}
+	if !strings.Contains(text, `exec container (pinned id): "0123abcd"`) {
+		t.Fatalf("pinned exec container missing:\n%s", text)
+	}
+	in.Gates = nil
+	got, _ = Render(in)
+	if strings.Contains(string(got.Text), "warning: ownership") {
+		t.Fatalf("warning shown without the ownership gate:\n%s", got.Text)
+	}
+}
+
+func TestRenderBoundsTheRawQuery(t *testing.T) {
+	_, err := Render(renderInput("/v1.45/images/create", "a="+strings.Repeat("x", MaxRenderBytes), ""))
+	var re *RenderError
+	if !errors.As(err, &re) || re.Reason != ReasonValueTooLong {
+		t.Fatalf("err = %v", err)
+	}
 }

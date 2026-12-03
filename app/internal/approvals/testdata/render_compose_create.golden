@@ -12,21 +12,25 @@ query:
   "platform" = "linux/amd64"
 headers: none beyond the standard ones
 gates after approval: "ownership", "request_body"
+warning: ownership runs after approval and adds owner labels and may rewrite names, so what Docker receives differs from this view in exactly those ways
 body: json, 589 bytes
 flags:
   - volume_mount: type "volume" source "shop_data" to "/var/www" mode rw
-leaves: 13 non-zero, 3 zero-valued (not listed)
+leaves: 16 listed, 3 zero-valued
 --- leaves ---
   Hostname = "web-1"
   Image = "nginx:1.27"
   Labels["com.docker.compose.project"] = "shop"
   Labels["com.docker.compose.service"] = "web"
   Labels["com.docker.compose.version"] = "2.29.0"
+  ExposedPorts["80/tcp"] = {}
   HostConfig.NetworkMode = "shop_default"
   HostConfig.RestartPolicy.Name = "unless-stopped"
+  HostConfig.RestartPolicy.MaximumRetryCount = 0
   HostConfig.Mounts[0].Type = "volume"
   HostConfig.Mounts[0].Source = "shop_data"
   HostConfig.Mounts[0].Target = "/var/www"
+  HostConfig.Mounts[0].ReadOnly = false
   HostConfig.Memory = 268435456
   HostConfig.PidsLimit = 200
   NetworkingConfig.EndpointsConfig.shop_default.Aliases[0] = "web"
