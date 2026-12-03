@@ -1,6 +1,9 @@
 package logging
 
-import "maps"
+import (
+	"maps"
+	"slices"
+)
 
 // InspectedLabelsRecord is one successful single-resource inspect result a
 // request-scoped layer left on RequestMeta for the layers after it.
@@ -46,6 +49,56 @@ func (m *RequestMeta) InspectedLabels(kind, identifier string) (map[string]strin
 		return nil, false, false
 	}
 	return maps.Clone(rec.Labels), rec.Found, true
+}
+
+// InspectedAttributes is the pattern metadata (names, image reference and
+// attached network names) one successful container inspect carried.
+type InspectedAttributes struct {
+	Names    []string
+	Image    string
+	Networks []string
+}
+
+// RecordInspectedAttributes leaves the name, image and network metadata of the
+// container kind/identifier on the request, next to the labels
+// RecordInspectedLabels holds, so a layer that narrows the same response after
+// the recording layer does not inspect the member a second time. The slices are
+// copied. Safe on a nil receiver.
+//
+// Only a layer that records these from the same inspect body as the labels it
+// records for the key may call this, and only while narrowing a response. A
+// writer that records before the response exists would let a later layer judge
+// a stale snapshot.
+func (m *RequestMeta) RecordInspectedAttributes(kind, identifier string, attrs InspectedAttributes) {
+	if m == nil {
+		return
+	}
+	if m.inspectedAttributes == nil {
+		m.inspectedAttributes = make(map[string]InspectedAttributes)
+	}
+	m.inspectedAttributes[inspectedLabelsKey(kind, identifier)] = InspectedAttributes{
+		Names:    slices.Clone(attrs.Names),
+		Image:    attrs.Image,
+		Networks: slices.Clone(attrs.Networks),
+	}
+}
+
+// InspectedAttributes returns what RecordInspectedAttributes stored; ok is
+// false when nothing was recorded for the key. The slices are copies. Safe on a
+// nil receiver.
+func (m *RequestMeta) InspectedAttributes(kind, identifier string) (InspectedAttributes, bool) {
+	if m == nil {
+		return InspectedAttributes{}, false
+	}
+	rec, ok := m.inspectedAttributes[inspectedLabelsKey(kind, identifier)]
+	if !ok {
+		return InspectedAttributes{}, false
+	}
+	return InspectedAttributes{
+		Names:    slices.Clone(rec.Names),
+		Image:    rec.Image,
+		Networks: slices.Clone(rec.Networks),
+	}, true
 }
 
 // inspectedIdentityRecord is the resolved identity a request-scoped layer read
