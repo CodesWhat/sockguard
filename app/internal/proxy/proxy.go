@@ -9,6 +9,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/bodycodec"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/headercredential"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/responsefilter"
@@ -72,6 +73,13 @@ func NewWithTransport(rt http.RoundTripper, logger *slog.Logger, opts Options) *
 			// proxy would immediately decompress. The response side still
 			// decodes gzip if an upstream ignores this.
 			responsefilter.PinIdentityAcceptEncoding(pr.Out.Header)
+			// The carrier layer strips the credential from the trailer map
+			// when the request arrives, but net/http repopulates that map at
+			// body EOF, which can come later (body matching reads the body to
+			// the end before the proxy clones the request). Strip it again on
+			// the last hop so a declared or late trailer never reaches the
+			// daemon.
+			headercredential.StripTrailer(pr.Out.Trailer)
 		},
 		Transport:      rt,
 		ModifyResponse: opts.ModifyResponse,

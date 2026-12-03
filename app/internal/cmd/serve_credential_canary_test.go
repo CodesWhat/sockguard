@@ -152,6 +152,11 @@ type canaryRequest struct {
 	target  string
 	upgrade string // "", "tcp" or "h2c"
 	extra   string
+	// wantStatus and wantBody, when set, pin the response, so a request that is
+	// meant to be refused ahead of the identity stage is shown to be refused
+	// there and not answered by something else.
+	wantStatus int
+	wantBody   string
 }
 
 func (r canaryRequest) raw(carrier string) string {
@@ -241,7 +246,7 @@ func TestCredentialCanaryMainChain(t *testing.T) {
 				{name: "opaque session", method: http.MethodPost, target: "/v1.45/session", upgrade: "h2c", extra: "X-Docker-Expose-Session-Uuid: canary-session\r\n"},
 				{name: "opaque grpc", method: http.MethodPost, target: "/v1.45/grpc", upgrade: "h2c"},
 				{name: "denied by rule", method: http.MethodDelete, target: "/v1.45/containers/abc"},
-				{name: "denied before identity", method: http.MethodOptions, target: "*"},
+				{name: "denied before identity", method: http.MethodGet, target: "*", wantStatus: http.StatusBadRequest, wantBody: requestTargetNotRootedDenyMessage},
 				{name: "metrics", method: http.MethodGet, target: "/metrics"},
 			},
 			reached: []string{
@@ -313,6 +318,12 @@ func TestCredentialCanaryMainChain(t *testing.T) {
 				for carrier, line := range canaryCarrierLines() {
 					resp := canaryExchange(t, addr, req.raw(line))
 					assertCanaryAbsent(t, fmt.Sprintf("response to %s (%s carrier)", req.name, carrier), resp)
+					if req.wantStatus != 0 && !strings.HasPrefix(resp, fmt.Sprintf("HTTP/1.1 %d ", req.wantStatus)) {
+						t.Errorf("%s (%s carrier): response = %q, want status %d", req.name, carrier, resp, req.wantStatus)
+					}
+					if req.wantBody != "" && !strings.Contains(resp, req.wantBody) {
+						t.Errorf("%s (%s carrier): response = %q, want it to contain %q", req.name, carrier, resp, req.wantBody)
+					}
 					responses.WriteString(resp)
 				}
 			}
@@ -339,6 +350,9 @@ func TestCredentialCanaryMainChain(t *testing.T) {
 				t.Fatalf("close exporter: %v", err)
 			}
 			assertCanaryAbsent(t, "application and access log", appLog.String())
+			if mode.name == "plain proxy, hijack and opaque tunnels" && !strings.Contains(appLog.String()+auditOut.String(), reasonCodeRequestTargetNotRooted) {
+				t.Errorf("no sink recorded the %s denial of the pre-identity request", reasonCodeRequestTargetNotRooted)
+			}
 			assertCanaryAbsent(t, "audit log", auditOut.String())
 			assertCanaryAbsent(t, "OTLP export", otlpGot.all())
 			if appLog.String() == "" || auditOut.String() == "" || otlpGot.all() == "" {

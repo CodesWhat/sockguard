@@ -80,6 +80,18 @@ func Extract(h http.Header) Presented {
 	return Presented{State: StatePresented, ID: cred.ID, Digest: Digest(values[0])}
 }
 
+// StripTrailer removes every X-Sockguard-Credential key from a request trailer
+// map, whatever its letter case. net/http fills the trailer map when the body
+// reaches EOF, which can be after the carrier layer ran, so anything that
+// forwards a request upstream strips it again right before it does.
+func StripTrailer(t http.Header) {
+	for k := range t {
+		if strings.EqualFold(k, HeaderName) {
+			delete(t, k)
+		}
+	}
+}
+
 // Middleware is the carrier layer. It is the outermost layer of every chain
 // and always runs, feature configured or not, so a stray header never reaches
 // the daemon or a log sink. It deletes the carrier headers from r.Header (in
@@ -91,11 +103,7 @@ func Middleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p := Extract(r.Header)
-			for k := range r.Trailer {
-				if strings.EqualFold(k, HeaderName) {
-					delete(r.Trailer, k)
-				}
-			}
+			StripTrailer(r.Trailer)
 			next.ServeHTTP(w, r.WithContext(WithPresented(r.Context(), p)))
 		})
 	}
