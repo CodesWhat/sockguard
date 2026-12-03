@@ -95,6 +95,8 @@ type compiledHeaderCredentials struct {
 	required map[string]struct{}
 	now      func() time.Time
 	limiter  *CredentialFailureLimiter
+	// exposure caps the plaintext-exposure alert per configured credential id.
+	exposure *exposureSampler
 	onAuth   func(profile, credentialID string)
 	// compare is the digest comparison. It is a field so a test can assert that
 	// a known id and an unknown id both reach it.
@@ -150,6 +152,11 @@ func compileHeaderCredentials(opts HeaderCredentialOptions) (*compiledHeaderCred
 			compiled.entries[cred.ID] = headerCredentialEntry{id: cred.ID, profile: profile, digest: digest, expires: cred.Expires, hasExpiry: cred.HasExpiry}
 		}
 	}
+	ids := make([]string, 0, len(compiled.entries))
+	for id := range compiled.entries {
+		ids = append(ids, id)
+	}
+	compiled.exposure = newExposureSampler(compiled.now, ids)
 	return compiled, nil
 }
 
@@ -174,6 +181,9 @@ type headerCredentialDecision struct {
 	// of that credential.
 	exposed   bool
 	exposedID string
+	// exposedSuppressed is how many exposure alerts for exposedID were held back
+	// by the per-credential cap since the last one that was emitted.
+	exposedSuppressed int
 }
 
 // evaluate decides what a presented credential means. Nothing here is cached:
@@ -296,12 +306,21 @@ func applyHeaderCredential(compiled compiledOptions, logger *slog.Logger, w http
 		// The limiter is consulted only here, after the credential was refused,
 		// so a valid credential is never slowed by its source's failures.
 		verdict := compiled.headerCredentials.limiter.fail(credentialSource(r), decision.denyCode)
-		// A confirmed plaintext exposure of a real credential is never sampled
-		// away: the sampling window is per source and cause, so junk failures
-		// from the same source could otherwise hide the one line that says a
-		// credential has to be rotated.
+		// A confirmed plaintext exposure of a real credential is not left to the
+		// per-source sampling window: junk failures from the same source could
+		// otherwise hide the one line that says a credential has to be rotated.
+		// The first alert for each configured credential always goes out, and
+		// repeats are capped per credential (see exposureSampler), because
+		// anyone still holding a configured credential, expired or not, can
+		// trigger one. A held-back exposure is an ordinary denial again and
+		// follows the ordinary sampling.
 		if decision.exposed {
-			verdict.emit = true
+			if alert, suppressed := compiled.headerCredentials.exposure.allow(decision.exposedID); alert {
+				verdict.emit = true
+				decision.exposedSuppressed = suppressed
+			} else {
+				decision.exposed = false
+			}
 		}
 		if verdict.emit {
 			logHeaderCredentialFailure(logger, r.Context(), decision, verdict.throttled)
@@ -342,8 +361,12 @@ func logHeaderCredentialFailure(logger *slog.Logger, ctx context.Context, d head
 	}
 	logger.WarnContext(ctx, "client credential rejected", attrs...)
 	if d.exposed {
+		exposure := []any{"credential_id", d.exposedID}
+		if d.exposedSuppressed > 0 {
+			exposure = append(exposure, "suppressed", d.exposedSuppressed)
+		}
 		logger.ErrorContext(ctx, "a configured client credential was presented over a transport that does not accept credentials, so it crossed the wire in the clear; rotate it",
-			"credential_id", d.exposedID)
+			exposure...)
 	}
 }
 

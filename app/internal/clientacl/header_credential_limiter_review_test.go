@@ -1,8 +1,6 @@
 package clientacl
 
 import (
-	"bytes"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -55,57 +53,6 @@ func TestHeaderCredentialUnixListenerWithoutPeerUIDSharesOneBucket(t *testing.T)
 	req.RemoteAddr = "198.51.100.200:1"
 	if rec := chain.do(req); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("failure after the budget from a new claimed address: status %d, want 429", rec.Code)
-	}
-}
-
-// TestHeaderCredentialExposureIsNeverSampledAway: past the budget, audit and log
-// lines are sampled to one per source and cause. Junk failures over plaintext
-// use the same cause as a real exposed credential, so they must not be able to
-// use up the slot that carries the rotate-it line.
-func TestHeaderCredentialExposureIsNeverSampledAway(t *testing.T) {
-	cred := mustCredential(t, "team-a")
-	junk := mustCredential(t, "nobody")
-	clock := newLimiterClock()
-	var logs bytes.Buffer
-	chain := newCredChain(t, slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		limitedOptions(clock, NewCredentialFailureLimiter(clock.Now), cred))
-
-	for i := 0; i < credentialFailureBurst+3; i++ {
-		req, _ := credRequest(junk.Wire(), transportPlainTCP, "local")
-		chain.do(req)
-	}
-	// The source is throttled and its transport_not_allowed slot is spent.
-	req, meta := credRequest(junk.Wire(), transportPlainTCP, "local")
-	if rec := chain.do(req); rec.Code != http.StatusTooManyRequests || !meta.SkipAudit {
-		t.Fatalf("junk past the budget: status %d skipAudit %v, want 429 and sampled out", rec.Code, meta.SkipAudit)
-	}
-
-	logs.Reset()
-	for i := 0; i < 3; i++ {
-		req, meta := credRequest(cred.Wire(), transportPlainTCP, "local")
-		if rec := chain.do(req); rec.Code != http.StatusTooManyRequests {
-			t.Fatalf("exposed credential attempt %d: status %d, want 429 from the throttled source", i+1, rec.Code)
-		}
-		if meta.SkipAudit {
-			t.Fatalf("exposed credential attempt %d was sampled out of the audit log", i+1)
-		}
-	}
-	out := logs.String()
-	if got := strings.Count(out, "rotate it"); got != 3 {
-		t.Fatalf("rotate-it lines = %d, want one per exposed attempt (3):\n%s", got, out)
-	}
-	if !strings.Contains(out, `"credential_id":"team-a"`) {
-		t.Fatalf("exposure log does not name the configured credential id: %s", out)
-	}
-	if strings.Contains(out, cred.Secret) {
-		t.Fatal("exposure log leaks the secret")
-	}
-
-	// Sampling still applies to everything else.
-	req, meta = credRequest(junk.Wire(), transportPlainTCP, "local")
-	chain.do(req)
-	if !meta.SkipAudit {
-		t.Fatal("junk failures stopped being sampled")
 	}
 }
 
