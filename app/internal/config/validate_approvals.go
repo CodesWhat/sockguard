@@ -120,6 +120,9 @@ func validateApprovalsAdmin(cfg *Config) []string {
 	if !listen.Configured() {
 		return append(errs, "approvals.enabled requires a dedicated admin.listen (a unix socket, or TCP with mutual TLS): in-band admin shares the tenant-reachable listener, where a tenant could approve its own requests")
 	}
+	if isAbstractSocketPath(listen.Socket) {
+		errs = append(errs, "approvals.enabled requires admin.listen.socket to be a filesystem path: an abstract unix socket (a leading @ or NUL) has no owner or mode, so any local process could connect and decide")
+	}
 	if listen.Address != "" && !listen.TLS.Complete() {
 		errs = append(errs, "approvals.enabled requires admin.listen.address to use mutual TLS (admin.listen.tls cert_file, key_file and client_ca_file), or a unix admin.listen.socket: plaintext TCP, loopback included, lets any local process decide")
 	}
@@ -136,6 +139,12 @@ func validateApprovalsAdmin(cfg *Config) []string {
 		}
 	}
 	return errs
+}
+
+// isAbstractSocketPath reports a Linux abstract-namespace unix socket name. It
+// lives outside the filesystem, so no owner or mode protects it.
+func isAbstractSocketPath(p string) bool {
+	return strings.HasPrefix(p, "@") || strings.ContainsRune(p, 0)
 }
 
 func underApprovalsRoot(p string) bool {

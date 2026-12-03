@@ -77,6 +77,8 @@ func TestValidateApprovalsHoldRules(t *testing.T) {
 		{"wide open flag on an mtls admin listener", func(c *Config) {
 			c.Admin.Listen = AdminListenConfig{ListenConfig: ListenConfig{Address: "127.0.0.1:2377", TLS: tlsComplete}, InsecureAllowWideOpen: true}
 		}, "does not allow any admin.listen.insecure_* flag"},
+		{"abstract admin socket with @", func(c *Config) { c.Admin.Listen.Socket = "@sockguard-admin" }, "filesystem path"},
+		{"abstract admin socket with a leading NUL", func(c *Config) { c.Admin.Listen.Socket = "\x00sockguard-admin" }, "filesystem path"},
 		{"admin path under the approvals root", func(c *Config) { c.Admin.Path = "/admin/approvals/validate" }, "admin.path must not equal or sit under /admin/approvals"},
 		{"policy version path equals the approvals root", func(c *Config) { c.Admin.PolicyVersionPath = "/admin/approvals" }, "admin.policy_version_path must not equal or sit under /admin/approvals"},
 		{"policy diff path cleaned into the approvals root", func(c *Config) { c.Admin.PolicyDiffPath = "/admin/x/../approvals/" }, "admin.policy_diff_path must not equal or sit under /admin/approvals"},
