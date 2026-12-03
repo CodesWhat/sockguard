@@ -3,11 +3,14 @@ package cmd
 import (
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/admin"
 	"github.com/codeswhat/sockguard/v3/app/internal/approvals"
 	"github.com/codeswhat/sockguard/v3/app/internal/clientacl"
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/metrics"
 	"github.com/codeswhat/sockguard/v3/app/internal/proxy"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
@@ -23,7 +26,7 @@ import (
 // The registry outlives chain rebuilds. approvals.* is reload-immutable, and a
 // reload moves the registry to a new epoch (see approvalReloadEpoch) instead
 // of replacing it, so an ask or approval can never cross a policy change.
-func newApprovalRegistry(cfg *config.Config, logger *slog.Logger, reg *metrics.Registry) (*approvals.Registry, error) {
+func newApprovalRegistry(cfg *config.Config, logger *slog.Logger, reg *metrics.Registry, auditor *approvalAuditor) (*approvals.Registry, error) {
 	if !cfg.Approvals.Enabled {
 		return nil, nil
 	}
@@ -34,7 +37,7 @@ func newApprovalRegistry(cfg *config.Config, logger *slog.Logger, reg *metrics.R
 		GrantTTL:             grantTTL,
 		MaxPendingPerProfile: cfg.Approvals.MaxPending,
 		MaxNewPerHour:        cfg.Approvals.MaxNewPerHour,
-		Observer:             approvalObserver(logger, reg),
+		Observer:             approvalObserver(logger, reg, auditor),
 	})
 	if err != nil {
 		return nil, err
@@ -46,10 +49,16 @@ func newApprovalRegistry(cfg *config.Config, logger *slog.Logger, reg *metrics.R
 	return registry, nil
 }
 
-// approvalObserver logs each approval lifecycle step and feeds the metrics. It
-// carries ids and profile names only: never a request, a rendering or a
-// principal.
-func approvalObserver(logger *slog.Logger, reg *metrics.Registry) func(approvals.Event) {
+// approvalObserver logs each approval lifecycle step, feeds the metrics and
+// writes the audit record of the steps no operator request causes. It carries
+// ids and profile names only: never a request, a rendering or a principal in
+// the application log.
+//
+// Approved and denied are not written here. The admin endpoint that decides an
+// ask writes them from the registry's pre-commit hook, because the approver's
+// identity is only known there and an approval must not commit without its
+// audit record.
+func approvalObserver(logger *slog.Logger, reg *metrics.Registry, auditor *approvalAuditor) func(approvals.Event) {
 	return func(ev approvals.Event) {
 		logger.Info("approval event",
 			"event", string(ev.Type),
@@ -61,6 +70,81 @@ func approvalObserver(logger *slog.Logger, reg *metrics.Registry) func(approvals
 		if (ev.Type == approvals.EventApproved || ev.Type == approvals.EventDenied) && !ev.Entry.Decided.IsZero() {
 			reg.ObserveApprovalDecision(ev.Entry.Decided.Sub(ev.Entry.Created).Seconds())
 		}
+		var step string
+		switch ev.Type {
+		case approvals.EventRequested:
+			step = logging.ApprovalStepRequested
+		case approvals.EventExpired:
+			step = logging.ApprovalStepExpired
+		case approvals.EventCancelled:
+			step = logging.ApprovalStepCanceled
+		case approvals.EventConsumed:
+			step = logging.ApprovalStepConsumed
+		default:
+			return
+		}
+		if auditor != nil && ev.Entry.ID != "" {
+			auditor.Record(admin.ApprovalAuditRecord(step, ev.Entry))
+		}
+	}
+}
+
+// approvalAuditor delivers approval audit records to the audit sink. The sink
+// and the policy versioner exist after the runtime does, so they are bound
+// later; until then nothing is accepted.
+type approvalAuditor struct {
+	audit     atomic.Pointer[logging.AuditLogger]
+	versioner atomic.Pointer[admin.PolicyVersioner]
+}
+
+func (a *approvalAuditor) bind(l *logging.AuditLogger, v *admin.PolicyVersioner) {
+	if a == nil {
+		return
+	}
+	a.audit.Store(l)
+	a.versioner.Store(v)
+}
+
+// Enabled reports whether an audit sink is configured.
+func (a *approvalAuditor) Enabled() bool {
+	return a != nil && a.audit.Load() != nil
+}
+
+// Record queues one record, stamped with the active policy version. It never
+// blocks, and reports whether the audit writer accepted it.
+func (a *approvalAuditor) Record(rec logging.ApprovalAudit) bool {
+	if a == nil {
+		return false
+	}
+	l := a.audit.Load()
+	if l == nil {
+		return false
+	}
+	if rec.PolicyVersion == 0 {
+		if v := a.versioner.Load(); v != nil {
+			if snap := v.Snapshot(); snap != nil {
+				rec.PolicyVersion = snap.Version
+			}
+		}
+	}
+	return l.RecordApproval(rec)
+}
+
+// adminChainExtras carries the process-scoped pieces the admin chain needs
+// beyond the config.
+type adminChainExtras struct {
+	approvals     *approvals.Registry
+	approvalAudit *approvalAuditor
+}
+
+type adminChainOption func(*adminChainExtras)
+
+// withAdminApprovals mounts the operator approval endpoints on the admin
+// chain. A nil registry (approvals off) mounts nothing.
+func withAdminApprovals(registry *approvals.Registry, auditor *approvalAuditor) adminChainOption {
+	return func(e *adminChainExtras) {
+		e.approvals = registry
+		e.approvalAudit = auditor
 	}
 }
 
@@ -153,5 +237,15 @@ func activateApprovalEpoch(runtime *serveRuntime, epoch uint64, logger *slog.Log
 	}
 	if err := runtime.approvals.ActivateEpoch(epoch); err != nil {
 		logger.Error("approvals: failed to activate the reloaded policy epoch", "epoch", epoch, "error", err)
+	}
+}
+
+// warnIfApprovalsWithoutAudit says that approvals are on with no audit log.
+// Without a sink an approval is recorded in the application log only, and the
+// guarantee that an approval is never granted without its audit record cannot
+// hold.
+func warnIfApprovalsWithoutAudit(cfg *config.Config, logger *slog.Logger) {
+	if cfg.Approvals.Enabled && !cfg.Log.Audit.Enabled {
+		logger.Warn("approvals are enabled without log.audit: decisions are written to the application log only, so an approval can be granted without an audit record")
 	}
 }

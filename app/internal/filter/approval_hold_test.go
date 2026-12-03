@@ -1254,3 +1254,28 @@ func TestApprovalHoldLateApprovalIsLeftForTheRetry(t *testing.T) {
 		t.Fatalf("retry = %d %s, want the approval consumed", retry.status(), retry.rec.Body.String())
 	}
 }
+
+// An ask keeps the request envelope the audit record names, and nothing from
+// the body.
+func TestApprovalHoldAskKeepsAuditEnvelope(t *testing.T) {
+	h := newHoldHarness(t, holdHarnessConfig{wait: 0})
+	h.principal.Store("uid:1000")
+	req := holdCreateRequest(`{"Image":"alpine:3.21","Env":["SECRET_X=hunter2"]}`)
+	req.Header.Set("X-Request-Id", "req-abc")
+	res := h.do(req)
+	if res.reason() != ReasonCodeApprovalPending {
+		t.Fatalf("reason = %q, want pending", res.reason())
+	}
+	e, err := h.reg.Get(res.approvalID())
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	info := e.Info
+	if info.Method != http.MethodPost || info.Path != "/containers/create" || info.RequestID != "req-abc" ||
+		info.Principal != "uid:1000" || info.Rule < 1 {
+		t.Fatalf("info = %+v", info)
+	}
+	if strings.Contains(strings.Join(info.Flags, ","), "hunter2") {
+		t.Fatalf("info carries a body value: %+v", info)
+	}
+}

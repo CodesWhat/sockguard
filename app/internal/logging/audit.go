@@ -172,6 +172,10 @@ type auditEvent struct {
 	// Status is whatever the proxy had sent before the abort, or 0 when
 	// nothing had been sent.
 	ResponseInterrupted bool `json:"response_interrupted,omitempty"`
+	// Approval is set only on event_type "approval" records, which describe
+	// one step in the life of a held request. It never carries a leaf value
+	// of the request.
+	Approval *auditApprovalRecord `json:"approval,omitempty"`
 }
 
 type auditOwnershipContext struct {
@@ -359,23 +363,32 @@ func AuditLogMiddleware(logger *AuditLogger, opts AuditOptions) func(http.Handle
 }
 
 func (l *AuditLogger) log(event auditEvent) {
+	_ = l.enqueue(event)
+}
+
+// enqueue offers one event to the writer and reports whether it was accepted.
+// It never blocks: a saturated queue or a closed logger refuses the event and
+// counts a drop.
+func (l *AuditLogger) enqueue(event auditEvent) bool {
 	if l == nil {
-		return
+		return false
 	}
 	l.admissionMu.RLock()
 	defer l.admissionMu.RUnlock()
 	select {
 	case <-l.done:
 		l.recordDrop()
-		return
+		return false
 	default:
 	}
 	// Preserve request latency under audit-sink backpressure; a saturated queue
 	// drops the event rather than blocking the caller.
 	select {
 	case l.events <- event:
+		return true
 	default:
 		l.recordDrop()
+		return false
 	}
 }
 

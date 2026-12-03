@@ -1,0 +1,341 @@
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/admin"
+	"github.com/codeswhat/sockguard/v3/app/internal/approvals"
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/inbound"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+)
+
+type approvalsAdminEnv struct {
+	cfg         config.Config
+	runtime     *serveRuntime
+	main        http.Handler
+	admin       http.Handler
+	versioner   *admin.PolicyVersioner
+	auditLogger *logging.AuditLogger
+	auditBuf    *bytes.Buffer
+}
+
+func newApprovalsAdminEnv(t *testing.T) *approvalsAdminEnv {
+	t.Helper()
+	cfg := approvalsTestConfig(t)
+	cfg.Approvals.Wait = "0s"
+	cfg.Admin.Enabled = true
+	cfg.Admin.Listen.Socket = shortSocketPath(t, "approvals-admin")
+	cfg.Log.Audit.Enabled = true
+
+	deps := newServeTestDeps()
+	runtime, err := newServeRuntime(&cfg, newDiscardLogger(), deps)
+	if err != nil {
+		t.Fatalf("newServeRuntime: %v", err)
+	}
+	t.Cleanup(runtime.closeApprovals)
+
+	env := &approvalsAdminEnv{cfg: cfg, runtime: runtime, versioner: admin.NewPolicyVersioner(), auditBuf: &bytes.Buffer{}}
+	env.versioner.Update(admin.PolicySnapshot{Rules: 3})
+	env.auditLogger = logging.NewAuditLogger(env.auditBuf)
+	t.Cleanup(func() { _ = env.auditLogger.Close() })
+	runtime.approvalAudit.bind(env.auditLogger, env.versioner)
+
+	var teardown func()
+	env.main, teardown, _ = buildServeHandlerChainWithRuntime(serveHandlerBuild{
+		Cfg: &env.cfg, Logger: newDiscardLogger(), Rules: approvalsTestRules(t), Deps: deps, Runtime: runtime, Versioner: env.versioner,
+	})
+	t.Cleanup(teardown)
+	env.admin = env.buildAdmin()
+	return env
+}
+
+func (e *approvalsAdminEnv) buildAdmin() http.Handler {
+	return buildAdminHandlerChain(&e.cfg, newDiscardLogger(), e.auditLogger, e.versioner, nil,
+		withAdminApprovals(e.runtime.approvals, e.runtime.approvalAudit))
+}
+
+// approvalAuditRecords drains the audit logger and returns the approval
+// records written so far.
+func (e *approvalsAdminEnv) approvalAuditRecords(t *testing.T) []map[string]any {
+	t.Helper()
+	_ = e.auditLogger.Close()
+	var out []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(e.auditBuf.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var ev map[string]any
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			t.Fatalf("audit line %q: %v", line, err)
+		}
+		if ev["event_type"] == "approval" {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+func (e *approvalsAdminEnv) hold(t *testing.T) (status int, id string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/containers/create", strings.NewReader(`{"Image":"alpine"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	e.main.ServeHTTP(rec, req)
+	var body struct {
+		Approval struct {
+			ID string `json:"id"`
+		} `json:"approval"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	return rec.Code, body.Approval.ID
+}
+
+func adminDo(h http.Handler, method, target, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req = req.WithContext(inbound.WithPeerCredentials(req.Context(), inbound.PeerCredentials{UID: 501, GID: 20, PID: 99}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// A held request is asked on the main chain, decided on the admin chain, then
+// forwarded once on retry, and every transition leaves exactly one approval
+// audit record.
+func TestApprovalLifecycleLeavesOneAuditRecordPerStep(t *testing.T) {
+	env := newApprovalsAdminEnv(t)
+	status, id := env.hold(t)
+	if status != http.StatusForbidden || id == "" {
+		t.Fatalf("first request = %d id %q, want 403 with an approval id", status, id)
+	}
+
+	rec := adminDo(env.admin, http.MethodGet, "/admin/approvals/"+id, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("show = %d %s", rec.Code, rec.Body.String())
+	}
+	var shown struct {
+		RenderSHA256 string `json:"render_sha256"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &shown)
+
+	body, _ := json.Marshal(map[string]string{"decision": "approve", "seen": shown.RenderSHA256, "note": "fine"})
+	if rec := adminDo(env.admin, http.MethodPost, "/admin/approvals/"+id, string(body)); rec.Code != http.StatusOK {
+		t.Fatalf("approve = %d %s", rec.Code, rec.Body.String())
+	}
+
+	if status, _ := env.hold(t); status != http.StatusOK {
+		t.Fatalf("retry after approval = %d, want it forwarded", status)
+	}
+	// The grant is single use.
+	if status, id2 := env.hold(t); status != http.StatusForbidden || id2 == "" || id2 == id {
+		t.Fatalf("second retry = %d id %q, want a fresh ask", status, id2)
+	}
+
+	counts := map[string]int{}
+	for _, ev := range env.approvalAuditRecords(t) {
+		if ev["approval_id"] != id {
+			continue
+		}
+		ap := ev["approval"].(map[string]any)
+		counts[ap["step"].(string)]++
+		if ap["render_sha256"] != shown.RenderSHA256 || ap["policy_version"] != float64(1) {
+			t.Errorf("record %v lacks the digest or policy version", ap)
+		}
+		if ap["step"] == "approved" {
+			if ev["actor_peer_uid"] != float64(501) || ap["note"] != "fine" {
+				t.Errorf("approved record = %v, want the peer uid and note", ev)
+			}
+		}
+	}
+	want := map[string]int{"requested": 1, "viewed": 1, "approved": 1, "consumed": 1}
+	for step, n := range want {
+		if counts[step] != n {
+			t.Errorf("audit step %q written %d times, want %d (all: %v)", step, counts[step], n, counts)
+		}
+	}
+	if len(counts) != len(want) {
+		t.Errorf("unexpected steps in %v", counts)
+	}
+}
+
+// The endpoints exist on the dedicated admin chain and nowhere else.
+func TestApprovalEndpointsOnlyOnTheAdminChain(t *testing.T) {
+	env := newApprovalsAdminEnv(t)
+
+	for _, target := range []string{"/admin/approvals", "/admin/approvals/abcd"} {
+		rec := httptest.NewRecorder()
+		env.main.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		// The test rules allow every GET, so the request is forwarded to the
+		// Docker stub (which answers "[]"). What matters is that no approval
+		// handler answered it.
+		if strings.Contains(rec.Body.String(), "approvals") || rec.Header().Get("Cache-Control") == "no-store" {
+			t.Fatalf("main chain served %s: %d %s", target, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Approvals off: the admin chain has no such route either.
+	off := buildAdminHandlerChain(&env.cfg, newDiscardLogger(), nil, env.versioner, nil)
+	if rec := adminDo(off, http.MethodGet, "/admin/approvals", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("admin chain without approvals = %d, want 404", rec.Code)
+	}
+	if rec := adminDo(env.admin, http.MethodGet, "/admin/approvals", ""); rec.Code != http.StatusOK {
+		t.Fatalf("admin chain = %d, want 200", rec.Code)
+	}
+}
+
+// The registry belongs to the process, so rebuilding the admin chain on a
+// reload keeps every ask.
+func TestApprovalRegistrySurvivesAdminChainRebuild(t *testing.T) {
+	env := newApprovalsAdminEnv(t)
+	_, id := env.hold(t)
+	rebuilt := env.buildAdmin()
+
+	rec := adminDo(rebuilt, http.MethodGet, "/admin/approvals?state=pending", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), id) {
+		t.Fatalf("list on the rebuilt chain = %d %s, want the ask %s", rec.Code, rec.Body.String(), id)
+	}
+}
+
+// An approval is decided over a real unix socket, and the audit record names
+// the kernel-reported peer.
+func TestApprovalDecisionOverUnixSocketRecordsPeerUID(t *testing.T) {
+	env := newApprovalsAdminEnv(t)
+	_, id := env.hold(t)
+	entry, err := env.runtime.approvals.Get(id)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+
+	sock := shortSocketPath(t, "approvals-ctl")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	srv := newAdminHTTPServer(env.admin)
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	client := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+		},
+	}}
+
+	body, _ := json.Marshal(map[string]string{"decision": "approve", "seen": entry.RenderSHA256})
+	resp, err := client.Post("http://sockguard/admin/approvals/"+id, "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("POST: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("approve over the socket = %d", resp.StatusCode)
+	}
+
+	var found bool
+	for _, ev := range env.approvalAuditRecords(t) {
+		ap := ev["approval"].(map[string]any)
+		if ap["step"] != "approved" {
+			continue
+		}
+		found = true
+		if ev["actor_peer_uid"] != float64(os.Getuid()) || ap["approver"].(map[string]any)["kind"] != "unix_peer" {
+			t.Fatalf("approved record = %v, want peer uid %d", ev, os.Getuid())
+		}
+	}
+	if !found {
+		t.Fatal("no approved audit record")
+	}
+}
+
+// A saturated audit queue means approve returns 503 and the ask stays pending.
+func TestApprovalApproveFailsClosedOnSaturatedAudit(t *testing.T) {
+	env := newApprovalsAdminEnv(t)
+	_, id := env.hold(t)
+	entry, _ := env.runtime.approvals.Get(id)
+
+	release := make(chan struct{})
+	blocked := logging.NewAuditLogger(blockedWriter{release: release})
+	t.Cleanup(func() {
+		close(release)
+		_ = blocked.Close()
+	})
+	env.runtime.approvalAudit.bind(blocked, env.versioner)
+	for i := 0; i < 5000 && blocked.RecordApproval(logging.ApprovalAudit{Step: "requested", ApprovalID: "filler"}); i++ {
+	}
+
+	body, _ := json.Marshal(map[string]string{"decision": "approve", "seen": entry.RenderSHA256})
+	rec := adminDo(env.admin, http.MethodPost, "/admin/approvals/"+id, string(body))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("approve = %d %s, want 503", rec.Code, rec.Body.String())
+	}
+	if got, _ := env.runtime.approvals.Get(id); got.State != approvals.StatePending {
+		t.Fatalf("state = %s, want pending", got.State)
+	}
+}
+
+type blockedWriter struct{ release chan struct{} }
+
+func (w blockedWriter) Write(p []byte) (int, error) {
+	<-w.release
+	return len(p), nil
+}
+
+func TestAdminRouteClassifierLabelsApprovalRoutes(t *testing.T) {
+	cfg := config.Defaults()
+	r := func(p string) *http.Request { return httptest.NewRequest(http.MethodGet, p, nil) }
+
+	off := adminRouteClassifier(&cfg)
+	if got := off(r("/admin/approvals/abc")); got != "unknown" {
+		t.Fatalf("approvals off: label %q, want unknown", got)
+	}
+
+	cfg.Approvals.Enabled = true
+	on := adminRouteClassifier(&cfg)
+	for target, want := range map[string]string{
+		"/admin/approvals":         "/admin/approvals",
+		"/admin/approvals/":        "/admin/approvals",
+		"/admin/approvals/abc123":  "/admin/approvals/{id}",
+		"/admin/approvals/ffff/..": "/admin/approvals",
+		"/admin/validate":          cfg.Admin.Path,
+		"/nope":                    "unknown",
+	} {
+		if got := on(r(target)); got != want {
+			t.Errorf("label(%q) = %q, want %q", target, got, want)
+		}
+	}
+}
+
+func TestWarnIfApprovalsWithoutAudit(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		approvals   bool
+		audit       bool
+		wantWarning bool
+	}{
+		{"approvals with audit", true, true, false},
+		{"approvals without audit", true, false, true},
+		{"approvals off", false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			cfg := config.Defaults()
+			cfg.Approvals.Enabled = tc.approvals
+			cfg.Log.Audit.Enabled = tc.audit
+			warnIfApprovalsWithoutAudit(&cfg, slog.New(slog.NewTextHandler(&buf, nil)))
+			if got := strings.Contains(buf.String(), "without log.audit"); got != tc.wantWarning {
+				t.Fatalf("warned = %v, want %v (%s)", got, tc.wantWarning, buf.String())
+			}
+		})
+	}
+}

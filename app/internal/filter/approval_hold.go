@@ -455,6 +455,15 @@ func (h *holdRequest) ask(fp approvals.Fingerprint, out approvals.Digest, princi
 		Out:         out,
 		Profile:     h.profile,
 		Render:      rendering.Text,
+		Info: approvals.Info{
+			Listener:  h.listenerName(),
+			Principal: principal,
+			RequestID: boundedID(h.r.Header.Get("X-Request-Id")),
+			Method:    h.r.Method,
+			Path:      h.normPath,
+			Rule:      h.ruleIndex + 1,
+			Flags:     flagCodes(rendering.Flags),
+		},
 	})
 	if err == nil {
 		return e, true
@@ -471,6 +480,32 @@ func (h *holdRequest) ask(fp approvals.Fingerprint, out approvals.Digest, princi
 		h.refuseNotHoldable(notHoldableRegistryUnavailable)
 	}
 	return approvals.Entry{}, false
+}
+
+// flagCodes returns the risk flag codes of a rendering. The detail text names
+// values, so it stays out of the audit envelope.
+func flagCodes(flags []approvals.Flag) []string {
+	if len(flags) == 0 {
+		return nil
+	}
+	codes := make([]string, len(flags))
+	for i, f := range flags {
+		codes[i] = f.Code
+	}
+	return codes
+}
+
+// boundedID keeps a request id short and printable before it is stored.
+func boundedID(id string) string {
+	if len(id) > 64 {
+		id = id[:64]
+	}
+	for i := 0; i < len(id); i++ {
+		if id[i] < 0x21 || id[i] > 0x7e {
+			return ""
+		}
+	}
+	return id
 }
 
 // forwardedBody returns the body the request now carries, after the admission
