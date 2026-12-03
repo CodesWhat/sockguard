@@ -1120,18 +1120,6 @@ func containerListItemNetworks(raw json.RawMessage) ([]string, error) {
 	return out, nil
 }
 
-// networkNames returns the keys of a NetworkSettings.Networks object.
-func networkNames(networks map[string]json.RawMessage) []string {
-	if len(networks) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(networks))
-	for name := range networks {
-		out = append(out, name)
-	}
-	return out
-}
-
 func imageItemVisibleByPatterns(raw json.RawMessage, policy *compiledPolicy) (bool, error) {
 	var item struct {
 		RepoTags []string `json:"RepoTags"`
@@ -2014,31 +2002,14 @@ func (i upstreamInspector) inspectResourceDetails(ctx context.Context, kind dock
 func decodeResourceDetails(body io.Reader, kind dockerresource.Kind) (*resourceDetails, error) {
 	switch kind {
 	case dockerresource.KindContainer:
-		var payload struct {
-			ID        string   `json:"Id"`
-			Name      string   `json:"Name"`
-			Names     []string `json:"Names"`
-			Image     string   `json:"Image"`
-			ImageName string   `json:"ImageName"`
-			Config    struct {
-				Image  string            `json:"Image"`
-				Labels map[string]string `json:"Labels"`
-			} `json:"Config"`
-			NetworkSettings *struct {
-				Networks map[string]json.RawMessage `json:"Networks"`
-			} `json:"NetworkSettings"`
-		}
-		if err := json.NewDecoder(body).Decode(&payload); err != nil {
+		inspect, err := dockerresource.DecodeContainerInspect(body)
+		if err != nil {
 			return nil, err
 		}
-		names := payload.Names
-		if len(names) == 0 && payload.Name != "" {
-			names = []string{payload.Name}
-		}
 		return &resourceDetails{
-			id:     payload.ID,
-			labels: payload.Config.Labels,
-			meta:   &resourceMeta{names: names, image: inspectContainerImageRef(payload.Config.Image, payload.ImageName, payload.Image), networks: inspectNetworkNames(payload.NetworkSettings)},
+			id:     inspect.ID,
+			labels: inspect.Labels,
+			meta:   &resourceMeta{names: inspect.Names, image: inspect.Image, networks: inspect.Networks},
 		}, nil
 	case dockerresource.KindImage:
 		var payload struct {
@@ -2079,59 +2050,14 @@ func decodeResourceDetails(body io.Reader, kind dockerresource.Kind) (*resourceD
 	}
 }
 
-// inspectContainerImageRef picks the image reference image_patterns match on
-// an inspect-shaped container body. Docker and Podman compat inspect set the
-// top-level Image to the image ID (sha256:...) while the container list
-// reports the name, so the name comes from Config.Image (the reference given
-// at create, the same source the list uses) or, for libpod, ImageName. The
-// top-level Image is only a fallback when neither is present. An empty result
-// matches no pattern, so a body with no usable reference stays hidden.
-func inspectContainerImageRef(configImage, imageName, image string) string {
-	if configImage != "" {
-		return configImage
-	}
-	if imageName != "" {
-		return imageName
-	}
-	return image
-}
-
-// inspectNetworkNames reads the network names off an inspect body's
-// NetworkSettings. Docker and Podman (compat and libpod) all key
-// NetworkSettings.Networks by network name; a missing NetworkSettings or a null
-// Networks reads as attached to nothing.
-func inspectNetworkNames(settings *struct {
-	Networks map[string]json.RawMessage `json:"Networks"`
-}) []string {
-	if settings == nil {
-		return nil
-	}
-	return networkNames(settings.Networks)
-}
-
 func decodeResourceMeta(body io.Reader, kind dockerresource.Kind) (*resourceMeta, error) {
 	switch kind {
 	case dockerresource.KindContainer:
-		var payload struct {
-			Name      string   `json:"Name"`
-			Names     []string `json:"Names"`
-			Image     string   `json:"Image"`
-			ImageName string   `json:"ImageName"`
-			Config    struct {
-				Image string `json:"Image"`
-			} `json:"Config"`
-			NetworkSettings *struct {
-				Networks map[string]json.RawMessage `json:"Networks"`
-			} `json:"NetworkSettings"`
-		}
-		if err := json.NewDecoder(body).Decode(&payload); err != nil {
+		inspect, err := dockerresource.DecodeContainerInspect(body)
+		if err != nil {
 			return nil, err
 		}
-		names := payload.Names
-		if len(names) == 0 && payload.Name != "" {
-			names = []string{payload.Name}
-		}
-		return &resourceMeta{names: names, image: inspectContainerImageRef(payload.Config.Image, payload.ImageName, payload.Image), networks: inspectNetworkNames(payload.NetworkSettings)}, nil
+		return &resourceMeta{names: inspect.Names, image: inspect.Image, networks: inspect.Networks}, nil
 	case dockerresource.KindImage:
 		var payload struct {
 			RepoTags []string `json:"RepoTags"`

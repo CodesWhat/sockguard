@@ -121,6 +121,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fix a `502` on network reads when owner isolation is combined with a `name_patterns`, `image_patterns` or `visible_networks` visibility policy. Owner isolation and then visibility each inspected every container, so a network list or inspect naming more than 128 containers was refused with `visibility_membership_lookup_budget_exceeded`. Visibility now reuses the inspect owner isolation already made, each member costs one daemon lookup, and the 256 limit applies to the member count.
 - Stop `sockguard policy suggest` from emitting a rule for a would-deny path with an empty segment such as `/` or `/a//b`.
 
 ## [3.0.0] - 2026-11-30
