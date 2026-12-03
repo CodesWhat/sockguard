@@ -534,6 +534,41 @@ func TestCredentialCommandsPropagateOutputWriteErrors(t *testing.T) {
 	})
 }
 
+// TestCredentialNewRejectionsNeverEchoThePastedValue covers the slip of pasting
+// a real credential into the wrong flag. The refusal has to name the flag and
+// the rule, not repeat the value into the terminal or a captured log.
+func TestCredentialNewRejectionsNeverEchoThePastedValue(t *testing.T) {
+	cred, err := headercredential.Generate("team-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pasted := cred.Wire()
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"valid-for", []string{"--valid-for", pasted}, "--valid-for"},
+		{"expires", []string{"--expires", pasted}, "--expires"},
+		{"id", []string{"--id", pasted, "--no-expiry"}, "--id"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, err := runCredentialNewCmd(t, append([]string{"--profile", "team-a"}, tc.args...)...)
+			if err == nil {
+				t.Fatal("a credential pasted into the flag was accepted")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %q, want it to name %s", err, tc.want)
+			}
+			for name, sink := range map[string]string{"error": err.Error(), "stdout": stdout, "stderr": stderr} {
+				if strings.Contains(sink, pasted) || strings.Contains(sink, cred.Secret) {
+					t.Fatalf("%s echoes the pasted credential: %q", name, sink)
+				}
+			}
+		})
+	}
+}
+
 func TestCredentialCommandIsRegistered(t *testing.T) {
 	found := map[string]bool{}
 	for _, c := range rootCmd.Commands() {

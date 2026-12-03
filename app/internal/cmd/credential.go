@@ -149,7 +149,7 @@ func runCredentialNew(cmd *cobra.Command, opts credentialNewOptions) error {
 			return err
 		}
 	} else if !headercredential.ValidID(id) {
-		return fmt.Errorf("--id %q is not a valid credential id (lowercase letters, digits and hyphens, 1 to %d characters, starting and ending with a letter or digit)", id, headercredential.MaxIDLen)
+		return fmt.Errorf("--id is not a valid credential id (lowercase letters, digits and hyphens, 1 to %d characters, starting and ending with a letter or digit)", headercredential.MaxIDLen)
 	}
 
 	// Check the destination before generating, so a refused path costs nothing.
@@ -274,10 +274,10 @@ func resolveCredentialExpiry(opts credentialNewOptions, validForSet, expiresSet 
 	default:
 		t, err := time.Parse(time.RFC3339, opts.expires)
 		if err != nil {
-			return time.Time{}, fmt.Errorf("--expires %q is not an RFC 3339 time with an offset such as 2027-04-15T00:00:00Z", opts.expires)
+			return time.Time{}, errors.New("--expires is not an RFC 3339 time with an offset such as 2027-04-15T00:00:00Z")
 		}
 		if !t.After(now) {
-			return time.Time{}, fmt.Errorf("--expires %q is not in the future", opts.expires)
+			return time.Time{}, errors.New("--expires is not in the future")
 		}
 		return t, nil
 	}
@@ -292,7 +292,9 @@ var credentialDaysWeeks = regexp.MustCompile(`^([0-9]{1,6})([dw])$`)
 // (or is under one) is refused instead of being rounded into something other
 // than what was asked for, such as a credential that is already expired.
 func parseCredentialValidFor(s string) (time.Duration, error) {
-	bad := fmt.Errorf("--valid-for %q must be a positive number of days (90d), weeks (12w) or a Go duration of at least one second in whole seconds (720h)", s)
+	// The message never includes s: a credential pasted into the wrong flag
+	// would otherwise be echoed into the terminal and any captured logs.
+	bad := errors.New("--valid-for must be a positive number of days (90d), weeks (12w) or a Go duration of at least one second in whole seconds (720h)")
 	if m := credentialDaysWeeks.FindStringSubmatch(s); m != nil {
 		n, err := strconv.Atoi(m[1])
 		if err != nil || n <= 0 {
