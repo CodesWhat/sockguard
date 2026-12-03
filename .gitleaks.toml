@@ -48,3 +48,11 @@ regexes = ['''s3cr3t-signing-key''']
 paths = [
   '''^app/internal/responsefilter/perf_bench_test\.go$''',
 ]
+
+[[allowlists]]
+description = "uid:gid pair ('65532:65532', the distroless nonroot user) in a docker run --user flag that curl-auth-user matches across the preceding curl continuation, not a credential"
+condition = "AND"
+regexes = ['''^65532:65532$''']
+paths = [
+  '''^\.github/workflows/ci-verify\.yml$''',
+]
