@@ -12,6 +12,7 @@ import (
 
 // Mount propagation modes, as dockerd spells them.
 const (
+	propagationPrivate  = "private"
 	propagationRPrivate = "rprivate"
 	propagationRSlave   = "rslave"
 )
@@ -124,7 +125,7 @@ func (c *bindPropagationCheck) implicit(rawSource string) (string, error) {
 		return "", nil
 	}
 	if c.podman {
-		return c.podmanDefault(rawSource), nil
+		return c.podmanDefault(rawSource, nil), nil
 	}
 	if !rprivate && !rslave {
 		return fmt.Sprintf("%s denied: bind mount source %q sets no propagation, which defaults to rprivate or rslave (see allowed_bind_propagation)", c.subject, rawSource), nil
@@ -143,13 +144,21 @@ func (c *bindPropagationCheck) implicit(rawSource string) (string, error) {
 	return "", nil
 }
 
-// podmanDefault checks a bind that names no propagation against Podman's
-// default, which is rprivate wherever the source is.
-func (c *bindPropagationCheck) podmanDefault(rawSource string) string {
-	if slices.Contains(c.policy.allowed, propagationRPrivate) {
+// podmanDefault checks a bind that names no propagation against the mode
+// Podman will pick for it. Podman's default is rprivate, except that a plain
+// non-recursive bind (the mount carries the `bind` option without `rbind`)
+// comes out private — Podman's processOptionsInternal sets recursiveBind=false
+// and the default propagation follows it. opts is the mount's option list
+// (nil for the Docker-compat path, where the recursive default always applies).
+func (c *bindPropagationCheck) podmanDefault(rawSource string, opts []string) string {
+	mode := propagationRPrivate
+	if slices.Contains(opts, "bind") && !slices.Contains(opts, "rbind") {
+		mode = propagationPrivate
+	}
+	if slices.Contains(c.policy.allowed, mode) {
 		return ""
 	}
-	return fmt.Sprintf("%s denied: bind mount source %q sets no propagation, which defaults to rprivate (see allowed_bind_propagation)", c.subject, rawSource)
+	return fmt.Sprintf("%s denied: bind mount source %q sets no propagation, which defaults to %s (see allowed_bind_propagation)", c.subject, rawSource, mode)
 }
 
 func (c *bindPropagationCheck) daemonRootDir() (string, error) {
@@ -268,7 +277,7 @@ func (p libpodContainerCreatePolicy) denyBindPropagationReason(ctx context.Conte
 			continue
 		}
 		if strings.EqualFold(mount.Type, "bind") || slices.Contains(mount.Options, "bind") || slices.Contains(mount.Options, "rbind") {
-			if reason := c.podmanDefault(mount.Source); reason != "" {
+			if reason := c.podmanDefault(mount.Source, mount.Options); reason != "" {
 				return reason
 			}
 		}

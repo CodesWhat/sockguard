@@ -71,7 +71,7 @@ func TestWithinDaemonRootMatchesDockerd(t *testing.T) {
 
 func inspectCompatCreate(t *testing.T, opts ContainerCreateOptions, body string) (string, error) {
 	t.Helper()
-	opts.AllowedBindMounts = []string{"/"}
+	opts.AllowedBindMounts = []string{"/var/lib/docker/deployments/app", "/srv/app", "/var", "/srv/a", "/srv/b", "/srv/c"}
 	return newContainerCreatePolicy(opts).inspect(nil, makeInspectRequest(t, body), "/containers/create")
 }
 
@@ -205,7 +205,7 @@ func TestBindPropagationFailsClosedWithoutTheRoot(t *testing.T) {
 			assertBindPropagationLookupFailure(t, err, "container create")
 		})
 		t.Run("service/"+name, func(t *testing.T) {
-			_, err := newServicePolicy(ServiceOptions{AllowedBindMounts: []string{"/"}, AllowedBindPropagation: []string{"rslave"}, DaemonRootDir: lookup}).inspect(nil, newServiceTestRequest(t, serviceMountsBody(`{"Type":"bind","Source":"/srv/app","Target":"/d"}`)), "/services/create")
+			_, err := newServicePolicy(ServiceOptions{AllowOfficial: true, AllowedBindMounts: []string{"/srv/app"}, AllowedBindPropagation: []string{"rslave"}, DaemonRootDir: lookup}).inspect(nil, newServiceTestRequest(t, serviceMountsBody(`{"Type":"bind","Source":"/srv/app","Target":"/d"}`)), "/services/create")
 			assertBindPropagationLookupFailure(t, err, "service")
 		})
 	}
@@ -234,7 +234,7 @@ func TestBindPropagationLookupFailureThroughMiddleware(t *testing.T) {
 	}
 	rules := []*CompiledRule{rule}
 	opts := Options{PolicyConfig: PolicyConfig{DenyResponseVerbosity: DenyResponseVerbosityVerbose, ContainerCreate: ContainerCreateOptions{
-		AllowedBindMounts:      []string{"/srv"},
+		AllowedBindMounts:      []string{"/srv/app"},
 		AllowedBindPropagation: []string{"rslave"},
 		DaemonRootDir:          (&rootLookup{err: errors.New("connection refused")}).fn,
 	}}}
@@ -281,7 +281,7 @@ func TestServiceBindPropagation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			lookup := &rootLookup{root: testDaemonRoot}
-			policy := newServicePolicy(ServiceOptions{AllowOfficial: true, AllowedBindMounts: []string{"/"}, AllowedBindPropagation: tt.allowed, DaemonRootDir: lookup.fn})
+			policy := newServicePolicy(ServiceOptions{AllowOfficial: true, AllowedBindMounts: []string{"/srv/app", inRoot}, AllowedBindPropagation: tt.allowed, DaemonRootDir: lookup.fn})
 			reason, err := policy.inspect(nil, newServiceTestRequest(t, serviceMountsBody(tt.mounts...)), "/services/create")
 			if err != nil {
 				t.Fatalf("inspect() error = %v", err)
@@ -314,6 +314,9 @@ func TestLibpodContainerCreateBindPropagation(t *testing.T) {
 		{name: "implicit rprivate", allowed: privateOnly, body: create(`,"mounts":[{"type":"bind","source":"/var/lib/containers/x","destination":"/d"}]`)},
 		{name: "implicit rprivate, rprivate unlisted", allowed: []string{"rslave"}, body: create(`,"mounts":[{"type":"bind","source":"/srv/app","destination":"/d"}]`), want: `libpod container create denied: bind mount source "/srv/app" sets no propagation, which defaults to rprivate (see allowed_bind_propagation)`},
 		{name: "bind option makes a bind", allowed: []string{"rslave"}, body: create(`,"mounts":[{"type":"none","source":"/srv/app","destination":"/d","options":["rbind"]}]`), want: `libpod container create denied: bind mount source "/srv/app" sets no propagation, which defaults to rprivate (see allowed_bind_propagation)`},
+		{name: "non-recursive bind defaults to private, rprivate listed", allowed: []string{"rprivate"}, body: create(`,"mounts":[{"type":"none","source":"/srv/app","destination":"/d","options":["bind"]}]`), want: `libpod container create denied: bind mount source "/srv/app" sets no propagation, which defaults to private (see allowed_bind_propagation)`},
+		{name: "non-recursive bind defaults to private, private listed", allowed: []string{"private"}, body: create(`,"mounts":[{"type":"none","source":"/srv/app","destination":"/d","options":["bind"]}]`)},
+		{name: "recursive rbind defaults to rprivate, private listed", allowed: []string{"private"}, body: create(`,"mounts":[{"type":"none","source":"/srv/app","destination":"/d","options":["rbind"]}]`), want: `libpod container create denied: bind mount source "/srv/app" sets no propagation, which defaults to rprivate (see allowed_bind_propagation)`},
 		{name: "tmpfs has no default to check", allowed: []string{"rslave"}, body: create(`,"mounts":[{"type":"tmpfs","source":"tmpfs","destination":"/t","options":["noexec"]}]`)},
 		{name: "named volume option", allowed: privateOnly, body: create(`,"volumes":[{"Name":"data","Dest":"/d","Options":["shared"]}]`), want: `libpod container create denied: volume "data" propagation "shared" is not allowed (see allowed_bind_propagation)`},
 		{name: "rootfs propagation listed", allowed: []string{"rslave"}, body: create(`,"rootfs_propagation":"rslave"`)},
@@ -322,7 +325,7 @@ func TestLibpodContainerCreateBindPropagation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			policy := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowedBindMounts: []string{"/"}, AllowedBindPropagation: tt.allowed})
+			policy := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowedBindMounts: []string{"/srv/app", "/var/lib/containers/x"}, AllowedBindPropagation: tt.allowed})
 			req := httptest.NewRequest(http.MethodPost, "/libpod/containers/create", bytes.NewBufferString(tt.body))
 			reason, err := policy.inspect(nil, req, "/libpod/containers/create")
 			if err != nil {
