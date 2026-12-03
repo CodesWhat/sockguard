@@ -107,13 +107,15 @@ func TestGeneralizeSuggestPath(t *testing.T) {
 		"/networks/" + strings.Repeat("a", 64): "/networks/*",
 		"/images/library:tag/json":             "/images/library:tag/json",
 		"/libpod/containers/abcdef012345/json": "/libpod/containers/*/json",
+		"/info":                                "/info",
+		"/containers/0123456789ab/logs":        "/containers/*/logs",
 	} {
 		got, ok := generalizeSuggestPath(in)
 		if !ok || got != want {
 			t.Errorf("%q = %q,%v want %q", in, got, ok, want)
 		}
 	}
-	for _, bad := range []string{"", "x", "/a/*", "/a/**", "/a/../b", "/a/./b", "/a b", "/a?x=1", "/a/", "/a%2fb", "/a\x00", "/[a]",
+	for _, bad := range []string{"", "x", "/a/*", "/a/**", "/a/../b", "/a/./b", "/a b", "/a?x=1", "/a/", "/", "/a//b", "/a%2fb", "/a\x00", "/[a]",
 		"/0123456789ab", "/aaaaaaaaaaaa/bbbbbbbbbbbb", "/aaaaaaaaaaaa/containers", "/containers/aaaaaaaaaaaa/bbbbbbbbbbbb"} {
 		if got, ok := generalizeSuggestPath(bad); ok {
 			t.Errorf("%q accepted as %q", bad, got)
