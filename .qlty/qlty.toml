@@ -167,7 +167,7 @@ set.ignored = true
 
 # app/compat pins github.com/docker/docker v28.5.2 on purpose, to prove the
 # redaction output decodes into the last pre-moby/moby/api client types. The
-# advisories (CVE-2026-33997, -34040, -41567, -41568, -42306) are daemon-side
+# advisories (CVE-2026-33997, -34040, -41567, -41568, -42306, -92542) are daemon-side
 # defects in dockerd. The module imports only api/types data structs in
 # _test.go files, no daemon or client code runs, and the module is not part of
 # the shipped binary's dependency graph.
@@ -178,6 +178,7 @@ match.rules = [
   "osv-scanner:CVE-2026-41567",
   "osv-scanner:CVE-2026-41568",
   "osv-scanner:CVE-2026-42306",
+  "osv-scanner:CVE-2026-92542",
 ]
 match.file_patterns = ["app/compat/go.mod"]
 set.ignored = true
