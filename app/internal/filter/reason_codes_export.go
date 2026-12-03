@@ -10,3 +10,17 @@ const (
 	ReasonCodeMatchedHoldRule     = reasonCodeMatchedHoldRule
 	ReasonCodeNoMatchingAllowRule = reasonCodeNoMatchingAllowRule
 )
+
+// The reason_code values of the operator-approval hold flow. They are exported
+// for the admin API and for tooling that reads the log.
+const (
+	ReasonCodeApprovalPending     = reasonCodeApprovalPending
+	ReasonCodeApprovalDenied      = reasonCodeApprovalDenied
+	ReasonCodeApprovalExpired     = reasonCodeApprovalExpired
+	ReasonCodeApprovalCancelled   = reasonCodeApprovalCancelled
+	ReasonCodeApprovalQueueFull   = reasonCodeApprovalQueueFull
+	ReasonCodeApprovalRateLimited = reasonCodeApprovalRateLimited
+	ReasonCodeApprovalNotHoldable = reasonCodeApprovalNotHoldable
+	ReasonCodeApprovalStale       = reasonCodeApprovalStale
+	ReasonCodeApprovedByOperator  = reasonCodeApprovedByOperator
+)

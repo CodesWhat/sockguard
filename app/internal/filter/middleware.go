@@ -157,6 +157,11 @@ type Options struct {
 	// recording sessions, by running ExecSessionRegistry.ModifyResponse on
 	// the upstream responses.
 	ExecSessions *ExecSessionRegistry
+	// Approvals, when non-nil, holds a request that matches a hold rule for an
+	// operator's decision instead of denying it outright. Nil leaves hold rules
+	// as the plain denies they compile to. It is global, shared by the default
+	// policy and every profile.
+	Approvals *ApprovalOptions
 }
 
 // Policy defines a named request policy profile that can override the global
@@ -310,6 +315,24 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 				reasonCode = reasonCodeReadExfiltrationAckRequired
 				reason = acknowledgmentReason
 				stampDecisionOnMeta(meta, action, ruleIndex, reasonCode, reason, normPath)
+			}
+
+			// A request a hold rule matched is asked about instead of denied
+			// when approvals are on and the rollout enforces. Warn and audit
+			// rollouts keep today's would_deny pass-through below.
+			if action == ActionDeny && !hardDeny && reasonCode == reasonCodeMatchedHoldRule &&
+				opts.Approvals != nil && opts.Approvals.Registry != nil && !meta.AllowsPassThrough() {
+				hold := holdRequest{
+					w: w, r: r, logger: logger, meta: meta,
+					a: opts.Approvals, allowReadExfil: opts.AllowReadExfiltration,
+					policy:   activePolicy,
+					normPath: normPath, scpRoutePath: scpRoutePath, encodedScp: encodedScp,
+					ruleIndex: ruleIndex,
+				}
+				if hold.run() {
+					next.ServeHTTP(w, r)
+				}
+				return
 			}
 
 			inspected := action == ActionAllow
