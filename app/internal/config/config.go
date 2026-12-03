@@ -1700,6 +1700,11 @@ type ClientHeaderCredentialConfig struct {
 	// Expires is an optional RFC 3339 time with an offset. Checked on every
 	// request, so an expiry takes effect without a reload.
 	Expires string `mapstructure:"expires"`
+
+	// expiresWrittenEmpty records that the YAML spelled expires: "". That is an
+	// error, unlike an omitted or null expires, which means no expiry. Set by
+	// the loader; never read from the document.
+	expiresWrittenEmpty bool
 }
 
 // Limits on header credentials, as sanity bounds.

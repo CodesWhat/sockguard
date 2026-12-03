@@ -1,10 +1,13 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/spf13/viper"
 )
 
 const expiryTestDigest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -214,5 +217,160 @@ func TestUnknownKeysBytesKeepsTimestampsAsWritten(t *testing.T) {
 	keys, err := UnknownKeysBytes(body)
 	if err != nil || len(keys) != 0 {
 		t.Fatalf("unknown keys = %v, %v, want none", keys, err)
+	}
+}
+
+// stockLoadBytesError is the error the plain, unmodified Viper decode gives a
+// document: the decode every config went through before header credentials, with
+// no pass over any key.
+func stockLoadBytesError(t *testing.T, body string) error {
+	t.Helper()
+	v := viper.New()
+	v.SetConfigType("yaml")
+	setLoadDefaults(v, Defaults())
+	if err := v.ReadConfig(strings.NewReader(body)); err != nil {
+		t.Fatal(err)
+	}
+	var cfg Config
+	return v.Unmarshal(&cfg)
+}
+
+// The expires pass must leave every other key on the stock decode. An unquoted
+// date under listen.tls.common_names is refused as it always was, not turned
+// into a timestamp string, and a strict mutation field keeps rejecting a date.
+func TestExpiryPassLeavesEveryOtherKeyOnTheStockDecode(t *testing.T) {
+	for name, body := range map[string]string{
+		"listen.tls.common_names": "listen:\n  tls:\n    common_names: [2027-04-15]\n",
+		"strict mutation field":   "mutations:\n  rules:\n    - id: 2027-04-15\n      inject_labels:\n        labels: {a: b}\n",
+		"a date beside a valid credential": `listen:
+  tls:
+    common_names: [2027-04-15]
+clients:
+  header_credential_profiles:
+    - profile: ci
+      credentials:
+        - id: team-a
+          sha256: ` + expiryTestDigest + `
+          expires: 2027-04-15T00:00:00Z
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := LoadBytes([]byte(body))
+			if err == nil {
+				t.Fatal("the document loaded, want the same refusal the stock decode gives")
+			}
+			if name == "listen.tls.common_names" {
+				if want := stockLoadBytesError(t, body); want == nil || err.Error() != want.Error() {
+					t.Fatalf("LoadBytes error = %v, want the stock decode's %v", err, want)
+				}
+			}
+			if !strings.Contains(err.Error(), "time.Time") {
+				t.Fatalf("error = %v, want the unconvertible time.Time refusal", err)
+			}
+		})
+	}
+}
+
+func TestExpiryPassLeavesDocumentsWithoutATimestampByteForByte(t *testing.T) {
+	for _, body := range []string{
+		strings.ReplaceAll(expiryYAMLShapes["plain"], "EXP", `"2027-04-15T00:00:00Z"`),
+		strings.ReplaceAll(expiryYAMLShapes["plain"], "EXP", "tomorrow"),
+		"listen:\n  tls:\n    common_names: [2027-04-15]\n",
+		"# only a comment\nlog:\n  level:   debug\n",
+	} {
+		got, err := sourceHeaderCredentialExpiry([]byte(body))
+		if err != nil || string(got) != body {
+			t.Fatalf("sourceHeaderCredentialExpiry(%q) = %q, %v, want the bytes untouched", body, got, err)
+		}
+	}
+}
+
+func TestMalformedExplicitTimestampIsRefusedNotRetagged(t *testing.T) {
+	for _, exp := range []string{"!!timestamp 2027-13-45", "!!timestamp tomorrow", "!!timestamp sgc1_team-a_" + expiryTestDigest} {
+		body := strings.ReplaceAll(expiryYAMLShapes["plain"], "EXP", exp)
+		if _, err := LoadBytes([]byte(body)); !errors.Is(err, errMalformedExpiryTimestamp) {
+			t.Fatalf("LoadBytes(%q) error = %v, want errMalformedExpiryTimestamp", exp, err)
+		} else if strings.Contains(err.Error(), expiryTestDigest) {
+			t.Fatalf("the error echoes the value: %v", err)
+		}
+		path := filepath.Join(t.TempDir(), "sockguard.yaml")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); !errors.Is(err, errMalformedExpiryTimestamp) {
+			t.Fatalf("Load(%q) error = %v, want errMalformedExpiryTimestamp", exp, err)
+		}
+		if _, err := UnknownKeysBytes([]byte(body)); !errors.Is(err, errMalformedExpiryTimestamp) {
+			t.Fatalf("UnknownKeysBytes(%q) error = %v, want errMalformedExpiryTimestamp", exp, err)
+		}
+	}
+
+	// A well-formed explicit timestamp is read as the text written.
+	body := strings.ReplaceAll(expiryYAMLShapes["plain"], "EXP", "!!timestamp 2027-04-15T00:00:00Z")
+	expires, expiresErr, loadErr := expiryProblems(t, func() (*Config, error) { return LoadBytes([]byte(body)) })
+	if loadErr != nil || expiresErr != nil || expires != "2027-04-15T00:00:00Z" {
+		t.Fatalf("expires = %q, %v, %v, want the text as written", expires, expiresErr, loadErr)
+	}
+}
+
+// A provenance decode failure has to stop the load. Answering it with the zero
+// provenance reads as "no allow_aliases written", which turns an explicit
+// allow_aliases: false back into true.
+func TestEndpointConfigProvenanceErrorsPropagate(t *testing.T) {
+	const bad = "clients:\n  profiles:\n    - name: a\n      request_body:\n        network:\n          endpoint_config:\n            allow_aliases: false\n    - name: b\n      request_body:\n        network:\n          endpoint_config: 5\n"
+	if _, err := explicitEndpointConfigBytes([]byte(bad)); err == nil {
+		t.Fatal("explicitEndpointConfigBytes returned no error for a document it could not decode")
+	}
+	if _, err := explicitEndpointConfigFile([]byte(bad)); err == nil {
+		t.Fatal("explicitEndpointConfigFile returned no error for a document it could not decode")
+	}
+	if _, err := explicitEndpointConfigBytes([]byte("clients: [unterminated\n")); err == nil {
+		t.Fatal("explicitEndpointConfigBytes returned no error for an unreadable document")
+	}
+	if cfg, err := LoadBytes([]byte(bad)); err == nil || cfg != nil {
+		t.Fatalf("LoadBytes = %v, %v, want an error and no config", cfg, err)
+	}
+}
+
+func TestExplicitlyEmptyExpiryIsRefusedWhileOmittedAndNullAreNot(t *testing.T) {
+	for shape, template := range expiryYAMLShapes {
+		for _, exp := range []string{`""`, `''`} {
+			body := []byte(strings.ReplaceAll(template, "EXP", exp))
+			t.Run(shape+"/"+exp, func(t *testing.T) {
+				expires, expiresErr, loadErr := expiryProblems(t, func() (*Config, error) { return LoadBytes(body) })
+				if loadErr != nil || expires != "" {
+					t.Fatalf("expires = %q, load error %v, want an empty value that loaded", expires, loadErr)
+				}
+				if expiresErr == nil || !strings.Contains(expiresErr.Error(), "must not be empty") {
+					t.Fatalf("expires: %s error = %v, want a must-not-be-empty refusal", exp, expiresErr)
+				}
+			})
+		}
+	}
+
+	for name, body := range map[string]string{
+		"omitted":   strings.ReplaceAll(expiryYAMLShapes["plain"], "          expires: EXP\n", ""),
+		"null":      strings.ReplaceAll(expiryYAMLShapes["plain"], "EXP", "null"),
+		"bare null": strings.ReplaceAll(expiryYAMLShapes["plain"], "EXP", ""),
+		"tilde":     strings.ReplaceAll(expiryYAMLShapes["plain"], "EXP", "~"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, expiresErr, loadErr := expiryProblems(t, func() (*Config, error) { return LoadBytes([]byte(body)) })
+			if loadErr != nil || expiresErr != nil {
+				t.Fatalf("expires %s: load error %v, expiry error %v, want none", name, loadErr, expiresErr)
+			}
+		})
+	}
+}
+
+func TestExplicitlyEmptyExpiryIsRefusedOnLoadFile(t *testing.T) {
+	body := strings.ReplaceAll(expiryYAMLShapes["plain"], "EXP", `""`)
+	path := filepath.Join(t.TempDir(), "sockguard.yaml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, expiresErr, loadErr := expiryProblems(t, func() (*Config, error) { return Load(path) })
+	if loadErr != nil || expiresErr == nil || !strings.Contains(expiresErr.Error(), "must not be empty") {
+		t.Fatalf("load error %v, expiry error %v, want a must-not-be-empty refusal", loadErr, expiresErr)
 	}
 }

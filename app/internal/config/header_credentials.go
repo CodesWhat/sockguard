@@ -128,7 +128,9 @@ func validateHeaderCredential(prefix string, cred ClientHeaderCredentialConfig, 
 			seenDigest[key] = prefix
 		}
 	}
-	if _, err := ParseHeaderCredentialExpiry(cred.Expires); err != nil {
+	if cred.expiresWrittenEmpty {
+		errs = append(errs, prefix+".expires must not be empty; omit it for a credential that never expires")
+	} else if _, err := ParseHeaderCredentialExpiry(cred.Expires); err != nil {
 		errs = append(errs, fmt.Sprintf("%s.expires %v", prefix, err))
 	}
 	return errs
