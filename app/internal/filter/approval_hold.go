@@ -58,6 +58,7 @@ const (
 	notHoldableTrailers            = "it carries trailers"
 	notHoldableTarget              = "its request target is too long"
 	notHoldableScope               = "its query or body is not read the way the hold rule needs"
+	notHoldableConnection          = "its Connection header names a header the proxy would strip"
 )
 
 // holdAnonymousProfile is the identity a request with no client profile holds
@@ -290,6 +291,12 @@ func (h *holdRequest) cheapRefusal() string {
 	// operator saw.
 	if len(h.r.Trailer) > 0 || h.r.Header.Get("Trailer") != "" {
 		return notHoldableTrailers
+	}
+	// ReverseProxy strips every header a Connection token names before it
+	// forwards. Only the standard hop-by-hop tokens are held, so what the
+	// fingerprint binds is what the daemon receives.
+	if !approvals.ConnectionHoldable(h.r.Header) {
+		return notHoldableConnection
 	}
 	if h.r.URL != nil && len(h.r.URL.EscapedPath())+len(h.r.URL.RawQuery) > maxHoldTargetBytes {
 		return notHoldableTarget

@@ -1175,6 +1175,12 @@ func TestApprovalHoldTrailersAndLongTargetsAreNotHoldable(t *testing.T) {
 			r.Header.Set("Trailer", "X-Sig")
 			return r
 		},
+		"connection names a header": func() *http.Request {
+			r := holdCreateRequest(holdAlpineBody)
+			r.Header.Set("X-Registry-Auth", "secret")
+			r.Header.Set("Connection", "X-Registry-Auth\u00a0")
+			return r
+		},
 		"long query": func() *http.Request {
 			r := holdCreateRequest(holdAlpineBody)
 			r.URL.RawQuery = "name=" + strings.Repeat("a", approvals.MaxRenderBytes+1)
