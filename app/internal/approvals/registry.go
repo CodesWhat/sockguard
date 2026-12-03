@@ -599,7 +599,6 @@ func (r *Registry) prepareDecision(id string, d Decision) (Entry, *entry, error)
 	}
 
 	next := e.Entry
-	next.Decided = now
 	next.Approver = d.Approver
 	next.Note = d.Note
 	if d.Approve {
@@ -644,6 +643,9 @@ func (r *Registry) commitDecision(id string, target *entry, next Entry, approve 
 		return Entry{}, ErrCancelled
 	}
 
+	// Decided is the moment the decision lands, not the moment it was prepared:
+	// Precommit can take a while.
+	next.Decided = now
 	e.Entry = next
 	r.leavePendingLocked(e)
 	if approve {

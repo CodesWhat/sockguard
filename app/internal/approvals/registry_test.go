@@ -346,6 +346,24 @@ func TestRegistryCapNeverEvictsPendingOrApproved(t *testing.T) {
 	}
 }
 
+func TestDecideStampsDecidedAtCommit(t *testing.T) {
+	r, clock, _ := newTestRegistry(t, nil)
+	e, _ := ask(t, r, "ci", "1")
+	prepared := clock.Now()
+
+	got, err := r.Decide(e.ID, Decision{
+		Approve:   true,
+		Seen:      e.RenderSHA256,
+		Precommit: func(Entry) error { clock.Advance(time.Minute); return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Decided.Equal(prepared) || !got.Decided.Equal(clock.Now()) {
+		t.Fatalf("Decided = %v, want the commit time %v, not prepare time %v", got.Decided, clock.Now(), prepared)
+	}
+}
+
 func TestDecideApprove(t *testing.T) {
 	r, clock, rec := newTestRegistry(t, nil)
 	e, fp := ask(t, r, "ci", "1")
