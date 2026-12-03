@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	mapstructure "github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
@@ -36,7 +35,7 @@ func Load(configPath string) (*Config, error) {
 // different file.
 func LoadWithData(configPath string) (*Config, []byte, error) {
 	var fileData []byte
-	v := viper.New()
+	v := newConfigViper()
 
 	// Full config precedence across the serve path is:
 	// 1. CLI flags (applied later in internal/cmd/serve.go via applyFlagOverrides)
@@ -61,9 +60,6 @@ func LoadWithData(configPath string) (*Config, []byte, error) {
 			if err := v.ReadConfig(bytes.NewReader(data)); err != nil {
 				return nil, nil, err
 			}
-			if err := checkHeaderCredentialExpiryScalars(data); err != nil {
-				return nil, nil, err
-			}
 		}
 	}
 
@@ -76,7 +72,7 @@ func LoadWithData(configPath string) (*Config, []byte, error) {
 	}
 
 	var cfg Config
-	if err := v.Unmarshal(&cfg, timestampsAsStrings); err != nil {
+	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, nil, err
 	}
 	if err := rejectEmptyEnvExecAllowedUsers(); err != nil {
@@ -460,7 +456,7 @@ func mapstructureTag(field reflect.StructField) (name string, squash bool) {
 // want to confirm the proxy's defaults still validate. Malformed YAML returns
 // an error.
 func LoadBytes(data []byte) (*Config, error) {
-	v := viper.New()
+	v := newConfigViper()
 	v.SetConfigType("yaml")
 
 	defaults := Defaults()
@@ -470,9 +466,6 @@ func LoadBytes(data []byte) (*Config, error) {
 		if err := v.ReadConfig(bytes.NewReader(data)); err != nil {
 			return nil, err
 		}
-		if err := checkHeaderCredentialExpiryScalars(data); err != nil {
-			return nil, err
-		}
 	}
 
 	if err := rejectRemovedUpstreamTLS(v); err != nil {
@@ -480,7 +473,7 @@ func LoadBytes(data []byte) (*Config, error) {
 	}
 
 	var cfg Config
-	if err := v.Unmarshal(&cfg, timestampsAsStrings); err != nil {
+	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, err
 	}
 
@@ -535,22 +528,4 @@ func rejectEmptyEnvExecAllowedUsers() error {
 		return fmt.Errorf("%s has an empty entry (trailing or doubled comma); the unset-User entry can only be written in YAML as [\"\"]", execAllowedUsersEnv)
 	}
 	return nil
-}
-
-// timestampsAsStrings lets a string field accept an unquoted YAML timestamp.
-// YAML parses `expires: 2027-04-15T00:00:00Z` as a timestamp, not a string, and
-// the decoder would otherwise refuse it. The value is formatted back to RFC 3339
-// with its fractional seconds, so the field validators see one spelling and a
-// sub-second instant is not silently rounded.
-func timestampsAsStrings(c *mapstructure.DecoderConfig) {
-	hook := c.DecodeHook
-	c.DecodeHook = func(from, to reflect.Value) (any, error) {
-		if from.Type() == reflect.TypeFor[time.Time]() && to.Kind() == reflect.String {
-			return from.Interface().(time.Time).Format(time.RFC3339Nano), nil
-		}
-		if hook == nil {
-			return from.Interface(), nil
-		}
-		return mapstructure.DecodeHookExec(hook, from, to)
-	}
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -9,17 +10,49 @@ import (
 )
 
 // ParseHeaderCredentialExpiry parses a credential's expires value: an RFC 3339
-// time with an offset. An empty value means the credential never expires and
-// returns the zero time.
+// time with an explicit offset (Z or +hh:mm / -hh:mm). An empty value means the
+// credential never expires and returns the zero time.
+//
+// Go's parser normalizes an out-of-range offset such as +00:60 or +24:00 instead
+// of refusing it, which would silently shift the expiry, so the offset is checked
+// here against RFC 3339's bounds (hours 00 to 23, minutes 00 to 59). The error
+// never repeats the value: a credential pasted into the field would otherwise be
+// copied into validation output, logs and issues.
 func ParseHeaderCredentialExpiry(raw string) (time.Time, error) {
 	if raw == "" {
 		return time.Time{}, nil
 	}
 	t, err := time.Parse(time.RFC3339, raw)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("must be an RFC 3339 time with an offset such as 2027-04-15T00:00:00Z, got %q", raw)
+	if err != nil || !validRFC3339Offset(raw) {
+		return time.Time{}, errors.New("must be an RFC 3339 time with an explicit offset such as \"2027-04-15T00:00:00Z\" (a bare date, a time without an offset or an offset outside -23:59 to +23:59 is not accepted)")
 	}
 	return t, nil
+}
+
+// validRFC3339Offset reports whether s, which time.Parse already accepted as
+// RFC 3339, ends in Z or in a numeric offset within +-23:59.
+func validRFC3339Offset(s string) bool {
+	if strings.HasSuffix(s, "Z") {
+		return true
+	}
+	if len(s) < len("+00:00") {
+		return false
+	}
+	off := s[len(s)-len("+00:00"):]
+	if (off[0] != '+' && off[0] != '-') || off[3] != ':' {
+		return false
+	}
+	hh, mm := off[1:3], off[4:6]
+	return isDigits(hh) && isDigits(mm) && hh <= "23" && mm <= "59"
+}
+
+func isDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // validateClientsHeaderCredentialProfiles checks clients.header_credential_profiles

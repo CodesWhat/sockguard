@@ -43,12 +43,8 @@ func UnknownKeysBytes(data []byte) ([]string, error) {
 	if len(data) == 0 {
 		return nil, nil
 	}
-	codec, err := viper.NewCodecRegistry().Decoder("yaml")
-	if err != nil {
-		return nil, err
-	}
 	raw := make(map[string]any)
-	if err := codec.Decode(data, raw); err != nil {
+	if err := (verbatimTimestampYAML{}).Decode(data, raw); err != nil {
 		return nil, err
 	}
 	// Viper's settings normalization drops nulls and empty maps. Retain their
@@ -63,7 +59,7 @@ func UnknownKeysBytes(data []byte) ([]string, error) {
 
 	var md mapstructure.Metadata
 	var cfg Config
-	if err := v.Unmarshal(&cfg, timestampsAsStrings, func(c *mapstructure.DecoderConfig) {
+	if err := v.Unmarshal(&cfg, func(c *mapstructure.DecoderConfig) {
 		c.Metadata = &md
 		hook := c.DecodeHook
 		c.DecodeHook = func(from, to reflect.Value) (any, error) {

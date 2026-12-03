@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,9 +28,9 @@ func TestRequiredListenerDoesNotAnswerOptionsStarItself(t *testing.T) {
 		"unset":    {"", true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			handlerHits := 0
+			var handlerHits atomic.Int32
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				handlerHits++
+				handlerHits.Add(1)
 				w.Header().Set("WWW-Authenticate", `Sockguard-Credential realm="sockguard"`)
 				w.WriteHeader(http.StatusUnauthorized)
 			})
@@ -59,13 +60,13 @@ func TestRequiredListenerDoesNotAnswerOptionsStarItself(t *testing.T) {
 			resp := string(raw)
 
 			if tc.wantSelfReply {
-				if !strings.HasPrefix(resp, "HTTP/1.1 200 ") || handlerHits != 0 {
-					t.Fatalf("optional listener: hits %d, response %q, want net/http's own 200", handlerHits, resp)
+				if !strings.HasPrefix(resp, "HTTP/1.1 200 ") || handlerHits.Load() != 0 {
+					t.Fatalf("optional listener: hits %d, response %q, want net/http's own 200", handlerHits.Load(), resp)
 				}
 				return
 			}
-			if handlerHits != 1 || !strings.HasPrefix(resp, "HTTP/1.1 401 ") {
-				t.Fatalf("required listener: hits %d, response %q, want the request to reach the chain and be refused", handlerHits, resp)
+			if handlerHits.Load() != 1 || !strings.HasPrefix(resp, "HTTP/1.1 401 ") {
+				t.Fatalf("required listener: hits %d, response %q, want the request to reach the chain and be refused", handlerHits.Load(), resp)
 			}
 		})
 	}
