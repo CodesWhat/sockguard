@@ -10,6 +10,7 @@ const routes = [
   "/compare/yorvogate",
   "/docs",
   "/docs/admin",
+  "/docs/approvals",
   "/docs/cis-docker-benchmark",
   "/docs/compliance-report",
   "/docs/configuration",

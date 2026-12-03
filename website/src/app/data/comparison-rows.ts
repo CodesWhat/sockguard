@@ -195,6 +195,16 @@ export const comparisonRows: ComparisonRow[] = [
     sockguard: "Yes (per-profile shadow + would_deny audit)",
   },
   {
+    feature: "Operator approval of held requests",
+    tecnativa: "No",
+    linuxserver: "No",
+    wollomatic: "No",
+    elevenNotes: "No",
+    cetusguard: "No",
+    yorvogate: "No (none documented at v0.4.0)",
+    sockguard: "Yes (next v3.2, opt-in: hold rules, digest-bound single-use approvals, CLI)",
+  },
+  {
     feature: "Signed policy bundles",
     tecnativa: "No",
     linuxserver: "No",
