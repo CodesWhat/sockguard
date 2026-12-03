@@ -234,6 +234,8 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [12,"Response codes","response-codes-1"],
   [12,"Response body","response-body-1"],
   [12,"Confirming a reload took effect","confirming-a-reload-took-effect"],
+  [12,"Approval endpoints","approval-endpoints"],
+  [12,"Audit records","audit-records"],
   [13,"",""],
   [13,"Per-profile owners (unreleased v3.2, experimental)","per-profile-owners-unreleased-v32-experimental"],
   [13,"Release availability","release-availability"],
