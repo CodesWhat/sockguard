@@ -183,7 +183,8 @@ export function GetStarted() {
       <p className="note">
         Set the socket group before starting. On Linux, run{" "}
         <code>export DOCKER_SOCK_GID=$(stat -Lc &apos;%g&apos; /var/run/docker.sock)</code>. On
-        macOS, use{" "}
+        macOS with Docker Desktop, enable “Allow the default Docker socket to be used” in Settings{" "}
+        &gt; Advanced, then run{" "}
         <code>export DOCKER_SOCK_GID=$(stat -Lf &apos;%g&apos; /var/run/docker.sock)</code>.
       </p>
       <noscript>
