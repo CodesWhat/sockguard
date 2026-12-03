@@ -389,7 +389,7 @@ func evaluateRequestPolicyQuery(rules []*CompiledRule, r *http.Request, q *reque
 		if routeRule := evaluateNormalizedQueryRule(rules, r.Method, routePath, q, b); routeRule != decodedRule {
 			return ActionDeny, -1, ReasonDivergentPathViews, routePath
 		}
-		return decodedRule.Action, decodedRule.Index, decodedRule.Reason, decodedPath
+		return decodedRule.Action, decodedRule.Index, decodedRule.Reason, routePath
 	}
 	action, index, reason := ruleVerdict(decodedRule)
 	if action != ActionAllow {

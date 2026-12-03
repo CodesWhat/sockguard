@@ -315,6 +315,27 @@ func TestEvaluateHoldDivergentPathViewsDeny(t *testing.T) {
 	}
 }
 
+// When both Podman path views reach the same hold rule, the path handed to
+// inspectors is the route path Podman dispatches, as on the both-allow branch.
+func TestEvaluateHoldBothViewsReturnRoutePath(t *testing.T) {
+	hold := mustCompileRule(t, Rule{Methods: []string{"POST"}, Pattern: "/libpod/images/scp/**", Action: ActionDeny, Hold: true, Index: 0})
+	req := httptest.NewRequest(http.MethodPost, "/libpod/images/scp/foreign%2Fsecret", nil)
+	norm, route, encoded := resolveNormalizedRoute(nil, req)
+	if !encoded {
+		t.Fatal("test request must take the encoded SCP path")
+	}
+	_, index, _, path := evaluateRequestPolicy([]*CompiledRule{hold}, req, norm, route, encoded)
+	if index != 0 {
+		t.Fatalf("index = %d, want the hold rule", index)
+	}
+	if path != route {
+		t.Fatalf("path = %q, want route path %q", path, route)
+	}
+	if path == NormalizePath(req.URL.Path) {
+		t.Fatalf("path = %q must differ from the decoded path", path)
+	}
+}
+
 // A hold rule's scope is read under allow-side semantics before an ask: the
 // body has to have been readable and a constrained query key has to appear once.
 func TestHoldScopeHolds(t *testing.T) {
