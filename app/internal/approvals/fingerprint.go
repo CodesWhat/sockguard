@@ -116,6 +116,48 @@ func (r *Registry) Fingerprint(b Binding) Fingerprint {
 	return fp
 }
 
+// standardHopByHop are the Connection tokens a request may carry and still be
+// held. Any other token names a header the proxy's ReverseProxy strips before
+// forwarding, so an approval could not say what the daemon actually receives.
+var standardHopByHop = map[string]struct{}{
+	"keep-alive":        {},
+	"close":             {},
+	"upgrade":           {},
+	"te":                {},
+	"trailers":          {},
+	"proxy-connection":  {},
+	"transfer-encoding": {},
+}
+
+// ConnectionHoldable reports whether the Connection header of h names only
+// the standard hop-by-hop tokens. Tokens are split on commas and trimmed with
+// the same ASCII-only trim ReverseProxy uses. A token with any non-ASCII byte,
+// or one outside the standard set, makes the request not holdable.
+func ConnectionHoldable(h http.Header) bool {
+	for name, values := range h {
+		if !strings.EqualFold(name, "Connection") {
+			continue
+		}
+		for _, v := range values {
+			for _, token := range strings.Split(v, ",") {
+				token = strings.Trim(token, " \t\r\n")
+				if token == "" {
+					continue
+				}
+				for i := 0; i < len(token); i++ {
+					if token[i] >= 0x80 {
+						return false
+					}
+				}
+				if _, ok := standardHopByHop[strings.ToLower(token)]; !ok {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
 // boundHeaders returns the headers an approval binds, keyed by lowercase name.
 // Names that differ only by case are merged in sorted order of their original
 // spelling so the result does not depend on map iteration order.
@@ -123,20 +165,6 @@ func boundHeaders(h http.Header) map[string][]string {
 	if len(h) == 0 {
 		return nil
 	}
-	skip := make(map[string]struct{})
-	for name, values := range h {
-		if !strings.EqualFold(name, "Connection") {
-			continue
-		}
-		for _, v := range values {
-			for _, token := range strings.Split(v, ",") {
-				if t := strings.ToLower(strings.TrimSpace(token)); t != "" {
-					skip[t] = struct{}{}
-				}
-			}
-		}
-	}
-
 	originals := make([]string, 0, len(h))
 	for name := range h {
 		originals = append(originals, name)
@@ -147,9 +175,6 @@ func boundHeaders(h http.Header) map[string][]string {
 	for _, name := range originals {
 		lower := strings.ToLower(name)
 		if _, ok := volatileHeaders[lower]; ok {
-			continue
-		}
-		if _, ok := skip[lower]; ok {
 			continue
 		}
 		out[lower] = append(out[lower], h[name]...)

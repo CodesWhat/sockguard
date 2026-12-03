@@ -142,9 +142,8 @@ func TestFingerprintIgnoresVolatileHeaders(t *testing.T) {
 			b.Header.Set("Transfer-Encoding", "chunked")
 			b.Header.Set("Proxy-Authorization", "Basic x")
 		}},
-		{"header named by Connection", func(b *Binding) {
-			b.Header.Set("Connection", "X-Hop, close")
-			b.Header.Set("X-Hop", "1")
+		{"standard Connection tokens", func(b *Binding) {
+			b.Header.Set("Connection", "keep-alive, close")
 		}},
 		{"lowercase spelling of a volatile name", func(b *Binding) { b.Header["x-request-id"] = []string{"zzz"} }},
 	}
@@ -171,6 +170,51 @@ func TestFingerprintBindsOtherHeadersCaseInsensitively(t *testing.T) {
 	b.Header["x-registry-auth"] = []string{"two"}
 	if r.Fingerprint(a).Digest == r.Fingerprint(b).Digest {
 		t.Fatal("a swapped X-Registry-Auth did not change the fingerprint")
+	}
+}
+
+func TestConnectionHoldable(t *testing.T) {
+	tests := []struct {
+		name  string
+		value []string
+		want  bool
+	}{
+		{"none", nil, true},
+		{"standard tokens", []string{"keep-alive, Close, Upgrade"}, true},
+		{"every standard token", []string{"keep-alive,close,upgrade,te,trailers,proxy-connection,transfer-encoding"}, true},
+		{"ascii padding", []string{" \tclose \t"}, true},
+		{"empty tokens", []string{",, ,"}, true},
+		{"custom header", []string{"X-Registry-Auth"}, false},
+		{"custom header on a second line", []string{"close", "X-Registry-Auth"}, false},
+		{"nbsp padding", []string{"X-Registry-Auth\u00a0"}, false},
+		{"nel padding", []string{"X-Registry-Auth\u0085"}, false},
+		{"ideographic space padding", []string{"X-Registry-Auth\u3000"}, false},
+		{"nbsp around a standard token", []string{"\u00a0close"}, false},
+		{"nel around a standard token", []string{"close\u0085"}, false},
+		{"ideographic space around a standard token", []string{"\u3000close"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := http.Header{}
+			for _, v := range tt.value {
+				h.Add("Connection", v)
+			}
+			if got := ConnectionHoldable(h); got != tt.want {
+				t.Fatalf("ConnectionHoldable(%q) = %v, want %v", tt.value, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFingerprintBindsHeaderNamedByUnholdableConnection(t *testing.T) {
+	r := newFingerprintRegistry(t)
+	a, b := baseBinding(), baseBinding()
+	a.Header.Set("Connection", "X-Registry-Auth\u00a0")
+	b.Header.Set("Connection", "X-Registry-Auth\u00a0")
+	a.Header.Set("X-Registry-Auth", "one")
+	b.Header.Set("X-Registry-Auth", "two")
+	if r.Fingerprint(a).Digest == r.Fingerprint(b).Digest {
+		t.Fatal("a header named by Connection was dropped from the fingerprint")
 	}
 }
 
