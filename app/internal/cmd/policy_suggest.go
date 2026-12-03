@@ -287,7 +287,7 @@ func generalizeSuggestPath(p string) (string, bool) {
 	segs := strings.Split(p[1:], "/")
 	prevGeneralized := false
 	for i, s := range segs {
-		if i == len(segs)-1 && s == "" && len(segs) > 1 {
+		if s == "" {
 			return "", false
 		}
 		for j := 0; j < len(s); j++ {
