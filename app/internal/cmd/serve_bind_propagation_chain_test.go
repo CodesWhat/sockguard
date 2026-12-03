@@ -135,9 +135,9 @@ func TestServeChainBindPropagation(t *testing.T) {
 					{Match: config.MatchConfig{Method: "*", Path: "/**"}, Action: "deny"},
 				}
 				body := &cfg.RequestBody
-				body.ContainerCreate.AllowedBindMounts = []string{"/srv", "/var/lib/docker"}
-				body.LibpodContainerCreate.AllowedBindMounts = []string{"/srv", "/var/lib/docker"}
-				body.Service.AllowedBindMounts = []string{"/srv", "/var/lib/docker"}
+				body.ContainerCreate.AllowedBindMounts = []string{"/srv/app", inRoot}
+				body.LibpodContainerCreate.AllowedBindMounts = []string{"/srv/app", inRoot}
+				body.Service.AllowedBindMounts = []string{"/srv/app", inRoot}
 				if tt.global != nil {
 					tt.global(body)
 				}
