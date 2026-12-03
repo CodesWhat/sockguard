@@ -3,6 +3,7 @@ package buildkitproxy
 import (
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -28,11 +29,14 @@ func TestBridgeStripsClientCredentialBeforeForwarding(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex
 			var seen []http.Header
+			var seenTrailers []http.Header
 			daemon := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				// Trailers are only complete once the body has been read to EOF.
 				mu.Lock()
 				seen = append(seen, r.Header.Clone())
+				seenTrailers = append(seenTrailers, r.Trailer.Clone())
 				mu.Unlock()
-				_, _ = io.Copy(io.Discard, r.Body)
 				w.WriteHeader(http.StatusOK)
 			})
 			tb := newTestBridge(t, EndpointGRPC, allowAllPolicy, DefaultLimits(), daemon)
@@ -54,6 +58,20 @@ func TestBridgeStripsClientCredentialBeforeForwarding(t *testing.T) {
 				_ = resp.Body.Close()
 			}
 
+			// A declared HTTP/2 request trailer carrying the credential, sent over
+			// the real h2 tunnel on a body
+			// that is a valid empty gRPC message so mediation lets it through.
+			for _, name := range []string{headercredential.HeaderName, "x-sockguard-credential"} {
+				req := newGRPCRequest(t, tc.path, "\x00\x00\x00\x00\x00")
+				req.Trailer = http.Header{name: {secret}, "X-Keep-Trailer": {"kept"}}
+				resp, err := tb.driver.RoundTrip(req)
+				if err != nil {
+					t.Fatalf("trailer %s: RoundTrip: %v", name, err)
+				}
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+			}
+
 			mu.Lock()
 			defer mu.Unlock()
 			if len(seen) == 0 {
@@ -64,6 +82,64 @@ func TestBridgeStripsClientCredentialBeforeForwarding(t *testing.T) {
 					if strings.EqualFold(k, headercredential.HeaderName) || strings.Contains(strings.Join(vs, ","), "ca11ab1e") {
 						t.Errorf("daemon received the client credential in header %q: %v", k, vs)
 					}
+				}
+			}
+			for _, tr := range seenTrailers {
+				for k, vs := range tr {
+					if strings.EqualFold(k, headercredential.HeaderName) || strings.Contains(strings.Join(vs, ","), "ca11ab1e") {
+						t.Errorf("daemon received the client credential in trailer %q: %v", k, vs)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestBridgeStripsClientCredentialTrailerAtStreamEntry hands handleStream a
+// stream whose request trailer map carries the credential, declared with a
+// value and undeclared with none, and checks the bridge drops it from the
+// inbound request itself. The forwarders build their own outgoing request, so
+// what the daemon sees cannot show whether the strip happened; the inbound map
+// is where a later clone or a future forwarder would pick the credential up.
+func TestBridgeStripsClientCredentialTrailerAtStreamEntry(t *testing.T) {
+	const secret = "sgc1_canary_" + "ca11ab1eca11ab1eca11ab1eca11ab1eca11ab1eca11ab1eca11ab1eca11ab1e"
+	for name, trailer := range map[string]http.Header{
+		"declared with a value":  {headercredential.HeaderName: {secret}, "X-Keep-Trailer": {"kept"}},
+		"declared lowercase":     {"x-sockguard-credential": {secret}, "X-Keep-Trailer": {"kept"}},
+		"declared, no value yet": {headercredential.HeaderName: nil, "X-Keep-Trailer": {"kept"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeClientLeg{resp: &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader("")),
+			}}
+			b := newUnitTestBridge(t, fake)
+			req := httptest.NewRequest(http.MethodPost, "/grpc.health.v1.Health/Check", nil)
+			req.Trailer = trailer
+			req.Header.Set(headercredential.HeaderName, secret)
+
+			b.handleStream(httptest.NewRecorder(), req)
+
+			if fake.gotReq == nil {
+				t.Fatal("the stream never reached the client leg, so the check is vacuous")
+			}
+			for k := range req.Trailer {
+				if strings.EqualFold(k, headercredential.HeaderName) {
+					t.Errorf("credential trailer %q survived on the inbound request", k)
+				}
+			}
+			if req.Trailer.Get("X-Keep-Trailer") != "kept" {
+				t.Errorf("an unrelated trailer was dropped: %v", req.Trailer)
+			}
+			for k := range fake.gotReq.Header {
+				if strings.EqualFold(k, headercredential.HeaderName) {
+					t.Errorf("credential header %q reached the client leg", k)
+				}
+			}
+			for k := range fake.gotReq.Trailer {
+				if strings.EqualFold(k, headercredential.HeaderName) {
+					t.Errorf("credential trailer %q reached the client leg", k)
 				}
 			}
 		})
