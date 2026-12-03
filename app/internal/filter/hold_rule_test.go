@@ -250,3 +250,105 @@ func TestMiddlewareDenyRuleKeepsItsReasonCodeNextToAHold(t *testing.T) {
 		t.Fatalf("ReasonCode = %q, want matched_deny_rule", meta.ReasonCode)
 	}
 }
+
+// A hold on one path view must not waive a separate deny on the other view of
+// the libpod image-SCP route. Views that evaluate differently are not holdable.
+func TestEvaluateHoldDivergentPathViewsDeny(t *testing.T) {
+	const target = "/libpod/images/scp/foreign%2Fsecret"
+	holdDecoded := mustCompileRule(t, Rule{Methods: []string{"POST"}, Pattern: "/libpod/images/scp/foreign/secret", Action: ActionDeny, Hold: true, Index: 0})
+	holdEncoded := mustCompileRule(t, Rule{Methods: []string{"POST"}, Pattern: "/libpod/images/scp/foreign%2Fsecret", Action: ActionDeny, Hold: true, Index: 2})
+	denyEncoded := mustCompileRule(t, Rule{Methods: []string{"POST"}, Pattern: "/libpod/images/scp/**", Action: ActionDeny, Reason: "encoded route denied", Index: 1})
+	allowAll := mustCompileRule(t, Rule{Methods: []string{"*"}, Pattern: "/**", Action: ActionAllow, Index: 3})
+
+	tests := []struct {
+		name       string
+		rules      []*CompiledRule
+		wantIndex  int
+		wantReason string
+		wantHold   bool
+	}{
+		{"hold on decoded, deny on route", []*CompiledRule{holdDecoded, denyEncoded}, -1, ReasonDivergentPathViews, false},
+		{"hold on decoded, allow on route", []*CompiledRule{holdDecoded, allowAll}, -1, ReasonDivergentPathViews, false},
+		{"allow on decoded, hold on route", []*CompiledRule{holdEncoded, allowAll}, -1, ReasonDivergentPathViews, false},
+		{"views agree on one hold", []*CompiledRule{mustCompileRule(t, Rule{Methods: []string{"POST"}, Pattern: "/libpod/images/scp/**", Action: ActionDeny, Hold: true, Index: 4}), allowAll}, 4, "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, target, nil)
+			norm, route, encoded := resolveNormalizedRoute(nil, req)
+			if !encoded {
+				t.Fatal("test request must take the encoded SCP path")
+			}
+			action, index, reason, _ := evaluateRequestPolicy(tt.rules, req, norm, route, encoded)
+			if action != ActionDeny {
+				t.Fatalf("action = %q, want deny", action)
+			}
+			if index != tt.wantIndex {
+				t.Fatalf("index = %d, want %d", index, tt.wantIndex)
+			}
+			if tt.wantReason != "" && reason != tt.wantReason {
+				t.Fatalf("reason = %q, want %q", reason, tt.wantReason)
+			}
+			var found *CompiledRule
+			for _, r := range tt.rules {
+				if r.Index == index {
+					found = r
+				}
+			}
+			if got := found != nil && found.Hold; got != tt.wantHold {
+				t.Fatalf("lands on a hold rule = %v, want %v", got, tt.wantHold)
+			}
+		})
+	}
+
+	// The middleware must not treat the divergent denial as a hold.
+	handler := MiddlewareWithOptions([]*CompiledRule{holdDecoded, denyEncoded}, testLogger(), Options{})(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("a divergent request must not forward")
+	}))
+	req := httptest.NewRequest(http.MethodPost, target, nil)
+	meta := &logging.RequestMeta{}
+	req = req.WithContext(logging.WithMeta(req.Context(), meta))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || meta.ReasonCode == "matched_hold_rule" {
+		t.Fatalf("status = %d reason code = %q, want a plain 403 that is not a hold", rec.Code, meta.ReasonCode)
+	}
+}
+
+// A hold rule's scope is read under allow-side semantics before an ask: the
+// body has to have been readable and a constrained query key has to appear once.
+func TestHoldScopeHolds(t *testing.T) {
+	tests := []struct {
+		name  string
+		rule  Rule
+		query string
+		body  string
+		want  bool
+	}{
+		{"unconstrained rule", Rule{Methods: []string{"POST"}, Pattern: "/x"}, "a=1&a=2", `garbage`, true},
+		{"query once", Rule{Methods: []string{"POST"}, Pattern: "/x", Query: map[string][]string{"signal": {"KILL"}}}, "signal=KILL", "", true},
+		{"query repeated matching value", Rule{Methods: []string{"POST"}, Pattern: "/x", Query: map[string][]string{"signal": {"KILL"}}}, "signal=KILL&signal=KILL", "", false},
+		{"query repeated with a second value", Rule{Methods: []string{"POST"}, Pattern: "/x", Query: map[string][]string{"signal": {"KILL"}}}, "signal=KILL&signal=HUP", "", false},
+		{"query repeated in another case", Rule{Methods: []string{"POST"}, Pattern: "/x", Query: map[string][]string{"signal": {"KILL"}}}, "signal=KILL&Signal=HUP", "", false},
+		{"query only in another case", Rule{Methods: []string{"POST"}, Pattern: "/x", Query: map[string][]string{"signal": {"KILL"}}}, "Signal=KILL", "", false},
+		{"query unparseable", Rule{Methods: []string{"POST"}, Pattern: "/x", Query: map[string][]string{"signal": {"KILL"}}}, "signal=%zz", "", false},
+		{"body readable", Rule{Methods: []string{"POST"}, Pattern: "/x", Body: map[string][]string{"Image": {"evil*"}}}, "", `{"Image":"evil:1"}`, true},
+		{"body unreadable", Rule{Methods: []string{"POST"}, Pattern: "/x", Body: map[string][]string{"Image": {"evil*"}}}, "", `not json`, false},
+		{"body empty", Rule{Methods: []string{"POST"}, Pattern: "/x", Body: map[string][]string{"Image": {"evil*"}}}, "", ``, false},
+		{"body ambiguous", Rule{Methods: []string{"POST"}, Pattern: "/x", Body: map[string][]string{"Image": {"evil*"}}}, "", `{"Image":"evil:1","image":"alpine"}`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.rule.Action = ActionDeny
+			tt.rule.Hold = true
+			cr := mustCompileRule(t, tt.rule)
+			if got := cr.HoldScopeHolds(tt.query, []byte(tt.body)); got != tt.want {
+				t.Fatalf("HoldScopeHolds = %v, want %v", got, tt.want)
+			}
+		})
+	}
+	plain := mustCompileRule(t, Rule{Methods: []string{"POST"}, Pattern: "/x", Action: ActionDeny})
+	if plain.HoldScopeHolds("", nil) {
+		t.Fatal("a rule that is not a hold never holds")
+	}
+}
