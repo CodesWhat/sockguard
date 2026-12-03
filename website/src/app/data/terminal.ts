@@ -1,13 +1,11 @@
-import { SITE_CONFIG } from "../../lib/site-config.ts";
-
 // Real output recorded from the sockguard binary (see provenance on the page).
 // Scenes replay in the "See it in action" terminal.
 export type TerminalEvent = { k: "cmd" | "out" | "note"; s: string; p?: string };
 export type TerminalScene = { id: string; title: string; events: TerminalEvent[] };
 export const TERMINAL = {
   product: "sockguard",
-  version: SITE_CONFIG.version,
-  commit: SITE_CONFIG.cliDemo.commit,
+  version: "2.4.2",
+  commit: "f3a332f",
   date: "2026-11-01",
   scenes: [
     {
@@ -136,7 +134,7 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: `  sockguard ${SITE_CONFIG.version}  (commit ${SITE_CONFIG.cliDemo.commit}, built ${SITE_CONFIG.cliDemo.built}, ${SITE_CONFIG.cliDemo.goVersion})`,
+          s: "  sockguard 2.4.2  (commit f3a332f, built 2026-11-01, go1.27.3)",
         },
         {
           k: "out",
@@ -160,7 +158,7 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: `{"time":"2026-11-01T22:10:01.290541-05:00","level":"INFO","msg":"sockguard started","version":"${SITE_CONFIG.version}","listeners":["discovery unix:/tmp/sg/sockguard.sock"],"upstream":"/tmp/dsw/run/docker.sock","rules":1,"log_level":"info","upstream_request_timeout":"60s"}`,
+          s: '{"time":"2026-11-01T22:10:01.290541-05:00","level":"INFO","msg":"sockguard started","version":"2.4.2","listeners":["discovery unix:/tmp/sg/sockguard.sock"],"upstream":"/tmp/dsw/run/docker.sock","rules":1,"log_level":"info","upstream_request_timeout":"60s"}',
         },
         {
           k: "out",

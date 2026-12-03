@@ -368,14 +368,16 @@ test("CLI demo keeps release-specific provenance explicitly illustrative", () =>
   });
 });
 
-test("terminal demo renders the site config version in its banner", () => {
-  const banner = TERMINAL.scenes
-    .flatMap((scene) => scene.events)
-    .find((event) => event.s.includes("sockguard ") && event.s.includes("(commit "));
-  assert.ok(banner, "terminal demo must include the version banner");
-  assert.ok(banner.s.includes(`sockguard ${SITE_CONFIG.version} `));
-  assert.ok(banner.s.includes(SITE_CONFIG.cliDemo.goVersion));
-  assert.equal(TERMINAL.version, SITE_CONFIG.version);
+test("recorded terminal preserves the audit capture's build metadata", () => {
+  assert.equal(TERMINAL.version, "2.4.2");
+  assert.equal(TERMINAL.commit, "f3a332f");
+  assert.equal(TERMINAL.date, "2026-11-01");
+
+  const audit = TERMINAL.scenes.find((scene) => scene.id === "audit");
+  const output = audit.events.filter((event) => event.k === "out").map((event) => event.s);
+  assert.ok(output.includes("  sockguard 2.4.2  (commit f3a332f, built 2026-11-01, go1.27.3)"));
+  const startup = output.find((line) => line.includes('"msg":"sockguard started"'));
+  assert.equal(JSON.parse(startup).version, TERMINAL.version);
 });
 
 test("faqItems data is valid", () => {
