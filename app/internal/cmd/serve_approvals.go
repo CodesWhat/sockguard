@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"sync/atomic"
@@ -70,7 +71,7 @@ func approvalObserver(logger *slog.Logger, reg *metrics.Registry, auditor *appro
 		if (ev.Type == approvals.EventApproved || ev.Type == approvals.EventDenied) && !ev.Entry.Decided.IsZero() {
 			reg.ObserveApprovalDecision(ev.Entry.Decided.Sub(ev.Entry.Created).Seconds())
 		}
-		var step string
+		var step, reason string
 		switch ev.Type {
 		case approvals.EventRequested:
 			step = logging.ApprovalStepRequested
@@ -80,11 +81,18 @@ func approvalObserver(logger *slog.Logger, reg *metrics.Registry, auditor *appro
 			step = logging.ApprovalStepCanceled
 		case approvals.EventConsumed:
 			step = logging.ApprovalStepConsumed
+		case approvals.EventStale:
+			// A grant whose forwarded bytes no longer match what was approved
+			// is revoked. The record says why, so the trail shows the
+			// approval did not get used.
+			step, reason = logging.ApprovalStepCanceled, logging.ApprovalReasonStaleDigest
 		default:
 			return
 		}
 		if auditor != nil && ev.Entry.ID != "" {
-			auditor.Record(admin.ApprovalAuditRecord(step, ev.Entry))
+			rec := admin.ApprovalAuditRecord(step, ev.Entry)
+			rec.Reason = reason
+			auditor.Record(rec)
 		}
 	}
 }
@@ -113,12 +121,22 @@ func (a *approvalAuditor) Enabled() bool {
 // Record queues one record, stamped with the active policy version. It never
 // blocks, and reports whether the audit writer accepted it.
 func (a *approvalAuditor) Record(rec logging.ApprovalAudit) bool {
-	if a == nil {
+	l := a.stamped(&rec)
+	if l == nil {
 		return false
+	}
+	return l.RecordApproval(rec)
+}
+
+// stamped returns the audit logger, or nil when there is none, and fills in
+// the active policy version on a record whose ask did not carry one.
+func (a *approvalAuditor) stamped(rec *logging.ApprovalAudit) *logging.AuditLogger {
+	if a == nil {
+		return nil
 	}
 	l := a.audit.Load()
 	if l == nil {
-		return false
+		return nil
 	}
 	if rec.PolicyVersion == 0 {
 		if v := a.versioner.Load(); v != nil {
@@ -127,7 +145,16 @@ func (a *approvalAuditor) Record(rec logging.ApprovalAudit) bool {
 			}
 		}
 	}
-	return l.RecordApproval(rec)
+	return l
+}
+
+// RecordAcked is Record that waits for the audit writer's acknowledgement.
+func (a *approvalAuditor) RecordAcked(ctx context.Context, rec logging.ApprovalAudit) error {
+	l := a.stamped(&rec)
+	if l == nil {
+		return logging.ErrApprovalAuditNotWritten
+	}
+	return l.RecordApprovalAcked(ctx, rec)
 }
 
 // adminChainExtras carries the process-scoped pieces the admin chain needs
@@ -151,8 +178,9 @@ func withAdminApprovals(registry *approvals.Registry, auditor *approvalAuditor) 
 // approvalFilterOptions builds the hold-flow options for one chain, or nil
 // when approvals are off. epoch is the policy epoch the chain is built for: 0
 // means the registry's active epoch, which is what startup and tests want. A
-// reload passes the epoch it reserved.
-func approvalFilterOptions(cfg *config.Config, runtime *serveRuntime, flavor upstreamflavor.Flavor, epoch uint64) *filter.ApprovalOptions {
+// reload passes the epoch it reserved. policyVersion is the generation the
+// chain is built for, stored on each ask for its audit records.
+func approvalFilterOptions(cfg *config.Config, runtime *serveRuntime, flavor upstreamflavor.Flavor, epoch uint64, policyVersion int64) *filter.ApprovalOptions {
 	if runtime == nil || runtime.approvals == nil || !cfg.Approvals.Enabled {
 		return nil
 	}
@@ -163,11 +191,12 @@ func approvalFilterOptions(cfg *config.Config, runtime *serveRuntime, flavor ups
 	grantTTL, _ := cfg.Approvals.ParsedGrantTTL()
 	podman := flavor == upstreamflavor.Podman
 	return &filter.ApprovalOptions{
-		Registry:     runtime.approvals,
-		Epoch:        epoch,
-		Wait:         wait,
-		GrantTTL:     grantTTL,
-		MaxBodyBytes: cfg.Approvals.MaxBodyBytes,
+		Registry:      runtime.approvals,
+		Epoch:         epoch,
+		Wait:          wait,
+		GrantTTL:      grantTTL,
+		MaxBodyBytes:  cfg.Approvals.MaxBodyBytes,
+		PolicyVersion: policyVersion,
 		Principal: func(r *http.Request) (string, error) {
 			return clientacl.RequestPrincipalWithoutPID(r)
 		},

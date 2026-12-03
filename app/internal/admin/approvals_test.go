@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -38,6 +39,13 @@ func (a *recordingAuditor) Record(rec logging.ApprovalAudit) bool {
 	}
 	a.records = append(a.records, rec)
 	return true
+}
+
+func (a *recordingAuditor) RecordAcked(_ context.Context, rec logging.ApprovalAudit) error {
+	if !a.Record(rec) {
+		return logging.ErrApprovalAuditNotWritten
+	}
+	return nil
 }
 
 func (a *recordingAuditor) steps() []string {
@@ -481,6 +489,9 @@ type loggerAuditor struct{ l *logging.AuditLogger }
 
 func (a loggerAuditor) Enabled() bool                       { return true }
 func (a loggerAuditor) Record(r logging.ApprovalAudit) bool { return a.l.RecordApproval(r) }
+func (a loggerAuditor) RecordAcked(ctx context.Context, r logging.ApprovalAudit) error {
+	return a.l.RecordApprovalAcked(ctx, r)
+}
 
 type blockedWriter struct{ release chan struct{} }
 
@@ -536,5 +547,74 @@ func TestApprovalAuditRecordNamesTheEnvelopeNotTheLeaves(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(rec.Flags, ","), "alpine") {
 		t.Fatalf("record carries content: %+v", rec)
+	}
+}
+
+func (f *approvalsFixture) withLogger(l *logging.AuditLogger) {
+	f.handler = NewApprovalsInterceptor(ApprovalsOptions{
+		Registry: f.reg,
+		Audit:    loggerAuditor{l: l},
+		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})(http.NotFoundHandler())
+}
+
+// The writer has room in its queue but never finishes. An approval that only
+// needed the record queued would commit here. It has to wait for the writer.
+func TestApprovalsApproveWaitsForTheWriterNotTheQueue(t *testing.T) {
+	prev := approvalAuditAckTimeout
+	approvalAuditAckTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { approvalAuditAckTimeout = prev })
+
+	release := make(chan struct{})
+	logger := logging.NewAuditLogger(blockedWriter{release: release})
+	t.Cleanup(func() {
+		close(release)
+		_ = logger.Close()
+	})
+	f := newApprovalsFixture(t)
+	f.withLogger(logger)
+	e := f.ask(t)
+
+	rec := f.do(http.MethodPost, "/admin/approvals/"+e.ID, decision("approve", e.RenderSHA256))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("approve with a stuck audit writer = %d %s, want 503", rec.Code, rec.Body.String())
+	}
+	if got, _ := f.reg.Get(e.ID); got.State != approvals.StatePending {
+		t.Fatalf("state = %s, want the ask still pending", got.State)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestApprovalsApproveFailsClosedWhenTheSinkWriteFails(t *testing.T) {
+	logger := logging.NewAuditLogger(failingWriter{})
+	t.Cleanup(func() { _ = logger.Close() })
+	f := newApprovalsFixture(t)
+	f.withLogger(logger)
+	e := f.ask(t)
+
+	if rec := f.do(http.MethodPost, "/admin/approvals/"+e.ID, decision("approve", e.RenderSHA256)); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("approve with a failing sink = %d %s, want 503", rec.Code, rec.Body.String())
+	}
+	if got, _ := f.reg.Get(e.ID); got.State != approvals.StatePending {
+		t.Fatalf("state = %s, want the ask still pending", got.State)
+	}
+}
+
+func TestApprovalAuditRecordCarriesThePolicyVersionOfTheAsk(t *testing.T) {
+	f := newApprovalsFixture(t)
+	e, _, err := f.reg.Insert(approvals.NewAsk{
+		Fingerprint: approvals.Fingerprint{Epoch: f.reg.Epoch(), Digest: approvals.Digest{9}},
+		Profile:     "ci",
+		Render:      []byte("x"),
+		Info:        approvals.Info{Method: "POST", Path: "/containers/create", Rule: 1, PolicyVersion: 7},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ApprovalAuditRecord("requested", e).PolicyVersion; got != 7 {
+		t.Fatalf("PolicyVersion = %d, want 7", got)
 	}
 }

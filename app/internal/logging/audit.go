@@ -176,6 +176,11 @@ type auditEvent struct {
 	// one step in the life of a held request. It never carries a leaf value
 	// of the request.
 	Approval *auditApprovalRecord `json:"approval,omitempty"`
+
+	// ack, when set, receives the outcome of writing this event: nil once the
+	// sink took the whole record. It is buffered so the writer never blocks on
+	// a caller that stopped waiting.
+	ack chan<- error
 }
 
 type auditOwnershipContext struct {
@@ -441,7 +446,7 @@ func (l *AuditLogger) run() {
 	for {
 		select {
 		case event := <-l.events:
-			l.write(event)
+			l.writeAndAck(event)
 		case <-l.done:
 			l.drain()
 			return
@@ -454,13 +459,13 @@ func (l *AuditLogger) run() {
 // poison later ones (json.Encoder retains its first write error forever), and
 // a failure is counted and reported instead of discarded. Only the run/drain
 // goroutine calls this, so scratch needs no lock.
-func (l *AuditLogger) write(event auditEvent) {
+func (l *AuditLogger) write(event auditEvent) error {
 	l.scratch.Reset()
 	enc := json.NewEncoder(&l.scratch)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(event); err != nil {
 		l.recordLoss(fmt.Errorf("encode: %w", err))
-		return
+		return err
 	}
 	record := l.scratch.Bytes()
 	if l.partial {
@@ -472,12 +477,22 @@ func (l *AuditLogger) write(event auditEvent) {
 	}
 	if err == nil {
 		l.partial = false
-		return
+		return nil
 	}
 	if n > 0 && n < len(record) {
 		l.partial = true
 	}
 	l.recordLoss(err)
+	return err
+}
+
+// writeAndAck writes one event and reports the outcome to a caller waiting on
+// it.
+func (l *AuditLogger) writeAndAck(event auditEvent) {
+	err := l.write(event)
+	if event.ack != nil {
+		event.ack <- err
+	}
 }
 
 func (l *AuditLogger) recordLoss(err error) {
@@ -499,7 +514,7 @@ func (l *AuditLogger) drain() {
 	for {
 		select {
 		case event := <-l.events:
-			l.write(event)
+			l.writeAndAck(event)
 		default:
 			return
 		}

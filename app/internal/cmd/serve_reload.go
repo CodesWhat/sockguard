@@ -338,6 +338,15 @@ func (c *reloadCoordinator) reload() {
 	// swap: the new chain asks under the new epoch, and activating it cancels
 	// every ask and approval the old chain made.
 	approvalEpoch := approvalReloadEpoch(c.runtime)
+	// The new chain is built before its generation is published, and reloads
+	// are serialized, so the generation it will get is the next one.
+	var nextPolicyVersion int64
+	if c.versioner != nil {
+		nextPolicyVersion = 1
+		if snap := c.versioner.Snapshot(); snap != nil {
+			nextPolicyVersion = snap.Version + 1
+		}
+	}
 	newHandler, newTeardown, newLimiterStateActive := buildServeHandlerChainWithRuntime(serveHandlerBuild{
 		Cfg:           newCfg,
 		Logger:        c.logger,
@@ -347,6 +356,7 @@ func (c *reloadCoordinator) reload() {
 		Runtime:       c.runtime,
 		Versioner:     c.versioner,
 		ApprovalEpoch: approvalEpoch,
+		PolicyVersion: nextPolicyVersion,
 	})
 
 	// Build the dedicated admin chain from the same validated candidate before

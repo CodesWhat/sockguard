@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
 	"github.com/codeswhat/sockguard/v3/app/internal/inbound"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/metrics"
 )
 
 type approvalsAdminEnv struct {
@@ -337,5 +339,142 @@ func TestWarnIfApprovalsWithoutAudit(t *testing.T) {
 				t.Fatalf("warned = %v, want %v (%s)", got, tc.wantWarning, buf.String())
 			}
 		})
+	}
+}
+
+// An ask is stamped with the generation of the chain that made it, so its
+// audit records name that policy even after a reload moved the active one.
+func TestApprovalAuditNamesThePolicyVersionOfTheOriginatingChain(t *testing.T) {
+	env := newApprovalsAdminEnv(t)
+	old := env.main
+	env.versioner.Update(admin.PolicySnapshot{Rules: 3}) // active generation is now 2
+
+	var teardown func()
+	env.main, teardown, _ = buildServeHandlerChainWithRuntime(serveHandlerBuild{
+		Cfg: &env.cfg, Logger: newDiscardLogger(), Rules: approvalsTestRules(t), Deps: newServeTestDeps(),
+		Runtime: env.runtime, Versioner: env.versioner, PolicyVersion: 5,
+	})
+	t.Cleanup(teardown)
+	_ = old
+	status, id := env.hold(t)
+	if status != http.StatusForbidden || id == "" {
+		t.Fatalf("hold = %d id %q", status, id)
+	}
+	found := false
+	for _, ev := range env.approvalAuditRecords(t) {
+		if ev["approval_id"] != id {
+			continue
+		}
+		found = true
+		if got := ev["approval"].(map[string]any)["policy_version"]; got != float64(5) {
+			t.Errorf("policy_version = %v, want 5", got)
+		}
+	}
+	if !found {
+		t.Fatal("no audit record for the ask")
+	}
+}
+
+// A grant whose forwarded bytes changed is revoked and the trail says why.
+func TestApprovalObserverAuditsAStaleGrantAsCanceled(t *testing.T) {
+	var buf bytes.Buffer
+	l := logging.NewAuditLogger(&buf)
+	auditor := &approvalAuditor{}
+	auditor.bind(l, admin.NewPolicyVersioner())
+	observe := approvalObserver(newDiscardLogger(), metrics.NewRegistry(), auditor)
+	observe(approvals.Event{Type: approvals.EventStale, Profile: "ci", Entry: approvals.Entry{ID: "abc", Profile: "ci", Info: approvals.Info{PolicyVersion: 4}}})
+	_ = l.Close()
+
+	var ev map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &ev); err != nil {
+		t.Fatalf("decode %q: %v", buf.String(), err)
+	}
+	ap, _ := ev["approval"].(map[string]any)
+	if ev["approval_id"] != "abc" || ap["step"] != "canceled" || ap["reason"] != "stale_digest" || ap["policy_version"] != float64(4) {
+		t.Fatalf("event = %v", ev)
+	}
+}
+
+func approvalAdminSocketConfig(socket string) *config.Config {
+	cfg := &config.Config{}
+	cfg.Approvals.Enabled = true
+	cfg.Admin.Listen.Socket = socket
+	cfg.Admin.Listen.SocketMode = config.HardenedListenSocketMode
+	return cfg
+}
+
+func TestApprovalAdminSocketRefusesAbstractAddress(t *testing.T) {
+	for _, socket := range []string{"@sockguard-admin", "\x00sockguard-admin"} {
+		if _, err := newServeTestDeps().createAdminListenerImpl(approvalAdminSocketConfig(socket)); err == nil || !strings.Contains(err.Error(), "abstract") {
+			t.Fatalf("socket %q err = %v, want an abstract-socket refusal", socket, err)
+		}
+	}
+}
+
+func TestApprovalAdminSocketBindsOwnedAndPrivate(t *testing.T) {
+	socket := shortSocketPath(t, "approvals-admin-ok")
+	ln, err := newServeTestDeps().createAdminListenerImpl(approvalAdminSocketConfig(socket))
+	if err != nil {
+		t.Fatalf("createAdminListenerImpl: %v", err)
+	}
+	defer ln.Close()
+	info, err := os.Lstat(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("admin socket mode = %04o, want owner only", info.Mode().Perm())
+	}
+}
+
+// The bound socket is checked after the fact: wider than configured, owned by
+// someone else, or not a socket at all, and the listener is refused.
+func TestVerifyApprovalAdminSocket(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "sg-vfy-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "a.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	check := func(mode os.FileMode, want os.FileMode, uid *int) error {
+		if err := os.Chmod(sock, mode); err != nil {
+			t.Fatal(err)
+		}
+		info, statErr := os.Lstat(sock)
+		return verifyApprovalAdminSocket(sock, info, statErr, want, uid, nil)
+	}
+	if err := check(0o600, 0o600, nil); err != nil {
+		t.Fatalf("0600 under 0600 = %v", err)
+	}
+	if err := check(0o660, 0o600, nil); err == nil {
+		t.Fatal("0660 under a 0600 config was accepted")
+	}
+	if err := check(0o666, 0o660, nil); err == nil {
+		t.Fatal("a world-writable socket was accepted")
+	}
+	if err := check(0o640, 0o660, nil); err != nil {
+		t.Fatalf("0640 under 0660 = %v", err)
+	}
+	other := os.Geteuid() + 1
+	if err := check(0o600, 0o600, &other); err == nil || !strings.Contains(err.Error(), "owned by uid") {
+		t.Fatalf("wrong owner err = %v", err)
+	}
+
+	regular := filepath.Join(dir, "plain")
+	if err := os.WriteFile(regular, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, statErr := os.Lstat(regular)
+	if err := verifyApprovalAdminSocket(regular, info, statErr, 0o600, nil, nil); err == nil {
+		t.Fatal("a regular file was accepted as the admin socket")
+	}
+	if err := verifyApprovalAdminSocket(sock, nil, os.ErrNotExist, 0o600, nil, nil); err == nil {
+		t.Fatal("an unverifiable socket was accepted")
 	}
 }

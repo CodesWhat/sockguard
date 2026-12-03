@@ -108,6 +108,9 @@ type ApprovalOptions struct {
 	IsStreaming func(http.ResponseWriter, *http.Request) bool
 	// UpstreamIndex is the pinned upstream endpoint's index.
 	UpstreamIndex func(*http.Request) int
+	// PolicyVersion is the policy generation this chain was built for. It is
+	// stored on each ask so the audit records of its life name it.
+	PolicyVersion int64
 	// Gates names the checks that still run after an approval and have not
 	// run yet when the operator is asked, such as ownership.
 	Gates []string
@@ -456,13 +459,16 @@ func (h *holdRequest) ask(fp approvals.Fingerprint, out approvals.Digest, princi
 		Profile:     h.profile,
 		Render:      rendering.Text,
 		Info: approvals.Info{
-			Listener:  h.listenerName(),
-			Principal: principal,
-			RequestID: boundedID(h.r.Header.Get("X-Request-Id")),
-			Method:    h.r.Method,
-			Path:      h.normPath,
-			Rule:      h.ruleIndex + 1,
-			Flags:     flagCodes(rendering.Flags),
+			// The entry outlives the request, so each string is copied out of
+			// the request's buffers instead of pinning them.
+			Listener:      strings.Clone(h.listenerName()),
+			Principal:     strings.Clone(principal),
+			RequestID:     strings.Clone(boundedID(h.r.Header.Get("X-Request-Id"))),
+			Method:        strings.Clone(h.r.Method),
+			Path:          strings.Clone(h.normPath),
+			Rule:          h.ruleIndex + 1,
+			PolicyVersion: h.a.PolicyVersion,
+			Flags:         flagCodes(rendering.Flags),
 		},
 	})
 	if err == nil {

@@ -1259,6 +1259,7 @@ func TestApprovalHoldLateApprovalIsLeftForTheRetry(t *testing.T) {
 // the body.
 func TestApprovalHoldAskKeepsAuditEnvelope(t *testing.T) {
 	h := newHoldHarness(t, holdHarnessConfig{wait: 0})
+	h.opts.PolicyVersion = 9
 	h.principal.Store("uid:1000")
 	req := holdCreateRequest(`{"Image":"alpine:3.21","Env":["SECRET_X=hunter2"]}`)
 	req.Header.Set("X-Request-Id", "req-abc")
@@ -1272,7 +1273,7 @@ func TestApprovalHoldAskKeepsAuditEnvelope(t *testing.T) {
 	}
 	info := e.Info
 	if info.Method != http.MethodPost || info.Path != "/containers/create" || info.RequestID != "req-abc" ||
-		info.Principal != "uid:1000" || info.Rule < 1 {
+		info.Principal != "uid:1000" || info.Rule < 1 || info.PolicyVersion != 9 {
 		t.Fatalf("info = %+v", info)
 	}
 	if strings.Contains(strings.Join(info.Flags, ","), "hunter2") {

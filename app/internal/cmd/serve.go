@@ -605,6 +605,25 @@ type serveHandlerBuild struct {
 	// means the registry's active epoch (startup, tests); a reload passes the
 	// epoch it reserved and activates it after the swap.
 	ApprovalEpoch uint64
+	// PolicyVersion is the policy generation the chain is built for. Zero
+	// means the versioner's current generation, which is the one startup has
+	// already published. A reload passes the generation it is about to
+	// publish, because it builds before it publishes.
+	PolicyVersion int64
+}
+
+// approvalPolicyVersion is the generation an approval ask made by this chain is
+// stamped with.
+func (b serveHandlerBuild) approvalPolicyVersion() int64 {
+	if b.PolicyVersion != 0 {
+		return b.PolicyVersion
+	}
+	if b.Versioner != nil {
+		if snap := b.Versioner.Snapshot(); snap != nil {
+			return snap.Version
+		}
+	}
+	return 0
 }
 
 // buildServeHandlerChainWithRuntime is the production / reload entry point:
@@ -1023,7 +1042,7 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 		namedServeHandlerLayer("withResourceLimitGuard", withResourceLimitGuard(cfg, resolver, logger, clientProfiles)),
 		namedServeHandlerLayer("withOwnership", withOwnership(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime), runtime.ownerNameLocks)),
 		namedServeHandlerLayer("withVisibility", withVisibility(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime))),
-		namedServeHandlerLayer("withFilter", withFilterRuntime(cfg, resolver, logger, rules, clientProfiles, runtimeUpstreamFlavor(runtime), runtimeCgroupV1Func(runtime), runtimeUpstreamCapabilities(runtime).ProbedDocker, runtime.execSessions, approvalFilterOptions(cfg, runtime, runtimeUpstreamFlavor(runtime), b.ApprovalEpoch))),
+		namedServeHandlerLayer("withFilter", withFilterRuntime(cfg, resolver, logger, rules, clientProfiles, runtimeUpstreamFlavor(runtime), runtimeCgroupV1Func(runtime), runtimeUpstreamCapabilities(runtime).ProbedDocker, runtime.execSessions, approvalFilterOptions(cfg, runtime, runtimeUpstreamFlavor(runtime), b.ApprovalEpoch, b.approvalPolicyVersion()))),
 		// withFormBodyGuard is appended right AFTER withFilter so it executes
 		// immediately BEFORE it. Every layer above reads request parameters
 		// from the URL query, and both engines also read them from a form

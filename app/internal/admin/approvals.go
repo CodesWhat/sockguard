@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -36,6 +37,11 @@ const (
 	maxApproverLabelBytes = 200
 )
 
+// approvalAuditAckTimeout bounds how long an approval waits for the audit
+// writer. A sink that is slower than this fails the approval closed. It is a
+// variable so a test can shorten it.
+var approvalAuditAckTimeout = 5 * time.Second
+
 // errAuditNotAccepted is returned from the pre-commit hook of an approval when
 // the audit sink would not take the record, so the ask stays pending.
 var errAuditNotAccepted = errors.New("audit log did not accept the approval record")
@@ -48,6 +54,10 @@ type ApprovalAuditor interface {
 	// Record queues one record and reports whether it was accepted. It must
 	// not block.
 	Record(logging.ApprovalAudit) bool
+	// RecordAcked writes one record and returns only once the audit writer has
+	// handed it to the sink, or an error when it did not. An approval waits on
+	// this, so it cannot commit unless its record is on its way to disk.
+	RecordAcked(context.Context, logging.ApprovalAudit) error
 }
 
 // ApprovalsOptions configures NewApprovalsInterceptor.
@@ -72,6 +82,7 @@ func ApprovalAuditRecord(step string, e approvals.Entry) logging.ApprovalAudit {
 		Method:             e.Info.Method,
 		Path:               e.Info.Path,
 		Rule:               e.Info.Rule,
+		PolicyVersion:      e.Info.PolicyVersion,
 		Principal:          e.Info.Principal,
 		OriginRequestID:    e.Info.RequestID,
 		Flags:              e.Info.Flags,
@@ -364,8 +375,21 @@ func (h *approvalsHandler) decide(w http.ResponseWriter, r *http.Request, id str
 			if !auditOn {
 				return nil
 			}
-			accepted := sink.Record(h.decisionRecord(r, step, e, who, req))
-			if approve && !accepted {
+			rec := h.decisionRecord(r, step, e, who, req)
+			if !approve {
+				// A denial changes nothing for the client, so its record is
+				// best effort.
+				sink.Record(rec)
+				return nil
+			}
+			// An approval is the one transition that lets a request through,
+			// so it waits for the writer, not just the queue. This runs with
+			// the registry's lock released, and the registry rechecks the ask
+			// and the epoch before it commits.
+			ctx, cancel := context.WithTimeout(r.Context(), approvalAuditAckTimeout)
+			defer cancel()
+			if err := sink.RecordAcked(ctx, rec); err != nil {
+				h.logger.WarnContext(r.Context(), "approval audit record not written", "approval_id", id, "error", err)
 				return errAuditNotAccepted
 			}
 			return nil

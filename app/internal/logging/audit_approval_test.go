@@ -2,8 +2,12 @@ package logging
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"testing"
+	"time"
 )
 
 func TestRecordApprovalWritesAnApprovalEvent(t *testing.T) {
@@ -65,5 +69,84 @@ func TestRecordApprovalReportsRefusal(t *testing.T) {
 	_ = closed.Close()
 	if closed.RecordApproval(ApprovalAudit{Step: "requested"}) {
 		t.Fatal("a closed logger accepted a record")
+	}
+}
+
+// writeProbe reports each write it takes, so a test can tell whether an acked
+// record returned before or after the sink had it.
+type writeProbe struct {
+	wrote chan struct{}
+	err   error
+	gate  chan struct{}
+}
+
+func (w *writeProbe) Write(p []byte) (int, error) {
+	if w.gate != nil {
+		<-w.gate
+	}
+	if w.err != nil {
+		return 0, w.err
+	}
+	close(w.wrote)
+	return len(p), nil
+}
+
+func TestRecordApprovalAckedReturnsAfterTheSinkTookTheRecord(t *testing.T) {
+	w := &writeProbe{wrote: make(chan struct{})}
+	l := NewAuditLogger(w)
+	t.Cleanup(func() { _ = l.Close() })
+	if err := l.RecordApprovalAcked(context.Background(), ApprovalAudit{Step: ApprovalStepApproved, ApprovalID: "a"}); err != nil {
+		t.Fatalf("RecordApprovalAcked = %v", err)
+	}
+	select {
+	case <-w.wrote:
+	default:
+		t.Fatal("returned before the sink had the record")
+	}
+}
+
+func TestRecordApprovalAckedFailsWhenTheSinkFailsOrTheWaitEnds(t *testing.T) {
+	failing := NewAuditLogger(&writeProbe{err: io.ErrClosedPipe})
+	t.Cleanup(func() { _ = failing.Close() })
+	err := failing.RecordApprovalAcked(context.Background(), ApprovalAudit{Step: ApprovalStepApproved})
+	if !errors.Is(err, ErrApprovalAuditNotWritten) || !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("failing sink err = %v", err)
+	}
+
+	gate := make(chan struct{})
+	stuck := NewAuditLogger(&writeProbe{wrote: make(chan struct{}), gate: gate})
+	t.Cleanup(func() {
+		close(gate)
+		_ = stuck.Close()
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := stuck.RecordApprovalAcked(ctx, ApprovalAudit{Step: ApprovalStepApproved}); !errors.Is(err, ErrApprovalAuditNotWritten) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("stuck sink err = %v", err)
+	}
+
+	closed := NewAuditLogger(&bytes.Buffer{})
+	_ = closed.Close()
+	if err := closed.RecordApprovalAcked(context.Background(), ApprovalAudit{}); !errors.Is(err, ErrApprovalAuditNotWritten) {
+		t.Fatalf("closed logger err = %v", err)
+	}
+	var nilLogger *AuditLogger
+	if err := nilLogger.RecordApprovalAcked(context.Background(), ApprovalAudit{}); !errors.Is(err, ErrApprovalAuditNotWritten) {
+		t.Fatalf("nil logger err = %v", err)
+	}
+}
+
+func TestRecordApprovalWritesTheCancellationReason(t *testing.T) {
+	var buf bytes.Buffer
+	l := NewAuditLogger(&buf)
+	l.RecordApproval(ApprovalAudit{Step: ApprovalStepCanceled, ApprovalID: "a", Reason: ApprovalReasonStaleDigest})
+	_ = l.Close()
+	var got map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &got); err != nil {
+		t.Fatal(err)
+	}
+	ap, _ := got["approval"].(map[string]any)
+	if ap["step"] != "canceled" || ap["reason"] != "stale_digest" {
+		t.Fatalf("approval = %v", ap)
 	}
 }

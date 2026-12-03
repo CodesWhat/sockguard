@@ -1,6 +1,10 @@
 package logging
 
-import "net"
+import (
+	"context"
+	"errors"
+	"net"
+)
 
 // ApprovalAuditType is the event_type of an approval lifecycle audit record.
 const ApprovalAuditType = "approval"
@@ -15,6 +19,16 @@ const (
 	ApprovalStepCanceled  = "canceled"
 	ApprovalStepConsumed  = "consumed"
 )
+
+// ApprovalReasonStaleDigest is the reason of a cancellation caused by an
+// approved request whose forwarded bytes no longer matched what the operator
+// approved, so the grant was revoked instead of used.
+const ApprovalReasonStaleDigest = "stale_digest"
+
+// ErrApprovalAuditNotWritten is returned by RecordApprovalAcked when the
+// record did not reach the sink: the queue was full, the logger had closed,
+// the write failed or the wait ended first.
+var ErrApprovalAuditNotWritten = errors.New("approval audit record was not written")
 
 // ApprovalApprover is who decided or viewed an approval, taken from the
 // transport of the admin connection and never from a request header or body.
@@ -56,6 +70,9 @@ type ApprovalAudit struct {
 	Approver *ApprovalApprover
 	Note     string
 	Remember bool
+	// Reason says why a canceled record was canceled, when the cause is not
+	// the operator or the clock.
+	Reason string
 }
 
 type auditApprovalRecord struct {
@@ -70,6 +87,7 @@ type auditApprovalRecord struct {
 	Approver           *auditApprovalActor `json:"approver,omitempty"`
 	Note               string              `json:"note,omitempty"`
 	Remember           bool                `json:"remember,omitempty"`
+	Reason             string              `json:"reason,omitempty"`
 }
 
 type auditApprovalActor struct {
@@ -86,6 +104,32 @@ func (l *AuditLogger) RecordApproval(rec ApprovalAudit) bool {
 		return false
 	}
 	return l.enqueue(l.approvalEvent(rec))
+}
+
+// RecordApprovalAcked writes one approval audit record and waits until the
+// writer has handed it to the sink, so a caller that must not act before the
+// record is durable can fail closed. It returns ErrApprovalAuditNotWritten,
+// wrapped with the cause, when the queue refused the record, the sink failed,
+// or ctx ended before the writer finished.
+func (l *AuditLogger) RecordApprovalAcked(ctx context.Context, rec ApprovalAudit) error {
+	if l == nil {
+		return ErrApprovalAuditNotWritten
+	}
+	event := l.approvalEvent(rec)
+	ack := make(chan error, 1)
+	event.ack = ack
+	if !l.enqueue(event) {
+		return ErrApprovalAuditNotWritten
+	}
+	select {
+	case err := <-ack:
+		if err != nil {
+			return errors.Join(ErrApprovalAuditNotWritten, err)
+		}
+		return nil
+	case <-ctx.Done():
+		return errors.Join(ErrApprovalAuditNotWritten, ctx.Err())
+	}
 }
 
 func (l *AuditLogger) approvalEvent(rec ApprovalAudit) auditEvent {
@@ -114,6 +158,7 @@ func (l *AuditLogger) approvalEvent(rec ApprovalAudit) auditEvent {
 			Flags:              append([]string(nil), rec.Flags...),
 			Note:               rec.Note,
 			Remember:           rec.Remember,
+			Reason:             rec.Reason,
 		},
 	}
 	if a := rec.Approver; a != nil {

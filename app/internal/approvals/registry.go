@@ -147,8 +147,12 @@ type Info struct {
 	Method    string
 	Path      string
 	// Rule is the 1-based number of the hold rule that matched.
-	Rule  int
-	Flags []string
+	Rule int
+	// PolicyVersion is the policy generation of the chain that made the ask.
+	// The audit record names it, so a decision that lands after a reload still
+	// reports the policy the operator was shown, not the one now active.
+	PolicyVersion int64
+	Flags         []string
 }
 
 type entry struct {
