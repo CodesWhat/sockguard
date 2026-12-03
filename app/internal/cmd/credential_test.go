@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -416,6 +417,121 @@ func TestCredentialHashRejectsMalformedWithoutEchoing(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCredentialNewRejectsAnEmptyOutPath(t *testing.T) {
+	for _, out := range []string{"", " ", "\t"} {
+		stdout, _, err := runCredentialNewCmd(t, "--profile", "team-a", "--no-expiry", "--out", out)
+		if err == nil || !strings.Contains(err.Error(), "--out") {
+			t.Fatalf("--out %q: err = %v, want an --out error", out, err)
+		}
+		if stdout != "" {
+			t.Fatalf("--out %q printed %q; a credential must never fall back to stdout", out, stdout)
+		}
+	}
+}
+
+func TestCredentialCommandsRefusePositionalArgumentsWithoutEchoing(t *testing.T) {
+	cred, err := headercredential.Generate("team-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, build := range map[string]func() *cobra.Command{"hash": newCredentialHashCmd, "new": newCredentialNewCmd} {
+		t.Run(name, func(t *testing.T) {
+			args := []string{cred.Wire()}
+			if name == "new" {
+				args = append([]string{"--profile", "team-a", "--no-expiry"}, args...)
+			}
+			stdout, stderr, err := runCredentialCmd(t, build, "", args...)
+			if err == nil {
+				t.Fatal("a positional argument was accepted")
+			}
+			if !strings.Contains(err.Error(), "stdin") {
+				t.Fatalf("err = %q, want it to point at stdin", err)
+			}
+			for _, sink := range []string{err.Error(), stdout, stderr} {
+				if strings.Contains(sink, cred.Secret) || strings.Contains(sink, cred.Wire()) {
+					t.Fatalf("output echoes the argument: %q", sink)
+				}
+			}
+		})
+	}
+}
+
+func TestParseCredentialValidForIsStrict(t *testing.T) {
+	for _, in := range []string{
+		"1wd", "1dw", "1d1d", "+5d", " 5d", "5d ", "5D", "-1w", "0w", "1.5d", "1e2d", "0xfd", "1_0d",
+		"500ms", "999ms", "1.5s", "1s500ms", "0s", "-1s", "100ns", "1m1ns",
+	} {
+		if got, err := parseCredentialValidFor(in); err == nil {
+			t.Errorf("parseCredentialValidFor(%q) = %v, want an error", in, got)
+		}
+	}
+	for in, want := range map[string]time.Duration{"1s": time.Second, "90s": 90 * time.Second, "5m": 5 * time.Minute, "1d": 24 * time.Hour} {
+		if got, err := parseCredentialValidFor(in); err != nil || got != want {
+			t.Errorf("parseCredentialValidFor(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+}
+
+func TestCredentialNewSubSecondLifetimeIsRefusedNotExpired(t *testing.T) {
+	stdout, _, err := runCredentialNewCmd(t, "--profile", "team-a", "--valid-for", "500ms")
+	if err == nil || !strings.Contains(err.Error(), "--valid-for") {
+		t.Fatalf("err = %v, want a --valid-for error", err)
+	}
+	if stdout != "" {
+		t.Fatalf("a refused lifetime printed %q", stdout)
+	}
+}
+
+// failingWriter fails every write, standing in for a closed pipe.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+func TestCredentialCommandsPropagateOutputWriteErrors(t *testing.T) {
+	good, err := headercredential.Generate("team-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(build func() *cobra.Command, stdin string, args ...string) error {
+		cmd := build()
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		cmd.SetOut(failingWriter{})
+		cmd.SetErr(failingWriter{})
+		cmd.SetIn(strings.NewReader(stdin))
+		cmd.SetArgs(args)
+		return cmd.Execute()
+	}
+
+	t.Run("new text to stdout", func(t *testing.T) {
+		err := run(newCredentialNewCmd, "", "--profile", "team-a", "--no-expiry")
+		if err == nil || !strings.Contains(err.Error(), "broken pipe") {
+			t.Fatalf("err = %v, want the write error", err)
+		}
+	})
+	t.Run("new text with --out", func(t *testing.T) {
+		path := filepath.Join(secureTempDir(t), "cred")
+		err := run(newCredentialNewCmd, "", "--profile", "team-a", "--no-expiry", "--out", path)
+		if err == nil || !strings.Contains(err.Error(), "broken pipe") {
+			t.Fatalf("err = %v, want the write error", err)
+		}
+		if !strings.Contains(err.Error(), path) {
+			t.Fatalf("err = %v, want it to say where the credential went", err)
+		}
+	})
+	t.Run("new json", func(t *testing.T) {
+		if err := run(newCredentialNewCmd, "", "--profile", "team-a", "--no-expiry", "--format", "json"); err == nil {
+			t.Fatal("a failed JSON write returned success")
+		}
+	})
+	t.Run("hash", func(t *testing.T) {
+		err := run(newCredentialHashCmd, good.Wire())
+		if err == nil || !strings.Contains(err.Error(), "broken pipe") {
+			t.Fatalf("err = %v, want the write error", err)
+		}
+	})
 }
 
 func TestCredentialCommandIsRegistered(t *testing.T) {

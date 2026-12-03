@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -75,7 +76,7 @@ or a Go duration (720h). --expires takes an RFC 3339 time with an offset
 --out FILE writes the credential to FILE (mode 0600, created exclusively, in a
 directory that group and others cannot access) and keeps it off stdout.
 --format json prints id, sha256, expires and the credential for scripts.`,
-		Args: cobra.NoArgs,
+		Args: credentialNoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runCredentialNew(cmd, opts)
 		},
@@ -101,9 +102,19 @@ and print its id and SHA-256 digest. It prints nothing secret. Use it to find
 the config entry for a credential, or to hash one you generated yourself:
 
   echo "sgc1_myid_$(openssl rand -hex 32)" | sockguard credential hash`,
-		Args: cobra.NoArgs,
+		Args: credentialNoArgs,
 		RunE: runCredentialHash,
 	}
+}
+
+// credentialNoArgs refuses positional arguments with a fixed message. Cobra's
+// own NoArgs error quotes the argument, and a credential pasted as an argument
+// would be echoed back into the terminal and any log that captures it.
+func credentialNoArgs(_ *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	return errors.New("this command takes no positional arguments; a credential is never accepted as one, pipe it on stdin instead (credential hash reads stdin)")
 }
 
 type credentialJSON struct {
@@ -122,6 +133,11 @@ func runCredentialNew(cmd *cobra.Command, opts credentialNewOptions) error {
 		return fmt.Errorf("--format must be %q or %q", credentialFormatText, credentialFormatJSON)
 	}
 	flags := cmd.Flags()
+	// A supplied but empty --out would otherwise fall back to printing the
+	// credential on stdout, the one place the caller asked it not to go.
+	if flags.Changed("out") && strings.TrimSpace(opts.out) == "" {
+		return errors.New("--out was given an empty path; name a file or leave --out off to print to stdout")
+	}
 	expiry, err := resolveCredentialExpiry(opts, flags.Changed("valid-for"), flags.Changed("expires"), credentialNow())
 	if err != nil {
 		return err
@@ -138,7 +154,7 @@ func runCredentialNew(cmd *cobra.Command, opts credentialNewOptions) error {
 
 	// Check the destination before generating, so a refused path costs nothing.
 	var out *credentialFile
-	if opts.out != "" {
+	if flags.Changed("out") {
 		if out, err = openCredentialFile(opts.out); err != nil {
 			return err
 		}
@@ -171,11 +187,10 @@ func runCredentialNew(cmd *cobra.Command, opts credentialNewOptions) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(doc)
 	}
-	writeCredentialText(stdout, cmd.ErrOrStderr(), opts.profile, cred, expires, out)
-	return nil
+	return writeCredentialText(stdout, cmd.ErrOrStderr(), opts.profile, cred, expires, out)
 }
 
-func writeCredentialText(stdout, stderr io.Writer, profile string, cred headercredential.Credential, expires *string, out *credentialFile) {
+func writeCredentialText(stdout, stderr io.Writer, profile string, cred headercredential.Credential, expires *string, out *credentialFile) error {
 	var b strings.Builder
 	if out == nil {
 		b.WriteString("Credential (shown once; Sockguard stores only its digest):\n\n")
@@ -193,10 +208,18 @@ func writeCredentialText(stdout, stderr io.Writer, profile string, cred headercr
 		b.WriteString("\nClient side, Docker CLI (~/.docker/config.json):\n\n")
 		fmt.Fprintf(&b, "  {\"HttpHeaders\": {%q: %q}}\n", headercredential.HeaderName, cred.Wire())
 	}
-	_, _ = io.WriteString(stdout, b.String())
-	if out != nil {
-		fmt.Fprintf(stderr, "credential written to %s (mode 0600); it is not printed here\n", out.path)
+	if _, err := io.WriteString(stdout, b.String()); err != nil {
+		if out != nil {
+			return fmt.Errorf("write output (the credential is in %s): %w", out.path, err)
+		}
+		return fmt.Errorf("write output (the credential was not shown; generate a new one): %w", err)
 	}
+	if out != nil {
+		if _, err := fmt.Fprintf(stderr, "credential written to %s (mode 0600); it is not printed here\n", out.path); err != nil {
+			return fmt.Errorf("write output: %w", err)
+		}
+	}
+	return nil
 }
 
 func runCredentialHash(cmd *cobra.Command, _ []string) error {
@@ -209,7 +232,9 @@ func runCredentialHash(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("credential hash: stdin is not a credential of the form sgc1_<id>_<64 lowercase hex>: %w", err)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "id: %s\nsha256: %s\n", cred.ID, cred.DigestHex())
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "id: %s\nsha256: %s\n", cred.ID, cred.DigestHex()); err != nil {
+		return fmt.Errorf("credential hash: write output: %w", err)
+	}
 	return nil
 }
 
@@ -258,27 +283,34 @@ func resolveCredentialExpiry(opts credentialNewOptions, validForSet, expiresSet 
 	}
 }
 
+// credentialDaysWeeks matches the day and week forms of --valid-for. It is
+// anchored and digits-only, so "1wd", "+5d" and " 5d" are not a lifetime.
+var credentialDaysWeeks = regexp.MustCompile(`^([0-9]{1,6})([dw])$`)
+
+// parseCredentialValidFor reads --valid-for strictly. The credential's expiry
+// is written to the second, so a lifetime that is not a whole number of seconds
+// (or is under one) is refused instead of being rounded into something other
+// than what was asked for, such as a credential that is already expired.
 func parseCredentialValidFor(s string) (time.Duration, error) {
-	bad := fmt.Errorf("--valid-for %q must be a positive number of days (90d), weeks (12w) or a Go duration (720h)", s)
-	unit := time.Duration(0)
-	switch {
-	case strings.HasSuffix(s, "d"):
-		unit = 24 * time.Hour
-	case strings.HasSuffix(s, "w"):
-		unit = 7 * 24 * time.Hour
-	}
-	if unit != 0 {
-		n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSuffix(s, "d"), "w"))
-		if err != nil || n <= 0 || n > credentialMaxValidDays {
+	bad := fmt.Errorf("--valid-for %q must be a positive number of days (90d), weeks (12w) or a Go duration of at least one second in whole seconds (720h)", s)
+	if m := credentialDaysWeeks.FindStringSubmatch(s); m != nil {
+		n, err := strconv.Atoi(m[1])
+		if err != nil || n <= 0 {
 			return 0, bad
 		}
-		if unit == 7*24*time.Hour && n > credentialMaxValidDays/7 {
+		unit := 24 * time.Hour
+		limit := credentialMaxValidDays
+		if m[2] == "w" {
+			unit = 7 * 24 * time.Hour
+			limit = credentialMaxValidDays / 7
+		}
+		if n > limit {
 			return 0, bad
 		}
 		return time.Duration(n) * unit, nil
 	}
 	d, err := time.ParseDuration(s)
-	if err != nil || d <= 0 || d > credentialMaxValidDays*24*time.Hour {
+	if err != nil || d < time.Second || d%time.Second != 0 || d > credentialMaxValidDays*24*time.Hour {
 		return 0, bad
 	}
 	return d, nil

@@ -664,7 +664,7 @@ A client credential is the string `sgc1_<id>_<64 lowercase hex>`, sent in the `X
 | Flag | Meaning |
 | --- | --- |
 | `--profile` | The `clients.profiles` entry the credential selects. Required. |
-| `--valid-for` | Lifetime from now: days (`90d`), weeks (`12w`) or a Go duration (`720h`). |
+| `--valid-for` | Lifetime from now: days (`90d`), weeks (`12w`) or a Go duration in whole seconds (`720h`). Anything else, such as `1wd` or `500ms`, is refused. |
 | `--expires` | Expiry as an RFC 3339 time with an offset, such as `2027-04-15T00:00:00Z`. Must be in the future. |
 | `--no-expiry` | A credential that never expires. |
 | `--id` | Public id, lowercase letters, digits and `-`, at most 32 characters. Default: 10 random characters. |
