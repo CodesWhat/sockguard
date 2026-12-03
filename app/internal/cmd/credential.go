@@ -45,6 +45,8 @@ These commands never edit the config file.`,
 }
 
 func init() {
+	credentialCmd.Args = credentialNoArgs
+	credentialCmd.SetFlagErrorFunc(redactCredentialFlagError)
 	credentialCmd.AddCommand(newCredentialNewCmd(), newCredentialHashCmd())
 	rootCmd.AddCommand(credentialCmd)
 }
@@ -81,6 +83,7 @@ directory that group and others cannot access) and keeps it off stdout.
 			return runCredentialNew(cmd, opts)
 		},
 	}
+	cmd.SetFlagErrorFunc(redactCredentialFlagError)
 	f := cmd.Flags()
 	f.StringVar(&opts.profile, "profile", "", "client profile the credential selects (a clients.profiles name)")
 	f.StringVar(&opts.id, "id", "", "public credential id (default: 10 random base32 characters)")
@@ -94,7 +97,7 @@ directory that group and others cannot access) and keeps it off stdout.
 }
 
 func newCredentialHashCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "hash",
 		Short: "Check a credential read from stdin and print its id and digest",
 		Long: `Read one credential on stdin, check that it has the sgc1_<id>_<64 hex> shape,
@@ -105,7 +108,29 @@ the config entry for a credential, or to hash one you generated yourself:
 		Args: credentialNoArgs,
 		RunE: runCredentialHash,
 	}
+	cmd.SetFlagErrorFunc(redactCredentialFlagError)
+	return cmd
 }
+
+// redactCredentialFlagError replaces every flag parsing error with a fixed
+// message. pflag quotes the offending value, so a credential pasted into
+// --no-expiry=<credential>, or as an unknown flag name, would otherwise be
+// echoed to stderr and into any log that captures it.
+func redactCredentialFlagError(_ *cobra.Command, _ error) error {
+	return errors.New("invalid flag: a flag was unknown, had a malformed value or was missing its value (flag values are never printed); run the command with --help for usage")
+}
+
+// credentialPathMarker is the prefix every credential carries. An --out path
+// containing it is almost certainly a credential pasted into the wrong flag.
+const credentialPathMarker = "sgc1_"
+
+func looksLikeCredentialPath(path string) bool {
+	return strings.Contains(path, credentialPathMarker)
+}
+
+// errCredentialLookingOutPath is what an --out failure says instead of the path
+// when the path looks like a credential.
+var errCredentialLookingOutPath = errors.New("--out failed; its value looks like a credential, so it is not shown. --out takes a file path, not a credential")
 
 // credentialNoArgs refuses positional arguments with a fixed message. Cobra's
 // own NoArgs error quotes the argument, and a credential pasted as an argument
@@ -156,6 +181,9 @@ func runCredentialNew(cmd *cobra.Command, opts credentialNewOptions) error {
 	var out *credentialFile
 	if flags.Changed("out") {
 		if out, err = openCredentialFile(opts.out); err != nil {
+			if looksLikeCredentialPath(opts.out) {
+				return errCredentialLookingOutPath
+			}
 			return err
 		}
 	}
@@ -210,6 +238,9 @@ func writeCredentialText(stdout, stderr io.Writer, profile string, cred headercr
 	}
 	if _, err := io.WriteString(stdout, b.String()); err != nil {
 		if out != nil {
+			if looksLikeCredentialPath(out.path) {
+				return errors.New("write output failed (the credential is in the file named by --out, whose name looks like a credential and is not shown)")
+			}
 			return fmt.Errorf("write output (the credential is in %s): %w", out.path, err)
 		}
 		return fmt.Errorf("write output (the credential was not shown; generate a new one): %w", err)
@@ -363,10 +394,16 @@ func (c *credentialFile) write(content string) error {
 	}
 	if _, err := io.WriteString(c.f, content); err != nil {
 		c.discard()
+		if looksLikeCredentialPath(c.path) {
+			return errCredentialLookingOutPath
+		}
 		return fmt.Errorf("write --out %s: %w", c.path, err)
 	}
 	if err := c.f.Close(); err != nil {
 		_ = os.Remove(c.path)
+		if looksLikeCredentialPath(c.path) {
+			return errCredentialLookingOutPath
+		}
 		return fmt.Errorf("close --out %s: %w", c.path, err)
 	}
 	return nil

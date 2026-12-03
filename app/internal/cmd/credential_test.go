@@ -534,6 +534,85 @@ func TestCredentialCommandsPropagateOutputWriteErrors(t *testing.T) {
 	})
 }
 
+// TestCredentialFlagErrorsNeverEchoTheValue: pflag quotes the offending value in
+// its own errors, for example `invalid argument "<value>" for "--no-expiry"`, and
+// an unknown flag name is echoed the same way. The command boundary replaces all
+// of them with one fixed message.
+func TestCredentialFlagErrorsNeverEchoTheValue(t *testing.T) {
+	cred, err := headercredential.Generate("team-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pasted := cred.Wire()
+	for _, tc := range []struct {
+		name  string
+		build func() *cobra.Command
+		args  []string
+	}{
+		{"bool flag given a value", newCredentialNewCmd, []string{"--profile", "team-a", "--no-expiry=" + pasted}},
+		{"unknown long flag", newCredentialNewCmd, []string{"--profile", "team-a", "--" + pasted}},
+		{"unknown long flag with value", newCredentialNewCmd, []string{"--profile", "team-a", "--" + pasted + "=" + pasted}},
+		{"unknown shorthand", newCredentialNewCmd, []string{"--profile", "team-a", "-" + pasted}},
+		{"hash with a bool flag value", newCredentialHashCmd, []string{"--help=" + pasted}},
+		{"hash with an unknown flag", newCredentialHashCmd, []string{"--" + pasted}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, err := runCredentialCmd(t, tc.build, "", tc.args...)
+			if err == nil {
+				t.Fatal("a malformed flag was accepted")
+			}
+			for name, sink := range map[string]string{"error": err.Error(), "stdout": stdout, "stderr": stderr} {
+				if strings.Contains(sink, pasted) || strings.Contains(sink, cred.Secret) {
+					t.Fatalf("%s echoes the pasted credential: %q", name, sink)
+				}
+			}
+		})
+	}
+}
+
+// TestCredentialNewOutErrorsHideACredentialLookingPath: a credential pasted into
+// --out is a path as far as the command can tell, and the file errors print the
+// path. They print a fixed message instead when it carries the sgc1_ prefix.
+func TestCredentialNewOutErrorsHideACredentialLookingPath(t *testing.T) {
+	cred, err := headercredential.Generate("team-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pasted := cred.Wire()
+	dir := secureTempDir(t)
+	existing := filepath.Join(dir, pasted)
+	if err := os.WriteFile(existing, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, out := range map[string]string{
+		"already exists":       existing,
+		"missing directory":    filepath.Join(dir, "nodir", pasted),
+		"directory is a file":  filepath.Join(existing, "x"),
+		"bare, relative value": pasted + "/x",
+	} {
+		t.Run(name, func(t *testing.T) {
+			stdout, stderr, err := runCredentialNewCmd(t, "--profile", "team-a", "--no-expiry", "--out", out)
+			if err == nil {
+				t.Fatal("the unusable path was accepted")
+			}
+			for sinkName, sink := range map[string]string{"error": err.Error(), "stdout": stdout, "stderr": stderr} {
+				if strings.Contains(sink, pasted) || strings.Contains(sink, cred.Secret) {
+					t.Fatalf("%s echoes the credential-looking path: %q", sinkName, sink)
+				}
+			}
+			if !strings.Contains(err.Error(), "--out") {
+				t.Fatalf("err = %q, want it to name --out", err)
+			}
+		})
+	}
+
+	// An ordinary path keeps its helpful message.
+	_, _, err = runCredentialNewCmd(t, "--profile", "team-a", "--no-expiry", "--out", filepath.Join(dir, "missing", "cred.txt"))
+	if err == nil || !strings.Contains(err.Error(), "cred.txt") && !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("an ordinary --out failure lost its path: %v", err)
+	}
+}
+
 // TestCredentialNewRejectionsNeverEchoThePastedValue covers the slip of pasting
 // a real credential into the wrong flag. The refusal has to name the flag and
 // the rule, not repeat the value into the terminal or a captured log.

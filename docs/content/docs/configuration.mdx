@@ -671,7 +671,7 @@ A client credential is the string `sgc1_<id>_<64 lowercase hex>`, sent in the `X
 | `--out` | Write the credential to a file instead of stdout. Mode `0600`, created exclusively (an existing file is never overwritten), and the directory must not be reachable by group or others. |
 | `--format json` | Print `credential`, `id`, `sha256` and `expires` as JSON. With `--out` the output names the `file` and leaves the credential out. |
 
-Exactly one of `--valid-for`, `--expires` and `--no-expiry` is required, so the lifetime is always a decision. A refused `--valid-for`, `--expires` or `--id` names the flag and the rule but never repeats the value, so a credential pasted into the wrong flag does not land in your terminal history or a captured log.
+Exactly one of `--valid-for`, `--expires` and `--no-expiry` is required, so the lifetime is always a decision. A refused `--valid-for`, `--expires` or `--id` names the flag and the rule but never repeats the value, so a credential pasted into the wrong flag does not land in your terminal history or a captured log. The same goes for a malformed flag (`--no-expiry=...`, an unknown flag), which gets one fixed message, and for an `--out` failure on a path containing `sgc1_`, which does not print the path.
 
 `sockguard credential hash` reads one credential on stdin, checks the format, and prints its id and digest without printing anything secret. Use it to find the config entry for a credential, or to hash one you built yourself: `echo "sgc1_myid_$(openssl rand -hex 32)" | sockguard credential hash`.
 
