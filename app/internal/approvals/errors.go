@@ -44,6 +44,11 @@ var (
 	// ErrSeenMismatch is returned by Decide when an approval names a digest
 	// other than the rendering of the entry. The ask stays pending.
 	ErrSeenMismatch = errors.New("approvals: approval does not match the rendering shown")
+	// ErrDecidedAfterWait is returned by Wait with an approved entry whose
+	// approval landed after the waiter's deadline. The approval is still
+	// unused and a retry can claim it; the waiter must answer its client as if
+	// nothing was decided.
+	ErrDecidedAfterWait = errors.New("approvals: decided after the wait ended")
 	// ErrWaiterBusy is returned by Wait when another connection is already
 	// blocked on the same ask.
 	ErrWaiterBusy = errors.New("approvals: another connection is already waiting on this ask")

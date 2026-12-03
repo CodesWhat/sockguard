@@ -16,6 +16,7 @@
 package approvals
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -37,11 +38,16 @@ const (
 	// MaxNoteBytes bounds an operator's note.
 	MaxNoteBytes = 256
 
+	// maxBudgetKeys caps how many profiles carry an hourly counter. A new key
+	// past it is refused and existing keys keep their budget.
+	maxBudgetKeys = 1024
+
 	budgetWindow   = time.Hour
 	tombstoneCap   = 64
 	maxApproverLen = 512
 	minKeyBytes    = 32
 	idBytes        = 16
+	idAttempts     = 8
 	defaultJanitor = time.Second
 )
 
@@ -135,6 +141,10 @@ type entry struct {
 	done       chan struct{}
 	doneClosed bool
 	waiting    bool
+	// deciding marks an ask whose decision is between its checks and its
+	// commit, so a second decision gets ErrNotPending at once instead of
+	// writing a second audit record.
+	deciding bool
 }
 
 type fpKey struct {
@@ -183,6 +193,7 @@ type Registry struct {
 	clock    Clock
 	key      []byte
 	rand     io.Reader
+	randMu   sync.Mutex // serializes rand, which an injected reader need not make safe
 	observer func(Event)
 
 	askTTL, grantTTL time.Duration
@@ -348,10 +359,10 @@ func (r *Registry) Insert(in NewAsk) (Entry, Disposition, error) {
 	if len(in.Render) == 0 {
 		return Entry{}, 0, fmt.Errorf("%w: empty rendering", ErrInvalid)
 	}
-	id, err := r.newID()
-	if err != nil {
-		return Entry{}, 0, err
-	}
+	// The caller keeps its slice. What is hashed and stored is a private copy,
+	// so a later write to the caller's buffer cannot change a rendering the
+	// operator has approved by digest.
+	render := bytes.Clone(in.Render)
 
 	r.mu.Lock()
 	defer r.unlock()
@@ -386,6 +397,10 @@ func (r *Registry) Insert(in NewAsk) (Entry, Disposition, error) {
 	}
 
 	w := r.windows[in.Profile]
+	if w == nil && len(r.windows) >= maxBudgetKeys {
+		r.emitLocked(EventRateLimited, in.Profile, nil, now)
+		return Entry{}, 0, &LimitError{Err: ErrRateLimited, Scope: ScopeBudget, RetryAfter: QueueFullRetryAfter}
+	}
 	if w == nil || !now.Before(w.start.Add(budgetWindow)) {
 		w = &window{start: now}
 	}
@@ -394,15 +409,23 @@ func (r *Registry) Insert(in NewAsk) (Entry, Disposition, error) {
 		return Entry{}, 0, &LimitError{Err: ErrRateLimited, Scope: ScopeBudget, RetryAfter: w.start.Add(budgetWindow).Sub(now)}
 	}
 
-	if len(r.entries) >= r.maxEntries && !r.evictOldestDeniedLocked() {
+	// A full registry refuses the ask. Evicting a denial to make room would let
+	// a flood of distinct asks wash out the memory of what an operator refused,
+	// so a denial lives until it expires.
+	if len(r.entries) >= r.maxEntries {
 		r.emitLocked(EventQueueFull, in.Profile, nil, now)
 		return Entry{}, 0, &LimitError{Err: ErrQueueFull, Scope: ScopeRegistry, RetryAfter: QueueFullRetryAfter}
+	}
+
+	id, err := r.newUniqueIDLocked()
+	if err != nil {
+		return Entry{}, 0, err
 	}
 
 	w.count++
 	r.windows[in.Profile] = w
 
-	sum := sha256.Sum256(in.Render)
+	sum := sha256.Sum256(render)
 	e := &entry{
 		Entry: Entry{
 			ID:           id,
@@ -410,7 +433,7 @@ func (r *Registry) Insert(in NewAsk) (Entry, Disposition, error) {
 			Profile:      in.Profile,
 			State:        StatePending,
 			Fingerprint:  in.Fingerprint.Digest,
-			Render:       in.Render,
+			Render:       render,
 			RenderSHA256: hex.EncodeToString(sum[:]),
 			Created:      now,
 			Expires:      now.Add(r.askTTL),
@@ -427,9 +450,32 @@ func (r *Registry) Insert(in NewAsk) (Entry, Disposition, error) {
 	return e.Entry, Created, nil
 }
 
+// newUniqueIDLocked draws an id no live entry and no remembered terminal entry
+// uses. The draw is under the registry lock, so the check and the insert that
+// follows cannot be interleaved with another Insert's.
+func (r *Registry) newUniqueIDLocked() (string, error) {
+	for attempt := 0; attempt < idAttempts; attempt++ {
+		id, err := r.newID()
+		if err != nil {
+			return "", err
+		}
+		if _, ok := r.entries[id]; ok {
+			continue
+		}
+		if _, ok := r.terminal[id]; ok {
+			continue
+		}
+		return id, nil
+	}
+	return "", fmt.Errorf("approvals: generate id: no unused id after %d draws", idAttempts)
+}
+
 func (r *Registry) newID() (string, error) {
 	var b [idBytes]byte
-	if _, err := io.ReadFull(r.rand, b[:]); err != nil {
+	r.randMu.Lock()
+	_, err := io.ReadFull(r.rand, b[:])
+	r.randMu.Unlock()
+	if err != nil {
 		return "", fmt.Errorf("approvals: generate id: %w", err)
 	}
 	return hex.EncodeToString(b[:]), nil
@@ -491,11 +537,15 @@ type Decision struct {
 	// most MaxNoteBytes, stored as given.
 	Approver string
 	Note     string
-	// Precommit, when set, runs under the registry lock after every check
-	// passed and before the state changes. An error aborts the decision and
-	// the ask stays pending, which is how an approval fails closed when its
-	// audit record cannot be written. It receives the entry as it will be
-	// stored, must not block, and must not call back into the registry.
+	// Precommit, when set, runs after every check passed and before the state
+	// changes, with the registry lock released, so it may block on a slow audit
+	// sink. An error aborts the decision and the ask stays pending, which is how
+	// an approval fails closed when its audit record cannot be written. It
+	// receives the entry as it will be stored and must not call back into the
+	// registry. Once it returns, Decide takes the lock again and re-checks that
+	// the ask is still pending in an active epoch before committing, so an ask
+	// that expired, was canceled or was decided meanwhile is not approved on the
+	// strength of a record written for a state that no longer holds.
 	Precommit func(Entry) error
 }
 
@@ -511,10 +561,28 @@ func (r *Registry) Decide(id string, d Decision) (Entry, error) {
 		return Entry{}, fmt.Errorf("%w: approver over %d bytes", ErrInvalid, maxApproverLen)
 	}
 
+	next, target, err := r.prepareDecision(id, d)
+	if err != nil {
+		return Entry{}, err
+	}
+	if d.Precommit != nil {
+		if err := d.Precommit(next); err != nil {
+			r.mu.Lock()
+			target.deciding = false
+			r.unlock()
+			return Entry{}, fmt.Errorf("approvals: decision not recorded: %w", err)
+		}
+	}
+	return r.commitDecision(id, target, next, d.Approve)
+}
+
+// prepareDecision runs every check under the lock and returns the entry as it
+// will be stored.
+func (r *Registry) prepareDecision(id string, d Decision) (Entry, *entry, error) {
 	r.mu.Lock()
 	defer r.unlock()
 	if r.closed {
-		return Entry{}, ErrClosed
+		return Entry{}, nil, ErrClosed
 	}
 	now := r.clock.Now()
 	r.sweepLocked(now)
@@ -522,12 +590,12 @@ func (r *Registry) Decide(id string, d Decision) (Entry, error) {
 	e, ok := r.entries[id]
 	if !ok {
 		if t, ok := r.terminal[id]; ok {
-			return Entry{}, terminalError(t.State)
+			return Entry{}, nil, terminalError(t.State)
 		}
-		return Entry{}, ErrNotFound
+		return Entry{}, nil, ErrNotFound
 	}
-	if e.State != StatePending {
-		return Entry{}, ErrNotPending
+	if e.State != StatePending || e.deciding {
+		return Entry{}, nil, ErrNotPending
 	}
 
 	next := e.Entry
@@ -536,7 +604,7 @@ func (r *Registry) Decide(id string, d Decision) (Entry, error) {
 	next.Note = d.Note
 	if d.Approve {
 		if len(d.Seen) != len(e.RenderSHA256) || subtle.ConstantTimeCompare([]byte(d.Seen), []byte(e.RenderSHA256)) != 1 {
-			return Entry{}, ErrSeenMismatch
+			return Entry{}, nil, ErrSeenMismatch
 		}
 		next.State = StateApproved
 		next.Expires = now.Add(r.grantTTL)
@@ -544,15 +612,41 @@ func (r *Registry) Decide(id string, d Decision) (Entry, error) {
 		next.State = StateDenied
 		next.Expires = now.Add(r.askTTL)
 	}
-	if d.Precommit != nil {
-		if err := d.Precommit(next); err != nil {
-			return Entry{}, fmt.Errorf("approvals: decision not recorded: %w", err)
+	e.deciding = true
+	return next, e, nil
+}
+
+// commitDecision re-checks under the lock that target is still the pending,
+// live entry for id in an active epoch, then stores next. The lock was
+// released while Precommit ran, so a reload, a shutdown, an expiry or another
+// decision may have got there first.
+func (r *Registry) commitDecision(id string, target *entry, next Entry, approve bool) (Entry, error) {
+	r.mu.Lock()
+	defer r.unlock()
+	if r.closed {
+		return Entry{}, ErrClosed
+	}
+	now := r.clock.Now()
+	r.sweepLocked(now)
+
+	target.deciding = false
+	e, ok := r.entries[id]
+	if !ok || e != target {
+		if t, found := r.terminal[id]; found {
+			return Entry{}, terminalError(t.State)
 		}
+		return Entry{}, ErrNotFound
+	}
+	if e.State != StatePending {
+		return Entry{}, ErrNotPending
+	}
+	if e.Epoch < r.active {
+		return Entry{}, ErrCancelled
 	}
 
 	e.Entry = next
 	r.leavePendingLocked(e)
-	if d.Approve {
+	if approve {
 		r.emitLocked(EventApproved, e.Profile, e, now)
 	} else {
 		r.emitLocked(EventDenied, e.Profile, e, now)
@@ -621,13 +715,20 @@ func containsState(states []State, s State) bool {
 // as it then stands. Only one connection may wait on an ask: a second gets
 // ErrWaiterBusy at once and should answer its client without blocking. When
 // ctx ends first the entry is returned still pending with ctx's error.
+//
+// An approval that lands after ctx's deadline is not the waiter's: the client
+// has already been, or is about to be, told the request is pending. Wait
+// compares the decision time with the deadline under the lock and returns such
+// an entry with ErrDecidedAfterWait. The approval is untouched and a retry
+// consumes it.
 func (r *Registry) Wait(ctx context.Context, id string) (Entry, error) {
 	r.mu.Lock()
 	if r.closed {
 		r.unlock()
 		return Entry{}, ErrClosed
 	}
-	r.sweepLocked(r.clock.Now())
+	start := r.clock.Now()
+	r.sweepLocked(start)
 	e, ok := r.entries[id]
 	if !ok {
 		t, found := r.terminal[id]
@@ -649,6 +750,14 @@ func (r *Registry) Wait(ctx context.Context, id string) (Entry, error) {
 	e.waiting = true
 	r.waiters++
 	done := e.done
+	// The deadline is carried over to the registry's clock, so a decision
+	// stamped by that clock compares against it.
+	var deadline time.Time
+	hasDeadline := false
+	if dl, ok := ctx.Deadline(); ok {
+		deadline = start.Add(time.Until(dl))
+		hasDeadline = true
+	}
 	r.unlock()
 
 	var ctxErr error
@@ -664,6 +773,9 @@ func (r *Registry) Wait(ctx context.Context, id string) (Entry, error) {
 	r.sweepLocked(r.clock.Now())
 	snap := e.Entry
 	r.unlock()
+	if snap.State == StateApproved && hasDeadline && snap.Decided.After(deadline) {
+		return snap, ErrDecidedAfterWait
+	}
 	if snap.State != StatePending {
 		return snap, nil
 	}
@@ -700,6 +812,9 @@ func (r *Registry) ActivateEpoch(e uint64) error {
 		return fmt.Errorf("%w: cannot activate epoch %d (active %d, reserved %d)", ErrInvalid, e, r.active, r.reserved)
 	}
 	now := r.clock.Now()
+	// Entries whose time has already run out expire with their own state and
+	// event instead of being canceled by the swap.
+	r.sweepLocked(now)
 	r.active = e
 	for _, en := range r.entries {
 		if en.Epoch >= e {
@@ -726,6 +841,7 @@ func (r *Registry) Close() {
 	}
 	r.closed = true
 	now := r.clock.Now()
+	r.sweepLocked(now)
 	for _, en := range r.entries {
 		if en.State == StateDenied {
 			r.forgetLocked(en)
@@ -811,24 +927,6 @@ func (r *Registry) forgetLocked(e *entry) {
 	if r.byFP[e.key] == e {
 		delete(r.byFP, e.key)
 	}
-}
-
-// evictOldestDeniedLocked frees one slot by forgetting the oldest denial.
-func (r *Registry) evictOldestDeniedLocked() bool {
-	var oldest *entry
-	for _, e := range r.entries {
-		if e.State != StateDenied {
-			continue
-		}
-		if oldest == nil || e.Decided.Before(oldest.Decided) {
-			oldest = e
-		}
-	}
-	if oldest == nil {
-		return false
-	}
-	r.forgetLocked(oldest)
-	return true
 }
 
 // Stats is a point-in-time count for metrics.

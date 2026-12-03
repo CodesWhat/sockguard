@@ -3,8 +3,12 @@ package approvals
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -293,7 +297,10 @@ func TestBudgetIsPerProfile(t *testing.T) {
 	ask(t, r, "deploy", "1")
 }
 
-func TestRegistryCapEvictsTheOldestDenialFirst(t *testing.T) {
+// A full registry refuses the new ask with a queue-full error. It never
+// forgets an unexpired denial to make room, or a flood of distinct asks could
+// wash the memory of a refusal out of the registry.
+func TestRegistryFullKeepsUnexpiredDenials(t *testing.T) {
 	r, clock, _ := newTestRegistry(t, func(c *Config) { c.MaxEntries = 2 })
 	first, firstFP := ask(t, r, "ci", "1")
 	clock.Advance(time.Second)
@@ -306,16 +313,21 @@ func TestRegistryCapEvictsTheOldestDenialFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ask(t, r, "ci", "3")
-	if _, ok := r.Lookup(firstFP); ok {
-		t.Fatal("the oldest denial survived an eviction")
+	_, _, err := r.Insert(NewAsk{Fingerprint: r.Fingerprint(withBody(baseBinding(), "3")), Profile: "ci", Render: []byte("x")})
+	var limit *LimitError
+	if !errors.As(err, &limit) || !errors.Is(err, ErrQueueFull) || limit.Scope != ScopeRegistry {
+		t.Fatalf("Insert into a full registry = %v, want a registry-scope queue full", err)
+	}
+	if _, ok := r.Lookup(firstFP); !ok {
+		t.Fatal("the oldest denial was evicted")
 	}
 	if _, ok := r.Lookup(secondFP); !ok {
-		t.Fatal("the newer denial was evicted instead of the oldest")
+		t.Fatal("the newer denial was evicted")
 	}
-	if got := r.Stats().Entries; got != 2 {
-		t.Fatalf("entries = %d, want 2", got)
-	}
+
+	// Once a denial runs out its slot is free again.
+	clock.Advance(r.askTTL)
+	ask(t, r, "ci", "3")
 }
 
 func TestRegistryCapNeverEvictsPendingOrApproved(t *testing.T) {
@@ -1204,4 +1216,294 @@ func TestLimitErrorMessage(t *testing.T) {
 	if !strings.Contains(err.Error(), "queue full") || !strings.Contains(err.Error(), "profile") {
 		t.Fatalf("Error() = %q", err.Error())
 	}
+}
+
+func TestWaitDoesNotReturnALateApprovalAsApproved(t *testing.T) {
+	t.Run("approval after the deadline", func(t *testing.T) {
+		r, clock, _ := newTestRegistry(t, nil)
+		e, fp := ask(t, r, "ci", "1")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		result := waitAsync(r, ctx, e.ID)
+		waitForWaiters(t, r, 1)
+
+		clock.Advance(10 * time.Second)
+		approve(t, r, e)
+		got := <-result
+		if !errors.Is(got.err, ErrDecidedAfterWait) {
+			t.Fatalf("Wait error = %v, want ErrDecidedAfterWait", got.err)
+		}
+		// The grant is untouched and a retry can still claim it.
+		if _, err := r.Consume(fp, outDigest("1")); err != nil {
+			t.Fatalf("Consume after a late approval = %v, want success", err)
+		}
+	})
+
+	t.Run("approval inside the deadline", func(t *testing.T) {
+		r, clock, _ := newTestRegistry(t, nil)
+		e, _ := ask(t, r, "ci", "1")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		result := waitAsync(r, ctx, e.ID)
+		waitForWaiters(t, r, 1)
+
+		clock.Advance(2 * time.Second)
+		approve(t, r, e)
+		if got := <-result; got.err != nil || got.entry.State != StateApproved {
+			t.Fatalf("Wait = %+v, want approved", got)
+		}
+	})
+
+	t.Run("denial after the deadline is still a denial", func(t *testing.T) {
+		r, clock, _ := newTestRegistry(t, nil)
+		e, _ := ask(t, r, "ci", "1")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		result := waitAsync(r, ctx, e.ID)
+		waitForWaiters(t, r, 1)
+
+		clock.Advance(10 * time.Second)
+		if _, err := r.Decide(e.ID, Decision{Approve: false}); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-result; got.err != nil || got.entry.State != StateDenied {
+			t.Fatalf("Wait = %+v, want denied", got)
+		}
+	})
+}
+
+// concurrentUnsafeReader is a reader that is not safe for concurrent use: the
+// registry must serialize reads of it.
+type concurrentUnsafeReader struct{ n int }
+
+func (c *concurrentUnsafeReader) Read(p []byte) (int, error) {
+	c.n++
+	for i := range p {
+		p[i] = byte(c.n >> (8 * (i % 4)))
+		if i >= 4 {
+			p[i] = byte(i)
+		}
+	}
+	return len(p), nil
+}
+
+func TestInsertSerializesTheInjectedRand(t *testing.T) {
+	r, _, _ := newTestRegistry(t, func(c *Config) {
+		c.Rand = &concurrentUnsafeReader{}
+		c.MaxPendingPerProfile = 64
+		c.MaxNewPerHour = 64
+	})
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			b := baseBinding()
+			b.Body = []byte(fmt.Sprintf("body-%d", i))
+			_, _, err := r.Insert(NewAsk{Fingerprint: r.Fingerprint(b), Profile: "ci", Render: []byte("x")})
+			if err != nil {
+				t.Errorf("Insert() error = %v", err)
+			}
+		}(i)
+	}
+	wg.Wait()
+}
+
+// fixedThenRandom hands out the same id bytes for its first `repeats` reads.
+type fixedThenRandom struct {
+	repeats int
+	reads   int
+}
+
+func (f *fixedThenRandom) Read(p []byte) (int, error) {
+	f.reads++
+	if f.reads <= f.repeats {
+		for i := range p {
+			p[i] = 0xAB
+		}
+		return len(p), nil
+	}
+	for i := range p {
+		p[i] = byte(f.reads + i)
+	}
+	return len(p), nil
+}
+
+func TestInsertRedrawsADuplicateID(t *testing.T) {
+	r, _, _ := newTestRegistry(t, func(c *Config) { c.Rand = &fixedThenRandom{repeats: 2} })
+	first, _ := ask(t, r, "ci", "1")
+	second, _ := ask(t, r, "ci", "2")
+	if first.ID == second.ID {
+		t.Fatalf("two entries share id %s", first.ID)
+	}
+	if got := r.Stats().Entries; got != 2 {
+		t.Fatalf("entries = %d, want 2", got)
+	}
+}
+
+func TestInsertFailsWhenEveryIDDrawCollides(t *testing.T) {
+	r, _, _ := newTestRegistry(t, func(c *Config) { c.Rand = &fixedThenRandom{repeats: 1000} })
+	ask(t, r, "ci", "1")
+	_, _, err := r.Insert(NewAsk{Fingerprint: r.Fingerprint(withBody(baseBinding(), "2")), Profile: "ci", Render: []byte("x")})
+	if err == nil || !strings.Contains(err.Error(), "no unused id") {
+		t.Fatalf("Insert() error = %v, want an id collision error", err)
+	}
+	if got := r.Stats().Entries; got != 1 {
+		t.Fatalf("a refused insert left %d entries, want 1", got)
+	}
+}
+
+func TestInsertCopiesTheRendering(t *testing.T) {
+	r, _, _ := newTestRegistry(t, nil)
+	render := []byte("what the operator sees")
+	want := sha256.Sum256(render)
+	e, _, err := r.Insert(NewAsk{Fingerprint: r.Fingerprint(baseBinding()), Profile: "ci", Render: render})
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(render, "tampered with after insert")
+	if string(e.Render) != "what the operator sees" {
+		t.Fatalf("returned rendering = %q, want the original text", e.Render)
+	}
+	got, _ := r.Get(e.ID)
+	if string(got.Render) != "what the operator sees" || got.RenderSHA256 != hex.EncodeToString(want[:]) {
+		t.Fatalf("stored rendering = %q (%s), want the original text and its digest", got.Render, got.RenderSHA256)
+	}
+}
+
+// The hourly counters are capped in number. A new profile past the cap is
+// refused and a profile already counted keeps its own budget.
+func TestBudgetKeysAreCapped(t *testing.T) {
+	r, _, _ := newTestRegistry(t, func(c *Config) {
+		c.MaxPendingTotal = 4 * maxBudgetKeys
+		c.MaxEntries = 4 * maxBudgetKeys
+		c.MaxNewPerHour = 2
+	})
+	for i := 0; i < maxBudgetKeys; i++ {
+		b := baseBinding()
+		b.Profile = fmt.Sprintf("p%d", i)
+		b.Body = []byte(b.Profile)
+		if _, _, err := r.Insert(NewAsk{Fingerprint: r.Fingerprint(b), Profile: b.Profile, Render: []byte("x")}); err != nil {
+			t.Fatalf("Insert(%s) error = %v", b.Profile, err)
+		}
+	}
+
+	b := baseBinding()
+	b.Profile = "one-too-many"
+	_, _, err := r.Insert(NewAsk{Fingerprint: r.Fingerprint(b), Profile: b.Profile, Render: []byte("x")})
+	var limit *LimitError
+	if !errors.As(err, &limit) || !errors.Is(err, ErrRateLimited) || limit.Scope != ScopeBudget {
+		t.Fatalf("Insert past the key cap = %v, want a budget rate limit", err)
+	}
+
+	// An existing key still has the second ask of its two.
+	existing := baseBinding()
+	existing.Profile = "p0"
+	existing.Body = []byte("second")
+	if _, _, err := r.Insert(NewAsk{Fingerprint: r.Fingerprint(existing), Profile: "p0", Render: []byte("x")}); err != nil {
+		t.Fatalf("Insert for an existing key = %v, want success", err)
+	}
+}
+
+// Reload and shutdown sweep first, so an entry that had already run out keeps
+// its expired state and event instead of being recorded as canceled.
+func TestEpochActivationAndCloseKeepExpiredEntriesExpired(t *testing.T) {
+	t.Run("reload", func(t *testing.T) {
+		r, clock, rec := newTestRegistry(t, nil)
+		e, _ := ask(t, r, "ci", "1")
+		clock.Advance(r.askTTL)
+		if err := r.ActivateEpoch(r.ReserveEpoch()); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := r.Get(e.ID); got.State != StateExpired {
+			t.Fatalf("expired entry state after a reload = %s, want expired", got.State)
+		}
+		if rec.count(EventExpired) != 1 || rec.count(EventCancelled) != 0 {
+			t.Fatalf("events = %v, want one expired and no canceled", rec.types())
+		}
+	})
+
+	t.Run("shutdown", func(t *testing.T) {
+		r, clock, rec := newTestRegistry(t, nil)
+		e, _ := ask(t, r, "ci", "1")
+		clock.Advance(r.askTTL)
+		r.Close()
+		if got, _ := r.Get(e.ID); got.State != StateExpired {
+			t.Fatalf("expired entry state after shutdown = %s, want expired", got.State)
+		}
+		if rec.count(EventExpired) != 1 || rec.count(EventCancelled) != 0 {
+			t.Fatalf("events = %v, want one expired and no canceled", rec.types())
+		}
+	})
+}
+
+// Precommit runs with the lock released, so a slow audit sink does not stall
+// the registry, and a decision it raced with does not get approved anyway.
+func TestDecidePrecommitRunsOutsideTheLockAndRechecks(t *testing.T) {
+	t.Run("registry stays usable while precommit blocks", func(t *testing.T) {
+		r, _, _ := newTestRegistry(t, nil)
+		e, _ := ask(t, r, "ci", "1")
+		var during Stats
+		var secondErr error
+		_, err := r.Decide(e.ID, Decision{
+			Approve: true, Seen: e.RenderSHA256,
+			Precommit: func(Entry) error {
+				during = r.Stats()
+				_, secondErr = r.Decide(e.ID, Decision{Approve: false})
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if during.PendingTotal != 1 {
+			t.Fatalf("Stats during precommit = %+v, want the ask still pending", during)
+		}
+		wantErr(t, secondErr, ErrNotPending)
+		if got, _ := r.Get(e.ID); got.State != StateApproved {
+			t.Fatalf("state = %s, want approved", got.State)
+		}
+	})
+
+	t.Run("a reload during precommit cancels the approval", func(t *testing.T) {
+		r, _, rec := newTestRegistry(t, nil)
+		e, fp := ask(t, r, "ci", "1")
+		_, err := r.Decide(e.ID, Decision{
+			Approve: true, Seen: e.RenderSHA256,
+			Precommit: func(Entry) error { return r.ActivateEpoch(r.ReserveEpoch()) },
+		})
+		wantErr(t, err, ErrCancelled)
+		if got, _ := r.Get(e.ID); got.State != StateCancelled {
+			t.Fatalf("state = %s, want canceled", got.State)
+		}
+		if _, err := r.Consume(fp, outDigest("1")); err == nil {
+			t.Fatal("a canceled ask was consumable")
+		}
+		if rec.count(EventApproved) != 0 {
+			t.Fatalf("events = %v, want no approved event", rec.types())
+		}
+	})
+
+	t.Run("expiry during precommit", func(t *testing.T) {
+		r, clock, _ := newTestRegistry(t, nil)
+		e, _ := ask(t, r, "ci", "1")
+		_, err := r.Decide(e.ID, Decision{
+			Approve: true, Seen: e.RenderSHA256,
+			Precommit: func(Entry) error { clock.Advance(r.askTTL); return nil },
+		})
+		wantErr(t, err, ErrExpired)
+		if got, _ := r.Get(e.ID); got.State != StateExpired {
+			t.Fatalf("state = %s, want expired", got.State)
+		}
+	})
+
+	t.Run("failure clears the in-flight mark", func(t *testing.T) {
+		r, _, _ := newTestRegistry(t, nil)
+		e, _ := ask(t, r, "ci", "1")
+		_, err := r.Decide(e.ID, Decision{Approve: true, Seen: e.RenderSHA256, Precommit: func(Entry) error { return errors.New("down") }})
+		if err == nil {
+			t.Fatal("Decide succeeded with a failing precommit")
+		}
+		approve(t, r, e)
+	})
 }
