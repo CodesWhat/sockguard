@@ -657,6 +657,28 @@ Output files: `ca.pem`, `ca-key.pem`, `server-cert.pem`, `server-key.pem`, and `
 
 Bootstrap reuses a client certificate only when it has the requested CommonName, exactly one DNS SAN matching that name, and no IP, URI, or email SANs. If a client certificate has additional identities, use `--force` to reissue the server and listed client certificates under the existing CA.
 
+### Generating header credentials
+
+A client credential is the string `sgc1_<id>_<64 lowercase hex>`, sent in the `X-Sockguard-Credential` request header. The id is public and appears in config, logs and metrics. The 64 hex characters are 32 random bytes, and the format is fixed: a value that is not exactly this shape is never accepted, so a hashed password cannot end up in config by mistake. Sockguard stores only the lowercase hex SHA-256 of the whole string, so the credential is shown once by the generator and cannot be recovered.
+
+`sockguard credential new --profile <name> --valid-for 90d` makes one and prints it, the YAML entry for `clients.header_credential_profiles`, and the Docker CLI `HttpHeaders` setting that presents it. It never edits the config file.
+
+| Flag | Meaning |
+| --- | --- |
+| `--profile` | The `clients.profiles` entry the credential selects. Required. |
+| `--valid-for` | Lifetime from now: days (`90d`), weeks (`12w`) or a Go duration in whole seconds (`720h`). Anything else, such as `1wd` or `500ms`, is refused. |
+| `--expires` | Expiry as an RFC 3339 time with an offset, such as `2027-04-15T00:00:00Z`. Must be in the future. |
+| `--no-expiry` | A credential that never expires. |
+| `--id` | Public id, lowercase letters, digits and `-`, at most 32 characters. Default: 10 random characters. |
+| `--out` | Write the credential to a file instead of stdout. Mode `0600`, created exclusively (an existing file is never overwritten), and the directory must not be reachable by group or others. |
+| `--format json` | Print `credential`, `id`, `sha256` and `expires` as JSON. With `--out` the output names the `file` and leaves the credential out. |
+
+Choose exactly one of `--valid-for`, `--expires` and `--no-expiry`. Sockguard's errors for invalid flag values and malformed flags omit the value. It refuses an `--out` path containing `sgc1_` before creating the file and omits that path from its error. Keep credentials out of command-line arguments. Your shell may save them in history before Sockguard runs.
+
+`sockguard credential hash` reads one credential on stdin, checks the format, and prints its id and digest without printing anything secret. Use it to find the config entry for a credential, or to hash one you built yourself: `echo "sgc1_myid_$(openssl rand -hex 32)" | sockguard credential hash`.
+
+Whatever carries the header, Sockguard removes `X-Sockguard-Credential` from every request before it reaches the access log, the audit log, OTLP export or the daemon, whether or not any profile uses it.
+
 ## Per-Client ACLs And Profiles
 
 `clients.allowed_cidrs` is a coarse TCP-client gate evaluated before the global rule set. Requests whose source IP is outside every configured CIDR are denied with `403` and never reach the health handler or the rule evaluator. The allowlist is hot-reloadable and applies to the dedicated admin listener as well: a successful reload swaps the main and admin chains together, and a rejected reload changes neither.
