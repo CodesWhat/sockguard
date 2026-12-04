@@ -38,7 +38,7 @@ func sourceHeaderCredentialExpiry(data []byte) ([]byte, error) {
 	}
 	changed := false
 	var failure error
-	forEachExpiryScalar(doc.Content[0], func(n *yaml.Node) {
+	err := forEachExpiryScalar(doc.Content[0], func(n *yaml.Node) {
 		if n.ShortTag() != "!!timestamp" {
 			return
 		}
@@ -55,6 +55,9 @@ func sourceHeaderCredentialExpiry(data []byte) ([]byte, error) {
 		n.Style = yaml.DoubleQuotedStyle
 		changed = true
 	})
+	if err != nil {
+		return nil, err
+	}
 	if failure != nil {
 		return nil, failure
 	}
@@ -68,23 +71,30 @@ func sourceHeaderCredentialExpiry(data []byte) ([]byte, error) {
 	return out, nil
 }
 
-// forEachExpiryScalar calls fn for every scalar that Viper would read as a
-// header credential's expires. Anchored nodes shared through an alias or a
-// merge key are visited once per path, which is harmless: fn is idempotent.
-func forEachExpiryScalar(root *yaml.Node, fn func(*yaml.Node)) {
-	for _, profiles := range yamlPath(root, []string{"clients", "header_credential_profiles"}) {
-		for _, profile := range yamlItems(profiles) {
-			for _, credentials := range yamlPath(profile, []string{"credentials"}) {
-				for _, credential := range yamlItems(credentials) {
-					for _, expires := range yamlPath(credential, []string{"expires"}) {
-						if scalar := resolveYAMLAlias(expires); scalar != nil && scalar.Kind == yaml.ScalarNode {
-							fn(scalar)
-						}
-					}
-				}
-			}
+// forEachExpiryScalar calls fn on the scalar expiry values in the profile and
+// credential lists. A single mapping is also accepted in each list position.
+func forEachExpiryScalar(root *yaml.Node, fn func(*yaml.Node)) error {
+	nodes := []*yaml.Node{root}
+	for _, path := range [][]string{{"clients", "header_credential_profiles"}, {"credentials"}} {
+		matches, err := yamlPath(nodes, path)
+		if err != nil {
+			return err
+		}
+		nodes = nil
+		for _, match := range matches {
+			nodes = append(nodes, yamlItems(match)...)
 		}
 	}
+	expires, err := yamlPath(nodes, []string{"expires"})
+	if err != nil {
+		return err
+	}
+	for _, value := range expires {
+		if scalar := resolveYAMLAlias(value); scalar != nil && scalar.Kind == yaml.ScalarNode {
+			fn(scalar)
+		}
+	}
+	return nil
 }
 
 // yamlItems returns the elements of a sequence, or the node itself when it is a
@@ -117,31 +127,59 @@ func resolveYAMLAlias(n *yaml.Node) *yaml.Node {
 // compare case-insensitively and a key may itself be dotted
 // (clients.header_credential_profiles), both of which Viper accepts. Merge keys
 // contribute their mappings' entries.
-func yamlPath(n *yaml.Node, segs []string) []*yaml.Node {
-	n = resolveYAMLAlias(n)
-	if n == nil || n.Kind != yaml.MappingNode {
+func yamlPath(roots []*yaml.Node, segs []string) ([]*yaml.Node, error) {
+	type position struct {
+		node   *yaml.Node
+		offset int
+	}
+	// An active position marks the current recursion path. Once completed,
+	// its matches are already in found, including for shared merge sources.
+	completed := make(map[position]bool)
+	var found []*yaml.Node
+	var visit func(*yaml.Node, int) error
+	visit = func(n *yaml.Node, offset int) error {
+		n = resolveYAMLAlias(n)
+		if n == nil || n.Kind != yaml.MappingNode {
+			return nil
+		}
+		at := position{n, offset}
+		if done, seen := completed[at]; seen {
+			if !done {
+				return errors.New("config contains a cyclic YAML merge")
+			}
+			return nil
+		}
+		completed[at] = false
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			key, value := n.Content[i], n.Content[i+1]
+			if key.ShortTag() == "!!merge" {
+				for _, merged := range yamlMergeSources(value) {
+					if err := visit(merged, offset); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			parts := strings.Split(strings.ToLower(key.Value), ".")
+			end := offset + len(parts)
+			if end > len(segs) || !slices.Equal(parts, segs[offset:end]) {
+				continue
+			}
+			if end == len(segs) {
+				found = append(found, value)
+			} else if err := visit(value, end); err != nil {
+				return err
+			}
+		}
+		completed[at] = true
 		return nil
 	}
-	var found []*yaml.Node
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		key, value := n.Content[i], n.Content[i+1]
-		if key.ShortTag() == "!!merge" {
-			for _, merged := range yamlMergeSources(value) {
-				found = append(found, yamlPath(merged, segs)...)
-			}
-			continue
+	for _, root := range roots {
+		if err := visit(root, 0); err != nil {
+			return nil, err
 		}
-		parts := strings.Split(strings.ToLower(key.Value), ".")
-		if len(parts) > len(segs) || !slices.Equal(parts, segs[:len(parts)]) {
-			continue
-		}
-		if len(parts) == len(segs) {
-			found = append(found, value)
-			continue
-		}
-		found = append(found, yamlPath(value, segs[len(parts):])...)
 	}
-	return found
+	return found, nil
 }
 
 // yamlMergeSources lists the mappings a merge key's value names: one mapping,

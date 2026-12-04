@@ -146,8 +146,8 @@ type headerCredentialDecision struct {
 	profile      string
 	credentialID string
 	// presentedID is the id of a credential that was presented with a valid
-	// shape, for the failure log line. It is empty for a malformed value, so an
-	// attacker-controlled string never reaches a log.
+	// shape, for the failure log line. The caller supplies this unverified ID.
+	// A malformed value leaves this field empty.
 	presentedID string
 	// exposed is true when a credential matching a configured digest was
 	// presented on a transport that does not accept credentials. It has crossed

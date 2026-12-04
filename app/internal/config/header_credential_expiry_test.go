@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/spf13/viper"
+	"go.yaml.in/yaml/v3"
 )
 
 const expiryTestDigest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -372,5 +373,29 @@ func TestExplicitlyEmptyExpiryIsRefusedOnLoadFile(t *testing.T) {
 	_, expiresErr, loadErr := expiryProblems(t, func() (*Config, error) { return Load(path) })
 	if loadErr != nil || expiresErr == nil || !strings.Contains(expiresErr.Error(), "must not be empty") {
 		t.Fatalf("load error %v, expiry error %v, want a must-not-be-empty refusal", loadErr, expiresErr)
+	}
+}
+
+func TestExpiryWalkVisitsSharedMergeSourceOnce(t *testing.T) {
+	const shared = "base: &base {expires: example}\nclients:\n  header_credential_profiles:\n    credentials:\n      <<: [*base, *base]\n"
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(shared), &doc); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	if err := forEachExpiryScalar(doc.Content[0], func(*yaml.Node) { calls++ }); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("visited shared expiry %d times, want once", calls)
+	}
+}
+
+func TestExpiryWalkRejectsActiveMapping(t *testing.T) {
+	root := &yaml.Node{Kind: yaml.MappingNode}
+	root.Content = []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!merge"}, root}
+	err := forEachExpiryScalar(root, func(*yaml.Node) { t.Fatal("unexpected expiry") })
+	if err == nil || !strings.Contains(err.Error(), "cyclic YAML merge") {
+		t.Fatalf("expiry walk error = %v, want cyclic YAML merge", err)
 	}
 }
