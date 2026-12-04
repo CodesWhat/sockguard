@@ -31,10 +31,9 @@ const (
 	reasonCodeCredentialTransportNotAllowed = "client_credential_transport_not_allowed"
 )
 
-//nolint:gosec // G101: a challenge string and a message, not credentials.
 const (
 	credentialRejectedMessage = "client credential rejected"
-	credentialChallenge       = `Sockguard-Credential realm="sockguard"`
+	credentialChallenge       = `Sockguard-Credential realm="sockguard"` // #nosec G101 -- public WWW-Authenticate challenge.
 )
 
 // HeaderCredentialOptions configures header-credential profile selection.
