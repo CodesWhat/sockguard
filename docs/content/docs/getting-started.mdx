@@ -47,7 +47,13 @@ docker run -d \
 ```
 
 Sockguard runs as UID 65532 (Chainguard `nonroot`) inside the container.
-Set `DOCKER_SOCK_GID` before starting Compose (`export DOCKER_SOCK_GID=$(stat -Lc '%g' /var/run/docker.sock)` on Linux; use `stat -Lf '%g'` on macOS), or replace `<docker-socket-gid>` in the `docker run` command with that numeric value. The hardening knobs that matter in practice are
+Set `DOCKER_SOCK_GID` before starting Compose, or replace `<docker-socket-gid>` in the `docker run` command with the numeric group ID.
+
+- For Docker Engine on Linux, run `export DOCKER_SOCK_GID=$(stat -Lc '%g' /var/run/docker.sock)`.
+- Docker Desktop for Linux exposes `~/.docker/desktop/docker.sock` to the host CLI. Read the group from the mount as Sockguard sees it in the VM with `export DOCKER_SOCK_GID=$(docker --context desktop-linux run --rm --network none --user 65532:65532 -v /var/run/docker.sock:/var/run/docker.sock:ro busybox:1.37 stat -c '%g' /var/run/docker.sock)`.
+- For Docker Desktop on macOS, enable “Allow the default Docker socket to be used” in Settings > Advanced, then run `export DOCKER_SOCK_GID=$(stat -Lf '%g' /var/run/docker.sock)`.
+
+The hardening knobs that matter in practice are
 `--read-only`, `--cap-drop=ALL`, `--security-opt no-new-privileges:true`, and
 your runtime's seccomp/AppArmor/SELinux defaults.
 
@@ -143,11 +149,16 @@ sockguard tls bootstrap --dir /etc/sockguard/tls --server-name sockguard.example
 
 # Run a pinned BuildKit frontend through the mediated gateway
 # (see the External frontend runner page)
-sockguard frontend --runtime-context frontend-runtime --opt context=https://build.example.com/Dockerfile --operations-file frontend-operations.jsonl docker/dockerfile@sha256:fe40cf4e92cd0c467be2cfc30657a680ae2398318afd50b0c80585784c604f28
+sockguard frontend --host unix:///var/run/sockguard/sockguard.sock --runtime-context frontend-runtime --opt context=https://build.example.com/Dockerfile --operations-file frontend-operations.jsonl docker/dockerfile@sha256:fe40cf4e92cd0c467be2cfc30657a680ae2398318afd50b0c80585784c604f28
 
 # Print version
 sockguard version
 ```
+
+For the Compose setup above, mount `sockguard-socket:/var/run/sockguard:ro`
+in the CLI container in the same Compose project. Run the CLI as UID 65532
+so it can open the filtered socket. To run the CLI on the host, bind-mount
+a shared directory for the listener and set `--host` to the socket's host path.
 
 `sockguard match` reads the same config, applies the same path
 normalization as the running proxy, and reports the decision in

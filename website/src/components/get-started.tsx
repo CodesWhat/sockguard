@@ -181,10 +181,17 @@ export function GetStarted() {
         ))}
       </div>
       <p className="note">
-        Set the socket group before starting. On Linux, run{" "}
-        <code>export DOCKER_SOCK_GID=$(stat -Lc &apos;%g&apos; /var/run/docker.sock)</code>. On
-        macOS with Docker Desktop, enable “Allow the default Docker socket to be used” in Settings{" "}
-        &gt; Advanced, then run{" "}
+        With Docker Engine on Linux, run{" "}
+        <code>export DOCKER_SOCK_GID=$(stat -Lc &apos;%g&apos; /var/run/docker.sock)</code>. Docker
+        Desktop for Linux uses <code>~/.docker/desktop/docker.sock</code> for the host CLI. To read
+        the group of the socket these examples mount inside the VM, run{" "}
+        <code>
+          export DOCKER_SOCK_GID=$(docker --context desktop-linux run --rm --network none --user
+          65532:65532 -v /var/run/docker.sock:/var/run/docker.sock:ro busybox:1.37 stat -c
+          &apos;%g&apos; /var/run/docker.sock)
+        </code>
+        . On macOS with Docker Desktop, enable “Allow the default Docker socket to be used” in
+        Settings &gt; Advanced, then run{" "}
         <code>export DOCKER_SOCK_GID=$(stat -Lf &apos;%g&apos; /var/run/docker.sock)</code>.
       </p>
       <noscript>
