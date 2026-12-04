@@ -675,7 +675,7 @@ func TestPodmanEventsRefusesStampedKeySelector(t *testing.T) {
 		{"/v5.0.0/libpod/events", reasonCodeVisibilityLibpodEvents},
 	}
 	for _, sp := range spellings {
-		for key := range podmanStampedEventAttributes {
+		for _, key := range []string{"image", "name", "podId", "containerExitCode", "oomKilled", "exitCode", "execID", "network", "error"} {
 			for _, secondOfTwo := range []bool{false, true} {
 				name := sp.path + "/" + key
 				labels := []string{key + "=x"}

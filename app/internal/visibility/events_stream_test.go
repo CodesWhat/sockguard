@@ -1046,8 +1046,8 @@ func TestEventLabelsVisible(t *testing.T) {
 		p := mustCompile(t, labels, nil, nil, nil)
 		return p.selectors
 	}
-	container := func(attrs map[string]string) *streamEvent {
-		ev, err := decodeStreamEvent([]byte(dockerEvent("container", "start", "c1", attrs)))
+	event := func(kind string, attrs map[string]string) *streamEvent {
+		ev, err := decodeStreamEvent([]byte(dockerEvent(kind, "create", "r1", attrs)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1063,13 +1063,17 @@ func TestEventLabelsVisible(t *testing.T) {
 		selectors []compiledSelector
 		want      bool
 	}{
-		{"no selectors passes a container", container(nil), nil, true},
+		{"no selectors passes a container", event("container", nil), nil, true},
 		{"no selectors passes any type", network, nil, true},
-		{"all selectors present", container(map[string]string{"a": "1", "b": "2"}), sel("a=1", "b=2"), true},
-		{"one selector missing", container(map[string]string{"a": "1"}), sel("a=1", "b=2"), false},
-		{"wrong value", container(map[string]string{"a": "1", "b": "3"}), sel("a=1", "b=2"), false},
-		{"key-only selector present", container(map[string]string{"a": "anything"}), sel("a"), true},
-		{"key-only selector absent", container(map[string]string{"b": "2"}), sel("a"), false},
+		{"all selectors present", event("container", map[string]string{"a": "1", "b": "2"}), sel("a=1", "b=2"), true},
+		{"one selector missing", event("container", map[string]string{"a": "1"}), sel("a=1", "b=2"), false},
+		{"wrong value", event("container", map[string]string{"a": "1", "b": "3"}), sel("a=1", "b=2"), false},
+		{"key-only selector present", event("container", map[string]string{"a": "anything"}), sel("a"), true},
+		{"key-only selector absent", event("container", map[string]string{"b": "2"}), sel("a"), false},
+		{"labeled pod", event("pod", map[string]string{"a": "1"}), sel("a=1"), true},
+		{"labeled volume", event("volume", map[string]string{"a": "1"}), sel("a=1"), true},
+		{"pod missing a label", event("pod", nil), sel("a"), false},
+		{"volume with another value", event("volume", map[string]string{"a": "2"}), sel("a=1"), false},
 		{"a network event never satisfies a selector it carries an attribute for", network, sel("driver=bridge"), false},
 		{"a network event never satisfies a label selector", network, sel("a=1"), false},
 	}

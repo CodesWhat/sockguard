@@ -37,15 +37,12 @@ const compatEventsPath = "/events"
 // paths.
 const eventLabelFilterKey = "label"
 
-// podmanStampedEventAttributes are the keys Podman writes into
-// Actor.Attributes over a container label of the same name (read from v5.8.1
-// and v6.1.3: ConvertToEntitiesEvent stamps image, name and podId on every
-// event, containerExitCode, oomKilled, network and error when set, and
-// exitCode on die). In-stream
-// label matching reads Actor.Attributes, so a selector on one of these keys
-// would be judged against the stamped value rather than the label.
+// podmanStampedEventAttributes lists keys that can hide a resource label in
+// Actor.Attributes. In Podman 5.8.1 and 6.1.3, ConvertToEntitiesEvent writes
+// identity and status fields there. The exec_died producer also writes execID
+// into the label map before conversion.
 var podmanStampedEventAttributes = map[string]struct{}{
-	"image": {}, "name": {}, "podId": {}, "containerExitCode": {}, "oomKilled": {}, "exitCode": {}, "network": {}, "error": {},
+	"image": {}, "name": {}, "podId": {}, "containerExitCode": {}, "oomKilled": {}, "exitCode": {}, "execID": {}, "network": {}, "error": {},
 }
 
 // podmanEventsDenyReason is the operator-facing reason the middleware reports
@@ -65,7 +62,7 @@ var podmanStampedEventAttributes = map[string]struct{}{
 // retroactively corrected and a client cannot tell a quiet host from a filter
 // that stopped applying, so it is refused rather than approximated.
 const podmanEventsDenyReason = "events denied: this upstream is Podman, which writes its own image, name, podId, " +
-	"containerExitCode, oomKilled, exitCode, network and error attributes over a container label of the same name in each " +
+	"containerExitCode, oomKilled, exitCode, execID, network and error attributes over resource labels in the " +
 	"event, so a visible_resource_labels selector on one of those keys cannot be verified on the event stream"
 
 // handlePodmanCompatEventsRequest applies the visibility policy to

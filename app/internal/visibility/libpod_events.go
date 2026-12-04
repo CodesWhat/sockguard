@@ -39,8 +39,8 @@ const LibpodEventsPath = libpodPrefix + "events"
 // as a client watching a stream cannot tell a quiet host from a filter that
 // stopped applying.
 const libpodEventsDenyReason = "libpod events denied: " +
-	"GET /libpod/events writes its own image, name, podId, containerExitCode, oomKilled, exitCode, network and error " +
-	"attributes over a container label of the same name in each event, so a visible_resource_labels selector " +
+	"GET /libpod/events writes its own image, name, podId, containerExitCode, oomKilled, exitCode, execID, network and error " +
+	"attributes over resource labels in the event, so a visible_resource_labels selector " +
 	"on one of those keys cannot be verified on the event stream"
 
 // handleLibpodVisibilityEventsRequest applies the visibility policy to

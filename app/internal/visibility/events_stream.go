@@ -197,21 +197,23 @@ func (p *compiledPolicy) imageEventVisible(ev *streamEvent) bool {
 	return true
 }
 
-// eventLabelsVisible reports whether a container event carries every label
+// eventLabelsVisible reports whether a resource event carries every label
 // selector. It is only used for the selectors a handler has chosen to verify
 // in the stream (Podman's disjunctive event filter cannot hold more than one),
-// and a nil set means the daemon already enforced them. Only container events
-// carry the container's labels in Actor.Attributes. Other types carry
+// and a nil set means the daemon already enforced them. Container, pod and
+// volume events carry resource labels in Actor.Attributes. Other types can carry
 // daemon-set attributes such as a network's `driver`, which a selector on that
 // key would otherwise match, so they never satisfy a label selector.
 func eventLabelsVisible(ev *streamEvent, selectors []compiledSelector) bool {
 	if len(selectors) == 0 {
 		return true
 	}
-	if !strings.EqualFold(ev.Type, "container") {
+	switch strings.ToLower(ev.Type) {
+	case "container", "pod", "volume":
+		return matchesSelectors(ev.Actor.Attributes, selectors)
+	default:
 		return false
 	}
-	return matchesSelectors(ev.Actor.Attributes, selectors)
 }
 
 // decodeStreamEvent parses one record. Anything that is not a single JSON
