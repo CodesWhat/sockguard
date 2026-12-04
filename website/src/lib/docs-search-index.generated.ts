@@ -123,6 +123,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [5,"What POST /services/create and /update check","what-post-servicescreate-and-update-check"],
   [5,"What was verified","what-was-verified"],
   [6,"",""],
+  [6,"Consumer conformance status","consumer-conformance-status"],
   [6,"Drydock (drydock.yaml)","drydock-drydockyaml"],
   [6,"Drydock with Self-Update (drydock-with-selfupdate.yaml)","drydock-with-self-update-drydock-with-selfupdateyaml"],
   [6,"Drydock with Compose (drydock-with-compose.yaml)","drydock-with-compose-drydock-with-composeyaml"],
