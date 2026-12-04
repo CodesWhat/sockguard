@@ -93,6 +93,10 @@ type RequestMeta struct {
 	// resolved a name to. Written and read through RecordInspectedIdentity and
 	// InspectedIdentity.
 	inspectedIdentities map[string]inspectedIdentityRecord
+	// inspectedAttributes holds the name, image and network metadata of the
+	// containers a response-narrowing layer inspected for this request. Written
+	// and read through RecordInspectedAttributes and InspectedAttributes.
+	inspectedAttributes map[string]InspectedAttributes
 	// queryRaw / queryValues / queryErr memoize one url.ParseQuery of the
 	// request's query string so the middlewares and inspectors that each
 	// read it pay for a single parse. Written and read only through

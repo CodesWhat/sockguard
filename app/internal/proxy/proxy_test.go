@@ -213,6 +213,24 @@ func TestReverseProxyBasePathKeepsOriginalRouteForResponsePolicy(t *testing.T) {
 	}
 }
 
+func TestNew_ErrorHandlerOmitsUntrustedErrorText(t *testing.T) {
+	t.Parallel()
+	var logs strings.Builder
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	rp := NewWithOptions("/tmp/unused.sock", logger, Options{})
+	req := httptest.NewRequest(http.MethodPost, "/build", nil)
+	req.TransferEncoding = []string{"chunked"}
+	rec := httptest.NewRecorder()
+	const canary = "private-trailer-value"
+	rp.ErrorHandler(rec, req, errors.New("body read failed: "+canary))
+	if rec.Code != http.StatusBadGateway || !strings.Contains(logs.String(), "upstream request failed") {
+		t.Fatal("expected a logged upstream failure and a bad gateway response")
+	}
+	if strings.Contains(logs.String(), canary) || strings.Contains(rec.Body.String(), canary) {
+		t.Fatal("upstream failure exposed untrusted error text")
+	}
+}
+
 func TestNew_ErrorHandlerEncodeFailure(t *testing.T) {
 	t.Parallel()
 	rp := NewWithOptions("/tmp/does-not-matter.sock", testLogger(), Options{})

@@ -388,7 +388,7 @@ Three further limits apply to the requests owner isolation scopes by filter. A `
 
 `GET /system/df` is isolated on the response rather than the request, because it enumerates every container, volume and image on the host and accepts no `filters` parameter for the owner filter to attach to. Items that do not carry the owner label are dropped from the body. Two consequences are worth knowing before you enable it: build-cache records carry no labels at all, so they cannot be classified and are dropped whenever isolation is active, and the per-section totals (`ActiveCount`, `Reclaimable`, `TotalSize`, and the pre-1.52 `LayersSize`) are zeroed rather than recomputed, because shared image layers make a sum of the surviving items wrong rather than merely approximate. `TotalCount` reflects the items you can actually see, which means it reads `0` on an Engine API 1.52+ daemon answering without `?verbose=1`, since that shape carries counts but no items. `docker system df` therefore reports `0B` totals under owner isolation; per-item sizes are still present whenever the daemon sent items at all. A third consequence: a top-level section this build does not recognize is removed from the response rather than forwarded, because nothing in it can be classified as owned or visible. That covers a section a future Engine API adds and one only a Docker-compat upstream such as Podman sends. Sockguard logs a warning naming each dropped section once per process, so the gap is visible rather than silent. The same response filtering applies to visibility policy, and the two compose.
 
-Network reads are isolated on the response too. A network the owner may read can have containers of other owners attached to it, and `GET /networks`, `GET /networks/{id}` and Podman's `/libpod/networks/json` and `/libpod/networks/{id}/json` report each attachment's container ID, name and endpoint addresses in a `Containers` map. Sockguard drops every entry whose container does not carry the owner label, including one the daemon cannot find, and a failed lookup or a body it cannot read returns `502`. The same applies to the array form libpod uses on older builds. It is independent of rollout mode, like the `/system/df` filter. A verbose Swarm inspect also carries a `Services` map keyed by service name, with each service's VIP and tasks (task names, endpoint IDs and endpoint IPs). Sockguard keeps only the services that carry the owner label, judged like a direct service inspect, and a failed lookup returns `502`. The `Peers` array lists overlay peer nodes by host name and IP, and no peer belongs to one owner's workload, so it is returned empty. Response visibility policies apply the same membership narrowing to `Containers`, `Services` and `Peers` on every network list and inspect, with or without `visible_networks`. Each container or service a network response names costs one daemon lookup, and one request may spend 256 of them across owner isolation, visibility and every network in a list (a member named twice is looked up once, and labels an earlier layer already read are free). A response that names more is refused with a `502` before any of it is written, reason `owner_membership_lookup_budget_exceeded` or `visibility_membership_lookup_budget_exceeded`.
+Network reads are isolated on the response too. A network the owner may read can have containers of other owners attached to it, and `GET /networks`, `GET /networks/{id}` and Podman's `/libpod/networks/json` and `/libpod/networks/{id}/json` report each attachment's container ID, name and endpoint addresses in a `Containers` map. Sockguard drops every entry whose container does not carry the owner label, including one the daemon cannot find, and a failed lookup or a body it cannot read returns `502`. The same applies to the array form libpod uses on older builds. It is independent of rollout mode, like the `/system/df` filter. A verbose Swarm inspect also carries a `Services` map keyed by service name, with each service's VIP and tasks (task names, endpoint IDs and endpoint IPs). Sockguard keeps only the services that carry the owner label, judged like a direct service inspect, and a failed lookup returns `502`. The `Peers` array lists overlay peer nodes by host name and IP, and no peer belongs to one owner's workload, so it is returned empty. Response visibility policies apply the same membership narrowing to `Containers`, `Services` and `Peers` on every network list and inspect, with or without `visible_networks`. Each container or service a network response names costs one daemon lookup, and one request may spend 256 of them across owner isolation, visibility and every network in a list (a member named twice is looked up once, and visibility reuses what owner isolation already inspected instead of looking the member up again: the labels for label selectors, the name, image and network attributes for `name_patterns`, `image_patterns` and `visible_networks`, and a member the daemon reported missing on every axis. When owner isolation recorded valid labels but could not decode the attributes, a label-only policy still reuses the labels, while a policy with a name, image or network axis needs another charged inspect for that member, so the budget can run out below 256 distinct members). A response that names more is refused with a `502` before any of it is written, reason `owner_membership_lookup_budget_exceeded` or `visibility_membership_lookup_budget_exceeded`.
 
 Podman's native `GET /libpod/system/df` is **refused** with a `403` whenever owner isolation or a visibility policy is active, and the daemon is never asked for the report. It is not the Docker-compat endpoint under a different path: `libpod.DiskUsage` returns Podman's own `SystemDfReport`, whose image, container and volume entries are `{Repository, Tag, ImageID, Created, Size, SharedSize, UniqueSize, Containers}`, `{ContainerID, Image, Command, LocalVolumes, Size, RWSize, Created, Status, Names}` and `{VolumeName, Links, Size, ReclaimableSize}` respectively. None of the three carries labels — Podman builds each entry field by field and never reads them — so there is no field for an owner label or a visibility selector to match, and no filter that could scope the response. Sockguard refuses rather than returning an emptied report, because a report showing zero images, zero containers and zero volumes is indistinguishable from an idle host and would invite you to trust an isolation guarantee that shape cannot support. The refusal is independent of rollout mode, like every other response-side control. With no owner and no visibility policy configured there is no boundary to enforce, so the endpoint is forwarded normally and your rules stay the only control over it. The redaction toggles have nothing to do there either: `redact_mount_paths` and `redact_network_topology` rewrite `Mounts`, container network topology and volume `Mountpoint`, and Podman's native report carries none of them.
 
@@ -837,7 +837,7 @@ bounded selector decoder for native export and requires every member to satisfy
 the active label and name/image-pattern axes. A foreign, unlabeled, missing, or
 hidden member stops the whole request in `enforce` mode, and the original query
 is forwarded byte-for-byte only after all checks pass, apart from the ID-prefix
-rewrite of a native removal described below. Visibility-only export
+and short-name rewrites of a native removal described below. Visibility-only export
 treats a missing member as hidden rather than relying on Podman's later lookup.
 Those are verdicts, so a `warn` or `audit` profile records the would-be denial
 and forwards instead. A lookup failure is not a verdict and is not staged: it
@@ -862,18 +862,42 @@ the ID spelling is refused where the tag spelling untags.
   spelling, so a later lookup of the prefix can't land on another image. Podman
   already reads such a member as an ID, so nothing else about the removal
   changes.
-- **Names and tags are held, not rewritten.** They are forwarded as sent, which
-  keeps the untag behavior. For the whole request Sockguard holds the keyed
+- **Registry-qualified names and tags are held, not rewritten.** They are
+  forwarded as sent, which keeps the untag behavior. For the whole request
+  Sockguard holds the keyed
   name locks for every name the member can resolve to, the same keys a retag,
   pull, commit, build or load of that name takes, so one of those routes
   through the same instance can't move the name between the owner check and
-  the removal. A short name holds both `docker.io/library/<name>` and
-  `localhost/<name>`. Like the other create-by-name races, this is scoped to
-  one Sockguard instance: a tag moved by a client that bypasses Sockguard, or
-  by another instance on the same daemon, is still a residual race. A batch
-  that needs more than 64 locks is refused with `503` and
+  the removal. Like the other create-by-name races, this is scoped to one
+  Sockguard instance: a tag moved by a client that bypasses Sockguard, or by
+  another instance on the same daemon, is still a residual race. A batch that
+  needs more than 64 locks is refused with `503` and
   `owner_name_lock_capacity`, and one that waits too long for a name another
   request holds with `owner_name_lock_timeout`.
+- **Short names are bound to the stored name.** A name with no registry
+  (`app:1`, `alpine`) is not one name to Podman. It resolves a registries.conf
+  alias, `localhost/`, the unqualified-search registries, `docker.io`, a short
+  image ID and finally a suffix match over every repo tag in the store, and it
+  does that again when the removal arrives. Locks only stop writers that take
+  the same keys, so they can't stop a caller from removing its own first match
+  with a full-ID removal while the batch is in flight, which makes the next
+  lookup of `app:1` land on another owner's `registry.b/team/app:1`. So
+  Sockguard sends the exact name the inspect proved: when the inspected image
+  carries `localhost/<name>:<tag>` or `docker.io/[library/]<name>:<tag>` (one
+  of them, not both), that qualified name goes to the daemon in place of the
+  short one. It untags or deletes exactly what the short spelling did, and both
+  candidates are among the names the request already holds locks on. The batch
+  is refused with `403` and `owner_policy_denied_access`, before the daemon is
+  contacted, when a short name can't be bound to one: the image carries both
+  candidates, or it was reached through an alias, a search registry or the
+  suffix match. Spell the registry (`localhost/app:1`) or use the image ID.
+  `sha384:` and `sha512:` members are treated this way as well, since Podman
+  reads them as repositories named `sha384` and `sha512`. The one gap left is a
+  registries.conf alias that points the short name at a third name on the same
+  image: Sockguard can't see aliases, so it sends the `localhost/` or `docker.io`
+  name where Podman would have untagged the aliased one. It is the same image
+  and the caller's own. In `warn` and `audit` the refusal is recorded as
+  `would_deny` and the original query is forwarded unchanged.
 - **Full IDs, digests and `name@digest` are left alone.** They name content, not
   a pointer that can move.
 - **No usable identity is a refusal.** If an inspected member comes back without
@@ -932,8 +956,9 @@ serves, so on a Docker upstream owner isolation leaves owner-filtered
 `POST /images/prune` as the only image removal it admits, and no way to delete
 a named image at all.
 
-These native checks are preflights, not a daemon transaction. An image tag can
-still be rebound between inspect and action, and a later daemon-side failure
+These native checks are preflights, not a daemon transaction. A qualified or
+bound image name can still be moved by a writer outside this instance between
+inspect and action, and a later daemon-side failure
 can still leave a multi-image removal partially applied. The ownership gate
 guarantees that no initially unauthorized native batch is forwarded; it cannot
 make the upstream API atomic.
@@ -1011,7 +1036,7 @@ A container, image or secret named by a mutable name, tag or ID prefix is resolv
 - **No usable ID is a refusal.** If a found resource comes back with an ID that is empty, is not a single safe path segment, or differs between two inspects of the same name inside one request, the request is refused with a `502` and reason code `visibility_identity_unavailable`, `owner_policy_lookup_failed` or `resource_limit_policy_lookup_failed`, depending on which layer noticed. Nothing is forwarded on a guess.
 - **Link removal is left alone.** `DELETE /containers/{name}?link=true` removes a legacy link alias rather than the container, so the name is forwarded unchanged in that case. Only the exact lowercase `link` key with a true value counts, because dockerd reads the key case-sensitively and ignores `LINK=true`. Every other spelling is pinned to the ID like any other delete.
 - **Image save and export are not pinned.** `GET /images/{name}/get`, `GET /libpod/images/{name}/get` and `GET /libpod/images/export` forward the reference as submitted under both visibility and owner isolation, because an archive saved by ID has no `RepoTags` and would load untagged. The visibility or owner check still runs first, but a retag between that check and the daemon's read is a residual race.
-- **Batch image removal is bound per member kind.** `DELETE /libpod/images/remove` pins ID-prefix members to the full inspected ID. Name and tag members are not rewritten, because an ID spelling is refused on a multi-tag image where a tag only untags, so they are held in the keyed name locks for the request instead. That closes the race against other clients of the same instance and leaves a retag from outside it as a residual race. See [Layer 6](/security#layer-6-owner-label-isolation).
+- **Batch image removal is bound per member kind.** `DELETE /libpod/images/remove` pins ID-prefix members to the full inspected ID and short names to the stored name the inspect resolved them to (`localhost/<name>` or `docker.io/<name>`), refusing a short name that doesn't bind to one. Registry-qualified name and tag members are not rewritten, because an ID spelling is refused on a multi-tag image where a tag only untags, so they are held in the keyed name locks for the request instead. That closes the race against other clients of the same instance and leaves a retag from outside it as a residual race. See [Layer 6](/security#layer-6-owner-label-isolation).
 - **Not covered yet.** The owner-isolation write routes for secrets and other resource kinds keep resolving names at the daemon.
 
 ### Layer 8: Structured Access And Audit Logging
@@ -1245,18 +1270,19 @@ same policy. A client that can start an exec it did not create through Sockguard
 (one made earlier under a looser profile, by another path to the daemon, or by
 another client) gets whatever `Env` and `WorkingDir` that exec was created with,
 and the start-time re-check cannot see either. Set `exec_sessions.enabled: true`
-to close that: Sockguard then records the exec ID and the client profile of each
-successful create it forwards, and refuses `POST /exec/*/start` and
+to require registration. Sockguard records the exec ID under the calling profile
+when it can read a valid ID from a successful create response of 4 KiB or less.
+It forwards larger responses without registering the session. Sockguard refuses `POST /exec/*/start` and
 `POST /exec/*/resize` (and the `/libpod/exec/*` spellings) with reason code
 `exec_session_not_admitted` for an ID it does not hold under the calling
-profile. An unknown ID and another profile's ID are refused identically.
+profile. An unknown ID and another profile's ID are refused identically. The registry gates start and resize only. Exec inspect and Podman's kill and remove aren't checked against it. Exec inspect stays under your rules, visibility and ownership. Podman's kill and remove stay under your rules and ownership only, because visibility doesn't gate them.
 
 The registry is in memory, bounded by `exec_sessions.max_entries` with
 least-recently-used eviction, and expires idle sessions after
 `exec_sessions.ttl`. So it is per process: sessions created before a restart, or
 through another Sockguard instance in front of the same daemon, are unknown and
 refused, and a client that held such a session has to create it again. That is
-the tradeoff of the opt-in, and the default is off. A client with create access
+the tradeoff of the opt-in, and the default is off. The idle interval resets when the registry authorizes a start or resize, even if a later privileged or user check refuses the start. A session that goes longer than `exec_sessions.ttl` without a renewal gets a `403` on its next resize, even while its stream is busy, though expiry never closes a stream that's already open, so set `ttl` above your longest interactive session. The registry survives a hot reload, so a session admitted before one is still admitted for the same profile name. Its `Env` and `WorkingDir` were checked against the rules in force at create and aren't checked again. Privileged and user are re-checked at start under the reloaded policy. A client with create access
 can fill the registry and push other clients' idle sessions out early; the
 refusal is a clean `403`, never a start. See
 [Configuration](/configuration#yaml-config-recommended) for the settings.
