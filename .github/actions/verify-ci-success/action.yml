@@ -9,13 +9,13 @@ inputs:
     description: "Git SHA to check for a successful CI run"
     required: true
   max-attempts:
-    description: "Maximum polling attempts (15s apart)"
+    description: "Safety cap on polling attempts (15s apart). Sized above max-wait-seconds / 15 so the wall-clock budget is what actually ends the wait."
     required: false
-    default: "40"
+    default: "200"
   max-wait-seconds:
-    description: "Total wall-clock budget for the polling loop in seconds; polling stops at this deadline or after max-attempts, whichever comes first. Keep it under the calling job's timeout-minutes."
+    description: "Total wall-clock budget for the polling loop in seconds; polling stops at this deadline or after max-attempts, whichever comes first. Must cover a full CI: Verify run with margin (at least 30 minutes) and stay under the calling job's timeout-minutes."
     required: false
-    default: "900"
+    default: "2700"
   github-token:
     description: "GitHub token for API access"
     required: true
