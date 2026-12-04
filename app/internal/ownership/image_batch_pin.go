@@ -1,6 +1,9 @@
 package ownership
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -22,17 +25,28 @@ import (
 // spelling untags.
 //
 // The reference is bound where the two spellings mean the same thing, and
-// serialized where they don't:
+// serialized or refused where they don't:
 //
 //   - An ID prefix is rewritten to the full ID the inspect returned. Podman
 //     already reads it as an ID, so the rewrite changes nothing but how much of
 //     the ID is spelled.
-//   - A name or tag is forwarded as the client sent it, which keeps the untag
-//     semantics. The names it can land on are held in the keyed locks for the
-//     whole request (imageBatchRemovalLockKeys), so a retag, pull, commit,
-//     build or load through this instance can't move the name between the
-//     owner check and the removal. Two inspects of the same name that disagree
-//     still refuse the request, as they do for a container pin.
+//   - A registry-qualified name or tag is forwarded as the client sent it,
+//     which keeps the untag semantics. The names it can land on are held in the
+//     keyed locks for the whole request (imageBatchRemovalLockKeys), so a
+//     retag, pull, commit, build or load through this instance can't move the
+//     name between the owner check and the removal. Two inspects of the same
+//     name that disagree still refuse the request, as they do for a container
+//     pin.
+//   - A short name (no registry) is resolved by Podman through a search: a
+//     registries.conf alias, localhost/, the unqualified-search registries,
+//     docker.io, a short ID, and finally a suffix match over every repo tag in
+//     the store. The locks only stop writers that take the same name keys, so
+//     they don't stop the caller from removing its own first match and having
+//     the next lookup of the short name land on another owner's image. A short
+//     name is therefore bound to the exact stored name the inspect proved it
+//     resolved to (localhost/<name> or docker.io/<name>), which untags or
+//     deletes exactly what the short spelling did, and refused when it cannot
+//     be bound to one (bindImageBatchRemovalName).
 //   - A full ID, a bare digest and a name@digest reference name content, not a
 //     movable pointer, and are forwarded unchanged.
 
@@ -68,9 +82,11 @@ func imageBatchRemovalLockKeys(references []string) []lockKey {
 }
 
 // isImageContentReference reports a reference that names content rather than a
-// name that can be moved: a full image ID, a digest, or name@digest.
+// name that can be moved: a full image ID, a digest, or name@digest. A
+// sha384: or sha512: spelling is not one: Podman reads it as a repository named
+// sha384 or sha512, so it takes the name rules.
 func isImageContentReference(reference string) bool {
-	if strings.Contains(reference, "@") || strings.HasPrefix(reference, "sha256:") || strings.HasPrefix(reference, "sha384:") || strings.HasPrefix(reference, "sha512:") {
+	if strings.Contains(reference, "@") || strings.HasPrefix(reference, "sha256:") {
 		return true
 	}
 	return len(reference) == 64 && isLowerHex(reference)
@@ -89,13 +105,105 @@ func isLowerHex(value string) bool {
 	return true
 }
 
+// imageBatchInspect is what one inspect of a batch member returned that the
+// name binding needs: the image ID and the names the image carries.
+type imageBatchInspect struct {
+	id       string
+	repoTags []string
+}
+
+// imageBatchInspects collects the inspects of one native batch removal, by the
+// reference the member was inspected under. It is request scoped and written
+// only from the owner check, which inspects the members one after another.
+type imageBatchInspects struct {
+	byReference map[string]imageBatchInspect
+}
+
+type imageBatchInspectsKey struct{}
+
+func withImageBatchInspects(ctx context.Context) (context.Context, *imageBatchInspects) {
+	sink := &imageBatchInspects{byReference: make(map[string]imageBatchInspect)}
+	return context.WithValue(ctx, imageBatchInspectsKey{}, sink), sink
+}
+
+func imageBatchInspectsFrom(ctx context.Context) *imageBatchInspects {
+	sink, _ := ctx.Value(imageBatchInspectsKey{}).(*imageBatchInspects)
+	return sink
+}
+
+// record keeps the ID and names an inspect body carries. A body that does not
+// decode records an empty entry, which binds nothing.
+func (s *imageBatchInspects) record(identifier string, body []byte) {
+	var payload struct {
+		ID       string   `json:"Id"`
+		RepoTags []string `json:"RepoTags"`
+	}
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&payload); err != nil {
+		s.byReference[identifier] = imageBatchInspect{}
+		return
+	}
+	s.byReference[identifier] = imageBatchInspect{id: payload.ID, repoTags: payload.RepoTags}
+}
+
+// imageBatchDenyUnboundName is the refusal for a short name that cannot be
+// bound to one stored name of the image the owner check inspected.
+const imageBatchDenyUnboundName = "owner policy denied image batch removal by a short name that does not bind to one stored name of the inspected image: spell the registry (localhost/<name>:<tag>) or use the image ID"
+
+// bindImageBatchRemovalName decides what a batch member is forwarded as, given
+// the inspect the owner check made of it. A non-empty bound is the name to send
+// instead of the reference. A non-empty deny refuses the whole batch. Both
+// empty leaves the member to the other rules: content references, registry
+// qualified names and ID prefixes.
+//
+// A short name goes to the one of localhost/<name> and docker.io/<name> the
+// inspected image carries. Podman's own order (aliases and search registries
+// first) is not visible from here, so an image carrying both is refused, and so
+// is a short name the image reached through anything but those two names.
+// Names are checked before ID prefixes, the order Podman resolves in.
+func bindImageBatchRemovalName(reference string, inspected imageBatchInspect) (bound, deny string) {
+	if isImageContentReference(reference) {
+		return "", ""
+	}
+	dest, problem := imageDestinationFor(reference, "", imageTagNamedEitherWay)
+	if problem == imageDestinationReadable {
+		if dest.storedTarget == "" {
+			return "", ""
+		}
+		stored := canonicalImageLockName(dest.storedTarget)
+		hub := canonicalImageLockName(dest.target)
+		hasStored, hasHub := false, false
+		for _, tag := range inspected.repoTags {
+			switch canonicalImageLockName(tag) {
+			case stored:
+				hasStored = true
+			case hub:
+				hasHub = true
+			}
+		}
+		switch {
+		case hasStored && hasHub:
+			return "", imageBatchDenyUnboundName
+		case hasStored:
+			return stored, ""
+		case hasHub:
+			return hub, ""
+		}
+	}
+	if isLowerHex(reference) && strings.HasPrefix(strings.TrimPrefix(inspected.id, "sha256:"), reference) {
+		return "", ""
+	}
+	return "", imageBatchDenyUnboundName
+}
+
 // pinImageBatchRemoval rewrites the ID-prefix members of an authorized native
-// batch removal to the full ID the owner check inspected, and refuses the batch
+// batch removal to the full ID the owner check inspected, swaps each short
+// name for the stored name batch.boundNames bound it to, and refuses the batch
 // when a member's identity cannot be established. It reports whether the
 // request may go on. A request whose check inspected nothing (stubbed
 // dependencies, an admin scope) has nothing to bind and passes unchanged, and
-// so does a batch with no ID prefix, byte for byte.
-func pinImageBatchRemoval(logger *slog.Logger, w http.ResponseWriter, r *http.Request, normPath string) bool {
+// so does a batch with nothing to rewrite, byte for byte. A nil batch binds no
+// names.
+func pinImageBatchRemoval(logger *slog.Logger, w http.ResponseWriter, r *http.Request, normPath string, batch *imageBatchOwnershipReferences) bool {
 	if r.Method != http.MethodDelete || normPath != libpodPrefix+"images/remove" {
 		return true
 	}
@@ -108,12 +216,16 @@ func pinImageBatchRemoval(logger *slog.Logger, w http.ResponseWriter, r *http.Re
 	refused, changed := false, false
 	rewritten, ok := query.Rewrite("images", func(reference string) (string, bool) {
 		id, found, inspected := meta.InspectedIdentity(string(dockerresource.KindImage), reference)
-		if !inspected {
-			return reference, true
-		}
-		if !found || !dockerresource.ValidID(id) {
+		if inspected && (!found || !dockerresource.ValidID(id)) {
 			refused = true
 			return "", false
+		}
+		if bound, ok := batch.boundName(reference); ok {
+			changed = true
+			return bound, true
+		}
+		if !inspected {
+			return reference, true
 		}
 		// The compat inspect spells the ID sha256:<hex>. The native route reads
 		// that as a digest, so the rewrite carries the bare hex ID.
