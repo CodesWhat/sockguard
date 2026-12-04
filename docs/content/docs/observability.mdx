@@ -398,7 +398,7 @@ opt-in feature: see [Opt-in OTLP trace export](#opt-in-otlp-trace-export).
 
 ### Field reference
 
-When a header credential selects the client profile, the access log carries its public id as `client_credential_id` and the audit event as `actor_credential_id`. On a mutual-TLS listener the audit event also carries `actor_client_cert_sha256`, the SHA-256 of the verified client certificate leaf. A failed credential logs `credential_id_presented` only when the presented value has a valid id, so an attacker-controlled string never reaches a log. The credential and its digest are never logged.
+When a header credential selects the client profile, the access log carries its public id as `client_credential_id` and the audit event as `actor_credential_id`. On a mutual-TLS listener the audit event also carries `actor_client_cert_sha256`, the SHA-256 of the verified client certificate leaf. On a failed credential check, `credential_id_presented` records the ID supplied by the caller if its syntax is valid. Treat this field as unverified input. The credential and its digest are never logged.
 
 Every access log line, audit event, and upstream-error log carries:
 

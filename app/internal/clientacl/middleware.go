@@ -153,7 +153,7 @@ const (
 	profileMatchStrategyUnixPeer          profileMatchStrategy = "unix_peer"
 	profileMatchStrategySourceIP          profileMatchStrategy = "source_ip"
 	profileMatchStrategyDefaultProfile    profileMatchStrategy = "default_profile"
-	profileMatchStrategyHeaderCredential  profileMatchStrategy = "header_credential" //nolint:gosec // G101: a strategy label, not a credential.
+	profileMatchStrategyHeaderCredential  profileMatchStrategy = "header_credential" // #nosec G101 -- public profile selection label.
 )
 
 type profileLookupResult struct {
