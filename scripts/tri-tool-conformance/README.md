@@ -333,7 +333,8 @@ failure modes those runs exposed:
   the stall is between Portwing's inventory and drydock's store (event emit or
   ingest), not a slow tick; passing runs see the sentinel in about 5s. A longer
   wait is not the fix. On timeout the FAIL message now reports how many polls
-  were answered versus unanswered, what drydock's store held, and whether
+  were answered versus unanswered, what the final drydock poll returned (or
+  that inventory was unavailable), and whether
   Portwing's own `GET /api/containers` (port 4000, shared secret) lists the
   sentinel, so the next occurrence points at Portwing or drydock. Follow-up
   for the Portwing and drydock owners.

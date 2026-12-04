@@ -1612,11 +1612,15 @@ store_poll_sleep() { sleep "$1"; }
 # whether Portwing held the sentinel when drydock's store did not, which splits
 # a stall in Portwing's inventory/emit from one in drydock's ingest. Prints one
 # line on stdout; best-effort, never fails the caller.
-# $1 = last /api/v1/containers body, $2 = sentinel name.
+# $1 = latest /api/v1/containers body (empty if unanswered), $2 = sentinel name.
 store_poll_diagnose() {
   local body="$1" sentinel_name="$2" names count secret pw_body pw_status pw_verdict pw_match
-  count="$(jq -r '(.data | length) // "?"' "$body" 2>/dev/null || echo '?')"
-  names="$(jq -r '[(.data // [])[]? | .name // empty] | join(",")' "$body" 2>/dev/null | head -c 300 || true)"
+  local store_summary="drydock store inventory unavailable"
+  if [[ -n $body ]]; then
+    count="$(jq -r '(.data | length) // "?"' "$body" 2>/dev/null || echo '?')"
+    names="$(jq -r '[(.data // [])[]? | .name // empty] | join(",")' "$body" 2>/dev/null | head -c 300 || true)"
+    store_summary="drydock store held ${count} container(s) [${names}]"
+  fi
   secret="$(cat "${BUNDLE_DIR}/portwing_token.txt" 2>/dev/null || sudo -n cat "${BUNDLE_DIR}/portwing_token.txt" 2>/dev/null || true)"
   if [ -z "$secret" ]; then
     pw_verdict="portwing probe skipped (no shared secret readable on this row)"
@@ -1638,7 +1642,7 @@ store_poll_diagnose() {
       pw_verdict="Portwing's /api/containers probe failed (${pw_status:-no response})"
     fi
   fi
-  printf "drydock store held %s container(s) [%s]; %s" "$count" "$names" "$pw_verdict"
+  printf '%s; %s' "$store_summary" "$pw_verdict"
 }
 
 assert_remote_update_trigger() {
@@ -1714,7 +1718,7 @@ assert_remote_update_trigger() {
   # iterations would let a stalled store consume ~3x the advertised window.
   local doc="" dd_id="" dd_agent="" remaining attempt=0 answered=0 unanswered=0 curl_rc
   local containers_body="${SCRATCH_DIR}/containers-response.json"
-  local containers_status containers_jq_err
+  local containers_status containers_jq_err latest_body=""
   local deadline=$(($(store_poll_now) + STORE_SYNC_TIMEOUT))
   while (($(store_poll_now) < deadline)); do
     remaining=$((deadline - $(store_poll_now)))
@@ -1729,6 +1733,7 @@ assert_remote_update_trigger() {
       # failing on the first hiccup. Logged and counted so a drydock API that
       # stopped answering is distinguishable from a store that answered
       # without the sentinel.
+      latest_body=""
       unanswered=$((unanswered + 1))
       remaining=$((deadline - $(store_poll_now)))
       echo "   remote-update-trigger: store poll ${attempt}: no response from drydock (curl exit ${curl_rc}: $(head -n1 "${SCRATCH_DIR}/containers-curl-err.log" 2>/dev/null | head -c 200), ${remaining}s left)" >&2
@@ -1736,6 +1741,7 @@ assert_remote_update_trigger() {
       store_poll_sleep $((remaining < 5 ? remaining : 5))
       continue
     fi
+    latest_body="$containers_body"
     answered=$((answered + 1))
     echo "   remote-update-trigger: store poll ${attempt}: drydock answered HTTP ${containers_status}" >&2
     (($(store_poll_now) >= deadline)) && break
@@ -1789,7 +1795,7 @@ assert_remote_update_trigger() {
     store_poll_sleep $((remaining < 5 ? remaining : 5))
   done
   if [ -z "$doc" ]; then
-    record_result "$name" FAIL "sentinel never appeared in drydock's /api/v1/containers store within ${STORE_SYNC_TIMEOUT}s (${answered} poll(s) answered, ${unanswered} got no response; $(store_poll_diagnose "$containers_body" "$sentinel"))"
+    record_result "$name" FAIL "sentinel never appeared in drydock's /api/v1/containers store within ${STORE_SYNC_TIMEOUT}s (${answered} poll(s) answered, ${unanswered} got no response; $(store_poll_diagnose "$latest_body" "$sentinel"))"
     return 1
   fi
   dd_id="$(jq -r '.id // empty' <<<"$doc")"

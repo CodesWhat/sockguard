@@ -140,6 +140,42 @@ test("store poll logs a miss per answered attempt and keeps polling to the deadl
   );
 });
 
+const fnStart = source.indexOf("store_poll_diagnose() {");
+const fnEnd = source.indexOf("\n}\n", fnStart) + 3;
+assert.ok(fnStart > 0 && fnEnd > fnStart, "store_poll_diagnose anchors moved in run-matrix.sh");
+const diagnose = source.slice(fnStart, fnEnd);
+
+test("timeout omits stale inventory after a final unanswered store poll", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "sockguard-store-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const result = spawnSync(
+    "bash",
+    [
+      "-c",
+      harness(`
+        BUNDLE_DIR="$SCRATCH_DIR"
+        sudo() { return 1; }
+        ${diagnose}
+        curl() {
+          if (( $(store_poll_now) == 0 )); then
+            printf '%s' '{"data":[{"name":"old-inventory"}]}' > "$SCRATCH_DIR/containers-response.json"
+            printf 200
+          else
+            store_poll_sleep 15
+            return 28
+          fi
+        }`),
+      "fixture",
+      dir,
+    ],
+    { cwd: root, encoding: "utf8", timeout: 5000 },
+  );
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /1 poll\(s\) answered, 1 got no response/);
+  assert.doesNotMatch(result.stdout, /old-inventory/);
+  assert.match(result.stdout, /drydock store inventory unavailable/);
+});
+
 for (const [label, portwingBody, verdict] of [
   [
     "finds a slash-prefixed name",
@@ -156,9 +192,6 @@ for (const [label, portwingBody, verdict] of [
   ["reports an empty list", "[]", /does not list the sentinel/],
 ]) {
   test(`Portwing inventory diagnosis ${label}`, (t) => {
-    const fnStart = source.indexOf("store_poll_diagnose() {");
-    const fnEnd = source.indexOf("\n}\n", fnStart) + 3;
-    assert.ok(fnStart > 0 && fnEnd > fnStart, "store_poll_diagnose anchors moved in run-matrix.sh");
     const dir = mkdtempSync(join(tmpdir(), "sockguard-store-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const result = spawnSync(
@@ -171,7 +204,7 @@ for (const [label, portwingBody, verdict] of [
       BUNDLE_DIR="$1"
       printf secret > "$1/portwing_token.txt"
       printf '%s' '{"data":[{"name":"other"}]}' > "$1/store.json"
-      ${source.slice(fnStart, fnEnd)}
+      ${diagnose}
       curl() {
         local out=""
         while (($#)); do
