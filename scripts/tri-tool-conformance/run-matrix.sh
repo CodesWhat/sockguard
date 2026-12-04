@@ -1607,11 +1607,8 @@ assert_exec() {
 store_poll_now() { printf '%s' "$SECONDS"; }
 store_poll_sleep() { sleep "$1"; }
 
-# Attribution for a store-poll timeout. Portwing's own GET /api/containers
-# (published on 127.0.0.1:4000, authenticated with the generated secret) says
-# whether Portwing held the sentinel when drydock's store did not, which splits
-# a stall in Portwing's inventory/emit from one in drydock's ingest. Prints one
-# line on stdout; best-effort, never fails the caller.
+# Report the final drydock poll and a fresh Portwing inventory snapshot taken
+# after the timeout. Prints one line on stdout even if the probe fails.
 # $1 = latest /api/v1/containers body (empty if unanswered), $2 = sentinel name.
 store_poll_diagnose() {
   local body="$1" sentinel_name="$2" names count secret pw_body pw_status pw_verdict pw_match
@@ -1634,8 +1631,8 @@ store_poll_diagnose() {
         then any(.[0][]; (.name | ltrimstr("/")) == $n)
         else "invalid" end' "$pw_body" 2>/dev/null)" || pw_match=invalid
       case "$pw_match" in
-        true) pw_verdict="Portwing's own /api/containers lists the sentinel (stall is after Portwing's inventory: event emit or drydock ingest)" ;;
-        false) pw_verdict="Portwing's own /api/containers does not list the sentinel (stall is in Portwing's inventory)" ;;
+        true) pw_verdict="Portwing's own /api/containers lists the sentinel after the timeout" ;;
+        false) pw_verdict="Portwing's own /api/containers does not list the sentinel after the timeout" ;;
         *) pw_verdict="Portwing's /api/containers probe returned an invalid inventory" ;;
       esac
     else

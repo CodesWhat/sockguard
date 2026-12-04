@@ -334,10 +334,10 @@ failure modes those runs exposed:
   ingest), not a slow tick; passing runs see the sentinel in about 5s. A longer
   wait is not the fix. On timeout the FAIL message now reports how many polls
   were answered versus unanswered, what the final drydock poll returned (or
-  that inventory was unavailable), and whether
-  Portwing's own `GET /api/containers` (port 4000, shared secret) lists the
-  sentinel, so the next occurrence points at Portwing or drydock. Follow-up
-  for the Portwing and drydock owners.
+  that inventory was unavailable), and whether Portwing's authenticated
+  `GET /api/containers` on port 4000 lists the sentinel after the timeout.
+  Compare that snapshot with the timestamped access log to investigate when
+  Portwing first saw the sentinel.
 - **The access-log wait's pipeline exit status** — RESOLVED in round 6.
   `wait_for_access_log_route` ended its pipeline with `grep -q`, which
   exits on the first match; when the route matched more than once (portwing

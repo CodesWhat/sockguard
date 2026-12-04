@@ -180,16 +180,16 @@ for (const [label, portwingBody, verdict] of [
   [
     "finds a slash-prefixed name",
     '[{"name":"/fixture"}]',
-    /Portwing's own \/api\/containers lists the sentinel/,
+    /Portwing's own \/api\/containers lists the sentinel after the timeout$/,
   ],
-  ["finds a bare name", '[{"name":"fixture"}]', /lists the sentinel/],
+  ["finds a bare name", '[{"name":"fixture"}]', /lists the sentinel after the timeout$/],
   [
     "ignores similar names and labels",
     '[{"name":"/fixture-copy","labels":{"source":"fixture"}}]',
-    /does not list the sentinel/,
+    /does not list the sentinel after the timeout$/,
   ],
   ["cannot read an invalid inventory", '{"error":"bad response"}', /invalid inventory/],
-  ["reports an empty list", "[]", /does not list the sentinel/],
+  ["reports an empty list", "[]", /does not list the sentinel after the timeout$/],
 ]) {
   test(`Portwing inventory diagnosis ${label}`, (t) => {
     const dir = mkdtempSync(join(tmpdir(), "sockguard-store-"));
