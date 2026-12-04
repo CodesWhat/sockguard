@@ -203,6 +203,20 @@ func TestCredentialNewJSONShape(t *testing.T) {
 	}
 }
 
+func TestCredentialExpiryPreservesFractionalSeconds(t *testing.T) {
+	for _, format := range []string{"text", "json"} {
+		stdout, _, err := runCredentialNewCmd(t, "--profile", "ci", "--format", format, "--expires", "2026-12-02T12:00:00.9Z")
+		if err != nil || !strings.Contains(stdout, "2026-12-02T12:00:00.9Z") {
+			t.Errorf("%s lost the fractional expiry (err %v)", format, err)
+		}
+	}
+	now := credentialTestNow.Add(100 * time.Millisecond)
+	got, err := resolveCredentialExpiry(credentialNewOptions{validFor: "1s"}, true, false, now)
+	if err != nil || got.Sub(now) != time.Second {
+		t.Errorf("relative lifetime = %v, err %v", got.Sub(now), err)
+	}
+}
+
 func TestCredentialNewOutFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("file modes are not meaningful on windows")
@@ -462,12 +476,17 @@ func TestParseCredentialValidForIsStrict(t *testing.T) {
 	for _, in := range []string{
 		"1wd", "1dw", "1d1d", "+5d", " 5d", "5d ", "5D", "-1w", "0w", "1.5d", "1e2d", "0xfd", "1_0d",
 		"500ms", "999ms", "1.5s", "1s500ms", "0s", "-1s", "100ns", "1m1ns",
+		"1.0000000001s", "1s0.1ns", "1.0000000000000000001h",
 	} {
 		if got, err := parseCredentialValidFor(in); err == nil {
 			t.Errorf("parseCredentialValidFor(%q) = %v, want an error", in, got)
 		}
 	}
-	for in, want := range map[string]time.Duration{"1s": time.Second, "90s": 90 * time.Second, "5m": 5 * time.Minute, "1d": 24 * time.Hour} {
+	for in, want := range map[string]time.Duration{
+		"1s": time.Second, "90s": 90 * time.Second, "5m": 5 * time.Minute, "1d": 24 * time.Hour,
+		"1h30m": 90 * time.Minute, "720h": 720 * time.Hour, ".5m": 30 * time.Second,
+		"+010s0.5s500ms": 11 * time.Second, "0.9999999999s0.1ns": time.Second,
+	} {
 		if got, err := parseCredentialValidFor(in); err != nil || got != want {
 			t.Errorf("parseCredentialValidFor(%q) = %v, %v; want %v", in, got, err, want)
 		}
@@ -532,6 +551,48 @@ func TestCredentialCommandsPropagateOutputWriteErrors(t *testing.T) {
 			t.Fatalf("err = %v, want the write error", err)
 		}
 	})
+}
+
+func TestCredentialNewReportsSavedFileOnOutputFailure(t *testing.T) {
+	for _, format := range []string{"json", "text"} {
+		t.Run(format, func(t *testing.T) {
+			path := filepath.Join(secureTempDir(t), "cred")
+			cmd := newCredentialNewCmd()
+			cmd.SilenceErrors, cmd.SilenceUsage = true, true
+			cmd.SetOut(new(bytes.Buffer))
+			cmd.SetErr(failingWriter{})
+			if format == "json" {
+				cmd.SetOut(failingWriter{})
+			}
+			cmd.SetArgs([]string{"--profile", "ci", "--no-expiry", "--out", path, "--format", format})
+			err := cmd.Execute()
+			if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "broken pipe") {
+				t.Errorf("output error lost the saved path or cause: %v", err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := headercredential.Parse(strings.TrimSpace(string(data))); err != nil {
+				t.Fatal("saved file lacks a usable credential")
+			}
+		})
+	}
+}
+
+func TestCredentialNewRefusesCredentialLookingDestination(t *testing.T) {
+	dir := secureTempDir(t)
+	pasted := "sgc1_example_" + strings.Repeat("a", 64)
+	for _, format := range []string{"text", "json"} {
+		path := filepath.Join(dir, pasted+"-"+format)
+		stdout, stderr, err := runCredentialNewCmd(t, "--profile", "ci", "--no-expiry", "--out", path, "--format", format)
+		if !errors.Is(err, errCredentialLookingOutPath) || stdout != "" || stderr != "" {
+			t.Error("expected a redacted refusal before output")
+		}
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Error("credential-looking destination was created")
+		}
+	}
 }
 
 // TestCredentialFlagErrorsNeverEchoTheValue: pflag quotes the offending value in
