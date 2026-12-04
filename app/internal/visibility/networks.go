@@ -73,8 +73,9 @@ func newNetworkMemo() *networkMemo {
 // one of the request's membership lookups first, and refuses with
 // lookupbudget.ErrExceeded when none is left.
 //
-// Only labels are reused. The name and image axes need the full inspect, so
-// those still dial and are charged.
+// The labels and, for a container, the name, image and network metadata owner
+// isolation read from that same inspect are reused whichever axes the policy
+// has. A member with no complete record still dials and is charged.
 func membershipDeps(ctx context.Context, deps visibilityDeps) visibilityDeps {
 	charged := deps
 	if deps.inspectResource != nil {
@@ -90,6 +91,12 @@ func membershipDeps(ctx context.Context, deps visibilityDeps) visibilityDeps {
 	}
 	if deps.inspectResourceMeta != nil {
 		charged.inspectResourceMeta = func(ctx context.Context, kind dockerresource.Kind, identifier string) (*resourceMeta, bool, error) {
+			if details, found, ok := recordedMemberDetails(ctx, kind, identifier); ok {
+				if !found {
+					return nil, false, nil
+				}
+				return details.meta, true, nil
+			}
 			if err := lookupbudget.Charge(ctx); err != nil {
 				return nil, false, err
 			}
@@ -98,6 +105,9 @@ func membershipDeps(ctx context.Context, deps visibilityDeps) visibilityDeps {
 	}
 	if deps.inspectResourceDetails != nil {
 		charged.inspectResourceDetails = func(ctx context.Context, kind dockerresource.Kind, identifier string) (*resourceDetails, bool, error) {
+			if details, found, ok := recordedMemberDetails(ctx, kind, identifier); ok {
+				return details, found, nil
+			}
 			if err := lookupbudget.Charge(ctx); err != nil {
 				return nil, false, err
 			}
@@ -105,6 +115,25 @@ func membershipDeps(ctx context.Context, deps visibilityDeps) visibilityDeps {
 		}
 	}
 	return charged
+}
+
+// recordedMemberDetails rebuilds what one inspect of a member would return from
+// what owner isolation left on the request when it narrowed this response.
+// ok is false when the request carries no complete record, and the caller dials.
+func recordedMemberDetails(ctx context.Context, kind dockerresource.Kind, identifier string) (details *resourceDetails, found, ok bool) {
+	meta := logging.Meta(ctx)
+	labels, found, ok := meta.InspectedLabels(string(kind), identifier)
+	if !ok {
+		return nil, false, false
+	}
+	if !found {
+		return nil, false, true
+	}
+	attrs, ok := meta.InspectedAttributes(string(kind), identifier)
+	if !ok {
+		return nil, false, false
+	}
+	return &resourceDetails{labels: labels, meta: &resourceMeta{names: attrs.Names, image: attrs.Image, networks: attrs.Networks}}, true, true
 }
 
 // containerVisibleOnNetwork reports whether the policy lets the caller see one
