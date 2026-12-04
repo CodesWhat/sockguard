@@ -901,7 +901,11 @@ func newServeUpstreamHandler(cfg *config.Config, res *upstream.Resolver, logger 
 	// Wrapping the proxy itself (rather than adding a chain layer) keeps the
 	// deadline off the hijack path: HijackHandler short-circuits before this
 	// handler runs.
-	return withUpstreamRequestTimeout(cfg, runtime, rp)
+	//
+	// WithFullDuplex sits innermost, directly around the proxy, so it only
+	// runs for requests every earlier layer admitted. Docker Engine 29.5+ writes
+	// build progress while it is still reading a streamed context.
+	return withUpstreamRequestTimeout(cfg, runtime, proxy.WithFullDuplex(rp))
 }
 
 // serveResponseHook is the proxy's response hook: the exec session recorder

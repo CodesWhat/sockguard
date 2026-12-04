@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
+	"syscall"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/bodycodec"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
@@ -85,10 +86,6 @@ func NewWithTransport(rt http.RoundTripper, logger *slog.Logger, opts Options) *
 		ModifyResponse: opts.ModifyResponse,
 		FlushInterval:  -1, // immediate flush for streaming endpoints
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			attrs := logging.AppendCorrelationAttrsForResponseWriter(nil, r, w)
-			attrs = append(attrs, slog.String("error", logging.SafeString(err.Error())))
-			logger.LogAttrs(r.Context(), slog.LevelError, "upstream request failed", attrs...)
-
 			message := "upstream Docker socket unreachable"
 			reasonCode := reasonCodeUpstreamSocketUnreachable
 			status := http.StatusBadGateway
@@ -117,6 +114,15 @@ func NewWithTransport(rt http.RoundTripper, logger *slog.Logger, opts Options) *
 				reasonCode = reasonCodeUpstreamRequestTimeout
 				status = http.StatusGatewayTimeout
 			}
+			// Transport errors can quote raw request trailers. Log only the
+			// classified reason and, when available, the operating system error.
+			detail := message
+			if errno, ok := errors.AsType[syscall.Errno](err); ok {
+				detail = errno.Error()
+			}
+			attrs := logging.AppendCorrelationAttrsForResponseWriter(nil, r, w)
+			attrs = append(attrs, slog.String("error", detail))
+			logger.LogAttrs(r.Context(), slog.LevelError, "upstream request failed", attrs...)
 			if meta := logging.MetaForRequest(w, r); meta != nil {
 				meta.ReasonCode = reasonCode
 				meta.Reason = message
