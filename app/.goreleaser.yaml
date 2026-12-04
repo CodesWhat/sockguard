@@ -18,6 +18,11 @@ builds:
     goarch:
       - amd64
       - arm64
+      - riscv64
+    # riscv64 ships for Linux only.
+    ignore:
+      - goos: darwin
+        goarch: riscv64
     ldflags:
       - -s -w
       - -X github.com/codeswhat/sockguard/v3/app/internal/version.Version={{.Version}}

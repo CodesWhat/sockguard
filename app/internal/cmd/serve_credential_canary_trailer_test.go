@@ -23,6 +23,7 @@ func TestCredentialCanaryChunkedTrailerThroughBodyMatch(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.Upstream.Socket = socketPath
 	cfg.Health.Enabled = false
+	cfg.Response.DenyVerbosity = "verbose"
 	cfg.Rules = []config.RuleConfig{
 		{Match: config.MatchConfig{Method: http.MethodPost, Path: "/containers/create", Body: map[string][]string{"Image": {"alpine"}}}, Action: "allow"},
 		{Match: config.MatchConfig{Method: "*", Path: "/**"}, Action: "deny", Reason: "canary deny"},
@@ -36,7 +37,7 @@ func TestCredentialCanaryChunkedTrailerThroughBodyMatch(t *testing.T) {
 
 	wire := canaryCredential().Wire()
 	body := `{"Image":"alpine"}`
-	chunked := func(declare string, trailer string) string {
+	chunked := func(body, declare, trailer string) string {
 		var b strings.Builder
 		b.WriteString("POST /v1.45/containers/create HTTP/1.1\r\nHost: sockguard.test\r\nTransfer-Encoding: chunked\r\nConnection: close\r\nContent-Type: application/json\r\n")
 		b.WriteString(declare)
@@ -47,10 +48,10 @@ func TestCredentialCanaryChunkedTrailerThroughBodyMatch(t *testing.T) {
 		return b.String()
 	}
 	cases := map[string]string{
-		"declared trailer":   chunked("Trailer: "+headercredential.HeaderName+"\r\n", headercredential.HeaderName+": "+wire+"\r\n"),
-		"declared lowercase": chunked("Trailer: x-sockguard-credential\r\n", "x-sockguard-credential: "+wire+"\r\n"),
-		"undeclared trailer": chunked("", headercredential.HeaderName+": "+wire+"\r\n"),
-		"malformed trailer":  chunked("Trailer: "+headercredential.HeaderName+"\r\n", headercredential.HeaderName+": "+canaryMalformed+"\r\n"),
+		"declared trailer":   chunked(body, "Trailer: "+headercredential.HeaderName+"\r\n", headercredential.HeaderName+": "+wire+"\r\n"),
+		"declared lowercase": chunked(body, "Trailer: x-sockguard-credential\r\n", "x-sockguard-credential: "+wire+"\r\n"),
+		"undeclared trailer": chunked(body, "", headercredential.HeaderName+": "+wire+"\r\n"),
+		"malformed trailer":  chunked(body, "Trailer: "+headercredential.HeaderName+"\r\n", headercredential.HeaderName+": "+canaryMalformed+"\r\n"),
 	}
 	for name, raw := range cases {
 		resp := canaryExchange(t, addr, raw)
@@ -62,6 +63,13 @@ func TestCredentialCanaryChunkedTrailerThroughBodyMatch(t *testing.T) {
 
 	if up.hitCount("POST /v1.45/containers/create") != len(cases) {
 		t.Fatalf("daemon saw %d creates, want %d; the absence check is vacuous otherwise (hits: %v)", up.hitCount("POST /v1.45/containers/create"), len(cases), up.hits)
+	}
+	resp := canaryExchange(t, addr, chunked(`{"Image":"busybox"}`, "", ""))
+	if !strings.HasPrefix(resp, "HTTP/1.1 403 ") || !strings.Contains(resp, "canary deny") {
+		t.Errorf("nonmatching image: response = %q, want rule denial", resp)
+	}
+	if up.hitCount("POST /v1.45/containers/create") != len(cases) {
+		t.Fatal("nonmatching image reached the daemon")
 	}
 	got := up.String()
 	assertCanaryAbsent(t, "upstream bytes", got)

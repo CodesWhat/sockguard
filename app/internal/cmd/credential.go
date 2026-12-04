@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -181,9 +182,6 @@ func runCredentialNew(cmd *cobra.Command, opts credentialNewOptions) error {
 	var out *credentialFile
 	if flags.Changed("out") {
 		if out, err = openCredentialFile(opts.out); err != nil {
-			if looksLikeCredentialPath(opts.out) {
-				return errCredentialLookingOutPath
-			}
 			return err
 		}
 	}
@@ -200,7 +198,7 @@ func runCredentialNew(cmd *cobra.Command, opts credentialNewOptions) error {
 
 	var expires *string
 	if !expiry.IsZero() {
-		s := expiry.UTC().Format(time.RFC3339)
+		s := expiry.UTC().Format(time.RFC3339Nano)
 		expires = &s
 	}
 	stdout := cmd.OutOrStdout()
@@ -213,9 +211,14 @@ func runCredentialNew(cmd *cobra.Command, opts credentialNewOptions) error {
 		}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(doc)
+		err = enc.Encode(doc)
+	} else {
+		err = writeCredentialText(stdout, cmd.ErrOrStderr(), opts.profile, cred, expires, out)
 	}
-	return writeCredentialText(stdout, cmd.ErrOrStderr(), opts.profile, cred, expires, out)
+	if err != nil && out != nil {
+		return fmt.Errorf("credential written to %s, but output failed: %w", out.path, err)
+	}
+	return err
 }
 
 func writeCredentialText(stdout, stderr io.Writer, profile string, cred headercredential.Credential, expires *string, out *credentialFile) error {
@@ -238,10 +241,7 @@ func writeCredentialText(stdout, stderr io.Writer, profile string, cred headercr
 	}
 	if _, err := io.WriteString(stdout, b.String()); err != nil {
 		if out != nil {
-			if looksLikeCredentialPath(out.path) {
-				return errors.New("write output failed (the credential is in the file named by --out, whose name looks like a credential and is not shown)")
-			}
-			return fmt.Errorf("write output (the credential is in %s): %w", out.path, err)
+			return err
 		}
 		return fmt.Errorf("write output (the credential was not shown; generate a new one): %w", err)
 	}
@@ -301,7 +301,7 @@ func resolveCredentialExpiry(opts credentialNewOptions, validForSet, expiresSet 
 		if err != nil {
 			return time.Time{}, err
 		}
-		return now.Add(d).UTC().Truncate(time.Second), nil
+		return now.Add(d).UTC(), nil
 	default:
 		t, err := time.Parse(time.RFC3339, opts.expires)
 		if err != nil {
@@ -318,10 +318,7 @@ func resolveCredentialExpiry(opts credentialNewOptions, validForSet, expiresSet 
 // anchored and digits-only, so "1wd", "+5d" and " 5d" are not a lifetime.
 var credentialDaysWeeks = regexp.MustCompile(`^([0-9]{1,6})([dw])$`)
 
-// parseCredentialValidFor reads --valid-for strictly. The credential's expiry
-// is written to the second, so a lifetime that is not a whole number of seconds
-// (or is under one) is refused instead of being rounded into something other
-// than what was asked for, such as a credential that is already expired.
+// parseCredentialValidFor accepts only lifetimes that are whole seconds.
 func parseCredentialValidFor(s string) (time.Duration, error) {
 	// The message never includes s: a credential pasted into the wrong flag
 	// would otherwise be echoed into the terminal and any captured logs.
@@ -343,10 +340,40 @@ func parseCredentialValidFor(s string) (time.Duration, error) {
 		return time.Duration(n) * unit, nil
 	}
 	d, err := time.ParseDuration(s)
-	if err != nil || d < time.Second || d%time.Second != 0 || d > credentialMaxValidDays*24*time.Hour {
+	if err != nil || strings.HasPrefix(s, "-") {
+		return 0, bad
+	}
+	if strings.Contains(s, ".") {
+		d = exactCredentialDuration(s)
+	}
+	if d < time.Second || d%time.Second != 0 || d > credentialMaxValidDays*24*time.Hour {
 		return 0, bad
 	}
 	return d, nil
+}
+
+var credentialDurationPart = regexp.MustCompile(`([0-9.]+)([a-zµμ]+)`)
+
+// time.ParseDuration validates the syntax but rounds individual components
+// to nanoseconds. Sum their decimal values exactly before testing the lifetime.
+func exactCredentialDuration(s string) time.Duration {
+	var nanos big.Rat
+	for _, part := range credentialDurationPart.FindAllStringSubmatch(s, -1) {
+		number := part[1]
+		if !strings.Contains(number, ".") {
+			number += "." // Force decimal for integer components with leading zeros.
+		}
+		value, ok := new(big.Rat).SetString(number)
+		unit, err := time.ParseDuration("1" + part[2])
+		if !ok || err != nil {
+			return 0
+		}
+		nanos.Add(&nanos, value.Mul(value, new(big.Rat).SetInt64(int64(unit))))
+	}
+	if !nanos.IsInt() || !nanos.Num().IsInt64() {
+		return 0
+	}
+	return time.Duration(nanos.Num().Int64())
 }
 
 // credentialFile is an exclusively created 0600 file that holds the
@@ -358,9 +385,15 @@ type credentialFile struct {
 }
 
 func openCredentialFile(path string) (*credentialFile, error) {
+	if looksLikeCredentialPath(path) {
+		return nil, errCredentialLookingOutPath
+	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve --out: %w", err)
+	}
+	if looksLikeCredentialPath(abs) {
+		return nil, errCredentialLookingOutPath
 	}
 	dir := filepath.Dir(abs)
 	info, err := os.Stat(dir)
@@ -394,16 +427,10 @@ func (c *credentialFile) write(content string) error {
 	}
 	if _, err := io.WriteString(c.f, content); err != nil {
 		c.discard()
-		if looksLikeCredentialPath(c.path) {
-			return errCredentialLookingOutPath
-		}
 		return fmt.Errorf("write --out %s: %w", c.path, err)
 	}
 	if err := c.f.Close(); err != nil {
 		_ = os.Remove(c.path)
-		if looksLikeCredentialPath(c.path) {
-			return errCredentialLookingOutPath
-		}
 		return fmt.Errorf("close --out %s: %w", c.path, err)
 	}
 	return nil
