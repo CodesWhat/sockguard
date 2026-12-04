@@ -1268,18 +1268,19 @@ same policy. A client that can start an exec it did not create through Sockguard
 (one made earlier under a looser profile, by another path to the daemon, or by
 another client) gets whatever `Env` and `WorkingDir` that exec was created with,
 and the start-time re-check cannot see either. Set `exec_sessions.enabled: true`
-to close that: Sockguard then records the exec ID and the client profile of each
-successful create it forwards, and refuses `POST /exec/*/start` and
+to require registration. Sockguard records the exec ID under the calling profile
+when it can read a valid ID from a successful create response of 4 KiB or less.
+It forwards larger responses without registering the session. Sockguard refuses `POST /exec/*/start` and
 `POST /exec/*/resize` (and the `/libpod/exec/*` spellings) with reason code
 `exec_session_not_admitted` for an ID it does not hold under the calling
-profile. An unknown ID and another profile's ID are refused identically.
+profile. An unknown ID and another profile's ID are refused identically. The registry gates start and resize only. Exec inspect and Podman's kill and remove aren't checked against it. Exec inspect stays under your rules, visibility and ownership. Podman's kill and remove stay under your rules and ownership only, because visibility doesn't gate them.
 
 The registry is in memory, bounded by `exec_sessions.max_entries` with
 least-recently-used eviction, and expires idle sessions after
 `exec_sessions.ttl`. So it is per process: sessions created before a restart, or
 through another Sockguard instance in front of the same daemon, are unknown and
 refused, and a client that held such a session has to create it again. That is
-the tradeoff of the opt-in, and the default is off. A client with create access
+the tradeoff of the opt-in, and the default is off. The idle interval resets when the registry authorizes a start or resize, even if a later privileged or user check refuses the start. A session that goes longer than `exec_sessions.ttl` without a renewal gets a `403` on its next resize, even while its stream is busy, though expiry never closes a stream that's already open, so set `ttl` above your longest interactive session. The registry survives a hot reload, so a session admitted before one is still admitted for the same profile name. Its `Env` and `WorkingDir` were checked against the rules in force at create and aren't checked again. Privileged and user are re-checked at start under the reloaded policy. A client with create access
 can fill the registry and push other clients' idle sessions out early; the
 refusal is a clean `403`, never a start. See
 [Configuration](/configuration#yaml-config-recommended) for the settings.
