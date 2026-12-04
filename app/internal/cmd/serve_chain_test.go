@@ -916,6 +916,7 @@ func compileRuleConfigsForTest(rules []config.RuleConfig) ([]*filter.CompiledRul
 			Reason:  rule.Reason,
 			Index:   i,
 			Query:   rule.Match.Query,
+			Body:    rule.Match.Body,
 		}
 
 		compiledRule, err := filter.CompileRule(spec)
