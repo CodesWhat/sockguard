@@ -40,7 +40,8 @@ import (
 // membership lookups (see lookupbudget), shared with the visibility layer. A
 // memo hit, or labels an earlier layer already left on the request, is free.
 // Visibility narrows this response after this layer does, so the labels read
-// here are left on the request for it to reuse; each member is inspected once.
+// here, and for a container its name, image and network metadata, are left on
+// the request for it to reuse; each member is inspected once.
 // When the budget is spent the response is refused with a 502 before the
 // lookup that would exceed it, and before any of the body is written.
 //
@@ -145,7 +146,9 @@ func (o *ownerFilterWriter) flushNetworkAttachments(ctx context.Context, opts Op
 	// the request are reused without dialing, so they cost nothing; any other
 	// lookup spends one of the request's membership lookups first. A lookup that
 	// succeeds leaves its labels on the request for the visibility layer, which
-	// narrows the same response after this one; a failed one leaves nothing.
+	// narrows the same response after this one, and for a container its name,
+	// image and network metadata too; a failed one leaves nothing.
+	memberCtx := withMemberAttributes(ctx)
 	lookup := func(kind dockerresource.Kind, identifier string) (map[string]string, bool, error) {
 		meta := logging.Meta(ctx)
 		if _, _, recorded := meta.InspectedLabels(string(kind), identifier); !recorded {
@@ -153,7 +156,7 @@ func (o *ownerFilterWriter) flushNetworkAttachments(ctx context.Context, opts Op
 				return nil, false, err
 			}
 		}
-		labels, found, err := inspectResource(ctx, kind, identifier)
+		labels, found, err := inspectResource(memberCtx, kind, identifier)
 		if err != nil {
 			return nil, false, err
 		}

@@ -22,12 +22,21 @@ func ownedImage(id, owner string) string {
 	return `{"Id":"sha256:` + id + `","Config":{"Labels":{"com.sockguard.owner":"` + owner + `"}}}`
 }
 
+// ownedImageNamed is ownedImage with the repo tags the compat inspect lists.
+func ownedImageNamed(id, owner string, repoTags ...string) string {
+	tags := make([]string, len(repoTags))
+	for i, tag := range repoTags {
+		tags[i] = `"` + tag + `"`
+	}
+	return `{"Id":"sha256:` + id + `","RepoTags":[` + strings.Join(tags, ",") + `],"Config":{"Labels":{"com.sockguard.owner":"` + owner + `"}}}`
+}
+
 func serveImageBatch(t *testing.T, daemon *queueDaemon, target string) ownedOutcome {
 	t.Helper()
 	return serveOwned(t, daemon, http.MethodDelete, target)
 }
 
-func TestImageBatchRemovalBindsIDPrefixesAndKeepsNames(t *testing.T) {
+func TestImageBatchRemovalBindsIDPrefixesAndQualifiedNames(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name      string
@@ -46,16 +55,16 @@ func TestImageBatchRemovalBindsIDPrefixesAndKeepsNames(t *testing.T) {
 			target: "/libpod/images/remove?noprune=true&Images=aaaa&images=mine%3A1&IMAGES=bbbb2222",
 			inspects: map[string][]string{
 				"/images/aaaa/json":     {ownedImage(batchImageID, "job-123")},
-				"/images/mine:1/json":   {ownedImage(batchOtherImageID, "job-123")},
+				"/images/mine:1/json":   {ownedImageNamed(batchOtherImageID, "job-123", "localhost/mine:1")},
 				"/images/bbbb2222/json": {ownedImage(batchOtherImageID, "job-123")},
 			},
-			wantQuery: "noprune=true&Images=" + batchImageID + "&images=mine%3A1&IMAGES=" + batchOtherImageID,
+			wantQuery: "noprune=true&Images=" + batchImageID + "&images=localhost%2Fmine%3A1&IMAGES=" + batchOtherImageID,
 		},
 		{
-			name:      "tag is forwarded byte for byte so an untag stays an untag",
+			name:      "a registry-qualified tag is forwarded byte for byte and a bare name takes its stored name",
 			target:    "/libpod/images/remove?noprune=true&images=registry.example%2Fteam%2Fapp%3A1&images=mine",
-			inspects:  map[string][]string{"/images/registry.example%2Fteam%2Fapp:1/json": {ownedImage(batchImageID, "job-123")}, "/images/mine/json": {ownedImage(batchOtherImageID, "job-123")}},
-			wantQuery: "noprune=true&images=registry.example%2Fteam%2Fapp%3A1&images=mine",
+			inspects:  map[string][]string{"/images/registry.example%2Fteam%2Fapp:1/json": {ownedImage(batchImageID, "job-123")}, "/images/mine/json": {ownedImageNamed(batchOtherImageID, "job-123", "localhost/mine:latest")}},
+			wantQuery: "noprune=true&images=registry.example%2Fteam%2Fapp%3A1&images=localhost%2Fmine%3Alatest",
 		},
 		{
 			name:      "full id is already immutable",
@@ -64,10 +73,10 @@ func TestImageBatchRemovalBindsIDPrefixesAndKeepsNames(t *testing.T) {
 			wantQuery: "noprune=true&images=" + batchImageID,
 		},
 		{
-			name:      "a hex reference that resolved by name is not rewritten",
-			target:    "/libpod/images/remove?noprune=true&images=cafe",
-			inspects:  map[string][]string{"/images/cafe/json": {ownedImage(batchImageID, "job-123")}},
-			wantQuery: "noprune=true&images=cafe",
+			name:      "a hex reference that resolved by name goes as the name, not the id",
+			target:    "/libpod/images/remove?noprune=true&images=aaaa",
+			inspects:  map[string][]string{"/images/aaaa/json": {ownedImageNamed(batchImageID, "job-123", "localhost/aaaa:latest")}},
+			wantQuery: "noprune=true&images=localhost%2Faaaa%3Alatest",
 		},
 	}
 	for _, tt := range tests {
@@ -174,7 +183,7 @@ func TestPinImageBatchRemoval(t *testing.T) {
 				req = req.WithContext(logging.WithMeta(req.Context(), meta))
 			}
 			rec := httptest.NewRecorder()
-			ok := pinImageBatchRemoval(testLogger(), rec, req, tt.path)
+			ok := pinImageBatchRemoval(testLogger(), rec, req, tt.path, nil)
 			if ok != tt.wantOK {
 				t.Fatalf("ok = %v, want %v (status %d)", ok, tt.wantOK, rec.Code)
 			}
@@ -200,6 +209,7 @@ func TestImageBatchRemovalLockKeys(t *testing.T) {
 		{"registry name locks one key", []string{"registry.example/team/app:1"}, []lockKey{image("registry.example/team/app:1")}},
 		{"docker hub aliases share a key with a pull", []string{"index.docker.io/library/alpine:3"}, []lockKey{image("docker.io/library/alpine:3")}},
 		{"duplicate spellings are one key", []string{"alpine", "alpine:latest"}, []lockKey{image("docker.io/library/alpine:latest"), image("localhost/alpine:latest")}},
+		{"sha512 spelled as a name is not a digest and locks nothing it can read", []string{"sha512:latest"}, nil},
 		{"full id locks nothing", []string{batchImageID}, nil},
 		{"bare digest locks nothing", []string{"sha256:" + batchImageID}, nil},
 		{"name at digest locks nothing", []string{"registry.example/app@sha256:" + batchImageID}, nil},
@@ -243,7 +253,7 @@ func TestImageBatchRemovalDeniedBatchesTakeNoLocks(t *testing.T) {
 func TestImageBatchRemovalHoldsTheTagAgainstARetag(t *testing.T) {
 	t.Parallel()
 	locks := NewKeyedLocks(0, 0)
-	daemon := &queueDaemon{queues: map[string][]string{"/images/mine:1/json": {ownedImage(batchImageID, "job-123")}}}
+	daemon := &queueDaemon{queues: map[string][]string{"/images/mine:1/json": {ownedImageNamed(batchImageID, "job-123", "localhost/mine:1")}}}
 	entered, unblock, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	resume := func() { once.Do(func() { close(unblock) }) }
@@ -345,8 +355,8 @@ func TestImageBatchRemovalConcurrentBatchesSerializeOnSharedTags(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			daemon := &queueDaemon{queues: map[string][]string{
-				"/images/mine:1/json": {ownedImage(batchImageID, "job-123")},
-				"/images/mine:2/json": {ownedImage(batchOtherImageID, "job-123")},
+				"/images/mine:1/json": {ownedImageNamed(batchImageID, "job-123", "localhost/mine:1")},
+				"/images/mine:2/json": {ownedImageNamed(batchOtherImageID, "job-123", "localhost/mine:2")},
 			}}
 			rec := httptest.NewRecorder()
 			MiddlewareWithRoundTripper(daemon, testLogger(), Options{Owner: "job-123", LabelKey: "com.sockguard.owner", Locks: locks})(next).
@@ -359,5 +369,336 @@ func TestImageBatchRemovalConcurrentBatchesSerializeOnSharedTags(t *testing.T) {
 	wg.Wait()
 	if maxInFlight != 1 || locks.size() != 0 {
 		t.Fatalf("max concurrent removals of the same tags = %d, remaining keys = %d, want 1 and 0", maxInFlight, locks.size())
+	}
+}
+
+const (
+	batchBindDenied = "libpod owner policy denied image batch removal by a short name that does not bind to one stored name of the inspected image"
+	batchNoPrune    = "/libpod/images/remove?noprune=true"
+)
+
+func TestImageBatchRemovalBindsShortNames(t *testing.T) {
+	t.Parallel()
+	hub := "docker.io/library/alpine:3"
+	tests := []struct {
+		name      string
+		target    string
+		inspects  map[string][]string
+		wantQuery string
+	}{
+		{
+			name:      "short tag on its localhost name",
+			target:    batchNoPrune + "&images=app%3A1",
+			inspects:  map[string][]string{"/images/app:1/json": {ownedImageNamed(batchImageID, "job-123", "localhost/app:1", "localhost/app:2")}},
+			wantQuery: "noprune=true&images=localhost%2Fapp%3A1",
+		},
+		{
+			name:      "bare name takes the default tag",
+			target:    batchNoPrune + "&images=mine",
+			inspects:  map[string][]string{"/images/mine/json": {ownedImageNamed(batchImageID, "job-123", "localhost/mine:latest")}},
+			wantQuery: "noprune=true&images=localhost%2Fmine%3Alatest",
+		},
+		{
+			name:      "short tag on its docker hub name",
+			target:    batchNoPrune + "&images=alpine%3A3",
+			inspects:  map[string][]string{"/images/alpine:3/json": {ownedImageNamed(batchImageID, "job-123", hub)}},
+			wantQuery: "noprune=true&images=docker.io%2Flibrary%2Falpine%3A3",
+		},
+		{
+			name:      "familiar form repo tags still bind to the qualified name",
+			target:    batchNoPrune + "&images=alpine%3A3",
+			inspects:  map[string][]string{"/images/alpine:3/json": {ownedImageNamed(batchImageID, "job-123", "alpine:3")}},
+			wantQuery: "noprune=true&images=docker.io%2Flibrary%2Falpine%3A3",
+		},
+		{
+			name:      "namespaced short name under localhost",
+			target:    batchNoPrune + "&images=team%2Fapp%3Av1",
+			inspects:  map[string][]string{"/images/team%2Fapp:v1/json": {ownedImageNamed(batchImageID, "job-123", "localhost/team/app:v1")}},
+			wantQuery: "noprune=true&images=localhost%2Fteam%2Fapp%3Av1",
+		},
+		{
+			name:      "namespaced short name under docker hub",
+			target:    batchNoPrune + "&images=team%2Fapp%3Av1",
+			inspects:  map[string][]string{"/images/team%2Fapp:v1/json": {ownedImageNamed(batchImageID, "job-123", "docker.io/team/app:v1")}},
+			wantQuery: "noprune=true&images=docker.io%2Fteam%2Fapp%3Av1",
+		},
+		{
+			name:      "localhost qualified tag is forwarded byte for byte",
+			target:    batchNoPrune + "&images=localhost%2Fapp%3A1",
+			inspects:  map[string][]string{"/images/localhost%2Fapp:1/json": {ownedImage(batchImageID, "job-123")}},
+			wantQuery: "noprune=true&images=localhost%2Fapp%3A1",
+		},
+		{
+			name:      "all=true with a list is admitted and the name is bound",
+			target:    batchNoPrune + "&all=true&images=app%3A1&x=y",
+			inspects:  map[string][]string{"/images/app:1/json": {ownedImageNamed(batchImageID, "job-123", "localhost/app:1")}},
+			wantQuery: "noprune=true&all=true&images=localhost%2Fapp%3A1&x=y",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			out := serveImageBatch(t, &queueDaemon{queues: tt.inspects}, tt.target)
+			if !out.reached || out.status != http.StatusNoContent {
+				t.Fatalf("status = %d reached = %v; body: %s", out.status, out.reached, out.body)
+			}
+			if out.gotQuery != tt.wantQuery {
+				t.Fatalf("forwarded query = %q, want %q", out.gotQuery, tt.wantQuery)
+			}
+		})
+	}
+}
+
+func TestImageBatchRemovalRefusesShortNamesItCannotBind(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		target   string
+		inspects map[string][]string
+	}{
+		{
+			name:     "image carries both candidates",
+			target:   batchNoPrune + "&images=app%3A1",
+			inspects: map[string][]string{"/images/app:1/json": {ownedImageNamed(batchImageID, "job-123", "localhost/app:1", "docker.io/library/app:1")}},
+		},
+		{
+			name:     "resolved through another registry",
+			target:   batchNoPrune + "&images=app%3A1",
+			inspects: map[string][]string{"/images/app:1/json": {ownedImageNamed(batchImageID, "job-123", "quay.io/team/app:1")}},
+		},
+		{
+			name:     "inspect without repo tags",
+			target:   batchNoPrune + "&images=app%3A1",
+			inspects: map[string][]string{"/images/app:1/json": {ownedImage(batchImageID, "job-123")}},
+		},
+		{
+			name:     "sha512 spelled as a repository",
+			target:   batchNoPrune + "&images=sha512%3Alatest",
+			inspects: map[string][]string{"/images/sha512:latest/json": {ownedImageNamed(batchImageID, "job-123", "localhost/sha512:latest")}},
+		},
+		{
+			name:   "one unbindable name refuses a mixed list",
+			target: batchNoPrune + "&Images=app%3A1&images=registry.example%2Fteam%2Fapp%3A1&IMAGES=aaaa&images=sha256%3A" + batchImageID + "&images=other%3A1",
+			inspects: map[string][]string{
+				"/images/app:1/json":                           {ownedImageNamed(batchImageID, "job-123", "localhost/app:1")},
+				"/images/registry.example%2Fteam%2Fapp:1/json": {ownedImage(batchImageID, "job-123")},
+				"/images/aaaa/json":                            {ownedImage(batchImageID, "job-123")},
+				"/images/sha256:" + batchImageID + "/json":     {ownedImage(batchImageID, "job-123")},
+				"/images/other:1/json":                         {ownedImageNamed(batchOtherImageID, "job-123", "quay.io/other:1")},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			out := serveImageBatch(t, &queueDaemon{queues: tt.inspects}, tt.target)
+			if out.reached || out.status != http.StatusForbidden || !strings.Contains(out.body, batchBindDenied) {
+				t.Fatalf("status = %d reached = %v, want a 403 naming the short name refusal; body: %s", out.status, out.reached, out.body)
+			}
+		})
+	}
+}
+
+func TestImageBatchRemovalContentReferencesNeedNoRepoTags(t *testing.T) {
+	t.Parallel()
+	digest := "sha256:" + batchOtherImageID
+	tests := []struct {
+		name      string
+		reference string
+		inspect   string
+		wantQuery string
+	}{
+		{"qualified name at digest", "registry.example%2Fapp%40" + digest, "registry.example/app@" + digest, "images=registry.example%2Fapp%40" + digest},
+		{"short name at digest", "app%40" + digest, "app@" + digest, "images=app%40" + digest},
+		{"bare digest", digest, digest, "images=" + digest},
+		{"full id", batchOtherImageID, batchOtherImageID, "images=" + batchOtherImageID},
+		{"id prefix goes as the full id", "bbbb2222", "bbbb2222", "images=" + batchOtherImageID},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			daemon := &queueDaemon{queues: map[string][]string{
+				"/images/" + strings.ReplaceAll(strings.ReplaceAll(tt.inspect, "/", "%2F"), "@", "@") + "/json": {ownedImage(batchOtherImageID, "job-123")},
+			}}
+			out := serveImageBatch(t, daemon, "/libpod/images/remove?noprune=true&"+"images="+tt.reference)
+			if !out.reached || out.status != http.StatusNoContent {
+				t.Fatalf("status = %d reached = %v; body: %s", out.status, out.reached, out.body)
+			}
+			if want := "noprune=true&" + tt.wantQuery; out.gotQuery != want {
+				t.Fatalf("forwarded query = %q, want %q", out.gotQuery, want)
+			}
+		})
+	}
+}
+
+func TestImageBatchRemovalMixedListRewritesEachKind(t *testing.T) {
+	t.Parallel()
+	daemon := &queueDaemon{queues: map[string][]string{
+		"/images/app:1/json":                               {ownedImageNamed(batchImageID, "job-123", "localhost/app:1")},
+		"/images/registry.example%2Fteam%2Fapp:1/json":     {ownedImage(batchImageID, "job-123")},
+		"/images/bbbb2222/json":                            {ownedImage(batchOtherImageID, "job-123")},
+		"/images/lib%2Fx@sha256:" + batchImageID + "/json": {ownedImage(batchImageID, "job-123")},
+		"/images/" + batchImageID + "/json":                {ownedImage(batchImageID, "job-123")},
+	}}
+	target := batchNoPrune + "&Images=app%3A1&images=registry.example%2Fteam%2Fapp%3A1&IMAGES=bbbb2222&images=lib%2Fx%40sha256%3A" + batchImageID + "&images=" + batchImageID
+	out := serveImageBatch(t, daemon, target)
+	want := "noprune=true&Images=localhost%2Fapp%3A1&images=registry.example%2Fteam%2Fapp%3A1&IMAGES=" + batchOtherImageID + "&images=lib%2Fx%40sha256%3A" + batchImageID + "&images=" + batchImageID
+	if !out.reached || out.status != http.StatusNoContent || out.gotQuery != want {
+		t.Fatalf("status = %d reached = %v query = %q, want %q; body: %s", out.status, out.reached, out.gotQuery, want, out.body)
+	}
+}
+
+func TestImageBatchRemovalForceWithShortNameIsDeniedBeforeAnyInspect(t *testing.T) {
+	t.Parallel()
+	daemon := &queueDaemon{queues: map[string][]string{"/images/app:1/json": {ownedImageNamed(batchImageID, "job-123", "localhost/app:1")}}}
+	out := serveImageBatch(t, daemon, batchNoPrune+"&force=true&images=app%3A1")
+	if out.reached || out.status != http.StatusForbidden || len(daemon.lookups) != 0 {
+		t.Fatalf("status = %d reached = %v lookups = %v, want a 403 with no lookups", out.status, out.reached, daemon.lookups)
+	}
+}
+
+// TestImageBatchRemovalShortNameFollowsInspectedImage is the first-match race:
+// a later lookup of app:1 would find another owner's image, but the forwarded
+// request names the stored name of the image the owner check read.
+func TestImageBatchRemovalShortNameFollowsInspectedImage(t *testing.T) {
+	t.Parallel()
+	daemon := &queueDaemon{queues: map[string][]string{
+		"/images/app:1/json": {
+			ownedImageNamed(batchImageID, "job-123", "localhost/app:1"),
+			ownedImageNamed(batchOtherImageID, "other", "registry.b/team/app:1"),
+		},
+	}}
+	out := serveImageBatch(t, daemon, batchNoPrune+"&images=app%3A1")
+	if !out.reached || out.gotQuery != "noprune=true&images=localhost%2Fapp%3A1" {
+		t.Fatalf("reached = %v query = %q status = %d; body: %s", out.reached, out.gotQuery, out.status, out.body)
+	}
+}
+
+func TestImageBatchRemovalUnboundShortNameUnderRollout(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"warn", "audit"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			daemon := &queueDaemon{queues: map[string][]string{"/images/app:1/json": {ownedImageNamed(batchImageID, "job-123", "quay.io/team/app:1")}}}
+			meta := &logging.RequestMeta{RolloutMode: mode}
+			req := httptest.NewRequest(http.MethodDelete, batchNoPrune+"&images=app%3A1", nil)
+			req = req.WithContext(logging.WithMeta(req.Context(), meta))
+			meta.NormPath = "/libpod/images/remove"
+			gotQuery, reached := "", false
+			rec := httptest.NewRecorder()
+			MiddlewareWithRoundTripper(daemon, testLogger(), Options{Owner: "job-123", LabelKey: "com.sockguard.owner"})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reached, gotQuery = true, r.URL.RawQuery
+				w.WriteHeader(http.StatusNoContent)
+			})).ServeHTTP(rec, req)
+			if !reached || rec.Code != http.StatusNoContent || gotQuery != "noprune=true&images=app%3A1" {
+				t.Fatalf("status = %d reached = %v query = %q; body: %s", rec.Code, reached, gotQuery, rec.Body.String())
+			}
+			if meta.Decision != logging.DecisionWouldDeny || meta.ReasonCode != reasonCodeOwnerPolicyDeniedAccess {
+				t.Fatalf("decision = %q code = %q, want would_deny %q", meta.Decision, meta.ReasonCode, reasonCodeOwnerPolicyDeniedAccess)
+			}
+		})
+	}
+}
+
+// TestImageBatchRemovalDialsTheInspectDespiteTheLabelMemo covers the label memo
+// keeping no repo tags: a removal batch fetches its own inspect.
+func TestImageBatchRemovalDialsTheInspectDespiteTheLabelMemo(t *testing.T) {
+	t.Parallel()
+	meta := &logging.RequestMeta{}
+	meta.RecordInspectedLabels(string(dockerresource.KindImage), "app:1", map[string]string{"com.sockguard.owner": "job-123"}, true)
+	ctx := logging.WithMeta(t.Context(), meta)
+	dials := 0
+	inspect := reuseRequestInspect(func(context.Context, dockerresource.Kind, string) (map[string]string, bool, error) {
+		dials++
+		return map[string]string{"com.sockguard.owner": "job-123"}, true, nil
+	})
+	if _, _, err := inspect(ctx, dockerresource.KindImage, "app:1"); err != nil || dials != 0 {
+		t.Fatalf("plain inspect dials = %d err = %v, want the memo", dials, err)
+	}
+	removalCtx, _ := withImageBatchInspects(ctx)
+	if _, _, err := inspect(removalCtx, dockerresource.KindImage, "app:1"); err != nil || dials != 1 {
+		t.Fatalf("removal inspect dials = %d err = %v, want a dial", dials, err)
+	}
+}
+
+func TestBindImageBatchRemovalName(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		reference string
+		inspected imageBatchInspect
+		wantBound string
+		wantDeny  bool
+	}{
+		{"full id", batchImageID, imageBatchInspect{}, "", false},
+		{"digest", "sha256:" + batchImageID, imageBatchInspect{}, "", false},
+		{"name at digest", "app@sha256:" + batchImageID, imageBatchInspect{}, "", false},
+		{"registry qualified", "registry.example/app:1", imageBatchInspect{}, "", false},
+		{"localhost qualified", "localhost/app:1", imageBatchInspect{}, "", false},
+		{"short on localhost", "app:1", imageBatchInspect{repoTags: []string{"localhost/app:1"}}, "localhost/app:1", false},
+		{"short on docker hub", "app:1", imageBatchInspect{repoTags: []string{"docker.io/library/app:1"}}, "docker.io/library/app:1", false},
+		{"both candidates", "app:1", imageBatchInspect{repoTags: []string{"localhost/app:1", "app:1"}}, "", true},
+		{"neither candidate", "app:1", imageBatchInspect{repoTags: []string{"quay.io/app:1"}}, "", true},
+		{"no tags", "app:1", imageBatchInspect{}, "", true},
+		{"hex prefix of the id", "aaaa", imageBatchInspect{id: "sha256:" + batchImageID}, "", false},
+		{"hex not a prefix of the id", "cafe", imageBatchInspect{id: "sha256:" + batchImageID}, "", true},
+		{"hex that is also a name", "aaaa", imageBatchInspect{id: "sha256:" + batchImageID, repoTags: []string{"localhost/aaaa:latest"}}, "localhost/aaaa:latest", false},
+		{"sha384 name", "sha384:latest", imageBatchInspect{id: "sha256:" + batchImageID}, "", true},
+		{"unreadable name", "UPPER/Case:1", imageBatchInspect{id: "sha256:" + batchImageID}, "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			bound, deny := bindImageBatchRemovalName(tt.reference, tt.inspected)
+			if bound != tt.wantBound || (deny != "") != tt.wantDeny {
+				t.Fatalf("bound = %q deny = %q, want bound %q deny %v", bound, deny, tt.wantBound, tt.wantDeny)
+			}
+			if deny != "" && deny != imageBatchDenyUnboundName {
+				t.Fatalf("deny = %q, want the shared reason", deny)
+			}
+		})
+	}
+}
+
+func TestImageBatchInspectsRecordKeepsAnEmptyEntryOnABadBody(t *testing.T) {
+	t.Parallel()
+	_, sink := withImageBatchInspects(t.Context())
+	sink.record("app:1", []byte(`{"Id":"sha256:`+batchImageID+`","RepoTags":["localhost/app:1"]}`))
+	sink.record("bad", []byte(`not json`))
+	if got := sink.byReference["app:1"]; got.id != "sha256:"+batchImageID || len(got.repoTags) != 1 {
+		t.Fatalf("recorded = %+v", got)
+	}
+	if got, ok := sink.byReference["bad"]; !ok || got.id != "" || got.repoTags != nil {
+		t.Fatalf("bad body recorded = %+v, %v, want an empty entry", got, ok)
+	}
+	if imageBatchInspectsFrom(t.Context()) != nil {
+		t.Fatal("a plain context has no sink")
+	}
+}
+
+func TestPinImageBatchRemovalSwapsBoundNames(t *testing.T) {
+	t.Parallel()
+	const image = string(dockerresource.KindImage)
+	batch := &imageBatchOwnershipReferences{boundNames: map[string]string{"app:1": "localhost/app:1"}}
+	meta := &logging.RequestMeta{}
+	meta.RecordInspectedIdentity(image, "app:1", batchImageID, true)
+	req := httptest.NewRequest(http.MethodDelete, "/libpod/images/remove?images=app%3A1&images=other", nil)
+	req = req.WithContext(logging.WithMeta(req.Context(), meta))
+	if !pinImageBatchRemoval(testLogger(), httptest.NewRecorder(), req, "/libpod/images/remove", batch) {
+		t.Fatal("pin refused a bound batch")
+	}
+	if want := "images=localhost%2Fapp%3A1&images=other"; req.URL.RawQuery != want {
+		t.Fatalf("query = %q, want %q", req.URL.RawQuery, want)
+	}
+
+	// An identity the inspect could not establish is refused before the name
+	// is swapped.
+	meta = &logging.RequestMeta{}
+	meta.RecordInspectedIdentity(image, "app:1", "", true)
+	req = httptest.NewRequest(http.MethodDelete, "/libpod/images/remove?images=app%3A1", nil)
+	req = req.WithContext(logging.WithMeta(req.Context(), meta))
+	rec := httptest.NewRecorder()
+	if pinImageBatchRemoval(testLogger(), rec, req, "/libpod/images/remove", batch) || rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want a 502 refusal", rec.Code)
 	}
 }

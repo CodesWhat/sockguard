@@ -6,7 +6,7 @@
 // names. The budget rides on the request context so every layer that narrows
 // the same response (owner isolation and visibility) draws from one pool,
 // across network items and resource kinds. Only lookups that actually dial the
-// daemon are charged: a memo hit, or labels an earlier layer already left on
+// daemon are charged: a memo hit, or labels or pattern metadata an earlier layer already left on
 // the request, costs nothing.
 package lookupbudget
 
