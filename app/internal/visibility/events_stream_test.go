@@ -658,6 +658,16 @@ func TestEventStreamMiddlewareOnPodman(t *testing.T) {
 	netCreate := dockerEvent("network", "create", "n1", map[string]string{"name": "", "network": "proxy", "driver": "bridge", "a": "1", "b": "2"})
 	bothAgain := dockerEvent("container", "die", "c1", map[string]string{"name": "web-1", "a": "1", "b": "2"})
 	twoSelectors := []string{both, onlyA, onlyB, netCreate, bothAgain}
+	appLabel := map[string]string{"container": "app"}
+	podCreate := dockerEvent("pod", "create", "p1", appLabel)
+	volumeCreate := dockerEvent("volume", "create", "v1", appLabel)
+	resourceEvents := []string{
+		podCreate, volumeCreate,
+		dockerEvent("pod", "create", "p2", nil),
+		dockerEvent("volume", "create", "v2", map[string]string{"container": "other"}),
+		dockerEvent("volume", "mount", "v1", appLabel),
+		dockerEvent("volume", "unmount", "v1", appLabel),
+	}
 
 	tests := []struct {
 		name string
@@ -687,6 +697,9 @@ func TestEventStreamMiddlewareOnPodman(t *testing.T) {
 		{"a key-only selector", Options{
 			VisibleResourceLabels: []string{"a", "b=2"},
 		}, "/v1.53/events", twoSelectors, []string{both, bothAgain}, http.StatusOK},
+		{"container label on pods and volumes", Options{
+			VisibleResourceLabels: []string{"container=app"}, NamePatterns: []string{"web-*"},
+		}, "/v5.0.0/libpod/events", resourceEvents, []string{podCreate, volumeCreate}, http.StatusOK},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

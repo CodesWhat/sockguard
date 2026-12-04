@@ -111,10 +111,14 @@ func (e *streamEvent) action() string {
 // container's name, image or networks, so no configured axis can be decided
 // for it.
 func eventNamesContainer(typ string, ev *streamEvent) bool {
-	if ev.attr("container") != "" {
-		return true
-	}
 	switch typ {
+	case "pod":
+		// Podman copies pod labels, including a label named "container".
+		return false
+	case "volume":
+		// On volume lifecycle events "container" can also be a resource label.
+		action := ev.action()
+		return action == "mount" || action == "unmount"
 	case "network":
 		switch ev.action() {
 		case "connect", "disconnect":
@@ -123,13 +127,8 @@ func eventNamesContainer(typ string, ev *streamEvent) bool {
 		if _, ok := ev.Actor.Attributes["network"]; ok && ev.attr("name") != "" {
 			return true
 		}
-	case "volume":
-		switch ev.action() {
-		case "mount", "unmount":
-			return true
-		}
 	}
-	return false
+	return ev.attr("container") != ""
 }
 
 // eventVisible reports whether the policy's name, image and network axes let
