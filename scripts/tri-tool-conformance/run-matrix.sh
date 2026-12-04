@@ -1614,7 +1614,7 @@ store_poll_sleep() { sleep "$1"; }
 # line on stdout; best-effort, never fails the caller.
 # $1 = last /api/v1/containers body, $2 = sentinel name.
 store_poll_diagnose() {
-  local body="$1" sentinel_name="$2" names count secret pw_body pw_status pw_verdict
+  local body="$1" sentinel_name="$2" names count secret pw_body pw_status pw_verdict pw_match
   count="$(jq -r '(.data | length) // "?"' "$body" 2>/dev/null || echo '?')"
   names="$(jq -r '[(.data // [])[]? | .name // empty] | join(",")' "$body" 2>/dev/null | head -c 300 || true)"
   secret="$(cat "${BUNDLE_DIR}/portwing_token.txt" 2>/dev/null || sudo -n cat "${BUNDLE_DIR}/portwing_token.txt" 2>/dev/null || true)"
@@ -1625,11 +1625,15 @@ store_poll_diagnose() {
     if pw_status="$(printf 'X-Dd-Agent-Secret: %s\n' "$secret" | curl --silent --max-time 5 --output "$pw_body" \
       --write-out '%{http_code}' --header @- "http://127.0.0.1:4000/api/containers" 2>/dev/null)" &&
       [[ $pw_status == 2* ]]; then
-      if grep -q -F -- "$sentinel_name" "$pw_body" 2>/dev/null; then
-        pw_verdict="Portwing's own /api/containers lists the sentinel (stall is after Portwing's inventory: event emit or drydock ingest)"
-      else
-        pw_verdict="Portwing's own /api/containers does not list the sentinel (stall is in Portwing's inventory)"
-      fi
+      pw_match="$(jq -sr --arg n "$sentinel_name" '
+        if length == 1 and (.[0] | type == "array" and all(.[]; (.name | type) == "string"))
+        then any(.[0][]; (.name | ltrimstr("/")) == $n)
+        else "invalid" end' "$pw_body" 2>/dev/null)" || pw_match=invalid
+      case "$pw_match" in
+        true) pw_verdict="Portwing's own /api/containers lists the sentinel (stall is after Portwing's inventory: event emit or drydock ingest)" ;;
+        false) pw_verdict="Portwing's own /api/containers does not list the sentinel (stall is in Portwing's inventory)" ;;
+        *) pw_verdict="Portwing's /api/containers probe returned an invalid inventory" ;;
+      esac
     else
       pw_verdict="Portwing's /api/containers probe failed (${pw_status:-no response})"
     fi
@@ -1716,7 +1720,7 @@ assert_remote_update_trigger() {
     remaining=$((deadline - $(store_poll_now)))
     ((remaining <= 0)) && break
     curl_rc=0
-    containers_status="$(curl --silent --max-time "$((remaining < 10 ? remaining : 10))" --output "$containers_body" \
+    containers_status="$(curl --silent --show-error --max-time "$((remaining < 10 ? remaining : 10))" --output "$containers_body" \
       --write-out '%{http_code}' "http://127.0.0.1:3000/api/v1/containers?limit=500" 2>"${SCRATCH_DIR}/containers-curl-err.log")" || curl_rc=$?
     attempt=$((attempt + 1))
     if ((curl_rc != 0)); then
@@ -1733,6 +1737,7 @@ assert_remote_update_trigger() {
       continue
     fi
     answered=$((answered + 1))
+    echo "   remote-update-trigger: store poll ${attempt}: drydock answered HTTP ${containers_status}" >&2
     (($(store_poll_now) >= deadline)) && break
     case "$containers_status" in
       2??) ;;

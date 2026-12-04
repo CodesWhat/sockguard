@@ -39,6 +39,7 @@ for (const [label, delay, expected] of [
         printf '%s' '{"data":[{"name":"fixture","id":"id","agent":"agent"}]}' > "$SCRATCH_DIR/containers-response.json"
         printf 200
       }
+      store_poll_diagnose() { printf "diagnose-stub"; }
       record_result() { printf '%s\\n' "$*"; }
       poll() {
         local name=store-sync
@@ -58,6 +59,7 @@ for (const [label, delay, expected] of [
       "1",
       "curl must fit inside the remaining window",
     );
+    assert.match(result.stderr, /store poll 1: drydock answered HTTP 200/);
     if (expected) assert.match(result.stdout, /never appeared/);
   });
 }
@@ -88,7 +90,13 @@ test("store poll logs every attempt and reports the counts when curl never gets 
     [
       "-c",
       harness(
-        `curl() { echo 'curl: (28) Operation timed out' >&2; store_poll_sleep 10; return 28; }`,
+        `curl() {
+          if [[ " $* " == *" --show-error "* ]]; then
+            echo 'curl: (28) Operation timed out' >&2
+          fi
+          store_poll_sleep 10
+          return 28
+        }`,
       ),
       "fixture",
       dir,
@@ -133,10 +141,21 @@ test("store poll logs a miss per answered attempt and keeps polling to the deadl
 });
 
 for (const [label, portwingBody, verdict] of [
-  ["lists", '[{"Names":["/fixture"]}]', /Portwing's own \/api\/containers lists the sentinel/],
-  ["does not list", "[]", /does not list the sentinel/],
+  [
+    "finds a slash-prefixed name",
+    '[{"name":"/fixture"}]',
+    /Portwing's own \/api\/containers lists the sentinel/,
+  ],
+  ["finds a bare name", '[{"name":"fixture"}]', /lists the sentinel/],
+  [
+    "ignores similar names and labels",
+    '[{"name":"/fixture-copy","labels":{"source":"fixture"}}]',
+    /does not list the sentinel/,
+  ],
+  ["cannot read an invalid inventory", '{"error":"bad response"}', /invalid inventory/],
+  ["reports an empty list", "[]", /does not list the sentinel/],
 ]) {
-  test(`store poll diagnosis says whether Portwing ${label} the sentinel`, (t) => {
+  test(`Portwing inventory diagnosis ${label}`, (t) => {
     const fnStart = source.indexOf("store_poll_diagnose() {");
     const fnEnd = source.indexOf("\n}\n", fnStart) + 3;
     assert.ok(fnStart > 0 && fnEnd > fnStart, "store_poll_diagnose anchors moved in run-matrix.sh");
