@@ -436,7 +436,7 @@ Bundled presets and ready-to-run compose stacks are summarized in [Supported Pro
 
 <h2 align="center" id="cli">CLI</h2>
 
-The container image is the supported install path; see the [getting-started guide](https://getsockguard.com/docs/getting-started). Native binaries are also attached to each [GitHub release](https://github.com/CodesWhat/sockguard/releases), with cosign signatures you can verify.
+The container image is the supported install path; see the [getting-started guide](https://getsockguard.com/docs/getting-started). Native binaries are also attached to each [GitHub release](https://github.com/CodesWhat/sockguard/releases), with cosign signatures you can verify. Linux archives include riscv64; the container image is amd64 and arm64 only because its base image has no riscv64 build.
 
 Kubernetes users get a Helm chart as a signed OCI artifact from v3.0.0 (stable releases only):
 
