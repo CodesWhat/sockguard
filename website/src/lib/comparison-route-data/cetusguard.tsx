@@ -4,7 +4,7 @@ export const cetusguardComparisonRouteData = {
   slug: "cetusguard",
   comparisonTable: `
 Method + path filtering|Yes (regex)|Yes|tie
-Query-string rule matching|Yes (regex, since v1.2.0)|Yes (next v3.2, per-key match.query)|tie
+Query-string rule matching|Yes (regex, since v1.2.0)|Yes (per-key match.query)|tie
 Remote TCP mTLS listener|Yes|Yes (TLS 1.3)|tie
 Remote daemon upstream (TLS)|Yes (in production)|Yes (active/passive failover)|self
 Multiple frontend listeners|Yes|Yes (Unix and/or TCP, listener-scoped TLS + profiles)|tie

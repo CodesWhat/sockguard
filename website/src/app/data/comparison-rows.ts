@@ -50,7 +50,7 @@ export const comparisonRows: ComparisonRow[] = [
     elevenNotes: "No",
     cetusguard: "Yes (regex over the sorted query, v1.2.0)",
     yorvogate: "Yes (per-endpoint query parameter allowlist, any other refused)",
-    sockguard: "Yes (next v3.2: match.query per key, exact or * values)",
+    sockguard: "Yes (match.query per key, exact or * values)",
   },
   {
     feature: "Per-client policies",
@@ -345,11 +345,11 @@ export const PROJECT_HEALTH: Record<
 // This is the one "versions checked" date the site shows. README.md carries
 // the same line for the same check; page-data.test.mjs fails if the two stop
 // agreeing, so bump this and the README together.
-export const COMPETITOR_VERSIONS_CHECKED_AT = "2026-11-26";
+export const COMPETITOR_VERSIONS_CHECKED_AT = "2026-12-02";
 
 export const COMPETITOR_VERSIONS: Record<Exclude<ComparisonTool, "sockguard">, string> = {
   tecnativa: "v0.6.0",
-  linuxserver: "3.4.8-r0-ls107",
+  linuxserver: "3.4.9-r0-ls109",
   wollomatic: "1.14.0",
   elevenNotes: "v2.2.0",
   cetusguard: "v1.2.0",

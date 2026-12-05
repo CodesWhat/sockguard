@@ -346,21 +346,35 @@ func TestRegistryCapNeverEvictsPendingOrApproved(t *testing.T) {
 	}
 }
 
-func TestDecideStampsDecidedAtCommit(t *testing.T) {
-	r, clock, _ := newTestRegistry(t, nil)
-	e, _ := ask(t, r, "ci", "1")
-	prepared := clock.Now()
+func TestDecideStartsLifetimeAtCommit(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		approve  bool
+		lifetime time.Duration
+	}{
+		{name: "approval", approve: true, lifetime: 5 * time.Minute},
+		{name: "denial", lifetime: 10 * time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r, clock, _ := newTestRegistry(t, nil)
+			e, _ := ask(t, r, "ci", "1")
+			prepared := clock.Now()
 
-	got, err := r.Decide(e.ID, Decision{
-		Approve:   true,
-		Seen:      e.RenderSHA256,
-		Precommit: func(Entry) error { clock.Advance(time.Minute); return nil },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Decided.Equal(prepared) || !got.Decided.Equal(clock.Now()) {
-		t.Fatalf("Decided = %v, want the commit time %v, not prepare time %v", got.Decided, clock.Now(), prepared)
+			got, err := r.Decide(e.ID, Decision{
+				Approve:   tt.approve,
+				Seen:      e.RenderSHA256,
+				Precommit: func(Entry) error { clock.Advance(time.Minute); return nil },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Decided.Equal(prepared) || !got.Decided.Equal(clock.Now()) {
+				t.Fatalf("Decided = %v, want the commit time %v", got.Decided, clock.Now())
+			}
+			if want := got.Decided.Add(tt.lifetime); !got.Expires.Equal(want) {
+				t.Fatalf("Expires = %v, want %v", got.Expires, want)
+			}
+		})
 	}
 }
 
@@ -1237,6 +1251,22 @@ func TestLimitErrorMessage(t *testing.T) {
 }
 
 func TestWaitDoesNotReturnALateApprovalAsApproved(t *testing.T) {
+	t.Run("late approval is already stored when wait starts", func(t *testing.T) {
+		r, _, _ := newTestRegistry(t, nil)
+		e, fp := ask(t, r, "ci", "1")
+		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+		approve(t, r, e)
+
+		got, err := r.Wait(ctx, e.ID)
+		if got.State != StateApproved || !errors.Is(err, ErrDecidedAfterWait) {
+			t.Fatalf("Wait = %s, %v, want approved with ErrDecidedAfterWait", got.State, err)
+		}
+		if _, err := r.Consume(fp, outDigest("1")); err != nil {
+			t.Fatalf("Consume after a late approval = %v, want success", err)
+		}
+	})
+
 	t.Run("approval after the deadline", func(t *testing.T) {
 		r, clock, _ := newTestRegistry(t, nil)
 		e, fp := ask(t, r, "ci", "1")

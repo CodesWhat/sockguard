@@ -45,6 +45,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
       "observability",
       "admin",
       "approvals",
+      "comparison",
       "migration",
       "deprecations",
       "roadmap",

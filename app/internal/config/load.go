@@ -369,7 +369,13 @@ func checkApprovalsStrict(v *viper.Viper) error {
 	strict := func(c *mapstructure.DecoderConfig) {
 		c.ErrorUnused = true
 		c.WeaklyTypedInput = false
-		c.DecodeHook = nil
+		c.DecodeHook = func(from, to reflect.Type, data any) (any, error) {
+			integer := to.Kind() == reflect.Int || to.Kind() == reflect.Int64
+			if integer && (from.Kind() == reflect.Float32 || from.Kind() == reflect.Float64) {
+				return nil, fmt.Errorf("expected an integer, got a fractional or floating-point value")
+			}
+			return data, nil
+		}
 	}
 
 	var approvals ApprovalsConfig

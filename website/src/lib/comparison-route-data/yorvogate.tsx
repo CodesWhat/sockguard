@@ -5,7 +5,7 @@ export const yorvogateComparisonRouteData = {
   comparisonTable: `
 Method + path filtering|Yes (endpoint groups on trusted listeners, per-endpoint rules per scope)|Yes|tie
 Request body inspection|Yes (bodies decoded into the Docker Engine's own types, unknown fields refused)|Yes (12+ resource types)|tie
-Query-string rule matching|Yes (per-endpoint query parameter allowlist, any other refused)|Yes (next v3.2, per-key match.query)|tie
+Query-string rule matching|Yes (per-endpoint query parameter allowlist, any other refused)|Yes (per-key match.query)|tie
 Per-client policies|Yes (scopes by token, client certificate or own socket, optional peer user)|Yes (CIDR + labels + cert selectors incl. SPKI + unix peer)|tie
 Resource owner labels|Yes (per-scope owner label and name prefixes)|Yes (workload + control plane)|tie
 Remote TCP mTLS (listener)|Yes (TLS 1.3, mTLS required off loopback)|Yes (TLS 1.3)|tie
