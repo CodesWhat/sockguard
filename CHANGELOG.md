@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Refuse macOS credential output files and directories with extended ACLs before writing the credential.
 - Keep invalid client credential IDs out of config errors and limit YAML expiry decoding to credential expiry fields. Honor YAML merge precedence when validating expiry. A hot reload can clear all assignments on optional listeners, and presented credentials stay refused until restart.
 - Preserve container-label ACLs when a restricted caller creates a workload without ACL labels. Docker and libpod container creates and libpod pod creates record the creator and bound the child's effective grants. Restricted label-ACL callers cannot restore opaque Podman checkpoints.
 - Require exact canonical host mount source grants for new container, local-volume, Podman pod, Swarm service, and Docker plugin requests. List each trusted source explicitly and audit previously admitted host-backed resources before allowing untrusted clients. Docker plugin settings now require an explicit `.source`, `.path`, or `.value` field. Enforce mode denies remote plugin pull and upgrade. Local volume driver mounts accept only supported source formats and mount options.

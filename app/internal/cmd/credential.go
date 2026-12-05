@@ -406,6 +406,9 @@ func openCredentialFile(path string) (*credentialFile, error) {
 	case runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0:
 		return nil, fmt.Errorf("--out directory %s has mode %04o, looser than 0700; run chmod 700 on it or use another directory", dir, info.Mode().Perm())
 	}
+	if err := checkCredentialDirectoryACL(dir); err != nil {
+		return nil, fmt.Errorf("check --out directory %s ACL: %w", dir, err)
+	}
 	f, err := os.OpenFile(abs, os.O_WRONLY|os.O_CREATE|os.O_EXCL, credentialFileMode) // #nosec G304 -- operator-chosen output path, created exclusively in a checked directory.
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
@@ -413,13 +416,17 @@ func openCredentialFile(path string) (*credentialFile, error) {
 		}
 		return nil, fmt.Errorf("create --out %s: %w", abs, err)
 	}
+	file := &credentialFile{path: abs, f: f}
 	// The create mode is subject to the umask; make it exact.
 	if err := f.Chmod(credentialFileMode); err != nil {
-		_ = f.Close()
-		_ = os.Remove(abs)
+		file.discard()
 		return nil, fmt.Errorf("chmod --out %s: %w", abs, err)
 	}
-	return &credentialFile{path: abs, f: f}, nil
+	if err := checkCredentialACL(f); err != nil {
+		file.discard()
+		return nil, fmt.Errorf("check --out %s ACL: %w", abs, err)
+	}
+	return file, nil
 }
 
 func (c *credentialFile) write(content string) error {

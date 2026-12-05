@@ -680,7 +680,7 @@ A client credential is the string `sgc1_<id>_<64 lowercase hex>`, sent in the `X
 | `--expires` | Expiry as an RFC 3339 time with an offset, such as `2027-04-15T00:00:00Z`. Must be in the future. |
 | `--no-expiry` | A credential that never expires. |
 | `--id` | Public id, lowercase letters, digits and `-`, at most 32 characters. Default: 10 random characters. |
-| `--out` | Write the credential to a file instead of stdout. Mode `0600`, created exclusively (an existing file is never overwritten), and the directory must not be reachable by group or others. |
+| `--out` | Write the credential to a file instead of stdout. Mode `0600`, created exclusively (an existing file is never overwritten), and the directory must not be reachable by group or others. On macOS, the directory and output file must also be free of extended ACLs. |
 | `--format json` | Print `credential`, `id`, `sha256` and `expires` as JSON. With `--out` the output names the `file` and leaves the credential out. |
 
 Choose exactly one of `--valid-for`, `--expires` and `--no-expiry`. Sockguard's errors for invalid flag values and malformed flags omit the value. It refuses an `--out` path containing `sgc1_` before creating the file and omits that path from its error. Keep credentials out of command-line arguments. Your shell may save them in history before Sockguard runs.
