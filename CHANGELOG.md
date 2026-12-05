@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Record local consumer smoke tests for the Uptime Kuma, Beszel, Arcane and Dockge presets.
 - Strip the `X-Sockguard-Credential` request header from every request on the main and admin listeners, before the access log, audit log, OTLP export, ACL layers and the upstream proxy see it, whether or not any feature uses it. The header is reserved for the header-credential client identity feature. A stray copy never reaches the daemon or a log sink, and a repeated, empty or oversized value is treated as malformed rather than forwarded. The header is also dropped from request trailers right before the proxy forwards a request (net/http fills the trailer map at body EOF, after the first strip), and from the streams inside a mediated BuildKit tunnel, which arrive after a 101 upgrade and never pass the serve chain. The proxy logs a classified failure reason or operating system error when forwarding fails, so a trailer parser error cannot quote credential text in the log. Adds the stdlib-only `internal/headercredential` package, which holds the `sgc1_<id>_<64 hex>` credential format, parser, generator and SHA-256 digest, with a fuzz test and a canary test through the full serve chain.
 
 ### Security
