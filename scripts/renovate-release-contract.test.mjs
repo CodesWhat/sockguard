@@ -222,3 +222,66 @@ describe("release source branch contract", () => {
     }
   });
 });
+
+function runReleaseTagStep(remoteHead) {
+  const target = "a".repeat(40);
+  const fixture = mkdtempSync(resolve(tempRoot, "cut-"));
+  const fakeGit = resolve(fixture, "git");
+  const callLog = resolve(fixture, "git.log");
+  writeFileSync(
+    fakeGit,
+    `#!/bin/sh
+printf '%s\\n' "$*" >> "$GIT_CALL_LOG"
+case "$1" in
+  config|tag|push) exit 0 ;;
+  ls-remote)
+    [ "$2" = --exit-code ] && [ "$3" = origin ] && [ "$4" = refs/heads/dev/v3.2 ] || exit 1
+    [ -n "$REMOTE_HEAD" ] || exit 2
+    printf '%s\\t%s\\n' "$REMOTE_HEAD" "$4"
+    ;;
+  *) exit 1 ;;
+esac
+`,
+  );
+  chmodSync(fakeGit, 0o755);
+  const result = spawnSync("bash", ["-c", workflowStepScript("Create and push release tag")], {
+    cwd: fixture,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_CALL_LOG: callLog,
+      PATH: `${fixture}:${process.env.PATH}`,
+      REF_NAME: "dev/v3.2",
+      RELEASE_TAG: "v3.2.0-rc.1",
+      REMOTE_HEAD: remoteHead,
+      TARGET_SHA: target,
+    },
+  });
+  return { ...result, calls: readFileSync(callLog, "utf8").trimEnd().split("\n"), target };
+}
+
+describe("release tag target", () => {
+  it("rechecks the remote branch before creating and pushing its tag", () => {
+    const result = runReleaseTagStep("a".repeat(40));
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(
+      result.calls.filter((call) => !call.startsWith("config ")),
+      [
+        "ls-remote --exit-code origin refs/heads/dev/v3.2",
+        `tag -a v3.2.0-rc.1 ${result.target} -m release: v3.2.0-rc.1`,
+        "push origin refs/tags/v3.2.0-rc.1",
+      ],
+    );
+  });
+
+  it("does not create a tag when the branch advanced or disappeared", () => {
+    for (const head of ["b".repeat(40), ""]) {
+      const result = runReleaseTagStep(head);
+
+      assert.notEqual(result.status, 0);
+      assert.match(result.stdout, /::error::.*dev\/v3\.2/);
+      assert.ok(result.calls.every((call) => !/^(tag|push) /.test(call)));
+    }
+  });
+});
