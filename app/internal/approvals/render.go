@@ -329,23 +329,19 @@ func queryPairs(raw string) ([][2]string, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	if strings.Contains(raw, ";") {
-		return nil, notRenderable(ReasonInvalidQuery, "the query has an unescaped semicolon")
+	// ReverseProxy uses ParseQuery to clean malformed or over-limit queries.
+	// Validate with the same parser, then retain the original pair order.
+	if _, err := url.ParseQuery(raw); err != nil {
+		return nil, notRenderable(ReasonInvalidQuery, "the forwarding parser rejected the query")
 	}
 	var pairs [][2]string
-	for _, part := range strings.Split(raw, "&") {
+	for part := range strings.SplitSeq(raw, "&") {
 		if part == "" {
 			continue
 		}
 		k, v, _ := strings.Cut(part, "=")
-		key, err := url.QueryUnescape(k)
-		if err != nil {
-			return nil, notRenderable(ReasonInvalidQuery, "the query has a bad escape in a key")
-		}
-		val, err := url.QueryUnescape(v)
-		if err != nil {
-			return nil, notRenderable(ReasonInvalidQuery, "the query has a bad escape in a value")
-		}
+		key, _ := url.QueryUnescape(k)
+		val, _ := url.QueryUnescape(v)
 		pairs = append(pairs, [2]string{key, val})
 		if len(pairs) > MaxRenderLeaves {
 			return nil, notRenderable(ReasonTooManyLeaves, "the query has more than %d pairs", MaxRenderLeaves)
@@ -530,8 +526,7 @@ const (
 	// envList is Docker's Env, a list of NAME=value strings: the name stays,
 	// the value is hidden.
 	envList
-	// envMap is Podman's native env, a map of name to value: the key stays and
-	// every value is hidden.
+	// envMap hides every string value in an environment map.
 	envMap
 )
 
@@ -547,26 +542,16 @@ type leafWalk struct {
 // a libpod create (a map of name to value), and Env under
 // TaskTemplate.ContainerSpec or TaskTemplate.PluginSpec of a service spec (a
 // list). A key called env anywhere else, such as a network named env, is
-// ordinary data and is shown. An environment map can contain strings and nulls
-// because Podman's string map decoder accepts both.
+// ordinary data and is shown. Maps at recognized locations hide string values
+// even when a different entry has an invalid type.
 func (w *leafWalk) envModeFor(key string, v any) envMode {
 	if !strings.EqualFold(key, "Env") || !w.atEnvParent() {
 		return envNone
 	}
-	switch t := v.(type) {
+	switch v.(type) {
 	case []any:
 		return envList
 	case *jsonObject:
-		if len(w.stack) != 0 {
-			return envNone
-		}
-		for _, val := range t.vals {
-			switch val.(type) {
-			case string, nil:
-			default:
-				return envNone
-			}
-		}
 		return envMap
 	}
 	return envNone

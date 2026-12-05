@@ -103,7 +103,7 @@ type ApprovalOptions struct {
 	// process is the same client. A failure makes the request not holdable.
 	Principal func(*http.Request) (string, error)
 	// IsStreaming reports an open-ended stream. filter cannot import proxy, so
-	// the caller passes proxy.IsStreamingRequestForFlavor in. Nil treats
+	// the caller passes proxy.MayStreamForApproval in. Nil treats
 	// nothing as streaming.
 	IsStreaming func(http.ResponseWriter, *http.Request) bool
 	// UpstreamIndex is the pinned upstream endpoint's index.

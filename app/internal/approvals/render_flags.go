@@ -96,7 +96,7 @@ func containerCreateFlags(root *jsonObject) []Flag {
 		for _, key := range []string{"MaskedPaths", "ReadonlyPaths"} {
 			if v, ok := host.get(key); ok {
 				if list, isList := v.([]any); isList && len(list) == 0 {
-					add(FlagClearsPaths, "an explicit empty "+key+" clears the default masked and readonly paths")
+					add(FlagClearsPaths, "an explicit empty "+key+" clears that field's defaults")
 				}
 			}
 		}
@@ -203,11 +203,11 @@ func bindFlag(bind string) (code, detail string) {
 	if len(parts) > 2 && parts[2] != "" {
 		mode = parts[2]
 	}
-	code = FlagVolumeMount
+	code, sourceKind := FlagVolumeMount, "volume"
 	if strings.HasPrefix(source, "/") {
-		code = FlagBindMount
+		code, sourceKind = FlagBindMount, "host"
 	}
-	return code, "host " + strconv.QuoteToASCII(source) + " to " + strconv.QuoteToASCII(target) + " mode " + strconv.QuoteToASCII(mode)
+	return code, sourceKind + " " + strconv.QuoteToASCII(source) + " to " + strconv.QuoteToASCII(target) + " mode " + strconv.QuoteToASCII(mode)
 }
 
 // mountFlag describes one HostConfig.Mounts entry.

@@ -81,6 +81,14 @@ func TestApprovalGatesNameWhatStillRuns(t *testing.T) {
 	if got := strings.Join(approvalGates(&cfg), ","); got != "request body policy,resource limits" {
 		t.Fatalf("gates = %q", got)
 	}
+	cfg.Clients.Profiles = []config.ClientProfileConfig{{
+		Name:     "web",
+		Response: config.ClientProfileResponseConfig{VisibleResourceLabels: []string{"app=web"}},
+	}}
+	if got := strings.Join(approvalGates(&cfg), ","); got != "request body policy,visibility,resource limits" {
+		t.Fatalf("profile visibility gates = %q", got)
+	}
+	cfg.Clients.Profiles = nil
 	cfg.Ownership.Owner = "team-a"
 	cfg.Response.VisibleResourceLabels = []string{"app=web"}
 	if got := strings.Join(approvalGates(&cfg), ","); got != "request body policy,ownership,visibility,resource limits" {
