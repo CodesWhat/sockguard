@@ -28,15 +28,12 @@ import (
 const DefaultLabelKey = "com.sockguard.owner"
 
 const (
-	reasonCodeOwnerRequestInvalid                    = "owner_request_invalid"
-	reasonCodeOwnerRequestBodyTimeout                = "owner_request_body_timeout"
-	reasonCodeOwnerPolicyLookupFailed                = "owner_policy_lookup_failed"
-	reasonCodeOwnerPolicyDeniedAccess                = "owner_policy_denied_access"
-	reasonCodeOwnerVisibilityPodmanEventsUnscopeable = "owner_visibility_podman_events_unscopeable"
-	reasonCodeOwnerPodmanSecretList                  = "owner_podman_secret_list_unscopeable" // #nosec G101 -- reason code, not a credential
+	reasonCodeOwnerRequestInvalid     = "owner_request_invalid"
+	reasonCodeOwnerRequestBodyTimeout = "owner_request_body_timeout"
+	reasonCodeOwnerPolicyLookupFailed = "owner_policy_lookup_failed"
+	reasonCodeOwnerPolicyDeniedAccess = "owner_policy_denied_access"
+	reasonCodeOwnerPodmanSecretList   = "owner_podman_secret_list_unscopeable" // #nosec G101 -- reason code, not a credential
 )
-
-const ownerVisibilityPodmanEventsDenyReason = "events denied: this upstream is Podman, whose GET /events filters labels disjunctively, so owner isolation and visibility label selectors cannot be enforced together"
 
 // maxOwnershipBodyBytes caps the request body the ownership middleware will
 // read when it mutates a create body, extracts network-membership references,
@@ -197,11 +194,11 @@ type Options struct {
 	// reading of a name. See imageTagNamingFor.
 	//
 	// Podman's other divergence, the disjunctive GET /events filter, needs no
-	// flavor here: addOwnerLabelFilter writes only the owner value on event
-	// paths, and one value evaluates the same under either rule. Only the
-	// combination with a visibility selector is inexpressible, and that
-	// arrives on the request as dockerfilters.RequiresSoleValue rather than
-	// as a flavor.
+	// flavor here: addOwnerLabelFilter writes the owner value as the sole
+	// `label` value on event paths, and one value evaluates the same under
+	// either engine's rule. Visibility selectors on a Podman upstream are
+	// verified by the visibility layer on the event stream rather than by the
+	// daemon's filter, so they compose with the owner value.
 	//
 	// The zero value means Docker, so a chain builder that drops the field
 	// leaves the compat /secrets 500 in place, and the retag checked under
@@ -440,12 +437,6 @@ func middlewareWithPullCheck(
 			if ownerFilterApplies && refuseUnsupportedPodmanVolumeFilters(w, r, normPath, podmanUpstream && !opts.PodmanConjunctiveVolumeFilters) {
 				return
 			}
-			if ownerFilterApplies && dockerfilters.RequiresSoleValue(r, ownerFilterKey(normPath)) {
-				logging.SetDeniedWithCode(w, r, reasonCodeOwnerVisibilityPodmanEventsUnscopeable, ownerVisibilityPodmanEventsDenyReason, nil)
-				_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: ownerVisibilityPodmanEventsDenyReason})
-				return
-			}
-
 			refs, err := mutateOwnershipRequestBounded(logger, w, r, normPath, opts)
 			if err != nil {
 				denyOwnershipMutation(w, r, err)

@@ -325,6 +325,19 @@ failure modes those runs exposed:
   WebSocket welcome, which drydock hardcodes to 300s with no override
   (`app/api/portwing-ws.ts`), so that row's store wait is 360s (one full
   poll cycle plus slack) instead of 120s.
+  The poll logs every attempt, including polls that got no response from
+  drydock. **Open stall** (standard rows, 2026-11-27 run 46041919185 and
+  2026-11-30 run 46379732594 attempt 1, both passed on rerun): the 120s wait
+  expired even though sockguard's access log shows Portwing inventorying the
+  sentinel within 1s and re-inspecting it every 5s for the whole window, so
+  the stall is between Portwing's inventory and drydock's store (event emit or
+  ingest), not a slow tick; passing runs see the sentinel in about 5s. A longer
+  wait is not the fix. On timeout the FAIL message now reports how many polls
+  were answered versus unanswered, what the final drydock poll returned (or
+  that inventory was unavailable), and whether Portwing's authenticated
+  `GET /api/containers` on port 4000 lists the sentinel after the timeout.
+  Compare that snapshot with the timestamped access log to investigate when
+  Portwing first saw the sentinel.
 - **The access-log wait's pipeline exit status** — RESOLVED in round 6.
   `wait_for_access_log_route` ended its pipeline with `grep -q`, which
   exits on the first match; when the route matched more than once (portwing
