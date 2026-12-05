@@ -470,7 +470,8 @@ func compileConfiguredRules(rules []config.RuleConfig) ([]*filter.CompiledRule, 
 		spec := filter.Rule{
 			Methods: splitMethods(rule.Match.Method),
 			Pattern: rule.Match.Path,
-			Action:  filter.Action(rule.Action),
+			Action:  ruleFilterAction(rule.Action),
+			Hold:    rule.Action == config.RuleActionHold,
 			Reason:  rule.Reason,
 			Index:   i,
 			Query:   rule.Match.Query,
@@ -484,6 +485,31 @@ func compileConfiguredRules(rules []config.RuleConfig) ([]*filter.CompiledRule, 
 		compiled = append(compiled, compiledRule)
 	}
 	return compiled, nil
+}
+
+// ruleFilterAction maps a configured action to the filter's binary Action. A
+// hold rule compiles to a deny carrying CompiledRule.Hold, so anything that
+// does not know about holds reads it as a deny.
+func ruleFilterAction(action string) filter.Action {
+	if action == config.RuleActionHold {
+		return filter.ActionDeny
+	}
+	return filter.Action(action)
+}
+
+// holdProjectedRules reads every hold rule as an allow rule, in both the
+// configured and the compiled list. The static exposure checks use it, so
+// anything an operator can approve must already be something they were
+// allowed to configure as allow.
+func holdProjectedRules(configured []config.RuleConfig, compiled []*filter.CompiledRule) ([]config.RuleConfig, []*filter.CompiledRule) {
+	projected := make([]config.RuleConfig, len(configured))
+	for i, rule := range configured {
+		if rule.Action == config.RuleActionHold {
+			rule.Action = string(filter.ActionAllow)
+		}
+		projected[i] = rule
+	}
+	return projected, filter.ProjectHoldToAllow(compiled)
 }
 
 func splitMethods(methods string) []string {
@@ -680,6 +706,7 @@ func validateBuildkitTunnelRulesForPolicy(scope string, insecure, buildkitConfig
 }
 
 func allowedBuildkitTunnelEndpoints(compiled []*filter.CompiledRule) []string {
+	compiled = filter.ProjectHoldToAllow(compiled)
 	allowed := make([]string, 0, len(buildkitTunnelEndpoints))
 	for _, endpoint := range buildkitTunnelEndpoints {
 		req := &http.Request{Method: endpoint.method, URL: &url.URL{Path: endpoint.path}}
@@ -693,6 +720,7 @@ func allowedBuildkitTunnelEndpoints(compiled []*filter.CompiledRule) []string {
 }
 
 func allowedBodySensitiveWriteEndpoints(requestBody config.RequestBodyConfig, configured []config.RuleConfig, compiled []*filter.CompiledRule) []string {
+	configured, compiled = holdProjectedRules(configured, compiled)
 	allowed := make([]string, 0, len(bodySensitiveWriteEndpoints))
 	for _, endpoint := range bodySensitiveWriteEndpoints {
 		if bodyInspectionConfiguredForEndpoint(requestBody, endpoint) {
@@ -745,6 +773,7 @@ func policyAllowsPath(method, path string, compiledRules []*filter.CompiledRule)
 }
 
 func allowedSensitiveExfilEndpoints(configured []config.RuleConfig, compiled []*filter.CompiledRule) []string {
+	configured, compiled = holdProjectedRules(configured, compiled)
 	allowed := make([]string, 0, len(sensitiveExfilEndpoints))
 	for _, endpoint := range sensitiveExfilEndpoints {
 		for _, path := range allowedCatalogPaths(endpoint.method, endpoint.path, endpoint.identifierShape, endpoint.exclusions, configured, compiled) {

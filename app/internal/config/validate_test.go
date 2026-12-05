@@ -647,7 +647,7 @@ func TestValidateInvalidAction(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for invalid action")
 	}
-	if !strings.Contains(err.Error(), `rule 1: action must be allow or deny, got "permit"`) {
+	if !strings.Contains(err.Error(), `rule 1: action must be allow, deny, or hold, got "permit"`) {
 		t.Errorf("error should use normalized action phrasing, got: %v", err)
 	}
 }

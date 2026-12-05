@@ -40,16 +40,18 @@ var matchCmd = &cobra.Command{
 }
 
 type matchResult struct {
-	Config         string           `json:"config"`
-	Method         string           `json:"method"`
-	Path           string           `json:"path"`
-	Query          string           `json:"query,omitempty"`
-	RequestBody    string           `json:"request_body,omitempty"`
-	NormalizedPath string           `json:"normalized_path"`
-	Decision       string           `json:"decision"`
-	Reason         string           `json:"reason,omitempty"`
-	CompatMode     bool             `json:"compat_mode,omitempty"`
-	MatchedRule    *matchedRuleInfo `json:"matched_rule,omitempty"`
+	Config         string `json:"config"`
+	Method         string `json:"method"`
+	Path           string `json:"path"`
+	Query          string `json:"query,omitempty"`
+	RequestBody    string `json:"request_body,omitempty"`
+	NormalizedPath string `json:"normalized_path"`
+	Decision       string `json:"decision"`
+	Reason         string `json:"reason,omitempty"`
+	// ReasonCode is "matched_hold_rule" when a hold rule decided the request.
+	ReasonCode  string           `json:"reason_code,omitempty"`
+	CompatMode  bool             `json:"compat_mode,omitempty"`
+	MatchedRule *matchedRuleInfo `json:"matched_rule,omitempty"`
 
 	// Selection names the rule set that decided the request: the root rules or
 	// one client profile, and how it was chosen.
@@ -218,12 +220,14 @@ func runMatch(cmd *cobra.Command, args []string) error {
 	}
 
 	var body *matchBody
+	bodyDenied := false
 	if matchBodyFile != "" {
 		body, err = inspectMatchBody(cmd, matchBodyFile, req, offlinePolicyConfig(cfg, policyConfig), cfg.Mutations.ToFilterOptions(), decision)
 		if err != nil {
 			return err
 		}
 		if body.Decision == matchBodyDeny {
+			bodyDenied = true
 			decision = filter.ActionDeny
 			reason = body.Reason
 			hardDeny = hardDeny || body.Hard
@@ -277,6 +281,9 @@ func runMatch(cmd *cobra.Command, args []string) error {
 			BodyUnreadable:  bodyUnreadable,
 			Action:          rule.Action,
 			Reason:          rule.Reason,
+		}
+		if rule.Action == config.RuleActionHold && decision == filter.ActionDeny && !hardDeny && !bodyDenied {
+			result.ReasonCode = filter.ReasonCodeMatchedHoldRule
 		}
 	}
 
@@ -347,6 +354,9 @@ func writeMatchText(w io.Writer, result matchResult) {
 	}
 	if result.Reason != "" {
 		fmt.Fprintf(w, "%s %s\n", label("Reason:"), result.Reason)
+	}
+	if result.ReasonCode != "" {
+		fmt.Fprintf(w, "%s %s\n", label("Reason code:"), result.ReasonCode)
 	}
 	fmt.Fprintln(w)
 	writeMatchExplanation(w, p, label, result)
