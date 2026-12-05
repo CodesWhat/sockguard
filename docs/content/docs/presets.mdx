@@ -16,7 +16,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 
 | Preset | Status | Evidence |
 |---|---|---|
-| `dozzle` | Consumer-tested | `scripts/dozzle-conformance/` against the published Dozzle v11.5.0 image. One local run on 2026-11-26 against sockguard 2.4.3. `Quality: Dozzle Conformance` is scheduled weekly and has not run in CI yet, so there is no CI evidence yet |
+| `dozzle` | Consumer-tested | `scripts/dozzle-conformance/` against the published Dozzle v11.5.0 image. The local run used Sockguard 2.4.3. Hosted CI passed all seven base-preset assertions against Sockguard 3.0.0, including the Dozzle inventory, log reads, route-drift check and denied writes. [Hosted conformance report](https://github.com/CodesWhat/sockguard/actions/runs/47462246526) |
 | `dozzle-with-actions`, `dozzle-with-shell` | Unit-pinned | Dozzle v11.5.0. The harness runs the base `dozzle` preset only, so the action and shell paths are not exercised live |
 | `portwing`, `portwing-with-exec` | Consumer-tested | `scripts/tri-tool-conformance/`, run by `Quality: Tri-Tool Conformance` with published sockguard, Portwing and drydock images. It runs the tri-tool bundle's copies of the two presets, which a config test keeps in line with `app/configs/`. Portwing's own traffic covers its handshake and inventory polling. The events, logs, lifecycle and exec assertions are sent by the harness straight through the socket, so Portwing never issues an exec itself |
 | `portwing-with-compose` | Unit-pinned | The tri-tool harness does not run this variant. Also run through the integration suite against a real dockerd |
