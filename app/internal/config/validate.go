@@ -1722,6 +1722,7 @@ func validateClientsConfig(cfg *Config) []string {
 	errs = append(errs, validateClientsSourceIPProfiles(cfg, profilesByName)...)
 	errs = append(errs, validateClientsCertificateProfiles(cfg, profilesByName)...)
 	errs = append(errs, validateClientsUnixPeerProfiles(cfg, profilesByName)...)
+	errs = append(errs, validateClientsHeaderCredentialProfiles(cfg, profilesByName)...)
 	errs = append(errs, validateClientProfileOwnerships(cfg)...)
 	return errs
 }
@@ -1738,9 +1739,16 @@ func validateClientsConfig(cfg *Config) []string {
 // allowed_profiles is an admission gate applied after selection, so neither
 // is considered here. An effective owner inherited from the root counts for
 // the scope all requirement.
+//
+// clients.header_credential_profiles count as strong selectors for owner
+// selection: a credential is a secret, and it is accepted only on unix sockets
+// and TLS listeners where a tenant cannot read it off the wire. They still never
+// select a scope all profile. All-owners access needs a factor that does not
+// travel in a request header, so that combination is refused outright.
 func validateClientProfileOwnerships(cfg *Config) []string {
 	var errs []string
 	weak := weakProfileSelectors(cfg)
+	headerRefs := headerCredentialProfileRefs(cfg)
 	for i := range cfg.Clients.Profiles {
 		profile := &cfg.Clients.Profiles[i]
 		prefix := fmt.Sprintf("clients.profiles[%d].ownership", i)
@@ -1760,6 +1768,10 @@ func validateClientProfileOwnerships(cfg *Config) []string {
 			errs = append(errs, fmt.Sprintf("%s.scope %q requires an owner to stamp creates with; set %s.owner or ownership.owner", prefix, OwnershipScopeAll, prefix))
 		}
 		name := strings.TrimSpace(profile.Name)
+		if refs := headerRefs[name]; name != "" && scopeValid && eff.AllOwners && len(refs) > 0 {
+			errs = append(errs, fmt.Sprintf("%s.scope %q must not be selected by a header credential (%s); a header credential is a bearer secret and is never sufficient for all-owners access. Select it with clients.client_certificate_profiles or clients.unix_peer_profiles",
+				prefix, OwnershipScopeAll, strings.Join(refs, ", ")))
+		}
 		selectors := weak[name]
 		if name == "" || len(selectors) == 0 {
 			continue

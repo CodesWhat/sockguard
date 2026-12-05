@@ -262,6 +262,9 @@ func diffListenerFields(name string, o, n config.ListenerConfig) []string {
 	if o.InsecureAllowUnauthenticatedClients != n.InsecureAllowUnauthenticatedClients {
 		changed = append(changed, prefix+"insecure_allow_unauthenticated_clients")
 	}
+	if o.HeaderCredentials != n.HeaderCredentials {
+		changed = append(changed, prefix+"header_credentials")
+	}
 	changed = append(changed, diffListenerTLSFields(prefix+"tls.", o.TLS, n.TLS)...)
 	// AllowedProfiles intentionally excluded: the sole reload-mutable field.
 	return changed

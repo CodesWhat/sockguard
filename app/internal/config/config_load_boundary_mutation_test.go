@@ -94,7 +94,16 @@ func TestLoadBytesReadersExplicitFlagsFollowTheDocument(t *testing.T) {
 			if got := explicitLegacyListenBytes(tt.data); got != tt.wantListen {
 				t.Fatalf("explicitLegacyListenBytes() = %v, want %v", got, tt.wantListen)
 			}
-			endpoint := explicitEndpointConfigBytes(tt.data)
+			endpoint, err := explicitEndpointConfigBytes(tt.data)
+			if tt.name == "unparseable" {
+				// An unreadable document is an error, never the zero provenance:
+				// that would read as "nothing written" and flip allow_aliases.
+				if err == nil {
+					t.Fatal("explicitEndpointConfigBytes() error = nil for an unparseable document")
+				}
+			} else if err != nil {
+				t.Fatalf("explicitEndpointConfigBytes() error = %v", err)
+			}
 			if endpoint.network != tt.wantEndpoint || endpoint.libpodNetwork {
 				t.Fatalf("explicitEndpointConfigBytes() = %+v, want network=%v and libpodNetwork=false", endpoint, tt.wantEndpoint)
 			}

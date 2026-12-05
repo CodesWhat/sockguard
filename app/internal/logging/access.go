@@ -43,6 +43,9 @@ type RequestMeta struct {
 	ReasonCode string
 	NormPath   string
 	Profile    string
+	// CredentialID is the id of the header credential that selected Profile,
+	// set only when one verified. It is public, never the secret.
+	CredentialID string
 	// RolloutMode carries the resolved profile's rollout posture
 	// (enforce / warn / audit). Empty string is equivalent to "enforce".
 	// Set by clientacl when a profile is matched; read by every deny site
@@ -470,6 +473,9 @@ func appendCorrelationAttrs(attrs []slog.Attr, r *http.Request, meta *RequestMet
 		)
 		if meta.Profile != "" {
 			attrs = append(attrs, slog.String("profile", SafeString(meta.Profile)))
+		}
+		if meta.CredentialID != "" {
+			attrs = append(attrs, slog.String("client_credential_id", SafeString(meta.CredentialID)))
 		}
 		if meta.RolloutMode != "" && meta.RolloutMode != "enforce" {
 			attrs = append(attrs, slog.String("rollout_mode", SafeString(meta.RolloutMode)))
