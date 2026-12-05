@@ -105,6 +105,38 @@ func TestRecordApprovalAckedReturnsAfterTheSinkTookTheRecord(t *testing.T) {
 	}
 }
 
+type auditWaitContext struct {
+	context.Context
+	beforeDone func()
+}
+
+func (c auditWaitContext) Done() <-chan struct{} {
+	c.beforeDone()
+	return c.Context.Done()
+}
+
+func TestRecordApprovalAckedRefusesAnAcknowledgmentAfterCancellation(t *testing.T) {
+	for range 32 {
+		logger := NewAuditLogger(&bytes.Buffer{})
+		ctx, cancel := context.WithCancel(context.Background())
+		wait := auditWaitContext{
+			Context: ctx,
+			beforeDone: func() {
+				cancel()
+				// The logger drains its queue before Close returns. Both the
+				// acknowledgment and cancellation are ready at selection.
+				if err := logger.Close(); err != nil {
+					t.Fatalf("close audit logger: %v", err)
+				}
+			},
+		}
+		err := logger.RecordApprovalAcked(wait, ApprovalAudit{Step: ApprovalStepApproveAttempted})
+		if !errors.Is(err, ErrApprovalAuditNotWritten) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("acknowledgment observed after cancellation: got %v, want an audit cancellation", err)
+		}
+	}
+}
+
 func TestRecordApprovalAckedFailsWhenTheSinkFailsOrTheWaitEnds(t *testing.T) {
 	failing := NewAuditLogger(&writeProbe{err: io.ErrClosedPipe})
 	t.Cleanup(func() { _ = failing.Close() })

@@ -279,9 +279,9 @@ func (h *approvalsHandler) show(w http.ResponseWriter, r *http.Request, id strin
 		h.registryError(w, r, err)
 		return
 	}
-	if who, label, ok := approverFrom(r); ok && h.firstView(id, label) {
+	if who, label, ok := approverFrom(r); ok && h.firstView(e.ID, label) {
 		h.record(r, logging.ApprovalStepViewed, e, who)
-		h.logger.InfoContext(r.Context(), "approval viewed", "approval_id", id, "approver", label)
+		h.logger.InfoContext(r.Context(), "approval viewed", "approval_id", e.ID, "approver", label)
 	}
 	h.write(w, r, http.StatusOK, approvalDetail{
 		approvalSummary: summarize(e),
@@ -344,11 +344,11 @@ func (h *approvalsHandler) decide(w http.ResponseWriter, r *http.Request, id str
 		return
 	}
 
-	approve := false
+	decision := "deny"
 	step := logging.ApprovalStepDenied
 	switch req.Decision {
 	case "approve":
-		approve = true
+		decision = "approve"
 		step = logging.ApprovalStepApproved
 	case "deny":
 	default:
@@ -359,6 +359,7 @@ func (h *approvalsHandler) decide(w http.ResponseWriter, r *http.Request, id str
 		h.refuse(w, r, http.StatusBadRequest, "admin_approval_bad_note", msg)
 		return
 	}
+	approve := decision == "approve"
 	if approve && req.Seen == "" {
 		h.refuse(w, r, http.StatusUnprocessableEntity, "admin_approval_seen_required", "seen must carry the render_sha256 of the rendering you reviewed")
 		return
@@ -383,7 +384,7 @@ func (h *approvalsHandler) decide(w http.ResponseWriter, r *http.Request, id str
 			ctx, cancel := context.WithTimeout(r.Context(), approvalAuditAckTimeout)
 			defer cancel()
 			if err := sink.RecordAcked(ctx, rec); err != nil {
-				h.logger.WarnContext(r.Context(), "approval audit write was not acknowledged", "approval_id", id, "error", err)
+				h.logger.WarnContext(r.Context(), "approval audit write was not acknowledged", "approval_id", e.ID, "error", err)
 				return errAuditNotAccepted
 			}
 			return nil
@@ -397,7 +398,7 @@ func (h *approvalsHandler) decide(w http.ResponseWriter, r *http.Request, id str
 				attempt.Reason = "audit_unavailable"
 			}
 			sink.Record(*attempt)
-			h.logger.InfoContext(r.Context(), "approval attempt failed", "approval_id", id, "reason", attempt.Reason)
+			h.logger.InfoContext(r.Context(), "approval attempt failed", "approval_id", attempt.ApprovalID, "reason", attempt.Reason)
 		}
 		h.registryError(w, r, err)
 		return
@@ -406,7 +407,7 @@ func (h *approvalsHandler) decide(w http.ResponseWriter, r *http.Request, id str
 		sink.Record(h.decisionRecord(r, step, entry, who, req))
 	}
 	h.logger.InfoContext(r.Context(), "approval decided",
-		"approval_id", id, "decision", req.Decision, "approver", label, "profile", entry.Profile)
+		"approval_id", entry.ID, "decision", decision, "approver", label, "profile", entry.Profile)
 	h.write(w, r, http.StatusOK, summarize(entry))
 }
 
