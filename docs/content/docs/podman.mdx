@@ -584,6 +584,9 @@ every Docker-compat exfiltration surface, plus the libpod-only entries below:
   `GET /libpod/containers/*/logs`, `GET /libpod/containers/*/top`,
   `POST /libpod/containers/*/attach`
 - `GET /libpod/pods/*/top`
+- `GET /libpod/volumes/*/export` and `GET /libpod/artifacts/*/extract` return volume or artifact contents.
+- `GET /libpod/quadlets/*/file` returns the Quadlet source. `GET /libpod/generate/*/systemd` returns generated unit files.
+- `POST /libpod/autoupdate` can restart units and returns an unredacted report. An allow rule for it requires both `insecure_allow_read_exfiltration` and `insecure_allow_body_blind_writes`.
 - `GET /libpod/images/export`, `GET /libpod/images/*/get`,
   `POST /libpod/images/*/push`
 - `POST /libpod/manifests/*/registry/*` and the deprecated backward-compat
@@ -1205,7 +1208,7 @@ the rootful one — so don't read an `allow_privileged: true` rootless
 deployment as equivalently risky to the same setting against a rootful one,
 or vice versa; the setting name is the same, the ceiling it grants is not.
 
-For a rootless systemd setup, see [Rootless Podman and Quadlet](/docs/rootless-quadlet).
+For a rootless systemd setup, see [Rootless Podman and Quadlet](/rootless-quadlet).
 
 ## Starting Point: `podman-readonly.yaml`
 
@@ -1280,8 +1283,6 @@ land):
   placeholder until it exists.
 - Manifest-list write inspection — expected to land alongside future
   image-trust work, since manifest lists are a registry-content concern.
-- Full read-side coverage of the broader `/libpod/generate/*` family beyond
-  the `generate/kube` exfiltration-gate entry above (e.g. `generate/systemd`).
 - Rootful/rootless auto-detection — documented above as a semantic caveat
   instead of an enforced distinction.
 - Range-overlap analysis for `idmappings` — `allow_custom_id_mappings` is a
@@ -1333,12 +1334,12 @@ land):
   cannot safely scope that list. `GET /libpod/secrets/{name}/json` names one
   secret and both isolation layers resolve it normally. See the route-specific
   coverage above before enabling a whole-list rule.
-- Tecnativa-style env-var compatibility for the libpod surface — the
-  existing `CONTAINERS=1`/`POST=0`-style compat env vars only ever generate
-  rules against literal Docker-compat paths (`/containers/**`, and similar),
-  never `/libpod/...`, so a Tecnativa-compatible env-var configuration gives
-  you no libpod coverage at all today. A libpod-specific compat layer is
-  tracked as its own follow-up rather than folded in here.
+- Tecnativa-flavor env-var compatibility for the libpod surface — the
+  Tecnativa-style `CONTAINERS=1`/`POST=0` compat env vars only generate rules
+  against Docker-compat paths (`/containers/**`, and similar), never
+  `/libpod/...`. The LinuxServer flavor, selected by any `LIBPOD_*` or
+  `ALLOW_ARCHIVE`-style variable, does generate `/libpod` rules. See
+  [Migration](/migration#which-flavor-you-get).
 - Podman remote/SSH transport (`podman --remote` over SSH rather than a
   local/proxied socket) is out of scope.
 - `request_body.libpod_container_create.allowed_runtimes` gates `oci_runtime`
