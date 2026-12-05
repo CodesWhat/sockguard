@@ -88,7 +88,7 @@ func approvalFilterOptions(cfg *config.Config, runtime *serveRuntime, flavor ups
 			return clientacl.RequestPrincipalWithoutPID(r)
 		},
 		IsStreaming: func(w http.ResponseWriter, r *http.Request) bool {
-			return proxy.IsStreamingRequestForFlavor(w, r, podman)
+			return proxy.MayStreamForApproval(w, r, podman)
 		},
 		UpstreamIndex: func(r *http.Request) int {
 			return upstream.PinnedEndpoint(r.Context()).Index()
@@ -107,8 +107,17 @@ func approvalGates(cfg *config.Config) []string {
 	if cfg.Ownership.Owner != "" || len(newOwnerScopes(cfg).byProfile) > 0 {
 		gates = append(gates, "ownership")
 	}
-	if len(cfg.Response.VisibleResourceLabels) > 0 || len(cfg.Response.NamePatterns) > 0 ||
-		len(cfg.Response.ImagePatterns) > 0 || len(cfg.Response.VisibleNetworks) > 0 {
+	hasVisibility := len(cfg.Response.VisibleResourceLabels) > 0 || len(cfg.Response.NamePatterns) > 0 ||
+		len(cfg.Response.ImagePatterns) > 0 || len(cfg.Response.VisibleNetworks) > 0
+	for _, profile := range cfg.Clients.Profiles {
+		r := profile.Response
+		if len(r.VisibleResourceLabels) > 0 || len(r.NamePatterns) > 0 ||
+			len(r.ImagePatterns) > 0 || len(r.VisibleNetworks) > 0 {
+			hasVisibility = true
+			break
+		}
+	}
+	if hasVisibility {
 		gates = append(gates, "visibility")
 	}
 	return append(gates, "resource limits")

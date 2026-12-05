@@ -89,29 +89,33 @@ func TestIsStreamingRequestForFlavorPodman(t *testing.T) {
 	}
 }
 
-// Docker reads a repeated parameter by its first value and Podman by its last,
-// so against a Podman upstream a logs or stats request that either reading
-// would stream is a stream.
-func TestIsStreamingRequestForFlavorPodmanRepeatedParameters(t *testing.T) {
+func TestApprovalAndRateLimitStreamingClassification(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		target         string
-		docker, podman bool
+		target                         string
+		docker, podman, podmanApproval bool
 	}{
-		{"/containers/abc/logs?follow=false&follow=true", false, true},
-		{"/containers/abc/logs?follow=true&follow=false", true, true},
-		{"/containers/abc/logs?follow=false", false, false},
-		{"/containers/abc/logs?follow=1", true, true},
-		{"/containers/abc/stats?stream=false&stream=true", false, true},
-		{"/containers/abc/stats?stream=false", false, false},
-		{"/containers/abc/stats", true, true},
+		{"/containers/abc/logs?follow=false&follow=true", false, false, true},
+		{"/containers/abc/logs?follow=true&follow=false", true, false, true},
+		{"/containers/abc/logs?follow=1&Follow=0", true, false, true},
+		{"/containers/abc/logs?follow=false", false, false, false},
+		{"/containers/abc/logs?follow=1", true, true, true},
+		{"/containers/abc/stats?stream=false&stream=true", false, false, true},
+		{"/containers/abc/stats?stream=true&Stream=false", true, false, true},
+		{"/containers/abc/stats?stream=false", false, false, false},
+		{"/containers/abc/stats", true, true, true},
+		{"/libpod/containers/abc/stats?stream=", false, false, true},
+		{"/libpod/containers/abc/stats?stream=false", false, false, false},
 	} {
 		req := httptest.NewRequest(http.MethodGet, tc.target, nil)
 		if got := IsStreamingRequestForFlavor(httptest.NewRecorder(), req, false); got != tc.docker {
-			t.Errorf("docker %s = %v, want %v", tc.target, got, tc.docker)
+			t.Errorf("docker concurrency: %s = %v, want %v", tc.target, got, tc.docker)
 		}
 		if got := IsStreamingRequestForFlavor(httptest.NewRecorder(), req, true); got != tc.podman {
-			t.Errorf("podman %s = %v, want %v", tc.target, got, tc.podman)
+			t.Errorf("podman concurrency: %s = %v, want %v", tc.target, got, tc.podman)
+		}
+		if got := MayStreamForApproval(httptest.NewRecorder(), req, true); got != tc.podmanApproval {
+			t.Errorf("podman approval: %s = %v, want %v", tc.target, got, tc.podmanApproval)
 		}
 	}
 }

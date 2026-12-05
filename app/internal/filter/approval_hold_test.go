@@ -651,11 +651,16 @@ func TestApprovalHoldTimeoutFallsBackToDenyAndExpiryIsRespected(t *testing.T) {
 		t.Fatalf("answered in %v, want it to have waited", time.Since(start))
 	}
 	id := res.approvalID()
+	ask, err := h.reg.Get(id)
+	if err != nil {
+		t.Fatalf("read pending ask: %v", err)
+	}
 
 	// The ask outlives the wait but not ask_ttl.
 	h.clock.Advance(11 * time.Minute)
-	if _, err := h.reg.Decide(id, approvals.Decision{Approve: true, Approver: "late"}); err == nil {
-		t.Fatal("an expired ask could still be approved")
+	decision := approvals.Decision{Approve: true, Approver: "late", Seen: ask.RenderSHA256}
+	if _, err := h.reg.Decide(id, decision); !errors.Is(err, approvals.ErrExpired) {
+		t.Fatalf("decide expired ask: got %v, want ErrExpired", err)
 	}
 	again := h.do(holdCreateRequest(holdAlpineBody))
 	if again.reason() != reasonCodeApprovalPending || again.approvalID() == id {
@@ -770,8 +775,11 @@ func TestApprovalHoldIsRedecidedAfterTheWait(t *testing.T) {
 
 	select {
 	case res := <-done:
-		if res.status() != http.StatusForbidden || strings.HasPrefix(res.meta.ReasonCode, "approval_") {
-			t.Fatalf("redecided request = %d %s (%s), want the inspector's refusal", res.status(), res.rec.Body.String(), res.meta.ReasonCode)
+		if res.status() != http.StatusForbidden ||
+			res.meta.ReasonCode != reasonCodeRequestBodyPolicyDenied ||
+			res.meta.Reason != "container create denied: host cgroup namespace mode is not allowed" {
+			t.Fatalf("redecided request = %d %s (%s, %s), want the cgroup inspector's refusal",
+				res.status(), res.rec.Body.String(), res.meta.ReasonCode, res.meta.Reason)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the request never finished")
@@ -921,14 +929,30 @@ func TestApprovalHoldWaitLongerThanBodyReadTimeout(t *testing.T) {
 	t.Cleanup(func() { bodyReadTimeout = old })
 
 	h := newHoldHarness(t, holdHarnessConfig{wait: 5 * time.Second})
+	req := holdCreateRequest(holdAlpineBody)
+	req = req.WithContext(logging.WithMeta(req.Context(), &logging.RequestMeta{}))
+	rec := httptest.NewRecorder()
+	writer := &deadlineCapturingWriter{ResponseWriter: rec}
+	done := make(chan struct{})
 	go func() {
-		e := h.waitPending()
-		time.Sleep(100 * time.Millisecond)
-		h.decide(e.ID, true)
+		defer close(done)
+		h.handler.ServeHTTP(writer, req)
 	}()
-	res := h.do(holdCreateRequest(holdAlpineBody))
-	if res.status() != http.StatusOK || len(h.forwardedRequests()) != 1 {
-		t.Fatalf("status %d body %s forwarded %d, want one forwarded request", res.status(), res.rec.Body.String(), len(h.forwardedRequests()))
+
+	ask := h.waitPending()
+	deadlines := writer.deadlines
+	if len(deadlines) < 2 || deadlines[0].IsZero() || !deadlines[len(deadlines)-1].IsZero() {
+		t.Errorf("pending ask has read deadlines %v, want a deadline followed by a clear", deadlines)
+	}
+	time.Sleep(100 * time.Millisecond)
+	h.decide(ask.ID, true)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("approved request did not finish")
+	}
+	if rec.Code != http.StatusOK || len(h.forwardedRequests()) != 1 {
+		t.Fatalf("status %d body %s forwarded %d, want one forwarded request", rec.Code, rec.Body.String(), len(h.forwardedRequests()))
 	}
 }
 
@@ -1054,8 +1078,11 @@ func TestApprovalHoldHoldScopeMustReadCleanly(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newHoldHarness(t, holdHarnessConfig{wait: 10 * time.Millisecond, rules: rules})
 			res := h.do(req(tt.query, tt.body))
-			if res.reason() != tt.want || (tt.want == "" && res.status() != http.StatusForbidden) {
-				t.Fatalf("status %d body %s, want %q", res.status(), res.rec.Body.String(), tt.want)
+			if res.reason() != tt.want || res.status() != http.StatusForbidden {
+				t.Fatalf("status %d body %s, want 403 and reason %q", res.status(), res.rec.Body.String(), tt.want)
+			}
+			if h.nextCalls.Load() != 0 {
+				t.Fatal("a request without approval reached downstream")
 			}
 			if tt.want != reasonCodeApprovalPending && len(h.reg.List()) != 0 {
 				t.Fatal("an out-of-scope request created an ask")
@@ -1220,8 +1247,13 @@ func TestApprovalHoldForwardedRequestCannotBeReplayed(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("forwarded %d requests", len(got))
 	}
-	if got[0].Header.Get("Idempotency-Key") != "" || got[0].Header.Get("X-Idempotency-Key") != "" || got[0].HasGetBody {
-		t.Fatalf("forwarded request is replayable: %+v", got[0])
+	for name := range got[0].Header {
+		if strings.EqualFold(name, "Idempotency-Key") || strings.EqualFold(name, "X-Idempotency-Key") {
+			t.Fatalf("forwarded request retains %s", name)
+		}
+	}
+	if got[0].HasGetBody {
+		t.Fatal("forwarded request retains its body replay function")
 	}
 }
 
@@ -1233,6 +1265,13 @@ func TestApprovalHoldLateApprovalIsLeftForTheRetry(t *testing.T) {
 	done := make(chan holdResult, 1)
 	go func() { done <- h.do(holdCreateRequest(holdAlpineBody)) }()
 	e := h.waitPending()
+	deadline := time.Now().Add(5 * time.Second)
+	for h.reg.Stats().Waiters != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("approval wait did not register")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 	// The registry's clock runs past the wait before the operator decides.
 	h.clock.Advance(6 * time.Second)
 	h.decide(e.ID, true)
