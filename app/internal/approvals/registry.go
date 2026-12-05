@@ -132,6 +132,27 @@ type Entry struct {
 	Decided  time.Time
 	Approver string
 	Note     string
+	// Info is the envelope of the request, kept for the audit record and the
+	// operator's list view. It never holds a leaf value.
+	Info Info
+}
+
+// Info is the part of an ask that the audit record names: who asked for what,
+// and which risk flags the rendering raised. It carries no body content. Flags
+// is shared with the registry and must be treated as read-only.
+type Info struct {
+	Listener  string
+	Principal string
+	RequestID string
+	Method    string
+	Path      string
+	// Rule is the 1-based number of the hold rule that matched.
+	Rule int
+	// PolicyVersion is the policy generation of the chain that made the ask.
+	// The audit record names it, so a decision that lands after a reload still
+	// reports the policy the operator was shown, not the one now active.
+	PolicyVersion int64
+	Flags         []string
 }
 
 type entry struct {
@@ -340,6 +361,8 @@ type NewAsk struct {
 	// Render is the complete rendering shown to the operator. An approval
 	// must name its SHA-256.
 	Render []byte
+	// Info is the request envelope the audit record names.
+	Info Info
 }
 
 // Disposition says what Insert did.
@@ -439,6 +462,7 @@ func (r *Registry) Insert(in NewAsk) (Entry, Disposition, error) {
 			RenderSHA256: hex.EncodeToString(sum[:]),
 			Created:      now,
 			Expires:      now.Add(r.askTTL),
+			Info:         in.Info,
 		},
 		key:  key,
 		out:  in.Out,

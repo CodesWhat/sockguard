@@ -53,7 +53,7 @@ func TestServeRuntimeBuildsApprovalRegistryOnlyWhenEnabled(t *testing.T) {
 	if off.approvals != nil {
 		t.Fatal("approvals off still built a registry")
 	}
-	if opts := approvalFilterOptions(&cfg, off, "docker", 0); opts != nil {
+	if opts := approvalFilterOptions(&cfg, off, "docker", 0, 0); opts != nil {
 		t.Fatalf("approvals off produced filter options: %+v", opts)
 	}
 	off.closeApprovals() // nil-safe
@@ -67,7 +67,7 @@ func TestServeRuntimeBuildsApprovalRegistryOnlyWhenEnabled(t *testing.T) {
 	if on.approvals == nil {
 		t.Fatal("approvals on built no registry")
 	}
-	opts := approvalFilterOptions(&cfg, on, "docker", 0)
+	opts := approvalFilterOptions(&cfg, on, "docker", 0, 0)
 	if opts == nil || opts.Registry != on.approvals || opts.Epoch != on.approvals.Epoch() {
 		t.Fatalf("filter options = %+v, want the runtime registry at its active epoch", opts)
 	}
