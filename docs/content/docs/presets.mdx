@@ -9,7 +9,7 @@ Sockguard ships with ready-made config presets for common Docker consumers. All 
 
 A preset's rules are only as good as the call list they were written from, so each one carries a status for how that list was checked.
 
-- **Consumer-tested** means a harness boots the real, published consumer behind the preset on a real Docker engine and asserts that its flows work and that nothing outside the preset's known routes shows up in sockguard's access log. The evidence column says what has actually run.
+- **Consumer-tested** means a harness runs the published consumer behind the preset on a Docker engine and checks the workflows listed in the evidence column. That column also identifies the denial and route-drift checks run by each harness.
 - **Unit-pinned** means a Go test (`app/internal/filter/*_preset_conformance_test.go`) fires the consumer's Docker API call surface at the shipped preset and asserts what is admitted and what stays denied. The call list is read from the consumer's source, at the version in the evidence column where the test names one, so it can drift from newer releases. The evidence column records any additional smoke tests.
 - **Policy-pinned** means tests pin what the preset admits and denies, but not from a named consumer's source. That covers the build variants, the runners, the CIS benchmark and the generic policies. There is no call-surface test, so it is the weakest of the pinned statuses.
 - **Not pinned** means no test asserts the preset's admit and deny behavior.
@@ -24,11 +24,11 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `portwing-with-mediated-build` | Policy-pinned | Pinned by the container-remove query controls, the top and system-paths checks and the build-policy config test. No call-surface test and no integration run |
 | `drydock`, `drydock-with-selfupdate`, `drydock-with-compose` | Unit-pinned | Drydock v1.5.0. The tri-tool harness runs drydock only behind Portwing, never against these presets, so no live drydock has been tested on its own socket. Also run through the integration suite against a real dockerd |
 | `drydock-with-build`, `drydock-with-mediated-build` | Policy-pinned | `drydock-with-build` is run through the integration suite against a real dockerd. The mediated build preset is run against a real `docker buildx` client. Neither has a call-surface test or a live drydock |
-| `uptime-kuma` | Unit-pinned | Uptime Kuma 2.5.12. Local smoke test verified the Docker Host connection check and an UP heartbeat from its Docker Container monitor. The image list returned HTTP 403 |
-| `beszel` | Unit-pinned | Beszel agent v0.21.2. Local smoke test verified a named test container’s CPU and memory stats over the agent’s SSH transport. The network list returned HTTP 403 |
-| `arcane` | Unit-pinned | Arcane v3.1.1. Local smoke test verified the read-only container inventory and HTTP 403 for the Swarm endpoint |
+| `uptime-kuma` | Consumer-tested | Uptime Kuma 2.5.12. The `scripts/preset-conformance/` harness verifies the Docker Host check and an UP heartbeat from a Docker Container monitor. The image list returns HTTP 403 |
+| `beszel` | Consumer-tested | Beszel agent v0.21.2. The harness verifies a test container's CPU and memory stats over the agent's SSH transport. The network list returns HTTP 403 |
+| `arcane` | Consumer-tested | Arcane v3.1.1. The harness verifies the read-only container inventory. The Swarm endpoint returns HTTP 403 |
 | `arcane-with-management` | Unit-pinned | Arcane v3.1.1. The read-only smoke test did not exercise management |
-| `dockge` | Unit-pinned | Dockge 1.5.0 and Docker Compose v5.8.0 call-surface tests. A local run used the Compose bundled with Dockge to deploy and remove an owner-scoped stack. The Swarm endpoint returned HTTP 403 |
+| `dockge` | Consumer-tested | Dockge 1.5.0. The harness uses the bundled Compose to deploy and remove an owner-labeled stack. The Swarm endpoint returns HTTP 403. The call-surface tests use Docker Compose v5.8.0 |
 | `komodo`, `komodo-with-deploy` | Unit-pinned | Komodo Periphery v2.3.4, not yet tested against a live Komodo |
 | `jenkins` | Unit-pinned | Jenkins Docker plugin `1337.v3ca_fd1b_b_25ef`, not yet tested against a live Jenkins |
 | `woodpecker` | Unit-pinned | Woodpecker v3.21.0, not yet tested against a live Woodpecker |
