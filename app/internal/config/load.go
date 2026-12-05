@@ -56,8 +56,11 @@ func LoadWithData(configPath string) (*Config, []byte, error) {
 			}
 		} else {
 			fileData = data
-			v.SetConfigType("yaml")
-			if err := v.ReadConfig(bytes.NewReader(data)); err != nil {
+			raw, err := decodeConfigYAML(data)
+			if err != nil {
+				return nil, nil, err
+			}
+			if err := v.MergeConfigMap(raw); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -72,9 +75,11 @@ func LoadWithData(configPath string) (*Config, []byte, error) {
 	}
 
 	var cfg Config
-	if err := v.Unmarshal(&cfg); err != nil {
+	var expiry headerCredentialExpiryTracker
+	if err := v.Unmarshal(&cfg, expiry.decoderOption()); err != nil {
 		return nil, nil, err
 	}
+	expiry.apply(&cfg)
 	if err := rejectEmptyEnvExecAllowedUsers(); err != nil {
 		return nil, nil, err
 	}
@@ -95,7 +100,11 @@ func LoadWithData(configPath string) (*Config, []byte, error) {
 	}
 
 	cfg.explicitLegacyListen = explicitLegacyListenFile(fileData)
-	applyEndpointConfigProvenance(&cfg, explicitEndpointConfigFile(fileData))
+	endpointProvenance, err := explicitEndpointConfigFile(fileData)
+	if err != nil {
+		return nil, nil, err
+	}
+	applyEndpointConfigProvenance(&cfg, endpointProvenance)
 
 	return &cfg, fileData, nil
 }
@@ -116,6 +125,7 @@ var legacyListenKeys = []string{
 	"listen.socket_gid",
 	"listen.insecure_allow_plain_tcp",
 	"listen.insecure_allow_unauthenticated_clients",
+	"listen.header_credentials",
 	"listen.tls.cert_file",
 	"listen.tls.key_file",
 	"listen.tls.client_ca_file",
@@ -233,11 +243,17 @@ type endpointConfigPresenceDocument struct {
 // variable, using a second, defaults-free Viper instance so registerDefaults'
 // leaf registrations cannot mask the answer. Both groups are answered from
 // one pass so the file is read once.
-func explicitEndpointConfigFile(fileData []byte) endpointConfigProvenance {
+//
+// A failure to read or decode the bytes is returned rather than answered with
+// the zero provenance: that answer reads as "nothing was written", which would
+// turn a profile's explicit allow_aliases: false back into the default true.
+func explicitEndpointConfigFile(fileData []byte) (endpointConfigProvenance, error) {
 	pv := viper.New()
 	if fileData != nil {
 		pv.SetConfigType("yaml")
-		_ = pv.ReadConfig(bytes.NewReader(fileData))
+		if err := pv.ReadConfig(bytes.NewReader(fileData)); err != nil {
+			return endpointConfigProvenance{}, fmt.Errorf("read endpoint_config provenance: %w", err)
+		}
 	}
 	pv.SetEnvPrefix("SOCKGUARD")
 	pv.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
@@ -248,18 +264,20 @@ func explicitEndpointConfigFile(fileData []byte) endpointConfigProvenance {
 // explicitEndpointConfigBytes is explicitEndpointConfigFile's LoadBytes
 // counterpart: no environment overlay, matching LoadBytes' own contract (env
 // vars never affect a candidate/signed YAML body).
-func explicitEndpointConfigBytes(data []byte) endpointConfigProvenance {
+//
+// Like the file variant it returns decode failures instead of the zero value.
+func explicitEndpointConfigBytes(data []byte) (endpointConfigProvenance, error) {
 	pv := viper.New()
 	pv.SetConfigType("yaml")
 	if len(data) > 0 {
 		if err := pv.ReadConfig(bytes.NewReader(data)); err != nil {
-			return endpointConfigProvenance{}
+			return endpointConfigProvenance{}, fmt.Errorf("read endpoint_config provenance: %w", err)
 		}
 	}
 	return endpointConfigProvenanceFor(pv)
 }
 
-func endpointConfigProvenanceFor(pv *viper.Viper) endpointConfigProvenance {
+func endpointConfigProvenanceFor(pv *viper.Viper) (endpointConfigProvenance, error) {
 	provenance := endpointConfigProvenance{
 		network:       explicitKeysSet(pv, networkEndpointConfigKeys),
 		libpodNetwork: explicitKeysSet(pv, libpodNetworkEndpointConfigKeys),
@@ -267,7 +285,7 @@ func endpointConfigProvenanceFor(pv *viper.Viper) endpointConfigProvenance {
 
 	var presence endpointConfigPresenceDocument
 	if err := pv.Unmarshal(&presence); err != nil {
-		return provenance
+		return endpointConfigProvenance{}, fmt.Errorf("read endpoint_config provenance: %w", err)
 	}
 	provenance.profiles = make([]clientProfileEndpointConfigProvenance, len(presence.Clients.Profiles))
 	for i, profile := range presence.Clients.Profiles {
@@ -280,7 +298,7 @@ func endpointConfigProvenanceFor(pv *viper.Viper) endpointConfigProvenance {
 			libpodNetworkAllowAliases: endpointConfigMapHas(libpodNetwork, "allow_aliases"),
 		}
 	}
-	return provenance
+	return provenance, nil
 }
 
 func endpointConfigMapExplicit(values map[string]any) bool {
@@ -488,13 +506,16 @@ func mapstructureTag(field reflect.StructField) (name string, squash bool) {
 // an error.
 func LoadBytes(data []byte) (*Config, error) {
 	v := viper.New()
-	v.SetConfigType("yaml")
 
 	defaults := Defaults()
 	setLoadDefaults(v, defaults)
 
 	if len(data) > 0 {
-		if err := v.ReadConfig(bytes.NewReader(data)); err != nil {
+		raw, err := decodeConfigYAML(data)
+		if err != nil {
+			return nil, err
+		}
+		if err := v.MergeConfigMap(raw); err != nil {
 			return nil, err
 		}
 	}
@@ -504,9 +525,11 @@ func LoadBytes(data []byte) (*Config, error) {
 	}
 
 	var cfg Config
-	if err := v.Unmarshal(&cfg); err != nil {
+	var expiry headerCredentialExpiryTracker
+	if err := v.Unmarshal(&cfg, expiry.decoderOption()); err != nil {
 		return nil, err
 	}
+	expiry.apply(&cfg)
 
 	restoreCaseSensitiveKeys(&cfg, data)
 
@@ -522,7 +545,11 @@ func LoadBytes(data []byte) (*Config, error) {
 	}
 
 	cfg.explicitLegacyListen = explicitLegacyListenBytes(data)
-	applyEndpointConfigProvenance(&cfg, explicitEndpointConfigBytes(data))
+	endpointProvenance, err := explicitEndpointConfigBytes(data)
+	if err != nil {
+		return nil, err
+	}
+	applyEndpointConfigProvenance(&cfg, endpointProvenance)
 
 	return &cfg, nil
 }

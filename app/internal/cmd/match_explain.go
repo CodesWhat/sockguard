@@ -197,6 +197,9 @@ func matchNotInspected(cfg *config.Config, selection matchSelection, body *match
 	}
 	notes = append(notes,
 		"live resources (ownership labels, visibility lists and response redaction are reported from configuration, not applied to any resource)")
+	if len(cfg.Clients.HeaderCredentialProfiles) > 0 {
+		notes = append(notes, "header credentials (a request that presents a valid X-Sockguard-Credential selects that credential's profile before any other selector, and the offline match cannot present one)")
+	}
 	if selection.Strategy == matchSelectionSourceIP || selection.Strategy == matchSelectionDefaultProfile || selection.Strategy == matchSelectionNone && selection.SourceIP != "" {
 		if len(cfg.Clients.ClientCertificateProfiles) > 0 || len(cfg.Clients.UnixPeerProfiles) > 0 {
 			notes = append(notes, "client certificate and unix peer profile assignments (a connection that matches one selects its profile before source IP)")

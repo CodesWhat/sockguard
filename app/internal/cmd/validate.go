@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -84,6 +85,7 @@ func runValidate(cmd *cobra.Command, args []string) error {
 	warnIfProfileDisablesRedaction(cfg, warnLogger)
 	warnIfQueryDenyRules(cfg, warnLogger)
 	warnIfPingNotAllowed(cfg, warnLogger)
+	warnIfHeaderCredentialsExpiring(cfg, warnLogger, time.Now())
 
 	printHeader(out, stdoutP, cfg, compatActive)
 	printRules(out, stdoutP, cfg, len(compiled))
