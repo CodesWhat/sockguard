@@ -518,7 +518,13 @@ func middlewareWithPullCheck(
 				return
 			}
 			logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyDeniedAccess, reason, nil)
-			_ = httpjson.Write(w, verdict.denialStatus(), httpjson.ErrorResponse{Message: reason})
+			message := reason
+			if _, containerRoute := containerIdentifier(r.Method, normPath); verdict == verdictDenyMissing && containerRoute {
+				// Docker clients such as Woodpecker recognize an already-removed
+				// container by this message when retrying teardown.
+				message = "No such container"
+			}
+			_ = httpjson.Write(w, verdict.denialStatus(), httpjson.ErrorResponse{Message: message})
 		})
 	}
 }
