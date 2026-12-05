@@ -8,7 +8,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
 )
 
-// warnIfQueryDenyRules logs one warning per deny rule (top-level and per
+// warnIfQueryDenyRules logs one warning per deny or hold rule (top-level and per
 // client profile) that carries a match.query constraint. The constraint
 // compares values literally, while the daemon normalizes them (signal=kill
 // and signal=9 both mean KILL, force=1 and force=yes both mean true), so a
@@ -20,7 +20,9 @@ func warnIfQueryDenyRules(cfg *config.Config, logger *slog.Logger) {
 	}
 	warn := func(scope string, rules []config.RuleConfig) {
 		for i, r := range rules {
-			if !strings.EqualFold(strings.TrimSpace(r.Action), "deny") {
+			// A hold rule is deny-like: a request that dodges its constraint
+			// falls through to whatever rule sits below it.
+			if action := strings.TrimSpace(r.Action); !strings.EqualFold(action, "deny") && !strings.EqualFold(action, config.RuleActionHold) {
 				continue
 			}
 			if len(r.Match.Query) > 0 {

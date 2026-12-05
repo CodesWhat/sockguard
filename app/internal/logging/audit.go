@@ -2,6 +2,8 @@ package logging
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -111,33 +113,43 @@ func (c auditLogCloser) Close() error {
 }
 
 type auditEvent struct {
-	EventType         string                `json:"event_type"`
-	Timestamp         string                `json:"timestamp"`
-	RequestID         string                `json:"request_id"`
-	ClientRequestID   string                `json:"client_request_id"`
-	TraceID           string                `json:"trace_id"`
-	TraceParentID     string                `json:"trace_parent_id"`
-	TraceSpanID       string                `json:"trace_span_id"`
-	TraceSampled      bool                  `json:"trace_sampled"`
-	Method            string                `json:"method"`
-	RawPath           string                `json:"raw_path"`        // Raw client URL path, for forensic replay.
-	NormalizedPath    string                `json:"normalized_path"` // Canonical policy path, for SIEM correlation.
-	Decision          string                `json:"decision"`
-	ReasonCode        string                `json:"reason_code"`
-	Reason            string                `json:"reason"`
-	MatchedRule       int                   `json:"matched_rule"`
-	SelectedProfile   string                `json:"selected_profile"`
-	RolloutMode       string                `json:"rollout_mode,omitempty"`
-	Status            int                   `json:"status"`
-	ActorRemoteAddr   string                `json:"actor_remote_addr"`
-	ActorSourceIP     string                `json:"actor_source_ip"`
-	ActorPeerUID      *uint32               `json:"actor_peer_uid,omitempty"` // Unix peer credentials (auditPeerCredentials); nil on TCP.
-	ActorPeerGID      *uint32               `json:"actor_peer_gid,omitempty"`
-	ActorPeerPID      *int32                `json:"actor_peer_pid,omitempty"`
-	TransportListener string                `json:"transport_listener"`
-	TransportScheme   string                `json:"transport_scheme"`
-	TransportProtocol string                `json:"transport_protocol"`
-	OwnershipContext  auditOwnershipContext `json:"ownership"`
+	EventType       string `json:"event_type"`
+	Timestamp       string `json:"timestamp"`
+	RequestID       string `json:"request_id"`
+	ClientRequestID string `json:"client_request_id"`
+	TraceID         string `json:"trace_id"`
+	TraceParentID   string `json:"trace_parent_id"`
+	TraceSpanID     string `json:"trace_span_id"`
+	TraceSampled    bool   `json:"trace_sampled"`
+	Method          string `json:"method"`
+	RawPath         string `json:"raw_path"`        // Raw client URL path, for forensic replay.
+	NormalizedPath  string `json:"normalized_path"` // Canonical policy path, for SIEM correlation.
+	Decision        string `json:"decision"`
+	ReasonCode      string `json:"reason_code"`
+	Reason          string `json:"reason"`
+	ApprovalID      string `json:"approval_id,omitempty"`
+	MatchedRule     int    `json:"matched_rule"`
+	SelectedProfile string `json:"selected_profile"`
+	RolloutMode     string `json:"rollout_mode,omitempty"`
+	Status          int    `json:"status"`
+	ActorRemoteAddr string `json:"actor_remote_addr"`
+	ActorSourceIP   string `json:"actor_source_ip"`
+	// ActorCredentialID is the id of the header credential that authenticated
+	// the request, when one did. Public, never the secret.
+	ActorCredentialID string `json:"actor_credential_id,omitempty"`
+	// ActorClientCertSHA256 is the SHA-256 fingerprint (lowercase hex of the DER
+	// bytes) of the verified client certificate leaf. It is recorded only when a
+	// header credential selected the profile on a mutual-TLS connection, because
+	// there the certificate still authenticated the connection but no longer
+	// picked the profile, and the audit trail should say who held both.
+	ActorClientCertSHA256 string                `json:"actor_client_cert_sha256,omitempty"`
+	ActorPeerUID          *uint32               `json:"actor_peer_uid,omitempty"` // Unix peer credentials (auditPeerCredentials); nil on TCP.
+	ActorPeerGID          *uint32               `json:"actor_peer_gid,omitempty"`
+	ActorPeerPID          *int32                `json:"actor_peer_pid,omitempty"`
+	TransportListener     string                `json:"transport_listener"`
+	TransportScheme       string                `json:"transport_scheme"`
+	TransportProtocol     string                `json:"transport_protocol"`
+	OwnershipContext      auditOwnershipContext `json:"ownership"`
 	// ResourcePolicy is nil (omitted) for every request the #152 resource-limit
 	// guard passed through untouched. It is a fresh value built by
 	// auditResourcePolicyContextFrom below, never the pooled
@@ -171,6 +183,15 @@ type auditEvent struct {
 	// Status is whatever the proxy had sent before the abort, or 0 when
 	// nothing had been sent.
 	ResponseInterrupted bool `json:"response_interrupted,omitempty"`
+	// Approval is set only on event_type "approval" records, which describe
+	// one step in the life of a held request. It never carries a leaf value
+	// of the request.
+	Approval *auditApprovalRecord `json:"approval,omitempty"`
+
+	// ack, when set, receives the outcome of writing this event: nil once the
+	// sink took the whole record. It is buffered so the writer never blocks on
+	// a caller that stopped waiting.
+	ack chan<- error
 }
 
 type auditOwnershipContext struct {
@@ -314,39 +335,45 @@ func AuditLogMiddleware(logger *AuditLogger, opts AuditOptions) func(http.Handle
 				// MutationRecord itself must never be referenced here.
 				mutationRecord := newAuditMutationRecord(meta.Mutation)
 				event := auditEvent{
-					EventType:           "http_request",
-					Timestamp:           logger.now(),
-					RequestID:           requestIDFromRequest(r),
-					ClientRequestID:     clientRequestIDForRequest(r, meta),
-					TraceID:             meta.TraceID,
-					TraceParentID:       meta.TraceParentID,
-					TraceSpanID:         meta.TraceSpanID,
-					TraceSampled:        traceSampled(meta.TraceFlags),
-					Method:              requestMethod(r),
-					RawPath:             requestPath(r),
-					NormalizedPath:      meta.NormPath,
-					Decision:            meta.Decision,
-					ReasonCode:          meta.ReasonCode,
-					Reason:              meta.Reason,
-					MatchedRule:         meta.Rule,
-					SelectedProfile:     meta.Profile,
-					RolloutMode:         meta.RolloutMode,
-					Status:              meta.EffectiveStatus(rc.status),
-					ActorRemoteAddr:     actorRemoteAddr,
-					ActorSourceIP:       actorSourceIP,
-					ActorPeerUID:        peerUID,
-					ActorPeerGID:        peerGID,
-					ActorPeerPID:        peerPID,
-					TransportListener:   transportListener,
-					TransportScheme:     transportScheme,
-					TransportProtocol:   transportProtocol,
-					ListenerName:        listenerName,
-					OwnershipContext:    auditOwnershipFor(ownershipContext, opts, meta.Profile),
-					ResourcePolicy:      auditResourcePolicyContextFrom(meta.ResourcePolicy),
-					Mutation:            mutationRecord,
-					ResponseInterrupted: interrupted,
+					EventType:             "http_request",
+					Timestamp:             logger.now(),
+					RequestID:             requestIDFromRequest(r),
+					ClientRequestID:       clientRequestIDForRequest(r, meta),
+					TraceID:               meta.TraceID,
+					TraceParentID:         meta.TraceParentID,
+					TraceSpanID:           meta.TraceSpanID,
+					TraceSampled:          traceSampled(meta.TraceFlags),
+					Method:                requestMethod(r),
+					RawPath:               requestPath(r),
+					NormalizedPath:        meta.NormPath,
+					Decision:              meta.Decision,
+					ReasonCode:            meta.ReasonCode,
+					Reason:                meta.Reason,
+					ApprovalID:            meta.ApprovalID,
+					MatchedRule:           meta.Rule,
+					SelectedProfile:       meta.Profile,
+					RolloutMode:           meta.RolloutMode,
+					Status:                meta.EffectiveStatus(rc.status),
+					ActorRemoteAddr:       actorRemoteAddr,
+					ActorSourceIP:         actorSourceIP,
+					ActorCredentialID:     meta.CredentialID,
+					ActorClientCertSHA256: auditClientCertFingerprint(r, meta.CredentialID),
+					ActorPeerUID:          peerUID,
+					ActorPeerGID:          peerGID,
+					ActorPeerPID:          peerPID,
+					TransportListener:     transportListener,
+					TransportScheme:       transportScheme,
+					TransportProtocol:     transportProtocol,
+					ListenerName:          listenerName,
+					OwnershipContext:      auditOwnershipFor(ownershipContext, opts, meta.Profile),
+					ResourcePolicy:        auditResourcePolicyContextFrom(meta.ResourcePolicy),
+					Mutation:              mutationRecord,
+					ResponseInterrupted:   interrupted,
 				}
 
+				if meta.SkipAudit {
+					return
+				}
 				logger.log(event)
 			}()
 
@@ -357,23 +384,32 @@ func AuditLogMiddleware(logger *AuditLogger, opts AuditOptions) func(http.Handle
 }
 
 func (l *AuditLogger) log(event auditEvent) {
+	_ = l.enqueue(event)
+}
+
+// enqueue offers one event to the writer and reports whether it was accepted.
+// It never blocks: a saturated queue or a closed logger refuses the event and
+// counts a drop.
+func (l *AuditLogger) enqueue(event auditEvent) bool {
 	if l == nil {
-		return
+		return false
 	}
 	l.admissionMu.RLock()
 	defer l.admissionMu.RUnlock()
 	select {
 	case <-l.done:
 		l.recordDrop()
-		return
+		return false
 	default:
 	}
 	// Preserve request latency under audit-sink backpressure; a saturated queue
 	// drops the event rather than blocking the caller.
 	select {
 	case l.events <- event:
+		return true
 	default:
 		l.recordDrop()
+		return false
 	}
 }
 
@@ -426,7 +462,7 @@ func (l *AuditLogger) run() {
 	for {
 		select {
 		case event := <-l.events:
-			l.write(event)
+			l.writeAndAck(event)
 		case <-l.done:
 			l.drain()
 			return
@@ -439,13 +475,13 @@ func (l *AuditLogger) run() {
 // poison later ones (json.Encoder retains its first write error forever), and
 // a failure is counted and reported instead of discarded. Only the run/drain
 // goroutine calls this, so scratch needs no lock.
-func (l *AuditLogger) write(event auditEvent) {
+func (l *AuditLogger) write(event auditEvent) error {
 	l.scratch.Reset()
 	enc := json.NewEncoder(&l.scratch)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(event); err != nil {
 		l.recordLoss(fmt.Errorf("encode: %w", err))
-		return
+		return err
 	}
 	record := l.scratch.Bytes()
 	if l.partial {
@@ -457,12 +493,22 @@ func (l *AuditLogger) write(event auditEvent) {
 	}
 	if err == nil {
 		l.partial = false
-		return
+		return nil
 	}
 	if n > 0 && n < len(record) {
 		l.partial = true
 	}
 	l.recordLoss(err)
+	return err
+}
+
+// writeAndAck writes one event and reports the outcome to a caller waiting on
+// it.
+func (l *AuditLogger) writeAndAck(event auditEvent) {
+	err := l.write(event)
+	if event.ack != nil {
+		event.ack <- err
+	}
 }
 
 func (l *AuditLogger) recordLoss(err error) {
@@ -484,7 +530,7 @@ func (l *AuditLogger) drain() {
 	for {
 		select {
 		case event := <-l.events:
-			l.write(event)
+			l.writeAndAck(event)
 		default:
 			return
 		}
@@ -544,6 +590,24 @@ func auditActorIdentity(r *http.Request) (remoteAddr string, sourceIP string) {
 		sourceIP = host
 	}
 	return remoteAddr, sourceIP
+}
+
+// auditClientCertFingerprint returns the verified client certificate leaf's
+// SHA-256 fingerprint when a header credential selected the profile and the
+// connection carried a verified certificate, and "" otherwise.
+func auditClientCertFingerprint(r *http.Request, credentialID string) string {
+	if credentialID == "" || r == nil || r.TLS == nil {
+		return ""
+	}
+	if len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {
+		return ""
+	}
+	leaf := r.TLS.VerifiedChains[0][0]
+	if leaf == nil || len(leaf.Raw) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(leaf.Raw)
+	return hex.EncodeToString(sum[:])
 }
 
 func auditListener(listener string) string {

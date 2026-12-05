@@ -21,8 +21,8 @@ func TestBytesReadersTreatAnEmptyDocumentAsNoDocument(t *testing.T) {
 		if got := explicitLegacyListenBytes(data); got {
 			t.Fatalf("explicitLegacyListenBytes(%q) = true, want false", data)
 		}
-		if got := explicitEndpointConfigBytes(data); got.network || got.libpodNetwork || len(got.profiles) != 0 {
-			t.Fatalf("explicitEndpointConfigBytes(%q) = %+v, want the zero provenance", data, got)
+		if got, err := explicitEndpointConfigBytes(data); err != nil || got.network || got.libpodNetwork || len(got.profiles) != 0 {
+			t.Fatalf("explicitEndpointConfigBytes(%q) = %+v, %v, want the zero provenance", data, got, err)
 		}
 		cfg, err := LoadBytes(data)
 		if err != nil {

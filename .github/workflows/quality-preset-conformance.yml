@@ -1,0 +1,60 @@
+name: "Quality: Preset Conformance"
+
+on:
+  workflow_dispatch:
+    inputs:
+      sockguard_image:
+        description: "Published ghcr.io/codeswhat/sockguard image tag or digest. Defaults to 3.0.0."
+        type: string
+  pull_request:
+    paths:
+      - ".github/workflows/quality-preset-conformance.yml"
+      - "scripts/preset-conformance/**"
+      - "examples/compose/uptime-kuma/**"
+      - "examples/compose/beszel/**"
+      - "examples/compose/arcane/**"
+      - "examples/compose/dockge/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-preset-conformance-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  conformance:
+    name: "${{ matrix.preset }} conformance"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        preset: [uptime-kuma, beszel, arcane, dockge]
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify the consumer and preset
+        env:
+          PRESET: ${{ matrix.preset }}
+          SOCKGUARD_IMAGE: ${{ inputs.sockguard_image }}
+        run: |
+          set -euo pipefail
+          scripts/preset-conformance/run.sh "$PRESET" 2>&1 | tee "$RUNNER_TEMP/preset-conformance.log"
+
+      - name: Upload conformance evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: preset-conformance-${{ matrix.preset }}
+          path: ${{ runner.temp }}/preset-conformance.log
+          retention-days: 30

@@ -45,6 +45,7 @@ const (
 const (
 	reasonCodeMatchedAllowRule              = "matched_allow_rule"
 	reasonCodeMatchedDenyRule               = "matched_deny_rule"
+	reasonCodeMatchedHoldRule               = "matched_hold_rule"
 	reasonCodeNoMatchingAllowRule           = "no_matching_allow_rule"
 	reasonCodeClientPolicyProfileUnresolved = "client_policy_profile_unresolved"
 	reasonCodeRequestBodyPolicyDenied       = "request_body_policy_denied"
@@ -156,6 +157,11 @@ type Options struct {
 	// recording sessions, by running ExecSessionRegistry.ModifyResponse on
 	// the upstream responses.
 	ExecSessions *ExecSessionRegistry
+	// Approvals, when non-nil, holds a request that matches a hold rule for an
+	// operator's decision instead of denying it outright. Nil leaves hold rules
+	// as the plain denies they compile to. It is global, shared by the default
+	// policy and every profile.
+	Approvals *ApprovalOptions
 }
 
 // Policy defines a named request policy profile that can override the global
@@ -191,7 +197,11 @@ func (o Options) normalized() Options {
 }
 
 type runtimePolicy struct {
-	rules                   []*CompiledRule
+	rules []*CompiledRule
+	// holdRules holds the Index of every rule configured as action: hold.
+	// Indexes that more than one rule shares, with any of them not a hold,
+	// are left out so an ambiguous match reads as a plain deny.
+	holdRules               map[int]struct{}
 	denyResponseVerbosity   DenyResponseVerbosity
 	inspectPoliciesByMethod map[string][]requestInspectPolicy
 	// requiredMutations are the admission-mutation entries that must also run
@@ -293,15 +303,36 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 			}
 
 			normPath, scpRoutePath, encodedScp := resolveNormalizedRoute(meta, r)
-			action, ruleIndex, reason, normPath := evaluateRequestPolicy(activePolicy.rules, r, normPath, scpRoutePath, encodedScp)
+			action, ruleIndex, reason, normPath := evaluateRequestPolicyBounded(logger, w, r, activePolicy.rules, normPath, scpRoutePath, encodedScp)
 			denyStatus := http.StatusForbidden
 			reasonCode := ruleDecisionReasonCode(action, reason)
+			if action == ActionDeny && activePolicy.isHoldRule(ruleIndex) {
+				reasonCode = reasonCodeMatchedHoldRule
+			}
 			stampDecisionOnMeta(meta, action, ruleIndex, reasonCode, reason, normPath)
 			action, acknowledgmentReason, hardDeny := EnforceReadExfiltrationAcknowledgment(action, r.Method, normPath, opts.AllowReadExfiltration)
 			if acknowledgmentReason != "" {
 				reasonCode = reasonCodeReadExfiltrationAckRequired
 				reason = acknowledgmentReason
 				stampDecisionOnMeta(meta, action, ruleIndex, reasonCode, reason, normPath)
+			}
+
+			// A request a hold rule matched is asked about instead of denied
+			// when approvals are on and the rollout enforces. Warn and audit
+			// rollouts keep today's would_deny pass-through below.
+			if action == ActionDeny && !hardDeny && reasonCode == reasonCodeMatchedHoldRule &&
+				opts.Approvals != nil && opts.Approvals.Registry != nil && !meta.AllowsPassThrough() {
+				hold := holdRequest{
+					w: w, r: r, logger: logger, meta: meta,
+					a: opts.Approvals, allowReadExfil: opts.AllowReadExfiltration,
+					policy:   activePolicy,
+					normPath: normPath, scpRoutePath: scpRoutePath, encodedScp: encodedScp,
+					ruleIndex: ruleIndex,
+				}
+				if hold.run() {
+					next.ServeHTTP(w, r)
+				}
+				return
 			}
 
 			inspected := action == ActionAllow
@@ -484,6 +515,27 @@ func runAllowedInspectionDetail(activePolicy runtimePolicy, logger *slog.Logger,
 	return denyReason, denyReasonCode, status, hard
 }
 
+// evaluateRequestPolicyBounded is evaluateRequestPolicy with the slowloris
+// read deadline in force while the matcher reads the body for `match.body`
+// constraints. The inspectors apply the same deadline to their own reads; the
+// matcher reads first, so without it a client that stalls the body holds the
+// connection open before any inspector runs. A stalled body is an unreadable
+// one, which no allow constraint matches and a deny or hold constraint does.
+func evaluateRequestPolicyBounded(logger *slog.Logger, w http.ResponseWriter, r *http.Request, rules []*CompiledRule, normPath, scpRoutePath string, encodedScp bool) (Action, int, string, string) {
+	if !rulesNeedRequestBody(rules, r.Method, normPath, scpRoutePath, encodedScp) {
+		return evaluateRequestPolicy(rules, r, normPath, scpRoutePath, encodedScp)
+	}
+	rc := http.NewResponseController(w)
+	if err := rc.SetReadDeadline(time.Now().Add(bodyReadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		logger.Debug("filter: slowloris read deadline not applied", "error", err)
+	}
+	action, index, reason, path := evaluateRequestPolicy(rules, r, normPath, scpRoutePath, encodedScp)
+	if err := rc.SetReadDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		logger.Error("filter: failed to clear slowloris read deadline", "error", err)
+	}
+	return action, index, reason, path
+}
+
 func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *mutationEngine) runtimePolicy {
 	cfg = cfg.normalized()
 	containerCreateMutation := newContainerCreateMutationPolicy(mutationEng)
@@ -595,6 +647,7 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 	byMethod := groupInspectPoliciesByMethod(all)
 	return runtimePolicy{
 		rules:                   rules,
+		holdRules:               holdRuleIndexes(rules),
 		denyResponseVerbosity:   cfg.DenyResponseVerbosity,
 		inspectPoliciesByMethod: byMethod,
 		requiredMutations: []requiredMutation{
@@ -603,6 +656,40 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 			{policy: serviceMutationEntry, mutation: serviceMutation},
 		},
 	}
+}
+
+// holdRuleIndexes collects the Index of every hold rule in rules. An Index
+// shared by a hold and a non-hold rule is dropped, so a match that cannot be
+// attributed to one rule is read as the deny it compiles to.
+func holdRuleIndexes(rules []*CompiledRule) map[int]struct{} {
+	seen := make(map[int]bool)
+	for _, rule := range rules {
+		if rule == nil {
+			continue
+		}
+		if prev, ok := seen[rule.Index]; ok {
+			seen[rule.Index] = prev && rule.Hold
+			continue
+		}
+		seen[rule.Index] = rule.Hold
+	}
+	var holds map[int]struct{}
+	for index, hold := range seen {
+		if !hold {
+			continue
+		}
+		if holds == nil {
+			holds = make(map[int]struct{})
+		}
+		holds[index] = struct{}{}
+	}
+	return holds
+}
+
+// isHoldRule reports whether the rule at ruleIndex is a hold rule.
+func (p runtimePolicy) isHoldRule(ruleIndex int) bool {
+	_, ok := p.holdRules[ruleIndex]
+	return ok
 }
 
 // runRequiredMutations applies the enforce-mode admission mutations to a

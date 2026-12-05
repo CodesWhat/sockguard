@@ -182,6 +182,43 @@ func TestCredentialFormattingRedactsSecret(t *testing.T) {
 	}
 }
 
+func TestParseDigest(t *testing.T) {
+	want := sha256.Sum256([]byte("x"))
+	good := hex.EncodeToString(want[:])
+	tests := []struct {
+		name string
+		in   string
+		ok   bool
+	}{
+		{"bare", good, true},
+		{"prefixed", "sha256:" + good, true},
+		{"uppercase", strings.ToUpper(good), false},
+		{"mixed case", good[:63] + "A", false},
+		{"short", good[:63], false},
+		{"long", good + "0", false},
+		{"empty", "", false},
+		{"prefix only", "sha256:", false},
+		{"double prefix", "sha256:sha256:" + good, false},
+		{"other prefix", "sha512:" + good, false},
+		{"non hex", good[:63] + "g", false},
+		{"surrounding space", " " + good, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ParseDigest(tc.in)
+			if (err == nil) != tc.ok {
+				t.Fatalf("ParseDigest err = %v, want ok=%v", err, tc.ok)
+			}
+			if tc.ok && got != want {
+				t.Fatal("digest bytes differ")
+			}
+			if !tc.ok && (got != [32]byte{} || (len(tc.in) > 16 && strings.Contains(err.Error(), tc.in))) {
+				t.Fatalf("failure returned %x / %q", got, err)
+			}
+		})
+	}
+}
+
 func FuzzParseCredential(f *testing.F) {
 	for _, seed := range []string{
 		"", "sgc1_a_" + hex64, "sgc1_team-a_" + hex64, "sgc1__" + hex64, "sgc1_a_b_" + hex64,

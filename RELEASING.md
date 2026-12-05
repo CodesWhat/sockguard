@@ -98,7 +98,7 @@ git push origin v<version>
 
 Swap `-a` for `-s` if you want to GPG-sign locally, but signing is optional and not enforced anywhere. The `release-from-tag.yml` workflow fires on any `v*` tag push and gates the release on a green `ci-verify` run for the tag SHA.
 
-The tag-triggered publisher independently resolves the branch that owns the release line. A current stable tag must equal the default branch's exact HEAD after promotion through `main`. An older stable tag must equal the matching maintenance branch's exact HEAD and pass the default branch support-policy check. A prerelease must equal the matching development or maintenance head; maintenance prereleases also need a supported older line. All paths require successful branch CI on that exact SHA.
+Release Cut rechecks the remote branch immediately before tagging. If it moved during the CI wait, rerun Release Cut from the new head. The tag-triggered publisher independently resolves the branch that owns the release line. A current stable tag must equal the default branch's exact HEAD after promotion through `main`. An older stable tag must equal the matching maintenance branch's exact HEAD and pass the default branch support-policy check. A prerelease must equal the matching development or maintenance head; maintenance prereleases also need a supported older line. All paths require successful branch CI on that exact SHA.
 
 ---
 

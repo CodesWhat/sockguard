@@ -394,20 +394,33 @@ func podmanBoolValueOrDefault(r *http.Request, key string, def bool) bool {
 }
 
 func podmanCompatBoolValue(r *http.Request, key string) bool {
+	possible, _ := podmanCompatBoolResults(r, key, false)
+	return possible
+}
+
+// podmanCompatBoolResults reports whether any and whether every matching
+// spelling decodes true. An absent key retains def and an empty value is false.
+func podmanCompatBoolResults(r *http.Request, key string, def bool) (possible, definite bool) {
+	present := false
+	definite = true
 	// Podman's compatibility decoder uses the Docker falsy set, but retains
 	// gorilla/schema's case-insensitive field lookup and per-key last value.
 	for queryKey, values := range logging.RequestQuery(r) {
 		if !strings.EqualFold(queryKey, key) || len(values) == 0 {
 			continue
 		}
+		present = true
 		switch strings.ToLower(strings.TrimSpace(values[len(values)-1])) {
 		case "", "0", "no", "false", "none":
-			continue
+			definite = false
 		default:
-			return true
+			possible = true
 		}
 	}
-	return false
+	if !present {
+		return def, def
+	}
+	return possible, definite
 }
 
 // dockerBoolValue mirrors the daemon's api/server/httputils.BoolValue: a query
