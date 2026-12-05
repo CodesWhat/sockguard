@@ -32,7 +32,7 @@ func TestListenerConfigFieldInventoryPinsReloadContract(t *testing.T) {
 	walk(reflect.TypeOf(config.ListenerConfig{}), "")
 	sort.Strings(got)
 	want := []string{
-		"address", "allowed_profiles", "insecure_allow_plain_tcp",
+		"address", "allowed_profiles", "header_credentials", "insecure_allow_plain_tcp",
 		"insecure_allow_unauthenticated_clients", "name", "socket", "socket_gid",
 		"socket_mode", "socket_uid", "tls.cert_file", "tls.client_ca_file",
 		"tls.common_names", "tls.dns_names", "tls.ip_addresses", "tls.key_file",
@@ -129,6 +129,7 @@ func TestImmutableDiffListenersReportsEveryImmutableFieldPath(t *testing.T) {
 		{name: "socket_gid", edit: func(l *config.ListenerConfig) { l.SocketGID = &one }, want: "listeners.ci.socket_gid"},
 		{name: "plain ack", edit: func(l *config.ListenerConfig) { l.InsecureAllowPlainTCP = false }, want: "listeners.ops.insecure_allow_plain_tcp"},
 		{name: "unauthenticated ack", edit: func(l *config.ListenerConfig) { l.InsecureAllowUnauthenticatedClients = false }, want: "listeners.ops.insecure_allow_unauthenticated_clients"},
+		{name: "header credentials", edit: func(l *config.ListenerConfig) { l.HeaderCredentials = config.HeaderCredentialsRequired }, want: "listeners.ci.header_credentials"},
 		{name: "tls cert", edit: func(l *config.ListenerConfig) { l.TLS.CertFile = "new.crt" }, want: "listeners.ops.tls.cert_file"},
 		{name: "tls key", edit: func(l *config.ListenerConfig) { l.TLS.KeyFile = "new.key" }, want: "listeners.ops.tls.key_file"},
 		{name: "tls client ca", edit: func(l *config.ListenerConfig) { l.TLS.ClientCAFile = "new-ca.crt" }, want: "listeners.ops.tls.client_ca_file"},

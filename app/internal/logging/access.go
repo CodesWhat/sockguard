@@ -43,16 +43,27 @@ type RequestMeta struct {
 	ReasonCode string
 	NormPath   string
 	Profile    string
+	// CredentialID is the id of the header credential that selected Profile,
+	// set only when one verified. It is public, never the secret.
+	CredentialID string
+	// SkipAudit drops this request's audit event. It is set only for a client
+	// credential failure past its source's failure budget, where emitting one
+	// event per attempt would let a guessing client flood the audit sink. The
+	// access log line and the metrics still count the request.
+	SkipAudit bool
 	// RolloutMode carries the resolved profile's rollout posture
 	// (enforce / warn / audit). Empty string is equivalent to "enforce".
 	// Set by clientacl when a profile is matched; read by every deny site
 	// to decide whether to actually block or pass through.
 	RolloutMode     string
 	ClientRequestID string
-	TraceID         string
-	TraceParentID   string
-	TraceSpanID     string
-	TraceFlags      string
+	// ApprovalID is the id of the operator approval a held request was asked
+	// under, set by the filter's hold flow. Empty for every other request.
+	ApprovalID    string
+	TraceID       string
+	TraceParentID string
+	TraceSpanID   string
+	TraceFlags    string
 	// ResourcePolicy carries #152's resource-limit-guard outcome for this
 	// request. nil for every request the guard passed through untouched (no
 	// applicable require_* flag) — that is the common case, so this stays a
@@ -468,6 +479,9 @@ func appendCorrelationAttrs(attrs []slog.Attr, r *http.Request, meta *RequestMet
 		if meta.Profile != "" {
 			attrs = append(attrs, slog.String("profile", SafeString(meta.Profile)))
 		}
+		if meta.CredentialID != "" {
+			attrs = append(attrs, slog.String("client_credential_id", SafeString(meta.CredentialID)))
+		}
 		if meta.RolloutMode != "" && meta.RolloutMode != "enforce" {
 			attrs = append(attrs, slog.String("rollout_mode", SafeString(meta.RolloutMode)))
 		}
@@ -476,6 +490,9 @@ func appendCorrelationAttrs(attrs []slog.Attr, r *http.Request, meta *RequestMet
 		}
 		if meta.Reason != "" {
 			attrs = append(attrs, slog.String("reason", SafeString(meta.Reason)))
+		}
+		if meta.ApprovalID != "" {
+			attrs = append(attrs, slog.String("approval_id", SafeString(meta.ApprovalID)))
 		}
 		if meta.TraceID != "" {
 			attrs = append(attrs, slog.String("trace_id", SafeString(meta.TraceID)))

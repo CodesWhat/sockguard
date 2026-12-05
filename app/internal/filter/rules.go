@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"errors"
 	"net/http"
 	"regexp"
 	"slices"
@@ -32,6 +33,11 @@ const (
 // downstream classifier.
 const ReasonNoMatchingAllowRule = "no matching allow rule"
 
+// ReasonDivergentPathViews is the reason on a denial for a libpod image-SCP
+// request whose canonical and encoded path views reach different rules while
+// one of them is a hold. Such a request is not holdable, so it is denied.
+const ReasonDivergentPathViews = "request path resolves to different routes under policy"
+
 // Rule represents a single access control rule.
 type Rule struct {
 	Methods []string
@@ -39,6 +45,11 @@ type Rule struct {
 	Action  Action
 	Reason  string
 	Index   int
+	// Hold marks a deny rule that asks an operator instead of refusing
+	// outright (config action: hold). The rule's Action stays ActionDeny, so
+	// every site that only knows allow and deny reads a hold as a deny, the
+	// fail-closed default. CompileRule rejects Hold on any other Action.
+	Hold bool
 	// Query constrains the request query: every key must be present and every
 	// occurrence of it must match one of its patterns. See CompiledRule.matchesQuery.
 	Query map[string][]string
@@ -91,6 +102,68 @@ type CompiledRule struct {
 	Reason string
 	// Index is the original position of the source rule in the configured rule list.
 	Index int
+	// Hold is true for a rule configured as action: hold. Action is
+	// ActionDeny for those, so matching is deny-like: a constrained hold rule
+	// matches when its query or body cannot be evaluated, exactly as a deny
+	// rule does, and nothing can dodge it with an unreadable request.
+	Hold bool
+}
+
+// ProjectHoldToAllow returns rules with every hold rule read as an allow rule.
+// The startup exposure analyses (body-blind writes, read exfiltration, BuildKit
+// tunnels) use it: whatever an operator can approve must already be something
+// the operator was allowed to configure as allow. The input is not modified;
+// rules without a hold are shared, not copied.
+func ProjectHoldToAllow(rules []*CompiledRule) []*CompiledRule {
+	projected := make([]*CompiledRule, len(rules))
+	for i, rule := range rules {
+		if rule == nil || !rule.Hold {
+			projected[i] = rule
+			continue
+		}
+		clone := *rule
+		clone.Action = ActionAllow
+		clone.Hold = false
+		projected[i] = &clone
+	}
+	return projected
+}
+
+// HoldScopeHolds reports whether a hold rule's query and body constraints
+// still pass when read as an allow rule would read them. A hold rule matches
+// like a deny rule so a request cannot dodge it with something unreadable, but
+// an approval has to be scoped by what the operator can actually see: the body
+// must have been readable, the constrained query keys must appear once each,
+// and every occurrence must satisfy the rule. rawQuery and body are the
+// request as it arrived. A rule that is not a hold never holds.
+func (cr *CompiledRule) HoldScopeHolds(rawQuery string, body []byte) bool {
+	if cr == nil || !cr.Hold {
+		return false
+	}
+	allowSide := *cr
+	allowSide.Action = ActionAllow
+	if len(cr.query) > 0 {
+		q := &requestQuery{raw: rawQuery}
+		q.parse()
+		if q.err != nil {
+			return false
+		}
+		for _, c := range cr.query {
+			if c.occurrences(q.values) > 1 {
+				return false
+			}
+		}
+		if !allowSide.matchesQuery(q) {
+			return false
+		}
+	}
+	if len(cr.body) > 0 {
+		b := requestBodyFromBytes(body)
+		if !allowSide.matchesBody(&b) {
+			return false
+		}
+	}
+	return true
 }
 
 // NormalizePath canonicalizes a request path into the form policy rules are
@@ -113,6 +186,9 @@ func HasVersionPrefix(p string) bool {
 
 // CompileRule compiles a Rule into a CompiledRule for efficient matching.
 func CompileRule(r Rule) (*CompiledRule, error) {
+	if r.Hold && r.Action != ActionDeny {
+		return nil, errors.New("a hold rule must carry the deny action")
+	}
 	var methodMask httpMethodMask
 	var unknownMethods []string
 	matchAllMethods := false
@@ -153,6 +229,7 @@ func CompileRule(r Rule) (*CompiledRule, error) {
 		Action:          r.Action,
 		Reason:          r.Reason,
 		Index:           r.Index,
+		Hold:            r.Hold,
 	}
 
 	// The four fast paths compare bytes; the regex compares runes. Those agree
@@ -303,12 +380,28 @@ func evaluateRequestPolicyQuery(rules []*CompiledRule, r *http.Request, q *reque
 	}
 
 	decodedPath := NormalizePath(r.URL.Path)
-	action, index, reason := evaluateNormalizedQuery(rules, r.Method, decodedPath, q, b)
+	decodedRule := evaluateNormalizedQueryRule(rules, r.Method, decodedPath, q, b)
+	if decodedRule != nil && decodedRule.Hold {
+		// A hold waives only the verdict of its own rule. The route view is
+		// the other half of the same request, so it has to reach the same
+		// rule, or an approval of one view would waive a separate deny on the
+		// other. Views that disagree are not holdable: they deny.
+		if routeRule := evaluateNormalizedQueryRule(rules, r.Method, routePath, q, b); routeRule != decodedRule {
+			return ActionDeny, -1, ReasonDivergentPathViews, routePath
+		}
+		return decodedRule.Action, decodedRule.Index, decodedRule.Reason, routePath
+	}
+	action, index, reason := ruleVerdict(decodedRule)
 	if action != ActionAllow {
 		return action, index, reason, decodedPath
 	}
 
-	action, index, reason = evaluateNormalizedQuery(rules, r.Method, routePath, q, b)
+	routeRule := evaluateNormalizedQueryRule(rules, r.Method, routePath, q, b)
+	if routeRule != nil && routeRule.Hold {
+		// Allowed on one view and held on the other: not holdable either.
+		return ActionDeny, -1, ReasonDivergentPathViews, routePath
+	}
+	action, index, reason = ruleVerdict(routeRule)
 	return action, index, reason, routePath
 }
 
@@ -376,14 +469,29 @@ func evaluateNormalized(rules []*CompiledRule, method, normalizedPath string) (A
 }
 
 func evaluateNormalizedQuery(rules []*CompiledRule, method, normalizedPath string, q *requestQuery, b *requestBody) (Action, int, string) {
+	return ruleVerdict(evaluateNormalizedQueryRule(rules, method, normalizedPath, q, b))
+}
+
+// evaluateNormalizedQueryRule is the first rule that matches, or nil when none
+// does and the default deny applies.
+func evaluateNormalizedQueryRule(rules []*CompiledRule, method, normalizedPath string, q *requestQuery, b *requestBody) *CompiledRule {
 	upperMethod := upperHTTPMethodASCII(method)
 	methodBit := httpMethodBit(upperMethod)
 	for _, rule := range rules {
 		if rule.matchesNormalizedUpperWithBit(upperMethod, methodBit, normalizedPath) && rule.matchesQuery(q) && rule.matchesBody(b) {
-			return rule.Action, rule.Index, rule.Reason
+			return rule
 		}
 	}
-	return ActionDeny, -1, ReasonNoMatchingAllowRule
+	return nil
+}
+
+// ruleVerdict is the decision a matched rule carries, or the default deny for
+// no match.
+func ruleVerdict(rule *CompiledRule) (Action, int, string) {
+	if rule == nil {
+		return ActionDeny, -1, ReasonNoMatchingAllowRule
+	}
+	return rule.Action, rule.Index, rule.Reason
 }
 
 func httpMethodBit(method string) httpMethodMask {

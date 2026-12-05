@@ -50,6 +50,9 @@ type Options struct {
 	// audit). Profiles absent from the map are treated as enforce. Set by
 	// the serve wiring from cfg.Clients.Profiles[*].Mode.
 	ProfileModes map[string]string
+	// HeaderCredentials configures profile selection from the
+	// X-Sockguard-Credential header. Zero value: feature off.
+	HeaderCredentials HeaderCredentialOptions
 	// Stage selects which half of client ACL the middleware runs. The zero
 	// value runs both in one layer.
 	Stage Stage
@@ -139,6 +142,7 @@ type compiledOptions struct {
 	clientCertProfiles     []compiledClientCertificateProfileAssignment
 	clientCertProfileIndex *clientCertificateProfileIndex
 	unixPeerProfiles       []compiledUnixPeerProfileAssignment
+	headerCredentials      *compiledHeaderCredentials
 	profileModes           map[string]string
 }
 
@@ -149,6 +153,7 @@ const (
 	profileMatchStrategyUnixPeer          profileMatchStrategy = "unix_peer"
 	profileMatchStrategySourceIP          profileMatchStrategy = "source_ip"
 	profileMatchStrategyDefaultProfile    profileMatchStrategy = "default_profile"
+	profileMatchStrategyHeaderCredential  profileMatchStrategy = "header_credential" // #nosec G101 -- public profile selection label.
 )
 
 type profileLookupResult struct {
@@ -207,7 +212,7 @@ type compiledUnixPeerProfileAssignment struct {
 }
 
 func (c compiledOptions) hasProfileSelection() bool {
-	return c.defaultProfile != "" || len(c.sourceIPProfiles) > 0 || len(c.clientCertProfiles) > 0 || len(c.unixPeerProfiles) > 0
+	return c.defaultProfile != "" || len(c.sourceIPProfiles) > 0 || len(c.clientCertProfiles) > 0 || len(c.unixPeerProfiles) > 0 || c.headerCredentials != nil
 }
 
 type listedContainer struct {
@@ -253,6 +258,7 @@ type contextKey int
 const (
 	contextKeyProfile contextKey = iota
 	contextKeyConnectionIdentity
+	contextKeyCredentialID
 )
 
 type connectionIdentity struct {
@@ -373,6 +379,16 @@ func enforceAllowedCIDRs(compiled compiledOptions, clientIP netip.Addr, ipOK boo
 // meta. Returns the (possibly-rewrapped) *http.Request plus ok=false after
 // writing a denial when identity lookup fails.
 func applyProfileSelection(compiled compiledOptions, logger *slog.Logger, w http.ResponseWriter, r *http.Request, clientIP netip.Addr, ipOK bool) (*http.Request, bool) {
+	// A header credential outranks every other selector, and a presented one is
+	// never ignored: it selects its profile or the request is denied. Nothing
+	// below runs for it, so a bad credential cannot be rescued by a certificate,
+	// a unix peer, a source IP or the default profile.
+	if compiled.headerCredentials != nil {
+		req, handled, ok := applyHeaderCredential(compiled, logger, w, r)
+		if handled {
+			return req, ok
+		}
+	}
 	profile, strategy, ok, err := selectProfile(r, clientIP, ipOK, compiled)
 	if err != nil {
 		logger.ErrorContext(r.Context(), "client identity lookup failed", "error", err)
@@ -524,6 +540,11 @@ func compileOptions(opts Options) (compiledOptions, error) {
 		defaultProfile: strings.TrimSpace(opts.Profiles.DefaultProfile),
 		profileModes:   opts.ProfileModes,
 	}
+	headerCredentials, err := compileHeaderCredentials(opts.HeaderCredentials)
+	if err != nil {
+		return compiled, err
+	}
+	compiled.headerCredentials = headerCredentials
 	if compiled.labelsOn && compiled.labelPrefix == "" {
 		compiled.labelPrefix = DefaultLabelPrefix
 	}
@@ -580,6 +601,11 @@ func compileOptions(opts Options) (compiledOptions, error) {
 			entries: make(map[[sha256.Size]byte]*list.Element),
 			order:   list.New(),
 		}
+	}
+	if headerCredentials != nil {
+		headerCredentials.exposure = headerCredentials.limiter.exposureSampler(headerCredentials.now, headerCredentials.entries)
+	} else if opts.HeaderCredentials.Limiter != nil {
+		opts.HeaderCredentials.Limiter.exposureSampler(nil, nil)
 	}
 
 	return compiled, nil
@@ -696,13 +722,29 @@ func RequestProfile(r *http.Request) (string, bool) {
 }
 
 // RequestPrincipal returns the stable connection principal used to correlate
-// security state across requests. Verified mTLS identity wins over captured
+// security state across requests. A verified header credential wins, then verified mTLS identity over captured
 // Unix peer credentials; when neither authentication mechanism is present,
 // the server-observed remote host is the fallback. Source ports are never
 // part of the result.
 func RequestPrincipal(r *http.Request) (string, error) {
+	return requestPrincipal(r, true)
+}
+
+// RequestPrincipalWithoutPID is RequestPrincipal for state that has to survive
+// a client's next process: the Unix peer's pid is left out, because a CLI
+// retry is a new process. Operator approvals bind to it. Everything else about
+// the principal is the same, so it is exactly as strong as uid and gid are.
+func RequestPrincipalWithoutPID(r *http.Request) (string, error) {
+	return requestPrincipal(r, false)
+}
+
+func requestPrincipal(r *http.Request, withPID bool) (string, error) {
 	if r == nil {
 		return "", errors.New("client principal unavailable: nil request")
+	}
+
+	if id, ok := RequestCredentialID(r); ok {
+		return "credential:" + id, nil
 	}
 
 	if leaf := clientCertificateLeaf(r); leaf != nil {
@@ -719,6 +761,9 @@ func RequestPrincipal(r *http.Request) (string, error) {
 	}
 	if identity.unixPeer != nil {
 		peer := identity.unixPeer
+		if !withPID {
+			return fmt.Sprintf("unix:uid=%d;gid=%d", peer.UID, peer.GID), nil
+		}
 		return fmt.Sprintf("unix:uid=%d;gid=%d;pid=%d", peer.UID, peer.GID, peer.PID), nil
 	}
 

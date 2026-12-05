@@ -686,3 +686,34 @@ func TestAuditLoggerTerminatesPartialRecordBeforeNextEvent(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditLogMiddlewareSkipsEventsMarkedSkipAudit(t *testing.T) {
+	tests := []struct {
+		name      string
+		skip      bool
+		wantEvent bool
+	}{
+		{name: "skipped event is not written", skip: true, wantEvent: false},
+		{name: "unmarked event is written", skip: false, wantEvent: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			auditLogger := NewAuditLogger(&buf)
+			handler := AuditLogMiddleware(auditLogger, AuditOptions{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if meta := MetaForRequest(w, r); meta != nil {
+					meta.SkipAudit = tt.skip
+				}
+				w.WriteHeader(http.StatusTooManyRequests)
+			}))
+
+			handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/_ping", nil))
+			closeAuditLogger(t, auditLogger)
+
+			if got := strings.TrimSpace(buf.String()) != ""; got != tt.wantEvent {
+				t.Fatalf("event written = %v, want %v; body: %q", got, tt.wantEvent, buf.String())
+			}
+		})
+	}
+}

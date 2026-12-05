@@ -1,0 +1,20 @@
+sockguard approval request
+profile: "ci"
+listener: "main"
+upstream: "0"
+principal: "unix:1000;1000"
+source: "unix:1000"
+rule: 3 reason: "containers need a human"
+method: "POST"
+path: "/v1.45/images/create"
+query:
+  "fromImage" = "alpine"
+  "tag" = "3.20"
+headers beyond the standard ones (names only, values are not shown):
+  "X-Registry-Auth"
+gates after approval: "ownership", "request_body"
+warning: ownership runs after approval and adds owner labels and may rewrite names, so what Docker receives differs from this view in exactly those ways
+body: none
+flags: none
+leaves: 0 listed, 0 zero-valued
+--- leaves ---

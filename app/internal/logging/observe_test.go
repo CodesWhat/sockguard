@@ -67,6 +67,20 @@ func TestObserveRequestsMiddlewareReportsSummary(t *testing.T) {
 	}
 }
 
+func TestObserveRequestsMiddlewareCarriesCredentialID(t *testing.T) {
+	var got RequestSummary
+	h := ObserveRequestsMiddleware(func(s RequestSummary) { got = s })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		meta := MetaForRequest(w, r)
+		meta.Profile = "ci"
+		meta.CredentialID = "team-a"
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/x", nil))
+	if got.Profile != "ci" || got.CredentialID != "team-a" {
+		t.Fatalf("summary profile %q credential %q, want ci / team-a", got.Profile, got.CredentialID)
+	}
+}
+
 func TestObserveRequestsMiddlewareDefaultsStatusAndNilObserver(t *testing.T) {
 	var got RequestSummary
 	h := ObserveRequestsMiddleware(func(s RequestSummary) { got = s })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
