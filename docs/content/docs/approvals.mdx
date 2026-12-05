@@ -161,11 +161,11 @@ credential over plaintext TCP.
 
 ## What you review
 
-The rendering lists every non-zero JSON leaf of the body with its path and an
-ASCII-escaped value, and counts the zero-valued ones. It is complete or refused,
-never truncated. A body with more than 256 leaves, a path over 256 bytes, a
-value over 512 bytes, more than 32 KiB in total, a repeated or case-variant key
-or a query that doesn't decode is refused rather than shown in part.
+The rendering lists every explicit JSON leaf with its path and an ASCII-escaped
+value, including `false`, `0`, and empty arrays and objects. It also reports how
+many leaves have zero values. Sockguard refuses the rendering if the request
+has more than 256 leaves, a path over 256 bytes, a value over 512 bytes, more
+than 32 KiB of output, a repeated or case-variant key, or a malformed query.
 
 Container create and exec create also get risk flags: privileged, added
 capabilities, host binds and mounts with their mode, devices, host namespaces,

@@ -297,7 +297,7 @@ func TestApprovalsCLIConfigPath(t *testing.T) {
 	cmd.SetErr(&out)
 	cmd.SetArgs([]string{"list"})
 	if err := cmd.Execute(); err != nil {
-		t.Skipf("config load rejected the minimal config (covered by adminEndpointFromConfig): %v", err)
+		t.Fatalf("list via config failed: %v\n%s", err, out.String())
 	}
 	if !strings.Contains(out.String(), id[:12]) {
 		t.Fatalf("list via config = %q", out.String())
