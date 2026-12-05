@@ -23,6 +23,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/admin"
+	"github.com/codeswhat/sockguard/v3/app/internal/approvals"
 	"github.com/codeswhat/sockguard/v3/app/internal/banner"
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproxy"
 	"github.com/codeswhat/sockguard/v3/app/internal/clientacl"
@@ -221,6 +222,7 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 	// (spans from in-flight requests are already enqueued by then) and on
 	// every early error return below.
 	defer runtime.closeOTLP(deps.shutdownGracePeriod)
+	defer runtime.closeApprovals()
 	if err := verifyUpstreamReachableForRuntime(cmd.Context(), deps, runtime, cfg, logger); err != nil {
 		return err
 	}
@@ -412,6 +414,9 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 		logger.Warn("systemd STOPPING notification failed", "error", err)
 	}
 
+	// Wake every request blocked in an approval wait first, so graceful
+	// shutdown does not sit out the wait window on them.
+	runtime.closeApprovals()
 	shutdownServers(cmd.Context(), deps, cfg, members, adminMember, runtime.metrics, board, logger)
 	logger.Info("sockguard stopped")
 	return serveFailure
@@ -590,6 +595,10 @@ type serveHandlerBuild struct {
 	Versioner      *admin.PolicyVersioner
 	resolver       *upstream.Resolver
 	ClientProfiles map[string]filter.Policy
+	// ApprovalEpoch is the approval policy epoch the chain is built for. Zero
+	// means the registry's active epoch (startup, tests); a reload passes the
+	// epoch it reserved and activates it after the swap.
+	ApprovalEpoch uint64
 }
 
 // buildServeHandlerChainWithRuntime is the production / reload entry point:
@@ -680,6 +689,11 @@ type serveRuntime struct {
 	// outlive the chain rebuilds a hot reload does, or every reload would
 	// orphan the sessions clients still hold.
 	execSessions *filter.ExecSessionRegistry
+	// approvals is the opt-in registry of requests held for operator approval
+	// (nil unless approvals.enabled). Process-scoped like execSessions:
+	// approvals.* is reload-immutable and a reload moves the registry to a new
+	// epoch rather than replacing it.
+	approvals *approvals.Registry
 }
 
 func newServeRuntime(cfg *config.Config, logger *slog.Logger, deps *serveDeps) (*serveRuntime, error) {
@@ -714,6 +728,13 @@ func newServeRuntime(cfg *config.Config, logger *slog.Logger, deps *serveDeps) (
 	if cfg.Health.Readiness.Enabled {
 		timeout, _ := time.ParseDuration(cfg.Health.Readiness.Timeout)
 		runtime.readiness = health.NewReadinessMonitorWithRoundTripper(label, resolver, deps.now(), logger, timeout)
+	}
+	// Built last: it starts a janitor goroutine, which every earlier error
+	// return would otherwise have to stop.
+	runtime.approvals, err = newApprovalRegistry(cfg, logger, runtime.metrics)
+	if err != nil {
+		runtime.closeOTLP(0)
+		return nil, fmt.Errorf("approvals: %w", err)
 	}
 	return runtime, nil
 }
@@ -995,7 +1016,7 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 		namedServeHandlerLayer("withResourceLimitGuard", withResourceLimitGuard(cfg, resolver, logger, clientProfiles)),
 		namedServeHandlerLayer("withOwnership", withOwnership(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime), runtime.ownerNameLocks)),
 		namedServeHandlerLayer("withVisibility", withVisibility(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime))),
-		namedServeHandlerLayer("withFilter", withFilterExecSessions(cfg, resolver, logger, rules, clientProfiles, runtimeUpstreamFlavor(runtime), runtimeCgroupV1Func(runtime), runtimeUpstreamCapabilities(runtime).ProbedDocker, runtime.execSessions)),
+		namedServeHandlerLayer("withFilter", withFilterRuntime(cfg, resolver, logger, rules, clientProfiles, runtimeUpstreamFlavor(runtime), runtimeCgroupV1Func(runtime), runtimeUpstreamCapabilities(runtime).ProbedDocker, runtime.execSessions, approvalFilterOptions(cfg, runtime, runtimeUpstreamFlavor(runtime), b.ApprovalEpoch))),
 		// withFormBodyGuard is appended right AFTER withFilter so it executes
 		// immediately BEFORE it. Every layer above reads request parameters
 		// from the URL query, and both engines also read them from a form
@@ -1407,10 +1428,18 @@ func withFilter(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger,
 // withFilterExecSessions is withFilter plus the process-scoped exec session
 // registry (nil leaves exec start and resize as they were).
 func withFilterExecSessions(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, rules []*filter.CompiledRule, clientProfiles map[string]filter.Policy, flavor upstreamflavor.Flavor, upstreamCgroupV1 func() bool, probedDocker bool, execSessions *filter.ExecSessionRegistry) func(http.Handler) http.Handler {
+	return withFilterRuntime(cfg, res, logger, rules, clientProfiles, flavor, upstreamCgroupV1, probedDocker, execSessions, nil)
+}
+
+// withFilterRuntime is withFilterExecSessions plus the chain's operator
+// approval options (nil leaves hold rules as the plain denies they compile
+// to).
+func withFilterRuntime(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, rules []*filter.CompiledRule, clientProfiles map[string]filter.Policy, flavor upstreamflavor.Flavor, upstreamCgroupV1 func() bool, probedDocker bool, execSessions *filter.ExecSessionRegistry, approvalOpts *filter.ApprovalOptions) func(http.Handler) http.Handler {
 	warnIfBodyBlindWritesEnabled(cfg, logger)
 	warnIfReadExfiltrationEnabled(cfg, rules, clientProfiles, logger)
 	opts := serveFilterOptions(cfg, res, clientProfiles)
 	opts.ExecSessions = execSessions
+	opts.Approvals = approvalOpts
 	opts.Build.PodmanUpstream = flavor == upstreamflavor.Podman
 	opts.ImagePull.PodmanUpstream = flavor == upstreamflavor.Podman
 	opts.ImagePush.PodmanUpstream = flavor == upstreamflavor.Podman

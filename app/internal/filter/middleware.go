@@ -157,6 +157,11 @@ type Options struct {
 	// recording sessions, by running ExecSessionRegistry.ModifyResponse on
 	// the upstream responses.
 	ExecSessions *ExecSessionRegistry
+	// Approvals, when non-nil, holds a request that matches a hold rule for an
+	// operator's decision instead of denying it outright. Nil leaves hold rules
+	// as the plain denies they compile to. It is global, shared by the default
+	// policy and every profile.
+	Approvals *ApprovalOptions
 }
 
 // Policy defines a named request policy profile that can override the global
@@ -298,7 +303,7 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 			}
 
 			normPath, scpRoutePath, encodedScp := resolveNormalizedRoute(meta, r)
-			action, ruleIndex, reason, normPath := evaluateRequestPolicy(activePolicy.rules, r, normPath, scpRoutePath, encodedScp)
+			action, ruleIndex, reason, normPath := evaluateRequestPolicyBounded(logger, w, r, activePolicy.rules, normPath, scpRoutePath, encodedScp)
 			denyStatus := http.StatusForbidden
 			reasonCode := ruleDecisionReasonCode(action, reason)
 			if action == ActionDeny && activePolicy.isHoldRule(ruleIndex) {
@@ -310,6 +315,24 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 				reasonCode = reasonCodeReadExfiltrationAckRequired
 				reason = acknowledgmentReason
 				stampDecisionOnMeta(meta, action, ruleIndex, reasonCode, reason, normPath)
+			}
+
+			// A request a hold rule matched is asked about instead of denied
+			// when approvals are on and the rollout enforces. Warn and audit
+			// rollouts keep today's would_deny pass-through below.
+			if action == ActionDeny && !hardDeny && reasonCode == reasonCodeMatchedHoldRule &&
+				opts.Approvals != nil && opts.Approvals.Registry != nil && !meta.AllowsPassThrough() {
+				hold := holdRequest{
+					w: w, r: r, logger: logger, meta: meta,
+					a: opts.Approvals, allowReadExfil: opts.AllowReadExfiltration,
+					policy:   activePolicy,
+					normPath: normPath, scpRoutePath: scpRoutePath, encodedScp: encodedScp,
+					ruleIndex: ruleIndex,
+				}
+				if hold.run() {
+					next.ServeHTTP(w, r)
+				}
+				return
 			}
 
 			inspected := action == ActionAllow
@@ -490,6 +513,27 @@ func runAllowedInspectionDetail(activePolicy runtimePolicy, logger *slog.Logger,
 		logger.Error("filter: failed to clear slowloris read deadline", "error", err)
 	}
 	return denyReason, denyReasonCode, status, hard
+}
+
+// evaluateRequestPolicyBounded is evaluateRequestPolicy with the slowloris
+// read deadline in force while the matcher reads the body for `match.body`
+// constraints. The inspectors apply the same deadline to their own reads; the
+// matcher reads first, so without it a client that stalls the body holds the
+// connection open before any inspector runs. A stalled body is an unreadable
+// one, which no allow constraint matches and a deny or hold constraint does.
+func evaluateRequestPolicyBounded(logger *slog.Logger, w http.ResponseWriter, r *http.Request, rules []*CompiledRule, normPath, scpRoutePath string, encodedScp bool) (Action, int, string, string) {
+	if !rulesNeedRequestBody(rules, r.Method, normPath, scpRoutePath, encodedScp) {
+		return evaluateRequestPolicy(rules, r, normPath, scpRoutePath, encodedScp)
+	}
+	rc := http.NewResponseController(w)
+	if err := rc.SetReadDeadline(time.Now().Add(bodyReadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		logger.Debug("filter: slowloris read deadline not applied", "error", err)
+	}
+	action, index, reason, path := evaluateRequestPolicy(rules, r, normPath, scpRoutePath, encodedScp)
+	if err := rc.SetReadDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		logger.Error("filter: failed to clear slowloris read deadline", "error", err)
+	}
+	return action, index, reason, path
 }
 
 func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *mutationEngine) runtimePolicy {

@@ -89,6 +89,37 @@ func TestIsStreamingRequestForFlavorPodman(t *testing.T) {
 	}
 }
 
+func TestApprovalAndRateLimitStreamingClassification(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		target                         string
+		docker, podman, podmanApproval bool
+	}{
+		{"/containers/abc/logs?follow=false&follow=true", false, false, true},
+		{"/containers/abc/logs?follow=true&follow=false", true, false, true},
+		{"/containers/abc/logs?follow=1&Follow=0", true, false, true},
+		{"/containers/abc/logs?follow=false", false, false, false},
+		{"/containers/abc/logs?follow=1", true, true, true},
+		{"/containers/abc/stats?stream=false&stream=true", false, false, true},
+		{"/containers/abc/stats?stream=true&Stream=false", true, false, true},
+		{"/containers/abc/stats?stream=false", false, false, false},
+		{"/containers/abc/stats", true, true, true},
+		{"/libpod/containers/abc/stats?stream=", false, false, true},
+		{"/libpod/containers/abc/stats?stream=false", false, false, false},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.target, nil)
+		if got := IsStreamingRequestForFlavor(httptest.NewRecorder(), req, false); got != tc.docker {
+			t.Errorf("docker concurrency: %s = %v, want %v", tc.target, got, tc.docker)
+		}
+		if got := IsStreamingRequestForFlavor(httptest.NewRecorder(), req, true); got != tc.podman {
+			t.Errorf("podman concurrency: %s = %v, want %v", tc.target, got, tc.podman)
+		}
+		if got := MayStreamForApproval(httptest.NewRecorder(), req, true); got != tc.podmanApproval {
+			t.Errorf("podman approval: %s = %v, want %v", tc.target, got, tc.podmanApproval)
+		}
+	}
+}
+
 // Every genuine open-ended stream the deadline classifier exempts must also be
 // a stream for the concurrency caps. Finite heavy transfers are excluded on
 // purpose (see IsStreamingRequest).

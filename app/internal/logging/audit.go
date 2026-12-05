@@ -125,6 +125,7 @@ type auditEvent struct {
 	Decision          string                `json:"decision"`
 	ReasonCode        string                `json:"reason_code"`
 	Reason            string                `json:"reason"`
+	ApprovalID        string                `json:"approval_id,omitempty"`
 	MatchedRule       int                   `json:"matched_rule"`
 	SelectedProfile   string                `json:"selected_profile"`
 	RolloutMode       string                `json:"rollout_mode,omitempty"`
@@ -328,6 +329,7 @@ func AuditLogMiddleware(logger *AuditLogger, opts AuditOptions) func(http.Handle
 					Decision:            meta.Decision,
 					ReasonCode:          meta.ReasonCode,
 					Reason:              meta.Reason,
+					ApprovalID:          meta.ApprovalID,
 					MatchedRule:         meta.Rule,
 					SelectedProfile:     meta.Profile,
 					RolloutMode:         meta.RolloutMode,

@@ -334,14 +334,19 @@ func (c *reloadCoordinator) reload() {
 		}
 	}
 
+	// Reserve the approval epoch before the build and activate it after the
+	// swap: the new chain asks under the new epoch, and activating it cancels
+	// every ask and approval the old chain made.
+	approvalEpoch := approvalReloadEpoch(c.runtime)
 	newHandler, newTeardown, newLimiterStateActive := buildServeHandlerChainWithRuntime(serveHandlerBuild{
-		Cfg:         newCfg,
-		Logger:      c.logger,
-		AuditLogger: c.auditLogger,
-		Rules:       newRules,
-		Deps:        c.deps,
-		Runtime:     c.runtime,
-		Versioner:   c.versioner,
+		Cfg:           newCfg,
+		Logger:        c.logger,
+		AuditLogger:   c.auditLogger,
+		Rules:         newRules,
+		Deps:          c.deps,
+		Runtime:       c.runtime,
+		Versioner:     c.versioner,
+		ApprovalEpoch: approvalEpoch,
 	})
 
 	// Build the dedicated admin chain from the same validated candidate before
@@ -391,7 +396,11 @@ func (c *reloadCoordinator) reload() {
 	// the old chain. The old sampler/eviction goroutines are still alive
 	// during that window — tearing them down after the swap is safe
 	// because they perform no per-request work for in-flight calls.
-	c.swappable.Swap(newHandler)
+	//
+	// The approval epoch moves first. Activating it cancels every ask and
+	// unused approval the old chain made, so no approval granted under the old
+	// policy can be consumed once the new chain is the one clients reach.
+	swapAfterApprovalEpoch(c.runtime, approvalEpoch, c.logger, func() { c.swappable.Swap(newHandler) })
 	if newAdminHandler != nil {
 		c.adminSwappable.Swap(newAdminHandler)
 	}

@@ -1575,3 +1575,26 @@ func TestDecidePrecommitRunsOutsideTheLockAndRechecks(t *testing.T) {
 		approve(t, r, e)
 	})
 }
+
+func TestDeduplicateCountsARepeatOfAPendingAsk(t *testing.T) {
+	r, _, rec := newTestRegistry(t, nil)
+	b := baseBinding()
+	b.Epoch = r.Epoch()
+	if _, ok := r.Deduplicate(r.Fingerprint(b)); ok {
+		t.Fatal("Deduplicate found an ask that was never inserted")
+	}
+	e, fp := ask(t, r, "ci", `{"Image":"alpine"}`)
+	got, ok := r.Deduplicate(fp)
+	if !ok || got.ID != e.ID || got.State != StatePending {
+		t.Fatalf("Deduplicate() = %+v, %v, want the pending ask", got, ok)
+	}
+	if n := rec.count(EventDeduplicated); n != 1 {
+		t.Fatalf("deduplicated events = %d, want 1 (%v)", n, rec.types())
+	}
+	if _, err := r.Decide(e.ID, Decision{Approve: false, Approver: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.Deduplicate(fp); ok {
+		t.Fatal("Deduplicate matched an ask that is no longer pending")
+	}
+}
