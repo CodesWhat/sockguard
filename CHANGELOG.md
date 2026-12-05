@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Exercise Uptime Kuma, Beszel, Arcane and Dockge against the shipped example policies in live preset conformance checks. The checks accept a published Sockguard image for candidate verification and record successful consumer requests and representative denials.
 - Add a docs guide to the six proxy comparisons and document socket-group setup for the Linux and macOS install examples.
 - Add `sockguard credential new` and `sockguard credential hash`, the generator for client header credentials (`sgc1_<id>_<64 hex>`, sent in `X-Sockguard-Credential`). `new --profile NAME` needs exactly one of `--valid-for`, `--expires` or `--no-expiry`, and prints the credential once with the YAML entry that holds only its SHA-256 digest and the Docker CLI `HttpHeaders` setting. `--out FILE` writes the credential `0600` with exclusive create, refuses a directory that group or others can access, and keeps it off stdout; `--format json` prints `credential`, `id`, `sha256` and `expires`. `hash` reads one credential on stdin and prints its id and digest. Neither command edits the config file. A refused `--valid-for`, `--expires` or `--id` never repeats the value in its error, a malformed flag gets a fixed message that never shows the flag value, and `--out` refuses paths containing `sgc1_` before creating a file. If output fails after the credential is saved, the error identifies its file.
 - Ship a `linux/riscv64` binary archive with each release, with the same checksum, SBOM and cosign signing as the other archives. The container image stays `linux/amd64` and `linux/arm64` because the Chainguard `static` base has no riscv64 build.
@@ -24,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Record local consumer smoke tests for the Uptime Kuma, Beszel, Arcane and Dockge presets.
 - Strip the `X-Sockguard-Credential` request header from every request on the main and admin listeners, before the access log, audit log, OTLP export, ACL layers and the upstream proxy see it, whether or not any feature uses it. The header is reserved for the header-credential client identity feature. A stray copy never reaches the daemon or a log sink, and a repeated, empty or oversized value is treated as malformed rather than forwarded. The header is also dropped from request trailers right before the proxy forwards a request (net/http fills the trailer map at body EOF, after the first strip), and from the streams inside a mediated BuildKit tunnel, which arrive after a 101 upgrade and never pass the serve chain. The proxy logs a classified failure reason or operating system error when forwarding fails, so a trailer parser error cannot quote credential text in the log. Adds the stdlib-only `internal/headercredential` package, which holds the `sgc1_<id>_<64 hex>` credential format, parser, generator and SHA-256 digest, with a fuzz test and a canary test through the full serve chain.
 
 ### Security
