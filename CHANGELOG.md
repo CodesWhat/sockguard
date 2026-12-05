@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Run the Autoheal preset against the published consumer to verify restarts over the shared Unix socket and a denied stop request.
 - Preserve the API version and engine route when pinning an exec request to the inspected container ID, including Docker names containing slashes.
 - Warn at startup and during validation when a `hold` rule matches only streaming or upgrade routes in the known API catalog.
 - Use the same `sockguard match --body-file` sample for rule matching and offline request-body inspection, including rules that hold a request based on its body.
