@@ -1,0 +1,47 @@
+name: "Quality: Jenkins Conformance"
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/quality-jenkins-conformance.yml"
+      - "scripts/jenkins-conformance/**"
+      - "app/configs/jenkins.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-jenkins-conformance-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conformance:
+    name: "Jenkins inbound agent conformance"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # Audit follows the other isolated consumer-conformance jobs.
+      - name: Harden Runner
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Jenkins through the inbound agent preset
+        run: |
+          set -euo pipefail
+          docker version
+          scripts/jenkins-conformance/run.sh 2>&1 | tee "${RUNNER_TEMP}/jenkins-conformance.log"
+
+      - name: Upload conformance evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: jenkins-conformance
+          path: ${{ runner.temp }}/jenkins-conformance.log
+          retention-days: 30
