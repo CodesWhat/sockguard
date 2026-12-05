@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -849,6 +850,10 @@ func TestRenderEmptyMaskedAndReadonlyPathsAreShownAndFlagged(t *testing.T) {
 			if !hasFlag(got.Flags, FlagClearsPaths) {
 				t.Fatalf("flags = %v", got.Flags)
 			}
+			want := Flag{Code: FlagClearsPaths, Detail: "an explicit empty " + field + " clears that field's defaults"}
+			if !slices.Contains(got.Flags, want) {
+				t.Fatalf("flags = %v, want %v", got.Flags, want)
+			}
 		})
 	}
 	got, _ := renderText(t, "/v1.45/containers/create", `{"HostConfig":{"MaskedPaths":["/proc/kcore"]}}`)
@@ -935,10 +940,23 @@ func TestRenderEnvNamedKeysElsewhereAreShown(t *testing.T) {
 	}
 }
 
-func TestRenderEnvMapWithANonStringValueIsShownInFull(t *testing.T) {
-	_, text := renderText(t, "/libpod/containers/create", `{"env":{"A":"x","B":{"c":"visible"}}}`)
-	if strings.Contains(text, "<hidden>") || !strings.Contains(text, `"visible"`) {
-		t.Fatalf("a non-string env map was redacted:\n%s", text)
+func TestRenderEnvMapRedactsStringsWithMixedTypes(t *testing.T) {
+	for _, tt := range []struct {
+		path string
+		body string
+	}{
+		{"/libpod/containers/create", `{"env":{"A":"fixture-private-value","B":3,"C":{"nested":"fixture-private-value"}}}`},
+		{"/services/create", `{"TaskTemplate":{"ContainerSpec":{"Env":{"A":"fixture-private-value","B":3}}}}`},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			_, text := renderText(t, tt.path, tt.body)
+			if strings.Contains(text, "fixture-private-value") || !strings.Contains(text, `A = "<hidden>"`) {
+				t.Fatal("rendering exposes an environment value in a mixed-type map")
+			}
+			if !strings.Contains(text, "B = 3\n") {
+				t.Fatal("rendering omitted the numeric entry")
+			}
+		})
 	}
 }
 
@@ -1036,5 +1054,17 @@ func TestRenderAcceptsEncodedQuerySemicolon(t *testing.T) {
 	}
 	if !strings.Contains(string(got.Text), `"name" = "job;extra"`) {
 		t.Fatalf("rendering did not preserve the decoded value:\n%s", got.Text)
+	}
+}
+
+func TestRenderAppliesForwardingQueryLimit(t *testing.T) {
+	t.Setenv("GODEBUG", "urlmaxqueryparams=4")
+	if _, err := Render(renderInput("/containers/create", "name=job&&", "")); err != nil {
+		t.Fatalf("query within the forwarding limit refused: %v", err)
+	}
+	_, err := Render(renderInput("/containers/create", "name=job&&&", ""))
+	var re *RenderError
+	if !errors.As(err, &re) || re.Reason != ReasonInvalidQuery {
+		t.Fatalf("err = %v, want invalid query", err)
 	}
 }
