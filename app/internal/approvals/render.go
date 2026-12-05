@@ -329,6 +329,9 @@ func queryPairs(raw string) ([][2]string, error) {
 	if raw == "" {
 		return nil, nil
 	}
+	if strings.Contains(raw, ";") {
+		return nil, notRenderable(ReasonInvalidQuery, "the query has an unescaped semicolon")
+	}
 	var pairs [][2]string
 	for _, part := range strings.Split(raw, "&") {
 		if part == "" {
@@ -544,8 +547,8 @@ type leafWalk struct {
 // a libpod create (a map of name to value), and Env under
 // TaskTemplate.ContainerSpec or TaskTemplate.PluginSpec of a service spec (a
 // list). A key called env anywhere else, such as a network named env, is
-// ordinary data and is shown. At a map position every value must be a string;
-// a map holding anything else is rendered in full.
+// ordinary data and is shown. An environment map can contain strings and nulls
+// because Podman's string map decoder accepts both.
 func (w *leafWalk) envModeFor(key string, v any) envMode {
 	if !strings.EqualFold(key, "Env") || !w.atEnvParent() {
 		return envNone
@@ -558,7 +561,9 @@ func (w *leafWalk) envModeFor(key string, v any) envMode {
 			return envNone
 		}
 		for _, val := range t.vals {
-			if _, ok := val.(string); !ok {
+			switch val.(type) {
+			case string, nil:
+			default:
 				return envNone
 			}
 		}

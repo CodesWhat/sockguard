@@ -6,10 +6,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerfilters"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
 
@@ -41,8 +43,23 @@ func eventLabelFilterValues(t *testing.T, r *http.Request) []string {
 }
 
 type eventForTest struct {
-	ID     string            `json:"Id"`
-	Labels map[string]string `json:"Labels"`
+	ID     string
+	Labels map[string]string
+}
+
+// MarshalJSON renders the event the way both Podman event spellings emit a
+// container event: the Docker shape, with the labels as Actor.Attributes.
+func (e eventForTest) MarshalJSON() ([]byte, error) {
+	return json.Marshal(podmanContainerEventRecord(e.ID, e.Labels))
+}
+
+// podmanContainerEventRecord is one container event as Podman writes it.
+func podmanContainerEventRecord(id string, labels map[string]string) map[string]any {
+	return map[string]any{
+		"Type":   "container",
+		"Action": "start",
+		"Actor":  map[string]any{"ID": id, "Attributes": labels},
+	}
 }
 
 // eventSelectorMatches reports whether one "key" or "key=value" filter value
@@ -125,43 +142,51 @@ var twoSelectorEvents = []eventForTest{
 	{ID: "unrelated", Labels: map[string]string{"com.sockguard.visible": "false", "com.sockguard.client": "other"}},
 }
 
-// TestPodmanCompatEventsRefusesMultipleSelectors is the load-bearing test.
+// TestPodmanCompatEventsEnforcesEverySelector is the load-bearing test.
 //
-// Against a Podman upstream, the append-style injection every other list
-// endpoint uses turns a two-selector policy into an OR: the daemon streams
-// every event matching EITHER selector, so "theirs" — which the policy hides —
-// reaches the client. The endpoint is refused instead, and the refusal must
-// happen before the upstream is contacted at all.
-func TestPodmanCompatEventsRefusesMultipleSelectors(t *testing.T) {
+// Against a Podman upstream the daemon's `label` key is disjunctive, so the
+// first selector alone goes upstream and the stream check enforces the rest.
+// "theirs" satisfies only one selector and must not reach the client.
+func TestPodmanCompatEventsEnforcesEverySelector(t *testing.T) {
 	t.Parallel()
+	var gotLabels []string
 	forwarded := false
 	handler := middlewareWithDeps(podmanEventsTestLogger(), Options{
 		VisibleResourceLabels: []string{"com.sockguard.visible=true", "com.sockguard.client=watchtower"},
 		UpstreamFlavor:        upstreamflavor.Podman,
-	}, visibilityDeps{})(podmanEventsUpstream(t, twoSelectorEvents, &forwarded))
+	}, visibilityDeps{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotLabels = eventLabelFilterValues(t, r)
+		podmanEventsUpstream(t, twoSelectorEvents, &forwarded).ServeHTTP(w, r)
+	}))
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1.53/events", nil))
 
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusForbidden, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
-	if forwarded {
-		t.Fatal("the request reached the upstream; a refusal must not read another tenant's events")
+	if !forwarded {
+		t.Fatal("the request never reached the upstream")
 	}
-	for _, id := range []string{"mine", "theirs", "unrelated"} {
-		if strings.Contains(rec.Body.String(), `"Id":"`+id+`"`) {
-			t.Fatalf("body = %s, want no event data at all", rec.Body.String())
+	if len(gotLabels) != 1 || gotLabels[0] != "com.sockguard.visible=true" {
+		t.Fatalf("forwarded label filter = %v, want exactly selector 0", gotLabels)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"ID":"mine"`) {
+		t.Fatalf("body = %s, want the event carrying both selectors", body)
+	}
+	for _, id := range []string{"theirs", "unrelated"} {
+		if strings.Contains(body, `"ID":"`+id+`"`) {
+			t.Fatalf("body = %s, want %q withheld", body, id)
 		}
 	}
 }
 
 // TestPodmanCompatEventsWouldLeakUnderAppendInjection is the counterfactual
 // that gives the test above its meaning: it drives the SAME fixture through
-// the Docker code path (append) against the Podman upstream, which is exactly
-// what shipping without this fix does, and shows the hidden event arriving.
-// If a later change makes appending safe on Podman, this test fails and the
-// refusal can be reconsidered on evidence.
+// the Docker code path (append) against the Podman upstream and shows the
+// hidden event arriving, which is why the daemon's label key stays
+// single-valued on Podman.
 func TestPodmanCompatEventsWouldLeakUnderAppendInjection(t *testing.T) {
 	t.Parallel()
 	handler := middlewareWithDeps(podmanEventsTestLogger(), Options{
@@ -175,7 +200,7 @@ func TestPodmanCompatEventsWouldLeakUnderAppendInjection(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), `"Id":"theirs"`) {
+	if !strings.Contains(rec.Body.String(), `"ID":"theirs"`) {
 		t.Fatalf("body = %s, want the disjunctive leak this fix exists to close", rec.Body.String())
 	}
 }
@@ -200,11 +225,108 @@ func TestPodmanCompatEventsInjectsSingleSelector(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), `"Id":"visible"`) {
+	if !strings.Contains(rec.Body.String(), `"ID":"visible"`) {
 		t.Fatalf("body = %s, want the visible event present", rec.Body.String())
 	}
-	if strings.Contains(rec.Body.String(), `"Id":"hidden"`) {
+	if strings.Contains(rec.Body.String(), `"ID":"hidden"`) {
 		t.Fatalf("body = %s, want the hidden event absent", rec.Body.String())
+	}
+}
+
+// legacyPodmanEventsUpstream is Podman before v5.7.0 (Ubuntu 24.04 ships 4.9,
+// Debian 13 ships 5.4): libpod/events/filters.go skips a label filter value
+// without "=" (`if len(filterValueSplit) < 2 { continue }`), so a key-only
+// value never matches and an event stream scoped by one is permanently empty.
+// Values are otherwise disjunctive, like podmanEventsUpstream.
+func legacyPodmanEventsUpstream(t *testing.T, events []eventForTest, gotLabels *[]string) http.Handler {
+	t.Helper()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		values := eventLabelFilterValues(t, r)
+		if gotLabels != nil {
+			*gotLabels = values
+		}
+		w.Header().Set("Content-Type", "application/json")
+		enc := json.NewEncoder(w)
+		for _, event := range events {
+			matched := len(values) == 0
+			for _, value := range values {
+				if !strings.Contains(value, "=") {
+					continue
+				}
+				if eventSelectorMatches(event.Labels, value) {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				if err := enc.Encode(event); err != nil {
+					t.Fatalf("encode event: %v", err)
+				}
+			}
+		}
+	})
+}
+
+// TestPodmanEventsKeyOnlySelectorNeverSetsTheDaemonFilter proves a key-only
+// selector is not sent as the daemon's label value on a Podman that predates
+// key-only event label matching, so it cannot leave the stream empty. The
+// daemon value is the first selector that carries a value; with none, the
+// label key is dropped and the in-stream check alone enforces the policy.
+func TestPodmanEventsKeyOnlySelectorNeverSetsTheDaemonFilter(t *testing.T) {
+	t.Parallel()
+	events := []eventForTest{
+		{ID: "mine", Labels: map[string]string{"a": "1", "b": "2"}},
+		{ID: "key-only", Labels: map[string]string{"a": "1", "b": "3"}},
+		{ID: "unrelated", Labels: map[string]string{"c": "1"}},
+	}
+	cases := []struct {
+		name       string
+		labels     []string
+		wantFilter []string
+		wantIDs    []string
+	}{
+		{"key-only first, valued second", []string{"a", "b=2"}, []string{"b=2"}, []string{"mine"}},
+		{"valued first, key-only second", []string{"b=2", "a"}, []string{"b=2"}, []string{"mine"}},
+		{"only a key-only selector", []string{"a"}, nil, []string{"mine", "key-only"}},
+		{"several key-only selectors", []string{"a", "b"}, nil, []string{"mine", "key-only"}},
+	}
+	for _, tc := range cases {
+		for _, path := range []string{"/v1.53/events", "/v5.0.0/libpod/events"} {
+			t.Run(tc.name+path, func(t *testing.T) {
+				t.Parallel()
+				var gotLabels []string
+				handler := middlewareWithDeps(podmanEventsTestLogger(), Options{
+					VisibleResourceLabels: tc.labels,
+					UpstreamFlavor:        upstreamflavor.Podman,
+				}, visibilityDeps{})(legacyPodmanEventsUpstream(t, events, &gotLabels))
+
+				// A client-supplied label value must not survive either way.
+				req := httptest.NewRequest(http.MethodGet, path+`?filters={"label":["c=1"]}`, nil)
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+				}
+				if !slices.Equal(gotLabels, tc.wantFilter) {
+					t.Fatalf("forwarded label filter = %v, want %v", gotLabels, tc.wantFilter)
+				}
+				var gotIDs []string
+				for _, line := range strings.Split(strings.TrimSpace(rec.Body.String()), "\n") {
+					if line == "" {
+						continue
+					}
+					var ev struct{ Actor struct{ ID string } }
+					if err := json.Unmarshal([]byte(line), &ev); err != nil {
+						t.Fatalf("decode %q: %v", line, err)
+					}
+					gotIDs = append(gotIDs, ev.Actor.ID)
+				}
+				if !slices.Equal(gotIDs, tc.wantIDs) {
+					t.Fatalf("delivered events = %v, want %v", gotIDs, tc.wantIDs)
+				}
+			})
+		}
 	}
 }
 
@@ -234,10 +356,10 @@ func TestPodmanCompatEventsTreatsRepeatedEffectiveSelectorAsOne(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), `"Id":"visible"`) {
+	if !strings.Contains(rec.Body.String(), `"ID":"visible"`) {
 		t.Fatalf("body = %s, want the visible event present", rec.Body.String())
 	}
-	if strings.Contains(rec.Body.String(), `"Id":"hidden"`) {
+	if strings.Contains(rec.Body.String(), `"ID":"hidden"`) {
 		t.Fatalf("body = %s, want the hidden event absent", rec.Body.String())
 	}
 }
@@ -264,10 +386,10 @@ func TestPodmanCompatEventsReplacesClientSuppliedLabelFilter(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
-	if strings.Contains(rec.Body.String(), `"Id":"hidden"`) {
+	if strings.Contains(rec.Body.String(), `"ID":"hidden"`) {
 		t.Fatalf("body = %s, want the client-supplied label filter to have been replaced, not ORed", rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), `"Id":"visible"`) {
+	if !strings.Contains(rec.Body.String(), `"ID":"visible"`) {
 		t.Fatalf("body = %s, want the visible event present", rec.Body.String())
 	}
 }
@@ -294,7 +416,7 @@ func TestPodmanCompatEventsReplacesLegacyFilterEncoding(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
-	if strings.Contains(rec.Body.String(), `"Id":"hidden"`) {
+	if strings.Contains(rec.Body.String(), `"ID":"hidden"`) {
 		t.Fatalf("body = %s, want the legacy-encoded label filter replaced too", rec.Body.String())
 	}
 }
@@ -306,10 +428,12 @@ func TestPodmanCompatEventsReplacesLegacyFilterEncoding(t *testing.T) {
 func TestPodmanCompatEventsPreservesNonLabelFilters(t *testing.T) {
 	t.Parallel()
 	var gotFilters map[string][]string
+	var gotSince, gotUntil string
 	handler := middlewareWithDeps(podmanEventsTestLogger(), Options{
 		VisibleResourceLabels: []string{"com.sockguard.visible=true"},
 		UpstreamFlavor:        upstreamflavor.Podman,
 	}, visibilityDeps{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotSince, gotUntil = r.URL.Query().Get("since"), r.URL.Query().Get("until")
 		decoded, err := dockerfilters.Decode(r.URL.Query().Get("filters"))
 		if err != nil {
 			t.Fatalf("forwarded filters did not decode: %v", err)
@@ -319,10 +443,13 @@ func TestPodmanCompatEventsPreservesNonLabelFilters(t *testing.T) {
 	}))
 
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/v1.53/events?filters={"type":["container"],"label":["app=theirs"]}`, nil))
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/v1.53/events?since=1&until=2&filters={"type":["container"],"label":["app=theirs"]}`, nil))
 
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNoContent)
+	}
+	if gotSince != "1" || gotUntil != "2" {
+		t.Fatalf("forwarded since/until = %q/%q, want 1/2 unchanged", gotSince, gotUntil)
 	}
 	if len(gotFilters["type"]) != 1 || gotFilters["type"][0] != "container" {
 		t.Fatalf("forwarded type filter = %v, want the client's own value preserved", gotFilters["type"])
@@ -333,10 +460,8 @@ func TestPodmanCompatEventsPreservesNonLabelFilters(t *testing.T) {
 }
 
 // TestPodmanCompatEventsForwardsPatternsOnlyPolicy covers a policy with
-// pattern axes and no selectors. There is nothing to inject and nothing the
-// endpoint can express, so it forwards untouched — the same thing it does on
-// a Docker upstream. compileVisibilityPolicies already warns at startup that
-// such a policy leaves the event stream unrestricted.
+// pattern axes and no selectors. There is nothing to inject, so the `filters`
+// query is forwarded untouched and the axes are enforced on the stream.
 func TestPodmanCompatEventsForwardsPatternsOnlyPolicy(t *testing.T) {
 	t.Parallel()
 	forwarded := false
@@ -395,11 +520,11 @@ func TestDockerCompatEventsIsUnchangedByFlavorDetection(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
 			}
-			if !strings.Contains(rec.Body.String(), `"Id":"kept"`) {
+			if !strings.Contains(rec.Body.String(), `"ID":"kept"`) {
 				t.Fatalf("body = %s, want the client's own label filter still applied alongside the injected selectors", rec.Body.String())
 			}
 			for _, id := range []string{"mine", "theirs", "unrelated"} {
-				if strings.Contains(rec.Body.String(), `"Id":"`+id+`"`) {
+				if strings.Contains(rec.Body.String(), `"ID":"`+id+`"`) {
 					t.Fatalf("body = %s, want %q filtered out by the conjunction", rec.Body.String(), id)
 				}
 			}
@@ -495,7 +620,7 @@ func TestPodmanCompatEventsRejectsUndecodableFilters(t *testing.T) {
 }
 
 // TestEventLabelFilterKeyCoversBothSpellings pins the key setPodmanEventLabelFilter
-// writes and marks sole-valued, on both paths that reach it.
+// writes, on both paths that reach it.
 //
 // The function used to derive that key from compatEventsPath while also
 // serving /libpod/events, which was correct by coincidence: the only key
@@ -503,11 +628,7 @@ func TestPodmanCompatEventsRejectsUndecodableFilters(t *testing.T) {
 // list. The assertions below are the two things that coincidence was
 // standing in for. First, the key is the one Podman's event handler reads, on
 // both spellings. Second, it is the key ownership's own derivation produces
-// for those paths, because the sole-value marker recorded here is looked up
-// by that layer under its own key: if the two ever diverge, the ownership
-// layer stops seeing the marker and appends an owner value beside this
-// selector, which Podman ORs, widening the stream this whole path exists to
-// narrow.
+// for those paths, so both layers write the same filter.
 func TestEventLabelFilterKeyCoversBothSpellings(t *testing.T) {
 	t.Parallel()
 	selector := compiledSelector{key: "com.sockguard.visible", value: "true", hasValue: true}
@@ -520,7 +641,7 @@ func TestEventLabelFilterKeyCoversBothSpellings(t *testing.T) {
 			}
 
 			req := httptest.NewRequest(http.MethodGet, path+`?filters={"label":["app=theirs"]}`, nil)
-			forwarded, err := setPodmanEventLabelFilter(req, selector)
+			forwarded, err := setPodmanEventLabelFilter(req, []compiledSelector{selector})
 			if err != nil {
 				t.Fatalf("setPodmanEventLabelFilter() error = %v", err)
 			}
@@ -535,9 +656,54 @@ func TestEventLabelFilterKeyCoversBothSpellings(t *testing.T) {
 			if got := decoded[eventLabelFilterKey]; len(got) != 1 || got[0] != "com.sockguard.visible=true" {
 				t.Fatalf("filters[%q] = %v, want exactly the injected selector", eventLabelFilterKey, got)
 			}
-			if !dockerfilters.RequiresSoleValue(forwarded, eventLabelFilterKey) {
-				t.Fatalf("sole-value marker missing under %q, so owner isolation would append beside the selector", eventLabelFilterKey)
-			}
 		})
+	}
+}
+
+// TestPodmanEventsRefusesStampedKeySelector covers the one refusal left.
+// Podman writes its own value over a label named like one of these keys, so
+// the stream can only see the stamped value and a selector on it cannot be
+// verified. The refusal happens before the upstream is contacted and ignores
+// warn mode.
+func TestPodmanEventsRefusesStampedKeySelector(t *testing.T) {
+	t.Parallel()
+	spellings := []struct {
+		path string
+		code string
+	}{
+		{"/v1.53/events", reasonCodeVisibilityPodmanEvents},
+		{"/v5.0.0/libpod/events", reasonCodeVisibilityLibpodEvents},
+	}
+	for _, sp := range spellings {
+		for _, key := range []string{"image", "name", "podId", "containerExitCode", "oomKilled", "exitCode", "execID", "network", "error"} {
+			for _, secondOfTwo := range []bool{false, true} {
+				name := sp.path + "/" + key
+				labels := []string{key + "=x"}
+				if secondOfTwo {
+					name += "/second"
+					labels = []string{"com.sockguard.visible=true", key + "=x"}
+				}
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+					handler := middlewareWithDeps(podmanEventsTestLogger(), Options{
+						VisibleResourceLabels: labels,
+						UpstreamFlavor:        upstreamflavor.Podman,
+					}, visibilityDeps{})(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+						t.Fatal("a refused selector reached the upstream")
+					}))
+					req := httptest.NewRequest(http.MethodGet, sp.path, nil)
+					meta := &logging.RequestMeta{RolloutMode: "warn"}
+					req = req.WithContext(logging.WithMeta(req.Context(), meta))
+					rec := httptest.NewRecorder()
+					handler.ServeHTTP(rec, req)
+					if rec.Code != http.StatusForbidden {
+						t.Fatalf("status = %d, want 403; body: %s", rec.Code, rec.Body.String())
+					}
+					if meta.ReasonCode != sp.code {
+						t.Fatalf("reason code = %q, want %q", meta.ReasonCode, sp.code)
+					}
+				})
+			}
+		}
 	}
 }

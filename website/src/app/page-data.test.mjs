@@ -14,6 +14,7 @@ import {
 } from "./data/comparison-rows.ts";
 import { faqItems } from "./data/faq.ts";
 import { features } from "./data/features.ts";
+import { TERMINAL } from "./data/terminal.ts";
 
 test("website features live in extracted data modules", () => {
   assert.equal(features.length, 19);
@@ -365,6 +366,18 @@ test("CLI demo keeps release-specific provenance explicitly illustrative", () =>
     )[1],
     logTime: "<rfc3339>",
   });
+});
+
+test("recorded terminal preserves the audit capture's build metadata", () => {
+  assert.equal(TERMINAL.version, "2.4.2");
+  assert.equal(TERMINAL.commit, "f3a332f");
+  assert.equal(TERMINAL.date, "2026-11-01");
+
+  const audit = TERMINAL.scenes.find((scene) => scene.id === "audit");
+  const output = audit.events.filter((event) => event.k === "out").map((event) => event.s);
+  assert.ok(output.includes("  sockguard 2.4.2  (commit f3a332f, built 2026-11-01, go1.27.3)"));
+  const startup = output.find((line) => line.includes('"msg":"sockguard started"'));
+  assert.equal(JSON.parse(startup).version, TERMINAL.version);
 });
 
 test("faqItems data is valid", () => {
