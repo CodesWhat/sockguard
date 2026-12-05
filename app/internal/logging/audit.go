@@ -127,6 +127,7 @@ type auditEvent struct {
 	Decision        string `json:"decision"`
 	ReasonCode      string `json:"reason_code"`
 	Reason          string `json:"reason"`
+	ApprovalID      string `json:"approval_id,omitempty"`
 	MatchedRule     int    `json:"matched_rule"`
 	SelectedProfile string `json:"selected_profile"`
 	RolloutMode     string `json:"rollout_mode,omitempty"`
@@ -182,6 +183,15 @@ type auditEvent struct {
 	// Status is whatever the proxy had sent before the abort, or 0 when
 	// nothing had been sent.
 	ResponseInterrupted bool `json:"response_interrupted,omitempty"`
+	// Approval is set only on event_type "approval" records, which describe
+	// one step in the life of a held request. It never carries a leaf value
+	// of the request.
+	Approval *auditApprovalRecord `json:"approval,omitempty"`
+
+	// ack, when set, receives the outcome of writing this event: nil once the
+	// sink took the whole record. It is buffered so the writer never blocks on
+	// a caller that stopped waiting.
+	ack chan<- error
 }
 
 type auditOwnershipContext struct {
@@ -339,6 +349,7 @@ func AuditLogMiddleware(logger *AuditLogger, opts AuditOptions) func(http.Handle
 					Decision:              meta.Decision,
 					ReasonCode:            meta.ReasonCode,
 					Reason:                meta.Reason,
+					ApprovalID:            meta.ApprovalID,
 					MatchedRule:           meta.Rule,
 					SelectedProfile:       meta.Profile,
 					RolloutMode:           meta.RolloutMode,
@@ -370,23 +381,32 @@ func AuditLogMiddleware(logger *AuditLogger, opts AuditOptions) func(http.Handle
 }
 
 func (l *AuditLogger) log(event auditEvent) {
+	_ = l.enqueue(event)
+}
+
+// enqueue offers one event to the writer and reports whether it was accepted.
+// It never blocks: a saturated queue or a closed logger refuses the event and
+// counts a drop.
+func (l *AuditLogger) enqueue(event auditEvent) bool {
 	if l == nil {
-		return
+		return false
 	}
 	l.admissionMu.RLock()
 	defer l.admissionMu.RUnlock()
 	select {
 	case <-l.done:
 		l.recordDrop()
-		return
+		return false
 	default:
 	}
 	// Preserve request latency under audit-sink backpressure; a saturated queue
 	// drops the event rather than blocking the caller.
 	select {
 	case l.events <- event:
+		return true
 	default:
 		l.recordDrop()
+		return false
 	}
 }
 
@@ -439,7 +459,7 @@ func (l *AuditLogger) run() {
 	for {
 		select {
 		case event := <-l.events:
-			l.write(event)
+			l.writeAndAck(event)
 		case <-l.done:
 			l.drain()
 			return
@@ -452,13 +472,13 @@ func (l *AuditLogger) run() {
 // poison later ones (json.Encoder retains its first write error forever), and
 // a failure is counted and reported instead of discarded. Only the run/drain
 // goroutine calls this, so scratch needs no lock.
-func (l *AuditLogger) write(event auditEvent) {
+func (l *AuditLogger) write(event auditEvent) error {
 	l.scratch.Reset()
 	enc := json.NewEncoder(&l.scratch)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(event); err != nil {
 		l.recordLoss(fmt.Errorf("encode: %w", err))
-		return
+		return err
 	}
 	record := l.scratch.Bytes()
 	if l.partial {
@@ -470,12 +490,22 @@ func (l *AuditLogger) write(event auditEvent) {
 	}
 	if err == nil {
 		l.partial = false
-		return
+		return nil
 	}
 	if n > 0 && n < len(record) {
 		l.partial = true
 	}
 	l.recordLoss(err)
+	return err
+}
+
+// writeAndAck writes one event and reports the outcome to a caller waiting on
+// it.
+func (l *AuditLogger) writeAndAck(event auditEvent) {
+	err := l.write(event)
+	if event.ack != nil {
+		event.ack <- err
+	}
 }
 
 func (l *AuditLogger) recordLoss(err error) {
@@ -497,7 +527,7 @@ func (l *AuditLogger) drain() {
 	for {
 		select {
 		case event := <-l.events:
-			l.write(event)
+			l.writeAndAck(event)
 		default:
 			return
 		}

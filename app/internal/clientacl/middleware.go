@@ -722,6 +722,18 @@ func RequestProfile(r *http.Request) (string, bool) {
 // the server-observed remote host is the fallback. Source ports are never
 // part of the result.
 func RequestPrincipal(r *http.Request) (string, error) {
+	return requestPrincipal(r, true)
+}
+
+// RequestPrincipalWithoutPID is RequestPrincipal for state that has to survive
+// a client's next process: the Unix peer's pid is left out, because a CLI
+// retry is a new process. Operator approvals bind to it. Everything else about
+// the principal is the same, so it is exactly as strong as uid and gid are.
+func RequestPrincipalWithoutPID(r *http.Request) (string, error) {
+	return requestPrincipal(r, false)
+}
+
+func requestPrincipal(r *http.Request, withPID bool) (string, error) {
 	if r == nil {
 		return "", errors.New("client principal unavailable: nil request")
 	}
@@ -744,6 +756,9 @@ func RequestPrincipal(r *http.Request) (string, error) {
 	}
 	if identity.unixPeer != nil {
 		peer := identity.unixPeer
+		if !withPID {
+			return fmt.Sprintf("unix:uid=%d;gid=%d", peer.UID, peer.GID), nil
+		}
 		return fmt.Sprintf("unix:uid=%d;gid=%d;pid=%d", peer.UID, peer.GID, peer.PID), nil
 	}
 

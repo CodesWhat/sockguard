@@ -28,6 +28,16 @@ func IsStreamingRequest(w http.ResponseWriter, r *http.Request) bool {
 // known. A Podman upstream also streams the compat GET /containers/{id}/top
 // when stream is true, which a Docker daemon ignores.
 func IsStreamingRequestForFlavor(w http.ResponseWriter, r *http.Request, podmanUpstream bool) bool {
+	return isStreamingRequest(w, r, podmanUpstream, false)
+}
+
+// MayStreamForApproval excludes a hold if either supported query interpretation
+// can produce a stream. This wider check never changes concurrency accounting.
+func MayStreamForApproval(w http.ResponseWriter, r *http.Request, podmanUpstream bool) bool {
+	return isStreamingRequest(w, r, podmanUpstream, true)
+}
+
+func isStreamingRequest(w http.ResponseWriter, r *http.Request, podmanUpstream, forApproval bool) bool {
 	if r == nil {
 		return false
 	}
@@ -50,13 +60,21 @@ func IsStreamingRequestForFlavor(w http.ResponseWriter, r *http.Request, podmanU
 		case podmanUpstream && matchContainerAction(path, "top"):
 			return podmanCompatBoolValue(r, "stream")
 		case matchContainerAction(path, "logs"):
-			return dockerBoolValue(r, "follow")
+			docker := dockerBoolValue(r, "follow")
+			if podmanUpstream {
+				return podmanCompatStream(r, "follow", false, docker, forApproval)
+			}
+			return docker
 		case matchResourceAction(path, "services", "logs"), matchResourceAction(path, "tasks", "logs"):
 			return dockerBoolValue(r, "follow")
-		case nativeLibpod && path == "/containers/stats":
+		case nativeLibpod && (path == "/containers/stats" || (forApproval && matchContainerAction(path, "stats"))):
 			return podmanBoolValueOrDefault(r, "stream", true)
 		case matchContainerAction(path, "stats"):
-			return dockerBoolValueOrDefault(r, "stream", true)
+			docker := dockerBoolValueOrDefault(r, "stream", true)
+			if podmanUpstream {
+				return podmanCompatStream(r, "stream", true, docker, forApproval)
+			}
+			return docker
 		case strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/attach/ws"):
 			return true
 		}
@@ -64,4 +82,15 @@ func IsStreamingRequestForFlavor(w http.ResponseWriter, r *http.Request, podmanU
 		return matchContainerAction(path, "wait")
 	}
 	return false
+}
+
+// podmanCompatStream uses both Docker's first-value reading and Podman's
+// last-value reading across case variants. A possible stream cannot be held.
+// An ambiguous request keeps its ordinary concurrency slot for its whole life.
+func podmanCompatStream(r *http.Request, key string, def, docker, forApproval bool) bool {
+	possible, definite := podmanCompatBoolResults(r, key, def)
+	if forApproval {
+		return docker || possible
+	}
+	return docker && definite
 }

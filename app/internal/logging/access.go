@@ -52,10 +52,13 @@ type RequestMeta struct {
 	// to decide whether to actually block or pass through.
 	RolloutMode     string
 	ClientRequestID string
-	TraceID         string
-	TraceParentID   string
-	TraceSpanID     string
-	TraceFlags      string
+	// ApprovalID is the id of the operator approval a held request was asked
+	// under, set by the filter's hold flow. Empty for every other request.
+	ApprovalID    string
+	TraceID       string
+	TraceParentID string
+	TraceSpanID   string
+	TraceFlags    string
 	// ResourcePolicy carries #152's resource-limit-guard outcome for this
 	// request. nil for every request the guard passed through untouched (no
 	// applicable require_* flag) — that is the common case, so this stays a
@@ -482,6 +485,9 @@ func appendCorrelationAttrs(attrs []slog.Attr, r *http.Request, meta *RequestMet
 		}
 		if meta.Reason != "" {
 			attrs = append(attrs, slog.String("reason", SafeString(meta.Reason)))
+		}
+		if meta.ApprovalID != "" {
+			attrs = append(attrs, slog.String("approval_id", SafeString(meta.ApprovalID)))
 		}
 		if meta.TraceID != "" {
 			attrs = append(attrs, slog.String("trace_id", SafeString(meta.TraceID)))
