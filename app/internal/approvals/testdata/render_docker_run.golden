@@ -15,7 +15,7 @@ warning: ownership runs after approval and adds owner labels and may rewrite nam
 body: json, 429 bytes
 flags:
   - bind_mount: host "/srv/data" to "/data" mode "ro"
-  - volume_mount: host "cache" to "/cache" mode "rw"
+  - volume_mount: volume "cache" to "/cache" mode "rw"
   - published_ports: "8080/tcp" via "":"8080"
 leaves: 17 listed, 3 zero-valued
 --- leaves ---
