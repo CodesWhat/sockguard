@@ -113,6 +113,18 @@ func (c queryConstraint) matchesValues(values url.Values, action Action) bool {
 	return action != ActionDeny && exact
 }
 
+// occurrences counts the request parameters whose name equals the key under
+// case-insensitive comparison, the same set matchesValues weighs.
+func (c queryConstraint) occurrences(values url.Values) int {
+	n := 0
+	for name, vals := range values {
+		if strings.EqualFold(name, c.key) {
+			n += len(vals)
+		}
+	}
+	return n
+}
+
 // matchesValue treats "*" as a run of any characters, empty included, and
 // nothing else as special. Unlike a path glob it has no notion of "/", so
 // matchGlobSegment's byte-wise walker is exactly the dialect.

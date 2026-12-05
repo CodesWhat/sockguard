@@ -19,6 +19,7 @@ import (
 	dswarm "github.com/docker/docker/api/types/swarm"
 	dsystem "github.com/docker/docker/api/types/system"
 	dvolume "github.com/docker/docker/api/types/volume"
+	mcommon "github.com/moby/moby/api/types/common"
 	mcontainer "github.com/moby/moby/api/types/container"
 	mimage "github.com/moby/moby/api/types/image"
 	mnetwork "github.com/moby/moby/api/types/network"
@@ -406,4 +407,22 @@ func (labelledDaemon) RoundTrip(req *http.Request) (*http.Response, error) {
 		Body:       io.NopCloser(strings.NewReader(body)),
 		Request:    req,
 	}, nil
+}
+
+// A request held for operator approval comes back as a 403 whose body is the
+// daemon's {"message": ...} error plus reason and approval fields. docker CLI
+// and docker-py print "message" and ignore the rest; this pins that both
+// libraries' error types keep the message and tolerate the extras, so a client
+// that waits out the hold window still reports a readable error.
+func TestHoldDenyBodyDecodesAsDockerError(t *testing.T) {
+	body := []byte(`{"message":"sockguard: held for operator approval (hold 0a1b2c3d4e5f60718293a4b5c6d7e8f9).","reason":"approval_pending","approval":{"id":"0a1b2c3d4e5f60718293a4b5c6d7e8f9","state":"pending","expires":"2026-12-01T10:00:00Z"}}`)
+
+	var moby mcommon.ErrorResponse
+	if err := json.Unmarshal(body, &moby); err != nil || !strings.Contains(moby.Message, "held for operator approval") {
+		t.Fatalf("moby/api ErrorResponse = %+v, %v", moby, err)
+	}
+	var docker dtypes.ErrorResponse
+	if err := json.Unmarshal(body, &docker); err != nil || !strings.Contains(docker.Message, "held for operator approval") {
+		t.Fatalf("docker ErrorResponse = %+v, %v", docker, err)
+	}
 }

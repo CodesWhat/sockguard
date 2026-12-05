@@ -33,6 +33,11 @@ func warnAssignedProfilesWithoutLimits(cfg *config.Config, limitedProfiles map[s
 			assigned[a.Profile] = struct{}{}
 		}
 	}
+	for _, a := range cfg.Clients.HeaderCredentialProfiles {
+		if a.Profile != "" {
+			assigned[a.Profile] = struct{}{}
+		}
+	}
 	for name := range assigned {
 		if _, ok := limitedProfiles[name]; ok {
 			continue
