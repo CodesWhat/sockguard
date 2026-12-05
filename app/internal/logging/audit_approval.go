@@ -11,13 +11,15 @@ const ApprovalAuditType = "approval"
 
 // Approval audit steps. Each one is a single record.
 const (
-	ApprovalStepRequested = "requested"
-	ApprovalStepViewed    = "viewed"
-	ApprovalStepApproved  = "approved"
-	ApprovalStepDenied    = "denied"
-	ApprovalStepExpired   = "expired"
-	ApprovalStepCanceled  = "canceled"
-	ApprovalStepConsumed  = "consumed"
+	ApprovalStepRequested        = "requested"
+	ApprovalStepViewed           = "viewed"
+	ApprovalStepApproveAttempted = "approve_attempted"
+	ApprovalStepApproveFailed    = "approve_failed"
+	ApprovalStepApproved         = "approved"
+	ApprovalStepDenied           = "denied"
+	ApprovalStepExpired          = "expired"
+	ApprovalStepCanceled         = "canceled"
+	ApprovalStepConsumed         = "consumed"
 )
 
 // ApprovalReasonStaleDigest is the reason of a cancellation caused by an
@@ -26,8 +28,8 @@ const (
 const ApprovalReasonStaleDigest = "stale_digest"
 
 // ErrApprovalAuditNotWritten is returned by RecordApprovalAcked when the
-// record did not reach the sink: the queue was full, the logger had closed,
-// the write failed or the wait ended first.
+// caller lacks an acknowledgment. A queued write can still finish after
+// the wait ends.
 var ErrApprovalAuditNotWritten = errors.New("approval audit record was not written")
 
 // ApprovalApprover is who decided or viewed an approval, taken from the
@@ -66,7 +68,8 @@ type ApprovalAudit struct {
 	OriginRequestID string
 	RequestID       string
 	Flags           []string
-	// Approver, Note and Remember are set on viewed, approved and denied.
+	// Approver, Note and Remember are set on decision records. Viewed
+	// records can also carry Approver.
 	Approver *ApprovalApprover
 	Note     string
 	Remember bool

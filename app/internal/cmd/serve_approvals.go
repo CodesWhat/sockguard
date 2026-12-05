@@ -55,10 +55,9 @@ func newApprovalRegistry(cfg *config.Config, logger *slog.Logger, reg *metrics.R
 // ids and profile names only: never a request, a rendering or a principal in
 // the application log.
 //
-// Approved and denied are not written here. The admin endpoint that decides an
-// ask writes them from the registry's pre-commit hook, because the approver's
-// identity is only known there and an approval must not commit without its
-// audit record.
+// The admin endpoint writes decision records because it knows the approver's
+// identity. It waits for acknowledgment of the attempt before committing an
+// approval and records the result after the registry returns.
 func approvalObserver(logger *slog.Logger, reg *metrics.Registry, auditor *approvalAuditor) func(approvals.Event) {
 	return func(ev approvals.Event) {
 		logger.Info("approval event",

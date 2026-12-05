@@ -175,14 +175,14 @@ never shown. Commands are shown in full.
 
 ## Audit trail
 
-With `log.audit.enabled`, every step writes one audit event with
-`event_type: "approval"`: `requested`, `viewed`, `approved`, `denied`,
-`expired`, `canceled` and `consumed`. Only an approval fails closed on the
-audit log: it is made once the audit writer has written its record, so a full
-queue, a failed write or a sink that takes more than five seconds means `503`
-and the ask stays pending. Every other step is best effort and can drop under
-backpressure. Starting with approvals on and the audit log off logs a warning. See
-[Audit records](/admin#audit-records) for the fields.
+With `log.audit.enabled`, the audit writer must acknowledge `approve_attempted`
+before Sockguard commits an approval. If the acknowledgment fails or takes
+longer than five seconds, the admin API returns `503`. A late attempt can still
+appear in the log. `approved` records a committed decision, and `approve_failed`
+records an attempt that did not commit. Outcome and lifecycle records are best
+effort under backpressure. Sockguard logs a startup warning if approvals are
+enabled without an audit log. See [Audit records](/admin#audit-records) for the
+event fields.
 
 The access log gains `approval_id`, and these metrics are added:
 `sockguard_approval_requests_total`, `sockguard_approvals_pending`,

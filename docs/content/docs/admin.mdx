@@ -369,7 +369,7 @@ most 256 bytes of printable text. `remember` is accepted and has no effect yet.
 | `409` | The ask is already decided, expired or canceled. |
 | `415` | The `Content-Type` isn't `application/json`. |
 | `422` | `seen` is missing or doesn't match. |
-| `503` | The audit log didn't write the approval record within five seconds, so nothing was approved. The ask is still pending. |
+| `503` | The audit writer didn't acknowledge the approval attempt within five seconds, so the endpoint didn't commit an approval. |
 
 The approver is identified from the connection and never from anything the client
 sends. On a unix socket that is the kernel-reported uid, gid and pid of the peer.
@@ -381,9 +381,9 @@ so a web page can't drive these routes. The routes send no CORS headers.
 
 ### Audit records
 
-Each step in the life of an ask writes one audit event with
-`event_type: "approval"`. The `approval.step` is one of `requested`, `viewed`,
-`approved`, `denied`, `expired`, `canceled` or `consumed`. The record carries the
+Approval audit events use `event_type: "approval"`. The `approval.step` is one
+of `requested`, `viewed`, `approve_attempted`, `approve_failed`, `approved`,
+`denied`, `expired`, `canceled` or `consumed`. The record carries the
 approval id, the request fingerprint, the `render_sha256`, the policy version of the chain that
 held the request (not the one active when the step happened), the profile, listener, method, normalized path, matched rule, client principal,
 the request id of the held request, and the risk flags. A decision also carries
@@ -393,11 +393,12 @@ about to be forwarded no longer matched what the operator approved. It never
 carries a body value. The decision request itself is also an ordinary `http_request` event
 with the approver's peer credentials.
 
-With `log.audit.enabled`, an approval is only made once the audit writer has
-handed its record to the sink. When the queue is full or closed, the write fails,
-or the writer takes longer than five seconds, `POST` answers `503` and the ask
-stays pending. Denials, expiries and consumption are best effort and can drop
-under backpressure. Every step
-is also written to the application log. Starting with `approvals.enabled` and no
-audit log logs a warning, because an approval can then be granted with no audit
-record.
+With `log.audit.enabled`, the audit writer must acknowledge `approve_attempted`
+before the approval can commit. `approved` records the committed decision.
+`approve_failed` records a failed attempt with reason `audit_unavailable` or
+`decision_not_committed`. The attempt and its outcome carry the same decision
+request ID. A queued attempt can reach the sink after `POST` returns `503`.
+The outcome records and the other lifecycle events are best effort under
+backpressure. The application log also reports committed decisions and audit
+write failures. Sockguard logs a startup warning when approvals are enabled
+without an audit log.
