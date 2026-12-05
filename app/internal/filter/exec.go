@@ -301,7 +301,7 @@ func (p execPolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPath
 			return reason, err
 		}
 		if target.ContainerID != "" {
-			pinExecTarget(r, target.ContainerID)
+			pinExecTarget(r, prefix, target.ContainerID)
 		}
 		return p.inspectCreate(logger, r)
 	case isExecStartPath(normalizedPath) || isLibpodExecStartPath(normalizedPath):

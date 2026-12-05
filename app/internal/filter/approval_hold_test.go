@@ -1049,6 +1049,48 @@ func TestApprovalHoldExecBindsThePinnedContainerID(t *testing.T) {
 	}
 }
 
+func TestApprovalHoldExecPinsFullContainerNameAndPreservesRoute(t *testing.T) {
+	const version = "/v1.45"
+	for _, tc := range []struct {
+		label, prefix, name, rule string
+	}{
+		{"Docker slash-bearing name", "/containers/", "team/web", "/containers/**/exec"},
+		{"Podman native route", "/libpod/containers/", "web", "/libpod/containers/*/exec"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			h := newExecPinHarness(t, holdHarnessConfig{rules: []*CompiledRule{
+				mustCompileRule(t, Rule{Methods: []string{"POST"}, Pattern: tc.rule, Action: ActionDeny, Hold: true}),
+			}})
+			request := func() *http.Request {
+				r := holdExecRequest(tc.name)
+				r.URL.Path = version + tc.prefix + tc.name + "/exec"
+				r.RequestURI = r.URL.RequestURI()
+				return r
+			}
+			first := h.do(request())
+			if first.reason() != reasonCodeApprovalPending {
+				t.Fatalf("ask = %d, %s; want approval pending", first.status(), first.reason())
+			}
+			want := version + tc.prefix + strings.Repeat("a", 64) + "/exec"
+			asked, err := h.reg.Get(first.approvalID())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(asked.Render), NormalizePath(want)) {
+				t.Fatalf("render did not show pinned path %q: %s", NormalizePath(want), asked.Render)
+			}
+			h.decide(asked.ID, true)
+			if retry := h.do(request()); retry.status() != http.StatusOK {
+				t.Fatalf("approved retry = %d, %s; want 200", retry.status(), retry.reason())
+			}
+			got := h.forwardedRequests()
+			if len(got) != 1 || got[0].Path != want {
+				t.Fatalf("forwarded = %+v, want exactly one at %q", got, want)
+			}
+		})
+	}
+}
+
 func TestApprovalHoldHoldScopeMustReadCleanly(t *testing.T) {
 	rules := []*CompiledRule{
 		mustCompileRule(t, Rule{Methods: []string{"POST"}, Pattern: "/containers/create", Action: ActionDeny, Hold: true, Index: 0,
