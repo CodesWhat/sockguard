@@ -51,21 +51,26 @@ func TestConcurrentAskDecideConsume(t *testing.T) {
 					t.Errorf("Insert(%s) disposition = %v", body, disp)
 				}
 
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				decided := make(chan struct{})
+				var waited Entry
+				var waitErr error
 				go func() {
 					defer close(decided)
-					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-					defer cancel()
-					if got, err := r.Wait(ctx, e.ID); err != nil || got.State != StateApproved {
-						t.Errorf("Wait(%s) = %+v, %v", body, got, err)
-					}
+					waited, waitErr = r.Wait(ctx, e.ID)
 				}()
 
 				if _, err := r.Decide(e.ID, Decision{Approve: true, Seen: e.RenderSHA256, Approver: "t"}); err != nil {
+					cancel()
+					<-decided
 					t.Errorf("Decide(%s) error = %v", body, err)
 					return
 				}
 				<-decided
+				cancel()
+				if waitErr != nil || waited.State != StateApproved {
+					t.Errorf("Wait(%s) = %+v, %v", body, waited, waitErr)
+				}
 
 				// Two racing consumers: exactly one wins.
 				var claimed atomic.Int64
