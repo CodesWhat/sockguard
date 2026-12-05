@@ -613,6 +613,9 @@ type serveHandlerBuild struct {
 	// already published. A reload passes the generation it is about to
 	// publish, because it builds before it publishes.
 	PolicyVersion int64
+	// KeepHeaderCredentialAdmission keeps the credential gate after a reload
+	// removes the last assignment from an optional listener.
+	KeepHeaderCredentialAdmission bool
 }
 
 // approvalPolicyVersion is the generation an approval ask made by this chain is
@@ -1151,7 +1154,7 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	// clientacl.RequestProfile to already be resolved.
 	layers = append(layers, namedServeHandlerLayer("withListenerAdmission", withListenerAdmission(cfg)))
 	layers = append(layers,
-		namedServeHandlerLayer("withClientACL", withClientACLIdentity(cfg, resolver, logger, runtime)),
+		namedServeHandlerLayer("withClientACL", withClientACLIdentity(cfg, resolver, logger, runtime, b.KeepHeaderCredentialAdmission)),
 		namedServeHandlerLayer("withUpstreamAffinity", withUpstreamAffinity(resolver)),
 	)
 	// withRequestTargetGuard executes before endpoint selection and client ACL
@@ -1760,9 +1763,10 @@ func withClientACLStage(cfg *config.Config, res *upstream.Resolver, logger *slog
 // process-scoped pieces from the runtime: the header credential failure limiter,
 // so its budget outlives a reload, and the metrics registry that counts
 // authentications.
-func withClientACLIdentity(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, runtime *serveRuntime) func(http.Handler) http.Handler {
+func withClientACLIdentity(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, runtime *serveRuntime, keepHeaderCredentialAdmission bool) func(http.Handler) http.Handler {
 	opts := serveClientACLOptions(cfg)
 	opts.Stage = clientacl.StageIdentity
+	opts.HeaderCredentials.RejectWhenEmpty = keepHeaderCredentialAdmission
 	if runtime != nil {
 		opts.HeaderCredentials.Limiter = runtime.credentialLimiter
 		if registry := runtime.metrics; registry != nil {

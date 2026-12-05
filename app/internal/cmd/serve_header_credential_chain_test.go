@@ -152,6 +152,11 @@ func TestServeChainRequiredHeaderCredentialsGateEveryRoute(t *testing.T) {
 			t.Errorf("%s with a valid credential: status = 401", path)
 		}
 	}
+	for _, wire := range []string{"", cred.Wire()} {
+		if rec := serveCredentialRequest(h, "default", http.MethodOptions, "*", "", wire); rec.Code != http.StatusBadRequest {
+			t.Errorf("OPTIONS * on required listener: status = %d, want 400 from request-target guard", rec.Code)
+		}
+	}
 }
 
 // TestServeChainListenerAllowedProfilesRunAfterCredentialSelection proves a
@@ -285,6 +290,29 @@ func TestReloadSwapsHeaderCredentials(t *testing.T) {
 	}
 	if got := status(credNew.Wire()); got != http.StatusForbidden {
 		t.Fatalf("added credential status = %d, want 403 from policy", got)
+	}
+
+	// Optional listeners continue to reject presented credentials after the last
+	// assignment is removed. Requests without a credential still use policy.
+	optionalEmpty := base
+	f.loadCfg = &optionalEmpty
+	f.coordinator.reload()
+	if got, _ := f.reloadCount("ok"); got != 3 {
+		t.Fatalf("third reload ok count = %d, want 3; log: %s", got, f.logBuf)
+	}
+	if got := status(credNew.Wire()); got != http.StatusUnauthorized {
+		t.Fatalf("credential status after clearing assignments = %d, want 401", got)
+	}
+	if got := status(""); got != http.StatusForbidden {
+		t.Fatalf("no credential after clearing assignments: status = %d, want 403 from policy", got)
+	}
+	f.loadCfg = &optionalEmpty
+	f.coordinator.reload()
+	if got, _ := f.reloadCount("ok"); got != 4 {
+		t.Fatalf("fourth reload ok count = %d, want 4; log: %s", got, f.logBuf)
+	}
+	if got := status(credNew.Wire()); got != http.StatusUnauthorized {
+		t.Fatalf("credential status after another empty reload = %d, want 401", got)
 	}
 
 	// A reload that empties the set while the listener is required is refused.
