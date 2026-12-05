@@ -4,10 +4,15 @@ repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 
 project="sg-jenkins-$(openssl rand -hex 6)"
 controller="test/$project"
-sockguard=ghcr.io/codeswhat/sockguard:3.0.0
+sockguard="${SOCKGUARD_IMAGE:-ghcr.io/codeswhat/sockguard:3.0.0}"
 agent=docker.io/jenkins/inbound-agent:3396.ve02b_5cde31b_2-5-jdk21
 probe=curlimages/curl:8.23.0
 alpine=alpine:3.24
+
+if [[ ! $sockguard =~ ^ghcr\.io/codeswhat/sockguard(:[[:alnum:]_.-]+(@sha256:[a-f0-9]{64})?|@sha256:[a-f0-9]{64})$ ]]; then
+  printf '%s\n' 'Set SOCKGUARD_IMAGE to a tagged or digest-pinned ghcr.io/codeswhat/sockguard image.' >&2
+  exit 2
+fi
 
 cleanup() {
   docker rm -fv "$project-controller" "$project-proxy" "$project-seed" >/dev/null 2>&1 || true

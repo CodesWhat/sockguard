@@ -2,6 +2,10 @@ name: "Quality: Jenkins Conformance"
 
 on:
   workflow_dispatch:
+    inputs:
+      sockguard_image:
+        description: "Published ghcr.io/codeswhat/sockguard image tag or digest. Defaults to 3.0.0."
+        type: string
   pull_request:
     paths:
       - ".github/workflows/quality-jenkins-conformance.yml"
@@ -33,6 +37,8 @@ jobs:
           persist-credentials: false
 
       - name: Run Jenkins through the inbound agent preset
+        env:
+          SOCKGUARD_IMAGE: ${{ inputs.sockguard_image }}
         run: |
           set -euo pipefail
           docker version
