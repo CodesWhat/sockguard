@@ -50,7 +50,7 @@ test("website features live in extracted data modules", () => {
 });
 
 test("website comparison rows live in extracted data modules", () => {
-  assert.equal(comparisonRows.length, 23);
+  assert.equal(comparisonRows.length, 24);
 
   const requestBodyRow = comparisonRows.find((row) => row.feature === "Request body inspection");
   assert.ok(requestBodyRow);
@@ -215,6 +215,22 @@ test("route pages and the compare matrix agree on Sockguard's column", () => {
   }
   assert.ok(checked > 20, `expected substantial overlap with the rows, checked ${checked}`);
   assert.equal(comparisonCell("Per-client policies", "sockguard"), "yes");
+});
+
+test("the YorvoGate page and matrix describe the same approval support", () => {
+  const feature = "Operator approval of held requests";
+  const row = comparisonRows.find((entry) => entry.feature === feature);
+  assert.ok(row);
+  assert.equal(comparisonCell(feature, "yorvogate"), "yes");
+  const source = readFileSync(
+    new URL("../lib/comparison-route-data/yorvogate.tsx", import.meta.url),
+    "utf8",
+  );
+  const cells = source
+    .split("\n")
+    .find((line) => line.startsWith(`${feature}|`))
+    ?.split("|");
+  assert.deepEqual(cells, [feature, row.yorvogate, row.sockguard, "tie"]);
 });
 
 test("the versions-checked line is the same on the site and in the README", () => {

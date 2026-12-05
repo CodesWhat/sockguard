@@ -204,9 +204,69 @@ func (d *serveDeps) createAdminListenerImpl(cfg *config.Config) (net.Listener, e
 		return nil, fmt.Errorf("admin listener not configured")
 	}
 	if listen.Socket != "" {
+		if cfg.Approvals.Enabled {
+			return d.createApprovalAdminSocket(listen)
+		}
 		return d.createSocketListener("admin.listen", listen.Socket, listen.SocketMode, listen.SocketUID, listen.SocketGID)
 	}
 	return d.createTCPListener(listen.Address, listen.TLS)
+}
+
+// createApprovalAdminSocket binds the admin socket an operator approves
+// through. Whoever can connect to it can decide a held request, so its access
+// control is the file's owner and mode. An abstract socket has neither, and a
+// socket that did not come up owned by this process or the configured owner
+// with no more access than the configured mode is closed and removed rather
+// than served.
+func (d *serveDeps) createApprovalAdminSocket(listen config.AdminListenConfig) (net.Listener, error) {
+	if strings.HasPrefix(listen.Socket, "@") || strings.ContainsRune(listen.Socket, 0) {
+		return nil, fmt.Errorf("admin.listen.socket %q is an abstract unix socket: it has no owner or mode, so with approvals enabled any local process could decide a held request", listen.Socket)
+	}
+	fileMode, err := socketListenFileMode("admin.listen", listen.SocketMode, listen.SocketGID)
+	if err != nil {
+		return nil, err
+	}
+	ln, err := d.createSocketListener("admin.listen", listen.Socket, listen.SocketMode, listen.SocketUID, listen.SocketGID)
+	if err != nil {
+		return nil, err
+	}
+	info, statErr := d.lstatPath(listen.Socket)
+	if verr := verifyApprovalAdminSocket(listen.Socket, info, statErr, fileMode, listen.SocketUID, listen.SocketGID); verr != nil {
+		_ = ln.Close()
+		_ = removeSocketIfOwned(d, listen.Socket, socketIdentityFromFileInfo(info))
+		return nil, verr
+	}
+	return ln, nil
+}
+
+// verifyApprovalAdminSocket checks the bound admin socket after the fact: it
+// must be a socket, owned by the configured uid or else this process, carry no
+// permission bit beyond the configured mode, and have no access for others.
+func verifyApprovalAdminSocket(path string, info os.FileInfo, statErr error, want os.FileMode, uid, gid *int) error {
+	if statErr != nil {
+		return fmt.Errorf("admin.listen.socket %q: cannot verify the bound socket: %w", path, statErr)
+	}
+	if info == nil || info.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("admin.listen.socket %q is not a unix socket after bind", path)
+	}
+	if perm := info.Mode().Perm(); perm&^want != 0 || perm&0o007 != 0 {
+		return fmt.Errorf("admin.listen.socket %q has mode %04o after bind, wider than the configured %04o", path, perm, want)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("admin.listen.socket %q: cannot read its owner after bind", path)
+	}
+	wantUID := os.Geteuid()
+	if uid != nil {
+		wantUID = *uid
+	}
+	if int(st.Uid) != wantUID {
+		return fmt.Errorf("admin.listen.socket %q is owned by uid %d after bind, want %d", path, st.Uid, wantUID)
+	}
+	if gid != nil && int(st.Gid) != *gid {
+		return fmt.Errorf("admin.listen.socket %q is owned by gid %d after bind, want %d", path, st.Gid, *gid)
+	}
+	return nil
 }
 
 // createNamedListenerImpl binds one explicit listeners[*] entry (#149). It is

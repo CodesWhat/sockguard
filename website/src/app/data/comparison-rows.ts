@@ -191,8 +191,18 @@ export const comparisonRows: ComparisonRow[] = [
     wollomatic: "No",
     elevenNotes: "No",
     cetusguard: "No",
-    yorvogate: "No (none documented at v0.4.0)",
+    yorvogate: "No (none documented at v0.5.0)",
     sockguard: "Yes (per-profile shadow + would_deny audit)",
+  },
+  {
+    feature: "Operator approval of held requests",
+    tecnativa: "No",
+    linuxserver: "No",
+    wollomatic: "No",
+    elevenNotes: "No",
+    cetusguard: "No",
+    yorvogate: "Yes (bounded scope policy, single-use approvals, Unix admin socket)",
+    sockguard: "Yes (next v3.2, opt-in: hold rules, digest-bound single-use approvals, CLI)",
   },
   {
     feature: "Signed policy bundles",
@@ -335,7 +345,7 @@ export const PROJECT_HEALTH: Record<
 // This is the one "versions checked" date the site shows. README.md carries
 // the same line for the same check; page-data.test.mjs fails if the two stop
 // agreeing, so bump this and the README together.
-export const COMPETITOR_VERSIONS_CHECKED_AT = "2026-12-02";
+export const COMPETITOR_VERSIONS_CHECKED_AT = "2026-12-04";
 
 export const COMPETITOR_VERSIONS: Record<Exclude<ComparisonTool, "sockguard">, string> = {
   tecnativa: "v0.6.0",
@@ -343,7 +353,7 @@ export const COMPETITOR_VERSIONS: Record<Exclude<ComparisonTool, "sockguard">, s
   wollomatic: "1.14.0",
   elevenNotes: "v2.2.0",
   cetusguard: "v1.2.0",
-  yorvogate: "v0.4.0",
+  yorvogate: "v0.5.0",
 };
 
 // The landing-page teaser: six rows, three rivals. `label` is the shorter

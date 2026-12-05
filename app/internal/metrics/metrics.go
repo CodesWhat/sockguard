@@ -73,6 +73,12 @@ type Registry struct {
 	// instead of importing it.
 	otlpStats atomic.Pointer[func() OTLPStats]
 
+	// approvalStats, when set, supplies the operator-approval gauges at scrape
+	// time; approvalRequests and approvalDecision are fed as holds resolve.
+	approvalStats    atomic.Pointer[func() ApprovalStats]
+	approvalRequests sync.Map // map[approvalLabels]*atomic.Uint64
+	approvalDecision approvalDecisionHistogram
+
 	// inflight tracks current per-profile in-flight request counts under a
 	// concurrency cap. SetInflight is called twice per admitted request on
 	// the rate-limit hot path; per-profile *atomic.Int64 keeps it lock-free.
@@ -663,6 +669,7 @@ func (r *Registry) writePrometheus(w http.ResponseWriter) {
 		fmt.Fprintf(w, "sockguard_otlp_export_requests_total{result=\"success\"} %d\n", st.RequestsSuccess)
 	}
 
+	r.writeApprovalMetrics(w)
 	r.writeClientCredentialMetrics(w)
 
 	if policyVersionKnown {
