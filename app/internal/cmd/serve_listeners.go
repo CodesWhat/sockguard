@@ -479,7 +479,7 @@ func bindMainListeners(cfg *config.Config, deps *serveDeps, handler http.Handler
 			Role:    inbound.RoleMain,
 			Network: networkFor(entry.ListenConfig),
 		}
-		server := newHTTPServerForIdentity(handler, identity)
+		server := newMainListenerServer(handler, identity, entry.ListenConfig)
 		member := &listenerMember{
 			identity:   identity,
 			listener:   ln,
@@ -629,5 +629,18 @@ func bannerListenerLines(members []*listenerMember, effective []config.ListenerC
 func newHTTPServerForIdentity(handler http.Handler, identity inbound.Identity) *http.Server {
 	srv := newHTTPServer(handler)
 	srv.ConnContext = inbound.ConnContext(identity, clientacl.ConnContext)
+	return srv
+}
+
+// newMainListenerServer is newHTTPServerForIdentity plus the settings that
+// depend on the listener's configuration. A listener that requires header
+// credentials must not let net/http answer OPTIONS * itself: that default 200
+// comes from the server before any handler runs, so it would reach an
+// unauthenticated client without passing the authentication layer. With the
+// general OPTIONS handler off the request reaches the chain like any other and
+// is refused there.
+func newMainListenerServer(handler http.Handler, identity inbound.Identity, listen config.ListenConfig) *http.Server {
+	srv := newHTTPServerForIdentity(handler, identity)
+	srv.DisableGeneralOptionsHandler = listen.RequiresHeaderCredentials()
 	return srv
 }

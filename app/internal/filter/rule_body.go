@@ -147,6 +147,12 @@ func newRequestBody(r *http.Request) requestBody {
 	if err != nil {
 		return requestBody{unread: true}
 	}
+	return requestBodyFromBytes(body)
+}
+
+// requestBodyFromBytes decodes body the way newRequestBody does once it has
+// the bytes: anything the engines could read two ways is unread.
+func requestBodyFromBytes(body []byte) requestBody {
 	if RejectDuplicateCaseVariantJSONKeysStrict(body) != nil {
 		return requestBody{unread: true}
 	}

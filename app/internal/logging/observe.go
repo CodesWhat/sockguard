@@ -18,7 +18,10 @@ type RequestSummary struct {
 	ReasonCode     string
 	Rule           int
 	Profile        string
-	RolloutMode    string
+	// CredentialID is the id of the header credential that selected Profile,
+	// empty when none did. Public, never the secret.
+	CredentialID string
+	RolloutMode  string
 	// Listener is the operator-configured listener name, empty when the
 	// request carries no inbound identity.
 	Listener string
@@ -77,6 +80,7 @@ func ObserveRequestsMiddleware(observe func(RequestSummary)) func(http.Handler) 
 				ReasonCode:     meta.ReasonCode,
 				Rule:           meta.Rule,
 				Profile:        meta.Profile,
+				CredentialID:   meta.CredentialID,
 				RolloutMode:    meta.RolloutMode,
 				RequestID:      requestIDFromRequest(r),
 				TraceID:        meta.TraceID,

@@ -97,6 +97,32 @@ func Digest(credential string) [sha256.Size]byte {
 	return sha256.Sum256([]byte(credential))
 }
 
+// DigestPrefix is the optional prefix a configured digest may carry.
+const DigestPrefix = "sha256:"
+
+var errBadDigest = errors.New("digest must be 64 lowercase hex characters, with an optional sha256: prefix")
+
+// ParseDigest reads a digest from config: exactly 64 lowercase hex characters,
+// with an optional "sha256:" prefix. Uppercase is refused so one digest has one
+// spelling, which keeps the duplicate check honest. Errors carry no input.
+func ParseDigest(s string) ([sha256.Size]byte, error) {
+	var out [sha256.Size]byte
+	hexPart := strings.TrimPrefix(s, DigestPrefix)
+	if len(hexPart) != DigestHexLen {
+		return out, errBadDigest
+	}
+	for i := 0; i < len(hexPart); i++ {
+		c := hexPart[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return out, errBadDigest
+		}
+	}
+	if _, err := hex.Decode(out[:], []byte(hexPart)); err != nil {
+		return [sha256.Size]byte{}, errBadDigest
+	}
+	return out, nil
+}
+
 // ValidID reports whether id matches ^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$.
 // It is written out by hand so the check is allocation-free and the request
 // path carries no regexp.
