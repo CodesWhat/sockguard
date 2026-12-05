@@ -1582,10 +1582,9 @@ fields are mutable; `socket`, `endpoints`, `failover`, `flavor`, and
 
 ### Unrecognized keys
 
-A YAML key that maps to no configuration setting is ignored when the config
-loads (only the `mutations` block is strict), so a typo or a dead key would
-otherwise change nothing without saying so. Sockguard now reports each one as a
-dotted path, with list entries indexed, and the file it came from:
+The `mutations` and `approvals` blocks reject unknown YAML keys. For other
+unknown keys that the loader accepts, Sockguard records a warning with the
+dotted path, any list indexes, and the file the key came from:
 
 ```text
 level=WARN msg="ignoring unrecognized configuration key: it maps to no setting, so it has no effect" key=clients.profiles[1].response.redact_env file=/etc/sockguard/sockguard.yaml
