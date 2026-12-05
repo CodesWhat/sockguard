@@ -4,12 +4,17 @@ repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 
 project="sg-komodo-$(openssl rand -hex 6)"
 server=conformance
-sockguard=ghcr.io/codeswhat/sockguard:3.0.0
+sockguard="${SOCKGUARD_IMAGE:-ghcr.io/codeswhat/sockguard:3.0.0}"
 core=ghcr.io/moghtech/komodo-core:2.3.4
 periphery=ghcr.io/moghtech/komodo-periphery:2.3.4
 mongo=mongo:8.0
 probe=curlimages/curl:8.23.0
 alpine=alpine:3.24
+
+if [[ ! $sockguard =~ ^ghcr\.io/codeswhat/sockguard(:[[:alnum:]_.-]+(@sha256:[a-f0-9]{64})?|@sha256:[a-f0-9]{64})$ ]]; then
+  printf '%s\n' 'Set SOCKGUARD_IMAGE to a tagged or digest-pinned ghcr.io/codeswhat/sockguard image.' >&2
+  exit 2
+fi
 
 cleanup() {
   docker rm -fv "$project-marker" "$project-proxy" "$project-seed" "$project-core" "$project-periphery" "$project-mongo" >/dev/null 2>&1 || true
