@@ -217,6 +217,22 @@ test("route pages and the compare matrix agree on Sockguard's column", () => {
   assert.equal(comparisonCell("Per-client policies", "sockguard"), "yes");
 });
 
+test("the YorvoGate page and matrix describe the same approval support", () => {
+  const feature = "Operator approval of held requests";
+  const row = comparisonRows.find((entry) => entry.feature === feature);
+  assert.ok(row);
+  assert.equal(comparisonCell(feature, "yorvogate"), "yes");
+  const source = readFileSync(
+    new URL("../lib/comparison-route-data/yorvogate.tsx", import.meta.url),
+    "utf8",
+  );
+  const cells = source
+    .split("\n")
+    .find((line) => line.startsWith(`${feature}|`))
+    ?.split("|");
+  assert.deepEqual(cells, [feature, row.yorvogate, row.sockguard, "tie"]);
+});
+
 test("the versions-checked line is the same on the site and in the README", () => {
   // WEB-6: the site said 2026-09-05 while README.md said 2026-10-02. The site
   // constant is the one date the compare pages show, so the README line must
