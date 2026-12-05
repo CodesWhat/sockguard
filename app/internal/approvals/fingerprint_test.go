@@ -22,6 +22,21 @@ func TestFingerprintIsDeterministic(t *testing.T) {
 	}
 }
 
+func TestFingerprintOmitsConnectionNominatedHeaders(t *testing.T) {
+	r := newFingerprintRegistry(t)
+	b := baseBinding()
+	base := r.Fingerprint(b)
+	b.Header.Set("Close", "one")
+	b.Header.Set("Trailers", "two")
+	if got := r.Fingerprint(b); got == base {
+		t.Fatal("headers that reach the upstream must affect the fingerprint")
+	}
+	b.Header.Set("Connection", "close, trailers")
+	if got := r.Fingerprint(b); got != base {
+		t.Fatal("headers removed by Connection must not affect the fingerprint")
+	}
+}
+
 // Every bound field must move the fingerprint.
 func TestFingerprintChangesWithEveryBoundField(t *testing.T) {
 	r := newFingerprintRegistry(t)
