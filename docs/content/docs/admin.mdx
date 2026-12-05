@@ -6,8 +6,8 @@ description: Sockguard's optional admin endpoints — config validation, policy 
 Sockguard exposes opt-in admin endpoints: `POST /admin/validate` runs a
 parse/validate/compile dry-run against a candidate YAML body without touching
 the running policy, and `GET /admin/policy/version` returns a snapshot of the
-currently active policy. The next v3.1 release adds `POST /admin/policy/diff`
-for comparing a candidate with one active generation. Admin endpoints are
+currently active policy. Since v3.0.0, `POST /admin/policy/diff`
+compares a candidate with one active generation. Admin endpoints are
 disabled by default.
 
 ## Enabling the admin API
@@ -206,7 +206,7 @@ address if you set one, or the listener named by `admin.mount_on`.
 
 ## POST /admin/policy/diff
 
-Available in the next v3.1 release. Submit a complete candidate YAML file to
+Available since v3.0.0. Submit a complete candidate YAML file to
 compare its effective configuration with one published policy generation.
 This endpoint is read-only: it neither installs the candidate nor reloads the
 proxy, and a comparison never advances the generation counter.

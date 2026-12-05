@@ -26,71 +26,32 @@ const LibpodEventsPath = libpodPrefix + "events"
 // libpodEventsDenyReason is the operator-facing reason this middleware reports
 // when it refuses GET /libpod/events.
 //
-// The endpoint IS scopeable, unlike /libpod/system/df: Podman stamps a
-// container's labels onto its container events (libpod/events.go builds every
-// container event with Details.Attributes = c.Labels()), and the `label` event
-// filter matches against exactly that map. Injecting one selector therefore
-// isolates it correctly, and that is what happens for a single-selector
-// policy.
+// The endpoint is scopeable. Podman stamps a container's labels onto its
+// container events (libpod/events.go builds every container event with
+// Details.Attributes = c.Labels()), and the `label` event filter matches
+// against that map, but it evaluates several values under the one key
+// disjunctively. The daemon therefore carries exactly one selector and
+// events_stream.go checks every selector on each event.
 //
-// What cannot be expressed is a policy with MORE than one selector. Podman
-// evaluates event filters with libpod/events/filters.go's applyFilters, whose
-// own comment reads "Filters under the same key are disjunctive while each key
-// must match" — every `label=` value lands under the one "label" key, so two
-// selectors are ORed. Visibility selectors are ANDed by definition
-// (matchesSelectors requires every one of them), and there is no second filter
-// key to put the extra selector under: generateEventFilter accepts only
-// container, event/status, image, pod, volume, type and label, and errors on
-// anything else. So a two-selector policy injected as two values would return
-// every event matching EITHER selector — strictly more than the policy allows.
-//
-// Filtering the response instead is not available here the way it is for
-// /system/df. /libpod/events is a streamed NDJSON endpoint — internal/proxy's
-// isLongLivedUpstreamRequest already exempts it from the per-request upstream
-// deadline for exactly that reason — and this package's response-side
-// filtering buffers the whole body before rewriting it, which would convert a
-// long-lived event stream into a request that never returns.
-//
-// So the endpoint is refused. Reporting a subset would be the dishonest
-// alternative in the same way an emptied /libpod/system/df report was: a
-// client watching an event stream cannot tell a quiet host from a filter that
-// silently stopped applying.
+// The one refusal left is a selector on a key Podman overwrites in the event's
+// attributes (see podmanStampedEventAttributes): the stream can only read the
+// stamped value there. Reporting a subset would be the dishonest alternative,
+// as a client watching a stream cannot tell a quiet host from a filter that
+// stopped applying.
 const libpodEventsDenyReason = "libpod events denied: " +
-	"GET /libpod/events filters labels disjunctively, so a visibility policy with more than one " +
-	"visible_resource_labels selector cannot be enforced on it"
+	"GET /libpod/events writes its own image, name, podId, containerExitCode, oomKilled, exitCode, execID, network and error " +
+	"attributes over resource labels in the event, so a visible_resource_labels selector " +
+	"on one of those keys cannot be verified on the event stream"
 
 // handleLibpodVisibilityEventsRequest applies the visibility policy to
-// GET /libpod/events.
-//
-// The three branches are the three things the endpoint's filter semantics
-// allow:
-//
-//   - No selectors (a patterns-only policy): nothing to inject. The name, image
-//     and network axes are enforced on the stream itself, see events_stream.go,
-//     exactly as on a Docker upstream.
-//   - One selector: injected as the sole `label` filter value, and the stream
-//     filtered by any other axis.
-//   - Two or more: refused. See libpodEventsDenyReason.
+// GET /libpod/events. See servePodmanEvents for the behavior.
 //
 // Like denyLibpodSystemDataUsage, the refusal does not honor
-// RequestMeta.AllowsPassThrough. A warn-mode deployment forwarding the
-// unfiltered stream is the exact disclosure this closes, and a stream is not a
-// verdict an operator can measure the impact of after the fact.
+// RequestMeta.AllowsPassThrough. A warn-mode deployment forwarding an unverified
+// stream is the exact disclosure this closes, and a stream is not a verdict an
+// operator can measure the impact of after the fact.
 func handleLibpodVisibilityEventsRequest(logger *slog.Logger, next http.Handler, w http.ResponseWriter, r *http.Request, policy *compiledPolicy) {
-	switch len(policy.selectors) {
-	case 0:
-		serveFilteredEvents(logger, next, w, r, policy)
-	case 1:
-		forwarded, err := setPodmanEventLabelFilter(r, policy.selectors[0])
-		if err != nil {
-			logging.SetDeniedWithCode(w, r, filterErrorReasonCode(err), err.Error(), nil)
-			_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error()})
-			return
-		}
-		serveFilteredEvents(logger, next, w, forwarded, policy)
-	default:
-		denyLibpodEvents(w, r)
-	}
+	servePodmanEvents(logger, next, w, r, policy, denyLibpodEvents)
 }
 
 // denyLibpodEvents refuses GET /libpod/events with a 403 without contacting

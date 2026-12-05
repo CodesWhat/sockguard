@@ -124,7 +124,7 @@ func eventsUpstreamForTest(t *testing.T, items []labeledItemForTest) http.Handle
 		enc := json.NewEncoder(w)
 		for _, item := range items {
 			if disjunctiveLabelMatchForTest(item.Labels, values) {
-				if err := enc.Encode(item); err != nil {
+				if err := enc.Encode(podmanContainerEventRecord(item.ID, item.Labels)); err != nil {
 					t.Fatalf("encode event: %v", err)
 				}
 			}
@@ -594,76 +594,61 @@ func TestLibpodEventsExcludesAnotherTenantUnderPodmanFilterSemantics(t *testing.
 	}
 }
 
-// TestLibpodEventsRefusesMultiSelectorPolicy pins the branch that cannot be
-// expressed: two ANDed selectors have no second filter key to occupy, so they
-// would be ORed. The Docker-compat leg proves the same policy still works
-// there, i.e. that the refusal is specific to the shape and not a blanket
-// regression of multi-selector policies.
-func TestLibpodEventsRefusesMultiSelectorPolicy(t *testing.T) {
+// TestLibpodEventsEnforcesEverySelector pins the branch the daemon's filter
+// cannot express: two ANDed selectors would be ORed under one `label` key, so
+// the first goes upstream and the stream check enforces both. The Docker-compat
+// leg proves the same policy still reaches dockerd as two appended values.
+func TestLibpodEventsEnforcesEverySelector(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		name             string
-		path             string
-		wantStatus       int
-		wantUpstream     bool
-		wantLabelFilters []string
-	}{
-		{
-			name:             "compat events accept two selectors",
-			path:             "/events",
-			wantStatus:       http.StatusNoContent,
-			wantUpstream:     true,
-			wantLabelFilters: []string{"com.sockguard.visible=true", "com.sockguard.tier=web"},
-		},
-		{
-			name:         "libpod events refuse two selectors",
-			path:         "/libpod/events",
-			wantStatus:   http.StatusForbidden,
-			wantUpstream: false,
-		},
+	events := []labeledItemForTest{
+		{ID: "both", Labels: map[string]string{"com.sockguard.visible": "true", "com.sockguard.tier": "web"}},
+		{ID: "one", Labels: map[string]string{"com.sockguard.visible": "true", "com.sockguard.tier": "db"}},
+		{ID: "none", Labels: map[string]string{"com.sockguard.visible": "false"}},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			upstreamReached := false
-			var got []string
-			handler := middlewareWithDeps(testVisibilityLogger(), Options{
-				VisibleResourceLabels: []string{"com.sockguard.visible=true", "com.sockguard.tier=web"},
-			}, visibilityDeps{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				upstreamReached = true
-				got = labelFilterValuesForTest(t, r)
-				w.WriteHeader(http.StatusNoContent)
-			}))
+	handler := middlewareWithDeps(testVisibilityLogger(), Options{
+		VisibleResourceLabels: []string{"com.sockguard.visible=true", "com.sockguard.tier=web"},
+	}, visibilityDeps{})(eventsUpstreamForTest(t, events))
 
-			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.path, nil))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/libpod/events", nil))
 
-			if rec.Code != tt.wantStatus {
-				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tt.wantStatus, rec.Body.String())
-			}
-			if upstreamReached != tt.wantUpstream {
-				t.Fatalf("upstreamReached = %v, want %v", upstreamReached, tt.wantUpstream)
-			}
-			if !tt.wantUpstream {
-				if !strings.Contains(rec.Body.String(), "libpod events denied") {
-					t.Fatalf("body = %s, want the libpod events deny reason", rec.Body.String())
-				}
-				return
-			}
-			if strings.Join(got, ",") != strings.Join(tt.wantLabelFilters, ",") {
-				t.Fatalf("forwarded label filters = %v, want %v", got, tt.wantLabelFilters)
-			}
-		})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"ID":"both"`) {
+		t.Fatalf("stream = %s, want the event carrying both selectors", body)
+	}
+	for _, id := range []string{"one", "none"} {
+		if strings.Contains(body, `"ID":"`+id+`"`) {
+			t.Fatalf("stream = %s, want %q withheld", body, id)
+		}
+	}
+
+	var got []string
+	compat := middlewareWithDeps(testVisibilityLogger(), Options{
+		VisibleResourceLabels: []string{"com.sockguard.visible=true", "com.sockguard.tier=web"},
+	}, visibilityDeps{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = labelFilterValuesForTest(t, r)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	crec := httptest.NewRecorder()
+	compat.ServeHTTP(crec, httptest.NewRequest(http.MethodGet, "/events", nil))
+	if crec.Code != http.StatusNoContent {
+		t.Fatalf("compat status = %d, want %d", crec.Code, http.StatusNoContent)
+	}
+	if strings.Join(got, ",") != "com.sockguard.visible=true,com.sockguard.tier=web" {
+		t.Fatalf("compat forwarded label filters = %v, want both selectors", got)
 	}
 }
 
 // TestLibpodEventsRefusalIgnoresRolloutMode pins the refusal as unconditional,
-// matching denyLibpodSystemDataUsage: a warn-mode deployment forwarding the
-// whole host's event stream is the disclosure this closes.
+// matching denyLibpodSystemDataUsage: a warn-mode deployment forwarding an
+// unverifiable event stream is the disclosure this closes.
 func TestLibpodEventsRefusalIgnoresRolloutMode(t *testing.T) {
 	t.Parallel()
 	handler := middlewareWithDeps(testVisibilityLogger(), Options{
-		VisibleResourceLabels: []string{"com.sockguard.visible=true", "com.sockguard.tier=web"},
+		VisibleResourceLabels: []string{"name=web"},
 	}, visibilityDeps{})(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Fatal("warn mode reached the upstream event stream")
 	}))
@@ -941,7 +926,7 @@ func TestLibpodListRoutesAreNotSingleResourceIdentifiers(t *testing.T) {
 func TestLibpodEventsIsDeliberatelyAbsentFromTheLabelFilterSet(t *testing.T) {
 	t.Parallel()
 	if needsLibpodVisibilityLabelFilter(LibpodEventsPath) {
-		t.Fatalf("needsLibpodVisibilityLabelFilter(%q) = true; the append-style injection cannot express a multi-selector policy on Podman's disjunctive event filter — it is refused in libpod_events.go instead", LibpodEventsPath)
+		t.Fatalf("needsLibpodVisibilityLabelFilter(%q) = true; the append-style injection cannot express a multi-selector policy on Podman's disjunctive event filter — it is served by servePodmanEvents in podman_events.go instead", LibpodEventsPath)
 	}
 	if needsVisibilityLabelFilter(LibpodEventsPath) {
 		t.Fatalf("needsVisibilityLabelFilter(%q) = true, want false", LibpodEventsPath)
@@ -961,7 +946,7 @@ func TestLibpodEventsIsDeliberatelyAbsentFromTheLabelFilterSet(t *testing.T) {
 func TestLibpodEventsRefusalCarriesItsReasonCode(t *testing.T) {
 	t.Parallel()
 	handler := middlewareWithDeps(testVisibilityLogger(), Options{
-		VisibleResourceLabels: []string{"com.sockguard.visible=true", "com.sockguard.tier=web"},
+		VisibleResourceLabels: []string{"name=web"},
 	}, visibilityDeps{})(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Fatal("refused request reached the upstream event stream")
 	}))

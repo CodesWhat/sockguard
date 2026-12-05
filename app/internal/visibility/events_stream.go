@@ -73,17 +73,19 @@ const maxEventRecordBytes = 1 << 20
 // upstream body, so the daemon connection does not outlive the client stream.
 var errEventStreamEnded = errors.New("visibility event stream ended")
 
-// streamEvent is the part of an event record the axes read. Docker and Podman's
-// compat endpoint carry the attributes under Actor; Podman's native libpod
-// shape carries Name and Image as top-level fields. Both are read so one filter
-// serves every spelling. The libpod shape also carries a top-level Attributes
-// map, but that is the container's labels, which its creator controls, so it is
-// deliberately not decoded: a label named `name` or `image` must never stand in
-// for the real value. encoding/json matches keys without
-// regard to case, which is what makes `Type` cover both `Type` and `type`.
+// streamEvent is the part of an event record the axes read. Docker and both
+// Podman spellings (/events and /libpod/events are one handler there) emit the
+// Docker shape, with the attributes under Actor. The top-level Name and Image
+// are kept as a fallback for older or non-HTTP encodings. A top-level
+// Attributes map is deliberately not decoded: it would be the container's
+// labels, which its creator controls, so a label named `name` or `image` must
+// never stand in for the real value. encoding/json matches keys without regard
+// to case, which is what makes `Type` cover both `Type` and `type`.
 type streamEvent struct {
-	Type  string `json:"Type"`
-	Actor struct {
+	Type   string `json:"Type"`
+	Action string `json:"Action"`
+	Status string `json:"status"`
+	Actor  struct {
 		ID         string            `json:"ID"`
 		Attributes map[string]string `json:"Attributes"`
 	} `json:"Actor"`
@@ -96,19 +98,61 @@ func (e *streamEvent) attr(key string) string {
 	return e.Actor.Attributes[key]
 }
 
-// eventVisible reports whether the policy's name, image and network axes let
-// the event through. The label selectors are not consulted: they were already
-// handed to the daemon as event filters.
-func (p *compiledPolicy) eventVisible(ev *streamEvent) bool {
-	switch strings.ToLower(ev.Type) {
-	case "":
+// action is the lower-cased event action, read from Action or the legacy
+// status spelling.
+func (e *streamEvent) action() string {
+	return strings.ToLower(cmp.Or(e.Action, e.Status))
+}
+
+// eventNamesContainer reports whether a non-container event identifies a
+// container. Docker's network connect/disconnect and volume mount/unmount
+// events carry the container ID, and Podman's network connect/disconnect
+// events carry the container name in `name`. Neither says anything about the
+// container's name, image or networks, so no configured axis can be decided
+// for it.
+func eventNamesContainer(typ string, ev *streamEvent) bool {
+	switch typ {
+	case "pod":
+		// Podman copies pod labels, including a label named "container".
 		return false
+	case "volume":
+		// On volume lifecycle events "container" can also be a resource label.
+		action := ev.action()
+		return action == "mount" || action == "unmount"
+	case "network":
+		switch ev.action() {
+		case "connect", "disconnect":
+			return true
+		}
+		if _, ok := ev.Actor.Attributes["network"]; ok && ev.attr("name") != "" {
+			return true
+		}
+	}
+	return ev.attr("container") != ""
+}
+
+// eventVisible reports whether the policy's name, image and network axes let
+// the event through. The label selectors are not consulted here: on Docker
+// they were already handed to the daemon as event filters, and the Podman
+// handlers check them with eventLabelsVisible.
+//
+// An event of another type that identifies a container is dropped, because the
+// container behind it cannot be judged from the event.
+func (p *compiledPolicy) eventVisible(ev *streamEvent) bool {
+	typ := strings.ToLower(ev.Type)
+	if typ == "" {
+		return false
+	}
+	if typ != "container" && eventNamesContainer(typ, ev) {
+		return false
+	}
+	switch typ {
 	case "container":
 		return p.containerEventVisible(ev)
 	case "image":
 		return p.imageEventVisible(ev)
 	case "network":
-		return p.networkNameVisible(cmp.Or(ev.attr("name"), ev.Name))
+		return p.networkNameVisible(cmp.Or(ev.attr("network"), ev.attr("name"), ev.Name))
 	default:
 		return true
 	}
@@ -152,6 +196,25 @@ func (p *compiledPolicy) imageEventVisible(ev *streamEvent) bool {
 	return true
 }
 
+// eventLabelsVisible reports whether a resource event carries every label
+// selector. It is only used for the selectors a handler has chosen to verify
+// in the stream (Podman's disjunctive event filter cannot hold more than one),
+// and a nil set means the daemon already enforced them. Container, pod and
+// volume events carry resource labels in Actor.Attributes. Other types can carry
+// daemon-set attributes such as a network's `driver`, which a selector on that
+// key would otherwise match, so they never satisfy a label selector.
+func eventLabelsVisible(ev *streamEvent, selectors []compiledSelector) bool {
+	if len(selectors) == 0 {
+		return true
+	}
+	switch strings.ToLower(ev.Type) {
+	case "container", "pod", "volume":
+		return matchesSelectors(ev.Actor.Attributes, selectors)
+	default:
+		return false
+	}
+}
+
 // decodeStreamEvent parses one record. Anything that is not a single JSON
 // object, or whose fields have the wrong types, is an error.
 func decodeStreamEvent(record []byte) (*streamEvent, error) {
@@ -166,14 +229,16 @@ func decodeStreamEvent(record []byte) (*streamEvent, error) {
 }
 
 // serveFilteredEvents runs next for an event stream, narrowing the response by
-// the policy's name, image and network axes when it has any. A policy without
-// them, and any method but GET, is forwarded untouched.
-func serveFilteredEvents(logger *slog.Logger, next http.Handler, w http.ResponseWriter, r *http.Request, policy *compiledPolicy) {
-	if r.Method != http.MethodGet || !policy.hasPatternAxes() {
+// the policy's name, image and network axes when it has any, and by selectors
+// when the caller passes some. selectors is the set verified in the stream: nil
+// means the daemon enforces them. A policy with nothing to check, and any
+// method but GET, is forwarded untouched.
+func serveFilteredEvents(logger *slog.Logger, next http.Handler, w http.ResponseWriter, r *http.Request, policy *compiledPolicy, selectors []compiledSelector) {
+	if r.Method != http.MethodGet || (!policy.hasPatternAxes() && len(selectors) == 0) {
 		next.ServeHTTP(w, r)
 		return
 	}
-	fw := newEventFilterWriter(logger, w, r, policy, maxEventRecordBytes)
+	fw := newEventFilterWriter(logger, w, r, policy, selectors, maxEventRecordBytes)
 	next.ServeHTTP(fw, r)
 	fw.finish()
 }
@@ -187,11 +252,13 @@ func serveFilteredEvents(logger *slog.Logger, next http.Handler, w http.Response
 // It deliberately has no Unwrap and no Hijack: exposing the underlying writer
 // would let a caller reach the connection past the filter.
 type eventFilterWriter struct {
-	w       http.ResponseWriter
-	r       *http.Request
-	logger  *slog.Logger
-	policy  *compiledPolicy
-	maxLine int
+	w      http.ResponseWriter
+	r      *http.Request
+	logger *slog.Logger
+	policy *compiledPolicy
+	// selectors are verified against each record's labels; see eventLabelsVisible.
+	selectors []compiledSelector
+	maxLine   int
 
 	// mu serializes Write, Flush and WriteHeader. httputil.ReverseProxy already
 	// does so, but a timer-driven flusher would not, and the buffers below are
@@ -204,8 +271,8 @@ type eventFilterWriter struct {
 	out         []byte
 }
 
-func newEventFilterWriter(logger *slog.Logger, w http.ResponseWriter, r *http.Request, policy *compiledPolicy, maxLine int) *eventFilterWriter {
-	return &eventFilterWriter{w: w, r: r, logger: logger, policy: policy, maxLine: maxLine}
+func newEventFilterWriter(logger *slog.Logger, w http.ResponseWriter, r *http.Request, policy *compiledPolicy, selectors []compiledSelector, maxLine int) *eventFilterWriter {
+	return &eventFilterWriter{w: w, r: r, logger: logger, policy: policy, selectors: selectors, maxLine: maxLine}
 }
 
 func (e *eventFilterWriter) Header() http.Header { return e.w.Header() }
@@ -330,7 +397,7 @@ func (e *eventFilterWriter) emit(record []byte) error {
 		e.end(0, reasonCodeVisibilityEventsMalformed, "visibility event stream ended: malformed event record")
 		return e.err
 	}
-	if !e.policy.eventVisible(ev) {
+	if !eventLabelsVisible(ev, e.selectors) || !e.policy.eventVisible(ev) {
 		return nil
 	}
 	e.out = append(append(e.out[:0], record...), '\n')

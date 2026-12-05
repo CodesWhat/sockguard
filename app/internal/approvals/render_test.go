@@ -425,6 +425,7 @@ func TestRenderRefusals(t *testing.T) {
 		{"body over 1 MiB", func(in *RenderInput) { in.Body = bytes.Repeat([]byte(" "), maxRenderBodyBytes+1) }, ReasonBodyTooLarge},
 		{"bad query escape in a value", func(in *RenderInput) { in.RawQuery = "a=%zz" }, ReasonInvalidQuery},
 		{"bad query escape in a key", func(in *RenderInput) { in.RawQuery = "%zz=1" }, ReasonInvalidQuery},
+		{"unescaped semicolon in a query", func(in *RenderInput) { in.RawQuery = "name=job;extra=value" }, ReasonInvalidQuery},
 		{"257 query pairs", func(in *RenderInput) {
 			parts := make([]string, MaxRenderLeaves+1)
 			for i := range parts {
@@ -893,6 +894,16 @@ func TestRenderEnvRedactionFollowsShapeNotName(t *testing.T) {
 	}
 }
 
+func TestRenderEnvMapRedactsStringsBesideNull(t *testing.T) {
+	_, text := renderText(t, "/libpod/containers/create", `{"env":{"SETTING":"fixture-private-value","EMPTY":null}}`)
+	if strings.Contains(text, "fixture-private-value") || !strings.Contains(text, `env.SETTING = "<hidden>"`) {
+		t.Fatal("rendering exposes an environment value next to a null entry")
+	}
+	if !strings.Contains(text, `env.EMPTY = null`) {
+		t.Fatal("rendering omitted the explicit null entry")
+	}
+}
+
 // A network or any other map entry named env is ordinary data. Hiding it would
 // hide the Aliases, IPAM settings and the rest of what the operator approves.
 func TestRenderEnvNamedKeysElsewhereAreShown(t *testing.T) {
@@ -1015,5 +1026,15 @@ func TestRenderBoundsTheRawQuery(t *testing.T) {
 	var re *RenderError
 	if !errors.As(err, &re) || re.Reason != ReasonValueTooLong {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRenderAcceptsEncodedQuerySemicolon(t *testing.T) {
+	got, err := Render(renderInput("/v1.45/containers/create", "name=job%3Bextra", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got.Text), `"name" = "job;extra"`) {
+		t.Fatalf("rendering did not preserve the decoded value:\n%s", got.Text)
 	}
 }

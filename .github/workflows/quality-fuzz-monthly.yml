@@ -102,6 +102,7 @@ jobs:
           - { name: FuzzVisibilityFilter,          pkg: ./internal/visibility/ }
           - { name: FuzzOwnershipMutateBody,       pkg: ./internal/ownership/ }
           - { name: FuzzOwnershipMutateServiceBody, pkg: ./internal/ownership/ }
+          - { name: FuzzParseCredential,           pkg: ./internal/headercredential/ }
           - { name: FuzzRenderRequest,             pkg: ./internal/approvals/ }
           - { name: FuzzFilterModifyResponse,      pkg: ./internal/responsefilter/ }
           - { name: FuzzFilterSystemDataUsage,     pkg: ./internal/responsefilter/ }

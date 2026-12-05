@@ -585,11 +585,10 @@ type Decision struct {
 	// changes, with the registry lock released, so it may block on a slow audit
 	// sink. An error aborts the decision and the ask stays pending, which is how
 	// an approval fails closed when its audit record cannot be written. It
-	// receives the entry as it will be stored and must not call back into the
-	// registry. Once it returns, Decide takes the lock again and re-checks that
-	// the ask is still pending in an active epoch before committing, so an ask
-	// that expired, was canceled or was decided meanwhile is not approved on the
-	// strength of a record written for a state that no longer holds.
+	// receives the proposed decision with zero Decided and Expires times and
+	// must not call back into the registry. After the callback returns, Decide
+	// takes the lock and verifies that the ask is still pending in an active
+	// epoch before it commits the decision.
 	Precommit func(Entry) error
 }
 
@@ -617,11 +616,11 @@ func (r *Registry) Decide(id string, d Decision) (Entry, error) {
 			return Entry{}, fmt.Errorf("approvals: decision not recorded: %w", err)
 		}
 	}
-	return r.commitDecision(id, target, next, d.Approve)
+	return r.commitDecision(id, target, next)
 }
 
-// prepareDecision runs every check under the lock and returns the entry as it
-// will be stored.
+// prepareDecision runs every check under the lock and returns the proposed
+// decision. Its lifetime starts only once the decision commits.
 func (r *Registry) prepareDecision(id string, d Decision) (Entry, *entry, error) {
 	r.mu.Lock()
 	defer r.unlock()
@@ -645,15 +644,14 @@ func (r *Registry) prepareDecision(id string, d Decision) (Entry, *entry, error)
 	next := e.Entry
 	next.Approver = d.Approver
 	next.Note = d.Note
+	next.Expires = time.Time{}
 	if d.Approve {
 		if len(d.Seen) != len(e.RenderSHA256) || subtle.ConstantTimeCompare([]byte(d.Seen), []byte(e.RenderSHA256)) != 1 {
 			return Entry{}, nil, ErrSeenMismatch
 		}
 		next.State = StateApproved
-		next.Expires = now.Add(r.grantTTL)
 	} else {
 		next.State = StateDenied
-		next.Expires = now.Add(r.askTTL)
 	}
 	e.deciding = true
 	return next, e, nil
@@ -663,7 +661,7 @@ func (r *Registry) prepareDecision(id string, d Decision) (Entry, *entry, error)
 // live entry for id in an active epoch, then stores next. The lock was
 // released while Precommit ran, so a reload, a shutdown, an expiry or another
 // decision may have got there first.
-func (r *Registry) commitDecision(id string, target *entry, next Entry, approve bool) (Entry, error) {
+func (r *Registry) commitDecision(id string, target *entry, next Entry) (Entry, error) {
 	r.mu.Lock()
 	defer r.unlock()
 	if r.closed {
@@ -687,16 +685,16 @@ func (r *Registry) commitDecision(id string, target *entry, next Entry, approve 
 		return Entry{}, ErrCancelled
 	}
 
-	// Decided is the moment the decision lands, not the moment it was prepared:
-	// Precommit can take a while.
+	// An audit write can take a while. Start the decision's lifetime at commit.
+	lifetime, event := r.askTTL, EventDenied
+	if next.State == StateApproved {
+		lifetime, event = r.grantTTL, EventApproved
+	}
 	next.Decided = now
+	next.Expires = now.Add(lifetime)
 	e.Entry = next
 	r.leavePendingLocked(e)
-	if approve {
-		r.emitLocked(EventApproved, e.Profile, e, now)
-	} else {
-		r.emitLocked(EventDenied, e.Profile, e, now)
-	}
+	r.emitLocked(event, e.Profile, e, now)
 	return e.Entry, nil
 }
 
@@ -774,6 +772,11 @@ func (r *Registry) Wait(ctx context.Context, id string) (Entry, error) {
 		return Entry{}, ErrClosed
 	}
 	start := r.clock.Now()
+	// Carry the context deadline over to the clock used to stamp decisions.
+	deadline, hasDeadline := ctx.Deadline()
+	if hasDeadline {
+		deadline = start.Add(time.Until(deadline))
+	}
 	r.sweepLocked(start)
 	e, ok := r.entries[id]
 	if !ok {
@@ -787,6 +790,9 @@ func (r *Registry) Wait(ctx context.Context, id string) (Entry, error) {
 	if e.State != StatePending {
 		snap := e.Entry
 		r.unlock()
+		if approvalPastDeadline(snap, deadline, hasDeadline) {
+			return snap, ErrDecidedAfterWait
+		}
 		return snap, nil
 	}
 	if e.waiting {
@@ -796,14 +802,6 @@ func (r *Registry) Wait(ctx context.Context, id string) (Entry, error) {
 	e.waiting = true
 	r.waiters++
 	done := e.done
-	// The deadline is carried over to the registry's clock, so a decision
-	// stamped by that clock compares against it.
-	var deadline time.Time
-	hasDeadline := false
-	if dl, ok := ctx.Deadline(); ok {
-		deadline = start.Add(time.Until(dl))
-		hasDeadline = true
-	}
 	r.unlock()
 
 	var ctxErr error
@@ -819,13 +817,17 @@ func (r *Registry) Wait(ctx context.Context, id string) (Entry, error) {
 	r.sweepLocked(r.clock.Now())
 	snap := e.Entry
 	r.unlock()
-	if snap.State == StateApproved && hasDeadline && snap.Decided.After(deadline) {
+	if approvalPastDeadline(snap, deadline, hasDeadline) {
 		return snap, ErrDecidedAfterWait
 	}
 	if snap.State != StatePending {
 		return snap, nil
 	}
 	return snap, ctxErr
+}
+
+func approvalPastDeadline(e Entry, deadline time.Time, hasDeadline bool) bool {
+	return e.State == StateApproved && hasDeadline && e.Decided.After(deadline)
 }
 
 // ReserveEpoch returns the next policy epoch. A reload reserves one, builds

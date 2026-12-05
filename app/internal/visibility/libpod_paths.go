@@ -23,7 +23,7 @@ const libpodPrefix = "/libpod/"
 // Podman evaluates several values under one event filter key disjunctively,
 // so the append-style injection addVisibilityLabelFilters performs would
 // widen the response rather than narrow it. It is handled by
-// libpod_events.go instead — see libpodEventsDenyReason.
+// libpod_events.go instead — see servePodmanEvents.
 //
 // GET /libpod/secrets/json is absent for a harder reason: Podman's secret
 // filter grammar (utils.IfPassesSecretsFilter at v5.8.1) accepts only "name"

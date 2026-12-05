@@ -39,9 +39,7 @@ const (
 // would otherwise have sent is the one Podman answers with a 500.
 //
 // The code is spelled out here rather than assembled from a table stem
-// because there is one compat path in this position, matching how
-// reasonCodeOwnerVisibilityPodmanEventsUnscopeable is spelled out for the
-// other flavor-gated refusal. The reason string is shared with the visibility
+// because there is one compat path in this position. The reason string is shared with the visibility
 // middleware through internal/filter so the two layers cannot explain the same
 // refusal differently.
 func denyPodmanCompatSecretList(w http.ResponseWriter, r *http.Request) {
