@@ -149,7 +149,7 @@ jobs:
             exit 1
           fi
           if ! curl --fail --silent -H "${accept}" "${manifest_url}" \
-            | grep -q '"org.opencontainers.image.source":"https://github.com/CodesWhat/sockguard"'; then
+            | grep -F '"org.opencontainers.image.source":"https://github.com/CodesWhat/sockguard"' >/dev/null; then
             echo "::error::The pushed chart manifest has no org.opencontainers.image.source annotation."
             exit 1
           fi

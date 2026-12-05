@@ -1226,8 +1226,15 @@ func TestVerifyUpstreamReachableMissingSocket(t *testing.T) {
 func TestWithUmaskReturnsCallbackResult(t *testing.T) {
 	t.Parallel()
 
+	child := filepath.Join(t.TempDir(), "child")
 	ln := &serveTestListener{}
-	got, err := newServeDeps().withUmask(0o177, func() (net.Listener, error) {
+	deps := newServeTestDeps()
+	// The real umask would also affect files created by parallel tests.
+	deps.umask = func(int) int { return 0o022 }
+	got, err := deps.withUmask(0o177, func() (net.Listener, error) {
+		if err := os.Mkdir(child, 0o700); err != nil {
+			return nil, err
+		}
 		return ln, nil
 	})
 	if err != nil {
@@ -1235,6 +1242,13 @@ func TestWithUmaskReturnsCallbackResult(t *testing.T) {
 	}
 	if got != ln {
 		t.Fatalf("listener = %v, want %v", got, ln)
+	}
+	info, err := os.Stat(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o700 {
+		t.Fatalf("unrelated directory mode = %04o, want 0700", got)
 	}
 }
 

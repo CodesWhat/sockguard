@@ -24,11 +24,11 @@ import re
 import urllib.parse
 import urllib.request
 
-# Commit behind the docker-v29.10.0 tag (Engine API 1.57). The monthly API
+# Commit behind the docker-v29.10.1 tag (Engine API 1.57). The monthly API
 # watch overrides it with SOCKGUARD_ENGINE_REV to re-derive at the latest tag.
-ENGINE_REV = os.environ.get("SOCKGUARD_ENGINE_REV") or "06db1734267bf7770914b417bff6556d835bf8cc"
-# Commit behind the v6.2.0 tag (Podman 6.2.0). Override: SOCKGUARD_PODMAN_REV.
-PODMAN_REV = os.environ.get("SOCKGUARD_PODMAN_REV") or "055de046937d29450f310fce0fe3071485d8bed9"
+ENGINE_REV = os.environ.get("SOCKGUARD_ENGINE_REV") or "54cd494d0b39abfc7a958fcc876f706271f8b909"
+# Commit behind the v6.2.1 tag (Podman 6.2.1). Override: SOCKGUARD_PODMAN_REV.
+PODMAN_REV = os.environ.get("SOCKGUARD_PODMAN_REV") or "3471162efb28760529d852706c493c29245def6d"
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 

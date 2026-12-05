@@ -1,7 +1,7 @@
 {
   "sources": {
-    "engine": "https://raw.githubusercontent.com/moby/moby/06db1734267bf7770914b417bff6556d835bf8cc/api/swagger.yaml",
-    "podman": "https://github.com/containers/podman/tree/055de046937d29450f310fce0fe3071485d8bed9/pkg/api/server",
+    "engine": "https://raw.githubusercontent.com/moby/moby/54cd494d0b39abfc7a958fcc876f706271f8b909/api/swagger.yaml",
+    "podman": "https://github.com/containers/podman/tree/3471162efb28760529d852706c493c29245def6d/pkg/api/server",
     "buildkit": "app/internal/buildkitproto/proto and app/internal/buildkitproxy/registry.go"
   },
   "routes": [
