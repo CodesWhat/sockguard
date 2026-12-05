@@ -175,9 +175,63 @@ func TestHeaderCredentialExpiredExposureFallsUnderTheSameCap(t *testing.T) {
 	}
 }
 
+func TestHeaderCredentialExposureSurvivesChainRebuild(t *testing.T) {
+	clock := newLimiterClock()
+	limiter := NewCredentialFailureLimiter(clock.Now)
+	credential := mustCredential(t, "team-a")
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	build := func(creds ...headercredential.Credential) *credChain {
+		opts := limitedOptions(clock, limiter, creds...)
+		if len(creds) == 0 {
+			opts.HeaderCredentials.Profiles = nil
+		}
+		return newCredChain(t, logger, opts)
+	}
+	present := func(chain *credChain, cred headercredential.Credential) {
+		req, _ := credRequest(cred.Wire(), transportPlainTCP, "local")
+		chain.do(req)
+	}
+	first := build(credential)
+	present(first, credential)
+	present(first, credential)
+	logs.Reset()
+
+	invalid := Options{AllowedCIDRs: []string{"invalid"}, HeaderCredentials: HeaderCredentialOptions{Limiter: limiter}}
+	if _, err := compileOptions(invalid); err == nil {
+		t.Fatal("invalid client ACL config compiled")
+	}
+	rebuilt := build(credential)
+	present(rebuilt, credential)
+	if strings.Contains(logs.String(), "rotate it") {
+		t.Fatal("rebuilding the chain reset the exposure cooldown")
+	}
+	present(first, credential)
+	clock.advance(credentialExposureInterval)
+	present(rebuilt, credential)
+	if !strings.Contains(logs.String(), `"suppressed":3`) {
+		t.Fatal("the next alert lost the suppressed count across the rebuild")
+	}
+
+	logs.Reset()
+	rotated := mustCredential(t, "team-a")
+	present(build(rotated), rotated)
+	if !strings.Contains(logs.String(), "rotate it") {
+		t.Fatal("the old credential's cooldown hid the first alert after rotation")
+	}
+
+	logs.Reset()
+	build()
+	present(build(rotated), rotated)
+	if !strings.Contains(logs.String(), "rotate it") {
+		t.Fatal("removing the credential did not clear its exposure state")
+	}
+}
+
 func TestExposureSamplerIsBoundedByConfiguredIDs(t *testing.T) {
 	clock := newLimiterClock()
-	s := newExposureSampler(clock.Now, []string{"a"})
+	limiter := NewCredentialFailureLimiter(clock.Now)
+	s := limiter.exposureSampler(clock.Now, map[string]headerCredentialEntry{"a": {}})
 	for i := 0; i < 1000; i++ {
 		s.allow("not-configured")
 	}

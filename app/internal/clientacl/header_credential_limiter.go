@@ -52,6 +52,9 @@ type CredentialFailureLimiter struct {
 	max     int
 	order   *list.List // front is most recently failing
 	sources map[string]*list.Element
+	// exposures belongs to the current credential configuration. In-flight
+	// requests may still hold the previous chain's map.
+	exposures map[string]*exposureState
 }
 
 type credentialFailureSource struct {

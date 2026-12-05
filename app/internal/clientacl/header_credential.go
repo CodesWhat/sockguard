@@ -48,7 +48,8 @@ type HeaderCredentialOptions struct {
 	// Now is the clock expiry is checked against. Nil means time.Now.
 	Now func() time.Time
 	// Limiter throttles failed attempts per source. The serve runtime passes one
-	// so the budget survives a reload; nil gives this chain a private one.
+	// so the failure budget and exposure cooldowns survive a reload. Nil gives
+	// this chain a private limiter.
 	Limiter *CredentialFailureLimiter
 	// OnAuthenticated is called once for each request a credential verified,
 	// with the profile and the credential id. Both come from config.
@@ -151,11 +152,6 @@ func compileHeaderCredentials(opts HeaderCredentialOptions) (*compiledHeaderCred
 			compiled.entries[cred.ID] = headerCredentialEntry{id: cred.ID, profile: profile, digest: digest, expires: cred.Expires, hasExpiry: cred.HasExpiry}
 		}
 	}
-	ids := make([]string, 0, len(compiled.entries))
-	for id := range compiled.entries {
-		ids = append(ids, id)
-	}
-	compiled.exposure = newExposureSampler(compiled.now, ids)
 	return compiled, nil
 }
 
