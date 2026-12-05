@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Preserve container-label ACLs when a restricted caller creates a workload without ACL labels. Docker and libpod container creates and libpod pod creates record the creator and bound the child's effective grants. Restricted label-ACL callers cannot restore opaque Podman checkpoints.
+
 - Require exact canonical host mount source grants for new container, local-volume, Podman pod, Swarm service, and Docker plugin requests. List each trusted source explicitly and audit previously admitted host-backed resources before allowing untrusted clients. Docker plugin settings now require an explicit `.source`, `.path`, or `.value` field. Enforce mode denies remote plugin pull and upgrade. Local volume driver mounts accept only supported source formats and mount options.
 - Use one upstream endpoint per request for daemon policy lookups and forwarding, including upgrades. BuildKit session state stays with its configured endpoint, and client/profile admission limits still apply across endpoints.
 - Enforce required label selectors on Swarm collection requests with or without owner isolation, and keep caller filters on unrelated keys.

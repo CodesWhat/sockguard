@@ -7,6 +7,16 @@ import (
 	"time"
 )
 
+// OpaqueWorkload identifies an operation whose created containers' labels
+// cannot be read from the request.
+type OpaqueWorkload uint8
+
+const (
+	InspectableWorkload OpaqueWorkload = iota
+	KubeWorkload
+	CheckpointWorkload
+)
+
 // SubmittedWorkload is what a workload-creating request asks the daemon to
 // build, as far as the client ACL delegation check needs it.
 type SubmittedWorkload struct {
@@ -19,10 +29,9 @@ type SubmittedWorkload struct {
 	// labels onto the child's Config.Labels beneath Labels, so a caller that
 	// can build or pull an image can bake ACL labels into it.
 	Image string
-	// Opaque marks a request whose child labels cannot be read from the
-	// request: libpod play/kube takes YAML that names many pods and images.
+	// Opaque identifies an operation whose child labels cannot be read.
 	// Its body is not read.
-	Opaque bool
+	Opaque OpaqueWorkload
 	// Service marks a Swarm service create or update. The task containers
 	// inherit labels from an image the nodes pull, which this request's
 	// labels and Image cannot show, so the image's baked labels are unknown.
@@ -52,7 +61,7 @@ type SubmittedWorkload struct {
 // and has to fail closed.
 func SubmittedWorkloadLabels(w http.ResponseWriter, r *http.Request) (sets []map[string]string, applies bool, err error) {
 	spec, applies, err := SubmittedWorkloadSpec(w, r)
-	if !applies || spec.Opaque {
+	if !applies || spec.Opaque != InspectableWorkload {
 		return nil, false, nil
 	}
 	return spec.Labels, true, err
@@ -61,8 +70,8 @@ func SubmittedWorkloadLabels(w http.ResponseWriter, r *http.Request) (sets []map
 // SubmittedWorkloadSpec is SubmittedWorkloadLabels plus the image a container
 // create names and a flag for requests whose labels cannot be read at all. It
 // also covers POST /libpod/pods/create (the pod's labels and its infra image)
-// and POST /libpod/play/kube with its /libpod/kube/play alias, which is
-// returned as Opaque without reading the body. Everything else about the body
+// and recognizes kube play and libpod container restore as opaque
+// without reading their bodies. Everything else about the body
 // handling is as documented on SubmittedWorkloadLabels.
 func SubmittedWorkloadSpec(w http.ResponseWriter, r *http.Request) (spec SubmittedWorkload, applies bool, err error) {
 	if r == nil || r.Method != http.MethodPost || r.URL == nil {
@@ -79,7 +88,9 @@ func SubmittedWorkloadSpec(w http.ResponseWriter, r *http.Request) (spec Submitt
 	case isLibpodPodCreatePath(path):
 		decode = decodeLibpodPodCreateWorkload
 	case isLibpodPlayKubeCreatePath(path):
-		return SubmittedWorkload{Opaque: true}, true, nil
+		return SubmittedWorkload{Opaque: KubeWorkload}, true, nil
+	case isLibpodContainerRestorePath(path):
+		return SubmittedWorkload{Opaque: CheckpointWorkload}, true, nil
 	case isServiceWritePath(path):
 		decode = decodeServiceWorkload
 		service = true
@@ -100,6 +111,43 @@ func SubmittedWorkloadSpec(w http.ResponseWriter, r *http.Request) (spec Submitt
 	}
 	spec.Service = service
 	return spec, true, nil
+}
+
+// StampWorkloadCreateLabel writes a proxy-managed label after admission has
+// validated a Docker container, libpod container or libpod pod create.
+func StampWorkloadCreateLabel(w http.ResponseWriter, r *http.Request, key, value string) error {
+	path := NormalizePath(r.URL.Path)
+	var field string
+	switch {
+	case matchesContainerCreateInspection(path):
+		field = "Labels"
+	case matchesLibpodContainerCreateInspection(path), isLibpodPodCreatePath(path):
+		field = "labels"
+	default:
+		return fmt.Errorf("route does not accept workload create labels")
+	}
+	body, err := readWorkloadBody(w, r)
+	if err != nil {
+		return err
+	}
+	doc, err := parseMutationDocument(body, mutationMaxNodes(len(body)))
+	if err != nil {
+		return err
+	}
+	labels, err := NestedObject(doc, field)
+	if err != nil {
+		return err
+	}
+	labels[key] = value
+	final, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	if len(final) > maxContainerCreateBodyBytes {
+		return &bodyTooLargeError{limit: maxContainerCreateBodyBytes}
+	}
+	replaceRequestBody(r, final)
+	return nil
 }
 
 // readWorkloadBody reads the request body under the slowloris deadline the
