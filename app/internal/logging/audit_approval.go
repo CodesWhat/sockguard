@@ -113,7 +113,7 @@ func (l *AuditLogger) RecordApproval(rec ApprovalAudit) bool {
 // writer has handed it to the sink, so a caller that must not act before the
 // record is durable can fail closed. It returns ErrApprovalAuditNotWritten,
 // wrapped with the cause, when the queue refused the record, the sink failed,
-// or ctx ended before the writer finished.
+// or ctx ended before the caller observed a successful write.
 func (l *AuditLogger) RecordApprovalAcked(ctx context.Context, rec ApprovalAudit) error {
 	if l == nil {
 		return ErrApprovalAuditNotWritten
@@ -126,6 +126,9 @@ func (l *AuditLogger) RecordApprovalAcked(ctx context.Context, rec ApprovalAudit
 	}
 	select {
 	case err := <-ack:
+		if err == nil {
+			err = ctx.Err()
+		}
 		if err != nil {
 			return errors.Join(ErrApprovalAuditNotWritten, err)
 		}
