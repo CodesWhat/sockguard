@@ -3,7 +3,8 @@
 # .github/workflows/quality-mutation-monthly.yml.
 #
 # Every package under app/internal, at any depth, that has both product
-# code (a non-test .go file) and a test file is a matrix leg. Packages with no tests have
+# code (a non-test .go file) and a test file is a matrix leg. Filter is split
+# into three legs with disjoint sets of mutable files. Packages with no tests have
 # no covered lines, so Gremlins would report 0 mutants and only pad the
 # report count. Test-fixture packages are excluded by name below: they
 # exist to support other packages' tests, so mutating them is noise.
@@ -79,4 +80,14 @@ for entry_spec in "${names[@]}"; do
   entries="${entries}${entry}"$'\n'
 done
 
-printf '%s' "${entries}" | jq -c -s '{include: .}'
+# Gremlins matches these exclusions against each source path. The basename
+# ranges cover the filter package exactly once, including future filenames.
+printf '%s' "${entries}" | jq -c -s '{
+  include: map(
+    if .name == "filter" then
+      . + {name: "filter-a-f", exclude_files: "(^|/)[^a-f][^/]*[.]go$"},
+      . + {name: "filter-g-l", exclude_files: "(^|/)[^g-l][^/]*[.]go$"},
+      . + {name: "filter-other", exclude_files: "(^|/)[a-l][^/]*[.]go$"}
+    else . end
+  )
+}'

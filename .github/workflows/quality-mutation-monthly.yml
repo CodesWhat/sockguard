@@ -10,9 +10,9 @@ run-name: >-
 # Finds weak assertions, dead code, and refactor candidates.
 #
 # The matrix is every package under app/internal with both source and
-# tests, computed by scripts/ci/mutation-matrix.sh at run time, so a new
-# package is covered the month it lands and the badge's expected-report
-# count can never drift from the matrix.
+# tests, computed by scripts/ci/mutation-matrix.sh. Filter's three jobs
+# mutate disjoint source files and each run the same package tests. The
+# badge counts reports from the same matrix.
 on:
   workflow_dispatch:
   schedule:
@@ -68,16 +68,15 @@ jobs:
           echo "count=${count}" >> "$GITHUB_OUTPUT"
           {
             echo "### Mutation matrix"
-            echo "- ${count} packages: $(printf '%s' "$matrix" | jq -r '[.include[].name] | join(", ")')"
+            echo "- ${count} jobs: $(printf '%s' "$matrix" | jq -r '[.include[].name] | join(", ")')"
           } >> "$GITHUB_STEP_SUMMARY"
 
   gremlins:
     name: "Quality: Gremlins (${{ matrix.name }})"
     needs: discover
     runs-on: ubuntu-24.04
-    # The full filter leg is estimated at 60 to 90 minutes: 1122 mutants,
-    # and the 756 after image_load.go each pay the gzip-bomb test under
-    # -failfast. 120 left too little headroom on a slow runner.
+    # The unsharded filter package exceeded 180 minutes in run
+    # 47475341124. Shards divide mutations while keeping the same tests.
     timeout-minutes: 180
     continue-on-error: true  # advisory — review results, don't block
     strategy:
@@ -126,10 +125,15 @@ jobs:
         # report tee's exit code and mask a failing mutation run.
         shell: bash
         run: |
-          gremlins unleash --tags="" "${PACKAGE}" 2>&1 | tee mutation-report.txt
+          args=(unleash --tags="")
+          if [[ -n "$EXCLUDE_FILES" ]]; then
+            args+=(--exclude-files "$EXCLUDE_FILES")
+          fi
+          gremlins "${args[@]}" "${PACKAGE}" 2>&1 | tee mutation-report.txt
         env:
           GOFLAGS: ""
           PACKAGE: ${{ matrix.package }}
+          EXCLUDE_FILES: ${{ matrix.exclude_files }}
 
       - name: Disk usage diagnostics
         # The 2026-12-02 filter leg ran out of disk ("no space left on
