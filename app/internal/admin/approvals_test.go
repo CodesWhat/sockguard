@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -23,10 +24,11 @@ import (
 // recordingAuditor is an ApprovalAuditor that keeps what it is given and can
 // be told to refuse.
 type recordingAuditor struct {
-	mu      sync.Mutex
-	enabled bool
-	refuse  bool
-	records []logging.ApprovalAudit
+	mu       sync.Mutex
+	enabled  bool
+	refuse   bool
+	records  []logging.ApprovalAudit
+	afterAck func()
 }
 
 func (a *recordingAuditor) Enabled() bool { return a.enabled }
@@ -44,6 +46,9 @@ func (a *recordingAuditor) Record(rec logging.ApprovalAudit) bool {
 func (a *recordingAuditor) RecordAcked(_ context.Context, rec logging.ApprovalAudit) error {
 	if !a.Record(rec) {
 		return logging.ErrApprovalAuditNotWritten
+	}
+	if a.afterAck != nil {
+		a.afterAck()
 	}
 	return nil
 }
@@ -238,10 +243,10 @@ func TestApprovalsApproveRecordsApproverAndAuditsOnce(t *testing.T) {
 	if got.Approver != "unix:uid=1000,gid=100,pid=4242" || got.Note != "ok by me" {
 		t.Fatalf("approver %q note %q", got.Approver, got.Note)
 	}
-	if steps := f.audit.steps(); len(steps) != 1 || steps[0] != "approved" {
-		t.Fatalf("audit steps = %v, want one approved", steps)
+	if steps := f.audit.steps(); !slices.Equal(steps, []string{"approve_attempted", "approved"}) {
+		t.Fatalf("audit steps = %v, want one attempt and one committed approval", steps)
 	}
-	rec0 := f.audit.records[0]
+	rec0 := f.audit.records[1]
 	if rec0.ApprovalID != e.ID || rec0.RenderSHA256 != e.RenderSHA256 || rec0.Path != "/containers/create" ||
 		rec0.Approver == nil || rec0.Approver.UID == nil || *rec0.Approver.UID != 1000 || rec0.Approver.Kind != "unix_peer" ||
 		rec0.Note != "ok by me" || rec0.OriginRequestID != "req-1" {
@@ -254,8 +259,29 @@ func TestApprovalsApproveRecordsApproverAndAuditsOnce(t *testing.T) {
 			t.Fatalf("second decision = %d, want 409", rec.Code)
 		}
 	}
-	if steps := f.audit.steps(); len(steps) != 1 {
+	if steps := f.audit.steps(); len(steps) != 2 {
 		t.Fatalf("a refused decision was audited: %v", steps)
+	}
+}
+
+func TestApprovalsAuditDistinguishesCancellationAfterAcknowledgment(t *testing.T) {
+	f := newApprovalsFixture(t)
+	e := f.ask(t)
+	f.audit.afterAck = func() {
+		if err := f.reg.ActivateEpoch(f.reg.ReserveEpoch()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rec := f.do(http.MethodPost, "/admin/approvals/"+e.ID, decision("approve", e.RenderSHA256))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("approve = %d, want 409 after the epoch changes", rec.Code)
+	}
+	if steps := f.audit.steps(); !slices.Equal(steps, []string{"approve_attempted", "approve_failed"}) {
+		t.Fatalf("audit steps = %v, want an attempted and a failed approval", steps)
+	}
+	if reason := f.audit.records[1].Reason; reason != "decision_not_committed" {
+		t.Fatalf("failed approval reason = %q, want decision_not_committed", reason)
 	}
 }
 
@@ -493,10 +519,16 @@ func (a loggerAuditor) RecordAcked(ctx context.Context, r logging.ApprovalAudit)
 	return a.l.RecordApprovalAcked(ctx, r)
 }
 
-type blockedWriter struct{ release chan struct{} }
+type blockedWriter struct {
+	release chan struct{}
+	sink    io.Writer
+}
 
 func (w blockedWriter) Write(p []byte) (int, error) {
 	<-w.release
+	if w.sink != nil {
+		return w.sink.Write(p)
+	}
 	return len(p), nil
 }
 
@@ -566,11 +598,13 @@ func TestApprovalsApproveWaitsForTheWriterNotTheQueue(t *testing.T) {
 	t.Cleanup(func() { approvalAuditAckTimeout = prev })
 
 	release := make(chan struct{})
-	logger := logging.NewAuditLogger(blockedWriter{release: release})
-	t.Cleanup(func() {
+	var audit strings.Builder
+	logger := logging.NewAuditLogger(blockedWriter{release: release, sink: &audit})
+	finished := sync.OnceFunc(func() {
 		close(release)
 		_ = logger.Close()
 	})
+	t.Cleanup(finished)
 	f := newApprovalsFixture(t)
 	f.withLogger(logger)
 	e := f.ask(t)
@@ -581,6 +615,23 @@ func TestApprovalsApproveWaitsForTheWriterNotTheQueue(t *testing.T) {
 	}
 	if got, _ := f.reg.Get(e.ID); got.State != approvals.StatePending {
 		t.Fatalf("state = %s, want the ask still pending", got.State)
+	}
+	finished()
+	var steps []string
+	for line := range strings.Lines(audit.String()) {
+		var event struct {
+			Approval struct{ Step, Reason string }
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatal(err)
+		}
+		steps = append(steps, event.Approval.Step)
+		if event.Approval.Step == "approve_failed" && event.Approval.Reason != "audit_unavailable" {
+			t.Fatalf("failed approval reason = %q, want audit_unavailable", event.Approval.Reason)
+		}
+	}
+	if !slices.Equal(steps, []string{"approve_attempted", "approve_failed"}) {
+		t.Fatalf("late audit steps = %v, want an attempted and a failed approval", steps)
 	}
 }
 

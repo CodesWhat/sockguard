@@ -366,38 +366,44 @@ func (h *approvalsHandler) decide(w http.ResponseWriter, r *http.Request, id str
 
 	sink := h.audit
 	auditOn := sink != nil && sink.Enabled()
+	var attempt *logging.ApprovalAudit
 	entry, err := h.reg.Decide(id, approvals.Decision{
 		Approve:  approve,
 		Seen:     req.Seen,
 		Approver: label,
 		Note:     req.Note,
 		Precommit: func(e approvals.Entry) error {
-			if !auditOn {
+			if !auditOn || !approve {
 				return nil
 			}
-			rec := h.decisionRecord(r, step, e, who, req)
-			if !approve {
-				// A denial changes nothing for the client, so its record is
-				// best effort.
-				sink.Record(rec)
-				return nil
-			}
-			// An approval is the one transition that lets a request through,
-			// so it waits for the writer, not just the queue. This runs with
-			// the registry's lock released, and the registry rechecks the ask
-			// and the epoch before it commits.
+			rec := h.decisionRecord(r, logging.ApprovalStepApproveAttempted, e, who, req)
+			attempt = &rec
+			// Wait for the writer before approving. The registry rechecks the
+			// ask and the policy epoch after the writer acknowledges this attempt.
 			ctx, cancel := context.WithTimeout(r.Context(), approvalAuditAckTimeout)
 			defer cancel()
 			if err := sink.RecordAcked(ctx, rec); err != nil {
-				h.logger.WarnContext(r.Context(), "approval audit record not written", "approval_id", id, "error", err)
+				h.logger.WarnContext(r.Context(), "approval audit write was not acknowledged", "approval_id", id, "error", err)
 				return errAuditNotAccepted
 			}
 			return nil
 		},
 	})
 	if err != nil {
+		if attempt != nil {
+			attempt.Step = logging.ApprovalStepApproveFailed
+			attempt.Reason = "decision_not_committed"
+			if errors.Is(err, errAuditNotAccepted) {
+				attempt.Reason = "audit_unavailable"
+			}
+			sink.Record(*attempt)
+			h.logger.InfoContext(r.Context(), "approval attempt failed", "approval_id", id, "reason", attempt.Reason)
+		}
 		h.registryError(w, r, err)
 		return
+	}
+	if auditOn {
+		sink.Record(h.decisionRecord(r, step, entry, who, req))
 	}
 	h.logger.InfoContext(r.Context(), "approval decided",
 		"approval_id", id, "decision", req.Decision, "approver", label, "profile", entry.Profile)
@@ -430,7 +436,7 @@ func (h *approvalsHandler) registryError(w http.ResponseWriter, r *http.Request,
 	case errors.Is(err, errAuditNotAccepted):
 		w.Header().Set("Retry-After", "1")
 		h.refuse(w, r, http.StatusServiceUnavailable, "admin_approval_audit_unavailable",
-			"the audit log did not accept the record, so nothing was approved. The request is still pending")
+			"the audit writer did not acknowledge the attempt, so no approval was committed")
 	case errors.Is(err, approvals.ErrNotFound):
 		h.refuse(w, r, http.StatusNotFound, "admin_approval_not_found", "no such approval")
 	case errors.Is(err, approvals.ErrNotPending), errors.Is(err, approvals.ErrExpired), errors.Is(err, approvals.ErrCancelled):

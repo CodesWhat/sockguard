@@ -161,7 +161,7 @@ func TestApprovalLifecycleLeavesOneAuditRecordPerStep(t *testing.T) {
 			}
 		}
 	}
-	want := map[string]int{"requested": 1, "viewed": 1, "approved": 1, "consumed": 1}
+	want := map[string]int{"requested": 1, "viewed": 1, "approve_attempted": 1, "approved": 1, "consumed": 1}
 	for step, n := range want {
 		if counts[step] != n {
 			t.Errorf("audit step %q written %d times, want %d (all: %v)", step, counts[step], n, counts)
