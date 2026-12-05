@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -66,6 +67,25 @@ func withTerminals(t *testing.T, in, out bool) {
 type failingOut struct{}
 
 func (failingOut) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestApprovalsCLIReportsOutputErrors(t *testing.T) {
+	env := newApprovalsAdminEnv(t)
+	sock := startApprovalsAdminSocket(t, env)
+	check := func(t *testing.T, args ...string) {
+		t.Helper()
+		cmd := newApprovalsCommand()
+		cmd.SetOut(failingOut{})
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs(append([]string{"--socket", sock}, args...))
+		if err := cmd.Execute(); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("%v returned %v, want the output error", args, err)
+		}
+	}
+	t.Run("empty list", func(t *testing.T) { check(t, "list") })
+	_, id := env.hold(t)
+	t.Run("list table", func(t *testing.T) { check(t, "list") })
+	t.Run("show", func(t *testing.T) { check(t, "show", id) })
+}
 
 // approve fetches and prints the request, asks on a terminal, and approves
 // with the digest it showed. The held request is then forwarded once.

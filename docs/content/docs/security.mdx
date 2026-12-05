@@ -1071,9 +1071,11 @@ allowing every request like it. The guarantees are narrow on purpose.
   same forwarded method, path, query and body. Resource limits and rate limits
   still apply to it.
 - **An approval is bound and single use.** A keyed HMAC-SHA-256 fingerprint
-  covers the client, profile, upstream, method, path, query, headers and body, so
-  any change is a new ask. One retry consumes it. A reload cancels every pending
-  ask and unused approval.
+  covers the client, profile, upstream, method, path, query, eligible headers and
+  body. Changing a bound field creates a new ask. Volatile headers such as
+  `X-Request-Id`, `Traceparent` and `Baggage`, plus `Content-Length` and hop-by-hop
+  headers, are excluded. The original request or one identical retry consumes
+  the approval. A reload cancels every pending ask and unused approval.
 - **The operator approves what was rendered.** The decision carries the SHA-256
   of the rendering the operator was shown, and a different digest is refused. The
   rendering is complete or refused. `Env` values and header values are never
