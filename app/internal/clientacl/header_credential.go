@@ -38,10 +38,11 @@ const (
 
 // HeaderCredentialOptions configures header-credential profile selection.
 type HeaderCredentialOptions struct {
-	// Profiles are the clients.header_credential_profiles entries. The feature
-	// is off when there are none: the header is ignored (it is stripped before
-	// this layer either way).
+	// Profiles are the clients.header_credential_profiles entries.
 	Profiles []HeaderCredentialProfileAssignment
+	// RejectWhenEmpty preserves credential admission after a reload removes
+	// the last assignment. A presented credential is still rejected.
+	RejectWhenEmpty bool
 	// RequiredListeners names the listeners whose header_credentials mode is
 	// "required". A request on one of them that presents no credential is denied.
 	RequiredListeners []string
@@ -97,7 +98,7 @@ var dummyDigest = func() [sha256.Size]byte {
 }()
 
 func compileHeaderCredentials(opts HeaderCredentialOptions) (*compiledHeaderCredentials, error) {
-	if len(opts.Profiles) == 0 {
+	if len(opts.Profiles) == 0 && len(opts.RequiredListeners) == 0 && !opts.RejectWhenEmpty {
 		return nil, nil
 	}
 	compiled := &compiledHeaderCredentials{

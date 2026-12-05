@@ -612,6 +612,9 @@ type serveHandlerBuild struct {
 	// already published. A reload passes the generation it is about to
 	// publish, because it builds before it publishes.
 	PolicyVersion int64
+	// KeepHeaderCredentialAdmission keeps the credential gate after a reload
+	// removes the last assignment from an optional listener.
+	KeepHeaderCredentialAdmission bool
 }
 
 // approvalPolicyVersion is the generation an approval ask made by this chain is
@@ -1100,7 +1103,7 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	// ACL (CIDR admission and profile selection) still runs first, below, so
 	// the limiter keys on the resolved profile.
 	if cfg.Clients.ContainerLabels.Enabled {
-		layers = append(layers, namedServeHandlerLayer("withClientLabelACL", withClientACLStage(cfg, resolver, logger, clientacl.StageLabels)))
+		layers = append(layers, namedServeHandlerLayer("withClientLabelACL", withClientACLStage(cfg, resolver, logger, clientacl.StageLabels, false)))
 	}
 	teardown := func() {}
 	limiterStateActive := false
@@ -1135,7 +1138,7 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 			localPaths = append(localPaths, cfg.Metrics.Path)
 		}
 		if len(localPaths) > 0 {
-			layers = append(layers, namedServeHandlerLayer("withLocalEndpointLabelACL", onlyForGETPaths(localPaths, withClientACLStage(cfg, resolver, logger, clientacl.StageLabels))))
+			layers = append(layers, namedServeHandlerLayer("withLocalEndpointLabelACL", onlyForGETPaths(localPaths, withClientACLStage(cfg, resolver, logger, clientacl.StageLabels, false))))
 		}
 	}
 	// withListenerAdmission is appended BEFORE withClientACL so it executes
@@ -1144,7 +1147,7 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	// clientacl.RequestProfile to already be resolved.
 	layers = append(layers, namedServeHandlerLayer("withListenerAdmission", withListenerAdmission(cfg)))
 	layers = append(layers,
-		namedServeHandlerLayer("withClientACL", withClientACLStage(cfg, resolver, logger, clientacl.StageIdentity)),
+		namedServeHandlerLayer("withClientACL", withClientACLStage(cfg, resolver, logger, clientacl.StageIdentity, b.KeepHeaderCredentialAdmission)),
 		namedServeHandlerLayer("withUpstreamAffinity", withUpstreamAffinity(resolver)),
 	)
 	// withRequestTargetGuard executes before endpoint selection and client ACL
@@ -1732,19 +1735,20 @@ func withMetrics(registry *metrics.Registry) func(http.Handler) http.Handler {
 }
 
 func withClientACL(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger) func(http.Handler) http.Handler {
-	return withClientACLStage(cfg, res, logger, clientacl.StageAll)
+	return withClientACLStage(cfg, res, logger, clientacl.StageAll, false)
 }
 
 // withClientACLStage builds the client ACL middleware for one stage. The serve
 // chain splits it into an identity layer (CIDR admission, profile selection)
 // and a label layer placed behind the rate limiter; StageAll keeps the
 // single-layer behavior for callers that compose their own chain.
-func withClientACLStage(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, stage clientacl.Stage) func(http.Handler) http.Handler {
+func withClientACLStage(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, stage clientacl.Stage, keepHeaderCredentialAdmission bool) func(http.Handler) http.Handler {
 	if stage != clientacl.StageIdentity {
 		warnIfLabelACLEnabled(cfg, logger)
 	}
 	opts := serveClientACLOptions(cfg)
 	opts.Stage = stage
+	opts.HeaderCredentials.RejectWhenEmpty = keepHeaderCredentialAdmission
 	return clientacl.MiddlewareWithRoundTripper(upstreamResolverFor(res, cfg), logger, opts)
 }
 
