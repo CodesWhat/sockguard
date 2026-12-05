@@ -3,11 +3,10 @@ title: Operator Approvals
 description: Hold a risky Docker API request until an operator reviews and approves it, from the sockguard approvals CLI or the admin API.
 ---
 
-A `hold` rule makes a request wait for a person instead of being allowed or
-refused outright. The client's command pauses, an operator reviews exactly what
-it would do, and an approved request goes through on the client's retry. Nothing
-is forwarded on the strength of the ask alone, and every other gate still
-applies after an approval.
+A `hold` rule pauses the client's request for operator review. If the operator
+approves within `approvals.wait`, the request proceeds on the original
+connection. After the wait ends, the client must retry the same request to use
+the approval. All other policy checks still apply.
 
 Use it for the few requests you won't allow all the time and won't deny all the
 time either, such as one container create a month from a CI runner that should
@@ -103,9 +102,11 @@ in this release.
 ## What binds an approval
 
 An approval is single use and is bound by a keyed HMAC-SHA-256 fingerprint to
-the client, profile, upstream, method, path, query, headers and body. Any change
-is a new ask. It expires after `grant_ttl`, and a reload cancels every pending
-ask and every unused approval.
+the client, profile, upstream, method, path, query, eligible headers and body.
+Changing a bound field creates a new ask. The fingerprint excludes volatile
+headers such as `X-Request-Id`, `Traceparent` and `Baggage`, plus `Content-Length`
+and hop-by-hop headers. An approval expires after `grant_ttl`, and a reload
+cancels every pending ask and unused approval.
 
 When the client retries, the request is decided again from its original bytes
 and must produce the same forwarded method, path, query and body. It then passes
@@ -134,8 +135,9 @@ sockguard approvals deny 0a1b2c3d --note "not from CI"
 
 An id can be given as any unique prefix of at least eight characters. A prefix
 that matches more than one ask is refused, and a prefix only looks at live
-entries: pending asks and decided ones still held in memory. The last 64 decided
-asks that have been retired are found by their full id only.
+entries: pending asks and decided ones still held in memory. The registry keeps
+up to 64 retired consumed, expired or cancelled asks, accessible by full id.
+Denied asks are removed when `ask_ttl` expires.
 
 `approve` always fetches the ask and prints the rendering before it does
 anything, so what you confirm is what you were shown. It then sends the digest
@@ -193,7 +195,8 @@ The access log gains `approval_id`, and these metrics are added:
 
 - The registry lives in memory. A restart drops every ask and unused approval,
   and clients ask again.
-- Decided asks stay visible by id only for the last 64.
+- The registry keeps up to 64 retired consumed, expired or cancelled asks by
+  full id. Denials are removed at `ask_ttl`.
 - There is no webhook or chat notification yet. Operators run `approvals list`
   or poll the admin endpoint.
 - `--remember` does not create a rule.

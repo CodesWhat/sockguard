@@ -252,7 +252,8 @@ export const comparisonRows: ComparisonRow[] = [
     wollomatic: "No",
     elevenNotes: "No",
     cetusguard: "No",
-    yorvogate: "Partial (SIGHUP reload and scope rescan, admin listener is monitoring only)",
+    yorvogate:
+      "Partial (SIGHUP reload and scope rescan, monitoring and Unix-socket approvals on the admin listener)",
     sockguard: "Yes (opt-in, fsnotify/SIGHUP, validate endpoint, policy version)",
   },
 ];
