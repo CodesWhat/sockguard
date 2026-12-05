@@ -108,7 +108,7 @@ func validateHeaderCredential(prefix string, cred ClientHeaderCredentialConfig, 
 	case cred.ID == "":
 		errs = append(errs, requiredFieldError(prefix+".id"))
 	case !headercredential.ValidID(cred.ID):
-		errs = append(errs, fmt.Sprintf("%s.id %q must be 1 to %d lowercase letters, digits or hyphens, starting and ending with a letter or digit", prefix, cred.ID, headercredential.MaxIDLen))
+		errs = append(errs, fmt.Sprintf("%s.id must be 1 to %d lowercase letters, digits or hyphens, starting and ending with a letter or digit", prefix, headercredential.MaxIDLen))
 	default:
 		if first, dup := seenID[cred.ID]; dup {
 			errs = append(errs, fmt.Sprintf("%s.id must be unique across clients.header_credential_profiles, %q is already used by %s", prefix, cred.ID, first))

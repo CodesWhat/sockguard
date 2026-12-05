@@ -22,6 +22,18 @@ func headerCredentialTestConfig(t *testing.T) Config {
 	return cfg
 }
 
+func TestInvalidHeaderCredentialIDIsRedacted(t *testing.T) {
+	t.Parallel()
+	const input = "value that should not appear in diagnostics"
+	errs := validateHeaderCredential("credential", ClientHeaderCredentialConfig{
+		ID: input, SHA256: strings.Repeat("a", 64),
+	}, map[string]string{}, map[string]string{})
+	if len(errs) != 1 || !strings.Contains(errs[0], "credential.id must be") ||
+		strings.Contains(errs[0], input) {
+		t.Fatal("want one ID format error with the configured value omitted")
+	}
+}
+
 func TestValidateHeaderCredentialProfiles(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

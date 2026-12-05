@@ -56,12 +56,11 @@ func LoadWithData(configPath string) (*Config, []byte, error) {
 			}
 		} else {
 			fileData = data
-			readable, err := sourceHeaderCredentialExpiry(data)
+			raw, err := decodeConfigYAML(data)
 			if err != nil {
 				return nil, nil, err
 			}
-			v.SetConfigType("yaml")
-			if err := v.ReadConfig(bytes.NewReader(readable)); err != nil {
+			if err := v.MergeConfigMap(raw); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -475,17 +474,16 @@ func mapstructureTag(field reflect.StructField) (name string, squash bool) {
 // an error.
 func LoadBytes(data []byte) (*Config, error) {
 	v := viper.New()
-	v.SetConfigType("yaml")
 
 	defaults := Defaults()
 	setLoadDefaults(v, defaults)
 
 	if len(data) > 0 {
-		readable, err := sourceHeaderCredentialExpiry(data)
+		raw, err := decodeConfigYAML(data)
 		if err != nil {
 			return nil, err
 		}
-		if err := v.ReadConfig(bytes.NewReader(readable)); err != nil {
+		if err := v.MergeConfigMap(raw); err != nil {
 			return nil, err
 		}
 	}
