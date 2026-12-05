@@ -217,6 +217,21 @@ func TestCredentialExpiryPreservesFractionalSeconds(t *testing.T) {
 	}
 }
 
+func TestCredentialNewRefusesInvalidExplicitExpiry(t *testing.T) {
+	for _, expiry := range []string{
+		"2027-04-15T1:00:00Z",
+		"2027-04-15T00:00:00,5Z",
+		"2027-04-15T00:00:00+00:60",
+		"2027-04-15T00:00:00-24:00",
+		"",
+	} {
+		stdout, _, err := runCredentialNewCmd(t, "--profile", "ci", "--expires", expiry)
+		if err == nil || !strings.Contains(err.Error(), "--expires is not an RFC 3339 time") || stdout != "" {
+			t.Errorf("expiry %q: wrote output = %v, got error %v, want a format error and no output", expiry, stdout != "", err)
+		}
+	}
+}
+
 func TestCredentialNewOutFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("file modes are not meaningful on windows")

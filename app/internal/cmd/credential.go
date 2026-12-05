@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
 	"github.com/codeswhat/sockguard/v3/app/internal/headercredential"
 )
 
@@ -303,8 +304,8 @@ func resolveCredentialExpiry(opts credentialNewOptions, validForSet, expiresSet 
 		}
 		return now.Add(d).UTC(), nil
 	default:
-		t, err := time.Parse(time.RFC3339, opts.expires)
-		if err != nil {
+		t, err := config.ParseHeaderCredentialExpiry(opts.expires)
+		if opts.expires == "" || err != nil {
 			return time.Time{}, errors.New("--expires is not an RFC 3339 time with an offset such as 2027-04-15T00:00:00Z")
 		}
 		if !t.After(now) {
