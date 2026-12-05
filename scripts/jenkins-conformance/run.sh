@@ -26,7 +26,7 @@ for ref in "$alpine" "$probe" "$sockguard" "$agent"; do
 done
 docker build -t "$controller" "$repo_root/scripts/jenkins-conformance"
 
-docker network create --internal "$project" >/dev/null
+docker network create --internal --label com.sockguard.owner=jenkins "$project" >/dev/null
 docker volume create "$project-policy" >/dev/null
 docker create --name "$project-seed" -v "$project-policy:/policy" "$alpine" >/dev/null
 docker cp "$repo_root/app/configs/jenkins.yaml" "$project-seed:/policy/sockguard.yaml"
@@ -53,7 +53,7 @@ access_evidence() {
           | sub("^/v[0-9.]+/"; "/")
           | sub("^/containers/[a-f0-9]{12,64}(?<suffix>/.*)?$"; "/containers/*\(.suffix // "")")
           | sub("^/images/.+/json$"; "/images/*/json")),
-         status, decision}]
+         status, decision, reason_code}]
     | unique
   '
 }
