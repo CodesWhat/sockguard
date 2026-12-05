@@ -3,7 +3,6 @@ package clientacl
 import (
 	"container/list"
 	"fmt"
-	"math"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -21,7 +20,8 @@ const (
 	// one is throttled.
 	credentialFailureBurst = 10
 	// credentialFailureRefill is how long one failure of that budget takes to come back.
-	credentialFailureRefill = 6 * time.Second
+	credentialFailureRefill   = 6 * time.Second
+	credentialFailureCapacity = credentialFailureBurst * credentialFailureRefill
 	// credentialFailureSources caps how many sources are tracked. The least
 	// recently failing source is forgotten first.
 	credentialFailureSources = 4096
@@ -59,7 +59,7 @@ type CredentialFailureLimiter struct {
 
 type credentialFailureSource struct {
 	key    string
-	budget float64
+	credit time.Duration
 	last   time.Time
 	// audited is when an audit event last went out for each cause, for sampling
 	// past the budget.
@@ -110,11 +110,11 @@ func (l *CredentialFailureLimiter) fail(source, cause string) credentialFailureV
 		l.order.MoveToFront(el)
 		st = el.Value.(*credentialFailureSource)
 		if elapsed := now.Sub(st.last); elapsed > 0 {
-			st.budget = math.Min(credentialFailureBurst, st.budget+float64(elapsed)/float64(credentialFailureRefill))
+			st.credit += min(elapsed, credentialFailureCapacity-st.credit)
 			st.last = now
 		}
 	} else {
-		st = &credentialFailureSource{key: source, budget: credentialFailureBurst, last: now}
+		st = &credentialFailureSource{key: source, credit: credentialFailureCapacity, last: now}
 		l.sources[source] = l.order.PushFront(st)
 		if l.order.Len() > l.max {
 			if tail := l.order.Back(); tail != nil {
@@ -124,14 +124,14 @@ func (l *CredentialFailureLimiter) fail(source, cause string) credentialFailureV
 		}
 	}
 
-	if st.budget >= 1 {
-		st.budget--
+	if st.credit >= credentialFailureRefill {
+		st.credit -= credentialFailureRefill
 		return credentialFailureVerdict{emit: true}
 	}
 
 	verdict := credentialFailureVerdict{
 		throttled:  true,
-		retryAfter: time.Duration(math.Ceil((1 - st.budget) * float64(credentialFailureRefill))),
+		retryAfter: credentialFailureRefill - st.credit,
 	}
 	last, seen := st.audited[cause]
 	if !seen || now.Sub(last) >= credentialAuditWindow {
@@ -178,9 +178,8 @@ func credentialSource(r *http.Request) string {
 // retryAfterSeconds renders d as the whole seconds a Retry-After header carries,
 // never less than one.
 func retryAfterSeconds(d time.Duration) string {
-	secs := int64(math.Ceil(d.Seconds()))
-	if secs < 1 {
-		secs = 1
+	if d <= 0 {
+		return "1"
 	}
-	return strconv.FormatInt(secs, 10)
+	return strconv.FormatInt(int64((d-1)/time.Second)+1, 10)
 }

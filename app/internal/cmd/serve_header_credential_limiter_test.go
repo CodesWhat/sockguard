@@ -111,7 +111,7 @@ func TestReloadKeepsTheCredentialFailureBudget(t *testing.T) {
 
 	f := newReloadCoordinatorFixture(t, cfgWith("old"))
 	f.coordinator.deps.validateRules = validateAndCompileRules
-	f.coordinator.runtime.credentialLimiter = clientacl.NewCredentialFailureLimiter(nil)
+	f.coordinator.runtime.credentialLimiter = clientacl.NewCredentialFailureLimiter(func() time.Time { return time.Unix(0, 0) })
 
 	f.loadCfg = cfgWith("old")
 	f.coordinator.reload()
