@@ -22,8 +22,7 @@ const (
 
 // matchBody is what the request-body inspectors said about the sample body.
 // Decision is allow or deny when an inspector ran, not_inspected when no
-// inspector covers the route, and skipped when the rules denied the request
-// first (the proxy only inspects requests the rules allowed).
+// inspector covers the route, and skipped when the rule decision is a denial.
 type matchBody struct {
 	Source       string   `json:"source"`
 	Decision     string   `json:"decision"`
@@ -47,47 +46,46 @@ func offlinePolicyConfig(cfg *config.Config, policy filter.PolicyConfig) filter.
 	return policy
 }
 
-// inspectMatchBody runs the body inspectors on the sample body named by
-// source (a file path, or "-" for stdin). The request is rebuilt from req so
-// the inspectors see the method, path and query the rules just evaluated.
-func inspectMatchBody(cmd *cobra.Command, source string, req *http.Request, policy filter.PolicyConfig, mutation filter.MutationOptions, ruleDecision filter.Action) (*matchBody, error) {
+// attachMatchBodyFile gives rule matching and the body inspectors one stream.
+// The rule evaluator restores any bytes it reads, so this also works for stdin.
+func attachMatchBodyFile(cmd *cobra.Command, source string, req *http.Request) error {
+	req.ContentLength = -1
+	if source == "-" {
+		req.Body = io.NopCloser(cmd.InOrStdin())
+		return nil
+	}
+	f, err := os.Open(source) // #nosec G304 -- body file is an explicit local CLI argument.
+	if err != nil {
+		return fmt.Errorf("body file: %w", err)
+	}
+	if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
+		req.ContentLength = info.Size()
+	}
+	req.Body = f
+	return nil
+}
+
+// inspectMatchBody runs the offline inspectors on the request the rules evaluated.
+func inspectMatchBody(source string, req *http.Request, policy filter.PolicyConfig, mutation filter.MutationOptions, ruleDecision filter.Action) *matchBody {
+	if source == "-" {
+		source = "stdin"
+	}
 	out := &matchBody{Source: source}
 	if ruleDecision != filter.ActionAllow {
 		out.Decision = matchBodySkipped
-		out.Note = "the rules denied the request, so the proxy never reads its body"
-		return out, nil
+		out.Note = "the rule decision stopped the request before body inspection"
+		return out
 	}
-
-	var reader io.ReadCloser
-	size := int64(-1)
-	if source == "-" {
-		out.Source = "stdin"
-		reader = io.NopCloser(cmd.InOrStdin())
-	} else {
-		f, err := os.Open(source) // #nosec G304 -- body file is an explicit local CLI argument.
-		if err != nil {
-			return nil, fmt.Errorf("body file: %w", err)
-		}
-		if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
-			size = info.Size()
-		}
-		reader = f
-	}
-
-	r := req.Clone(cmd.Context())
-	r.Body = reader
-	r.ContentLength = size
-	result := filter.InspectBodyOffline(nil, r, policy, mutation)
-	_ = reader.Close()
+	result := filter.InspectBodyOffline(nil, req, policy, mutation)
 
 	out.NotEvaluated = result.NotEvaluated
 	switch {
 	case !result.Inspected && len(result.NotEvaluated) > 0:
 		out.Decision = matchBodyNoCheck
-		out.Note = "no body was read"
+		out.Note = "no body inspector ran"
 	case !result.Inspected:
 		out.Decision = matchBodyNoCheck
-		out.Note = "no request-body inspector covers this method and path, so the body was not read"
+		out.Note = "no request-body inspector covers this method and path"
 	case result.Denied:
 		out.Decision = matchBodyDeny
 		out.Reason = result.Reason
@@ -97,7 +95,7 @@ func inspectMatchBody(cmd *cobra.Command, source string, req *http.Request, poli
 	default:
 		out.Decision = matchBodyAllow
 	}
-	return out, nil
+	return out
 }
 
 func writeMatchBody(w io.Writer, label func(string) string, b *matchBody) {
