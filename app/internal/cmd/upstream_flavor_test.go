@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,6 +24,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerfilters"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/testcert"
 	"github.com/codeswhat/sockguard/v3/app/internal/testhelp"
@@ -510,8 +512,8 @@ func TestResolveUpstreamFlavorForRuntimeRecordsResult(t *testing.T) {
 
 // TestServeChainPassesResolvedFlavorToVisibility is the wiring proof the
 // visibility package's Options doc comment points at. The zero Flavor means
-// Docker, so a chain builder that dropped the field would leave the Podman
-// /events hole open with every unit test still green. Driving the real
+// Docker, so a chain builder that dropped the field would append every selector
+// on a Podman /events, which Podman ORs, with every unit test still green. Driving the real
 // withVisibility layer that buildServeHandlerLayersWithRuntime produced —
 // rather than a hand-built visibility.Options — is what makes it a wiring
 // test.
@@ -520,10 +522,10 @@ func TestServeChainPassesResolvedFlavorToVisibility(t *testing.T) {
 	tests := []struct {
 		name       string
 		flavor     upstreamflavor.Flavor
-		wantStatus int
+		wantLabels []string
 	}{
-		{name: "podman refuses a multi-selector events stream", flavor: upstreamflavor.Podman, wantStatus: http.StatusForbidden},
-		{name: "docker is unchanged", flavor: upstreamflavor.Docker, wantStatus: http.StatusNoContent},
+		{name: "podman forwards one label value and checks the rest on the stream", flavor: upstreamflavor.Podman, wantLabels: []string{"com.sockguard.visible=true"}},
+		{name: "docker appends every selector", flavor: upstreamflavor.Docker, wantLabels: []string{"com.sockguard.visible=true", "com.sockguard.client=watchtower"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -560,14 +562,23 @@ func TestServeChainPassesResolvedFlavorToVisibility(t *testing.T) {
 				t.Fatal("no withVisibility layer in the built chain")
 			}
 
-			handler := visibilityLayer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			var gotLabels []string
+			handler := visibilityLayer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				decoded, err := dockerfilters.Decode(r.URL.Query().Get("filters"))
+				if err != nil {
+					t.Errorf("forwarded filters did not decode: %v", err)
+				}
+				gotLabels = decoded["label"]
 				w.WriteHeader(http.StatusNoContent)
 			}))
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1.53/events", nil))
 
-			if rec.Code != tt.wantStatus {
-				t.Fatalf("GET /events status = %d, want %d; body: %s", rec.Code, tt.wantStatus, rec.Body.String())
+			if rec.Code != http.StatusNoContent {
+				t.Fatalf("GET /events status = %d, want %d; body: %s", rec.Code, http.StatusNoContent, rec.Body.String())
+			}
+			if !slices.Equal(gotLabels, tt.wantLabels) {
+				t.Fatalf("forwarded label filter = %v, want %v", gotLabels, tt.wantLabels)
 			}
 		})
 	}

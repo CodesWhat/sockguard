@@ -11,6 +11,7 @@ const routes = [
   "/docs",
   "/docs/admin",
   "/docs/cis-docker-benchmark",
+  "/docs/comparison",
   "/docs/compliance-report",
   "/docs/configuration",
   "/docs/deprecations",
