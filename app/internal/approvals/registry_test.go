@@ -704,7 +704,17 @@ func TestConsume(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r, clock, _ := newTestRegistry(t, nil)
 			fp, out := tt.setup(t, r, clock)
+			entry, found := r.Lookup(fp)
 			got, err := r.Consume(fp, out)
+			if tt.state != "" {
+				if !found {
+					t.Fatal("test did not create an entry to check")
+				}
+				after, getErr := r.Get(entry.ID)
+				if getErr != nil || after.State != tt.state {
+					t.Fatalf("state after Consume = %s, %v, want %s", after.State, getErr, tt.state)
+				}
+			}
 			if tt.want != nil {
 				wantErr(t, err, tt.want)
 				return
@@ -917,15 +927,25 @@ func TestEpochActivationKeepsTheNewChainsEntries(t *testing.T) {
 	b := baseBinding()
 	b.Epoch = next
 	fp := r.Fingerprint(b)
-	if _, _, err := r.Insert(NewAsk{Fingerprint: fp, Profile: "ci", Render: []byte("x")}); err != nil {
+	e, _, err := r.Insert(NewAsk{Fingerprint: fp, Profile: "ci", Render: []byte("x")})
+	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = r.Decide(e.ID, Decision{
+		Approve: true, Seen: e.RenderSHA256,
+		Precommit: func(Entry) error {
+			t.Error("decision reached precommit before its epoch activated")
+			return nil
+		},
+	})
+	wantErr(t, err, ErrNotPending)
 	if err := r.ActivateEpoch(next); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := r.Lookup(fp); !ok {
 		t.Fatal("activating an epoch canceled its own entries")
 	}
+	approve(t, r, e)
 }
 
 func TestActivateEpochRefusals(t *testing.T) {

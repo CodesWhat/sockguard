@@ -9,7 +9,8 @@ import (
 // caller can map it to a reason code with errors.Is and never has to parse a
 // message.
 var (
-	// ErrClosed is returned by every operation once Close has run.
+	// ErrClosed is returned by Insert, Consume, Decide, Wait, and
+	// ActivateEpoch once Close has run.
 	ErrClosed = errors.New("approvals: registry closed")
 	// ErrStaleEpoch is returned for an insert from a policy epoch older than
 	// the active one: the chain that built the request was swapped out.
@@ -27,7 +28,8 @@ var (
 	// entry that has already left the registry (consumed, expired, revoked).
 	ErrNotFound = errors.New("approvals: not found")
 	// ErrNotPending is returned by Decide for an ask that was already decided
-	// or consumed.
+	// or consumed, has a decision in progress, or belongs to an epoch that
+	// has yet to activate.
 	ErrNotPending = errors.New("approvals: already decided")
 	// ErrNotApproved is returned by Consume for an ask nobody approved yet.
 	ErrNotApproved = errors.New("approvals: not approved")
