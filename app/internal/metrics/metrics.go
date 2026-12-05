@@ -90,6 +90,12 @@ type Registry struct {
 	throttles     sync.Map // map[throttleLabels]*atomic.Uint64
 	configReloads sync.Map // map[configReloadLabels]*atomic.Uint64
 
+	// clientCredentialAuths counts requests authenticated by a header
+	// credential; clientCredentialExpiry is the replaceable gauge series set.
+	// See client_credentials.go.
+	clientCredentialAuths  sync.Map // map[clientCredentialLabels]*atomic.Uint64
+	clientCredentialExpiry atomic.Pointer[[]ClientCredentialExpiry]
+
 	// listenerUp holds the current sockguard_listener_up gauge value (1 or 0)
 	// per listener identity (#149). Entries are created by SetListenerUp on
 	// first use and never removed — the listener set is operator-configured
@@ -656,6 +662,8 @@ func (r *Registry) writePrometheus(w http.ResponseWriter) {
 		fmt.Fprintf(w, "sockguard_otlp_export_requests_total{result=\"retryable_error\"} %d\n", st.RequestsRetryable)
 		fmt.Fprintf(w, "sockguard_otlp_export_requests_total{result=\"success\"} %d\n", st.RequestsSuccess)
 	}
+
+	r.writeClientCredentialMetrics(w)
 
 	if policyVersionKnown {
 		fmt.Fprintln(w, "# HELP sockguard_policy_version Monotonic counter of the active policy generation. Starts at 1 on first publish; ticks on every successful hot reload. A stable value across scrapes means the running policy did not move. Omitted until the first publish.")

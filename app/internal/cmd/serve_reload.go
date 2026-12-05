@@ -396,6 +396,7 @@ func (c *reloadCoordinator) reload() {
 	if newAdminHandler != nil {
 		c.adminSwappable.Swap(newAdminHandler)
 	}
+	publishHeaderCredentialExpiry(newCfg, c.runtime.metrics)
 
 	// Delete gauge series for profiles removed from the new config. This
 	// runs after Swap so new requests are already dispatched to the new

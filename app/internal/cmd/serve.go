@@ -218,6 +218,7 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 	if err != nil {
 		return fmt.Errorf("upstream: %w", err)
 	}
+	publishHeaderCredentialExpiry(cfg, runtime.metrics)
 	// Deferred so it runs after shutdownServers has drained the listeners
 	// (spans from in-flight requests are already enqueued by then) and on
 	// every early error return below.
@@ -681,6 +682,11 @@ type serveRuntime struct {
 	// outlive the chain rebuilds a hot reload does, or every reload would
 	// orphan the sessions clients still hold.
 	execSessions *filter.ExecSessionRegistry
+	// credentialLimiter is the failed-attempt budget for client header
+	// credentials. Process-scoped like the registries above: the chain is
+	// rebuilt on reload, and a limiter that lived in it would hand a guessing
+	// client a fresh budget every time the config changed.
+	credentialLimiter *clientacl.CredentialFailureLimiter
 }
 
 func newServeRuntime(cfg *config.Config, logger *slog.Logger, deps *serveDeps) (*serveRuntime, error) {
@@ -689,6 +695,7 @@ func newServeRuntime(cfg *config.Config, logger *slog.Logger, deps *serveDeps) (
 		runtime.metrics = metrics.NewRegistry()
 	}
 	runtime.execSessions = newExecSessionRegistry(cfg)
+	runtime.credentialLimiter = clientacl.NewCredentialFailureLimiter(nil)
 	if cfg.OTLP.Enabled {
 		exporter, err := newOTLPExporter(cfg.OTLP)
 		if err != nil {
@@ -1092,7 +1099,7 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	// clientacl.RequestProfile to already be resolved.
 	layers = append(layers, namedServeHandlerLayer("withListenerAdmission", withListenerAdmission(cfg)))
 	layers = append(layers,
-		namedServeHandlerLayer("withClientACL", withClientACLStage(cfg, resolver, logger, clientacl.StageIdentity)),
+		namedServeHandlerLayer("withClientACL", withClientACLIdentity(cfg, resolver, logger, runtime)),
 		namedServeHandlerLayer("withUpstreamAffinity", withUpstreamAffinity(resolver)),
 	)
 	// withRequestTargetGuard executes before endpoint selection and client ACL
@@ -1685,6 +1692,23 @@ func withClientACLStage(cfg *config.Config, res *upstream.Resolver, logger *slog
 	}
 	opts := serveClientACLOptions(cfg)
 	opts.Stage = stage
+	return clientacl.MiddlewareWithRoundTripper(upstreamResolverFor(res, cfg), logger, opts)
+}
+
+// withClientACLIdentity is the identity half of client ACL for the serve chain.
+// It differs from withClientACLStage(StageIdentity) only in taking the
+// process-scoped pieces from the runtime: the header credential failure limiter,
+// so its budget outlives a reload, and the metrics registry that counts
+// authentications.
+func withClientACLIdentity(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, runtime *serveRuntime) func(http.Handler) http.Handler {
+	opts := serveClientACLOptions(cfg)
+	opts.Stage = clientacl.StageIdentity
+	if runtime != nil {
+		opts.HeaderCredentials.Limiter = runtime.credentialLimiter
+		if registry := runtime.metrics; registry != nil {
+			opts.HeaderCredentials.OnAuthenticated = registry.ObserveClientCredentialAuthentication
+		}
+	}
 	return clientacl.MiddlewareWithRoundTripper(upstreamResolverFor(res, cfg), logger, opts)
 }
 

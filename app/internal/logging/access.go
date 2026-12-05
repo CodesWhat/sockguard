@@ -46,6 +46,11 @@ type RequestMeta struct {
 	// CredentialID is the id of the header credential that selected Profile,
 	// set only when one verified. It is public, never the secret.
 	CredentialID string
+	// SkipAudit drops this request's audit event. It is set only for a client
+	// credential failure past its source's failure budget, where emitting one
+	// event per attempt would let a guessing client flood the audit sink. The
+	// access log line and the metrics still count the request.
+	SkipAudit bool
 	// RolloutMode carries the resolved profile's rollout posture
 	// (enforce / warn / audit). Empty string is equivalent to "enforce".
 	// Set by clientacl when a profile is matched; read by every deny site
