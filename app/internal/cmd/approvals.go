@@ -147,8 +147,7 @@ func (c *approvalsCLI) listCommand() *cobra.Command {
 			if err := json.Unmarshal(body, &list); err != nil {
 				return fmt.Errorf("decode the approvals list: %w", err)
 			}
-			writeApprovalsTable(cmd.OutOrStdout(), list.Approvals, all, time.Now())
-			return nil
+			return writeApprovalsTable(cmd.OutOrStdout(), list.Approvals, all, time.Now())
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "include decided approvals still held in memory")
@@ -183,8 +182,7 @@ func (c *approvalsCLI) showCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			writeApprovalDetail(cmd.OutOrStdout(), detail, time.Now())
-			return nil
+			return writeApprovalDetail(cmd.OutOrStdout(), detail, time.Now())
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the admin API's JSON")
@@ -227,11 +225,9 @@ is approved, with or without --yes.`,
 			// Nothing is approved unless the operator was actually shown the
 			// request, so a rendering that could not be written stops here, with
 			// or without --yes.
-			shown := &stickyWriter{w: cmd.OutOrStdout()}
-			out := io.Writer(shown)
-			writeApprovalDetail(out, detail, time.Now())
-			if shown.err != nil {
-				return fmt.Errorf("could not show the request, so nothing was approved: %w", shown.err)
+			out := cmd.OutOrStdout()
+			if err := writeApprovalDetail(out, detail, time.Now()); err != nil {
+				return fmt.Errorf("could not show the request, so nothing was approved: %w", err)
 			}
 			if detail.State != "pending" {
 				return fmt.Errorf("approval %s is %s, not pending", shortID(id), termSafe(detail.State, false))
@@ -253,9 +249,6 @@ is approved, with or without --yes.`,
 				ok, err := confirm(cmd.InOrStdin(), out, "Approve this request? [y/N] ")
 				if err != nil {
 					return err
-				}
-				if shown.err != nil {
-					return fmt.Errorf("could not show the prompt, so nothing was approved: %w", shown.err)
 				}
 				if !ok {
 					return errors.New("not approved")
@@ -372,30 +365,35 @@ func shortID(id string) string {
 	return id
 }
 
-func writeApprovalsTable(w io.Writer, list []approvalView, all bool, now time.Time) {
+func writeApprovalsTable(w io.Writer, list []approvalView, all bool, now time.Time) error {
 	if len(list) == 0 {
 		if all {
-			fmt.Fprintln(w, "no approvals")
-		} else {
-			fmt.Fprintln(w, "no pending approvals")
+			_, err := fmt.Fprintln(w, "no approvals")
+			return err
 		}
-		return
+		_, err := fmt.Fprintln(w, "no pending approvals")
+		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tSTATE\tPROFILE\tREQUEST\tFLAGS\tEXPIRES")
+	if _, err := fmt.Fprintln(tw, "ID\tSTATE\tPROFILE\tREQUEST\tFLAGS\tEXPIRES"); err != nil {
+		return err
+	}
 	for _, a := range list {
 		flags := "-"
 		if len(a.Flags) > 0 {
 			flags = termSafe(strings.Join(a.Flags, ","), false)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s %s\t%s\t%s\n",
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s %s\t%s\t%s\n",
 			shortID(termSafe(a.ID, false)), termSafe(a.State, false), termSafe(a.Profile, false),
-			termSafe(a.Method, false), termSafe(a.Path, false), flags, relativeTime(a.Expires, now))
+			termSafe(a.Method, false), termSafe(a.Path, false), flags, relativeTime(a.Expires, now)); err != nil {
+			return err
+		}
 	}
-	_ = tw.Flush()
+	return tw.Flush()
 }
 
-func writeApprovalDetail(w io.Writer, d approvalDetailView, now time.Time) {
+func writeApprovalDetail(output io.Writer, d approvalDetailView, now time.Time) error {
+	w := &stickyWriter{w: output}
 	fmt.Fprintf(w, "approval %s  %s  profile %s\n", termSafe(d.ID, false), termSafe(d.State, false), termSafe(d.Profile, false))
 	fmt.Fprintf(w, "expires  %s\n", relativeTime(d.Expires, now))
 	if d.Approver != "" {
@@ -410,6 +408,7 @@ func writeApprovalDetail(w io.Writer, d approvalDetailView, now time.Time) {
 	if !strings.HasSuffix(text, "\n") {
 		fmt.Fprintln(w)
 	}
+	return w.err
 }
 
 func relativeTime(t, now time.Time) string {

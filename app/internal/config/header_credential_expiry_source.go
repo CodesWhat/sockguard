@@ -186,53 +186,81 @@ func resolveYAMLAlias(n *yaml.Node) *yaml.Node {
 
 // yamlPath returns every value reached by following segs through mappings. Keys
 // compare case-insensitively and a key may itself be dotted
-// (clients.header_credential_profiles), both of which Viper accepts. Merge keys
-// contribute their mappings' entries.
+// (clients.header_credential_profiles), both of which Viper accepts. Local keys
+// override merged keys, and earlier merge sources override later ones.
 func yamlPath(roots []*yaml.Node, segs []string) ([]*yaml.Node, error) {
 	type position struct {
 		node   *yaml.Node
 		offset int
 	}
-	// An active position marks the current recursion path. Once completed,
-	// its matches are already in found, including for shared merge sources.
-	completed := make(map[position]bool)
-	var found []*yaml.Node
-	var visit func(*yaml.Node, int) error
-	visit = func(n *yaml.Node, offset int) error {
+	type match struct {
+		value *yaml.Node
+		end   int
+	}
+	// Cache shared merge sources. A nil entry marks a lookup still in progress.
+	memo := make(map[position]map[string]match)
+	var effective func(*yaml.Node, int) (map[string]match, error)
+	effective = func(n *yaml.Node, offset int) (map[string]match, error) {
 		n = resolveYAMLAlias(n)
 		if n == nil || n.Kind != yaml.MappingNode {
-			return nil
+			return nil, nil
 		}
 		at := position{n, offset}
-		if done, seen := completed[at]; seen {
-			if !done {
-				return errors.New("config contains a cyclic YAML merge")
+		if cached, seen := memo[at]; seen {
+			if cached == nil {
+				return nil, errors.New("config contains a cyclic YAML merge")
 			}
-			return nil
+			return cached, nil
 		}
-		completed[at] = false
+		memo[at] = nil
+		matches := make(map[string]match)
+		var merges []*yaml.Node
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			key, value := n.Content[i], n.Content[i+1]
 			if key.ShortTag() == "!!merge" {
-				for _, merged := range yamlMergeSources(value) {
-					if err := visit(merged, offset); err != nil {
-						return err
-					}
-				}
+				merges = append(merges, yamlMergeSources(value)...)
 				continue
 			}
 			parts := strings.Split(strings.ToLower(key.Value), ".")
 			end := offset + len(parts)
-			if end > len(segs) || !slices.Equal(parts, segs[offset:end]) {
-				continue
+			if end <= len(segs) && slices.Equal(parts, segs[offset:end]) {
+				matches[key.Value] = match{value, end}
 			}
-			if end == len(segs) {
-				found = append(found, value)
-			} else if err := visit(value, end); err != nil {
+		}
+		for _, merged := range merges {
+			inherited, err := effective(merged, offset)
+			if err != nil {
+				return nil, err
+			}
+			for key, entry := range inherited {
+				if _, overridden := matches[key]; !overridden {
+					matches[key] = entry
+				}
+			}
+		}
+		memo[at] = matches
+		return matches, nil
+	}
+	visited := make(map[position]struct{})
+	var found []*yaml.Node
+	var visit func(*yaml.Node, int) error
+	visit = func(n *yaml.Node, offset int) error {
+		at := position{resolveYAMLAlias(n), offset}
+		if _, seen := visited[at]; seen {
+			return nil
+		}
+		visited[at] = struct{}{}
+		matches, err := effective(at.node, offset)
+		if err != nil {
+			return err
+		}
+		for _, entry := range matches {
+			if entry.end == len(segs) {
+				found = append(found, entry.value)
+			} else if err := visit(entry.value, entry.end); err != nil {
 				return err
 			}
 		}
-		completed[at] = true
 		return nil
 	}
 	for _, root := range roots {

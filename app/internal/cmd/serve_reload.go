@@ -38,6 +38,9 @@ type reloadCoordinator struct {
 	// old one. The shutdown path invokes whatever is current.
 	chainTeardown func()
 	activeCfg     *config.Config
+	// Retain credential admission for the life of this process once an
+	// accepted configuration has enabled it.
+	headerCredentialsPreviouslyEnabled bool
 
 	// limiterStateActive tracks whether the CURRENT chain owns counters a
 	// swap would throw away: a token bucket (limits.rate), a per-profile
@@ -347,16 +350,18 @@ func (c *reloadCoordinator) reload() {
 			nextPolicyVersion = snap.Version + 1
 		}
 	}
+	previouslyEnabled := c.headerCredentialsPreviouslyEnabled || len(c.activeCfg.Clients.HeaderCredentialProfiles) != 0
 	newHandler, newTeardown, newLimiterStateActive := buildServeHandlerChainWithRuntime(serveHandlerBuild{
-		Cfg:           newCfg,
-		Logger:        c.logger,
-		AuditLogger:   c.auditLogger,
-		Rules:         newRules,
-		Deps:          c.deps,
-		Runtime:       c.runtime,
-		Versioner:     c.versioner,
-		ApprovalEpoch: approvalEpoch,
-		PolicyVersion: nextPolicyVersion,
+		Cfg:                           newCfg,
+		Logger:                        c.logger,
+		AuditLogger:                   c.auditLogger,
+		Rules:                         newRules,
+		Deps:                          c.deps,
+		Runtime:                       c.runtime,
+		Versioner:                     c.versioner,
+		ApprovalEpoch:                 approvalEpoch,
+		PolicyVersion:                 nextPolicyVersion,
+		KeepHeaderCredentialAdmission: previouslyEnabled,
 	})
 
 	// Build the dedicated admin chain from the same validated candidate before
@@ -399,6 +404,7 @@ func (c *reloadCoordinator) reload() {
 	oldTeardown := c.chainTeardown
 	c.chainTeardown = newTeardown
 	c.limiterStateActive = newLimiterStateActive
+	c.headerCredentialsPreviouslyEnabled = previouslyEnabled
 	c.activeCfg = newCfg
 
 	// Swap the handler pointer BEFORE tearing down the old chain's

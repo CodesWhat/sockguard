@@ -346,6 +346,22 @@ func TestMalformedExplicitTimestampIsRefusedNotRetagged(t *testing.T) {
 	}
 }
 
+func TestCredentialExpiryHonorsYAMLMergePrecedence(t *testing.T) {
+	const expires = "2027-04-15T00:00:00Z"
+	for name, fields := range map[string]string{
+		"explicit value": "<<: {expires: !!timestamp tomorrow}\n          expires: \"" + expires + "\"",
+		"earlier merge":  "<<: [{expires: " + expires + "}, {expires: !!timestamp tomorrow}]",
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := strings.ReplaceAll(expiryYAMLShapes["plain"], "expires: EXP", fields)
+			got, expiresErr, loadErr := expiryProblems(t, func() (*Config, error) { return LoadBytes([]byte(body)) })
+			if loadErr != nil || expiresErr != nil || got != expires {
+				t.Fatalf("expires = %q, %v, %v, want %q and no errors", got, expiresErr, loadErr, expires)
+			}
+		})
+	}
+}
+
 // A provenance decode failure has to stop the load. Answering it with the zero
 // provenance reads as "no allow_aliases written", which turns an explicit
 // allow_aliases: false back into true.
