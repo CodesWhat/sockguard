@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Remove the Grype and Qlty exceptions for the withdrawn Picomatch advisory (GHSA-fc5q-39xc-vjpf).
 - Strip the `X-Sockguard-Credential` request header from every request on the main and admin listeners, before the access log, audit log, OTLP export, ACL layers and the upstream proxy see it, whether or not any feature uses it. The header is reserved for the header-credential client identity feature. A stray copy never reaches the daemon or a log sink, and a repeated, empty or oversized value is treated as malformed rather than forwarded. The header is also dropped from request trailers right before the proxy forwards a request (net/http fills the trailer map at body EOF, after the first strip), and from the streams inside a mediated BuildKit tunnel, which arrive after a 101 upgrade and never pass the serve chain. The proxy logs a classified failure reason or operating system error when forwarding fails, so a trailer parser error cannot quote credential text in the log. Adds the stdlib-only `internal/headercredential` package, which holds the `sgc1_<id>_<64 hex>` credential format, parser, generator and SHA-256 digest, with a fuzz test and a canary test through the full serve chain.
 
 ### Security
@@ -130,6 +131,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Refuse to cut a release tag when the source branch moves after the workflow selects its CI-verified commit.
 - Classify Helm registry lookup failures consistently when checking whether a chart version already exists.
 - The release cut and publisher now wait up to 45 minutes for the branch's `CI: Verify` run on the target SHA, up from about 10 minutes, and their job timeouts rise to 55 minutes. The old wait gave up 43 seconds before main's CI finished and failed a cut.
 - Fix streamed builds failing with `unexpected EOF` on Docker Engine 29.5 and later. The daemon now writes build progress while it is still reading the context (moby/moby#52364), and Go's HTTP/1 server cut the unread upload off as soon as the proxy forwarded those early headers. Sockguard now enables full duplex on the inbound connection right before proxying, after every filter, inspector, ownership and rate-limit layer has admitted the request. It affects builds forwarded as a stream, which means `request_body.build.allow_run_instructions: true` (the `portainer` preset sets it), plus contexts over the 512 MiB spool limit under a warn or audit rollout (enforce mode refuses those with `413`). Spooled builds were not affected.
