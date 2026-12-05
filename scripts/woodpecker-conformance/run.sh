@@ -74,7 +74,7 @@ until request -fsS http://sockguard:2375/health >/dev/null 2>&1; do
 done
 
 if ! output="$(docker run --rm --name "$project-cli" --network "$project" \
-  -v "$project-test:/test:ro" "$woodpecker" exec --local=false --timeout=3m \
+  -v "$project-test:/test:ro" "$woodpecker" exec --local=false --pipeline-event=push --timeout=3m \
   --backend-engine docker --backend-docker-host tcp://sockguard:2375 /test/pipeline.yaml 2>&1)"; then
   printf '%s\n' "$output" >&2
   access_evidence >&2

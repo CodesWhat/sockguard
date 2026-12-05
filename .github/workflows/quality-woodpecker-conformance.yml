@@ -8,6 +8,7 @@ on:
       - "scripts/woodpecker-conformance/**"
       - "app/configs/woodpecker.yaml"
       - "app/internal/ownership/**"
+      - "app/internal/responsefilter/**"
       - "Dockerfile"
 
 permissions:
