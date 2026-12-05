@@ -127,7 +127,7 @@ export default function Home() {
           sub={
             roadmapHasPlanned
               ? "Where we've been and where we're headed."
-              : "The committed roadmap through v1.5 is complete."
+              : "Release history through v3.0.0."
           }
         >
           <RoadmapLog />
