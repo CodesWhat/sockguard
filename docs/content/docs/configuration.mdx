@@ -364,13 +364,13 @@ exec_sessions:
   max_entries: 4096      # 1..1000000; the least recently used session is evicted when full
 
 approvals:
-  enabled: false         # opt-in: lets action: hold rules wait for an operator
-  wait: 30s              # how long a held request waits for a decision, 0s..55s
-  ask_ttl: 10m           # how long an unanswered ask stays open, 1m..1h
-  grant_ttl: 5m          # how long an approval can be claimed by a retry, 30s..1h
-  max_pending: 4         # open asks per client, 1..16
-  max_new_per_hour: 20   # new asks per client per hour, 1..240
-  max_body_bytes: 65536  # largest request body a hold can bind to, 1024..1048576
+  enabled: false         # Configuration only. Enforced holds return HTTP 403 with matched_hold_rule.
+  wait: 30s              # Reserved for the approval flow. how long a held request waits for a decision, 0s..55s.
+  ask_ttl: 10m           # Reserved for the approval flow. how long an unanswered ask stays open, 1m..1h.
+  grant_ttl: 5m          # Reserved for the approval flow. how long an approval can be claimed by a retry, 30s..1h.
+  max_pending: 4         # Reserved for the approval flow. open asks per client, 1..16.
+  max_new_per_hour: 20   # Reserved for the approval flow. new asks per client per hour, 1..240.
+  max_body_bytes: 65536  # Reserved for the approval flow. largest request body a hold can bind to, 1024..1048576.
 
 admin:
   enabled: false

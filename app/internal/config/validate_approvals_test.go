@@ -218,6 +218,20 @@ approvals:
 		}
 	})
 
+	for field, value := range map[string]string{
+		"max_pending":      "8.5",
+		"max_new_per_hour": "20.5",
+		"max_body_bytes":   "65536.5",
+	} {
+		t.Run("fractional "+field, func(t *testing.T) {
+			config := "approvals:\n  " + field + ": " + value + "\n"
+			_, err := LoadBytes([]byte(config))
+			if err == nil || !strings.Contains(err.Error(), field) {
+				t.Fatalf("LoadBytes error = %v, want a decode error for %s", err, field)
+			}
+		})
+	}
+
 	t.Run("env override still applies", func(t *testing.T) {
 		t.Setenv("SOCKGUARD_APPROVALS_ENABLED", "true")
 		t.Setenv("SOCKGUARD_APPROVALS_MAX_PENDING", "9")
