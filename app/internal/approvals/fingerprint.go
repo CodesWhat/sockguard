@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"hash"
 	"net/http"
 	"sort"
 	"strconv"
@@ -197,11 +198,7 @@ func boundHeaders(h http.Header) map[string][]string {
 	return out
 }
 
-type hashWriter interface {
-	Write(p []byte) (int, error)
-}
-
-func writeUint64(w hashWriter, v uint64) {
+func writeUint64(w hash.Hash, v uint64) {
 	var buf [8]byte
 	binary.BigEndian.PutUint64(buf[:], v)
 	_, _ = w.Write(buf[:])
@@ -209,12 +206,12 @@ func writeUint64(w hashWriter, v uint64) {
 
 // writeBytes writes p behind an 8-byte length, so moving a byte from one
 // field into the next changes the digest.
-func writeBytes(w hashWriter, p []byte) {
+func writeBytes(w hash.Hash, p []byte) {
 	writeUint64(w, uint64(len(p)))
 	_, _ = w.Write(p)
 }
 
-func writeString(w hashWriter, s string) {
+func writeString(w hash.Hash, s string) {
 	writeUint64(w, uint64(len(s)))
 	_, _ = w.Write([]byte(s))
 }
