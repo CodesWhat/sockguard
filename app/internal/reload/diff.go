@@ -45,6 +45,9 @@ var ImmutableFields = []string{
 	"otlp",
 	"exec_sessions",
 	"admin",
+	// approvals.* wires the process-scoped registry, janitor and the admin
+	// endpoints at startup. Hold rules are ordinary policy and stay mutable.
+	"approvals",
 	"policy_bundle.enabled",
 	"policy_bundle.allowed_signing_keys",
 	"policy_bundle.allowed_keyless",
@@ -122,6 +125,9 @@ func ImmutableDiff(oldCfg, newCfg *config.Config) []string {
 	}
 	if !reflect.DeepEqual(oldCfg.Admin, newCfg.Admin) {
 		changed = append(changed, "admin")
+	}
+	if !reflect.DeepEqual(oldCfg.Approvals, newCfg.Approvals) {
+		changed = append(changed, "approvals")
 	}
 	// SignaturePath is intentionally mutable so an operator can re-sign the
 	// same YAML and bump only the sibling sigstore-bundle path. Everything

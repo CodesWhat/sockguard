@@ -109,15 +109,24 @@ func printHeader(out io.Writer, p *ui.Printer, cfg *config.Config, compatActive 
 	fmt.Fprintln(out)
 }
 
+// ruleActionDisplay returns the glyph and padded action label printRules shows
+// for a configured rule action. A hold is neither an allow nor a refusal, so it
+// gets its own label.
+func ruleActionDisplay(p *ui.Printer, action string) (glyph, label string) {
+	switch action {
+	case "deny":
+		return p.Red(ui.Cross), p.Red("deny ")
+	case config.RuleActionHold:
+		return p.Cyan(ui.Cross), p.Cyan("hold ")
+	default:
+		return p.Green(ui.Check), p.Green("allow")
+	}
+}
+
 func printRules(out io.Writer, p *ui.Printer, cfg *config.Config, count int) {
 	fmt.Fprintf(out, "  %s\n", p.Bold(fmt.Sprintf("Rules (%d)", count)))
 	for _, r := range cfg.Rules {
-		glyph := p.Green(ui.Check)
-		action := p.Green("allow")
-		if r.Action == "deny" {
-			glyph = p.Red(ui.Cross)
-			action = p.Red("deny ")
-		}
+		glyph, action := ruleActionDisplay(p, r.Action)
 		method := r.Match.Method
 		if method == "" {
 			method = "*"
@@ -158,12 +167,7 @@ func printClientProfiles(out io.Writer, p *ui.Printer, cfg *config.Config) {
 		}
 		fmt.Fprintf(out, "    %s\n", p.Bold(name))
 		for _, r := range profile.Rules {
-			glyph := p.Green(ui.Check)
-			action := p.Green("allow")
-			if r.Action == "deny" {
-				glyph = p.Red(ui.Cross)
-				action = p.Red("deny ")
-			}
+			glyph, action := ruleActionDisplay(p, r.Action)
 			method := r.Match.Method
 			if method == "" {
 				method = "*"

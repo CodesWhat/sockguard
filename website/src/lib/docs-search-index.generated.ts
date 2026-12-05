@@ -71,6 +71,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [2,"Signed Policy Bundles","signed-policy-bundles"],
   [2,"Logging And Audit","logging-and-audit"],
   [2,"Rule Matching","rule-matching"],
+  [2,"Hold rules","hold-rules"],
   [2,"Mount source changes and native mount types","mount-source-changes-and-native-mount-types"],
   [2,"Exact GPU and CDI grants","exact-gpu-and-cdi-grants"],
   [2,"Podman RUN build controls","podman-run-build-controls"],

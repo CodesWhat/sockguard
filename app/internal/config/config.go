@@ -109,6 +109,7 @@ type Config struct {
 	OTLP                          OTLPConfig         `mapstructure:"otlp"`
 	ExecSessions                  ExecSessionsConfig `mapstructure:"exec_sessions"`
 	Admin                         AdminConfig        `mapstructure:"admin"`
+	Approvals                     ApprovalsConfig    `mapstructure:"approvals"`
 	Reload                        ReloadConfig       `mapstructure:"reload"`
 	PolicyBundle                  PolicyBundleConfig `mapstructure:"policy_bundle"`
 	Mutations                     MutationsConfig    `mapstructure:"mutations"`
@@ -2087,6 +2088,36 @@ type OTLPTLSConfig struct {
 	InsecureSkipVerify bool   `mapstructure:"insecure_skip_verify"`
 }
 
+// ApprovalsConfig configures operator approval for requests that match a rule
+// with action: hold. A held request waits for an operator decision made on the
+// dedicated admin listener; an approval overrides only that hold rule's
+// verdict, never a body inspector, ownership, visibility, mutation or rate
+// limit. Every failure path denies.
+//
+// The block is decoded with a strict subtree decode (see checkApprovalsStrict
+// in load.go): unknown keys are rejected and weak typing is off. The whole
+// approvals.* block is reload-immutable. Hold rules themselves are ordinary
+// policy and hot-reload.
+type ApprovalsConfig struct {
+	Enabled bool `mapstructure:"enabled"`
+	// Wait is how long a held request blocks for a decision before it answers
+	// 403 approval_pending (Go duration, 0s to 55s; 0s never blocks).
+	Wait string `mapstructure:"wait"`
+	// AskTTL is the life of an undecided ask, and how long a denial sticks
+	// (Go duration, 1m to 1h).
+	AskTTL string `mapstructure:"ask_ttl"`
+	// GrantTTL is the life of an approved, unused approval, counted from the
+	// decision (Go duration, 30s to 1h).
+	GrantTTL string `mapstructure:"grant_ttl"`
+	// MaxPending bounds undecided asks per client profile (1 to 16).
+	MaxPending int `mapstructure:"max_pending"`
+	// MaxNewPerHour bounds new asks per client profile per hour (1 to 240).
+	MaxNewPerHour int `mapstructure:"max_new_per_hour"`
+	// MaxBodyBytes is the largest request body a held request may carry
+	// (1024 to 1048576).
+	MaxBodyBytes int64 `mapstructure:"max_body_bytes"`
+}
+
 // AdminConfig configures the admin HTTP endpoints (POST <path> for
 // candidate-config validation, POST <policy_diff_path> for a read-only
 // comparison, GET <policy_version_path> for the active generation counter).
@@ -2169,7 +2200,7 @@ func (cfg AdminListenConfig) Configured() bool {
 // on SIGHUP. A reload that mutates any immutable field — listen.*, server.*,
 // upstream.socket, upstream.endpoints, upstream.failover, upstream.flavor,
 // upstream.response_header_timeout,
-// log.*, health.*, metrics.*, otlp.*, exec_sessions.*, admin.* — is rejected; the running config is
+// log.*, health.*, metrics.*, otlp.*, exec_sessions.*, admin.*, approvals.* — is rejected; the running config is
 // preserved and the operator must restart sockguard to pick the new values up.
 // (The endpoint set, failover policy, and flavor are pinned because the
 // long-lived Resolver and engine-specific handler chain are built once at
@@ -2474,6 +2505,15 @@ func Defaults() Config {
 			Enabled:    false,
 			TTL:        "1h",
 			MaxEntries: 4096,
+		},
+		Approvals: ApprovalsConfig{
+			Enabled:       false,
+			Wait:          "30s",
+			AskTTL:        "10m",
+			GrantTTL:      "5m",
+			MaxPending:    4,
+			MaxNewPerHour: 20,
+			MaxBodyBytes:  65536,
 		},
 		Admin: AdminConfig{
 			Enabled:           false,
