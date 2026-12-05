@@ -166,8 +166,20 @@ func boundHeaders(h http.Header) map[string][]string {
 		return nil
 	}
 	originals := make([]string, 0, len(h))
-	for name := range h {
+	var nominated map[string]struct{}
+	for name, values := range h {
 		originals = append(originals, name)
+		if !strings.EqualFold(name, "Connection") {
+			continue
+		}
+		if nominated == nil {
+			nominated = make(map[string]struct{})
+		}
+		for _, value := range values {
+			for token := range strings.SplitSeq(value, ",") {
+				nominated[strings.ToLower(strings.Trim(token, " \t\r\n"))] = struct{}{}
+			}
+		}
 	}
 	sort.Strings(originals)
 
@@ -175,6 +187,9 @@ func boundHeaders(h http.Header) map[string][]string {
 	for _, name := range originals {
 		lower := strings.ToLower(name)
 		if _, ok := volatileHeaders[lower]; ok {
+			continue
+		}
+		if _, ok := nominated[lower]; ok {
 			continue
 		}
 		out[lower] = append(out[lower], h[name]...)

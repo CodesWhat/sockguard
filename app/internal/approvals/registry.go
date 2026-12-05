@@ -183,8 +183,10 @@ type Config struct {
 	// one second and a negative value starts no janitor, leaving expiry to
 	// the registry's own operations and to Sweep.
 	JanitorInterval time.Duration
-	// Observer receives every Event after the lock is released. It must not
-	// block for long and may call back into the registry.
+	// Observer receives every Event synchronously after the lock is released.
+	// Callbacks must return promptly. They may call other registry methods,
+	// but must signal the lifecycle owner if shutdown is needed. Calling
+	// Close from a callback can deadlock while waiting for the janitor.
 	Observer func(Event)
 }
 
@@ -532,6 +534,9 @@ func (r *Registry) Consume(fp Fingerprint, out Digest) (Entry, error) {
 	if !ok {
 		return Entry{}, ErrNotFound
 	}
+	if e.Epoch != r.active {
+		return Entry{}, ErrNotApproved
+	}
 	switch e.State {
 	case StatePending:
 		return Entry{}, ErrNotApproved
@@ -568,10 +573,9 @@ type Decision struct {
 	Precommit func(Entry) error
 }
 
-// Decide approves or denies a pending ask. Approving needs the render digest
-// the operator was shown. A decision on anything but a pending ask returns
-// ErrNotPending, ErrExpired, ErrCancelled or ErrNotFound, and the entry is
-// left as it was.
+// Decide approves or denies a pending ask in the active epoch. Approving
+// needs the render digest the operator was shown. Refusing a decision leaves
+// the entry unchanged.
 func (r *Registry) Decide(id string, d Decision) (Entry, error) {
 	if len(d.Note) > MaxNoteBytes {
 		return Entry{}, fmt.Errorf("%w: note over %d bytes", ErrInvalid, MaxNoteBytes)
@@ -613,7 +617,7 @@ func (r *Registry) prepareDecision(id string, d Decision) (Entry, *entry, error)
 		}
 		return Entry{}, nil, ErrNotFound
 	}
-	if e.State != StatePending || e.deciding {
+	if e.State != StatePending || e.deciding || e.Epoch != r.active {
 		return Entry{}, nil, ErrNotPending
 	}
 
@@ -657,7 +661,7 @@ func (r *Registry) commitDecision(id string, target *entry, next Entry) (Entry, 
 	if e.State != StatePending {
 		return Entry{}, ErrNotPending
 	}
-	if e.Epoch < r.active {
+	if e.Epoch != r.active {
 		return Entry{}, ErrCancelled
 	}
 
