@@ -254,6 +254,38 @@ clients:
           sha256: ` + expiryTestDigest + `
           expires: 2027-04-15T00:00:00Z
 `,
+		"an expiry alias shared with another setting": `x-date: &expiry 2027-04-15T00:00:00Z
+listen:
+  tls:
+    common_names: [*expiry]
+clients:
+  header_credential_profiles:
+    - profile: ci
+      credentials:
+        - id: team-a
+          sha256: ` + expiryTestDigest + `
+          expires: *expiry
+`,
+		"an anchored expiry referenced elsewhere": `clients:
+  header_credential_profiles:
+    - profile: ci
+      credentials:
+        - id: team-a
+          sha256: ` + expiryTestDigest + `
+          expires: &expiry 2027-04-15T00:00:00Z
+listen:
+  tls:
+    common_names: [*expiry]
+`,
+		"an expiry alias shared with a credential profile name": `x-date: &expiry 2027-04-15T00:00:00Z
+clients:
+  header_credential_profiles:
+    - profile: *expiry
+      credentials:
+        - id: team-a
+          sha256: ` + expiryTestDigest + `
+          expires: *expiry
+`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := LoadBytes([]byte(body))

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,8 +72,20 @@ func TestEventVisible(t *testing.T) {
 		{"container type is case-insensitive", byName, strings.Replace(dockerEvent("container", "start", "c1", map[string]string{"name": "db"}), `"Type":"container"`, `"Type":"Container"`, 1), false},
 		{"container events cannot satisfy a network axis", byNet, dockerEvent("container", "start", "c1", map[string]string{"name": "web-1"}), false},
 		{"network axis withholds container events even when the name matches", netAndName, dockerEvent("container", "start", "c1", map[string]string{"name": "web-1"}), false},
-		{"network event listed", byNet, dockerEvent("network", "connect", "n1", map[string]string{"name": "proxy", "container": "c1", "type": "bridge"}), true},
-		{"network event not listed", byNet, dockerEvent("network", "connect", "n1", map[string]string{"name": "backend", "container": "c1"}), false},
+		{"network create listed", byNet, dockerEvent("network", "create", "n1", map[string]string{"name": "proxy", "type": "bridge"}), true},
+		{"network connect names a container and is withheld", byNet, dockerEvent("network", "connect", "n1", map[string]string{"name": "proxy", "container": "c1", "type": "bridge"}), false},
+		{"network disconnect names a container and is withheld", byName, dockerEvent("network", "disconnect", "n1", map[string]string{"name": "proxy", "container": "c1"}), false},
+		{"network connect is withheld on the action alone", byName, dockerEvent("network", "connect", "n1", map[string]string{"name": "proxy"}), false},
+		{"legacy status-only network connect is withheld", byName, `{"Type":"network","status":"connect","Actor":{"Attributes":{"name":"proxy"}}}`, false},
+		{"podman network create listed", byNet, dockerEvent("network", "create", "n1", map[string]string{"name": "", "network": "proxy", "driver": "bridge"}), true},
+		{"podman network create unlisted", byNet, dockerEvent("network", "create", "n1", map[string]string{"name": "", "network": "backend", "driver": "bridge"}), false},
+		{"podman network connect names a container", byNet, dockerEvent("network", "connect", "c1", map[string]string{"name": "web", "network": "proxy"}), false},
+		{"podman network event with an unknown action still names a container by shape", byName, dockerEvent("network", "weird", "c1", map[string]string{"name": "web", "network": "proxy"}), false},
+		{"volume mount names a container", byName, dockerEvent("volume", "mount", "v1", map[string]string{"container": "c1", "driver": "local"}), false},
+		{"volume mount without attributes is withheld", byName, dockerEvent("volume", "mount", "v1", nil), false},
+		{"volume unmount is withheld", byName, dockerEvent("volume", "unmount", "v1", nil), false},
+		{"volume create passes", byName, dockerEvent("volume", "create", "v1", map[string]string{"driver": "local"}), true},
+		{"network event not listed", byNet, dockerEvent("network", "create", "n1", map[string]string{"name": "backend"}), false},
 		{"network event name is exact and case-sensitive", byNet, dockerEvent("network", "create", "n1", map[string]string{"name": "Proxy"}), false},
 		{"network event without a name fails closed", byNet, dockerEvent("network", "create", "n1", nil), false},
 		{"network event passes without a network axis", byName, dockerEvent("network", "create", "n1", map[string]string{"name": "anything"}), true},
@@ -201,7 +214,7 @@ func eventTestRequest() *http.Request {
 }
 
 func newTestEventWriter(w http.ResponseWriter, policy *compiledPolicy, maxLine int) *eventFilterWriter {
-	return newEventFilterWriter(slog.New(slog.NewTextHandler(io.Discard, nil)), w, eventTestRequest(), policy, maxLine)
+	return newEventFilterWriter(slog.New(slog.NewTextHandler(io.Discard, nil)), w, eventTestRequest(), policy, nil, maxLine)
 }
 
 func TestEventFilterWriterDropsAndFlushesPerEvent(t *testing.T) {
@@ -492,7 +505,7 @@ func TestEventFilterWriterClientGone(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		req := eventTestRequest().WithContext(ctx)
 		rec := newFlushRecorder()
-		fw := newEventFilterWriter(nil, rec, req, policy, 4096)
+		fw := newEventFilterWriter(nil, rec, req, policy, nil, 4096)
 		fw.WriteHeader(http.StatusOK)
 		cancel()
 		if n, err := fw.Write([]byte(dockerEvent("container", "start", "c2", map[string]string{"name": "db"}) + "\n")); !errors.Is(err, context.Canceled) || n != 0 {
@@ -505,7 +518,7 @@ func TestEventFilterWriterClientGone(t *testing.T) {
 func TestEventFilterWriterNilLogger(t *testing.T) {
 	t.Parallel()
 	policy := mustCompile(t, nil, []string{"web-*"}, nil, nil)
-	fw := newEventFilterWriter(nil, newFlushRecorder(), eventTestRequest(), policy, 4096)
+	fw := newEventFilterWriter(nil, newFlushRecorder(), eventTestRequest(), policy, nil, 4096)
 	if _, err := fw.Write([]byte("garbage\n")); !errors.Is(err, errEventStreamEnded) {
 		t.Fatalf("Write error = %v, want errEventStreamEnded", err)
 	}
@@ -530,7 +543,7 @@ func TestServeFilteredEventsLeavesUnscopedRequestsAlone(t *testing.T) {
 				w.WriteHeader(http.StatusNoContent)
 			})
 			rec := httptest.NewRecorder()
-			serveFilteredEvents(nil, next, rec, httptest.NewRequest(tc.method, "/events", nil), tc.policy)
+			serveFilteredEvents(nil, next, rec, httptest.NewRequest(tc.method, "/events", nil), tc.policy, nil)
 			if sawWriter != http.ResponseWriter(rec) {
 				t.Fatalf("handler saw %T, want the original writer", sawWriter)
 			}
@@ -586,10 +599,11 @@ func TestEventStreamMiddlewareFiltersByAxes(t *testing.T) {
 	web := dockerEvent("container", "start", "c1", map[string]string{"name": "web-1", "image": "ghcr.io/acme/web"})
 	db := dockerEvent("container", "start", "c2", map[string]string{"name": "db-1", "image": "ghcr.io/acme/web"})
 	other := dockerEvent("container", "start", "c3", map[string]string{"name": "web-2", "image": "nginx"})
-	netProxy := dockerEvent("network", "connect", "n1", map[string]string{"name": "proxy", "container": "c1"})
-	netOther := dockerEvent("network", "connect", "n2", map[string]string{"name": "backend", "container": "c1"})
+	netProxy := dockerEvent("network", "create", "n1", map[string]string{"name": "proxy"})
+	netOther := dockerEvent("network", "create", "n2", map[string]string{"name": "backend"})
+	netConnect := dockerEvent("network", "connect", "n1", map[string]string{"name": "proxy", "container": "c1"})
 	vol := dockerEvent("volume", "create", "v1", map[string]string{"driver": "local"})
-	all := []string{web, db, other, netProxy, netOther, vol}
+	all := []string{web, db, other, netProxy, netOther, netConnect, vol}
 
 	tests := []struct {
 		name   string
@@ -636,8 +650,24 @@ func TestEventStreamMiddlewareOnPodman(t *testing.T) {
 	t.Parallel()
 	web := dockerEvent("container", "start", "c1", map[string]string{"name": "web-1", "com.sockguard.visible": "true"})
 	db := dockerEvent("container", "start", "c2", map[string]string{"name": "db-1", "com.sockguard.visible": "true"})
-	libpodWeb := `{"Type":"container","Status":"start","Name":"web-1","ID":"c1"}`
-	libpodDB := `{"Type":"container","Status":"start","Name":"db-1","ID":"c2"}`
+	libpodWeb := `{"Type":"container","Status":"start","Name":"web-1","ID":"c1","Actor":{"Attributes":{"com.sockguard.visible":"true"}}}`
+	libpodDB := `{"Type":"container","Status":"start","Name":"db-1","ID":"c2","Actor":{"Attributes":{"com.sockguard.visible":"true"}}}`
+	both := dockerEvent("container", "start", "c1", map[string]string{"name": "web-1", "a": "1", "b": "2"})
+	onlyA := dockerEvent("container", "start", "c2", map[string]string{"name": "web-2", "a": "1"})
+	onlyB := dockerEvent("container", "start", "c3", map[string]string{"name": "web-3", "b": "2"})
+	netCreate := dockerEvent("network", "create", "n1", map[string]string{"name": "", "network": "proxy", "driver": "bridge", "a": "1", "b": "2"})
+	bothAgain := dockerEvent("container", "die", "c1", map[string]string{"name": "web-1", "a": "1", "b": "2"})
+	twoSelectors := []string{both, onlyA, onlyB, netCreate, bothAgain}
+	appLabel := map[string]string{"container": "app"}
+	podCreate := dockerEvent("pod", "create", "p1", appLabel)
+	volumeCreate := dockerEvent("volume", "create", "v1", appLabel)
+	resourceEvents := []string{
+		podCreate, volumeCreate,
+		dockerEvent("pod", "create", "p2", nil),
+		dockerEvent("volume", "create", "v2", map[string]string{"container": "other"}),
+		dockerEvent("volume", "mount", "v1", appLabel),
+		dockerEvent("volume", "unmount", "v1", appLabel),
+	}
 
 	tests := []struct {
 		name string
@@ -655,12 +685,21 @@ func TestEventStreamMiddlewareOnPodman(t *testing.T) {
 		{"libpod events, one selector and a pattern", Options{
 			VisibleResourceLabels: []string{"com.sockguard.visible=true"}, NamePatterns: []string{"web-*"},
 		}, "/v5.0.0/libpod/events", []string{libpodWeb, libpodDB}, []string{libpodWeb}, http.StatusOK},
-		{"two selectors are still refused", Options{
-			VisibleResourceLabels: []string{"a=1", "b=2"}, NamePatterns: []string{"web-*"},
-		}, "/v1.53/events", []string{web}, nil, http.StatusForbidden},
-		{"two selectors are still refused on libpod", Options{
-			VisibleResourceLabels: []string{"a=1", "b=2"}, NamePatterns: []string{"web-*"},
-		}, "/v5.0.0/libpod/events", []string{libpodWeb}, nil, http.StatusForbidden},
+		{"two selectors are enforced on compat events", Options{
+			VisibleResourceLabels: []string{"a=1", "b=2"},
+		}, "/v1.53/events", twoSelectors, []string{both, bothAgain}, http.StatusOK},
+		{"two selectors are enforced on libpod events", Options{
+			VisibleResourceLabels: []string{"a=1", "b=2"},
+		}, "/v5.0.0/libpod/events", twoSelectors, []string{both, bothAgain}, http.StatusOK},
+		{"selectors and a name glob together", Options{
+			VisibleResourceLabels: []string{"a=1", "b=2"}, NamePatterns: []string{"web-2"},
+		}, "/v1.53/events", twoSelectors, nil, http.StatusOK},
+		{"a key-only selector", Options{
+			VisibleResourceLabels: []string{"a", "b=2"},
+		}, "/v1.53/events", twoSelectors, []string{both, bothAgain}, http.StatusOK},
+		{"container label on pods and volumes", Options{
+			VisibleResourceLabels: []string{"container=app"}, NamePatterns: []string{"web-*"},
+		}, "/v5.0.0/libpod/events", resourceEvents, []string{podCreate, volumeCreate}, http.StatusOK},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1011,5 +1050,255 @@ func TestEventFilterWriterConcurrentFlushAndWrite(t *testing.T) {
 	wg.Wait()
 	if got := strings.Count(rec.bodyString(), "\n"); got != 400 {
 		t.Fatalf("forwarded %d events, want 400", got)
+	}
+}
+
+func TestEventLabelsVisible(t *testing.T) {
+	t.Parallel()
+	sel := func(labels ...string) []compiledSelector {
+		p := mustCompile(t, labels, nil, nil, nil)
+		return p.selectors
+	}
+	event := func(kind string, attrs map[string]string) *streamEvent {
+		ev, err := decodeStreamEvent([]byte(dockerEvent(kind, "create", "r1", attrs)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ev
+	}
+	network, err := decodeStreamEvent([]byte(dockerEvent("network", "create", "n1", map[string]string{"driver": "bridge", "a": "1"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name      string
+		ev        *streamEvent
+		selectors []compiledSelector
+		want      bool
+	}{
+		{"no selectors passes a container", event("container", nil), nil, true},
+		{"no selectors passes any type", network, nil, true},
+		{"all selectors present", event("container", map[string]string{"a": "1", "b": "2"}), sel("a=1", "b=2"), true},
+		{"one selector missing", event("container", map[string]string{"a": "1"}), sel("a=1", "b=2"), false},
+		{"wrong value", event("container", map[string]string{"a": "1", "b": "3"}), sel("a=1", "b=2"), false},
+		{"key-only selector present", event("container", map[string]string{"a": "anything"}), sel("a"), true},
+		{"key-only selector absent", event("container", map[string]string{"b": "2"}), sel("a"), false},
+		{"labeled pod", event("pod", map[string]string{"a": "1"}), sel("a=1"), true},
+		{"labeled volume", event("volume", map[string]string{"a": "1"}), sel("a=1"), true},
+		{"pod missing a label", event("pod", nil), sel("a"), false},
+		{"volume with another value", event("volume", map[string]string{"a": "2"}), sel("a=1"), false},
+		{"a network event never satisfies a selector it carries an attribute for", network, sel("driver=bridge"), false},
+		{"a network event never satisfies a label selector", network, sel("a=1"), false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := eventLabelsVisible(tc.ev, tc.selectors); got != tc.want {
+				t.Fatalf("eventLabelsVisible = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// podmanSelectorFeed is the upstream sequence the in-stream selector tests share.
+func podmanSelectorFeed() (feed []string, a, ab, b string) {
+	a = dockerEvent("container", "start", "c1", map[string]string{"name": "web-1", "team": "a"})
+	ab = dockerEvent("container", "start", "c2", map[string]string{"name": "web-2", "team": "a", "env": "prod"})
+	b = dockerEvent("container", "start", "c3", map[string]string{"name": "db-1", "team": "b", "env": "prod"})
+	net := dockerEvent("network", "create", "n1", map[string]string{"name": "", "network": "proxy", "driver": "bridge", "team": "a"})
+	return []string{a, net, ab, b, a}, a, ab, b
+}
+
+// Two profiles over one upstream sequence each get only their own events, in
+// order, and the upstream stays open between records so reading record N
+// before record N+1 exists is the proof of per-event flushing.
+func TestPodmanEventStreamPerProfile(t *testing.T) {
+	t.Parallel()
+	feed, a, ab, _ := podmanSelectorFeed()
+	opts := Options{
+		UpstreamFlavor:        upstreamflavor.Podman,
+		VisibleResourceLabels: []string{"team=a"},
+		Profiles: map[string]Policy{
+			"prod-only": {VisibleResourceLabels: []string{"env=prod"}, NamePatterns: []string{"web-*"}},
+		},
+		ResolveProfile: func(r *http.Request) (string, bool) {
+			p := r.Header.Get("X-Profile")
+			return p, p != ""
+		},
+	}
+	tests := []struct {
+		name    string
+		profile string
+		want    []string
+	}{
+		{"default selector", "", []string{a, ab, a}},
+		{"profile adds a selector and a name glob", "prod-only", []string{ab}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gates := make([]chan struct{}, len(feed))
+			for i := range gates {
+				gates[i] = make(chan struct{})
+			}
+			upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				for i, rec := range feed {
+					_, _ = io.WriteString(w, rec+"\n")
+					w.(http.Flusher).Flush()
+					select {
+					case <-gates[i]:
+					case <-r.Context().Done():
+						return
+					}
+				}
+			})
+			srv := httptest.NewServer(middlewareWithDeps(podmanEventsTestLogger(), opts, visibilityDeps{})(upstream))
+			defer srv.Close()
+			req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v5.0.0/libpod/events", nil)
+			if tc.profile != "" {
+				req.Header.Set("X-Profile", tc.profile)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			br := bufio.NewReader(resp.Body)
+			// Release each upstream record only after the previous kept one was
+			// read, so a client that was handed a batch at the end would hang
+			// here instead of passing.
+			var got []string
+			for i := range feed {
+				kept := len(got) < len(tc.want) && feed[i] == tc.want[len(got)]
+				if kept {
+					line, err := br.ReadString('\n')
+					if err != nil {
+						t.Fatalf("read after record %d: %v (got %v)", i, err, got)
+					}
+					got = append(got, strings.TrimSpace(line))
+				}
+				close(gates[i])
+			}
+			if rest, _ := io.ReadAll(br); len(rest) != 0 {
+				t.Fatalf("unexpected trailing events: %q", rest)
+			}
+			if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
+				t.Fatalf("events =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
+			}
+		})
+	}
+}
+
+// A label-only Podman policy runs through the stream parser, so the record
+// bound and the malformed-record rule apply to it too.
+func TestEventFilterWriterEndsStreamUnderInStreamSelectors(t *testing.T) {
+	t.Parallel()
+	policy := mustCompile(t, []string{"a=1"}, nil, nil, nil)
+	keep := dockerEvent("container", "start", "c1", map[string]string{"a": "1"})
+	for _, tc := range []struct {
+		name    string
+		maxLine int
+		input   string
+	}{
+		{"oversized record", 64, strings.Repeat("a", 200) + "\n"},
+		{"oversized partial record", 64, strings.Repeat("a", 200)},
+		{"malformed record", 4096, "{nope}\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rec := newFlushRecorder()
+			fw := newEventFilterWriter(nil, rec, eventTestRequest(), policy, policy.selectors, tc.maxLine)
+			fw.WriteHeader(http.StatusOK)
+			if _, err := fw.Write([]byte(tc.input)); !errors.Is(err, errEventStreamEnded) {
+				t.Fatalf("Write error = %v, want errEventStreamEnded", err)
+			}
+			if n, err := fw.Write([]byte(keep + "\n")); !errors.Is(err, errEventStreamEnded) || n != 0 {
+				t.Fatalf("Write after end = %d, %v", n, err)
+			}
+			if rec.bodyString() != "" {
+				t.Fatalf("body = %q, want nothing forwarded", rec.bodyString())
+			}
+		})
+	}
+}
+
+// The oversize rule end to end on a label-only Podman policy.
+func TestPodmanLabelOnlyStreamEndsOnOversizedRecord(t *testing.T) {
+	t.Parallel()
+	policy := mustCompile(t, []string{"a=1"}, nil, nil, nil)
+	keep := dockerEvent("container", "start", "c1", map[string]string{"a": "1"})
+	huge := dockerEvent("container", "start", "c2", map[string]string{"a": "1", "pad": strings.Repeat("x", 300)})
+	next := streamingUpstream(keep, huge, keep)
+	rec := newFlushRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/events", nil)
+	fw := newEventFilterWriter(nil, rec, req, policy, policy.selectors, 256)
+	next.ServeHTTP(fw, req)
+	fw.finish()
+	if got := rec.bodyString(); got != keep+"\n" {
+		t.Fatalf("body = %q, want only the record before the oversized one", got)
+	}
+}
+
+// A client that goes away stops the upstream copy under in-stream selectors
+// as well, even though every remaining event is dropped.
+//
+// The fake upstream deliberately ignores its own request context: it ends only
+// when a Write to the filter writer fails, so the test proves the writer
+// reports the disconnect (it checks the request context on every Write even
+// when the event is dropped). The deadline turns a regression into a failure
+// instead of a hang.
+func TestPodmanEventStreamClientDisconnectStopsUpstream(t *testing.T) {
+	t.Parallel()
+	visible := dockerEvent("container", "start", "c1", map[string]string{"a": "1"})
+	hidden := dockerEvent("container", "start", "c2", map[string]string{"a": "2"})
+	upstreamDone := make(chan struct{})
+	var endedByWriteError atomic.Bool
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(upstreamDone)
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, visible+"\n")
+		w.(http.Flusher).Flush()
+		tick := time.NewTicker(5 * time.Millisecond)
+		defer tick.Stop()
+		deadline := time.After(5 * time.Second)
+		for {
+			select {
+			case <-deadline:
+				return
+			case <-tick.C:
+				if _, err := io.WriteString(w, hidden+"\n"); err != nil {
+					endedByWriteError.Store(true)
+					return
+				}
+				w.(http.Flusher).Flush()
+			}
+		}
+	})
+	handler := middlewareWithDeps(podmanEventsTestLogger(), Options{
+		VisibleResourceLabels: []string{"a=1"},
+		UpstreamFlavor:        upstreamflavor.Podman,
+	}, visibilityDeps{})(upstream)
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/events", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line, err := bufio.NewReader(resp.Body).ReadString('\n'); err != nil || strings.TrimSpace(line) != visible {
+		t.Fatalf("first line = %q, %v", line, err)
+	}
+	cancel()
+	resp.Body.Close()
+	select {
+	case <-upstreamDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("upstream was still being read after the client disconnected")
+	}
+	if !endedByWriteError.Load() {
+		t.Fatal("upstream ended on its deadline, not on a failed Write: the filter writer did not report the disconnect")
 	}
 }

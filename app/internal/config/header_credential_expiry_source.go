@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"reflect"
 	"slices"
@@ -21,9 +22,9 @@ import (
 // expires scalars under clients.header_credential_profiles[*].credentials[*].
 // It finds them in the parsed YAML tree (following aliases, merge keys, dotted
 // keys, and a single map written where a list is expected, the same ways Viper
-// does) and tags just those scalars as strings. The document is re-encoded only
-// when one of them was a timestamp, so every other config reaches Viper as the
-// exact bytes it always did and decodes exactly as before.
+// does) and tags those scalars as strings in a temporary copy. The credential subtree
+// is taken from that copy, while all other fields keep the ordinary decoding
+// of the original document.
 
 var errMalformedExpiryTimestamp = errors.New("clients.header_credential_profiles: a credential's expires is tagged !!timestamp but is not a valid timestamp; write it as an RFC 3339 string such as \"2027-04-15T00:00:00Z\"")
 
@@ -69,6 +70,66 @@ func sourceHeaderCredentialExpiry(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// decodeConfigYAML takes expiry values from the rewrite and all other values
+// from the original decode. YAML anchors and merges can make one scalar
+// serve both an expiry and an unrelated field.
+func decodeConfigYAML(data []byte) (map[string]any, error) {
+	readable, err := sourceHeaderCredentialExpiry(data)
+	if err != nil {
+		return nil, err
+	}
+	codec, err := viper.NewCodecRegistry().Decoder("yaml")
+	if err != nil {
+		return nil, err
+	}
+	raw := make(map[string]any)
+	if err := codec.Decode(data, raw); err != nil {
+		return nil, err
+	}
+	if bytes.Equal(data, readable) {
+		return raw, nil
+	}
+
+	rewritten := make(map[string]any)
+	if err := codec.Decode(readable, rewritten); err != nil {
+		return nil, err
+	}
+	copyConfigExpiryValues(raw, rewritten, "clients.header_credential_profiles.credentials.expires")
+	return raw, nil
+}
+
+// The two trees decode the same document. They differ only in how timestamp
+// scalars are represented. Follow the same nested or dotted keys in both.
+func copyConfigExpiryValues(original, rewritten any, path string) {
+	switch values := original.(type) {
+	case []any:
+		updated, ok := rewritten.([]any)
+		if !ok || len(values) != len(updated) {
+			return
+		}
+		for i, value := range values {
+			copyConfigExpiryValues(value, updated[i], path)
+		}
+	case map[string]any:
+		updated, ok := rewritten.(map[string]any)
+		if !ok {
+			return
+		}
+		for key, value := range values {
+			next, exists := updated[key]
+			if !exists {
+				continue
+			}
+			lower := strings.ToLower(key)
+			if lower == path {
+				values[key] = next
+			} else if rest, valid := strings.CutPrefix(path, lower+"."); valid {
+				copyConfigExpiryValues(value, next, rest)
+			}
+		}
+	}
 }
 
 // forEachExpiryScalar calls fn on the scalar expiry values in the profile and

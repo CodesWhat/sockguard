@@ -59,7 +59,7 @@ version_state() {
     echo present
     return 0
   fi
-  if printf '%s' "${out}" | grep -Eiq 'not found|manifest unknown|name unknown|404'; then
+  if grep -Eiq 'not found|manifest unknown|name unknown|404' <<<"${out}"; then
     echo absent
     return 0
   fi

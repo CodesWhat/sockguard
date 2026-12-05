@@ -45,6 +45,7 @@ const (
 const (
 	reasonCodeMatchedAllowRule              = "matched_allow_rule"
 	reasonCodeMatchedDenyRule               = "matched_deny_rule"
+	reasonCodeMatchedHoldRule               = "matched_hold_rule"
 	reasonCodeNoMatchingAllowRule           = "no_matching_allow_rule"
 	reasonCodeClientPolicyProfileUnresolved = "client_policy_profile_unresolved"
 	reasonCodeRequestBodyPolicyDenied       = "request_body_policy_denied"
@@ -191,7 +192,11 @@ func (o Options) normalized() Options {
 }
 
 type runtimePolicy struct {
-	rules                   []*CompiledRule
+	rules []*CompiledRule
+	// holdRules holds the Index of every rule configured as action: hold.
+	// Indexes that more than one rule shares, with any of them not a hold,
+	// are left out so an ambiguous match reads as a plain deny.
+	holdRules               map[int]struct{}
 	denyResponseVerbosity   DenyResponseVerbosity
 	inspectPoliciesByMethod map[string][]requestInspectPolicy
 	// requiredMutations are the admission-mutation entries that must also run
@@ -296,6 +301,9 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 			action, ruleIndex, reason, normPath := evaluateRequestPolicy(activePolicy.rules, r, normPath, scpRoutePath, encodedScp)
 			denyStatus := http.StatusForbidden
 			reasonCode := ruleDecisionReasonCode(action, reason)
+			if action == ActionDeny && activePolicy.isHoldRule(ruleIndex) {
+				reasonCode = reasonCodeMatchedHoldRule
+			}
 			stampDecisionOnMeta(meta, action, ruleIndex, reasonCode, reason, normPath)
 			action, acknowledgmentReason, hardDeny := EnforceReadExfiltrationAcknowledgment(action, r.Method, normPath, opts.AllowReadExfiltration)
 			if acknowledgmentReason != "" {
@@ -595,6 +603,7 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 	byMethod := groupInspectPoliciesByMethod(all)
 	return runtimePolicy{
 		rules:                   rules,
+		holdRules:               holdRuleIndexes(rules),
 		denyResponseVerbosity:   cfg.DenyResponseVerbosity,
 		inspectPoliciesByMethod: byMethod,
 		requiredMutations: []requiredMutation{
@@ -603,6 +612,40 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 			{policy: serviceMutationEntry, mutation: serviceMutation},
 		},
 	}
+}
+
+// holdRuleIndexes collects the Index of every hold rule in rules. An Index
+// shared by a hold and a non-hold rule is dropped, so a match that cannot be
+// attributed to one rule is read as the deny it compiles to.
+func holdRuleIndexes(rules []*CompiledRule) map[int]struct{} {
+	seen := make(map[int]bool)
+	for _, rule := range rules {
+		if rule == nil {
+			continue
+		}
+		if prev, ok := seen[rule.Index]; ok {
+			seen[rule.Index] = prev && rule.Hold
+			continue
+		}
+		seen[rule.Index] = rule.Hold
+	}
+	var holds map[int]struct{}
+	for index, hold := range seen {
+		if !hold {
+			continue
+		}
+		if holds == nil {
+			holds = make(map[int]struct{})
+		}
+		holds[index] = struct{}{}
+	}
+	return holds
+}
+
+// isHoldRule reports whether the rule at ruleIndex is a hold rule.
+func (p runtimePolicy) isHoldRule(ruleIndex int) bool {
+	_, ok := p.holdRules[ruleIndex]
+	return ok
 }
 
 // runRequiredMutations applies the enforce-mode admission mutations to a

@@ -162,6 +162,10 @@ is exported as `reason_code="unknown"`. New codes are added as new guards land
 and follow the same naming scheme, so alert on prefixes rather than pinning the
 full set.
 
+If the ownership guard or the visibility create check times out reading the request body, the client receives HTTP 408. The reason code identifies the reader: `owner_request_body_timeout` or `visibility_create_body_timeout`.
+
+At tunnel dispatch, `buildkit_tunnel_unmediated` is an HTTP 403 for `POST /session` or `POST /grpc` when the effective profile has no BuildKit mediation and the global opaque-tunnel acknowledgment is off.
+
 The mediated BuildKit tunnel has its own `buildkit_*` reason codes, but they
 only appear on the `buildkit_rpc` audit event, not on these metrics: a mediated
 gRPC call is not a separate HTTP request.
