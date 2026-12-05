@@ -241,6 +241,17 @@ type ContainerCreateOptions struct {
 	AllowedLogDrivers         []string
 	AllowedLogEndpointOptions []string
 
+	// AllowedBindPropagation is an opt-in allowlist of the mount propagation
+	// modes a bind may end up with, in HostConfig.Binds or HostConfig.Mounts.
+	// Empty, the default, checks nothing. A bind that names no propagation is
+	// held to the mode the daemon picks for it, which on dockerd depends on
+	// whether its source is within the daemon root. See bindPropagationPolicy.
+	AllowedBindPropagation []string
+	// DaemonRootDir is set by the serve layer, not from config. It is called
+	// only when a verdict depends on the daemon root, and a nil value or an
+	// error then fails the request closed.
+	DaemonRootDir DaemonRootDirFunc
+
 	// DockerUpstream is set when the upstream is known to be dockerd, which
 	// never rebuilds a mount into the comma-joined string a Podman upstream
 	// re-splits. It turns off the Podman-only comma refusal on HostConfig.Mounts
@@ -327,6 +338,7 @@ type containerCreatePolicy struct {
 	allowLogPath                bool
 	allowRuntimeAnnotations     bool
 	logDrivers                  logDriverPolicy
+	bindPropagation             bindPropagationPolicy
 	dockerUpstream              bool
 
 	allowEndpointConfig bool
@@ -427,6 +439,7 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 		allowLogPath:                      opts.AllowLogPath,
 		allowRuntimeAnnotations:           opts.AllowRuntimeAnnotations,
 		logDrivers:                        newLogDriverPolicy(opts.AllowedLogDrivers, opts.AllowedLogEndpointOptions),
+		bindPropagation:                   newBindPropagationPolicy(opts.AllowedBindPropagation, opts.DaemonRootDir),
 		dockerUpstream:                    opts.DockerUpstream,
 		allowEndpointConfig:               opts.AllowEndpointConfig,
 		endpointConfig:                    opts.EndpointConfig,
@@ -1560,6 +1573,11 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 		return denyReason, nil
 	}
 	if denyReason := p.denyVolumeSpecReason(createReq.Volumes); denyReason != "" {
+		return denyReason, nil
+	}
+	if denyReason, err := p.denyBindPropagationReason(r.Context(), createReq); err != nil {
+		return "", bindPropagationLookupFailure(logger, r, "container create", err)
+	} else if denyReason != "" {
 		return denyReason, nil
 	}
 	if denyReason := p.denyImageMountReason(createReq.HostConfig); denyReason != "" {

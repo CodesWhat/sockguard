@@ -140,6 +140,12 @@ type LibpodContainerCreateOptions struct {
 	AllowedLogDrivers         []string
 	AllowedLogEndpointOptions []string
 
+	// AllowedBindPropagation is the libpod spelling of the same-named
+	// ContainerCreateOptions field, checked against the propagation options of
+	// mounts[] and volumes[] entries and against rootfs_propagation. A bind
+	// that names none gets Podman's default, rprivate. Default empty: off.
+	AllowedBindPropagation []string
+
 	// AllowTmpfsPrivilegedOptions permits mounts[] entries of type tmpfs whose
 	// options end with exec, dev or suid enabled. Last option wins, as it does
 	// for ContainerCreateOptions.AllowTmpfsPrivilegedOptions. Default false.
@@ -235,6 +241,7 @@ type libpodContainerCreatePolicy struct {
 	allowCustomIDMappings bool
 	allowLogPath          bool
 	logDrivers            logDriverPolicy
+	bindPropagation       bindPropagationPolicy
 
 	allowedRuntimes           []string
 	allowDeviceCgroupRules    bool
@@ -306,6 +313,7 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		allowCustomIDMappings:             opts.AllowCustomIDMappings,
 		allowLogPath:                      opts.AllowLogPath,
 		logDrivers:                        newLogDriverPolicy(opts.AllowedLogDrivers, opts.AllowedLogEndpointOptions),
+		bindPropagation:                   newBindPropagationPolicy(opts.AllowedBindPropagation, nil),
 		allowTmpfsPrivilegedOptions:       opts.AllowTmpfsPrivilegedOptions,
 		allowedRuntimes:                   normalizeStringList(opts.AllowedRuntimes),
 		allowDeviceCgroupRules:            opts.AllowDeviceCgroupRules,
@@ -408,6 +416,9 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 		return denyReason, nil
 	}
 	if denyReason := p.denyHostPathReason(createReq); denyReason != "" {
+		return denyReason, nil
+	}
+	if denyReason := p.denyBindPropagationReason(r.Context(), createReq); denyReason != "" {
 		return denyReason, nil
 	}
 	if denyReason := p.logDrivers.denyMapReason("libpod container create", createReq.LogConfiguration.Driver, createReq.LogConfiguration.Options); denyReason != "" {

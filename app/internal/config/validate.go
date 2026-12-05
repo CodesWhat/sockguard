@@ -2272,6 +2272,20 @@ func validateLogDriverEntries(prefix, block string, drivers, endpointOptions []s
 	return errs
 }
 
+// validateBindPropagationEntries flags an allowed_bind_propagation entry that
+// isn't one of the propagation modes, spelled as dockerd spells it.
+func validateBindPropagationEntries(prefix, block string, modes []string) []string {
+	var errs []string
+	known := filter.BindPropagationModes()
+	for _, mode := range modes {
+		if slices.Contains(known, mode) {
+			continue
+		}
+		errs = append(errs, fmt.Sprintf("%s.%s.allowed_bind_propagation entry %q is not a propagation mode; valid entries: %s", prefix, block, mode, strings.Join(known, ", ")))
+	}
+	return errs
+}
+
 // validateLibpodPodCreateConfig validates request_body.libpod_pod_create.
 // libpod_volume/libpod_network/libpod_secret reuse
 // Volume/Network/SecretRequestBodyConfig verbatim, which today have no
@@ -2353,6 +2367,7 @@ func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBody
 	errs = append(errs, validateGroupAddEntries(prefix, "container_create.allowed_group_add", cfg.AllowedGroupAdd)...)
 	errs = append(errs, validateExtraHostEntries(prefix, "container_create.allowed_extra_hosts", cfg.AllowedExtraHosts)...)
 	errs = append(errs, validateLogDriverEntries(prefix, "container_create", cfg.AllowedLogDrivers, cfg.AllowedLogEndpointOptions)...)
+	errs = append(errs, validateBindPropagationEntries(prefix, "container_create", cfg.AllowedBindPropagation)...)
 	errs = append(errs, validateNetworkExposureEntries(prefix, "container_create", cfg.AllowedPortHostIPs, cfg.AllowedNetworks)...)
 	for i, entry := range cfg.AllowedDeviceRequests {
 		if strings.TrimSpace(entry.Driver) == "" {
@@ -2410,6 +2425,7 @@ func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreat
 		}
 	}
 	errs = append(errs, validateLogDriverEntries(prefix, "libpod_container_create", cfg.AllowedLogDrivers, cfg.AllowedLogEndpointOptions)...)
+	errs = append(errs, validateBindPropagationEntries(prefix, "libpod_container_create", cfg.AllowedBindPropagation)...)
 	errs = append(errs, validateNetworkExposureEntries(prefix, "libpod_container_create", cfg.AllowedPortHostIPs, cfg.AllowedNetworks)...)
 	for _, entry := range cfg.AllowedNamespaceSharingContainers {
 		if entry != "" && entry == strings.TrimSpace(entry) {
@@ -2542,6 +2558,7 @@ func validateServiceConfig(prefix string, cfg ServiceRequestBodyConfig) []string
 	errs = append(errs, validateHostMountGrants(prefix, "service.allowed_bind_mounts", cfg.AllowedBindMounts)...)
 	errs = append(errs, validateRegistryHostEntries(prefix, "service.allowed_registries", cfg.AllowedRegistries)...)
 	errs = append(errs, validateLogDriverEntries(prefix, "service", cfg.AllowedLogDrivers, cfg.AllowedLogEndpointOptions)...)
+	errs = append(errs, validateBindPropagationEntries(prefix, "service", cfg.AllowedBindPropagation)...)
 	errs = append(errs, validateNetworkExposureEntries(prefix, "service", cfg.AllowedPortHostIPs, cfg.AllowedNetworks)...)
 	return errs
 }

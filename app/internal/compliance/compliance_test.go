@@ -66,7 +66,7 @@ func TestCISPresetEnforcedControlsAreSatisfied(t *testing.T) {
 	}
 	got := statuses(r)
 	for id, want := range map[string]Status{
-		"5.7/5.8": StatusNotConfigured, "5.13": StatusNotConfigured, "5.29": StatusNotConfigured,
+		"5.7/5.8": StatusNotConfigured, "5.13": StatusNotConfigured, "5.19": StatusConfigured, "5.29": StatusNotConfigured,
 		"5.20": StatusAlwaysOn, "5.24": StatusAlwaysOn, "5.31": StatusNeedsEvidence,
 		"7.x": StatusConfigured, "5.22/5.23": StatusConfigured,
 		// The preset ships image_trust off and a default TCP listener with no mTLS.
@@ -87,7 +87,7 @@ func TestDefaultsStatuses(t *testing.T) {
 		"5.7/5.8": StatusNotConfigured, "5.13": StatusNotConfigured, "5.29": StatusNotConfigured,
 		"5.9": StatusConfigured, "5.10": StatusNotConfigured, "5.11": StatusNotConfigured,
 		"5.12": StatusNotConfigured, "5.15": StatusConfigured, "5.16": StatusConfigured,
-		"5.17": StatusConfigured, "5.20": StatusAlwaysOn, "5.21": StatusNotConfigured,
+		"5.17": StatusConfigured, "5.19": StatusNotConfigured, "5.20": StatusAlwaysOn, "5.21": StatusNotConfigured,
 		"5.22": StatusConfigured, "5.23": StatusConfigured, "5.24": StatusAlwaysOn,
 		"5.25": StatusNotConfigured, "5.28": StatusNotConfigured, "5.30": StatusConfigured,
 		"5.31": StatusNeedsEvidence,
@@ -109,6 +109,44 @@ func TestDefaultsStatuses(t *testing.T) {
 // optInControls are the enforced controls whose knob has no safe default value,
 // so no shipped preset turns it on.
 var optInControls = map[string]bool{"5.7/5.8": true, "5.13": true, "5.29": true}
+
+func TestBindPropagationControl(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*config.Config)
+		want   Status
+	}{
+		{"nothing set", func(*config.Config) {}, StatusNotConfigured},
+		{"private and slave modes", func(c *config.Config) {
+			c.RequestBody.ContainerCreate.AllowedBindPropagation = []string{"private", "rprivate", "slave", "rslave"}
+		}, StatusConfigured},
+		{"rshared listed", func(c *config.Config) {
+			c.RequestBody.ContainerCreate.AllowedBindPropagation = []string{"rprivate", "rshared"}
+		}, StatusNotConfigured},
+		{"shared listed", func(c *config.Config) { c.RequestBody.ContainerCreate.AllowedBindPropagation = []string{"shared"} }, StatusNotConfigured},
+		{"libpod and service keys are evidence only", func(c *config.Config) {
+			c.RequestBody.LibpodContainerCreate.AllowedBindPropagation = []string{"rprivate"}
+			c.RequestBody.Service.AllowedBindPropagation = []string{"rprivate"}
+		}, StatusNotConfigured},
+		{"a profile without the gate makes it partial", func(c *config.Config) {
+			c.RequestBody.ContainerCreate.AllowedBindPropagation = []string{"rprivate"}
+			c.Clients.Profiles = append(c.Clients.Profiles, config.ClientProfileConfig{Name: "p"})
+		}, StatusPartial},
+		{"a profile with the gate keeps it configured", func(c *config.Config) {
+			c.RequestBody.ContainerCreate.AllowedBindPropagation = []string{"rprivate"}
+			c.Clients.Profiles = append(c.Clients.Profiles, config.ClientProfileConfig{Name: "p", RequestBody: c.RequestBody})
+		}, StatusConfigured},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Defaults()
+			tt.mutate(&cfg)
+			if got := statuses(Generate(&cfg, nil))["5.19"]; got != tt.want {
+				t.Errorf("5.19 = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
 
 func TestNetworkExposureControls(t *testing.T) {
 	tests := []struct {

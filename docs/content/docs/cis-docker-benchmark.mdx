@@ -77,6 +77,7 @@ the violating field; the structured access log in
 | **5.15** | Host PID namespace not shared | `allow_host_pid: false`: rejects `PidMode: "host"` |
 | **5.16** | Host IPC namespace not shared | `allow_host_ipc: false`: rejects `IpcMode: "host"` |
 | **5.17** | Host devices not directly exposed | `allowed_devices: []`, `allow_all_devices: false`: `HostConfig.Devices` must be empty (allowlist host paths for genuine GPU/HW use) |
+| **5.19** | Mount propagation mode not set to shared | Opt-in `allowed_bind_propagation` on `container_create`, `libpod_container_create` and `service`: every bind's propagation, the one it names or the one the daemon picks when it names none, must be listed. The preset sets `[private, rprivate, slave, rslave]`, which refuses `shared` and `rshared` and keeps the `rslave` that dockerd forces on a bind inside its data root |
 | **5.20** | Host UTS namespace not shared | Always on, no knob. `HostConfig.UTSMode: "host"` is rejected structurally |
 | **5.21** | Default seccomp profile not disabled | `deny_unconfined_seccomp: true`: rejects `SecurityOpt: ["seccomp=unconfined"]` |
 | **5.22** | Docker exec without `--privileged` | `request_body.exec.allow_privileged: false` (when exec is allowed by rule) |
@@ -127,7 +128,7 @@ recommended companion tool.
 | **2.x, Daemon configuration** | live-restore, default logging driver, default ulimit, registry trust | `dockerd` flags + `docker-bench-security` |
 | **3.x, Daemon config files** | file permissions on `/etc/docker/daemon.json`, key/cert ownership | filesystem audit |
 | **4.x, Container images** | base image scanning, `HEALTHCHECK`, image freshness (4.6, 4.7) | Trivy or Grype on the image, registry-side controls |
-| **5.x runtime, uninspectable** | 5.6 SSH not running in container (image-level), 5.14 restart policy, 5.18 ulimit override, 5.19 mount propagation, 5.26 healthcheck at runtime, 5.27 updated image | image scanner + dockerd flags + container-runtime audit |
+| **5.x runtime, uninspectable** | 5.6 SSH not running in container (image-level), 5.14 restart policy, 5.18 ulimit override, 5.26 healthcheck at runtime, 5.27 updated image | image scanner + dockerd flags + container-runtime audit |
 | **6.x, Security operations** | image lifecycle policy | registry-side governance |
 
 `sockguard report` turns any config into a control-by-control record of what it
