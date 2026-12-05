@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Warn at startup and during validation when a `hold` rule matches only streaming or upgrade routes in the known API catalog.
 - Use the same `sockguard match --body-file` sample for rule matching and offline request-body inspection, including rules that hold a request based on its body.
 - Podman logs and stats requests whose query values disagree keep their ordinary concurrency slot. Operator approvals refuse requests that could stream under either supported interpretation.
 - Remove the Grype and Qlty exceptions for the withdrawn Picomatch advisory (GHSA-fc5q-39xc-vjpf).

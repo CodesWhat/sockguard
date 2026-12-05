@@ -88,7 +88,7 @@ func TestKnownRouteWarningsMatchRouteLanguages(t *testing.T) {
 	} {
 		t.Run(tc.method+tc.path, func(t *testing.T) {
 			rule := config.RuleConfig{Action: "deny", Match: config.MatchConfig{Method: tc.method, Path: tc.path}}
-			if got := ruleMatchesKnownAPIRoute(rule, routes); got != tc.want {
+			if got, _ := classifyKnownAPIRoutes(rule, routes); got != tc.want {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
 		})
@@ -108,6 +108,38 @@ func TestStartupKnownRouteWarningsRemainAdvisoryAndBounded(t *testing.T) {
 	}
 	if len(cfg.Rules) != 2 || cfg.Rules[0].Action != "deny" {
 		t.Fatal("diagnostics changed policy")
+	}
+}
+
+func TestKnownRouteWarnsWhenHoldOnlyMatchesStreamsOrUpgrades(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Rules = []config.RuleConfig{
+		{Action: "hold", Match: config.MatchConfig{Method: "GET", Path: "/events"}},
+		{Action: "hold", Match: config.MatchConfig{Method: "GET", Path: "/containers/*/logs"}},
+		{Action: "hold", Match: config.MatchConfig{Method: "GET", Path: "/containers/**"}},
+		{Action: "hold", Match: config.MatchConfig{Method: "POST", Path: "/exec/*/start"}},
+		{Action: "hold", Match: config.MatchConfig{Method: "GET", Path: "/not-an-api"}},
+		{Action: "deny", Match: config.MatchConfig{Method: "GET", Path: "/events"}},
+	}
+	cfg.Clients.Profiles = []config.ClientProfileConfig{{Name: "podman", Rules: []config.RuleConfig{
+		{Action: "hold", Match: config.MatchConfig{Method: "GET", Path: "/libpod/events"}},
+	}}}
+	var out bytes.Buffer
+	warnIfRulesMatchNoKnownRoute(&cfg, slog.New(slog.NewTextHandler(&out, nil)))
+	var warnings []string
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.Contains(line, "hold rule matches only streaming or upgrade routes in the known API catalog") {
+			warnings = append(warnings, line)
+		}
+	}
+	want := []string{"rules[0]", "rules[3]", "clients.profiles[0].rules[0]"}
+	if len(warnings) != len(want) {
+		t.Fatalf("hold warnings = %d, want %d: %s", len(warnings), len(want), out.String())
+	}
+	for i, position := range want {
+		if !strings.Contains(warnings[i], "rule="+position) {
+			t.Errorf("warning %d = %q, want rule=%s", i, warnings[i], position)
+		}
 	}
 }
 
@@ -137,7 +169,7 @@ func TestKnownRouteWarningsAtInstructionBudget(t *testing.T) {
 				t.Fatalf("compiled instructions=%d, want %d", len(machine.program.Inst), count)
 			}
 			rule := config.RuleConfig{Action: "allow", Match: config.MatchConfig{Method: "POST", Path: pattern}}
-			if got := ruleMatchesKnownAPIRoute(rule, routes); got != tt.want {
+			if got, _ := classifyKnownAPIRoutes(rule, routes); got != tt.want {
 				t.Fatalf("known-route match=%v for %d instructions, want %v", got, count, tt.want)
 			}
 		})
