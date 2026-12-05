@@ -140,6 +140,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Restore the failed-credential budget exactly at each six-second refill boundary.
 - Classify Helm registry lookup failures consistently when checking whether a chart version already exists.
 - The release cut and publisher now wait up to 45 minutes for the branch's `CI: Verify` run on the target SHA, up from about 10 minutes, and their job timeouts rise to 55 minutes. The old wait gave up 43 seconds before main's CI finished and failed a cut.
 - Fix streamed builds failing with `unexpected EOF` on Docker Engine 29.5 and later. The daemon now writes build progress while it is still reading the context (moby/moby#52364), and Go's HTTP/1 server cut the unread upload off as soon as the proxy forwarded those early headers. Sockguard now enables full duplex on the inbound connection right before proxying, after every filter, inspector, ownership and rate-limit layer has admitted the request. It affects builds forwarded as a stream, which means `request_body.build.allow_run_instructions: true` (the `portainer` preset sets it), plus contexts over the 512 MiB spool limit under a warn or audit rollout (enforce mode refuses those with `413`). Spooled builds were not affected.

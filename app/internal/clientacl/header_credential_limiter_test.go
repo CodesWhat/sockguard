@@ -103,6 +103,25 @@ func TestCredentialFailureLimiterRetryAfterShrinksAsItRefills(t *testing.T) {
 	}
 }
 
+func TestCredentialFailureLimiterRefillsAtExactBoundary(t *testing.T) {
+	clock := newLimiterClock()
+	limiter := NewCredentialFailureLimiter(clock.Now)
+	for range credentialFailureBurst {
+		limiter.fail("a", "unknown")
+	}
+	for elapsed := time.Second; elapsed < credentialFailureRefill; elapsed += time.Second {
+		clock.advance(time.Second)
+		verdict := limiter.fail("a", "unknown")
+		if want := credentialFailureRefill - elapsed; !verdict.throttled || verdict.retryAfter != want {
+			t.Fatalf("after %s: %+v, want throttling for %s", elapsed, verdict, want)
+		}
+	}
+	clock.advance(time.Second)
+	if verdict := limiter.fail("a", "unknown"); verdict.throttled {
+		t.Fatalf("failure at the exact refill boundary was throttled: %+v", verdict)
+	}
+}
+
 func TestCredentialFailureLimiterSamplesAuditPastTheBudget(t *testing.T) {
 	clock := newLimiterClock()
 	l := NewCredentialFailureLimiter(clock.Now)
