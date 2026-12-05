@@ -48,6 +48,13 @@ type HeaderCredentialOptions struct {
 	RequiredListeners []string
 	// Now is the clock expiry is checked against. Nil means time.Now.
 	Now func() time.Time
+	// Limiter throttles failed attempts per source. The serve runtime passes one
+	// so the failure budget and exposure cooldowns survive a reload. Nil gives
+	// this chain a private limiter.
+	Limiter *CredentialFailureLimiter
+	// OnAuthenticated is called once for each request a credential verified,
+	// with the profile and the credential id. Both come from config.
+	OnAuthenticated func(profile, credentialID string)
 }
 
 // HeaderCredentialProfileAssignment maps credentials to a named profile.
@@ -70,6 +77,11 @@ type HeaderCredentialAssignment struct {
 }
 
 type headerCredentialEntry struct {
+	// id is the configured credential id. Everything downstream that keeps an id
+	// (metrics series, request context, logs) takes this copy, never a substring
+	// of the incoming header, which would pin the whole presented credential in
+	// memory for as long as the id is held.
+	id        string
 	profile   string
 	digest    [sha256.Size]byte
 	expires   time.Time
@@ -83,6 +95,10 @@ type compiledHeaderCredentials struct {
 	entries  map[string]headerCredentialEntry
 	required map[string]struct{}
 	now      func() time.Time
+	limiter  *CredentialFailureLimiter
+	// exposure caps the plaintext-exposure alert per configured credential id.
+	exposure *exposureSampler
+	onAuth   func(profile, credentialID string)
 	// compare is the digest comparison. It is a field so a test can assert that
 	// a known id and an unknown id both reach it.
 	compare func(a, b []byte) int
@@ -105,10 +121,15 @@ func compileHeaderCredentials(opts HeaderCredentialOptions) (*compiledHeaderCred
 		entries:  make(map[string]headerCredentialEntry),
 		required: make(map[string]struct{}, len(opts.RequiredListeners)),
 		now:      opts.Now,
+		limiter:  opts.Limiter,
+		onAuth:   opts.OnAuthenticated,
 		compare:  subtle.ConstantTimeCompare,
 	}
 	if compiled.now == nil {
 		compiled.now = time.Now
+	}
+	if compiled.limiter == nil {
+		compiled.limiter = NewCredentialFailureLimiter(compiled.now)
 	}
 	for _, name := range opts.RequiredListeners {
 		compiled.required[name] = struct{}{}
@@ -129,7 +150,7 @@ func compileHeaderCredentials(opts HeaderCredentialOptions) (*compiledHeaderCred
 			if _, dup := compiled.entries[cred.ID]; dup {
 				return nil, fmt.Errorf("header credential id %q is configured twice", cred.ID)
 			}
-			compiled.entries[cred.ID] = headerCredentialEntry{profile: profile, digest: digest, expires: cred.Expires, hasExpiry: cred.HasExpiry}
+			compiled.entries[cred.ID] = headerCredentialEntry{id: cred.ID, profile: profile, digest: digest, expires: cred.Expires, hasExpiry: cred.HasExpiry}
 		}
 	}
 	return compiled, nil
@@ -152,8 +173,13 @@ type headerCredentialDecision struct {
 	presentedID string
 	// exposed is true when a credential matching a configured digest was
 	// presented on a transport that does not accept credentials. It has crossed
-	// the wire in the clear and must be rotated.
-	exposed bool
+	// the wire in the clear and must be rotated. exposedID is the configured id
+	// of that credential.
+	exposed   bool
+	exposedID string
+	// exposedSuppressed is how many exposure alerts for exposedID were held back
+	// by the per-credential cap since the last one that was emitted.
+	exposedSuppressed int
 }
 
 // evaluate decides what a presented credential means. Nothing here is cached:
@@ -174,7 +200,9 @@ func (c *compiledHeaderCredentials) evaluate(r *http.Request) headerCredentialDe
 	}
 	if !headerCredentialTransportAccepted(r) {
 		decision.denyCode = reasonCodeCredentialTransportNotAllowed
-		decision.exposed = presented.State == headercredential.StatePresented && c.matches(presented)
+		if presented.State == headercredential.StatePresented {
+			decision.exposedID, decision.exposed = c.matches(presented)
+		}
 		return decision
 	}
 	if presented.State != headercredential.StatePresented {
@@ -198,20 +226,24 @@ func (c *compiledHeaderCredentials) evaluate(r *http.Request) headerCredentialDe
 	default:
 		decision.selected = true
 		decision.profile = entry.profile
-		decision.credentialID = presented.ID
+		decision.credentialID = entry.id
 	}
 	return decision
 }
 
-// matches reports whether a presented credential equals a configured one. It is
-// used only on the transport-denial path, to name an exposed credential.
-func (c *compiledHeaderCredentials) matches(presented headercredential.Presented) bool {
+// matches reports whether a presented credential equals a configured one, and
+// returns the configured id when it does. It is used only on the
+// transport-denial path, to name an exposed credential.
+func (c *compiledHeaderCredentials) matches(presented headercredential.Presented) (string, bool) {
 	entry, known := c.entries[presented.ID]
 	want := dummyDigest
 	if known {
 		want = entry.digest
 	}
-	return c.compare(presented.Digest[:], want[:]) == 1 && known
+	if c.compare(presented.Digest[:], want[:]) == 1 && known {
+		return entry.id, true
+	}
+	return "", false
 }
 
 func (c *compiledHeaderCredentials) listenerRequires(r *http.Request) bool {
@@ -249,6 +281,16 @@ func denyHeaderCredential(w http.ResponseWriter, r *http.Request, code string) {
 	_ = httpjson.Write(w, http.StatusUnauthorized, httpjson.ErrorResponse{Message: credentialRejectedMessage})
 }
 
+// denyHeaderCredentialThrottled writes the 429 a source gets once its failure
+// budget is spent. Like the 401 it never says which check failed.
+func denyHeaderCredentialThrottled(w http.ResponseWriter, r *http.Request, retryAfter time.Duration) {
+	logging.SetDeniedWithCode(w, r, reasonCodeCredentialThrottled, credentialThrottledMessage, filter.NormalizePath)
+	h := w.Header()
+	h.Set("Retry-After", retryAfterSeconds(retryAfter))
+	h.Set("Connection", "close")
+	_ = httpjson.Write(w, http.StatusTooManyRequests, httpjson.ErrorResponse{Message: credentialThrottledMessage})
+}
+
 // applyHeaderCredential runs the credential check ahead of every other
 // selector. It returns handled=true when it wrote a denial or selected a
 // profile, and handled=false when the request presented no credential on an
@@ -257,8 +299,35 @@ func applyHeaderCredential(compiled compiledOptions, logger *slog.Logger, w http
 	decision := compiled.headerCredentials.evaluate(r)
 	switch {
 	case decision.denyCode != "":
-		logHeaderCredentialFailure(logger, r.Context(), decision)
-		denyHeaderCredential(w, r, decision.denyCode)
+		// The limiter is consulted only here, after the credential was refused,
+		// so a valid credential is never slowed by its source's failures.
+		verdict := compiled.headerCredentials.limiter.fail(credentialSource(r), decision.denyCode)
+		// A confirmed plaintext exposure of a real credential is not left to the
+		// per-source sampling window: junk failures from the same source could
+		// otherwise hide the one line that says a credential has to be rotated.
+		// The first alert for each configured credential always goes out, and
+		// repeats are capped per credential (see exposureSampler), because
+		// anyone still holding a configured credential, expired or not, can
+		// trigger one. A held-back exposure is an ordinary denial again and
+		// follows the ordinary sampling.
+		if decision.exposed {
+			if alert, suppressed := compiled.headerCredentials.exposure.allow(decision.exposedID); alert {
+				verdict.emit = true
+				decision.exposedSuppressed = suppressed
+			} else {
+				decision.exposed = false
+			}
+		}
+		if verdict.emit {
+			logHeaderCredentialFailure(logger, r.Context(), decision, verdict.throttled)
+		} else if meta := logging.MetaForRequest(w, r); meta != nil {
+			meta.SkipAudit = true
+		}
+		if verdict.throttled {
+			denyHeaderCredentialThrottled(w, r, verdict.retryAfter)
+		} else {
+			denyHeaderCredential(w, r, decision.denyCode)
+		}
 		return r, true, false
 	case decision.selected:
 		logger.DebugContext(r.Context(), "client ACL profile matched", "profile", decision.profile, "strategy", profileMatchStrategyHeaderCredential, "credential_id", decision.credentialID)
@@ -266,6 +335,9 @@ func applyHeaderCredential(compiled compiledOptions, logger *slog.Logger, w http
 			meta.Profile = decision.profile
 			meta.RolloutMode = compiled.profileModes[decision.profile]
 			meta.CredentialID = decision.credentialID
+		}
+		if onAuth := compiled.headerCredentials.onAuth; onAuth != nil {
+			onAuth(decision.profile, decision.credentialID)
 		}
 		ctx := withProfile(r.Context(), decision.profile)
 		ctx = withCredentialID(ctx, decision.credentialID)
@@ -275,15 +347,22 @@ func applyHeaderCredential(compiled compiledOptions, logger *slog.Logger, w http
 	}
 }
 
-func logHeaderCredentialFailure(logger *slog.Logger, ctx context.Context, d headerCredentialDecision) {
+func logHeaderCredentialFailure(logger *slog.Logger, ctx context.Context, d headerCredentialDecision, throttled bool) {
 	attrs := []any{"reason_code", d.denyCode}
+	if throttled {
+		attrs = []any{"reason_code", reasonCodeCredentialThrottled, "cause", d.denyCode}
+	}
 	if d.presentedID != "" {
 		attrs = append(attrs, "credential_id_presented", d.presentedID)
 	}
 	logger.WarnContext(ctx, "client credential rejected", attrs...)
 	if d.exposed {
+		exposure := []any{"credential_id", d.exposedID}
+		if d.exposedSuppressed > 0 {
+			exposure = append(exposure, "suppressed", d.exposedSuppressed)
+		}
 		logger.ErrorContext(ctx, "a configured client credential was presented over a transport that does not accept credentials, so it crossed the wire in the clear; rotate it",
-			"credential_id", d.presentedID)
+			exposure...)
 	}
 }
 

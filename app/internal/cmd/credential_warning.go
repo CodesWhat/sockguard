@@ -7,6 +7,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/clientacl"
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/metrics"
 )
 
 // headerCredentialExpiryWarnWindow is how far ahead a credential's expiry is
@@ -72,4 +73,25 @@ func warnIfHeaderCredentialsExpiring(cfg *config.Config, logger *slog.Logger, no
 				"profile", entry.Profile, "entry", fmt.Sprintf("clients.header_credential_profiles[%d]", i))
 		}
 	}
+}
+
+// publishHeaderCredentialExpiry replaces the expiry gauge's series with the
+// credentials cfg configures, so Prometheus can alert between reloads and a
+// removed credential stops being exported. A credential with no expiry has no
+// series. A nil registry (metrics off) is a no-op.
+func publishHeaderCredentialExpiry(cfg *config.Config, registry *metrics.Registry) {
+	if registry == nil {
+		return
+	}
+	var entries []metrics.ClientCredentialExpiry
+	for _, entry := range cfg.Clients.HeaderCredentialProfiles {
+		for _, cred := range entry.Credentials {
+			expires, err := config.ParseHeaderCredentialExpiry(cred.Expires)
+			if err != nil || cred.Expires == "" {
+				continue
+			}
+			entries = append(entries, metrics.ClientCredentialExpiry{Profile: entry.Profile, CredentialID: cred.ID, Expires: expires})
+		}
+	}
+	registry.SetClientCredentialExpiry(entries)
 }

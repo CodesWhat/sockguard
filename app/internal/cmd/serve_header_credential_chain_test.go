@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/clientacl"
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
 	"github.com/codeswhat/sockguard/v3/app/internal/headercredential"
 	"github.com/codeswhat/sockguard/v3/app/internal/inbound"
@@ -64,7 +65,17 @@ func headerCredentialChain(t *testing.T, tweak func(*config.Config)) (http.Handl
 	if err != nil {
 		t.Fatalf("compile rules: %v", err)
 	}
-	return buildServeHandler(t, &cfg, newDiscardLogger(), nil, rules, newServeTestDeps()), daemon, &cfg
+	logger, deps := newDiscardLogger(), newServeTestDeps()
+	runtime, err := newServeRuntime(&cfg, logger, deps)
+	if err != nil {
+		t.Fatalf("newServeRuntime: %v", err)
+	}
+	runtime.credentialLimiter = clientacl.NewCredentialFailureLimiter(func() time.Time { return time.Unix(0, 0) })
+	handler, teardown, _ := buildServeHandlerChainWithRuntime(serveHandlerBuild{
+		Cfg: &cfg, Logger: logger, Rules: rules, Deps: deps, Runtime: runtime,
+	})
+	t.Cleanup(teardown)
+	return handler, daemon, &cfg
 }
 
 // TestServeChainHeaderCredentialsIsolateTenants runs two tenants through the

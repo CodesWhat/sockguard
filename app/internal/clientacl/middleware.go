@@ -602,6 +602,11 @@ func compileOptions(opts Options) (compiledOptions, error) {
 			order:   list.New(),
 		}
 	}
+	if headerCredentials != nil {
+		headerCredentials.exposure = headerCredentials.limiter.exposureSampler(headerCredentials.now, headerCredentials.entries)
+	} else if opts.HeaderCredentials.Limiter != nil {
+		opts.HeaderCredentials.Limiter.exposureSampler(nil, nil)
+	}
 
 	return compiled, nil
 }
