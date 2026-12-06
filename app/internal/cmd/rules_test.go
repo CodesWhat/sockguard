@@ -2375,6 +2375,12 @@ func TestValidateLibpodSensitiveReadFamilies(t *testing.T) {
 		"/libpod/artifacts/registry.example/team/artifact:1.0/extract",
 		"/libpod/generate/fixtures/container/systemd",
 		"/libpod/quadlets/fixture.container/file",
+		"/libpod/quadlets/foo.pod/file",
+		"/libpod/quadlets/foo.kube/file",
+		"/libpod/quadlets/foo.volume/file",
+		"/libpod/quadlets/foo.network/file",
+		"/libpod/quadlets/foo.image/file",
+		"/libpod/quadlets/foo.build/file",
 	} {
 		t.Run(path, func(t *testing.T) {
 			cfg := config.Defaults()
@@ -2424,7 +2430,7 @@ func TestValidateLibpodQuadletFileReadNeedsAcknowledgmentInEveryScope(t *testing
 		cfg.Clients.Profiles = []config.ClientProfileConfig{{Name: "reader", Rules: allow}}
 		if _, err := validateAndCompileRules(&cfg); err == nil ||
 			!strings.Contains(err.Error(), `client profile "reader"`) ||
-			!strings.Contains(err.Error(), "GET "+filter.LibpodQuadletFilePath) {
+			!strings.Contains(err.Error(), "GET /libpod/quadlets/sockguard-test/file") {
 			t.Fatalf("validateAndCompileRules() error = %v, want the profile read acknowledgment error naming the quadlet file", err)
 		}
 		cfg.InsecureAllowReadExfiltration = true
@@ -2442,4 +2448,36 @@ func TestValidateLibpodQuadletFileReadNeedsAcknowledgmentInEveryScope(t *testing
 			}
 		}
 	})
+}
+
+func TestCatalogTemplatesUseWholeSegmentPlaceholders(t *testing.T) {
+	check := func(path string) {
+		t.Helper()
+		if err := checkCatalogPlaceholderSegments(path); err != nil {
+			t.Errorf("%v", err)
+		}
+		if _, err := compileCatalogMachine(path, catalogIdentifierSegment); err != nil {
+			t.Errorf("compileCatalogMachine(%q) error = %v", path, err)
+		}
+	}
+	checkExclusions := func(exclusions []catalogPathExclusion) {
+		for _, exclusion := range exclusions {
+			check(exclusion.path)
+		}
+	}
+	for _, endpoint := range bodySensitiveWriteEndpoints {
+		check(endpoint.path)
+		checkExclusions(endpoint.exclusions)
+	}
+	for _, endpoint := range sensitiveExfilEndpoints {
+		check(endpoint.path)
+		checkExclusions(endpoint.exclusions)
+	}
+
+	if err := checkCatalogPlaceholderSegments("/libpod/quadlets/sockguard-test.container/file"); err == nil {
+		t.Error("embedded placeholder was accepted")
+	}
+	if _, err := compileCatalogMachine("/libpod/quadlets/sockguard-test.container/file", catalogIdentifierSegment); err == nil {
+		t.Error("compileCatalogMachine accepted an embedded placeholder")
+	}
 }

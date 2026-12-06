@@ -388,8 +388,11 @@ var sensitiveExfilEndpoints = []sensitiveExfilEndpoint{
 	// stored, which can carry Secret=, Environment= and other references the
 	// installer wrote. Podman's {name} is one segment, so it keeps the
 	// default shape. The sibling /exists and /json reads return no file
-	// content and stay out of the catalog.
-	{method: http.MethodGet, path: filter.LibpodQuadletFilePath},
+	// content and stay out of the catalog. This is a literal, not
+	// filter.LibpodQuadletFilePath: that constant is a realistic sample whose
+	// "sockguard-test.container" segment would pin the template to one unit
+	// type, and the placeholder must be a whole segment.
+	{method: http.MethodGet, path: "/libpod/quadlets/sockguard-test/file"},
 	{method: http.MethodGet, path: filter.LibpodGenerateSystemdPath, identifierShape: catalogIdentifierPath},
 	// Two libpod-only POSTs whose risk is entirely in the RESPONSE, which is
 	// why neither gets a request-body inspector: verified against Podman
