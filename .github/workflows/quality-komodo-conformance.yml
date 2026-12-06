@@ -42,7 +42,7 @@ jobs:
         run: |
           set -euo pipefail
           docker version
-          scripts/komodo-conformance/run.sh | tee "${RUNNER_TEMP}/komodo-conformance.log"
+          scripts/komodo-conformance/run.sh 2>&1 | tee "${RUNNER_TEMP}/komodo-conformance.log"
 
       - name: Upload conformance evidence
         if: always()
