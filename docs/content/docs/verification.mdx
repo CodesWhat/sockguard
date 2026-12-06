@@ -201,6 +201,10 @@ you download to actually run sockguard are the per-platform ones,
 missing `v`). They're easy to confuse, so check which file you have
 before picking a command.
 
+Archives are published for Linux on amd64, arm64 and riscv64, and for Darwin on
+amd64 and arm64. The container image is amd64 and arm64 only, because its base
+image (Chainguard `static`) has no riscv64 build.
+
 Each per-platform archive ships its own `.sigstore.json` bundle, and so
 does `checksums.txt`. Verify a single archive directly:
 
@@ -279,7 +283,7 @@ is derived from that exported tree's module declaration, so the v3 procedure als
 rebuilds v2.4 refs with their `/v2` version package.
 
 The [GoReleaser configuration](https://github.com/CodesWhat/sockguard/blob/dev/v2.4/app/.goreleaser.yaml)
-defines the v2.4 contract; the [v3 candidate configuration](https://github.com/CodesWhat/sockguard/blob/v3.0.0-rc.6/app/.goreleaser.yaml)
+defines the v2.4 contract; the [v3 configuration](https://github.com/CodesWhat/sockguard/blob/v3.0.0/app/.goreleaser.yaml)
 uses the corresponding `/v3` linker package. Both and the reproduction command use `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`,
 `-s -w`, and explicit version, full source commit and UTC commit-time metadata.
 `BuildDate` now means the source commit date, not the release workflow's start time.
@@ -288,7 +292,8 @@ flags, workspace and experiment settings. It prints the chosen inputs and SHA-25
 compares both binaries byte for byte, and removes its temporary sources/caches on
 exit. Uncommitted working-tree edits aren't part of the build.
 
-CI runs this comparison for Linux and Darwin, each on amd64 and arm64. A different
+CI runs this comparison for Linux and Darwin, each on amd64 and arm64. The Linux riscv64 archive isn't part of that CI
+comparison. A different
 result fails that target. For a downloaded release, verify its signature, extract
 the matching platform archive, hash its `sockguard` binary and compare that digest
 with the script's printed digest. Compare the same source commit, version,

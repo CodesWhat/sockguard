@@ -28,40 +28,76 @@ func IsStreamingRequest(w http.ResponseWriter, r *http.Request) bool {
 // known. A Podman upstream also streams the compat GET /containers/{id}/top
 // when stream is true, which a Docker daemon ignores.
 func IsStreamingRequestForFlavor(w http.ResponseWriter, r *http.Request, podmanUpstream bool) bool {
+	return isStreamingRequest(w, r, podmanUpstream, false)
+}
+
+// MayStreamForApproval excludes a hold if either supported query interpretation
+// can produce a stream. This wider check never changes concurrency accounting.
+func MayStreamForApproval(w http.ResponseWriter, r *http.Request, podmanUpstream bool) bool {
+	return isStreamingRequest(w, r, podmanUpstream, true)
+}
+
+// IsAlwaysStreamingPath reports whether the method and normalized path alone
+// require the streaming or upgrade path, regardless of query or engine flavor.
+func IsAlwaysStreamingPath(method, path string) bool {
+	if filter.IsHijackCandidatePath(method, path) {
+		return true
+	}
+	path = strings.TrimPrefix(path, "/libpod")
+	switch method {
+	case http.MethodGet:
+		return path == "/events" || strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/attach/ws")
+	case http.MethodPost:
+		return matchContainerAction(path, "wait")
+	default:
+		return false
+	}
+}
+
+func isStreamingRequest(w http.ResponseWriter, r *http.Request, podmanUpstream, forApproval bool) bool {
 	if r == nil {
 		return false
 	}
 	path := requestNormalizedPath(w, r)
-	if filter.IsHijackCandidatePath(r.Method, path) {
+	if IsAlwaysStreamingPath(r.Method, path) {
 		return true
 	}
-	nativeLibpod := false
-	if nativePath, ok := strings.CutPrefix(path, "/libpod"); ok {
-		path = nativePath
-		nativeLibpod = true
+	if r.Method != http.MethodGet {
+		return false
 	}
-	switch r.Method {
-	case http.MethodGet:
-		switch {
-		case path == "/events":
-			return true
-		case nativeLibpod && (matchContainerAction(path, "top") || matchPodAction(path, "top")):
-			return podmanBoolValue(r, "stream")
-		case podmanUpstream && matchContainerAction(path, "top"):
-			return podmanCompatBoolValue(r, "stream")
-		case matchContainerAction(path, "logs"):
-			return dockerBoolValue(r, "follow")
-		case matchResourceAction(path, "services", "logs"), matchResourceAction(path, "tasks", "logs"):
-			return dockerBoolValue(r, "follow")
-		case nativeLibpod && path == "/containers/stats":
-			return podmanBoolValueOrDefault(r, "stream", true)
-		case matchContainerAction(path, "stats"):
-			return dockerBoolValueOrDefault(r, "stream", true)
-		case strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/attach/ws"):
-			return true
+	path, nativeLibpod := strings.CutPrefix(path, "/libpod")
+	switch {
+	case nativeLibpod && (matchContainerAction(path, "top") || matchPodAction(path, "top")):
+		return podmanBoolValue(r, "stream")
+	case podmanUpstream && matchContainerAction(path, "top"):
+		return podmanCompatBoolValue(r, "stream")
+	case matchContainerAction(path, "logs"):
+		docker := dockerBoolValue(r, "follow")
+		if podmanUpstream {
+			return podmanCompatStream(r, "follow", false, docker, forApproval)
 		}
-	case http.MethodPost:
-		return matchContainerAction(path, "wait")
+		return docker
+	case matchResourceAction(path, "services", "logs"), matchResourceAction(path, "tasks", "logs"):
+		return dockerBoolValue(r, "follow")
+	case nativeLibpod && (path == "/containers/stats" || (forApproval && matchContainerAction(path, "stats"))):
+		return podmanBoolValueOrDefault(r, "stream", true)
+	case matchContainerAction(path, "stats"):
+		docker := dockerBoolValueOrDefault(r, "stream", true)
+		if podmanUpstream {
+			return podmanCompatStream(r, "stream", true, docker, forApproval)
+		}
+		return docker
 	}
 	return false
+}
+
+// podmanCompatStream uses both Docker's first-value reading and Podman's
+// last-value reading across case variants. A possible stream cannot be held.
+// An ambiguous request keeps its ordinary concurrency slot for its whole life.
+func podmanCompatStream(r *http.Request, key string, def, docker, forApproval bool) bool {
+	possible, definite := podmanCompatBoolResults(r, key, def)
+	if forApproval {
+		return docker || possible
+	}
+	return docker && definite
 }

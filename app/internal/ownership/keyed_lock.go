@@ -246,6 +246,9 @@ func lockKeysFor(refs *ownershipRequestReferences) []lockKey {
 			}
 		}
 	}
+	if refs.imageBatch != nil {
+		keys = append(keys, refs.imageBatch.lockKeys...)
+	}
 	return keys
 }
 

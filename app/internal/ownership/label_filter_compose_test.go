@@ -206,85 +206,99 @@ func TestListLabelFilterDeduplicatesOwnerLabelAgainstInjectedSelector(t *testing
 	}
 }
 
-// Podman's event handler ORs repeated label-filter values, so owner isolation
-// and even one visibility selector cannot be represented together on
-// GET /events. Forwarding either constraint alone widens the configured scope;
-// forwarding both widens it further. The exact production middleware nesting
-// must refuse the request before it reaches Podman.
-func TestPodmanEventsRejectsOwnerVisibilityComposition(t *testing.T) {
+// Podman's event handler ORs repeated label-filter values, so the daemon's
+// `label` key carries exactly one value on event paths. With both layers active
+// ownership writes the owner label alone, and the visibility layer verifies its
+// selectors on every event in the stream. Both constraints must hold, and
+// nothing is refused. This is the tripwire for the cross-layer contract: if
+// visibility ever stops checking its selectors in-stream on a Podman event
+// path, owner plus visibility silently becomes owner only and this fails.
+func TestPodmanEventsComposeOwnerAndVisibility(t *testing.T) {
 	t.Parallel()
 
-	const wantReason = "events denied: this upstream is Podman, whose GET /events filters labels disjunctively, so owner isolation and visibility label selectors cannot be enforced together"
-	tests := []struct {
-		name   string
-		target string
-		vis    visibility.Options
-	}{
-		{
-			name:   "default policy on versioned path",
-			target: "/v1.53/events",
-			vis: visibility.Options{
-				VisibleResourceLabels: []string{"tier=prod"},
-				UpstreamFlavor:        upstreamflavor.Podman,
-			},
-		},
-		{
-			name:   "profile policy on normalized path",
-			target: "/v1.53/containers/../events",
-			vis: visibility.Options{
-				Profiles: map[string]visibility.Policy{
-					"watchtower": {VisibleResourceLabels: []string{"tier=prod"}},
-				},
-				ResolveProfile: func(*http.Request) (string, bool) { return "watchtower", true },
-				UpstreamFlavor: upstreamflavor.Podman,
-			},
-		},
-		{
-			name:   "native libpod events",
-			target: "/libpod/events",
-			vis: visibility.Options{
-				VisibleResourceLabels: []string{"tier=prod"},
-				UpstreamFlavor:        upstreamflavor.Podman,
-			},
-		},
-		{
-			name:   "versioned native libpod events",
-			target: "/v5.8.1/libpod/events",
-			vis: visibility.Options{
-				VisibleResourceLabels: []string{"tier=prod"},
-				UpstreamFlavor:        upstreamflavor.Podman,
-			},
-		},
+	const ownerLabel = "com.sockguard.owner"
+	event := func(id string, labels map[string]string) string {
+		raw, err := json.Marshal(map[string]any{
+			"Type": "container", "Action": "start",
+			"Actor": map[string]any{"ID": id, "Attributes": labels},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	owned := map[string]string{ownerLabel: "team-a"}
+	with := func(extra map[string]string) map[string]string {
+		out := map[string]string{ownerLabel: "team-a"}
+		for k, v := range extra {
+			out[k] = v
+		}
+		return out
+	}
+	feed := []string{
+		event("owned-only", owned),
+		event("owned-prod", with(map[string]string{"tier": "prod"})),
+		event("owned-prod-eu", with(map[string]string{"tier": "prod", "region": "eu"})),
+		event("owned-staging", with(map[string]string{"tier": "staging", "region": "eu"})),
 	}
 
+	tests := []struct {
+		name     string
+		target   string
+		selector []string
+		want     []string
+	}{
+		{"one selector, compat path", "/v1.53/events", []string{"tier=prod"}, []string{"owned-prod", "owned-prod-eu"}},
+		{"one selector, libpod path", "/v5.8.1/libpod/events", []string{"tier=prod"}, []string{"owned-prod", "owned-prod-eu"}},
+		{"normalized path", "/v1.53/containers/../events", []string{"tier=prod"}, []string{"owned-prod", "owned-prod-eu"}},
+		{"two selectors, compat path", "/v1.53/events", []string{"tier=prod", "region=eu"}, []string{"owned-prod-eu"}},
+		{"two selectors, libpod path", "/libpod/events", []string{"tier=prod", "region=eu"}, []string{"owned-prod-eu"}},
+	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			reached := false
-			upstream := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				reached = true
-				w.WriteHeader(http.StatusNoContent)
+			var forwardedLabels []string
+			upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				decoded := map[string][]string{}
+				if raw := r.URL.Query().Get("filters"); raw != "" {
+					if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+						t.Errorf("forwarded filters %q: %v", raw, err)
+					}
+				}
+				forwardedLabels = decoded["label"]
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				for _, rec := range feed {
+					_, _ = w.Write([]byte(rec + "\n"))
+				}
 			})
-			inner := middlewareWithDeps(testLogger(), Options{Owner: "team-a"}, fakeInspector{}.inspectResource, fakeInspector{}.inspectExec)(upstream)
-			handler := visibility.Middleware("", testLogger(), tc.vis)(inner)
+			inner := middlewareWithDeps(testLogger(), Options{Owner: "team-a", UpstreamFlavor: upstreamflavor.Podman}, fakeInspector{}.inspectResource, fakeInspector{}.inspectExec)(upstream)
+			handler := visibility.Middleware("", testLogger(), visibility.Options{
+				VisibleResourceLabels: tc.selector,
+				UpstreamFlavor:        upstreamflavor.Podman,
+			})(inner)
 
 			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodGet, tc.target, nil)
-			meta := &logging.RequestMeta{}
-			req = req.WithContext(logging.WithMeta(req.Context(), meta))
-			handler.ServeHTTP(rec, req)
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.target, nil))
 
-			if rec.Code != http.StatusForbidden {
-				t.Fatalf("GET %s: status = %d, want 403; body: %s", tc.target, rec.Code, rec.Body.String())
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s: status = %d, want 200; body: %s", tc.target, rec.Code, rec.Body.String())
 			}
-			if reached {
-				t.Fatal("combined owner and visibility policy reached Podman's disjunctive event filter")
+			if want := []string{ownerLabel + "=team-a"}; !slices.Equal(forwardedLabels, want) {
+				t.Fatalf("forwarded label filter = %v, want exactly %v", forwardedLabels, want)
 			}
-			if !strings.Contains(rec.Body.String(), wantReason) {
-				t.Fatalf("body = %q, want stable denial reason %q", rec.Body.String(), wantReason)
+			var got []string
+			for _, line := range strings.Split(strings.TrimSpace(rec.Body.String()), "\n") {
+				var ev struct {
+					Actor struct{ ID string }
+				}
+				if err := json.Unmarshal([]byte(line), &ev); err != nil {
+					t.Fatalf("response line %q: %v", line, err)
+				}
+				got = append(got, ev.Actor.ID)
 			}
-			if meta.ReasonCode != reasonCodeOwnerVisibilityPodmanEventsUnscopeable {
-				t.Fatalf("reason code = %q, want %q", meta.ReasonCode, reasonCodeOwnerVisibilityPodmanEventsUnscopeable)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("events = %v, want %v", got, tc.want)
 			}
 		})
 	}

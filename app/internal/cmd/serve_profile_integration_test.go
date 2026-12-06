@@ -19,6 +19,10 @@ import (
 func TestBuildkitMediatorUsesAssignedProfilePolicy(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.Upstream.Socket = shortSocketPath(t, "buildkit-profile-upstream")
+	// The unassigned client has no mediation policy, so only the global
+	// opaque-tunnel acknowledgment lets it fall through to the plain proxy.
+	//nolint:staticcheck // SA1019: exercising the deprecated acknowledgment
+	cfg.InsecureAcceptOpaqueBuildkitTunnels = true
 	cfg.Clients.Profiles = []config.ClientProfileConfig{
 		{
 			Name: "buildkit",
@@ -85,7 +89,7 @@ func TestBuildServeHandlerAppliesAssignedProfileResourceLimit(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/containers/demo/json":
 			inspectCalls.Add(1)
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"HostConfig":{"Memory":0}}`)
+			_, _ = io.WriteString(w, `{"Id":"9999999999999999999999999999999999999999999999999999999999999999","HostConfig":{"Memory":0}}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/containers/demo/update":
 			updateCalls.Add(1)
 			w.WriteHeader(http.StatusNoContent)
@@ -256,5 +260,45 @@ func TestBuildkitMediatorDeniesWhenClientIdentityLookupFails(t *testing.T) {
 				t.Fatal("inner handler ran on identity failure")
 			}
 		})
+	}
+}
+
+func TestBuildkitMediatorRefusesUnmediatedTunnelWithoutAcknowledgment(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Upstream.Socket = shortSocketPath(t, "buildkit-unack-upstream")
+	resolver := upstream.NewSingleSocket(cfg.Upstream.Socket)
+	var nextCalls atomic.Int32
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		nextCalls.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := withBuildkitMediator(&cfg, resolver, newDiscardLogger(), "docker")(next)
+
+	for _, path := range []string{"/grpc", "/session", "/v1.45/grpc", "/v1.45/session"} {
+		t.Run(path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, path, nil)
+			meta := &logging.RequestMeta{Decision: logging.DecisionWouldDeny}
+			req = req.WithContext(logging.WithMeta(req.Context(), meta))
+			rec := httptest.NewRecorder()
+
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403; body: %s", rec.Code, rec.Body.String())
+			}
+			if meta.Decision != logging.DecisionDeny || meta.ReasonCode != reasonCodeBuildkitTunnelUnmediated {
+				t.Fatalf("meta = %+v, want deny with %s", meta, reasonCodeBuildkitTunnelUnmediated)
+			}
+			if nextCalls.Load() != 0 {
+				t.Fatal("inner handler ran for an unmediated, unacknowledged tunnel")
+			}
+		})
+	}
+
+	// Anything that is not a tunnel route is untouched by this gate.
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/containers/json", nil))
+	if rec.Code != http.StatusNoContent || nextCalls.Load() != 1 {
+		t.Fatalf("non-tunnel request status = %d, next calls = %d, want passthrough", rec.Code, nextCalls.Load())
 	}
 }

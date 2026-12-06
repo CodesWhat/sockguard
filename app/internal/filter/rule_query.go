@@ -113,6 +113,18 @@ func (c queryConstraint) matchesValues(values url.Values, action Action) bool {
 	return action != ActionDeny && exact
 }
 
+// occurrences counts the request parameters whose name equals the key under
+// case-insensitive comparison, the same set matchesValues weighs.
+func (c queryConstraint) occurrences(values url.Values) int {
+	n := 0
+	for name, vals := range values {
+		if strings.EqualFold(name, c.key) {
+			n += len(vals)
+		}
+	}
+	return n
+}
+
 // matchesValue treats "*" as a run of any characters, empty included, and
 // nothing else as special. Unlike a path glob it has no notion of "/", so
 // matchGlobSegment's byte-wise walker is exactly the dialect.
@@ -180,14 +192,15 @@ func (cr *CompiledRule) matchesQuery(q *requestQuery) bool {
 }
 
 // EvaluateStatic evaluates rules the way the startup exposure analyses need:
-// query constraints are ignored in the direction that over-reports. A
-// query-constrained allow rule matches on method and path alone, and a
-// query-constrained deny rule is skipped, so a conditional allow is never
-// reported as unreachable and a conditional deny never shadows an allow.
+// query and body constraints are ignored in the direction that over-reports. A
+// constrained allow rule matches on method and path alone, and a constrained
+// deny rule is skipped, so a conditional allow is never reported as unreachable
+// and a conditional deny never shadows an allow.
 func EvaluateStatic(rules []*CompiledRule, r *http.Request) (Action, int, string) {
 	routePath, encodedScp := normalizedLibpodImageScpRoutePath(r)
 	q := &requestQuery{static: true}
-	action, index, reason, _ := evaluateRequestPolicyQuery(rules, r, q, NormalizePath(r.URL.Path), routePath, encodedScp)
+	b := &requestBody{static: true}
+	action, index, reason, _ := evaluateRequestPolicyQuery(rules, r, q, b, NormalizePath(r.URL.Path), routePath, encodedScp)
 	return action, index, reason
 }
 

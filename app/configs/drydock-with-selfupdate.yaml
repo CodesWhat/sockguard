@@ -47,8 +47,10 @@
 # field, and sockguard conservatively treats an empty exec User as root (it
 # cannot see the image's USER — Docker does not echo it into the exec
 # ProcessConfig). With allow_root_user false the finalize exec is denied before
-# allowed_commands is ever checked. Safety is preserved by the exact-argv pin:
-# only the one finalize command can run, as the container's own (nonroot) user.
+# allowed_commands is ever checked. Safety is preserved by the exact-argv pin
+# plus allowed_users: [""], which pins the exec User to unset: an explicit User
+# (root included) is refused, so the finalize command always runs as the
+# container's own configured user.
 #
 # Expanded API surface vs. drydock.yaml:
 #   + POST /containers/{id}/exec  — create exec for finalize callback
@@ -111,9 +113,14 @@ request_body:
     allow_privileged: false
     # See the allow_root_user note in the header: drydock sets no exec User and
     # sockguard treats an empty User as root, so this must be true for the
-    # finalize exec to run. Safety comes from the exact-argv allowed_commands
-    # pin below PLUS allowed_env_vars pinning Env to the same narrow set.
+    # finalize exec to run. Safety comes from allowed_users: [""] (below) pinning
+    # the User to unset, the exact-argv allowed_commands pin, PLUS
+    # allowed_env_vars pinning Env to the same narrow set.
     allow_root_user: true
+    # Pin the exec User to unset. Without this, allow_root_user: true would also
+    # admit an explicit "User":"root" on the same exec create, running the
+    # pinned command as root in a container whose default user is nonroot.
+    allowed_users: [""]
     allowed_commands:
       - ["node", "dist/triggers/providers/docker/self-update-finalize-entrypoint.js"]
     # Narrow allowlist matching buildFinalizeExecEnv() in drydock's

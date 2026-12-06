@@ -31,7 +31,9 @@ func makeBodyRequest(body []byte) *http.Request {
 func assertOwnerStamped(t *testing.T, raw []byte, labelKey, owner string, path []string) {
 	t.Helper()
 	var decoded map[string]any
-	if err := json.Unmarshal(raw, &decoded); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&decoded); err != nil {
 		t.Fatalf("stamped body is not a JSON object: %v: %s", err, raw)
 	}
 	cur := decoded

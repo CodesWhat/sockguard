@@ -45,6 +45,7 @@ const (
 const (
 	reasonCodeMatchedAllowRule              = "matched_allow_rule"
 	reasonCodeMatchedDenyRule               = "matched_deny_rule"
+	reasonCodeMatchedHoldRule               = "matched_hold_rule"
 	reasonCodeNoMatchingAllowRule           = "no_matching_allow_rule"
 	reasonCodeClientPolicyProfileUnresolved = "client_policy_profile_unresolved"
 	reasonCodeRequestBodyPolicyDenied       = "request_body_policy_denied"
@@ -148,6 +149,19 @@ type Options struct {
 	// because mutation config is not part of PolicyConfig/per-profile
 	// overrides (v1 has a single mutation authority).
 	Mutation MutationOptions
+	// ExecSessions, when non-nil, turns on the exec session registry: exec
+	// start and resize are refused for a session this proxy did not admit
+	// under the same client profile. It is global, shared by the default policy
+	// and every profile, because the point is to tell profiles apart. Nil
+	// (the default) leaves exec start and resize unchanged. The caller owns
+	// recording sessions, by running ExecSessionRegistry.ModifyResponse on
+	// the upstream responses.
+	ExecSessions *ExecSessionRegistry
+	// Approvals, when non-nil, holds a request that matches a hold rule for an
+	// operator's decision instead of denying it outright. Nil leaves hold rules
+	// as the plain denies they compile to. It is global, shared by the default
+	// policy and every profile.
+	Approvals *ApprovalOptions
 }
 
 // Policy defines a named request policy profile that can override the global
@@ -183,9 +197,25 @@ func (o Options) normalized() Options {
 }
 
 type runtimePolicy struct {
-	rules                   []*CompiledRule
+	rules []*CompiledRule
+	// holdRules holds the Index of every rule configured as action: hold.
+	// Indexes that more than one rule shares, with any of them not a hold,
+	// are left out so an ambiguous match reads as a plain deny.
+	holdRules               map[int]struct{}
 	denyResponseVerbosity   DenyResponseVerbosity
 	inspectPoliciesByMethod map[string][]requestInspectPolicy
+	// requiredMutations are the admission-mutation entries that must also run
+	// on a request a warn or audit rollout forwards after its rule denied it.
+	// Those requests never reach the inspectors, and an enforce-mode rewrite
+	// is mandatory in every rollout mode.
+	requiredMutations []requiredMutation
+}
+
+// requiredMutation is one admission-mutation entry plus the lookup that says
+// whether any enforce-mode rule applies to the request it matches.
+type requiredMutation struct {
+	policy   requestInspectPolicy
+	mutation mutationPolicy
 }
 
 type inspectSeverity int
@@ -241,9 +271,11 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 	// profile: mutation config is global, not per-profile (see
 	// Options.Mutation's doc comment).
 	mutationEng := newMutationEngine(opts.Mutation)
+	opts.Exec.sessions = opts.ExecSessions
 	defaultPolicy := compileRuntimePolicy(rules, opts.PolicyConfig, mutationEng)
 	profilePolicies := make(map[string]runtimePolicy, len(opts.Profiles))
 	for name, profile := range opts.Profiles {
+		profile.Exec.sessions = opts.ExecSessions
 		profilePolicies[name] = compileRuntimePolicy(profile.Rules, profile.PolicyConfig, mutationEng)
 	}
 
@@ -271,9 +303,12 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 			}
 
 			normPath, scpRoutePath, encodedScp := resolveNormalizedRoute(meta, r)
-			action, ruleIndex, reason, normPath := evaluateRequestPolicy(activePolicy.rules, r, normPath, scpRoutePath, encodedScp)
+			action, ruleIndex, reason, normPath := evaluateRequestPolicyBounded(logger, w, r, activePolicy.rules, normPath, scpRoutePath, encodedScp)
 			denyStatus := http.StatusForbidden
 			reasonCode := ruleDecisionReasonCode(action, reason)
+			if action == ActionDeny && activePolicy.isHoldRule(ruleIndex) {
+				reasonCode = reasonCodeMatchedHoldRule
+			}
 			stampDecisionOnMeta(meta, action, ruleIndex, reasonCode, reason, normPath)
 			action, acknowledgmentReason, hardDeny := EnforceReadExfiltrationAcknowledgment(action, r.Method, normPath, opts.AllowReadExfiltration)
 			if acknowledgmentReason != "" {
@@ -282,6 +317,25 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 				stampDecisionOnMeta(meta, action, ruleIndex, reasonCode, reason, normPath)
 			}
 
+			// A request a hold rule matched is asked about instead of denied
+			// when approvals are on and the rollout enforces. Warn and audit
+			// rollouts keep today's would_deny pass-through below.
+			if action == ActionDeny && !hardDeny && reasonCode == reasonCodeMatchedHoldRule &&
+				opts.Approvals != nil && opts.Approvals.Registry != nil && !meta.AllowsPassThrough() {
+				hold := holdRequest{
+					w: w, r: r, logger: logger, meta: meta,
+					a: opts.Approvals, allowReadExfil: opts.AllowReadExfiltration,
+					policy:   activePolicy,
+					normPath: normPath, scpRoutePath: scpRoutePath, encodedScp: encodedScp,
+					ruleIndex: ruleIndex,
+				}
+				if hold.run() {
+					next.ServeHTTP(w, r)
+				}
+				return
+			}
+
+			inspected := action == ActionAllow
 			if action == ActionAllow {
 				denyReason, denyReasonCode, status, hardInspection := runAllowedInspectionDetail(activePolicy, logger, w, r, normPath)
 				if removeSpooledBody := closeSpooledRequestBody(logger, r); removeSpooledBody != nil {
@@ -304,6 +358,25 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 			}
 
 			if action == ActionDeny {
+				if !hardDeny && meta.AllowsPassThrough() && !inspected {
+					// The rule denial skipped the inspectors, including the
+					// admission mutations. Rollout forwards the request, so
+					// the enforce-mode rewrites still have to be applied, and
+					// a rewrite that cannot be applied stops the forward.
+					if mutationReason, mutationCode, mutationStatus, failed := runRequiredMutations(activePolicy, logger, w, r, normPath); failed {
+						hardDeny = true
+						reasonCode = mutationCode
+						reason = mutationReason
+						if mutationStatus != 0 {
+							denyStatus = mutationStatus
+						}
+						if meta != nil {
+							meta.Decision = string(action)
+							meta.ReasonCode = reasonCode
+							meta.Reason = reason
+						}
+					}
+				}
 				if !hardDeny && meta.AllowsPassThrough() {
 					meta.Decision = logging.DecisionWouldDeny
 					next.ServeHTTP(w, r)
@@ -442,8 +515,35 @@ func runAllowedInspectionDetail(activePolicy runtimePolicy, logger *slog.Logger,
 	return denyReason, denyReasonCode, status, hard
 }
 
+// evaluateRequestPolicyBounded is evaluateRequestPolicy with the slowloris
+// read deadline in force while the matcher reads the body for `match.body`
+// constraints. The inspectors apply the same deadline to their own reads; the
+// matcher reads first, so without it a client that stalls the body holds the
+// connection open before any inspector runs. A stalled body is an unreadable
+// one, which no allow constraint matches and a deny or hold constraint does.
+func evaluateRequestPolicyBounded(logger *slog.Logger, w http.ResponseWriter, r *http.Request, rules []*CompiledRule, normPath, scpRoutePath string, encodedScp bool) (Action, int, string, string) {
+	if !rulesNeedRequestBody(rules, r.Method, normPath, scpRoutePath, encodedScp) {
+		return evaluateRequestPolicy(rules, r, normPath, scpRoutePath, encodedScp)
+	}
+	rc := http.NewResponseController(w)
+	if err := rc.SetReadDeadline(time.Now().Add(bodyReadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		logger.Debug("filter: slowloris read deadline not applied", "error", err)
+	}
+	action, index, reason, path := evaluateRequestPolicy(rules, r, normPath, scpRoutePath, encodedScp)
+	if err := rc.SetReadDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		logger.Error("filter: failed to clear slowloris read deadline", "error", err)
+	}
+	return action, index, reason, path
+}
+
 func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *mutationEngine) runtimePolicy {
 	cfg = cfg.normalized()
+	containerCreateMutation := newContainerCreateMutationPolicy(mutationEng)
+	libpodContainerCreateMutation := newLibpodContainerCreateMutationPolicy(mutationEng)
+	serviceMutation := newServiceMutationPolicy(mutationEng)
+	containerCreateMutationEntry := requestInspectPolicy{http.MethodPost, matchesContainerCreateInspection, inspectSeverityCritical, containerCreateMutation.inspect, "failed to apply container create admission mutations", "unable to apply container create admission mutations"}
+	libpodContainerCreateMutationEntry := requestInspectPolicy{http.MethodPost, matchesLibpodContainerCreateInspection, inspectSeverityCritical, libpodContainerCreateMutation.inspect, "failed to apply libpod container create admission mutations", "unable to apply libpod container create admission mutations"}
+	serviceMutationEntry := requestInspectPolicy{http.MethodPost, matchesServiceInspection, inspectSeverityCritical, serviceMutation.inspect, "failed to apply service admission mutations", "unable to apply service admission mutations"}
 	all := []requestInspectPolicy{
 		// The two admission-mutation entries are registered BEFORE
 		// container_create/service in this same slice, at the same
@@ -454,8 +554,8 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 		// first, and container_create/service's own inspect() always runs
 		// second, in the same request, against whatever bytes mutation left
 		// in r.Body. Neither entry needs to know the other exists.
-		{http.MethodPost, matchesContainerCreateInspection, inspectSeverityCritical, newContainerCreateMutationPolicy(mutationEng).inspect, "failed to apply container create admission mutations", "unable to apply container create admission mutations"},
-		{http.MethodPost, matchesLibpodContainerCreateInspection, inspectSeverityCritical, newLibpodContainerCreateMutationPolicy(mutationEng).inspect, "failed to apply libpod container create admission mutations", "unable to apply libpod container create admission mutations"},
+		containerCreateMutationEntry,
+		libpodContainerCreateMutationEntry,
 		{http.MethodPost, matchesContainerCreateInspection, inspectSeverityCritical, newContainerCreatePolicy(cfg.ContainerCreate).inspect, "failed to inspect container create request body", "unable to inspect container create request body"},
 		// libpod container-create is path-exclusive with the Docker-compat
 		// entry above (isLibpodContainerCreatePath vs
@@ -502,7 +602,7 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 		{http.MethodPost, matchesNetworkInspection, inspectSeverityHigh, newNetworkPolicy(cfg.Network).inspect, "failed to inspect network request body", "unable to inspect network request body"},
 		{http.MethodPost, matchesSecretInspection, inspectSeverityMedium, newSecretPolicy(cfg.Secret).inspect, "failed to inspect secret create request body", "unable to inspect secret create request body"},
 		{http.MethodPost, matchesConfigInspection, inspectSeverityMedium, newConfigPolicy(cfg.Config).inspect, "failed to inspect config create request body", "unable to inspect config create request body"},
-		{http.MethodPost, matchesServiceInspection, inspectSeverityCritical, newServiceMutationPolicy(mutationEng).inspect, "failed to apply service admission mutations", "unable to apply service admission mutations"},
+		serviceMutationEntry,
 		{http.MethodPost, matchesServiceInspection, inspectSeverityCritical, newServicePolicy(cfg.Service).inspect, "failed to inspect service request body", "unable to inspect service request body"},
 		{http.MethodPost, matchesSwarmInspection, inspectSeverityCritical, newSwarmPolicy(cfg.Swarm).inspect, "failed to inspect swarm request body", "unable to inspect swarm request body"},
 		{http.MethodPost, matchesNodeInspection, inspectSeverityHigh, newNodePolicy(cfg.Node).inspect, "failed to inspect node update request body", "unable to inspect node update request body"},
@@ -547,9 +647,87 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 	byMethod := groupInspectPoliciesByMethod(all)
 	return runtimePolicy{
 		rules:                   rules,
+		holdRules:               holdRuleIndexes(rules),
 		denyResponseVerbosity:   cfg.DenyResponseVerbosity,
 		inspectPoliciesByMethod: byMethod,
+		requiredMutations: []requiredMutation{
+			{policy: containerCreateMutationEntry, mutation: containerCreateMutation},
+			{policy: libpodContainerCreateMutationEntry, mutation: libpodContainerCreateMutation},
+			{policy: serviceMutationEntry, mutation: serviceMutation},
+		},
 	}
+}
+
+// holdRuleIndexes collects the Index of every hold rule in rules. An Index
+// shared by a hold and a non-hold rule is dropped, so a match that cannot be
+// attributed to one rule is read as the deny it compiles to.
+func holdRuleIndexes(rules []*CompiledRule) map[int]struct{} {
+	seen := make(map[int]bool)
+	for _, rule := range rules {
+		if rule == nil {
+			continue
+		}
+		if prev, ok := seen[rule.Index]; ok {
+			seen[rule.Index] = prev && rule.Hold
+			continue
+		}
+		seen[rule.Index] = rule.Hold
+	}
+	var holds map[int]struct{}
+	for index, hold := range seen {
+		if !hold {
+			continue
+		}
+		if holds == nil {
+			holds = make(map[int]struct{})
+		}
+		holds[index] = struct{}{}
+	}
+	return holds
+}
+
+// isHoldRule reports whether the rule at ruleIndex is a hold rule.
+func (p runtimePolicy) isHoldRule(ruleIndex int) bool {
+	_, ok := p.holdRules[ruleIndex]
+	return ok
+}
+
+// runRequiredMutations applies the enforce-mode admission mutations to a
+// request that a warn or audit rollout is about to forward after its rule
+// denied it. The inspectors never ran for such a request, so without this the
+// daemon would receive the client's original body and skip a rewrite the
+// operator configured as mandatory. Only surfaces with an enforce rule are
+// touched; a rewrite that fails is reported hard, so the request is refused
+// instead of forwarded unmodified.
+func runRequiredMutations(activePolicy runtimePolicy, logger *slog.Logger, w http.ResponseWriter, r *http.Request, normPath string) (reason, reasonCode string, status int, failed bool) {
+	for _, required := range activePolicy.requiredMutations {
+		if r.Method != required.policy.method || !required.policy.matches(normPath) || !required.mutation.hasEnforceRules(normPath) {
+			continue
+		}
+		rc := http.NewResponseController(w)
+		if err := rc.SetReadDeadline(time.Now().Add(bodyReadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			logger.Debug("filter: slowloris read deadline not applied", "error", err)
+		}
+		denyReason, err := required.policy.inspect(logger, r, normPath)
+		if clearErr := rc.SetReadDeadline(time.Time{}); clearErr != nil && !errors.Is(clearErr, http.ErrNotSupported) {
+			logger.Error("filter: failed to clear slowloris read deadline", "error", clearErr)
+		}
+		if err != nil {
+			if rejection, ok := requestRejectionFromError(err); ok {
+				code := rejection.reasonCode
+				if code == "" {
+					code = requestRejectionReasonCode(rejection.status)
+				}
+				return rejection.reason, code, rejection.status, true
+			}
+			logRequestError(logger, r, slog.LevelError, required.policy.errorLogMessage, err)
+			return required.policy.denyReasonOnError, reasonCodeRequestBodyInspectionFailed, http.StatusForbidden, true
+		}
+		if denyReason != "" {
+			return denyReason, reasonCodeRequestBodyPolicyDenied, http.StatusForbidden, true
+		}
+	}
+	return "", "", 0, false
 }
 
 func matchesContainerCreateInspection(normalizedPath string) bool {
@@ -564,7 +742,8 @@ func matchesExecInspection(normalizedPath string) bool {
 	// Covers both the Docker-compat and libpod exec families — see the
 	// shared execPolicy/ExecOptions doc comments (#148 design doc C3).
 	return isExecCreatePath(normalizedPath) || isExecStartPath(normalizedPath) ||
-		isLibpodExecCreatePath(normalizedPath) || isLibpodExecStartPath(normalizedPath)
+		isLibpodExecCreatePath(normalizedPath) || isLibpodExecStartPath(normalizedPath) ||
+		isExecResizePath(normalizedPath)
 }
 
 func matchesImagePullInspection(normalizedPath string) bool {

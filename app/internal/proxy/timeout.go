@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
@@ -299,9 +300,17 @@ func isPrunePath(path string) bool {
 	return false
 }
 
-// matchContainerAction reports whether path is exactly /containers/{id}/{action}.
+// matchContainerAction reports whether path is /containers/{name}/{action}.
+// dockerd registers the container routes as /containers/{name:.*}/{action}, so
+// a legacy link alias such as "a/b" is addressable and the name is everything
+// before the final action, not the first segment. Splitting on the first slash
+// classified GET /containers/a/b/logs?follow=1 as a finite request that kept an
+// ordinary concurrency slot and its deadline. Podman's native libpod routes
+// use a single-segment name; a nested name there never routes upstream, so
+// matching it too only classifies a request the daemon rejects.
 func matchContainerAction(path, action string) bool {
-	return matchResourceAction(path, "containers", action)
+	name, ok := apipath.DockerContainerAction(path, action)
+	return ok && name != ""
 }
 
 // matchResourceAction reports whether path is exactly /{resource}/{id}/{action},
@@ -385,20 +394,33 @@ func podmanBoolValueOrDefault(r *http.Request, key string, def bool) bool {
 }
 
 func podmanCompatBoolValue(r *http.Request, key string) bool {
+	possible, _ := podmanCompatBoolResults(r, key, false)
+	return possible
+}
+
+// podmanCompatBoolResults reports whether any and whether every matching
+// spelling decodes true. An absent key retains def and an empty value is false.
+func podmanCompatBoolResults(r *http.Request, key string, def bool) (possible, definite bool) {
+	present := false
+	definite = true
 	// Podman's compatibility decoder uses the Docker falsy set, but retains
 	// gorilla/schema's case-insensitive field lookup and per-key last value.
 	for queryKey, values := range logging.RequestQuery(r) {
 		if !strings.EqualFold(queryKey, key) || len(values) == 0 {
 			continue
 		}
+		present = true
 		switch strings.ToLower(strings.TrimSpace(values[len(values)-1])) {
 		case "", "0", "no", "false", "none":
-			continue
+			definite = false
 		default:
-			return true
+			possible = true
 		}
 	}
-	return false
+	if !present {
+		return def, def
+	}
+	return possible, definite
 }
 
 // dockerBoolValue mirrors the daemon's api/server/httputils.BoolValue: a query

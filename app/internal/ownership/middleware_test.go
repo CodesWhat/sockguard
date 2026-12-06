@@ -1986,39 +1986,60 @@ func TestMiddlewareDeniesExecAccessForCrossOwnerContainer(t *testing.T) {
 func TestMiddlewareDeniesWhenResourceMissing(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name       string
-		method     string
-		path       string
-		wantStatus int
-		wantReason string
+		name        string
+		method      string
+		path        string
+		wantStatus  int
+		wantMessage string
 	}{
 		{
-			name:       "inspect of an unknown id",
-			method:     http.MethodGet,
-			path:       "/containers/missing/json",
-			wantStatus: http.StatusNotFound,
-			wantReason: "owner policy could not resolve container",
+			name:        "inspect of an unknown id",
+			method:      http.MethodGet,
+			path:        "/containers/missing/json",
+			wantStatus:  http.StatusNotFound,
+			wantMessage: "No such container",
 		},
 		{
-			name:       "delete of an unknown id",
-			method:     http.MethodDelete,
-			path:       "/containers/missing",
-			wantStatus: http.StatusNotFound,
-			wantReason: "owner policy could not resolve container",
+			name:        "delete of an unknown id",
+			method:      http.MethodDelete,
+			path:        "/containers/missing",
+			wantStatus:  http.StatusNotFound,
+			wantMessage: "No such container",
 		},
 		{
-			name:       "inspect of a foreign container",
-			method:     http.MethodGet,
-			path:       "/containers/foreign/json",
-			wantStatus: http.StatusForbidden,
-			wantReason: "owner policy denied access to container",
+			name:        "stop of an unknown container",
+			method:      http.MethodPost,
+			path:        "/v1.45/containers/missing/stop",
+			wantStatus:  http.StatusNotFound,
+			wantMessage: "No such container",
 		},
 		{
-			name:       "delete of a foreign container",
-			method:     http.MethodDelete,
-			path:       "/containers/foreign",
-			wantStatus: http.StatusForbidden,
-			wantReason: "owner policy denied access to container",
+			name:        "kill of an unknown container",
+			method:      http.MethodPost,
+			path:        "/containers/missing/kill",
+			wantStatus:  http.StatusNotFound,
+			wantMessage: "No such container",
+		},
+		{
+			name:        "native Podman route keeps its message",
+			method:      http.MethodGet,
+			path:        "/libpod/containers/missing/json",
+			wantStatus:  http.StatusNotFound,
+			wantMessage: "libpod owner policy could not resolve container",
+		},
+		{
+			name:        "inspect of a foreign container",
+			method:      http.MethodGet,
+			path:        "/containers/foreign/json",
+			wantStatus:  http.StatusForbidden,
+			wantMessage: "owner policy denied access to container",
+		},
+		{
+			name:        "delete of a foreign container",
+			method:      http.MethodDelete,
+			path:        "/containers/foreign",
+			wantStatus:  http.StatusForbidden,
+			wantMessage: "owner policy denied access to container",
 		},
 	}
 
@@ -2050,8 +2071,8 @@ func TestMiddlewareDeniesWhenResourceMissing(t *testing.T) {
 			if err := json.NewDecoder(rec.Body).Decode(&response); err != nil {
 				t.Fatalf("decode deny body: %v", err)
 			}
-			if response.Message != tt.wantReason {
-				t.Fatalf("deny message = %q, want %q", response.Message, tt.wantReason)
+			if response.Message != tt.wantMessage {
+				t.Fatalf("deny message = %q, want %q", response.Message, tt.wantMessage)
 			}
 		})
 	}

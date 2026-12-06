@@ -7,6 +7,7 @@
 package buildkitproxy
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -26,6 +27,44 @@ const grpcMessageHeaderLen = 5
 // gRPC status — never a whole-tunnel teardown, per the #185 Phase 3
 // constraint that a single stream's decode failure stays stream-local.
 var errUnaryFrameProtocolError = errors.New("buildkitproxy: malformed or multi-message gRPC unary request framing")
+
+// grpcFrameEagerAllocBytes is the largest declared payload whose frame buffer
+// is allocated before the payload arrives. Past it the buffer grows with the
+// bytes actually received.
+const grpcFrameEagerAllocBytes = 64 << 10
+
+// readGRPCFrameBody reads the length bytes of payload that follow header and
+// returns the complete frame (header plus payload).
+//
+// The declared length has already passed the per-message cap, but the cap is
+// large (64 MiB by default) and the length is the peer's claim, not data. A
+// buffer sized from it would hold that much heap for as long as the peer
+// chose to dribble the payload, once per concurrent stream. So a small frame
+// is allocated exactly, and a larger one grows with what has arrived, which
+// makes the memory a peer can pin proportional to the bytes it has actually
+// sent. A short read returns io.ErrUnexpectedEOF.
+func readGRPCFrameBody(r io.Reader, header [grpcMessageHeaderLen]byte, length int64) ([]byte, error) {
+	if length <= grpcFrameEagerAllocBytes {
+		frame := make([]byte, grpcMessageHeaderLen+length)
+		copy(frame, header[:])
+		if _, err := io.ReadFull(r, frame[grpcMessageHeaderLen:]); err != nil {
+			return nil, err
+		}
+		return frame, nil
+	}
+
+	var buf bytes.Buffer
+	buf.Grow(grpcMessageHeaderLen + grpcFrameEagerAllocBytes)
+	buf.Write(header[:])
+	n, err := io.Copy(&buf, io.LimitReader(r, length))
+	if err != nil {
+		return nil, err
+	}
+	if n < length {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return buf.Bytes(), nil
+}
 
 // readUnaryGRPCMessage reads exactly one gRPC length-prefixed message frame
 // from r — the shape every unary-request RPC this package mediates
@@ -62,12 +101,11 @@ func readUnaryGRPCMessage(r io.Reader, maxLen int64) (frame, payload []byte, err
 		return nil, nil, errMessageTooLarge
 	}
 
-	frame = make([]byte, grpcMessageHeaderLen+length)
-	copy(frame, header[:])
-	payload = frame[grpcMessageHeaderLen:]
-	if _, err := io.ReadFull(r, payload); err != nil {
+	frame, err = readGRPCFrameBody(r, header, length)
+	if err != nil {
 		return nil, nil, fmt.Errorf("%w: reading message payload: %w", errUnaryFrameProtocolError, err)
 	}
+	payload = frame[grpcMessageHeaderLen:]
 
 	// A unary RPC's request stream carries exactly one message; anything
 	// beyond it (a second frame, or stray bytes) is a protocol violation to

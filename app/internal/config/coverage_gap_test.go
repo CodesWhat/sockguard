@@ -460,6 +460,29 @@ func TestValidateRequestBodyConfigRejectsInvalidPluginEntries(t *testing.T) {
 	}
 }
 
+func TestValidateRequestBodyConfigRejectsInvalidContainerArchivePaths(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		paths   []string
+		wantErr bool
+	}{
+		{name: "omitted list is unrestricted", paths: nil},
+		{name: "valid list", paths: []string{"/app", "data/uploads"}},
+		{name: "all invalid", paths: []string{"../etc"}, wantErr: true},
+		{name: "blank entry", paths: []string{"/app", "  "}, wantErr: true},
+		{name: "mixed invalid entry", paths: []string{"/app", "../etc"}, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			errs := validateRequestBodyConfig("request_body", RequestBodyConfig{
+				ContainerArchive: ContainerArchiveRequestBodyConfig{AllowedPaths: tt.paths},
+			})
+			if got := containsSubstring(errs, "request_body.container_archive.allowed_paths"); got != tt.wantErr {
+				t.Fatalf("errs = %v, want error=%v", errs, tt.wantErr)
+			}
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // validate.go: validExecCommand — empty slice and blank token branches
 // ---------------------------------------------------------------------------

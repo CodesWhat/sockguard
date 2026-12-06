@@ -63,12 +63,11 @@ func readGRPCFrame(r io.Reader, maxLen int64) (frame, payload []byte, err error)
 		return nil, nil, errMessageTooLarge
 	}
 
-	frame = make([]byte, grpcMessageHeaderLen+length)
-	copy(frame, header[:])
-	payload = frame[grpcMessageHeaderLen:]
-	if _, err := io.ReadFull(r, payload); err != nil {
+	frame, err = readGRPCFrameBody(r, header, length)
+	if err != nil {
 		return nil, nil, fmt.Errorf("%w: reading message payload: %w", errStreamFrameProtocolError, err)
 	}
+	payload = frame[grpcMessageHeaderLen:]
 
 	return frame, payload, nil
 }

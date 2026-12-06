@@ -96,6 +96,8 @@ func validateBasic(cfg *Config, mode validateMode) []string {
 	errs = append(errs, validateResponse(cfg)...)
 	errs = append(errs, validateHealthMetrics(cfg)...)
 	errs = append(errs, validateOTLP(cfg, mode)...)
+	errs = append(errs, validateExecSessions(cfg.ExecSessions)...)
+	errs = append(errs, validateApprovals(cfg)...)
 	if cfg.Admin.Enabled {
 		errs = append(errs, validateAdmin(cfg, mode)...)
 	}
@@ -720,10 +722,11 @@ func validateRules(cfg *Config) []string {
 			errs = append(errs, versionPrefixRuleError(fmt.Sprintf("rule %d", i+1), r.Match.Path))
 		}
 		errs = append(errs, validateRuleQuery(fmt.Sprintf("rule %d: match.query", i+1), r.Match.Query)...)
+		errs = append(errs, validateRuleBody(fmt.Sprintf("rule %d: match.body", i+1), r.Match.Body)...)
 		switch r.Action {
-		case "allow", "deny":
+		case "allow", "deny", RuleActionHold:
 		default:
-			errs = append(errs, fmt.Sprintf("rule %d: %s", i+1, enumValueError("action", r.Action, "allow", "deny")))
+			errs = append(errs, fmt.Sprintf("rule %d: %s", i+1, enumValueError("action", r.Action, "allow", "deny", RuleActionHold)))
 		}
 	}
 	return errs
@@ -760,6 +763,58 @@ func validateRuleQuery(field string, query map[string][]string) []string {
 			continue
 		case hasControlRune(key):
 			errs = append(errs, fmt.Sprintf("%s key %q must not contain control characters", field, key))
+			continue
+		case len(patterns) == 0:
+			errs = append(errs, entry+" needs at least one pattern")
+			continue
+		}
+		for j, pattern := range patterns {
+			if hasControlRune(pattern) {
+				errs = append(errs, fmt.Sprintf("%s[%d] must not contain control characters, got %q", entry, j, pattern))
+			}
+		}
+	}
+	return errs
+}
+
+// validateRuleBody checks a rule's match.body map. Both engines bind a JSON
+// field from any spelling of its name, so the matcher resolves field names
+// case-insensitively and two rule keys that fold together are as ambiguous
+// here as they are for match.query.
+func validateRuleBody(field string, body map[string][]string) []string {
+	if len(body) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(body))
+	for key := range body {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	var errs []string
+	for i, key := range keys {
+		patterns := body[key]
+		entry := field + "." + key
+		// Pairwise EqualFold, not a ToLower map: the matcher weighs names by
+		// Unicode simple case folding, which equates pairs a lowercased map
+		// keeps apart (a final sigma and a medial one, for example). Rule
+		// maps are tiny, so the square is free.
+		ambiguous := false
+		for _, prev := range keys[:i] {
+			if key != "" && strings.EqualFold(prev, key) {
+				errs = append(errs, fmt.Sprintf("%s keys %q and %q differ only in letter case, which is ambiguous", field, prev, key))
+				ambiguous = true
+				break
+			}
+		}
+		if ambiguous {
+			continue
+		}
+		switch {
+		case key == "":
+			errs = append(errs, field+" must not have an empty field name")
+			continue
+		case hasControlRune(key):
+			errs = append(errs, fmt.Sprintf("%s field %q must not contain control characters", field, key))
 			continue
 		case len(patterns) == 0:
 			errs = append(errs, entry+" needs at least one pattern")
@@ -1197,7 +1252,11 @@ func validateMutationsConfig(cfg *Config) []string {
 	rules := cfg.Mutations.Rules
 
 	if len(rules) > maxMutationRules {
-		errs = append(errs, fmt.Sprintf("mutations.rules must contain at most %d entries, got %d", maxMutationRules, len(rules)))
+		// Report the count and stop. Walking an oversized list would run the
+		// per-rule checks and the pairwise overlap checks over input the
+		// operator already has to shrink, and this validator also serves the
+		// admin validate and policy-diff endpoints inside the proxy process.
+		return []string{fmt.Sprintf("mutations.rules must contain at most %d entries, got %d", maxMutationRules, len(rules))}
 	}
 
 	ids := make(map[string]struct{}, len(rules))
@@ -1219,6 +1278,17 @@ func validateMutationsConfig(cfg *Config) []string {
 
 		if _, ok := ParseRolloutMode(rule.Mode); !ok {
 			errs = append(errs, fmt.Sprintf("%s.mode must be one of enforce|warn|audit, got %q", prefix, rule.Mode))
+		}
+
+		// Only four surfaces exist, so a longer list holds duplicates or unknown
+		// values. Report the size once instead of one diagnostic per entry.
+		if len(rule.Surfaces) > len(validMutationSurfaces) {
+			errs = append(errs, fmt.Sprintf("%s.surfaces must contain at most %d entries, got %d", prefix, len(validMutationSurfaces), len(rule.Surfaces)))
+			continue
+		}
+		if rule.InjectLabels != nil && len(rule.InjectLabels.Labels) > maxMutationLabelsPerRule {
+			errs = append(errs, fmt.Sprintf("%s.inject_labels.labels must contain at most %d entries, got %d", prefix, maxMutationLabelsPerRule, len(rule.InjectLabels.Labels)))
+			continue
 		}
 
 		errs = append(errs, validateMutationSurfaces(prefix, rule.Surfaces)...)
@@ -1258,6 +1328,7 @@ func validateMutationsConfig(cfg *Config) []string {
 
 	if totalLabels > maxMutationLabelsTotal {
 		errs = append(errs, fmt.Sprintf("mutations.rules: total inject_labels.labels entries across all rules must not exceed %d, got %d", maxMutationLabelsTotal, totalLabels))
+		return errs
 	}
 
 	errs = append(errs, validateMutationLabelOverlaps(labelClaims)...)
@@ -1651,6 +1722,7 @@ func validateClientsConfig(cfg *Config) []string {
 	errs = append(errs, validateClientsSourceIPProfiles(cfg, profilesByName)...)
 	errs = append(errs, validateClientsCertificateProfiles(cfg, profilesByName)...)
 	errs = append(errs, validateClientsUnixPeerProfiles(cfg, profilesByName)...)
+	errs = append(errs, validateClientsHeaderCredentialProfiles(cfg, profilesByName)...)
 	errs = append(errs, validateClientProfileOwnerships(cfg)...)
 	return errs
 }
@@ -1667,9 +1739,16 @@ func validateClientsConfig(cfg *Config) []string {
 // allowed_profiles is an admission gate applied after selection, so neither
 // is considered here. An effective owner inherited from the root counts for
 // the scope all requirement.
+//
+// clients.header_credential_profiles count as strong selectors for owner
+// selection: a credential is a secret, and it is accepted only on unix sockets
+// and TLS listeners where a tenant cannot read it off the wire. They still never
+// select a scope all profile. All-owners access needs a factor that does not
+// travel in a request header, so that combination is refused outright.
 func validateClientProfileOwnerships(cfg *Config) []string {
 	var errs []string
 	weak := weakProfileSelectors(cfg)
+	headerRefs := headerCredentialProfileRefs(cfg)
 	for i := range cfg.Clients.Profiles {
 		profile := &cfg.Clients.Profiles[i]
 		prefix := fmt.Sprintf("clients.profiles[%d].ownership", i)
@@ -1689,6 +1768,10 @@ func validateClientProfileOwnerships(cfg *Config) []string {
 			errs = append(errs, fmt.Sprintf("%s.scope %q requires an owner to stamp creates with; set %s.owner or ownership.owner", prefix, OwnershipScopeAll, prefix))
 		}
 		name := strings.TrimSpace(profile.Name)
+		if refs := headerRefs[name]; name != "" && scopeValid && eff.AllOwners && len(refs) > 0 {
+			errs = append(errs, fmt.Sprintf("%s.scope %q must not be selected by a header credential (%s); a header credential is a bearer secret and is never sufficient for all-owners access. Select it with clients.client_certificate_profiles or clients.unix_peer_profiles",
+				prefix, OwnershipScopeAll, strings.Join(refs, ", ")))
+		}
 		selectors := weak[name]
 		if name == "" || len(selectors) == 0 {
 			continue
@@ -1944,6 +2027,10 @@ func validateClientProfile(index int, profile ClientProfileConfig, profilesByNam
 		// "admit every profile" wildcard (#149) and cannot double as a
 		// concrete profile name.
 		errs = append(errs, fmt.Sprintf("%s.name must not be %q (reserved as the listener allowed_profiles wildcard)", prefix, WildcardProfile))
+	case AnonymousProfile:
+		// The limiter files requests that matched no profile under this key;
+		// a profile named the same would share its budgets with them.
+		errs = append(errs, fmt.Sprintf("%s.name must not be %q (reserved as the accounting key for requests matching no profile)", prefix, AnonymousProfile))
 	default:
 		if _, exists := profilesByName[name]; exists {
 			errs = append(errs, uniqueValueError(prefix+".name", name))
@@ -2069,6 +2156,7 @@ func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
 			errs = append(errs, fmt.Sprintf("%s.request_body.build.allowed_podman_controls[%d] is not a supported control", prefix, i))
 		}
 	}
+	errs = append(errs, validateContainerArchiveConfig(prefix, cfg.ContainerArchive)...)
 	errs = append(errs, validateContainerCreateConfig(prefix, cfg.ContainerCreate)...)
 	errs = append(errs, validateLibpodContainerCreateConfig(prefix, cfg.LibpodContainerCreate)...)
 	errs = append(errs, validateExecConfig(prefix, cfg.Exec)...)
@@ -2080,6 +2168,20 @@ func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
 	errs = append(errs, validateLibpodPodCreateConfig(prefix, cfg.LibpodPodCreate)...)
 	errs = append(errs, validateLogDriverEntries(prefix, "libpod_play_kube", cfg.LibpodPlayKube.AllowedLogDrivers, cfg.LibpodPlayKube.AllowedLogEndpointOptions)...)
 	errs = append(errs, validateBuildkitConfig(prefix, cfg.Buildkit)...)
+	return errs
+}
+
+// validateContainerArchiveConfig rejects allowed_paths entries that cannot
+// normalize to a container path. An omitted list stays unrestricted, but a
+// configured list is a restriction: dropping its unusable entries would
+// shrink it, and an all-unusable list would silently grant every destination.
+func validateContainerArchiveConfig(prefix string, cfg ContainerArchiveRequestBodyConfig) []string {
+	var errs []string
+	for i, entry := range cfg.AllowedPaths {
+		if !filter.ValidContainerArchiveAllowedPath(entry) {
+			errs = append(errs, fmt.Sprintf("%s.container_archive.allowed_paths[%d] %q must be a non-empty container path that stays within the container root", prefix, i, entry))
+		}
+	}
 	return errs
 }
 
@@ -2230,12 +2332,39 @@ func validateRegistryHostEntries(prefix, entries string, registries []string) []
 	return errs
 }
 
+// validateGroupAddEntries flags allowed_group_add entries that aren't
+// canonical numeric gids.
+func validateGroupAddEntries(prefix, entries string, gids []string) []string {
+	var errs []string
+	for _, gid := range gids {
+		if !filter.CanonicalGID(gid) {
+			errs = append(errs, fmt.Sprintf("%s.%s entries must be canonical numeric gids (digits only, no leading zeros, at most 4294967295), got %q", prefix, entries, gid))
+		}
+	}
+	return errs
+}
+
+// validateExtraHostEntries flags allowed_extra_hosts entries that aren't a
+// well-formed host:address with an IP or host-gateway address.
+func validateExtraHostEntries(prefix, entries string, hosts []string) []string {
+	var errs []string
+	for _, entry := range hosts {
+		if _, _, ok := filter.ParseExtraHostPattern(entry); !ok {
+			errs = append(errs, fmt.Sprintf("%s.%s entries must be host:address with a plain hostname (letters, digits, '.', '-', '_', '*' glob) and an IP or host-gateway address, got %q", prefix, entries, entry))
+		}
+	}
+	return errs
+}
+
 func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBodyConfig) []string {
 	var errs []string
+	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
 	errs = append(errs, validateCreateLaunchConfig(prefix+".container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)
 	errs = append(errs, validateCreateImageAllowlist(prefix+".container_create.allowed_images", cfg.AllowedImages)...)
 	errs = append(errs, validateHostMountGrants(prefix, "container_create.allowed_bind_mounts", cfg.AllowedBindMounts)...)
 	errs = append(errs, validateHostPathEntries(prefix, "container_create.allowed_devices", cfg.AllowedDevices)...)
+	errs = append(errs, validateGroupAddEntries(prefix, "container_create.allowed_group_add", cfg.AllowedGroupAdd)...)
+	errs = append(errs, validateExtraHostEntries(prefix, "container_create.allowed_extra_hosts", cfg.AllowedExtraHosts)...)
 	errs = append(errs, validateLogDriverEntries(prefix, "container_create", cfg.AllowedLogDrivers, cfg.AllowedLogEndpointOptions)...)
 	errs = append(errs, validateNetworkExposureEntries(prefix, "container_create", cfg.AllowedPortHostIPs, cfg.AllowedNetworks)...)
 	for i, entry := range cfg.AllowedDeviceRequests {
@@ -2280,10 +2409,13 @@ func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBody
 // equivalent's allowed_namespace_sharing_containers.
 func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreateRequestBodyConfig) []string {
 	var errs []string
+	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".libpod_container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
 	errs = append(errs, validateCreateLaunchConfig(prefix+".libpod_container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)
 	errs = append(errs, validateCreateImageAllowlist(prefix+".libpod_container_create.allowed_images", cfg.AllowedImages)...)
 	errs = append(errs, validateHostMountGrants(prefix, "libpod_container_create.allowed_bind_mounts", cfg.AllowedBindMounts)...)
 	errs = append(errs, validateHostPathEntries(prefix, "libpod_container_create.allowed_devices", cfg.AllowedDevices)...)
+	errs = append(errs, validateGroupAddEntries(prefix, "libpod_container_create.allowed_group_add", cfg.AllowedGroupAdd)...)
+	errs = append(errs, validateExtraHostEntries(prefix, "libpod_container_create.allowed_extra_hosts", cfg.AllowedExtraHosts)...)
 	errs = append(errs, validateExactDeviceIDs(prefix+".libpod_container_create.allowed_gpus", cfg.AllowedGPUs)...)
 	for i, name := range cfg.AllowedCDIDevices {
 		if !filter.IsQualifiedCDIDevice(name) {
@@ -2302,8 +2434,21 @@ func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreat
 	return errs
 }
 
+// validateNumericUserRequiresNonRoot rejects require_numeric_user without
+// require_non_root_user: the strict check only runs under the non-root rail,
+// so on its own it would look enforced and do nothing.
+func validateNumericUserRequiresNonRoot(path string, numeric, nonRoot bool) []string {
+	if numeric && !nonRoot {
+		return []string{fmt.Sprintf("%s.require_numeric_user requires require_non_root_user to be true", path)}
+	}
+	return nil
+}
+
 func validateExecConfig(prefix string, cfg ExecRequestBodyConfig) []string {
 	var errs []string
+	if cfg.RequireNumericUser && cfg.AllowRootUser && len(cfg.AllowedUsers) == 0 {
+		errs = append(errs, fmt.Sprintf("%s.exec.require_numeric_user has no effect unless allow_root_user is false or allowed_users is set", prefix))
+	}
 	for i, command := range cfg.AllowedCommands {
 		if validExecCommand(command) {
 			continue
@@ -2314,6 +2459,10 @@ func validateExecConfig(prefix string, cfg ExecRequestBodyConfig) []string {
 	for i, user := range cfg.AllowedUsers {
 		if user != strings.TrimSpace(user) {
 			errs = append(errs, fmt.Sprintf("%s.exec.allowed_users entry %d must not have leading or trailing whitespace", prefix, i+1))
+			continue
+		}
+		if cfg.RequireNumericUser && user != "" && !filter.IsNumericUserSpec(user) {
+			errs = append(errs, fmt.Sprintf("%s.exec.allowed_users entry %d must be a numeric uid[:gid] when require_numeric_user is set", prefix, i+1))
 			continue
 		}
 		if _, dup := seenUsers[user]; dup {
@@ -2401,6 +2550,7 @@ func validateImagePushConfig(prefix string, cfg ImagePushRequestBodyConfig) []st
 
 func validateServiceConfig(prefix string, cfg ServiceRequestBodyConfig) []string {
 	var errs []string
+	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".service", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
 	errs = append(errs, validateCreateImageAllowlist(prefix+".service.allowed_images", cfg.AllowedImages)...)
 	errs = append(errs, validateHostMountGrants(prefix, "service.allowed_bind_mounts", cfg.AllowedBindMounts)...)
 	errs = append(errs, validateRegistryHostEntries(prefix, "service.allowed_registries", cfg.AllowedRegistries)...)
@@ -2457,10 +2607,11 @@ func validateRuleConfigs(rules []RuleConfig, prefix string) []string {
 			errs = append(errs, versionPrefixRuleError(rulePrefix, r.Match.Path))
 		}
 		errs = append(errs, validateRuleQuery(rulePrefix+".match.query", r.Match.Query)...)
+		errs = append(errs, validateRuleBody(rulePrefix+".match.body", r.Match.Body)...)
 		switch r.Action {
-		case "allow", "deny":
+		case "allow", "deny", RuleActionHold:
 		default:
-			errs = append(errs, fmt.Sprintf("%s %s", rulePrefix, enumValueError("action", r.Action, "allow", "deny")))
+			errs = append(errs, fmt.Sprintf("%s %s", rulePrefix, enumValueError("action", r.Action, "allow", "deny", RuleActionHold)))
 		}
 	}
 	return errs
@@ -2749,6 +2900,26 @@ func validateCreateLaunchConfig(prefix string, commands, entrypoints [][]string,
 		if !validExecEnvValue(entry) {
 			errs = append(errs, fmt.Sprintf("%s.allowed_env_values entry %d must be NAME=VALUE", prefix, i+1))
 		}
+	}
+	return errs
+}
+
+// maxExecSessionEntries caps exec_sessions.max_entries so a typo cannot ask
+// for an unbounded registry.
+const maxExecSessionEntries = 1_000_000
+
+// validateExecSessions checks the exec_sessions.* block. A disabled block is
+// not validated beyond its types.
+func validateExecSessions(c ExecSessionsConfig) []string {
+	if !c.Enabled {
+		return nil
+	}
+	var errs []string
+	if d, err := time.ParseDuration(c.TTL); err != nil || d <= 0 {
+		errs = append(errs, fmt.Sprintf("exec_sessions.ttl must be a positive duration, got %q", c.TTL))
+	}
+	if c.MaxEntries < 1 || c.MaxEntries > maxExecSessionEntries {
+		errs = append(errs, fmt.Sprintf("exec_sessions.max_entries must be between 1 and %d, got %d", maxExecSessionEntries, c.MaxEntries))
 	}
 	return errs
 }

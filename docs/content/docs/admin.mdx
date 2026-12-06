@@ -6,8 +6,8 @@ description: Sockguard's optional admin endpoints — config validation, policy 
 Sockguard exposes opt-in admin endpoints: `POST /admin/validate` runs a
 parse/validate/compile dry-run against a candidate YAML body without touching
 the running policy, and `GET /admin/policy/version` returns a snapshot of the
-currently active policy. The next v3.1 release adds `POST /admin/policy/diff`
-for comparing a candidate with one active generation. Admin endpoints are
+currently active policy. Since v3.0.0, `POST /admin/policy/diff`
+compares a candidate with one active generation. Admin endpoints are
 disabled by default.
 
 ## Enabling the admin API
@@ -132,6 +132,9 @@ Content-Type: application/x-yaml
 <candidate sockguard.yaml body>
 ```
 
+On the shared listener, validation and policy-diff uploads have 30 seconds
+to finish reading the request body. This deadline applies only to admin uploads.
+
 Body is limited to `admin.max_request_bytes` (default 512 KiB) via
 `http.MaxBytesReader`.
 
@@ -142,6 +145,7 @@ Body is limited to `admin.max_request_bytes` (default 512 KiB) via
 | `200 OK` | YAML is valid; response body contains the parsed policy summary |
 | `400 Bad Request` | Request body could not be read |
 | `405 Method Not Allowed` | Non-POST method; `Allow: POST` header is set |
+| `408 Request Timeout` | The shared-listener upload exceeded 30 seconds |
 | `413 Payload Too Large` | Body exceeded `admin.max_request_bytes` |
 | `422 Unprocessable Entity` | YAML failed to parse or failed validation; errors listed |
 
@@ -202,7 +206,7 @@ address if you set one, or the listener named by `admin.mount_on`.
 
 ## POST /admin/policy/diff
 
-Available in the next v3.1 release. Submit a complete candidate YAML file to
+Available since v3.0.0. Submit a complete candidate YAML file to
 compare its effective configuration with one published policy generation.
 This endpoint is read-only: it neither installs the candidate nor reloads the
 proxy, and a comparison never advances the generation counter.
@@ -254,6 +258,15 @@ are not opened, and policy-bundle signatures are not verified here.
 false value does not prove that a reload will succeed. Actual startup and
 reload retain their filesystem, signature and bootstrap-trust checks.
 
+The comparison is made over a projection of both configs in which the values
+of `otlp.headers` (credentials sent with every export) are replaced by a fixed
+placeholder. The change list, `changed` and `restart_required` therefore do not
+report a changed header value, and submitting a guess cannot show whether it
+matches the running one. Adding, removing or renaming a header still shows up
+under `otlp.headers`. A header value change is still a restart-required edit
+to an immutable block when it is made by reload; only this endpoint leaves it
+out.
+
 Invalid YAML or policy returns `422` with a generic error and no supplied
 values. Wrong methods return `405` with `Allow: POST`; oversized bodies
 return `413`. An unavailable active configuration returns `503`.
@@ -303,7 +316,7 @@ GET /admin/policy/version
 | `rules` | int | Number of compiled filter rules in the active policy |
 | `profiles` | int | Number of named client profiles |
 | `compat_active` | bool | `true` when Tecnativa env-var compat rules are in effect |
-| `config_sha256` | hex string | SHA-256 of the effective config's JSON encoding. Best-effort; may be empty if the encoder fails. Two snapshots with the same `version` but different hashes indicate a config-drift bug. |
+| `config_sha256` | hex string | SHA-256 of the effective config's JSON encoding. Taken over the same projection the diff uses, so `otlp.headers` values are not part of the hash and a changed header value does not change it. Best-effort; may be empty if the encoder fails. Two snapshots with the same `version` but different hashes indicate a config-drift bug. |
 | `bundle_source` | string | Omitted when `policy_bundle.enabled: false`. The basename of `policy_bundle.signature_path`, with the directory stripped so the response does not leak the host's filesystem layout to Docker API callers on the main listener. |
 | `bundle_signer` | string | Omitted when bundles disabled. `keyed:<spki-fingerprint>` for keyed verification or `keyless:<issuer>:<san>` for keyless. |
 | `bundle_digest` | hex string | Omitted when bundles disabled. SHA-256 of the verified YAML bytes. |
@@ -329,3 +342,63 @@ curl -s http://sockguard:2375/admin/policy/version | jq .version
 A stable version after a SIGHUP means the reload was rejected — check
 `sockguard_config_reload_total{result!="ok"}` and the structured logs for the
 rejection reason.
+
+## Approval endpoints
+
+With `approvals.enabled`, the dedicated admin listener serves three more routes.
+They are fixed, they exist only on the dedicated admin listener, and they are not
+mounted anywhere else. A request on a main listener for the same path is an
+ordinary Docker API request and meets the normal rules.
+
+| Route | What it does |
+| --- | --- |
+| `GET /admin/approvals?state=pending\|approved\|denied\|all` | Lists asks. Each entry has the envelope (id, state, profile, listener, principal, method, path, rule number, risk flags and times) and no body values. `state` defaults to `pending`. There is no paging, because the registry is capped. |
+| `GET /admin/approvals/{id}` | Returns the full rendering and its `render_sha256`. The first view by each approver is written to the audit log. |
+| `POST /admin/approvals/{id}` | Decides an ask with `{"decision":"approve"\|"deny","seen":"<render_sha256>","note":"..."}`. |
+
+Approving needs `seen` to equal the `render_sha256` of the rendering the ask has
+now. A missing or different value is `422` and the ask stays pending. A note is at
+most 256 bytes of printable text. `remember` is accepted and has no effect yet.
+
+| Status | Meaning |
+| --- | --- |
+| `200` | Decided. The body is the entry. |
+| `400` | The body isn't a valid decision, or `state` isn't one of the four values. |
+| `403` | A cross-site request, or the approver couldn't be identified from the connection. |
+| `404` | No such ask. |
+| `409` | The ask is already decided, expired or canceled. |
+| `415` | The `Content-Type` isn't `application/json`. |
+| `422` | `seen` is missing or doesn't match. |
+| `503` | The audit writer didn't acknowledge the approval attempt within five seconds, so the endpoint didn't commit an approval. |
+
+The approver is identified from the connection and never from anything the client
+sends. On a unix socket that is the kernel-reported uid, gid and pid of the peer.
+Over TCP it is the verified client certificate, by subject and SHA-256
+fingerprint. A connection with neither can list and view, and its decisions are
+refused with `403`. A request with a `Sec-Fetch-Site` other than `same-origin` or
+`none`, or an `Origin` that isn't the listener's own host, is refused with `403`,
+so a web page can't drive these routes. The routes send no CORS headers.
+
+### Audit records
+
+Approval audit events use `event_type: "approval"`. The `approval.step` is one
+of `requested`, `viewed`, `approve_attempted`, `approve_failed`, `approved`,
+`denied`, `expired`, `canceled` or `consumed`. The record carries the
+approval id, the request fingerprint, the `render_sha256`, the policy version of the chain that
+held the request (not the one active when the step happened), the profile, listener, method, normalized path, matched rule, client principal,
+the request id of the held request, and the risk flags. A decision also carries
+the approver, the remote address, the `note` and `remember`. A `canceled` record
+carries a `reason` of `stale_digest` when a grant was revoked because the bytes
+about to be forwarded no longer matched what the operator approved. It never
+carries a body value. The decision request itself is also an ordinary `http_request` event
+with the approver's peer credentials.
+
+With `log.audit.enabled`, the audit writer must acknowledge `approve_attempted`
+before the approval can commit. `approved` records the committed decision.
+`approve_failed` records a failed attempt with reason `audit_unavailable` or
+`decision_not_committed`. The attempt and its outcome carry the same decision
+request ID. A queued attempt can reach the sink after `POST` returns `503`.
+The outcome records and the other lifecycle events are best effort under
+backpressure. The application log also reports committed decisions and audit
+write failures. Sockguard logs a startup warning when approvals are enabled
+without an audit log.

@@ -58,7 +58,7 @@ line length and line count, and the output is compiled with the real rule
 compiler before it is printed.
 
 Only would-denies that no allow rule matched (reason_code
-no_matching_allow_rule) are suggested. A would-deny from an explicit deny rule,
+no_matching_allow_rule) are suggested. A would-deny from an explicit deny or hold rule,
 body inspection, ownership, visibility or rate limiting is counted and left
 out, since an allow rule would override a deliberate deny or can't fix it. Each
 rule is annotated with the profile the traffic came from; rules from a named
@@ -245,7 +245,9 @@ func parseSuggestLine(line []byte) (key suggestKey, outcome suggestOutcome) {
 	}
 	switch rec.ReasonCode {
 	case filter.ReasonCodeNoMatchingAllowRule:
-	case filter.ReasonCodeMatchedDenyRule:
+	case filter.ReasonCodeMatchedDenyRule, filter.ReasonCodeMatchedHoldRule:
+		// A hold rule is as deliberate as a deny rule: an operator chose to be
+		// asked about this request, so no allow rule is suggested for it.
 		return key, suggestExplicitDeny
 	default:
 		return key, suggestOtherLayer
@@ -287,7 +289,7 @@ func generalizeSuggestPath(p string) (string, bool) {
 	segs := strings.Split(p[1:], "/")
 	prevGeneralized := false
 	for i, s := range segs {
-		if i == len(segs)-1 && s == "" && len(segs) > 1 {
+		if s == "" {
 			return "", false
 		}
 		for j := 0; j < len(s); j++ {

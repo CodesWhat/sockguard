@@ -103,7 +103,7 @@ Add `!` before the colon for a breaking change (`feat(api)!: drop v1 tokens`), o
 
 ## Pre-push Checks (Lefthook)
 
-See `lefthook.yml` for exact commands. The pre-push pipeline is piped (sequential, fail-fast): clean-tree, GoReleaser snapshot dry-run, `golangci-lint`, `go test -race`, fuzz smoke, `npm dedupe --dry-run`, knip, biome, `npm test`, `turbo build`, and zizmor.
+See `lefthook.yml` for exact commands. The pre-push pipeline is piped (sequential, fail-fast): clean-tree, GoReleaser snapshot dry-run, `golangci-lint`, `go test -race` on the changed packages, fuzz smoke for changed packages (CI runs the full suite and 96% floor; `SOCKGUARD_PREPUSH_FULL=1` restores the full local run), `npm dedupe --dry-run`, knip, biome, `npm test`, `turbo build`, and zizmor.
 
 ## Key Constraints
 

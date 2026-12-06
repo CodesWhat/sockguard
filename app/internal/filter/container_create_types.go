@@ -69,6 +69,12 @@ func (a *containerCreateArgv) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// containerCreateHealthcheck is the part of Config.Healthcheck the policy
+// reads: the Test argv whose first element selects NONE, CMD or CMD-SHELL.
+type containerCreateHealthcheck struct {
+	Test []string `json:"Test"`
+}
+
 type containerCreateRequest struct {
 	Cmd        containerCreateArgv       `json:"Cmd"`
 	Entrypoint containerCreateArgv       `json:"Entrypoint"`
@@ -77,6 +83,10 @@ type containerCreateRequest struct {
 	HostConfig containerCreateHostConfig `json:"HostConfig"`
 	User       string                    `json:"User"`
 	Labels     map[string]string         `json:"Labels"`
+	// Healthcheck is Config.Healthcheck. Its Test is a command the daemon
+	// runs inside the container on a timer, so it is held to the command
+	// policy like Cmd and Entrypoint. See createLaunchPolicy.healthcheckDenyReason.
+	Healthcheck *containerCreateHealthcheck `json:"Healthcheck"`
 	// Volumes is Config.Volumes, the container paths an anonymous volume is
 	// created at. dockerd reads each key as a path and nothing else. A Podman
 	// upstream appends each key to the same "-v" list HostConfig.Binds feeds,
@@ -336,6 +346,7 @@ func (r *containerCreateRequest) resetForReuse() {
 	r.Image = ""
 	r.User = ""
 	r.MacAddress = ""
+	r.Healthcheck = nil
 	clear(r.Labels)
 	clear(r.Volumes)
 	clear(r.NetworkingConfig.EndpointsConfig)

@@ -49,11 +49,13 @@ func (p execPolicy) targetDenyReason(ctx context.Context, id string) (ExecTarget
 	return target, "", nil
 }
 
-func pinExecTarget(r *http.Request, id string) {
+func pinExecTarget(r *http.Request, containerPrefix, id string) {
 	// Pin the immutable inspected ID so a concurrent rename cannot swap a
 	// protected container into an allowed name between inspection and exec.
-	p := strings.TrimSuffix(apipath.CanonicalizePath(r.URL.Path), "/exec")
-	r.URL.Path = p[:strings.LastIndexByte(p, '/')+1] + id + "/exec"
+	// The Docker identifier can contain slashes, so rebuild from the route prefix.
+	p := apipath.CanonicalizePath(r.URL.Path)
+	version := strings.TrimSuffix(p, apipath.StripVersionPrefix(p))
+	r.URL.Path = version + containerPrefix + id + "/exec"
 	r.URL.RawPath = ""
 	if meta := logging.Meta(r.Context()); meta != nil {
 		meta.NormPath = NormalizePath(r.URL.Path)

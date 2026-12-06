@@ -208,6 +208,21 @@ func configIdentifier(method, normPath string) (string, bool) {
 	return resourceIdentifier(method, normPath, "/configs/", createExcluded, nil)
 }
 
+// isSecretOrConfigUpdatePath matches POST /secrets/{id}/update and
+// POST /configs/{id}/update, the labels-only updates dockerd registers for
+// both. Their body is the full spec, whose Labels replace the stored ones.
+func isSecretOrConfigUpdatePath(normPath string) bool {
+	for _, prefix := range []string{"/secrets/", "/configs/"} {
+		rest, ok := strings.CutPrefix(normPath, prefix)
+		if !ok {
+			continue
+		}
+		identifier, tail, ok := strings.Cut(rest, "/")
+		return ok && identifier != "" && tail == "update"
+	}
+	return false
+}
+
 func nodeIdentifier(normPath string) (string, bool) {
 	return resourceIdentifier("", normPath, "/nodes/", nil, nil)
 }

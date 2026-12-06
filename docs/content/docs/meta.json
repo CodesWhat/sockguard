@@ -14,6 +14,8 @@
     "compliance-report",
     "observability",
     "admin",
+    "approvals",
+    "comparison",
     "migration",
     "deprecations",
     "roadmap",

@@ -4,7 +4,7 @@
 
 **What's exposed:** A unix socket shared via a named volume. Portwing connects to `/var/run/sockguard/sockguard.sock` instead of `/var/run/docker.sock`. drydock never sees a Docker socket at all — every container/image fact comes secondhand, already filtered by sockguard. The default `docker-compose.yml` connects the two over HTTP in **Standard Mode** (drydock is the controller, Portwing is the agent; port 4000 is the Portwing API, port 3000 is the drydock web UI). `docker-compose.edge-exec.yml` instead runs Portwing in **Edge Mode**, dialing out to drydock over a WebSocket — see "Choosing a variant" below.
 
-This bundle ships two variants — both default to the audited Sockguard 3.0.0, Portwing 0.8.1, and drydock 1.5.2 releases. Override `SOCKGUARD_IMAGE` (a full image reference — registry, repo, and tag — not just a version tag), `PORTWING_VERSION`, or `DRYDOCK_VERSION` deliberately when validating an upgrade. `SOCKGUARD_IMAGE` takes a full reference rather than a bare tag so the [#150 published conformance workflow](../../../scripts/tri-tool-conformance/README.md) can point it at a release-candidate image on any of sockguard's three registries ahead of a GA promotion.
+Both variants pin the current stable Sockguard release in their Compose files. The defaults for the other services are Portwing 0.8.1 and drydock 1.5.2. Override `SOCKGUARD_IMAGE` (a full image reference — registry, repo, and tag — not just a version tag), `PORTWING_VERSION`, or `DRYDOCK_VERSION` deliberately when validating an upgrade. `SOCKGUARD_IMAGE` takes a full reference rather than a bare tag so the [#150 published conformance workflow](../../../scripts/tri-tool-conformance/README.md) can point it at a release-candidate image on any of sockguard's three registries ahead of a GA promotion.
 
 ## Choosing a variant
 
@@ -77,6 +77,8 @@ docker compose up -d
 # Portwing API: http://localhost:4000
 # drydock UI:   http://localhost:3000
 ```
+
+The Portwing service opts in to group-readable credentials for this shared mount. Keep the file at `0440` with owner `65532` and group `1000`.
 
 drydock should log `Handshake successful. Received N containers.` for the `portwing` agent once it connects. If it doesn't, check `docker compose logs drydock` — a `401` means the secret file didn't match on both sides; `ECONNREFUSED` means Portwing isn't up yet; an `EACCES` reading `/run/secrets/portwing_token` means the ownership/mode above wasn't applied (both portwing *and* drydock must be able to read the file).
 

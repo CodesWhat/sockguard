@@ -142,11 +142,11 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 		if !ok {
 			return ambiguousQueryReason("build", "remote"), nil
 		}
-		if remote = strings.TrimSpace(remote); remote != "" {
+		if strings.TrimSpace(remote) != "" {
 			if p.allowRemoteContext {
 				return "build denied: remote build contexts cannot be inspected while RUN instructions are restricted", nil
 			}
-			return fmt.Sprintf("build denied: remote build context %q is not allowed", remote), nil
+			return "build denied: remote build context is not allowed", nil
 		}
 	}
 	if p.allowRunInstructions || r.Body == nil {
@@ -384,7 +384,8 @@ func (io_ ioDeps) spoolRequestBodyToTempFile(r *http.Request, prefix string, max
 		return nil, 0, fmt.Errorf("create temp file: %w", err)
 	}
 
-	size, copyErr := io.Copy(file, io.LimitReader(r.Body, maxBytes+1))
+	budget := io_.spoolBudget()
+	size, reserved, copyErr := copyWithBudget(file, r.Body, maxBytes+1, budget)
 	tooLarge := copyErr == nil && size > maxBytes
 	if !tooLarge {
 		if closeErr := r.Body.Close(); copyErr == nil && closeErr != nil {
@@ -395,10 +396,14 @@ func (io_ ioDeps) spoolRequestBodyToTempFile(r *http.Request, prefix string, max
 		name := file.Name()
 		_ = file.Close()
 		_ = io_.RemoveFilePath(name)
+		budget.release(reserved)
+		if errors.Is(copyErr, errSpoolBudgetExceeded) {
+			return nil, 0, spoolBudgetRejection()
+		}
 		return nil, 0, fmt.Errorf("spool build body: %w", copyErr)
 	}
 
-	body := &tempFileBody{file: file, path: file.Name(), io: io_, content: io.NewSectionReader(file, 0, size)}
+	body := &tempFileBody{file: file, path: file.Name(), io: io_, content: io.NewSectionReader(file, 0, size), budget: budget, reserved: reserved}
 	if tooLarge {
 		body.rest = r.Body
 		body.content = io.MultiReader(body.content, r.Body)
@@ -432,6 +437,10 @@ type tempFileBody struct {
 	// rest is what the client sent past the spooled bytes, or nil when the
 	// file holds the whole body.
 	rest io.Closer
+	// reserved is the spool budget this file holds, returned when it is
+	// removed.
+	budget   *spoolBudget
+	reserved int64
 
 	closeOnce sync.Once
 	closeErr  error
@@ -445,6 +454,9 @@ func (b *tempFileBody) Close() error {
 	b.closeOnce.Do(func() {
 		closeErr := b.file.Close()
 		removeErr := b.io.RemoveFilePath(b.path)
+		if b.budget != nil {
+			b.budget.release(b.reserved)
+		}
 		var restErr error
 		if b.rest != nil {
 			restErr = b.rest.Close()
@@ -570,7 +582,7 @@ func buildInstructionFiles(normalizedPath, value string) ([]string, string) {
 // context, which is refused here for the same reason.
 func podmanBuildContextFile(file string) (string, string) {
 	if strings.HasPrefix(file, "http://") || strings.HasPrefix(file, "https://") {
-		return "", fmt.Sprintf("build denied: remote Dockerfile %q cannot be inspected while RUN instructions are restricted", file)
+		return "", "build denied: remote Dockerfile cannot be inspected while RUN instructions are restricted"
 	}
 	if strings.HasPrefix(file, "/") {
 		return "", fmt.Sprintf("build denied: Dockerfile %q is an absolute path, which Podman reads from the daemon host, and cannot be inspected while RUN instructions are restricted", file)

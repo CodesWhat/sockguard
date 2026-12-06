@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
@@ -26,6 +27,30 @@ func TestImmutableDiffDetectsListenChange(t *testing.T) {
 	got := ImmutableDiff(&a, &b)
 	if !equalUnordered(got, []string{"listen"}) {
 		t.Fatalf("ImmutableDiff(listen.address change) = %v, want [listen]", got)
+	}
+}
+
+func TestImmutableDiffDetectsLegacyListenHeaderCredentialsChange(t *testing.T) {
+	t.Parallel()
+	a := config.Defaults()
+	b := a
+	b.Listen.HeaderCredentials = config.HeaderCredentialsRequired
+	got := ImmutableDiff(&a, &b)
+	if !equalUnordered(got, []string{"listen"}) {
+		t.Fatalf("ImmutableDiff(listen.header_credentials change) = %v, want [listen]", got)
+	}
+}
+
+func TestImmutableDiffHeaderCredentialProfilesAreReloadMutable(t *testing.T) {
+	t.Parallel()
+	a := config.Defaults()
+	b := a
+	b.Clients.HeaderCredentialProfiles = []config.ClientHeaderCredentialProfileConfig{{
+		Profile:     "ci",
+		Credentials: []config.ClientHeaderCredentialConfig{{ID: "ci-1", SHA256: "sha256:" + strings.Repeat("a", 64)}},
+	}}
+	if got := ImmutableDiff(&a, &b); len(got) != 0 {
+		t.Fatalf("ImmutableDiff(header credential profiles change) = %v, want empty", got)
 	}
 }
 

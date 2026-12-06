@@ -99,6 +99,8 @@ all default to `false`, so existing deployments stay quiet until you opt in.
 | `sockguard_upstream_api_up`                  | gauge     | —                                                       | `1` the Docker API answered the readiness probe, `0` it did not. Only emitted when `health.readiness.enabled` is true. |
 | `sockguard_upstream_readiness_checks_total`  | counter   | `result`                                                | `result` ∈ `{ready, unreachable}`. One per readiness probe interval; `unreachable` covers transport errors and non-2xx API responses. |
 | `sockguard_throttle_requests_total`          | counter   | `profile`, `reason_code`, `mode`                        | Throttle denials. `reason_code` ∈ `{rate_limit_exceeded, concurrency_cap, stream_cap, priority_floor}`. `mode` ∈ `{enforce, warn, audit}`. |
+| `sockguard_client_credential_authentications_total` | counter | `profile`, `credential_id` | Requests authenticated by a client header credential. Both labels come from config, never from a request, and only a verified credential is counted, so the series set is bounded by the credentials you configure. A credential that was never presented has no series. Failures are not counted here: they appear in `sockguard_http_denied_requests_total` by `reason_code` (`client_credential_*`), with no credential id label. |
+| `sockguard_client_credential_expiry_timestamp_seconds` | gauge | `profile`, `credential_id` | Unix time a configured header credential expires. Absent for a credential with no expiry. Published at startup and replaced after each successful reload, so a removed credential stops being exported. Alert on `sockguard_client_credential_expiry_timestamp_seconds - time() < 7 * 86400`. |
 | `sockguard_inflight_requests`                | gauge     | `profile`                                               | In-flight count for profiles with `max_inflight` configured. Reflects real concurrency, including `warn`/`audit`-mode requests that would have been denied. |
 | `sockguard_otlp_spans_exported_total`        | counter   | —                                                       | Spans the collector accepted. Only emitted when `otlp.enabled` and `metrics.enabled` are both true. |
 | `sockguard_otlp_spans_dropped_total`         | counter   | `reason`                                                | `reason` ∈ `{queue_full, export_failed, shutdown}`. Only emitted with the OTLP exporter on.        |
@@ -143,7 +145,12 @@ ownership, admission mutation and the resource-limit guard. Repeated-key
 refusals use `owner_request_invalid` in ownership and
 `resource_limit_request_invalid` in the container-update resource guard;
 service-write guards use `request_body_ambiguous`. Other families are client ACL (`client_ip_not_allowed`,
-`client_label_policy_denied_request`, ...), ownership (`owner_*`), visibility
+`client_credential_missing`, `client_credential_malformed`, `client_credential_unknown`,
+`client_credential_mismatch`, `client_credential_expired`,
+`client_credential_transport_not_allowed`, `client_credential_throttled`,
+`client_label_policy_denied_request`, `client_label_acl_delegation_denied`, ...), exec sessions (`exec_session_not_admitted`,
+an exec start or resize for a session the opt-in `exec_sessions` registry did not
+admit under the calling profile), ownership (`owner_*`), visibility
 (`visibility_*`), resource limits (`resource_limit_*`), request mutation
 (`mutation_*`), throttling (`rate_limit_exceeded`, `concurrency_cap`,
 `priority_floor`), request framing (`request_target_not_rooted`,
@@ -154,6 +161,10 @@ endpoints (`admin_*`), and upstream failures
 is exported as `reason_code="unknown"`. New codes are added as new guards land
 and follow the same naming scheme, so alert on prefixes rather than pinning the
 full set.
+
+If the ownership guard or the visibility create check times out reading the request body, the client receives HTTP 408. The reason code identifies the reader: `owner_request_body_timeout` or `visibility_create_body_timeout`.
+
+At tunnel dispatch, `buildkit_tunnel_unmediated` is an HTTP 403 for `POST /session` or `POST /grpc` when the effective profile has no BuildKit mediation and the global opaque-tunnel acknowledgment is off.
 
 The mediated BuildKit tunnel has its own `buildkit_*` reason codes, but they
 only appear on the `buildkit_rpc` audit event, not on these metrics: a mediated
@@ -391,6 +402,8 @@ opt-in feature: see [Opt-in OTLP trace export](#opt-in-otlp-trace-export).
 
 ### Field reference
 
+When a header credential selects the client profile, the access log carries its public id as `client_credential_id` and the audit event as `actor_credential_id`. On a mutual-TLS listener the audit event also carries `actor_client_cert_sha256`, the SHA-256 of the verified client certificate leaf. On a failed credential check, `credential_id_presented` records the ID supplied by the caller if its syntax is valid. Treat this field as unverified input. The credential and its digest are never logged.
+
 Every access log line, audit event, and upstream-error log carries:
 
 | Field             | When emitted                            | Meaning                                                                                  |
@@ -478,7 +491,8 @@ when the request had a valid `traceparent`. The status is `ERROR` for 5xx
 responses; a policy deny is not an error. Attributes are an allowlist:
 `http.request.method`, `http.response.status_code`, `http.route`,
 `sockguard.normalized_path`, `sockguard.decision`, `sockguard.reason_code`,
-`sockguard.rule`, `sockguard.profile`, `sockguard.rollout_mode`,
+`sockguard.rule`, `sockguard.profile`, `sockguard.client_credential_id` (only when
+a header credential selected the profile), `sockguard.rollout_mode`,
 `sockguard.listener`, `network.peer.address` (host only), and
 `sockguard.request_id`. Resource attributes are `service.name` and
 `service.version`.

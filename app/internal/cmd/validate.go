@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -84,6 +85,7 @@ func runValidate(cmd *cobra.Command, args []string) error {
 	warnIfProfileDisablesRedaction(cfg, warnLogger)
 	warnIfQueryDenyRules(cfg, warnLogger)
 	warnIfPingNotAllowed(cfg, warnLogger)
+	warnIfHeaderCredentialsExpiring(cfg, warnLogger, time.Now())
 
 	printHeader(out, stdoutP, cfg, compatActive)
 	printRules(out, stdoutP, cfg, len(compiled))
@@ -107,20 +109,29 @@ func printHeader(out io.Writer, p *ui.Printer, cfg *config.Config, compatActive 
 	fmt.Fprintln(out)
 }
 
+// ruleActionDisplay returns the glyph and padded action label printRules shows
+// for a configured rule action. A hold is neither an allow nor a refusal, so it
+// gets its own label.
+func ruleActionDisplay(p *ui.Printer, action string) (glyph, label string) {
+	switch action {
+	case "deny":
+		return p.Red(ui.Cross), p.Red("deny ")
+	case config.RuleActionHold:
+		return p.Cyan(ui.Cross), p.Cyan("hold ")
+	default:
+		return p.Green(ui.Check), p.Green("allow")
+	}
+}
+
 func printRules(out io.Writer, p *ui.Printer, cfg *config.Config, count int) {
 	fmt.Fprintf(out, "  %s\n", p.Bold(fmt.Sprintf("Rules (%d)", count)))
 	for _, r := range cfg.Rules {
-		glyph := p.Green(ui.Check)
-		action := p.Green("allow")
-		if r.Action == "deny" {
-			glyph = p.Red(ui.Cross)
-			action = p.Red("deny ")
-		}
+		glyph, action := ruleActionDisplay(p, r.Action)
 		method := r.Match.Method
 		if method == "" {
 			method = "*"
 		}
-		fmt.Fprintf(out, "    %s %s  %-6s %s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query))
+		fmt.Fprintf(out, "    %s %s  %-6s %s%s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query), ruleBodySuffix(r.Match.Body))
 	}
 	fmt.Fprintln(out)
 }
@@ -130,6 +141,15 @@ func printRules(out io.Writer, p *ui.Printer, cfg *config.Config, count int) {
 func ruleQuerySuffix(query map[string][]string) string {
 	if q := filter.FormatQuery(query); q != "" {
 		return " ?" + q
+	}
+	return ""
+}
+
+// ruleBodySuffix renders a rule's match.body as " {name=team-app-*}" for the
+// rule listings, or "" when the rule has none.
+func ruleBodySuffix(body map[string][]string) string {
+	if b := filter.FormatBody(body); b != "" {
+		return " {" + b + "}"
 	}
 	return ""
 }
@@ -147,17 +167,12 @@ func printClientProfiles(out io.Writer, p *ui.Printer, cfg *config.Config) {
 		}
 		fmt.Fprintf(out, "    %s\n", p.Bold(name))
 		for _, r := range profile.Rules {
-			glyph := p.Green(ui.Check)
-			action := p.Green("allow")
-			if r.Action == "deny" {
-				glyph = p.Red(ui.Cross)
-				action = p.Red("deny ")
-			}
+			glyph, action := ruleActionDisplay(p, r.Action)
 			method := r.Match.Method
 			if method == "" {
 				method = "*"
 			}
-			fmt.Fprintf(out, "      %s %s  %-6s %s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query))
+			fmt.Fprintf(out, "      %s %s  %-6s %s%s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query), ruleBodySuffix(r.Match.Body))
 		}
 	}
 	fmt.Fprintln(out)

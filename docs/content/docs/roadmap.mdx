@@ -1,13 +1,12 @@
 ---
 title: Roadmap
-description: Sockguard's shipped v1.7, v2.0, v2.1, v2.2, v2.3, and v2.4 work and later direction.
+description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.0 is the current stable feature line, with v3.0.0 the latest
-release. It removes the insecure endpoint TLS settings deprecated in v2.1 and
-moves the Go module to `/v3`. See the
-[v3 migration guide](/migration#from-sockguard-v2-to-v3) before upgrading. The
-v2.4 line keeps receiving security fixes until v3.1 ships.
+Sockguard v3.2 is the current stable feature line, with v3.2.0 the latest release.
+This release adds operator approvals, header credentials, and experimental
+per-profile owners. See the [migration guide](/migration) before upgrading.
+The v3.0 line continues to receive security fixes.
 
 The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
 release under the MIT license; 2.2.x and earlier remain Apache-2.0. v2.3.1 is a
@@ -101,7 +100,7 @@ the Go module to its v2 major-version path.
 | Track | Delivered |
 |---|---|
 | BuildKit RUN-instruction coverage | Raw-LLB ExecOps can be individually approved with `control.solve.allowed_exec_digests`. External frontend gateway Solves are mediated under the root build's policy, and the pinned companion runner executes the compiler outside the daemon. Unknown operations, opaque in-daemon frontends, interactive execution and daemon-resolved nested builds remain denied while RUN is restricted. Build refs and callback session IDs are scoped by client and profile |
-| Go module major-version path | The module declares `github.com/codeswhat/sockguard/v2`, with migrated imports, release linker flags and 11 regenerated BuildKit descriptors, so `go install github.com/codeswhat/sockguard/v2/app/cmd/sockguard@latest` resolves to the v2 line. Existing v2.2 tags retain their original metadata; Docker, Homebrew, deb and rpm installs are unchanged |
+| Go module major-version path | The module declares `github.com/codeswhat/sockguard/v2`, with migrated imports, release linker flags and 11 regenerated BuildKit descriptors, so `go install github.com/codeswhat/sockguard/v2/app/cmd/sockguard@latest` resolves to the v2 line. Existing v2.2 tags retain their original metadata; Docker, Homebrew (retired in v3), deb and rpm installs are unchanged |
 | License | Sockguard is MIT licensed from this release. Releases up to and including 2.2.x remain available under Apache-2.0 |
 | Carried fixes | Everything shipped on 2.2.x through 2.2.11 is on the v2.3 line |
 
@@ -264,9 +263,8 @@ commands and TLS configuration changes.
 
 The release includes the completed hardening work, the v2.4.5 through v2.4.10
 security fixes and Go 1.27.4. It includes owner-scoped Podman build refusals and
-complete build-argument history redaction. The v2.4 line stays supported for
-security fixes until v3.1 ships, through maintenance releases. The v2.3 and v2.4
-validation clocks don't cover v3.
+complete build-argument history redaction. The v2.4 line received security
+fixes through the v3.0 release cycle.
 
 ## v3.1 development validation
 
@@ -277,16 +275,16 @@ surviving mutants. The report also records 2,219 uncovered mutants and 62
 timeouts; timeouts are separate from kills. This is development-branch evidence,
 not a published v3.1 release or a statement-coverage score.
 
-## v3.2 development (unreleased)
-
-None of this is in a published release. It is merged on the v3.2 development line.
+## Shipped in v3.2.0
 
 | Track | What landed |
 | --- | --- |
 | Client presets | Dozzle, Dozzle with actions, Dozzle with shell, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockge, Komodo, Komodo with deploy, Jenkins and Woodpecker. |
 | GPU and CDI grants | Exact device grants with `device_ids`, `count`, `max_count` and `options`. |
 | Mutations | `mutations.rules[].remap_bind_source`. |
+| Operator approvals | `action: hold` rules, the `approvals` config block, the `sockguard approvals` CLI and the approval endpoints on the dedicated admin listener. See [Operator Approvals](/approvals). Remembering an approval as a rule suggestion and a notification webhook come later. |
 | Exec | `exec.allowed_users`. |
+| Security hardening | Identity pinning by inspected ID for visibility- and owner-approved requests, `response.visible_networks` narrowing networks, new read-exfiltration catalog entries, a health-check pin to `allowed_commands`/`allowed_entrypoints` on container create (`CMD-SHELL` denied), the BuildKit tunnel gate in warn and audit rollout, and an exec `WorkingDir` denial when `allowed_commands` is set (breaking for clients that set it). See the [CHANGELOG](https://github.com/CodesWhat/sockguard/blob/main/CHANGELOG.md). |
 | Health and systemd | `health.watchdog.exit_after` and `sd_notify`. |
 | CLI | `sockguard tls bootstrap`, `sockguard match --profile/--source-ip/--body-file`, and `sockguard policy suggest --from`. |
 | Rootless Podman | The Quadlet kit with a Traefik example. |
@@ -294,7 +292,7 @@ None of this is in a published release. It is merged on the v3.2 development lin
 
 ## Twelve-month direction
 
-Beyond the next planned line, work remains risk- and demand-driven:
+Future work depends on risk and demand:
 
 - continue mutation-test hardening of rule evaluation, request-body inspection,
   response redaction, and configuration validation;

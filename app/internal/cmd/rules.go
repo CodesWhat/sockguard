@@ -40,7 +40,7 @@ type catalogPathExclusion struct {
 }
 
 var bodySensitiveWriteEndpoints = []bodySensitiveWriteEndpoint{
-	{method: http.MethodPost, path: "/containers/sockguard-test/exec"},
+	{method: http.MethodPost, path: "/containers/sockguard-test/exec", identifierShape: catalogIdentifierPath},
 	{method: http.MethodPost, path: "/exec/sockguard-test/start"},
 	{method: http.MethodPost, path: "/containers/sockguard-test/update"},
 	{method: http.MethodPut, path: "/containers/sockguard-test/archive"},
@@ -278,13 +278,18 @@ var buildkitTunnelEndpoints = []buildkitTunnelEndpoint{
 	{method: http.MethodPost, path: "/moby.buildkit.v1.Control/Solve"},
 }
 
+// Docker registers every per-container route as /containers/{name:.*}/<action>
+// (moby api/server/router/container), so a legacy link alias such as "a/b" is
+// addressable. Each Docker-compat container entry below therefore carries
+// catalogIdentifierPath; Podman's libpod routes use a single-segment {name}
+// and keep the default shape.
 var sensitiveExfilEndpoints = []sensitiveExfilEndpoint{
-	{method: http.MethodGet, path: "/containers/sockguard-test/archive"},
-	{method: http.MethodGet, path: "/containers/sockguard-test/export"},
+	{method: http.MethodGet, path: "/containers/sockguard-test/archive", identifierShape: catalogIdentifierPath},
+	{method: http.MethodGet, path: "/containers/sockguard-test/export", identifierShape: catalogIdentifierPath},
 	// Validation only sees method+path, not query strings, so treat the
 	// path-level logs surface conservatively rather than trying to special-case
 	// follow=1 or other streaming toggles here.
-	{method: http.MethodGet, path: "/containers/sockguard-test/logs"},
+	{method: http.MethodGet, path: "/containers/sockguard-test/logs", identifierShape: catalogIdentifierPath},
 	// Container top accepts caller-selected ps_args and returns process command
 	// lines without response redaction. A version-prefixed request normalizes to
 	// this same Docker-compatible path before rule matching. Docker registers
@@ -293,14 +298,14 @@ var sensitiveExfilEndpoints = []sensitiveExfilEndpoint{
 	// still reachable. Podman's two libpod top routes below use {name}, which
 	// is a single segment, so they keep the default shape.
 	{method: http.MethodGet, path: "/containers/sockguard-test/top", identifierShape: catalogIdentifierPath},
-	{method: http.MethodGet, path: "/containers/sockguard-test/attach/ws"},
+	{method: http.MethodGet, path: "/containers/sockguard-test/attach/ws", identifierShape: catalogIdentifierPath},
 	// GET /containers/{name}/checkpoints?dir=<host path> lists the entries of
 	// a caller-selected directory on the daemon host (experimental only), so it
 	// is a host-directory enumeration primitive.
 	{method: http.MethodGet, path: "/containers/sockguard-test/checkpoints", identifierShape: catalogIdentifierPath},
 	{method: http.MethodGet, path: "/services/sockguard-test/logs"},
 	{method: http.MethodGet, path: "/tasks/sockguard-test/logs"},
-	{method: http.MethodPost, path: "/containers/sockguard-test/attach"},
+	{method: http.MethodPost, path: "/containers/sockguard-test/attach", identifierShape: catalogIdentifierPath},
 	{method: http.MethodGet, path: "/images/get"},
 	{method: http.MethodGet, path: "/images/sockguard-test/get", identifierShape: catalogIdentifierPath},
 	// Registry pushes are writes at the Docker API layer, but they read local
@@ -377,6 +382,15 @@ var sensitiveExfilEndpoints = []sensitiveExfilEndpoint{
 	// GET /libpod/kube/generate is Podman's alias of the route above, served
 	// by the same handler, so it carries the same exfiltration risk.
 	{method: http.MethodGet, path: "/libpod/kube/generate"},
+	{method: http.MethodGet, path: "/libpod/volumes/sockguard-test/export"},
+	{method: http.MethodGet, path: filter.LibpodArtifactExtractPath, identifierShape: catalogIdentifierPath},
+	// GET /libpod/quadlets/{name}/file returns the installed unit file as
+	// stored, which can carry Secret=, Environment= and other references the
+	// installer wrote. Podman's {name} is one segment, so it keeps the
+	// default shape. The sibling /exists and /json reads return no file
+	// content and stay out of the catalog.
+	{method: http.MethodGet, path: filter.LibpodQuadletFilePath},
+	{method: http.MethodGet, path: filter.LibpodGenerateSystemdPath, identifierShape: catalogIdentifierPath},
 	// Two libpod-only POSTs whose risk is entirely in the RESPONSE, which is
 	// why neither gets a request-body inspector: verified against Podman
 	// v5.8.1's pkg/api/handlers/libpod/containers.go, Checkpoint reads only
@@ -456,10 +470,12 @@ func compileConfiguredRules(rules []config.RuleConfig) ([]*filter.CompiledRule, 
 		spec := filter.Rule{
 			Methods: splitMethods(rule.Match.Method),
 			Pattern: rule.Match.Path,
-			Action:  filter.Action(rule.Action),
+			Action:  ruleFilterAction(rule.Action),
+			Hold:    rule.Action == config.RuleActionHold,
 			Reason:  rule.Reason,
 			Index:   i,
 			Query:   rule.Match.Query,
+			Body:    rule.Match.Body,
 		}
 
 		compiledRule, err := compileFilterRule(spec)
@@ -469,6 +485,31 @@ func compileConfiguredRules(rules []config.RuleConfig) ([]*filter.CompiledRule, 
 		compiled = append(compiled, compiledRule)
 	}
 	return compiled, nil
+}
+
+// ruleFilterAction maps a configured action to the filter's binary Action. A
+// hold rule compiles to a deny carrying CompiledRule.Hold, so anything that
+// does not know about holds reads it as a deny.
+func ruleFilterAction(action string) filter.Action {
+	if action == config.RuleActionHold {
+		return filter.ActionDeny
+	}
+	return filter.Action(action)
+}
+
+// holdProjectedRules reads every hold rule as an allow rule, in both the
+// configured and the compiled list. The static exposure checks use it, so
+// anything an operator can approve must already be something they were
+// allowed to configure as allow.
+func holdProjectedRules(configured []config.RuleConfig, compiled []*filter.CompiledRule) ([]config.RuleConfig, []*filter.CompiledRule) {
+	projected := make([]config.RuleConfig, len(configured))
+	for i, rule := range configured {
+		if rule.Action == config.RuleActionHold {
+			rule.Action = string(filter.ActionAllow)
+		}
+		projected[i] = rule
+	}
+	return projected, filter.ProjectHoldToAllow(compiled)
 }
 
 func splitMethods(methods string) []string {
@@ -665,6 +706,7 @@ func validateBuildkitTunnelRulesForPolicy(scope string, insecure, buildkitConfig
 }
 
 func allowedBuildkitTunnelEndpoints(compiled []*filter.CompiledRule) []string {
+	compiled = filter.ProjectHoldToAllow(compiled)
 	allowed := make([]string, 0, len(buildkitTunnelEndpoints))
 	for _, endpoint := range buildkitTunnelEndpoints {
 		req := &http.Request{Method: endpoint.method, URL: &url.URL{Path: endpoint.path}}
@@ -678,6 +720,7 @@ func allowedBuildkitTunnelEndpoints(compiled []*filter.CompiledRule) []string {
 }
 
 func allowedBodySensitiveWriteEndpoints(requestBody config.RequestBodyConfig, configured []config.RuleConfig, compiled []*filter.CompiledRule) []string {
+	configured, compiled = holdProjectedRules(configured, compiled)
 	allowed := make([]string, 0, len(bodySensitiveWriteEndpoints))
 	for _, endpoint := range bodySensitiveWriteEndpoints {
 		if bodyInspectionConfiguredForEndpoint(requestBody, endpoint) {
@@ -730,6 +773,7 @@ func policyAllowsPath(method, path string, compiledRules []*filter.CompiledRule)
 }
 
 func allowedSensitiveExfilEndpoints(configured []config.RuleConfig, compiled []*filter.CompiledRule) []string {
+	configured, compiled = holdProjectedRules(configured, compiled)
 	allowed := make([]string, 0, len(sensitiveExfilEndpoints))
 	for _, endpoint := range sensitiveExfilEndpoints {
 		for _, path := range allowedCatalogPaths(endpoint.method, endpoint.path, endpoint.identifierShape, endpoint.exclusions, configured, compiled) {

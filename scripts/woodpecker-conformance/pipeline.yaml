@@ -1,0 +1,16 @@
+skip_clone: true
+
+when:
+  - event: push
+
+steps:
+  - name: write-shared-file
+    image: alpine:3.24
+    commands:
+      - echo sockguard-woodpecker > conformance.txt
+
+  - name: read-shared-file
+    image: alpine:3.24
+    commands:
+      - grep -x sockguard-woodpecker conformance.txt
+      - echo SOCKGUARD_WOODPECKER_WORKSPACE_OK

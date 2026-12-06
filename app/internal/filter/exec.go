@@ -27,19 +27,25 @@ var (
 // ExecInspectResult captures the effective exec command metadata Docker stores
 // after POST /containers/{id}/exec and returns from GET /exec/{id}/json.
 //
-// Env is populated only on the exec-create path: Docker's GET /exec/{id}/json
-// ProcessConfig does not expose the exec's environment, so the exec-start
-// re-check (inspectExisting) always leaves it nil. That is safe rather than a
-// gap — exec instances are immutable after creation (same reasoning already
-// documented for Cmd/Privileged/User above inspectExisting), so there is
-// nothing for a start-time Env re-check to catch that create-time didn't
-// already see.
+// Env and WorkingDir are populated only on the exec-create path: Docker's
+// GET /exec/{id}/json ProcessConfig does not expose the exec's environment or
+// working directory, so the exec-start re-check (inspectExisting) always
+// leaves them empty. For a session created through this proxy that is safe
+// rather than a gap — exec instances are immutable after creation (same
+// reasoning already documented for Cmd/Privileged/User above
+// inspectExisting), so there is nothing for a start-time re-check to catch
+// that create-time didn't already see. A session created some other way, with
+// a different policy or no proxy, carries no admission record, and start
+// cannot read the Env or WorkingDir it was given.
 type ExecInspectResult struct {
 	ContainerID string
 	Command     []string
 	Privileged  bool
 	User        string
 	Env         []string
+	// WorkingDir is the exec's WorkingDir override. Like Env it is populated
+	// only on the exec-create path: GET /exec/{id}/json does not report it.
+	WorkingDir string
 }
 
 // ExecInspectFunc looks up an existing exec instance by id.
@@ -57,6 +63,13 @@ type ExecOptions struct {
 	// checked in addition to AllowRootUser, not instead of it. Default empty
 	// means no pin.
 	AllowedUsers []string
+	// RequireNumericUser accepts only a numeric uid[:gid] exec User wherever
+	// AllowRootUser:false or AllowedUsers would otherwise judge it by name, and
+	// denies a name: the engine resolves it through the target image's passwd
+	// file, which Sockguard can't read, so a non-root-looking name may still be
+	// UID 0. An unset User is left to those two checks. Default false keeps
+	// names accepted.
+	RequireNumericUser bool
 	// AllowedCommands is an allowlist of exec argv templates. Each token is a
 	// sockguard glob (see internal/glob): "*" matches a run of non-slash
 	// characters, "**" matches any sequence. A command is allowed when its
@@ -110,6 +123,11 @@ type ExecOptions struct {
 	// do (#148 design doc decision C3) — see isLibpodExecCreatePath's
 	// call site in inspect below.
 	InspectStartLibpod ExecInspectFunc
+
+	// sessions is the opt-in registry of exec sessions this proxy admitted.
+	// MiddlewareWithOptions fills it from Options.ExecSessions so every
+	// profile shares one registry. Nil leaves start and resize as they were.
+	sessions *ExecSessionRegistry
 }
 
 type execPolicy struct {
@@ -117,6 +135,7 @@ type execPolicy struct {
 	allowRootUser      bool
 	allowedUsers       []string
 	allowedUsersSet    bool
+	requireNumericUser bool
 	allowedCommands    []execCommandMatcher
 	allowedEnvVars     []string
 	deniedEnvVars      []string
@@ -125,6 +144,7 @@ type execPolicy struct {
 	inspectStart       ExecInspectFunc
 	inspectStartLibpod ExecInspectFunc
 	inspectTarget      ExecTargetInspectFunc
+	sessions           *ExecSessionRegistry
 }
 
 // execCommandMatcher is a compiled allowlist entry: one anchored regex per
@@ -158,6 +178,11 @@ type execCreateRequest struct {
 	// body could not be inspected" branch in inspectCreate — the same
 	// outcome as any other malformed exec-create body.
 	Env []string `json:"Env"`
+	// WorkingDir is the directory Docker starts the exec in. Relative argv
+	// tokens, a "./tool" argv[0] or an interpreter's script path, resolve
+	// against it, so an argv allowlist that matched the tokens approved
+	// nothing about which file they name. See denyReasonForUser.
+	WorkingDir string `json:"WorkingDir"`
 }
 
 type execInspectResponse struct {
@@ -193,6 +218,7 @@ func newExecPolicy(opts ExecOptions) execPolicy {
 		allowRootUser:      opts.AllowRootUser,
 		allowedUsers:       normalizeExecUsers(opts.AllowedUsers),
 		allowedUsersSet:    len(opts.AllowedUsers) > 0,
+		requireNumericUser: opts.RequireNumericUser,
 		allowedCommands:    allowed,
 		allowedEnvVars:     normalizeExecEnvNames(opts.AllowedEnvVars),
 		deniedEnvVars:      normalizeExecEnvNames(opts.DeniedEnvVars),
@@ -201,6 +227,7 @@ func newExecPolicy(opts ExecOptions) execPolicy {
 		inspectStart:       opts.InspectStart,
 		inspectStartLibpod: opts.InspectStartLibpod,
 		inspectTarget:      opts.InspectTarget,
+		sessions:           opts.sessions,
 	}
 }
 
@@ -274,11 +301,20 @@ func (p execPolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPath
 			return reason, err
 		}
 		if target.ContainerID != "" {
-			pinExecTarget(r, target.ContainerID)
+			pinExecTarget(r, prefix, target.ContainerID)
 		}
 		return p.inspectCreate(logger, r)
 	case isExecStartPath(normalizedPath) || isLibpodExecStartPath(normalizedPath):
+		// The registry check comes first: a session this proxy never admitted
+		// is refused before any upstream lookup is spent on it.
+		if err := p.sessionDenyError(r, normalizedPath); err != nil {
+			return "", err
+		}
 		return p.inspectExisting(r.Context(), normalizedPath)
+	case isExecResizePath(normalizedPath):
+		// Resize carries no command, user or env, so the registry is its only
+		// gate. With the registry off it is not inspected at all.
+		return "", p.sessionDenyError(r, normalizedPath)
 	default:
 		return "", nil
 	}
@@ -318,6 +354,7 @@ func (p execPolicy) inspectCreate(logger *slog.Logger, r *http.Request) (string,
 		Privileged: req.Privileged,
 		User:       req.User,
 		Env:        req.Env,
+		WorkingDir: req.WorkingDir,
 	}), nil
 }
 
@@ -391,11 +428,22 @@ func (p execPolicy) denyReasonForUser(result ExecInspectResult, allowlistUser st
 	if !p.allowRootUser && isRootUser(result.User) {
 		return "exec denied: root exec user is not allowed"
 	}
+	if p.requireNumericUser && (!p.allowRootUser || p.allowedUsersSet) && result.User != "" && !IsNumericUserSpec(result.User) {
+		return "exec denied: exec User must be a numeric uid[:gid] when require_numeric_user is set"
+	}
 	if p.allowedUsersSet && !slices.Contains(p.allowedUsers, allowlistUser) {
 		return "exec denied: exec user is not allowlisted"
 	}
 	if reason := p.envDenyReason(result.Env); reason != "" {
 		return reason
+	}
+	// An argv allowlist pins tokens, not the files they name: a relative
+	// script path or "./tool" resolves against the exec's working directory,
+	// so a client that may set WorkingDir picks which file the approved argv
+	// runs. With commands pinned the exec runs in the container's own working
+	// directory, which is the one an operator wrote the allowlist against.
+	if len(p.allowedCommands) > 0 && result.WorkingDir != "" {
+		return "exec denied: working directory override is not allowed with allowed_commands"
 	}
 	if len(p.allowedCommands) == 0 {
 		// allowBlindWrites is true here (the guard above would have returned
@@ -513,19 +561,11 @@ func isExecStartPath(normalizedPath string) bool {
 // (see ExecOptions.InspectStartLibpod's doc comment), so the caller needs to
 // know which one to use.
 func execStartIdentifier(normalizedPath string) (id string, isLibpod bool, ok bool) {
-	prefix := "/exec/"
-	if strings.HasPrefix(normalizedPath, libpodPathPrefix+"exec/") {
-		prefix = libpodPathPrefix + "exec/"
-		isLibpod = true
-	} else if !strings.HasPrefix(normalizedPath, prefix) {
+	id, ok = execActionIdentifier(normalizedPath, "start")
+	if !ok {
 		return "", false, false
 	}
-	rest := strings.TrimPrefix(normalizedPath, prefix)
-	id, tail, cut := strings.Cut(rest, "/")
-	if !cut || id == "" || tail != "start" {
-		return "", false, false
-	}
-	return id, isLibpod, true
+	return id, strings.HasPrefix(normalizedPath, libpodPathPrefix+"exec/"), true
 }
 
 // NewDockerExecInspector returns an exec inspector backed by the Docker unix

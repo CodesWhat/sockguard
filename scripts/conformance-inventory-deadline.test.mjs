@@ -88,3 +88,40 @@ test("access route wait refuses a matching log response after its deadline", () 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), "1");
 });
+
+const woodpeckerSource = readFileSync(
+  resolve(root, "scripts/woodpecker-conformance/run.sh"),
+  "utf8",
+);
+const woodpeckerInventory = woodpeckerSource.match(
+  /^' <<<"\$observed" >\/dev\/null\n([\s\S]*?)^printf .*'PASS: Woodpecker/m,
+)?.[1];
+assert.ok(woodpeckerInventory);
+
+for (const command of ["ps", "network", "volume"]) {
+  test(`Woodpecker fails if the ${command} cleanup inventory fails`, () => {
+    const result = spawnSync(
+      "bash",
+      [
+        "-c",
+        `
+      set -euo pipefail
+      owner=fixture
+      docker() {
+        if [ "$1" = "$failed_command" ]; then
+          printf '%s\\n' "inventory unavailable: $1" >&2
+          return 37
+        fi
+      }
+      failed_command="$1"
+      ${woodpeckerInventory}
+    `,
+        "fixture",
+        command,
+      ],
+      { cwd: root, encoding: "utf8", timeout: 5000 },
+    );
+    assert.equal(result.stderr.trim(), `inventory unavailable: ${command}`);
+    assert.equal(result.status, 37);
+  });
+}

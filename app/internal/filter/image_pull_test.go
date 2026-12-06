@@ -120,7 +120,7 @@ func TestImagePullInspectImportAllowed(t *testing.T) {
 // is refused as ambiguous rather than read either way.
 func TestImagePullInspectGatesImportAndPullIndependently(t *testing.T) {
 	const (
-		importDenied    = `image pull denied: importing images from "-" is not allowed`
+		importDenied    = `image pull denied: importing images is not allowed`
 		pullDenied      = `image pull denied: registry "evil.example" is not allowlisted`
 		ambiguousPull   = `image pull denied: ambiguous fromImage query parameter (repeated, or not spelled "fromImage")`
 		ambiguousImport = `image pull denied: ambiguous fromSrc query parameter (repeated, or not spelled "fromSrc")`
@@ -307,5 +307,71 @@ func TestMiddlewareDeniesImagePullWithNonAllowlistedRegistryAuthHeader(t *testin
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusForbidden, rec.Body.String())
+	}
+}
+
+// TestImagePullRegistryGrammarMatchesDockerDomainRule pins the distribution
+// grammar for the first path component: a dot, a port, "localhost" or any
+// uppercase makes it a registry. A looser test read `Registry/app` as Docker
+// Hub, so an allow_official or docker.io allowance covered a host Docker dials.
+func TestImagePullRegistryGrammarMatchesDockerDomainRule(t *testing.T) {
+	tests := []struct {
+		ref           string
+		wantRegistry  string
+		wantQualified bool
+	}{
+		{"ubuntu", "docker.io", false},
+		{"acme/app:1", "docker.io", false},
+		{"Acme/app:1", "acme", true},
+		{"MyRegistry/team/app", "myregistry", true},
+		{"ghcr.io/acme/app", "ghcr.io", true},
+		{"localhost/app", "localhost", true},
+		{"LOCALHOST/app", "localhost", true},
+		{"registry:5000/app", "registry:5000", true},
+		{"index.docker.io/library/ubuntu", "docker.io", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.ref, func(t *testing.T) {
+			got, ok := parseImageReference(tt.ref)
+			if !ok {
+				t.Fatalf("parseImageReference(%q) not ok", tt.ref)
+			}
+			if got.registry != tt.wantRegistry || got.qualified != tt.wantQualified {
+				t.Fatalf("parseImageReference(%q) = %+v, want registry %q qualified %v", tt.ref, got, tt.wantRegistry, tt.wantQualified)
+			}
+		})
+	}
+
+	policy := newImagePullPolicy(ImagePullOptions{AllowOfficial: true, AllowedRegistries: []string{"docker.io"}})
+	if reason := policy.denyReasonForReference("Evil/app", "image pull"); reason == "" {
+		t.Fatal("Evil/app was read as Docker Hub and allowed")
+	}
+}
+
+func TestImagePullDeniesUnqualifiedNamesOnPodmanUpstream(t *testing.T) {
+	tests := []struct {
+		name     string
+		opts     ImagePullOptions
+		fromImg  string
+		wantDeny bool
+	}{
+		{"dockerd short name is Docker Hub", ImagePullOptions{AllowOfficial: true}, "busybox", false},
+		{"podman short name is refused", ImagePullOptions{AllowOfficial: true, PodmanUpstream: true}, "busybox", true},
+		{"podman namespaced short name is refused", ImagePullOptions{AllowedRegistries: []string{"docker.io"}, PodmanUpstream: true}, "acme/app", true},
+		{"podman qualified official is allowed", ImagePullOptions{AllowOfficial: true, PodmanUpstream: true}, "docker.io/library/busybox", false},
+		{"podman qualified allowlisted is allowed", ImagePullOptions{AllowedRegistries: []string{"ghcr.io"}, PodmanUpstream: true}, "ghcr.io/acme/app", false},
+		{"podman short name with allow_all is allowed", ImagePullOptions{AllowAllRegistries: true, PodmanUpstream: true}, "busybox", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/images/create?fromImage="+tt.fromImg+"&tag=latest", nil)
+			reason, err := newImagePullPolicy(tt.opts).inspect(nil, req, "/images/create")
+			if err != nil {
+				t.Fatalf("inspect() error = %v", err)
+			}
+			if (reason != "") != tt.wantDeny {
+				t.Fatalf("inspect() reason = %q, wantDeny %v", reason, tt.wantDeny)
+			}
+		})
 	}
 }

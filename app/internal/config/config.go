@@ -45,6 +45,12 @@ const (
 	// behavior. It cannot be combined with concrete profile names and is a
 	// reserved profile name (clients.profiles entries may not use it).
 	WildcardProfile = "*"
+	// AnonymousProfile is the accounting key the rate limiter gives a request
+	// that matched no client profile (ratelimit.AnonymousClientID). It is a
+	// reserved profile name: a profile configured under it would share its rate
+	// and concurrency budgets, and its priority tier, with every unassigned
+	// caller.
+	AnonymousProfile = "_anonymous"
 	// MaxListeners bounds Config.Listeners: a small, operator-authored cap
 	// that keeps validation's all-pairs uniqueness check, metrics
 	// cardinality, and log/health fan-out proportionate.
@@ -101,7 +107,9 @@ type Config struct {
 	Health                        HealthConfig       `mapstructure:"health"`
 	Metrics                       MetricsConfig      `mapstructure:"metrics"`
 	OTLP                          OTLPConfig         `mapstructure:"otlp"`
+	ExecSessions                  ExecSessionsConfig `mapstructure:"exec_sessions"`
 	Admin                         AdminConfig        `mapstructure:"admin"`
+	Approvals                     ApprovalsConfig    `mapstructure:"approvals"`
 	Reload                        ReloadConfig       `mapstructure:"reload"`
 	PolicyBundle                  PolicyBundleConfig `mapstructure:"policy_bundle"`
 	Mutations                     MutationsConfig    `mapstructure:"mutations"`
@@ -238,6 +246,33 @@ type ListenConfig struct {
 	// SocketGID) posture — see validateSocketOwnership.
 	SocketUID *int `mapstructure:"socket_uid"`
 	SocketGID *int `mapstructure:"socket_gid"`
+	// HeaderCredentials sets how this listener treats the
+	// X-Sockguard-Credential header: "optional" (the default, also written
+	// as "") selects a client profile from a presented credential and falls
+	// back to the other selectors when none is presented; "required" denies a
+	// request that presents none and consults no other selector for it.
+	// Meaningful only when clients.header_credential_profiles is set, and
+	// reload-immutable like the rest of the listener.
+	HeaderCredentials string `mapstructure:"header_credentials"`
+}
+
+// Values of ListenConfig.HeaderCredentials.
+const (
+	HeaderCredentialsOptional = "optional"
+	HeaderCredentialsRequired = "required"
+)
+
+// RequiresHeaderCredentials reports whether this listener denies requests that
+// present no header credential.
+func (l ListenConfig) RequiresHeaderCredentials() bool {
+	return l.HeaderCredentials == HeaderCredentialsRequired
+}
+
+// AcceptsHeaderCredentials reports whether a header credential presented on
+// this listener can be honored: a unix socket, or TCP with TLS. A credential is
+// a bearer secret, so plaintext TCP never accepts one, loopback included.
+func (l ListenConfig) AcceptsHeaderCredentials() bool {
+	return l.Socket != "" || l.TLS.Complete()
 }
 
 // ListenerConfig is one entry in Config.Listeners: a named, independently
@@ -483,8 +518,10 @@ type ResponseConfig struct {
 	ImagePatterns []string `mapstructure:"image_patterns"`
 	// VisibleNetworks is a list of exact, case-sensitive network names. A
 	// container is visible only if it is attached to at least one of them, and
-	// GET /networks and GET /networks/{id} show only the listed networks, with
-	// each Containers map narrowed to visible containers. It is ANDed with the
+	// GET /networks and GET /networks/{id} show only the listed networks. Each
+	// network's membership (Containers, and a verbose inspect's Services) is
+	// narrowed to what the policy lets through under any visibility policy, not
+	// only this axis. It is ANDed with the
 	// other container axes. Empty means no network-based filtering.
 	VisibleNetworks []string `mapstructure:"visible_networks"`
 	// RedactHostTopology redacts GET /info fields that fingerprint the host's
@@ -670,9 +707,15 @@ type ContainerCreateRequestBodyConfig struct {
 	AllowedDeviceRequests    []AllowedDeviceRequest `mapstructure:"allowed_device_requests"`
 	AllowDeviceCgroupRules   bool                   `mapstructure:"allow_device_cgroup_rules"`
 	AllowedDeviceCgroupRules []string               `mapstructure:"allowed_device_cgroup_rules"`
+	// AllowedGroupAdd lists canonical numeric gids HostConfig.GroupAdd may
+	// carry; AllowedExtraHosts lists host:address entries HostConfig.ExtraHosts
+	// may carry. Default empty: each field is denied outright.
+	AllowedGroupAdd   []string `mapstructure:"allowed_group_add"`
+	AllowedExtraHosts []string `mapstructure:"allowed_extra_hosts"`
 
 	RequireNoNewPrivileges     bool     `mapstructure:"require_no_new_privileges"`
 	RequireNonRootUser         bool     `mapstructure:"require_non_root_user"`
+	RequireNumericUser         bool     `mapstructure:"require_numeric_user"`
 	RequireReadonlyRootfs      bool     `mapstructure:"require_readonly_rootfs"`
 	RequireDropAllCapabilities bool     `mapstructure:"require_drop_all_capabilities"`
 	AllowAllCapabilities       bool     `mapstructure:"allow_all_capabilities"`
@@ -804,6 +847,10 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	AllowMountSourceMutation bool     `mapstructure:"allow_mount_source_mutation"`
 	AllowAllDevices          bool     `mapstructure:"allow_all_devices"`
 	AllowedDevices           []string `mapstructure:"allowed_devices"`
+	// AllowedGroupAdd and AllowedExtraHosts gate groups and hostadd with the
+	// same grammar as the container_create fields. Default empty: denied.
+	AllowedGroupAdd   []string `mapstructure:"allowed_group_add"`
+	AllowedExtraHosts []string `mapstructure:"allowed_extra_hosts"`
 
 	// RestrictNamespaceSharing/AllowedNamespaceSharingContainers gate
 	// netns/pidns/ipcns/userns/utsns/cgroupns objects of the form
@@ -823,6 +870,7 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	DenySelinuxDisable bool `mapstructure:"deny_selinux_disable"`
 
 	RequireNonRootUser    bool `mapstructure:"require_non_root_user"`
+	RequireNumericUser    bool `mapstructure:"require_numeric_user"`
 	RequireReadonlyRootfs bool `mapstructure:"require_readonly_rootfs"`
 	RequireMemoryLimit    bool `mapstructure:"require_memory_limit"`
 	RequireCPULimit       bool `mapstructure:"require_cpu_limit"`
@@ -992,6 +1040,12 @@ type ExecRequestBodyConfig struct {
 	// allow_root_user, which still decides whether a root or empty User
 	// passes. Default empty means no pin.
 	AllowedUsers []string `mapstructure:"allowed_users"`
+	// RequireNumericUser accepts only a numeric uid[:gid] exec User where
+	// allow_root_user: false or allowed_users would otherwise judge it by
+	// name, and denies a name. The engine resolves a name through the target
+	// image's passwd file, which Sockguard can't read, so a non-root-looking
+	// name may still be UID 0. Default false keeps names accepted.
+	RequireNumericUser bool `mapstructure:"require_numeric_user"`
 	// AllowedEnvVars, when non-empty, restricts the exec-create Env array to
 	// these variable names — matched by name only (the substring before the
 	// first "="), exact string comparison, case-sensitive; the value is
@@ -1240,6 +1294,7 @@ type ServiceRequestBodyConfig struct {
 	AllowedCapabilities        []string `mapstructure:"allowed_capabilities"`
 	AllowSysctls               bool     `mapstructure:"allow_sysctls"`
 	RequireNonRootUser         bool     `mapstructure:"require_non_root_user"`
+	RequireNumericUser         bool     `mapstructure:"require_numeric_user"`
 	RequireNoNewPrivileges     bool     `mapstructure:"require_no_new_privileges"`
 	RequireReadonlyRootfs      bool     `mapstructure:"require_readonly_rootfs"`
 	RequireDropAllCapabilities bool     `mapstructure:"require_drop_all_capabilities"`
@@ -1571,7 +1626,12 @@ type ClientsConfig struct {
 	SourceIPProfiles          []ClientSourceIPProfileAssignmentConfig    `mapstructure:"source_ip_profiles"`
 	ClientCertificateProfiles []ClientCertificateProfileAssignmentConfig `mapstructure:"client_certificate_profiles"`
 	UnixPeerProfiles          []ClientUnixPeerProfileAssignmentConfig    `mapstructure:"unix_peer_profiles"`
-	Profiles                  []ClientProfileConfig                      `mapstructure:"profiles"`
+	// HeaderCredentialProfiles maps client credentials, presented in the
+	// X-Sockguard-Credential header, to named client profiles. Only digests are
+	// stored. A presented credential outranks every other selector and is never
+	// ignored: it selects its profile or the request is denied.
+	HeaderCredentialProfiles []ClientHeaderCredentialProfileConfig `mapstructure:"header_credential_profiles"`
+	Profiles                 []ClientProfileConfig                 `mapstructure:"profiles"`
 	// GlobalConcurrency configures a system-wide priority-aware concurrency
 	// gate shared across all profiles. Nil disables it.
 	GlobalConcurrency *GlobalConcurrencyConfig `mapstructure:"global_concurrency"`
@@ -1622,6 +1682,37 @@ type ClientUnixPeerProfileAssignmentConfig struct {
 	GIDs    []uint32 `mapstructure:"gids"`
 	PIDs    []int32  `mapstructure:"pids"`
 }
+
+// ClientHeaderCredentialProfileConfig maps a set of header credentials to a
+// named client profile. Several entries may name the same profile.
+type ClientHeaderCredentialProfileConfig struct {
+	Profile     string                         `mapstructure:"profile"`
+	Credentials []ClientHeaderCredentialConfig `mapstructure:"credentials"`
+}
+
+// ClientHeaderCredentialConfig is one credential: its public id, the SHA-256
+// digest of the whole credential string, and an optional expiry. The digest is
+// not a secret.
+type ClientHeaderCredentialConfig struct {
+	ID string `mapstructure:"id"`
+	// SHA256 is the lowercase hex SHA-256 of the credential string, with an
+	// optional "sha256:" prefix.
+	SHA256 string `mapstructure:"sha256"`
+	// Expires is an optional RFC 3339 time with an offset. Checked on every
+	// request, so an expiry takes effect without a reload.
+	Expires string `mapstructure:"expires"`
+
+	// expiresWrittenEmpty records that the YAML spelled expires: "". That is an
+	// error, unlike an omitted or null expires, which means no expiry. Set by
+	// the loader; never read from the document.
+	expiresWrittenEmpty bool
+}
+
+// Limits on header credentials, as sanity bounds.
+const (
+	MaxHeaderCredentialsPerEntry = 8
+	MaxHeaderCredentialsTotal    = 4096
+)
 
 // ClientProfileConfig defines a named per-client request policy profile.
 //
@@ -1971,11 +2062,60 @@ type OTLPConfig struct {
 	TLS         OTLPTLSConfig `mapstructure:"tls"`
 }
 
+// ExecSessionsConfig configures the opt-in registry of exec sessions this
+// proxy admitted. When enabled, POST /exec/{id}/start and /exec/{id}/resize
+// (and the libpod spellings) are refused for an ID that was not created
+// through this process under the same client profile, which makes the
+// create-time Env and WorkingDir checks binding at start: Docker's exec
+// inspect does not report either. The registry is in memory, so a restart, or a
+// session created through another instance or straight against the daemon,
+// leaves the ID unknown and refused. The whole exec_sessions.* block is
+// reload-immutable.
+type ExecSessionsConfig struct {
+	Enabled bool `mapstructure:"enabled"`
+	// TTL is how long a session stays registered without a successful start or
+	// resize (Go duration). Each admitted use renews it.
+	TTL string `mapstructure:"ttl"`
+	// MaxEntries bounds the registry; when full the least recently used
+	// session is evicted.
+	MaxEntries int `mapstructure:"max_entries"`
+}
+
 // OTLPTLSConfig is the client-side TLS configuration for the OTLP exporter.
 type OTLPTLSConfig struct {
 	// CAFile verifies the collector's certificate. Empty uses the system roots.
 	CAFile             string `mapstructure:"ca_file"`
 	InsecureSkipVerify bool   `mapstructure:"insecure_skip_verify"`
+}
+
+// ApprovalsConfig configures operator approval for requests that match a rule
+// with action: hold. A held request waits for an operator decision made on the
+// dedicated admin listener; an approval overrides only that hold rule's
+// verdict, never a body inspector, ownership, visibility, mutation or rate
+// limit. Every failure path denies.
+//
+// The block is decoded with a strict subtree decode (see checkApprovalsStrict
+// in load.go): unknown keys are rejected and weak typing is off. The whole
+// approvals.* block is reload-immutable. Hold rules themselves are ordinary
+// policy and hot-reload.
+type ApprovalsConfig struct {
+	Enabled bool `mapstructure:"enabled"`
+	// Wait is how long a held request blocks for a decision before it answers
+	// 403 approval_pending (Go duration, 0s to 55s; 0s never blocks).
+	Wait string `mapstructure:"wait"`
+	// AskTTL is the life of an undecided ask, and how long a denial sticks
+	// (Go duration, 1m to 1h).
+	AskTTL string `mapstructure:"ask_ttl"`
+	// GrantTTL is the life of an approved, unused approval, counted from the
+	// decision (Go duration, 30s to 1h).
+	GrantTTL string `mapstructure:"grant_ttl"`
+	// MaxPending bounds undecided asks per client profile (1 to 16).
+	MaxPending int `mapstructure:"max_pending"`
+	// MaxNewPerHour bounds new asks per client profile per hour (1 to 240).
+	MaxNewPerHour int `mapstructure:"max_new_per_hour"`
+	// MaxBodyBytes is the largest request body a held request may carry
+	// (1024 to 1048576).
+	MaxBodyBytes int64 `mapstructure:"max_body_bytes"`
 }
 
 // AdminConfig configures the admin HTTP endpoints (POST <path> for
@@ -2060,7 +2200,7 @@ func (cfg AdminListenConfig) Configured() bool {
 // on SIGHUP. A reload that mutates any immutable field — listen.*, server.*,
 // upstream.socket, upstream.endpoints, upstream.failover, upstream.flavor,
 // upstream.response_header_timeout,
-// log.*, health.*, metrics.*, otlp.*, admin.* — is rejected; the running config is
+// log.*, health.*, metrics.*, otlp.*, exec_sessions.*, admin.*, approvals.* — is rejected; the running config is
 // preserved and the operator must restart sockguard to pick the new values up.
 // (The endpoint set, failover policy, and flavor are pinned because the
 // long-lived Resolver and engine-specific handler chain are built once at
@@ -2210,6 +2350,13 @@ type MatchConfig struct {
 	// Keys not listed are unconstrained. A query that does not parse never
 	// satisfies an allow rule and always satisfies a deny rule.
 	Query map[string][]string `mapstructure:"query"`
+	// Body optionally constrains the request body. The rule matches only when
+	// the body is a JSON object whose named top-level fields each carry a value
+	// matching one of their patterns (exact text, or "*" for any run of
+	// characters). Fields not listed are unconstrained. A body that is not a
+	// JSON object, or is larger than 1 MiB, never satisfies an allow rule and
+	// always satisfies a deny rule.
+	Body map[string][]string `mapstructure:"body"`
 }
 
 // Defaults returns a Config with sensible defaults.
@@ -2353,6 +2500,20 @@ func Defaults() Config {
 			FlushInterval: "2s",
 			SampleRatio:   1.0,
 			ServiceName:   "sockguard",
+		},
+		ExecSessions: ExecSessionsConfig{
+			Enabled:    false,
+			TTL:        "1h",
+			MaxEntries: 4096,
+		},
+		Approvals: ApprovalsConfig{
+			Enabled:       false,
+			Wait:          "30s",
+			AskTTL:        "10m",
+			GrantTTL:      "5m",
+			MaxPending:    4,
+			MaxNewPerHour: 20,
+			MaxBodyBytes:  65536,
 		},
 		Admin: AdminConfig{
 			Enabled:           false,

@@ -482,6 +482,14 @@ func checkLeaf(certData, keyData []byte, ca *issued, spec leafSpec) string {
 	if pair.cert.Subject.CommonName != spec.commonName {
 		return fmt.Sprintf("has CommonName %q, want %q", pair.cert.Subject.CommonName, spec.commonName)
 	}
+	if spec.usage == x509.ExtKeyUsageClientAuth {
+		cert := pair.cert
+		if len(cert.DNSNames) != 1 || cert.DNSNames[0] != spec.commonName ||
+			len(cert.IPAddresses) != 0 || len(cert.URIs) != 0 || len(cert.EmailAddresses) != 0 {
+			return fmt.Sprintf("must have exactly one DNS SAN matching %q and no IP, URI, or email SANs", spec.commonName)
+		}
+		return ""
+	}
 	have := map[string]bool{}
 	for _, d := range pair.cert.DNSNames {
 		have[d] = true

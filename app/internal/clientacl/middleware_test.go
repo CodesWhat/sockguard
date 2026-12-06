@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/inbound"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
@@ -797,6 +798,26 @@ func TestConnContextCapturesUnixPeerCredentials(t *testing.T) {
 	}
 	if creds.PID <= 0 {
 		t.Fatalf("PID = %d, want > 0", creds.PID)
+	}
+
+	// The same credentials are published for the access and audit loggers.
+	published, ok := inbound.PeerCredentialsFromContext(ctx)
+	if !ok {
+		t.Fatal("expected unix peer credentials published through inbound")
+	}
+	if want := (inbound.PeerCredentials{UID: creds.UID, GID: creds.GID, PID: creds.PID}); published != want {
+		t.Fatalf("inbound.PeerCredentialsFromContext() = %+v, want %+v", published, want)
+	}
+}
+
+func TestConnContextPublishesNoPeerCredentialsForTCP(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	ctx := ConnContext(context.Background(), server)
+	if got, ok := inbound.PeerCredentialsFromContext(ctx); ok {
+		t.Fatalf("inbound.PeerCredentialsFromContext() = %+v, true; want none for a non-unix connection", got)
 	}
 }
 
@@ -1585,4 +1606,46 @@ func newUnixHTTPClient(socketPath string) *http.Client {
 
 func strconvTime() string {
 	return strings.TrimPrefix(strings.ReplaceAll(strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", ""), ":", ""), "0")
+}
+
+// Two containers can hold the same address in different networks. The ACL
+// lookup must not pick whichever one Docker lists first.
+func TestResolveAmbiguousAddr(t *testing.T) {
+	restricted := `{"Id":"restricted","Names":["/restricted"],"Labels":{"` + DefaultLabelPrefix + `get":"/events"},"NetworkSettings":{"Networks":{"net-a":{"IPAddress":"172.18.0.5"}}}}`
+	open := `{"Id":"open","Names":["/open"],"Labels":{},"NetworkSettings":{"Networks":{"net-b":{"IPAddress":"172.18.0.5"}}}}`
+	openTwin := `{"Id":"twin","Names":["/twin"],"Labels":{},"NetworkSettings":{"Networks":{"net-c":{"IPAddress":"172.18.0.5"}}}}`
+	other := `{"Id":"other","Names":["/other"],"Labels":{},"NetworkSettings":{"Networks":{"net-d":{"IPAddress":"172.18.0.9"}}}}`
+
+	for _, tc := range []struct {
+		name      string
+		listing   string
+		wantErr   bool
+		wantFound string
+	}{
+		{"first", "[" + restricted + "," + open + "]", true, ""},
+		{"second", "[" + open + "," + restricted + "]", true, ""},
+		{"identical", "[" + open + "," + openTwin + "]", false, "open"},
+		{"unrelated", "[" + restricted + "," + other + "]", false, "restricted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			socketPath := startUnixHTTPServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/containers/json" {
+					_, _ = w.Write([]byte(tc.listing))
+					return
+				}
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			resolver := upstreamResolver{client: newUnixHTTPClient(socketPath)}
+			client, found, err := resolver.resolveClient(context.Background(), netip.MustParseAddr("172.18.0.5"))
+			if tc.wantErr {
+				if err == nil || found {
+					t.Fatalf("resolveClient() = (%#v, %v, %v), want an error and no match", client, found, err)
+				}
+				return
+			}
+			if err != nil || !found || client.ID != tc.wantFound {
+				t.Fatalf("resolveClient() = (%#v, %v, %v), want %s", client, found, err, tc.wantFound)
+			}
+		})
+	}
 }

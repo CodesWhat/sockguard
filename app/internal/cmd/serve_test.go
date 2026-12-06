@@ -1601,6 +1601,7 @@ func TestBuildServeHandlerLayers(t *testing.T) {
 		"withRequestID",
 		"withAuditLog",
 		"withAccessLog",
+		"withCredentialCarrier",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("layer names = %#v, want %#v", got, want)
@@ -1627,6 +1628,7 @@ func TestBuildServeHandlerLayers(t *testing.T) {
 		"withRequestTargetGuard",
 		"withTraceContext",
 		"withRequestID",
+		"withCredentialCarrier",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("layer names without optional middleware = %#v, want %#v", got, want)

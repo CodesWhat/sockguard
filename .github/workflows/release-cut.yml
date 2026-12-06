@@ -25,7 +25,7 @@ jobs:
   cut:
     name: "Release: Cut Tag"
     runs-on: ubuntu-24.04
-    timeout-minutes: 20  # Includes CI-success polling for target SHA before tagging
+    timeout-minutes: 55  # Includes CI-success polling (45 min budget) for target SHA before tagging
     permissions:
       actions: read
       contents: write  # Push the annotated release tag
@@ -101,10 +101,11 @@ jobs:
           echo "Target SHA: ${sha}"
 
       - name: Verify successful branch CI on target SHA
-        # No max-attempts override: a prior "20" (5 min) here cut the gate off
-        # 9s before a real CI: Verify run (~6m45s) succeeded on the target SHA,
-        # failing the v1.7.1 cut. Inherit the action's own 40-attempt (10 min)
-        # default instead of maintaining a second, driftable number here.
+        # No wait overrides: the action's own budget (45 min wall-clock) is the
+        # single number. A 20-attempt (5 min) cap cut the v1.7.1 cut off 9s
+        # before a real CI: Verify run succeeded, and the 40-attempt (10 min)
+        # default gave up at 04:54:38 on run 46355124146, 43s before main's
+        # CI: Verify finished. Keep the job timeout above that budget.
         uses: ./.github/actions/verify-ci-success
         with:
           workflow-file: ${{ env.CI_VERIFY_WORKFLOW_FILE }}
@@ -149,7 +150,7 @@ jobs:
             # Operator-supplied tag (the drydock-style explicit path). Supports
             # prereleases like v1.4.0-rc.1 that the auto-computer cannot emit.
             release_tag="${RELEASE_TAG_INPUT}"
-            if ! printf '%s' "${release_tag}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            if ! grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' <<<"${release_tag}"; then
               echo "::error::Invalid release_tag '${release_tag}'. Expected vMAJOR.MINOR.PATCH[-prerelease]."
               exit 1
             fi
@@ -293,13 +294,24 @@ jobs:
         env:
           RELEASE_TAG: ${{ steps.next.outputs.release_tag }}
           TARGET_SHA: ${{ steps.target.outputs.sha }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+          source_ref="refs/heads/${REF_NAME}"
+          if ! current_head="$(git ls-remote --exit-code origin "${source_ref}")"; then
+            echo "::error::Cannot resolve ${REF_NAME} on origin. No release tag was created."
+            exit 1
+          fi
+          if [[ "${current_head}" != "${TARGET_SHA}"$'\t'"${source_ref}" ]]; then
+            echo "::error::Origin branch ${REF_NAME} no longer points to the verified SHA ${TARGET_SHA}. Re-dispatch Release: Cut from the current head."
+            exit 1
+          fi
+
           git tag -a "${RELEASE_TAG}" "${TARGET_SHA}" -m "release: ${RELEASE_TAG}"
-          git push origin "${RELEASE_TAG}"
+          git push origin "refs/tags/${RELEASE_TAG}"
 
       - name: Release summary
         env:

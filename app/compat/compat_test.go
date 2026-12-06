@@ -19,6 +19,7 @@ import (
 	dswarm "github.com/docker/docker/api/types/swarm"
 	dsystem "github.com/docker/docker/api/types/system"
 	dvolume "github.com/docker/docker/api/types/volume"
+	mcommon "github.com/moby/moby/api/types/common"
 	mcontainer "github.com/moby/moby/api/types/container"
 	mimage "github.com/moby/moby/api/types/image"
 	mnetwork "github.com/moby/moby/api/types/network"
@@ -356,10 +357,10 @@ func TestScopedListsDecodeThroughVisibilityAndOwnership(t *testing.T) {
 						w.Header().Set("Content-Type", "application/json")
 						_, _ = w.Write(body)
 					})
-					vis := visibility.MiddlewareWithRoundTripper(unreachable{}, logger, visibility.Options{
+					vis := visibility.MiddlewareWithRoundTripper(labelledDaemon{}, logger, visibility.Options{
 						VisibleResourceLabels: []string{visibleLabelKey + "=true"},
 					})
-					own := ownership.MiddlewareWithRoundTripper(unreachable{}, logger, ownership.Options{
+					own := ownership.MiddlewareWithRoundTripper(labelledDaemon{}, logger, ownership.Options{
 						Owner:    ownerLabelValue,
 						LabelKey: ownerLabelKey,
 					})
@@ -380,9 +381,48 @@ func TestScopedListsDecodeThroughVisibilityAndOwnership(t *testing.T) {
 	}
 }
 
-// unreachable fails any upstream inspect: list reads must not need one.
-type unreachable struct{}
+// labelledDaemon is the mock daemon visibility and ownership look resources up
+// in. A network read narrows its Containers and Services attachments by
+// inspecting each one, so a list that carries them needs a daemon that
+// answers. Every container and service it is asked about carries both the
+// visible label and the proxy's owner label; any other lookup fails, which the
+// filters must turn into a 502 rather than a leak.
+type labelledDaemon struct{}
 
-func (unreachable) RoundTrip(*http.Request) (*http.Response, error) {
-	return nil, fmt.Errorf("unexpected upstream round trip")
+func (labelledDaemon) RoundTrip(req *http.Request) (*http.Response, error) {
+	labels := fmt.Sprintf(`{%q:"true",%q:%q}`, visibleLabelKey, ownerLabelKey, ownerLabelValue)
+	var body string
+	switch {
+	case strings.HasPrefix(req.URL.Path, "/containers/"):
+		body = `{"Config":{"Labels":` + labels + `}}`
+	case strings.HasPrefix(req.URL.Path, "/services/"):
+		body = `{"Spec":{"Labels":` + labels + `}}`
+	default:
+		return nil, fmt.Errorf("unexpected upstream round trip: %s", req.URL.Path)
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Status:     "200 OK",
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+		Request:    req,
+	}, nil
+}
+
+// A request held for operator approval comes back as a 403 whose body is the
+// daemon's {"message": ...} error plus reason and approval fields. docker CLI
+// and docker-py print "message" and ignore the rest; this pins that both
+// libraries' error types keep the message and tolerate the extras, so a client
+// that waits out the hold window still reports a readable error.
+func TestHoldDenyBodyDecodesAsDockerError(t *testing.T) {
+	body := []byte(`{"message":"sockguard: held for operator approval (hold 0a1b2c3d4e5f60718293a4b5c6d7e8f9).","reason":"approval_pending","approval":{"id":"0a1b2c3d4e5f60718293a4b5c6d7e8f9","state":"pending","expires":"2026-12-01T10:00:00Z"}}`)
+
+	var moby mcommon.ErrorResponse
+	if err := json.Unmarshal(body, &moby); err != nil || !strings.Contains(moby.Message, "held for operator approval") {
+		t.Fatalf("moby/api ErrorResponse = %+v, %v", moby, err)
+	}
+	var docker dtypes.ErrorResponse
+	if err := json.Unmarshal(body, &docker); err != nil || !strings.Contains(docker.Message, "held for operator approval") {
+		t.Fatalf("docker ErrorResponse = %+v, %v", docker, err)
+	}
 }

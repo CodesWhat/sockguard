@@ -43,16 +43,27 @@ type RequestMeta struct {
 	ReasonCode string
 	NormPath   string
 	Profile    string
+	// CredentialID is the id of the header credential that selected Profile,
+	// set only when one verified. It is public, never the secret.
+	CredentialID string
+	// SkipAudit drops this request's audit event. It is set only for a client
+	// credential failure past its source's failure budget, where emitting one
+	// event per attempt would let a guessing client flood the audit sink. The
+	// access log line and the metrics still count the request.
+	SkipAudit bool
 	// RolloutMode carries the resolved profile's rollout posture
 	// (enforce / warn / audit). Empty string is equivalent to "enforce".
 	// Set by clientacl when a profile is matched; read by every deny site
 	// to decide whether to actually block or pass through.
 	RolloutMode     string
 	ClientRequestID string
-	TraceID         string
-	TraceParentID   string
-	TraceSpanID     string
-	TraceFlags      string
+	// ApprovalID is the id of the operator approval a held request was asked
+	// under, set by the filter's hold flow. Empty for every other request.
+	ApprovalID    string
+	TraceID       string
+	TraceParentID string
+	TraceSpanID   string
+	TraceFlags    string
 	// ResourcePolicy carries #152's resource-limit-guard outcome for this
 	// request. nil for every request the guard passed through untouched (no
 	// applicable require_* flag) — that is the common case, so this stays a
@@ -81,6 +92,14 @@ type RequestMeta struct {
 	// request only. Written and read through RecordInspectedLabels and
 	// InspectedLabels.
 	inspectedLabels map[string]InspectedLabelsRecord
+	// inspectedIdentities records the immutable ID each successful inspect
+	// resolved a name to. Written and read through RecordInspectedIdentity and
+	// InspectedIdentity.
+	inspectedIdentities map[string]inspectedIdentityRecord
+	// inspectedAttributes holds the name, image and network metadata of the
+	// containers a response-narrowing layer inspected for this request. Written
+	// and read through RecordInspectedAttributes and InspectedAttributes.
+	inspectedAttributes map[string]InspectedAttributes
 	// queryRaw / queryValues / queryErr memoize one url.ParseQuery of the
 	// request's query string so the middlewares and inspectors that each
 	// read it pay for a single parse. Written and read only through
@@ -440,6 +459,16 @@ func appendCorrelationAttrs(attrs []slog.Attr, r *http.Request, meta *RequestMet
 	if identity, ok := inbound.FromContext(r.Context()); ok && identity.Name != "" {
 		attrs = append(attrs, slog.String("listener_name", SafeString(identity.Name)))
 	}
+	if peer, ok := inbound.PeerCredentialsFromContext(r.Context()); ok {
+		attrs = append(attrs,
+			slog.Uint64("peer_uid", uint64(peer.UID)),
+			slog.Uint64("peer_gid", uint64(peer.GID)),
+		)
+		// 0 means the peer's PID isn't visible from this PID namespace.
+		if peer.PID > 0 {
+			attrs = append(attrs, slog.Int64("peer_pid", int64(peer.PID)))
+		}
+	}
 
 	if meta != nil {
 		attrs = append(attrs,
@@ -450,6 +479,9 @@ func appendCorrelationAttrs(attrs []slog.Attr, r *http.Request, meta *RequestMet
 		if meta.Profile != "" {
 			attrs = append(attrs, slog.String("profile", SafeString(meta.Profile)))
 		}
+		if meta.CredentialID != "" {
+			attrs = append(attrs, slog.String("client_credential_id", SafeString(meta.CredentialID)))
+		}
 		if meta.RolloutMode != "" && meta.RolloutMode != "enforce" {
 			attrs = append(attrs, slog.String("rollout_mode", SafeString(meta.RolloutMode)))
 		}
@@ -458,6 +490,9 @@ func appendCorrelationAttrs(attrs []slog.Attr, r *http.Request, meta *RequestMet
 		}
 		if meta.Reason != "" {
 			attrs = append(attrs, slog.String("reason", SafeString(meta.Reason)))
+		}
+		if meta.ApprovalID != "" {
+			attrs = append(attrs, slog.String("approval_id", SafeString(meta.ApprovalID)))
 		}
 		if meta.TraceID != "" {
 			attrs = append(attrs, slog.String("trace_id", SafeString(meta.TraceID)))
@@ -614,61 +649,75 @@ func AccessLogMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 			if identity, ok := inbound.FromContext(r.Context()); ok {
 				meta.ListenerName = identity.Name
 			}
-			next.ServeHTTP(rc, r)
+			// Logged from a defer so a request whose handler chain unwinds
+			// instead of returning (a response copy that failed after the
+			// daemon had already acted) still leaves its entry. Declared after
+			// the pool returns above, it runs first, while meta is still live.
+			// It never calls recover: the panic, and the server's abort
+			// semantics, continue.
+			completed := false
+			defer func() {
+				interrupted := !completed
+				latency := time.Since(start)
 
-			latency := time.Since(start)
+				// Determine client address
+				client := r.RemoteAddr
+				if client == "" {
+					client = "unix"
+				}
+				latencyMS := float64(latency.Microseconds()) / 1000.0
 
-			// Determine client address
-			client := r.RemoteAddr
-			if client == "" {
-				client = "unix"
-			}
-			latencyMS := float64(latency.Microseconds()) / 1000.0
-
-			attrBuf := getAccessLogAttrs()
-			attrs := attrBuf[:0]
-			attrs = appendCorrelationAttrs(attrs, r, meta)
-			attrs = append(
-				attrs,
-				slog.Int("status", meta.EffectiveStatus(rc.status)),
-				slog.Float64("latency_ms", latencyMS),
-				slog.Int("bytes", rc.bytes),
-				slog.String("client", SafeString(client)),
-			)
-			if meta.Mutation != nil && len(meta.Mutation.Rules) > 0 {
-				attrs = append(attrs,
-					slog.String("mutation_rule_ids", joinMutationRuleIDs(meta.Mutation.Rules)),
-					slog.Bool("mutation_changed", meta.Mutation.ActualChanged),
+				attrBuf := getAccessLogAttrs()
+				attrs := attrBuf[:0]
+				attrs = appendCorrelationAttrs(attrs, r, meta)
+				attrs = append(
+					attrs,
+					slog.Int("status", meta.EffectiveStatus(rc.status)),
+					slog.Float64("latency_ms", latencyMS),
+					slog.Int("bytes", rc.bytes),
+					slog.String("client", SafeString(client)),
 				)
-			}
-			defer putAccessLogAttrs(attrBuf)
+				if interrupted {
+					attrs = append(attrs, slog.Bool("response_interrupted", true))
+				}
+				if meta.Mutation != nil && len(meta.Mutation.Rules) > 0 {
+					attrs = append(attrs,
+						slog.String("mutation_rule_ids", joinMutationRuleIDs(meta.Mutation.Rules)),
+						slog.Bool("mutation_changed", meta.Mutation.ActualChanged),
+					)
+				}
+				defer putAccessLogAttrs(attrBuf)
 
-			switch meta.Decision {
-			case DecisionDeny:
-				logger.LogAttrs(r.Context(), slog.LevelWarn, "request_denied", attrs...)
-			case DecisionWouldDeny:
-				// Warn mode: loud so operators see what would have been
-				// blocked. Audit mode: silent INFO so a dry-run does not
-				// page on-call. The Prometheus deny counter still fires
-				// in both modes with mode={warn,audit} labels.
-				if meta.RolloutMode == "warn" {
-					logger.LogAttrs(r.Context(), slog.LevelWarn, "request_would_deny", attrs...)
-				} else {
-					logger.LogAttrs(r.Context(), slog.LevelInfo, "request_would_deny", attrs...)
+				switch meta.Decision {
+				case DecisionDeny:
+					logger.LogAttrs(r.Context(), slog.LevelWarn, "request_denied", attrs...)
+				case DecisionWouldDeny:
+					// Warn mode: loud so operators see what would have been
+					// blocked. Audit mode: silent INFO so a dry-run does not
+					// page on-call. The Prometheus deny counter still fires
+					// in both modes with mode={warn,audit} labels.
+					if meta.RolloutMode == "warn" {
+						logger.LogAttrs(r.Context(), slog.LevelWarn, "request_would_deny", attrs...)
+					} else {
+						logger.LogAttrs(r.Context(), slog.LevelInfo, "request_would_deny", attrs...)
+					}
+				default:
+					// An allowed request that had at least one warn-mode
+					// mutation rule evaluated (regardless of whether it would
+					// have applied) is elevated to WARN, matching how a
+					// warn-rollout policy deny is elevated above — a warn-mode
+					// mutation rule is only useful if an operator actually
+					// notices it firing before switching it to enforce.
+					if meta.Mutation != nil && meta.Mutation.HasWarnEvaluation {
+						logger.LogAttrs(r.Context(), slog.LevelWarn, "request", attrs...)
+					} else {
+						logger.LogAttrs(r.Context(), slog.LevelInfo, "request", attrs...)
+					}
 				}
-			default:
-				// An allowed request that had at least one warn-mode
-				// mutation rule evaluated (regardless of whether it would
-				// have applied) is elevated to WARN, matching how a
-				// warn-rollout policy deny is elevated above — a warn-mode
-				// mutation rule is only useful if an operator actually
-				// notices it firing before switching it to enforce.
-				if meta.Mutation != nil && meta.Mutation.HasWarnEvaluation {
-					logger.LogAttrs(r.Context(), slog.LevelWarn, "request", attrs...)
-				} else {
-					logger.LogAttrs(r.Context(), slog.LevelInfo, "request", attrs...)
-				}
-			}
+			}()
+
+			next.ServeHTTP(rc, r)
+			completed = true
 		})
 	}
 }

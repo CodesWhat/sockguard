@@ -14,6 +14,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/lookupbudget"
 )
 
 // networks.go applies response.visible_networks to the networks themselves.
@@ -26,9 +27,17 @@ import (
 // routes are narrowed on the response, by exact network name, and the
 // Containers map is cut down to the containers this policy lets the caller see.
 //
-// Only the Docker-compat spellings are covered. Podman's native
-// /libpod/networks/json and /libpod/networks/{id}/json keep the label
-// selectors alone.
+// The membership narrowing is not tied to that axis. A network response names
+// the workloads attached to it (the Containers map, a verbose Swarm inspect's
+// Services map with each service's tasks, Podman's native containers map), and
+// any policy that hides a container, service or task hides it from those
+// entries too. So every list and inspect of a network, under any active policy,
+// has its membership cut down to what the policy lets the caller see; only the
+// network-name restriction depends on visible_networks.
+//
+// Only the Docker-compat spellings are narrowed by network name. Podman's
+// native /libpod/networks/json and /libpod/networks/{id}/json keep the label
+// selectors for that, and get their containers map narrowed like the rest.
 
 const networkListPath = "/networks"
 
@@ -39,62 +48,182 @@ func isNetworkInspectPath(normPath string) bool {
 	return ok && rest != ""
 }
 
-// networkAxisAppliesToNetworks reports whether the policy narrows the network
-// routes. Only visible_networks does; the name and image patterns are about
-// containers and images.
-func (p *compiledPolicy) networkAxisAppliesToNetworks(normPath string) bool {
-	return len(p.networks) > 0 && (normPath == networkListPath || isNetworkInspectPath(normPath))
+// networkNameVisible reports whether a network is listed by exact,
+// case-sensitive name. Without visible_networks every name is.
+func (p *compiledPolicy) networkNameVisible(name string) bool {
+	return len(p.networks) == 0 || slices.Contains(p.networks, name)
 }
 
-// networkNameVisible reports whether a network is listed by exact,
-// case-sensitive name.
-func (p *compiledPolicy) networkNameVisible(name string) bool {
-	return slices.Contains(p.networks, name)
+// networkMemo remembers each member lookup for the life of one response, so a
+// container or service named on several networks costs one upstream inspect.
+type networkMemo struct {
+	containers map[string]bool
+	services   map[string]bool
+}
+
+func newNetworkMemo() *networkMemo {
+	return &networkMemo{containers: make(map[string]bool), services: make(map[string]bool)}
+}
+
+// membershipDeps returns deps for judging one member named in a network or pod
+// response. Owner isolation narrows the same response one layer closer to the
+// daemon, so it has already inspected each member it kept and left the labels
+// on the request; a policy that reads labels alone takes them from there
+// instead of inspecting again. Every inspect that does reach the daemon spends
+// one of the request's membership lookups first, and refuses with
+// lookupbudget.ErrExceeded when none is left.
+//
+// The labels and, for a container, the name, image and network metadata owner
+// isolation read from that same inspect are reused whichever axes the policy
+// has. A member with no complete record still dials and is charged.
+func membershipDeps(ctx context.Context, deps visibilityDeps) visibilityDeps {
+	charged := deps
+	if deps.inspectResource != nil {
+		charged.inspectResource = func(ctx context.Context, kind dockerresource.Kind, identifier string) (map[string]string, bool, error) {
+			if labels, found, ok := logging.Meta(ctx).InspectedLabels(string(kind), identifier); ok {
+				return labels, found, nil
+			}
+			if err := lookupbudget.Charge(ctx); err != nil {
+				return nil, false, err
+			}
+			return deps.inspectResource(ctx, kind, identifier)
+		}
+	}
+	if deps.inspectResourceMeta != nil {
+		charged.inspectResourceMeta = func(ctx context.Context, kind dockerresource.Kind, identifier string) (*resourceMeta, bool, error) {
+			if details, found, ok := recordedMemberDetails(ctx, kind, identifier); ok {
+				if !found {
+					return nil, false, nil
+				}
+				return details.meta, true, nil
+			}
+			if err := lookupbudget.Charge(ctx); err != nil {
+				return nil, false, err
+			}
+			return deps.inspectResourceMeta(ctx, kind, identifier)
+		}
+	}
+	if deps.inspectResourceDetails != nil {
+		charged.inspectResourceDetails = func(ctx context.Context, kind dockerresource.Kind, identifier string) (*resourceDetails, bool, error) {
+			if details, found, ok := recordedMemberDetails(ctx, kind, identifier); ok {
+				return details, found, nil
+			}
+			if err := lookupbudget.Charge(ctx); err != nil {
+				return nil, false, err
+			}
+			return deps.inspectResourceDetails(ctx, kind, identifier)
+		}
+	}
+	return charged
+}
+
+// recordedMemberDetails rebuilds what one inspect of a member would return from
+// what owner isolation left on the request when it narrowed this response.
+// ok is false when the request carries no complete record, and the caller dials.
+func recordedMemberDetails(ctx context.Context, kind dockerresource.Kind, identifier string) (details *resourceDetails, found, ok bool) {
+	meta := logging.Meta(ctx)
+	labels, found, ok := meta.InspectedLabels(string(kind), identifier)
+	if !ok {
+		return nil, false, false
+	}
+	if !found {
+		return nil, false, true
+	}
+	attrs, ok := meta.InspectedAttributes(string(kind), identifier)
+	if !ok {
+		return nil, false, false
+	}
+	return &resourceDetails{labels: labels, meta: &resourceMeta{names: attrs.Names, image: attrs.Image, networks: attrs.Networks}}, true, true
 }
 
 // containerVisibleOnNetwork reports whether the policy lets the caller see one
 // container named in a network's Containers map. A container that cannot be
 // found is hidden rather than shown: the map is a disclosure, so what the
 // policy cannot vouch for stays out. A failed lookup fails the whole response.
-func containerVisibleOnNetwork(ctx context.Context, deps visibilityDeps, policy *compiledPolicy, id string, memo map[string]bool) (bool, error) {
-	if visible, ok := memo[id]; ok {
+// A lookup that has to dial the daemon spends one of the request's membership
+// lookups (see lookupbudget); a memo hit does not.
+func containerVisibleOnNetwork(ctx context.Context, deps visibilityDeps, policy *compiledPolicy, id string, memo *networkMemo) (bool, error) {
+	if visible, ok := memo.containers[id]; ok {
 		return visible, nil
 	}
-	visible, found, err := lookupResourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, id, policy)
+	visible, found, err := lookupResourceVisibilityWithPolicy(ctx, membershipDeps(ctx, deps), dockerresource.KindContainer, id, policy)
 	if err != nil {
 		return false, err
 	}
 	visible = visible && found
-	memo[id] = visible
+	memo.containers[id] = visible
 	return visible, nil
 }
 
-// narrowNetworkContainers replaces item's Containers map with the entries for
-// visible containers. A missing or null map is left alone.
-func narrowNetworkContainers(ctx context.Context, deps visibilityDeps, policy *compiledPolicy, item map[string]json.RawMessage, memo map[string]bool) error {
-	raw, ok := item["Containers"]
+// serviceVisibleOnNetwork is containerVisibleOnNetwork for an entry of a
+// verbose Swarm network's Services map, which is keyed by service name. The
+// service is judged exactly as a direct GET /services/{name} would judge it.
+func serviceVisibleOnNetwork(ctx context.Context, deps visibilityDeps, policy *compiledPolicy, name string, memo *networkMemo) (bool, error) {
+	if visible, ok := memo.services[name]; ok {
+		return visible, nil
+	}
+	visible, found, err := lookupResourceVisibilityWithPolicy(ctx, membershipDeps(ctx, deps), dockerresource.KindService, name, policy)
+	if err != nil {
+		return false, err
+	}
+	visible = visible && found
+	memo.services[name] = visible
+	return visible, nil
+}
+
+// narrowNetworkMembers cuts every nested workload representation of one
+// network object down to what the policy lets the caller see: the Docker
+// Containers map, Podman's native containers map, and the Services map of a
+// verbose Swarm inspect, whose entries carry the service's tasks. A missing or
+// null field is left alone.
+func narrowNetworkMembers(ctx context.Context, deps visibilityDeps, policy *compiledPolicy, item map[string]json.RawMessage, memo *networkMemo) error {
+	for _, key := range [...]string{"Containers", "containers"} {
+		if err := narrowNetworkMap(item, key, func(id string) (bool, error) {
+			return containerVisibleOnNetwork(ctx, deps, policy, id, memo)
+		}); err != nil {
+			return err
+		}
+	}
+	if err := narrowNetworkMap(item, "Services", func(name string) (bool, error) {
+		return serviceVisibleOnNetwork(ctx, deps, policy, name, memo)
+	}); err != nil {
+		return err
+	}
+	// Peers names the overlay's peer nodes by host name and IP. Nothing ties a
+	// peer to a workload the policy lets the caller see, so the policy cannot
+	// vouch for any of them and the list is emptied.
+	if raw, ok := item["Peers"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		item["Peers"] = json.RawMessage("[]")
+	}
+	return nil
+}
+
+// narrowNetworkMap replaces item[key], a JSON object, with the entries whose
+// key visible accepts.
+func narrowNetworkMap(item map[string]json.RawMessage, key string, visible func(string) (bool, error)) error {
+	raw, ok := item[key]
 	if !ok || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil
 	}
-	var containers map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &containers); err != nil {
-		return fmt.Errorf("decode network Containers: %w", err)
+	var entries map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return fmt.Errorf("decode network %s: %w", key, err)
 	}
-	kept := make(map[string]json.RawMessage, len(containers))
-	for id, entry := range containers {
-		visible, err := containerVisibleOnNetwork(ctx, deps, policy, id, memo)
+	kept := make(map[string]json.RawMessage, len(entries))
+	for name, entry := range entries {
+		ok, err := visible(name)
 		if err != nil {
 			return err
 		}
-		if visible {
-			kept[id] = entry
+		if ok {
+			kept[name] = entry
 		}
 	}
 	narrowed, err := json.Marshal(kept)
 	if err != nil {
 		return err
 	}
-	item["Containers"] = narrowed
+	item[key] = narrowed
 	return nil
 }
 
@@ -114,7 +243,7 @@ func networkItemName(item map[string]json.RawMessage) (string, error) {
 }
 
 // flushNetworkList filters GET /networks. Items for networks the policy does
-// not list are dropped, and the Containers map of each kept one is narrowed.
+// not list are dropped, and the membership of each kept one is narrowed.
 // Like flushFiltered it refuses a body that is not exactly one JSON array.
 func (p *patternFilterWriter) flushNetworkList(ctx context.Context, deps visibilityDeps, policy *compiledPolicy) error {
 	if committed, err := p.commitIfUnfilterable(); committed {
@@ -134,7 +263,7 @@ func (p *patternFilterWriter) flushNetworkList(ctx context.Context, deps visibil
 		return fmt.Errorf("decode %s list response: expected a JSON array, got %T", networkListPath, tok)
 	}
 
-	memo := make(map[string]bool)
+	memo := newNetworkMemo()
 	kept := make([]json.RawMessage, 0)
 	for dec.More() {
 		var item map[string]json.RawMessage
@@ -148,7 +277,7 @@ func (p *patternFilterWriter) flushNetworkList(ctx context.Context, deps visibil
 		if !policy.networkNameVisible(name) {
 			continue
 		}
-		if err := narrowNetworkContainers(ctx, deps, policy, item, memo); err != nil {
+		if err := narrowNetworkMembers(ctx, deps, policy, item, memo); err != nil {
 			return err
 		}
 		encoded, err := json.Marshal(item)
@@ -178,7 +307,7 @@ func (p *patternFilterWriter) flushNetworkList(ctx context.Context, deps visibil
 // flushNetworkInspect filters GET /networks/{id}. A network the policy does not
 // list answers 404 exactly like any other hidden resource (or, under a warn or
 // audit rollout, is recorded as would_deny and forwarded unchanged), and a
-// listed network's Containers map is narrowed to visible containers.
+// listed network's membership is narrowed to what the policy lets through.
 func (p *patternFilterWriter) flushNetworkInspect(ctx context.Context, deps visibilityDeps, policy *compiledPolicy, w http.ResponseWriter, r *http.Request) error {
 	if committed, err := p.commitIfUnfilterable(); committed {
 		return err
@@ -206,10 +335,54 @@ func (p *patternFilterWriter) flushNetworkInspect(ctx context.Context, deps visi
 		p.headerWritten = true
 		return httpjson.Write(p.underlying, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
 	}
-	if err := narrowNetworkContainers(ctx, deps, policy, item, make(map[string]bool)); err != nil {
+	if err := narrowNetworkMembers(ctx, deps, policy, item, newNetworkMemo()); err != nil {
 		return err
 	}
 	out, err := json.Marshal(item)
+	if err != nil {
+		return err
+	}
+	return p.commitFilteredBody(out)
+}
+
+// flushLibpodNetworkInspect filters Podman's native network inspect, which
+// answers with one network object or an array of them. Podman's routes are not
+// narrowed by name (see the file comment), but each object's containers map is
+// cut down to the containers the policy lets the caller see.
+func (p *patternFilterWriter) flushLibpodNetworkInspect(ctx context.Context, deps visibilityDeps, policy *compiledPolicy) error {
+	if committed, err := p.commitIfUnfilterable(); committed {
+		return err
+	}
+	body, err := p.decodedBody()
+	if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return p.commitFilteredBody(body)
+	}
+	memo := newNetworkMemo()
+	var out []byte
+	if bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) {
+		var items []map[string]json.RawMessage
+		if err := json.Unmarshal(body, &items); err != nil {
+			return fmt.Errorf("decode libpod network inspect response: %w", err)
+		}
+		for _, item := range items {
+			if err := narrowNetworkMembers(ctx, deps, policy, item, memo); err != nil {
+				return err
+			}
+		}
+		out, err = json.Marshal(items)
+	} else {
+		var item map[string]json.RawMessage
+		if err := json.Unmarshal(body, &item); err != nil {
+			return fmt.Errorf("decode libpod network inspect response: %w", err)
+		}
+		if err := narrowNetworkMembers(ctx, deps, policy, item, memo); err != nil {
+			return err
+		}
+		out, err = json.Marshal(item)
+	}
 	if err != nil {
 		return err
 	}

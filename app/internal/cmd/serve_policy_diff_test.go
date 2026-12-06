@@ -11,6 +11,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/admin"
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/reload"
 )
 
 func TestPolicyDiffComparesRunningGeneration(t *testing.T) {
@@ -134,7 +135,7 @@ func TestPolicyDiffReportsStructuralValidationAndRestart(t *testing.T) {
 	cfg := config.Defaults()
 	v := admin.NewPolicyVersioner()
 	v.Update(buildInitialPolicySnapshot(newServeTestDeps(), &cfg, nil, false, nil))
-	h := withPolicyDiffEndpoint(&cfg, newDiscardLogger(), v)(http.NotFoundHandler())
+	h := withPolicyDiffEndpoint(&cfg, newDiscardLogger(), v, 0)(http.NotFoundHandler())
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/admin/policy/diff", strings.NewReader("listen:\n  address: 127.0.0.1:4321\n")))
 	var result struct {
@@ -207,4 +208,53 @@ func TestPolicyDiffRespectsAdminAccessBoundary(t *testing.T) {
 			t.Fatalf("dedicated admin CIDR bypass: %d %s", rec.Code, rec.Body.String())
 		}
 	})
+}
+
+// The diff, the restart indicator and the version digest are readable by any
+// peer the admin listener admits, so none of them may reveal whether a guessed
+// OTLP header value matches the running one.
+func TestPolicyDiffDoesNotActAsOTLPHeaderOracle(t *testing.T) {
+	cfg := config.Defaults()
+	// The config loader lowercases map keys, so the running config does too.
+	cfg.OTLP.Headers = map[string]string{"authorization": "Bearer running-secret"}
+	snap := &admin.PolicySnapshot{Config: &cfg, Version: 1}
+
+	candidate := func(value string) string {
+		return "otlp:\n  headers:\n    authorization: " + value + "\n"
+	}
+	match := compareAdminPolicy([]byte(candidate("Bearer running-secret")), snap)
+	guess := compareAdminPolicy([]byte(candidate("Bearer wrong-guess")), snap)
+	if !match.OK || !guess.OK {
+		t.Fatalf("candidates rejected: %+v %+v", match, guess)
+	}
+	for name, got := range map[string]admin.PolicyDiffResponse{"match": match, "guess": guess} {
+		if got.RestartRequired {
+			t.Errorf("%s: restart_required reveals the header comparison", name)
+		}
+		for _, change := range got.Changes {
+			if change.Path == "otlp.headers" {
+				t.Errorf("%s: otlp.headers reported as changed", name)
+			}
+		}
+	}
+
+	other := cfg
+	other.OTLP.Headers = map[string]string{"authorization": "Bearer something-else"}
+	if policyConfigHash(&cfg) != policyConfigHash(&other) {
+		t.Fatal("version digest depends on an OTLP header value")
+	}
+	other.OTLP.Headers = map[string]string{"authorization": "x", "x-extra": "y"}
+	if policyConfigHash(&cfg) == policyConfigHash(&other) {
+		t.Fatal("version digest ignores an added OTLP header name")
+	}
+}
+
+func TestReloadStillSeesOTLPHeaderValueChange(t *testing.T) {
+	oldCfg := config.Defaults()
+	oldCfg.OTLP.Headers = map[string]string{"Authorization": "a"}
+	newCfg := config.Defaults()
+	newCfg.OTLP.Headers = map[string]string{"Authorization": "b"}
+	if got := reload.ImmutableDiff(&oldCfg, &newCfg); len(got) == 0 {
+		t.Fatal("internal reload must still reject a changed OTLP header value")
+	}
 }

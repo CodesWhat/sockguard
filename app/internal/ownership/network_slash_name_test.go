@@ -85,8 +85,9 @@ func TestMiddlewareChecksTheFullNetworkNameAndBodyContainer(t *testing.T) {
 					string(dockerresource.KindContainer): {"victim": ownerLabel(tc.ctr)},
 				}}
 				forwarded := false
-				handler := middlewareWithDeps(testLogger(), opts, fi.inspectResource, fi.inspectExec)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				handler := middlewareWithDeps(testLogger(), opts, fi.inspectResource, fi.inspectExec)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					forwarded = true
+					_, _ = w.Write([]byte(`{}`))
 				}))
 				rec := httptest.NewRecorder()
 				handler.ServeHTTP(rec, httptest.NewRequest(req.method, req.target, strings.NewReader(req.body)))

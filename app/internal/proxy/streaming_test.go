@@ -32,6 +32,13 @@ func TestIsStreamingRequest(t *testing.T) {
 		{"libpod pod top stream", http.MethodGet, "/libpod/pods/abc/top?stream=true", true},
 		{"libpod top one-shot", http.MethodGet, "/libpod/containers/abc/top", false},
 		{"docker top stream ignored", http.MethodGet, "/containers/abc/top?stream=true", false},
+		{"slash-bearing alias logs follow", http.MethodGet, "/containers/link/abc/logs?follow=1", true},
+		{"slash-bearing alias logs no follow", http.MethodGet, "/containers/link/abc/logs", false},
+		{"slash-bearing alias stats default streams", http.MethodGet, "/v1.45/containers/link/abc/stats", true},
+		{"slash-bearing alias stats one-shot", http.MethodGet, "/containers/link/abc/stats?stream=0", false},
+		{"slash-bearing alias wait", http.MethodPost, "/containers/link/abc/wait", true},
+		{"slash-bearing alias attach ws", http.MethodGet, "/containers/link/abc/attach/ws", true},
+		{"empty name logs", http.MethodGet, "/containers//logs?follow=1", false},
 		{"wait", http.MethodPost, "/containers/abc/wait", true},
 		{"libpod wait", http.MethodPost, "/libpod/containers/abc/wait", true},
 		{"attach", http.MethodPost, "/containers/abc/attach", true},
@@ -82,6 +89,37 @@ func TestIsStreamingRequestForFlavorPodman(t *testing.T) {
 	}
 }
 
+func TestApprovalAndRateLimitStreamingClassification(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		target                         string
+		docker, podman, podmanApproval bool
+	}{
+		{"/containers/abc/logs?follow=false&follow=true", false, false, true},
+		{"/containers/abc/logs?follow=true&follow=false", true, false, true},
+		{"/containers/abc/logs?follow=1&Follow=0", true, false, true},
+		{"/containers/abc/logs?follow=false", false, false, false},
+		{"/containers/abc/logs?follow=1", true, true, true},
+		{"/containers/abc/stats?stream=false&stream=true", false, false, true},
+		{"/containers/abc/stats?stream=true&Stream=false", true, false, true},
+		{"/containers/abc/stats?stream=false", false, false, false},
+		{"/containers/abc/stats", true, true, true},
+		{"/libpod/containers/abc/stats?stream=", false, false, true},
+		{"/libpod/containers/abc/stats?stream=false", false, false, false},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.target, nil)
+		if got := IsStreamingRequestForFlavor(httptest.NewRecorder(), req, false); got != tc.docker {
+			t.Errorf("docker concurrency: %s = %v, want %v", tc.target, got, tc.docker)
+		}
+		if got := IsStreamingRequestForFlavor(httptest.NewRecorder(), req, true); got != tc.podman {
+			t.Errorf("podman concurrency: %s = %v, want %v", tc.target, got, tc.podman)
+		}
+		if got := MayStreamForApproval(httptest.NewRecorder(), req, true); got != tc.podmanApproval {
+			t.Errorf("podman approval: %s = %v, want %v", tc.target, got, tc.podmanApproval)
+		}
+	}
+}
+
 // Every genuine open-ended stream the deadline classifier exempts must also be
 // a stream for the concurrency caps. Finite heavy transfers are excluded on
 // purpose (see IsStreamingRequest).
@@ -99,6 +137,8 @@ func TestIsStreamingRequestParityWithLongLived(t *testing.T) {
 			"/libpod/containers/abc/top?stream=true",
 			"/libpod/pods/abc/top?stream=true",
 			"/containers/abc/attach/ws",
+			"/containers/link/abc/logs?follow=1",
+			"/containers/link/abc/stats",
 		} {
 			req := httptest.NewRequest(http.MethodGet, target, nil)
 			if !longLivedClassification(httptest.NewRecorder(), req, podman) {

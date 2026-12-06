@@ -5,6 +5,47 @@ description: Ready-made sockguard configs for drydock, drydock with self-update,
 
 Sockguard ships with ready-made config presets for common Docker consumers. All presets are bundled in the container image at `/etc/sockguard/`.
 
+## Consumer conformance status
+
+A preset's rules are only as good as the call list they were written from, so each one carries a status for how that list was checked.
+
+- **Consumer-tested** means a harness runs the published consumer behind the preset on a Docker engine. The evidence column lists which workflows, denials and route checks each harness covers.
+- **Unit-pinned** means a Go test (`app/internal/filter/*_preset_conformance_test.go`) fires the consumer's Docker API call surface at the shipped preset and asserts what is admitted and what stays denied. The call list is read from the consumer's source, at the version in the evidence column where the test names one, so it can drift from newer releases. The evidence column records any additional smoke tests.
+- **Policy-pinned** means tests pin what the preset admits and denies, but not from a named consumer's source. That covers the build variants, the runners, the CIS benchmark and the generic policies. There is no call-surface test, so it is the weakest of the pinned statuses.
+- **Not pinned** means no test asserts the preset's admit and deny behavior.
+
+| Preset | Status | Evidence |
+|---|---|---|
+| `dozzle` | Consumer-tested | `scripts/dozzle-conformance/` against the published Dozzle v11.5.0 image. The local run used Sockguard 2.4.3. Hosted CI passed all seven base-preset assertions against Sockguard 3.0.0, including the Dozzle inventory, log reads, route-drift check and denied writes. [Hosted conformance report](https://github.com/CodesWhat/sockguard/actions/runs/47462246526) |
+| `dozzle-with-actions`, `dozzle-with-shell` | Unit-pinned | Dozzle v11.5.0. The harness runs the base `dozzle` preset only, so the action and shell paths are not exercised live |
+| `portwing`, `portwing-with-exec` | Consumer-tested | `scripts/tri-tool-conformance/`, run by `Quality: Tri-Tool Conformance` with published sockguard, Portwing and drydock images. It runs the tri-tool bundle's copies of the two presets, which a config test keeps in line with `app/configs/`. Portwing's own traffic covers its handshake and inventory polling. The events, logs, lifecycle and exec assertions are sent by the harness straight through the socket, so Portwing never issues an exec itself |
+| `portwing-with-compose` | Unit-pinned | The tri-tool harness does not run this variant. Also run through the integration suite against a real dockerd |
+| `portwing-with-build` | Policy-pinned | Run through the integration suite against a real dockerd, plus the container-remove query controls. No call-surface test and no live Portwing |
+| `portwing-with-mediated-build` | Policy-pinned | Pinned by the container-remove query controls, the top and system-paths checks and the build-policy config test. No call-surface test and no integration run |
+| `drydock`, `drydock-with-selfupdate`, `drydock-with-compose` | Unit-pinned | Drydock v1.5.0. The tri-tool harness runs drydock only behind Portwing, never against these presets, so no live drydock has been tested on its own socket. Also run through the integration suite against a real dockerd |
+| `drydock-with-build`, `drydock-with-mediated-build` | Policy-pinned | `drydock-with-build` is run through the integration suite against a real dockerd. The mediated build preset is run against a real `docker buildx` client. Neither has a call-surface test or a live drydock |
+| `uptime-kuma` | Consumer-tested | Uptime Kuma 2.5.12. The `scripts/preset-conformance/` harness verifies the Docker Host check and an UP heartbeat from a Docker Container monitor. The image list returns HTTP 403 |
+| `beszel` | Consumer-tested | Beszel agent v0.21.2. The harness verifies a test container's CPU and memory stats over the agent's SSH transport. The network list returns HTTP 403 |
+| `arcane` | Consumer-tested | Arcane v3.1.1. The harness verifies the read-only container inventory. The Swarm endpoint returns HTTP 403 |
+| `arcane-with-management` | Unit-pinned | Arcane v3.1.1. The read-only smoke test did not exercise management |
+| `dockge` | Consumer-tested | Dockge 1.5.0. The harness uses the bundled Compose to deploy and remove an owner-labeled stack. The Swarm endpoint returns HTTP 403. The call-surface tests use Docker Compose v5.8.0 |
+| `komodo` | Consumer-tested | Komodo Core and Periphery v2.3.4. The hosted monitoring check verifies container inventory through Periphery and a 403 on the Swarm endpoint. [CI run](https://github.com/CodesWhat/sockguard/actions/runs/47458250221) |
+| `komodo-with-deploy` | Unit-pinned | Komodo Periphery v2.3.4. The monitoring workflow exercises the base preset |
+| `jenkins` | Consumer-tested | Jenkins Docker plugin `1337.v3ca_fd1b_b_25ef`. The hosted check runs a freestyle job and verifies that the plugin starts and removes its inbound agent through Sockguard. The Swarm endpoint returns 403. [CI run](https://github.com/CodesWhat/sockguard/actions/runs/47460178912) |
+| `woodpecker` | Consumer-tested | Woodpecker v3.21.0. The Docker backend check runs two steps through the Woodpecker CLI and verifies workspace sharing and cleanup. The image list returns 403. Forge and agent scheduling are outside this check. [CI run](https://github.com/CodesWhat/sockguard/actions/runs/47459843732) |
+| `homarr` | Unit-pinned | Homarr v1.76.2, not yet tested against a live Homarr |
+| `traefik` | Unit-pinned | Traefik v3.7.12, not yet tested against a live Traefik |
+| `watchtower` | Unit-pinned | Watchtower v1.21.2 (nicholas-fedor) and containrrr v1.7.1, not yet tested against a live Watchtower |
+| `diun` | Unit-pinned | Read from the crazy-max/diun default branch with no version pinned, not yet tested against a live Diun |
+| `homepage` | Unit-pinned | Read from the gethomepage/homepage default branch with no version pinned, not yet tested against a live Homepage |
+| `portainer` | Policy-pinned | Only the inspect-output passthrough and the container-remove query controls are tested. There is no call-surface test and no live Portainer |
+| `github-actions-runner`, `gitlab-runner`, `cis-docker-benchmark` | Policy-pinned | Run through the integration suite against a real dockerd, not against a live runner or the benchmark scanner |
+| `podman-readonly` | Policy-pinned | Representative requests on both the Docker-compatible and native `/libpod` paths, with no live monitoring consumer |
+| `readonly` | Policy-pinned | Generic read-only policy with no named consumer. Tests cover the WebSocket attach refusal |
+| `autoheal` | Consumer-tested | The published Autoheal image, pinned by digest in `scripts/preset-conformance/`, restarted a labeled unhealthy container through Sockguard's Unix socket. The unhealthy control stayed running and a stop request returned HTTP 403. Verified against Sockguard 3.0.0 on Docker Engine 29.9.1 |
+
+The Uptime Kuma, Beszel, Arcane and Dockge local smoke tests ran on Docker Engine 29.9.1 on December 4, 2026, using the published Sockguard 3.0.0 image and the development branch's example policies. Each smoke test checks the workflow and denial listed in the table. The Dozzle harness also checks for unreviewed routes.
+
 ## Drydock (`drydock.yaml`)
 
 Optimized for the [drydock](https://github.com/CodesWhat/drydock) container update manager.
@@ -58,8 +99,11 @@ path and you need the finalize callback to complete cleanly.
 # (drydock's exec create sets no User field, and sockguard treats an empty
 # User as root, so allow_root_user must be true or the finalize exec is
 # denied before allowed_commands is ever checked)
-# allowed_commands pins exec to the single finalize entrypoint argv, so the
-# root-user allowance is safe: only that exact command can run
+# allowed_users=[""] pins the exec User to unset, so an explicit User (root
+# included) is refused and the finalize command always runs as the container's
+# own configured user
+# allowed_commands pins exec to the single finalize entrypoint argv, so only
+# that exact command can run
 # allowed_env_vars pins exec Env to the six DD_SELF_UPDATE_* names. Without it
 # the argv pin is not enough on its own: NODE_OPTIONS could --require arbitrary
 # code under the pinned node command
@@ -188,7 +232,8 @@ any remote Docker agent that needs lifecycle control, image pull, and event stre
 # insecure_allow_read_exfiltration=true — required because GET /containers/*/logs and
 # GET /containers/*/top are allowed (Portwing's GetContainerLogs() and process view); logs can
 # carry secrets and top returns process command lines. Drop those rules and this
-# flag to harden. /containers/*/archive, /export, /attach stay denied (bulk-exfil paths).
+# flag to harden. top requests carrying ps_args are denied, because ps_args reaches the
+# host's ps and its `e` flag prints each process's environment. /containers/*/archive, /export, /attach stay denied (bulk-exfil paths).
 # Response redactions disabled (redact_mount_paths=false, redact_container_env=false,
 # redact_network_topology=false) — required for drydock passthrough topology so
 # inspect data forwarded to drydock is not corrupted by "<redacted>" placeholders
@@ -848,6 +893,9 @@ socket access to spawn `jobs.*.container` + `jobs.*.services` containers.
 
 **Use for:** self-hosted GitHub Actions runners that handle untrusted
 workflows (i.e. anything from a fork PR or a low-trust org member).
+Container creates are also refused when they set `systempaths=unconfined`,
+override `MaskedPaths` or `ReadonlyPaths`, or disable SELinux
+(`deny_unconfined_system_paths`, `deny_selinux_disable`).
 
 ```yaml
 # Allows: container lifecycle, exec, attach, log streaming (GET /containers/*/logs),
@@ -875,6 +923,12 @@ build + service + helper containers per CI job and uses `docker exec`
 to inject job steps.
 
 **Use for:** GitLab Runner deployments handling untrusted CI jobs.
+
+The runner sends no `ps_args` on `GET /containers/*/top`, so a request that
+carries one is denied. `ps_args` reaches the host's `ps`, and its `e` flag
+prints each process's environment, which would undo env redaction. Container
+creates are also refused when they set `systempaths=unconfined`, override
+`MaskedPaths` or `ReadonlyPaths`, or disable SELinux.
 
 ```yaml
 # Allows: container lifecycle, exec, attach, log streaming (GET /containers/*/logs),
@@ -914,7 +968,7 @@ Least-privilege access for the Jenkins [Docker plugin](https://plugins.jenkins.i
 # Denies: every other Docker API route
 ```
 
-Derived from jenkinsci/docker-plugin `1337.v3ca_fd1b_b_25ef`. Container create is bounded by `request_body.container_create`: the image must exactly match an entry in `allowed_images` (replace the shipped `jenkins/inbound-agent` entry with your own, fully qualified), and privileged mode, host namespaces, bind mounts, devices, capability additions, sysctls, unconfined seccomp and AppArmor, unmasked system paths, SELinux disable, published ports, and joining another container's namespaces are all refused. `ownership.owner` scopes list, inspect, stop and remove to containers created through the proxy, and force and anonymous-volume removal are allowed because the plugin uses both. Stop requests carrying a `signal` query are denied, since the plugin sends none and the Engine API would otherwise let them deliver arbitrary signals.
+Derived from jenkinsci/docker-plugin `1337.v3ca_fd1b_b_25ef`. Container create is bounded by `request_body.container_create`: the image must exactly match an entry in `allowed_images` (replace the shipped `jenkins/inbound-agent` entry with your own, fully qualified), and privileged mode, host namespaces, bind mounts, devices, capability additions, sysctls, unconfined seccomp and AppArmor, unmasked system paths, SELinux disable, published ports, and joining another container's namespaces are all refused. `ownership.owner` scopes list, inspect, stop and remove to containers created through the proxy, and force and anonymous-volume removal are allowed because the plugin uses both. Stop requests carrying a `signal` query are denied, since the plugin sends none and the Engine API would otherwise let them deliver arbitrary signals. If the template names a custom Docker network, provision that network with the preset owner label before scheduling builds. The example preset uses `com.sockguard.owner=jenkins`.
 
 Not supported, and refused: the Attach connector (exec and archive copy), the SSH connector (archive copy and published ports), the plugin's log read on disconnect, template options that need host mounts or `--volumes-from`, and docker-workflow's `docker.image().inside()` and `docker.build()`, which run the `docker` CLI with host bind mounts, exec and top. Anyone who can edit an agent template can still run the allowed image with any command and environment; pin images by digest and restrict who can configure clouds and templates. See the [compose example](https://github.com/CodesWhat/sockguard/tree/main/examples/compose/jenkins).
 
@@ -953,7 +1007,8 @@ Section 5 (Container Runtime) controls.
 
 **Use for:** any deployment that has to evidence CIS posture — every
 non-compliant `docker run` is rejected at the API boundary with `403`
-before dockerd executes it.
+before dockerd executes it. Unmasked system paths (`systempaths=unconfined`,
+`MaskedPaths` or `ReadonlyPaths` overrides) and SELinux disable are refused too.
 
 ```yaml
 # Enforces CIS 5.3, 5.4, 5.5, 5.9, 5.10, 5.11, 5.12, 5.15, 5.16, 5.17,
@@ -1011,7 +1066,10 @@ native `GET /libpod/pods/{id}/top`, which carries the same global guard but is
 not part of this preset's pod read surface. The flag is global rather than
 per-rule, so anything you add to this preset later that the exfiltration
 catalog covers, container logs being the obvious one, is admitted without a
-fresh startup refusal to warn you. Point
+fresh startup refusal to warn you. A monitoring consumer needs no custom
+`ps_args` (the `e` flag prints each process's environment, undoing env
+redaction), so any `top` request carrying `ps_args` is denied on both
+surfaces. Point
 `upstream.socket` at either a rootful
 (`/run/podman/podman.sock`) or rootless (`$XDG_RUNTIME_DIR/podman/podman.sock`)
 Podman socket; the rule set itself doesn't change.

@@ -27,6 +27,18 @@ func TestContainerCreatePolicyEnforcesHardeningRails(t *testing.T) {
 			wantReason: "container create denied: no-new-privileges is required (set HostConfig.SecurityOpt to include \"no-new-privileges:true\")",
 		},
 		{
+			name:       "no-new-privileges true then false in the same list",
+			opts:       ContainerCreateOptions{RequireNoNewPrivileges: true, AllowAllCapabilities: true},
+			body:       `{"HostConfig":{"SecurityOpt":["no-new-privileges:true","no-new-privileges:false"]}}`,
+			wantReason: "container create denied: no-new-privileges is required (set HostConfig.SecurityOpt to include \"no-new-privileges:true\")",
+		},
+		{
+			name:       "no-new-privileges false then true in the same list",
+			opts:       ContainerCreateOptions{RequireNoNewPrivileges: true, AllowAllCapabilities: true},
+			body:       `{"HostConfig":{"SecurityOpt":["no-new-privileges=false","no-new-privileges=true"]}}`,
+			wantReason: "container create denied: no-new-privileges is required (set HostConfig.SecurityOpt to include \"no-new-privileges:true\")",
+		},
+		{
 			name: "no-new-privileges satisfied colon form",
 			opts: ContainerCreateOptions{RequireNoNewPrivileges: true, AllowAllCapabilities: true},
 			body: `{"HostConfig":{"SecurityOpt":["no-new-privileges:true"]}}`,

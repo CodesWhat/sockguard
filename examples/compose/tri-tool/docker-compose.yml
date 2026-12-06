@@ -45,7 +45,7 @@
 
 services:
   sockguard:
-    image: "${SOCKGUARD_IMAGE:-codeswhat/sockguard:3.0.0}"
+    image: "${SOCKGUARD_IMAGE:-codeswhat/sockguard:3.2.0}"
     restart: unless-stopped
     read_only: true
     cap_drop:
@@ -84,6 +84,8 @@ services:
       - PORT=4000
       - AGENT_NAME=tri-tool-host
       - TOKEN_FILE=/run/secrets/portwing_token
+      # The documented 0440 mount is also read by drydock as GID 1000.
+      - ALLOW_GROUP_READABLE_SECRETS=true
     secrets:
       - portwing_token
 

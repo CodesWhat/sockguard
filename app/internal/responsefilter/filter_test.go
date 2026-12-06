@@ -75,6 +75,34 @@ func decodeBodyForTest(t *testing.T, resp *http.Response) map[string]any {
 	return got
 }
 
+func TestDockerNetworkMutationAcknowledgement(t *testing.T) {
+	t.Parallel()
+
+	filter := New(Options{RedactNetworkTopology: true})
+	for _, action := range []string{"connect", "disconnect"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			path := "/v1.53/networks/team/backend/" + action
+			resp := newResponseForTest(t, http.MethodPost, path, "")
+			if err := filter.ModifyResponse(resp); err != nil {
+				t.Fatalf("ModifyResponse() rejected the empty success acknowledgement: %v", err)
+			}
+
+			resp = newResponseForTest(t, http.MethodGet, path, `{"Containers":{"one":{"Name":"worker","IPv4Address":"192.0.2.10/24"}}}`)
+			if err := filter.ModifyResponse(resp); err != nil {
+				t.Fatalf("ModifyResponse() rejected network inspect: %v", err)
+			}
+			data, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(data, []byte("192.0.2.10")) {
+				t.Fatalf("network inspect exposed the address: %s", data)
+			}
+		})
+	}
+}
+
 func TestFilterModifyResponse_RedactsContainerInspectResponse(t *testing.T) {
 	t.Parallel()
 	filter := New(Options{

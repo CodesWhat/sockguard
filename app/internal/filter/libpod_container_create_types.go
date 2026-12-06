@@ -30,9 +30,16 @@ import (
 // capabilityAddDenyReason, isNonRootUser, normalizeCapabilityList,
 // normalizeStringList) that are shape-independent.
 
+// libpodHealthConfig is the part of Podman's Schema2HealthConfig (and the
+// StartupHealthCheck that embeds it) the policy reads: the Test argv whose
+// first element selects NONE, CMD or CMD-SHELL.
+type libpodHealthConfig struct {
+	Test []string `json:"Test"`
+}
+
 // libpodContainerCreateRequest is the top-level POST /libpod/containers/create
 // body. Only the fields this inspector's gates read are modeled; SpecGenerator
-// sends many more (health checks, DNS, working dir, ...) that pass through
+// sends many more (DNS, working dir, ...) that pass through
 // unread and therefore unvalidated by sockguard — matching container_create's
 // own posture of only modeling fields it has an explicit gate for.
 type libpodContainerCreateRequest struct {
@@ -43,6 +50,13 @@ type libpodContainerCreateRequest struct {
 	HTTPProxy  *bool             `json:"httpproxy"`
 	EnvSecrets json.RawMessage   `json:"secret_env"`
 	EnvMerge   []string          `json:"envmerge"`
+
+	// HealthConfig and StartupHealthConfig are the two executable health
+	// checks (SpecGenerator.ContainerHealthCheckConfig). Podman runs each Test
+	// inside the container on a timer, so they sit under the command policy
+	// beside Command and Entrypoint. See createLaunchPolicy.healthcheckDenyReason.
+	HealthConfig        *libpodHealthConfig `json:"healthconfig"`
+	StartupHealthConfig *libpodHealthConfig `json:"startupHealthConfig"`
 
 	Name         string            `json:"name"`
 	Image        string            `json:"image"`

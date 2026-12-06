@@ -43,7 +43,7 @@ func FuzzPodmanEventLabelFilter(f *testing.F) {
 		query.Set("filters", filters)
 		req.URL.RawQuery = query.Encode()
 
-		forwarded, err := setPodmanEventLabelFilter(req, selector)
+		forwarded, err := setPodmanEventLabelFilter(req, []compiledSelector{selector})
 		if err != nil {
 			// A rejected filter is answered with a 400 and never forwarded,
 			// so there is nothing left to assert about it.
@@ -71,7 +71,7 @@ func TestPodmanEventLabelFilterIgnoresCapitalFiltersParameter(t *testing.T) {
 	req := httptest.NewRequest("GET", `/events?Filters={"label":["app=theirs"]}`, nil)
 	selector := compiledSelector{key: "com.sockguard.visible", value: "true", hasValue: true}
 
-	forwarded, err := setPodmanEventLabelFilter(req, selector)
+	forwarded, err := setPodmanEventLabelFilter(req, []compiledSelector{selector})
 	if err != nil {
 		t.Fatalf("setPodmanEventLabelFilter() error = %v", err)
 	}

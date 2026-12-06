@@ -2,10 +2,12 @@ package filter
 
 import (
 	"fmt"
+	"math"
 	"net/netip"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -389,18 +391,76 @@ func denyLocalVolumeBindDeviceReason(driver string, options map[string]string, a
 var (
 	volumeHostName   = regexp.MustCompile(`^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.?$`)
 	volumeRemotePath = regexp.MustCompile(`^/[A-Za-z0-9._~/-]*$`)
-	nfsVolumeOption  = regexp.MustCompile(`^(hard|soft|softerr|intr|nointr|lock|nolock|tcp|udp|bg|fg|cto|nocto|ac|noac|` +
-		`(vers|nfsvers)=[234](\.[0-2])?|(proto|mountproto)=(tcp|udp)6?|` +
-		`(port|mountport|rsize|wsize|timeo|retrans|actimeo|acregmin|acregmax|acdirmin|acdirmax)=[0-9]+|` +
+	// Flags and enumerated values. Every numeric tunable lives in a range
+	// table below instead, so a value is bounded and not just digit-shaped.
+	nfsVolumeOption = regexp.MustCompile(`^(hard|soft|softerr|softreval|nosoftreval|intr|nointr|lock|nolock|tcp|udp|bg|fg|cto|nocto|ac|noac|` +
+		`resvport|noresvport|fsc|nofsc|sharecache|nosharecache|` +
+		`(vers|nfsvers)=[234](\.[0-2])?|proto=((tcp|udp)6?|rdma)|mountproto=(tcp|udp)6?|` +
+		`lookupcache=(all|none|pos|positive)|local_lock=(none|all|flock|posix)|` +
 		`sec=(none|sys|krb5|krb5i|krb5p))$`)
-	smbVolumeOption = regexp.MustCompile(`^(guest|seal|serverino|noserverino|noperm|nounix|` +
+	smbVolumeOption = regexp.MustCompile(`^(guest|seal|serverino|noserverino|noperm|nounix|forceuid|forcegid|nobrl|mfsymlinks|` +
 		`vers=(1\.0|2\.0|2\.1|3\.0|3\.02|3\.1\.1|default)|` +
-		`(uid|gid|port|actimeo)=[0-9]+|(file_mode|dir_mode)=0?[0-7]{3,4}|` +
+		`cache=(none|strict|loose)|iocharset=[A-Za-z0-9_-]{1,32}|` +
+		`(file_mode|dir_mode)=0?[0-7]{3,4}|` +
 		`(username|user|password|pass|domain)=[A-Za-z0-9._@%+=!-]+|` +
 		`sec=(none|krb5i?|ntlmsspi?))$`)
 	tmpfsVolumeOption = regexp.MustCompile(`^(noswap|(size|nr_blocks|nr_inodes)=[0-9]+[kKmMgGtT]?|` +
 		`size=[0-9]+%|(uid|gid)=[0-9]+|mode=0?[0-7]{3,4})$`)
 )
+
+// volumeValueRange is an inclusive bound on a decimal option value.
+type volumeValueRange struct{ min, max uint64 }
+
+// Numeric tunables per filesystem. Values must be plain decimal digits and fall
+// inside the range the kernel or mount helper accepts for that option.
+var (
+	nfsVolumeNumbers = map[string]volumeValueRange{
+		"port": {0, 65535}, "mountport": {0, 65535},
+		"rsize": {0, 1048576}, "wsize": {0, 1048576},
+		"timeo": {0, 600000}, "retrans": {0, 65535},
+		"actimeo": {0, 2592000}, "acregmin": {0, 2592000}, "acregmax": {0, 2592000},
+		"acdirmin": {0, 2592000}, "acdirmax": {0, 2592000},
+		"nconnect": {1, 16}, "minorversion": {0, 2}, "namlen": {0, 255},
+	}
+	smbVolumeNumbers = map[string]volumeValueRange{
+		"uid": {0, math.MaxUint32}, "gid": {0, math.MaxUint32},
+		"port": {0, 65535}, "actimeo": {0, 2592000},
+		"rsize": {0, 16777216}, "wsize": {0, 16777216},
+	}
+)
+
+func validVolumeNumber(value string, bounds volumeValueRange) bool {
+	if value == "" || len(value) > 10 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < '0' || value[i] > '9' {
+			return false
+		}
+	}
+	n, err := strconv.ParseUint(value, 10, 64)
+	return err == nil && n >= bounds.min && n <= bounds.max
+}
+
+// validRemoteVolumeOption judges one comma-separated "o" entry against a
+// filesystem's flag pattern and numeric range table.
+func validRemoteVolumeOption(fsType, option string, pattern *regexp.Regexp, numbers map[string]volumeValueRange) bool {
+	if pattern.MatchString(option) {
+		return true
+	}
+	key, value, found := strings.Cut(option, "=")
+	if !found {
+		return false
+	}
+	if bounds, ok := numbers[key]; ok {
+		return validVolumeNumber(value, bounds)
+	}
+	if key == "clientaddr" && fsType != "cifs" && fsType != "smb3" && fsType != "tmpfs" {
+		ip, err := netip.ParseAddr(value)
+		return err == nil && ip.Zone() == ""
+	}
+	return false
+}
 
 func validVolumeServer(host string) bool {
 	if ip, err := netip.ParseAddr(host); err == nil {
@@ -414,12 +474,12 @@ func validVolumeServer(host string) bool {
 }
 
 func validRemoteVolumeMount(fsType string, options map[string]string) bool {
-	optionPattern := nfsVolumeOption
+	optionPattern, optionNumbers := nfsVolumeOption, nfsVolumeNumbers
 	switch fsType {
 	case "smb3", "cifs":
-		optionPattern = smbVolumeOption
+		optionPattern, optionNumbers = smbVolumeOption, smbVolumeNumbers
 	case "tmpfs":
-		optionPattern = tmpfsVolumeOption
+		optionPattern, optionNumbers = tmpfsVolumeOption, nil
 	}
 
 	hasAddr := false
@@ -431,7 +491,7 @@ func validRemoteVolumeMount(fsType string, options map[string]string) bool {
 			hasAddr = true
 			continue
 		}
-		if !optionPattern.MatchString(option) {
+		if !validRemoteVolumeOption(fsType, option, optionPattern, optionNumbers) {
 			return false
 		}
 	}

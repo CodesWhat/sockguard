@@ -2146,6 +2146,54 @@ func TestValidateAndCompileRulesRejectsSlashBearingCatalogRoutes(t *testing.T) {
 			wantWitness:  "GET /containers/a/a/top",
 		},
 		{
+			name:         "docker container archive read",
+			method:       http.MethodGet,
+			denyPattern:  "/containers/*/archive",
+			allowPattern: "/containers/*/*/archive",
+			wantAck:      "insecure_allow_read_exfiltration",
+			wantWitness:  "GET /containers/a/a/archive",
+		},
+		{
+			name:         "docker container export",
+			method:       http.MethodGet,
+			denyPattern:  "/containers/*/export",
+			allowPattern: "/containers/*/*/export",
+			wantAck:      "insecure_allow_read_exfiltration",
+			wantWitness:  "GET /containers/a/a/export",
+		},
+		{
+			name:         "docker container logs",
+			method:       http.MethodGet,
+			denyPattern:  "/containers/*/logs",
+			allowPattern: "/containers/*/*/logs",
+			wantAck:      "insecure_allow_read_exfiltration",
+			wantWitness:  "GET /containers/a/a/logs",
+		},
+		{
+			name:         "docker container websocket attach",
+			method:       http.MethodGet,
+			denyPattern:  "/containers/*/attach/ws",
+			allowPattern: "/containers/*/*/attach/ws",
+			wantAck:      "insecure_allow_read_exfiltration",
+			wantWitness:  "GET /containers/a/a/attach/ws",
+		},
+		{
+			name:         "docker container attach",
+			method:       http.MethodPost,
+			denyPattern:  "/containers/*/attach",
+			allowPattern: "/containers/*/*/attach",
+			wantAck:      "insecure_allow_read_exfiltration",
+			wantWitness:  "POST /containers/a/a/attach",
+		},
+		{
+			name:         "docker container exec create",
+			method:       http.MethodPost,
+			denyPattern:  "/containers/*/exec",
+			allowPattern: "/containers/*/*/exec",
+			wantAck:      "insecure_allow_body_blind_writes",
+			wantWitness:  "POST /containers/a/a/exec",
+		},
+		{
 			name:         "docker image export",
 			method:       http.MethodGet,
 			denyPattern:  "/images/*/get",
@@ -2318,4 +2366,80 @@ func TestFirstAllowedCatalogPathInstructionBudgetFailsClosed(t *testing.T) {
 	if witness != "/libpod/manifests/sockguard-test" {
 		t.Fatalf("firstAllowedCatalogPath() witness = %q, want stable fail-closed catalog path", witness)
 	}
+}
+
+func TestValidateLibpodSensitiveReadFamilies(t *testing.T) {
+	for _, path := range []string{
+		"/libpod/volumes/fixture-volume/export",
+		"/libpod/artifacts/fixtures/artifact/extract",
+		"/libpod/artifacts/registry.example/team/artifact:1.0/extract",
+		"/libpod/generate/fixtures/container/systemd",
+		"/libpod/quadlets/fixture.container/file",
+	} {
+		t.Run(path, func(t *testing.T) {
+			cfg := config.Defaults()
+			cfg.Rules = []config.RuleConfig{
+				{Match: config.MatchConfig{Method: http.MethodGet, Path: path}, Action: "allow"},
+			}
+			if _, err := validateAndCompileRules(&cfg); err == nil ||
+				!strings.Contains(err.Error(), "insecure_allow_read_exfiltration") ||
+				!strings.Contains(err.Error(), "GET "+path) {
+				t.Errorf("expected read acknowledgement error for %s, got %v", path, err)
+			}
+
+			cfg.InsecureAllowReadExfiltration = true
+			if _, err := validateAndCompileRules(&cfg); err != nil {
+				t.Fatalf("acknowledged GET rule rejected: %v", err)
+			}
+
+			cfg.InsecureAllowReadExfiltration = false
+			cfg.Rules[0].Match.Method = http.MethodPost
+			if _, err := validateAndCompileRules(&cfg); err != nil {
+				t.Fatalf("POST rule rejected: %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateLibpodQuadletFileReadNeedsAcknowledgmentInEveryScope(t *testing.T) {
+	allow := []config.RuleConfig{
+		{Match: config.MatchConfig{Method: http.MethodGet, Path: "/libpod/quadlets/*/file"}, Action: "allow"},
+	}
+
+	t.Run("global rules", func(t *testing.T) {
+		cfg := config.Defaults()
+		cfg.Rules = allow
+		if _, err := validateAndCompileRules(&cfg); err == nil || !strings.Contains(err.Error(), "insecure_allow_read_exfiltration") {
+			t.Fatalf("validateAndCompileRules() error = %v, want the read acknowledgment error", err)
+		}
+		cfg.InsecureAllowReadExfiltration = true
+		if _, err := validateAndCompileRules(&cfg); err != nil {
+			t.Fatalf("acknowledged rule rejected: %v", err)
+		}
+	})
+
+	t.Run("profile-only rules", func(t *testing.T) {
+		cfg := config.Defaults()
+		cfg.Rules = []config.RuleConfig{{Match: config.MatchConfig{Method: http.MethodGet, Path: "/_ping"}, Action: "allow"}}
+		cfg.Clients.Profiles = []config.ClientProfileConfig{{Name: "reader", Rules: allow}}
+		if _, err := validateAndCompileRules(&cfg); err == nil ||
+			!strings.Contains(err.Error(), `client profile "reader"`) ||
+			!strings.Contains(err.Error(), "GET "+filter.LibpodQuadletFilePath) {
+			t.Fatalf("validateAndCompileRules() error = %v, want the profile read acknowledgment error naming the quadlet file", err)
+		}
+		cfg.InsecureAllowReadExfiltration = true
+		if _, err := validateAndCompileRules(&cfg); err != nil {
+			t.Fatalf("acknowledged profile rule rejected: %v", err)
+		}
+	})
+
+	t.Run("metadata siblings keep their behavior", func(t *testing.T) {
+		for _, path := range []string{"/libpod/quadlets/fixture.container/exists", "/libpod/quadlets/json"} {
+			cfg := config.Defaults()
+			cfg.Rules = []config.RuleConfig{{Match: config.MatchConfig{Method: http.MethodGet, Path: path}, Action: "allow"}}
+			if _, err := validateAndCompileRules(&cfg); err != nil {
+				t.Fatalf("%s needs no acknowledgment, got %v", path, err)
+			}
+		}
+	})
 }

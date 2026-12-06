@@ -24,6 +24,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/inspectcache"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/lookupbudget"
 	"github.com/codeswhat/sockguard/v3/app/internal/responsefilter"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
@@ -59,15 +60,26 @@ const (
 	reasonCodeVisibilityFilterInvalid       = "visibility_filter_invalid"
 	reasonCodeVisibilityFilterKeyInvalid    = "visibility_filter_key_invalid"
 	reasonCodeVisibilityPodmanVolumeFilter  = "visibility_podman_volume_filter_unscopeable"
+	reasonCodeVisibilitySwarmLabelScope     = "visibility_swarm_labels_unscopeable"
 	reasonCodeVisibilityPolicyLookupFailed  = "visibility_policy_lookup_failed"
 	reasonCodeVisibilityPolicyHidResource   = "visibility_policy_hid_resource"
+	reasonCodeVisibilityResourceNotFound    = "visibility_resource_not_found"
 	reasonCodeVisibilityResponseTooLarge    = "visibility_response_too_large"
-	reasonCodeVisibilityPodmanEvents        = "visibility_podman_events_unscopeable"
-	reasonCodeVisibilityPodmanSecretList    = "visibility_podman_secret_list_unscopeable" // #nosec G101 -- reason code, not a credential
-	reasonCodeVisibilityLibpodDataUsage     = "visibility_libpod_data_usage_unscopeable"
-	reasonCodeVisibilityLibpodEvents        = "visibility_libpod_events_unscopeable"
-	reasonCodeVisibilityNotModified         = "visibility_not_modified_unfilterable"
+	// The two events reason codes now mean a label selector on a key Podman
+	// overwrites in event attributes, which cannot be verified on the stream.
+	reasonCodeVisibilityPodmanEvents     = "visibility_podman_events_unscopeable"
+	reasonCodeVisibilityPodmanSecretList = "visibility_podman_secret_list_unscopeable" // #nosec G101 -- reason code, not a credential
+	reasonCodeVisibilityLibpodDataUsage  = "visibility_libpod_data_usage_unscopeable"
+	reasonCodeVisibilityLibpodEvents     = "visibility_libpod_events_unscopeable"
+	reasonCodeVisibilityNotModified      = "visibility_not_modified_unfilterable"
+
+	reasonCodeVisibilityMembershipBudget = "visibility_membership_lookup_budget_exceeded"
 )
+
+// membershipBudgetRefusalMessage is the client-facing reason for refusing a
+// network or pod response that names more members than the per-request lookup
+// budget covers.
+const membershipBudgetRefusalMessage = "response names more members than the membership lookup budget allows"
 
 // notModifiedRefusalMessage is the client-facing reason for the 304 refusal.
 // It names the upstream rather than the policy: no axis of the policy is
@@ -120,6 +132,10 @@ type Options struct {
 	// PodmanConjunctiveVolumeFilters is true only when all upstream endpoints
 	// positively report a released Podman version with AND across volume filter keys.
 	PodmanConjunctiveVolumeFilters bool
+	// BodyReadTimeout bounds how long this layer waits on the client for a
+	// request body it has to read before forwarding. Zero uses
+	// defaultBodyReadTimeout, which mirrors the filter's inspection deadline.
+	BodyReadTimeout time.Duration
 }
 
 // Policy defines per-profile visibility overrides.
@@ -207,6 +223,10 @@ type resourceMeta struct {
 }
 
 type resourceDetails struct {
+	// id is the immutable ID the daemon resolved the requested name to, read
+	// from the same inspect response as the labels and metadata. Empty when
+	// the response carried none or an unusable one.
+	id     string
 	labels map[string]string
 	meta   *resourceMeta
 }
@@ -261,7 +281,33 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, deps visibilityDeps) 
 
 			hasSelectors := len(effectivePolicy.selectors) > 0
 			hasPatterns := effectivePolicy.hasPatternAxes()
-			if (!hasSelectors && !hasPatterns) || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+			if !hasSelectors && !hasPatterns {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				// A create that names an existing volume or native network is
+				// answered with that resource, so it reads like an inspect and
+				// gets the same label check first.
+				if r.Method == http.MethodPost && hasSelectors {
+					createPath := normalizedPathForRequest(w, r)
+					if kind, ok := createPreflightKind(createPath); ok {
+						handleVisibilityCreatePreflight(logger, next, w, r, deps, &effectivePolicy, createPath, kind, opts.BodyReadTimeout)
+						return
+					}
+				}
+				// Visibility is read-side, with two Podman POSTs the exception:
+				// checkpoint ?export=1 streams the container's memory dump and
+				// mount returns its rootfs path on the daemon host. Both
+				// disclose a container's data, so they get the same hidden-
+				// container 404 as the GET export they sit beside. Every other
+				// write is scoped by ownership, not visibility.
+				if r.Method == http.MethodPost && isLibpodContainerDataPostSuffix(r.URL.Path) {
+					if normPath := normalizedPathForRequest(w, r); isLibpodContainerDataPost(normPath) {
+						handleVisibilityInspectRequest(logger, next, deps, w, r, normPath, &effectivePolicy)
+						return
+					}
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -284,11 +330,11 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, deps visibilityDeps) 
 			// handler Podman serves /libpod/events from, and it evaluates
 			// several values under one filter key disjunctively. The
 			// append-style injection below would widen that stream rather
-			// than narrow it, so it gets a single-selector replacement and a
-			// refusal when the policy carries more. Docker upstreams take the
-			// ordinary list path here, unchanged. See podmanEventsDenyReason.
+			// than narrow it, so it gets a single-selector replacement and
+			// every selector is verified per event. Docker upstreams take the
+			// ordinary list path here, unchanged. See servePodmanEvents.
 			if podmanUpstream && normPath == compatEventsPath {
-				handlePodmanCompatEventsRequest(next, w, r, &effectivePolicy)
+				handlePodmanCompatEventsRequest(logger, next, w, r, &effectivePolicy)
 				return
 			}
 			// The Docker-compat GET /secrets is the second endpoint whose
@@ -348,11 +394,10 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, deps visibilityDeps) 
 			// the same handler — but evaluates several values under one filter
 			// key disjunctively, so the append-style injection every other list
 			// endpoint uses would widen the stream instead of narrowing it. It
-			// gets its own single-selector injection, and a refusal when the
-			// policy has more selectors than the shape can express. See
-			// libpodEventsDenyReason.
+			// gets its own single-selector injection, with every selector
+			// verified per event. See servePodmanEvents.
 			if r.Method == http.MethodGet && normPath == LibpodEventsPath {
-				handleLibpodVisibilityEventsRequest(next, w, r, &effectivePolicy)
+				handleLibpodVisibilityEventsRequest(logger, next, w, r, &effectivePolicy)
 				return
 			}
 			if handleVisibilityImageExportRequest(logger, next, deps, w, r, normPath, &effectivePolicy) {
@@ -420,32 +465,33 @@ func compileVisibilityPolicies(logger *slog.Logger, opts Options) (compiledPolic
 // policy carries name/image patterns but no label selector. Pattern response
 // filtering only covers /containers/json, /libpod/containers/json,
 // /images/json and /libpod/images/json (see needsPatternResponseFilter); every
-// other visibility-aware list endpoint — /events in particular — is
-// constrained solely by the label selectors injected into the upstream
-// filter. So a patterns-only policy silently leaves /events (and /networks,
-// /volumes, /services, …) unrestricted.
+// other visibility-aware list endpoint is constrained solely by the label
+// selectors injected into the upstream filter. So a patterns-only policy
+// silently leaves /volumes, /services and the rest unrestricted. GET /events is
+// the exception: its records are filtered by the name and image axes as they
+// stream (see events_stream.go).
 func warnPatternsWithoutSelectors(logger *slog.Logger, scope string, policy compiledPolicy) {
 	if logger == nil || !policy.hasNameOrImagePatterns() || len(policy.selectors) > 0 {
 		return
 	}
 	logger.Warn("visibility name/image patterns are set without any visible_resource_labels selector; "+
 		"pattern filtering only applies to containers and images (/containers/json, /libpod/containers/json, /images/json, /libpod/images/json, and the "+
-		"matching sections of /system/df), so /events and the other list endpoints stay unrestricted. "+
+		"matching sections of /system/df) and the per-event filter on /events, so the other list endpoints stay unrestricted. "+
 		"Add a label selector to constrain them",
 		"scope", scope)
 }
 
 // warnNetworksWithoutSelectors is the visible_networks sibling of
 // warnPatternsWithoutSelectors. The network axis is read from container list
-// items and inspect bodies only, so /events and every non-container list stay
-// unrestricted unless a label selector constrains them.
+// items, inspect bodies and the event stream, so every other non-container list
+// stays unrestricted unless a label selector constrains it.
 func warnNetworksWithoutSelectors(logger *slog.Logger, scope string, policy compiledPolicy) {
 	if logger == nil || len(policy.networks) == 0 || len(policy.selectors) > 0 {
 		return
 	}
 	logger.Warn("visibility visible_networks is set without any visible_resource_labels selector; "+
 		"the network axis only applies to containers (/containers/json, /libpod/containers/json, per-container reads, and the "+
-		"containers section of /system/df), so /events and the other list endpoints stay unrestricted. "+
+		"containers section of /system/df) and the per-event filter on /events, so the other list endpoints stay unrestricted. "+
 		"Add a label selector to constrain them",
 		"scope", scope)
 }
@@ -484,6 +530,13 @@ func resolveEffectivePolicy(opts Options, profiles map[string]compiledPolicy, de
 func handleVisibilityListRequest(logger *slog.Logger, next http.Handler, deps visibilityDeps, w http.ResponseWriter, r *http.Request, normPath string, policy *compiledPolicy, hasSelectors, hasPatterns bool) {
 	if hasSelectors {
 		forwarded, err := addVisibilityLabelFilters(r, normPath, policy.selectors)
+		if errors.Is(err, errSwarmLabelScope) {
+			// An impossible conjunction cannot be sent to the Swarm label map
+			// in any rollout mode without widening the policy.
+			logging.SetDeniedWithCode(w, r, reasonCodeVisibilitySwarmLabelScope, err.Error(), nil)
+			_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: err.Error()})
+			return
+		}
 		if err != nil {
 			logging.SetDeniedWithCode(w, r, filterErrorReasonCode(err), err.Error(), nil)
 			_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error()})
@@ -500,17 +553,24 @@ func handleVisibilityListRequest(logger *slog.Logger, next http.Handler, deps vi
 	// exist to narrow, so the length counts the containers or images this
 	// policy hides and the ETag fingerprints them. See
 	// forwardHeadWithoutUpstreamRepresentation.
-	if normPath == networkListPath && policy.networkAxisAppliesToNetworks(normPath) {
+	if normPath == networkListPath {
 		if r.Method == http.MethodHead {
 			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
 			return
 		}
+		r = lookupbudget.Attach(r)
 		filterResponseThroughWriter(logger, next, w, r, "visibility network list filter failed", func(fw *patternFilterWriter) error {
 			return fw.flushNetworkList(r.Context(), deps, policy)
 		})
 		return
 	}
-	if hasPatterns && needsPatternResponseFilter(normPath) && policy.patternFilterApplies(normPath) {
+	if normPath == libpodPodListPath && handlePodRead(logger, next, deps, w, r, normPath, policy) {
+		return
+	}
+	// Every image list is rewritten, whatever axes the policy has: the
+	// container count on each item covers containers the policy may hide. See
+	// image_metadata.go.
+	if responsefilter.IsImageListPath(normPath) || (hasPatterns && needsPatternResponseFilter(normPath) && policy.patternFilterApplies(normPath)) {
 		if r.Method == http.MethodHead {
 			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
 			return
@@ -518,6 +578,13 @@ func handleVisibilityListRequest(logger *slog.Logger, next http.Handler, deps vi
 		filterResponseThroughWriter(logger, next, w, r, "visibility pattern list filter failed", func(fw *patternFilterWriter) error {
 			return fw.flushFiltered(normPath, policy)
 		})
+		return
+	}
+	if normPath == compatEventsPath {
+		// A long-lived stream cannot be buffered, so the name, image and network
+		// axes are applied to each event as it arrives. See events_stream.go.
+		// dockerd ANDs the injected selectors, so they are not re-checked in-stream.
+		serveFilteredEvents(logger, next, w, r, policy, nil)
 		return
 	}
 	next.ServeHTTP(w, r)
@@ -560,6 +627,10 @@ func filterResponseThroughWriter(logger *slog.Logger, next http.Handler, w http.
 			// because the raw bytes fit and the decoded ones do not.
 			case errors.Is(err, bodycodec.ErrTooLarge):
 				reasonCode, message = reasonCodeVisibilityResponseTooLarge, filter.ResponseTooLargeMessage()
+			// A network or pod response that names more members than one
+			// request may look up is refused whole, never narrowed in part.
+			case errors.Is(err, lookupbudget.ErrExceeded):
+				reasonCode, message = reasonCodeVisibilityMembershipBudget, membershipBudgetRefusalMessage
 			}
 			logging.SetDeniedWithCode(w, r, reasonCode, message, nil)
 			clearUpstreamRepresentationHeaders(w.Header())
@@ -639,11 +710,25 @@ func clearUpstreamRepresentationHeaders(header http.Header) {
 // visibility check and either forwards the request or returns 404 when the
 // resource fails the policy.
 func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps visibilityDeps, w http.ResponseWriter, r *http.Request, normPath string, policy *compiledPolicy) {
-	visible, err := requestVisibleWithPolicy(r.Context(), normPath, policy, deps)
+	visible, missing, err := requestVisibilityWithPolicy(r.Context(), normPath, policy, deps)
 	if err != nil {
 		logger.ErrorContext(r.Context(), "visibility policy lookup failed", "error", logging.SafeString(err.Error()), "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPolicyLookupFailed, "visibility policy lookup failed", nil)
 		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "visibility policy lookup failed"})
+		return
+	}
+	if missing {
+		// The daemon's own 404 differs from the local one a hidden resource
+		// gets (message text, headers), so forwarding it would let a client
+		// tell a hidden name from an absent one. Answer both locally. Warn and
+		// audit rollouts have no verdict to record here, since the policy hid
+		// nothing, and forward so the daemon answers as it always did.
+		if logging.MetaForRequest(w, r).AllowsPassThrough() {
+			next.ServeHTTP(w, r)
+			return
+		}
+		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityResourceNotFound, "visibility policy resource not found", nil)
+		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
 		return
 	}
 	if !visible {
@@ -666,13 +751,41 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
 		return
 	}
-	if policy.networkAxisAppliesToNetworks(normPath) {
+	if !pinVisibleRead(logger, w, r, normPath) {
+		return
+	}
+	if handlePodRead(logger, next, deps, w, r, normPath, policy) {
+		return
+	}
+	if isNetworkInspectPath(normPath) {
 		if r.Method == http.MethodHead {
 			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
 			return
 		}
+		r = lookupbudget.Attach(r)
 		filterResponseThroughWriter(logger, next, w, r, "visibility network inspect filter failed", func(fw *patternFilterWriter) error {
 			return fw.flushNetworkInspect(r.Context(), deps, policy, w, r)
+		})
+		return
+	}
+	if _, native := libpodNetworkInspectIdentifier(normPath); native && !strings.HasSuffix(normPath, "/exists") {
+		if r.Method == http.MethodHead {
+			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
+			return
+		}
+		r = lookupbudget.Attach(r)
+		filterResponseThroughWriter(logger, next, w, r, "visibility network inspect filter failed", func(fw *patternFilterWriter) error {
+			return fw.flushLibpodNetworkInspect(r.Context(), deps, policy)
+		})
+		return
+	}
+	if responsefilter.IsImageInspectPath(normPath) {
+		if r.Method == http.MethodHead {
+			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
+			return
+		}
+		filterResponseThroughWriter(logger, next, w, r, "visibility image inspect filter failed", func(fw *patternFilterWriter) error {
+			return fw.flushImageInspect()
 		})
 		return
 	}
@@ -910,6 +1023,11 @@ func (p *patternFilterWriter) flushFiltered(normPath string, policy *compiledPol
 			out.WriteByte(',')
 		}
 		first = false
+		if responsefilter.IsImageListPath(normPath) {
+			if raw, err = responsefilter.ScopeImageSummary(raw); err != nil {
+				return err
+			}
+		}
 		out.Write(raw)
 	}
 	out.WriteByte(']')
@@ -1004,18 +1122,6 @@ func containerListItemNetworks(raw json.RawMessage) ([]string, error) {
 	return out, nil
 }
 
-// networkNames returns the keys of a NetworkSettings.Networks object.
-func networkNames(networks map[string]json.RawMessage) []string {
-	if len(networks) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(networks))
-	for name := range networks {
-		out = append(out, name)
-	}
-	return out
-}
-
 func imageItemVisibleByPatterns(raw json.RawMessage, policy *compiledPolicy) (bool, error) {
 	var item struct {
 		RepoTags []string `json:"RepoTags"`
@@ -1092,15 +1198,34 @@ func newVisibilityDepsClient(client *http.Client) visibilityDeps {
 		},
 	)
 	lookupDetails := func(ctx context.Context, kind dockerresource.Kind, identifier string) (*resourceDetails, bool, error) {
-		return detailsCache.Lookup(ctx, string(kind), identifier)
+		details, found, err := detailsCache.Lookup(ctx, string(kind), identifier)
+		if err == nil {
+			// Leave the identity this inspect resolved on the request, so the
+			// request that policy approves is forwarded to that resource and
+			// not to whatever the daemon resolves the same name to later.
+			id := ""
+			if found && details != nil && dockerresource.ValidID(details.id) {
+				id = details.id
+			}
+			logging.Meta(ctx).RecordInspectedIdentity(string(kind), identifier, id, found)
+		}
+		return details, found, err
+	}
+	pinnedKind := func(kind dockerresource.Kind) bool {
+		return kind == dockerresource.KindContainer || kind == dockerresource.KindImage || kind == dockerresource.KindSecret
 	}
 	return visibilityDeps{
 		inspectResource: func(ctx context.Context, kind dockerresource.Kind, identifier string) (map[string]string, bool, error) {
 			labels, found, err := func() (map[string]string, bool, error) {
-				if kind == dockerresource.KindContainer || kind == dockerresource.KindImage {
+				if pinnedKind(kind) {
 					details, found, err := lookupDetails(ctx, kind, identifier)
 					if err != nil || !found {
 						return nil, found, err
+					}
+					// The request's later layers see it by its ID once the
+					// path is pinned, so give them the same labels under it.
+					if dockerresource.ValidID(details.id) && details.id != identifier {
+						logging.Meta(ctx).RecordInspectedLabels(string(kind), details.id, details.labels, true)
 					}
 					return details.labels, true, nil
 				}
@@ -1231,7 +1356,14 @@ func addVisibilityLabelFilters(r *http.Request, normPath string, selectors []com
 		query = r.URL.Query()
 		encodedFilters = query.Get("filters")
 	}
-	filters, err := dockerfilters.Decode(encodedFilters)
+	swarmList := isSwarmLabelCollection(normPath)
+	var filters map[string][]string
+	var err error
+	if swarmList {
+		filters, err = dockerfilters.DecodeSwarm(encodedFilters)
+	} else {
+		filters, err = dockerfilters.Decode(encodedFilters)
+	}
 	if err != nil {
 		return r, err
 	}
@@ -1239,23 +1371,31 @@ func addVisibilityLabelFilters(r *http.Request, normPath string, selectors []com
 		return r, err
 	}
 	filterKey := visibilityLabelFilterKey(normPath)
-	injected := make([]string, 0, len(selectors))
+	var injected []string
 	changed := false
-	for _, selector := range selectors {
-		value := selector.key
-		if selector.hasValue {
-			value += "=" + selector.value
+	if swarmList {
+		filters[filterKey], injected, err = swarmLabelFilters(filters[filterKey], selectors)
+		if err != nil {
+			return r, err
 		}
-		injected = append(injected, value)
-		if !slices.Contains(filters[filterKey], value) {
-			filters[filterKey] = append(filters[filterKey], value)
-			changed = true
+		changed = true
+	} else {
+		injected = make([]string, 0, len(selectors))
+		for _, selector := range selectors {
+			value := selector.key
+			if selector.hasValue {
+				value += "=" + selector.value
+			}
+			injected = append(injected, value)
+			if !slices.Contains(filters[filterKey], value) {
+				filters[filterKey] = append(filters[filterKey], value)
+				changed = true
+			}
 		}
 	}
-	// Recorded unconditionally, including the selectors already present
-	// because the client happened to send them: they are policy-enforced
-	// either way, and a later layer that drops client-supplied values would
-	// otherwise strip exactly the ones this loop did not have to write.
+	// Record the effective required selectors, including Swarm selectors
+	// narrowed by the client. Ownership preserves these while removing
+	// client values on managed keys.
 	r = dockerfilters.RecordInjectedSelectors(r, filterKey, injected)
 	if !changed {
 		return r, nil
@@ -1320,27 +1460,39 @@ func visibilityLabelFilterKey(normPath string) string {
 	return "label"
 }
 
-// requestVisibleWithPolicy checks the full policy (label selectors AND name/
-// image patterns) for a single-resource inspect or log path. Returns true if
-// the resource should be visible, false if it should be hidden.
+// requestVisibleWithPolicy is requestVisibilityWithPolicy folded to a bool in
+// which a resource the daemon cannot find counts as visible.
 func requestVisibleWithPolicy(ctx context.Context, normPath string, policy *compiledPolicy, deps visibilityDeps) (bool, error) {
+	visible, missing, err := requestVisibilityWithPolicy(ctx, normPath, policy, deps)
+	return visible || missing, err
+}
+
+// requestVisibilityWithPolicy checks the full policy (label selectors AND
+// name/image patterns) for a single-resource inspect or log path. visible is
+// true if the resource should be shown. missing is true when the daemon has no
+// such resource: the caller answers that exactly as it answers a hidden one,
+// because a daemon's own not-found tells a client which names exist.
+func requestVisibilityWithPolicy(ctx context.Context, normPath string, policy *compiledPolicy, deps visibilityDeps) (visible, missing bool, err error) {
 	hasSelectors := len(policy.selectors) > 0
 	hasPatterns := policy.hasPatternAxes()
 
 	if !hasSelectors && !hasPatterns {
-		return true, nil
+		return true, false, nil
 	}
 	if identifier, ok := containerReadIdentifier(normPath); ok {
-		return resourceVisibleWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
+		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
 	}
 	if identifier, ok := libpodContainerReadIdentifier(normPath); ok {
-		return resourceVisibleWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
+		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
+	}
+	if identifier, ok := libpodContainerDataPostIdentifier(normPath); ok {
+		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
 	}
 	if identifier, ok := imageReadIdentifier(normPath); ok {
-		return resourceVisibleWithPolicy(ctx, deps, dockerresource.KindImage, identifier, policy)
+		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindImage, identifier, policy)
 	}
 	if identifier, ok := libpodImageReadIdentifier(normPath); ok {
-		return resourceVisibleWithPolicy(ctx, deps, dockerresource.KindImage, identifier, policy)
+		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindImage, identifier, policy)
 	}
 	// Both exec-inspect spellings resolve through the same upstream inspector:
 	// Podman serves GET /exec/{id}/json and GET /libpod/exec/{id}/json from one
@@ -1353,48 +1505,48 @@ func requestVisibleWithPolicy(ctx context.Context, normPath string, policy *comp
 	if isExecInspect {
 		containerID, found, err := deps.inspectExec(ctx, execID)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		if !found {
-			return true, nil
+			return false, true, nil
 		}
-		return resourceVisibleWithPolicy(ctx, deps, dockerresource.KindContainer, containerID, policy)
+		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, containerID, policy)
 	}
 	// Pattern axes only apply to containers and images. All other resource
 	// kinds use label-selector checks only.
 	if !hasSelectors {
 		// No label selectors and no applicable pattern axes → visible.
-		return true, nil
+		return true, false, nil
 	}
 	if identifier, ok := networkInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindNetwork, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindNetwork, identifier, policy.selectors)
 	}
 	if identifier, ok := volumeInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindVolume, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindVolume, identifier, policy.selectors)
 	}
 	if identifier, ok := serviceInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindService, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindService, identifier, policy.selectors)
 	}
 	if identifier, ok := serviceLogsIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindService, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindService, identifier, policy.selectors)
 	}
 	if identifier, ok := taskInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindTask, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindTask, identifier, policy.selectors)
 	}
 	if identifier, ok := taskLogsIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindTask, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindTask, identifier, policy.selectors)
 	}
 	if identifier, ok := secretInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindSecret, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindSecret, identifier, policy.selectors)
 	}
 	if identifier, ok := configInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindConfig, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindConfig, identifier, policy.selectors)
 	}
 	if identifier, ok := nodeInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindNode, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindNode, identifier, policy.selectors)
 	}
 	if isSwarmInspectPath(normPath) {
-		return resourceVisible(ctx, deps, dockerresource.KindSwarm, "", policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindSwarm, "", policy.selectors)
 	}
 	// libpod route family (#148 PR5): containers, images, volumes and secrets
 	// are checked against their Docker-compat inspect path (Podman's compat
@@ -1405,31 +1557,39 @@ func requestVisibleWithPolicy(ctx context.Context, normPath string, policy *comp
 	// design doc C6) may return a single-element array-wrapped response,
 	// pods because they have no Docker-compat equivalent at all.
 	if identifier, ok := libpodPodReadIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindLibpodPod, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindLibpodPod, identifier, policy.selectors)
 	}
 	if identifier, ok := libpodNetworkInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindLibpodNetwork, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindLibpodNetwork, identifier, policy.selectors)
 	}
 	if identifier, ok := libpodVolumeInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindVolume, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindVolume, identifier, policy.selectors)
 	}
 	if identifier, ok := libpodSecretInspectIdentifier(normPath); ok {
-		return resourceVisible(ctx, deps, dockerresource.KindSecret, identifier, policy.selectors)
+		return resourceVisibility(ctx, deps, dockerresource.KindSecret, identifier, policy.selectors)
 	}
-	return true, nil
+	return true, false, nil
 }
 
 // resourceVisibleWithPolicy checks both label selectors and name/image pattern
-// axes for a single container or image resource.
+// axes for a single container or image resource. A missing resource counts as
+// visible; see resourceVisibilityWithPolicy for the distinction.
 func resourceVisibleWithPolicy(ctx context.Context, deps visibilityDeps, kind dockerresource.Kind, identifier string, policy *compiledPolicy) (bool, error) {
+	visible, missing, err := resourceVisibilityWithPolicy(ctx, deps, kind, identifier, policy)
+	return visible || missing, err
+}
+
+// resourceVisibilityWithPolicy is resourceVisibleWithPolicy with the missing
+// case reported apart from the visible one.
+func resourceVisibilityWithPolicy(ctx context.Context, deps visibilityDeps, kind dockerresource.Kind, identifier string, policy *compiledPolicy) (visible, missing bool, err error) {
 	visible, found, err := lookupResourceVisibilityWithPolicy(ctx, deps, kind, identifier, policy)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if !found {
-		return true, nil
+		return false, true, nil
 	}
-	return visible, nil
+	return visible, false, nil
 }
 
 // lookupResourceVisibilityWithPolicy reports visibility and existence
@@ -1542,14 +1702,21 @@ func anyRepoTagMatches(repoTags []string, patterns []compiledPattern, transform 
 }
 
 func resourceVisible(ctx context.Context, deps visibilityDeps, kind dockerresource.Kind, identifier string, selectors []compiledSelector) (bool, error) {
+	visible, missing, err := resourceVisibility(ctx, deps, kind, identifier, selectors)
+	return visible || missing, err
+}
+
+// resourceVisibility checks one resource against the label selectors alone and
+// reports a resource the daemon cannot find as missing rather than visible.
+func resourceVisibility(ctx context.Context, deps visibilityDeps, kind dockerresource.Kind, identifier string, selectors []compiledSelector) (visible, missing bool, err error) {
 	labels, found, err := deps.inspectResource(ctx, kind, identifier)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if !found {
-		return true, nil
+		return false, true, nil
 	}
-	return matchesSelectors(labels, selectors), nil
+	return matchesSelectors(labels, selectors), false, nil
 }
 
 func matchesSelectors(labels map[string]string, selectors []compiledSelector) bool {
@@ -1622,13 +1789,14 @@ func readSubresourceIdentifier(normPath, prefix string, suffixes ...string) (str
 
 // containerReadIdentifier matches every GET/HEAD container read endpoint that
 // discloses or exfiltrates container data — inspect (/json), logs, stats, top,
-// filesystem changes, export, archive (read), and websocket attach — so the
-// visibility gate hides all of them for a hidden container, not just /json.
+// filesystem changes, export, archive (read), websocket attach, and the
+// experimental checkpoint listing — so the visibility gate hides all of them
+// for a hidden container, not just /json.
 // The visibility middleware only runs on GET/HEAD, so the write variants of
 // attach/archive never reach this matcher.
 func containerReadIdentifier(normPath string) (string, bool) {
 	return readSubresourceIdentifier(normPath, "/containers/",
-		"json", "logs", "stats", "top", "changes", "export", "archive", "attach/ws")
+		"json", "logs", "stats", "top", "changes", "export", "archive", "attach/ws", "checkpoints")
 }
 
 // imageReadIdentifier matches every GET image read endpoint that discloses or
@@ -1639,8 +1807,18 @@ func imageReadIdentifier(normPath string) (string, bool) {
 	return readSubresourceIdentifier(normPath, "/images/", "json", "history", "get", "attestations")
 }
 
+// networkInspectIdentifier matches GET/HEAD /networks/{id}. dockerd registers
+// it as /networks/{id:.*}, so a network named "a/b" is addressable and the
+// identifier is the whole remainder. Taking only a single segment left such a
+// name outside the label check and the next handler treated it as visible.
+// Podman's native /libpod/networks routes keep a single-segment {name} and use
+// libpodNetworkInspectIdentifier.
 func networkInspectIdentifier(normPath string) (string, bool) {
-	return singleSegmentIdentifier(normPath, "/networks/")
+	rest, ok := strings.CutPrefix(normPath, "/networks/")
+	if !ok || rest == "" {
+		return "", false
+	}
+	return rest, true
 }
 
 func volumeInspectIdentifier(normPath string) (string, bool) {
@@ -1679,8 +1857,11 @@ func nodeInspectIdentifier(normPath string) (string, bool) {
 	return singleSegmentIdentifier(normPath, "/nodes/")
 }
 
+// isSwarmInspectPath matches the reads of Swarm-wide state. The unlock key is
+// the cluster's autolock credential, so it follows the same label scope as the
+// Swarm inspect it belongs to rather than depending on response redaction.
 func isSwarmInspectPath(normPath string) bool {
-	return normPath == "/swarm"
+	return normPath == "/swarm" || normPath == "/swarm/unlockkey"
 }
 
 func (i upstreamInspector) inspectResource(ctx context.Context, kind dockerresource.Kind, identifier string) (map[string]string, bool, error) {
@@ -1697,7 +1878,7 @@ func (i upstreamInspector) inspectResource(ctx context.Context, kind dockerresou
 	if err != nil {
 		return nil, false, err
 	}
-	defer func() { _, _ = io.Copy(io.Discard, resp.Body); _ = resp.Body.Close() }()
+	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, false, nil
@@ -1706,7 +1887,11 @@ func (i upstreamInspector) inspectResource(ctx context.Context, kind dockerresou
 		return nil, false, fmt.Errorf("inspect %s %q returned status %d", kind, identifier, resp.StatusCode)
 	}
 
-	labels, err := dockerresource.DecodeLabels(resp.Body, kind)
+	body, err := httpjson.ReadResponseBody(resp, filter.ResponseBodyLimit())
+	if err != nil {
+		return nil, false, fmt.Errorf("inspect %s %q: %w", kind, identifier, err)
+	}
+	labels, err := dockerresource.DecodeLabels(bytes.NewReader(body), kind)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1722,7 +1907,7 @@ func (i upstreamInspector) inspectExec(ctx context.Context, identifier string) (
 	if err != nil {
 		return "", false, err
 	}
-	defer func() { _, _ = io.Copy(io.Discard, resp.Body); _ = resp.Body.Close() }()
+	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return "", false, nil
@@ -1731,10 +1916,14 @@ func (i upstreamInspector) inspectExec(ctx context.Context, identifier string) (
 		return "", false, fmt.Errorf("inspect exec %q returned status %d", identifier, resp.StatusCode)
 	}
 
+	body, err := httpjson.ReadResponseBody(resp, filter.ResponseBodyLimit())
+	if err != nil {
+		return "", false, fmt.Errorf("inspect exec %q: %w", identifier, err)
+	}
 	var payload struct {
 		ContainerID string `json:"ContainerID"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&payload); err != nil {
 		return "", false, err
 	}
 	if payload.ContainerID == "" {
@@ -1761,7 +1950,7 @@ func (i upstreamInspector) inspectResourceMeta(ctx context.Context, kind dockerr
 	if err != nil {
 		return nil, false, err
 	}
-	defer func() { _, _ = io.Copy(io.Discard, resp.Body); _ = resp.Body.Close() }()
+	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, false, nil
@@ -1769,7 +1958,11 @@ func (i upstreamInspector) inspectResourceMeta(ctx context.Context, kind dockerr
 	if resp.StatusCode != http.StatusOK {
 		return nil, false, fmt.Errorf("inspect meta %s %q returned status %d", kind, identifier, resp.StatusCode)
 	}
-	meta, err := decodeResourceMeta(resp.Body, kind)
+	body, err := httpjson.ReadResponseBody(resp, filter.ResponseBodyLimit())
+	if err != nil {
+		return nil, false, fmt.Errorf("inspect meta %s %q: %w", kind, identifier, err)
+	}
+	meta, err := decodeResourceMeta(bytes.NewReader(body), kind)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1778,7 +1971,7 @@ func (i upstreamInspector) inspectResourceMeta(ctx context.Context, kind dockerr
 
 func (i upstreamInspector) inspectResourceDetails(ctx context.Context, kind dockerresource.Kind, identifier string) (*resourceDetails, bool, error) {
 	requestPath, ok := dockerresource.InspectPath(kind, identifier)
-	if !ok || kind != dockerresource.KindContainer && kind != dockerresource.KindImage {
+	if !ok || kind != dockerresource.KindContainer && kind != dockerresource.KindImage && kind != dockerresource.KindSecret {
 		return nil, false, fmt.Errorf("unsupported resource kind %q for combined inspect", kind)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+requestPath, nil)
@@ -1789,7 +1982,7 @@ func (i upstreamInspector) inspectResourceDetails(ctx context.Context, kind dock
 	if err != nil {
 		return nil, false, err
 	}
-	defer func() { _, _ = io.Copy(io.Discard, resp.Body); _ = resp.Body.Close() }()
+	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, false, nil
@@ -1797,7 +1990,11 @@ func (i upstreamInspector) inspectResourceDetails(ctx context.Context, kind dock
 	if resp.StatusCode != http.StatusOK {
 		return nil, false, fmt.Errorf("inspect %s %q returned status %d", kind, identifier, resp.StatusCode)
 	}
-	details, err := decodeResourceDetails(resp.Body, kind)
+	body, err := httpjson.ReadResponseBody(resp, filter.ResponseBodyLimit())
+	if err != nil {
+		return nil, false, fmt.Errorf("inspect %s %q: %w", kind, identifier, err)
+	}
+	details, err := decodeResourceDetails(bytes.NewReader(body), kind)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1807,32 +2004,18 @@ func (i upstreamInspector) inspectResourceDetails(ctx context.Context, kind dock
 func decodeResourceDetails(body io.Reader, kind dockerresource.Kind) (*resourceDetails, error) {
 	switch kind {
 	case dockerresource.KindContainer:
-		var payload struct {
-			Name      string   `json:"Name"`
-			Names     []string `json:"Names"`
-			Image     string   `json:"Image"`
-			ImageName string   `json:"ImageName"`
-			Config    struct {
-				Image  string            `json:"Image"`
-				Labels map[string]string `json:"Labels"`
-			} `json:"Config"`
-			NetworkSettings *struct {
-				Networks map[string]json.RawMessage `json:"Networks"`
-			} `json:"NetworkSettings"`
-		}
-		if err := json.NewDecoder(body).Decode(&payload); err != nil {
+		inspect, err := dockerresource.DecodeContainerInspect(body)
+		if err != nil {
 			return nil, err
 		}
-		names := payload.Names
-		if len(names) == 0 && payload.Name != "" {
-			names = []string{payload.Name}
-		}
 		return &resourceDetails{
-			labels: payload.Config.Labels,
-			meta:   &resourceMeta{names: names, image: inspectContainerImageRef(payload.Config.Image, payload.ImageName, payload.Image), networks: inspectNetworkNames(payload.NetworkSettings)},
+			id:     inspect.ID,
+			labels: inspect.Labels,
+			meta:   &resourceMeta{names: inspect.Names, image: inspect.Image, networks: inspect.Networks},
 		}, nil
 	case dockerresource.KindImage:
 		var payload struct {
+			ID       string   `json:"Id"`
 			RepoTags []string `json:"RepoTags"`
 			Config   struct {
 				Labels map[string]string `json:"Labels"`
@@ -1849,67 +2032,34 @@ func decodeResourceDetails(body io.Reader, kind dockerresource.Kind) (*resourceD
 			labels = payload.ContainerConfig.Labels
 		}
 		return &resourceDetails{
+			id:     payload.ID,
 			labels: labels,
 			meta:   &resourceMeta{repoTags: payload.RepoTags},
 		}, nil
+	case dockerresource.KindSecret:
+		var payload struct {
+			ID   string `json:"ID"`
+			Spec struct {
+				Labels map[string]string `json:"Labels"`
+			} `json:"Spec"`
+		}
+		if err := json.NewDecoder(body).Decode(&payload); err != nil {
+			return nil, err
+		}
+		return &resourceDetails{id: payload.ID, labels: payload.Spec.Labels}, nil
 	default:
 		return nil, fmt.Errorf("unsupported resource kind %q for combined inspect", kind)
 	}
 }
 
-// inspectContainerImageRef picks the image reference image_patterns match on
-// an inspect-shaped container body. Docker and Podman compat inspect set the
-// top-level Image to the image ID (sha256:...) while the container list
-// reports the name, so the name comes from Config.Image (the reference given
-// at create, the same source the list uses) or, for libpod, ImageName. The
-// top-level Image is only a fallback when neither is present. An empty result
-// matches no pattern, so a body with no usable reference stays hidden.
-func inspectContainerImageRef(configImage, imageName, image string) string {
-	if configImage != "" {
-		return configImage
-	}
-	if imageName != "" {
-		return imageName
-	}
-	return image
-}
-
-// inspectNetworkNames reads the network names off an inspect body's
-// NetworkSettings. Docker and Podman (compat and libpod) all key
-// NetworkSettings.Networks by network name; a missing NetworkSettings or a null
-// Networks reads as attached to nothing.
-func inspectNetworkNames(settings *struct {
-	Networks map[string]json.RawMessage `json:"Networks"`
-}) []string {
-	if settings == nil {
-		return nil
-	}
-	return networkNames(settings.Networks)
-}
-
 func decodeResourceMeta(body io.Reader, kind dockerresource.Kind) (*resourceMeta, error) {
 	switch kind {
 	case dockerresource.KindContainer:
-		var payload struct {
-			Name      string   `json:"Name"`
-			Names     []string `json:"Names"`
-			Image     string   `json:"Image"`
-			ImageName string   `json:"ImageName"`
-			Config    struct {
-				Image string `json:"Image"`
-			} `json:"Config"`
-			NetworkSettings *struct {
-				Networks map[string]json.RawMessage `json:"Networks"`
-			} `json:"NetworkSettings"`
-		}
-		if err := json.NewDecoder(body).Decode(&payload); err != nil {
+		inspect, err := dockerresource.DecodeContainerInspect(body)
+		if err != nil {
 			return nil, err
 		}
-		names := payload.Names
-		if len(names) == 0 && payload.Name != "" {
-			names = []string{payload.Name}
-		}
-		return &resourceMeta{names: names, image: inspectContainerImageRef(payload.Config.Image, payload.ImageName, payload.Image), networks: inspectNetworkNames(payload.NetworkSettings)}, nil
+		return &resourceMeta{names: inspect.Names, image: inspect.Image, networks: inspect.Networks}, nil
 	case dockerresource.KindImage:
 		var payload struct {
 			RepoTags []string `json:"RepoTags"`

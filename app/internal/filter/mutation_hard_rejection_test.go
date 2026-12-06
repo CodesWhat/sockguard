@@ -56,19 +56,25 @@ func TestDenyNamedVolumeDriverOptionsReason(t *testing.T) {
 		name    string
 		options []string
 		allowed []string
+		tmpfs   bool
 		denied  bool
 	}{
-		{"no options", nil, nil, false},
-		{"unrelated option", []string{"ro"}, nil, false},
-		{"bind outside the list", []string{"volume-opt=type=none", "volume-opt=o=bind", "volume-opt=device=/etc"}, []string{"/srv"}, true},
-		{"bind inside the list", []string{"volume-opt=type=none", "volume-opt=o=bind", "volume-opt=device=/srv/a"}, []string{"/srv/a"}, false},
-		{"option Podman cannot split is left to it", []string{"volume-opt=device"}, nil, false},
-		{"prefix without a separator counts", []string{"volume-optx=type=none", "volume-optx=o=bind", "volume-optx=device=/etc"}, nil, true},
-		{"non-host option", []string{"volume-opt=size=64m"}, nil, false},
+		{"no options", nil, nil, false, false},
+		{"unrelated option", []string{"ro"}, nil, false, false},
+		{"bind outside the list", []string{"volume-opt=type=none", "volume-opt=o=bind", "volume-opt=device=/etc"}, []string{"/srv"}, false, true},
+		{"bind inside the list", []string{"volume-opt=type=none", "volume-opt=o=bind", "volume-opt=device=/srv/a"}, []string{"/srv/a"}, false, false},
+		{"option Podman cannot split is left to it", []string{"volume-opt=device"}, nil, false, false},
+		{"prefix without a separator counts", []string{"volume-optx=type=none", "volume-optx=o=bind", "volume-optx=device=/etc"}, nil, false, true},
+		{"non-host option", []string{"volume-opt=size=64m"}, nil, false, false},
+		{"tmpfs enabling exec", []string{"volume-opt=type=tmpfs", "volume-opt=device=tmpfs", "volume-opt=o=exec,suid,dev"}, nil, false, true},
+		{"tmpfs with no o keeps kernel defaults", []string{"volume-opt=type=tmpfs", "volume-opt=device=tmpfs"}, nil, false, true},
+		{"tmpfs fully restricted", []string{"volume-opt=type=tmpfs", "volume-opt=device=tmpfs", "volume-opt=o=noexec,nosuid,nodev,size=64m"}, nil, false, false},
+		{"tmpfs privileged but opted in", []string{"volume-opt=type=tmpfs", "volume-opt=o=exec,suid,dev"}, nil, true, false},
+		{"tmpfs through the prefix spelling", []string{"volume-optx=type=tmpfs", "volume-optx=o=exec"}, nil, false, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := denyNamedVolumeDriverOptionsReason(tt.options, tt.allowed, "libpod container create")
+			got := denyNamedVolumeDriverOptionsReason(tt.options, tt.allowed, tt.tmpfs, "libpod container create", tmpfsOptionKeyLibpod)
 			if (got != "") != tt.denied {
 				t.Errorf("denyNamedVolumeDriverOptionsReason(%q) = %q, denied want %v", tt.options, got, tt.denied)
 			}

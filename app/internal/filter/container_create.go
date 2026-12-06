@@ -22,7 +22,6 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/imagefetch"
 	"github.com/codeswhat/sockguard/v3/app/internal/imagetrust"
 	"github.com/google/go-containerregistry/pkg/name"
-	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/sigstore/sigstore-go/pkg/verify"
 )
 
@@ -102,8 +101,20 @@ type ContainerCreateOptions struct {
 	AllowDeviceCgroupRules   bool
 	AllowedDeviceCgroupRules []string
 
-	RequireNoNewPrivileges     bool
-	RequireNonRootUser         bool
+	// AllowedGroupAdd lists the canonical numeric gids HostConfig.GroupAdd may
+	// carry; AllowedExtraHosts lists the host:address entries HostConfig.ExtraHosts
+	// may carry (host may be a glob, address matched exactly). Empty denies the
+	// field outright.
+	AllowedGroupAdd   []string
+	AllowedExtraHosts []string
+
+	RequireNoNewPrivileges bool
+	RequireNonRootUser     bool
+	// RequireNumericUser, under RequireNonRootUser, accepts only a numeric
+	// uid[:gid] User and denies a name: the engine resolves a name through the
+	// image's passwd file, which Sockguard can't read, so a non-root-looking
+	// name may still be UID 0. Default false keeps names accepted.
+	RequireNumericUser         bool
 	RequireReadonlyRootfs      bool
 	RequireDropAllCapabilities bool
 	AllowAllCapabilities       bool
@@ -276,10 +287,13 @@ type containerCreatePolicy struct {
 	allowDeviceRequests      bool
 	allowedDeviceRequests    []allowedDeviceRequestEntry
 	allowDeviceCgroupRules   bool
+	allowedGroupAdd          map[string]struct{}
+	allowedExtraHosts        []extraHostEntry
 	allowedDeviceCgroupRules []string
 
 	requireNoNewPrivileges            bool
 	requireNonRootUser                bool
+	requireNumericUser                bool
 	requireReadonlyRootfs             bool
 	requireDropAllCapabilities        bool
 	allowAllCapabilities              bool
@@ -373,12 +387,15 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 		allowMountSourceMutation:          opts.AllowMountSourceMutation,
 		allowAllDevices:                   opts.AllowAllDevices,
 		allowedDevices:                    allowedDevices,
+		allowedGroupAdd:                   canonicalGIDAllowlist(opts.AllowedGroupAdd),
+		allowedExtraHosts:                 extraHostAllowlist(opts.AllowedExtraHosts),
 		allowDeviceRequests:               opts.AllowDeviceRequests,
 		allowedDeviceRequests:             allowedDeviceRequests,
 		allowDeviceCgroupRules:            opts.AllowDeviceCgroupRules,
 		allowedDeviceCgroupRules:          allowedDeviceCgroupRules,
 		requireNoNewPrivileges:            opts.RequireNoNewPrivileges,
 		requireNonRootUser:                opts.RequireNonRootUser,
+		requireNumericUser:                opts.RequireNumericUser,
 		requireReadonlyRootfs:             opts.RequireReadonlyRootfs,
 		requireDropAllCapabilities:        opts.RequireDropAllCapabilities,
 		allowAllCapabilities:              opts.AllowAllCapabilities,
@@ -536,11 +553,11 @@ func verifyImageTrust(ctx context.Context, logger *slog.Logger, f imageTrustFiel
 	if f.fetcher != nil {
 		candidates, fetchErr = f.fetcher.FetchCandidates(ctx, logger, imageRef)
 	} else {
-		fetchErr = fmt.Errorf("image trust misconfigured: no signature fetcher")
+		fetchErr = imagetrust.ErrMissingSignatureFetcher
 	}
 	outcome := imagetrust.VerifyCandidatesWithMode(ctx, f.verifier, f.cfg, logger, imageRef, candidates, fetchErr)
 	if !outcome.Allowed {
-		return fmt.Sprintf("%s denied: image trust verification failed for %s: %s", subject, imageRef, clientSafeTrustFailure(fetchErr, outcome.FailureMsg)), ""
+		return fmt.Sprintf("%s denied: image trust verification failed for %s: %s", subject, imageRef, outcome.FailureMsg), ""
 	}
 	return "", outcome.VerifiedDigest
 }
@@ -562,18 +579,6 @@ func trustDialAllowlist(allowedRegistries, allowedImages []string) []string {
 		}
 	}
 	return hosts
-}
-
-// clientSafeTrustFailure keeps a registry's response body out of the deny
-// reason. An HTTP error from signature discovery carries the registry's own
-// error text, which for a client-named host is attacker-chosen or internal
-// content. The full error is logged by imagetrust.VerifyCandidatesWithMode.
-func clientSafeTrustFailure(fetchErr error, msg string) string {
-	var terr *transport.Error
-	if errors.As(fetchErr, &terr) {
-		return fmt.Sprintf("registry returned HTTP %d during signature discovery", terr.StatusCode)
-	}
-	return msg
 }
 
 // rewriteJSONImageField returns body with its (case-insensitive) "Image" field
@@ -697,6 +702,18 @@ func RejectDuplicateCaseVariantJSONKeys(body []byte) error {
 	return s.scanValue(0, false)
 }
 
+// RejectDuplicateCaseVariantJSONKeysStrict is RejectDuplicateCaseVariantJSONKeys
+// with the data-map exemption withdrawn: a data map's sibling keys are weighed
+// for repeats exactly as a struct level's are. The exemption exists for the
+// inspectors, whose engines all read a map's keys the same way whatever the
+// spelling; a body whose repeated keys sit only inside a data map forwards
+// fine. The rule matcher promises something stricter — it will not guess at
+// any body holding a repeated key — and weighs these bodies unread.
+func RejectDuplicateCaseVariantJSONKeysStrict(body []byte) error {
+	s := caseVariantKeyScanner{body: body, weighDataMaps: true}
+	return s.scanValue(0, false)
+}
+
 // RejectDuplicateCaseVariantJSONValue is RejectDuplicateCaseVariantJSONKeys
 // against a body that has already been decoded — same sibling fold-check, same
 // data-map exemption, without parsing the same bytes a second time.
@@ -774,6 +791,10 @@ type caseVariantKeyScanner struct {
 	// scanBodyKeys.
 	deferDivergent bool
 	divergent      error
+	// weighDataMaps withdraws the data-map sibling exemption: every object's
+	// keys are weighed for repeats, not only a struct level's. See
+	// RejectDuplicateCaseVariantJSONKeysStrict.
+	weighDataMaps bool
 }
 
 // scanBodyKeys is RejectDuplicateCaseVariantJSONKeys with its two refusals
@@ -880,7 +901,12 @@ func (s *caseVariantKeyScanner) scanObject(depth int, skip bool) error {
 		// Only a struct level classifies its children, so a field named like
 		// an exempt one INSIDE a data map does not inherit the exemption —
 		// see checkDuplicateCaseVariantKeys, whose childSkip this mirrors.
-		if err := s.scanValue(depth+1, !skip && s.keyIsCaseSensitiveDataMapField(key)); err != nil {
+		// weighDataMaps withdraws the exemption entirely.
+		childSkip := !skip && s.keyIsCaseSensitiveDataMapField(key)
+		if s.weighDataMaps {
+			childSkip = false
+		}
+		if err := s.scanValue(depth+1, childSkip); err != nil {
 			return err
 		}
 	}
@@ -1225,10 +1251,25 @@ func (w *decodedKeyWalk) check(v any, skipKeyCheck bool) error {
 		}
 		if !skipKeyCheck {
 			keys := make([]string, 0, len(t))
+			// A wide object is checked by hashing, not by comparing pairs:
+			// the sibling count is client-controlled, and the pairwise form
+			// is O(n^2). See caseVariantFoldFanoutLimit.
+			var folded map[string]string
+			if len(t) >= caseVariantFoldFanoutLimit {
+				folded = make(map[string]string, len(t))
+			}
 			for k := range t {
-				for _, prev := range keys {
-					if strings.EqualFold(prev, k) {
+				if folded != nil {
+					canonical := canonicalFoldKey(k)
+					if prev, duplicate := folded[canonical]; duplicate {
 						return duplicateCaseVariantKeysError(prev, k)
+					}
+					folded[canonical] = k
+				} else {
+					for _, prev := range keys {
+						if strings.EqualFold(prev, k) {
+							return duplicateCaseVariantKeysError(prev, k)
+						}
 					}
 				}
 				keys = append(keys, k)
@@ -1426,6 +1467,12 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 		return reason, nil
 	}
 
+	if createReq.Healthcheck != nil {
+		if reason := p.launch.healthcheckDenyReason(createReq.Healthcheck.Test, "container create", "Healthcheck"); reason != "" {
+			return reason, nil
+		}
+	}
+
 	if reason := p.allowedImages.denyReason(createReq.Image, "container create"); reason != "" {
 		return reason, nil
 	}
@@ -1474,10 +1521,20 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 		return "container create denied: custom cgroup parent is not allowed", nil
 	}
 	if len(createReq.HostConfig.GroupAdd) > 0 {
-		return "container create denied: supplemental group IDs are not allowed", nil
+		if len(p.allowedGroupAdd) == 0 {
+			return "container create denied: supplemental group IDs are not allowed", nil
+		}
+		if reason := denyListEntries("container create", "GroupAdd entry", createReq.HostConfig.GroupAdd, groupAddVerdict(p.allowedGroupAdd)); reason != "" {
+			return reason, nil
+		}
 	}
 	if len(createReq.HostConfig.ExtraHosts) > 0 {
-		return "container create denied: ExtraHosts is not allowed", nil
+		if len(p.allowedExtraHosts) == 0 {
+			return "container create denied: ExtraHosts is not allowed", nil
+		}
+		if reason := denyListEntries("container create", "ExtraHosts entry", createReq.HostConfig.ExtraHosts, extraHostVerdict(p.allowedExtraHosts)); reason != "" {
+			return reason, nil
+		}
 	}
 	if len(createReq.HostConfig.Links) > 0 {
 		return "container create denied: legacy container links (HostConfig.Links) are not allowed", nil
@@ -2148,7 +2205,10 @@ func (p containerCreatePolicy) denyBindSpecReason(bind string) string {
 		}
 		// Podman can turn options on a legacy named-volume record into
 		// local volume driver options when it creates the volume.
-		if reason := denyNamedVolumeDriverOptionsReason(options, p.allowedBindMounts, "container create"); reason != "" {
+		// Driver option values can hold ":" (an NFS device is ":/exports/data"),
+		// so this list splits on "," only.
+		driverOptions := strings.Split(parts[2], ",")
+		if reason := denyNamedVolumeDriverOptionsReason(driverOptions, p.allowedBindMounts, p.allowTmpfsPrivilegedOptions, "container create", tmpfsOptionKeyCompat); reason != "" {
 			return reason
 		}
 	}
@@ -2581,6 +2641,9 @@ func (p containerCreatePolicy) denyHardeningReason(req containerCreateRequest) s
 	if p.requireNonRootUser && !isNonRootUser(req.User) {
 		return "container create denied: non-root user is required (set Config.User to a non-zero UID or non-root username)"
 	}
+	if p.requireNonRootUser && p.requireNumericUser && !IsNumericUserSpec(req.User) {
+		return "container create denied: Config.User must be a numeric uid[:gid] when require_numeric_user is set"
+	}
 	if p.requireReadonlyRootfs && !req.HostConfig.ReadonlyRootfs {
 		return "container create denied: read-only root filesystem is required (set HostConfig.ReadonlyRootfs to true)"
 	}
@@ -2805,27 +2868,31 @@ func normalizeContainerCreateDevicePath(value string) (string, bool) {
 	return path.Clean(value), true
 }
 
-// hasNoNewPrivileges returns true when SecurityOpt contains an entry that
-// turns on Docker's no-new-privileges flag. Docker accepts both
-// "no-new-privileges" (treated as true) and "no-new-privileges:true".
+// hasNoNewPrivileges returns true when SecurityOpt turns on Docker's
+// no-new-privileges flag and nothing in the list turns it back off. Docker
+// accepts both "no-new-privileges" (treated as true) and
+// "no-new-privileges:true", and applies the entries in order, so a later
+// "no-new-privileges:false" overrides an earlier affirmative one. Every
+// no-new-privileges entry therefore has to be affirmative: an entry that is
+// false, malformed or otherwise not exactly true makes the effective value
+// unverifiable, and the request is treated as not requiring the flag.
 func hasNoNewPrivileges(securityOpt []string) bool {
+	affirmative := false
 	for _, raw := range securityOpt {
 		entry := strings.TrimSpace(raw)
 		if entry == "" {
 			continue
 		}
 		key, value, hasValue := splitSecurityOptKV(entry)
-		if !strings.EqualFold(key, "no-new-privileges") {
+		if !strings.EqualFold(strings.TrimSpace(key), "no-new-privileges") {
 			continue
 		}
-		if !hasValue {
-			return true
+		if hasValue && !strings.EqualFold(strings.TrimSpace(value), "true") {
+			return false
 		}
-		if strings.EqualFold(strings.TrimSpace(value), "true") {
-			return true
-		}
+		affirmative = true
 	}
-	return false
+	return affirmative
 }
 
 // isNonRootUser returns true when the Config.User value clearly references a
@@ -2849,6 +2916,28 @@ func isNonRootUser(user string) bool {
 		return false
 	}
 	return true
+}
+
+// IsNumericUserSpec reports whether user is a plain numeric uid or uid:gid,
+// each part ASCII digits that fit an unsigned 32-bit id. It is stricter than
+// the root check on purpose and does not trim: a padded " 1000", a signed
+// "+1000", a name, an empty part, or a third ":" field is something the engine
+// may resolve through the image's passwd or group file instead, so none of
+// them count as numeric.
+func IsNumericUserSpec(user string) bool {
+	uid, gid, hasGID := strings.Cut(user, ":")
+	if !isNumericID(uid) {
+		return false
+	}
+	return !hasGID || isNumericID(gid)
+}
+
+func isNumericID(id string) bool {
+	if id == "" || id[0] < '0' || id[0] > '9' {
+		return false
+	}
+	_, err := strconv.ParseUint(id, 10, 32)
+	return err == nil
 }
 
 // isNumericRootUID reports whether userPart is the numeric UID 0. It parses

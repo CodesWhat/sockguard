@@ -308,6 +308,18 @@ func TestContentGuard(t *testing.T) {
 	}
 }
 
+func TestSpanCarriesTheVerifiedCredentialID(t *testing.T) {
+	s := buildSpan(logging.RequestSummary{Method: "GET", NormalizedPath: "/containers/json", Status: 200, Profile: "ci", CredentialID: "team-a"})
+	attrs := attrMap(toKVs(s.Attrs))
+	if attrs["sockguard.profile"] != "ci" || attrs["sockguard.client_credential_id"] != "team-a" {
+		t.Errorf("attrs = %v, want profile ci and credential id team-a", attrs)
+	}
+	bare := attrMap(toKVs(buildSpan(logging.RequestSummary{Method: "GET", NormalizedPath: "/containers/json", Status: 200}).Attrs))
+	if _, ok := bare["sockguard.client_credential_id"]; ok {
+		t.Errorf("a request with no header credential carries the attribute: %v", bare)
+	}
+}
+
 func TestUnknownMethodIsBounded(t *testing.T) {
 	s := buildSpan(logging.RequestSummary{Method: "SECRETVERB", NormalizedPath: "/containers/json", Status: 200})
 	if !strings.HasPrefix(s.Name, "_OTHER ") || strings.Contains(s.Name, "SECRETVERB") {

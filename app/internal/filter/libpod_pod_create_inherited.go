@@ -41,7 +41,7 @@ func (p libpodPodCreatePolicy) denyInheritedFieldsReason(req libpodPodCreateRequ
 			return podCreateReason(reason)
 		}
 	}
-	if reason := p.denySecurityOptReason(req.SecurityOpt); reason != "" {
+	if reason := p.denySecurityOptReason(req.SecurityOpt, req.NoInfra); reason != "" {
 		return podCreateReason(reason)
 	}
 	if reason := p.container.denyIDMappingsReason(req.IDMappings); reason != "" {
@@ -110,7 +110,8 @@ func (p libpodPodCreatePolicy) denyInheritedVolumesReason(req libpodPodCreateReq
 // gate. Podman accepts "key=value" and the older "key:value" for these. An
 // entry for any other option (no-new-privileges, proc-opts, ...) is not a
 // confinement the container gates cover and passes.
-func (p libpodPodCreatePolicy) denySecurityOptReason(opts []string) string {
+func (p libpodPodCreatePolicy) denySecurityOptReason(opts []string, noInfra bool) string {
+	seccompSet, apparmorSet := false, false
 	for _, opt := range opts {
 		key, value, ok := splitSecurityOpt(opt)
 		if !ok {
@@ -118,10 +119,12 @@ func (p libpodPodCreatePolicy) denySecurityOptReason(opts []string) string {
 		}
 		switch key {
 		case "seccomp":
+			seccompSet = true
 			if reason := p.container.denySeccompReason(value); reason != "" {
 				return reason
 			}
 		case "apparmor":
+			apparmorSet = true
 			if reason := p.container.denyAppArmorReason(value); reason != "" {
 				return reason
 			}
@@ -138,6 +141,25 @@ func (p libpodPodCreatePolicy) denySecurityOptReason(opts []string) string {
 			if p.container.denyUnconfinedSystemPaths {
 				return "libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed"
 			}
+		}
+	}
+	// A pod that names no seccomp or AppArmor profile gives its infra
+	// container the daemon's default, which a container create evaluates as
+	// the "default" allowlist entry (denySeccompReason and denyAppArmorReason
+	// with an empty profile). The pod has to meet the same list, or an
+	// allowlist that excludes the default is bypassed by leaving the option
+	// out. A no_infra pod has no infra container to carry either profile.
+	if noInfra {
+		return ""
+	}
+	if !seccompSet {
+		if reason := p.container.denySeccompReason(""); reason != "" {
+			return reason
+		}
+	}
+	if !apparmorSet {
+		if reason := p.container.denyAppArmorReason(""); reason != "" {
+			return reason
 		}
 	}
 	return ""

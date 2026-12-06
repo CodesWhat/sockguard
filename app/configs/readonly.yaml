@@ -1,6 +1,7 @@
 # Sockguard — Read-Only Preset
 #
-# Allows GET access to all Docker API endpoints.
+# Allows GET access to all Docker API endpoints except the WebSocket attach
+# route, which carries input to the container.
 # Denies all write operations (POST, PUT, DELETE).
 # Suitable for: dashboards, monitoring tools, read-only Portainer.
 
@@ -24,6 +25,14 @@ rules:
   # Docker's /_ping supports HEAD — allow it explicitly
   - match: { method: HEAD, path: "/_ping" }
     action: allow
+
+  # The WebSocket attach route is a GET, but it is bidirectional: what the
+  # client sends becomes the container process's standard input. Docker
+  # accepts a slash-bearing container name here, so match across segments.
+  # Logs and inspect stay readable through the GET rule below.
+  - match: { method: GET, path: "/containers/**/attach/ws" }
+    action: deny
+    reason: "read-only mode — attach sends input to the container"
 
   # Allow all read operations
   - match: { method: GET, path: "/**" }

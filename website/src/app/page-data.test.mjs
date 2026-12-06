@@ -14,6 +14,7 @@ import {
 } from "./data/comparison-rows.ts";
 import { faqItems } from "./data/faq.ts";
 import { features } from "./data/features.ts";
+import { TERMINAL } from "./data/terminal.ts";
 
 test("website features live in extracted data modules", () => {
   assert.equal(features.length, 19);
@@ -49,7 +50,7 @@ test("website features live in extracted data modules", () => {
 });
 
 test("website comparison rows live in extracted data modules", () => {
-  assert.equal(comparisonRows.length, 23);
+  assert.equal(comparisonRows.length, 24);
 
   const requestBodyRow = comparisonRows.find((row) => row.feature === "Request body inspection");
   assert.ok(requestBodyRow);
@@ -100,7 +101,7 @@ test("website comparison rows live in extracted data modules", () => {
   assert.equal(comparisonRows.at(-1)?.feature, "Hot-reload + admin API");
 });
 
-test("v3.0.0 is a released milestone and the current stable version", () => {
+test("the previous stable releases remain in the roadmap", () => {
   const v245 = roadmap.find((milestone) => milestone.version === "v2.4.5");
   assert.equal(v245?.status, "released");
   assert.ok(v245.items.some((item) => item.includes("sign prefix")));
@@ -118,7 +119,7 @@ test("v3.0.0 is a released milestone and the current stable version", () => {
   assert.equal(v249?.status, "released");
   assert.ok(v249.items.some((item) => item.includes("manifest")));
   assert.ok(v249.items.some((item) => item.includes("volume rename")));
-  assert.equal(SITE_CONFIG.version, "3.0.0");
+  assert.equal(roadmap.find((milestone) => milestone.version === "v3.0.0")?.status, "released");
 });
 
 test("opt-in Sockguard capabilities are labelled opt-in", () => {
@@ -216,6 +217,22 @@ test("route pages and the compare matrix agree on Sockguard's column", () => {
   assert.equal(comparisonCell("Per-client policies", "sockguard"), "yes");
 });
 
+test("the YorvoGate page and matrix describe the same approval support", () => {
+  const feature = "Operator approval of held requests";
+  const row = comparisonRows.find((entry) => entry.feature === feature);
+  assert.ok(row);
+  assert.equal(comparisonCell(feature, "yorvogate"), "yes");
+  const source = readFileSync(
+    new URL("../lib/comparison-route-data/yorvogate.tsx", import.meta.url),
+    "utf8",
+  );
+  const cells = source
+    .split("\n")
+    .find((line) => line.startsWith(`${feature}|`))
+    ?.split("|");
+  assert.deepEqual(cells, [feature, row.yorvogate, row.sockguard, "tie"]);
+});
+
 test("the versions-checked line is the same on the site and in the README", () => {
   // WEB-6: the site said 2026-09-05 while README.md said 2026-10-02. The site
   // constant is the one date the compare pages show, so the README line must
@@ -302,11 +319,10 @@ test("each compare page names itself an alternative in its title, H1 and lead", 
 test("roadmap data is valid and matches expected milestones", () => {
   assert.ok(roadmap.length > 0, "roadmap must be non-empty");
 
-  // v3.0.0 is the latest stable release.
   const releasedMilestones = roadmap.filter((m) => m.status === "released");
   assert.ok(releasedMilestones.length > 0, "must have at least one released milestone");
   const latestReleased = releasedMilestones[releasedMilestones.length - 1];
-  assert.equal(latestReleased.version, "v3.0.0", "latest released milestone must be v3.0.0");
+  assert.equal(latestReleased.version, `v${SITE_CONFIG.version}`);
   assert.equal(latestReleased.status, "released");
 
   // Must retain the previous stable milestones.
@@ -365,6 +381,18 @@ test("CLI demo keeps release-specific provenance explicitly illustrative", () =>
     )[1],
     logTime: "<rfc3339>",
   });
+});
+
+test("recorded terminal preserves the audit capture's build metadata", () => {
+  assert.equal(TERMINAL.version, "2.4.2");
+  assert.equal(TERMINAL.commit, "f3a332f");
+  assert.equal(TERMINAL.date, "2026-11-01");
+
+  const audit = TERMINAL.scenes.find((scene) => scene.id === "audit");
+  const output = audit.events.filter((event) => event.k === "out").map((event) => event.s);
+  assert.ok(output.includes("  sockguard 2.4.2  (commit f3a332f, built 2026-11-01, go1.27.3)"));
+  const startup = output.find((line) => line.includes('"msg":"sockguard started"'));
+  assert.equal(JSON.parse(startup).version, TERMINAL.version);
 });
 
 test("faqItems data is valid", () => {

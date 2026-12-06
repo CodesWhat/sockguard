@@ -92,7 +92,7 @@ Use separate Sockguard instances for independent Docker hosts running different 
 
 ## Insecure and deprecated opt-ins
 
-Plaintext TCP remains an explicit risk acknowledgment. v2 also accepts the deprecated skip-verification flag; published v3.0.0-rc.6 rejects it and requires verified TLS instead.
+Plaintext TCP requires an explicit opt-in with `insecure_allow_plain_tcp`. For TLS connections, v2 accepts the deprecated skip-verification flag. v3.0.0 and later reject that flag and require verification of the daemon certificate.
 
 ### Plaintext TCP (no TLS)
 
@@ -119,7 +119,7 @@ upstream:
 
 `insecure_skip_tls_verify: true` skips verification of the daemon's server certificate. Traffic is still encrypted but the daemon's identity is not verified, so a man-in-the-middle can present any certificate. It is an endpoint-level field (a sibling of `tls`, `address`, and `insecure_allow_plain_tcp`), not a key inside the `tls` block.
 
-The field remains accepted with unchanged wire behavior throughout v2.x, with a startup deprecation warning. Published `v3.0.0-rc.6` rejects the key entirely, even when it is `false` or `null`. Replace it with the correct `tls.ca_file`, including for self-signed or private-CA daemon certificates.
+The field remains accepted with unchanged wire behavior throughout v2.x, with a startup deprecation warning. `v3.0.0` and later reject the key entirely, even when it is `false` or `null`. Replace it with the correct `tls.ca_file`, including for self-signed or private-CA daemon certificates.
 
 ## DOCKER_* environment drop-in
 
@@ -128,19 +128,19 @@ If you have a working `docker -H tcp://…` setup with the standard Docker clien
 | Environment variable | Effect |
 |---|---|
 | `DOCKER_HOST=tcp://host:port[/base/path]`, `host[:port][/base/path]`, or `unix:///path` | Routes to that TCP or Unix endpoint; portless TCP defaults to `2375`, and a TCP path is prepended to every Docker API request |
-| `DOCKER_TLS=<non-empty>` | v2: enables unverified TLS. Unreleased v3 source: rejected unless `DOCKER_TLS_VERIFY` is non-empty |
+| `DOCKER_TLS=<non-empty>` | v2: enables unverified TLS. v3.0.0 and later: rejected unless `DOCKER_TLS_VERIFY` is non-empty |
 | `DOCKER_TLS_VERIFY=<non-empty>` | Enables TLS verification and takes precedence over `DOCKER_TLS` |
 | `DOCKER_CERT_PATH=/path` | Locates `ca.pem`, `cert.pem`, and `key.pem` when TLS is enabled; does not enable TLS by itself |
 | `DOCKER_CONFIG=/path` | Supplies the certificate directory when `DOCKER_CERT_PATH` is empty; otherwise the Docker default is `~/.docker` |
 
 Precedence: `upstream.endpoints` (YAML) > `DOCKER_HOST` (env) > `upstream.socket` (YAML/default). A valid custom `unix://` value is used as a literal socket name; Sockguard does not URL-decode it into a different path. Absolute-path values such as `unix:///tmp/docker%2Fsock?one#two` preserve valid percent escapes and raw `?` or `#` bytes. Relative host-form values preserve raw `?` and `#` too, but follow Docker's URL host grammar, which rejects escapes such as `%2F`, `%3F`, and `%23` there. Only an absent `DOCKER_HOST` falls through to `upstream.socket`; a present empty, malformed, `http://`/`https://`, or unsupported transport value fails startup instead of silently selecting another daemon.
 
-A TCP URL path is an API prefix, matching the Docker CLI. For example, `DOCKER_HOST=tcp://gateway.internal:2375/docker` sends the client's `/v1.52/containers/json` request to `/docker/v1.52/containers/json`. The prefix follows the endpoint selected for that request, including failover, readiness and inspection requests, and the initial attach, exec, and mediated BuildKit upgrade. Percent-encoded separators and dot segments are kept as configured rather than cleaned or decoded while the prefix and client path are joined.
+A TCP URL path is an API prefix, matching the Docker CLI. For example, `DOCKER_HOST=tcp://gateway.internal:2375/docker` sends the client's `/v1.52/containers/json` request to `/docker/v1.52/containers/json`. The prefix follows the endpoint selected for that request, including failover, readiness and inspection requests, and the initial attach, exec, and mediated BuildKit upgrade. Percent-encoded separators and dot segments are kept as configured rather than cleaned or decoded while the prefix and client path are joined. A client request path containing a `..` segment, literal or percent-encoded, is refused with a 400 before any dial, because the policy matches the cleaned path while a gateway would resolve the same segment against the prefix and could route outside it.
 
 Sockguard follows the Docker CLI's presence semantics: an empty or unset TLS variable is disabled, while every non-empty value, including `0` and `false`, is enabled. `DOCKER_TLS_VERIFY` wins when both TLS variables are non-empty, so no YAML acknowledgment is needed for the env drop-in:
 
 - **`DOCKER_TLS_VERIFY` non-empty** → verified TLS using `ca.pem` from the Docker certificate directory. If both `cert.pem` and `key.pem` exist, sockguard also presents them for mutual TLS; if either is absent, it uses server-auth-only TLS.
-- **`DOCKER_TLS` non-empty + `DOCKER_TLS_VERIFY` empty or unset** → encrypted, but the daemon's server certificate is *not* verified. Docker still requires a readable, valid `ca.pem`; the optional client pair is resolved the same way. On v2 this mode logs a source-specific deprecation warning. Unreleased v3 source rejects this fallback before reading certificates. Set `DOCKER_TLS_VERIFY=1` before upgrading.
+- **`DOCKER_TLS` non-empty + `DOCKER_TLS_VERIFY` empty or unset** → encrypted, but the daemon's server certificate is *not* verified. Docker still requires a readable, valid `ca.pem`; the optional client pair is resolved the same way. On v2 this mode logs a source-specific deprecation warning. v3.0.0 and later reject this fallback before reading certificates. Set `DOCKER_TLS_VERIFY=1` before upgrading.
 - **Both TLS variables empty or unset** → plaintext TCP (equivalent to `insecure_allow_plain_tcp`), regardless of `DOCKER_CERT_PATH`. The acknowledgment is implicit because the Docker CLI also treats the certificate path as a locator rather than a TLS enablement signal.
 
 When TLS is enabled, the certificate directory is `DOCKER_CERT_PATH` when non-empty, otherwise `DOCKER_CONFIG` when non-empty, otherwise `~/.docker`. `ca.pem` is required and replaces the system root pool. `cert.pem` and `key.pem` are optional as a pair. This is the same lookup the Docker CLI applies, including when no explicit certificate path is set.

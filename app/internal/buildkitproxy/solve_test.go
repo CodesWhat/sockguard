@@ -897,6 +897,12 @@ func TestRegistryHostFromImageRef(t *testing.T) {
 		// as one found further in ("https://..." above) — idx >= 0 covers 0
 		// itself, not just idx > 0.
 		{"://example.com/foo", "example.com", true},
+		// Docker's domain rule also treats any uppercase first component as
+		// a registry, so these are not Docker Hub namespaces.
+		{"Registry/app", "registry", true},
+		{"Acme/app:1", "acme", true},
+		{"LOCALHOST/app", "localhost", true},
+		{"/app", "", false},
 	}
 	for _, tc := range cases {
 		host, ok := registryHostFromImageRef(tc.ref)
@@ -1014,6 +1020,57 @@ func TestSolveSyntaxBuildArg(t *testing.T) {
 				}
 			} else if d != nil {
 				t.Fatalf("unexpected denial: %+v", d)
+			}
+		})
+	}
+}
+
+// A BuildOp loads a second graph from a filesystem result inside the daemon.
+// Its sources and execs never pass the outer-graph checks, so it is refused
+// whether or not RUN instructions or remote contexts are enabled.
+func TestSolveDeniesNestedBuildEvenWhenRunAndRemoteAllowed(t *testing.T) {
+	nested := mustMarshal(t, &pb.Op{Op: &pb.Op_Build{Build: &pb.BuildOp{
+		Inputs: map[string]*pb.BuildInput{"buildkit.llb.definition": {Input: 0}},
+	}}})
+	for name, solve := range map[string]SolvePolicy{
+		"run allowed":                 {Allow: true, AllowRunInstructions: true},
+		"run and remote allowed":      {Allow: true, AllowRunInstructions: true, AllowRemoteContext: true},
+		"run restricted":              {Allow: true},
+		"run allowed remote disabled": {Allow: true, AllowRunInstructions: true, AllowRemoteContext: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := &control.SolveRequest{Ref: "build-1", Session: "session-1", Definition: &pb.Definition{Def: [][]byte{nested}}}
+			_, denial := evaluateSolveRequest(mustMarshal(t, req), Policy{Control: ControlPolicy{Solve: solve}})
+			if got := denyReason(denial); got != "buildkit_policy_denied" {
+				t.Fatalf("reason = %q, want buildkit_policy_denied", got)
+			}
+		})
+	}
+}
+
+// Docker's "moby" exporter hands its attributes to the image exporter, so a
+// push under that spelling is a registry write and takes the same allowlist.
+func TestSolveExportersHoldMobyPushToRegistryAllowlist(t *testing.T) {
+	policy := SolvePolicy{Allow: true, AllowedExporters: []string{"image", "moby"}, AllowedExporterRegistries: []string{"example.com"}}
+	for _, tc := range []struct {
+		name  string
+		kind  string
+		attrs map[string]string
+		want  string
+	}{
+		{"moby local tag, no push", "moby", map[string]string{"name": "foreign.example/app"}, ""},
+		{"moby push to allowed registry", "moby", map[string]string{"name": "example.com/app", "push": "true"}, ""},
+		{"moby push to foreign registry", "moby", map[string]string{"name": "foreign.example/app", "push": "true"}, "buildkit_policy_denied"},
+		{"moby push of a Docker Hub name", "moby", map[string]string{"name": "acme/app", "push": "1"}, "buildkit_policy_denied"},
+		{"moby push of an uppercase first component", "moby", map[string]string{"name": "Foreign/app", "push": "true"}, "buildkit_policy_denied"},
+		{"moby push without a name", "moby", map[string]string{"push": "true"}, "buildkit_policy_denied"},
+		{"moby unparseable push value", "moby", map[string]string{"name": "example.com/app", "push": "maybe"}, "buildkit_policy_denied"},
+		{"image push to foreign registry", "image", map[string]string{"name": "foreign.example/app", "push": "true"}, "buildkit_policy_denied"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &control.SolveRequest{Exporters: []*control.Exporter{{Type: tc.kind, Attrs: tc.attrs}}}
+			if got := denyReason(checkSolveExporters(req, policy)); got != tc.want {
+				t.Fatalf("reason = %q, want %q", got, tc.want)
 			}
 		})
 	}

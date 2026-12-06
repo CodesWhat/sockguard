@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,11 +23,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/admin"
+	"github.com/codeswhat/sockguard/v3/app/internal/approvals"
 	"github.com/codeswhat/sockguard/v3/app/internal/banner"
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproxy"
 	"github.com/codeswhat/sockguard/v3/app/internal/clientacl"
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/headercredential"
 	"github.com/codeswhat/sockguard/v3/app/internal/health"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/inbound"
@@ -49,6 +52,8 @@ import (
 const readHeaderTimeout = 5 * time.Second
 const idleTimeout = 120 * time.Second
 const maxHeaderBytes = 1 << 20
+
+const sharedAdminBodyReadTimeout = 30 * time.Second
 
 var serveCmd = &cobra.Command{
 	Use:   "serve",
@@ -208,15 +213,19 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 	warnIfProfileDisablesRedaction(cfg, logger)
 	warnIfQueryDenyRules(cfg, logger)
 	warnIfPingNotAllowed(cfg, logger)
+	warnIfApprovalsWithoutAudit(cfg, logger)
 	warnIfMainListenerPlaintext(cfg, logger)
+	warnIfHeaderCredentialsExpiring(cfg, logger, time.Now())
 	runtime, err := newServeRuntime(cfg, logger, deps)
 	if err != nil {
 		return fmt.Errorf("upstream: %w", err)
 	}
+	publishHeaderCredentialExpiry(cfg, runtime.metrics)
 	// Deferred so it runs after shutdownServers has drained the listeners
 	// (spans from in-flight requests are already enqueued by then) and on
 	// every early error return below.
 	defer runtime.closeOTLP(deps.shutdownGracePeriod)
+	defer runtime.closeApprovals()
 	if err := verifyUpstreamReachableForRuntime(cmd.Context(), deps, runtime, cfg, logger); err != nil {
 		return err
 	}
@@ -246,6 +255,11 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 	// gauge are populated as soon as the server starts taking traffic.
 	versioner := admin.NewPolicyVersioner()
 	initialVersion := versioner.Update(buildInitialPolicySnapshot(deps, cfg, rules, compatActive, bundleResult))
+	if cfg.Log.Audit.Enabled {
+		runtime.approvalAudit.bind(auditLogger, versioner)
+	} else {
+		runtime.approvalAudit.bind(nil, versioner)
+	}
 
 	runtime.metrics.SetPolicyVersion(initialVersion)
 	handler, chainTeardown, limiterStateActive := buildServeHandlerChainWithRuntime(serveHandlerBuild{
@@ -289,7 +303,7 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 	if err != nil {
 		return err
 	}
-	adminMember, err := bindAdminServer(cfg, logger, auditLogger, versioner, deps, board, runtime.otlp)
+	adminMember, err := bindAdminServer(cfg, logger, auditLogger, versioner, deps, board, runtime.otlp, withAdminApprovals(runtime.approvals, runtime.approvalAudit))
 	if err != nil {
 		closeMembersReverse(deps, members)
 		return err
@@ -408,6 +422,9 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 		logger.Warn("systemd STOPPING notification failed", "error", err)
 	}
 
+	// Wake every request blocked in an approval wait first, so graceful
+	// shutdown does not sit out the wait window on them.
+	runtime.closeApprovals()
 	shutdownServers(cmd.Context(), deps, cfg, members, adminMember, runtime.metrics, board, logger)
 	logger.Info("sockguard stopped")
 	return serveFailure
@@ -424,6 +441,7 @@ func bindAdminServer(
 	deps *serveDeps,
 	board *listenerStatusBoard,
 	exporter *otlp.Exporter,
+	adminOpts ...adminChainOption,
 ) (*listenerMember, error) {
 	if !cfg.Admin.Enabled || !cfg.Admin.Listen.Configured() {
 		return nil, nil
@@ -434,7 +452,7 @@ func bindAdminServer(
 	}
 	warnIfAdminListenerWideOpen(cfg, logger)
 	identity := inbound.Identity{Name: config.AdminListenerName, Role: inbound.RoleAdmin, Network: networkFor(cfg.Admin.Listen.ListenConfig)}
-	adminSwappable := reload.NewSwappableHandler(buildAdminHandlerChain(cfg, logger, auditLogger, versioner, exporter))
+	adminSwappable := reload.NewSwappableHandler(buildAdminHandlerChain(cfg, logger, auditLogger, versioner, exporter, adminOpts...))
 	server := newAdminHTTPServer(adminSwappable)
 	server.ConnContext = inbound.ConnContext(identity, server.ConnContext)
 	member := &listenerMember{
@@ -586,6 +604,32 @@ type serveHandlerBuild struct {
 	Versioner      *admin.PolicyVersioner
 	resolver       *upstream.Resolver
 	ClientProfiles map[string]filter.Policy
+	// ApprovalEpoch is the approval policy epoch the chain is built for. Zero
+	// means the registry's active epoch (startup, tests); a reload passes the
+	// epoch it reserved and activates it after the swap.
+	ApprovalEpoch uint64
+	// PolicyVersion is the policy generation the chain is built for. Zero
+	// means the versioner's current generation, which is the one startup has
+	// already published. A reload passes the generation it is about to
+	// publish, because it builds before it publishes.
+	PolicyVersion int64
+	// KeepHeaderCredentialAdmission keeps the credential gate after a reload
+	// removes the last assignment from an optional listener.
+	KeepHeaderCredentialAdmission bool
+}
+
+// approvalPolicyVersion is the generation an approval ask made by this chain is
+// stamped with.
+func (b serveHandlerBuild) approvalPolicyVersion() int64 {
+	if b.PolicyVersion != 0 {
+		return b.PolicyVersion
+	}
+	if b.Versioner != nil {
+		if snap := b.Versioner.Snapshot(); snap != nil {
+			return snap.Version
+		}
+	}
+	return 0
 }
 
 // buildServeHandlerChainWithRuntime is the production / reload entry point:
@@ -670,6 +714,26 @@ type serveRuntime struct {
 	// scoped like the metrics registry: otlp.* is reload-immutable, so every
 	// reloaded chain shares the one exporter.
 	otlp *otlp.Exporter
+	// execSessions is the opt-in registry of exec sessions this process
+	// admitted (nil unless exec_sessions.enabled). Process-scoped like the
+	// exporter: exec_sessions.* is reload-immutable, and the registry has to
+	// outlive the chain rebuilds a hot reload does, or every reload would
+	// orphan the sessions clients still hold.
+	execSessions *filter.ExecSessionRegistry
+	// approvals is the opt-in registry of requests held for operator approval
+	// (nil unless approvals.enabled). Process-scoped like execSessions:
+	// approvals.* is reload-immutable and a reload moves the registry to a new
+	// epoch rather than replacing it.
+	approvals *approvals.Registry
+	// approvalAudit carries the audit sink and policy versioner to the
+	// approval observer and the admin endpoints. It exists whenever the
+	// runtime does and stays empty until serve binds the sink.
+	approvalAudit *approvalAuditor
+	// credentialLimiter is the failed-attempt budget for client header
+	// credentials. Process-scoped like the registries above: the chain is
+	// rebuilt on reload, and a limiter that lived in it would hand a guessing
+	// client a fresh budget every time the config changed.
+	credentialLimiter *clientacl.CredentialFailureLimiter
 }
 
 func newServeRuntime(cfg *config.Config, logger *slog.Logger, deps *serveDeps) (*serveRuntime, error) {
@@ -677,6 +741,8 @@ func newServeRuntime(cfg *config.Config, logger *slog.Logger, deps *serveDeps) (
 	if cfg.Metrics.Enabled {
 		runtime.metrics = metrics.NewRegistry()
 	}
+	runtime.execSessions = newExecSessionRegistry(cfg)
+	runtime.credentialLimiter = clientacl.NewCredentialFailureLimiter(nil)
 	if cfg.OTLP.Enabled {
 		exporter, err := newOTLPExporter(cfg.OTLP)
 		if err != nil {
@@ -704,7 +770,31 @@ func newServeRuntime(cfg *config.Config, logger *slog.Logger, deps *serveDeps) (
 		timeout, _ := time.ParseDuration(cfg.Health.Readiness.Timeout)
 		runtime.readiness = health.NewReadinessMonitorWithRoundTripper(label, resolver, deps.now(), logger, timeout)
 	}
+	// Built last: it starts a janitor goroutine, which every earlier error
+	// return would otherwise have to stop.
+	runtime.approvalAudit = &approvalAuditor{}
+	runtime.approvals, err = newApprovalRegistry(cfg, logger, runtime.metrics, runtime.approvalAudit)
+	if err != nil {
+		runtime.closeOTLP(0)
+		return nil, fmt.Errorf("approvals: %w", err)
+	}
 	return runtime, nil
+}
+
+// newExecSessionRegistry builds the exec session registry from
+// exec_sessions.*, or returns nil when the feature is off. The TTL was
+// validated at config load; a value that no longer parses falls back to the
+// package default rather than disabling the control.
+func newExecSessionRegistry(cfg *config.Config) *filter.ExecSessionRegistry {
+	if !cfg.ExecSessions.Enabled {
+		return nil
+	}
+	ttl, _ := time.ParseDuration(cfg.ExecSessions.TTL)
+	return filter.NewExecSessionRegistry(filter.ExecSessionRegistryOptions{
+		TTL:            ttl,
+		MaxEntries:     cfg.ExecSessions.MaxEntries,
+		ResolveProfile: clientacl.RequestProfile,
+	})
 }
 
 // startResolver launches the resolver's background health/failover probe loop.
@@ -837,6 +927,9 @@ func attachRuntimeInspectors(cfg *config.Config, res *upstream.Resolver, policy 
 	// path above, even though both are checked against the SAME execPolicy
 	// (#148 design doc decision C3) — see ExecOptions.InspectStartLibpod.
 	policy.Exec.InspectStartLibpod = filter.NewLibpodExecInspectorWithRoundTripper(upstreamResolverFor(res, cfg))
+	// A node update replaces the whole label map, so the node policy reads
+	// the labels the node holds before judging the map that replaces them.
+	policy.Node.InspectNode = filter.NewDockerNodeInspectorWithRoundTripper(upstreamResolverFor(res, cfg))
 	// insecure_allow_body_blind_writes is a global, not-per-profile setting
 	// (validateBodyBlindWriteRulesForPolicy in rules.go says as much), so it
 	// is wired here rather than through RequestBodyConfig.ToFilterOptions —
@@ -863,14 +956,34 @@ func attachRuntimeInspectors(cfg *config.Config, res *upstream.Resolver, policy 
 }
 
 func newServeUpstreamHandler(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, runtime *serveRuntime) http.Handler {
+	hook := serveResponseHook{filter: serveResponseFilter(cfg), sessions: runtime.execSessions}
 	rp := proxy.NewWithTransport(upstreamResolverFor(res, cfg), logger, proxy.Options{
-		ModifyResponse: serveResponseFilter(cfg).ModifyResponse,
+		ModifyResponse: hook.ModifyResponse,
 	})
 	// Bound finite upstream requests with a total deadline when configured.
 	// Wrapping the proxy itself (rather than adding a chain layer) keeps the
 	// deadline off the hijack path: HijackHandler short-circuits before this
 	// handler runs.
-	return withUpstreamRequestTimeout(cfg, runtime, rp)
+	//
+	// WithFullDuplex sits innermost, directly around the proxy, so it only
+	// runs for requests every earlier layer admitted. Docker Engine 29.5+ writes
+	// build progress while it is still reading a streamed context.
+	return withUpstreamRequestTimeout(cfg, runtime, proxy.WithFullDuplex(rp))
+}
+
+// serveResponseHook is the proxy's response hook: the exec session recorder
+// ahead of the response filter. The recorder runs first so it reads the
+// daemon's exec-create body before any redaction. A nil sessions registry (the
+// default) makes the recorder a no-op, and it never fails a response.
+type serveResponseHook struct {
+	filter   *responsefilter.Filter
+	sessions *filter.ExecSessionRegistry
+}
+
+func (h serveResponseHook) ModifyResponse(resp *http.Response) error {
+	// The recorder never fails a response, so its error is dropped.
+	_ = h.sessions.ModifyResponse(resp)
+	return h.filter.ModifyResponse(resp)
 }
 
 func withUpstreamRequestTimeout(cfg *config.Config, runtime *serveRuntime, next http.Handler) http.Handler {
@@ -945,7 +1058,7 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 		namedServeHandlerLayer("withResourceLimitGuard", withResourceLimitGuard(cfg, resolver, logger, clientProfiles)),
 		namedServeHandlerLayer("withOwnership", withOwnership(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime), runtime.ownerNameLocks)),
 		namedServeHandlerLayer("withVisibility", withVisibility(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime))),
-		namedServeHandlerLayer("withFilter", withFilter(cfg, resolver, logger, rules, clientProfiles, runtimeUpstreamFlavor(runtime), runtimeCgroupV1Func(runtime), runtimeUpstreamCapabilities(runtime).ProbedDocker)),
+		namedServeHandlerLayer("withFilter", withFilterRuntime(cfg, resolver, logger, rules, clientProfiles, runtimeUpstreamFlavor(runtime), runtimeCgroupV1Func(runtime), runtimeUpstreamCapabilities(runtime).ProbedDocker, runtime.execSessions, approvalFilterOptions(cfg, runtime, runtimeUpstreamFlavor(runtime), b.ApprovalEpoch, b.approvalPolicyVersion()))),
 		// withFormBodyGuard is appended right AFTER withFilter so it executes
 		// immediately BEFORE it. Every layer above reads request parameters
 		// from the URL query, and both engines also read them from a form
@@ -975,11 +1088,11 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	// them, otherwise the same path resolves on both listeners and operators
 	// lose the isolation they explicitly opted in to.
 	if cfg.Admin.Enabled && !cfg.Admin.Listen.Configured() {
-		layers = append(layers, namedServeHandlerLayer("withPolicyDiffEndpoint", mountOnGate(cfg, withPolicyDiffEndpoint(cfg, logger, versioner))))
+		layers = append(layers, namedServeHandlerLayer("withPolicyDiffEndpoint", mountOnGate(cfg, withPolicyDiffEndpoint(cfg, logger, versioner, sharedAdminBodyReadTimeout))))
 		if versioner != nil {
 			layers = append(layers, namedServeHandlerLayer("withPolicyVersionEndpoint", mountOnGate(cfg, withPolicyVersionEndpoint(cfg, logger, versioner))))
 		}
-		layers = append(layers, namedServeHandlerLayer("withAdminEndpoint", mountOnGate(cfg, withAdminEndpoint(cfg, logger))))
+		layers = append(layers, namedServeHandlerLayer("withAdminEndpoint", mountOnGate(cfg, withAdminEndpoint(cfg, logger, sharedAdminBodyReadTimeout))))
 	}
 
 	// Rate limiting and concurrency caps sit after client identity is resolved
@@ -988,6 +1101,17 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	// happen at line rate. The teardown closure halts the sampler + Limiter
 	// eviction goroutines bound to this chain — callers must invoke it when
 	// the chain is replaced (hot reload) or torn down at shutdown.
+	//
+	// Container-label ACL resolution is the one client-ACL step that reaches
+	// the Docker daemon (an IP-to-container lookup, then a live revalidation).
+	// It is appended here, ahead of withRateLimit, so it executes after it: a
+	// client that has spent its quota or its concurrency cap is refused before
+	// it can cause another daemon call. The cheap, process-local half of client
+	// ACL (CIDR admission and profile selection) still runs first, below, so
+	// the limiter keys on the resolved profile.
+	if cfg.Clients.ContainerLabels.Enabled {
+		layers = append(layers, namedServeHandlerLayer("withClientLabelACL", withClientACLStage(cfg, resolver, logger, clientacl.StageLabels)))
+	}
 	teardown := func() {}
 	limiterStateActive := false
 	if rlMiddleware, stop, hasLimiterState := buildRateLimitMiddleware(cfg, logger, runtime); rlMiddleware != nil {
@@ -1005,13 +1129,32 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	if runtime.metrics != nil {
 		layers = append(layers, namedServeHandlerLayer("withMetricsEndpoint", withMetricsEndpoint(cfg, runtime.metrics)))
 	}
+	// The local endpoints above are answered before the label layer that now
+	// sits behind the rate limiter, so a label allowlist would stop applying to
+	// them. Re-apply the label stage in front of exactly those paths, keeping
+	// the base behavior (no rate limiting on them, label ACL still enforced).
+	if cfg.Clients.ContainerLabels.Enabled {
+		var localPaths []string
+		if cfg.Health.Enabled {
+			localPaths = append(localPaths, cfg.Health.Path)
+		}
+		if runtime.readiness != nil {
+			localPaths = append(localPaths, cfg.Health.Readiness.Path)
+		}
+		if runtime.metrics != nil {
+			localPaths = append(localPaths, cfg.Metrics.Path)
+		}
+		if len(localPaths) > 0 {
+			layers = append(layers, namedServeHandlerLayer("withLocalEndpointLabelACL", onlyForGETPaths(localPaths, withClientACLStage(cfg, resolver, logger, clientacl.StageLabels))))
+		}
+	}
 	// withListenerAdmission is appended BEFORE withClientACL so it executes
 	// AFTER it: append order is reversed at composition time (see
 	// buildServeHandlerChainWithRuntime), and admission needs
 	// clientacl.RequestProfile to already be resolved.
 	layers = append(layers, namedServeHandlerLayer("withListenerAdmission", withListenerAdmission(cfg)))
 	layers = append(layers,
-		namedServeHandlerLayer("withClientACL", withClientACL(cfg, resolver, logger)),
+		namedServeHandlerLayer("withClientACL", withClientACLIdentity(cfg, resolver, logger, runtime, b.KeepHeaderCredentialAdmission)),
 		namedServeHandlerLayer("withUpstreamAffinity", withUpstreamAffinity(resolver)),
 	)
 	// withRequestTargetGuard executes before endpoint selection and client ACL
@@ -1046,6 +1189,10 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	if cfg.Log.AccessLog {
 		layers = append(layers, namedServeHandlerLayer("withAccessLog", withAccessLog(logger)))
 	}
+	// The carrier layer is appended last, so it is the outermost layer and
+	// runs before the access log, audit log, OTLP and every layer that can
+	// deny. It strips the client credential header unconditionally.
+	layers = append(layers, namedServeHandlerLayer("withCredentialCarrier", headercredential.Middleware()))
 	return layers, teardown, limiterStateActive
 }
 
@@ -1169,6 +1316,14 @@ func effectiveShutdownGracePeriod(cfg *config.Config) time.Duration {
 	return d
 }
 
+// reasonCodeBuildkitTunnelUnmediated marks a POST /session or POST /grpc that
+// reached the tunnel dispatch point with neither request_body.buildkit
+// mediation for its policy nor the global opaque-tunnel acknowledgment.
+const (
+	reasonCodeBuildkitTunnelUnmediated = "buildkit_tunnel_unmediated"
+	buildkitTunnelUnmediatedReason     = "BuildKit session/gRPC tunnels need request_body.buildkit mediation or insecure_accept_opaque_buildkit_tunnels"
+)
+
 // withBuildkitMediator intercepts POST /session and POST /grpc once
 // request_body.buildkit is configured for the request's effective policy
 // (global, or the client profile clientacl resolved), handing them to
@@ -1180,11 +1335,14 @@ func effectiveShutdownGracePeriod(cfg *config.Config) time.Duration {
 // bidirectional-copy point for attach/exec, downstream of filter's own
 // admission of those paths.
 //
-// When the resolved policy is NOT configured (the legacy
-// insecure_accept_opaque_buildkit_tunnels path, or a request that reached
-// here without either flag somehow — filter's admission gate makes that
-// combination unreachable in practice), this layer is a no-op and the
-// request falls through to next unchanged, exactly like Phase 1.
+// When the resolved policy is NOT configured, only the legacy
+// insecure_accept_opaque_buildkit_tunnels acknowledgment lets the request
+// through to next unchanged, exactly like Phase 1. Without it the request is
+// refused here. Startup validation only counts statically allowed tunnel
+// routes, and a warn or audit profile forwards a request its rules denied, so
+// a tunnel can reach this layer with neither a mediation policy nor the
+// global opt-in; the gate has to hold at the dispatch point in every rollout
+// mode.
 func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, flavor upstreamflavor.Flavor) func(http.Handler) http.Handler {
 	warnIfOpaqueBuildkitTunnelDeprecated(cfg, logger)
 	defaultPolicy := cfg.RequestBody.Buildkit.ToPolicy(cfg.RequestBody.Build)
@@ -1206,6 +1364,8 @@ func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *sl
 		profilePolicies[profile.Name] = policy
 	}
 	mediator := buildkitproxy.NewMediator(res, logger)
+	//nolint:staticcheck // SA1019: this is the deprecated acknowledgment's own enforcement point
+	opaqueTunnelsAcknowledged := cfg.InsecureAcceptOpaqueBuildkitTunnels
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1223,6 +1383,11 @@ func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *sl
 				}
 			}
 			if !policy.Configured() {
+				if !opaqueTunnelsAcknowledged {
+					logging.SetDeniedWithCode(w, r, reasonCodeBuildkitTunnelUnmediated, buildkitTunnelUnmediatedReason, filter.NormalizePath)
+					_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: "request denied by sockguard policy"})
+					return
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -1299,10 +1464,26 @@ func withVisibility(cfg *config.Config, res *upstream.Resolver, logger *slog.Log
 }
 
 func withFilter(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, rules []*filter.CompiledRule, clientProfiles map[string]filter.Policy, flavor upstreamflavor.Flavor, upstreamCgroupV1 func() bool, probedDocker bool) func(http.Handler) http.Handler {
+	return withFilterExecSessions(cfg, res, logger, rules, clientProfiles, flavor, upstreamCgroupV1, probedDocker, nil)
+}
+
+// withFilterExecSessions is withFilter plus the process-scoped exec session
+// registry (nil leaves exec start and resize as they were).
+func withFilterExecSessions(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, rules []*filter.CompiledRule, clientProfiles map[string]filter.Policy, flavor upstreamflavor.Flavor, upstreamCgroupV1 func() bool, probedDocker bool, execSessions *filter.ExecSessionRegistry) func(http.Handler) http.Handler {
+	return withFilterRuntime(cfg, res, logger, rules, clientProfiles, flavor, upstreamCgroupV1, probedDocker, execSessions, nil)
+}
+
+// withFilterRuntime is withFilterExecSessions plus the chain's operator
+// approval options (nil leaves hold rules as the plain denies they compile
+// to).
+func withFilterRuntime(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, rules []*filter.CompiledRule, clientProfiles map[string]filter.Policy, flavor upstreamflavor.Flavor, upstreamCgroupV1 func() bool, probedDocker bool, execSessions *filter.ExecSessionRegistry, approvalOpts *filter.ApprovalOptions) func(http.Handler) http.Handler {
 	warnIfBodyBlindWritesEnabled(cfg, logger)
 	warnIfReadExfiltrationEnabled(cfg, rules, clientProfiles, logger)
 	opts := serveFilterOptions(cfg, res, clientProfiles)
+	opts.ExecSessions = execSessions
+	opts.Approvals = approvalOpts
 	opts.Build.PodmanUpstream = flavor == upstreamflavor.Podman
+	opts.ImagePull.PodmanUpstream = flavor == upstreamflavor.Podman
 	opts.ImagePush.PodmanUpstream = flavor == upstreamflavor.Podman
 	opts.ContainerCreate.UpstreamCgroupV1Func = upstreamCgroupV1
 	opts.ContainerCreate.PodmanUpstream = flavor == upstreamflavor.Podman
@@ -1310,6 +1491,7 @@ func withFilter(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger,
 	profiles := make(map[string]filter.Policy, len(opts.Profiles))
 	for name, profile := range opts.Profiles {
 		profile.Build.PodmanUpstream = flavor == upstreamflavor.Podman
+		profile.ImagePull.PodmanUpstream = flavor == upstreamflavor.Podman
 		profile.ImagePush.PodmanUpstream = flavor == upstreamflavor.Podman
 		profile.ContainerCreate.UpstreamCgroupV1Func = upstreamCgroupV1
 		profile.ContainerCreate.PodmanUpstream = flavor == upstreamflavor.Podman
@@ -1560,8 +1742,38 @@ func withMetrics(registry *metrics.Registry) func(http.Handler) http.Handler {
 }
 
 func withClientACL(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger) func(http.Handler) http.Handler {
-	warnIfLabelACLEnabled(cfg, logger)
-	return clientacl.MiddlewareWithRoundTripper(upstreamResolverFor(res, cfg), logger, serveClientACLOptions(cfg))
+	return withClientACLStage(cfg, res, logger, clientacl.StageAll)
+}
+
+// withClientACLStage builds the client ACL middleware for one stage. The serve
+// chain splits it into an identity layer (CIDR admission, profile selection)
+// and a label layer placed behind the rate limiter; StageAll keeps the
+// single-layer behavior for callers that compose their own chain.
+func withClientACLStage(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, stage clientacl.Stage) func(http.Handler) http.Handler {
+	if stage != clientacl.StageIdentity {
+		warnIfLabelACLEnabled(cfg, logger)
+	}
+	opts := serveClientACLOptions(cfg)
+	opts.Stage = stage
+	return clientacl.MiddlewareWithRoundTripper(upstreamResolverFor(res, cfg), logger, opts)
+}
+
+// withClientACLIdentity is the identity half of client ACL for the serve chain.
+// It differs from withClientACLStage(StageIdentity) only in taking the
+// process-scoped pieces from the runtime: the header credential failure limiter,
+// so its budget outlives a reload, and the metrics registry that counts
+// authentications.
+func withClientACLIdentity(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, runtime *serveRuntime, keepHeaderCredentialAdmission bool) func(http.Handler) http.Handler {
+	opts := serveClientACLOptions(cfg)
+	opts.Stage = clientacl.StageIdentity
+	opts.HeaderCredentials.RejectWhenEmpty = keepHeaderCredentialAdmission
+	if runtime != nil {
+		opts.HeaderCredentials.Limiter = runtime.credentialLimiter
+		if registry := runtime.metrics; registry != nil {
+			opts.HeaderCredentials.OnAuthenticated = registry.ObserveClientCredentialAuthentication
+		}
+	}
+	return clientacl.MiddlewareWithRoundTripper(upstreamResolverFor(res, cfg), logger, opts)
 }
 
 // A version-prefixed rule pattern (e.g. "/v1.45/...") used to only draw a
@@ -1658,10 +1870,11 @@ func mountOnGate(cfg *config.Config, mw func(http.Handler) http.Handler) func(ht
 	}
 }
 
-func withAdminEndpoint(cfg *config.Config, logger *slog.Logger) func(http.Handler) http.Handler {
+func withAdminEndpoint(cfg *config.Config, logger *slog.Logger, bodyReadTimeout time.Duration) func(http.Handler) http.Handler {
 	return admin.NewValidateInterceptor(admin.Options{
 		Path:            cfg.Admin.Path,
 		MaxRequestBytes: cfg.Admin.MaxRequestBytes,
+		BodyReadTimeout: bodyReadTimeout,
 		Validate:        buildAdminValidator(logger),
 		Logger:          logger,
 	})
@@ -1821,7 +2034,10 @@ func policyConfigHash(cfg *config.Config) string {
 	if cfg == nil {
 		return ""
 	}
-	raw, err := json.Marshal(cfg)
+	// The digest is published through the admin version endpoint, so it is
+	// taken over the admin projection: with a secret value in the hash, anyone
+	// who could read it could check a guess for that value offline.
+	raw, err := json.Marshal(config.AdminProjection(cfg))
 	if err != nil {
 		return ""
 	}
@@ -2082,7 +2298,8 @@ func serveClientACLOptions(cfg *config.Config) clientacl.Options {
 			),
 			UnixPeers: clientUnixPeerProfiles(cfg.Clients.UnixPeerProfiles),
 		},
-		ProfileModes: clientProfileModes(cfg.Clients.Profiles),
+		ProfileModes:      clientProfileModes(cfg.Clients.Profiles),
+		HeaderCredentials: clientHeaderCredentialOptions(cfg),
 	}
 }
 
@@ -2168,7 +2385,11 @@ func clientVisibilityProfiles(values []config.ClientProfileConfig) map[string]vi
 // distinct trust boundary whose access control is the bind target plus
 // admin.listen.tls, not the per-profile policy that gates Docker-API
 // traffic on the main listener.
-func buildAdminHandlerChain(cfg *config.Config, logger *slog.Logger, auditLogger *logging.AuditLogger, versioner *admin.PolicyVersioner, exporter *otlp.Exporter) http.Handler {
+func buildAdminHandlerChain(cfg *config.Config, logger *slog.Logger, auditLogger *logging.AuditLogger, versioner *admin.PolicyVersioner, exporter *otlp.Exporter, adminOpts ...adminChainOption) http.Handler {
+	var extras adminChainExtras
+	for _, opt := range adminOpts {
+		opt(&extras)
+	}
 	terminal := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Any request on the dedicated admin listener that did not match an
 		// admin path lands here. We surface it as a 404 with the same
@@ -2179,8 +2400,17 @@ func buildAdminHandlerChain(cfg *config.Config, logger *slog.Logger, auditLogger
 	})
 
 	var h http.Handler = terminal
-	h = withPolicyDiffEndpoint(cfg, logger, versioner)(h)
-	h = withAdminEndpoint(cfg, logger)(h)
+	h = withPolicyDiffEndpoint(cfg, logger, versioner, 0)(h)
+	h = withAdminEndpoint(cfg, logger, 0)(h)
+	if extras.approvals != nil {
+		// Only the dedicated admin chain mounts these routes. The registry is
+		// process-scoped, so a rebuilt chain keeps the same asks.
+		h = admin.NewApprovalsInterceptor(admin.ApprovalsOptions{
+			Registry: extras.approvals,
+			Audit:    extras.approvalAudit,
+			Logger:   logger,
+		})(h)
+	}
 	if versioner != nil {
 		h = withPolicyVersionEndpoint(cfg, logger, versioner)(h)
 	}
@@ -2212,6 +2442,9 @@ func buildAdminHandlerChain(cfg *config.Config, logger *slog.Logger, auditLogger
 	if cfg.Log.AccessLog {
 		h = withAccessLog(logger)(h)
 	}
+	// Outermost: strip the client credential header before the access log or
+	// any other layer on the admin chain can see it.
+	h = headercredential.Middleware()(h)
 	return h
 }
 
@@ -2226,8 +2459,17 @@ func adminRouteClassifier(cfg *config.Config) func(*http.Request) string {
 			routes = append(routes, path.Clean(p))
 		}
 	}
+	approvalsOn := cfg.Approvals.Enabled
+	if approvalsOn {
+		routes = append(routes, config.ApprovalsAdminRoot)
+	}
 	return func(r *http.Request) string {
 		cleaned := path.Clean(r.URL.Path)
+		// The approval id route is one label, so span names and metrics stay
+		// low-cardinality however many asks exist.
+		if approvalsOn && strings.HasPrefix(cleaned, config.ApprovalsAdminRoot+"/") {
+			return config.ApprovalsAdminRoot + "/{id}"
+		}
 		for _, route := range routes {
 			if cleaned == route {
 				return route
@@ -2403,6 +2645,22 @@ func pathInterceptor(path string, target, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// onlyForGETPaths applies mw to GET requests whose path is in paths and passes
+// every other request straight through, matching how pathInterceptor selects
+// the local endpoints it answers.
+func onlyForGETPaths(paths []string, mw func(http.Handler) http.Handler) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		guarded := mw(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && slices.Contains(paths, r.URL.Path) {
+				guarded.ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // listenerAddr returns a human-readable address for logging.

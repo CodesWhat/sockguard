@@ -174,3 +174,32 @@ func NormalizePodmanRoutePath(p string) string {
 	}
 	return normalized
 }
+
+// PinIdentifier rewrites a request path so the segment that selects a resource
+// carries id instead of the mutable name the client sent. prefix is the
+// normalized route prefix that precedes the identifier ("/containers/") and
+// identifier is the name extracted from the normalized path. Anything after the
+// identifier (the action suffix) is kept. A leading API version prefix is kept
+// too.
+//
+// The result is built from the canonical path, so a request that reached policy
+// through dot segments or doubled slashes is forwarded in the form that was
+// authorized. ok is false when the path does not have the expected shape, which
+// callers treat as a refusal.
+func PinIdentifier(p, prefix, identifier, id string) (string, bool) {
+	if identifier == "" || id == "" || prefix == "" {
+		return "", false
+	}
+	canonical := CanonicalizePath(p)
+	norm := StripVersionPrefix(canonical)
+	version := canonical[:len(canonical)-len(norm)]
+	rest, found := strings.CutPrefix(norm, prefix)
+	if !found {
+		return "", false
+	}
+	tail, found := strings.CutPrefix(rest, identifier)
+	if !found || (tail != "" && tail[0] != '/') {
+		return "", false
+	}
+	return version + prefix + id + tail, true
+}

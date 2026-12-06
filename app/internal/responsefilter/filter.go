@@ -224,7 +224,8 @@ func (f *Filter) ModifyResponse(resp *http.Response) error {
 		return f.modifyContainerList(resp)
 	case normPath == "/networks":
 		return f.modifyNetworkList(resp)
-	case isNetworkInspectPath(normPath):
+	case method == http.MethodGet && isNetworkInspectPath(normPath),
+		method == http.MethodPost && normPath == "/networks/create":
 		return f.modifyNetworkInspect(resp)
 	case normPath == "/volumes":
 		return f.modifyVolumeList(resp)
@@ -299,6 +300,18 @@ func (f *Filter) modifyContainerInspect(resp *http.Response) error {
 	}
 	if f.opts.RedactSensitiveData {
 		if err := redactNestedValueIfPresent(payload, "Config", "Secrets", []any{}); err != nil {
+			return rejectResponse(err)
+		}
+		if err := redactOptionMap(payload, "HostConfig", "LogConfig", "Config"); err != nil {
+			return rejectResponse(err)
+		}
+	}
+	if f.redactsVolumes() {
+		hostConfig, _, err := nestedMapValue(payload, "HostConfig")
+		if err != nil {
+			return rejectResponse(err)
+		}
+		if err := redactMountDriverOptions(hostConfig); err != nil {
 			return rejectResponse(err)
 		}
 	}
@@ -378,6 +391,9 @@ func (f *Filter) modifyImageInspect(resp *http.Response) error {
 				return rejectResponse(err)
 			}
 		}
+		if err := redactLegacyBuildCommand(payload); err != nil {
+			return rejectResponse(err)
+		}
 	}
 	if f.opts.RedactMountPaths {
 		if err := redactGraphDriverData(payload); err != nil {
@@ -386,6 +402,42 @@ func (f *Filter) modifyImageInspect(resp *http.Response) error {
 	}
 
 	return writeResponseBody(resp, payload)
+}
+
+// redactLegacyBuildCommand classifies ContainerConfig.Cmd the way image history
+// classifies CreatedBy. The classic builder records the build step that
+// produced the image in that deprecated field, so an image whose last step was
+// an ENV or ARG carries its values there even with both Env arrays emptied.
+// The command is joined with spaces, matching how history shows it. When the
+// classification changes it, the whole command becomes one redacted element;
+// a command that is not a value-bearing build step is left alone. Config.Cmd
+// is the image's runtime command, a separate field, and is untouched.
+func redactLegacyBuildCommand(payload map[string]any) error {
+	containerConfig, found, err := nestedMapValue(payload, "ContainerConfig")
+	if err != nil || !found {
+		return err
+	}
+	value, present := containerConfig["Cmd"]
+	if !present || value == nil {
+		return nil
+	}
+	elements, ok := value.([]any)
+	if !ok {
+		return fmt.Errorf("ContainerConfig.Cmd has unexpected type %T", value)
+	}
+	parts := make([]string, len(elements))
+	for i, element := range elements {
+		part, ok := element.(string)
+		if !ok {
+			return fmt.Errorf("ContainerConfig.Cmd entry has unexpected type %T", element)
+		}
+		parts[i] = part
+	}
+	joined := strings.Join(parts, " ")
+	if redacted := redactHistoryCreatedBy(joined); redacted != joined {
+		containerConfig["Cmd"] = []any{redacted}
+	}
+	return nil
 }
 
 // modifyImageHistory rewrites GET /images/{name}/history (and the libpod
@@ -426,9 +478,7 @@ func isCreatedByKey(key string) bool {
 func redactHistoryCreatedBy(createdBy string) string {
 	s := strings.TrimSpace(createdBy)
 	body := strings.TrimSpace(strings.TrimSuffix(s, "# buildkit"))
-	if rest, ok := strings.CutPrefix(body, "/bin/sh -c #(nop)"); ok {
-		body = strings.TrimSpace(rest)
-	}
+	body = stripClassicMetadataShell(body)
 	for _, keyword := range [...]string{"ENV", "ARG"} {
 		if len(body) > len(keyword) && strings.EqualFold(body[:len(keyword)], keyword) {
 			switch body[len(keyword)] {
@@ -452,6 +502,30 @@ func redactHistoryCreatedBy(createdBy string) string {
 		return createdBy
 	}
 	return "<redacted>"
+}
+
+// classicMetadataMarker is the comment the classic builder puts after the
+// shell invocation of a metadata-only layer ("#(nop) ENV K=v"). The shell is
+// whatever the image's SHELL instruction set, or cmd /S /C on Windows, so the
+// marker is matched on its own rather than behind a fixed "/bin/sh -c".
+const classicMetadataMarker = "#(nop)"
+
+// stripClassicMetadataShell returns the instruction after the classic
+// builder's shell prefix and "#(nop)" marker, or body unchanged when there is
+// no such marker. The marker must start a token, so "echo#(nop)" is not one.
+func stripClassicMetadataShell(body string) string {
+	for offset := 0; offset < len(body); {
+		index := strings.Index(body[offset:], classicMetadataMarker)
+		if index < 0 {
+			return body
+		}
+		index += offset
+		if index == 0 || body[index-1] == ' ' || body[index-1] == '\t' || body[index-1] == '\n' {
+			return strings.TrimSpace(body[index+len(classicMetadataMarker):])
+		}
+		offset = index + len(classicMetadataMarker)
+	}
+	return body
 }
 
 func (f *Filter) modifyContainerList(resp *http.Response) error {
@@ -568,23 +642,29 @@ func (f *Filter) redactVolume(volume map[string]any) error {
 	if f.opts.RedactMountPaths {
 		redactStringField(volume, "Mountpoint")
 	}
-	return redactVolumeDriverOptions(volume)
+	if f.opts.RedactSensitiveData {
+		// A cluster volume names the secrets its storage plugin is given. They
+		// are the same references redact_sensitive_data removes from services
+		// and tasks; the secret material itself needs a separate endpoint.
+		spec, found, err := nestedMapValue(volume, "ClusterVolume", "Spec")
+		if err != nil {
+			return err
+		}
+		if found {
+			if err := redactReferenceObjects(spec, "Secrets", "Key", "Secret"); err != nil {
+				return err
+			}
+		}
+	}
+	return redactOptionMap(volume, "Options")
 }
 
-// redactVolumeDriverOptions blanks the values of a volume's driver Options
-// map and keeps the keys. The local driver's options carry host paths
-// (device) and, for CIFS and NFS volumes, credentials (o). Clients decode the
-// map as map[string]string, so the string placeholder decodes cleanly and the
-// UI still shows which options are set. A missing or null Options is left
-// alone; any other shape is rejected so an unexpected body fails closed.
-func redactVolumeDriverOptions(volume map[string]any) error {
-	value, ok := volume["Options"]
-	if !ok || value == nil {
-		return nil
-	}
-	options, ok := value.(map[string]any)
-	if !ok {
-		return fmt.Errorf("volume Options has unexpected type %T", value)
+// redactOptionMap masks every value while keeping the option keys and a
+// string value type. A missing or null object is preserved.
+func redactOptionMap(payload map[string]any, path ...string) error {
+	options, found, err := nestedMapValue(payload, path...)
+	if err != nil || !found {
+		return err
 	}
 	for key := range options {
 		options[key] = redactedValue
@@ -1174,12 +1254,31 @@ func streamArrayResponse(resp *http.Response, mutate func(map[string]any) error,
 	return nil
 }
 
-// redactContainerSpec applies env/mount/secret-config redactions to a swarm
-// ContainerSpec. Both /services and /tasks responses surface the same shape
-// under different parent keys, so they share this helper.
+// redactContainerSpec applies redactions common to Swarm container specs.
 func (f *Filter) redactContainerSpec(containerSpec map[string]any) error {
 	if f.opts.RedactContainerEnv {
 		redactArrayField(containerSpec, "Env")
+	}
+	if f.opts.RedactNetworkTopology {
+		if err := redactStringArrayField(containerSpec, "ContainerSpec.Hosts", "Hosts"); err != nil {
+			return err
+		}
+		dnsConfig, found, err := nestedMapValue(containerSpec, "DNSConfig")
+		if err != nil {
+			return err
+		}
+		if found {
+			for _, key := range [...]string{"Nameservers", "Search"} {
+				if err := redactStringArrayField(dnsConfig, "ContainerSpec.DNSConfig."+key, key); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if f.redactsVolumes() {
+		if err := redactMountDriverOptions(containerSpec); err != nil {
+			return err
+		}
 	}
 	if f.opts.RedactMountPaths {
 		if err := redactMountObjects(containerSpec, "Mounts"); err != nil {
@@ -1197,19 +1296,28 @@ func (f *Filter) redactContainerSpec(containerSpec map[string]any) error {
 	return nil
 }
 
+func (f *Filter) redactSwarmTaskSpec(taskSpec map[string]any) error {
+	if f.opts.RedactSensitiveData {
+		if err := redactOptionMap(taskSpec, "LogDriver", "Options"); err != nil {
+			return err
+		}
+	}
+	containerSpec, found, err := nestedMapValue(taskSpec, "ContainerSpec")
+	if err != nil || !found {
+		return err
+	}
+	return f.redactContainerSpec(containerSpec)
+}
+
 func (f *Filter) redactServicePayload(payload map[string]any) error {
-	// A service inspect surfaces both the active Spec and the PreviousSpec (the
-	// spec before the most recent update). Both carry the same ContainerSpec
-	// shape (env, mount sources, secret/config references), so PreviousSpec must
-	// be redacted too — otherwise an update leaves the prior secrets/host paths
-	// readable under PreviousSpec.
+	// PreviousSpec keeps the task template from before the last update.
 	for _, specKey := range []string{"Spec", "PreviousSpec"} {
-		containerSpec, found, err := nestedMapValue(payload, specKey, "TaskTemplate", "ContainerSpec")
+		taskSpec, found, err := nestedMapValue(payload, specKey, "TaskTemplate")
 		if err != nil {
 			return err
 		}
 		if found {
-			if err := f.redactContainerSpec(containerSpec); err != nil {
+			if err := f.redactSwarmTaskSpec(taskSpec); err != nil {
 				return err
 			}
 		}
@@ -1223,12 +1331,12 @@ func (f *Filter) redactServicePayload(payload map[string]any) error {
 }
 
 func (f *Filter) redactTaskPayload(payload map[string]any) error {
-	containerSpec, found, err := nestedMapValue(payload, "Spec", "ContainerSpec")
+	taskSpec, found, err := nestedMapValue(payload, "Spec")
 	if err != nil {
 		return err
 	}
 	if found {
-		if err := f.redactContainerSpec(containerSpec); err != nil {
+		if err := f.redactSwarmTaskSpec(taskSpec); err != nil {
 			return err
 		}
 	}
@@ -1275,7 +1383,12 @@ func redactSecretPayload(payload map[string]any) error {
 		return err
 	}
 	redactByteField(spec, "Data")
-	return nil
+	// Spec.Driver.Options is the external secret driver's own settings: on
+	// Podman the shell driver's commands and the file driver's host storage
+	// directory, on Swarm whatever the plugin was configured with. The driver
+	// name and the option keys stay so clients can still tell which driver
+	// holds the secret.
+	return redactOptionMap(spec, "Driver", "Options")
 }
 
 func redactConfigPayload(payload map[string]any) error {
@@ -1897,6 +2010,12 @@ func redactNestedValueIfPresent(payload map[string]any, objectKey, fieldKey stri
 	return nil
 }
 
+func redactMountDriverOptions(payload map[string]any) error {
+	return mapObjectArray(payload, "Mounts", func(mount map[string]any) error {
+		return redactOptionMap(mount, "VolumeOptions", "DriverConfig", "Options")
+	})
+}
+
 func redactMountObjects(payload map[string]any, field string) error {
 	mountsValue, ok := payload[field]
 	if !ok || mountsValue == nil {
@@ -1975,6 +2094,11 @@ func redactHostConfigMountSources(payload map[string]any) error {
 	}
 
 	if err := redactBindMountObjects(hostConfig, "Mounts"); err != nil {
+		return err
+	}
+	// A device mapping's host half is a host path like a bind source. The
+	// container-side path and cgroup permissions stay.
+	if err := redactReferenceObjects(hostConfig, "Devices", "PathOnHost"); err != nil {
 		return err
 	}
 
@@ -2148,12 +2272,12 @@ func isTaskInspectPath(normPath string) bool {
 	return rest != "" && !strings.Contains(rest, "/")
 }
 
+// isNetworkInspectPath matches GET /networks/{id}. dockerd registers the route
+// as /networks/{id:.*}, so a network name may itself contain slashes and the
+// whole remainder is the identifier.
 func isNetworkInspectPath(normPath string) bool {
-	if !strings.HasPrefix(normPath, "/networks/") {
-		return false
-	}
-	rest := strings.TrimPrefix(normPath, "/networks/")
-	return rest != "" && !strings.Contains(rest, "/")
+	rest, ok := strings.CutPrefix(normPath, "/networks/")
+	return ok && rest != ""
 }
 
 func isSecretInspectPath(normPath string) bool {
@@ -2172,13 +2296,16 @@ func isConfigInspectPath(normPath string) bool {
 	return rest != "" && !strings.Contains(rest, "/")
 }
 
+// isPluginInspectPath matches GET /plugins/{name}/json. dockerd registers it as
+// /plugins/{name:.*}/json, so a namespaced plugin such as "vendor/driver:tag"
+// is addressable and the name is everything before the final "/json".
 func isPluginInspectPath(normPath string) bool {
-	if !strings.HasPrefix(normPath, "/plugins/") {
+	rest, ok := strings.CutPrefix(normPath, "/plugins/")
+	if !ok {
 		return false
 	}
-	rest := strings.TrimPrefix(normPath, "/plugins/")
-	identifier, tail, ok := strings.Cut(rest, "/")
-	return ok && identifier != "" && tail == "json"
+	name, ok := strings.CutSuffix(rest, "/json")
+	return ok && name != ""
 }
 
 func isNodeInspectPath(normPath string) bool {
@@ -2197,6 +2324,19 @@ func redactContainerNetworkTopology(payload map[string]any) error {
 		}
 		if mode, ok := host["NetworkMode"].(string); ok && strings.HasPrefix(mode, "ns:") {
 			host["NetworkMode"] = ""
+		}
+		// HostConfig.PortBindings is the configured twin of
+		// NetworkSettings.Ports: the same "port/proto" to {HostIp, HostPort}
+		// shape, carrying the host address each port was asked to bind to.
+		if err := redactPortBindingMap(host, "HostConfig.PortBindings", "PortBindings"); err != nil {
+			return err
+		}
+		// Configured resolvers, search domains and static host mappings name
+		// addresses and hosts of the network the workload sits on.
+		for _, key := range [...]string{"Dns", "DnsSearch", "ExtraHosts"} {
+			if err := redactStringArrayField(host, "HostConfig."+key, key); err != nil {
+				return err
+			}
 		}
 	}
 	// Ports[].IP on a list entry is the host bind address, a netip.Addr in
@@ -2232,7 +2372,7 @@ func redactContainerNetworkTopology(payload map[string]any) error {
 		"LinkLocalIPv6Address",
 		"MacAddress",
 	)
-	if err := redactPortBindingHostIPs(networkSettings); err != nil {
+	if err := redactPortBindingMap(networkSettings, "NetworkSettings.Ports", "Ports"); err != nil {
 		return err
 	}
 	redactArrayField(networkSettings, "SecondaryIPAddresses")
@@ -2283,6 +2423,35 @@ func redactContainerNetworkTopology(payload map[string]any) error {
 		redactArrayField(network, "SecondaryIPAddresses")
 		redactArrayField(network, "SecondaryIPv6Addresses")
 		redactArrayField(network, "AdditionalMACAddresses")
+		// IPAMConfig is the address the endpoint was configured with, copied
+		// into the returned settings next to the runtime addresses above.
+		if err := redactEndpointIPAMConfig(network); err != nil {
+			return fmt.Errorf("NetworkSettings.Networks[%s]: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// redactEndpointIPAMConfig clears the static addresses of an endpoint's
+// IPAMConfig. Docker's EndpointIPAMConfig holds IPv4Address, IPv6Address and
+// the LinkLocalIPs list; Podman's InspectAdditionalNetwork carries the same
+// keys in a string map. Strings read "" and lists empty, the daemon's own
+// spelling of unset, and the key set is left in place.
+func redactEndpointIPAMConfig(endpoint map[string]any) error {
+	config, found, err := nestedMapValue(endpoint, "IPAMConfig")
+	if err != nil || !found {
+		return err
+	}
+	for key, value := range config {
+		switch value.(type) {
+		case string:
+			config[key] = ""
+		case []any:
+			config[key] = []any{}
+		case nil:
+		default:
+			return fmt.Errorf("IPAMConfig.%s has unexpected type %T", key, value)
+		}
 	}
 	return nil
 }
@@ -2291,7 +2460,45 @@ func redactContainerNetworkTopology(payload map[string]any) error {
 // indexes into. It sits here rather than at the /networks call site so a key
 // added to the function below is added a line away from the list that has to
 // name it.
-var networkTopologyItemFields = []string{"IPAM", "Status", "Containers", "Peers", "Services"}
+var networkTopologyItemFields = []string{"IPAM", "Status", "Containers", "Peers", "Services", "Options"}
+
+// networkOptionsKeptKeys are the driver options whose values describe behavior
+// rather than the host's layout: switches, a gateway mode, the MTU, an overlay
+// VXLAN list. Every other key is blanked. The bridge name, the host binding
+// addresses, a macvlan or ipvlan parent interface and a third-party driver's
+// own settings all name something on the host, and a driver this proxy has
+// never seen can carry anything, so the list says what is safe to show and not
+// what is secret.
+var networkOptionsKeptKeys = map[string]struct{}{
+	"com.docker.network.bridge.default_bridge":       {},
+	"com.docker.network.bridge.enable_icc":           {},
+	"com.docker.network.bridge.enable_ip_masquerade": {},
+	"com.docker.network.bridge.gateway_mode_ipv4":    {},
+	"com.docker.network.bridge.gateway_mode_ipv6":    {},
+	"com.docker.network.bridge.inhibit_ipv4":         {},
+	"com.docker.network.driver.mtu":                  {},
+	"com.docker.network.driver.overlay.vxlanid_list": {},
+	"encrypted":    {},
+	"ipvlan_flag":  {},
+	"ipvlan_mode":  {},
+	"macvlan_mode": {},
+}
+
+// redactNetworkDriverOptions masks the value of every network driver option
+// outside networkOptionsKeptKeys and keeps the keys. A missing or null Options
+// is left alone; any other shape is rejected.
+func redactNetworkDriverOptions(payload map[string]any) error {
+	options, found, err := nestedMapValue(payload, "Options")
+	if err != nil || !found {
+		return err
+	}
+	for key := range options {
+		if _, keep := networkOptionsKeptKeys[key]; !keep {
+			options[key] = redactedValue
+		}
+	}
+	return nil
+}
 
 func redactNetworkTopology(payload map[string]any) error {
 	ipamValue, ok := payload["IPAM"]
@@ -2352,6 +2559,10 @@ func redactNetworkTopology(payload map[string]any) error {
 		}
 	}
 
+	if err := redactNetworkDriverOptions(payload); err != nil {
+		return err
+	}
+
 	if peersValue, ok := payload["Peers"]; ok && peersValue != nil {
 		if _, ok := peersValue.([]any); !ok {
 			return fmt.Errorf("peers field has unexpected type %T", peersValue)
@@ -2381,6 +2592,20 @@ func redactArrayField(payload map[string]any, key string) {
 	if _, ok := value.([]any); ok {
 		payload[key] = []any{}
 	}
+}
+
+// redactStringArrayField empties an array field, failing closed on any other
+// non-null type. label names the field in the error.
+func redactStringArrayField(payload map[string]any, label, key string) error {
+	value, ok := payload[key]
+	if !ok || value == nil {
+		return nil
+	}
+	if _, ok := value.([]any); !ok {
+		return fmt.Errorf("%s has unexpected type %T", label, value)
+	}
+	payload[key] = []any{}
+	return nil
 }
 
 func redactNetworkAddressFields(payload map[string]any, stringKeys, numberKeys []string) {
@@ -2468,23 +2693,25 @@ func redactPortSummaryIPs(payload map[string]any) error {
 	})
 }
 
-// redactPortBindingHostIPs rewrites HostIp in NetworkSettings.Ports, a map of
-// "port/proto" to a (possibly null) list of {HostIp, HostPort} bindings.
-func redactPortBindingHostIPs(networkSettings map[string]any) error {
-	portsValue, ok := networkSettings["Ports"]
+// redactPortBindingMap rewrites HostIp in parent[field], a map of "port/proto"
+// to a (possibly null) list of {HostIp, HostPort} bindings. It serves both
+// NetworkSettings.Ports (what is bound) and HostConfig.PortBindings (what was
+// asked for). where names the field for the fail-closed error.
+func redactPortBindingMap(parent map[string]any, where, field string) error {
+	portsValue, ok := parent[field]
 	if !ok || portsValue == nil {
 		return nil
 	}
 	ports, ok := portsValue.(map[string]any)
 	if !ok {
-		return fmt.Errorf("NetworkSettings.Ports has unexpected type %T", portsValue)
+		return fmt.Errorf("%s has unexpected type %T", where, portsValue)
 	}
 	for port := range ports {
 		err := mapObjectArray(ports, port, func(binding map[string]any) error {
 			return unspecifyBindAddress(binding, "HostIp")
 		})
 		if err != nil {
-			return fmt.Errorf("NetworkSettings.Ports: %w", err)
+			return fmt.Errorf("%s: %w", where, err)
 		}
 	}
 	return nil

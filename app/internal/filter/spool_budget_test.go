@@ -1,0 +1,128 @@
+package filter
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func spoolTestRequest(size int) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, "/build", bytes.NewReader(make([]byte, size)))
+	r.ContentLength = int64(size)
+	return r
+}
+
+func budgetUsed(b *spoolBudget) int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.used
+}
+
+func TestSpoolBudgetIsSharedAcrossConcurrentSpools(t *testing.T) {
+	t.Parallel()
+	const mib = 1 << 20
+	budget := newSpoolBudget(3 * mib)
+	deps := defaultIODeps()
+	deps.SpoolBudget = budget
+
+	first := spoolTestRequest(2 * mib)
+	if _, size, err := deps.spoolRequestBodyToTempFile(first, "sockguard-test-", 8*mib); err != nil || size != 2*mib {
+		t.Fatalf("first spool = size %d, err %v; want 2 MiB, nil", size, err)
+	}
+	if used := budgetUsed(budget); used != 2*mib {
+		t.Fatalf("budget used after first spool = %d, want exactly the bytes spooled (%d)", used, 2*mib)
+	}
+
+	second := spoolTestRequest(2 * mib)
+	_, _, err := deps.spoolRequestBodyToTempFile(second, "sockguard-test-", 8*mib)
+	rejection, ok := requestRejectionFromError(err)
+	if !ok {
+		t.Fatalf("second spool err = %v, want a request rejection", err)
+	}
+	if rejection.status != http.StatusServiceUnavailable || rejection.reasonCode != reasonCodeSpoolBudgetExceeded || !rejection.hard {
+		t.Fatalf("rejection = %+v, want a hard 503 under %q", rejection, reasonCodeSpoolBudgetExceeded)
+	}
+	if used := budgetUsed(budget); used != 2*mib {
+		t.Fatalf("a refused spool left budget at %d, want it back at %d", used, 2*mib)
+	}
+
+	// Releasing the first request's file makes room again.
+	if err := first.Body.Close(); err != nil {
+		t.Fatalf("closing the first spool: %v", err)
+	}
+	if err := first.Body.Close(); err != nil {
+		t.Fatalf("closing the first spool twice: %v", err)
+	}
+	if used := budgetUsed(budget); used != 0 {
+		t.Fatalf("budget used after close = %d, want 0 (and a second Close must not release twice)", used)
+	}
+	third := spoolTestRequest(2 * mib)
+	if _, _, err := deps.spoolRequestBodyToTempFile(third, "sockguard-test-", 8*mib); err != nil {
+		t.Fatalf("spool after release: %v", err)
+	}
+	_ = third.Body.Close()
+	if used := budgetUsed(budget); used != 0 {
+		t.Fatalf("budget used at end = %d, want 0", used)
+	}
+}
+
+func TestSpoolBudgetReleasedWhenTheBodyReadFails(t *testing.T) {
+	t.Parallel()
+	budget := newSpoolBudget(8 << 20)
+	deps := defaultIODeps()
+	deps.SpoolBudget = budget
+
+	readErr := errors.New("client went away")
+	r := httptest.NewRequest(http.MethodPost, "/build", io.MultiReader(bytes.NewReader(make([]byte, 3<<20)), errReader{readErr}))
+	if _, _, err := deps.spoolRequestBodyToTempFile(r, "sockguard-test-", 4<<20); !errors.Is(err, readErr) {
+		t.Fatalf("spool err = %v, want the read error", err)
+	}
+	if used := budgetUsed(budget); used != 0 {
+		t.Fatalf("budget used after a failed spool = %d, want 0", used)
+	}
+}
+
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
+
+func TestSpoolBudgetHoldsOnlyWhatArrived(t *testing.T) {
+	t.Parallel()
+	budget := newSpoolBudget(64 << 20)
+	deps := defaultIODeps()
+	deps.SpoolBudget = budget
+
+	// A tiny body declared against a large limit reserves its own size, not
+	// the limit.
+	r := spoolTestRequest(1000)
+	if _, _, err := deps.spoolRequestBodyToTempFile(r, "sockguard-test-", 512<<20); err != nil {
+		t.Fatal(err)
+	}
+	if used := budgetUsed(budget); used != 1000 {
+		t.Fatalf("budget used = %d, want 1000", used)
+	}
+	_ = r.Body.Close()
+}
+
+func TestSpoolBudgetTooLargeBodyStillReleasesOnClose(t *testing.T) {
+	t.Parallel()
+	budget := newSpoolBudget(64 << 20)
+	deps := defaultIODeps()
+	deps.SpoolBudget = budget
+
+	r := spoolTestRequest(3 << 20)
+	spool, _, err := deps.spoolRequestBodyToTempFile(r, "sockguard-test-", 2<<20)
+	if err != nil || !spool.tooLarge {
+		t.Fatalf("spool = %+v, err %v; want a too-large spool", spool, err)
+	}
+	if used := budgetUsed(budget); used != 2<<20+1 {
+		t.Fatalf("budget used = %d, want limit+1 (%d)", used, 2<<20+1)
+	}
+	_ = r.Body.Close()
+	if used := budgetUsed(budget); used != 0 {
+		t.Fatalf("budget used after close = %d, want 0", used)
+	}
+}

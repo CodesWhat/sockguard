@@ -62,6 +62,10 @@ type LibpodContainerCreateOptions struct {
 	AllowMountSourceMutation bool
 	AllowAllDevices          bool
 	AllowedDevices           []string
+	// AllowedGroupAdd and AllowedExtraHosts gate groups and hostadd, same
+	// grammar as container_create's. Empty denies the field outright.
+	AllowedGroupAdd   []string
+	AllowedExtraHosts []string
 
 	// RestrictNamespaceSharing gates netns/pidns/ipcns/userns/utsns/cgroupns
 	// objects of the form {"nsmode":"container","value":"<ref>"} (join another
@@ -82,7 +86,12 @@ type LibpodContainerCreateOptions struct {
 
 	DenySelinuxDisable bool
 
-	RequireNonRootUser    bool
+	RequireNonRootUser bool
+	// RequireNumericUser, under RequireNonRootUser, accepts only a numeric
+	// uid[:gid] User and denies a name: the engine resolves a name through the
+	// image's passwd file, which Sockguard can't read, so a non-root-looking
+	// name may still be UID 0. Default false keeps names accepted.
+	RequireNumericUser    bool
 	RequireReadonlyRootfs bool
 	RequireMemoryLimit    bool
 	RequireCPULimit       bool
@@ -194,6 +203,8 @@ type libpodContainerCreatePolicy struct {
 	allowMountSourceMutation bool
 	allowAllDevices          bool
 	allowedDevices           []string
+	allowedGroupAdd          map[string]struct{}
+	allowedExtraHosts        []extraHostEntry
 
 	allowTmpfsPrivilegedOptions bool
 
@@ -211,6 +222,7 @@ type libpodContainerCreatePolicy struct {
 	denySelinuxDisable bool
 
 	requireNonRootUser    bool
+	requireNumericUser    bool
 	requireReadonlyRootfs bool
 	requireMemoryLimit    bool
 	requireCPULimit       bool
@@ -271,6 +283,8 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		allowMountSourceMutation:          opts.AllowMountSourceMutation,
 		allowAllDevices:                   opts.AllowAllDevices,
 		allowedDevices:                    allowedDevices,
+		allowedGroupAdd:                   canonicalGIDAllowlist(opts.AllowedGroupAdd),
+		allowedExtraHosts:                 extraHostAllowlist(opts.AllowedExtraHosts),
 		restrictNamespaceSharing:          opts.RestrictNamespaceSharing,
 		allowedNamespaceSharingContainers: normalizeStringList(opts.AllowedNamespaceSharingContainers),
 		allowAllCapabilities:              opts.AllowAllCapabilities,
@@ -281,6 +295,7 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		denyUnconfinedAppArmor:            opts.DenyUnconfinedAppArmor,
 		denySelinuxDisable:                opts.DenySelinuxDisable,
 		requireNonRootUser:                opts.RequireNonRootUser,
+		requireNumericUser:                opts.RequireNumericUser,
 		requireReadonlyRootfs:             opts.RequireReadonlyRootfs,
 		requireMemoryLimit:                opts.RequireMemoryLimit,
 		requireCPULimit:                   opts.RequireCPULimit,
@@ -373,6 +388,10 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 		}
 	}
 
+	if denyReason := p.denyImageSourceTrustReason(createReq); denyReason != "" {
+		return denyReason, nil
+	}
+
 	if !p.allowPrivileged && createReq.Privileged {
 		return "libpod container create denied: privileged containers are not allowed", nil
 	}
@@ -429,6 +448,9 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	}
 	if p.requireNonRootUser && !isNonRootUser(createReq.User) {
 		return "libpod container create denied: non-root user is required (set User to a non-zero UID or non-root username)", nil
+	}
+	if p.requireNonRootUser && p.requireNumericUser && !IsNumericUserSpec(createReq.User) {
+		return "libpod container create denied: User must be a numeric uid[:gid] when require_numeric_user is set", nil
 	}
 	if p.requireReadonlyRootfs && !createReq.ReadOnlyFilesystem {
 		return "libpod container create denied: read-only root filesystem is required (set read_only_filesystem to true)", nil
@@ -492,10 +514,20 @@ func (p libpodContainerCreatePolicy) denyDockerParityReason(req libpodContainerC
 		return "libpod container create denied: custom cgroup parent is not allowed"
 	}
 	if len(req.Groups) > 0 {
-		return "libpod container create denied: supplemental group IDs are not allowed"
+		if len(p.allowedGroupAdd) == 0 {
+			return "libpod container create denied: supplemental group IDs are not allowed"
+		}
+		if reason := denyListEntries("libpod container create", "groups entry", req.Groups, groupAddVerdict(p.allowedGroupAdd)); reason != "" {
+			return reason
+		}
 	}
 	if len(req.HostAdd) > 0 {
-		return "libpod container create denied: ExtraHosts is not allowed"
+		if len(p.allowedExtraHosts) == 0 {
+			return "libpod container create denied: ExtraHosts is not allowed"
+		}
+		if reason := denyListEntries("libpod container create", "hostadd entry", req.HostAdd, extraHostVerdict(p.allowedExtraHosts)); reason != "" {
+			return reason
+		}
 	}
 	if runtime := strings.TrimSpace(req.OCIRuntime); runtime != "" && !slices.Contains(p.allowedRuntimes, runtime) {
 		return fmt.Sprintf("libpod container create denied: runtime %q is not allowlisted", runtime)
@@ -611,6 +643,29 @@ func (p libpodContainerCreatePolicy) denyNamespaceSharingReason(req libpodContai
 		}
 		if !slices.Contains(p.allowedNamespaceSharingContainers, ref) {
 			return fmt.Sprintf("libpod container create denied: namespace-sharing target %q is not in the allowed list", ref)
+		}
+	}
+	return ""
+}
+
+// denyImageSourceTrustReason is the native twin of denyImageMountReason on the
+// Docker route. Image trust verifies and pins the one image in the create
+// body's "image" field, but image_volumes[] and mounts[] of type image each
+// mount the filesystem of a different image, which is never verified. In
+// enforce mode that content would reach the workload under a policy that
+// promises every image is signed, so the create is refused until each source
+// can be verified and pinned. warn mode and mode off don't claim that, and are
+// left alone.
+func (p libpodContainerCreatePolicy) denyImageSourceTrustReason(req libpodContainerCreateRequest) string {
+	if p.imageTrustCfg.Mode != imagetrust.ModeEnforce {
+		return ""
+	}
+	if len(req.ImageVolumes) > 0 {
+		return "libpod container create denied: image volumes are not covered by image trust verification"
+	}
+	for _, mount := range req.Mounts {
+		if strings.EqualFold(mount.Type, "image") {
+			return fmt.Sprintf("libpod container create denied: image mount source %q is not covered by image trust verification", mount.Source)
 		}
 	}
 	return ""

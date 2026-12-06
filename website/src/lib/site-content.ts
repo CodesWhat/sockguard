@@ -123,7 +123,7 @@ export const roadmap: Milestone[] = [
     items: [
       "Image-type Mounts entries on containers/create and services/create/update now enforce image_trust before forwarding, closing an unverified-image-filesystem bypass",
       "redact_network_topology now also strips the Engine API 1.53 network-inspect Status field",
-      "Homebrew distribution through CodesWhat/homebrew-tap for native macOS and Linux installs of stable releases",
+      "Homebrew distribution through CodesWhat/homebrew-tap for native macOS and Linux installs of stable releases (retired in v3)",
       "New docker-compose.edge-exec.yml tri-tool variant wires Portwing Edge Mode to drydock over Ed25519 key-based auth for interactive exec",
       "Portwing presets set deny_verbosity: verbose so sockguard's detailed denial reasons reach Portwing and drydock",
       "Nightly integration CI no longer breaks on Docker Hub busybox re-tags — the pre-pull step reads the pinned digest straight from the test helper constant",
@@ -389,7 +389,7 @@ export const roadmap: Milestone[] = [
     status: "released",
     items: [
       "Individual raw-LLB ExecOp digest approvals, external frontend gateway mediation and the pinned companion runner; opaque in-daemon frontends and interactive execution stay denied",
-      "The Go module declares github.com/codeswhat/sockguard/v2, so go install and the Go Reference badge resolve to the v2 line; Docker, Homebrew, deb and rpm installation paths are unchanged",
+      "The Go module declares github.com/codeswhat/sockguard/v2, so go install and the Go Reference badge resolve to the v2 line; Docker, Homebrew (retired in v3), deb and rpm installation paths are unchanged",
       "Relicensed MIT from this release; 2.2.x and earlier remain Apache-2.0",
       "Promotes v2.3.0-rc.9 after a four-hour soak, a TLS scan and tri-tool conformance",
     ],
@@ -548,9 +548,21 @@ export const roadmap: Milestone[] = [
     items: [
       "Promotes v3.0.0-rc.11 unchanged in behavior. Includes the combined compatibility/hardening work, v2.4.5 through v2.4.10 security fixes and Go 1.27.4",
       "Rejects the deprecated endpoint skip-verification setting and unverified Docker TLS fallback; configure the daemon CA and verified TLS",
-      "Go imports, generated descriptors and release builds use /v3; 2.4.x keeps receiving security fixes until v3.1 ships",
+      "Go imports, generated descriptors and release builds use /v3",
       "Owner-scoped Podman builds are refused and build-argument history entries are fully redacted when environment redaction is enabled",
       "Opaque BuildKit acknowledgment removal remains undecided",
+      "Homebrew cask retired; macOS binaries stay in the release archives; run the Docker image",
+    ],
+  },
+  {
+    version: "v3.2.0",
+    title: "Operator Approvals and Client Isolation",
+    emoji: "🔐",
+    status: "released",
+    items: [
+      "Adds opt-in operator approval for hold rules with a dedicated admin listener and single-use grants bound to the reviewed request",
+      "Adds header credentials for client profiles and experimental per-profile ownership",
+      "Adds Docker and Podman integration presets and expands request and response controls",
     ],
   },
 ];

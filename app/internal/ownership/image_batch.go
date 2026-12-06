@@ -14,6 +14,25 @@ import (
 type imageBatchOwnershipReferences struct {
 	identifiers  []string
 	denialReason string
+	// lockKeys are the image names a native batch removal can untag or
+	// delete, for the keyed locks. See imageBatchRemovalLockKeys.
+	lockKeys []lockKey
+	// removal marks a native batch removal, whose members are bound to the
+	// names the owner check inspected.
+	removal bool
+	// boundNames maps a short-name member to the stored name it is forwarded
+	// as. It is filled by the owner check. See bindImageBatchRemovalName.
+	boundNames map[string]string
+}
+
+// boundName returns the stored name a member was bound to. It is safe on a nil
+// batch.
+func (b *imageBatchOwnershipReferences) boundName(reference string) (string, bool) {
+	if b == nil {
+		return "", false
+	}
+	name, ok := b.boundNames[reference]
+	return name, ok
 }
 
 type imageBatchBoolPossibilities struct {
@@ -99,7 +118,12 @@ func parseImageBatchOwnershipReferences(r *http.Request, normPath string) (*imag
 		return &imageBatchOwnershipReferences{denialReason: "owner policy cannot safely authorize Docker-compatible multi-platform image export"}, nil
 	}
 
-	return &imageBatchOwnershipReferences{identifiers: identifiers}, nil
+	batch := &imageBatchOwnershipReferences{identifiers: identifiers}
+	if normPath == libpodPrefix+"images/remove" {
+		batch.lockKeys = imageBatchRemovalLockKeys(identifiers)
+		batch.removal = true
+	}
+	return batch, nil
 }
 
 // parseImageBatchBoolPossibilities mirrors the native Podman decoder's
@@ -163,11 +187,31 @@ func checkImageBatchOwnershipReferences(
 		return verdictDeny, batch.denialReason, nil
 	}
 
+	var inspects *imageBatchInspects
+	if batch.removal {
+		ctx, inspects = withImageBatchInspects(ctx)
+	}
 	strictest := verdictPassThrough
 	for _, identifier := range batch.identifiers {
 		verdict, reason, err := checkOwnedResource(ctx, inspectResource, dockerresource.KindImage, identifier, opts, false)
 		if err != nil || verdict.denied() {
 			return verdict, reason, err
+		}
+		if inspects == nil {
+			strictest = verdictAllow
+			continue
+		}
+		if inspected, ok := inspects.byReference[identifier]; ok {
+			bound, deny := bindImageBatchRemovalName(identifier, inspected)
+			if deny != "" {
+				return verdictDeny, deny, nil
+			}
+			if bound != "" && bound != identifier {
+				if batch.boundNames == nil {
+					batch.boundNames = make(map[string]string)
+				}
+				batch.boundNames[identifier] = bound
+			}
 		}
 		strictest = verdictAllow
 	}

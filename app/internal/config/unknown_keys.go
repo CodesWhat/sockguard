@@ -43,12 +43,8 @@ func UnknownKeysBytes(data []byte) ([]string, error) {
 	if len(data) == 0 {
 		return nil, nil
 	}
-	codec, err := viper.NewCodecRegistry().Decoder("yaml")
+	raw, err := decodeConfigYAML(data)
 	if err != nil {
-		return nil, err
-	}
-	raw := make(map[string]any)
-	if err := codec.Decode(data, raw); err != nil {
 		return nil, err
 	}
 	// Viper's settings normalization drops nulls and empty maps. Retain their

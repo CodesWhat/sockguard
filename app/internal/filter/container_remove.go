@@ -197,7 +197,7 @@ func (p containerRemovePolicy) allows(gate containerRemoveGate) bool {
 // rather than the BoolValue copy the compat route registers. It is true for
 // "on" and for what strconv.ParseBool reads as true, and answers anything it
 // can't read with 400, so every value they remove with is one
-// dockerBoolQueryValue calls true.
+// DockerBoolQueryValue calls true.
 func (p containerRemovePolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
 	if r == nil || r.Method != http.MethodDelete {
 		return "", nil
@@ -220,7 +220,7 @@ func (p containerRemovePolicy) inspect(_ *slog.Logger, r *http.Request, normaliz
 		if !ok {
 			return ambiguousQueryReason(route.subject, flag.name), nil
 		}
-		if dockerBoolQueryValue(value) {
+		if DockerBoolQueryValue(value) {
 			return flag.reason, nil
 		}
 	}
@@ -263,12 +263,12 @@ func isContainerRemovePath(normalizedPath string) bool {
 	return strings.HasPrefix(normalizedPath, "/containers/") && len(normalizedPath) > len("/containers/")
 }
 
-// dockerBoolQueryValue mirrors Moby's httputils.BoolValue. Docker treats only
+// DockerBoolQueryValue mirrors Moby's httputils.BoolValue. Docker treats only
 // the five normalized values below as false and treats every other value as
 // true. Podman's compat routes decode with NewCompatAPIDecoder, which registers
 // a converter that copies this same function, so they agree on the spellings:
 // no 400 on "no", "none" or "yes", and an empty value sets false.
-func dockerBoolQueryValue(value string) bool {
+func DockerBoolQueryValue(value string) bool {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "", "0", "no", "false", "none":
 		return false

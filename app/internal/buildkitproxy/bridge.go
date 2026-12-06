@@ -18,6 +18,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproto/control"
 	"github.com/codeswhat/sockguard/v3/app/internal/h2conn"
+	"github.com/codeswhat/sockguard/v3/app/internal/headercredential"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
@@ -217,6 +218,11 @@ func (b *bridge) finalErr() error {
 // mediation from Phases 4-5. Only the gRPC health checks are left on the
 // plain relay.
 func (b *bridge) handleStream(w http.ResponseWriter, r *http.Request) {
+	// These streams arrive on the connection after a 101 upgrade, so the
+	// serve chain's carrier layer never saw their headers. Drop the client
+	// credential here, before any forwarder clones the headers upstream.
+	headercredential.Extract(r.Header)
+	headercredential.StripTrailer(r.Trailer)
 	service, method, ok := ParseGRPCPath(r.URL.Path)
 	if !ok {
 		writeGRPCStatus(w, grpcCodeUnimplemented, "malformed gRPC method path")

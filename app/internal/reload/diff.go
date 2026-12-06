@@ -43,7 +43,11 @@ var ImmutableFields = []string{
 	"health",
 	"metrics",
 	"otlp",
+	"exec_sessions",
 	"admin",
+	// approvals.* wires the process-scoped registry, janitor and the admin
+	// endpoints at startup. Hold rules are ordinary policy and stay mutable.
+	"approvals",
 	"policy_bundle.enabled",
 	"policy_bundle.allowed_signing_keys",
 	"policy_bundle.allowed_keyless",
@@ -116,8 +120,14 @@ func ImmutableDiff(oldCfg, newCfg *config.Config) []string {
 	if !reflect.DeepEqual(oldCfg.OTLP, newCfg.OTLP) {
 		changed = append(changed, "otlp")
 	}
+	if !reflect.DeepEqual(oldCfg.ExecSessions, newCfg.ExecSessions) {
+		changed = append(changed, "exec_sessions")
+	}
 	if !reflect.DeepEqual(oldCfg.Admin, newCfg.Admin) {
 		changed = append(changed, "admin")
+	}
+	if !reflect.DeepEqual(oldCfg.Approvals, newCfg.Approvals) {
+		changed = append(changed, "approvals")
 	}
 	// SignaturePath is intentionally mutable so an operator can re-sign the
 	// same YAML and bump only the sibling sigstore-bundle path. Everything
@@ -251,6 +261,9 @@ func diffListenerFields(name string, o, n config.ListenerConfig) []string {
 	}
 	if o.InsecureAllowUnauthenticatedClients != n.InsecureAllowUnauthenticatedClients {
 		changed = append(changed, prefix+"insecure_allow_unauthenticated_clients")
+	}
+	if o.HeaderCredentials != n.HeaderCredentials {
+		changed = append(changed, prefix+"header_credentials")
 	}
 	changed = append(changed, diffListenerTLSFields(prefix+"tls.", o.TLS, n.TLS)...)
 	// AllowedProfiles intentionally excluded: the sole reload-mutable field.
