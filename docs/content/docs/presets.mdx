@@ -32,7 +32,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `komodo` | Unit-pinned | Komodo Periphery v2.3.4. The `Quality: Komodo Conformance` workflow checks container inventory against a live daemon |
 | `komodo-with-deploy` | Unit-pinned | Komodo Periphery v2.3.4. The monitoring workflow exercises the base preset |
 | `jenkins` | Unit-pinned | Jenkins Docker plugin `1337.v3ca_fd1b_b_25ef`. The live inbound-agent check runs a freestyle job and verifies that the plugin starts and removes its agent through Sockguard |
-| `woodpecker` | Unit-pinned | Woodpecker v3.21.0, not yet tested against a live Woodpecker |
+| `woodpecker` | Unit-pinned | Woodpecker v3.21.0. The live Docker backend check runs two steps through the Woodpecker CLI and verifies workspace sharing and cleanup. Forge and agent scheduling are outside this check |
 | `homarr` | Unit-pinned | Homarr v1.76.2, not yet tested against a live Homarr |
 | `traefik` | Unit-pinned | Traefik v3.7.12, not yet tested against a live Traefik |
 | `watchtower` | Unit-pinned | Watchtower v1.21.2 (nicholas-fedor) and containrrr v1.7.1, not yet tested against a live Watchtower |

@@ -224,7 +224,8 @@ func (f *Filter) ModifyResponse(resp *http.Response) error {
 		return f.modifyContainerList(resp)
 	case normPath == "/networks":
 		return f.modifyNetworkList(resp)
-	case isNetworkInspectPath(normPath):
+	case method == http.MethodGet && isNetworkInspectPath(normPath),
+		method == http.MethodPost && normPath == "/networks/create":
 		return f.modifyNetworkInspect(resp)
 	case normPath == "/volumes":
 		return f.modifyVolumeList(resp)
