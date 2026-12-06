@@ -127,6 +127,9 @@ func FuzzService(f *testing.F) {
 	f.Add("/services/create", []byte(`{"TaskTemplate":{"ContainerSpec":{"Image":"busybox"},"LogDriver":{"Name":"syslog","Options":{"syslog-address":"tcp://evil.example:514"}}}}`))
 	f.Add("/services/create", []byte(`{"TaskTemplate":{"ContainerSpec":{"Image":"busybox"},"LogDriver":{"Name":"json-file","Options":{"loki-url":"https://evil.example"}}}}`))
 	f.Add("/services/create", []byte(`{"TaskTemplate":{"ContainerSpec":{"Image":"busybox"},"LogDriver":null}}`))
+	// Bind propagation seeds, run against the strict policy's allowed_bind_propagation.
+	f.Add("/services/create", []byte(`{"TaskTemplate":{"ContainerSpec":{"Image":"busybox","Mounts":[{"Type":"bind","Source":"/allowed/x","Target":"/d","BindOptions":{"Propagation":"rshared"}}]}}}`))
+	f.Add("/services/create", []byte(`{"TaskTemplate":{"ContainerSpec":{"Image":"busybox","Mounts":[{"Source":"/allowed","Target":"/d"}]}}}`))
 
 	// Lenient policy: registry/mount allowlists only, no privilege hardening.
 	lenient := newServicePolicy(ServiceOptions{
@@ -147,6 +150,8 @@ func FuzzService(f *testing.F) {
 		DenySelinuxDisable:        true,
 		DenySelinuxLabelOverride:  true,
 		AllowedLogDrivers:         []string{"json-file"},
+		AllowedBindPropagation:    []string{"rprivate", "rslave"},
+		DaemonRootDir:             fixedDaemonRoot,
 	})
 
 	f.Fuzz(func(t *testing.T, path string, body []byte) {

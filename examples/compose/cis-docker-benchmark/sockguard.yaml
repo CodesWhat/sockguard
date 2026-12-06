@@ -49,6 +49,11 @@ request_body:
     # bind mounts denied. Add entries here (e.g. "/srv/data:/data") for
     # the specific paths your workload truly needs.
     allowed_bind_mounts: []
+    # CIS 5.19 — mount propagation. shared and rshared let a mount made in
+    # the container propagate back to the host. The slave modes stay
+    # allowed: dockerd forces rslave on a bind whose source is inside its
+    # data root.
+    allowed_bind_propagation: [private, rprivate, slave, rslave]
     # CIS 5.17 — host devices. allow_all_devices off + empty allowlist
     # means HostConfig.Devices must be empty. DeviceRequests (GPU etc.)
     # similarly off; populate allowed_device_requests if a workload
