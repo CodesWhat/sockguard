@@ -56,7 +56,6 @@ access_evidence() {
     [split("\n")[] | fromjson? | select(.method and .path and .status)
       | {method, path: (.path
           | sub("^/v[0-9.]+/"; "/")
-          | sub("^/containers/[a-f0-9]{12,64}(?<suffix>/.*)?$"; "/containers/*\(.suffix // "")")
           | sub("^/images/.+/json$"; "/images/*/json")),
          status, decision, reason_code}]
     | unique
@@ -67,7 +66,7 @@ build=http://controller:8080/job/sockguard-conformance/1
 deadline=$((SECONDS + 360))
 result=''
 while ((SECONDS < deadline)); do
-  if json="$(request -fsS "$build/api/json?tree=result" 2>/dev/null)" &&
+  if json="$(request -fsS "$build/api/json?tree=result,builtOn" 2>/dev/null)" &&
     result="$(jq -er '.result | select(type=="string")' <<<"$json")"; then
     break
   fi
@@ -75,10 +74,22 @@ while ((SECONDS < deadline)); do
 done
 if [[ $result != SUCCESS ]]; then
   printf 'FAIL: Jenkins job result %s\n' "${result:-unavailable}" >&2
-  access_evidence >&2
+  access_evidence >&2 || true
+  docker logs "$project-controller" >&2 || true
   exit 1
 fi
 request -fsS "$build/consoleText" | grep -xF SOCKGUARD_JENKINS_AGENT_OK >/dev/null
+if ! agent_node="$(jq -er '.builtOn | strings | select(test("^sockguard-conformance-[A-Za-z0-9_-]+$"))' <<<"$json")"; then
+  printf '%s\n' 'FAIL: Jenkins did not report the inbound node for the job' >&2
+  exit 1
+fi
+# The Docker plugin logs the container ID returned by create with the Jenkins node name.
+agent_id="$(docker logs "$project-controller" 2>&1 |
+  sed -nE "s/.*Started container ID ([a-f0-9]{64}) for node $agent_node from image:.*/\1/p" | sort -u)"
+if [[ ! $agent_id =~ ^[a-f0-9]{64}$ ]]; then
+  printf 'FAIL: could not identify the container provisioned for Jenkins node %s\n' "$agent_node" >&2
+  exit 1
+fi
 printf '%s\n' 'PASS: Jenkins ran the job on the inbound Docker agent'
 
 test "$(request -sS -o /dev/null -w '%{http_code}' http://sockguard:2375/swarm)" = 403
@@ -86,10 +97,10 @@ deadline=$((SECONDS + 120))
 retired=0
 while ((SECONDS < deadline)); do
   observed="$(access_evidence)"
-  if jq -e '
+  if jq -e --arg agent "$agent_id" '
     any(.[]; .method == "POST" and .path == "/containers/create" and .status == 201)
-    and any(.[]; .method == "POST" and .path == "/containers/*/start" and .status == 204)
-    and any(.[]; .method == "DELETE" and .path == "/containers/*" and .status == 204)
+    and any(.[]; .method == "POST" and .path == ("/containers/" + $agent + "/start") and .status == 204)
+    and any(.[]; .method == "DELETE" and .path == ("/containers/" + $agent) and .status == 204)
     and any(.[]; .method == "GET" and .path == "/swarm" and .status == 403 and .decision == "deny")
   ' <<<"$observed" >/dev/null; then
     retired=1
