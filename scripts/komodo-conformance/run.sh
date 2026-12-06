@@ -17,6 +17,10 @@ if [[ ! $sockguard =~ ^ghcr\.io/codeswhat/sockguard(:[[:alnum:]_.-]+(@sha256:[a-
 fi
 
 cleanup() {
+  local status=$?
+  if ((status != 0)); then
+    docker logs "$project-proxy" >&2 || true
+  fi
   docker rm -fv "$project-marker" "$project-proxy" "$project-seed" "$project-core" "$project-periphery" "$project-mongo" >/dev/null 2>&1 || true
   docker network rm "$project" >/dev/null 2>&1 || true
   docker volume rm "$project-policy" "$project-keys" >/dev/null 2>&1 || true
@@ -49,6 +53,19 @@ session_key="$(openssl rand -hex 32)"
 docker run -d --name "$project-mongo" --network "$project" --network-alias mongo \
   -e MONGO_INITDB_ROOT_USERNAME=conformance -e "MONGO_INITDB_ROOT_PASSWORD=$database_pass" \
   "$mongo" --quiet --wiredTigerCacheSizeGB 0.25 >/dev/null
+# Use the same network address as Core. Mongo's temporary init server is loopback-only.
+deadline=$((SECONDS + 90))
+until docker exec "$project-mongo" sh -c '
+  exec mongosh "mongodb://mongo:27017/admin?serverSelectionTimeoutMS=2000" --quiet \
+    --username "$MONGO_INITDB_ROOT_USERNAME" --password "$MONGO_INITDB_ROOT_PASSWORD" \
+    --eval "if (db.adminCommand({ping: 1}).ok !== 1) quit(1)"
+' >/dev/null 2>&1; do
+  if ((SECONDS >= deadline)); then
+    printf '%s\n' 'FAIL: Mongo did not accept authenticated connections on the test network' >&2
+    exit 1
+  fi
+  sleep 2
+done
 docker run -d --name "$project-core" --network "$project" --network-alias core --init \
   -v "$project-keys:/config/keys" -e KOMODO_HOST=http://core:9120 \
   -e KOMODO_DATABASE_ADDRESS=mongo:27017 -e KOMODO_DATABASE_USERNAME=conformance \
