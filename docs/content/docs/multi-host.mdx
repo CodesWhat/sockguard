@@ -128,7 +128,7 @@ If you have a working `docker -H tcp://…` setup with the standard Docker clien
 | Environment variable | Effect |
 |---|---|
 | `DOCKER_HOST=tcp://host:port[/base/path]`, `host[:port][/base/path]`, or `unix:///path` | Routes to that TCP or Unix endpoint; portless TCP defaults to `2375`, and a TCP path is prepended to every Docker API request |
-| `DOCKER_TLS=<non-empty>` | v2: enables unverified TLS. Unreleased v3 source: rejected unless `DOCKER_TLS_VERIFY` is non-empty |
+| `DOCKER_TLS=<non-empty>` | v2: enables unverified TLS. v3.0.0 and later: rejected unless `DOCKER_TLS_VERIFY` is non-empty |
 | `DOCKER_TLS_VERIFY=<non-empty>` | Enables TLS verification and takes precedence over `DOCKER_TLS` |
 | `DOCKER_CERT_PATH=/path` | Locates `ca.pem`, `cert.pem`, and `key.pem` when TLS is enabled; does not enable TLS by itself |
 | `DOCKER_CONFIG=/path` | Supplies the certificate directory when `DOCKER_CERT_PATH` is empty; otherwise the Docker default is `~/.docker` |
@@ -140,7 +140,7 @@ A TCP URL path is an API prefix, matching the Docker CLI. For example, `DOCKER_H
 Sockguard follows the Docker CLI's presence semantics: an empty or unset TLS variable is disabled, while every non-empty value, including `0` and `false`, is enabled. `DOCKER_TLS_VERIFY` wins when both TLS variables are non-empty, so no YAML acknowledgment is needed for the env drop-in:
 
 - **`DOCKER_TLS_VERIFY` non-empty** → verified TLS using `ca.pem` from the Docker certificate directory. If both `cert.pem` and `key.pem` exist, sockguard also presents them for mutual TLS; if either is absent, it uses server-auth-only TLS.
-- **`DOCKER_TLS` non-empty + `DOCKER_TLS_VERIFY` empty or unset** → encrypted, but the daemon's server certificate is *not* verified. Docker still requires a readable, valid `ca.pem`; the optional client pair is resolved the same way. On v2 this mode logs a source-specific deprecation warning. Unreleased v3 source rejects this fallback before reading certificates. Set `DOCKER_TLS_VERIFY=1` before upgrading.
+- **`DOCKER_TLS` non-empty + `DOCKER_TLS_VERIFY` empty or unset** → encrypted, but the daemon's server certificate is *not* verified. Docker still requires a readable, valid `ca.pem`; the optional client pair is resolved the same way. On v2 this mode logs a source-specific deprecation warning. v3.0.0 and later reject this fallback before reading certificates. Set `DOCKER_TLS_VERIFY=1` before upgrading.
 - **Both TLS variables empty or unset** → plaintext TCP (equivalent to `insecure_allow_plain_tcp`), regardless of `DOCKER_CERT_PATH`. The acknowledgment is implicit because the Docker CLI also treats the certificate path as a locator rather than a TLS enablement signal.
 
 When TLS is enabled, the certificate directory is `DOCKER_CERT_PATH` when non-empty, otherwise `DOCKER_CONFIG` when non-empty, otherwise `~/.docker`. `ca.pem` is required and replaces the system root pool. `cert.pem` and `key.pem` are optional as a pair. This is the same lookup the Docker CLI applies, including when no explicit certificate path is set.

@@ -202,7 +202,7 @@ export const comparisonRows: ComparisonRow[] = [
     elevenNotes: "No",
     cetusguard: "No",
     yorvogate: "Yes (bounded scope policy, single-use approvals, Unix admin socket)",
-    sockguard: "Yes (next v3.2, opt-in: hold rules, digest-bound single-use approvals, CLI)",
+    sockguard: "Yes (opt-in: hold rules, digest-bound single-use approvals, CLI)",
   },
   {
     feature: "Signed policy bundles",

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-06
+
+- Adds opt-in operator approvals, header credentials for client profiles, experimental per-profile owners, and new Docker and Podman integration presets. The candidate notes below list the detailed changes and compatibility considerations.
+
 ### Fixed
 
 - Let the tri-tool Standard Mode example use its documented group-readable shared credential with current Portwing releases.
