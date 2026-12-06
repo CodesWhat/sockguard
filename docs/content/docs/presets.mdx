@@ -9,7 +9,7 @@ Sockguard ships with ready-made config presets for common Docker consumers. All 
 
 A preset's rules are only as good as the call list they were written from, so each one carries a status for how that list was checked.
 
-- **Consumer-tested** means a harness runs the published consumer behind the preset on a Docker engine and checks the workflows listed in the evidence column. That column also identifies the denial and route-drift checks run by each harness.
+- **Consumer-tested** means a harness runs the published consumer behind the preset on a Docker engine. The evidence column lists which workflows, denials and route checks each harness covers.
 - **Unit-pinned** means a Go test (`app/internal/filter/*_preset_conformance_test.go`) fires the consumer's Docker API call surface at the shipped preset and asserts what is admitted and what stays denied. The call list is read from the consumer's source, at the version in the evidence column where the test names one, so it can drift from newer releases. The evidence column records any additional smoke tests.
 - **Policy-pinned** means tests pin what the preset admits and denies, but not from a named consumer's source. That covers the build variants, the runners, the CIS benchmark and the generic policies. There is no call-surface test, so it is the weakest of the pinned statuses.
 - **Not pinned** means no test asserts the preset's admit and deny behavior.
@@ -44,7 +44,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `readonly` | Policy-pinned | Generic read-only policy with no named consumer. Tests cover the WebSocket attach refusal |
 | `autoheal` | Not pinned | Compose example only. There is no conformance test yet |
 
-The four local smoke tests ran on Docker Engine 29.9.1 on December 4, 2026, using the published Sockguard 3.0.0 image and the development branch’s example policies. Each smoke test covers the named workflow. A consumer-tested preset also has a checked-in harness that detects unreviewed routes.
+The Uptime Kuma, Beszel, Arcane and Dockge smoke tests ran on Docker Engine 29.9.1 on December 4, 2026, using the published Sockguard 3.0.0 image and the development branch’s example policies. Each smoke test checks the workflow and denial listed in the table. The Dozzle harness also checks for unreviewed routes.
 
 ## Drydock (`drydock.yaml`)
 
