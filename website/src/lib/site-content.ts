@@ -548,10 +548,21 @@ export const roadmap: Milestone[] = [
     items: [
       "Promotes v3.0.0-rc.11 unchanged in behavior. Includes the combined compatibility/hardening work, v2.4.5 through v2.4.10 security fixes and Go 1.27.4",
       "Rejects the deprecated endpoint skip-verification setting and unverified Docker TLS fallback; configure the daemon CA and verified TLS",
-      "Go imports, generated descriptors and release builds use /v3; 2.4.x keeps receiving security fixes until v3.1 ships",
+      "Go imports, generated descriptors and release builds use /v3",
       "Owner-scoped Podman builds are refused and build-argument history entries are fully redacted when environment redaction is enabled",
       "Opaque BuildKit acknowledgment removal remains undecided",
       "Homebrew cask retired; macOS binaries stay in the release archives; run the Docker image",
+    ],
+  },
+  {
+    version: "v3.2.0",
+    title: "Operator Approvals and Client Isolation",
+    emoji: "🔐",
+    status: "released",
+    items: [
+      "Adds opt-in operator approval for hold rules with a dedicated admin listener and single-use grants bound to the reviewed request",
+      "Adds header credentials for client profiles and experimental per-profile ownership",
+      "Adds Docker and Podman integration presets and expands request and response controls",
     ],
   },
 ];

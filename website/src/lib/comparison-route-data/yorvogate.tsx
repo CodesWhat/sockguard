@@ -14,7 +14,7 @@ Read-side visibility / redaction|Partial (lists limited to the scope's own objec
 Prometheus metrics|Yes (admin listener, loopback or unix socket)|Yes (opt-in, socket-proxy request metrics)|tie
 Rate limits / concurrency caps|Partial (per-scope request and connection caps)|Yes (per-profile token-bucket)|self
 Rollout modes (enforce / warn / audit)|No (none documented at v0.5.0)|Yes (per-profile shadow mode)|self
-Operator approval of held requests|Yes (bounded scope policy, single-use approvals, Unix admin socket)|Yes (next v3.2, opt-in: hold rules, digest-bound single-use approvals, CLI)|tie
+Operator approval of held requests|Yes (bounded scope policy, single-use approvals, Unix admin socket)|Yes (opt-in: hold rules, digest-bound single-use approvals, CLI)|tie
 Signed policy bundles|No (releases are cosign-signed, policy bundles are not documented)|Yes (cosign keyed + keyless, Rekor)|self
 Container image trust|Partial (pull registry and platform allowlists, image load name checks, no signature verification documented)|Yes (cosign + enforce / warn modes)|self
 Podman native libpod API|No (not documented, certified for Docker Engine 29 only)|Yes (default-deny /libpod coverage)|self
@@ -39,7 +39,7 @@ users|Scope Isolation|YorvoGate documents per-scope request, connection and imag
   },
   metadataTitle: "YorvoGate alternative: Sockguard vs YorvoGate",
   metadataDescription:
-    "Sockguard as a YorvoGate alternative. Compare request inspection, scope isolation, and operator approvals using YorvoGate v0.5.0 and Sockguard's v3.2 preview.",
+    "Sockguard as a YorvoGate alternative. Compare request inspection, scope isolation, and operator approvals using YorvoGate v0.5.0 and Sockguard v3.2.0.",
   metadataKeywords: [
     "yorvogate vs sockguard",
     "yorvogate alternative",
@@ -49,7 +49,7 @@ users|Scope Isolation|YorvoGate documents per-scope request, connection and imag
     "docker socket proxy signed policies",
   ],
   openGraphDescription:
-    "Compare request inspection, scope isolation, and operator approvals in YorvoGate v0.5.0 and Sockguard's v3.2 preview.",
+    "Compare request inspection, scope isolation, and operator approvals in YorvoGate v0.5.0 and Sockguard v3.2.0.",
   twitterDescription: "Compare YorvoGate and Sockguard for Docker API policy enforcement.",
   competitorName: "YorvoGate",
   competitorTool: "yorvogate",
@@ -60,9 +60,9 @@ users|Scope Isolation|YorvoGate documents per-scope request, connection and imag
       YorvoGate (Apache-2.0, first released November 2026) scopes each client to its own Compose
       project. YorvoGate v0.5.0 adds approvals for requests within a second, wider scope policy,
       signed webhook notifications, and scope expiry with optional cleanup of owned objects.
-      Sockguard&apos;s upcoming v3.2 supports explicitly configured hold rules and single-use
-      approvals on a dedicated Unix or mutual TLS admin listener. This comparison uses the
-      projects&apos; documentation.{" "}
+      Sockguard v3.2.0 supports explicitly configured hold rules and single-use approvals on a
+      dedicated Unix or mutual TLS admin listener. This comparison uses the projects&apos;
+      documentation.{" "}
       <a href="https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.0">
         YorvoGate v0.5.0 release notes
       </a>

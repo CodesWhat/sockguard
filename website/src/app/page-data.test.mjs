@@ -101,7 +101,7 @@ test("website comparison rows live in extracted data modules", () => {
   assert.equal(comparisonRows.at(-1)?.feature, "Hot-reload + admin API");
 });
 
-test("v3.0.0 is a released milestone and the current stable version", () => {
+test("the previous stable releases remain in the roadmap", () => {
   const v245 = roadmap.find((milestone) => milestone.version === "v2.4.5");
   assert.equal(v245?.status, "released");
   assert.ok(v245.items.some((item) => item.includes("sign prefix")));
@@ -119,7 +119,7 @@ test("v3.0.0 is a released milestone and the current stable version", () => {
   assert.equal(v249?.status, "released");
   assert.ok(v249.items.some((item) => item.includes("manifest")));
   assert.ok(v249.items.some((item) => item.includes("volume rename")));
-  assert.equal(SITE_CONFIG.version, "3.0.0");
+  assert.equal(roadmap.find((milestone) => milestone.version === "v3.0.0")?.status, "released");
 });
 
 test("opt-in Sockguard capabilities are labelled opt-in", () => {
@@ -319,11 +319,10 @@ test("each compare page names itself an alternative in its title, H1 and lead", 
 test("roadmap data is valid and matches expected milestones", () => {
   assert.ok(roadmap.length > 0, "roadmap must be non-empty");
 
-  // v3.0.0 is the latest stable release.
   const releasedMilestones = roadmap.filter((m) => m.status === "released");
   assert.ok(releasedMilestones.length > 0, "must have at least one released milestone");
   const latestReleased = releasedMilestones[releasedMilestones.length - 1];
-  assert.equal(latestReleased.version, "v3.0.0", "latest released milestone must be v3.0.0");
+  assert.equal(latestReleased.version, `v${SITE_CONFIG.version}`);
   assert.equal(latestReleased.status, "released");
 
   // Must retain the previous stable milestones.
