@@ -87,3 +87,54 @@ rules:
 		}
 	})
 }
+
+func TestMatchBodyFileEvaluatesHoldConstraints(t *testing.T) {
+	const cfg = `
+upstream:
+  socket: /var/run/docker.sock
+approvals:
+  enabled: true
+admin:
+  enabled: true
+  listen:
+    socket: /tmp/sockguard-admin.sock
+rules:
+  - match: { method: POST, path: /containers/create, body: { Image: ["alpine:3"] } }
+    action: hold
+  - match: { method: POST, path: /containers/create }
+    action: allow
+`
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "sockguard.yaml")
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, sample, action, bodyDecision string
+		stdin                              bool
+	}{
+		{"file matches hold", `{"Image":"alpine:3"}`, "hold", "skipped", false},
+		{"file falls through", `{"Image":"busybox:1"}`, "allow", "allow", false},
+		{"stdin falls through", `{"Image":"busybox:1"}`, "allow", "allow", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bodyPath := filepath.Join(dir, "body.json")
+			if tc.stdin {
+				rootCmd.SetIn(strings.NewReader(tc.sample))
+				bodyPath = "-"
+			} else if err := os.WriteFile(bodyPath, []byte(tc.sample), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got := matchJSON(t, cfgPath, "-X", "POST", "--path", "/containers/create", "--body-file", bodyPath)
+			if got.MatchedRule == nil || got.MatchedRule.Action != tc.action {
+				t.Fatalf("matched rule = %+v, want action %q", got.MatchedRule, tc.action)
+			}
+			if got.Body == nil || got.Body.Decision != tc.bodyDecision || got.RequestBody != "" {
+				t.Fatalf("body = %+v, want %q and no echoed sample", got.Body, tc.bodyDecision)
+			}
+			if tc.action == "hold" && (got.ReasonCode != "matched_hold_rule" || !got.MatchedRule.BodyMatched || got.MatchedRule.BodyUnreadable) {
+				t.Fatalf("hold was not reported from readable sample: %+v, code %q", got.MatchedRule, got.ReasonCode)
+			}
+		})
+	}
+}

@@ -99,6 +99,10 @@ Streams, hijacked requests, tar bodies, encoded bodies, bodies that aren't JSON,
 oversize bodies and bodies the operator view can't show in full aren't holdable
 in this release.
 
+`sockguard validate` and `sockguard serve` at startup warn when a `hold` rule
+matches only streaming or upgrade routes in the known Docker and Podman API
+catalog. The warning identifies the rule and leaves its policy unchanged.
+
 ## What binds an approval
 
 An approval is single use and is bound by a keyed HMAC-SHA-256 fingerprint to

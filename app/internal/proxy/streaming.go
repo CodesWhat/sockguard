@@ -37,49 +37,56 @@ func MayStreamForApproval(w http.ResponseWriter, r *http.Request, podmanUpstream
 	return isStreamingRequest(w, r, podmanUpstream, true)
 }
 
+// IsAlwaysStreamingPath reports whether the method and normalized path alone
+// require the streaming or upgrade path, regardless of query or engine flavor.
+func IsAlwaysStreamingPath(method, path string) bool {
+	if filter.IsHijackCandidatePath(method, path) {
+		return true
+	}
+	path = strings.TrimPrefix(path, "/libpod")
+	switch method {
+	case http.MethodGet:
+		return path == "/events" || strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/attach/ws")
+	case http.MethodPost:
+		return matchContainerAction(path, "wait")
+	default:
+		return false
+	}
+}
+
 func isStreamingRequest(w http.ResponseWriter, r *http.Request, podmanUpstream, forApproval bool) bool {
 	if r == nil {
 		return false
 	}
 	path := requestNormalizedPath(w, r)
-	if filter.IsHijackCandidatePath(r.Method, path) {
+	if IsAlwaysStreamingPath(r.Method, path) {
 		return true
 	}
-	nativeLibpod := false
-	if nativePath, ok := strings.CutPrefix(path, "/libpod"); ok {
-		path = nativePath
-		nativeLibpod = true
+	if r.Method != http.MethodGet {
+		return false
 	}
-	switch r.Method {
-	case http.MethodGet:
-		switch {
-		case path == "/events":
-			return true
-		case nativeLibpod && (matchContainerAction(path, "top") || matchPodAction(path, "top")):
-			return podmanBoolValue(r, "stream")
-		case podmanUpstream && matchContainerAction(path, "top"):
-			return podmanCompatBoolValue(r, "stream")
-		case matchContainerAction(path, "logs"):
-			docker := dockerBoolValue(r, "follow")
-			if podmanUpstream {
-				return podmanCompatStream(r, "follow", false, docker, forApproval)
-			}
-			return docker
-		case matchResourceAction(path, "services", "logs"), matchResourceAction(path, "tasks", "logs"):
-			return dockerBoolValue(r, "follow")
-		case nativeLibpod && (path == "/containers/stats" || (forApproval && matchContainerAction(path, "stats"))):
-			return podmanBoolValueOrDefault(r, "stream", true)
-		case matchContainerAction(path, "stats"):
-			docker := dockerBoolValueOrDefault(r, "stream", true)
-			if podmanUpstream {
-				return podmanCompatStream(r, "stream", true, docker, forApproval)
-			}
-			return docker
-		case strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/attach/ws"):
-			return true
+	path, nativeLibpod := strings.CutPrefix(path, "/libpod")
+	switch {
+	case nativeLibpod && (matchContainerAction(path, "top") || matchPodAction(path, "top")):
+		return podmanBoolValue(r, "stream")
+	case podmanUpstream && matchContainerAction(path, "top"):
+		return podmanCompatBoolValue(r, "stream")
+	case matchContainerAction(path, "logs"):
+		docker := dockerBoolValue(r, "follow")
+		if podmanUpstream {
+			return podmanCompatStream(r, "follow", false, docker, forApproval)
 		}
-	case http.MethodPost:
-		return matchContainerAction(path, "wait")
+		return docker
+	case matchResourceAction(path, "services", "logs"), matchResourceAction(path, "tasks", "logs"):
+		return dockerBoolValue(r, "follow")
+	case nativeLibpod && (path == "/containers/stats" || (forApproval && matchContainerAction(path, "stats"))):
+		return podmanBoolValueOrDefault(r, "stream", true)
+	case matchContainerAction(path, "stats"):
+		docker := dockerBoolValueOrDefault(r, "stream", true)
+		if podmanUpstream {
+			return podmanCompatStream(r, "stream", true, docker, forApproval)
+		}
+		return docker
 	}
 	return false
 }

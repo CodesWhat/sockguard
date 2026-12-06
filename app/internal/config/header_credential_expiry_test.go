@@ -183,7 +183,7 @@ func TestCredentialExpiryErrorNeverEchoesTheValue(t *testing.T) {
 	}
 }
 
-func TestParseHeaderCredentialExpiryChecksOffsetBounds(t *testing.T) {
+func TestParseHeaderCredentialExpiryChecksRFC3339Syntax(t *testing.T) {
 	t.Parallel()
 	for raw, ok := range map[string]bool{
 		"2027-04-15T00:00:00Z":        true,
@@ -192,6 +192,9 @@ func TestParseHeaderCredentialExpiryChecksOffsetBounds(t *testing.T) {
 		"2027-04-15T00:00:00+23:59":   true,
 		"2027-04-15T00:00:00-23:59":   true,
 		"2027-04-15T00:00:00+05:30":   true,
+		"2027-04-15T01:00:00.25Z":     true,
+		"2027-04-15T1:00:00Z":         false,
+		"2027-04-15T00:00:00,25Z":     false,
 		"2027-04-15T00:00:00+00:60":   false,
 		"2027-04-15T00:00:00-00:60":   false,
 		"2027-04-15T00:00:00+05:99":   false,

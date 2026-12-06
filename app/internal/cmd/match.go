@@ -35,7 +35,7 @@ var (
 var matchCmd = &cobra.Command{
 	Use:   "match",
 	Short: "Evaluate one request against the configured rules",
-	Long:  "Load the effective configuration, normalize the request path, and report which rule would decide the request. A query string on --path (for example /containers/abc/kill?signal=USR1) is evaluated against rules that carry match.query constraints. A JSON object on --body is evaluated against rules that carry match.body constraints. --body-file (or - for stdin) also runs the request-body inspectors on a sample body, offline, and reports their verdict.",
+	Long:  "Load the effective configuration, normalize the request path, and report which rule would decide the request. A query string on --path (for example /containers/abc/kill?signal=USR1) is evaluated against rules that carry match.query constraints. Both --body and --body-file (or - for stdin) supply the sample for match.body constraints. --body-file also runs the request-body inspectors offline and reports their verdict when the rules allow the request.",
 	RunE:  runMatch,
 }
 
@@ -119,10 +119,7 @@ func runMatch(cmd *cobra.Command, args []string) error {
 	if path == "" {
 		return fmt.Errorf("path is required")
 	}
-	// One request carries one body. --body feeds the rule evaluation and
-	// --body-file the inspectors; together they would judge a rule against
-	// one body and the inspectors another, so the verdicts could not describe
-	// any single request.
+	// Rule evaluation and body inspection must use the same sample.
 	if strings.TrimSpace(matchBodyArg) != "" && strings.TrimSpace(matchBodyFile) != "" {
 		return errors.New("use only one of --body and --body-file")
 	}
@@ -182,11 +179,18 @@ func runMatch(cmd *cobra.Command, args []string) error {
 		bodyReader = io.NopCloser(strings.NewReader(matchBodyArg))
 	}
 
-	req := &http.Request{
+	req := (&http.Request{
 		Method:        method,
 		URL:           &url.URL{Path: path, RawQuery: rawQuery},
 		Body:          bodyReader,
 		ContentLength: int64(len(matchBodyArg)),
+	}).WithContext(cmd.Context())
+	if matchBodyFile != "" {
+		if err := attachMatchBodyFile(cmd, matchBodyFile, req); err != nil {
+			return err
+		}
+		originalBody := req.Body
+		defer func() { _ = originalBody.Close() }()
 	}
 	profile, selection, err := selectMatchProfile(cfg, matchProfile, matchSourceIP)
 	if err != nil {
@@ -222,10 +226,7 @@ func runMatch(cmd *cobra.Command, args []string) error {
 	var body *matchBody
 	bodyDenied := false
 	if matchBodyFile != "" {
-		body, err = inspectMatchBody(cmd, matchBodyFile, req, offlinePolicyConfig(cfg, policyConfig), cfg.Mutations.ToFilterOptions(), decision)
-		if err != nil {
-			return err
-		}
+		body = inspectMatchBody(matchBodyFile, req, offlinePolicyConfig(cfg, policyConfig), cfg.Mutations.ToFilterOptions(), decision)
 		if body.Decision == matchBodyDeny {
 			bodyDenied = true
 			decision = filter.ActionDeny
@@ -344,7 +345,7 @@ func writeMatchText(w io.Writer, result matchResult) {
 		if b := filter.FormatBody(result.MatchedRule.Body); b != "" {
 			note := "constraints matched"
 			switch {
-			case result.MatchedRule.BodyUnreadable && result.RequestBody == "":
+			case result.MatchedRule.BodyUnreadable && result.RequestBody == "" && result.Body == nil:
 				note = "no --body given, rule matched fail-closed"
 			case result.MatchedRule.BodyUnreadable:
 				note = "body unreadable to matching, rule matched fail-closed"

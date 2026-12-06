@@ -10,15 +10,17 @@ import (
 	"sync"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/proxy"
 )
 
 //go:embed known_api_routes.json
 var knownAPIRoutesJSON []byte
 
 type knownAPIRoute struct {
-	Method  string `json:"method"`
-	Path    string `json:"path"`
-	machine catalogRuleMachine
+	Method        string `json:"method"`
+	Path          string `json:"path"`
+	machine       catalogRuleMachine
+	alwaysStreams bool
 }
 
 var knownRouteParameter = regexp.MustCompile(`\{[^{}]+\}`)
@@ -50,14 +52,21 @@ var loadKnownAPIRoutes = sync.OnceValues(func() ([]knownAPIRoute, error) {
 			return nil, fmt.Errorf("route %s: %w", route.Path, err)
 		}
 		route.machine = catalogRuleMachine{program: program}
+		// For single-segment parameters the streaming classifier depends on
+		// the route shape, not the identifier. Leave slash-permissive routes
+		// unclassified because a sample would only cover one of their shapes.
+		if !strings.Contains(route.Path, ":.*}") {
+			sample := knownRouteParameter.ReplaceAllString(route.Path, "sockguard-test")
+			route.alwaysStreams = proxy.IsAlwaysStreamingPath(route.Method, sample)
+		}
 	}
 	return catalog.Routes, nil
 })
 
-func ruleMatchesKnownAPIRoute(rule config.RuleConfig, routes []knownAPIRoute) bool {
+func classifyKnownAPIRoutes(rule config.RuleConfig, routes []knownAPIRoute) (known, onlyUnholdable bool) {
 	target, err := compileCatalogRuleMachine(rule.Match.Path, "allow")
 	if err != nil || len(target.program.Inst) > maxCatalogReachabilityInstructions {
-		return true
+		return true, false
 	}
 	budget := catalogReachabilityBudget{}
 	for _, route := range routes {
@@ -65,12 +74,16 @@ func ruleMatchesKnownAPIRoute(rule config.RuleConfig, routes []knownAPIRoute) bo
 			continue
 		}
 		_, result := catalogAllowWitness([]catalogRuleMachine{route.machine, target}, &budget)
-		// Diagnostics must not label an unproved intersection as impossible.
-		if result != catalogUnreachable {
-			return true
+		if result == catalogUnreachable {
+			continue
 		}
+		// An uncertain intersection can affect either diagnostic, so skip both.
+		if result != catalogReachable || rule.Action != config.RuleActionHold || !route.alwaysStreams {
+			return true, false
+		}
+		known = true
 	}
-	return false
+	return known, known
 }
 
 func warnIfRulesMatchNoKnownRoute(cfg *config.Config, logger *slog.Logger) {
@@ -81,8 +94,15 @@ func warnIfRulesMatchNoKnownRoute(cfg *config.Config, logger *slog.Logger) {
 	}
 	warn := func(prefix string, rules []config.RuleConfig) {
 		for i, rule := range rules {
-			if !ruleMatchesKnownAPIRoute(rule, routes) {
-				logger.Warn("rule matches no known Docker or Podman API route", "rule", fmt.Sprintf("%s[%d]", prefix, i), "method", rule.Match.Method, "path", rule.Match.Path, "action", rule.Action)
+			known, onlyUnholdable := classifyKnownAPIRoutes(rule, routes)
+			if known && !onlyUnholdable {
+				continue
+			}
+			position := fmt.Sprintf("%s[%d]", prefix, i)
+			if onlyUnholdable {
+				logger.Warn("hold rule matches only streaming or upgrade routes in the known API catalog", "rule", position, "method", rule.Match.Method, "path", rule.Match.Path)
+			} else {
+				logger.Warn("rule matches no known Docker or Podman API route", "rule", position, "method", rule.Match.Method, "path", rule.Match.Path, "action", rule.Action)
 			}
 		}
 	}

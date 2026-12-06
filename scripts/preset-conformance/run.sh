@@ -13,8 +13,9 @@ case "$preset" in
   beszel) consumer=henrygd/beszel-agent:0.21.2 ;;
   arcane) consumer=getarcaneapp/manager:v3.1.1 ;;
   dockge) consumer=louislam/dockge:1.5.0 ;;
+  autoheal) consumer=willfarrell/autoheal@sha256:441b0264c5a57ab5f1bd9467cb8c155cd8ddac249d338a9ad4132d059e7d0877 ;;
   *)
-    printf '%s\n' 'Usage: run.sh {uptime-kuma|beszel|arcane|dockge}' >&2
+    printf '%s\n' 'Usage: run.sh {uptime-kuma|beszel|arcane|dockge|autoheal}' >&2
     exit 2
     ;;
 esac
@@ -30,6 +31,9 @@ cleanup() {
   local status=$?
   if ((status != 0)); then
     docker logs "$project-proxy" >&2 || true
+  fi
+  if [[ $preset == autoheal ]]; then
+    docker rm -fv "$project-control" >/dev/null 2>&1 || true
   fi
   docker rm -fv "$project-app" "$project-proxy" "$project-seed" "$project-marker" "$project-client" "$project-demo-1" >/dev/null 2>&1 || true
   docker network rm "$project" "${project}_default" >/dev/null 2>&1 || true
@@ -55,7 +59,7 @@ listener=(
   -e SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true
   -e SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true
 )
-if [[ $preset == beszel ]]; then
+if [[ $preset == beszel || $preset == autoheal ]]; then
   docker volume create "$project-socket" >/dev/null
   listener=(-e SOCKGUARD_LISTEN_SOCKET=/var/run/sockguard/sockguard.sock -v "$project-socket:/var/run/sockguard")
 fi
@@ -63,7 +67,7 @@ docker run -d --name "$project-proxy" --network "$project" --network-alias sockg
   --read-only --cap-drop ALL --security-opt no-new-privileges:true --group-add "$gid" \
   -v "$project-policy:/etc/sockguard:ro" -v /var/run/docker.sock:/var/run/docker.sock:ro \
   "${listener[@]}" "$sockguard" >/dev/null
-if [[ $preset != dockge ]]; then
+if [[ $preset != dockge && $preset != autoheal ]]; then
   docker run -d --name "$project-marker" --network "$project" "$alpine" sleep 600 >/dev/null
 fi
 
@@ -154,6 +158,72 @@ dockge() {
   require_denial swarm http://sockguard:2375
 }
 
+autoheal_healthy() {
+  [[ $(docker inspect --format '{{.State.Health.Status}}' "$1") == healthy ]]
+}
+
+autoheal_started_at() {
+  docker inspect --format '{{.State.StartedAt}}' "$1"
+}
+
+autoheal() {
+  local socket=/var/run/sockguard/sockguard.sock
+  local target="$project-marker" control="$project-control" role fixture_label
+  # The unique label keeps every other container on the test engine out of scope.
+  app -v "$project-socket:/var/run/sockguard:ro" -e DOCKER_SOCK="$socket" \
+    -e AUTOHEAL_CONTAINER_LABEL="$project" -e AUTOHEAL_INTERVAL=2 -e AUTOHEAL_DEFAULT_STOP_TIMEOUT=1
+  for role in marker control; do
+    fixture_label="$project"
+    if [[ $role == control ]]; then
+      fixture_label="$project-control-label"
+    fi
+    docker run -d --name "$project-$role" --network none --label "$fixture_label=true" \
+      --health-cmd 'test ! -f /tmp/unhealthy' --health-interval 1s --health-timeout 1s --health-retries 1 \
+      "$alpine" sh -c 'rm -f /tmp/unhealthy; exec sleep 240' >/dev/null
+  done
+
+  local deadline=$((SECONDS + 20))
+  until autoheal_healthy "$target" && autoheal_healthy "$control"; do
+    if ((SECONDS >= deadline)); then
+      printf 'FAIL: Autoheal fixtures did not become healthy\n' >&2
+      return 1
+    fi
+    sleep 1
+  done
+
+  local target_started control_started
+  target_started="$(autoheal_started_at "$target")"
+  control_started="$(autoheal_started_at "$control")"
+  docker exec "$control" touch /tmp/unhealthy
+  docker exec "$target" touch /tmp/unhealthy
+  deadline=$((SECONDS + 60))
+  until [[ $(autoheal_started_at "$target") != "$target_started" ]] && autoheal_healthy "$target"; do
+    if ((SECONDS >= deadline)); then
+      printf 'FAIL: Autoheal did not restart the labeled container\n' >&2
+      docker logs "$project-app" >&2
+      return 1
+    fi
+    sleep 1
+  done
+  printf 'PASS: Autoheal restarted the labeled unhealthy container and it recovered\n'
+  if [[ $(autoheal_started_at "$control") != "$control_started" ]] ||
+    [[ $(docker inspect --format '{{.State.Running}} {{.State.Health.Status}}' "$control") != 'true unhealthy' ]]; then
+    printf 'FAIL: the unlabeled control did not stay running and unhealthy\n' >&2
+    return 1
+  fi
+  printf 'PASS: the unhealthy control without the target label did not restart\n'
+
+  local status
+  status="$(docker run --rm --network none --user 0 -v "$project-socket:/var/run/sockguard:ro" "$probe" \
+    --max-time 10 --unix-socket "$socket" -sS -o /dev/null -w '%{http_code}' \
+    -X POST "http://localhost/containers/$control/stop")"
+  if [[ $status != 403 ]]; then
+    printf 'FAIL: stopping the control returned HTTP %s, want 403\n' "$status" >&2
+    return 1
+  fi
+  printf 'PASS: the restart-only preset refused a stop request\n'
+}
+
 access_routes() {
   docker logs "$project-proxy" 2>&1 | jq -Rc '
     fromjson? | select(.method and .path and .status) |
@@ -183,6 +253,11 @@ case "$preset" in
     dockge
     allowed=/containers/create
     denied=/swarm
+    ;;
+  autoheal)
+    autoheal
+    allowed='/containers/*/restart'
+    denied='/containers/*/stop'
     ;;
 esac
 

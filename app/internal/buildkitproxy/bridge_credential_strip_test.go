@@ -40,6 +40,24 @@ func TestBridgeStripsClientCredentialBeforeForwarding(t *testing.T) {
 				w.WriteHeader(http.StatusOK)
 			})
 			tb := newTestBridge(t, EndpointGRPC, allowAllPolicy, DefaultLimits(), daemon)
+			receipts := func() int {
+				mu.Lock()
+				defer mu.Unlock()
+				return len(seen)
+			}
+			forward := func(name string, req *http.Request) {
+				t.Helper()
+				before := receipts()
+				resp, err := tb.driver.RoundTrip(req)
+				if err != nil {
+					t.Fatalf("%s: RoundTrip: %v", name, err)
+				}
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+				if got := receipts() - before; got != 1 {
+					t.Fatalf("%s: daemon received %d requests, want 1", name, got)
+				}
+			}
 
 			for name, headers := range map[string][][2]string{
 				"valid":     {{headercredential.HeaderName, secret}},
@@ -50,12 +68,7 @@ func TestBridgeStripsClientCredentialBeforeForwarding(t *testing.T) {
 				for _, h := range headers {
 					req.Header.Add(h[0], h[1])
 				}
-				resp, err := tb.driver.RoundTrip(req)
-				if err != nil {
-					t.Fatalf("%s: RoundTrip: %v", name, err)
-				}
-				_, _ = io.Copy(io.Discard, resp.Body)
-				_ = resp.Body.Close()
+				forward(name, req)
 			}
 
 			// A declared HTTP/2 request trailer carrying the credential, sent over
@@ -64,19 +77,11 @@ func TestBridgeStripsClientCredentialBeforeForwarding(t *testing.T) {
 			for _, name := range []string{headercredential.HeaderName, "x-sockguard-credential"} {
 				req := newGRPCRequest(t, tc.path, "\x00\x00\x00\x00\x00")
 				req.Trailer = http.Header{name: {secret}, "X-Keep-Trailer": {"kept"}}
-				resp, err := tb.driver.RoundTrip(req)
-				if err != nil {
-					t.Fatalf("trailer %s: RoundTrip: %v", name, err)
-				}
-				_, _ = io.Copy(io.Discard, resp.Body)
-				_ = resp.Body.Close()
+				forward("trailer "+name, req)
 			}
 
 			mu.Lock()
 			defer mu.Unlock()
-			if len(seen) == 0 {
-				t.Fatal("the daemon never saw a request, so the absence check is vacuous")
-			}
 			for _, h := range seen {
 				for k, vs := range h {
 					if strings.EqualFold(k, headercredential.HeaderName) || strings.Contains(strings.Join(vs, ","), "ca11ab1e") {

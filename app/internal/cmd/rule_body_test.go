@@ -72,10 +72,8 @@ func TestMatchWithBody(t *testing.T) {
 	})
 }
 
-// TestMatchUnreadableBody keeps the tool honest when a --body parses as a JSON
-// object but the matcher cannot read it, here by outgrowing the match cap: the
-// body-constrained deny that matched must be reported as a fail-closed match
-// over an unreadable body, not as constraints satisfied.
+// TestMatchUnreadableBody distinguishes missing samples from inline and file
+// samples that the rule matcher could not read.
 func TestMatchUnreadableBody(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sockguard.yaml")
 	if err := os.WriteFile(path, []byte(`upstream:
@@ -91,17 +89,33 @@ rules:
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	pad := strings.Repeat("x", 1<<20)
-	stdout, _, err := executeRootCommand(t, "-c", path, "match", "-X", "POST",
-		"--path", "/libpod/containers/create", "--body", `{"name":"team-app-7","pad":"`+pad+`"}`)
-	if err != nil {
-		t.Fatalf("match: %v", err)
+	bodyPath := filepath.Join(t.TempDir(), "invalid.json")
+	if err := os.WriteFile(bodyPath, []byte(`{"name":`), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(stdout, "body unreadable to matching, rule matched fail-closed") {
-		t.Fatalf("oversized --body output = %q, want the unread-body note", stdout)
-	}
-	if strings.Contains(stdout, "name=never-* (constraints matched)") {
-		t.Fatalf("oversized --body output = %q, want no matched-constraint note", stdout)
+	largeBody := `{"name":"team-app-7","pad":"` + strings.Repeat("x", 1<<20) + `"}`
+	unreadable := "body unreadable to matching, rule matched fail-closed"
+	for _, tc := range []struct {
+		name string
+		args []string
+		note string
+	}{
+		{"oversized inline body", []string{"--body", largeBody}, unreadable},
+		{"unreadable body file", []string{"--body-file", bodyPath}, unreadable},
+		{"missing body", nil, "no --body given, rule matched fail-closed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"-c", path, "match", "-X", "POST", "--path", "/libpod/containers/create"}, tc.args...)
+			stdout, _, err := executeRootCommand(t, args...)
+			if err != nil {
+				t.Fatalf("match: %v", err)
+			}
+			_, ruleBody, _ := strings.Cut(stdout, "Rule body:")
+			ruleBody, _, _ = strings.Cut(ruleBody, "\n")
+			if !strings.Contains(ruleBody, "name=never-* ("+tc.note+")") {
+				t.Fatalf("rule body = %q, want %q", ruleBody, tc.note)
+			}
+		})
 	}
 }
 

@@ -13,18 +13,17 @@ import (
 // time with an explicit offset (Z or +hh:mm / -hh:mm). An empty value means the
 // credential never expires and returns the zero time.
 //
-// Go's parser normalizes an out-of-range offset such as +00:60 or +24:00 instead
-// of refusing it, which would silently shift the expiry, so the offset is checked
-// here against RFC 3339's bounds (hours 00 to 23, minutes 00 to 59). The error
-// never repeats the value: a credential pasted into the field would otherwise be
-// copied into validation output, logs and issues.
+// Go's parser also accepts single-digit hours, comma fractions and out-of-range
+// offsets, so check those against RFC 3339 after parsing. The error never repeats
+// the value because an operator could paste a credential into the expiry field.
 func ParseHeaderCredentialExpiry(raw string) (time.Time, error) {
 	if raw == "" {
 		return time.Time{}, nil
 	}
 	t, err := time.Parse(time.RFC3339, raw)
-	if err != nil || !validRFC3339Offset(raw) {
-		return time.Time{}, errors.New("must be an RFC 3339 time with an explicit offset such as \"2027-04-15T00:00:00Z\" (a bare date, a time without an offset or an offset outside -23:59 to +23:59 is not accepted)")
+	const hourEnd = len("2006-01-02T15")
+	if err != nil || raw[hourEnd] != ':' || strings.ContainsRune(raw, ',') || !validRFC3339Offset(raw) {
+		return time.Time{}, errors.New("must be an RFC 3339 time with an explicit offset such as \"2027-04-15T00:00:00Z\" (use a two-digit hour, a dot for fractional seconds and an offset within -23:59 to +23:59)")
 	}
 	return t, nil
 }
