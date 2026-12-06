@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math/bits"
 	"regexp"
 	"regexp/syntax"
@@ -226,6 +227,9 @@ func compileCatalogMachine(catalogPath string, identifierShape catalogIdentifier
 		// catch-all handler. See catalogIdentifierRoutePath.
 		identifier = `(?:` + identifier + `/?)?`
 	}
+	if err := checkCatalogPlaceholderSegments(catalogPath); err != nil {
+		return catalogRuleMachine{}, err
+	}
 	parts := strings.Split(catalogPath, "sockguard-test")
 	var expression strings.Builder
 	for i, part := range parts {
@@ -236,6 +240,19 @@ func compileCatalogMachine(catalogPath string, identifierShape catalogIdentifier
 	}
 	program, err := compileReachabilityProgram(expression.String())
 	return catalogRuleMachine{program: program}, err
+}
+
+// checkCatalogPlaceholderSegments rejects a catalog template that embeds
+// "sockguard-test" inside a longer segment (for example
+// "sockguard-test.container"). The substitution would narrow that segment to
+// a suffix of the identifier language and silently miss every other spelling.
+func checkCatalogPlaceholderSegments(catalogPath string) error {
+	for _, segment := range strings.Split(catalogPath, "/") {
+		if segment != "sockguard-test" && strings.Contains(segment, "sockguard-test") {
+			return fmt.Errorf("catalog template %q embeds %q inside segment %q; the placeholder must be a whole segment", catalogPath, "sockguard-test", segment)
+		}
+	}
+	return nil
 }
 
 func compileCatalogRuleMachine(pattern, action string) (catalogRuleMachine, error) {
