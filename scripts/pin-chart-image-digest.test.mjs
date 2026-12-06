@@ -126,7 +126,7 @@ describe("chart image digest pin", () => {
   });
 
   it("refuses to overwrite an unrelated existing tag", () => {
-    const stale = VALUES.replace('tag: ""', 'tag: "2.1.0@sha256:' + "b".repeat(64) + '"');
+    const stale = VALUES.replace('tag: ""', `tag: "2.1.0@sha256:${"b".repeat(64)}"`);
 
     assert.throws(
       () =>
