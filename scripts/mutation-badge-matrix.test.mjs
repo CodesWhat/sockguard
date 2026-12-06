@@ -36,7 +36,7 @@ describe("quality mutation workflow", () => {
     );
   });
 
-  it("lists every tested app/internal package at any depth exactly once", () => {
+  it("lists every tested app/internal package and splits filter into disjoint jobs", () => {
     const out = execFileSync("bash", [resolve(repoRoot, "scripts/ci/mutation-matrix.sh")], {
       encoding: "utf8",
     });
@@ -53,10 +53,10 @@ describe("quality mutation workflow", () => {
     const { include } = parsed;
     assert.ok(include.length > 0, "matrix is empty");
     const names = include.map((entry) => entry.name);
-    assert.equal(new Set(names).size, names.length, "a package is listed twice");
+    assert.equal(new Set(names).size, names.length, "a matrix job is listed twice");
 
     // The six packages the badge has always covered can never fall out.
-    for (const name of ["filter", "proxy", "config", "httpjson", "logging", "cmd"]) {
+    for (const name of ["proxy", "config", "httpjson", "logging", "cmd"]) {
       assert.ok(names.includes(name), `${name} missing from the mutation matrix`);
     }
 
@@ -84,27 +84,48 @@ describe("quality mutation workflow", () => {
     };
     walk("");
 
-    assert.equal(
-      include.length,
-      eligible.length,
-      "matrix entry count differs from the eligible set",
+    const filterPackage = "./app/internal/filter";
+    const filterJobs = include.filter((entry) => entry.package === filterPackage);
+    assert.deepEqual(
+      filterJobs.map((entry) => entry.name),
+      ["filter-a-f", "filter-g-l", "filter-other"],
     );
-    const packages = include.map((entry) => entry.package);
-    assert.equal(new Set(packages).size, packages.length, "a package path is listed twice");
+    const patterns = filterJobs.map((entry) => {
+      assert.ok(entry.exclude_files, `${entry.name} must exclude files assigned to other jobs`);
+      return new RegExp(entry.exclude_files, "u");
+    });
+    const filterFiles = readdirSync(resolve(repoRoot, filterPackage)).filter(
+      (name) => name.endsWith(".go") && !name.endsWith("_test.go"),
+    );
+    for (const name of [...filterFiles, "_future.go", "zz_future.go"]) {
+      const included = patterns.filter((pattern) => !pattern.test(`${filterPackage}/${name}`));
+      assert.equal(included.length, 1, `${name} must be tested in exactly one filter job`);
+    }
 
-    const byPackage = new Map(include.map((entry) => [entry.package, entry.name]));
+    const otherPackages = include.filter((entry) => entry.package !== filterPackage);
+    const byPackage = new Map(otherPackages.map((entry) => [entry.package, entry.name]));
+    assert.equal(byPackage.size, otherPackages.length, "a non-filter package is listed twice");
+
+    const otherEligible = eligible.filter((rel) => rel !== "filter");
     assert.deepEqual(
       [...byPackage.keys()].sort(),
-      eligible.map((rel) => `./app/internal/${rel}`).sort(),
+      otherEligible.map((rel) => `./app/internal/${rel}`).sort(),
       "matrix packages differ from the recursively derived eligible set",
     );
-    for (const rel of eligible) {
+    for (const rel of otherEligible) {
       assert.equal(
         byPackage.get(`./app/internal/${rel}`),
         rel.replaceAll("/", "-"),
         `${rel} has an unexpected matrix name`,
       );
     }
+  });
+
+  it("passes each filter job's exclusion to Gremlins", () => {
+    const source = readFileSync(resolve(repoRoot, workflowPath), "utf8");
+    assert.match(source, /EXCLUDE_FILES: \$\{\{ matrix\.exclude_files \}\}/u);
+    assert.match(source, /args\+=\(--exclude-files "\$EXCLUDE_FILES"\)/u);
+    assert.match(source, /gremlins "\$\{args\[@\]\}" "\$\{PACKAGE\}"/u);
   });
 
   it("keeps the write credential out of every job a branch run can reach", () => {
