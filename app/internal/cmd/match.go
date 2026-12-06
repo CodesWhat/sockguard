@@ -345,7 +345,7 @@ func writeMatchText(w io.Writer, result matchResult) {
 		if b := filter.FormatBody(result.MatchedRule.Body); b != "" {
 			note := "constraints matched"
 			switch {
-			case result.MatchedRule.BodyUnreadable && result.RequestBody == "":
+			case result.MatchedRule.BodyUnreadable && result.RequestBody == "" && result.Body == nil:
 				note = "no --body given, rule matched fail-closed"
 			case result.MatchedRule.BodyUnreadable:
 				note = "body unreadable to matching, rule matched fail-closed"
