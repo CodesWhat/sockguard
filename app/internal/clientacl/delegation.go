@@ -2,12 +2,14 @@ package clientacl
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
 // reasonCodeClientLabelACLDelegationDenied is the stable code for a workload
@@ -18,6 +20,7 @@ const (
 	delegationDeniedMessage    = "client label policy denied request: workload ACL labels exceed the caller's own"
 	delegationUninspectableMsg = "client label policy denied request: workload ACL labels could not be inspected"
 	delegationKubeDeniedMsg    = "client label policy denied request: kube YAML workload ACL labels cannot be inspected and the caller's grants are not unrestricted"
+	delegationRestoreDeniedMsg = "client label policy denied request: checkpoint workload ACL labels cannot be inspected and the caller's grants are not unrestricted"
 	delegationServiceDeniedMsg = "client label policy denied request: Swarm service task image ACL labels cannot be inspected and the caller's grants are not unrestricted"
 )
 
@@ -28,41 +31,17 @@ type imageLabelInspector func(ctx context.Context, ref string) (map[string]strin
 
 var errNoImageInspector = errors.New("no image inspector configured")
 
-// delegationDenial inspects a container or service create or update from a
-// caller that is itself under label ACLs and returns a non-empty message when
-// the request would hand its workload more than the caller holds.
-//
-// The label ACL a container gets is read back from the labels the daemon
-// stored on it, and the creator wrote those. Without this check a restricted
-// client creates a child labeled for everything, and the child is then
-// judged only by its profile. Every ACL grant the body carries therefore has
-// to be covered by a grant the caller has: same method, and a path the
-// caller's pattern provably spans. A request that carries no ACL label is not
-// touched here, and neither is one from a caller with no ACL labels, which
-// keeps operator and unrestricted profiles on today's behavior.
-//
-// The body is not the whole story for a container. The daemon stores the
-// image's own labels on the child's Config.Labels and lets the body's win only
-// on a key both set, so an image with `com.sockguard.allow.*` baked in (built
-// or committed by a caller that can reach those endpoints) would otherwise
-// hand the child grants the body never mentions. For Docker and libpod
-// container creates, and a pod's infra image, the named image is inspected
-// upstream, its labels are laid under the body's, and the merged set goes
-// through the check. An inspect failure, or an image that is missing or
-// unreadable, denies. The tag can still be moved between this inspect and the
-// create, a window the caller would need to win a race for.
-//
-// libpod play/kube takes YAML naming any number of pods and images, so its
-// child labels cannot be read soundly. It is refused unless the caller's own
-// grants are unrestricted, in which case nothing it hands out can be wider.
-// Swarm services are not image-inspected: the image is pulled and resolved on
-// the nodes, not necessarily the daemon this proxy fronts, and the task
-// containers inherit its labels. A service create or update is refused for a
-// caller whose grants are not unrestricted, whatever labels the body carries.
-//
-// When the body cannot be read or decoded the daemon's view of it is unknown,
-// so the request is refused rather than waved through.
-func delegationDenial(w http.ResponseWriter, r *http.Request, callerLabels map[string]string, labelPrefix string, inspect imageLabelInspector) (message string, inspectErr error) {
+const delegatedLabelSuffix = "delegated"
+
+type delegatedACL struct {
+	Creator string            `json:"creator"`
+	Grants  map[string]string `json:"grants"`
+}
+
+// delegationDenial validates child grants and records the creator and grant
+// ceiling on an admitted create. When the child has no grants, its creator's
+// effective grants become its default.
+func delegationDenial(w http.ResponseWriter, r *http.Request, client resolvedClient, labelPrefix string, inspect imageLabelInspector) (message string, inspectErr error) {
 	spec, applies, err := filter.SubmittedWorkloadSpec(w, r)
 	if !applies {
 		return "", nil
@@ -70,14 +49,21 @@ func delegationDenial(w http.ResponseWriter, r *http.Request, callerLabels map[s
 	if err != nil {
 		return delegationUninspectableMsg, err
 	}
-	if spec.Opaque {
-		if newCallerGrants(callerLabels, labelPrefix).unrestricted() {
+	callerLabels, err := effectiveACLLabels(client.Labels, labelPrefix)
+	if err != nil {
+		return delegationUninspectableMsg, err
+	}
+	caller := newCallerGrants(callerLabels, labelPrefix)
+	if spec.Opaque != filter.InspectableWorkload {
+		if caller.unrestricted() {
 			return "", nil
+		}
+		if spec.Opaque == filter.CheckpointWorkload {
+			return delegationRestoreDeniedMsg, nil
 		}
 		return delegationKubeDeniedMsg, nil
 	}
-
-	if spec.Service && !newCallerGrants(callerLabels, labelPrefix).unrestricted() {
+	if spec.Service && !caller.unrestricted() {
 		return delegationServiceDeniedMsg, nil
 	}
 
@@ -86,36 +72,94 @@ func delegationDenial(w http.ResponseWriter, r *http.Request, callerLabels map[s
 		if inspect == nil {
 			return delegationUninspectableMsg, errNoImageInspector
 		}
-		imageLabels, ierr := inspect(r.Context(), spec.Image)
-		if ierr != nil {
-			return delegationUninspectableMsg, ierr
+		imageLabels, err := inspect(r.Context(), spec.Image)
+		if err != nil {
+			return delegationUninspectableMsg, err
 		}
 		sets = []map[string]string{mergeImageLabels(imageLabels, sets)}
 	}
 
-	var caller *callerGrants
+	var grants map[string]string
 	for _, set := range sets {
-		for key, value := range set {
-			if !strings.HasPrefix(key, labelPrefix) {
-				continue
-			}
-			method, patterns, perr := parseLabelGrant(key, value, labelPrefix)
-			if perr != nil {
-				// A malformed grant would fail closed on its own later, but
-				// a creator should not be able to mint one at all.
-				return delegationDeniedMessage, nil
-			}
-			if caller == nil {
-				caller = newCallerGrants(callerLabels, labelPrefix)
-			}
-			for _, pattern := range patterns {
-				if !caller.covers(method, pattern) {
-					return delegationDeniedMessage, nil
-				}
-			}
+		var covered bool
+		grants, covered = caller.delegatedLabels(set, labelPrefix)
+		if !covered {
+			return delegationDeniedMessage, nil
 		}
 	}
+	if spec.Service || len(sets) == 0 || logging.MetaForRequest(w, r).AllowsPassThrough() {
+		return "", nil
+	}
+
+	if client.ID == "" {
+		return delegationUninspectableMsg, errors.New("missing creator container identity")
+	}
+	if len(grants) == 0 {
+		var covered bool
+		grants, covered = caller.delegatedLabels(callerLabels, labelPrefix)
+		if !covered || len(grants) == 0 {
+			return delegationUninspectableMsg, errors.New("missing effective creator grants")
+		}
+	}
+	payload, err := json.Marshal(delegatedACL{Creator: client.ID, Grants: grants})
+	if err == nil {
+		err = filter.StampWorkloadCreateLabel(w, r, labelPrefix+delegatedLabelSuffix, string(payload))
+	}
+	if err != nil {
+		return delegationUninspectableMsg, err
+	}
 	return "", nil
+}
+
+// effectiveACLLabels applies the recorded ceiling before compiling grants or
+// delegating to another child. The raw labels can narrow the snapshot, and a
+// grant outside it fails closed. This also covers labels supplied by an image
+// whose tag moved after Sockguard read it.
+func effectiveACLLabels(labels map[string]string, labelPrefix string) (map[string]string, error) {
+	raw, managed := labels[labelPrefix+delegatedLabelSuffix]
+	if !managed {
+		return labels, nil
+	}
+	var saved delegatedACL
+	if err := json.Unmarshal([]byte(raw), &saved); err != nil || saved.Creator == "" || len(saved.Grants) == 0 {
+		return nil, errors.New("invalid delegated client ACL metadata")
+	}
+	for key, value := range saved.Grants {
+		if _, _, err := parseLabelGrant(key, value, labelPrefix); err != nil || !strings.HasPrefix(key, labelPrefix) {
+			return nil, errors.New("invalid grant in delegated client ACL metadata")
+		}
+	}
+	grants, covered := newCallerGrants(saved.Grants, labelPrefix).delegatedLabels(labels, labelPrefix)
+	if !covered {
+		return nil, errors.New("client ACL labels exceed the recorded delegation")
+	}
+	if len(grants) == 0 {
+		return saved.Grants, nil
+	}
+	return grants, nil
+}
+
+// delegatedLabels selects grants the caller can hand to a child. A supplied
+// metadata label carries no grant and is replaced on a managed create.
+func (g *callerGrants) delegatedLabels(labels map[string]string, labelPrefix string) (map[string]string, bool) {
+	grants := make(map[string]string)
+	managedLabel := labelPrefix + delegatedLabelSuffix
+	for key, value := range labels {
+		if !strings.HasPrefix(key, labelPrefix) || managedLabel == key {
+			continue
+		}
+		method, patterns, err := parseLabelGrant(key, value, labelPrefix)
+		if err != nil {
+			return nil, false
+		}
+		for _, pattern := range patterns {
+			if !g.covers(method, pattern) {
+				return nil, false
+			}
+		}
+		grants[key] = value
+	}
+	return grants, true
 }
 
 // mergeImageLabels returns the labels the daemon would store for a container
