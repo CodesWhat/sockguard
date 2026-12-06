@@ -78,6 +78,8 @@ docker compose up -d
 # drydock UI:   http://localhost:3000
 ```
 
+The Portwing service opts in to group-readable credentials for this shared mount. Keep the file at `0440` with owner `65532` and group `1000`.
+
 drydock should log `Handshake successful. Received N containers.` for the `portwing` agent once it connects. If it doesn't, check `docker compose logs drydock` — a `401` means the secret file didn't match on both sides; `ECONNREFUSED` means Portwing isn't up yet; an `EACCES` reading `/run/secrets/portwing_token` means the ownership/mode above wasn't applied (both portwing *and* drydock must be able to read the file).
 
 To allowlist bind mounts for containers Portwing recreates, add host paths to `sockguard.yaml` under `request_body.container_create.allowed_bind_mounts`.
