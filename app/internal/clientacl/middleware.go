@@ -464,7 +464,7 @@ func evaluateLabelACL(req labelACLRequest) {
 	if action == filter.ActionAllow {
 		// The request is inside the caller's own grants. A create or update
 		// that carries ACL labels must not widen them for the new workload.
-		message, inspectErr := delegationDenial(w, r, client.Labels, compiled.labelPrefix, req.inspectImage)
+		message, inspectErr := delegationDenial(w, r, client, compiled.labelPrefix, req.inspectImage)
 		if message == "" {
 			next.ServeHTTP(w, r)
 			return
@@ -1072,6 +1072,10 @@ func compileContainerLabelRulesWith(
 	labelPrefix string,
 	compileRule func(filter.Rule) (*filter.CompiledRule, error),
 ) ([]*filter.CompiledRule, bool, error) {
+	labels, err := effectiveACLLabels(labels, labelPrefix)
+	if err != nil {
+		return nil, true, err
+	}
 	if len(labels) == 0 {
 		return nil, false, nil
 	}

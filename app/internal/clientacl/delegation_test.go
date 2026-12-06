@@ -2,11 +2,13 @@ package clientacl
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -105,7 +107,7 @@ func runDelegationWith(t *testing.T, callerLabels map[string]string, inspect ima
 		ContainerLabels: ContainerLabelOptions{Enabled: true, LabelPrefix: testPrefix},
 	}, fakeResolver{
 		found:  true,
-		client: resolvedClient{Labels: callerLabels},
+		client: resolvedClient{ID: "resolved-parent", Labels: callerLabels},
 	}.resolveClient, inspect)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		out.nextCalls++
 		if r.Body != nil {
@@ -129,6 +131,117 @@ func runDelegationWith(t *testing.T, callerLabels map[string]string, inspect ima
 	out.respBody = rec.Body.String()
 	out.reasonCode = out.meta.ReasonCode
 	return out
+}
+
+func TestComposeCreateInheritsCreatorACL(t *testing.T) {
+	t.Parallel()
+	parent := map[string]string{
+		testPrefix + "get":  "/events",
+		testPrefix + "post": "/containers/create,/libpod/containers/create,/libpod/pods/create",
+	}
+	for _, path := range []string{"/v1.45/containers/create", "/libpod/containers/create", "/libpod/pods/create"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			created := runDelegation(t, parent, http.MethodPost, path,
+				`{"labels":{"com.docker.compose.project":"example"},"HostConfig":{"Memory":9007199254740993}}`, "enforce")
+			if created.status != http.StatusCreated {
+				t.Fatalf("create status = %d, want 201", created.status)
+			}
+			var stored struct {
+				Labels     map[string]string
+				HostConfig struct{ Memory int64 }
+			}
+			if err := json.Unmarshal([]byte(created.nextBody), &stored); err != nil {
+				t.Fatal(err)
+			}
+			var provenance struct{ Creator string }
+			if err := json.Unmarshal([]byte(stored.Labels[testPrefix+"delegated"]), &provenance); err != nil {
+				t.Fatalf("missing managed creator label: %v", err)
+			}
+			if provenance.Creator != "resolved-parent" || stored.Labels["com.docker.compose.project"] != "example" ||
+				stored.HostConfig.Memory != 9007199254740993 {
+				t.Fatalf("creation did not preserve its creator, label and memory limit: %+v", stored)
+			}
+			if got := runDelegation(t, stored.Labels, http.MethodGet, "/events", "", "enforce"); got.nextCalls != 1 {
+				t.Fatalf("child's inherited event access: status=%d, next=%d", got.status, got.nextCalls)
+			}
+			if got := runDelegation(t, stored.Labels, http.MethodGet, "/version", "", "enforce"); got.status != http.StatusForbidden || got.nextCalls != 0 {
+				t.Fatalf("child's other read: status=%d, next=%d, want 403/0", got.status, got.nextCalls)
+			}
+			grandchild := runDelegation(t, stored.Labels, http.MethodPost, "/containers/create", `{"Image":"example"}`, "enforce")
+			if grandchild.status != http.StatusCreated {
+				t.Fatalf("grandchild create status = %d, want 201", grandchild.status)
+			}
+			stored.Labels = nil
+			if err := json.Unmarshal([]byte(grandchild.nextBody), &stored); err != nil {
+				t.Fatal(err)
+			}
+			if got := runDelegation(t, stored.Labels, http.MethodGet, "/events", "", "enforce"); got.nextCalls != 1 {
+				t.Fatalf("grandchild's inherited event access: status=%d, next=%d", got.status, got.nextCalls)
+			}
+		})
+	}
+}
+
+func assertDelegationStampOnly(t *testing.T, actual, expected string) {
+	t.Helper()
+	if expected == "" {
+		if actual != "" {
+			t.Fatalf("expected empty body, got %s", actual)
+		}
+		return
+	}
+	normalize := func(body string) map[string]any {
+		dec := json.NewDecoder(strings.NewReader(body))
+		dec.UseNumber()
+		var doc map[string]any
+		if err := dec.Decode(&doc); err != nil {
+			t.Fatal(err)
+		}
+		for field, value := range doc {
+			if !strings.EqualFold(field, "labels") {
+				continue
+			}
+			delete(doc, field)
+			if labels, ok := value.(map[string]any); ok {
+				delete(labels, testPrefix+delegatedLabelSuffix)
+				if len(labels) > 0 {
+					doc["labels"] = labels
+				}
+			}
+		}
+		return doc
+	}
+	if !reflect.DeepEqual(normalize(actual), normalize(expected)) {
+		t.Fatalf("delegation changed another field: got %s, want %s", actual, expected)
+	}
+}
+
+func TestDelegatedACLRetainsNarrowerGrants(t *testing.T) {
+	t.Parallel()
+	parent := map[string]string{
+		testPrefix + "get":  "/events,/version",
+		testPrefix + "post": "/containers/create",
+	}
+	create := runDelegation(t, parent, http.MethodPost, "/containers/create",
+		`{"Image":"example","Labels":{"com.sockguard.allow.get":"/events","com.sockguard.allow.delegated":"provided by caller"}}`, "enforce")
+	if create.status != http.StatusCreated {
+		t.Fatalf("create status = %d, want 201", create.status)
+	}
+	var stored struct{ Labels map[string]string }
+	if err := json.Unmarshal([]byte(create.nextBody), &stored); err != nil {
+		t.Fatal(err)
+	}
+	if got := runDelegation(t, stored.Labels, http.MethodGet, "/events", "", "enforce"); got.nextCalls != 1 {
+		t.Fatalf("child's own event grant: status=%d, next=%d", got.status, got.nextCalls)
+	}
+	if got := runDelegation(t, stored.Labels, http.MethodGet, "/version", "", "enforce"); got.status != http.StatusForbidden {
+		t.Fatalf("child's omitted version grant: status=%d, want 403", got.status)
+	}
+	stored.Labels[testPrefix+"get"] = "/events,/version"
+	if got := runDelegation(t, stored.Labels, http.MethodGet, "/version", "", "enforce"); got.status != http.StatusBadGateway || got.nextCalls != 0 {
+		t.Fatalf("incompatible stored grants: status=%d, next=%d, want 502 and 0", got.status, got.nextCalls)
+	}
 }
 
 func TestDelegationDeniesWiderChildLabels(t *testing.T) {
@@ -181,9 +294,7 @@ func TestDelegationDeniesWiderChildLabels(t *testing.T) {
 			if got.status != http.StatusCreated || got.nextCalls != 1 {
 				t.Fatalf("status=%d next=%d, want 201 and 1; body %s", got.status, got.nextCalls, got.respBody)
 			}
-			if got.nextBody != tt.body {
-				t.Fatalf("downstream body = %q, want %q", got.nextBody, tt.body)
-			}
+			assertDelegationStampOnly(t, got.nextBody, tt.body)
 		})
 	}
 }
@@ -246,7 +357,6 @@ func TestDelegationLeavesOtherRequestsAlone(t *testing.T) {
 		{"other post", http.MethodPost, "/containers/abc/start"},
 		{"exec create", http.MethodPost, "/containers/abc/exec"},
 		{"service path without update", http.MethodPost, "/services/web/rollback"},
-		{"libpod pod create", http.MethodPost, "/libpod/pods/create"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -318,7 +428,7 @@ func TestDelegationConcurrentRequests(t *testing.T) {
 	caller := map[string]string{testPrefix + "post": "/containers/create", testPrefix + "get": "/containers/**"}
 	handler := middlewareWithDeps(testLogger(), Options{
 		ContainerLabels: ContainerLabelOptions{Enabled: true, LabelPrefix: testPrefix},
-	}, fakeResolver{found: true, client: resolvedClient{Labels: caller}}.resolveClient)(
+	}, fakeResolver{found: true, client: resolvedClient{ID: "resolved-parent", Labels: caller}}.resolveClient)(
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) }))
 
 	var wg sync.WaitGroup
@@ -399,9 +509,10 @@ func TestDelegationInspectsImageLabels(t *testing.T) {
 				}
 				return
 			}
-			if got.status != http.StatusCreated || got.nextCalls != 1 || got.nextBody != tt.body {
-				t.Fatalf("status=%d next=%d body=%q, want forwarded untouched", got.status, got.nextCalls, got.nextBody)
+			if got.status != http.StatusCreated || got.nextCalls != 1 {
+				t.Fatalf("status=%d next=%d body=%q, want forwarded", got.status, got.nextCalls, got.nextBody)
 			}
+			assertDelegationStampOnly(t, got.nextBody, tt.body)
 		})
 	}
 }
@@ -430,6 +541,15 @@ func TestDelegationImageInspectRolloutMode(t *testing.T) {
 	}
 	if got.meta.Decision != logging.DecisionWouldDeny || got.reasonCode != reasonCodeClientLabelACLDelegationDenied {
 		t.Fatalf("meta = %+v, want would_deny/%s", got.meta, reasonCodeClientLabelACLDelegationDenied)
+	}
+}
+
+func TestDelegationRefusesOpaqueRestoresForRestrictedCallers(t *testing.T) {
+	path := "/v5.8.1/libpod/containers/example/restore"
+	caller := map[string]string{testPrefix + "post": "/libpod/containers/*/restore"}
+	got := runDelegation(t, caller, http.MethodPost, path, "", "enforce")
+	if got.status != http.StatusForbidden || got.nextCalls != 0 || got.reasonCode != reasonCodeClientLabelACLDelegationDenied {
+		t.Fatalf("status=%d, next=%d, reason=%q, want delegation denial", got.status, got.nextCalls, got.reasonCode)
 	}
 }
 
