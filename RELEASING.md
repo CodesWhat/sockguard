@@ -2,7 +2,7 @@
 
 ## Maintenance releases
 
-After v3 ships, 2.4.x receives security fixes until v3.1 ships. Keep its release changes on `maintenance/2.4.x`, with reviewed PRs and exact-SHA branch CI. The release cutter and publisher verify that the matching line is older than the first supported line in the default branch's `SECURITY.md` and is still marked supported there. A retired or mismatched line fails before publication. Protect the maintenance branch with the normal review and required-check rules before its first cut. Update its own release metadata and Renovate target for each patch, and supply an explicit `release_tag` to the cutter.
+Use the supported versions table in [SECURITY.md](SECURITY.md) to identify older lines eligible for security fixes. Keep each line's release changes on `maintenance/X.Y.x`, with reviewed PRs and exact-SHA branch CI. The release cutter and publisher verify that the matching line is older than the first supported line in the default branch's `SECURITY.md` and is still marked supported there. A retired or mismatched line fails before publication. Protect the maintenance branch with the normal review and required-check rules before its first cut. Update its own release metadata and Renovate target for each patch, and supply an explicit `release_tag` to the cutter.
 
 Maintenance releases publish their versioned assets, Go module, chart digest and full and minor image tags. They advance the floating major image tag only when the default branch's `SECURITY.md` records no newer minor line in that major, including retired lines. This lets a 2.4 patch update `:2` after v3 ships without allowing a 2.4 patch to roll `:2` back from a recorded 2.5 line. Maintenance releases do not replace Docker `latest` or GitHub's latest release; maintenance users pin the versioned binary or image. The chart pin still runs after successful maintenance artifact verification. It opens a chart-pin PR instead of pushing to the protected maintenance branch. The existing release credential creates that PR so normal CI is triggered; review and merge it with the usual approvals. A rerun reuses an identical pin branch and open PR, and refuses to overwrite a different tree. Prereleases never move latest channels.
 
@@ -40,7 +40,7 @@ Maintenance releases publish their versioned assets, Go module, chart digest and
 
 5. **Update CHANGELOG.md**
 
-   - Rename `## [Unreleased]` → `## [v<version>] - <YYYY-MM-DD>`
+   - Rename `## [Unreleased]` to a dated version heading such as `## [3.2.0-rc.1] - 2026-12-05`. The Git tag for that heading is `v3.2.0-rc.1`.
    - Add a fresh empty `## [Unreleased]` block above it
    - The release workflow (`release-cut.yml`) validates that a non-empty CHANGELOG entry exists for the tag before pushing it; the build will fail if this step is skipped
 
@@ -52,7 +52,7 @@ Maintenance releases publish their versioned assets, Go module, chart digest and
    -X github.com/codeswhat/sockguard/v3/app/internal/version.BuildDate={{.CommitDate}}
    ```
 
-   These linker examples match the v3 development module. Use `/v2` on v2 source branches. The v3 snapshot template is `3.0.0-dev`; only snapshot dry-runs use it, while tagged builds inject the exact release version. It does not inherit a v2 version from an older tag. Revisit that development label when preparing the next release line.
+   These linker examples match the v3 development module. Use `/v2` on v2 source branches. Snapshot dry-runs on `dev/v3.2` use `3.2.0-dev`. Tagged builds inject the exact release version. Update the snapshot label when preparing the next release line.
 
    On v2.4 and later, `BuildDate` is the UTC source commit date, and builds use `-trimpath` and `-buildvcs=false`. Follow the target branch's `app/.goreleaser.yaml`: older v2.2/v2.3 branches retain their existing build-date settings. The [reproduction procedure](docs/content/docs/verification.mdx#reproducible-go-binaries) applies to the v2.4 binary contract, not retroactively to older artifacts.
 
@@ -132,7 +132,7 @@ When a fix applies to the current stable release while a later release candidate
 1. Land and tag the stable patch from `main`; wait for `release-from-tag.yml` and its published-artifact verification to pass.
 2. Merge the stable tag commit forward into the active development branch. Resolve CHANGELOG, site version, roadmap, and chart metadata deliberately — do not drop the stable release history during conflict resolution.
 3. Add an exact prerelease CHANGELOG heading, run the full gates again, and cut the next RC with the explicit `release_tag` workflow input.
-4. Keep the next minor milestone marked as prerelease/next until its soak completes. For the active v2.3 line, a candidate that only carries fixes already released on v2.2 keeps the existing GA date; a v2.3-only behavior change restarts the 14-day window. Every new candidate still needs a fresh four-hour soak and TLS scan on its exact head before stable promotion. The first v3 candidate has its own minimum 14-day bake from publication and published-image conformance; v2.3/v2.4 clocks do not cover v3. Candidate-only behavior fixes restart its window.
+4. Keep the next minor milestone marked as a prerelease until the final candidate passes its four-hour soak and TLS scan on the exact tagged source. Complete the required conformance checks against the published candidate image before promoting to stable. If a behavior fix requires a new candidate, repeat these checks on the new candidate.
 
 ---
 

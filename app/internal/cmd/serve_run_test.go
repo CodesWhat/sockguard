@@ -1227,7 +1227,10 @@ func TestWithUmaskReturnsCallbackResult(t *testing.T) {
 	t.Parallel()
 
 	ln := &serveTestListener{}
-	got, err := newServeDeps().withUmask(0o177, func() (net.Listener, error) {
+	deps := newServeTestDeps()
+	// The real umask would also affect files created by parallel tests.
+	deps.umask = func(int) int { return 0o022 }
+	got, err := deps.withUmask(0o177, func() (net.Listener, error) {
 		return ln, nil
 	})
 	if err != nil {
