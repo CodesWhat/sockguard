@@ -45,6 +45,7 @@ func TestContainerArchivePolicyUsesInjectedTempFile(t *testing.T) {
 func TestContainerArchivePolicyZeroIOFallsBackToDefaults(t *testing.T) {
 	policy := containerArchivePolicy{}
 	req := httptest.NewRequest(http.MethodPut, "/containers/abc/archive?path=/tmp", strings.NewReader(""))
+	t.Cleanup(func() { _ = req.Body.Close() })
 	if _, err := policy.inspect(nil, req, "/containers/abc/archive"); err != nil {
 		t.Fatalf("inspect() with zero io deps error = %v, want nil", err)
 	}
