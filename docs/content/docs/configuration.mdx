@@ -1246,7 +1246,7 @@ Unlabeled nodes and swarm state are denied on reads once ownership is enabled. T
 
 ### Per-profile ownership
 
-**Unreleased, planned for v3.2. Experimental.** `clients.profiles[].ownership` gives each client profile its own owner, so several consumers can share one Sockguard and each sees and acts only on its own containers, volumes, networks, secrets and images. The root `ownership` block still serves every request that matches no profile.
+**Experimental.** `clients.profiles[].ownership` gives each client profile its own owner, so several consumers can share one Sockguard and each sees and acts only on its own containers, volumes, networks, secrets and images. The root `ownership` block still serves every request that matches no profile.
 
 ```yaml
 ownership:
@@ -2743,7 +2743,7 @@ multiple entries via the env var; e.g.
 | `SOCKGUARD_OWNERSHIP_LABEL_KEY`                | `ownership.label_key`                     | `com.sockguard.owner`  | Label key Sockguard reads from container/image metadata to determine ownership.        |
 | `SOCKGUARD_OWNERSHIP_ALLOW_UNOWNED_IMAGES`     | `ownership.allow_unowned_images`          | `true`                 | Allow operations on images that lack the ownership label.                              |
 | `SOCKGUARD_OWNERSHIP_ALLOW_CROSS_OWNER_NAMESPACE_SHARING` | `ownership.allow_cross_owner_namespace_sharing` | `false`     | Allow `container:<ref>` namespace-sharing targets owned by a different owner (default denies them). |
-| `SOCKGUARD_OWNERSHIP_INSECURE_ALLOW_WEAK_OWNER_SELECTION` | `ownership.insecure_allow_weak_owner_selection` | `false` | Unreleased (v3.2, experimental): allow a client profile with its own owner to be selected by `source_ip_profiles` or `default_profile`. Never admits `scope: all` there. |
+| `SOCKGUARD_OWNERSHIP_INSECURE_ALLOW_WEAK_OWNER_SELECTION` | `ownership.insecure_allow_weak_owner_selection` | `false` | Experimental. Allow a client profile with its own owner to be selected by `source_ip_profiles` or `default_profile`. Never admits `scope: all` there. |
 
 `response.deny_verbosity` controls how much metadata Sockguard includes in its own `403` JSON deny responses:
 
