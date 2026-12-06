@@ -46,6 +46,17 @@ function extractShellFunction(script, name, nextName) {
   return script.slice(start, end);
 }
 
+it("allows Portwing to read the Standard Mode credential shared with drydock", () => {
+  const compose = readFileSync(
+    resolve(repoRoot, "examples", "compose", "tri-tool", "docker-compose.yml"),
+    "utf8",
+  );
+  const portwing = compose.match(/^  portwing:\n([\s\S]*?)(?=^  drydock:)/m)?.[1];
+
+  assert.ok(portwing, "Standard Mode defines a Portwing service");
+  assert.match(portwing, /^      - ALLOW_GROUP_READABLE_SECRETS=true$/m);
+});
+
 describe("tri-tool-conformance/run-matrix.sh --self-test", () => {
   it("passes the route normalizer + tripwire diff self-test", () => {
     const result = runSelfTest();
