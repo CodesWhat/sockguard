@@ -8,7 +8,7 @@ function decodeDoubleQuoted(value, field) {
     // The release metadata contract intentionally accepts only the JSON-compatible
     // subset of YAML double-quoted strings. Unsupported YAML escapes fail closed.
   }
-  throw new Error("Unsupported " + field + " syntax in chart/sockguard/values.yaml");
+  throw new Error(`Unsupported ${field} syntax in chart/sockguard/values.yaml`);
 }
 
 function parseMappingEntry(content, field) {
@@ -25,12 +25,12 @@ function parseMappingEntry(content, field) {
   const doubleQuoted = content.match(/^("(?:[^"\\]|\\.)*")\s*:(.*)$/u);
   if (doubleQuoted) {
     return {
-      key: decodeDoubleQuoted(doubleQuoted[1], field + " key"),
+      key: decodeDoubleQuoted(doubleQuoted[1], `${field} key`),
       value: doubleQuoted[2].trim(),
     };
   }
 
-  throw new Error("Unsupported " + field + " mapping syntax in chart/sockguard/values.yaml");
+  throw new Error(`Unsupported ${field} mapping syntax in chart/sockguard/values.yaml`);
 }
 
 function parseStringValue(source, field) {
@@ -49,7 +49,7 @@ function parseStringValue(source, field) {
     return plain[1];
   }
 
-  throw new Error("Could not find string " + field + " in chart/sockguard/values.yaml");
+  throw new Error(`Could not find string ${field} in chart/sockguard/values.yaml`);
 }
 
 export function extractChartImageConfig(source) {
@@ -98,9 +98,9 @@ export function extractChartImageConfig(source) {
       continue;
     }
     if (imageValues.has(entry.key)) {
-      throw new Error("Duplicate image." + entry.key + " in chart/sockguard/values.yaml");
+      throw new Error(`Duplicate image.${entry.key} in chart/sockguard/values.yaml`);
     }
-    imageValues.set(entry.key, parseStringValue(entry.value, "image." + entry.key));
+    imageValues.set(entry.key, parseStringValue(entry.value, `image.${entry.key}`));
   }
 
   if (!imageBlockSeen) {
@@ -108,7 +108,7 @@ export function extractChartImageConfig(source) {
   }
   for (const field of ["repository", "tag"]) {
     if (!imageValues.has(field)) {
-      throw new Error("Could not find string image." + field + " in chart/sockguard/values.yaml");
+      throw new Error(`Could not find string image.${field} in chart/sockguard/values.yaml`);
     }
   }
 
