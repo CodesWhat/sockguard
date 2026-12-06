@@ -27,6 +27,10 @@ fi
 project="sg-$preset-$(openssl rand -hex 6)"
 scratch="$(mktemp -d)"
 cleanup() {
+  local status=$?
+  if ((status != 0)); then
+    docker logs "$project-proxy" >&2 || true
+  fi
   docker rm -fv "$project-app" "$project-proxy" "$project-seed" "$project-marker" "$project-client" "$project-demo-1" >/dev/null 2>&1 || true
   docker network rm "$project" "${project}_default" >/dev/null 2>&1 || true
   docker volume rm "$project-policy" "$project-socket" >/dev/null 2>&1 || true
