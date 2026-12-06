@@ -51,10 +51,10 @@ it("allows Portwing to read the Standard Mode credential shared with drydock", (
     resolve(repoRoot, "examples", "compose", "tri-tool", "docker-compose.yml"),
     "utf8",
   );
-  const portwing = compose.match(/^  portwing:\n([\s\S]*?)(?=^  drydock:)/m)?.[1];
+  const portwing = compose.match(/^ {2}portwing:\n([\s\S]*?)(?=^ {2}drydock:)/m)?.[1];
 
   assert.ok(portwing, "Standard Mode defines a Portwing service");
-  assert.match(portwing, /^      - ALLOW_GROUP_READABLE_SECRETS=true$/m);
+  assert.match(portwing, /^ {6}- ALLOW_GROUP_READABLE_SECRETS=true$/m);
 });
 
 describe("tri-tool-conformance/run-matrix.sh --self-test", () => {
