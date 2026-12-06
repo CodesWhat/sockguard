@@ -9,14 +9,14 @@ Sockguard ships with ready-made config presets for common Docker consumers. All 
 
 A preset's rules are only as good as the call list they were written from, so each one carries a status for how that list was checked.
 
-- **Consumer-tested** means a harness boots the real, published consumer behind the preset on a real Docker engine and asserts that its flows work and that nothing outside the preset's known routes shows up in sockguard's access log. The evidence column says what has actually run.
-- **Unit-pinned** means a Go test (`app/internal/filter/*_preset_conformance_test.go`) fires the consumer's Docker API call surface at the shipped preset and asserts what is admitted and what stays denied. The call list is read from the consumer's source, at the version in the evidence column where the test names one, so it can drift from newer releases. The consumer itself has not been run against the preset yet.
+- **Consumer-tested** means a harness runs the published consumer behind the preset on a Docker engine. The evidence column lists which workflows, denials and route checks each harness covers.
+- **Unit-pinned** means a Go test (`app/internal/filter/*_preset_conformance_test.go`) fires the consumer's Docker API call surface at the shipped preset and asserts what is admitted and what stays denied. The call list is read from the consumer's source, at the version in the evidence column where the test names one, so it can drift from newer releases. The evidence column records any additional smoke tests.
 - **Policy-pinned** means tests pin what the preset admits and denies, but not from a named consumer's source. That covers the build variants, the runners, the CIS benchmark and the generic policies. There is no call-surface test, so it is the weakest of the pinned statuses.
 - **Not pinned** means no test asserts the preset's admit and deny behavior.
 
 | Preset | Status | Evidence |
 |---|---|---|
-| `dozzle` | Consumer-tested | `scripts/dozzle-conformance/` against the published Dozzle v11.5.0 image. One local run on 2026-11-26 against sockguard 2.4.3. `Quality: Dozzle Conformance` is scheduled weekly and has not run in CI yet, so there is no CI evidence yet |
+| `dozzle` | Consumer-tested | `scripts/dozzle-conformance/` against the published Dozzle v11.5.0 image. The local run used Sockguard 2.4.3. Hosted CI passed all seven base-preset assertions against Sockguard 3.0.0, including the Dozzle inventory, log reads, route-drift check and denied writes. [Hosted conformance report](https://github.com/CodesWhat/sockguard/actions/runs/47462246526) |
 | `dozzle-with-actions`, `dozzle-with-shell` | Unit-pinned | Dozzle v11.5.0. The harness runs the base `dozzle` preset only, so the action and shell paths are not exercised live |
 | `portwing`, `portwing-with-exec` | Consumer-tested | `scripts/tri-tool-conformance/`, run by `Quality: Tri-Tool Conformance` with published sockguard, Portwing and drydock images. It runs the tri-tool bundle's copies of the two presets, which a config test keeps in line with `app/configs/`. Portwing's own traffic covers its handshake and inventory polling. The events, logs, lifecycle and exec assertions are sent by the harness straight through the socket, so Portwing never issues an exec itself |
 | `portwing-with-compose` | Unit-pinned | The tri-tool harness does not run this variant. Also run through the integration suite against a real dockerd |
@@ -24,10 +24,11 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `portwing-with-mediated-build` | Policy-pinned | Pinned by the container-remove query controls, the top and system-paths checks and the build-policy config test. No call-surface test and no integration run |
 | `drydock`, `drydock-with-selfupdate`, `drydock-with-compose` | Unit-pinned | Drydock v1.5.0. The tri-tool harness runs drydock only behind Portwing, never against these presets, so no live drydock has been tested on its own socket. Also run through the integration suite against a real dockerd |
 | `drydock-with-build`, `drydock-with-mediated-build` | Policy-pinned | `drydock-with-build` is run through the integration suite against a real dockerd. The mediated build preset is run against a real `docker buildx` client. Neither has a call-surface test or a live drydock |
-| `uptime-kuma` | Unit-pinned | Uptime Kuma 2.5.12, not yet tested against a live Uptime Kuma |
-| `beszel` | Unit-pinned | Beszel agent v0.21.2, not yet tested against a live Beszel |
-| `arcane`, `arcane-with-management` | Unit-pinned | Arcane v3.1.1, not yet tested against a live Arcane |
-| `dockge` | Unit-pinned | Dockge 1.5.0 and Docker Compose v5.8.0, not yet tested against a live Dockge |
+| `uptime-kuma` | Consumer-tested | Uptime Kuma 2.5.12. The `scripts/preset-conformance/` harness verifies the Docker Host check and an UP heartbeat from a Docker Container monitor. The image list returns HTTP 403 |
+| `beszel` | Consumer-tested | Beszel agent v0.21.2. The harness verifies a test container's CPU and memory stats over the agent's SSH transport. The network list returns HTTP 403 |
+| `arcane` | Consumer-tested | Arcane v3.1.1. The harness verifies the read-only container inventory. The Swarm endpoint returns HTTP 403 |
+| `arcane-with-management` | Unit-pinned | Arcane v3.1.1. The read-only smoke test did not exercise management |
+| `dockge` | Consumer-tested | Dockge 1.5.0. The harness uses the bundled Compose to deploy and remove an owner-labeled stack. The Swarm endpoint returns HTTP 403. The call-surface tests use Docker Compose v5.8.0 |
 | `komodo`, `komodo-with-deploy` | Unit-pinned | Komodo Periphery v2.3.4, not yet tested against a live Komodo |
 | `jenkins` | Unit-pinned | Jenkins Docker plugin `1337.v3ca_fd1b_b_25ef`, not yet tested against a live Jenkins |
 | `woodpecker` | Unit-pinned | Woodpecker v3.21.0, not yet tested against a live Woodpecker |
@@ -42,7 +43,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `readonly` | Policy-pinned | Generic read-only policy with no named consumer. Tests cover the WebSocket attach refusal |
 | `autoheal` | Not pinned | Compose example only. There is no conformance test yet |
 
-Moving a preset to consumer-tested means adding a harness like the Dozzle one and listing it here in the same change.
+The Uptime Kuma, Beszel, Arcane and Dockge smoke tests ran on Docker Engine 29.9.1 on December 4, 2026, using the published Sockguard 3.0.0 image and the development branch’s example policies. Each smoke test checks the workflow and denial listed in the table. The Dozzle harness also checks for unreviewed routes.
 
 ## Drydock (`drydock.yaml`)
 
