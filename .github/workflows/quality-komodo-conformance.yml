@@ -1,0 +1,53 @@
+name: "Quality: Komodo Conformance"
+
+on:
+  workflow_dispatch:
+    inputs:
+      sockguard_image:
+        description: "Published ghcr.io/codeswhat/sockguard image tag or digest. Defaults to 3.0.0."
+        type: string
+  pull_request:
+    paths:
+      - ".github/workflows/quality-komodo-conformance.yml"
+      - "scripts/komodo-conformance/**"
+      - "app/configs/komodo.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-komodo-conformance-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conformance:
+    name: "Komodo monitoring conformance"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # Audit follows the other isolated consumer-conformance jobs.
+      - name: Harden Runner
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Komodo through the monitoring preset
+        env:
+          SOCKGUARD_IMAGE: ${{ inputs.sockguard_image }}
+        run: |
+          set -euo pipefail
+          docker version
+          scripts/komodo-conformance/run.sh 2>&1 | tee "${RUNNER_TEMP}/komodo-conformance.log"
+
+      - name: Upload conformance evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: komodo-conformance
+          path: ${{ runner.temp }}/komodo-conformance.log
+          retention-days: 30
