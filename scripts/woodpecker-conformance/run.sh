@@ -106,8 +106,11 @@ jq -e '
   and allowed("DELETE"; "/volumes/*"; 204)
   and any(.[]; .method == "GET" and .path == "/images/json" and .status == 403 and .decision == "deny")
 ' <<<"$observed" >/dev/null
-test -z "$(docker ps -aq --filter "label=$owner")"
-test -z "$(docker network ls -q --filter "label=$owner")"
-test -z "$(docker volume ls -q --filter "label=$owner")"
+remaining_containers="$(docker ps -aq --filter "label=$owner")"
+test -z "$remaining_containers"
+remaining_networks="$(docker network ls -q --filter "label=$owner")"
+test -z "$remaining_networks"
+remaining_volumes="$(docker volume ls -q --filter "label=$owner")"
+test -z "$remaining_volumes"
 printf '%s\n' 'PASS: Woodpecker shared a workspace, streamed the step logs, and removed the workflow resources through Sockguard'
 docker image inspect "$sockguard" "$woodpecker" "$alpine" --format '{{.Id}} {{json .RepoDigests}}'
