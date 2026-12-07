@@ -1,6 +1,7 @@
 package approvals
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
@@ -8,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -186,6 +188,9 @@ func TestReadWebhookSecret(t *testing.T) {
 	}
 	if _, err := ReadWebhookSecret(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Fatal("a missing file must be an error")
+	}
+	if _, err := ReadWebhookSecret(t.TempDir()); err == nil || !strings.Contains(err.Error(), "regular file") {
+		t.Fatalf("a directory error = %v, want regular file refusal", err)
 	}
 }
 
@@ -495,6 +500,8 @@ func TestWebhookAtMostFourPostsAtOnce(t *testing.T) {
 	var running, peak atomic.Int32
 	entered := make(chan struct{}, 16)
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := running.Add(1)
 		for {
@@ -508,6 +515,9 @@ func TestWebhookAtMostFourPostsAtOnce(t *testing.T) {
 		running.Add(-1)
 	}))
 	defer srv.Close()
+	// Registered after srv.Close so it runs first: a failed assertion must not
+	// leave handlers parked on release, which would hang srv.Close.
+	defer unblock()
 
 	log := newResultLog()
 	hook := newTestWebhook(t, srv.URL, testWebhookSecret, log, func(c *WebhookConfig) {
@@ -533,14 +543,22 @@ func TestWebhookAtMostFourPostsAtOnce(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		log.wait(t, WebhookResultDropped)
 	}
-	close(release)
+	unblock()
 	for i := 0; i < 4; i++ {
 		log.wait(t, WebhookResultSent)
 	}
 	if peak.Load() > 4 {
 		t.Fatalf("peak concurrent posts = %d, want at most 4", peak.Load())
 	}
-	// A slot is free again.
+	// A sent observation happens before the deferred semaphore release, so
+	// wait for every slot to be free before reusing one.
+	deadline := time.Now().Add(5 * time.Second)
+	for len(hook.sem) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("semaphore slots were not released")
+		}
+		time.Sleep(time.Millisecond)
+	}
 	hook.Notify(webhookEvent("after"))
 	log.wait(t, WebhookResultSent)
 	if got := log.count(WebhookResultDropped); got != 6 {
@@ -568,5 +586,78 @@ func TestWebhookCloseCancelsInFlightPosts(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("Close did not cancel the in-flight post")
+	}
+}
+
+// blockingHandler parks every log call until released, standing in for a stuck
+// log sink.
+type blockingHandler struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (h *blockingHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h *blockingHandler) Handle(context.Context, slog.Record) error {
+	select {
+	case h.entered <- struct{}{}:
+	default:
+	}
+	<-h.release
+	return nil
+}
+func (h *blockingHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *blockingHandler) WithGroup(string) slog.Handler      { return h }
+
+func TestWebhookDropDoesNotBlockOnLogSink(t *testing.T) {
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	srvRelease := make(chan struct{})
+	var srvOnce sync.Once
+	srvUnblock := func() { srvOnce.Do(func() { close(srvRelease) }) }
+	entered := make(chan struct{}, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		<-srvRelease
+	}))
+	defer srv.Close()
+	defer srvUnblock()
+	defer unblock()
+
+	h := &blockingHandler{entered: make(chan struct{}, 1), release: release}
+	log := newResultLog()
+	hook := newTestWebhook(t, srv.URL, testWebhookSecret, log, func(c *WebhookConfig) {
+		c.timeout = 5 * time.Second
+		c.Logger = slog.New(h)
+	})
+	for i := 0; i < 4; i++ {
+		hook.Notify(webhookEvent("fill"))
+	}
+	for i := 0; i < 4; i++ {
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("posts did not start")
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < 20; i++ {
+			hook.Notify(webhookEvent("extra"))
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Notify blocked on a stuck log sink")
+	}
+	for i := 0; i < 20; i++ {
+		log.wait(t, WebhookResultDropped)
+	}
+	select {
+	case <-h.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("drop warning never reached the logger")
 	}
 }

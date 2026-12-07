@@ -285,6 +285,11 @@ raw request body keyed with the contents of `secret_file`. The send time is
 inside the signed body, so a receiver can reject a stale `sent_at` to limit
 replay. Check the signature against the raw bytes before parsing the JSON:
 
+The shell recipe assumes a printable key with at most a trailing LF, such as
+one generated with `openssl rand -hex 32`. It can't reproduce a key with an
+embedded NUL byte or a CRLF ending, so use the Python recipe, which works on
+the exact bytes, for those.
+
 ```sh
 secret=$(cat /run/secrets/approvals-webhook)
 expected="sha256=$(openssl dgst -sha256 -hmac "$secret" -hex < body.json | sed 's/^.* //')"
@@ -299,9 +304,10 @@ def verify(secret: bytes, body: bytes, header: str) -> bool:
     return hmac.compare_digest(expected, header)
 ```
 
-Keep the secret to 32 bytes or more, for example
-`openssl rand -hex 32 > /run/secrets/approvals-webhook`. Trailing newlines in
-the file aren't part of the key. Sockguard reads the file for every post, so you
+The file can be at most 4096 bytes before trimming, and the key needs at least
+32 bytes after Sockguard trims trailing CR and LF bytes, for example
+`openssl rand -hex 32 > /run/secrets/approvals-webhook`. Those trailing
+newlines aren't part of the key. Sockguard reads the file for every post, so you
 can rotate it without a restart, and refuses to start if it is missing or too
 short.
 
@@ -311,7 +317,10 @@ validation error. Sockguard makes one try with a 5 second total limit, follows n
 redirects, ignores `HTTP_PROXY` and the other proxy variables, runs at most 4
 posts at once and reads at most 4 KiB of the answer. When all 4 slots are busy a
 new post is dropped, not queued. A 3xx answer, a non-2xx answer, a timeout and a
-refused connection all count as failed, and the hold carries on either way.
+refused connection all count as failed, and the hold carries on either way. A
+post only fails on a transport error before the response headers arrive or on a
+non-2xx status. Once the headers are in, an error while reading the response
+body is ignored.
 Failures and drops are logged with the ask id and a short reason. The URL's
 credentials and query are never logged, but a failed dial can name the
 receiver's host and port. `secret_file` must be a regular file (a symlink to

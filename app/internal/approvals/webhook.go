@@ -15,11 +15,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/boundedio"
 )
 
 // truncateUTF8 cuts s to at most max bytes without splitting a rune.
@@ -104,26 +105,18 @@ func isLoopbackHost(host string) bool {
 // trimmed so a file written by echo and a value read with $(cat file) agree.
 // The error never contains file content.
 func ReadWebhookSecret(path string) ([]byte, error) {
-	// Opening a FIFO or a device blocks outside the post timeout, so only a
-	// regular file (after following symlinks, as secret mounts use) is opened.
-	fi, err := os.Stat(path)
+	// boundedio opens with O_NONBLOCK on unix and checks the opened
+	// descriptor, so a path swapped to a FIFO between a check and the open
+	// cannot stall the read. Symlinks are followed, as secret mounts use them.
+	raw, err := boundedio.ReadFile(path, webhookSecretMaxBytes)
 	if err != nil {
+		switch {
+		case errors.Is(err, boundedio.ErrNotRegular):
+			return nil, errors.New("must be a regular file")
+		case errors.Is(err, boundedio.ErrTooLarge):
+			return nil, fmt.Errorf("is larger than %d bytes", webhookSecretMaxBytes)
+		}
 		return nil, err
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, errors.New("must be a regular file")
-	}
-	f, err := os.Open(path) // #nosec G304 -- operator-configured path
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(f, webhookSecretMaxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) > webhookSecretMaxBytes {
-		return nil, fmt.Errorf("is larger than %d bytes", webhookSecretMaxBytes)
 	}
 	secret := bytes.TrimRight(raw, "\r\n")
 	if len(secret) < WebhookSecretMinBytes {
@@ -167,9 +160,12 @@ type Webhook struct {
 	now        func() time.Time
 	client     *http.Client
 
-	sem    chan struct{}
-	ctx    context.Context
-	cancel context.CancelFunc
+	sem chan struct{}
+	// dropWarn hands drop warnings to one goroutine so a stuck log sink
+	// cannot block the approval goroutine that called Notify.
+	dropWarn chan string
+	ctx      context.Context
+	cancel   context.CancelFunc
 
 	// mu orders wg.Add against Close's wg.Wait: Notify adds under it and only
 	// while closed is false, so an Add never races a Wait.
@@ -217,13 +213,30 @@ func NewWebhook(cfg WebhookConfig) (*Webhook, error) {
 			// a failure.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		sem: make(chan struct{}, webhookMaxInFlight),
+		sem:      make(chan struct{}, webhookMaxInFlight),
+		dropWarn: make(chan string, 1),
 	}
 	if w.now == nil {
 		w.now = time.Now
 	}
 	w.ctx, w.cancel = context.WithCancel(context.Background())
+	if w.logger != nil {
+		go w.drainDropWarnings()
+	}
 	return w, nil
+}
+
+// drainDropWarnings is the one goroutine that logs drops. It exits on Close and
+// is not waited for, so a log sink that never returns cannot hang shutdown.
+func (w *Webhook) drainDropWarnings() {
+	for {
+		select {
+		case <-w.ctx.Done():
+			return
+		case id := <-w.dropWarn:
+			w.warn("approvals webhook dropped: four posts already in flight", id, "")
+		}
+	}
 }
 
 // webhookPayload is the signed body. It carries the envelope and the risk
@@ -265,7 +278,12 @@ func (w *Webhook) Notify(ev Event) {
 	default:
 		w.mu.Unlock()
 		w.count(WebhookResultDropped)
-		w.warn("approvals webhook dropped: four posts already in flight", ev.Entry.ID, "")
+		// The count is exact. The warning is best effort: with one already
+		// queued, this one is skipped rather than blocking or spawning.
+		select {
+		case w.dropWarn <- ev.Entry.ID:
+		default:
+		}
 		return
 	}
 	w.wg.Add(1)
