@@ -15,10 +15,10 @@
   "dependencies": {
     "@tailwindcss/postcss": "^4.3.1",
     "clsx": "^2.1.1",
-    "next": "16.4.5",
+    "next": "16.4.6",
     "next-themes": "^0.4.6",
     "postcss": "^8.5.24",
-    "posthog-js": "1.438.13",
+    "posthog-js": "1.453.2",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "tailwind-merge": "^3.6.0",
@@ -26,8 +26,8 @@
   },
   "devDependencies": {
     "@playwright/test": "1.64.1",
-    "@types/node": "26.6.5",
-    "@types/react": "19.3.0",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
     "lighthouse": "13.6.0",
     "typescript": "7.0.2"
   },
