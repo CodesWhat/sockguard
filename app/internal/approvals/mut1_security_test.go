@@ -22,14 +22,8 @@ func TestRenderLimitsAreInclusive(t *testing.T) {
 		}
 	}
 
-	t.Run("query bytes", func(t *testing.T) {
+	t.Run("query pairs", func(t *testing.T) {
 		t.Parallel()
-		at := "a=" + strings.Repeat("b", MaxRenderBytes-2)
-		if len(at) != MaxRenderBytes {
-			t.Fatalf("query is %d bytes", len(at))
-		}
-		// A single value this long is itself over the value cap, so the query
-		// cap is tested on its own through many short pairs.
 		pairs := make([]string, 0, MaxRenderLeaves)
 		for i := 0; i < MaxRenderLeaves; i++ {
 			pairs = append(pairs, fmt.Sprintf("k%03d=v", i))
@@ -40,7 +34,34 @@ func TestRenderLimitsAreInclusive(t *testing.T) {
 		}
 		in.RawQuery += "&extra=v"
 		refusedWith(t, in, ReasonTooManyLeaves)
-		refusedWith(t, renderInput("/containers/create", at+"x", ""), ReasonValueTooLong)
+	})
+
+	t.Run("query bytes", func(t *testing.T) {
+		t.Parallel()
+		// Exactly MaxRenderBytes of raw query without tripping the pair, value
+		// or rendered-size limits: MaxRenderLeaves pairs, percent-encoded so the
+		// decoded rendering stays well under the whole-rendering cap.
+		const pairLen = (MaxRenderBytes - (MaxRenderLeaves - 1)) / MaxRenderLeaves
+		extra := MaxRenderBytes - (MaxRenderLeaves - 1) - pairLen*MaxRenderLeaves
+		pairs := make([]string, 0, MaxRenderLeaves)
+		for i := 0; i < MaxRenderLeaves; i++ {
+			key := fmt.Sprintf("k%03d=", i)
+			n := pairLen - len(key)
+			enc := n / 3
+			p := key + strings.Repeat("%62", enc) + strings.Repeat("b", n-enc*3)
+			if i == MaxRenderLeaves-1 {
+				p += strings.Repeat("b", extra)
+			}
+			pairs = append(pairs, p)
+		}
+		at := strings.Join(pairs, "&")
+		if len(at) != MaxRenderBytes {
+			t.Fatalf("query is %d bytes, want %d", len(at), MaxRenderBytes)
+		}
+		if _, err := Render(renderInput("/containers/create", at, "")); err != nil {
+			t.Fatalf("query at the %d byte cap refused: %v", MaxRenderBytes, err)
+		}
+		refusedWith(t, renderInput("/containers/create", at+"b", ""), ReasonValueTooLong)
 	})
 
 	t.Run("body bytes", func(t *testing.T) {
