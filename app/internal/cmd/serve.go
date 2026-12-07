@@ -2428,6 +2428,7 @@ func buildAdminHandlerChain(cfg *config.Config, logger *slog.Logger, auditLogger
 		h = admin.NewApprovalsInterceptor(admin.ApprovalsOptions{
 			Registry: extras.approvals,
 			Audit:    extras.approvalAudit,
+			Suggest:  approvalRuleSuggester(cfg),
 			Logger:   logger,
 		})(h)
 	}

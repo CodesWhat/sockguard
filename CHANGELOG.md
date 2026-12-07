@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add approve and remember for operator approvals. `sockguard approvals approve --remember` (the admin API's `remember: true`) approves the one request as usual and also returns a rule suggestion in the `policy suggest` format: the request's method, its normalized path with resource ids replaced by `*`, and the hold rule's own query and body constraints, compiled with the real rule compiler and commented with the profile, the rule to place it above and a warning when it is as broad as the hold rule. A path that can't be generalized safely approves with no suggestion. `--out <file>` appends the suggestion to a local file. A `rule_suggested` audit event records it. Nothing is activated and Sockguard writes no config, so the next identical request is held again until you edit your config and reload.
+
 ## [3.3.0-rc.1] - 2026-12-07
 
 ### Added

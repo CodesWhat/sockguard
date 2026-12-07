@@ -190,7 +190,7 @@ func (c *approvalsCLI) showCommand() *cobra.Command {
 }
 
 func (c *approvalsCLI) approveCommand() *cobra.Command {
-	var note string
+	var note, outFile string
 	var remember, yes bool
 	cmd := &cobra.Command{
 		Use:   "approve <id>",
@@ -201,10 +201,18 @@ the server refuses it if the request is not exactly what you reviewed.
 
 The prompt needs a terminal on both stdin and stdout. --yes skips it. The
 request is still fetched and printed first, and if it cannot be printed nothing
-is approved, with or without --yes.`,
+is approved, with or without --yes.
+
+--remember also prints a rule suggestion in the policy suggest format for you to
+review. Nothing is activated and sockguard writes no config, so the next
+identical request is held again until you edit your config and reload. --out
+appends the suggestion to a file on this machine.`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if outFile != "" && !remember {
+				return errors.New("--out needs --remember")
+			}
 			client, err := c.client(cmd)
 			if err != nil {
 				return err
@@ -264,19 +272,66 @@ is approved, with or without --yes.`,
 			if err != nil {
 				return err
 			}
-			var decided approvalView
+			var decided struct {
+				approvalView
+				Suggestion *struct {
+					Snippet string `json:"snippet"`
+					Reason  string `json:"reason"`
+				} `json:"suggestion"`
+			}
 			if err := json.Unmarshal(resp, &decided); err != nil {
 				return fmt.Errorf("decode the decision: %w", err)
 			}
 			fmt.Fprintf(out, "approved %s. If the client got approval_pending, it has to retry the same request before %s.\n",
 				shortID(decided.ID), decided.Expires.Local().Format(time.RFC3339))
+			if !remember {
+				return nil
+			}
+			if decided.Suggestion == nil || decided.Suggestion.Snippet == "" {
+				reason := "no safe suggestion"
+				if decided.Suggestion != nil && decided.Suggestion.Reason != "" {
+					reason = decided.Suggestion.Reason
+				}
+				fmt.Fprintf(out, "%s. The approval stands.\n", termSafe(strings.TrimRight(reason, "."), false))
+				return nil
+			}
+			snippet := decided.Suggestion.Snippet
+			fmt.Fprintf(out, "\n%s", termSafe(snippet, true))
+			if !strings.HasSuffix(snippet, "\n") {
+				fmt.Fprintln(out)
+			}
+			if outFile != "" {
+				if err := appendSnippet(outFile, snippet); err != nil {
+					return fmt.Errorf("the request is approved, but the suggestion was not saved to %s: %w", outFile, err)
+				}
+				fmt.Fprintf(out, "suggestion appended to %s\n", outFile)
+			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&note, "note", "", "a note recorded with the decision (up to 256 bytes)")
-	cmd.Flags().BoolVar(&remember, "remember", false, "ask to remember this approval as a rule suggestion")
+	cmd.Flags().BoolVar(&remember, "remember", false, "also print a rule suggestion for this request (nothing is activated)")
+	cmd.Flags().StringVar(&outFile, "out", "", "append the rule suggestion to this local file (needs --remember)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "skip the confirmation prompt")
 	return cmd
+}
+
+// appendSnippet appends one suggestion to a file on the operator's machine,
+// creating it private when it does not exist. Suggestions are separated by a
+// blank line.
+func appendSnippet(file, snippet string) error {
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if !strings.HasSuffix(snippet, "\n") {
+		snippet += "\n"
+	}
+	if _, err := f.WriteString(snippet + "\n"); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 func (c *approvalsCLI) denyCommand() *cobra.Command {

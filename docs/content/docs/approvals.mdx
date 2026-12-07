@@ -134,7 +134,7 @@ sockguard approvals deny 0a1b2c3d --note "not from CI"
 | --- | --- |
 | `approvals list [--all] [--json]` | Pending asks, or with `--all` the decided ones still held in memory. |
 | `approvals show <id> [--json]` | The full rendering of one ask and its digest. |
-| `approvals approve <id> [--note s] [--remember] [--yes]` | Fetches the ask, prints it, asks `y/N`, then approves. |
+| `approvals approve <id> [--note s] [--remember [--out file]] [--yes]` | Fetches the ask, prints it, asks `y/N`, then approves. With `--remember` it also prints a rule suggestion. |
 | `approvals deny <id> [--note s]` | Denies the ask. |
 
 An id can be given as any unique prefix of at least eight characters. A prefix
@@ -149,11 +149,58 @@ of that rendering back with the decision. If the ask changed in between, the
 server answers `422` and nothing is approved. `--yes` skips only the `y/N`
 prompt, and `approve` without it needs a terminal on both stdin and stdout, so a
 script has to say `--yes` on purpose. If the rendering can't be written to
-stdout, nothing is approved, with or without `--yes`. `--remember` is accepted and recorded and has no other
-effect in this release.
+stdout, nothing is approved, with or without `--yes`.
 
 Everything the server sends is escaped again before it reaches your terminal, so
 a request can't move the cursor, recolor the screen or hide text.
+
+### Approve and remember
+
+`approve --remember` approves the one request as usual and also prints a rule
+suggestion in the same format as `sockguard policy suggest`. It is only a
+suggestion. Sockguard writes no config and never turns an approval into a
+standing allow, so the next identical request is held again until you edit your
+config and reload.
+
+```sh
+sockguard approvals approve 0a1b2c3d --remember --out suggestions.yaml
+```
+
+```yaml
+# SUGGESTION ONLY. Nothing here is active: sockguard writes no config, and the next identical request is held again.
+# Review it, then copy it into your config and reload.
+# Profile: ci. This belongs under that profile's rules, not the root rules list.
+# Place it above rule 3. Rules match first to last, so below that hold rule it never runs.
+# Rule 3 holds "POST" on "/containers/create".
+# WARNING: this is as broad as rule 3. It removes the approval requirement for everything rule 3 holds.
+rules:
+  - match:
+      method: POST
+      path: "/containers/create"
+    action: allow
+    reason: "suggested from an approved hold"
+```
+
+The rule takes the request's method and its normalized path. Names stay
+literal and long hex ids become `*`, the same way `policy suggest` does it.
+Query and body constraints are copied from the hold rule in your config. Nothing
+else from the request reaches the snippet. Sockguard compiles the rule with the
+same compiler the proxy uses before it prints it. A path that can't be
+generalized safely, such as one that starts with an id, carries glob characters
+or has two ids in a row, gets no suggestion. The request is approved anyway, and
+the CLI says there is no safe suggestion.
+
+The comments name the profile the rule belongs to and the hold rule to place it
+above, because the first matching rule wins and a rule below the hold rule never
+runs. They also warn when the suggestion is as broad as the hold rule, since
+that removes the approval requirement for everything the hold rule held.
+
+`--out` appends the suggestion to a file on your own machine, created with mode
+`0600` if it doesn't exist, and needs `--remember`. If the file can't be written
+the approval still stands, the suggestion is still printed, and the command
+exits with an error. `remember` has no effect on a denial. With
+`log.audit.enabled`, a suggestion is also recorded as a `rule_suggested` audit
+event.
 
 ### Reaching the admin listener
 
@@ -203,4 +250,4 @@ The access log gains `approval_id`, and these metrics are added:
   full id. Denials are removed at `ask_ttl`.
 - There is no webhook or chat notification yet. Operators run `approvals list`
   or poll the admin endpoint.
-- `--remember` does not create a rule.
+- `--remember` only suggests a rule. You add it to your config yourself.

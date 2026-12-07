@@ -246,6 +246,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [13,"What the client sees","what-the-client-sees"],
   [13,"What binds an approval","what-binds-an-approval"],
   [13,"Review and decide from the CLI","review-and-decide-from-the-cli"],
+  [13,"Approve and remember","approve-and-remember"],
   [13,"Reaching the admin listener","reaching-the-admin-listener"],
   [13,"What you review","what-you-review"],
   [13,"Audit trail","audit-trail"],
