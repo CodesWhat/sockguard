@@ -2425,10 +2425,16 @@ func buildAdminHandlerChain(cfg *config.Config, logger *slog.Logger, auditLogger
 	if extras.approvals != nil {
 		// Only the dedicated admin chain mounts these routes. The registry is
 		// process-scoped, so a rebuilt chain keeps the same asks.
+		version := extras.policyVersion
+		if version == 0 && versioner != nil {
+			if snap := versioner.Snapshot(); snap != nil {
+				version = snap.Version
+			}
+		}
 		h = admin.NewApprovalsInterceptor(admin.ApprovalsOptions{
 			Registry: extras.approvals,
 			Audit:    extras.approvalAudit,
-			Suggest:  approvalRuleSuggester(cfg),
+			Suggest:  approvalRuleSuggester(cfg, version),
 			Logger:   logger,
 		})(h)
 	}

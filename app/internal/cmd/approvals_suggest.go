@@ -11,12 +11,18 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 )
 
-// approvalRuleSuggester returns the admin endpoint's rule suggester for cfg.
-// It is rebuilt with the admin chain, so it reads the policy a reload put in
-// place. An ask of an older policy never reaches a decision, because a reload
-// cancels it.
-func approvalRuleSuggester(cfg *config.Config) admin.RuleSuggester {
+// approvalRuleSuggester returns the admin endpoint's rule suggester for cfg,
+// which is published as policy generation version. A reload publishes the new
+// proxy chain before the new admin chain, so an ask made under the new policy
+// can be approved through the old admin handler. An entry from another
+// generation gets no suggestion, because cfg may lack its hold constraints.
+// The approval itself is unaffected. A zero version means unknown and skips
+// the check.
+func approvalRuleSuggester(cfg *config.Config, version int64) admin.RuleSuggester {
 	return func(e approvals.Entry) admin.RuleSuggestion {
+		if version != 0 && e.Info.PolicyVersion != version {
+			return admin.RuleSuggestion{Reason: "no safe suggestion: the policy changed since this request was held; run `sockguard policy suggest` against the current config"}
+		}
 		return suggestApprovedRule(cfg, e)
 	}
 }
@@ -58,7 +64,7 @@ func suggestApprovedRule(cfg *config.Config, e approvals.Entry) admin.RuleSugges
 	}
 
 	var b strings.Builder
-	b.WriteString("# SUGGESTION ONLY. --remember changes no policy. The retry that uses this approval (within approvals.grant_ttl) is forwarded once, and a later identical request is held again.\n")
+	b.WriteString("# SUGGESTION ONLY. --remember changes no policy. The approval is used once, by the held request if it is still waiting or else by the next identical retry within approvals.grant_ttl. Later identical requests are held again.\n")
 	b.WriteString("# Review it, then copy it into your config and reload.\n")
 	if e.Profile == filter.HoldAnonymousProfile {
 		b.WriteString("# Profile: none. This belongs in the root rules list.\n")

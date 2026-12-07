@@ -200,3 +200,25 @@ func TestSuggestApprovedRuleProfileLabelIsSafeInAComment(t *testing.T) {
 		t.Errorf("profile name was not neutralized:\n%s", got.Snippet)
 	}
 }
+
+// An entry made under another policy generation gets no suggestion, because
+// the suggester config may lack that generation hold constraints.
+func TestApprovalRuleSuggesterRefusesAnotherPolicyGeneration(t *testing.T) {
+	cfg := suggestTestConfig()
+	suggest := approvalRuleSuggester(cfg, 4)
+	entry := approvals.Entry{
+		Profile: filter.HoldAnonymousProfile,
+		Info:    approvals.Info{Method: "POST", Path: "/containers/create", Rule: 2, PolicyVersion: 5},
+	}
+	got := suggest(entry)
+	if got.Snippet != "" {
+		t.Fatalf("snippet = %q, want none", got.Snippet)
+	}
+	if !strings.Contains(got.Reason, "policy changed since this request was held") || !strings.Contains(got.Reason, "sockguard policy suggest") {
+		t.Fatalf("reason = %q", got.Reason)
+	}
+	entry.Info.PolicyVersion = 4
+	if got := suggest(entry); got.Snippet == "" {
+		t.Fatalf("same generation should suggest, reason = %q", got.Reason)
+	}
+}

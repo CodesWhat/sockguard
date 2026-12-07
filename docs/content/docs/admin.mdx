@@ -368,10 +368,14 @@ rule to place it above) or, when the request path can't be generalized safely, a
 through either way. The snippet carries the request method, its normalized path
 with resource ids replaced by `*`, and the hold rule's own query and body
 constraints, and it compiles with the proxy's rule compiler. Sockguard writes no
-config and `--remember` changes no policy. The retry that uses the approval
-(within `approvals.grant_ttl`) is forwarded once, and a later identical request
-is held again. `remember` is ignored on a
-denial.
+config and `--remember` changes no policy. If the approval lands while the held
+request is still waiting, that request is re-checked and forwarded once and
+consumes the approval, and a later retry is held. If it lands after the wait
+ended, the client's next identical retry within `approvals.grant_ttl` uses it
+and is forwarded once, and later identical requests are held. The suggestion is
+tied to the policy generation that held the request. If a reload changed the
+policy in between, the approval still stands but the `suggestion` carries a
+`reason` and no snippet. `remember` is ignored on a denial.
 
 | Status | Meaning |
 | --- | --- |

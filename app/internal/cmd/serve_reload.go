@@ -369,7 +369,7 @@ func (c *reloadCoordinator) reload() {
 	// enforcing a stale clients.allowed_cidrs.
 	var newAdminHandler http.Handler
 	if c.adminSwappable != nil {
-		newAdminHandler = buildAdminHandlerChain(newCfg, c.logger, c.auditLogger, c.versioner, c.runtime.otlp, withAdminApprovals(c.runtime.approvals, c.runtime.approvalAudit))
+		newAdminHandler = buildAdminHandlerChain(newCfg, c.logger, c.auditLogger, c.versioner, c.runtime.otlp, withAdminApprovals(c.runtime.approvals, c.runtime.approvalAudit), withAdminPolicyVersion(nextPolicyVersion))
 	}
 
 	warnIfCreateAllowedWithResponseRedaction(newCfg, c.logger)

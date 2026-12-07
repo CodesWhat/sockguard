@@ -159,16 +159,20 @@ a request can't move the cursor, recolor the screen or hide text.
 `approve --remember` approves the one request as usual and also prints a rule
 suggestion in the same format as `sockguard policy suggest`. It is only a
 suggestion. Sockguard writes no config and never turns an approval into a
-standing allow. The retry that uses this approval (within `approvals.grant_ttl`)
-is forwarded once, and a later identical request is held again until you edit
-your config and reload.
+standing allow. If the approval lands while the held request is still waiting,
+that request is re-checked and forwarded once and consumes the approval, and a
+later retry is held. If it lands after the wait ended, the client's next
+identical retry within `approvals.grant_ttl` uses it and is forwarded once, and
+later identical requests are held until you edit your config and reload. If a
+reload changed the policy after the request was held, the approval still stands
+but no snippet is printed.
 
 ```sh
 sockguard approvals approve 0a1b2c3d --remember --out suggestions.yaml
 ```
 
 ```yaml
-# SUGGESTION ONLY. --remember changes no policy. The retry that uses this approval (within approvals.grant_ttl) is forwarded once, and a later identical request is held again.
+# SUGGESTION ONLY. --remember changes no policy. The approval is used once, by the held request if it is still waiting or else by the next identical retry within approvals.grant_ttl. Later identical requests are held again.
 # Review it, then copy it into your config and reload.
 # Profile: ci. This belongs under that profile's rules, not the root rules list.
 # Place it above rule 3. Rules match first to last, so below that hold rule it never runs.
