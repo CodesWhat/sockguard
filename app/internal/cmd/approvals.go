@@ -320,7 +320,7 @@ appends the suggestion to a file on this machine.`,
 // creating it private when it does not exist. Suggestions are separated by a
 // blank line.
 func appendSnippet(file, snippet string) error {
-	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G304 -- operator-chosen local output file from --out.
 	if err != nil {
 		return err
 	}
