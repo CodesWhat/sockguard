@@ -201,8 +201,11 @@ func TestApprovalsCLIApproveRememberWithoutASafeSuggestion(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "suggestions.yaml")
 
 	text, err := runApprovalsCLI(t, sock, strings.NewReader(""), "approve", e.ID[:8], "--yes", "--remember", "--out", out)
-	if err != nil {
-		t.Fatalf("approve: %v\n%s", err, text)
+	if err == nil || !strings.Contains(err.Error(), "the request is approved") {
+		t.Fatalf("err = %v, want a non-zero exit saying the request is approved\n%s", err, text)
+	}
+	if !strings.Contains(text, "nothing appended to "+out) {
+		t.Errorf("output lacks the nothing-appended notice:\n%s", text)
 	}
 	if !strings.Contains(text, "approved "+e.ID[:12]) || !strings.Contains(text, "no safe suggestion") || !strings.Contains(text, "The approval stands.") {
 		t.Errorf("output = %s", text)
@@ -241,5 +244,37 @@ func TestApprovalsCLIReportsASuggestionFileThatCannotBeWritten(t *testing.T) {
 	}
 	if e, err := env.runtime.approvals.Get(id); err != nil || e.State != approvals.StateApproved {
 		t.Fatalf("entry = %+v, %v; want approved", e, err)
+	}
+}
+
+func TestSuggestApprovedRuleBroadnessWarnings(t *testing.T) {
+	cfg := &config.Config{Rules: []config.RuleConfig{
+		{Match: config.MatchConfig{Method: "POST", Path: "/containers/**"}, Action: "hold"},
+	}}
+	const generalized = "a path segment was generalized to *"
+	const shadow = "can also shadow later deny or hold rules"
+	for _, tt := range []struct {
+		name, path string
+		wantWarn   bool
+		wantPath   string
+	}{
+		{"hex id", "/containers/0123456789abcdef0123/start", true, "/containers/*/start"},
+		{"literal name", "/containers/web/start", false, "/containers/web/start"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := suggestApprovedRule(cfg, approvals.Entry{
+				Profile: filter.HoldAnonymousProfile,
+				Info:    approvals.Info{Rule: 1, Method: "POST", Path: tt.path},
+			})
+			if s.Path != tt.wantPath {
+				t.Fatalf("suggestion = %+v, want path %q", s, tt.wantPath)
+			}
+			if got := strings.Contains(s.Snippet, generalized); got != tt.wantWarn {
+				t.Errorf("generalized warning = %v, want %v:\n%s", got, tt.wantWarn, s.Snippet)
+			}
+			if !strings.Contains(s.Snippet, shadow) {
+				t.Errorf("snippet lacks the shadow comment:\n%s", s.Snippet)
+			}
+		})
 	}
 }

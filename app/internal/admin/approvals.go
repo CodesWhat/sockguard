@@ -477,7 +477,7 @@ func (h *approvalsHandler) decisionRecord(r *http.Request, step string, e approv
 	rec.RequestID = r.Header.Get("X-Request-Id")
 	rec.Approver = who
 	rec.Note = req.Note
-	rec.Remember = req.Remember
+	rec.Remember = req.Remember && step != logging.ApprovalStepDenied
 	return rec
 }
 

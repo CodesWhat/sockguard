@@ -293,6 +293,10 @@ appends the suggestion to a file on this machine.`,
 					reason = decided.Suggestion.Reason
 				}
 				fmt.Fprintf(out, "%s. The approval stands.\n", termSafe(strings.TrimRight(reason, "."), false))
+				if outFile != "" {
+					fmt.Fprintf(cmd.ErrOrStderr(), "nothing appended to %s\n", outFile)
+					return fmt.Errorf("the request is approved, but there was no safe suggestion to append to %s", outFile)
+				}
 				return nil
 			}
 			snippet := decided.Suggestion.Snippet

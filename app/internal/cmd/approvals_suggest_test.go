@@ -196,7 +196,7 @@ func TestSuggestApprovedRuleProfileLabelIsSafeInAComment(t *testing.T) {
 	if got.Snippet == "" {
 		t.Fatalf("no snippet: %s", got.Reason)
 	}
-	if !strings.Contains(got.Snippet, "# Profile: (unprintable).") || strings.Contains(got.Snippet, "ci\n") {
+	if !strings.Contains(got.Snippet, "# Profile: profile name is not printable; see the approval with `sockguard approvals show`.") || strings.Contains(got.Snippet, "ci\n") {
 		t.Errorf("profile name was not neutralized:\n%s", got.Snippet)
 	}
 }

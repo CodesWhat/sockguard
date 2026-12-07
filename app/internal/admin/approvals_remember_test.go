@@ -139,6 +139,13 @@ func TestApprovalsRememberReturnsASuggestion(t *testing.T) {
 			if entry.State != wantState {
 				t.Fatalf("state = %s, want %s", entry.State, wantState)
 			}
+			if tt.decision == "deny" {
+				for _, r := range f.audit.records {
+					if r.Remember {
+						t.Fatalf("audit record %q has Remember set on a denial", r.Step)
+					}
+				}
+			}
 			if tt.wantPath != "" {
 				last := f.audit.records[len(f.audit.records)-1]
 				if last.Step != logging.ApprovalStepRuleSuggested || last.SuggestedPath != tt.wantPath || last.ApprovalID != e.ID || last.Approver == nil {

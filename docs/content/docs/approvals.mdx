@@ -192,13 +192,18 @@ the CLI says there is no safe suggestion.
 
 The comments name the profile the rule belongs to and the hold rule to place it
 above, because the first matching rule wins and a rule below the hold rule never
-runs. They also warn when the suggestion is as broad as the hold rule, since
-that removes the approval requirement for everything the hold rule held.
+runs. They warn when the suggestion is as broad as the hold rule, since that
+removes the approval requirement for everything the hold rule held, and when a
+resource id was generalized to `*`, since the rule then covers more than the one
+resource you approved. A fixed comment also notes that placing the rule above
+the hold rule can shadow later deny or hold rules for requests it matches.
 
 `--out` appends the suggestion to a file on your own machine, created with mode
 `0600` if it doesn't exist, and needs `--remember`. If the file can't be written
 the approval still stands, the suggestion is still printed, and the command
-exits with an error. `remember` has no effect on a denial. With
+exits with an error. If there is no safe suggestion, `--out` appends nothing,
+prints `nothing appended to <file>` to stderr and exits with an error, though the
+approval went through. `remember` has no effect on a denial. With
 `log.audit.enabled`, a suggestion is also recorded as a `rule_suggested` audit
 event.
 

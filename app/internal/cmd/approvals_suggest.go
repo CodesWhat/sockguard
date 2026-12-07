@@ -63,13 +63,21 @@ func suggestApprovedRule(cfg *config.Config, e approvals.Entry) admin.RuleSugges
 	if e.Profile == filter.HoldAnonymousProfile {
 		b.WriteString("# Profile: none. This belongs in the root rules list.\n")
 	} else {
-		fmt.Fprintf(&b, "# Profile: %s. This belongs under that profile's rules, not the root rules list.\n", suggestProfileLabel(e.Profile))
+		if label := suggestProfileLabel(e.Profile); label == "(unprintable)" {
+			b.WriteString("# Profile: profile name is not printable; see the approval with `sockguard approvals show`.\n")
+		} else {
+			fmt.Fprintf(&b, "# Profile: %s. This belongs under that profile's rules, not the root rules list.\n", label)
+		}
 	}
 	fmt.Fprintf(&b, "# Place it above rule %d. Rules match first to last, so below that hold rule it never runs.\n", n)
 	fmt.Fprintf(&b, "# Rule %d holds %s on %q.\n", n, holdMethodsLabel(hold.Match.Method), hold.Match.Path)
 	if holdIsAsBroad(hold, method, path) {
 		fmt.Fprintf(&b, "# WARNING: this is as broad as rule %d. It removes the approval requirement for everything rule %d holds.\n", n, n)
 	}
+	if strings.Contains(path, "*") {
+		b.WriteString("# WARNING: a path segment was generalized to *. This allows the method on every resource that matches, not only the one you approved (for example every container).\n")
+	}
+	fmt.Fprintf(&b, "# Placing it above rule %d can also shadow later deny or hold rules for requests it matches.\n", n)
 	b.WriteString("rules:\n")
 	b.WriteString("  - match:\n")
 	fmt.Fprintf(&b, "      method: %s\n", method)
