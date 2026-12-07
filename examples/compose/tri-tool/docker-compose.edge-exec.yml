@@ -54,7 +54,7 @@
 
 services:
   sockguard:
-    image: "${SOCKGUARD_IMAGE:-codeswhat/sockguard:3.2.0}"
+    image: "${SOCKGUARD_IMAGE:-codeswhat/sockguard:3.3.0}"
     restart: unless-stopped
     read_only: true
     cap_drop:

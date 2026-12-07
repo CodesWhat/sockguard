@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-07
+
+- Adds opt-in bind propagation checks through `allowed_bind_propagation`, with no other behavior change from 3.3.0-rc.1. The candidate notes below list the detailed changes.
+
 ## [3.3.0-rc.1] - 2026-12-07
 
 ### Added
