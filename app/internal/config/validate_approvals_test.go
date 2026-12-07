@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -241,6 +243,85 @@ approvals:
 		}
 		if !cfg.Approvals.Enabled || cfg.Approvals.MaxPending != 9 {
 			t.Fatalf("Approvals = %+v, want enabled with max_pending 9", cfg.Approvals)
+		}
+	})
+}
+
+func TestValidateApprovalsWebhook(t *testing.T) {
+	secretDir := t.TempDir()
+	write := func(name, content string) string {
+		p := filepath.Join(secretDir, name)
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	good := write("good", strings.Repeat("k", 32))
+	short := write("short", "tooshort")
+
+	tests := []struct {
+		name    string
+		hook    ApprovalsWebhookConfig
+		enabled bool
+		want    string
+	}{
+		{"unset", ApprovalsWebhookConfig{}, true, ""},
+		{"https", ApprovalsWebhookConfig{URL: "https://hooks.example.com/x", SecretFile: good}, true, ""},
+		{"loopback http", ApprovalsWebhookConfig{URL: "http://127.0.0.1:9000/x", SecretFile: good}, true, ""},
+		{"remote http", ApprovalsWebhookConfig{URL: "http://hooks.example.com/x", SecretFile: good}, true, "approvals.webhook.url must use https"},
+		{"credentials in url", ApprovalsWebhookConfig{URL: "https://u:p@hooks.example.com/x", SecretFile: good}, true, "approvals.webhook.url must not contain credentials"},
+		{"relative url", ApprovalsWebhookConfig{URL: "hooks.example.com/x", SecretFile: good}, true, "approvals.webhook.url must be an absolute URL"},
+		{"url without secret", ApprovalsWebhookConfig{URL: "https://hooks.example.com/x"}, true, "approvals.webhook.secret_file is required"},
+		{"secret without url", ApprovalsWebhookConfig{SecretFile: good}, true, "approvals.webhook.url is required"},
+		{"missing secret file", ApprovalsWebhookConfig{URL: "https://hooks.example.com/x", SecretFile: filepath.Join(secretDir, "absent")}, true, "approvals.webhook.secret_file"},
+		{"short secret file", ApprovalsWebhookConfig{URL: "https://hooks.example.com/x", SecretFile: short}, true, "approvals.webhook.secret_file must hold at least 32 bytes"},
+		{"approvals disabled", ApprovalsWebhookConfig{URL: "https://hooks.example.com/x", SecretFile: good}, false, "approvals.webhook requires approvals.enabled"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := approvalsReadyConfig()
+			cfg.Approvals.Enabled = tt.enabled
+			if !tt.enabled {
+				cfg.Rules = []RuleConfig{{Match: MatchConfig{Method: "*", Path: "/**"}, Action: "deny"}}
+			}
+			cfg.Approvals.Webhook = tt.hook
+			err := Validate(&cfg)
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("Validate error = %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Validate error = %v, want containing %q", err, tt.want)
+			}
+		})
+	}
+
+	t.Run("structural validation never opens the secret file", func(t *testing.T) {
+		cfg := approvalsReadyConfig()
+		cfg.Approvals.Webhook = ApprovalsWebhookConfig{URL: "https://hooks.example.com/x", SecretFile: filepath.Join(secretDir, "absent")}
+		if err := ValidateStructural(&cfg); err != nil {
+			t.Fatalf("ValidateStructural error = %v, want the file left unread", err)
+		}
+	})
+}
+
+func TestApprovalsWebhookLoadStrictDecode(t *testing.T) {
+	t.Run("keys load", func(t *testing.T) {
+		cfg, err := LoadBytes([]byte("approvals:\n  webhook:\n    url: https://hooks.example.com/x\n    secret_file: /run/secrets/hook\n"))
+		if err != nil {
+			t.Fatalf("LoadBytes error = %v", err)
+		}
+		want := ApprovalsWebhookConfig{URL: "https://hooks.example.com/x", SecretFile: "/run/secrets/hook"}
+		if cfg.Approvals.Webhook != want {
+			t.Fatalf("Webhook = %+v, want %+v", cfg.Approvals.Webhook, want)
+		}
+	})
+	t.Run("unknown key is rejected", func(t *testing.T) {
+		_, err := LoadBytes([]byte("approvals:\n  webhook:\n    urls: https://hooks.example.com/x\n"))
+		if err == nil || !strings.Contains(err.Error(), "approvals") {
+			t.Fatalf("LoadBytes error = %v, want an approvals decode error", err)
 		}
 	})
 }

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add an `approvals.webhook` block (`url`, `secret_file`) that posts one signed, notify-only notification for each new operator approval ask, carrying the envelope and risk flags and no request values, with an `X-Sockguard-Signature: sha256=<hex>` HMAC-SHA256 of the body, https or loopback-http URLs only, one 5 second try, no redirects or proxies, at most 4 posts at once, and a `sockguard_approval_webhook_total{result}` counter.
+
 ## [3.3.0-rc.1] - 2026-12-07
 
 ### Added

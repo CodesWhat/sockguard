@@ -27,6 +27,11 @@ func TestApprovalSeries(t *testing.T) {
 	r.ObserveApproval("web", "approved")
 	r.ObserveApproval("web", "approved")
 	r.ObserveApproval("ci", "queue_full")
+	r.ObserveApprovalWebhook("sent")
+	r.ObserveApprovalWebhook("sent")
+	r.ObserveApprovalWebhook("failed")
+	var nilRegistry *Registry
+	nilRegistry.ObserveApprovalWebhook("sent") // must not panic
 	r.ObserveApprovalDecision(0.5)
 	r.ObserveApprovalDecision(45)
 	r.ObserveApprovalDecision(-1) // ignored
@@ -35,6 +40,8 @@ func TestApprovalSeries(t *testing.T) {
 	for _, want := range []string{
 		`sockguard_approval_requests_total{outcome="approved",profile="web"} 2`,
 		`sockguard_approval_requests_total{outcome="queue_full",profile="ci"} 1`,
+		`sockguard_approval_webhook_total{result="sent"} 2`,
+		`sockguard_approval_webhook_total{result="failed"} 1`,
 		`sockguard_approvals_pending{profile="ci"} 1`,
 		`sockguard_approvals_pending{profile="web"} 2`,
 		`sockguard_approval_grants_unused 3`,

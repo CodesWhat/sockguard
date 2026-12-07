@@ -2,8 +2,11 @@ package cmd
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -287,5 +290,70 @@ func TestSwapAfterApprovalEpochRevokesBeforePublishing(t *testing.T) {
 	})
 	if !published {
 		t.Fatal("the new chain was never published")
+	}
+}
+
+// A new ask posts one signed notification, counted in the metrics, and a
+// deduplicated retry posts nothing.
+func TestApprovalWebhookNotifiesNewAsks(t *testing.T) {
+	type post struct {
+		sig  string
+		body string
+	}
+	posts := make(chan post, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		posts <- post{r.Header.Get(approvals.WebhookSignatureHeader), string(b)}
+	}))
+	defer srv.Close()
+
+	secret := strings.Repeat("s", 40)
+	secretFile := filepath.Join(t.TempDir(), "hook.secret")
+	if err := os.WriteFile(secretFile, []byte(secret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := approvalsTestConfig(t)
+	cfg.Approvals.Webhook = config.ApprovalsWebhookConfig{URL: srv.URL, SecretFile: secretFile}
+	runtime, err := newServeRuntime(&cfg, newDiscardLogger(), newServeTestDeps())
+	if err != nil {
+		t.Fatalf("newServeRuntime: %v", err)
+	}
+	t.Cleanup(runtime.closeApprovals)
+	if runtime.approvalHook == nil {
+		t.Fatal("approvalHook is nil with approvals.webhook set")
+	}
+
+	b := approvals.Binding{Epoch: runtime.approvals.Epoch(), Profile: "p", Principal: "u", Method: "POST", Path: "/x"}
+	fp := runtime.approvals.Fingerprint(b)
+	ask := approvals.NewAsk{Fingerprint: fp, Profile: "p", Render: []byte("r"), Info: approvals.Info{Method: "POST", Path: "/x"}}
+	if _, disp, err := runtime.approvals.Insert(ask); err != nil || disp != approvals.Created {
+		t.Fatalf("Insert = %v, %v", disp, err)
+	}
+	select {
+	case got := <-posts:
+		if want := approvals.SignWebhookBody([]byte(secret), []byte(got.body)); got.sig != want {
+			t.Fatalf("signature = %q, want %q", got.sig, want)
+		}
+		if !strings.Contains(got.body, `"path":"/x"`) {
+			t.Fatalf("body = %s", got.body)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no webhook post for a new ask")
+	}
+	if _, disp, _ := runtime.approvals.Insert(ask); disp != approvals.Deduplicated {
+		t.Fatalf("second Insert disposition = %v, want Deduplicated", disp)
+	}
+	select {
+	case got := <-posts:
+		t.Fatalf("a deduplicated ask posted %s", got.body)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestApprovalWebhookRefusedAtStartup(t *testing.T) {
+	cfg := approvalsTestConfig(t)
+	cfg.Approvals.Webhook = config.ApprovalsWebhookConfig{URL: "http://hooks.example.com/x", SecretFile: filepath.Join(t.TempDir(), "absent")}
+	if _, err := newServeRuntime(&cfg, newDiscardLogger(), newServeTestDeps()); err == nil || !strings.Contains(err.Error(), "webhook") {
+		t.Fatalf("newServeRuntime error = %v, want a webhook refusal", err)
 	}
 }
