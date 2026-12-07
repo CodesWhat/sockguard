@@ -354,15 +354,32 @@ ordinary Docker API request and meets the normal rules.
 | --- | --- |
 | `GET /admin/approvals?state=pending\|approved\|denied\|all` | Lists asks. Each entry has the envelope (id, state, profile, listener, principal, method, path, rule number, risk flags and times) and no body values. `state` defaults to `pending`. There is no paging, because the registry is capped. |
 | `GET /admin/approvals/{id}` | Returns the full rendering and its `render_sha256`. The first view by each approver is written to the audit log. |
-| `POST /admin/approvals/{id}` | Decides an ask with `{"decision":"approve"\|"deny","seen":"<render_sha256>","note":"..."}`. |
+| `POST /admin/approvals/{id}` | Decides an ask with `{"decision":"approve"\|"deny","seen":"<render_sha256>","note":"...","remember":false}`. |
 
 Approving needs `seen` to equal the `render_sha256` of the rendering the ask has
 now. A missing or different value is `422` and the ask stays pending. A note is at
-most 256 bytes of printable text. `remember` is accepted and has no effect yet.
+most 256 bytes of printable text.
+
+`remember: true` on an approval also returns a rule suggestion in the `policy
+suggest` format. The `200` body is the entry plus a `suggestion` object. It has
+a `snippet` (YAML for one `allow` rule, with comments naming the profile and the
+rule to place it above) or, when the request path can't be generalized safely, a
+`reason` that begins `no safe suggestion` and no snippet. The approval goes
+through either way. The snippet carries the request method, its normalized path
+with resource ids replaced by `*`, and the hold rule's own query and body
+constraints, and it compiles with the proxy's rule compiler. Sockguard writes no
+config and `--remember` changes no policy. If the approval lands while the held
+request is still waiting, that request is re-checked and forwarded once and
+consumes the approval, and a later retry is held. If it lands after the wait
+ended, the client's next identical retry within `approvals.grant_ttl` uses it
+and is forwarded once, and later identical requests are held. The suggestion is
+tied to the policy generation that held the request. If a reload changed the
+policy in between, the approval still stands but the `suggestion` carries a
+`reason` and no snippet. `remember` is ignored on a denial.
 
 | Status | Meaning |
 | --- | --- |
-| `200` | Decided. The body is the entry. |
+| `200` | Decided. The body is the entry, plus `suggestion` when an approval set `remember`. |
 | `400` | The body isn't a valid decision, or `state` isn't one of the four values. |
 | `403` | A cross-site request, or the approver couldn't be identified from the connection. |
 | `404` | No such ask. |
@@ -383,13 +400,15 @@ so a web page can't drive these routes. The routes send no CORS headers.
 
 Approval audit events use `event_type: "approval"`. The `approval.step` is one
 of `requested`, `viewed`, `approve_attempted`, `approve_failed`, `approved`,
-`denied`, `expired`, `canceled` or `consumed`. The record carries the
+`denied`, `expired`, `canceled`, `consumed` or `rule_suggested`. The record carries the
 approval id, the request fingerprint, the `render_sha256`, the policy version of the chain that
 held the request (not the one active when the step happened), the profile, listener, method, normalized path, matched rule, client principal,
 the request id of the held request, and the risk flags. A decision also carries
 the approver, the remote address, the `note` and `remember`. A `canceled` record
 carries a `reason` of `stale_digest` when a grant was revoked because the bytes
-about to be forwarded no longer matched what the operator approved. It never
+about to be forwarded no longer matched what the operator approved. A `rule_suggested`
+record, written best effort after a remembered approval commits, carries the
+`suggested_path`. It never
 carries a body value. The decision request itself is also an ordinary `http_request` event
 with the approver's peer credentials.
 

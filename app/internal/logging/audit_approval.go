@@ -20,6 +20,7 @@ const (
 	ApprovalStepExpired          = "expired"
 	ApprovalStepCanceled         = "canceled"
 	ApprovalStepConsumed         = "consumed"
+	ApprovalStepRuleSuggested    = "rule_suggested"
 )
 
 // ApprovalReasonStaleDigest is the reason of a cancellation caused by an
@@ -76,6 +77,9 @@ type ApprovalAudit struct {
 	// Reason says why a canceled record was canceled, when the cause is not
 	// the operator or the clock.
 	Reason string
+	// SuggestedPath is the generalized path of the rule a remembered approval
+	// suggested. It is set on rule_suggested records only.
+	SuggestedPath string
 }
 
 type auditApprovalRecord struct {
@@ -91,6 +95,7 @@ type auditApprovalRecord struct {
 	Note               string              `json:"note,omitempty"`
 	Remember           bool                `json:"remember,omitempty"`
 	Reason             string              `json:"reason,omitempty"`
+	SuggestedPath      string              `json:"suggested_path,omitempty"`
 }
 
 type auditApprovalActor struct {
@@ -165,6 +170,7 @@ func (l *AuditLogger) approvalEvent(rec ApprovalAudit) auditEvent {
 			Note:               rec.Note,
 			Remember:           rec.Remember,
 			Reason:             rec.Reason,
+			SuggestedPath:      rec.SuggestedPath,
 		},
 	}
 	if a := rec.Approver; a != nil {
