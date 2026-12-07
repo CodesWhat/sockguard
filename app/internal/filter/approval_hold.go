@@ -67,6 +67,10 @@ const (
 // never share a budget with the unprofiled requests.
 const holdAnonymousProfile = "_anonymous"
 
+// HoldAnonymousProfile is holdAnonymousProfile for callers that map an ask's
+// profile back to the root rules list.
+const HoldAnonymousProfile = holdAnonymousProfile
+
 // maxHoldTargetBytes bounds the request target (path and query) a held request
 // may carry. The rendering refuses anything longer anyway; refusing here keeps
 // the strings from being held at all.

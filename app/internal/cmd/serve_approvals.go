@@ -179,6 +179,9 @@ func (a *approvalAuditor) RecordAcked(ctx context.Context, rec logging.ApprovalA
 type adminChainExtras struct {
 	approvals     *approvals.Registry
 	approvalAudit *approvalAuditor
+	// policyVersion is the generation the chain's config is published under.
+	// Zero means the versioner's current generation.
+	policyVersion int64
 }
 
 type adminChainOption func(*adminChainExtras)
@@ -190,6 +193,13 @@ func withAdminApprovals(registry *approvals.Registry, auditor *approvalAuditor) 
 		e.approvals = registry
 		e.approvalAudit = auditor
 	}
+}
+
+// withAdminPolicyVersion names the generation the admin chain's config will be
+// published under. A reload builds before it publishes, so it passes the next
+// generation. Without it the chain uses the versioner's current generation.
+func withAdminPolicyVersion(v int64) adminChainOption {
+	return func(e *adminChainExtras) { e.policyVersion = v }
 }
 
 // approvalFilterOptions builds the hold-flow options for one chain, or nil
