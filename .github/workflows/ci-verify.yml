@@ -322,6 +322,42 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: bash scripts/ci/go-reproducible.sh
 
+  # One iteration of every benchmark (-benchtime=1x, unit tests skipped), so a
+  # policy change that breaks a benchmark's setup or warmup fails the PR instead
+  # of surfacing in quality-go-bench-monthly.yml weeks later. Same package set
+  # as the monthly run (./...). It checks that benchmarks still run, not their
+  # timings. Not a required context.
+  go-bench-smoke:
+    name: "Go Benchmarks (1x)"
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Run benchmarks once
+        working-directory: app
+        run: go test -run='^$' -bench=. -benchmem -benchtime=1x -timeout=10m ./...
+
   # Decodes the response filter's redacted output into the real Docker client
   # types (moby/api and docker/docker). app/compat is its own module so those
   # libraries never join the proxy's dependency graph. Deliberately not gated

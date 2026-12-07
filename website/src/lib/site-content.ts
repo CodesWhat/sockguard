@@ -565,4 +565,15 @@ export const roadmap: Milestone[] = [
       "Adds Docker and Podman integration presets and expands request and response controls",
     ],
   },
+  {
+    version: "v3.3.0",
+    title: "Bind Propagation Policy",
+    emoji: "🔐",
+    status: "released",
+    items: [
+      "Adds opt-in allowed_bind_propagation on container, libpod and service create, with per-profile overrides",
+      "Evaluates CIS 5.19 mount propagation in sockguard report",
+      "Flags rules that expose any quadlet unit file read",
+    ],
+  },
 ];
