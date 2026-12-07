@@ -206,7 +206,7 @@ The body is JSON with the envelope and risk flags and no request values:
     "id": "0a1b2c3d4e5f6789...",
     "profile": "ci",
     "listener": "main",
-    "principal": "uid:1000",
+    "principal": "unix:uid=1000;gid=1000",
     "method": "POST",
     "path": "/containers/create",
     "rule": 2,
@@ -219,6 +219,9 @@ The body is JSON with the envelope and risk flags and no request values:
 
 Fetch the full rendering with `sockguard approvals show <id>`. The receiver
 needs nothing else to find the ask.
+
+`path` comes from the client request, so receivers should treat it as untrusted
+text. Sockguard cuts it to 512 bytes on a UTF-8 boundary.
 
 Each post carries `X-Sockguard-Signature: sha256=<hex>`, the HMAC-SHA256 of the
 raw request body keyed with the contents of `secret_file`. The send time is
@@ -252,7 +255,10 @@ redirects, ignores `HTTP_PROXY` and the other proxy variables, runs at most 4
 posts at once and reads at most 4 KiB of the answer. When all 4 slots are busy a
 new post is dropped, not queued. A 3xx answer, a non-2xx answer, a timeout and a
 refused connection all count as failed, and the hold carries on either way.
-Failures and drops are logged with the ask id only, never the URL.
+Failures and drops are logged with the ask id and a short reason. The URL's
+credentials and query are never logged, but a failed dial can name the
+receiver's host and port. `secret_file` must be a regular file (a symlink to
+one is fine); a FIFO, device or directory is refused.
 `sockguard_approval_webhook_total{result}` counts `sent`, `failed` and `dropped`.
 
 ## Audit trail

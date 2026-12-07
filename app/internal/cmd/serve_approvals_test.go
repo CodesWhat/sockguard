@@ -340,6 +340,23 @@ func TestApprovalWebhookNotifiesNewAsks(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no webhook post for a new ask")
 	}
+	// The counter moves through the real newApprovalRegistry wiring. The post
+	// is counted after the receiver answers, so poll briefly.
+	const sentLine = `sockguard_approval_webhook_total{result="sent"} 1`
+	var scrape string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		rec := httptest.NewRecorder()
+		runtime.metrics.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		scrape = rec.Body.String()
+		if strings.Contains(scrape, sentLine) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !strings.Contains(scrape, sentLine) {
+		t.Fatalf("metrics scrape lacks %q:\n%s", sentLine, scrape)
+	}
 	if _, disp, _ := runtime.approvals.Insert(ask); disp != approvals.Deduplicated {
 		t.Fatalf("second Insert disposition = %v, want Deduplicated", disp)
 	}

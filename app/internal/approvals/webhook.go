@@ -19,7 +19,19 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
+
+// truncateUTF8 cuts s to at most max bytes without splitting a rune.
+func truncateUTF8(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	for max > 0 && !utf8.RuneStart(s[max]) {
+		max--
+	}
+	return s[:max]
+}
 
 const (
 	// WebhookSecretMinBytes is the shortest accepted HMAC secret, counted after
@@ -35,6 +47,9 @@ const (
 	// webhookMaxResponse is how much of the receiver's answer is read. The
 	// answer is otherwise ignored.
 	webhookMaxResponse = 4 << 10
+	// webhookMaxPath bounds the request path in the payload. The path comes
+	// from the client, so it is cut rather than trusted to be short.
+	webhookMaxPath = 512
 
 	// WebhookSignatureHeader carries "sha256=" and the lowercase hex HMAC-SHA256
 	// of the raw request body.
@@ -89,6 +104,15 @@ func isLoopbackHost(host string) bool {
 // trimmed so a file written by echo and a value read with $(cat file) agree.
 // The error never contains file content.
 func ReadWebhookSecret(path string) ([]byte, error) {
+	// Opening a FIFO or a device blocks outside the post timeout, so only a
+	// regular file (after following symlinks, as secret mounts use) is opened.
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errors.New("must be a regular file")
+	}
 	f, err := os.Open(path) // #nosec G304 -- operator-configured path
 	if err != nil {
 		return nil, err
@@ -146,6 +170,11 @@ type Webhook struct {
 	sem    chan struct{}
 	ctx    context.Context
 	cancel context.CancelFunc
+
+	// mu orders wg.Add against Close's wg.Wait: Notify adds under it and only
+	// while closed is false, so an Add never races a Wait.
+	mu     sync.Mutex
+	closed bool
 	wg     sync.WaitGroup
 }
 
@@ -220,19 +249,27 @@ type webhookApproval struct {
 
 // Notify sends one post for a new ask and ignores every other event. It
 // returns at once: the post runs on its own goroutine, and when four posts are
-// already running this one is dropped and counted.
+// already running this one is dropped and counted. After Close, Notify does
+// nothing and counts nothing: the process is shutting down.
 func (w *Webhook) Notify(ev Event) {
 	if w == nil || ev.Type != EventRequested || ev.Entry.ID == "" {
+		return
+	}
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
 		return
 	}
 	select {
 	case w.sem <- struct{}{}:
 	default:
+		w.mu.Unlock()
 		w.count(WebhookResultDropped)
 		w.warn("approvals webhook dropped: four posts already in flight", ev.Entry.ID, "")
 		return
 	}
 	w.wg.Add(1)
+	w.mu.Unlock()
 	go func() {
 		defer w.wg.Done()
 		defer func() { <-w.sem }()
@@ -250,6 +287,9 @@ func (w *Webhook) Close() {
 	if w == nil {
 		return
 	}
+	w.mu.Lock()
+	w.closed = true
+	w.mu.Unlock()
 	w.cancel()
 	w.wg.Wait()
 }
@@ -287,7 +327,7 @@ func (w *Webhook) post(e Entry) error {
 			Listener:  e.Info.Listener,
 			Principal: e.Info.Principal,
 			Method:    e.Info.Method,
-			Path:      e.Info.Path,
+			Path:      truncateUTF8(e.Info.Path, webhookMaxPath),
 			Rule:      e.Info.Rule,
 			RiskFlags: append([]string{}, e.Info.Flags...),
 			Created:   e.Created,
