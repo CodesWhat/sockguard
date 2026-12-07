@@ -46,7 +46,7 @@ func TestSuggestApprovedRule(t *testing.T) {
 			name: "literal names stay and the root list is named", profile: filter.HoldAnonymousProfile, rule: 2,
 			method: "POST", path: "/containers/create", wantPath: "/containers/create",
 			contains: []string{
-				`path: "/containers/create"`, "method: POST", "action: allow",
+				`path: "/containers/create"`, `method: "POST"`, "action: allow",
 				"# Profile: none. This belongs in the root rules list.",
 				"# Place it above rule 2.",
 				"# WARNING: this is as broad as rule 2. It removes the approval requirement for everything rule 2 holds.",
@@ -72,7 +72,7 @@ func TestSuggestApprovedRule(t *testing.T) {
 		{
 			name: "query constraints come from the hold rule", profile: filter.HoldAnonymousProfile, rule: 4,
 			method: "PUT", path: "/volumes/data", wantPath: "/volumes/data",
-			contains: []string{"method: PUT", `"force": ["0"]`, `# Rule 4 holds "POST,PUT" on "/volumes/**".`},
+			contains: []string{`method: "PUT"`, `"force": ["0"]`, `# Rule 4 holds "POST,PUT" on "/volumes/**".`},
 			excludes: []string{"WARNING"},
 		},
 		{

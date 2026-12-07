@@ -58,7 +58,7 @@ func suggestApprovedRule(cfg *config.Config, e approvals.Entry) admin.RuleSugges
 	}
 
 	var b strings.Builder
-	b.WriteString("# SUGGESTION ONLY. Nothing here is active: sockguard writes no config, and the next identical request is held again.\n")
+	b.WriteString("# SUGGESTION ONLY. --remember changes no policy. The retry that uses this approval (within approvals.grant_ttl) is forwarded once, and a later identical request is held again.\n")
 	b.WriteString("# Review it, then copy it into your config and reload.\n")
 	if e.Profile == filter.HoldAnonymousProfile {
 		b.WriteString("# Profile: none. This belongs in the root rules list.\n")
@@ -80,7 +80,7 @@ func suggestApprovedRule(cfg *config.Config, e approvals.Entry) admin.RuleSugges
 	fmt.Fprintf(&b, "# Placing it above rule %d can also shadow later deny or hold rules for requests it matches.\n", n)
 	b.WriteString("rules:\n")
 	b.WriteString("  - match:\n")
-	fmt.Fprintf(&b, "      method: %s\n", method)
+	fmt.Fprintf(&b, "      method: %q\n", method)
 	fmt.Fprintf(&b, "      path: %q\n", path)
 	writeSuggestConstraints(&b, "query", hold.Match.Query)
 	writeSuggestConstraints(&b, "body", hold.Match.Body)

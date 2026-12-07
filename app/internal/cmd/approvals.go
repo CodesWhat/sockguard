@@ -204,7 +204,8 @@ request is still fetched and printed first, and if it cannot be printed nothing
 is approved, with or without --yes.
 
 --remember also prints a rule suggestion in the policy suggest format for you to
-review. Nothing is activated and sockguard writes no config, so the next
+review. It changes no policy and sockguard writes no config. The retry that
+uses this approval (within approvals.grant_ttl) is forwarded once, and a later
 identical request is held again until you edit your config and reload. --out
 appends the suggestion to a file on this machine.`,
 		Args:         cobra.ExactArgs(1),
@@ -300,38 +301,60 @@ appends the suggestion to a file on this machine.`,
 				return nil
 			}
 			snippet := decided.Suggestion.Snippet
-			fmt.Fprintf(out, "\n%s", termSafe(snippet, true))
+			sw := &stickyWriter{w: out}
+			fmt.Fprintf(sw, "\n%s", termSafe(snippet, true))
 			if !strings.HasSuffix(snippet, "\n") {
-				fmt.Fprintln(out)
+				fmt.Fprintln(sw)
 			}
 			if outFile != "" {
 				if err := appendSnippet(outFile, snippet); err != nil {
 					return fmt.Errorf("the request is approved, but the suggestion was not saved to %s: %w", outFile, err)
 				}
-				fmt.Fprintf(out, "suggestion appended to %s\n", outFile)
+				fmt.Fprintf(sw, "suggestion appended to %s\n", outFile)
+			}
+			if sw.err != nil {
+				return fmt.Errorf("the request is approved, but the suggestion could not be written: %w", sw.err)
 			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&note, "note", "", "a note recorded with the decision (up to 256 bytes)")
-	cmd.Flags().BoolVar(&remember, "remember", false, "also print a rule suggestion for this request (nothing is activated)")
+	cmd.Flags().BoolVar(&remember, "remember", false, "also print a rule suggestion for this request (changes no policy; the approval is still one-use)")
 	cmd.Flags().StringVar(&outFile, "out", "", "append the rule suggestion to this local file (needs --remember)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "skip the confirmation prompt")
 	return cmd
 }
 
 // appendSnippet appends one suggestion to a file on the operator's machine,
-// creating it private when it does not exist. Suggestions are separated by a
-// blank line.
+// creating it private when it does not exist. A file that already has content
+// gets a newline first if its last line is unterminated, then a blank line, so
+// suggestions never run together.
 func appendSnippet(file, snippet string) error {
-	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G304 -- operator-chosen local output file from --out.
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- operator-chosen local output file from --out.
 	if err != nil {
 		return err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return err
+	}
+	var prefix string
+	if info.Size() > 0 {
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, info.Size()-1); err != nil {
+			_ = f.Close()
+			return err
+		}
+		if last[0] != '\n' {
+			prefix = "\n"
+		}
+		prefix += "\n"
 	}
 	if !strings.HasSuffix(snippet, "\n") {
 		snippet += "\n"
 	}
-	if _, err := f.WriteString(snippet + "\n"); err != nil {
+	if _, err := f.WriteString(prefix + snippet); err != nil {
 		_ = f.Close()
 		return err
 	}

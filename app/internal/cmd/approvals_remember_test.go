@@ -76,7 +76,7 @@ func TestApprovalRememberKeepsHoldingTheNextIdenticalRequest(t *testing.T) {
 		t.Fatalf("decision = %+v, want approved with a snippet", got)
 	}
 	for _, want := range []string{
-		`path: "/containers/create"`, "method: POST", "# Place it above rule 1.",
+		`path: "/containers/create"`, `method: "POST"`, "# Place it above rule 1.",
 		"# Profile: none. This belongs in the root rules list.", "as broad as rule 1",
 	} {
 		if !strings.Contains(got.Suggestion.Snippet, want) {
