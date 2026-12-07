@@ -25,7 +25,7 @@ test("native CI fails when go test fails before tee", () => {
     mkdirSync(join(dir, "artifacts/podman"), { recursive: true });
     const result = spawnSync(
       "bash",
-      ["-e", "-c", 'go() { printf \'{"Action":"fail"}\\n\'; return 17; }\n' + body],
+      ["-e", "-c", `go() { printf \'{"Action":"fail"}\\n\'; return 17; }\n${body}`],
       { cwd: join(dir, "app"), encoding: "utf8", timeout: 120000 },
     );
     assert.ifError(result.error);

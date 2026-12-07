@@ -100,6 +100,13 @@ type ServiceOptions struct {
 	// logDriverPolicy.
 	AllowedLogDrivers         []string
 	AllowedLogEndpointOptions []string
+
+	// AllowedBindPropagation and DaemonRootDir are container create's, applied
+	// to ContainerSpec.Mounts. dockerd on the node that runs the task picks the
+	// propagation of a bind that names none; the root it is judged against is
+	// the one the daemon behind sockguard reports.
+	AllowedBindPropagation []string
+	DaemonRootDir          DaemonRootDirFunc
 }
 
 type servicePolicy struct {
@@ -123,6 +130,7 @@ type servicePolicy struct {
 	denySelinuxLabelOverride    bool
 	imageTrust                  imageTrustFields
 	logDrivers                  logDriverPolicy
+	bindPropagation             bindPropagationPolicy
 }
 
 type serviceRequest struct {
@@ -201,6 +209,9 @@ type serviceAppArmorOpts struct {
 type serviceMount struct {
 	Type   string `json:"Type"`
 	Source string `json:"Source"`
+	// BindOptions.Propagation is the bind's mount propagation, checked by
+	// allowed_bind_propagation.
+	BindOptions *containerCreateMountBindOptions `json:"BindOptions"`
 	// VolumeOptions.DriverConfig creates the named volume with a driver and a
 	// driver options map when it does not already exist. With the built-in
 	// local driver those options are forwarded to mount(2), so a volume-type
@@ -278,6 +289,7 @@ func newServicePolicy(opts ServiceOptions) servicePolicy {
 		denySelinuxLabelOverride:   opts.DenySelinuxLabelOverride,
 		imageTrust:                 buildImageTrustFields(trustOpts, opts.AllowedImages),
 		logDrivers:                 newLogDriverPolicy(opts.AllowedLogDrivers, opts.AllowedLogEndpointOptions),
+		bindPropagation:            newBindPropagationPolicy(opts.AllowedBindPropagation, opts.DaemonRootDir),
 	}
 }
 
@@ -512,6 +524,11 @@ func (p servicePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedP
 	}
 
 	if denyReason := p.denyContainerSpecReason(req.TaskTemplate.ContainerSpec, req.TaskTemplate.LogDriver); denyReason != "" {
+		return denyReason, nil
+	}
+	if denyReason, err := p.denyBindPropagationReason(r.Context(), req.TaskTemplate.ContainerSpec.Mounts); err != nil {
+		return "", bindPropagationLookupFailure(logger, r, "service", err)
+	} else if denyReason != "" {
 		return denyReason, nil
 	}
 

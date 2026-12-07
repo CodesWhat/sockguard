@@ -28,6 +28,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproxy"
 	"github.com/codeswhat/sockguard/v3/app/internal/clientacl"
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerclient"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/headercredential"
 	"github.com/codeswhat/sockguard/v3/app/internal/health"
@@ -1482,10 +1483,13 @@ func withFilterRuntime(cfg *config.Config, res *upstream.Resolver, logger *slog.
 	opts := serveFilterOptions(cfg, res, clientProfiles)
 	opts.ExecSessions = execSessions
 	opts.Approvals = approvalOpts
+	daemonRoot := daemonRootDirFunc(upstreamResolverFor(res, cfg))
 	opts.Build.PodmanUpstream = flavor == upstreamflavor.Podman
 	opts.ImagePull.PodmanUpstream = flavor == upstreamflavor.Podman
 	opts.ImagePush.PodmanUpstream = flavor == upstreamflavor.Podman
 	opts.ContainerCreate.UpstreamCgroupV1Func = upstreamCgroupV1
+	opts.ContainerCreate.DaemonRootDir = daemonRoot
+	opts.Service.DaemonRootDir = daemonRoot
 	opts.ContainerCreate.PodmanUpstream = flavor == upstreamflavor.Podman
 	opts.ContainerCreate.DockerUpstream = probedDocker
 	profiles := make(map[string]filter.Policy, len(opts.Profiles))
@@ -1494,12 +1498,28 @@ func withFilterRuntime(cfg *config.Config, res *upstream.Resolver, logger *slog.
 		profile.ImagePull.PodmanUpstream = flavor == upstreamflavor.Podman
 		profile.ImagePush.PodmanUpstream = flavor == upstreamflavor.Podman
 		profile.ContainerCreate.UpstreamCgroupV1Func = upstreamCgroupV1
+		profile.ContainerCreate.DaemonRootDir = daemonRoot
+		profile.Service.DaemonRootDir = daemonRoot
 		profile.ContainerCreate.PodmanUpstream = flavor == upstreamflavor.Podman
 		profile.ContainerCreate.DockerUpstream = probedDocker
 		profiles[name] = profile
 	}
 	opts.Profiles = profiles
 	return filter.MiddlewareWithOptions(rules, logger, opts)
+}
+
+// daemonRootDirFunc reads DockerRootDir from GET /info for
+// allowed_bind_propagation. It goes through rt, the transport a create is
+// forwarded on, so under failover it asks the endpoint that will run the
+// container. The filter calls it only when a bind's verdict depends on the
+// root, and refuses the request when it fails.
+func daemonRootDirFunc(rt http.RoundTripper) filter.DaemonRootDirFunc {
+	client := dockerclient.NewWithRoundTripper(rt)
+	return func(ctx context.Context) (string, error) {
+		probeCtx, cancel := context.WithTimeout(ctx, upstreamflavor.DetectTimeout)
+		defer cancel()
+		return upstreamflavor.ProbeDockerRootDir(probeCtx, client)
+	}
 }
 
 // bodyBlindWritesWarnOnce gates warnIfBodyBlindWritesEnabled to a single

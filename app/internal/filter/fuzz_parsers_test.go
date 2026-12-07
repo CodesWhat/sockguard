@@ -91,6 +91,11 @@ func FuzzContainerCreate(f *testing.F) {
 	f.Add([]byte(`{"HostConfig":{"LogConfig":{"Type":"json-file","Config":{"Driver":"gelf","GELF-ADDRESS":"udp://evil.example:12201"}}}}`))
 	f.Add([]byte(`{"HostConfig":{"LogConfig":{"Type":"json-file","Config":{"driver=fluentd":"x","max-size":"10m"}}}}`))
 	f.Add([]byte(`{"HostConfig":{"LogConfig":{"Type":"","Config":{"loki-url":"https://evil.example/loki/api/v1/push"}}}}`))
+	// Bind propagation seeds, run against the strict policy's allowed_bind_propagation.
+	f.Add([]byte(`{"HostConfig":{"Binds":["/srv/sockguard/a:/a:rshared","/srv/sockguard/b:/b"]}}`))
+	f.Add([]byte(`{"HostConfig":{"Mounts":[{"Type":"bind","Source":"/srv/sockguard","Target":"/d","BindOptions":{"Propagation":"Shared"}}]}}`))
+	f.Add([]byte(`{"HostConfig":{"Mounts":[{"Type":"bind","Source":"/var/lib/docker/x","Target":"/d"}]}}`))
+	f.Add([]byte(`{"Volumes":{"/srv/sockguard:/v:rslave,ro":{}}}`))
 
 	// permissive policy: exercises JSON decode and existing checks.
 	policy := newContainerCreatePolicy(ContainerCreateOptions{
@@ -106,6 +111,8 @@ func FuzzContainerCreate(f *testing.F) {
 		DenySelinuxLabelOverride:  true,
 		DenyUnconfinedSystemPaths: true,
 		AllowedLogDrivers:         []string{"json-file", "local"},
+		AllowedBindPropagation:    []string{"rprivate"},
+		DaemonRootDir:             fixedDaemonRoot,
 	})
 
 	f.Fuzz(func(t *testing.T, body []byte) {
@@ -128,6 +135,9 @@ func FuzzContainerCreate(f *testing.F) {
 				HostConfig struct {
 					Privileged  bool
 					NetworkMode string
+					Mounts      []struct {
+						BindOptions struct{ Propagation string }
+					}
 				}
 			}
 			if json.Unmarshal(body, &decoded) == nil && !denied(reason, err) {
@@ -136,6 +146,12 @@ func FuzzContainerCreate(f *testing.F) {
 				}
 				if decoded.HostConfig.NetworkMode == "host" {
 					t.Fatalf("container create %s: allowed host network mode: %q", name, body)
+				}
+				// Only the strict policy sets allowed_bind_propagation.
+				for _, mount := range decoded.HostConfig.Mounts {
+					if p := mount.BindOptions.Propagation; name == "strict" && p != "" && !strings.EqualFold(strings.TrimSpace(p), "rprivate") {
+						t.Fatalf("container create strict: allowed mount propagation %q: %q", p, body)
+					}
 				}
 			}
 		}

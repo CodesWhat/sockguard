@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.0-rc.1] - 2026-12-07
+
+### Added
+
+- Add opt-in `allowed_bind_propagation` on `request_body.container_create`, `libpod_container_create` and `service` (and per client profile; `SOCKGUARD_REQUEST_BODY_<BLOCK>_ALLOWED_BIND_PROPAGATION` env vars). Off by default. While it is set, every bind's mount propagation must be one of the listed modes (`private`, `rprivate`, `shared`, `rshared`, `slave`, `rslave`), which is how `shared` and `rshared` binds that propagate mounts between the container and the host are refused. The mode a bind names is checked in `HostConfig.Binds`, `HostConfig.Mounts[].BindOptions.Propagation`, a service's `ContainerSpec.Mounts`, the native libpod create's `mounts[]` and `volumes[]` options and `rootfs_propagation`, and a libpod pod create's `mounts[]` and `volumes[]` (copied onto the pod's infra container). A bind that names none is held to the mode the daemon picks: `rprivate`, or on dockerd `rslave` when its source is within the daemon root, which Sockguard reads from `DockerRootDir` in `GET /info` only when the verdict depends on it, refusing the create with a 502 if that read fails. `sockguard report` now evaluates CIS 5.19 (mount propagation) against it instead of listing it as out of scope, and the `cis-docker-benchmark.yaml` preset sets `[private, rprivate, slave, rslave]`. On a service update, the list applies to the spec you send; a rollback that restores a stored spec (`?rollback=previous` or `FailureAction: rollback`) isn't checked for propagation.
+
+### Fixed
+
+- Rule reachability now flags rules exposing `GET /libpod/quadlets/{name}/file` for every quadlet type, not only `.container` units. The runtime unscopeable-read refusal was never affected.
+
+### Changed
+
+- Pin the Jenkins conformance base image and the registry test image by digest, and refresh GitHub Actions and npm development dependencies. No runtime change.
+
 ## [3.2.0] - 2026-12-06
 
 - Adds opt-in operator approvals, header credentials for client profiles, experimental per-profile owners, and new Docker and Podman integration presets. The candidate notes below list the detailed changes and compatibility considerations.

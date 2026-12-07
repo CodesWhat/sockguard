@@ -52,7 +52,7 @@ Maintenance releases publish their versioned assets, Go module, chart digest and
    -X github.com/codeswhat/sockguard/v3/app/internal/version.BuildDate={{.CommitDate}}
    ```
 
-   These linker examples match the v3 development module. Use `/v2` on v2 source branches. Snapshot dry-runs on `dev/v3.2` use `3.2.0-dev`. Tagged builds inject the exact release version. Update the snapshot label when preparing the next release line.
+   These linker examples match the v3 development module. Use `/v2` on v2 source branches. Snapshot dry-runs on `dev/v3.3` use `3.3.0-dev`. Tagged builds inject the exact release version. Update the snapshot label when preparing the next release line.
 
    On v2.4 and later, `BuildDate` is the UTC source commit date, and builds use `-trimpath` and `-buildvcs=false`. Follow the target branch's `app/.goreleaser.yaml`: older v2.2/v2.3 branches retain their existing build-date settings. The [reproduction procedure](docs/content/docs/verification.mdx#reproducible-go-binaries) applies to the v2.4 binary contract, not retroactively to older artifacts.
 
