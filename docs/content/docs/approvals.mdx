@@ -285,41 +285,43 @@ raw request body keyed with the contents of `secret_file`. The send time is
 inside the signed body, so a receiver can reject a stale `sent_at` to limit
 replay. Check the signature against the raw bytes before parsing the JSON:
 
-The shell recipe assumes a printable key with at most a trailing LF, such as
-one generated with `openssl rand -hex 32`. It can't reproduce a key with an
-embedded NUL byte or a CRLF ending, so use the Python recipe, which works on
-the exact bytes, for those.
-
-```sh
-secret=$(cat /run/secrets/approvals-webhook)
-expected="sha256=$(openssl dgst -sha256 -hmac "$secret" -hex < body.json | sed 's/^.* //')"
-# compare $expected with the X-Sockguard-Signature header in constant time
-```
+Read the key from the file as Sockguard does, with trailing CR and LF bytes
+trimmed, and never pass it on a command line, where other local users can see it
+in the process list:
 
 ```python
 import hashlib, hmac
+from pathlib import Path
 
-def verify(secret: bytes, body: bytes, header: str) -> bool:
+def verify(secret_path: str, body: bytes, header: str) -> bool:
+    secret = Path(secret_path).read_bytes().rstrip(b"\r\n")
+    if len(secret) < 32:
+        raise ValueError("webhook key must be at least 32 bytes")
     expected = "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, header)
 ```
+
+`body` is the raw request body, before any JSON parsing.
 
 The file can be at most 4096 bytes before trimming, and the key needs at least
 32 bytes after Sockguard trims trailing CR and LF bytes, for example
 `openssl rand -hex 32 > /run/secrets/approvals-webhook`. Those trailing
 newlines aren't part of the key. Sockguard reads the file for every post, so you
 can rotate it without a restart, and refuses to start if it is missing or too
-short.
+short. If the file goes bad after start, for example it is removed, unreadable,
+not a regular file, over 4096 bytes, or under 32 bytes after trimming, no
+request is sent and the post counts as failed.
 
 The URL must be `https`, or `http` on a loopback address (`localhost`,
 `127.0.0.0/8` or `::1`), and can't carry credentials. Any other `http` URL is a
 validation error. Sockguard makes one try with a 5 second total limit, follows no
 redirects, ignores `HTTP_PROXY` and the other proxy variables, runs at most 4
 posts at once and reads at most 4 KiB of the answer. When all 4 slots are busy a
-new post is dropped, not queued. A 3xx answer, a non-2xx answer, a timeout and a
-refused connection all count as failed, and the hold carries on either way. A
-post only fails on a transport error before the response headers arrive or on a
-non-2xx status. Once the headers are in, an error while reading the response
+new post is dropped, not queued. A 3xx answer, a non-2xx answer, a timeout, a
+refused connection and a bad `secret_file` all count as failed, and the hold
+carries on either way. Apart from a bad `secret_file`, which fails before any
+request is built, a post only fails on a transport error before the response
+headers arrive or on a non-2xx status. Once the headers are in, an error while reading the response
 body is ignored.
 Failures and drops are logged with the ask id and a short reason. The URL's
 credentials and query are never logged, but a failed dial can name the
