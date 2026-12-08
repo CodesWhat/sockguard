@@ -68,6 +68,15 @@ func (r *Registry) ObserveApproval(profile, outcome string) {
 	addCounter(&r.approvalRequests, approvalLabels{profile: profile, outcome: outcome})
 }
 
+// ObserveApprovalWebhook counts one webhook notification. result is sent,
+// failed or dropped. Nil-safe.
+func (r *Registry) ObserveApprovalWebhook(result string) {
+	if r == nil {
+		return
+	}
+	addCounter(&r.approvalWebhook, result)
+}
+
 // ObserveApprovalDecision records how long an ask waited for an operator
 // decision. Nil-safe.
 func (r *Registry) ObserveApprovalDecision(seconds float64) {
@@ -107,6 +116,18 @@ func (r *Registry) writeApprovalMetrics(w http.ResponseWriter) {
 	for _, key := range keys {
 		fmt.Fprintf(w, "sockguard_approval_requests_total{outcome=%s,profile=%s} %d\n",
 			labelValue(key.outcome), labelValue(key.profile), counts[key])
+	}
+
+	fmt.Fprintln(w, "# HELP sockguard_approval_webhook_total Webhook notifications for new asks, by result (sent, failed or dropped).")
+	fmt.Fprintln(w, "# TYPE sockguard_approval_webhook_total counter")
+	hooks := collectCounters[string](&r.approvalWebhook)
+	results := make([]string, 0, len(hooks))
+	for result := range hooks {
+		results = append(results, result)
+	}
+	slices.Sort(results)
+	for _, result := range results {
+		fmt.Fprintf(w, "sockguard_approval_webhook_total{result=%s} %d\n", labelValue(result), hooks[result])
 	}
 
 	fmt.Fprintln(w, "# HELP sockguard_approvals_pending Asks waiting for an operator decision, per profile.")

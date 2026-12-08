@@ -249,6 +249,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [13,"Approve and remember","approve-and-remember"],
   [13,"Reaching the admin listener","reaching-the-admin-listener"],
   [13,"What you review","what-you-review"],
+  [13,"Webhook notification","webhook-notification"],
   [13,"Audit trail","audit-trail"],
   [13,"Limits in this release","limits-in-this-release"],
   [14,"",""],

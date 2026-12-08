@@ -284,7 +284,7 @@ not a published v3.1 release or a statement-coverage score.
 | Client presets | Dozzle, Dozzle with actions, Dozzle with shell, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockge, Komodo, Komodo with deploy, Jenkins and Woodpecker. |
 | GPU and CDI grants | Exact device grants with `device_ids`, `count`, `max_count` and `options`. |
 | Mutations | `mutations.rules[].remap_bind_source`. |
-| Operator approvals | `action: hold` rules, the `approvals` config block, the `sockguard approvals` CLI and the approval endpoints on the dedicated admin listener. See [Operator Approvals](/approvals). Approve and remember returns a rule suggestion and activates nothing. A notification webhook comes later. |
+| Operator approvals | `action: hold` rules, the `approvals` config block, the `sockguard approvals` CLI and the approval endpoints on the dedicated admin listener. See [Operator Approvals](/approvals). Approve and remember returns a rule suggestion and activates nothing. A signed notification webhook for new asks is included. |
 | Exec | `exec.allowed_users`. |
 | Security hardening | Identity pinning by inspected ID for visibility- and owner-approved requests, `response.visible_networks` narrowing networks, new read-exfiltration catalog entries, a health-check pin to `allowed_commands`/`allowed_entrypoints` on container create (`CMD-SHELL` denied), the BuildKit tunnel gate in warn and audit rollout, and an exec `WorkingDir` denial when `allowed_commands` is set (breaking for clients that set it). See the [CHANGELOG](https://github.com/CodesWhat/sockguard/blob/main/CHANGELOG.md). |
 | Health and systemd | `health.watchdog.exit_after` and `sd_notify`. |

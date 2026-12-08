@@ -27,10 +27,24 @@ import (
 // The registry outlives chain rebuilds. approvals.* is reload-immutable, and a
 // reload moves the registry to a new epoch (see approvalReloadEpoch) instead
 // of replacing it, so an ask or approval can never cross a policy change.
-func newApprovalRegistry(cfg *config.Config, logger *slog.Logger, reg *metrics.Registry, auditor *approvalAuditor) (*approvals.Registry, error) {
+func newApprovalRegistry(cfg *config.Config, logger *slog.Logger, reg *metrics.Registry, auditor *approvalAuditor) (*approvals.Registry, *approvals.Webhook, error) {
 	if !cfg.Approvals.Enabled {
-		return nil, nil
+		return nil, nil, nil
 	}
+	var hook *approvals.Webhook
+	if cfg.Approvals.Webhook.URL != "" {
+		var err error
+		hook, err = approvals.NewWebhook(approvals.WebhookConfig{
+			URL:        cfg.Approvals.Webhook.URL,
+			SecretFile: cfg.Approvals.Webhook.SecretFile,
+			Observe:    reg.ObserveApprovalWebhook,
+			Logger:     logger,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	observe := approvalObserver(logger, reg, auditor)
 	askTTL, _ := cfg.Approvals.ParsedAskTTL()
 	grantTTL, _ := cfg.Approvals.ParsedGrantTTL()
 	registry, err := approvals.New(approvals.Config{
@@ -38,16 +52,20 @@ func newApprovalRegistry(cfg *config.Config, logger *slog.Logger, reg *metrics.R
 		GrantTTL:             grantTTL,
 		MaxPendingPerProfile: cfg.Approvals.MaxPending,
 		MaxNewPerHour:        cfg.Approvals.MaxNewPerHour,
-		Observer:             approvalObserver(logger, reg, auditor),
+		Observer: func(ev approvals.Event) {
+			observe(ev)
+			hook.Notify(ev)
+		},
 	})
 	if err != nil {
-		return nil, err
+		hook.Close()
+		return nil, nil, err
 	}
 	reg.SetApprovalStats(func() metrics.ApprovalStats {
 		st := registry.Stats()
 		return metrics.ApprovalStats{PendingByProfile: st.PendingByProfile, GrantsUnused: st.GrantsUnused, Waiters: st.Waiters}
 	})
-	return registry, nil
+	return registry, hook, nil
 }
 
 // approvalObserver logs each approval lifecycle step, feeds the metrics and
@@ -253,6 +271,7 @@ func (r *serveRuntime) closeApprovals() {
 		return
 	}
 	r.approvals.Close()
+	r.approvalHook.Close()
 }
 
 // approvalReloadEpoch reserves the epoch a reload's chain is built for. It

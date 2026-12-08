@@ -236,6 +236,97 @@ security options, user, published ports, runtime, volumes-from, unlimited memory
 or pids, tty and stdin. `Env` values show as `NAME=<hidden>`. Header values are
 never shown. Commands are shown in full.
 
+## Webhook notification
+
+Set `approvals.webhook` and Sockguard posts one notification for each new ask,
+so an operator hears about it without polling `approvals list`.
+
+```yaml filename="sockguard.yaml"
+approvals:
+  enabled: true
+  webhook:
+    url: https://hooks.example.com/sockguard
+    secret_file: /run/secrets/approvals-webhook
+```
+
+The webhook is notify only. It can't approve, deny or extend an ask, and its
+answer is ignored. A deduplicated retry of a live ask doesn't post again. The
+post runs in the background, so a slow or dead receiver never delays the hold.
+
+The body is JSON with the envelope and risk flags and no request values:
+
+```json
+{
+  "event": "approval.requested",
+  "sent_at": "2026-12-07T12:00:01.123456789Z",
+  "approval": {
+    "id": "0a1b2c3d4e5f6789...",
+    "profile": "ci",
+    "listener": "main",
+    "principal": "unix:uid=1000;gid=1000",
+    "method": "POST",
+    "path": "/containers/create",
+    "rule": 2,
+    "risk_flags": ["privileged"],
+    "created": "2026-12-07T12:00:00Z",
+    "expires": "2026-12-07T12:10:00Z"
+  }
+}
+```
+
+Fetch the full rendering with `sockguard approvals show <id>`. The receiver
+needs nothing else to find the ask.
+
+`path` comes from the client request, so receivers should treat it as untrusted
+text. Sockguard cuts it to 512 bytes on a UTF-8 boundary.
+
+Each post carries `X-Sockguard-Signature: sha256=<hex>`, the HMAC-SHA256 of the
+raw request body keyed with the contents of `secret_file`. The send time is
+inside the signed body, so a receiver can reject a stale `sent_at` to limit
+replay. Check the signature against the raw bytes before parsing the JSON:
+
+The shell recipe assumes a printable key with at most a trailing LF, such as
+one generated with `openssl rand -hex 32`. It can't reproduce a key with an
+embedded NUL byte or a CRLF ending, so use the Python recipe, which works on
+the exact bytes, for those.
+
+```sh
+secret=$(cat /run/secrets/approvals-webhook)
+expected="sha256=$(openssl dgst -sha256 -hmac "$secret" -hex < body.json | sed 's/^.* //')"
+# compare $expected with the X-Sockguard-Signature header in constant time
+```
+
+```python
+import hashlib, hmac
+
+def verify(secret: bytes, body: bytes, header: str) -> bool:
+    expected = "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, header)
+```
+
+The file can be at most 4096 bytes before trimming, and the key needs at least
+32 bytes after Sockguard trims trailing CR and LF bytes, for example
+`openssl rand -hex 32 > /run/secrets/approvals-webhook`. Those trailing
+newlines aren't part of the key. Sockguard reads the file for every post, so you
+can rotate it without a restart, and refuses to start if it is missing or too
+short.
+
+The URL must be `https`, or `http` on a loopback address (`localhost`,
+`127.0.0.0/8` or `::1`), and can't carry credentials. Any other `http` URL is a
+validation error. Sockguard makes one try with a 5 second total limit, follows no
+redirects, ignores `HTTP_PROXY` and the other proxy variables, runs at most 4
+posts at once and reads at most 4 KiB of the answer. When all 4 slots are busy a
+new post is dropped, not queued. A 3xx answer, a non-2xx answer, a timeout and a
+refused connection all count as failed, and the hold carries on either way. A
+post only fails on a transport error before the response headers arrive or on a
+non-2xx status. Once the headers are in, an error while reading the response
+body is ignored.
+Failures and drops are logged with the ask id and a short reason. The URL's
+credentials and query are never logged, but a failed dial can name the
+receiver's host and port. `secret_file` must be a regular file (a symlink to
+one is fine); a FIFO, device or directory is refused.
+`sockguard_approval_webhook_total{result}` counts `sent`, `failed` and `dropped`.
+
 ## Audit trail
 
 With `log.audit.enabled`, the audit writer must acknowledge `approve_attempted`
@@ -250,7 +341,7 @@ event fields.
 The access log gains `approval_id`, and these metrics are added:
 `sockguard_approval_requests_total`, `sockguard_approvals_pending`,
 `sockguard_approval_grants_unused`, `sockguard_approval_waiters` and
-`sockguard_approval_decision_seconds`.
+`sockguard_approval_decision_seconds` and `sockguard_approval_webhook_total`.
 
 ## Limits in this release
 
@@ -258,6 +349,7 @@ The access log gains `approval_id`, and these metrics are added:
   and clients ask again.
 - The registry keeps up to 64 retired consumed, expired or cancelled asks by
   full id. Denials are removed at `ask_ttl`.
-- There is no webhook or chat notification yet. Operators run `approvals list`
-  or poll the admin endpoint.
+- The webhook is a single signed post per new ask, with no retry and no chat
+  formatting. A receiver that is down misses the notification, and operators
+  can still run `approvals list` or poll the admin endpoint.
 - `--remember` only suggests a rule. You add it to your config yourself.

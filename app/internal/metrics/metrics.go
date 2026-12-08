@@ -77,6 +77,8 @@ type Registry struct {
 	// time; approvalRequests and approvalDecision are fed as holds resolve.
 	approvalStats    atomic.Pointer[func() ApprovalStats]
 	approvalRequests sync.Map // map[approvalLabels]*atomic.Uint64
+	// approvalWebhook counts webhook notifications by result.
+	approvalWebhook  sync.Map // map[string]*atomic.Uint64
 	approvalDecision approvalDecisionHistogram
 
 	// inflight tracks current per-profile in-flight request counts under a

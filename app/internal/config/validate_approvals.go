@@ -5,6 +5,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/approvals"
 )
 
 // ApprovalsAdminRoot is the fixed route prefix the operator approval endpoints
@@ -53,11 +55,14 @@ func (c ApprovalsConfig) ParsedGrantTTL() (time.Duration, error) {
 // complete mutual TLS and none of the insecure_* acknowledgments. The in-band
 // admin endpoints share the tenant-reachable main listener, so a decision made
 // there could be made by the tenant being decided about.
-func validateApprovals(cfg *Config) []string {
+func validateApprovals(cfg *Config, mode validateMode) []string {
 	var errs []string
 	c := cfg.Approvals
 
 	if !c.Enabled {
+		if c.Webhook.URL != "" || c.Webhook.SecretFile != "" {
+			errs = append(errs, "approvals.webhook requires approvals.enabled: true")
+		}
 		for _, site := range holdRuleSites(cfg) {
 			errs = append(errs, fmt.Sprintf("%s: action hold requires approvals.enabled: true", site))
 		}
@@ -65,6 +70,7 @@ func validateApprovals(cfg *Config) []string {
 	}
 
 	errs = append(errs, validateApprovalsBounds(c)...)
+	errs = append(errs, validateApprovalsWebhook(c.Webhook, mode)...)
 	errs = append(errs, validateApprovalsAdmin(cfg)...)
 	return errs
 }
@@ -107,6 +113,31 @@ func validateApprovalsBounds(c ApprovalsConfig) []string {
 	}
 	if c.MaxBodyBytes < approvalsMinBodyBytes || c.MaxBodyBytes > approvalsMaxBodyBytes {
 		errs = append(errs, fmt.Sprintf("approvals.max_body_bytes must be between %d and %d, got %d", approvalsMinBodyBytes, approvalsMaxBodyBytes, c.MaxBodyBytes))
+	}
+	return errs
+}
+
+// validateApprovalsWebhook checks approvals.webhook. The secret file is read
+// only in full mode: a structural validation of a candidate supplied by a
+// remote caller must not open files.
+func validateApprovalsWebhook(w ApprovalsWebhookConfig, mode validateMode) []string {
+	var errs []string
+	if w.URL == "" && w.SecretFile == "" {
+		return nil
+	}
+	if w.URL == "" {
+		return append(errs, "approvals.webhook.url is required when approvals.webhook.secret_file is set")
+	}
+	if err := approvals.ValidateWebhookURL(w.URL); err != nil {
+		errs = append(errs, "approvals.webhook.url "+err.Error())
+	}
+	if w.SecretFile == "" {
+		return append(errs, "approvals.webhook.secret_file is required when approvals.webhook.url is set")
+	}
+	if mode != validateStructural {
+		if _, err := approvals.ReadWebhookSecret(w.SecretFile); err != nil {
+			errs = append(errs, "approvals.webhook.secret_file "+err.Error())
+		}
 	}
 	return errs
 }
