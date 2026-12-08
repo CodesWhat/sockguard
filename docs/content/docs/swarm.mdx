@@ -44,7 +44,7 @@ stack works unchanged.
 ```yaml filename="sockguard-stack.yml"
 services:
   sockguard:
-    image: codeswhat/sockguard:3.3.1   # pin a release tag, not latest
+    image: codeswhat/sockguard:3.4.0   # pin a release tag, not latest
     command: ["serve", "-c", "/etc/sockguard/sockguard.yaml"]
     # Primary group = the group that owns /var/run/docker.sock on the managers.
     user: "65532:${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock on every manager}"
@@ -336,7 +336,7 @@ image was not run on the swarm.
 <Callout type="warn">
 `docker service rm` through sockguard currently returns a `502` with `upstream
 Docker response rejected by sockguard policy` even though the daemon removes the
-service. Seen on 2.4.9, and the current v3.3 source has the same path: the
+service. Seen on 2.4.9, and the current v3.4 source has the same path: the
 response filter parses the empty `200` body that `DELETE /services/{id}`
 returns as JSON. Until that is fixed, treat a `502` on service
 removal as a success and confirm with `docker service ls`.

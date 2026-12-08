@@ -585,4 +585,14 @@ export const roadmap: Milestone[] = [
       "Refuses allowed_bind_mounts grants where one host path is an ancestor of another, at startup and on hot reload",
     ],
   },
+  {
+    version: "v3.4.0",
+    title: "Approve and Remember",
+    emoji: "🔐",
+    status: "released",
+    items: [
+      "Adds approve and remember for operator approvals, returning a rule suggestion with the approval",
+      "Adds a signed, notify-only approvals webhook for each new approval ask",
+    ],
+  },
 ];

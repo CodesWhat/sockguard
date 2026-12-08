@@ -3,13 +3,10 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.3 is the current stable feature line, with v3.3.1 the latest release.
-v3.3.0 added opt-in bind propagation checks through
-`allowed_bind_propagation`; v3.3.1 is a security patch that refuses nested host
-path grants in `allowed_bind_mounts`. See the [migration guide](/migration) before
-upgrading. The v3.2 and v3.0 lines continue to receive security fixes.
-Sockguard v3.4 is in candidate, with `3.4.0-rc.1` adding approve and remember for
-operator approvals and a signed approvals webhook.
+Sockguard v3.4 is the current stable feature line, with v3.4.0 the latest release.
+This release adds approve and remember for operator approvals and a signed
+approvals webhook. See the [migration guide](/migration) before upgrading. The
+v3.3, v3.2 and v3.0 lines continue to receive security fixes.
 
 The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
 release under the MIT license; 2.2.x and earlier remain Apache-2.0. v2.3.1 is a
@@ -305,6 +302,13 @@ not a published v3.1 release or a statement-coverage score.
 | Track | What landed |
 | --- | --- |
 | Nested grants | Config validation refuses host path grants where one is an ancestor of another, in the global `request_body` block and every client profile, at startup and on hot reload. A client that can write the ancestor could redirect the nested grant with a symlink. Grant sibling paths instead. |
+
+## Shipped in v3.4.0
+
+| Track | What landed |
+| --- | --- |
+| Operator approvals | `sockguard approvals approve --remember` approves the one request and returns a rule suggestion in the `policy suggest` format. |
+| Approvals webhook | The `approvals.webhook` block makes one best-effort, signed, notify-only post for each new approval ask, with no retry and no queue when 4 posts are already in flight. |
 
 ## Twelve-month direction
 
