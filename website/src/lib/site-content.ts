@@ -576,4 +576,13 @@ export const roadmap: Milestone[] = [
       "Flags rules that expose any quadlet unit file read",
     ],
   },
+  {
+    version: "v3.3.1",
+    title: "Nested Grant Refusal",
+    emoji: "🔐",
+    status: "released",
+    items: [
+      "Refuses allowed_bind_mounts grants where one host path is an ancestor of another, at startup and on hot reload",
+    ],
+  },
 ];
