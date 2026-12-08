@@ -72,12 +72,15 @@ func FuzzQueryParam(f *testing.F) {
 			t.Fatalf("scalar still readable after a repeat: %q", raw)
 		}
 		upper := cloneValues(query)
-		if swapped := strings.ToUpper(name); swapped != name {
+		// Only a key that folds to name is another spelling of it. ToUpper can
+		// leave the fold class: "ı" (U+0131) upper-cases to "I", which
+		// strings.EqualFold, and so the readers, treat as a different key.
+		if swapped := strings.ToUpper(name); swapped != name && strings.EqualFold(swapped, name) {
 			upper.Add(swapped, "x")
 			if _, _, ok2 := Scalar(upper, name); ok2 && Present(query, name) {
 				t.Fatalf("scalar still readable after a second spelling: %q", raw)
 			}
-			if _, ok2 := List(upper, name); ok2 && strings.EqualFold(swapped, name) {
+			if _, ok2 := List(upper, name); ok2 {
 				t.Fatalf("list still readable after a second spelling: %q", raw)
 			}
 		}
