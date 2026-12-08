@@ -310,6 +310,50 @@ func TestReloadCoordinatorRejectsValidationError(t *testing.T) {
 	}
 }
 
+// TestReloadCoordinatorRejectsNestedHostMountGrants runs the real validator on
+// the reload path: a candidate that nests one host-path grant under another
+// (here across a global list and a client profile) must be rejected and the
+// previously serving config must stay live.
+func TestReloadCoordinatorRejectsNestedHostMountGrants(t *testing.T) {
+	initial := config.Defaults()
+	initial.Rules = []config.RuleConfig{{Match: config.MatchConfig{Method: "GET", Path: "/x"}, Action: "allow"}}
+	initial.RequestBody.ContainerCreate.AllowedBindMounts = []string{"/srv/app"}
+	f := newReloadCoordinatorFixture(t, &initial)
+	f.coordinator.deps.validateRules = validateAndCompileRules
+
+	preReloadIdentity := fmt.Sprintf("%p", f.swappable.Current())
+
+	candidate := initial
+	candidate.Clients.Profiles = []config.ClientProfileConfig{{
+		Name:  "foo",
+		Rules: []config.RuleConfig{{Match: config.MatchConfig{Method: "GET", Path: "/x"}, Action: "allow"}},
+		RequestBody: config.RequestBodyConfig{
+			Service: config.ServiceRequestBodyConfig{AllowedBindMounts: []string{"/srv/app/data"}},
+		},
+	}}
+	f.loadCfg = &candidate
+	f.coordinator.reload()
+
+	if got, ok := f.reloadCount("reject_validation"); !ok || got != 1 {
+		t.Fatalf("reject_validation count = %d (found=%v), want 1", got, ok)
+	}
+	if got, ok := f.reloadCount("ok"); ok && got != 0 {
+		t.Fatalf("ok count = %d, want 0 (nested grants must not apply)", got)
+	}
+	if postReloadIdentity := fmt.Sprintf("%p", f.swappable.Current()); postReloadIdentity != preReloadIdentity {
+		t.Fatal("swappable handler changed after a rejected reload; old config must stay live")
+	}
+	if out := f.logBuf.String(); !strings.Contains(out, "result=reject_validation") || !strings.Contains(out, "grant sibling paths") {
+		t.Fatalf("rejection log missing result=reject_validation or nested-grant error: %s", out)
+	}
+
+	rec := httptest.NewRecorder()
+	f.swappable.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "v1" {
+		t.Fatalf("post-reject response = (%d, %q), want the original (200, v1)", rec.Code, rec.Body.String())
+	}
+}
+
 func TestReloadCoordinatorFailedListenerReloadLeavesOldGenerationServing(t *testing.T) {
 	t.Parallel()
 

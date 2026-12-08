@@ -1182,6 +1182,21 @@ control. For Swarm, apply these requirements on every eligible worker.
 Use a daemon-managed volume or leave the grant empty when you cannot enforce
 those conditions. A read-only mount still exposes data from its source.
 
+Sockguard refuses nested grants. Config validation fails, at startup and on
+hot reload, when one host path grant is a strict ancestor of another. It
+checks the union of every `allowed_bind_mounts` list (`container_create`,
+`libpod_container_create`, `service` and `plugin`) in the global
+`request_body` block and in every client profile, comparing whole path
+components. `/srv/app` and `/srv/app/data` are refused, `/srv/app` and
+`/srv/application` are fine, and `/` is only accepted as the sole grant. The
+same path appearing in several lists or profiles is fine. Sockguard checks a
+grant's path text once, at create, but dockerd follows symlinks in the bind
+source every time the container starts. A client that can write the ancestor
+can replace the nested directory with a symlink to any host path, and a later
+container binding the nested grant mounts that target. Grant sibling paths
+instead, for example `/srv/app-data` next to `/srv/app-config`. `allowed_devices`
+is not part of this check.
+
 Local volume driver mounts require canonical option keys and a supported
 filesystem, source format, and option set. Use daemon-managed named volumes
 for filesystem-specific options outside Sockguard policy.

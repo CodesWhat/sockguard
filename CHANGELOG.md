@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Config validation now refuses host path grants where one is an ancestor of another, because a client that can write the ancestor can redirect the nested grant with a symlink. The check covers every `allowed_bind_mounts` list in the global `request_body` block and in each client profile, at startup and on hot reload. Grant sibling paths instead.
+
 ## [3.3.0] - 2026-12-07
 
 - Adds opt-in bind propagation checks through `allowed_bind_propagation`, with no other behavior change from 3.3.0-rc.1. The candidate notes below list the detailed changes.
