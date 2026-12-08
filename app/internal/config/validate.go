@@ -1103,6 +1103,7 @@ func validateRequestBody(cfg *Config) []string {
 	errs = append(errs, validateNetworkEndpointConfig(cfg)...)
 	errs = append(errs, validateBuildkitAckMutualExclusion(cfg)...)
 	errs = append(errs, validateClientsConfig(cfg)...)
+	errs = append(errs, validateNestedHostMountGrants(cfg)...)
 	if cfg.OwnershipActive() && cfg.Ownership.LabelKey == "" {
 		errs = append(errs, requiredWhenError("ownership.label_key", "ownership.owner or a client profile ownership.owner is set"))
 	}
@@ -2329,6 +2330,106 @@ func validateHostMountGrants(prefix, field string, paths []string) []string {
 		if !filter.IsCanonicalHostMountPath(source) {
 			errs = append(errs, fmt.Sprintf("%s.%s entries must be canonical absolute host paths, got %q", prefix, field, source))
 		}
+	}
+	return errs
+}
+
+// hostMountGrantSource is one allowed_bind_mounts entry together with the
+// config field it came from, for error messages.
+type hostMountGrantSource struct {
+	path  string
+	field string
+}
+
+// hostMountGrantSources lists every host-path grant in one request_body block.
+// Every one of these lists feeds the same exact-path checks (container binds,
+// Mounts binds, local-volume o=bind devices, libpod mounts, service and plugin
+// mount sources). allowed_devices is deliberately absent: it has prefix
+// semantics and a different threat.
+func hostMountGrantSources(prefix string, rb RequestBodyConfig) []hostMountGrantSource {
+	lists := []struct {
+		field string
+		paths []string
+	}{
+		{"container_create.allowed_bind_mounts", rb.ContainerCreate.AllowedBindMounts},
+		{"libpod_container_create.allowed_bind_mounts", rb.LibpodContainerCreate.AllowedBindMounts},
+		{"service.allowed_bind_mounts", rb.Service.AllowedBindMounts},
+		{"plugin.allowed_bind_mounts", rb.Plugin.AllowedBindMounts},
+	}
+	var out []hostMountGrantSource
+	for _, list := range lists {
+		for _, p := range list.paths {
+			out = append(out, hostMountGrantSource{path: p, field: prefix + "." + list.field})
+		}
+	}
+	return out
+}
+
+// isStrictHostPathAncestor reports whether ancestor is a proper ancestor
+// directory of descendant, compared on path components. Both must already be
+// canonical absolute paths.
+func isStrictHostPathAncestor(ancestor, descendant string) bool {
+	if ancestor == descendant {
+		return false
+	}
+	if ancestor == "/" {
+		return true
+	}
+	return strings.HasPrefix(descendant, ancestor+"/")
+}
+
+// validateNestedHostMountGrants refuses any config where one host-path grant
+// is a strict ancestor of another, across the union of every allowed_bind_mounts
+// list in the global request_body block and in every client profile. Sockguard
+// checks a grant's path text once, at create, but dockerd follows symlinks in
+// the bind source on every container start. A client that may write the
+// ancestor can swap the nested directory for a symlink to anywhere (including
+// /), and a later container binding the nested grant then mounts the target.
+// The same path in several lists or profiles is fine; only a strict ancestor
+// relationship is refused. Non-canonical entries are skipped here because
+// validateHostMountGrants already rejects them.
+func validateNestedHostMountGrants(cfg *Config) []string {
+	grants := hostMountGrantSources("request_body", cfg.RequestBody)
+	for i, profile := range cfg.Clients.Profiles {
+		label := fmt.Sprintf("clients.profiles[%d]", i)
+		if name := strings.TrimSpace(profile.Name); name != "" {
+			label = fmt.Sprintf("clients.profiles[%s]", name)
+		}
+		grants = append(grants, hostMountGrantSources(label+".request_body", profile.RequestBody)...)
+	}
+
+	// First source wins as the representative for a path that appears in
+	// several lists.
+	sources := make(map[string]string, len(grants))
+	var paths []string
+	for _, grant := range grants {
+		if !filter.IsCanonicalHostMountPath(grant.path) {
+			continue
+		}
+		if _, seen := sources[grant.path]; seen {
+			continue
+		}
+		sources[grant.path] = grant.field
+		paths = append(paths, grant.path)
+	}
+	slices.Sort(paths)
+
+	// Report each descendant against its nearest ancestor grant. Fixing that
+	// pair and re-running surfaces any remaining chain link.
+	var errs []string
+	for _, descendant := range paths {
+		nearest := ""
+		for _, candidate := range paths {
+			if isStrictHostPathAncestor(candidate, descendant) && len(candidate) > len(nearest) {
+				nearest = candidate
+			}
+		}
+		if nearest == "" {
+			continue
+		}
+		errs = append(errs, fmt.Sprintf(
+			"%s grants %q, which is an ancestor of %q granted by %s: a client that can write the ancestor can replace the nested path with a symlink that dockerd follows at container start; grant sibling paths instead of nested ones",
+			sources[nearest], nearest, descendant, sources[descendant]))
 	}
 	return errs
 }
