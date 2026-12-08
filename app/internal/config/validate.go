@@ -2365,19 +2365,6 @@ func hostMountGrantSources(prefix string, rb RequestBodyConfig) []hostMountGrant
 	return out
 }
 
-// isStrictHostPathAncestor reports whether ancestor is a proper ancestor
-// directory of descendant, compared on path components. Both must already be
-// canonical absolute paths.
-func isStrictHostPathAncestor(ancestor, descendant string) bool {
-	if ancestor == descendant {
-		return false
-	}
-	if ancestor == "/" {
-		return true
-	}
-	return strings.HasPrefix(descendant, ancestor+"/")
-}
-
 // validateNestedHostMountGrants refuses any config where one host-path grant
 // is a strict ancestor of another, across the union of every allowed_bind_mounts
 // list in the global request_body block and in every client profile. Sockguard
@@ -2418,10 +2405,14 @@ func validateNestedHostMountGrants(cfg *Config) []string {
 	// pair and re-running surfaces any remaining chain link.
 	var errs []string
 	for _, descendant := range paths {
+		// Walk up the descendant's own ancestors; the first granted one is the
+		// nearest. This keeps the check linear in the number of grants.
 		nearest := ""
-		for _, candidate := range paths {
-			if isStrictHostPathAncestor(candidate, descendant) && len(candidate) > len(nearest) {
+		for candidate := descendant; candidate != "/"; {
+			candidate = path.Dir(candidate)
+			if _, ok := sources[candidate]; ok {
 				nearest = candidate
+				break
 			}
 		}
 		if nearest == "" {
