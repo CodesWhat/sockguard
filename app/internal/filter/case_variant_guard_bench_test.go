@@ -192,7 +192,7 @@ func BenchmarkResourceLimitGuardContainerUpdate(b *testing.B) {
 			RequirePidsLimit:     true,
 		}},
 		InspectContainer: func(context.Context, string) (ContainerUpdateInspectResult, bool, error) {
-			return ContainerUpdateInspectResult{Memory: 1 << 28, NanoCpus: 1500000000, PidsLimit: int64Ptr(256)}, true, nil
+			return ContainerUpdateInspectResult{ID: "bench", Memory: 1 << 28, NanoCpus: 1500000000, PidsLimit: int64Ptr(256)}, true, nil
 		},
 	})(next)
 
