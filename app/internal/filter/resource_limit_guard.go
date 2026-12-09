@@ -510,9 +510,14 @@ func overlayLibpodUnifiedResources(effective *containerCreateHostConfig, unified
 		effective.Memory = parseCgroupLimit(value)
 	}
 	if value, ok := unified["memory.swap.max"]; ok {
-		// memory.swap.max bounds swap alone and "max" removes the bound, so
-		// the guard reads "max" or an unparsable value as unlimited swap.
-		if limit := parseCgroupLimit(value); limit > 0 {
+		// memory.swap.max bounds swap alone: 0 disables swap, "max" removes
+		// the bound, and a negative or unparsable value is read as unlimited.
+		// Podman can also hold a persisted unified memory.swap.max override
+		// that inspect doesn't report, so an update that sets only a typed
+		// swap value can pass here while Podman reapplies "max". Sockguard
+		// can't see that state; the docs tell operators to enable
+		// require_memory_swap_limit before containers are created.
+		if limit, ok := parseCgroupSwapMax(value); ok {
 			effective.MemorySwap = effective.Memory + limit
 		} else {
 			effective.MemorySwap = -1
@@ -544,6 +549,17 @@ func parseCgroupLimit(value string) int64 {
 		return 0
 	}
 	return n
+}
+
+// parseCgroupSwapMax reads a memory.swap.max value. Unlike parseCgroupLimit it
+// keeps 0 (swap disabled, which is bounded) apart from "max", negative and
+// unparsable values, which report ok=false.
+func parseCgroupSwapMax(value string) (int64, bool) {
+	n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
 }
 
 func boundedUint64AsInt64(value uint64) int64 {

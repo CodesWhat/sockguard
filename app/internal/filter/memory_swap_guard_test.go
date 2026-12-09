@@ -42,6 +42,12 @@ func TestResourceLimitGuardMemorySwapContainerUpdate(t *testing.T) {
 		{name: "libpod patch swap positive allowed", path: libpodPath, body: `{"memory":{"swap":1073741824}}`, options: on, current: ContainerUpdateInspectResult{Memory: swapTestMemory}, wantStatus: guardedRequestAllowedStatus},
 		{name: "libpod unified memory.swap.max max denied", path: libpodPath, body: `{"unified":{"memory.swap.max":"max"}}`, options: on, current: ContainerUpdateInspectResult{Memory: swapTestMemory}, wantStatus: http.StatusForbidden, wantViolation: "memory_swap"},
 		{name: "libpod unified memory.swap.max number allowed", path: libpodPath, body: `{"unified":{"memory.swap.max":"268435456"}}`, options: on, current: ContainerUpdateInspectResult{Memory: swapTestMemory}, wantStatus: guardedRequestAllowedStatus},
+		{name: "libpod unified memory.swap.max value 0 allowed", path: libpodPath, body: `{"unified":{"memory.swap.max":"0"}}`, options: on, current: ContainerUpdateInspectResult{Memory: swapTestMemory}, wantStatus: guardedRequestAllowedStatus},
+		{name: "libpod unified memory.swap.max value 1073741824 allowed", path: libpodPath, body: `{"unified":{"memory.swap.max":"1073741824"}}`, options: on, current: ContainerUpdateInspectResult{Memory: swapTestMemory}, wantStatus: guardedRequestAllowedStatus},
+		{name: "libpod unified memory.swap.max value max denied", path: libpodPath, body: `{"unified":{"memory.swap.max":"max"}}`, options: on, current: ContainerUpdateInspectResult{Memory: swapTestMemory}, wantStatus: http.StatusForbidden, wantViolation: "memory_swap"},
+		{name: "libpod unified memory.swap.max value -1 denied", path: libpodPath, body: `{"unified":{"memory.swap.max":"-1"}}`, options: on, current: ContainerUpdateInspectResult{Memory: swapTestMemory}, wantStatus: http.StatusForbidden, wantViolation: "memory_swap"},
+		{name: "libpod unified memory.swap.max value abc denied", path: libpodPath, body: `{"unified":{"memory.swap.max":"abc"}}`, options: on, current: ContainerUpdateInspectResult{Memory: swapTestMemory}, wantStatus: http.StatusForbidden, wantViolation: "memory_swap"},
+		{name: "libpod unified memory.swap.max empty denied", path: libpodPath, body: `{"unified":{"memory.swap.max":""}}`, options: on, current: ContainerUpdateInspectResult{Memory: swapTestMemory}, wantStatus: http.StatusForbidden, wantViolation: "memory_swap"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -119,6 +125,12 @@ func TestLibpodContainerCreateMemorySwapLimit(t *testing.T) {
 		{name: "positive allowed", policy: on, limits: limits(1 << 30)},
 		{name: "unified memory.swap.max max denied", policy: on, limits: overlayLibpodCreateUnified(limits(0), map[string]string{"memory.swap.max": "max"}), deny: true},
 		{name: "unified memory.swap.max number allowed", policy: on, limits: overlayLibpodCreateUnified(limits(0), map[string]string{"memory.swap.max": "1048576"})},
+		{name: "unified memory.swap.max value 0 allowed", policy: on, limits: overlayLibpodCreateUnified(limits(0), map[string]string{"memory.swap.max": "0"})},
+		{name: "unified memory.swap.max value 1073741824 allowed", policy: on, limits: overlayLibpodCreateUnified(limits(0), map[string]string{"memory.swap.max": "1073741824"})},
+		{name: "unified memory.swap.max value max denied", policy: on, limits: overlayLibpodCreateUnified(limits(0), map[string]string{"memory.swap.max": "max"}), deny: true},
+		{name: "unified memory.swap.max value -1 denied", policy: on, limits: overlayLibpodCreateUnified(limits(0), map[string]string{"memory.swap.max": "-1"}), deny: true},
+		{name: "unified memory.swap.max value abc denied", policy: on, limits: overlayLibpodCreateUnified(limits(0), map[string]string{"memory.swap.max": "abc"}), deny: true},
+		{name: "unified memory.swap.max empty denied", policy: on, limits: overlayLibpodCreateUnified(limits(0), map[string]string{"memory.swap.max": ""}), deny: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -853,7 +853,7 @@ func overlayLibpodCreateUnified(limits libpodResourceLimits, unified map[string]
 		limits.Memory.Limit = parseCgroupLimit(value)
 	}
 	if value, ok := unified["memory.swap.max"]; ok {
-		if limit := parseCgroupLimit(value); limit > 0 {
+		if limit, ok := parseCgroupSwapMax(value); ok {
 			limits.Memory.Swap = limits.Memory.Limit + limit
 		} else {
 			limits.Memory.Swap = -1
