@@ -27,6 +27,8 @@ The profile's `rules` end with a deny for everything else, and rules run first m
 
 Some read routes are refused unless you set the top-level `insecure_allow_read_exfiltration: true`. Container logs are one of them, because log output can carry secrets. The example leaves logs out, so the agent can't read `docker logs`. If your agent needs them, that flag is the price, and it's global, not per profile.
 
+The example is detached-only. Attach streams container output the same way logs do, so `POST /containers/*/attach` sits behind the same `insecure_allow_read_exfiltration` flag. Without it, a foreground `docker run` or `docker start -a` creates the container and then fails with `unable to upgrade to tcp, received 403`, and `docker run --rm` leaves that container behind. Have the agent run `docker run -d`, then `docker wait`. If it truly needs foreground runs, the flag is the price.
+
 ### Inspect what the agent creates
 
 `request_body.container_create` is checked on every `POST /containers/create`. The example turns on or leaves at the safe default:
