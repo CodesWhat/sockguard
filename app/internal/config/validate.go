@@ -97,7 +97,7 @@ func validateBasic(cfg *Config, mode validateMode) []string {
 	errs = append(errs, validateHealthMetrics(cfg)...)
 	errs = append(errs, validateOTLP(cfg, mode)...)
 	errs = append(errs, validateExecSessions(cfg.ExecSessions)...)
-	errs = append(errs, validateApprovals(cfg)...)
+	errs = append(errs, validateApprovals(cfg, mode)...)
 	if cfg.Admin.Enabled {
 		errs = append(errs, validateAdmin(cfg, mode)...)
 	}

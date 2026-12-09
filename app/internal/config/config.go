@@ -2137,6 +2137,19 @@ type ApprovalsConfig struct {
 	// MaxBodyBytes is the largest request body a held request may carry
 	// (1024 to 1048576).
 	MaxBodyBytes int64 `mapstructure:"max_body_bytes"`
+	// Webhook, when its URL is set, posts a signed notification for each new
+	// ask. It is notify only and never decides or delays a hold.
+	Webhook ApprovalsWebhookConfig `mapstructure:"webhook"`
+}
+
+// ApprovalsWebhookConfig is the approvals.webhook block. Both fields are set
+// together or both empty.
+type ApprovalsWebhookConfig struct {
+	// URL is the receiver: https, or http on a loopback address.
+	URL string `mapstructure:"url"`
+	// SecretFile holds the HMAC-SHA256 key (at least 32 bytes). It is read for
+	// every post.
+	SecretFile string `mapstructure:"secret_file"`
 }
 
 // AdminConfig configures the admin HTTP endpoints (POST <path> for

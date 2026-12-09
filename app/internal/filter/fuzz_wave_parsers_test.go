@@ -2,6 +2,7 @@ package filter
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path"
 	"strings"
@@ -311,6 +312,16 @@ func FuzzExecAllowedUsers(f *testing.F) {
 		req := newJSONInspectorFuzzRequest(http.MethodPost, "/containers/abc/exec", "", body)
 		defer drainFuzzRequestBody(req)
 		bodyReason, err := policy.inspectCreate(nil, req)
+		if len(body) > maxExecBodyBytes {
+			// JSON escaping can push a user string under the limit into a
+			// body over it (each control byte becomes \u00XX). The parser
+			// must refuse that with a 413, not evaluate the user.
+			var rejErr *requestRejectionError
+			if !errors.As(err, &rejErr) || rejErr.status != http.StatusRequestEntityTooLarge {
+				t.Fatalf("oversized exec body (%d bytes): err=%v, want 413 rejection", len(body), err)
+			}
+			return
+		}
 		if err != nil {
 			t.Fatalf("inspectCreate error for user %q: %v", user, err)
 		}

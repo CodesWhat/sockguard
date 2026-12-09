@@ -60,9 +60,26 @@ type ApprovalAuditor interface {
 	RecordAcked(context.Context, logging.ApprovalAudit) error
 }
 
+// RuleSuggestion is the outcome of a remembered approval. Snippet is a YAML
+// rule in the policy suggest format, or empty when no safe suggestion exists,
+// in which case Reason says why. Path is the generalized path the snippet
+// matches.
+type RuleSuggestion struct {
+	Snippet string
+	Path    string
+	Reason  string
+}
+
+// RuleSuggester builds the rule suggestion for an approved ask. It reads the
+// configuration and the ask's envelope only, and never writes anything.
+type RuleSuggester func(approvals.Entry) RuleSuggestion
+
 // ApprovalsOptions configures NewApprovalsInterceptor.
 type ApprovalsOptions struct {
 	Registry *approvals.Registry
+	// Suggest builds the rule suggestion for an approval decided with
+	// remember. Nil means no suggestion is available.
+	Suggest RuleSuggester
 	// Audit receives one record per transition the endpoints cause. Nil
 	// means no audit sink.
 	Audit  ApprovalAuditor
@@ -90,10 +107,11 @@ func ApprovalAuditRecord(step string, e approvals.Entry) logging.ApprovalAudit {
 }
 
 type approvalsHandler struct {
-	reg    *approvals.Registry
-	audit  ApprovalAuditor
-	logger *slog.Logger
-	root   string
+	reg     *approvals.Registry
+	suggest RuleSuggester
+	audit   ApprovalAuditor
+	logger  *slog.Logger
+	root    string
 
 	viewMu sync.Mutex
 	viewed map[string]struct{}
@@ -113,11 +131,12 @@ func NewApprovalsInterceptor(opts ApprovalsOptions) func(http.Handler) http.Hand
 		opts.Logger = slog.Default()
 	}
 	h := &approvalsHandler{
-		reg:    opts.Registry,
-		audit:  opts.Audit,
-		logger: opts.Logger,
-		root:   config.ApprovalsAdminRoot,
-		viewed: make(map[string]struct{}),
+		reg:     opts.Registry,
+		suggest: opts.Suggest,
+		audit:   opts.Audit,
+		logger:  opts.Logger,
+		root:    config.ApprovalsAdminRoot,
+		viewed:  make(map[string]struct{}),
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -408,7 +427,49 @@ func (h *approvalsHandler) decide(w http.ResponseWriter, r *http.Request, id str
 	}
 	h.logger.InfoContext(r.Context(), "approval decided",
 		"approval_id", entry.ID, "decision", decision, "approver", label, "profile", entry.Profile)
-	h.write(w, r, http.StatusOK, summarize(entry))
+	resp := decidedResponse{approvalSummary: summarize(entry)}
+	if approve && req.Remember {
+		resp.Suggestion = h.remember(r, entry, who, req)
+	}
+	h.write(w, r, http.StatusOK, resp)
+}
+
+// decidedResponse is the body of a decision. Suggestion is present only when
+// an approval asked to be remembered.
+type decidedResponse struct {
+	approvalSummary
+	Suggestion *suggestionView `json:"suggestion,omitempty"`
+}
+
+// suggestionView is the rule suggestion in a decision response. It carries a
+// snippet or the reason there is none, never both.
+type suggestionView struct {
+	Snippet string `json:"snippet,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// remember builds the suggestion for an approval that is already committed.
+// It writes no config. A suggestion that exists gets a rule_suggested audit
+// record. One that cannot be made never undoes the approval.
+func (h *approvalsHandler) remember(r *http.Request, e approvals.Entry, who *logging.ApprovalApprover, req decisionRequest) *suggestionView {
+	if h.suggest == nil {
+		return &suggestionView{Reason: "no safe suggestion: rule suggestions are not available here"}
+	}
+	s := h.suggest(e)
+	if s.Snippet == "" {
+		reason := s.Reason
+		if reason == "" {
+			reason = "no safe suggestion"
+		}
+		return &suggestionView{Reason: reason}
+	}
+	if h.audit != nil && h.audit.Enabled() {
+		rec := h.decisionRecord(r, logging.ApprovalStepRuleSuggested, e, who, req)
+		rec.SuggestedPath = s.Path
+		h.audit.Record(rec)
+	}
+	h.logger.InfoContext(r.Context(), "approval rule suggested", "approval_id", e.ID, "profile", e.Profile, "rule", e.Info.Rule)
+	return &suggestionView{Snippet: s.Snippet}
 }
 
 func (h *approvalsHandler) decisionRecord(r *http.Request, step string, e approvals.Entry, who *logging.ApprovalApprover, req decisionRequest) logging.ApprovalAudit {
@@ -416,7 +477,7 @@ func (h *approvalsHandler) decisionRecord(r *http.Request, step string, e approv
 	rec.RequestID = r.Header.Get("X-Request-Id")
 	rec.Approver = who
 	rec.Note = req.Note
-	rec.Remember = req.Remember
+	rec.Remember = req.Remember && step != logging.ApprovalStepDenied
 	return rec
 }
 

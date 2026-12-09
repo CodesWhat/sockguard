@@ -726,6 +726,9 @@ type serveRuntime struct {
 	// approvals.* is reload-immutable and a reload moves the registry to a new
 	// epoch rather than replacing it.
 	approvals *approvals.Registry
+	// approvalHook posts a signed notification for each new ask (nil unless
+	// approvals.webhook is set). Closed with the registry.
+	approvalHook *approvals.Webhook
 	// approvalAudit carries the audit sink and policy versioner to the
 	// approval observer and the admin endpoints. It exists whenever the
 	// runtime does and stays empty until serve binds the sink.
@@ -774,7 +777,7 @@ func newServeRuntime(cfg *config.Config, logger *slog.Logger, deps *serveDeps) (
 	// Built last: it starts a janitor goroutine, which every earlier error
 	// return would otherwise have to stop.
 	runtime.approvalAudit = &approvalAuditor{}
-	runtime.approvals, err = newApprovalRegistry(cfg, logger, runtime.metrics, runtime.approvalAudit)
+	runtime.approvals, runtime.approvalHook, err = newApprovalRegistry(cfg, logger, runtime.metrics, runtime.approvalAudit)
 	if err != nil {
 		runtime.closeOTLP(0)
 		return nil, fmt.Errorf("approvals: %w", err)
@@ -2425,9 +2428,16 @@ func buildAdminHandlerChain(cfg *config.Config, logger *slog.Logger, auditLogger
 	if extras.approvals != nil {
 		// Only the dedicated admin chain mounts these routes. The registry is
 		// process-scoped, so a rebuilt chain keeps the same asks.
+		version := extras.policyVersion
+		if version == 0 && versioner != nil {
+			if snap := versioner.Snapshot(); snap != nil {
+				version = snap.Version
+			}
+		}
 		h = admin.NewApprovalsInterceptor(admin.ApprovalsOptions{
 			Registry: extras.approvals,
 			Audit:    extras.approvalAudit,
+			Suggest:  approvalRuleSuggester(cfg, version),
 			Logger:   logger,
 		})(h)
 	}

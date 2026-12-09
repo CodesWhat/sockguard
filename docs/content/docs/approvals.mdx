@@ -134,7 +134,7 @@ sockguard approvals deny 0a1b2c3d --note "not from CI"
 | --- | --- |
 | `approvals list [--all] [--json]` | Pending asks, or with `--all` the decided ones still held in memory. |
 | `approvals show <id> [--json]` | The full rendering of one ask and its digest. |
-| `approvals approve <id> [--note s] [--remember] [--yes]` | Fetches the ask, prints it, asks `y/N`, then approves. |
+| `approvals approve <id> [--note s] [--remember [--out file]] [--yes]` | Fetches the ask, prints it, asks `y/N`, then approves. With `--remember` it also prints a rule suggestion. |
 | `approvals deny <id> [--note s]` | Denies the ask. |
 
 An id can be given as any unique prefix of at least eight characters. A prefix
@@ -149,11 +149,68 @@ of that rendering back with the decision. If the ask changed in between, the
 server answers `422` and nothing is approved. `--yes` skips only the `y/N`
 prompt, and `approve` without it needs a terminal on both stdin and stdout, so a
 script has to say `--yes` on purpose. If the rendering can't be written to
-stdout, nothing is approved, with or without `--yes`. `--remember` is accepted and recorded and has no other
-effect in this release.
+stdout, nothing is approved, with or without `--yes`.
 
 Everything the server sends is escaped again before it reaches your terminal, so
 a request can't move the cursor, recolor the screen or hide text.
+
+### Approve and remember
+
+`approve --remember` approves the one request as usual and also prints a rule
+suggestion in the same format as `sockguard policy suggest`. It is only a
+suggestion. Sockguard writes no config and never turns an approval into a
+standing allow. If the approval lands while the held request is still waiting,
+that request is re-checked and forwarded once and consumes the approval, and a
+later retry is held. If it lands after the wait ended, the client's next
+identical retry within `approvals.grant_ttl` uses it and is forwarded once, and
+later identical requests are held until you edit your config and reload. If a
+reload changed the policy after the request was held, the approval still stands
+but no snippet is printed.
+
+```sh
+sockguard approvals approve 0a1b2c3d --remember --out suggestions.yaml
+```
+
+```yaml
+# SUGGESTION ONLY. --remember changes no policy. The approval is used once, by the held request if it is still waiting or else by the next identical retry within approvals.grant_ttl. Later identical requests are held again.
+# Review it, then copy it into your config and reload.
+# Profile: ci. This belongs under that profile's rules, not the root rules list.
+# Place it above rule 3. Rules match first to last, so below that hold rule it never runs.
+# Rule 3 holds "POST" on "/containers/create".
+# WARNING: this is as broad as rule 3. It removes the approval requirement for everything rule 3 holds.
+rules:
+  - match:
+      method: "POST"
+      path: "/containers/create"
+    action: allow
+    reason: "suggested from an approved hold"
+```
+
+The rule takes the request's method and its normalized path. Names stay
+literal and long hex ids become `*`, the same way `policy suggest` does it.
+Query and body constraints are copied from the hold rule in your config. Nothing
+else from the request reaches the snippet. Sockguard compiles the rule with the
+same compiler the proxy uses before it prints it. A path that can't be
+generalized safely, such as one that starts with an id, carries glob characters
+or has two ids in a row, gets no suggestion. The request is approved anyway, and
+the CLI says there is no safe suggestion.
+
+The comments name the profile the rule belongs to and the hold rule to place it
+above, because the first matching rule wins and a rule below the hold rule never
+runs. They warn when the suggestion is as broad as the hold rule, since that
+removes the approval requirement for everything the hold rule held, and when a
+resource id was generalized to `*`, since the rule then covers more than the one
+resource you approved. A fixed comment also notes that placing the rule above
+the hold rule can shadow later deny or hold rules for requests it matches.
+
+`--out` appends the suggestion to a file on your own machine, created with mode
+`0600` if it doesn't exist, and needs `--remember`. If the file can't be written
+the approval still stands, the suggestion is still printed, and the command
+exits with an error. If there is no safe suggestion, `--out` appends nothing,
+prints `nothing appended to <file>` to stderr and exits with an error, though the
+approval went through. `remember` has no effect on a denial. With
+`log.audit.enabled`, a suggestion is also recorded as a `rule_suggested` audit
+event.
 
 ### Reaching the admin listener
 
@@ -179,6 +236,99 @@ security options, user, published ports, runtime, volumes-from, unlimited memory
 or pids, tty and stdin. `Env` values show as `NAME=<hidden>`. Header values are
 never shown. Commands are shown in full.
 
+## Webhook notification
+
+Set `approvals.webhook` and Sockguard posts one notification for each new ask,
+so an operator hears about it without polling `approvals list`.
+
+```yaml filename="sockguard.yaml"
+approvals:
+  enabled: true
+  webhook:
+    url: https://hooks.example.com/sockguard
+    secret_file: /run/secrets/approvals-webhook
+```
+
+The webhook is notify only. It can't approve, deny or extend an ask, and its
+answer is ignored. A deduplicated retry of a live ask doesn't post again. The
+post runs in the background, so a slow or dead receiver never delays the hold.
+
+The body is JSON with the envelope and risk flags and no request values:
+
+```json
+{
+  "event": "approval.requested",
+  "sent_at": "2026-12-07T12:00:01.123456789Z",
+  "approval": {
+    "id": "0a1b2c3d4e5f6789...",
+    "profile": "ci",
+    "listener": "main",
+    "principal": "unix:uid=1000;gid=1000",
+    "method": "POST",
+    "path": "/containers/create",
+    "rule": 2,
+    "risk_flags": ["privileged"],
+    "created": "2026-12-07T12:00:00Z",
+    "expires": "2026-12-07T12:10:00Z"
+  }
+}
+```
+
+Fetch the full rendering with `sockguard approvals show <id>`. The receiver
+needs nothing else to find the ask.
+
+`path` comes from the client request, so receivers should treat it as untrusted
+text. Sockguard cuts it to 512 bytes on a UTF-8 boundary.
+
+Each post carries `X-Sockguard-Signature: sha256=<hex>`, the HMAC-SHA256 of the
+raw request body keyed with the contents of `secret_file`. The send time is
+inside the signed body, so a receiver can reject a stale `sent_at` to limit
+replay. Check the signature against the raw bytes before parsing the JSON:
+
+Read the key from the file as Sockguard does, with trailing CR and LF bytes
+trimmed, and never pass it on a command line, where other local users can see it
+in the process list:
+
+```python
+import hashlib, hmac
+from pathlib import Path
+
+def verify(secret_path: str, body: bytes, header: str) -> bool:
+    secret = Path(secret_path).read_bytes().rstrip(b"\r\n")
+    if len(secret) < 32:
+        raise ValueError("webhook key must be at least 32 bytes")
+    expected = "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, header)
+```
+
+`body` is the raw request body, before any JSON parsing.
+
+The file can be at most 4096 bytes before trimming, and the key needs at least
+32 bytes after Sockguard trims trailing CR and LF bytes, for example
+`openssl rand -hex 32 > /run/secrets/approvals-webhook`. Those trailing
+newlines aren't part of the key. Sockguard reads the file for every post, so you
+can rotate it without a restart, and refuses to start if it is missing or too
+short. If the file goes bad after start, for example it is removed, unreadable,
+not a regular file, over 4096 bytes, or under 32 bytes after trimming, no
+request is sent and the post counts as failed.
+
+The URL must be `https`, or `http` on a loopback address (`localhost`,
+`127.0.0.0/8` or `::1`), and can't carry credentials. Any other `http` URL is a
+validation error. Sockguard makes one try with a 5 second total limit, follows no
+redirects, ignores `HTTP_PROXY` and the other proxy variables, runs at most 4
+posts at once and reads at most 4 KiB of the answer. When all 4 slots are busy a
+new post is dropped, not queued. A 3xx answer, a non-2xx answer, a timeout, a
+refused connection and a bad `secret_file` all count as failed, and the hold
+carries on either way. Apart from a bad `secret_file`, which fails before any
+request is built, a post only fails on a transport error before the response
+headers arrive or on a non-2xx status. Once the headers are in, an error while reading the response
+body is ignored.
+Failures and drops are logged with the ask id and a short reason. The URL's
+credentials and query are never logged, but a failed dial can name the
+receiver's host and port. `secret_file` must be a regular file (a symlink to
+one is fine); a FIFO, device or directory is refused.
+`sockguard_approval_webhook_total{result}` counts `sent`, `failed` and `dropped`.
+
 ## Audit trail
 
 With `log.audit.enabled`, the audit writer must acknowledge `approve_attempted`
@@ -193,7 +343,7 @@ event fields.
 The access log gains `approval_id`, and these metrics are added:
 `sockguard_approval_requests_total`, `sockguard_approvals_pending`,
 `sockguard_approval_grants_unused`, `sockguard_approval_waiters` and
-`sockguard_approval_decision_seconds`.
+`sockguard_approval_decision_seconds` and `sockguard_approval_webhook_total`.
 
 ## Limits in this release
 
@@ -201,6 +351,7 @@ The access log gains `approval_id`, and these metrics are added:
   and clients ask again.
 - The registry keeps up to 64 retired consumed, expired or cancelled asks by
   full id. Denials are removed at `ask_ttl`.
-- There is no webhook or chat notification yet. Operators run `approvals list`
-  or poll the admin endpoint.
-- `--remember` does not create a rule.
+- The webhook is a single signed post per new ask, with no retry and no chat
+  formatting. A receiver that is down misses the notification, and operators
+  can still run `approvals list` or poll the admin endpoint.
+- `--remember` only suggests a rule. You add it to your config yourself.

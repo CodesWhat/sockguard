@@ -18,6 +18,8 @@ func TestImmutableDiffDetectsApprovalsChange(t *testing.T) {
 		"max_pending":    func(c *config.Config) { c.Approvals.MaxPending = 8 },
 		"max_new":        func(c *config.Config) { c.Approvals.MaxNewPerHour = 40 },
 		"max_body_bytes": func(c *config.Config) { c.Approvals.MaxBodyBytes = 2048 },
+		"webhook_url":    func(c *config.Config) { c.Approvals.Webhook.URL = "https://hooks.example.com/x" },
+		"webhook_secret": func(c *config.Config) { c.Approvals.Webhook.SecretFile = "/run/secrets/hook" },
 	} {
 		b := a
 		mutate(&b)

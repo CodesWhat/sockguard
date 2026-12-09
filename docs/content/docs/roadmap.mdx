@@ -3,11 +3,10 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.3 is the current stable feature line, with v3.3.1 the latest release.
-v3.3.0 added opt-in bind propagation checks through
-`allowed_bind_propagation`; v3.3.1 is a security patch that refuses nested host
-path grants in `allowed_bind_mounts`. See the [migration guide](/migration) before
-upgrading. The v3.2 and v3.0 lines continue to receive security fixes.
+Sockguard v3.4 is the current stable feature line, with v3.4.0 the latest release.
+This release adds approve and remember for operator approvals and a signed
+approvals webhook. See the [migration guide](/migration) before upgrading. The
+v3.3, v3.2 and v3.0 lines continue to receive security fixes.
 
 The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
 release under the MIT license; 2.2.x and earlier remain Apache-2.0. v2.3.1 is a
@@ -283,7 +282,7 @@ not a published v3.1 release or a statement-coverage score.
 | Client presets | Dozzle, Dozzle with actions, Dozzle with shell, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockge, Komodo, Komodo with deploy, Jenkins and Woodpecker. |
 | GPU and CDI grants | Exact device grants with `device_ids`, `count`, `max_count` and `options`. |
 | Mutations | `mutations.rules[].remap_bind_source`. |
-| Operator approvals | `action: hold` rules, the `approvals` config block, the `sockguard approvals` CLI and the approval endpoints on the dedicated admin listener. See [Operator Approvals](/approvals). Remembering an approval as a rule suggestion and a notification webhook come later. |
+| Operator approvals | `action: hold` rules, the `approvals` config block, the `sockguard approvals` CLI and the approval endpoints on the dedicated admin listener. See [Operator Approvals](/approvals). Approve and remember returns a rule suggestion when one can be generated for the current policy, and activates nothing. A signed notification webhook for new asks is included, with best-effort delivery. |
 | Exec | `exec.allowed_users`. |
 | Security hardening | Identity pinning by inspected ID for visibility- and owner-approved requests, `response.visible_networks` narrowing networks, new read-exfiltration catalog entries, a health-check pin to `allowed_commands`/`allowed_entrypoints` on container create (`CMD-SHELL` denied), the BuildKit tunnel gate in warn and audit rollout, and an exec `WorkingDir` denial when `allowed_commands` is set (breaking for clients that set it). See the [CHANGELOG](https://github.com/CodesWhat/sockguard/blob/main/CHANGELOG.md). |
 | Health and systemd | `health.watchdog.exit_after` and `sd_notify`. |
@@ -303,6 +302,13 @@ not a published v3.1 release or a statement-coverage score.
 | Track | What landed |
 | --- | --- |
 | Nested grants | Config validation refuses host path grants where one is an ancestor of another, in the global `request_body` block and every client profile, at startup and on hot reload. A client that can write the ancestor could redirect the nested grant with a symlink. Grant sibling paths instead. |
+
+## Shipped in v3.4.0
+
+| Track | What landed |
+| --- | --- |
+| Operator approvals | `sockguard approvals approve --remember` approves the one request and returns a rule suggestion in the `policy suggest` format when one can be generated for the current policy. |
+| Approvals webhook | The `approvals.webhook` block makes one best-effort, signed, notify-only post for each new approval ask, with no retry and no queue when 4 posts are already in flight. |
 
 ## Twelve-month direction
 
