@@ -137,10 +137,7 @@ func TestApprovalHoldDenialBodyReasonCodeMatchesMeta(t *testing.T) {
 	t.Run("hold times out", func(t *testing.T) {
 		h := newHoldHarness(t, holdHarnessConfig{wait: 10 * time.Millisecond})
 		res := h.do(holdCreateRequest(holdAlpineBody))
-		assertBodyReasonCode(t, res, res.meta.ReasonCode)
-		if res.meta.ReasonCode == "" {
-			t.Fatal("no reason code stamped on the held request")
-		}
+		assertBodyReasonCode(t, res, reasonCodeApprovalPending)
 	})
 }
 

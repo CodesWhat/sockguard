@@ -706,6 +706,14 @@ func clearUpstreamRepresentationHeaders(header http.Header) {
 	responsefilter.ClearUpstreamRepresentationHeaders(header)
 }
 
+// writeResourceNotFound answers a hidden or absent resource. The body is the
+// same bytes for both so a client cannot tell them apart, which is why it
+// carries no reason_code: the code would name which case it was. The access
+// log keeps the specific code.
+func writeResourceNotFound(w http.ResponseWriter) error {
+	return httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
+}
+
 // handleVisibilityInspectRequest applies the inspect / single-resource
 // visibility check and either forwards the request or returns 404 when the
 // resource fails the policy.
@@ -728,7 +736,7 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 			return
 		}
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityResourceNotFound, "visibility policy resource not found", nil)
-		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found", ReasonCode: logging.ReasonCodeForRequest(w, r)})
+		_ = writeResourceNotFound(w)
 		return
 	}
 	if !visible {
@@ -748,7 +756,7 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 			return
 		}
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPolicyHidResource, reason, nil)
-		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found", ReasonCode: logging.ReasonCodeForRequest(w, r)})
+		_ = writeResourceNotFound(w)
 		return
 	}
 	if !pinVisibleRead(logger, w, r, normPath) {

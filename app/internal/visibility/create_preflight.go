@@ -121,7 +121,7 @@ func handleVisibilityCreatePreflight(logger *slog.Logger, next http.Handler, w h
 			continue
 		}
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPolicyHidResource, reason, nil)
-		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found", ReasonCode: logging.ReasonCodeForRequest(w, r)})
+		_ = writeResourceNotFound(w)
 		return
 	}
 	next.ServeHTTP(w, r)

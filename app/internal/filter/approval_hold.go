@@ -124,7 +124,9 @@ type ApprovalOptions struct {
 
 // holdResponse is the 403 or 429 body the hold flow answers with. The message
 // is a fixed template and the body is the same at both deny verbosities: it
-// carries nothing from policy or from the request.
+// carries nothing from policy or from the request. Reason and ReasonCode always
+// hold the same string: reason is the field clients already read, reason_code
+// the one every other refusal body uses.
 type holdResponse struct {
 	Message    string        `json:"message"`
 	Reason     string        `json:"reason"`

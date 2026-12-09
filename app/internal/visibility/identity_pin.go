@@ -89,7 +89,7 @@ func pinVisibleRead(logger *slog.Logger, w http.ResponseWriter, r *http.Request,
 	}
 	if !found {
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityResourceMissing, "visibility policy could not resolve resource", nil)
-		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found", ReasonCode: logging.ReasonCodeForRequest(w, r)})
+		_ = writeResourceNotFound(w)
 		return false
 	}
 	if id == target.identifier {

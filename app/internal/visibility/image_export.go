@@ -130,7 +130,7 @@ func handleVisibilityLibpodImageExport(logger *slog.Logger, next http.Handler, d
 			return true
 		}
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPolicyHidResource, reason, nil)
-		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found", ReasonCode: logging.ReasonCodeForRequest(w, r)})
+		_ = writeResourceNotFound(w)
 		return true
 	}
 	// The references go out as submitted. Saving by image ID drops RepoTags,

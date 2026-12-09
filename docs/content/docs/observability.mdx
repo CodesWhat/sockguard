@@ -162,19 +162,25 @@ is exported as `reason_code="unknown"`. New codes are added as new guards land
 and follow the same naming scheme, so alert on prefixes rather than pinning the
 full set.
 
-Denial responses carry the same code. Every JSON body Sockguard writes for a
-refusal has a `reason_code` field holding the exact string the access and audit
+Most denial responses carry the same code. A JSON refusal body Sockguard
+writes has a `reason_code` field holding the exact string the access and audit
 logs record as `reason_code` for that request, so a client can match a refusal
 to its log line. `message` stays first and unchanged, which is the field Docker
 clients read, and the field is left out when a request has no code. Policy
 denials, body-inspection refusals (including the 413 and 400 paths), rate and
-concurrency limits, client ACL denials, approval-hold refusals, and the ownership
-and visibility guards all include it. `deny_response_verbosity: minimal` leaves
-`reason_code` out of the policy denial body, because a code names the guard that
-refused the request. The logs keep it. Client header credential refusals are the
-exception: their body is the same for every failure cause on purpose, so it
-carries no code and the specific `client_credential_*` code appears only in the
-logs.
+concurrency limits, client ACL denials, approval-hold refusals, and the other
+ownership and visibility refusals include it.
+
+Three kinds of refusal never carry it, because a code would name the guard or
+the cause the body is built to hide. The logs keep the code in each case:
+
+- The visibility guard's 404 for a hidden resource. A hidden resource and an
+  absent one get the same body, byte for byte, so a client can't use the
+  response to learn that a name exists. The log still records
+  `visibility_policy_hid_resource` or `visibility_resource_not_found`.
+- Client header credential failures. Their body is the same for every failure
+  cause, and the specific `client_credential_*` code appears only in the logs.
+- Policy denials under `deny_response_verbosity: minimal`.
 
 ```json
 {
