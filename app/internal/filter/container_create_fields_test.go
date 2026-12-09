@@ -102,7 +102,7 @@ func sortedKeys[V any](m map[string]V) []string {
 }
 
 // TestCreateFieldsAreClassified fails when a swagger field is in none of the
-// create structs, containerCreateInertFields and containerCreateUngatedFields,
+// create structs and containerCreateInertFields,
 // and when a list names a field the swagger does not have. A field only
 // upstream is the dangerous direction: it reaches the daemon with no gate and
 // no decision on record.
@@ -115,14 +115,13 @@ func TestCreateFieldsAreClassified(t *testing.T) {
 	for _, field := range sortedKeys(upstream) {
 		_, isNamed := named[field]
 		_, isInert := containerCreateInertFields[field]
-		_, isUngated := containerCreateUngatedFields[field]
-		if !isNamed && !isInert && !isUngated {
+		if !isNamed && !isInert {
 			unclassified = append(unclassified, field)
 		}
 	}
 	if len(unclassified) > 0 {
 		t.Errorf("moby %s (API %s) lists container create field(s) that no gate and no list classifies: %s.\n"+
-			"They reach the daemon unread on POST /containers/create. Read what the daemon does with each. Gate it in container_create.go, or add it to containerCreateInertFields with a reason, or to containerCreateUngatedFields if it is security-relevant and not gated yet. %s is the pinned upstream set.",
+			"They reach the daemon unread on POST /containers/create. Read what the daemon does with each. Gate it in container_create.go, or add it to containerCreateInertFields with a reason. %s is the pinned upstream set.",
 			snapshot.MobyCommit[:min(8, len(snapshot.MobyCommit))], snapshot.APIVersion, strings.Join(unclassified, ", "), createFieldsSnapshotPath)
 	}
 
@@ -149,7 +148,6 @@ func TestCreateFieldsListsAreConsistent(t *testing.T) {
 
 	lists := map[string]map[string]string{
 		"containerCreateInertFields":      containerCreateInertFields,
-		"containerCreateUngatedFields":    containerCreateUngatedFields,
 		"containerCreateStructOnlyFields": containerCreateStructOnlyFields,
 	}
 	home := map[string]string{}

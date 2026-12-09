@@ -11,10 +11,13 @@ package filter
 //
 //   - the create structs, which name it because a gate reads it;
 //   - containerCreateInertFields, looked at and judged safe to pass uninspected,
-//     each with the reason;
-//   - containerCreateUngatedFields, looked at and judged security-relevant but
-//     not gated yet. These are open work, not a verdict. A field moves out of
-//     here when a gate for it lands, at which point the struct names it.
+//     each with the reason.
+//
+// A security-relevant field with no gate yet has no list of its own. Gate it, so
+// the struct names it, or write the reason it is safe in the inert list.
+// HostConfig.OomScoreAdj, HostConfig.StorageOpt and HostConfig.VolumeDriver are
+// gated this way, by deny_negative_oom_score_adj, allow_storage_opts and
+// allowed_volume_drivers (container_create_field_gates.go).
 //
 // TestCreateFields* enforces that, so a field Docker adds shows up as a red
 // test instead of an uninspected key. Keys are "root.<Name>" for the body root
@@ -76,16 +79,6 @@ var containerCreateInertFields = map[string]string{
 	"HostConfig.ShmSize":              "size of the container's /dev/shm tmpfs, charged to the container's own memory cgroup",
 	"HostConfig.Ulimits":              "per-process rlimits for the container's processes; the Podman-native create leaves rlimits ungated on the same reasoning (libpod_container_create_residual.go)",
 	"HostConfig.Umask":                "initial umask of the container's process",
-}
-
-// containerCreateUngatedFields maps a swagger field that is security-relevant
-// and has no gate, to what it reaches. These are candidates for a gate, not
-// inert fields, and not decided here. Adding a gate moves the field into the
-// create structs and out of this map.
-var containerCreateUngatedFields = map[string]string{
-	"HostConfig.OomScoreAdj":  "dockerd accepts -1000..1000 with no capability check, so a negative value shields the container from the host's OOM killer at other workloads' expense",
-	"HostConfig.StorageOpt":   "per-container storage driver options such as a rootfs size quota; the Podman-native create gates the same setting with allow_storage_opts, and the compat create forwards it as is",
-	"HostConfig.VolumeDriver": "picks the volume plugin for volumes the create makes implicitly; the local-driver device checks never see a plugin's options (Mounts[].VolumeOptions.DriverConfig has the same gap)",
 }
 
 // containerCreateStructOnlyFields maps a field the create structs name that the
