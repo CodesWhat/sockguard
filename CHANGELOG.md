@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The approvals webhook payload now replaces invalid UTF-8 in the request path before cutting it to 512 bytes, so a path with stray bytes can no longer grow past the bound once JSON encoding turns each byte into U+FFFD
+
 ## [3.4.0] - 2026-12-08
 
 ### Added

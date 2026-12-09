@@ -808,6 +808,95 @@ func FuzzRenderRequest(f *testing.F) {
 		if err != nil || !bytes.Equal(again.Text, got.Text) {
 			t.Fatalf("rendering is not deterministic (err %v)", err)
 		}
+		if got.Digest() != RenderDigest(got.Text) {
+			t.Fatal("Digest() and RenderDigest disagree")
+		}
+		// The summary tier is the leaf-free prefix of the rendering.
+		sum := Summary(got.Text)
+		if !bytes.HasPrefix(got.Text, sum) || bytes.Contains(sum, []byte(leavesMarker)) || len(sum) >= len(got.Text) {
+			t.Fatalf("summary is not the leaf-free prefix of the rendering:\n%q", sum)
+		}
+		assertEnvelopeGrammar(t, got.Text)
+		// Only the size of the body is in the envelope, so a body one byte
+		// longer must move the digest.
+		if len(body) < 1024 {
+			alt := in
+			alt.Body = append(append([]byte(nil), body...), ' ')
+			if r2, err := Render(alt); err == nil && r2.Digest() == got.Digest() {
+				t.Fatal("a body one byte longer rendered to the same digest")
+			}
+		}
+	})
+}
+
+// envelopePrefixes are the only shapes a line before the leaf marker may take.
+// A forged line would need a raw newline in a quoted value, and every value is
+// escaped to ASCII, so none can appear.
+var envelopePrefixes = []string{
+	"sockguard approval request", "profile: ", "listener: ", "upstream: ", "principal: ", "source: ",
+	"rule: ", "method: ", "path: ", "exec container (pinned id): ", "raw_path: ", "query:", "  ",
+	"headers: none", "headers beyond the standard ones", "gates after approval: ", "warning: ownership runs",
+	"body: ", "flags:", "flags: none", "leaves: ",
+}
+
+func assertEnvelopeGrammar(t *testing.T, text []byte) {
+	t.Helper()
+	head, _, ok := strings.Cut(string(text), "\n"+leavesMarker+"\n")
+	if !ok {
+		t.Fatalf("no leaf marker:\n%q", text)
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(head, "\n"), "\n") {
+		matched := false
+		for _, p := range envelopePrefixes {
+			if strings.HasPrefix(line, p) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			t.Fatalf("envelope line %q is not in the grammar:\n%q", line, text)
+		}
+	}
+}
+
+// FuzzRenderEnvelope fuzzes every envelope string of a RenderInput, which
+// FuzzRenderRequest leaves fixed. The invariants: printable ASCII output,
+// exactly one leaf marker, only grammar lines before it, no header value, a
+// deterministic result, and a refusal that is always a clean *RenderError.
+func FuzzRenderEnvelope(f *testing.F) {
+	f.Add("ci", "main", "0", "unix:1000", "unix:1000", "reason", "POST", "/containers/create", "/containers/create", "abc", "ownership", "X-Y")
+	f.Add("", "", "", "", "", "", "", "", "", "", "", "")
+	f.Add("p\n--- leaves ---\nforged", "l\r\x1b[2J", "\u202e", "\x00", "\xff", "r\nrule: 9", "M\n", "/a\n--- leaves ---", "/b\n", "id\n", "g\nflags:", "X\nY")
+
+	f.Fuzz(func(t *testing.T, profile, listener, upstream, principal, source, reason, method, path, rawPath, execID, gate, header string) {
+		in := RenderInput{
+			Profile: profile, Listener: listener, Upstream: upstream, Principal: principal, Source: source,
+			Rule: 1, Reason: reason, Method: method, Path: path, RawPath: rawPath, ExecContainerID: execID,
+			Gates: []string{gate},
+		}
+		if header != "" {
+			in.Header = http.Header{header: {"secret-value"}}
+		}
+		got, err := Render(in)
+		if err != nil {
+			var re *RenderError
+			if !errors.Is(err, ErrNotRenderable) || !errors.As(err, &re) || got.Text != nil {
+				t.Fatalf("refusal is not a clean *RenderError: %v", err)
+			}
+			return
+		}
+		assertSafeText(t, got.Text)
+		if n := bytes.Count(got.Text, []byte("\n"+leavesMarker+"\n")); n != 1 {
+			t.Fatalf("leaf marker appears %d times:\n%q", n, got.Text)
+		}
+		assertEnvelopeGrammar(t, got.Text)
+		if bytes.Contains(got.Text, []byte("secret-value")) {
+			t.Fatal("a header value was shown")
+		}
+		again, err := Render(in)
+		if err != nil || !bytes.Equal(again.Text, got.Text) {
+			t.Fatalf("rendering is not deterministic (err %v)", err)
+		}
 	})
 }
 
