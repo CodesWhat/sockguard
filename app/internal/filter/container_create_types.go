@@ -134,6 +134,7 @@ type containerCreateHostConfig struct {
 	CapDrop           []string                `json:"CapDrop"`
 	ReadonlyRootfs    bool                    `json:"ReadonlyRootfs"`
 	Memory            int64                   `json:"Memory"`
+	MemorySwap        int64                   `json:"MemorySwap"`
 	MemoryReservation int64                   `json:"MemoryReservation"`
 	NanoCpus          int64                   `json:"NanoCpus"`
 	CpuQuota          int64                   `json:"CpuQuota"`
@@ -378,6 +379,7 @@ func (r *containerCreateRequest) resetForReuse() {
 	h.CapDrop = h.CapDrop[:0]
 	h.ReadonlyRootfs = false
 	h.Memory = 0
+	h.MemorySwap = 0
 	h.MemoryReservation = 0
 	h.NanoCpus = 0
 	h.CpuQuota = 0

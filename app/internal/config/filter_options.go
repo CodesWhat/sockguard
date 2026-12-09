@@ -134,6 +134,7 @@ func (c ContainerCreateRequestBodyConfig) ToFilterOptions() filter.ContainerCrea
 		AllowAllCapabilities:              c.AllowAllCapabilities,
 		AllowedCapabilities:               c.AllowedCapabilities,
 		RequireMemoryLimit:                c.RequireMemoryLimit,
+		RequireMemorySwapLimit:            c.RequireMemorySwapLimit,
 		RequireCPULimit:                   c.RequireCPULimit,
 		RequireCPULimitHard:               c.RequireCPULimitHard,
 		RequirePidsLimit:                  c.RequirePidsLimit,
@@ -198,6 +199,7 @@ func (c LibpodContainerCreateRequestBodyConfig) ToFilterOptions() filter.LibpodC
 		RequireNumericUser:                c.RequireNumericUser,
 		RequireReadonlyRootfs:             c.RequireReadonlyRootfs,
 		RequireMemoryLimit:                c.RequireMemoryLimit,
+		RequireMemorySwapLimit:            c.RequireMemorySwapLimit,
 		RequireCPULimit:                   c.RequireCPULimit,
 		RequireCPULimitHard:               c.RequireCPULimitHard,
 		RequirePidsLimit:                  c.RequirePidsLimit,
@@ -306,15 +308,16 @@ func (c BuildRequestBodyConfig) ToFilterOptions() filter.BuildOptions {
 
 func (c ContainerUpdateRequestBodyConfig) ToFilterOptions() filter.ContainerUpdateOptions {
 	return filter.ContainerUpdateOptions{
-		AllowPrivileged:      c.AllowPrivileged,
-		AllowAllDevices:      c.AllowAllDevices,
-		AllowCapabilities:    c.AllowCapabilities,
-		AllowResourceUpdates: c.AllowResourceUpdates,
-		AllowRestartPolicy:   c.AllowRestartPolicy,
-		RequireMemoryLimit:   c.RequireMemoryLimit,
-		RequireCPULimit:      c.RequireCPULimit,
-		RequireCPULimitHard:  c.RequireCPULimitHard,
-		RequirePidsLimit:     c.RequirePidsLimit,
+		AllowPrivileged:        c.AllowPrivileged,
+		AllowAllDevices:        c.AllowAllDevices,
+		AllowCapabilities:      c.AllowCapabilities,
+		AllowResourceUpdates:   c.AllowResourceUpdates,
+		AllowRestartPolicy:     c.AllowRestartPolicy,
+		RequireMemoryLimit:     c.RequireMemoryLimit,
+		RequireMemorySwapLimit: c.RequireMemorySwapLimit,
+		RequireCPULimit:        c.RequireCPULimit,
+		RequireCPULimitHard:    c.RequireCPULimitHard,
+		RequirePidsLimit:       c.RequirePidsLimit,
 	}
 }
 
