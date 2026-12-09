@@ -2160,6 +2160,7 @@ func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
 	errs = append(errs, validateContainerArchiveConfig(prefix, cfg.ContainerArchive)...)
 	errs = append(errs, validateContainerCreateConfig(prefix, cfg.ContainerCreate)...)
 	errs = append(errs, validateLibpodContainerCreateConfig(prefix, cfg.LibpodContainerCreate)...)
+	errs = append(errs, validateMemorySwapRequiresMemoryLimit(prefix+".container_update", cfg.ContainerUpdate.RequireMemorySwapLimit, cfg.ContainerUpdate.RequireMemoryLimit)...)
 	errs = append(errs, validateExecConfig(prefix, cfg.Exec)...)
 	errs = append(errs, validateImagePullConfig(prefix, cfg.ImagePull)...)
 	errs = append(errs, validateImagePushConfig(prefix, cfg.ImagePush)...)
@@ -2465,6 +2466,7 @@ func validateExtraHostEntries(prefix, entries string, hosts []string) []string {
 func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBodyConfig) []string {
 	var errs []string
 	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
+	errs = append(errs, validateMemorySwapRequiresMemoryLimit(prefix+".container_create", cfg.RequireMemorySwapLimit, cfg.RequireMemoryLimit)...)
 	errs = append(errs, validateCreateLaunchConfig(prefix+".container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)
 	errs = append(errs, validateCreateImageAllowlist(prefix+".container_create.allowed_images", cfg.AllowedImages)...)
 	errs = append(errs, validateHostMountGrants(prefix, "container_create.allowed_bind_mounts", cfg.AllowedBindMounts)...)
@@ -2517,6 +2519,7 @@ func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBody
 func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreateRequestBodyConfig) []string {
 	var errs []string
 	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".libpod_container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
+	errs = append(errs, validateMemorySwapRequiresMemoryLimit(prefix+".libpod_container_create", cfg.RequireMemorySwapLimit, cfg.RequireMemoryLimit)...)
 	errs = append(errs, validateCreateLaunchConfig(prefix+".libpod_container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)
 	errs = append(errs, validateCreateImageAllowlist(prefix+".libpod_container_create.allowed_images", cfg.AllowedImages)...)
 	errs = append(errs, validateHostMountGrants(prefix, "libpod_container_create.allowed_bind_mounts", cfg.AllowedBindMounts)...)
@@ -2545,6 +2548,13 @@ func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreat
 // validateNumericUserRequiresNonRoot rejects require_numeric_user without
 // require_non_root_user: the strict check only runs under the non-root rail,
 // so on its own it would look enforced and do nothing.
+func validateMemorySwapRequiresMemoryLimit(path string, swap, memory bool) []string {
+	if swap && !memory {
+		return []string{fmt.Sprintf("%s.require_memory_swap_limit requires require_memory_limit to be true", path)}
+	}
+	return nil
+}
+
 func validateNumericUserRequiresNonRoot(path string, numeric, nonRoot bool) []string {
 	if numeric && !nonRoot {
 		return []string{fmt.Sprintf("%s.require_numeric_user requires require_non_root_user to be true", path)}
