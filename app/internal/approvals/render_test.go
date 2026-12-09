@@ -813,7 +813,7 @@ func FuzzRenderRequest(f *testing.F) {
 		}
 		// The summary tier is the leaf-free prefix of the rendering.
 		sum := Summary(got.Text)
-		if !bytes.HasPrefix(got.Text, sum) || bytes.Contains(sum, []byte(leavesMarker)) || len(sum) >= len(got.Text) {
+		if !bytes.HasPrefix(got.Text, sum) || hasLeafDelimiterLine(sum) || len(sum) >= len(got.Text) {
 			t.Fatalf("summary is not the leaf-free prefix of the rendering:\n%q", sum)
 		}
 		assertEnvelopeGrammar(t, got.Text)
@@ -859,6 +859,17 @@ func assertEnvelopeGrammar(t *testing.T, text []byte) {
 	}
 }
 
+// hasLeafDelimiterLine reports whether text holds the leaf delimiter as a
+// whole line, which is different from a quoted field that merely contains it.
+func hasLeafDelimiterLine(text []byte) bool {
+	for _, line := range bytes.Split(text, []byte("\n")) {
+		if string(line) == leavesMarker {
+			return true
+		}
+	}
+	return false
+}
+
 // FuzzRenderEnvelope fuzzes every envelope string of a RenderInput, which
 // FuzzRenderRequest leaves fixed. The invariants: printable ASCII output,
 // exactly one leaf marker, only grammar lines before it, no header value, a
@@ -890,8 +901,15 @@ func FuzzRenderEnvelope(f *testing.F) {
 			t.Fatalf("leaf marker appears %d times:\n%q", n, got.Text)
 		}
 		assertEnvelopeGrammar(t, got.Text)
-		if bytes.Contains(got.Text, []byte("secret-value")) {
-			t.Fatal("a header value was shown")
+		// A header value never reaches the rendering: swapping every value
+		// must leave the output byte-identical.
+		alt := in
+		alt.Header = in.Header.Clone()
+		for name := range alt.Header {
+			alt.Header[name] = []string{"different-header-value"}
+		}
+		if other, err := Render(alt); err != nil || !bytes.Equal(other.Text, got.Text) {
+			t.Fatalf("header values changed the rendering (err %v)", err)
 		}
 		again, err := Render(in)
 		if err != nil || !bytes.Equal(again.Text, got.Text) {

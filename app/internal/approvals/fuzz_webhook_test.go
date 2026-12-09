@@ -175,7 +175,11 @@ func FuzzWebhookPayload(f *testing.F) {
 				t.Fatalf("field %q came back as %q", c.in, c.out)
 			}
 		}
-		if bytes.Contains(cap.body, []byte(webhookLeafSentinel)) {
+		envelope := strings.Join([]string{
+			id, profile, listener, principal, method, path, flagA, flagB,
+		}, "\x00")
+		if !strings.Contains(envelope, webhookLeafSentinel) &&
+			bytes.Contains(cap.body, []byte(webhookLeafSentinel)) {
 			t.Fatal("the rendering leaked into the payload")
 		}
 	})

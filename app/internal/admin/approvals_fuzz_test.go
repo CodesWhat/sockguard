@@ -63,7 +63,7 @@ func FuzzAdminApprovalsRequest(f *testing.F) {
 		strictErr := dec.Decode(&want)
 		if strictErr == nil {
 			if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-				strictErr = err
+				strictErr = errors.New("expected EOF after decision")
 			}
 		}
 

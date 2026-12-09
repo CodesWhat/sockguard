@@ -63,13 +63,24 @@ func FuzzApprovalFingerprint(f *testing.F) {
 			"path":      func(x *Binding) { x.Path += "x" },
 			"rawquery":  func(x *Binding) { x.RawQuery += "x" },
 			"body":      func(x *Binding) { x.Body = append(x.Body, 'x') },
-			"header":    func(x *Binding) { x.Header["X-Fuzz-Bound-Header"] = []string{"1"} },
 		}
 		for name, mutate := range mutations {
 			m := mk()
 			mutate(&m)
 			if r.Fingerprint(m).Digest == base.Digest {
 				t.Fatalf("changing %s did not change the digest", name)
+			}
+		}
+
+		// Header sensitivity, with a controlled name and values so a fuzzed
+		// header name cannot make the mutation a no-op or an ignored header.
+		{
+			m := mk()
+			m.Header = http.Header{"X-Fuzz-Bound-Header": {"1"}}
+			before := r.Fingerprint(m)
+			m.Header.Set("X-Fuzz-Bound-Header", "2")
+			if r.Fingerprint(m).Digest == before.Digest {
+				t.Fatal("changing a bound header did not change the digest")
 			}
 		}
 
