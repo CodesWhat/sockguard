@@ -900,7 +900,7 @@ type serveHandlerLayer struct {
 func invalidClientProfileHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		logging.SetDeniedWithCode(w, r, "client_profile_config_invalid", "client profile config invalid", filter.NormalizePath)
-		_ = httpjson.Write(w, http.StatusInternalServerError, httpjson.ErrorResponse{Message: "client profile config invalid"})
+		_ = httpjson.Write(w, http.StatusInternalServerError, httpjson.ErrorResponse{Message: "client profile config invalid", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 	})
 }
 
@@ -1370,6 +1370,7 @@ func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *sl
 	mediator := buildkitproxy.NewMediator(res, logger)
 	//nolint:staticcheck // SA1019: this is the deprecated acknowledgment's own enforcement point
 	opaqueTunnelsAcknowledged := cfg.InsecureAcceptOpaqueBuildkitTunnels
+	minimalDenyBody := filter.ParseDenyResponseVerbosity(cfg.Response.DenyVerbosity) == filter.DenyResponseVerbosityMinimal
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1389,7 +1390,11 @@ func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *sl
 			if !policy.Configured() {
 				if !opaqueTunnelsAcknowledged {
 					logging.SetDeniedWithCode(w, r, reasonCodeBuildkitTunnelUnmediated, buildkitTunnelUnmediatedReason, filter.NormalizePath)
-					_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: "request denied by sockguard policy"})
+					body := httpjson.ErrorResponse{Message: "request denied by sockguard policy"}
+					if !minimalDenyBody {
+						body.ReasonCode = logging.ReasonCodeForRequest(w, r)
+					}
+					_ = httpjson.Write(w, http.StatusForbidden, body)
 					return
 				}
 				next.ServeHTTP(w, r)
@@ -1400,7 +1405,7 @@ func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *sl
 			if err != nil {
 				logger.ErrorContext(r.Context(), "BuildKit client identity lookup failed", "error", err)
 				logging.SetDeniedWithCode(w, r, "client_identity_lookup_failed", "client identity lookup failed", filter.NormalizePath)
-				_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "client identity lookup failed"})
+				_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "client identity lookup failed", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 				return
 			}
 
@@ -2419,7 +2424,7 @@ func buildAdminHandlerChain(cfg *config.Config, logger *slog.Logger, auditLogger
 		// SetDeniedWithCode call used elsewhere so the access/audit logs
 		// carry a consistent reason_code.
 		logging.SetDeniedWithCode(w, r, "admin_unknown_path", "unknown admin path", nil)
-		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "not found"})
+		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "not found", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 	})
 
 	var h http.Handler = terminal

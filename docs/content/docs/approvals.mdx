@@ -75,11 +75,15 @@ refused at startup the same way an allow rule is. See
 {
   "message": "sockguard: held for operator approval (hold 0a1b2c3d4e5f60718293a4b5c6d7e8f9).",
   "reason": "approval_pending",
+  "reason_code": "approval_pending",
   "approval": { "id": "0a1b2c3d4e5f60718293a4b5c6d7e8f9", "state": "pending", "expires": "2026-12-01T10:00:00Z" }
 }
 ```
 
-Docker CLI and docker-py show the `message` and ignore the other fields. Keep
+`reason` and `reason_code` always hold the same string here. `reason_code` is
+the field every other Sockguard refusal body uses, and `reason` stays for
+clients already reading it. Docker CLI and docker-py show the `message` and
+ignore the other fields. Keep
 `approvals.wait` under the client's own timeout. The default 30 seconds is below
 docker-py's 60 second default and the Docker CLI sets no timeout on these calls
 by default.

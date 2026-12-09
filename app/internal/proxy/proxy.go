@@ -128,7 +128,7 @@ func NewWithTransport(rt http.RoundTripper, logger *slog.Logger, opts Options) *
 				meta.Reason = message
 			}
 
-			if encErr := httpjson.Write(w, status, httpjson.ErrorResponse{Message: message}); encErr != nil {
+			if encErr := httpjson.Write(w, status, httpjson.ErrorResponse{Message: message, ReasonCode: logging.ReasonCodeForRequest(w, r)}); encErr != nil {
 				attrs := logging.AppendCorrelationAttrsForResponseWriter(nil, r, w)
 				attrs = append(attrs, slog.String("error", logging.SafeString(encErr.Error())))
 				logger.LogAttrs(r.Context(), slog.LevelWarn, "failed to encode error response", attrs...)

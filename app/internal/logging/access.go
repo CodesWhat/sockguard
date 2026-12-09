@@ -374,6 +374,17 @@ func SetWouldDenyWithCode(w http.ResponseWriter, r *http.Request, reasonCode, re
 	setDecisionWithCode(w, r, DecisionWouldDeny, reasonCode, reason, normalize)
 }
 
+// ReasonCodeForRequest returns the reason code currently stamped on the
+// request metadata, or "" when none is set. Denial bodies use it so the code a
+// client sees is the one the access log records.
+func ReasonCodeForRequest(w http.ResponseWriter, r *http.Request) string {
+	meta := MetaForRequest(w, r)
+	if meta == nil {
+		return ""
+	}
+	return meta.ReasonCode
+}
+
 func setDecisionWithCode(w http.ResponseWriter, r *http.Request, decision, reasonCode, reason string, normalize func(string) string) {
 	meta := MetaForRequest(w, r)
 	if meta == nil {

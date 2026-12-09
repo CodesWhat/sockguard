@@ -3,6 +3,7 @@ package cmd
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -258,6 +259,45 @@ func TestBuildkitMediatorDeniesWhenClientIdentityLookupFails(t *testing.T) {
 			}
 			if nextCalls.Load() != 0 {
 				t.Fatal("inner handler ran on identity failure")
+			}
+		})
+	}
+}
+
+func TestBuildkitMediatorUnmediatedRefusalReasonCodeFollowsVerbosity(t *testing.T) {
+	for _, tt := range []struct {
+		verbosity string
+		wantCode  bool
+	}{
+		{verbosity: "minimal", wantCode: false},
+		{verbosity: "verbose", wantCode: true},
+	} {
+		t.Run(tt.verbosity, func(t *testing.T) {
+			cfg := config.Defaults()
+			cfg.Upstream.Socket = shortSocketPath(t, "buildkit-verbosity-upstream")
+			cfg.Response.DenyVerbosity = tt.verbosity
+			resolver := upstream.NewSingleSocket(cfg.Upstream.Socket)
+			handler := withBuildkitMediator(&cfg, resolver, newDiscardLogger(), "docker")(
+				http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+
+			req := httptest.NewRequest(http.MethodPost, "/session", nil)
+			req = req.WithContext(logging.WithMeta(req.Context(), &logging.RequestMeta{}))
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403; body: %s", rec.Code, rec.Body.String())
+			}
+			var body map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+			}
+			code, has := body["reason_code"]
+			if has != tt.wantCode {
+				t.Fatalf("reason_code present = %v, want %v; body: %s", has, tt.wantCode, rec.Body.String())
+			}
+			if tt.wantCode && code != reasonCodeBuildkitTunnelUnmediated {
+				t.Fatalf("reason_code = %v, want %s", code, reasonCodeBuildkitTunnelUnmediated)
 			}
 		})
 	}

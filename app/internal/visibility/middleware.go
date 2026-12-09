@@ -500,7 +500,7 @@ func misconfiguredVisibilityMiddleware() func(http.Handler) http.Handler {
 	return func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPolicyMisconfigured, "visibility policy misconfigured", filter.NormalizePath)
-			_ = httpjson.Write(w, http.StatusInternalServerError, httpjson.ErrorResponse{Message: "visibility policy misconfigured"})
+			_ = httpjson.Write(w, http.StatusInternalServerError, httpjson.ErrorResponse{Message: "visibility policy misconfigured", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		})
 	}
 }
@@ -519,7 +519,7 @@ func resolveEffectivePolicy(opts Options, profiles map[string]compiledPolicy, de
 	profile, found := profiles[profileName]
 	if !found {
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityProfileUnresolved, "visibility profile could not be resolved", filter.NormalizePath)
-		_ = httpjson.Write(w, http.StatusInternalServerError, httpjson.ErrorResponse{Message: "visibility profile could not be resolved"})
+		_ = httpjson.Write(w, http.StatusInternalServerError, httpjson.ErrorResponse{Message: "visibility profile could not be resolved", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return compiledPolicy{}, false
 	}
 	return profile, true
@@ -534,12 +534,12 @@ func handleVisibilityListRequest(logger *slog.Logger, next http.Handler, deps vi
 			// An impossible conjunction cannot be sent to the Swarm label map
 			// in any rollout mode without widening the policy.
 			logging.SetDeniedWithCode(w, r, reasonCodeVisibilitySwarmLabelScope, err.Error(), nil)
-			_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: err.Error()})
+			_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: err.Error(), ReasonCode: logging.ReasonCodeForRequest(w, r)})
 			return
 		}
 		if err != nil {
 			logging.SetDeniedWithCode(w, r, filterErrorReasonCode(err), err.Error(), nil)
-			_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error()})
+			_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error(), ReasonCode: logging.ReasonCodeForRequest(w, r)})
 			return
 		}
 		// Forward the returned request: it carries the record of which label
@@ -604,7 +604,7 @@ func filterResponseThroughWriter(logger *slog.Logger, next http.Handler, w http.
 			"limit_bytes", filter.ResponseBodyLimit(), "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityResponseTooLarge, filter.ResponseTooLargeMessage(), nil)
 		clearUpstreamRepresentationHeaders(w.Header())
-		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: filter.ResponseTooLargeMessage()})
+		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: filter.ResponseTooLargeMessage(), ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return
 	}
 	if err := flush(interceptingW); err != nil {
@@ -634,7 +634,7 @@ func filterResponseThroughWriter(logger *slog.Logger, next http.Handler, w http.
 			}
 			logging.SetDeniedWithCode(w, r, reasonCode, message, nil)
 			clearUpstreamRepresentationHeaders(w.Header())
-			_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: message})
+			_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: message, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		}
 	}
 }
@@ -690,7 +690,7 @@ func forwardHeadWithoutUpstreamRepresentation(logger *slog.Logger, next http.Han
 			"method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityNotModified, notModifiedRefusalMessage, nil)
 		clearUpstreamRepresentationHeaders(w.Header())
-		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: notModifiedRefusalMessage})
+		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: notModifiedRefusalMessage, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return
 	}
 	// Anything buffered is dropped rather than relayed. A daemon sends no body
@@ -706,6 +706,14 @@ func clearUpstreamRepresentationHeaders(header http.Header) {
 	responsefilter.ClearUpstreamRepresentationHeaders(header)
 }
 
+// writeResourceNotFound answers a hidden or absent resource. The body is the
+// same bytes for both so a client cannot tell them apart, which is why it
+// carries no reason_code: the code would name which case it was. The access
+// log keeps the specific code.
+func writeResourceNotFound(w http.ResponseWriter) error {
+	return httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
+}
+
 // handleVisibilityInspectRequest applies the inspect / single-resource
 // visibility check and either forwards the request or returns 404 when the
 // resource fails the policy.
@@ -714,7 +722,7 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 	if err != nil {
 		logger.ErrorContext(r.Context(), "visibility policy lookup failed", "error", logging.SafeString(err.Error()), "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPolicyLookupFailed, "visibility policy lookup failed", nil)
-		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "visibility policy lookup failed"})
+		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "visibility policy lookup failed", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return
 	}
 	if missing {
@@ -728,7 +736,7 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 			return
 		}
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityResourceNotFound, "visibility policy resource not found", nil)
-		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
+		_ = writeResourceNotFound(w)
 		return
 	}
 	if !visible {
@@ -748,7 +756,7 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 			return
 		}
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPolicyHidResource, reason, nil)
-		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
+		_ = writeResourceNotFound(w)
 		return
 	}
 	if !pinVisibleRead(logger, w, r, normPath) {
@@ -843,7 +851,12 @@ func (p *patternFilterWriter) release() {
 	p.body = nil
 }
 
-func (p *patternFilterWriter) Header() http.Header  { return p.header }
+func (p *patternFilterWriter) Header() http.Header { return p.header }
+
+// RequestMeta keeps the access-log metadata reachable through this wrapper.
+func (p *patternFilterWriter) RequestMeta() *logging.RequestMeta {
+	return logging.MetaFromResponseWriter(p.underlying)
+}
 func (p *patternFilterWriter) WriteHeader(code int) { p.statusCode = code }
 
 // Write buffers the upstream body until it reaches filter.MaxResponseBodyBytes.

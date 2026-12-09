@@ -162,6 +162,40 @@ is exported as `reason_code="unknown"`. New codes are added as new guards land
 and follow the same naming scheme, so alert on prefixes rather than pinning the
 full set.
 
+Most denial responses carry the same code. A JSON refusal body Sockguard
+writes has a `reason_code` field holding the exact string the access and audit
+logs record as `reason_code` for that request, so a client can match a refusal
+to its log line. `message` stays first and unchanged, which is the field Docker
+clients read, and the field is left out when a request has no code. Policy
+denials, body-inspection refusals (including the 413 and 400 paths), rate and
+concurrency limits, client ACL denials, approval-hold refusals, and the other
+ownership and visibility refusals include it.
+
+Three kinds of refusal never carry it, because a code would name the guard or
+the cause the body is built to hide. The logs keep the code in each case:
+
+- The visibility guard's 404 for a hidden resource. A hidden resource and an
+  absent one get the same body, byte for byte, so a client can't use the
+  response to learn that a name exists. The log still records
+  `visibility_policy_hid_resource` or `visibility_resource_not_found`.
+- Client header credential failures. Their body is the same for every failure
+  cause, and the specific `client_credential_*` code appears only in the logs.
+- Policy denials under `deny_response_verbosity: minimal`. That covers the
+  rule and request-body denials the filter returns and the BuildKit tunnel
+  refusal. The ownership, visibility, client ACL, rate limit and approval-hold
+  refusals still carry their code under `minimal`, because their bodies don't
+  echo the request.
+
+```json
+{
+  "message": "request denied by sockguard policy",
+  "method": "DELETE",
+  "path": "/containers/abc",
+  "reason": "no deletes",
+  "reason_code": "matched_deny_rule"
+}
+```
+
 If the ownership guard or the visibility create check times out reading the request body, the client receives HTTP 408. The reason code identifies the reader: `owner_request_body_timeout` or `visibility_create_body_timeout`.
 
 At tunnel dispatch, `buildkit_tunnel_unmediated` is an HTTP 403 for `POST /session` or `POST /grpc` when the effective profile has no BuildKit mediation and the global opaque-tunnel acknowledgment is off.
