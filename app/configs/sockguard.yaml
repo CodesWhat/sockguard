@@ -92,6 +92,9 @@ reload:
 #     require_pids_limit: false           # require effective HostConfig.PidsLimit > 0 (a submitted 0 or -1 is an explicit clear)
 #   container_create:
 #     allowed_images: []                  # opt-in exact fully qualified refs, e.g. docker.io/library/alpine:3.22
+#     deny_negative_oom_score_adj: false  # opt-in: deny HostConfig.OomScoreAdj below 0 (libpod_container_create has the same key for oom_score_adj)
+#     allow_storage_opts: true            # set false to deny a non-empty HostConfig.StorageOpt (default true here; the libpod key defaults false)
+#     allowed_volume_drivers: []          # opt-in: HostConfig.VolumeDriver and mount DriverConfig.Name must be listed; an empty name always passes
 #   libpod_container_create:
 #     allowed_images: []                  # independent native Podman list; empty adds no restriction
 #   service:

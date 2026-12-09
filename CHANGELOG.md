@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add three opt-in `container_create` gates for fields that used to pass uninspected. `deny_negative_oom_score_adj` denies a `HostConfig.OomScoreAdj` below zero, and `libpod_container_create.deny_negative_oom_score_adj` does the same for `oom_score_adj` (container update can't set it). `allow_storage_opts: false` denies a non-empty `HostConfig.StorageOpt`. It defaults to `true` on the Docker-compat create so existing traffic is unchanged, unlike the native libpod `allow_storage_opts`, which defaults to `false`. `allowed_volume_drivers` limits `HostConfig.VolumeDriver` and every `Mounts[].VolumeOptions.DriverConfig.Name`, and a service mount's driver, to the listed names; an empty name always passes. All three change nothing unless set.
 - Add `require_memory_swap_limit` to `container_create`, `libpod_container_create` and `container_update`. With `require_memory_limit` also on, a request that sets `MemorySwap` to `-1` (unlimited swap, so `Memory: 512m` no longer bounds anything) is denied on container create and update and on native Podman create and update. The update guard also denies an update to a container whose current `MemorySwap` is `-1`. `0` stays allowed, since the daemon turns it into twice `Memory` on create and treats it as unchanged on update. It defaults to `false`, and config validation rejects it without `require_memory_limit`.
 
 ### Fixed

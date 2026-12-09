@@ -31,6 +31,7 @@ func (c RequestBodyConfig) ToFilterOptions() filter.PolicyConfig {
 	// keeping each API family on its own allowlist.
 	service := c.Service.ToFilterOptions()
 	service.AllowTmpfsPrivilegedOptions = c.ContainerCreate.AllowTmpfsPrivilegedOptions
+	service.AllowedVolumeDrivers = c.ContainerCreate.AllowedVolumeDrivers
 
 	volume := c.Volume.ToFilterOptions()
 	volume.AllowedBindMounts = c.ContainerCreate.AllowedBindMounts
@@ -126,6 +127,9 @@ func (c ContainerCreateRequestBodyConfig) ToFilterOptions() filter.ContainerCrea
 		AllowedDeviceCgroupRules:          c.AllowedDeviceCgroupRules,
 		AllowedGroupAdd:                   c.AllowedGroupAdd,
 		AllowedExtraHosts:                 c.AllowedExtraHosts,
+		DenyNegativeOomScoreAdj:           c.DenyNegativeOomScoreAdj,
+		DenyStorageOpts:                   c.AllowStorageOpts != nil && !*c.AllowStorageOpts,
+		AllowedVolumeDrivers:              c.AllowedVolumeDrivers,
 		RequireNoNewPrivileges:            c.RequireNoNewPrivileges,
 		RequireNonRootUser:                c.RequireNonRootUser,
 		RequireNumericUser:                c.RequireNumericUser,
@@ -223,6 +227,7 @@ func (c LibpodContainerCreateRequestBodyConfig) ToFilterOptions() filter.LibpodC
 		AllowUnifiedCgroupSettings:        c.AllowUnifiedCgroupSettings,
 		AllowEnvHost:                      c.AllowEnvHost,
 		AllowStorageOpts:                  c.AllowStorageOpts,
+		DenyNegativeOomScoreAdj:           c.DenyNegativeOomScoreAdj,
 		AllowRuntimeAnnotations:           c.AllowRuntimeAnnotations,
 	}
 }

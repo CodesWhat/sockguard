@@ -147,6 +147,12 @@ type containerCreateHostConfig struct {
 	CgroupParent      string                  `json:"CgroupParent"`
 	GroupAdd          []string                `json:"GroupAdd"`
 	ExtraHosts        []string                `json:"ExtraHosts"`
+	// OomScoreAdj, StorageOpt and VolumeDriver are held by the opt-in
+	// deny_negative_oom_score_adj, allow_storage_opts and
+	// allowed_volume_drivers gates. See container_create_field_gates.go.
+	OomScoreAdj  int               `json:"OomScoreAdj"`
+	StorageOpt   map[string]string `json:"StorageOpt"`
+	VolumeDriver string            `json:"VolumeDriver"`
 	// Links is the legacy HostConfig.Links ("container:alias"). dockerd
 	// registers each one as a container name under the linking container, so
 	// a link to a foreign container makes /<linker>/<alias> an alias the
@@ -393,6 +399,9 @@ func (r *containerCreateRequest) resetForReuse() {
 	h.CgroupParent = ""
 	h.GroupAdd = h.GroupAdd[:0]
 	h.ExtraHosts = h.ExtraHosts[:0]
+	h.OomScoreAdj = 0
+	clear(h.StorageOpt)
+	h.VolumeDriver = ""
 	h.Links = h.Links[:0]
 	h.Runtime = ""
 	h.MaskedPaths = nil
@@ -423,6 +432,7 @@ func (r *containerCreateRequest) oversizedForReuse() bool {
 		len(h.Sysctls) > containerCreateReuseCap ||
 		len(h.Annotations) > containerCreateReuseCap ||
 		len(h.Tmpfs) > containerCreateReuseCap ||
+		len(h.StorageOpt) > containerCreateReuseCap ||
 		len(h.LogConfig.Config) > containerCreateReuseCap ||
 		len(r.NetworkingConfig.EndpointsConfig) > containerCreateReuseCap
 }

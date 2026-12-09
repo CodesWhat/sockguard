@@ -713,6 +713,23 @@ type ContainerCreateRequestBodyConfig struct {
 	AllowedGroupAdd   []string `mapstructure:"allowed_group_add"`
 	AllowedExtraHosts []string `mapstructure:"allowed_extra_hosts"`
 
+	// DenyNegativeOomScoreAdj denies HostConfig.OomScoreAdj below zero, which
+	// makes the kernel's OOM killer less likely to pick the container. Default
+	// false.
+	DenyNegativeOomScoreAdj bool `mapstructure:"deny_negative_oom_score_adj"`
+	// AllowStorageOpts permits a non-empty HostConfig.StorageOpt (per-container
+	// storage driver options, such as a rootfs size quota). Unlike the native
+	// libpod_container_create.allow_storage_opts, which defaults to false, this
+	// defaults to true so today's Docker-compat traffic keeps working; set it
+	// to false to deny. A nil value (a client profile that never set it) is
+	// treated as true.
+	AllowStorageOpts *bool `mapstructure:"allow_storage_opts"`
+	// AllowedVolumeDrivers limits HostConfig.VolumeDriver and every
+	// Mounts[].VolumeOptions.DriverConfig.Name (and a service's mount driver)
+	// to the listed volume driver names. An empty name, the daemon's default
+	// driver, always passes. Default empty: no check.
+	AllowedVolumeDrivers []string `mapstructure:"allowed_volume_drivers"`
+
 	RequireNoNewPrivileges     bool     `mapstructure:"require_no_new_privileges"`
 	RequireNonRootUser         bool     `mapstructure:"require_non_root_user"`
 	RequireNumericUser         bool     `mapstructure:"require_numeric_user"`
@@ -977,6 +994,10 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// container's own storage options (a rootfs size quota, for one).
 	// Default false.
 	AllowStorageOpts bool `mapstructure:"allow_storage_opts"`
+
+	// DenyNegativeOomScoreAdj denies a negative "oom_score_adj", mirroring
+	// container_create.deny_negative_oom_score_adj. Default false.
+	DenyNegativeOomScoreAdj bool `mapstructure:"deny_negative_oom_score_adj"`
 
 	// AllowRuntimeAnnotations permits "annotations" keys under run.oci., which
 	// switch OCI runtime behavior on. Other annotation keys, including the
@@ -2463,6 +2484,9 @@ func Defaults() Config {
 			// Operators must opt out explicitly.
 			ContainerCreate: ContainerCreateRequestBodyConfig{
 				ImageTrust: ImageTrustConfig{RequireRekorInclusion: true},
+				// Default allow keeps today's Docker-compat StorageOpt traffic
+				// working; see AllowStorageOpts.
+				AllowStorageOpts: new(true),
 			},
 			LibpodContainerCreate: LibpodContainerCreateRequestBodyConfig{
 				ImageTrust: ImageTrustConfig{RequireRekorInclusion: true},

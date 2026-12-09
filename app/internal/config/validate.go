@@ -2463,8 +2463,22 @@ func validateExtraHostEntries(prefix, entries string, hosts []string) []string {
 	return errs
 }
 
+// validateVolumeDriverEntries flags allowed_volume_drivers entries that are
+// empty or padded with whitespace. The daemon matches a driver by exact name,
+// and an empty name already passes the gate, so such an entry is a typo.
+func validateVolumeDriverEntries(prefix, entries string, drivers []string) []string {
+	var errs []string
+	for _, driver := range drivers {
+		if driver == "" || strings.TrimSpace(driver) != driver {
+			errs = append(errs, fmt.Sprintf("%s.%s entries must be non-empty volume driver names without surrounding whitespace, got %q", prefix, entries, driver))
+		}
+	}
+	return errs
+}
+
 func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBodyConfig) []string {
 	var errs []string
+	errs = append(errs, validateVolumeDriverEntries(prefix, "container_create.allowed_volume_drivers", cfg.AllowedVolumeDrivers)...)
 	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
 	errs = append(errs, validateMemorySwapRequiresMemoryLimit(prefix+".container_create", cfg.RequireMemorySwapLimit, cfg.RequireMemoryLimit)...)
 	errs = append(errs, validateCreateLaunchConfig(prefix+".container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)

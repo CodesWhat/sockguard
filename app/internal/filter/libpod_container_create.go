@@ -192,6 +192,9 @@ type LibpodContainerCreateOptions struct {
 	// AllowStorageOpts permits a non-empty "storage_opts" map. Default false.
 	// See denyStorageOptsReason.
 	AllowStorageOpts bool
+	// DenyNegativeOomScoreAdj denies a negative "oom_score_adj", the native
+	// spelling of container_create's HostConfig.OomScoreAdj gate. Default false.
+	DenyNegativeOomScoreAdj bool
 
 	// AllowRuntimeAnnotations permits "annotations" keys under run.oci.
 	// Default false. See denyRuntimeAnnotationsReason.
@@ -258,6 +261,7 @@ type libpodContainerCreatePolicy struct {
 	allowUnifiedCgroupSettings bool
 	allowEnvHost               bool
 	allowStorageOpts           bool
+	denyNegativeOomScoreAdj    bool
 	allowRuntimeAnnotations    bool
 
 	imageTrustVerifier imageVerifier
@@ -331,6 +335,7 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		allowUnifiedCgroupSettings: opts.AllowUnifiedCgroupSettings,
 		allowEnvHost:               opts.AllowEnvHost,
 		allowStorageOpts:           opts.AllowStorageOpts,
+		denyNegativeOomScoreAdj:    opts.DenyNegativeOomScoreAdj,
 		allowRuntimeAnnotations:    opts.AllowRuntimeAnnotations,
 	}
 
