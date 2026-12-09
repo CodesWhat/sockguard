@@ -31,7 +31,8 @@ type DenialResponse struct {
 	Path    string `json:"path,omitempty"`
 	Reason  string `json:"reason,omitempty"`
 	// ReasonCode is the stable machine-readable code the access and audit logs
-	// record for the same request.
+	// record for the same request. Minimal verbosity omits it, since a code
+	// names the guard that refused the request.
 	ReasonCode string `json:"reason_code,omitempty"`
 }
 
@@ -1007,13 +1008,13 @@ func requestRejectionReasonCode(status int) string {
 
 func denyResponse(r *http.Request, reasonCode, reason string, verbosity DenyResponseVerbosity) DenialResponse {
 	resp := DenialResponse{
-		Message:    "request denied by sockguard policy",
-		ReasonCode: reasonCode,
+		Message: "request denied by sockguard policy",
 	}
 	if verbosity == DenyResponseVerbosityMinimal {
 		return resp
 	}
 
+	resp.ReasonCode = reasonCode
 	resp.Method = r.Method
 	resp.Path = redactDeniedPath(r.URL.Path)
 	resp.Reason = reason

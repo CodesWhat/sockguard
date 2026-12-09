@@ -48,7 +48,6 @@ func TestDenialBodyReasonCodeMatchesAccessLog(t *testing.T) {
 	}{
 		{"matched deny rule", DenyResponseVerbosityVerbose, http.MethodDelete, "/containers/abc", nil, reasonCodeMatchedDenyRule, http.StatusForbidden},
 		{"no matching allow rule", DenyResponseVerbosityVerbose, http.MethodGet, "/images/json", nil, reasonCodeNoMatchingAllowRule, http.StatusForbidden},
-		{"no matching allow rule minimal", DenyResponseVerbosityMinimal, http.MethodGet, "/images/json", nil, reasonCodeNoMatchingAllowRule, http.StatusForbidden},
 		{"body inspection 413", DenyResponseVerbosityVerbose, http.MethodPost, "/containers/create", bytes.Repeat([]byte{'x'}, maxContainerCreateBodyBytes+1), reasonCodeRequestBodyTooLarge, http.StatusRequestEntityTooLarge},
 		{"body inspection malformed body", DenyResponseVerbosityVerbose, http.MethodPost, "/containers/create", []byte("{not json"), "", http.StatusForbidden},
 	}
@@ -84,9 +83,54 @@ func TestDenialBodyReasonCodeMatchesAccessLog(t *testing.T) {
 	}
 }
 
+func TestMinimalDenialBodyOmitsReasonCodeButLogKeepsIt(t *testing.T) {
+	denyRule, _ := CompileRule(Rule{Methods: []string{http.MethodDelete}, Pattern: "/containers/**", Action: ActionDeny, Reason: "no deletes", Index: 0})
+	for _, tt := range []struct {
+		name, method, path, wantCode string
+	}{
+		{"matched deny rule", http.MethodDelete, "/containers/abc", reasonCodeMatchedDenyRule},
+		{"no matching allow rule", http.MethodGet, "/images/json", reasonCodeNoMatchingAllowRule},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var access bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&access, nil))
+			mw := MiddlewareWithOptions([]*CompiledRule{denyRule}, logger, Options{
+				PolicyConfig: PolicyConfig{DenyResponseVerbosity: DenyResponseVerbosityMinimal},
+			})
+			handler := logging.AccessLogMiddleware(logger)(mw(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				t.Error("denied request reached the upstream handler")
+			})))
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(tt.method, tt.path, nil))
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403", rec.Code)
+			}
+			var body map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode body: %v", err)
+			}
+			if _, ok := body["reason_code"]; ok {
+				t.Fatalf("minimal body %s leaks reason_code", rec.Body.String())
+			}
+			if body["message"] == nil {
+				t.Fatalf("minimal body %s lost message", rec.Body.String())
+			}
+			var logged struct {
+				ReasonCode string `json:"reason_code"`
+			}
+			if err := json.Unmarshal(access.Bytes(), &logged); err != nil {
+				t.Fatal(err)
+			}
+			if logged.ReasonCode != tt.wantCode {
+				t.Fatalf("logged reason_code = %q, want %q", logged.ReasonCode, tt.wantCode)
+			}
+		})
+	}
+}
+
 func TestApprovalHoldDenialBodyReasonCodeMatchesMeta(t *testing.T) {
 	t.Run("hold rule with approvals off", func(t *testing.T) {
-		h := newHoldHarness(t, holdHarnessConfig{wait: 10 * time.Millisecond, options: func(o *Options) { o.Approvals = nil }})
+		h := newHoldHarness(t, holdHarnessConfig{wait: 10 * time.Millisecond, policyConfig: PolicyConfig{DenyResponseVerbosity: DenyResponseVerbosityVerbose}, options: func(o *Options) { o.Approvals = nil }})
 		res := h.do(holdCreateRequest(holdAlpineBody))
 		assertBodyReasonCode(t, res, reasonCodeMatchedHoldRule)
 	})

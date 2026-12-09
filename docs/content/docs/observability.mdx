@@ -169,9 +169,9 @@ to its log line. `message` stays first and unchanged, which is the field Docker
 clients read, and the field is left out when a request has no code. Policy
 denials, body-inspection refusals (including the 413 and 400 paths), rate and
 concurrency limits, client ACL denials, approval-hold refusals, and the ownership
-and visibility guards all include it. `deny_response_verbosity: minimal` still
-includes `reason_code`, because it names the guard that refused the request and
-nothing from the request itself. Client header credential refusals are the
+and visibility guards all include it. `deny_response_verbosity: minimal` leaves
+`reason_code` out of the policy denial body, because a code names the guard that
+refused the request. The logs keep it. Client header credential refusals are the
 exception: their body is the same for every failure cause on purpose, so it
 carries no code and the specific `client_credential_*` code appears only in the
 logs.
