@@ -161,6 +161,10 @@ type libpodContainerCreateRequest struct {
 	// namespaces, so it follows restrictNamespaceSharing. See
 	// denyPodJoinReason.
 	Pod string `json:"pod"`
+
+	// OOMScoreAdj is SpecGenerator's "oom_score_adj". See
+	// denyNegativeOomScoreAdjReason.
+	OOMScoreAdj *int `json:"oom_score_adj"`
 }
 
 // libpodDeviceCgroupRule is one entry of "device_cgroup_rule", the OCI

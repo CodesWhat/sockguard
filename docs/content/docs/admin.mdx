@@ -78,7 +78,7 @@ The dedicated listener supports the same posture as `listen.*`: unix socket
 DNS / IP / URI / SHA-256 SPKI client-identity selectors as the main listener),
 or non-loopback plaintext TCP behind the insecure opt-in flags. SPIFFE IDs are
 not a listener selector on either `listen.tls` or `admin.listen.tls`;
-`spiffe_ids` lives on `clients.certificate_profiles[*]`, which maps a client
+`spiffe_ids` lives on `clients.client_certificate_profiles[*]`, which maps a client
 certificate to a named profile rather than gating the listener.
 
 Plaintext TCP beyond loopback takes two flags,

@@ -47,6 +47,13 @@ run-name: >-
 # routes differ from the committed catalog. A new route upstream lands as a
 # red monthly check instead of as a path the catalog has never seen. A newer
 # tag with identical routes only warns that the pinned revisions are stale.
+#
+# The fourth job watches the Docker create body the same way. The create
+# structs name only the fields a gate reads, so every other swagger field
+# reaches the daemon unread. app/testdata/docker-api/create-fields.json pins
+# the ContainerConfig and HostConfig field names from the moby swagger, and
+# this job re-derives them at the latest moby/moby release tag. A new field
+# lands as a red monthly check instead of as an uninspected key.
 
 on:
   workflow_dispatch: {}
@@ -327,3 +334,74 @@ jobs:
           git diff --unified=0 -- "${CATALOG}" | head -100 >> "$GITHUB_STEP_SUMMARY"
           echo "**Result: route drift.**" >> "$GITHUB_STEP_SUMMARY"
           exit 1
+
+  check-create-fields:
+    name: "Check Docker create body fields"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      # Audit rather than block: this job needs the Go toolchain and the module
+      # proxy on top of raw.githubusercontent.com, and that endpoint set has not
+      # been enumerated for the egress rollout yet. Same posture as the other Go
+      # job above.
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Resolve latest moby release tag
+        id: moby
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="$(gh api repos/moby/moby/releases/latest --jq .tag_name)"
+          if [ -z "${TAG}" ]; then
+            echo "::error::could not resolve the latest moby/moby release tag"
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Latest moby release: ${TAG}"
+
+      # The test parses the swagger's ContainerConfig, Resources and HostConfig
+      # properties and diffs them against the committed snapshot. It skips
+      # itself without the ref, which is how the rest of the suite stays offline.
+      - name: Compare create fields against the latest moby release
+        id: drift
+        working-directory: app
+        env:
+          SOCKGUARD_TEST_MOBY_UPSTREAM_REF: ${{ steps.moby.outputs.tag }}
+        run: go test ./internal/filter/ -run 'CreateFieldsSnapshotMatchesUpstreamMoby' -count=1 -v
+
+      - name: Summarize
+        if: always()
+        env:
+          STATUS: ${{ steps.drift.outcome }}
+          MOBY_TAG: ${{ steps.moby.outputs.tag }}
+        run: |
+          {
+            echo "### Docker create body fields"
+            echo ""
+            echo "- Pinned set: \`app/testdata/docker-api/create-fields.json\`"
+            echo "- Checked against: \`moby/moby@${MOBY_TAG}\`"
+            echo "- Result: ${STATUS}"
+            if [ "${STATUS}" != "success" ]; then
+              echo ""
+              echo "The moby swagger no longer matches the pinned create fields."
+              echo "The step log names every field that moved. Run \`scripts/update-create-fields.py\`,"
+              echo "classify each new field in \`app/internal/filter/container_create_fields.go\`,"
+              echo "and re-run the offline drift test."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

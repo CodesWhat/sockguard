@@ -26,9 +26,13 @@ type ServiceOptions struct {
 	// own: ToFilterOptions cross-wires container_create's, since a service
 	// mount carries the same flags. Default false.
 	AllowTmpfsPrivilegedOptions bool
-	AllowAllRegistries          bool
-	AllowOfficial               bool
-	AllowedRegistries           []string
+	// AllowedVolumeDrivers limits Mounts[].VolumeOptions.DriverConfig.Name, as
+	// it does on container create. Cross-wired from container_create's
+	// allowed_volume_drivers by ToFilterOptions. Empty means no check.
+	AllowedVolumeDrivers []string
+	AllowAllRegistries   bool
+	AllowOfficial        bool
+	AllowedRegistries    []string
 	// AllowAllCapabilities / AllowedCapabilities mirror the container-create
 	// CapabilityAdd allowlist for swarm task containers (ContainerSpec).
 	AllowAllCapabilities bool
@@ -114,6 +118,7 @@ type servicePolicy struct {
 	allowHostNetwork            bool
 	allowedBindMounts           []string
 	allowTmpfsPrivilegedOptions bool
+	allowedVolumeDrivers        map[string]struct{}
 	imagePolicy                 imagePullPolicy
 	allowAllCapabilities        bool
 	allowedCapabilities         []string
@@ -269,6 +274,7 @@ func newServicePolicy(opts ServiceOptions) servicePolicy {
 		allowHostNetwork:            opts.AllowHostNetwork,
 		allowedBindMounts:           allowed,
 		allowTmpfsPrivilegedOptions: opts.AllowTmpfsPrivilegedOptions,
+		allowedVolumeDrivers:        volumeDriverAllowlist(opts.AllowedVolumeDrivers),
 		imagePolicy: newImagePullPolicy(ImagePullOptions{
 			AllowAllRegistries: opts.AllowAllRegistries,
 			AllowOfficial:      opts.AllowOfficial,
@@ -623,6 +629,9 @@ func (p servicePolicy) denyMountReason(mounts []serviceMount) string {
 		}
 		if mount.VolumeOptions != nil && mount.VolumeOptions.DriverConfig != nil {
 			driverConfig := mount.VolumeOptions.DriverConfig
+			if denyReason := volumeDriverDenyReason(p.allowedVolumeDrivers, driverConfig.Name, "service", "mount volume driver"); denyReason != "" {
+				return denyReason
+			}
 			if denyReason := denyLocalVolumeBindDeviceReason(driverConfig.Name, driverConfig.Options, p.allowedBindMounts, "service"); denyReason != "" {
 				return denyReason
 			}
