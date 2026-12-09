@@ -108,6 +108,23 @@ type ContainerCreateOptions struct {
 	AllowedGroupAdd   []string
 	AllowedExtraHosts []string
 
+	// DenyNegativeOomScoreAdj denies HostConfig.OomScoreAdj below zero. A
+	// negative score makes the kernel's OOM killer less likely to pick the
+	// container, so it can crowd out the host's own processes under memory
+	// pressure. Default false (opt-in).
+	DenyNegativeOomScoreAdj bool
+	// DenyStorageOpts denies a non-empty HostConfig.StorageOpt (per-container
+	// storage driver options such as a rootfs size quota). The config key is
+	// allow_storage_opts, which defaults to true here so existing traffic
+	// keeps working, so the zero value of this field allows it. Unlike the
+	// native libpod knob, the Docker-compat default is allow.
+	DenyStorageOpts bool
+	// AllowedVolumeDrivers, when non-empty, limits HostConfig.VolumeDriver and
+	// every Mounts[].VolumeOptions.DriverConfig.Name to the listed names. An
+	// empty name (the daemon's default driver) always passes. Empty means no
+	// check.
+	AllowedVolumeDrivers []string
+
 	RequireNoNewPrivileges bool
 	RequireNonRootUser     bool
 	// RequireNumericUser, under RequireNonRootUser, accepts only a numeric
@@ -306,6 +323,10 @@ type containerCreatePolicy struct {
 	allowedExtraHosts        []extraHostEntry
 	allowedDeviceCgroupRules []string
 
+	denyNegativeOomScoreAdj bool
+	denyStorageOpts         bool
+	allowedVolumeDrivers    map[string]struct{}
+
 	requireNoNewPrivileges            bool
 	requireNonRootUser                bool
 	requireNumericUser                bool
@@ -406,6 +427,9 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 		allowedDevices:                    allowedDevices,
 		allowedGroupAdd:                   canonicalGIDAllowlist(opts.AllowedGroupAdd),
 		allowedExtraHosts:                 extraHostAllowlist(opts.AllowedExtraHosts),
+		denyNegativeOomScoreAdj:           opts.DenyNegativeOomScoreAdj,
+		denyStorageOpts:                   opts.DenyStorageOpts,
+		allowedVolumeDrivers:              volumeDriverAllowlist(opts.AllowedVolumeDrivers),
 		allowDeviceRequests:               opts.AllowDeviceRequests,
 		allowedDeviceRequests:             allowedDeviceRequests,
 		allowDeviceCgroupRules:            opts.AllowDeviceCgroupRules,
@@ -1546,6 +1570,15 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 		if reason := denyListEntries("container create", "GroupAdd entry", createReq.HostConfig.GroupAdd, groupAddVerdict(p.allowedGroupAdd)); reason != "" {
 			return reason, nil
 		}
+	}
+	if reason := p.denyOomScoreAdjReason(createReq.HostConfig.OomScoreAdj); reason != "" {
+		return reason, nil
+	}
+	if reason := p.denyStorageOptReason(createReq.HostConfig.StorageOpt); reason != "" {
+		return reason, nil
+	}
+	if reason := p.denyVolumeDriverReason(createReq.HostConfig); reason != "" {
+		return reason, nil
 	}
 	if len(createReq.HostConfig.ExtraHosts) > 0 {
 		if len(p.allowedExtraHosts) == 0 {
