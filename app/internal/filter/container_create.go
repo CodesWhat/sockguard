@@ -120,7 +120,11 @@ type ContainerCreateOptions struct {
 	AllowAllCapabilities       bool
 	AllowedCapabilities        []string
 	RequireMemoryLimit         bool
-	RequireCPULimit            bool
+	// RequireMemorySwapLimit, with RequireMemoryLimit, also denies
+	// HostConfig.MemorySwap of -1 (unlimited swap). 0 stays allowed: the daemon
+	// sets it to twice Memory. Default false (opt-in).
+	RequireMemorySwapLimit bool
+	RequireCPULimit        bool
 	// RequireCPULimitHard narrows RequireCPULimit to accept only a genuine
 	// CPU-time cap (NanoCpus or CpuQuota); CpuShares alone does not satisfy
 	// it. Independent of RequireCPULimit — see hasHardCPULimit.
@@ -310,6 +314,7 @@ type containerCreatePolicy struct {
 	allowAllCapabilities              bool
 	allowedCapabilities               []string
 	requireMemoryLimit                bool
+	requireMemorySwapLimit            bool
 	requireCPULimit                   bool
 	requireCPULimitHard               bool
 	requirePidsLimit                  bool
@@ -413,6 +418,7 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 		allowAllCapabilities:              opts.AllowAllCapabilities,
 		allowedCapabilities:               normalizeCapabilityList(opts.AllowedCapabilities),
 		requireMemoryLimit:                opts.RequireMemoryLimit,
+		requireMemorySwapLimit:            opts.RequireMemorySwapLimit,
 		requireCPULimit:                   opts.RequireCPULimit,
 		requireCPULimitHard:               opts.RequireCPULimitHard,
 		requirePidsLimit:                  opts.RequirePidsLimit,
@@ -2698,7 +2704,7 @@ func capabilityAddDenyReason(requested []string, allowAll bool, allowed []string
 
 // denyResourceLimitReason enforces the resource limit requirements.
 func (p containerCreatePolicy) denyResourceLimitReason(hostConfig containerCreateHostConfig) string {
-	reason, _ := resourceLimitDenyReason(hostConfig, p.requireMemoryLimit, p.requireCPULimit, p.requireCPULimitHard, p.requirePidsLimit, "container create")
+	reason, _ := resourceLimitDenyReason(hostConfig, p.requireMemoryLimit, p.requireMemorySwapLimit, p.requireCPULimit, p.requireCPULimitHard, p.requirePidsLimit, "container create")
 	return reason
 }
 
@@ -2712,9 +2718,16 @@ func (p containerCreatePolicy) denyResourceLimitReason(hostConfig containerCreat
 // update", ...); violation is a stable machine-readable class
 // ("memory"|"cpu"|"hard_cpu"|"pids"|"") for audit logging — never the actual
 // values, which are not safe to log.
-func resourceLimitDenyReason(hostConfig containerCreateHostConfig, requireMemory, requireCPU, requireCPUHard, requirePids bool, subject string) (reason, violation string) {
+func resourceLimitDenyReason(hostConfig containerCreateHostConfig, requireMemory, requireMemorySwap, requireCPU, requireCPUHard, requirePids bool, subject string) (reason, violation string) {
 	if requireMemory && hostConfig.Memory <= 0 {
 		return fmt.Sprintf("%s denied: a memory limit is required (set HostConfig.Memory)", subject), "memory"
+	}
+	// MemorySwap is memory plus swap. -1 is unlimited swap, which makes the
+	// memory bound meaningless. 0 means the daemon default of 2x Memory, and a
+	// positive value below Memory is rejected by the daemon, so only -1 is
+	// denied here. Sockguard has no max-memory setting to compare against.
+	if requireMemory && requireMemorySwap && hostConfig.MemorySwap < 0 {
+		return fmt.Sprintf("%s denied: unlimited swap is not allowed when a memory limit is required (set HostConfig.MemorySwap to 0 or a positive value, not -1)", subject), "memory_swap"
 	}
 	if requireCPU && !hasCPULimit(hostConfig) {
 		return fmt.Sprintf("%s denied: a CPU limit is required (set HostConfig.NanoCpus, CpuQuota, CpuPeriod, or CpuShares)", subject), "cpu"

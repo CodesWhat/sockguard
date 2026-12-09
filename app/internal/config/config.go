@@ -721,6 +721,7 @@ type ContainerCreateRequestBodyConfig struct {
 	AllowAllCapabilities       bool     `mapstructure:"allow_all_capabilities"`
 	AllowedCapabilities        []string `mapstructure:"allowed_capabilities"`
 	RequireMemoryLimit         bool     `mapstructure:"require_memory_limit"`
+	RequireMemorySwapLimit     bool     `mapstructure:"require_memory_swap_limit"`
 	RequireCPULimit            bool     `mapstructure:"require_cpu_limit"`
 	// RequireCPULimitHard, unlike RequireCPULimit, only accepts a genuine
 	// CPU-time cap: HostConfig.NanoCpus or CpuQuota. CpuShares (and CpuPeriod
@@ -878,13 +879,14 @@ type LibpodContainerCreateRequestBodyConfig struct {
 
 	DenySelinuxDisable bool `mapstructure:"deny_selinux_disable"`
 
-	RequireNonRootUser    bool `mapstructure:"require_non_root_user"`
-	RequireNumericUser    bool `mapstructure:"require_numeric_user"`
-	RequireReadonlyRootfs bool `mapstructure:"require_readonly_rootfs"`
-	RequireMemoryLimit    bool `mapstructure:"require_memory_limit"`
-	RequireCPULimit       bool `mapstructure:"require_cpu_limit"`
-	RequireCPULimitHard   bool `mapstructure:"require_cpu_limit_hard"`
-	RequirePidsLimit      bool `mapstructure:"require_pids_limit"`
+	RequireNonRootUser     bool `mapstructure:"require_non_root_user"`
+	RequireNumericUser     bool `mapstructure:"require_numeric_user"`
+	RequireReadonlyRootfs  bool `mapstructure:"require_readonly_rootfs"`
+	RequireMemoryLimit     bool `mapstructure:"require_memory_limit"`
+	RequireMemorySwapLimit bool `mapstructure:"require_memory_swap_limit"`
+	RequireCPULimit        bool `mapstructure:"require_cpu_limit"`
+	RequireCPULimitHard    bool `mapstructure:"require_cpu_limit_hard"`
+	RequirePidsLimit       bool `mapstructure:"require_pids_limit"`
 
 	AllowSysctls bool `mapstructure:"allow_sysctls"`
 
@@ -1147,10 +1149,11 @@ type ContainerUpdateRequestBodyConfig struct {
 	// limit) will have its NEXT guarded update denied until a compliant value
 	// is supplied — even an update that does not itself touch resources. See
 	// the migration note in docs/content/docs/configuration.mdx.
-	RequireMemoryLimit  bool `mapstructure:"require_memory_limit"`
-	RequireCPULimit     bool `mapstructure:"require_cpu_limit"`
-	RequireCPULimitHard bool `mapstructure:"require_cpu_limit_hard"`
-	RequirePidsLimit    bool `mapstructure:"require_pids_limit"`
+	RequireMemoryLimit     bool `mapstructure:"require_memory_limit"`
+	RequireMemorySwapLimit bool `mapstructure:"require_memory_swap_limit"`
+	RequireCPULimit        bool `mapstructure:"require_cpu_limit"`
+	RequireCPULimitHard    bool `mapstructure:"require_cpu_limit_hard"`
+	RequirePidsLimit       bool `mapstructure:"require_pids_limit"`
 }
 
 // ContainerArchiveRequestBodyConfig configures inspection for

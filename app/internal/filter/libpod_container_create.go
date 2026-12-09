@@ -94,7 +94,10 @@ type LibpodContainerCreateOptions struct {
 	RequireNumericUser    bool
 	RequireReadonlyRootfs bool
 	RequireMemoryLimit    bool
-	RequireCPULimit       bool
+	// RequireMemorySwapLimit, with RequireMemoryLimit, also denies
+	// resource_limits.memory.swap of -1 (unlimited swap).
+	RequireMemorySwapLimit bool
+	RequireCPULimit        bool
 	// RequireCPULimitHard narrows RequireCPULimit to accept only a genuine
 	// CPU-time cap (resource_limits.cpu.quota); shares alone does not
 	// satisfy it — mirrors ContainerCreateOptions.RequireCPULimitHard.
@@ -227,13 +230,14 @@ type libpodContainerCreatePolicy struct {
 
 	denySelinuxDisable bool
 
-	requireNonRootUser    bool
-	requireNumericUser    bool
-	requireReadonlyRootfs bool
-	requireMemoryLimit    bool
-	requireCPULimit       bool
-	requireCPULimitHard   bool
-	requirePidsLimit      bool
+	requireNonRootUser     bool
+	requireNumericUser     bool
+	requireReadonlyRootfs  bool
+	requireMemoryLimit     bool
+	requireMemorySwapLimit bool
+	requireCPULimit        bool
+	requireCPULimitHard    bool
+	requirePidsLimit       bool
 
 	allowSysctls bool
 
@@ -305,6 +309,7 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		requireNumericUser:                opts.RequireNumericUser,
 		requireReadonlyRootfs:             opts.RequireReadonlyRootfs,
 		requireMemoryLimit:                opts.RequireMemoryLimit,
+		requireMemorySwapLimit:            opts.RequireMemorySwapLimit,
 		requireCPULimit:                   opts.RequireCPULimit,
 		requireCPULimitHard:               opts.RequireCPULimitHard,
 		requirePidsLimit:                  opts.RequirePidsLimit,
@@ -847,6 +852,13 @@ func overlayLibpodCreateUnified(limits libpodResourceLimits, unified map[string]
 	if value, ok := unified["memory.max"]; ok {
 		limits.Memory.Limit = parseCgroupLimit(value)
 	}
+	if value, ok := unified["memory.swap.max"]; ok {
+		if limit, ok := parseCgroupSwapMax(value); ok {
+			limits.Memory.Swap = limits.Memory.Limit + limit
+		} else {
+			limits.Memory.Swap = -1
+		}
+	}
 	if value, ok := unified["pids.max"]; ok {
 		limits.Pids.Limit = parseCgroupLimit(value)
 	}
@@ -869,6 +881,9 @@ func overlayLibpodCreateUnified(limits libpodResourceLimits, unified map[string]
 func (p libpodContainerCreatePolicy) denyResourceLimitReason(limits libpodResourceLimits) string {
 	if p.requireMemoryLimit && limits.Memory.Limit <= 0 {
 		return "libpod container create denied: a memory limit is required (set resource_limits.memory.limit)"
+	}
+	if p.requireMemoryLimit && p.requireMemorySwapLimit && limits.Memory.Swap < 0 {
+		return "libpod container create denied: unlimited swap is not allowed when a memory limit is required (set resource_limits.memory.swap to 0 or a positive value, not -1)"
 	}
 	if p.requireCPULimit && limits.CPU.Quota <= 0 && limits.CPU.Period == 0 && limits.CPU.Shares == 0 {
 		return "libpod container create denied: a CPU limit is required (set resource_limits.cpu.quota, period, or shares)"

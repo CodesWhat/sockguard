@@ -86,6 +86,7 @@ reload:
 #   container_update:
 #     allow_resource_updates: true        # required for the require_* flags below to be enforced
 #     require_memory_limit: false         # require effective HostConfig.Memory > 0
+#     require_memory_swap_limit: false    # with require_memory_limit, deny an effective MemorySwap of -1 (unlimited swap)
 #     require_cpu_limit: false            # require effective NanoCpus, CpuQuota, CpuPeriod, or CpuShares > 0
 #     require_cpu_limit_hard: false       # require effective NanoCpus or CpuQuota specifically; CpuShares alone does not satisfy this
 #     require_pids_limit: false           # require effective HostConfig.PidsLimit > 0 (a submitted 0 or -1 is an explicit clear)

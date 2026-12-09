@@ -32,10 +32,13 @@ type ContainerUpdateOptions struct {
 	// so config.ContainerUpdateRequestBodyConfig.ToFilterOptions has a single
 	// destination field per config leaf; containerUpdatePolicy itself never
 	// reads them.
-	RequireMemoryLimit  bool
-	RequireCPULimit     bool
-	RequireCPULimitHard bool
-	RequirePidsLimit    bool
+	RequireMemoryLimit bool
+	// RequireMemorySwapLimit, with RequireMemoryLimit, also denies an effective
+	// MemorySwap of -1 (unlimited swap).
+	RequireMemorySwapLimit bool
+	RequireCPULimit        bool
+	RequireCPULimitHard    bool
+	RequirePidsLimit       bool
 }
 
 type containerUpdatePolicy struct {
