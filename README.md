@@ -315,13 +315,13 @@ Rules can cover method/path filters, body-aware write inspection, declarative ad
 <details>
 <summary><strong>How does Sockguard compare to other Docker socket proxies?</strong></summary>
 
-How we stack up against other Docker socket proxies. Versions checked 2026-12-04: Tecnativa `docker-socket-proxy` v0.6.0, LinuxServer `docker-socket-proxy` 3.4.9-r0-ls109, wollomatic `socket-proxy` 1.14.0, 11notes `docker-socket-proxy` v2.2.0, hectorm `cetusguard` v1.2.0, `yorvolabs/yorvogate` v0.5.0. Each claim was read from that release's source or README on that date; later upstream releases can change it.
+How we stack up against other Docker socket proxies. Versions checked 2026-12-09: Tecnativa `docker-socket-proxy` v0.6.0, LinuxServer `docker-socket-proxy` 3.4.9-r0-ls109, wollomatic `socket-proxy` 1.14.0, 11notes `docker-socket-proxy` v2.2.0, hectorm `cetusguard` v1.2.1, `yorvolabs/yorvogate` v0.5.0. Each claim was read from that release's source or README on that date; later upstream releases can change it.
 
 | Feature | Tecnativa | LinuxServer | wollomatic | 11notes | CetusGuard | YorvoGate | **Sockguard** |
 |---------|:---------:|:-----------:|:----------:|:-------:|:----------:|:----------:|:-------------:|
 | Method + path filtering | ✅ | ✅ | ✅ (regex) | Read-only by default (opt-in containers-only mode) | ✅ (regex) | ✅ (endpoint groups on trusted listeners, per-endpoint rules per scope) | ✅ |
 | Granular container write ops | Documented only (POST gate blocks them) | Partial (ALLOW_* vars) | Via regex | Start/stop only (opt-in containers-only mode) | Via regex | ✅ (create rules; other container writes limited to the scope's own containers) | ✅ |
-| Request body inspection | ❌ | ❌ | Partial (bind-mount restrictions) | ❌ | ❌ | ✅ (bodies decoded into the Docker Engine's own types, unknown fields refused) | ✅ (container, exec, image, build, volume, network, secret, config, service, swarm, node, plugin) |
+| Request body inspection | ❌ | ❌ | Partial (bind-mount restrictions) | ❌ | ❌ | ✅ (bodies decoded into the Docker Engine's own types, unknown fields refused, MemorySwap checked) | ✅ (container, exec, image, build, volume, network, secret, config, service, swarm, node, plugin) |
 | Query-string rule matching | ❌ | ❌ | ❌ | ❌ | ✅ (regex over the sorted query, v1.2.0) | ✅ (per-endpoint query parameter allowlist, any other refused) | ✅ (match.query per key, exact or * values) |
 | Per-client policies | ❌ | ❌ | Partial (IP/hostname + labels) | ❌ | ❌ | ✅ (scopes by token, client certificate or own socket, optional peer user) | ✅ (CIDR + labels + cert selectors incl. SPKI + unix peer) |
 | Resource owner labels | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ (per-scope owner label and name prefixes) | ✅ (workload + control plane) |
@@ -329,15 +329,15 @@ How we stack up against other Docker socket proxies. Versions checked 2026-12-04
 | Remote daemon upstream (TLS) | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ (upstream must be a unix socket) | ✅ (active/passive failover) |
 | Read-side visibility / redaction | ❌ | ❌ | ❌ | Partial (targets 7 risky GETs; the image-export pattern misses both real shapes; its image-inspect misfire, [11notes #12](https://github.com/11notes/docker-socket-proxy/issues/12), was fixed in v2.1.6) | ❌ | Partial (lists limited to the scope's own objects; info and version are allow-lists) | ✅ (visibility + protected JSON redaction) |
 | Structured access logs | ❌ | ❌ | ✅ (JSON option) | ❌ | ❌ | ✅ (JSON decisions with request ID) | ✅ (request + trace correlation) |
-| Dedicated audit log schema | ❌ | ❌ | ❌ | ❌ | ❌ | Partial (versioned JSON log schema and reason codes, no separate audit log) | ✅ (opt-in, JSON schema + reason codes) |
+| Dedicated audit log schema | ❌ | ❌ | ❌ | ❌ | ❌ | Partial (versioned JSON log schema, machine-readable refusal codes with per-field problems, no separate audit log) | ✅ (opt-in, JSON schema + reason codes) |
 | Prometheus metrics | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ (admin listener, loopback or unix socket) | ✅ (opt-in, socket-proxy metrics) |
 | Active upstream watchdog | ❌ | ❌ | ✅ | ❌ | ❌ | Partial (readiness check pings Docker, at most once a second) | ✅ (opt-in watchdog; /health answers by default) |
 | Trace/log correlation | ❌ | ❌ | ❌ | ❌ | ❌ | Partial (forwards traceparent to Docker, logs carry a request ID) | ✅ (W3C traceparent) |
 | YAML config | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | Tecnativa env compat | N/A | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Rate limits / concurrency caps | ❌ | ❌ | ❌ | ❌ | ❌ | Partial (per-scope request and connection caps) | ✅ (per-profile token-bucket + global priority gate) |
+| Rate limits / concurrency caps | ❌ | ❌ | ❌ | ❌ | ❌ | Partial (per-scope in-flight request and connection limits, no rate limit over time) | ✅ (per-profile token-bucket + global priority gate) |
 | Rollout modes (enforce / warn / audit) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ (none documented at v0.5.0) | ✅ (per-profile shadow + would_deny audit) |
-| Operator approval of held requests | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ (bounded scope policy, single-use approvals, Unix admin socket) | ✅ (opt-in: hold rules, digest-bound single-use approvals, CLI) |
+| Operator approval of held requests | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ (bounded scope policy, single-use approvals, Unix admin socket, signed webhook) | ✅ (opt-in: hold rules, digest-bound single-use approvals, approve-and-remember rule suggestions, signed notify-only webhook, CLI) |
 | Signed policy bundles | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ (releases are cosign-signed, policy bundles are not documented) | ✅ (cosign keyed + keyless, Rekor inclusion) |
 | Container image trust | ❌ | ❌ | ❌ | ❌ | ❌ | Partial (pull registry and platform allowlists, image load name checks, no signature verification documented) | ✅ (cosign keyed + keyless, enforce / warn) |
 | Podman native libpod API | ❌ | ✅ | Via manual regex | ❌ | ✅ | ❌ (not documented, certified for Docker Engine 29 only) | ✅ (default-deny /libpod coverage incl. pod lifecycle) |
