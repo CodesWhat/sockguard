@@ -846,7 +846,7 @@ clients:
 - `clients.unix_peer_profiles` requires `listen.socket`.
 - `clients.header_credential_profiles` requires a listener that accepts credentials (`listen.socket` or `listen.tls`), because plaintext TCP never does.
 - `response.visible_resource_labels` and `clients.profiles[].response.visible_resource_labels` enforce read-side visibility on labeled list/events/inspect paths plus selected service/task log paths. Network names containing a slash, container checkpoint listings, and Podman's `POST /libpod/containers/{name}/checkpoint` and `/mount` (which return a container's memory dump and daemon-host rootfs path) are checked like the other container reads. Selectors use Docker label syntax (`key` or `key=value`), are ANDed together, and profile selectors are additive with the root response selectors. When `ownership.owner` is configured, a selector may not use the ownership label key: both layers write the same `label` filter upstream, that key is proxy-enforced, and Docker's Swarm control-plane lists collapse repeated keys nondeterministically. Sockguard refuses to start on that combination. On Podman's `GET /events` and `GET /libpod/events` the daemon's filter ORs repeated label values, so Sockguard sends one label value upstream (the first selector with a value, or none when every selector is key-only) and checks every selector on each event itself, which means any number of selectors, and owner isolation together with visibility selectors, are served. The one refusal is a selector on a key Podman overwrites in event attributes (`image`, `name`, `podId`, `containerExitCode`, `oomKilled`, `execID`, `exitCode`, `network`, `error`): that request gets `403` (`visibility_podman_events_unscopeable` or `visibility_libpod_events_unscopeable`) because the stream cannot verify it.
-- `response.name_patterns` and `response.image_patterns` add glob-based selector axes that operate alongside label selectors (AND semantics across all axes). Within each axis, at least one pattern must match (OR semantics). `name_patterns` is matched against `Names[0]` with the leading `/` stripped for containers, and against each `RepoTags` short name (the part after the last `/`) for images. `image_patterns` is matched against the container's image name and against each full `RepoTags` reference for images. On container inspect, `/logs`, `/top` and `/stats` the daemon reports the image ID in the top-level `Image` field, so Sockguard matches `Config.Image` (or `ImageName` on Podman libpod) instead, the same reference the list shows, and uses `Image` only when neither is present. A container with no usable image reference stays hidden. Patterns use the same glob dialect as rule path patterns (`*` = no slash, `**` = any depth). Both knobs are supported at the per-profile level via `clients.profiles[*].response.name_patterns` / `image_patterns`. Pattern filtering buffers the upstream list response in memory under an 8 MiB cap; a larger response is rejected with a `502` rather than buffered unbounded. Example — expose only traefik containers and images from a private registry to a specific client profile:
+- `response.name_patterns` and `response.image_patterns` add glob-based selector axes that operate alongside label selectors (AND semantics across all axes). Within each axis, at least one pattern must match (OR semantics). `name_patterns` is matched against `Names[0]` with the leading `/` stripped for containers, and against each `RepoTags` short name (the part after the last `/`) for images. `image_patterns` is matched against the container's image name and against each full `RepoTags` reference for images. On container inspect, `/logs`, `/top` and `/stats` the daemon reports the image ID in the top-level `Image` field, so Sockguard matches `Config.Image` (or `ImageName` on Podman libpod) instead, the same reference the list shows, and uses `Image` only when neither is present. A container with no usable image reference stays hidden. Patterns use the same glob dialect as rule path patterns (`*` = no slash, `**` = any depth). Both knobs are supported at the per-profile level via `clients.profiles[*].response.name_patterns` / `image_patterns`. Pattern filtering buffers the upstream list response in memory under the `response.max_buffered_body` cap (`8MiB` by default, up to `256MiB`); a larger response is rejected with a `502` rather than buffered unbounded. Example — expose only traefik containers and images from a private registry to a specific client profile:
 
 The resolved caller identity also scopes mediated BuildKit state. Sockguard uses the verified header credential ID first, followed by the verified mTLS client certificate, kernel-supplied Unix peer credentials, or the normalized remote host. It pairs that principal with the selected profile and BuildKit session ID to correlate `/grpc` and `/session` connections even when TCP source ports differ. Clients that share a credential, profile and BuildKit session ID share the session namespace, including clients running as different Unix peers. Session, ref, and upload identifiers have a 256-byte persistence bound, each control tunnel can admit at most 256 distinct BuildKit session IDs, and unconsumed upload grants expire after one hour.
 
@@ -2372,6 +2372,7 @@ never flagged.
 | `SOCKGUARD_LISTEN_TLS_KEY_FILE`                | `listen.tls.key_file`                 | *(unset)*                       | Path to the listener private key. Required to enable mTLS.                                                   |
 | `SOCKGUARD_LISTEN_TLS_CLIENT_CA_FILE`          | `listen.tls.client_ca_file`           | *(unset)*                       | CA bundle that verifies client certificates. Pair with selectors under `listen.tls` (`common_names`, `dns_names`, `ip_addresses`, `uri_sans`, `public_key_sha256_pins`) to narrow trust. |
 | `SOCKGUARD_LISTEN_SOCKET`                      | `listen.socket`                       | *(unset)*                       | Switches to a unix socket listener. Sockguard hardens the socket to mode `0600` and rejects broader modes.  |
+| `SOCKGUARD_LISTEN_SOCKET_MODE` | `listen.socket_mode` | `0600` | Permission mode for the unix socket. Only `0600`, or `0660` with `listen.socket_gid` set, is accepted. |
 | `SOCKGUARD_SERVER_SHUTDOWN_GRACE`              | `server.shutdown_grace`               | `"30s"`                         | How long to wait for in-flight requests to finish on `SIGTERM`/`SIGINT`, on both the main and admin listeners, before force-closing them (Go duration, e.g. `30s`). `0` closes immediately — must be a non-negative duration. Reload-immutable — restart required. |
 | `SOCKGUARD_UPSTREAM_SOCKET`                    | `upstream.socket`                     | `/var/run/docker.sock`          | Path to the real Docker daemon socket Sockguard proxies to.                                                  |
 | `SOCKGUARD_UPSTREAM_REQUEST_TIMEOUT`           | `upstream.request_timeout`            | `"60s"`                         | Total per-request deadline (Go duration, e.g. `30s`). Set `off` (or `""`) to disable — prefer `off` here since an explicitly empty env var is treated as unset and falls back to the default. Finite requests over the deadline return `504`; streaming and long-lived endpoints are exempt. Reload-mutable. |
@@ -2387,6 +2388,7 @@ never flagged.
 | ---------------------------------------------- | ------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `SOCKGUARD_LOG_LEVEL`                          | `log.level`                           | `info`                          | Operational log level: `debug`, `info`, `warn`, `error`.                                                     |
 | `SOCKGUARD_LOG_FORMAT`                         | `log.format`                          | `json`                          | Operational log format: `json` or `text`.                                                                    |
+| `SOCKGUARD_LOG_OUTPUT` | `log.output` | `stderr` | Operational log sink: `stderr`, `stdout`, or a local file path. Existing regular files must be owner-only. |
 | `SOCKGUARD_LOG_ACCESS_LOG`                     | `log.access_log`                      | `true`                          | Emit one structured access-log line per request with method, path, decision, latency, and trace fields.     |
 | `SOCKGUARD_LOG_AUDIT_ENABLED`                  | `log.audit.enabled`                   | `false`                         | Emit dedicated audit events with stable schema, separate from the operational log.                           |
 | `SOCKGUARD_LOG_AUDIT_FORMAT`                   | `log.audit.format`                    | `json`                          | Audit event format. Only `json` is accepted; any other value fails validation when `log.audit.enabled` is true.                 |
@@ -2434,6 +2436,7 @@ never flagged.
 | `SOCKGUARD_ADMIN_POLICY_VERSION_PATH`          | `admin.policy_version_path`           | `/admin/policy/version`         | Path of the read-only policy-version endpoint. Must start with `/` and not collide with other endpoint paths. |
 | `SOCKGUARD_ADMIN_POLICY_DIFF_PATH` | `admin.policy_diff_path` | `/admin/policy/diff` | Since v3.0.0: read-only comparison against the active generation, with field paths and change kinds only. |
 | `SOCKGUARD_ADMIN_MAX_REQUEST_BYTES`            | `admin.max_request_bytes`             | `524288`                        | Hard cap on candidate-YAML body size. Bodies above this return `413`.                                        |
+| `SOCKGUARD_ADMIN_MOUNT_ON` | `admin.mount_on` | *(unset)* | Name of the listener that carries in-band `/admin/*` when two or more listeners are configured. Required in that case. |
 | `SOCKGUARD_ADMIN_LISTEN_SOCKET`                | `admin.listen.socket`                 | *(unset)*                       | Serve admin endpoints on a dedicated unix socket instead of the main listener.                               |
 | `SOCKGUARD_ADMIN_LISTEN_ADDRESS`               | `admin.listen.address`                | *(unset)*                       | Serve admin endpoints on a dedicated TCP listener (mTLS via `admin.listen.tls.*`).                           |
 | `SOCKGUARD_ADMIN_LISTEN_INSECURE_ALLOW_WIDE_OPEN` | `admin.listen.insecure_allow_wide_open` | `false`                     | Acknowledge a non-loopback plaintext admin listener with no `clients.allowed_cidrs`. Without this (or a CIDR allowlist / mTLS) such a config is a validation error. Private trusted networks only. |
@@ -2755,6 +2758,7 @@ multiple entries via the env var; e.g.
 | Variable                                       | YAML field                                | Default                | Description                                                                            |
 | ---------------------------------------------- | ----------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------- |
 | `SOCKGUARD_CLIENTS_ALLOWED_CIDRS`              | `clients.allowed_cidrs`                   | *empty*                | Comma-separated CIDR allowlist applied to all client transports including `/metrics`.  |
+| `SOCKGUARD_CLIENTS_DEFAULT_PROFILE` | `clients.default_profile` | *(unset)* | Profile every client that no selector matched gets. Must name a `clients.profiles` entry. |
 | `SOCKGUARD_CLIENTS_CONTAINER_LABELS_ENABLED`   | `clients.container_labels.enabled`        | `false`                | Resolve client containers' labels via the upstream Docker socket for label-driven rules. |
 | `SOCKGUARD_CLIENTS_CONTAINER_LABELS_LABEL_PREFIX` | `clients.container_labels.label_prefix` | `com.sockguard.allow.` | Label-key prefix Sockguard considers when matching container-label rules.              |
 | `SOCKGUARD_OWNERSHIP_OWNER`                    | `ownership.owner`                         | *empty*                | Owner identifier stamped onto every audit event and used for ownership-scoped rules.   |
@@ -2799,6 +2803,34 @@ POST=0            # Read-only mode for section vars (default)
 SOCKET_PATH=/var/run/docker.sock
 LOG_LEVEL=warning
 ```
+
+Every section variable, with the path it opens. A section variable allows `GET` and `HEAD` on its path, or every method when `POST=1`. Only `PING`, `VERSION` and `EVENTS` are on by default.
+
+| Variable | Default | Path |
+| --- | --- | --- |
+| `PING` | on | `/_ping` |
+| `VERSION` | on | `/version` |
+| `EVENTS` | on | `/events` |
+| `AUTH` | off | `/auth/**` |
+| `BUILD` | off | `/build/**` |
+| `COMMIT` | off | `/commit/**` |
+| `CONFIGS` | off | `/configs/**` |
+| `CONTAINERS` | off | `/containers/**` |
+| `DISTRIBUTION` | off | `/distribution/**` |
+| `EXEC` | off | `/exec/**` and `/containers/*/exec` (the second only in Tecnativa mode) |
+| `GRPC` | off | `/grpc/**` |
+| `IMAGES` | off | `/images/**` |
+| `INFO` | off | `/info` |
+| `NETWORKS` | off | `/networks/**` |
+| `NODES` | off | `/nodes/**` |
+| `PLUGINS` | off | `/plugins/**` |
+| `SECRETS` | off | `/secrets/**` |
+| `SERVICES` | off | `/services/**` |
+| `SESSION` | off | `/session/**` |
+| `SWARM` | off | `/swarm/**` |
+| `SYSTEM` | off | `/system/**` |
+| `TASKS` | off | `/tasks/**` |
+| `VOLUMES` | off | `/volumes/**` |
 
 Compat env vars only generate rules while the effective ruleset still matches Sockguard's built-in defaults. The check is on the rules themselves, not on whether you supplied a config file, so an explicit `rules:` block that happens to be byte-identical to the default still activates it; a `rules:` block that differs from the default wins outright and no compat rules are generated.
 
