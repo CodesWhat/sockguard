@@ -244,12 +244,13 @@ func (g *resourceLimitGuard) policyForRequest(w http.ResponseWriter, r *http.Req
 // one exception — Docker uses a pointer there specifically so 0/-1 CAN be an
 // explicit clear — so it stays a pointer here too.
 type containerUpdateResourcePatch struct {
-	Memory    int64  `json:"Memory"`
-	NanoCpus  int64  `json:"NanoCpus"`
-	CpuQuota  int64  `json:"CpuQuota"`
-	CpuPeriod int64  `json:"CpuPeriod"`
-	CpuShares int64  `json:"CpuShares"`
-	PidsLimit *int64 `json:"PidsLimit"`
+	Memory     int64  `json:"Memory"`
+	MemorySwap int64  `json:"MemorySwap"`
+	NanoCpus   int64  `json:"NanoCpus"`
+	CpuQuota   int64  `json:"CpuQuota"`
+	CpuPeriod  int64  `json:"CpuPeriod"`
+	CpuShares  int64  `json:"CpuShares"`
+	PidsLimit  *int64 `json:"PidsLimit"`
 }
 
 // libpodContainerUpdateResourcePatch mirrors the flattened, lowercase OCI
@@ -259,6 +260,7 @@ type containerUpdateResourcePatch struct {
 type libpodContainerUpdateResourcePatch struct {
 	Memory *struct {
 		Limit *int64 `json:"limit"`
+		Swap  *int64 `json:"swap"`
 	} `json:"memory"`
 	CPU *struct {
 		Shares *uint64 `json:"shares"`
@@ -393,12 +395,13 @@ func (g *resourceLimitGuard) guardContainerUpdate(w http.ResponseWriter, r *http
 	}
 
 	effective := containerCreateHostConfig{
-		Memory:    current.Memory,
-		NanoCpus:  current.NanoCpus,
-		CpuQuota:  current.CpuQuota,
-		CpuPeriod: current.CpuPeriod,
-		CpuShares: current.CpuShares,
-		PidsLimit: current.PidsLimit,
+		Memory:     current.Memory,
+		MemorySwap: current.MemorySwap,
+		NanoCpus:   current.NanoCpus,
+		CpuQuota:   current.CpuQuota,
+		CpuPeriod:  current.CpuPeriod,
+		CpuShares:  current.CpuShares,
+		PidsLimit:  current.PidsLimit,
 	}
 	if libpod {
 		overlayLibpodContainerUpdateResources(&effective, libpodPatch)
@@ -410,6 +413,9 @@ func (g *resourceLimitGuard) guardContainerUpdate(w http.ResponseWriter, r *http
 		// including 0/-1, which ARE explicit clears there.
 		if patch.Memory != 0 {
 			effective.Memory = patch.Memory
+		}
+		if patch.MemorySwap != 0 {
+			effective.MemorySwap = patch.MemorySwap
 		}
 		if patch.NanoCpus != 0 {
 			effective.NanoCpus = patch.NanoCpus
@@ -428,7 +434,7 @@ func (g *resourceLimitGuard) guardContainerUpdate(w http.ResponseWriter, r *http
 		}
 	}
 
-	reason, violation := resourceLimitDenyReason(effective, cu.RequireMemoryLimit, cu.RequireCPULimit, cu.RequireCPULimitHard, cu.RequirePidsLimit, "container update")
+	reason, violation := resourceLimitDenyReason(effective, cu.RequireMemoryLimit, cu.RequireMemorySwapLimit, cu.RequireCPULimit, cu.RequireCPULimitHard, cu.RequirePidsLimit, "container update")
 	if reason != "" {
 		rp.Violation = violation
 		g.respondPolicyDenied(w, r, next, reason, policy.DenyResponseVerbosity, rp)
@@ -469,6 +475,9 @@ func overlayLibpodContainerUpdateResources(effective *containerCreateHostConfig,
 	if patch.Memory != nil && patch.Memory.Limit != nil {
 		effective.Memory = *patch.Memory.Limit
 	}
+	if patch.Memory != nil && patch.Memory.Swap != nil {
+		effective.MemorySwap = *patch.Memory.Swap
+	}
 	if patch.CPU != nil {
 		if patch.CPU.Shares != nil {
 			effective.CpuShares = boundedUint64AsInt64(*patch.CPU.Shares)
@@ -500,6 +509,20 @@ func overlayLibpodUnifiedResources(effective *containerCreateHostConfig, unified
 	if value, ok := unified["memory.max"]; ok {
 		effective.Memory = parseCgroupLimit(value)
 	}
+	if value, ok := unified["memory.swap.max"]; ok {
+		// memory.swap.max bounds swap alone: 0 disables swap, "max" removes
+		// the bound, and a negative or unparsable value is read as unlimited.
+		// Podman can also hold a persisted unified memory.swap.max override
+		// that inspect doesn't report, so an update that sets only a typed
+		// swap value can pass here while Podman reapplies "max". Sockguard
+		// can't see that state; the docs tell operators to enable
+		// require_memory_swap_limit before containers are created.
+		if limit, ok := parseCgroupSwapMax(value); ok {
+			effective.MemorySwap = effective.Memory + limit
+		} else {
+			effective.MemorySwap = -1
+		}
+	}
 	if value, ok := unified["pids.max"]; ok {
 		limit := parseCgroupLimit(value)
 		if limit == 0 {
@@ -528,6 +551,17 @@ func parseCgroupLimit(value string) int64 {
 	return n
 }
 
+// parseCgroupSwapMax reads a memory.swap.max value. Unlike parseCgroupLimit it
+// keeps 0 (swap disabled, which is bounded) apart from "max", negative and
+// unparsable values, which report ok=false.
+func parseCgroupSwapMax(value string) (int64, bool) {
+	n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
+}
+
 func boundedUint64AsInt64(value uint64) int64 {
 	if value > 1<<63-1 {
 		return 1<<63 - 1
@@ -539,6 +573,9 @@ func containerUpdateRequirementsList(cu ContainerUpdateOptions) string {
 	var parts []string
 	if cu.RequireMemoryLimit {
 		parts = append(parts, "memory")
+	}
+	if cu.RequireMemorySwapLimit {
+		parts = append(parts, "memory_swap")
 	}
 	if cu.RequireCPULimit {
 		parts = append(parts, "cpu")
@@ -559,13 +596,14 @@ type ContainerUpdateInspectResult struct {
 	// to. The guard forwards the update to this ID, so the limits it judged are
 	// those of the container that receives the write. Empty when the daemon
 	// sent none, which the guard treats as an unusable lookup.
-	ID        string
-	Memory    int64
-	NanoCpus  int64
-	CpuQuota  int64
-	CpuPeriod int64
-	CpuShares int64
-	PidsLimit *int64
+	ID         string
+	Memory     int64
+	MemorySwap int64
+	NanoCpus   int64
+	CpuQuota   int64
+	CpuPeriod  int64
+	CpuShares  int64
+	PidsLimit  *int64
 }
 
 // ContainerUpdateInspectFunc looks up a container's current resource state by
@@ -609,25 +647,27 @@ func NewDockerContainerUpdateInspectorWithRoundTripper(rt http.RoundTripper) Con
 		var decoded struct {
 			ID         string `json:"Id"`
 			HostConfig struct {
-				Memory    int64  `json:"Memory"`
-				NanoCpus  int64  `json:"NanoCpus"`
-				CpuQuota  int64  `json:"CpuQuota"`
-				CpuPeriod int64  `json:"CpuPeriod"`
-				CpuShares int64  `json:"CpuShares"`
-				PidsLimit *int64 `json:"PidsLimit"`
+				Memory     int64  `json:"Memory"`
+				MemorySwap int64  `json:"MemorySwap"`
+				NanoCpus   int64  `json:"NanoCpus"`
+				CpuQuota   int64  `json:"CpuQuota"`
+				CpuPeriod  int64  `json:"CpuPeriod"`
+				CpuShares  int64  `json:"CpuShares"`
+				PidsLimit  *int64 `json:"PidsLimit"`
 			} `json:"HostConfig"`
 		}
 		if err := json.Unmarshal(body, &decoded); err != nil {
 			return ContainerUpdateInspectResult{}, false, err
 		}
 		return ContainerUpdateInspectResult{
-			ID:        decoded.ID,
-			Memory:    decoded.HostConfig.Memory,
-			NanoCpus:  decoded.HostConfig.NanoCpus,
-			CpuQuota:  decoded.HostConfig.CpuQuota,
-			CpuPeriod: decoded.HostConfig.CpuPeriod,
-			CpuShares: decoded.HostConfig.CpuShares,
-			PidsLimit: decoded.HostConfig.PidsLimit,
+			ID:         decoded.ID,
+			Memory:     decoded.HostConfig.Memory,
+			MemorySwap: decoded.HostConfig.MemorySwap,
+			NanoCpus:   decoded.HostConfig.NanoCpus,
+			CpuQuota:   decoded.HostConfig.CpuQuota,
+			CpuPeriod:  decoded.HostConfig.CpuPeriod,
+			CpuShares:  decoded.HostConfig.CpuShares,
+			PidsLimit:  decoded.HostConfig.PidsLimit,
 		}, true, nil
 	}
 }

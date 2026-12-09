@@ -9,7 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `require_memory_swap_limit` to `container_create`, `libpod_container_create` and `container_update`. With `require_memory_limit` also on, a request that sets `MemorySwap` to `-1` (unlimited swap, so `Memory: 512m` no longer bounds anything) is denied on container create and update and on native Podman create and update. The update guard also denies an update to a container whose current `MemorySwap` is `-1`. `0` stays allowed, since the daemon turns it into twice `Memory` on create and treats it as unchanged on update. It defaults to `false`, and config validation rejects it without `require_memory_limit`.
 - Denial responses now carry a `reason_code` field with the same code the access and audit logs record for the request, so a client can match a refusal to its log line. It is on policy denials, body-inspection refusals, rate and concurrency limits, client ACL denials, approval-hold refusals, and the ownership and visibility guards. The existing fields and status codes are unchanged. `deny_response_verbosity: minimal` leaves it out of policy denial bodies. Client header credential refusals stay uniform and carry no code.
+
+### Fixed
+
+- The approvals webhook payload now replaces invalid UTF-8 in the request path before cutting it to 512 bytes, so a path with stray bytes can no longer grow past the bound once JSON encoding turns each byte into U+FFFD
 
 ## [3.4.0] - 2026-12-08
 

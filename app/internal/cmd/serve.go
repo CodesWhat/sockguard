@@ -2303,7 +2303,7 @@ func resourceLimitRequireWithoutGate(cu config.ContainerUpdateRequestBodyConfig)
 	if cu.AllowResourceUpdates {
 		return false
 	}
-	return cu.RequireMemoryLimit || cu.RequireCPULimit || cu.RequireCPULimitHard || cu.RequirePidsLimit
+	return cu.RequireMemoryLimit || cu.RequireMemorySwapLimit || cu.RequireCPULimit || cu.RequireCPULimitHard || cu.RequirePidsLimit
 }
 
 func serveClientACLOptions(cfg *config.Config) clientacl.Options {
