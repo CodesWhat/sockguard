@@ -285,5 +285,5 @@ func acquireCreateLocks(w http.ResponseWriter, r *http.Request, opts Options, re
 
 func writeLockRefusal(w http.ResponseWriter, r *http.Request, code, message string) {
 	logging.SetDeniedWithCode(w, r, code, message, nil)
-	_ = httpjson.Write(w, http.StatusServiceUnavailable, httpjson.ErrorResponse{Message: message})
+	_ = httpjson.Write(w, http.StatusServiceUnavailable, httpjson.ErrorResponse{Message: message, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 }

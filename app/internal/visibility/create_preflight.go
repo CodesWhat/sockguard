@@ -84,7 +84,7 @@ func handleVisibilityCreatePreflight(logger *slog.Logger, next http.Handler, w h
 		case errors.Is(err, os.ErrDeadlineExceeded):
 			const message = "request body read timed out"
 			logging.SetDeniedWithCode(w, r, reasonCodeVisibilityCreateBodyTimeout, message, nil)
-			_ = httpjson.Write(w, http.StatusRequestTimeout, httpjson.ErrorResponse{Message: message})
+			_ = httpjson.Write(w, http.StatusRequestTimeout, httpjson.ErrorResponse{Message: message, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 			return
 		case errors.Is(err, errCreateBodyTooLarge):
 			// The daemon reads all of an oversized body and this check cannot,
@@ -98,7 +98,7 @@ func handleVisibilityCreatePreflight(logger *slog.Logger, next http.Handler, w h
 		}
 		logger.ErrorContext(r.Context(), "visibility create preflight failed", "error", logging.SafeString(err.Error()), "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityCreateBody, "visibility policy could not read create body", nil)
-		_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: "visibility policy could not read create body"})
+		_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: "visibility policy could not read create body", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return
 	}
 	for _, name := range names {
@@ -106,7 +106,7 @@ func handleVisibilityCreatePreflight(logger *slog.Logger, next http.Handler, w h
 		if err != nil {
 			logger.ErrorContext(r.Context(), "visibility policy lookup failed", "error", logging.SafeString(err.Error()), "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 			logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPolicyLookupFailed, "visibility policy lookup failed", nil)
-			_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "visibility policy lookup failed"})
+			_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "visibility policy lookup failed", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 			return
 		}
 		if !found || visible {
@@ -121,7 +121,7 @@ func handleVisibilityCreatePreflight(logger *slog.Logger, next http.Handler, w h
 			continue
 		}
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPolicyHidResource, reason, nil)
-		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
+		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return
 	}
 	next.ServeHTTP(w, r)

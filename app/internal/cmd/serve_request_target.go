@@ -68,7 +68,7 @@ func withRequestTargetGuard() func(http.Handler) http.Handler {
 				logging.SetDeniedWithCode(w, r, reasonCodeRequestTargetNotRooted,
 					requestTargetNotRootedDenyMessage, filter.NormalizePath)
 				_ = httpjson.Write(w, http.StatusBadRequest,
-					httpjson.ErrorResponse{Message: requestTargetNotRootedDenyMessage})
+					httpjson.ErrorResponse{Message: requestTargetNotRootedDenyMessage, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 				return
 			}
 

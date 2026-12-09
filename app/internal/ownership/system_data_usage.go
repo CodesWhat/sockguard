@@ -116,7 +116,7 @@ func serveOwnershipAllowed(logger *slog.Logger, next http.Handler, w http.Respon
 // so an endpoint added to that table cannot land here without one.
 func denyUnscopeableLibpodRead(w http.ResponseWriter, r *http.Request, read filter.LibpodUnscopeableRead) {
 	logging.SetDeniedWithCode(w, r, "owner_libpod_"+read.ReasonCodeStem+"_unscopeable", read.Reason, nil)
-	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: read.Reason})
+	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: read.Reason, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 }
 
 // denyUnscopeableLibpodWrite refuses one of filter.LibpodUnscopeableWrites()
@@ -130,7 +130,7 @@ func denyUnscopeableLibpodRead(w http.ResponseWriter, r *http.Request, read filt
 // destroyed. Neither is a verdict warn mode can usefully stage.
 func denyUnscopeableLibpodWrite(w http.ResponseWriter, r *http.Request, write filter.LibpodUnscopeableWrite) {
 	logging.SetDeniedWithCode(w, r, "owner_libpod_"+write.ReasonCodeStem+"_unscopeable", write.Reason, nil)
-	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: write.Reason})
+	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: write.Reason, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 }
 
 // denyLibpodSystemDataUsage refuses GET /libpod/system/df with a 403 and never
@@ -147,7 +147,7 @@ func denyUnscopeableLibpodWrite(w http.ResponseWriter, r *http.Request, write fi
 func denyLibpodSystemDataUsage(w http.ResponseWriter, r *http.Request) {
 	reason := responsefilter.LibpodSystemDataUsageDenyReason
 	logging.SetDeniedWithCode(w, r, reasonCodeOwnerLibpodDataUsageUnscoped, reason, nil)
-	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: reason})
+	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: reason, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 }
 
 // forwardHeadWithoutUpstreamRepresentation forwards HEAD /system/df with the
@@ -182,7 +182,7 @@ func forwardHeadWithoutUpstreamRepresentation(logger *slog.Logger, next http.Han
 			"method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 		logging.SetDeniedWithCode(w, r, reasonCodeOwnerNotModified, ownerNotModifiedRefusalMessage, nil)
 		responsefilter.ClearUpstreamRepresentationHeaders(w.Header())
-		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: ownerNotModifiedRefusalMessage})
+		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: ownerNotModifiedRefusalMessage, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return
 	}
 	// Anything buffered is dropped rather than relayed. A daemon sends no body
@@ -214,7 +214,7 @@ func serveRewrittenResponse(logger *slog.Logger, next http.Handler, w http.Respo
 			"limit_bytes", filter.ResponseBodyLimit(), "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 		logging.SetDeniedWithCode(w, r, reasonCodeOwnerResponseTooLarge, filter.ResponseTooLargeMessage(), nil)
 		responsefilter.ClearUpstreamRepresentationHeaders(w.Header())
-		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: filter.ResponseTooLargeMessage()})
+		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: filter.ResponseTooLargeMessage(), ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return
 	}
 
@@ -244,7 +244,7 @@ func serveRewrittenResponse(logger *slog.Logger, next http.Handler, w http.Respo
 			}
 			logging.SetDeniedWithCode(w, r, reasonCode, message, nil)
 			responsefilter.ClearUpstreamRepresentationHeaders(w.Header())
-			_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: message})
+			_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: message, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		}
 	}
 }

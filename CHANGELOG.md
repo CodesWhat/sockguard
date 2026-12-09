@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Denial responses now carry a `reason_code` field with the same code the access and audit logs record for the request, so a client can match a refusal to its log line. It is on policy denials, body-inspection refusals, rate and concurrency limits, client ACL denials, approval-hold refusals, and the ownership and visibility guards. The existing fields and status codes are unchanged. Client header credential refusals stay uniform and carry no code.
+
 ## [3.4.0] - 2026-12-08
 
 ### Added

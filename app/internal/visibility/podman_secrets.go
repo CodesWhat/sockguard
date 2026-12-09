@@ -26,5 +26,5 @@ import (
 func denyPodmanCompatSecretList(w http.ResponseWriter, r *http.Request) {
 	reason := filter.PodmanCompatSecretListDenyReason
 	logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPodmanSecretList, reason, nil)
-	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: reason})
+	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: reason, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 }

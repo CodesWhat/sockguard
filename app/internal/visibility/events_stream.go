@@ -326,7 +326,7 @@ func (e *eventFilterWriter) end(status int, reasonCode, message string) {
 	logging.SetDeniedWithCode(e.w, e.r, reasonCode, message, nil)
 	if status != 0 {
 		clearUpstreamRepresentationHeaders(e.Header())
-		_ = httpjson.Write(e.w, status, httpjson.ErrorResponse{Message: message})
+		_ = httpjson.Write(e.w, status, httpjson.ErrorResponse{Message: message, ReasonCode: logging.ReasonCodeForRequest(e.w, e.r)})
 		_ = e.flushLocked()
 	}
 }

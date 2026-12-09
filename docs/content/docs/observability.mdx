@@ -162,6 +162,30 @@ is exported as `reason_code="unknown"`. New codes are added as new guards land
 and follow the same naming scheme, so alert on prefixes rather than pinning the
 full set.
 
+Denial responses carry the same code. Every JSON body Sockguard writes for a
+refusal has a `reason_code` field holding the exact string the access and audit
+logs record as `reason_code` for that request, so a client can match a refusal
+to its log line. `message` stays first and unchanged, which is the field Docker
+clients read, and the field is left out when a request has no code. Policy
+denials, body-inspection refusals (including the 413 and 400 paths), rate and
+concurrency limits, client ACL denials, approval-hold refusals, and the ownership
+and visibility guards all include it. `deny_response_verbosity: minimal` still
+includes `reason_code`, because it names the guard that refused the request and
+nothing from the request itself. Client header credential refusals are the
+exception: their body is the same for every failure cause on purpose, so it
+carries no code and the specific `client_credential_*` code appears only in the
+logs.
+
+```json
+{
+  "message": "request denied by sockguard policy",
+  "method": "DELETE",
+  "path": "/containers/abc",
+  "reason": "no deletes",
+  "reason_code": "matched_deny_rule"
+}
+```
+
 If the ownership guard or the visibility create check times out reading the request body, the client receives HTTP 408. The reason code identifies the reader: `owner_request_body_timeout` or `visibility_create_body_timeout`.
 
 At tunnel dispatch, `buildkit_tunnel_unmediated` is an HTTP 403 for `POST /session` or `POST /grpc` when the effective profile has no BuildKit mediation and the global opaque-tunnel acknowledgment is off.

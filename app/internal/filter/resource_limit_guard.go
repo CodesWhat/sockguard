@@ -1095,7 +1095,7 @@ func (g *resourceLimitGuard) respondPolicyDenied(w http.ResponseWriter, r *http.
 		meta.ResourcePolicy = rp
 	}
 	logging.SetDeniedWithCode(w, r, reasonCodeResourceLimitPolicyDenied, reason, nil)
-	if err := httpjson.Write(w, http.StatusForbidden, denyResponse(r, reason, verbosity)); err != nil {
+	if err := httpjson.Write(w, http.StatusForbidden, denyResponse(r, reasonCodeResourceLimitPolicyDenied, reason, verbosity)); err != nil {
 		logRequestError(g.logger, r, slog.LevelError, "failed to encode resource-limit denial response", err)
 	}
 }
@@ -1136,7 +1136,7 @@ func (g *resourceLimitGuard) respondHardDeny(w http.ResponseWriter, r *http.Requ
 		meta.ResourcePolicy = rp
 	}
 	logging.SetDeniedWithCode(w, r, reasonCode, reason, nil)
-	if err := httpjson.Write(w, status, denyResponse(r, reason, verbosity)); err != nil {
+	if err := httpjson.Write(w, status, denyResponse(r, reasonCode, reason, verbosity)); err != nil {
 		logRequestError(g.logger, r, slog.LevelError, "failed to encode resource-limit denial response", err)
 	}
 }

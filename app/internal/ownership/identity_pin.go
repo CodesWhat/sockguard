@@ -89,5 +89,5 @@ func pinOwnedContainer(logger *slog.Logger, w http.ResponseWriter, r *http.Reque
 func denyIdentityUnavailable(logger *slog.Logger, w http.ResponseWriter, r *http.Request) {
 	logger.ErrorContext(r.Context(), "owner policy identity pin failed", "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 	logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyLookupFailed, identityUnavailableMessage, nil)
-	_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: identityUnavailableMessage})
+	_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: identityUnavailableMessage, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 }
