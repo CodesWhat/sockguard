@@ -63,8 +63,8 @@ users|Scope Isolation|YorvoGate documents per-scope in-flight request, connectio
       owned objects, machine-readable refusal codes, MemorySwap checks, per-scope in-flight limits
       and an admin metrics endpoint. Sockguard v3.4.0 also has operator approvals, with explicitly
       configured hold rules and single-use approvals on a dedicated Unix or mutual TLS admin
-      listener, a signed notify-only webhook and header-credential client identity. It adds
-      approve-and-remember rule suggestions, Podman and Swarm coverage. This comparison uses the
+      listener, a signed notify-only webhook and header-credential client identity, plus
+      approve-and-remember rule suggestions and Podman and Swarm coverage. This comparison uses the
       projects&apos; documentation.{" "}
       <a href="https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.0">
         YorvoGate v0.5.0 release notes
