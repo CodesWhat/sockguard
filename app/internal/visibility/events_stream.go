@@ -277,6 +277,11 @@ func newEventFilterWriter(logger *slog.Logger, w http.ResponseWriter, r *http.Re
 
 func (e *eventFilterWriter) Header() http.Header { return e.w.Header() }
 
+// RequestMeta keeps the access-log metadata reachable without exposing Unwrap.
+func (e *eventFilterWriter) RequestMeta() *logging.RequestMeta {
+	return logging.MetaFromResponseWriter(e.w)
+}
+
 func (e *eventFilterWriter) WriteHeader(code int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

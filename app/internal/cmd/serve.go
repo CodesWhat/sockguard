@@ -1370,6 +1370,7 @@ func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *sl
 	mediator := buildkitproxy.NewMediator(res, logger)
 	//nolint:staticcheck // SA1019: this is the deprecated acknowledgment's own enforcement point
 	opaqueTunnelsAcknowledged := cfg.InsecureAcceptOpaqueBuildkitTunnels
+	minimalDenyBody := filter.ParseDenyResponseVerbosity(cfg.Response.DenyVerbosity) == filter.DenyResponseVerbosityMinimal
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1389,7 +1390,11 @@ func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *sl
 			if !policy.Configured() {
 				if !opaqueTunnelsAcknowledged {
 					logging.SetDeniedWithCode(w, r, reasonCodeBuildkitTunnelUnmediated, buildkitTunnelUnmediatedReason, filter.NormalizePath)
-					_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: "request denied by sockguard policy", ReasonCode: logging.ReasonCodeForRequest(w, r)})
+					body := httpjson.ErrorResponse{Message: "request denied by sockguard policy"}
+					if !minimalDenyBody {
+						body.ReasonCode = logging.ReasonCodeForRequest(w, r)
+					}
+					_ = httpjson.Write(w, http.StatusForbidden, body)
 					return
 				}
 				next.ServeHTTP(w, r)

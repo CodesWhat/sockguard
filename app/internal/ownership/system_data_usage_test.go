@@ -495,6 +495,41 @@ func TestSystemDataUsageOwnershipAndVisibilityCompose(t *testing.T) {
 	}
 }
 
+// TestSystemDataUsageOwnerFilterFailureKeepsReasonCodeUnderVisibility stacks
+// access log -> visibility -> ownership. The owner filter runs behind
+// visibility's buffering writer there, so the access-log metadata has to stay
+// reachable through that wrapper or the refusal loses its code in both the log
+// line and the body.
+func TestSystemDataUsageOwnerFilterFailureKeepsReasonCodeUnderVisibility(t *testing.T) {
+	t.Parallel()
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+
+	inner := middlewareWithDeps(testLogger(), Options{Owner: "team-a"},
+		fakeInspector{}.inspectResource, fakeInspector{}.inspectExec)(systemDFUpstreamHandler(`{"ContainerUsage":`))
+	handler := logging.AccessLogMiddleware(logger)(
+		visibility.Middleware("", testLogger(), visibility.Options{
+			VisibleResourceLabels: []string{"tier=prod"},
+		})(inner))
+
+	rec := getSystemDFForTest(t, handler)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502; body: %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		ReasonCode string `json:"reason_code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+	}
+	if body.ReasonCode != reasonCodeOwnerResponseFilterFail {
+		t.Fatalf("body reason_code = %q, want %q", body.ReasonCode, reasonCodeOwnerResponseFilterFail)
+	}
+	if !strings.Contains(logBuf.String(), `"reason_code":"`+reasonCodeOwnerResponseFilterFail+`"`) {
+		t.Fatalf("access log missing reason_code %q: %s", reasonCodeOwnerResponseFilterFail, logBuf.String())
+	}
+}
+
 // libpodSystemDFUpstream is a GET /libpod/system/df body in Podman's own
 // report shape (entities.SystemDfReport at v5.8.1), holding one image,
 // container and volume for each of two owners.

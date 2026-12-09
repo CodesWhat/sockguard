@@ -278,6 +278,11 @@ func newOwnerFilterWriter(w http.ResponseWriter) *ownerFilterWriter {
 func (o *ownerFilterWriter) Header() http.Header  { return o.underlying.Header() }
 func (o *ownerFilterWriter) WriteHeader(code int) { o.statusCode = code }
 
+// RequestMeta keeps the access-log metadata reachable through this wrapper.
+func (o *ownerFilterWriter) RequestMeta() *logging.RequestMeta {
+	return logging.MetaFromResponseWriter(o.underlying)
+}
+
 // Write buffers the upstream body until it reaches filter.MaxResponseBodyBytes.
 // Past that cap it discards further bytes but still reports them as written, so
 // httputil.ReverseProxy completes its copy normally — returning an error here

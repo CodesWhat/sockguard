@@ -180,7 +180,11 @@ the cause the body is built to hide. The logs keep the code in each case:
   `visibility_policy_hid_resource` or `visibility_resource_not_found`.
 - Client header credential failures. Their body is the same for every failure
   cause, and the specific `client_credential_*` code appears only in the logs.
-- Policy denials under `deny_response_verbosity: minimal`.
+- Policy denials under `deny_response_verbosity: minimal`. That covers the
+  rule and request-body denials the filter returns and the BuildKit tunnel
+  refusal. The ownership, visibility, client ACL, rate limit and approval-hold
+  refusals still carry their code under `minimal`, because their bodies don't
+  echo the request.
 
 ```json
 {

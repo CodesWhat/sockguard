@@ -851,7 +851,12 @@ func (p *patternFilterWriter) release() {
 	p.body = nil
 }
 
-func (p *patternFilterWriter) Header() http.Header  { return p.header }
+func (p *patternFilterWriter) Header() http.Header { return p.header }
+
+// RequestMeta keeps the access-log metadata reachable through this wrapper.
+func (p *patternFilterWriter) RequestMeta() *logging.RequestMeta {
+	return logging.MetaFromResponseWriter(p.underlying)
+}
 func (p *patternFilterWriter) WriteHeader(code int) { p.statusCode = code }
 
 // Write buffers the upstream body until it reaches filter.MaxResponseBodyBytes.
