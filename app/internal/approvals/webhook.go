@@ -50,6 +50,8 @@ const (
 	webhookMaxResponse = 4 << 10
 	// webhookMaxPath bounds the request path in the payload. The path comes
 	// from the client, so it is cut rather than trusted to be short.
+	// Invalid UTF-8 is replaced before the cut: JSON encoding would otherwise
+	// turn each stray byte into a three byte U+FFFD after it.
 	webhookMaxPath = 512
 
 	// WebhookSignatureHeader carries "sha256=" and the lowercase hex HMAC-SHA256
@@ -345,7 +347,7 @@ func (w *Webhook) post(e Entry) error {
 			Listener:  e.Info.Listener,
 			Principal: e.Info.Principal,
 			Method:    e.Info.Method,
-			Path:      truncateUTF8(e.Info.Path, webhookMaxPath),
+			Path:      truncateUTF8(strings.ToValidUTF8(e.Info.Path, "\uFFFD"), webhookMaxPath),
 			Rule:      e.Info.Rule,
 			RiskFlags: append([]string{}, e.Info.Flags...),
 			Created:   e.Created,
