@@ -89,7 +89,7 @@ func pinVisibleRead(logger *slog.Logger, w http.ResponseWriter, r *http.Request,
 	}
 	if !found {
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityResourceMissing, "visibility policy could not resolve resource", nil)
-		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
+		_ = writeResourceNotFound(w)
 		return false
 	}
 	if id == target.identifier {
@@ -99,7 +99,7 @@ func pinVisibleRead(logger *slog.Logger, w http.ResponseWriter, r *http.Request,
 	if !ok || !dockerresource.ValidID(id) {
 		logger.ErrorContext(r.Context(), "visibility identity pin failed", "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityIdentityUnknown, identityUnavailableMessage, nil)
-		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: identityUnavailableMessage})
+		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: identityUnavailableMessage, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return false
 	}
 	r.URL.Path = pinned

@@ -29,7 +29,7 @@ func refuseInvalidFilterKeys(w http.ResponseWriter, r *http.Request) bool {
 	}
 	if err := dockerfilters.CheckKeys(filters); err != nil {
 		logging.SetDeniedWithCode(w, r, reasonCodeOwnerFilterKeyInvalid, err.Error(), nil)
-		_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error()})
+		_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error(), ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return true
 	}
 	return false

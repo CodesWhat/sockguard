@@ -95,5 +95,5 @@ func allowedProfileContains(allowed []string, profile string) bool {
 
 func denyListenerAdmission(w http.ResponseWriter, r *http.Request, status int, reasonCode, reason string) {
 	logging.SetDeniedWithCode(w, r, reasonCode, reason, filter.NormalizePath)
-	_ = httpjson.Write(w, status, httpjson.ErrorResponse{Message: reason})
+	_ = httpjson.Write(w, status, httpjson.ErrorResponse{Message: reason, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 }

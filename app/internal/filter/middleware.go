@@ -30,6 +30,10 @@ type DenialResponse struct {
 	Method  string `json:"method,omitempty"`
 	Path    string `json:"path,omitempty"`
 	Reason  string `json:"reason,omitempty"`
+	// ReasonCode is the stable machine-readable code the access and audit logs
+	// record for the same request. Minimal verbosity omits it, since a code
+	// names the guard that refused the request.
+	ReasonCode string `json:"reason_code,omitempty"`
 }
 
 // DenyResponseVerbosity controls how much detail filter denial responses include.
@@ -382,7 +386,7 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 					next.ServeHTTP(w, r)
 					return
 				}
-				if err := httpjson.Write(w, denyStatus, denyResponse(r, reason, activePolicy.denyResponseVerbosity)); err != nil {
+				if err := httpjson.Write(w, denyStatus, denyResponse(r, reasonCode, reason, activePolicy.denyResponseVerbosity)); err != nil {
 					logRequestError(logger, r, slog.LevelError, "failed to encode denial response", err)
 				}
 				return
@@ -976,7 +980,7 @@ func denyWithReasonCode(w http.ResponseWriter, r *http.Request, logger *slog.Log
 			meta.NormPath = NormalizePath(r.URL.Path)
 		}
 	}
-	if err := httpjson.Write(w, http.StatusForbidden, denyResponse(r, reason, verbosity)); err != nil {
+	if err := httpjson.Write(w, http.StatusForbidden, denyResponse(r, reasonCode, reason, verbosity)); err != nil {
 		logRequestError(logger, r, slog.LevelError, "failed to encode denial response", err)
 	}
 }
@@ -1002,7 +1006,7 @@ func requestRejectionReasonCode(status int) string {
 	return reasonCodeRequestBodyPolicyDenied
 }
 
-func denyResponse(r *http.Request, reason string, verbosity DenyResponseVerbosity) DenialResponse {
+func denyResponse(r *http.Request, reasonCode, reason string, verbosity DenyResponseVerbosity) DenialResponse {
 	resp := DenialResponse{
 		Message: "request denied by sockguard policy",
 	}
@@ -1010,6 +1014,7 @@ func denyResponse(r *http.Request, reason string, verbosity DenyResponseVerbosit
 		return resp
 	}
 
+	resp.ReasonCode = reasonCode
 	resp.Method = r.Method
 	resp.Path = redactDeniedPath(r.URL.Path)
 	resp.Reason = reason

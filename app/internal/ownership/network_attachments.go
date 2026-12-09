@@ -96,7 +96,7 @@ func serveNetworkReadOwned(logger *slog.Logger, next http.Handler, w http.Respon
 	fail := func(reasonCode, message string) {
 		logging.SetDeniedWithCode(w, r, reasonCode, message, nil)
 		responsefilter.ClearUpstreamRepresentationHeaders(w.Header())
-		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: message})
+		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: message, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 	}
 	if interceptingW.overflow {
 		logger.ErrorContext(r.Context(), "owner response filter: upstream response exceeds size limit",

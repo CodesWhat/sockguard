@@ -106,7 +106,7 @@ func serveCreateResponseOwned(logger *slog.Logger, next http.Handler, w http.Res
 			"limit_bytes", filter.ResponseBodyLimit(), "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 		logging.SetDeniedWithCode(w, r, reasonCodeOwnerResponseTooLarge, filter.ResponseTooLargeMessage(), nil)
 		responsefilter.ClearUpstreamRepresentationHeaders(w.Header())
-		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: filter.ResponseTooLargeMessage()})
+		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: filter.ResponseTooLargeMessage(), ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return
 	}
 
@@ -117,7 +117,7 @@ func serveCreateResponseOwned(logger *slog.Logger, next http.Handler, w http.Res
 			logger.ErrorContext(r.Context(), "owner "+kind+" create check failed", "error", logging.SafeString(err.Error()))
 			logging.SetDeniedWithCode(w, r, reasonCodeOwnerResponseFilterFail, "owner response filter failed", nil)
 			responsefilter.ClearUpstreamRepresentationHeaders(w.Header())
-			_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "owner response filter failed"})
+			_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "owner response filter failed", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 			return
 		}
 		if !ok {
@@ -126,7 +126,7 @@ func serveCreateResponseOwned(logger *slog.Logger, next http.Handler, w http.Res
 			} else {
 				logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyDeniedAccess, reason, nil)
 				responsefilter.ClearUpstreamRepresentationHeaders(w.Header())
-				_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: reason})
+				_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: reason, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 				return
 			}
 		}

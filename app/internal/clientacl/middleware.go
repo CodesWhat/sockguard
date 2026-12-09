@@ -313,7 +313,7 @@ func middlewareWithImageInspector(logger *slog.Logger, opts Options, resolveClie
 		return func(http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				logging.SetDeniedWithCode(w, r, reasonCodeClientACLMisconfigured, "client ACL misconfigured", filter.NormalizePath)
-				_ = httpjson.Write(w, http.StatusInternalServerError, httpjson.ErrorResponse{Message: "client ACL misconfigured"})
+				_ = httpjson.Write(w, http.StatusInternalServerError, httpjson.ErrorResponse{Message: "client ACL misconfigured", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 			})
 		}
 	}
@@ -368,7 +368,7 @@ func enforceAllowedCIDRs(compiled compiledOptions, clientIP netip.Addr, ipOK boo
 	}
 	if !ipOK || !ipAllowed(clientIP, compiled.allowedCIDRs) {
 		logging.SetDeniedWithCode(w, r, reasonCodeClientIPNotAllowed, "client IP not allowed", filter.NormalizePath)
-		_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: "client IP not allowed"})
+		_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: "client IP not allowed", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return false
 	}
 	return true
@@ -393,7 +393,7 @@ func applyProfileSelection(compiled compiledOptions, logger *slog.Logger, w http
 	if err != nil {
 		logger.ErrorContext(r.Context(), "client identity lookup failed", "error", err)
 		logging.SetDeniedWithCode(w, r, reasonCodeClientIdentityLookupFailed, "client identity lookup failed", filter.NormalizePath)
-		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "client identity lookup failed"})
+		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "client identity lookup failed", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return r, false
 	}
 	if !ok {
@@ -436,7 +436,7 @@ func evaluateLabelACL(req labelACLRequest) {
 	if err != nil {
 		logger.ErrorContext(r.Context(), "client label ACL lookup failed", "error", err, "client_ip", clientIP.String())
 		logging.SetDeniedWithCode(w, r, reasonCodeClientLabelACLLookupFailed, "client label ACL lookup failed", filter.NormalizePath)
-		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "client label ACL lookup failed"})
+		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "client label ACL lookup failed", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return
 	}
 	if !found {
@@ -452,7 +452,7 @@ func evaluateLabelACL(req labelACLRequest) {
 			"client_container", clientName(client),
 		)
 		logging.SetDeniedWithCode(w, r, reasonCodeClientLabelACLEvalFailed, "client label ACL evaluation failed", filter.NormalizePath)
-		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "client label ACL evaluation failed"})
+		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "client label ACL evaluation failed", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return
 	}
 	if !hasACLLabels {
@@ -479,7 +479,7 @@ func evaluateLabelACL(req labelACLRequest) {
 			return
 		}
 		logging.SetDeniedWithCode(w, r, reasonCodeClientLabelACLDelegationDenied, message, filter.NormalizePath)
-		_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: message})
+		_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: message, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return
 	}
 
@@ -489,7 +489,7 @@ func evaluateLabelACL(req labelACLRequest) {
 		return
 	}
 	logging.SetDeniedWithCode(w, r, reasonCodeClientLabelPolicyDenied, "client label policy denied request", filter.NormalizePath)
-	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: "client label policy denied request"})
+	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: "client label policy denied request", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 }
 
 // resolveLabelACLRules prefers cache-precompiled rules when the resolver

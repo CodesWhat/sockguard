@@ -64,5 +64,5 @@ func handleLibpodVisibilityEventsRequest(logger *slog.Logger, next http.Handler,
 // existence is public.
 func denyLibpodEvents(w http.ResponseWriter, r *http.Request) {
 	logging.SetDeniedWithCode(w, r, reasonCodeVisibilityLibpodEvents, libpodEventsDenyReason, nil)
-	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: libpodEventsDenyReason})
+	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: libpodEventsDenyReason, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 }

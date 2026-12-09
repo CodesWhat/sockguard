@@ -83,7 +83,7 @@ func withFormBodyGuard() func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if reason := formBodyRefusal(r); reason != "" {
 				logging.SetDeniedWithCode(w, r, reasonCodeRequestFormBodyRefused, reason, filter.NormalizePath)
-				_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: reason})
+				_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: reason, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 				return
 			}
 

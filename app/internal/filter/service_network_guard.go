@@ -307,7 +307,7 @@ func (g *resourceLimitGuard) denyServiceGuard(w http.ResponseWriter, r *http.Req
 		return false
 	}
 	logging.SetDeniedWithCode(w, r, reasonCode, reason, nil)
-	if err := httpjson.Write(w, status, denyResponse(r, reason, verbosity)); err != nil {
+	if err := httpjson.Write(w, status, denyResponse(r, reasonCode, reason, verbosity)); err != nil {
 		logRequestError(g.logger, r, slog.LevelError, "failed to encode service guard denial response", err)
 	}
 	return true

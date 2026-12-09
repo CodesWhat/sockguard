@@ -117,7 +117,7 @@ func handleVisibilityLibpodImageExport(logger *slog.Logger, next http.Handler, d
 		if err != nil {
 			logger.ErrorContext(r.Context(), "visibility policy lookup failed", "error", logging.SafeString(err.Error()), "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 			logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPolicyLookupFailed, "visibility policy lookup failed", nil)
-			_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "visibility policy lookup failed"})
+			_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "visibility policy lookup failed", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 			return true
 		}
 		hidden = hidden || !found || !visible
@@ -130,7 +130,7 @@ func handleVisibilityLibpodImageExport(logger *slog.Logger, next http.Handler, d
 			return true
 		}
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPolicyHidResource, reason, nil)
-		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
+		_ = writeResourceNotFound(w)
 		return true
 	}
 	// The references go out as submitted. Saving by image ID drops RepoTags,
@@ -158,11 +158,11 @@ func denyUnscopeableDockerImageExport(next http.Handler, w http.ResponseWriter, 
 		return
 	}
 	logging.SetDeniedWithCode(w, r, reasonCodeVisibilityImageExport, reason, nil)
-	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: reason})
+	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: reason, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 }
 
 func writeInvalidImageExportQuery(w http.ResponseWriter, r *http.Request, err error) {
 	reason := fmt.Sprintf("invalid image export query: %v", err)
 	logging.SetDeniedWithCode(w, r, reasonCodeVisibilityFilterInvalid, reason, nil)
-	_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: reason})
+	_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: reason, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 }
