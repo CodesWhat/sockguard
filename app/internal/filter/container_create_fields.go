@@ -54,6 +54,7 @@ var containerCreateInertFields = map[string]string{
 	"HostConfig.BlkioWeightDevice":    "per-device block I/O weight inside the container's cgroup; Path is only stat'd for its device number",
 	"HostConfig.Cgroup":               "neither dockerd nor the Podman compat handler reads it; CgroupnsMode and CgroupParent are the gated cgroup knobs",
 	"HostConfig.ConsoleSize":          "initial terminal size; Windows-only effect",
+	"HostConfig.ContainerIDFile":      "dockerd ignores it, and Podman compat create stores it as an annotation only (the CLI run path writes the file, the API does not)",
 	"HostConfig.CpuCount":             "Windows-only CPU count; the Linux daemon rejects or ignores it",
 	"HostConfig.CpuPercent":           "Windows-only CPU percentage; the Linux daemon rejects or ignores it",
 	"HostConfig.CpuRealtimePeriod":    "real-time scheduler budget drawn from a parent cgroup the operator must have enabled; the daemon refuses it when the host has none",
@@ -82,10 +83,9 @@ var containerCreateInertFields = map[string]string{
 // inert fields, and not decided here. Adding a gate moves the field into the
 // create structs and out of this map.
 var containerCreateUngatedFields = map[string]string{
-	"HostConfig.ContainerIDFile": "the Podman compat handler hands it to CIDFile, a host path the service writes the container ID to; dockerd leaves the file to the client",
-	"HostConfig.OomScoreAdj":     "dockerd accepts -1000..1000 with no capability check, so a negative value shields the container from the host's OOM killer at other workloads' expense",
-	"HostConfig.StorageOpt":      "per-container storage driver options such as a rootfs size quota; the Podman-native create gates the same setting with allow_storage_opts, and the compat create forwards it as is",
-	"HostConfig.VolumeDriver":    "picks the volume plugin for volumes the create makes implicitly; the local-driver device checks never see a plugin's options (Mounts[].VolumeOptions.DriverConfig has the same gap)",
+	"HostConfig.OomScoreAdj":  "dockerd accepts -1000..1000 with no capability check, so a negative value shields the container from the host's OOM killer at other workloads' expense",
+	"HostConfig.StorageOpt":   "per-container storage driver options such as a rootfs size quota; the Podman-native create gates the same setting with allow_storage_opts, and the compat create forwards it as is",
+	"HostConfig.VolumeDriver": "picks the volume plugin for volumes the create makes implicitly; the local-driver device checks never see a plugin's options (Mounts[].VolumeOptions.DriverConfig has the same gap)",
 }
 
 // containerCreateStructOnlyFields maps a field the create structs name that the
