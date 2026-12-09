@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Seven mutants in this package stay alive on purpose, all verified by
+// These mutants in this package stay alive on purpose, all verified by
 // hand-applying the mutation and re-running it:
 //
 //   - verify.go writeVerifyText, `len(check.Name) > width`: `>=` updates the
@@ -24,6 +24,38 @@ import (
 //     make([]catalogRuleMachine, 0, len(catalogMachines)+i+1): the catalog is
 //     always in that slice and i is non-negative, so `-1` stays non-negative
 //     and only changes a capacity hint.
+//   - serve_ownership.go withOwnership, the `+1` in the middlewares map size
+//     hint: a capacity hint only.
+//   - policy_suggest.go collectSuggestions, `16*1024` read buffer: bufio
+//     floors a size below 16 and readBoundedLine reassembles split lines, so
+//     only the read granularity changes.
+//   - policy_suggest.go sort comparator, `<` to `<=` on profile and path: both
+//     are reached only when the two values differ, and (profile, path, method)
+//     is unique per rule, so no pair compares equal.
+//   - policy_suggest.go `len(rules) > suggestMaxRules`: at exactly the cap the
+//     `>=` form drops zero rules and slices to the same length.
+//   - match.go `strings.IndexByte(path, '?')` with `i >= 0`: runMatch rejects a
+//     path that does not start with "/", so the index is never 0.
+//   - rule_reachability.go catalogAllowWitness, `parent: -1` on the start
+//     state: reachabilityWitness stops at index 0 and never follows it.
+//   - rule_reachability.go catalogAllowWitness, the step check right after
+//     reachabilityCandidateRunes (`>` to `>=`): the advance below charges at
+//     least one more step for any live state, so the next check returns the
+//     same indeterminate verdict.
+//   - rule_reachability.go reachabilityCandidateRunes, the rune range filter on
+//     the collected set: every member is a preferred rune or came through
+//     addReachabilityBoundaryRunes, which applies the same filter.
+//   - serve_listeners.go beginHandler, `nextID++` to `nextID--`: the id only has
+//     to be unique and non-zero, and a descending sequence is both.
+//   - serve.go startWatchdog, `exitAfter > 0`: health.NewDownTracker(0) never
+//     trips, exactly like the nil tracker the guard leaves.
+//   - report.go runReport, `cfgFile != "" && configFlagChanged(cmd)` guarding
+//     the os.Stat: requireExplicitConfigFile already ran the same stat (and
+//     rejected an empty path) for a selected config, so the guard only differs
+//     if the file vanishes in between, and the later data == nil check
+//     refuses that case too.
+//   - validate.go `len(loadedBytes) > 0`: config.UnknownKeysBytes returns
+//     nil, nil for empty input.
 
 // TestCountVerifyFailuresCountsOnlyFailures pins what the exit-code count is
 // counting. countVerifyFailures feeds the process exit status, so counting the
