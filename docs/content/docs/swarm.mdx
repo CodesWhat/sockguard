@@ -334,10 +334,9 @@ passes `sockguard validate --strict` built from the current v3 tree, but a v3
 image was not run on the swarm.
 
 <Callout type="warn">
-`docker service rm` through sockguard currently returns a `502` with `upstream
-Docker response rejected by sockguard policy` even though the daemon removes the
-service. Seen on 2.4.9, and the current v3.4 source has the same path: the
-response filter parses the empty `200` body that `DELETE /services/{id}`
-returns as JSON. Until that is fixed, treat a `502` on service
-removal as a success and confirm with `docker service ls`.
+On the 2.4.9 image used for the live run, `docker service rm` through sockguard
+returned a `502` with `upstream Docker response rejected by sockguard policy`
+even though the daemon removed the service. The v3 response filter skips
+body decoding for `DELETE` requests, so the empty `200` body from
+`DELETE /services/{id}` passes through.
 </Callout>

@@ -591,8 +591,8 @@ export const roadmap: Milestone[] = [
     emoji: "🔐",
     status: "released",
     items: [
-      "Adds approve and remember for operator approvals, returning a rule suggestion with the approval",
-      "Adds a signed, notify-only approvals webhook for each new approval ask",
+      "Adds approve and remember for operator approvals, returning a rule suggestion with the approval when one can be generated for the current policy",
+      "Adds a signed, notify-only approvals webhook that makes one best-effort post for each new approval ask, with no retry and no queue when 4 posts are already in flight",
     ],
   },
 ];
