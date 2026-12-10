@@ -35,6 +35,8 @@ import (
 //   - log_configuration: specgen.LogConfig.
 //   - idmappings: storage types.IDMappingOptions, with idtools.IDMap entries
 //     and AutoUserNsOptions.
+//   - resource_limits, overlay_volumes[], portmappings[] and the other objects
+//     listed in libpod_container_create_nested_fields.go.
 var libpodContainerCreateSchema = buildLibpodContainerCreateSchema()
 
 func buildLibpodContainerCreateSchema() *containerCreateSchema {
@@ -74,6 +76,7 @@ func buildLibpodContainerCreateSchema() *containerCreateSchema {
 	root.object("startupHealthConfig", namedSchema(reflect.TypeFor[libpodHealthConfig](), append(health[:len(health):len(health)], "Successes")...))
 
 	root.object("log_configuration", namedSchema(reflect.TypeFor[libpodLogConfiguration](), "driver", "path", "size", "labels", "options"))
+	addLibpodNestedSchemas(root)
 	return root
 }
 
