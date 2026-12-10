@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.1-rc.1] - 2026-12-10
+
 ### Added
 
 - Publish a JSON Schema for the YAML config file at `https://getsockguard.com/schema/sockguard.schema.json`, generated from the config structs, so editors that read a `# yaml-language-server: $schema=...` modeline validate keys and autocomplete them. A drift test fails if the committed file falls behind the config, and every bundled preset and example config is checked against it.
