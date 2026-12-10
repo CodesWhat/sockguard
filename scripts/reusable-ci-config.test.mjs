@@ -83,6 +83,7 @@ const FUZZERS = [
   ["FuzzPathRoutingDifferential", "./internal/differential/"],
   ["FuzzVisibilityFilter", "./internal/visibility/"],
   ["FuzzLibpodPathIdentifiers", "./internal/visibility/"],
+  ["FuzzSyntaxFrontendMatchesBuildkit", "./internal/dockerfileinspect/"],
 ];
 
 // The X1 canary promoted; branch protection now requires only the reusable
