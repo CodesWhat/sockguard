@@ -161,6 +161,10 @@ func (g *resourceLimitGuard) serve(w http.ResponseWriter, r *http.Request, next 
 		return
 	}
 
+	if !g.refuseUncoveredInternalRoute(w, r, normPath, policy) {
+		return
+	}
+
 	switch {
 	case matchesContainerCreateInspection(normPath):
 		if g.guardContainerCreateExposure(w, r, policy, false) {
