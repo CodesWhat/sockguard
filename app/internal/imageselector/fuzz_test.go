@@ -3,6 +3,7 @@ package imageselector
 import (
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -20,6 +21,7 @@ func FuzzImageselectorParse(f *testing.F) {
 		"k",
 		"a+b=c%20d",
 		"images=%E2%82%AC",
+		strings.Repeat("&", 10000) + "images=a",
 	} {
 		f.Add(seed)
 	}
@@ -31,6 +33,11 @@ func FuzzImageselectorParse(f *testing.F) {
 
 		// Must agree with net/url on values for the same query.
 		want, wantErr := url.ParseQuery(rawQuery)
+		if wantErr != nil && strings.Contains(wantErr.Error(), "exceeded limit") {
+			// net/url caps the parameter count (GODEBUG urlmaxqueryparams); Parse
+			// skips empty fields, so it can accept a query the oracle won't count.
+			return
+		}
 		if wantErr != nil {
 			t.Fatalf("Parse accepted %q but url.ParseQuery rejected it: %v", rawQuery, wantErr)
 		}

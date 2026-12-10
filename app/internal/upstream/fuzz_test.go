@@ -23,6 +23,7 @@ func FuzzParseEndpointAddress(f *testing.F) {
 		"tcp://host:1?x=1",
 		"ftp://host:1",
 		"  tcp://host:1  ",
+		"tcp://[fe80::1%25en0]:2375",
 	} {
 		f.Add(seed)
 	}
@@ -36,7 +37,8 @@ func FuzzParseEndpointAddress(f *testing.F) {
 		var canonical string
 		switch parsed.network {
 		case "tcp":
-			canonical = "tcp://" + parsed.address + parsed.escapedBasePath()
+			// url.URL escapes the host, so an IPv6 zone (%en0) survives the round trip.
+			canonical = (&url.URL{Scheme: "tcp", Host: parsed.address}).String() + parsed.escapedBasePath()
 		case "unix":
 			// Bare paths are taken literally and never re-parsed as URLs.
 			if _, err := url.Parse("unix://" + parsed.address); err != nil {
