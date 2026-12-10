@@ -142,6 +142,9 @@ func checkGatewaySource(source *pb.SourceOp, policy SolvePolicy) *mediationDenia
 	if source == nil || (source.Attrs["local.session"] != "" && source.Attrs["local.session"] != policy.returnedSourceSession) || source.Attrs["oci.session"] != "" {
 		return gatewayPolicyDenial("frontend source must inherit the build session")
 	}
+	if policy.RequireInternalNetworks && remoteLLBSource(source.Identifier) {
+		return gatewayPolicyDenial("require_internal_networks refuses LLB sources that fetch from the network")
+	}
 	switch {
 	case strings.HasPrefix(source.Identifier, "docker-image://"), strings.HasPrefix(source.Identifier, "local://"):
 		return nil

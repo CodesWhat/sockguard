@@ -103,3 +103,63 @@ func TestRequireInternalNetworksBuildRefusesSyntaxFrontend(t *testing.T) {
 		}
 	}
 }
+
+// TestRequireInternalNetworksBuildRefusesRemoteAdd pins that a Dockerfile ADD
+// whose source the daemon fetches itself is refused with the option on, since
+// networkmode=none doesn't stop that fetch, whatever allow_run_instructions
+// says. Local ADD and COPY pass, and with the option off nothing changes.
+func TestRequireInternalNetworksBuildRefusesRemoteAdd(t *testing.T) {
+	tests := []struct {
+		name       string
+		dockerfile string
+		build      BuildOptions
+		on         bool
+		wantDenied bool
+	}{
+		{name: "ADD url", dockerfile: "FROM busybox\nADD https://example.com/a.tgz /a\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: true},
+		{name: "ADD url, run instructions restricted", dockerfile: "FROM busybox\nADD https://example.com/a.tgz /a\n", on: true, wantDenied: true},
+		{name: "ADD scp-style git", dockerfile: "FROM busybox\nADD git@github.com:o/r.git /a\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: true},
+		{name: "ADD git ref with fragment", dockerfile: "FROM busybox\nADD https://example.com/r.git#main /a\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: true},
+		{name: "ONBUILD ADD url", dockerfile: "FROM busybox\nONBUILD ADD https://example.com/a /a\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: true},
+		{name: "ADD with checksum", dockerfile: "FROM busybox\nADD --checksum=sha256:abc https://example.com/a /a\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: true},
+		{name: "local ADD", dockerfile: "FROM busybox\nADD a.tgz /a\nRUN echo hi\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: false},
+		{name: "COPY", dockerfile: "FROM busybox\nCOPY a /a\nCOPY --from=busybox /bin/true /t\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: false},
+		{name: "ADD url, option off", dockerfile: "FROM busybox\nADD https://example.com/a.tgz /a\n", build: BuildOptions{AllowRunInstructions: true}, on: false, wantDenied: false},
+	}
+	r1, _ := CompileRule(Rule{Methods: []string{http.MethodPost}, Pattern: "/build", Action: ActionAllow, Index: 0})
+	r2, _ := CompileRule(Rule{Methods: []string{"*"}, Pattern: "/**", Action: ActionDeny, Reason: "deny all", Index: 1})
+	rules := []*CompiledRule{r1, r2}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			policy := PolicyConfig{DenyResponseVerbosity: DenyResponseVerbosityVerbose, Build: tt.build}
+			policy.Network.RequireInternalNetworks = tt.on
+			forwarded := 0
+			handler := MiddlewareWithOptions(rules, testLogger(), Options{PolicyConfig: policy})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				forwarded++
+				w.WriteHeader(http.StatusOK)
+			}))
+			req := httptest.NewRequest(http.MethodPost, "/build?networkmode=none", bytes.NewReader(mustBuildContextTar(t, "Dockerfile", tt.dockerfile)))
+			req.Header.Set("Content-Type", "application/x-tar")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			if !tt.wantDenied {
+				if rec.Code != http.StatusOK || forwarded != 1 {
+					t.Fatalf("status = %d forwarded = %d, want a plain forward; body: %s", rec.Code, forwarded, rec.Body.String())
+				}
+				return
+			}
+			if rec.Code != http.StatusForbidden || forwarded != 0 {
+				t.Fatalf("status = %d forwarded = %d, want 403 and no forward; body: %s", rec.Code, forwarded, rec.Body.String())
+			}
+			var resp DenialResponse
+			if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if !strings.Contains(resp.Reason, "fetches from the network, which require_internal_networks doesn't allow") {
+				t.Fatalf("reason = %q, want the remote ADD reason", resp.Reason)
+			}
+		})
+	}
+}
