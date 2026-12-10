@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.1-rc.2] - 2026-12-10
+
 ### Fixed
 
 - Stop refusing a Dockerfile under `require_internal_networks` because of an `ADD` line that sits inside the body of a readable `RUN`, `COPY` or `ADD` heredoc. The body is content, so the scan now skips it up to each terminator (tab-stripped for `<<-`) and carries on, while an unterminated heredoc, an unreadable one, and any real `ADD` after the terminator are refused as before.
