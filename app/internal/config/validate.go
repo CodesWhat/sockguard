@@ -2779,22 +2779,17 @@ func uniqueValueError(field, got string) string {
 const (
 	UnknownFieldsAllow = "allow"
 	UnknownFieldsWarn  = "warn"
-	// unknownFieldsDeny is the slot the next slice fills. It is refused at load
-	// until the filter can deny, because accepting it now would run the
-	// profile as warn while the file says deny.
-	unknownFieldsDeny = "deny"
+	UnknownFieldsDeny  = "deny"
 )
 
 // validateUnknownFields checks container_create.unknown_fields. Empty means
 // allow, so a profile that never sets the key keeps today's behavior.
 func validateUnknownFields(field, value string) []string {
 	switch value {
-	case "", UnknownFieldsAllow, UnknownFieldsWarn:
+	case "", UnknownFieldsAllow, UnknownFieldsWarn, UnknownFieldsDeny:
 		return nil
-	case unknownFieldsDeny:
-		return []string{fmt.Sprintf("%s: %q is not supported yet, use %q or %q", field, value, UnknownFieldsAllow, UnknownFieldsWarn)}
 	default:
-		return []string{enumValueError(field, value, UnknownFieldsAllow, UnknownFieldsWarn, unknownFieldsDeny)}
+		return []string{enumValueError(field, value, UnknownFieldsAllow, UnknownFieldsWarn, UnknownFieldsDeny)}
 	}
 }
 
