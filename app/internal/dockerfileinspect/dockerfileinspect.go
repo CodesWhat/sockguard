@@ -358,6 +358,62 @@ func Instruction(line string) string {
 	return first + " " + strings.ToUpper(fields[1])
 }
 
+// AddRefusalKind says why AddSourceRefusal refused a Dockerfile.
+type AddRefusalKind int
+
+const (
+	// AddRefusalNone means every ADD source was shown to be local.
+	AddRefusalNone AddRefusalKind = iota
+	// AddRefusalRemote means an ADD source is one the builder fetches itself.
+	AddRefusalRemote
+	// AddRefusalNotLocal means an ADD source isn't provably remote but can't be
+	// shown to be a plain local path either.
+	AddRefusalNotLocal
+	// AddRefusalUnreadable means a heredoc this scan can't follow makes the
+	// ADD instructions after it unreliable to read.
+	AddRefusalUnreadable
+)
+
+// AddRefusal is the verdict AddSourceRefusal reaches. Source is the offending
+// ADD source for the Remote and NotLocal kinds.
+type AddRefusal struct {
+	Kind   AddRefusalKind
+	Source string
+}
+
+// Message is the denial reason for a refusal, or "" for AddRefusalNone. The
+// source is client data, so it is cut short and stripped of anything that
+// isn't printable before it goes into a reason.
+func (r AddRefusal) Message() string {
+	source := echoAddSource(r.Source)
+	switch r.Kind {
+	case AddRefusalRemote:
+		return "build denied: ADD " + source + " fetches from the network, which require_internal_networks doesn't allow"
+	case AddRefusalNotLocal:
+		return "build denied: ADD source " + source + " can't be shown to be local while require_internal_networks is set"
+	case AddRefusalUnreadable:
+		return "build denied: the Dockerfile has a heredoc sockguard can't read, so its ADD sources can't be checked while require_internal_networks is set"
+	}
+	return ""
+}
+
+const addSourceEchoLimit = 64
+
+func echoAddSource(source string) string {
+	var b strings.Builder
+	for n, r := range source {
+		if n >= addSourceEchoLimit {
+			b.WriteString("...")
+			break
+		}
+		if !unicode.IsPrint(r) {
+			r = '?'
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 var (
 	// remoteSchemePattern matches any scheme:// prefix. BuildKit only treats
 	// http, https, git and ssh as remote sources, but a scheme it doesn't know
@@ -369,20 +425,35 @@ var (
 	scpGitPrefixPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]*$`)
 	// schemePrefixPattern is a prefix a variable could complete into a scheme.
 	schemePrefixPattern = regexp.MustCompile(`^[A-Za-z0-9+.-]*$`)
+	// plainLocalSourcePattern is the only spelling of an ADD source treated as
+	// a local path: word characters and the usual path and glob characters.
+	// Quotes, backslashes, $, :, @, # and whitespace are all left out, because
+	// each is something the builder's word processing can turn into a different
+	// source (h"ttps"://..., https://x/$F, a:b@c) than the one read here.
+	plainLocalSourcePattern = regexp.MustCompile(`^[A-Za-z0-9._/*?\[\]{}+=,~-]+$`)
 )
 
-// RemoteAddSource returns the first ADD source (including inside ONBUILD) in
-// raw that makes the builder fetch from the network, or "" when there is
-// none. It mirrors BuildKit's dockerfile2llb: an http or https URL, a git
-// reference (a git@host:path form, a github.com/ shorthand, or anything
-// ending in .git or holding .git#), and any other scheme:// source. It errs
-// toward reporting: a source led or schemed by a variable can't be resolved
-// here, so it counts too. COPY can't fetch, so it is never reported.
-func RemoteAddSource(raw []byte) string {
-	var found string
+// AddSourceRefusal reports whether raw has an ADD source (including inside
+// ONBUILD) that require_internal_networks has to refuse, and which one. It is
+// default-deny: the builder fetches an http or https URL, a git reference and
+// any other scheme:// source by itself, and processes every source's quotes
+// and variables before it uses it, so a source counts as local only when it
+// is a plain path (plainLocalSourcePattern) that isn't spelled like a git
+// reference. A heredoc source (ADD <<EOF) is inline content and is local.
+// COPY can't fetch, so it is never refused.
+//
+// A logical line holding a heredoc this scan can't follow (hasUnreadableHeredoc)
+// is refused outright: the builder and this scan may disagree about where its
+// body ends, and then an ADD after it is read as part of something else.
+func AddSourceRefusal(raw []byte) AddRefusal {
+	var found AddRefusal
 	scanLogicalLines(raw, func(logical string) bool {
-		if source := remoteAddSourceIn(logical); source != "" {
-			found = source
+		if hasUnreadableHeredoc(logical) {
+			found = AddRefusal{Kind: AddRefusalUnreadable}
+			return true
+		}
+		if refusal := addRefusalIn(logical); refusal.Kind != AddRefusalNone {
+			found = refusal
 			return true
 		}
 		return false
@@ -390,50 +461,73 @@ func RemoteAddSource(raw []byte) string {
 	return found
 }
 
-func remoteAddSourceIn(logical string) string {
-	fields := strings.Fields(logical)
-	if len(fields) == 0 {
-		return ""
+// nextWord splits the first whitespace-delimited word off s.
+func nextWord(s string) (word, rest string) {
+	s = strings.TrimLeftFunc(s, unicode.IsSpace)
+	end := strings.IndexFunc(s, unicode.IsSpace)
+	if end < 0 {
+		return s, ""
 	}
-	if strings.EqualFold(fields[0], "ONBUILD") {
-		fields = fields[1:]
-		for len(fields) > 0 && strings.HasPrefix(fields[0], "--") {
-			fields = fields[1:]
-		}
-		if len(fields) == 0 {
-			return ""
-		}
-	}
-	if !strings.EqualFold(fields[0], "ADD") {
-		return ""
-	}
-	var args []string
-	for _, field := range fields[1:] {
-		if strings.HasPrefix(field, "--") {
-			continue
-		}
-		// JSON form: ["src", "dest"].
-		if arg := strings.Trim(field, `[]",'`); arg != "" {
-			args = append(args, arg)
-		}
-	}
-	if len(args) > 1 {
-		args = args[:len(args)-1]
-	}
-	for _, source := range args {
-		if isRemoteAddSource(source) {
-			return source
-		}
-	}
-	return ""
+	return s[:end], strings.TrimLeftFunc(s[end:], unicode.IsSpace)
 }
 
-func isRemoteAddSource(source string) bool {
-	if before, _, found := strings.Cut(source, "$"); found {
-		return before == "" || schemePrefixPattern.MatchString(before) || scpGitPrefixPattern.MatchString(before)
+func addRefusalIn(logical string) AddRefusal {
+	keyword, rest := nextWord(logical)
+	if strings.EqualFold(keyword, "ONBUILD") {
+		for {
+			keyword, rest = nextWord(rest)
+			if !strings.HasPrefix(keyword, "--") {
+				break
+			}
+		}
 	}
+	if !strings.EqualFold(keyword, "ADD") {
+		return AddRefusal{}
+	}
+	for strings.HasPrefix(rest, "--") {
+		_, rest = nextWord(rest)
+	}
+
+	var args []string
+	if strings.HasPrefix(rest, "[") {
+		// JSON form. The builder reads anything that isn't a JSON array of
+		// strings as the shell form, so a failed decode falls back to the
+		// shell split, where a leftover quote or colon fails the local-path
+		// check below and `[ab].txt` stays a plain glob.
+		if err := json.Unmarshal([]byte(rest), &args); err != nil {
+			args = strings.Fields(rest)
+		}
+	} else {
+		args = strings.Fields(rest)
+	}
+	sources := args
+	if len(args) > 1 {
+		sources = args[:len(args)-1]
+	}
+	for _, source := range sources {
+		if plainHeredocWord.MatchString(source) {
+			continue
+		}
+		if isRemoteAddSource(source) {
+			return AddRefusal{Kind: AddRefusalRemote, Source: source}
+		}
+		if !plainLocalSourcePattern.MatchString(source) {
+			return AddRefusal{Kind: AddRefusalNotLocal, Source: source}
+		}
+	}
+	return AddRefusal{}
+}
+
+// isRemoteAddSource reports whether source is spelled like something the
+// builder fetches. The explicit URL and git spellings are checked first, so a
+// variable later in the source can't hide them, and a source a variable could
+// complete into one is counted too.
+func isRemoteAddSource(source string) bool {
 	if remoteSchemePattern.MatchString(source) || scpGitPattern.MatchString(source) || strings.HasPrefix(source, "github.com/") {
 		return true
+	}
+	if before, _, found := strings.Cut(source, "$"); found {
+		return before == "" || schemePrefixPattern.MatchString(before) || scpGitPrefixPattern.MatchString(before)
 	}
 	path, _, _ := strings.Cut(source, "#")
 	return strings.HasSuffix(path, ".git") || strings.Contains(source, ".git#")

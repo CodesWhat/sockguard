@@ -107,7 +107,9 @@ func TestRequireInternalNetworksBuildRefusesSyntaxFrontend(t *testing.T) {
 // TestRequireInternalNetworksBuildRefusesRemoteAdd pins that a Dockerfile ADD
 // whose source the daemon fetches itself is refused with the option on, since
 // networkmode=none doesn't stop that fetch, whatever allow_run_instructions
-// says. Local ADD and COPY pass, and with the option off nothing changes.
+// says. It is default-deny: a source that isn't a plain local path, or a
+// Dockerfile the scan can't read reliably, is refused too. Local ADD and COPY
+// pass, and with the option off nothing changes.
 func TestRequireInternalNetworksBuildRefusesRemoteAdd(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -115,6 +117,7 @@ func TestRequireInternalNetworksBuildRefusesRemoteAdd(t *testing.T) {
 		build      BuildOptions
 		on         bool
 		wantDenied bool
+		wantReason string
 	}{
 		{name: "ADD url", dockerfile: "FROM busybox\nADD https://example.com/a.tgz /a\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: true},
 		{name: "ADD url, run instructions restricted", dockerfile: "FROM busybox\nADD https://example.com/a.tgz /a\n", on: true, wantDenied: true},
@@ -122,7 +125,17 @@ func TestRequireInternalNetworksBuildRefusesRemoteAdd(t *testing.T) {
 		{name: "ADD git ref with fragment", dockerfile: "FROM busybox\nADD https://example.com/r.git#main /a\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: true},
 		{name: "ONBUILD ADD url", dockerfile: "FROM busybox\nONBUILD ADD https://example.com/a /a\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: true},
 		{name: "ADD with checksum", dockerfile: "FROM busybox\nADD --checksum=sha256:abc https://example.com/a /a\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: true},
+		{name: "unreadable heredoc hides an ADD", dockerfile: "FROM busybox\nCOPY <<'E\\' /x\npayload\nE\\\nADD https://example.com/a /a\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: true, wantReason: "heredoc sockguard can't read"},
+		{name: "ADD with quotes in the scheme", dockerfile: "FROM busybox\nADD h\"ttps\"://example.com/a /a\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: true, wantReason: "can't be shown to be local"},
+		{name: "ADD JSON form", dockerfile: "FROM busybox\nADD [\"https://example.com/a\", \"/a\"]\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: true},
+		{name: "ADD JSON form, later source remote", dockerfile: "FROM busybox\nADD [\"a.txt\",\"https://x/y\",\"/a\"]\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: true},
+		{name: "ADD url ending in a variable", dockerfile: "FROM busybox\nARG F=a\nADD https://example.com/$F /a\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: true},
+		{name: "ADD local path with a variable is refused by default-deny", dockerfile: "FROM busybox\nARG F=a\nADD ./src/$F /a\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: true, wantReason: "can't be shown to be local"},
 		{name: "local ADD", dockerfile: "FROM busybox\nADD a.tgz /a\nRUN echo hi\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: false},
+		{name: "local ADD glob", dockerfile: "FROM busybox\nADD src/*.txt /a\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: false},
+		{name: "local ADD JSON form", dockerfile: "FROM busybox\nADD [\"a.txt\",\"/a\"]\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: false},
+		{name: "ADD heredoc", dockerfile: "FROM busybox\nADD <<EOF /a\ncontent\nEOF\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: false},
+		{name: "unreadable heredoc, option off", dockerfile: "FROM busybox\nCOPY <<'E\\' /x\npayload\nE\\\nADD https://example.com/a /a\n", build: BuildOptions{AllowRunInstructions: true}, on: false, wantDenied: false},
 		{name: "COPY", dockerfile: "FROM busybox\nCOPY a /a\nCOPY --from=busybox /bin/true /t\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: false},
 		{name: "ADD url, option off", dockerfile: "FROM busybox\nADD https://example.com/a.tgz /a\n", build: BuildOptions{AllowRunInstructions: true}, on: false, wantDenied: false},
 	}
@@ -157,8 +170,12 @@ func TestRequireInternalNetworksBuildRefusesRemoteAdd(t *testing.T) {
 			if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
 				t.Fatalf("decode response: %v", err)
 			}
-			if !strings.Contains(resp.Reason, "fetches from the network, which require_internal_networks doesn't allow") {
-				t.Fatalf("reason = %q, want the remote ADD reason", resp.Reason)
+			wantReason := tt.wantReason
+			if wantReason == "" {
+				wantReason = "require_internal_networks"
+			}
+			if !strings.Contains(resp.Reason, wantReason) {
+				t.Fatalf("reason = %q, want it to contain %q", resp.Reason, wantReason)
 			}
 		})
 	}
