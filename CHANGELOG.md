@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Publish a JSON Schema for the YAML config file at `https://getsockguard.com/schema/sockguard.schema.json`, generated from the config structs, so editors that read a `# yaml-language-server: $schema=...` modeline validate keys and autocomplete them. A drift test fails if the committed file falls behind the config, and every bundled preset and example config is checked against it.
 - Add `allowed_unknown_fields` to `request_body.container_create` and `request_body.libpod_container_create`, with `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_UNKNOWN_FIELDS` and `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_UNKNOWN_FIELDS` for the global values. Each entry is a dotted path in the form the `unknown_fields` warn line prints, such as `HostConfig.NewFutureField` or `HostConfig.Mounts[].BindOptions.Foo`, and a listed path is treated as known, so `warn` doesn't log it and `deny` doesn't refuse it. Letter case is ignored. Config load fails on a malformed path, a path under an object the walk doesn't cover, a duplicate, or a field this build already knows.
 
 ## [3.5.0-rc.3] - 2026-12-10

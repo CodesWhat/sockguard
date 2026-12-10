@@ -16,7 +16,8 @@
       "**/*.json",
       "**/*.css",
       "!**/globals.css",
-      "!website/src/lib/docs-search-index.generated.ts"
+      "!website/src/lib/docs-search-index.generated.ts",
+      "!website/public/schema/sockguard.schema.json"
     ]
   },
   "formatter": {
