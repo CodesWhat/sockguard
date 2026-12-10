@@ -65,7 +65,7 @@ test("website comparison rows live in extracted data modules", () => {
   assert.ok(perClientRow);
   assert.equal(
     perClientRow.sockguard,
-    "Yes (CIDR + labels + cert selectors incl. SPKI + unix peer)",
+    "Yes (CIDR + labels + cert selectors incl. SPKI + unix peer + header credentials)",
   );
   assert.equal(perClientRow.wollomatic, "Partial (IP/hostname + labels)");
 
