@@ -46,7 +46,7 @@ CodesWhat develops and maintains Sockguard at [getsockguard.com](https://www.get
 This is a separate project from [Buildkite's Sockguard](https://github.com/buildkite/sockguard), which was archived in 2021.
 
 > [!NOTE]
-> **v3.5.0 is the latest stable release.** It adds opt-in create-body gates (`unknown_fields`, `require_memory_swap_limit`, storage and volume driver checks) and a `reason_code` field on most denial responses. Review the [migration guide](https://getsockguard.com/docs/migration) before upgrading and see [CHANGELOG.md](CHANGELOG.md) for the release notes.
+> **v3.5.0 is the latest stable release.** It adds opt-in create-body gates (`unknown_fields`, `require_memory_swap_limit`, storage and volume driver checks) and a `reason_code` field on denial responses under `response.deny_verbosity: verbose`. Review the [migration guide](https://getsockguard.com/docs/migration) before upgrading and see [CHANGELOG.md](CHANGELOG.md) for the release notes.
 
 <h2 align="center">Contents</h2>
 
