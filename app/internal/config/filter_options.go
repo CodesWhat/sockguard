@@ -132,6 +132,7 @@ func (c ContainerCreateRequestBodyConfig) ToFilterOptions() filter.ContainerCrea
 		AllowedVolumeDrivers:              c.AllowedVolumeDrivers,
 		WarnUnknownFields:                 c.UnknownFields == UnknownFieldsWarn,
 		DenyUnknownFields:                 c.UnknownFields == UnknownFieldsDeny,
+		AllowedUnknownFields:              c.AllowedUnknownFields,
 		RequireNoNewPrivileges:            c.RequireNoNewPrivileges,
 		RequireNonRootUser:                c.RequireNonRootUser,
 		RequireNumericUser:                c.RequireNumericUser,
@@ -175,6 +176,7 @@ func (c LibpodContainerCreateRequestBodyConfig) ToFilterOptions() filter.LibpodC
 	return filter.LibpodContainerCreateOptions{
 		WarnUnknownFields:                 c.UnknownFields == UnknownFieldsWarn,
 		DenyUnknownFields:                 c.UnknownFields == UnknownFieldsDeny,
+		AllowedUnknownFields:              c.AllowedUnknownFields,
 		AllowedCommands:                   c.AllowedCommands,
 		AllowedEntrypoints:                c.AllowedEntrypoints,
 		AllowedEnvVars:                    c.AllowedEnvVars,

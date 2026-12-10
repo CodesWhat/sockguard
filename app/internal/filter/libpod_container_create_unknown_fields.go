@@ -105,7 +105,7 @@ func (p libpodContainerCreatePolicy) reportUnknownFields(logger *slog.Logger, r 
 	if !p.warnUnknownFields {
 		return
 	}
-	reportUnknownFieldsFor(libpodContainerCreateSchema, "libpod container create", logger, r, body)
+	reportUnknownFieldsFor(libpodContainerCreateSchema, p.allowedUnknownFields, "libpod container create", logger, r, body)
 }
 
 // denyUnknownFields refuses a body that carries an unknown field with a
@@ -115,5 +115,5 @@ func (p libpodContainerCreatePolicy) denyUnknownFields(body []byte) error {
 	if !p.denyUnknownFieldsMode {
 		return nil
 	}
-	return denyUnknownFieldsFor(libpodContainerCreateSchema, "libpod container create", "libpod_container_create", body)
+	return denyUnknownFieldsFor(libpodContainerCreateSchema, p.allowedUnknownFields, "libpod container create", "libpod_container_create", body)
 }
