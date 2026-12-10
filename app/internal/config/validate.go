@@ -524,15 +524,11 @@ func endpointSpec(ep UpstreamEndpoint) upstream.EndpointSpec {
 
 func validateLogging(cfg *Config) []string {
 	var errs []string
-	switch cfg.Log.Level {
-	case "debug", "info", "warn", "error":
-	default:
-		errs = append(errs, enumValueError("log.level", cfg.Log.Level, "debug", "info", "warn", "error"))
+	if !slices.Contains(logLevels, cfg.Log.Level) {
+		errs = append(errs, enumValueError("log.level", cfg.Log.Level, logLevels...))
 	}
-	switch cfg.Log.Format {
-	case "json", "text":
-	default:
-		errs = append(errs, enumValueError("log.format", cfg.Log.Format, "json", "text"))
+	if !slices.Contains(logFormats, cfg.Log.Format) {
+		errs = append(errs, enumValueError("log.format", cfg.Log.Format, logFormats...))
 	}
 	if err := validateLogOutput(cfg.Log.Output); err != nil {
 		errs = append(errs, err.Error())
@@ -550,10 +546,8 @@ func validateLogging(cfg *Config) []string {
 
 func validateResponse(cfg *Config) []string {
 	var errs []string
-	switch cfg.Response.DenyVerbosity {
-	case "minimal", "verbose":
-	default:
-		errs = append(errs, enumValueError("response.deny_verbosity", cfg.Response.DenyVerbosity, "minimal", "verbose"))
+	if !slices.Contains(denyVerbosities, cfg.Response.DenyVerbosity) {
+		errs = append(errs, enumValueError("response.deny_verbosity", cfg.Response.DenyVerbosity, denyVerbosities...))
 	}
 	errs = append(errs, validateMaxBufferedBody(cfg.Response.MaxBufferedBody)...)
 	errs = append(errs, validateVisibleResourceLabels("response.visible_resource_labels", cfg.Response.VisibleResourceLabels, ownerReservedLabelKey(cfg))...)
@@ -723,10 +717,8 @@ func validateRules(cfg *Config) []string {
 		}
 		errs = append(errs, validateRuleQuery(fmt.Sprintf("rule %d: match.query", i+1), r.Match.Query)...)
 		errs = append(errs, validateRuleBody(fmt.Sprintf("rule %d: match.body", i+1), r.Match.Body)...)
-		switch r.Action {
-		case "allow", "deny", RuleActionHold:
-		default:
-			errs = append(errs, fmt.Sprintf("rule %d: %s", i+1, enumValueError("action", r.Action, "allow", "deny", RuleActionHold)))
+		if !slices.Contains(ruleActions, r.Action) {
+			errs = append(errs, fmt.Sprintf("rule %d: %s", i+1, enumValueError("action", r.Action, ruleActions...)))
 		}
 	}
 	return errs
@@ -2748,10 +2740,8 @@ func validateRuleConfigs(rules []RuleConfig, prefix string) []string {
 		}
 		errs = append(errs, validateRuleQuery(rulePrefix+".match.query", r.Match.Query)...)
 		errs = append(errs, validateRuleBody(rulePrefix+".match.body", r.Match.Body)...)
-		switch r.Action {
-		case "allow", "deny", RuleActionHold:
-		default:
-			errs = append(errs, fmt.Sprintf("%s %s", rulePrefix, enumValueError("action", r.Action, "allow", "deny", RuleActionHold)))
+		if !slices.Contains(ruleActions, r.Action) {
+			errs = append(errs, fmt.Sprintf("%s %s", rulePrefix, enumValueError("action", r.Action, ruleActions...)))
 		}
 	}
 	return errs
@@ -2905,14 +2895,12 @@ func validPluginCapability(value string) bool {
 }
 
 func validateImageTrustConfig(prefix string, cfg ImageTrustConfig, allowedImages []string) []string {
-	switch cfg.Mode {
-	case "", "off":
+	if cfg.Mode == "" || cfg.Mode == "off" {
 		// nothing to validate when feature is disabled
 		return nil
-	case "warn", "enforce":
-		// valid
-	default:
-		return []string{enumValueError(prefix+".mode", cfg.Mode, "off", "warn", "enforce")}
+	}
+	if !slices.Contains(imageTrustModes, cfg.Mode) {
+		return []string{enumValueError(prefix+".mode", cfg.Mode, imageTrustModes...)}
 	}
 
 	var errs []string

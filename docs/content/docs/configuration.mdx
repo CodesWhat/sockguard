@@ -2345,6 +2345,18 @@ Rollout modes work as they always did. `body` only changes whether a rule matche
 
 Config validation rejects an empty field name, a field with no patterns, names or patterns that contain control characters, and two field names that differ only in letter case, which is as ambiguous here as it is for `query`. The startup checks for exposed endpoints treat a rule with `body` as reachable. Those checks probe paths, and they cannot know which body a client will send. A `body` deny therefore hides no allow from them. `sockguard match` takes a JSON object on `--body` and reports which constraints held, from the same body reading that decided the request; `--body` and `--body-file` are mutually exclusive, because one request carries one body and the two flags feed it to different layers. `sockguard validate` lists every rule's constraints after its path, in the top-level listing and under each client profile, as `/libpod/containers/create {name=team-app-*}`.
 
+## Editor Validation
+
+Sockguard publishes a JSON Schema for the YAML config file. Point your editor at it and you get autocomplete for keys, hover descriptions, and a warning on a misspelled key or a bad value for fields like `log.level` and rule `action`. Add this line to the top of `sockguard.yaml`:
+
+```yaml
+# yaml-language-server: $schema=https://getsockguard.com/schema/sockguard.schema.json
+```
+
+VS Code reads it through the Red Hat YAML extension. JetBrains IDEs can use the same URL under Settings, Languages & Frameworks, Schemas and DTDs, JSON Schema Mappings.
+
+The schema is generated from the config structs, so it tracks the release it was built from. It flags unknown keys, the same ones `sockguard validate` reports, but it doesn't run the cross-field checks the loader does. Treat a clean editor as a first pass and keep running `sockguard validate` before you deploy.
+
 ## Environment Variables
 
 Most YAML fields can be set via env var by prefixing with `SOCKGUARD_` and
