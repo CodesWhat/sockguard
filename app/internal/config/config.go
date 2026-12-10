@@ -858,6 +858,12 @@ type ContainerCreateRequestBodyConfig struct {
 // AllowHostUTS has no compat option to mirror, because the compat create
 // refuses a host UTS namespace unconditionally.
 type LibpodContainerCreateRequestBodyConfig struct {
+	// UnknownFields chooses what happens to a body key outside the pinned
+	// SpecGenerator field set: allow (default, forward it unread), warn
+	// (forward it and log one line per request naming the unknown keys), or
+	// deny (refuse a create whose unknown key has a non-zero value).
+	UnknownFields string `mapstructure:"unknown_fields"`
+
 	AllowedCommands    [][]string `mapstructure:"allowed_commands"`
 	AllowedEntrypoints [][]string `mapstructure:"allowed_entrypoints"`
 	AllowedEnvVars     []string   `mapstructure:"allowed_env_vars"`
@@ -2497,7 +2503,8 @@ func Defaults() Config {
 				AllowStorageOpts: new(true),
 			},
 			LibpodContainerCreate: LibpodContainerCreateRequestBodyConfig{
-				ImageTrust: ImageTrustConfig{RequireRekorInclusion: true},
+				ImageTrust:    ImageTrustConfig{RequireRekorInclusion: true},
+				UnknownFields: UnknownFieldsAllow,
 			},
 			ImagePull: ImagePullRequestBodyConfig{
 				AllowOfficial: true,
