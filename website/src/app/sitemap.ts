@@ -38,6 +38,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
       "multi-host",
       "swarm",
       "presets",
+      "ai-agents",
       "podman",
       "rootless-quadlet",
       "cis-docker-benchmark",
