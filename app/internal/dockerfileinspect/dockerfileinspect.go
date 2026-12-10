@@ -150,6 +150,15 @@ func syntaxDirective(raw []byte, prefix string) string {
 //   - whether a doubled escape at the end of a line is an escaped escape
 //     (BuildKit) or a continuation (Podman's builder).
 func ContainsRunInstruction(raw []byte) bool {
+	return scanLogicalLines(raw, func(logical string) bool {
+		return isRunInstruction(logical) || hasUnreadableHeredoc(logical)
+	})
+}
+
+// scanLogicalLines assembles raw into logical instruction lines under every
+// reading ContainsRunInstruction documents and reports whether match returns
+// true for any line under any of them.
+func scanLogicalLines(raw []byte, match func(logical string) bool) bool {
 	raw = bytes.TrimPrefix(raw, utf8BOM)
 	lines := strings.Split(string(raw), "\n")
 
@@ -167,7 +176,7 @@ func ContainsRunInstruction(raw []byte) bool {
 		}
 		for _, singleCR := range carriageReadings {
 			for _, doubledContinues := range doubledReadings {
-				if containsRunWithEscape(lines, escape, singleCR, doubledContinues) {
+				if scanWithEscape(lines, escape, singleCR, doubledContinues, match) {
 					return true
 				}
 			}
@@ -178,7 +187,7 @@ func ContainsRunInstruction(raw []byte) bool {
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
-func containsRunWithEscape(lines []string, escape string, singleCR, doubledContinues bool) bool {
+func scanWithEscape(lines []string, escape string, singleCR, doubledContinues bool, match func(string) bool) bool {
 	var logical strings.Builder
 	continued := false
 
@@ -203,7 +212,7 @@ func containsRunWithEscape(lines []string, escape string, singleCR, doubledConti
 			continue
 		}
 
-		if isRunInstruction(logical.String()) || hasUnreadableHeredoc(logical.String()) {
+		if match(logical.String()) {
 			return true
 		}
 		logical.Reset()
@@ -211,7 +220,7 @@ func containsRunWithEscape(lines []string, escape string, singleCR, doubledConti
 	}
 
 	// A continuation left open at EOF is still whatever instruction it began.
-	return isRunInstruction(logical.String()) || hasUnreadableHeredoc(logical.String())
+	return match(logical.String())
 }
 
 // trimContinuation removes a trailing line continuation from line and reports
@@ -347,4 +356,85 @@ func Instruction(line string) string {
 		return first
 	}
 	return first + " " + strings.ToUpper(fields[1])
+}
+
+var (
+	// remoteSchemePattern matches any scheme:// prefix. BuildKit only treats
+	// http, https, git and ssh as remote sources, but a scheme it doesn't know
+	// is no reason to let the source through.
+	remoteSchemePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+	// scpGitPattern is BuildKit's sshutil.IsImplicitSSHTransport: user@host:path.
+	scpGitPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]+:`)
+	// scpGitPrefixPattern is a prefix a variable could complete into scpGitPattern.
+	scpGitPrefixPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]*$`)
+	// schemePrefixPattern is a prefix a variable could complete into a scheme.
+	schemePrefixPattern = regexp.MustCompile(`^[A-Za-z0-9+.-]*$`)
+)
+
+// RemoteAddSource returns the first ADD source (including inside ONBUILD) in
+// raw that makes the builder fetch from the network, or "" when there is
+// none. It mirrors BuildKit's dockerfile2llb: an http or https URL, a git
+// reference (a git@host:path form, a github.com/ shorthand, or anything
+// ending in .git or holding .git#), and any other scheme:// source. It errs
+// toward reporting: a source led or schemed by a variable can't be resolved
+// here, so it counts too. COPY can't fetch, so it is never reported.
+func RemoteAddSource(raw []byte) string {
+	var found string
+	scanLogicalLines(raw, func(logical string) bool {
+		if source := remoteAddSourceIn(logical); source != "" {
+			found = source
+			return true
+		}
+		return false
+	})
+	return found
+}
+
+func remoteAddSourceIn(logical string) string {
+	fields := strings.Fields(logical)
+	if len(fields) == 0 {
+		return ""
+	}
+	if strings.EqualFold(fields[0], "ONBUILD") {
+		fields = fields[1:]
+		for len(fields) > 0 && strings.HasPrefix(fields[0], "--") {
+			fields = fields[1:]
+		}
+		if len(fields) == 0 {
+			return ""
+		}
+	}
+	if !strings.EqualFold(fields[0], "ADD") {
+		return ""
+	}
+	var args []string
+	for _, field := range fields[1:] {
+		if strings.HasPrefix(field, "--") {
+			continue
+		}
+		// JSON form: ["src", "dest"].
+		if arg := strings.Trim(field, `[]",'`); arg != "" {
+			args = append(args, arg)
+		}
+	}
+	if len(args) > 1 {
+		args = args[:len(args)-1]
+	}
+	for _, source := range args {
+		if isRemoteAddSource(source) {
+			return source
+		}
+	}
+	return ""
+}
+
+func isRemoteAddSource(source string) bool {
+	if before, _, found := strings.Cut(source, "$"); found {
+		return before == "" || schemePrefixPattern.MatchString(before) || scpGitPrefixPattern.MatchString(before)
+	}
+	if remoteSchemePattern.MatchString(source) || scpGitPattern.MatchString(source) || strings.HasPrefix(source, "github.com/") {
+		return true
+	}
+	path, _, _ := strings.Cut(source, "#")
+	return strings.HasSuffix(path, ".git") || strings.Contains(source, ".git#")
 }

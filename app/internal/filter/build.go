@@ -45,6 +45,12 @@ type BuildOptions struct {
 	// AllowBlindWrites acknowledges Podman build controls that can expose
 	// host paths but do not have a narrower request_body.build policy.
 	AllowBlindWrites bool
+	// requireInternalNetworks is require_internal_networks, copied in from the
+	// profile's PolicyConfig (see PolicyConfig.buildOptions). With it set the
+	// Dockerfile is inspected for a syntax frontend even when RUN instructions
+	// are allowed, because an external frontend builds its own graph inside the
+	// daemon and can't be held to no network.
+	requireInternalNetworks bool
 }
 
 type buildPolicy struct {
@@ -54,7 +60,10 @@ type buildPolicy struct {
 	allowHostNetwork      bool
 	allowRunInstructions  bool
 	allowBlindWrites      bool
-	io                    ioDeps
+	// requireInternalNetworks makes the build refuse everything the daemon
+	// could hand to an external frontend, whatever allow_run_instructions says.
+	requireInternalNetworks bool
+	io                      ioDeps
 }
 
 func newBuildPolicy(opts BuildOptions) buildPolicy {
@@ -63,13 +72,14 @@ func newBuildPolicy(opts BuildOptions) buildPolicy {
 		controls[name] = struct{}{}
 	}
 	return buildPolicy{
-		allowedPodmanControls: controls,
-		podmanUpstream:        opts.PodmanUpstream,
-		allowRemoteContext:    opts.AllowRemoteContext,
-		allowHostNetwork:      opts.AllowHostNetwork,
-		allowRunInstructions:  opts.AllowRunInstructions,
-		allowBlindWrites:      opts.AllowBlindWrites,
-		io:                    defaultIODeps(),
+		allowedPodmanControls:   controls,
+		podmanUpstream:          opts.PodmanUpstream,
+		allowRemoteContext:      opts.AllowRemoteContext,
+		allowHostNetwork:        opts.AllowHostNetwork,
+		allowRunInstructions:    opts.AllowRunInstructions,
+		allowBlindWrites:        opts.AllowBlindWrites,
+		requireInternalNetworks: opts.requireInternalNetworks,
+		io:                      defaultIODeps(),
 	}
 }
 
@@ -80,6 +90,8 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 	if p.io.CreateTempFile == nil {
 		p.io = defaultIODeps()
 	}
+	p.io.runAllowed = p.allowRunInstructions
+	p.io.requireInternalNetworks = p.requireInternalNetworks
 
 	if denyReason := denyRegistryConfigHeaderReason(r.Header.Get("X-Registry-Config"), "build"); denyReason != "" {
 		return denyReason, nil
@@ -106,10 +118,18 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 	// parameter the decision depends on is refused when it is repeated or not
 	// spelled as documented, and a control refused outright is refused under
 	// any spelling. Read from Podman 5.8.6 (pkg/api/handlers/compat/images_build.go).
+	// Podman 5.8.6 reads networkmode=none on the compat /build route as its
+	// default network, not a disabled one, and without nsoptions it runs RUN
+	// steps on the host network. None of the Docker network-mode checks hold
+	// there, so a Podman upstream's /build is refused while
+	// require_internal_networks is on, like the libpod build routes.
+	if p.requireInternalNetworks && p.podmanUpstream {
+		return "build denied: a Podman upstream's /build can't be held to an internal network while require_internal_networks is set", nil
+	}
 	if denyReason := p.inspectPodmanBuildControls(r, normalizedPath, query); denyReason != "" {
 		return denyReason, nil
 	}
-	if !p.allowRunInstructions {
+	if !p.allowRunInstructions || p.requireInternalNetworks {
 		args, _, ok := queryparam.Scalar(query, "buildargs")
 		if !ok {
 			return ambiguousQueryReason("build", "buildargs"), nil
@@ -120,6 +140,9 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 				return "build denied: malformed buildargs", nil
 			}
 			if _, present := values["BUILDKIT_SYNTAX"]; present {
+				if p.requireInternalNetworks {
+					return "build denied: a BUILDKIT_SYNTAX frontend can't be held to no network while require_internal_networks is set", nil
+				}
 				return "build denied: syntax frontend overrides cannot be inspected while RUN instructions are restricted", nil
 			}
 		}
@@ -137,19 +160,22 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 		}
 	}
 
-	if !p.allowRemoteContext || !p.allowRunInstructions {
+	if !p.allowRemoteContext || !p.allowRunInstructions || p.requireInternalNetworks {
 		remote, _, ok := queryparam.Scalar(query, "remote")
 		if !ok {
 			return ambiguousQueryReason("build", "remote"), nil
 		}
 		if strings.TrimSpace(remote) != "" {
+			if p.allowRemoteContext && p.allowRunInstructions {
+				return "build denied: a remote build context can't be inspected for a syntax frontend, which can't be held to no network while require_internal_networks is set", nil
+			}
 			if p.allowRemoteContext {
 				return "build denied: remote build contexts cannot be inspected while RUN instructions are restricted", nil
 			}
 			return "build denied: remote build context is not allowed", nil
 		}
 	}
-	if p.allowRunInstructions || r.Body == nil {
+	if (p.allowRunInstructions && !p.requireInternalNetworks) || r.Body == nil {
 		return "", nil
 	}
 
@@ -651,7 +677,7 @@ func (io_ ioDeps) inspectBuildContext(file *os.File, contentType string, files [
 	if !looksLikeDockerfile(raw, contentType) {
 		return uninspectableBuildFilesReason(files), nil
 	}
-	return buildInstructionsDenyReason(raw, ""), nil
+	return buildInstructionsDenyReason(raw, "", io_.runAllowed, io_.requireInternalNetworks), nil
 }
 
 func (io_ ioDeps) inspectGzipBuildContext(file *os.File, files []string) (bool, string, error) {
@@ -846,7 +872,7 @@ func (io_ ioDeps) inspectBuildContextTar(tr *tar.Reader, files []string) (bool, 
 		if len(body) > maxBuildDockerfileBytes {
 			return true, "", fmt.Errorf("%w: %d bytes", errBuildDockerfileTooLarge, maxBuildDockerfileBytes)
 		}
-		if denyReason := buildInstructionsDenyReason(body, name); denyReason != "" {
+		if denyReason := buildInstructionsDenyReason(body, name, io_.runAllowed, io_.requireInternalNetworks); denyReason != "" {
 			return true, denyReason, nil
 		}
 		found = true
@@ -889,8 +915,23 @@ const (
 
 // buildInstructionsDenyReason reports why the build instructions in body,
 // read from the context file name ("" for a body that is the Dockerfile
-// itself), may not run while RUN instructions are restricted.
-func buildInstructionsDenyReason(body []byte, name string) string {
+// itself), may not run while RUN instructions are restricted. With runAllowed
+// the RUN scan is skipped. A syntax frontend is refused either way when
+// requireInternal is set, since an external frontend builds its own graph
+// inside the daemon and can ignore the network mode the request names, so it
+// can't be held to no network.
+func buildInstructionsDenyReason(body []byte, name string, runAllowed, requireInternal bool) string {
+	if requireInternal {
+		if frontend := dockerfileSyntaxFrontend(body); frontend != "" {
+			return fmt.Sprintf("build denied: BuildKit syntax frontend %q can't be held to no network while require_internal_networks is set", echoRefusedKey(frontend))
+		}
+		if source := dockerfileinspect.RemoteAddSource(body); source != "" {
+			return fmt.Sprintf("build denied: ADD %s fetches from the network, which require_internal_networks doesn't allow", echoRefusedKey(source))
+		}
+		if runAllowed {
+			return ""
+		}
+	}
 	// A BuildKit `# syntax=` parser directive delegates parsing to an external
 	// frontend image that can treat arbitrary tokens as shell execution, so our
 	// RUN-instruction scan cannot be trusted. Deny it for the same reason remote

@@ -30,6 +30,14 @@ func (c BuildkitRequestBodyConfig) ToPolicy(build BuildRequestBodyConfig) buildk
 	}
 }
 
+// RequiresInternalNetworks reports whether either spelling of
+// require_internal_networks is on for this request_body scope. The BuildKit
+// tunnel reads it to hold a build to no network, and the classic build route
+// reads the same pair through filter.PolicyConfig.
+func (c RequestBodyConfig) RequiresInternalNetworks() bool {
+	return c.ContainerCreate.RequireInternalNetworks || c.Network.RequireInternalNetworks
+}
+
 func (c BuildkitControlRequestBodyConfig) toPolicy(build BuildRequestBodyConfig) buildkitproxy.ControlPolicy {
 	return buildkitproxy.ControlPolicy{
 		AllowInfo:        c.AllowInfo,

@@ -251,3 +251,43 @@ func TestSyntaxFrontendBuildKitFormats(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteAddSource(t *testing.T) {
+	tests := []struct {
+		name       string
+		dockerfile string
+		want       string
+	}{
+		{"http url", "FROM a\nADD http://example.com/a.tgz /a\n", "http://example.com/a.tgz"},
+		{"https url", "FROM a\nADD https://example.com/a.tgz /a\n", "https://example.com/a.tgz"},
+		{"lower-case keyword", "FROM a\nadd https://example.com/a /a\n", "https://example.com/a"},
+		{"git scheme", "FROM a\nADD git://example.com/r /a\n", "git://example.com/r"},
+		{"ssh scheme", "FROM a\nADD ssh://git@example.com/r /a\n", "ssh://git@example.com/r"},
+		{"unknown scheme", "FROM a\nADD ftp://example.com/r /a\n", "ftp://example.com/r"},
+		{"scp-style git", "FROM a\nADD git@github.com:o/r.git /a\n", "git@github.com:o/r.git"},
+		{"git ref with fragment", "FROM a\nADD https://example.com/r.git#main /a\n", "https://example.com/r.git#main"},
+		{"bare .git suffix", "FROM a\nADD r.git /a\n", "r.git"},
+		{"github.com shorthand", "FROM a\nADD github.com/o/r /a\n", "github.com/o/r"},
+		{"checksum flag", "FROM a\nADD --checksum=sha256:abc https://example.com/a /a\n", "https://example.com/a"},
+		{"onbuild", "FROM a\nONBUILD ADD https://example.com/a /a\n", "https://example.com/a"},
+		{"json form", "FROM a\nADD [\"https://example.com/a\", \"/a\"]\n", "https://example.com/a"},
+		{"second source", "FROM a\nADD a.tgz https://example.com/a /a/\n", "https://example.com/a"},
+		{"continued line", "FROM a\nADD --link \\\n  https://example.com/a /a\n", "https://example.com/a"},
+		{"variable-led source", "FROM a\nARG U=https://example.com/a\nADD $U /a\n", "$U"},
+		{"variable scheme", "FROM a\nADD http${X}://h/a /a\n", "http${X}://h/a"},
+		{"local add", "FROM a\nADD a.tgz /a\n", ""},
+		{"local add with variable path", "FROM a\nADD ./dir/$F /a\n", ""},
+		{"copy url is not an add", "FROM a\nCOPY https://example.com/a /a\n", ""},
+		{"copy from image", "FROM a\nCOPY --from=b /x /x\n", ""},
+		{"url in a comment", "FROM a\n# ADD https://example.com/a /a\nADD a /a\n", ""},
+		{"url in the destination", "FROM a\nADD a https://example.com/\n", ""},
+		{"run mentioning a url", "FROM a\nRUN echo ADD https://example.com/a\n", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := RemoteAddSource([]byte(tt.dockerfile)); got != tt.want {
+				t.Fatalf("RemoteAddSource = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

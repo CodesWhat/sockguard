@@ -115,6 +115,9 @@ func checkGatewayDefinition(def *pb.Definition, policy SolvePolicy) *mediationDe
 	if !policy.AllowRunInstructions && !definitionExecAllowed(def, policy) {
 		return gatewayPolicyDenial("frontend operation is not approved")
 	}
+	if policy.RequireInternalNetworks && !definitionNetworkIsolated(def) {
+		return gatewayPolicyDenial("require_internal_networks needs every exec operation to use no network")
+	}
 	if d := checkSolveDefinitionSources(def, policy); d != nil {
 		return d
 	}
@@ -138,6 +141,9 @@ func checkGatewayDefinition(def *pb.Definition, policy SolvePolicy) *mediationDe
 func checkGatewaySource(source *pb.SourceOp, policy SolvePolicy) *mediationDenial {
 	if source == nil || (source.Attrs["local.session"] != "" && source.Attrs["local.session"] != policy.returnedSourceSession) || source.Attrs["oci.session"] != "" {
 		return gatewayPolicyDenial("frontend source must inherit the build session")
+	}
+	if policy.RequireInternalNetworks && remoteLLBSource(source.Identifier) {
+		return gatewayPolicyDenial("require_internal_networks refuses LLB sources that fetch from the network")
 	}
 	switch {
 	case strings.HasPrefix(source.Identifier, "docker-image://"), strings.HasPrefix(source.Identifier, "local://"):

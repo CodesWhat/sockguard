@@ -19,6 +19,11 @@ type ioDeps struct {
 	// SpoolBudget is the temp-storage budget body spools draw from. Nil means
 	// the process-wide budget.
 	SpoolBudget *spoolBudget
+	// runAllowed and requireInternalNetworks carry the build policy into the
+	// Dockerfile scan, which runs with these primitives. The zero values are
+	// the restricted behavior: RUN instructions refused, no network rule.
+	runAllowed              bool
+	requireInternalNetworks bool
 }
 
 // defaultIODeps returns the production wiring backed by the os and io
