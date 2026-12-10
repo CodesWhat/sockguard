@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.0-rc.2] - 2026-12-10
+
 ### Changed
 
 - In `response.deny_verbosity: minimal`, which is the default, no denial body carries `reason_code` now. 3.5.0-rc.1 only dropped it from the filter's policy denials and the BuildKit tunnel refusal, so the ownership, visibility, client ACL, rate limit and approval-hold refusals still named the guard that refused. The verbosity is stamped on the request once, early in the chain, so every body writer follows it, including any added later. The access log, audit log and metrics keep the code in both modes, and `verbose` still returns it in the body. The approval-hold and rate-limit bodies keep their `reason` field.
