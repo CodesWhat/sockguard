@@ -393,8 +393,8 @@ func (s *fileSyncRespRelay) handleData(pkt *fsutiltypes.Packet, frame []byte) (d
 		return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "BuildKit syntax frontend directives cannot be inspected while RUN instructions are restricted"), nil
 	}
 	if s.requireInternalNetworks {
-		if source := dockerfileinspect.RemoteAddSource(entry.content); source != "" {
-			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "build denied: ADD "+source+" fetches from the network, which require_internal_networks doesn't allow"), nil
+		if refusal := dockerfileinspect.AddSourceRefusal(entry.content); refusal.Kind != dockerfileinspect.AddRefusalNone {
+			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", refusal.Message()), nil
 		}
 	}
 	if !s.runAllowed && dockerfileinspect.ContainsRunInstruction(entry.content) {
