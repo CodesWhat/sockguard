@@ -61,7 +61,7 @@ export const comparisonRows: ComparisonRow[] = [
     elevenNotes: "No",
     cetusguard: "No",
     yorvogate: "Yes (scopes by token, client certificate or own socket, optional peer user)",
-    sockguard: "Yes (CIDR + labels + cert selectors incl. SPKI + unix peer)",
+    sockguard: "Yes (CIDR + labels + cert selectors incl. SPKI + unix peer + header credentials)",
   },
   {
     feature: "Resource owner labels",

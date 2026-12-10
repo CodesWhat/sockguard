@@ -11,7 +11,7 @@ Multiple frontend listeners|Yes|Yes (Unix and/or TCP, listener-scoped TLS + prof
 Podman native libpod API|Yes|Yes (default-deny /libpod coverage)|tie
 Config simplicity|Compact rule files|Full YAML config|competitor
 Request body inspection|No|Yes (12+ resource types)|self
-Per-client policies|No|Yes (CIDR + labels + cert selectors incl. SPKI + unix peer)|self
+Per-client policies|No|Yes (CIDR + labels + cert selectors incl. SPKI + unix peer + header credentials)|self
 Read-side redaction|No|Yes (visibility rules + JSON field redaction)|self
 Signed policy bundles|No|Yes (cosign keyed + keyless, Rekor)|self
 Container image trust|No|Yes (cosign + enforce / warn modes)|self
