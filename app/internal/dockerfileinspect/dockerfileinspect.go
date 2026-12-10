@@ -491,9 +491,11 @@ func addRefusalIn(logical string) AddRefusal {
 	var args []string
 	if strings.HasPrefix(rest, "[") {
 		// JSON form. The builder reads anything that isn't a JSON array of
-		// strings as the shell form, which is a spelling not read here.
+		// strings as the shell form, so a failed decode falls back to the
+		// shell split, where a leftover quote or colon fails the local-path
+		// check below and `[ab].txt` stays a plain glob.
 		if err := json.Unmarshal([]byte(rest), &args); err != nil {
-			return AddRefusal{Kind: AddRefusalNotLocal, Source: rest}
+			args = strings.Fields(rest)
 		}
 	} else {
 		args = strings.Fields(rest)
