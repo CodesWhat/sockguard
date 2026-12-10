@@ -16,6 +16,18 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
 )
 
+// adminChainDenyConfig is a dedicated-admin-listener config with the access log
+// on, so buildAdminHandlerChain wraps the denial in the real stamp, ACL and
+// access-log layers.
+func adminChainDenyConfig(verbosity string) config.Config {
+	cfg := config.Defaults()
+	cfg.Admin.Enabled = true
+	cfg.Admin.Listen.Address = "127.0.0.1:0"
+	cfg.Log.AccessLog = true
+	cfg.Response.DenyVerbosity = verbosity
+	return cfg
+}
+
 // minimalDenySite is one denial site. serve builds the handler under the given
 // deny_response_verbosity and returns the requests to fire at it in order; the
 // last one is the denial under test.
@@ -97,6 +109,21 @@ func minimalDenySites() []minimalDenySite {
 			})))
 			req := httptest.NewRequest(http.MethodGet, "/_ping", nil)
 			req = req.WithContext(inbound.WithIdentity(req.Context(), inbound.Identity{Name: "ops", Role: inbound.RoleMain, Network: inbound.NetworkUnix}))
+			return h, []*http.Request{req}
+		}},
+		{name: "admin unknown path", serve: func(_ *testing.T, v string, logger *slog.Logger) (http.Handler, []*http.Request) {
+			cfg := adminChainDenyConfig(v)
+			h := buildAdminHandlerChain(&cfg, logger, nil, nil, nil)
+			req := httptest.NewRequest(http.MethodGet, "/nowhere", nil)
+			req.RemoteAddr = "127.0.0.1:1234"
+			return h, []*http.Request{req}
+		}},
+		{name: "admin client ACL denial", serve: func(_ *testing.T, v string, logger *slog.Logger) (http.Handler, []*http.Request) {
+			cfg := adminChainDenyConfig(v)
+			cfg.Clients.AllowedCIDRs = []string{"10.0.0.0/8"}
+			h := buildAdminHandlerChain(&cfg, logger, nil, nil, nil)
+			req := httptest.NewRequest(http.MethodGet, "/nowhere", nil)
+			req.RemoteAddr = "192.0.2.10:4000"
 			return h, []*http.Request{req}
 		}},
 		{name: "buildkit tunnel refusal", serve: func(t *testing.T, v string, logger *slog.Logger) (http.Handler, []*http.Request) {
