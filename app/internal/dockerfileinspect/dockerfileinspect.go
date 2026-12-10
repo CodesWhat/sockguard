@@ -152,13 +152,17 @@ func syntaxDirective(raw []byte, prefix string) string {
 func ContainsRunInstruction(raw []byte) bool {
 	return scanLogicalLines(raw, func(logical string) bool {
 		return isRunInstruction(logical) || hasUnreadableHeredoc(logical)
-	})
+	}, false)
 }
 
 // scanLogicalLines assembles raw into logical instruction lines under every
 // reading ContainsRunInstruction documents and reports whether match returns
 // true for any line under any of them.
-func scanLogicalLines(raw []byte, match func(logical string) bool) bool {
+//
+// With skipHeredocs, the body lines of a readable heredoc are passed over
+// instead of being read as instructions. ContainsRunInstruction leaves it off,
+// because a RUN in a body is one a builder without heredoc support runs.
+func scanLogicalLines(raw []byte, match func(logical string) bool, skipHeredocs bool) bool {
 	raw = bytes.TrimPrefix(raw, utf8BOM)
 	lines := strings.Split(string(raw), "\n")
 
@@ -176,7 +180,7 @@ func scanLogicalLines(raw []byte, match func(logical string) bool) bool {
 		}
 		for _, singleCR := range carriageReadings {
 			for _, doubledContinues := range doubledReadings {
-				if scanWithEscape(lines, escape, singleCR, doubledContinues, match) {
+				if scanWithEscape(lines, escape, singleCR, doubledContinues, skipHeredocs, match) {
 					return true
 				}
 			}
@@ -187,16 +191,24 @@ func scanLogicalLines(raw []byte, match func(logical string) bool) bool {
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
-func scanWithEscape(lines []string, escape string, singleCR, doubledContinues bool, match func(string) bool) bool {
+func scanWithEscape(lines []string, escape string, singleCR, doubledContinues, skipHeredocs bool, match func(string) bool) bool {
 	var logical strings.Builder
 	continued := false
 
-	for _, line := range lines {
+	trimCR := func(line string) string {
 		if singleCR {
-			line = strings.TrimSuffix(line, "\r")
-		} else {
-			line = strings.TrimRight(line, "\r")
+			return strings.TrimSuffix(line, "\r")
 		}
+		return strings.TrimRight(line, "\r")
+	}
+
+	var terminators *terminatorIndex
+	if skipHeredocs {
+		terminators = &terminatorIndex{lines: lines, trimCR: trimCR}
+	}
+
+	for i := 0; i < len(lines); i++ {
+		line := trimCR(lines[i])
 		leading := strings.TrimLeftFunc(line, unicode.IsSpace)
 		if leading == "" || strings.HasPrefix(leading, "#") {
 			continue
@@ -214,6 +226,11 @@ func scanWithEscape(lines []string, escape string, singleCR, doubledContinues bo
 
 		if match(logical.String()) {
 			return true
+		}
+		if skipHeredocs {
+			if end, ok := heredocBodyEnd(terminators, i+1, logical.String(), escape); ok {
+				i = end
+			}
 		}
 		logical.Reset()
 		continued = false
@@ -275,6 +292,148 @@ func hasUnreadableHeredoc(logical string) bool {
 		}
 	}
 	return false
+}
+
+// heredocWord splits a plain heredoc word (see plainHeredocWord) into its
+// terminator and whether it is the tab-stripping `<<-` form.
+func heredocWord(word string) (name string, chomp bool) {
+	word = strings.TrimLeft(word, "0123456789")
+	word = strings.TrimPrefix(word, "<<")
+	word, chomp = strings.CutPrefix(word, "-")
+	if len(word) >= 2 && (word[0] == '\'' || word[0] == '"') {
+		word = word[1 : len(word)-1]
+	}
+	return word, chomp
+}
+
+// terminatorIndex maps each line that could be a heredoc terminator to the
+// ascending indices it appears at, so a terminator lookup is a binary search
+// instead of a walk to the end of the file. One is built per reading, lazily,
+// because an unterminated opener otherwise rescans every line after it and a
+// file of such openers costs quadratic time.
+//
+// Two keys are kept per line: the line as the reading trims it (a plain
+// heredoc compares that to its name) and the same with leading tabs removed
+// (`<<-`). Only lines made of the characters a plain heredoc word allows are
+// indexed, since nothing else can equal a terminator name.
+type terminatorIndex struct {
+	lines    []string
+	trimCR   func(string) string
+	built    bool
+	exact    map[string][]int
+	stripped map[string][]int
+}
+
+func (x *terminatorIndex) build() {
+	x.built = true
+	x.exact = make(map[string][]int)
+	x.stripped = make(map[string][]int)
+	for i, raw := range x.lines {
+		line := x.trimCR(raw)
+		if isPlainHeredocName(line) {
+			x.exact[line] = append(x.exact[line], i)
+		}
+		if tabless := strings.TrimLeft(line, "\t"); isPlainHeredocName(tabless) {
+			x.stripped[tabless] = append(x.stripped[tabless], i)
+		}
+	}
+}
+
+// next returns the first index at or after from whose line is name, compared
+// as `<<-` does when chomp is set.
+func (x *terminatorIndex) next(name string, chomp bool, from int) (int, bool) {
+	if !x.built {
+		x.build()
+	}
+	positions := x.exact[name]
+	if chomp {
+		positions = x.stripped[name]
+	}
+	at, _ := slices.BinarySearch(positions, from)
+	if at == len(positions) {
+		return 0, false
+	}
+	return positions[at], true
+}
+
+// isPlainHeredocName reports whether s is non-empty and made only of the
+// characters plainHeredocWord allows in a terminator name.
+func isPlainHeredocName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// heredocBodyEnd returns the index of the last body line of the heredocs the
+// RUN, COPY or ADD instruction logical opens, reading from index start of the
+// lines terminators was built over. A body runs to the first line equal to its
+// terminator (with leading tabs removed for `<<-`), in the order the heredocs
+// were opened, and its lines aren't instructions. It reports false when
+// logical opens no heredoc, when any word looks like a heredoc this scan can't
+// follow, or when a terminator is missing, so every one of those is read line
+// by line as before. JSON-form arguments (a `[` after the flags) open no
+// heredoc in the builder and are read line by line too.
+// ONBUILD is left out: the builder's heredoc handling of it isn't followed.
+//
+// The line is split on whitespace, not by shell rules, so a heredoc word inside
+// a quoted argument (RUN echo 'x <<EOF y') looks like an opener here and opens
+// nothing in the builder. The skip applies only when the rest of the line, once
+// the plain heredoc words are set aside, holds no quote, backslash, backtick, $ or
+// escape character ($ because the builder expands variables before it
+// splits words); otherwise it reports false and the lines are read one by
+// one. Quotes that wrap the heredoc word itself (<<'EOF') belong to the word.
+func heredocBodyEnd(terminators *terminatorIndex, start int, logical, escape string) (int, bool) {
+	fields := strings.Fields(logical)
+	if len(fields) == 0 {
+		return 0, false
+	}
+	switch strings.ToUpper(fields[0]) {
+	case "RUN", "COPY", "ADD":
+	default:
+		return 0, false
+	}
+	args := fields[1:]
+	for len(args) > 0 && strings.HasPrefix(args[0], "--") {
+		args = args[1:]
+	}
+	if len(args) > 0 && strings.HasPrefix(args[0], "[") {
+		return 0, false
+	}
+	type terminator struct {
+		name  string
+		chomp bool
+	}
+	var wanted []terminator
+	for _, field := range fields {
+		if strings.Contains(field, "<<") && plainHeredocWord.MatchString(field) {
+			name, chomp := heredocWord(field)
+			wanted = append(wanted, terminator{name, chomp})
+			continue
+		}
+		if strings.Contains(field, "<<") || strings.ContainsAny(field, "'\"\\`$") || strings.Contains(field, escape) {
+			return 0, false
+		}
+	}
+	if len(wanted) == 0 {
+		return 0, false
+	}
+	cursor := start
+	for _, t := range wanted {
+		at, found := terminators.next(t.name, t.chomp, cursor)
+		if !found {
+			return 0, false
+		}
+		cursor = at + 1
+	}
+	return cursor - 1, true
 }
 
 // escapeChars returns every line-continuation character a supported builder
@@ -442,6 +601,11 @@ var (
 // reference. A heredoc source (ADD <<EOF) is inline content and is local.
 // COPY can't fetch, so it is never refused.
 //
+// The body of a readable heredoc (<<EOF, <<-EOF, <<"EOF", <<'EOF') opened by
+// RUN, COPY or ADD is content, not instructions, so an ADD inside one isn't
+// read. A heredoc with no terminator is not skipped, so what follows it is
+// still read as instructions.
+//
 // A logical line holding a heredoc this scan can't follow (hasUnreadableHeredoc)
 // is refused outright: the builder and this scan may disagree about where its
 // body ends, and then an ADD after it is read as part of something else.
@@ -457,7 +621,7 @@ func AddSourceRefusal(raw []byte) AddRefusal {
 			return true
 		}
 		return false
-	})
+	}, true)
 	return found
 }
 

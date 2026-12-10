@@ -1,8 +1,10 @@
 package dockerfileinspect
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAddSourceRefusal(t *testing.T) {
@@ -69,6 +71,40 @@ func TestAddSourceRefusal(t *testing.T) {
 		{"copy url is not an add", "FROM a\nCOPY https://example.com/a /a\n", AddRefusalNone, ""},
 		{"copy with a quoted source", "FROM a\nCOPY 'a b' /a\n", AddRefusalNone, ""},
 		{"copy plain heredoc", "FROM a\nCOPY <<EOF /a\ncontent\nEOF\n", AddRefusalNone, ""},
+		{"add inside a copy heredoc body", "FROM a\nCOPY <<EOF /x\nADD './a.txt' /a\nEOF\n", AddRefusalNone, ""},
+		{"remote add inside a copy heredoc body", "FROM a\nCOPY <<EOF /x\nADD https://example.com/a /a\nEOF\n", AddRefusalNone, ""},
+		{"add inside a run heredoc body", "FROM a\nRUN <<EOF\nADD https://example.com/a /a\nEOF\n", AddRefusalNone, ""},
+		{"add inside a quoted heredoc body", "FROM a\nCOPY <<'EOF' /x\nADD https://example.com/a /a\nEOF\n", AddRefusalNone, ""},
+		{"add inside a double-quoted heredoc body", "FROM a\nCOPY <<\"EOF\" /x\nADD https://example.com/a /a\nEOF\n", AddRefusalNone, ""},
+		{"add inside a heredoc body with a blank line and comment", "FROM a\nCOPY <<EOF /x\n\n# c\nADD https://example.com/a /a\nEOF\n", AddRefusalNone, ""},
+		{"add inside the body of an add heredoc", "FROM a\nADD <<EOF /x\nADD https://example.com/a /a\nEOF\n", AddRefusalNone, ""},
+		{"two heredocs on one line", "FROM a\nCOPY <<A <<B /x\nADD https://x/1 /a\nA\nADD https://x/2 /a\nB\n", AddRefusalNone, ""},
+		{"add after two heredoc bodies is read", "FROM a\nCOPY <<A <<B /x\na\nA\nb\nB\nADD https://x/3 /a\n", AddRefusalRemote, "https://x/3"},
+		{"dash heredoc with a tab-indented terminator", "FROM a\nCOPY <<-EOF /x\nADD https://example.com/a /a\n\t\tEOF\n", AddRefusalNone, ""},
+		{"plain heredoc ignores a tab-indented terminator", "FROM a\nCOPY <<EOF /x\n\tEOF\nADD https://example.com/a /a\nEOF\n", AddRefusalNone, ""},
+		{"remote add after a heredoc terminator", "FROM a\nCOPY <<EOF /x\nbody\nEOF\nADD https://example.com/a /a\n", AddRefusalRemote, "https://example.com/a"},
+		{"remote add after a dash heredoc terminator", "FROM a\nCOPY <<-EOF /x\nbody\n\tEOF\nADD https://example.com/a /a\n", AddRefusalRemote, "https://example.com/a"},
+		{"remote add after a run heredoc", "FROM a\nRUN <<EOF\nbody\nEOF\nADD https://example.com/a /a\n", AddRefusalRemote, "https://example.com/a"},
+		{"unterminated heredoc is still read as instructions", "FROM a\nCOPY <<EOF /x\nADD https://example.com/a /a\n", AddRefusalRemote, "https://example.com/a"},
+		{"second heredoc unterminated is still read as instructions", "FROM a\nCOPY <<A <<B /x\nbody\nA\nADD https://example.com/a /a\n", AddRefusalRemote, "https://example.com/a"},
+		{"unterminated heredoc with local body", "FROM a\nCOPY <<EOF /x\nbody\n", AddRefusalNone, ""},
+		{"run with an unreadable heredoc-like word is not skipped", "FROM a\nRUN cat <<<x <<EOF\nADD https://example.com/a /a\nEOF\n", AddRefusalRemote, "https://example.com/a"},
+		{"onbuild heredoc body is not skipped", "FROM a\nONBUILD COPY <<EOF /x\nADD https://example.com/a /a\nEOF\n", AddRefusalRemote, "https://example.com/a"},
+		{"json form copy does not open a heredoc", "FROM scratch\nCOPY [\"a\", \"<<EOF\", \"/x\"]\nADD https://example.com/a /a\nEOF\n", AddRefusalUnreadable, ""},
+		{"json form copy with a spaced heredoc-like element does not open a heredoc", "FROM scratch\nCOPY [\"a\", \"x <<EOF y\", \"/x\"]\nADD https://example.com/a /a\nEOF\n", AddRefusalRemote, "https://example.com/a"},
+		{"json form copy with a flag does not open a heredoc", "FROM scratch\nCOPY --chown=1 [\"<<EOF\", \"/x\"]\nADD https://example.com/a /a\nEOF\n", AddRefusalUnreadable, ""},
+		{"json form copy with a flag and a spaced heredoc-like element", "FROM scratch\nCOPY --chown=1 [\"x <<EOF y\", \"/x\"]\nADD https://example.com/a /a\nEOF\n", AddRefusalRemote, "https://example.com/a"},
+		{"json form with a spaced heredoc word does not open a heredoc", "FROM scratch\nCOPY [\"a\", \"/x\"] <<EOF\nADD https://example.com/a /a\nEOF\n", AddRefusalRemote, "https://example.com/a"},
+		{"json form run does not open a heredoc", "FROM scratch\nRUN --network=none [\"sh\", \"-c\", \"cat\"] <<EOF\nADD https://example.com/a /a\nEOF\n", AddRefusalRemote, "https://example.com/a"},
+		{"single-quoted run argument with a heredoc-like word", "FROM alpine\nRUN echo 'x <<EOF y'\nADD https://example.com/a /a\nCOPY <<EOF /end\nbody\nEOF\n", AddRefusalRemote, "https://example.com/a"},
+		{"variable expansion around a heredoc-like word", "FROM alpine\nRUN cat ${X:- <<EOF }\nADD https://example.com/a /a\nCOPY <<EOF /end\nbody\nEOF\n", AddRefusalRemote, "https://example.com/a"},
+		{"heredoc after a variable argument stays line by line", "FROM alpine\nRUN cat $X <<EOF\nADD https://example.com/a /a\nEOF\n", AddRefusalRemote, "https://example.com/a"},
+		{"double-quoted run argument with a heredoc-like word", "FROM alpine\nRUN echo \"x <<EOF y\"\nADD https://example.com/a /a\nCOPY <<EOF /end\nbody\nEOF\n", AddRefusalRemote, "https://example.com/a"},
+		{"mid-line backslash before a heredoc-like word", "FROM alpine\nRUN echo x\\ <<EOF\nADD https://example.com/a /a\nCOPY <<EOF /end\nbody\nEOF\n", AddRefusalRemote, "https://example.com/a"},
+		{"backtick before a heredoc-like word under a backtick escape", "# escape=`\nFROM alpine\nRUN echo x` <<EOF\nADD https://example.com/a /a\nCOPY <<EOF /end\nbody\nEOF\n", AddRefusalRemote, "https://example.com/a"},
+		{"quoted heredoc word alone still skips its body", "FROM a\nCOPY <<'EOF' /x\nADD https://example.com/a /a\nEOF\n", AddRefusalNone, ""},
+		{"double-quoted heredoc word alone still skips its body", "FROM a\nCOPY <<\"EOF\" /x\nADD https://example.com/a /a\nEOF\n", AddRefusalNone, ""},
+		{"carriage-return terminator", "FROM a\r\nCOPY <<EOF /x\r\nADD https://example.com/a /a\r\nEOF\r\n", AddRefusalNone, ""},
 		{"copy from image", "FROM a\nCOPY --from=b /x /x\n", AddRefusalNone, ""},
 		{"url in a comment", "FROM a\n# ADD https://example.com/a /a\nADD a /a\n", AddRefusalNone, ""},
 		{"url in the destination", "FROM a\nADD a https://example.com/\n", AddRefusalNone, ""},
@@ -115,5 +151,67 @@ func TestAddRefusalMessage(t *testing.T) {
 	}
 	if got := (AddRefusal{Kind: AddRefusalNotLocal, Source: "a\x1b[0mb"}).Message(); strings.ContainsRune(got, 0x1b) {
 		t.Fatalf("Message = %q, want control characters replaced", got)
+	}
+}
+
+// unterminatedOpeners builds a Dockerfile of about size bytes made of heredoc
+// openers that never terminate, with distinct and repeated names, the shape
+// that made every opener rescan the rest of the file.
+func unterminatedOpeners(size int) []byte {
+	var b strings.Builder
+	b.WriteString("FROM scratch\n")
+	for i := 0; b.Len() < size; i++ {
+		switch i % 3 {
+		case 0:
+			fmt.Fprintf(&b, "RUN <<EOF%d\n", i)
+		case 1:
+			b.WriteString("RUN <<EOF\n")
+		default:
+			fmt.Fprintf(&b, "COPY <<-E%d <<E /x\n", i%7)
+		}
+	}
+	return []byte(b.String())
+}
+
+func TestAddSourceRefusalUnterminatedOpenersAreLinear(t *testing.T) {
+	raw := unterminatedOpeners(1 << 20)
+	start := time.Now()
+	got := AddSourceRefusal(raw)
+	elapsed := time.Since(start)
+	if got.Kind != AddRefusalNone {
+		t.Fatalf("AddSourceRefusal = %+v, want none", got)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("AddSourceRefusal took %v on %d bytes of unterminated heredoc openers", elapsed, len(raw))
+	}
+
+	// A remote ADD behind them is still found, since none of them skips.
+	withAdd := append(append([]byte{}, raw...), "ADD https://example.com/a /a\n"...)
+	if got := AddSourceRefusal(withAdd); got.Kind != AddRefusalRemote {
+		t.Fatalf("AddSourceRefusal after the openers = %+v, want remote", got)
+	}
+}
+
+func TestAddSourceRefusalTerminatorIndexMatchesWalk(t *testing.T) {
+	// Terminated and unterminated openers interleaved: bodies are skipped in
+	// order, a repeated name resolves to its next occurrence, and a missing
+	// second terminator leaves the whole line unskipped.
+	dockerfile := "FROM a\n" +
+		"COPY <<A <<B /x\nADD https://x/1 /a\nA\nADD https://x/2 /a\nB\n" +
+		"RUN <<A\nADD https://x/3 /a\nA\n" +
+		"COPY <<-T /x\n\t\tADD https://x/4 /a\n\t\tT\n" +
+		"COPY <<B <<MISSING /x\nADD https://x/5 /a\nB\n"
+	got := AddSourceRefusal([]byte(dockerfile))
+	if got.Kind != AddRefusalRemote || got.Source != "https://x/5" {
+		t.Fatalf("AddSourceRefusal = %+v, want remote https://x/5", got)
+	}
+}
+
+func BenchmarkAddSourceRefusalUnterminatedOpeners(b *testing.B) {
+	raw := unterminatedOpeners(1 << 20)
+	b.SetBytes(int64(len(raw)))
+	b.ReportAllocs()
+	for b.Loop() {
+		AddSourceRefusal(raw)
 	}
 }

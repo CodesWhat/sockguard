@@ -35,6 +35,9 @@ func FuzzDockerfileInspect(f *testing.F) {
 	f.Add([]byte("RUN a \\\r\r\n b\r\n"))
 	f.Add([]byte("FROM a\nCOPY <<'E\\' /x\npayload\nE\\\nADD https://example.com/a /a\n"))
 	f.Add([]byte("FROM a\nADD h\"ttps\"://example.com/a /a\nADD [\"a\",\"/a\"]\n"))
+	f.Add([]byte("FROM a\nCOPY <<EOF /x\nADD './a.txt' /a\nEOF\n"))
+	f.Add([]byte("FROM a\nCOPY <<A <<-B /x\nADD https://x/1 /a\nA\nADD https://x/2 /a\n\tB\nADD https://x/3 /a\n"))
+	f.Add([]byte("FROM a\nRUN <<EOF\nADD https://x/1 /a\n"))
 	f.Add([]byte(""))
 
 	f.Fuzz(func(t *testing.T, raw []byte) {
