@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Build with Go 1.27.5 and golang.org/x/net 0.64.0 for GO-2026-7051 (CPU cost in IDNA processing) and GO-2026-7052 (CPU cost in `httputil.ReverseProxy` forwarding many trailers, which the proxy uses). The builder image moves to `golang:1.27.5-alpine3.24`, since 1.27.5 has no alpine3.23 build.
+
 ### Fixed
 
 - Cap an OTLP exporter `Retry-After` of a huge number of seconds at the 5 second retry limit. A value near the int64 maximum overflowed the seconds-to-duration conversion and wrapped negative, so the exporter retried with no delay instead of backing off.
