@@ -2162,6 +2162,9 @@ func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
 	errs = append(errs, validateLibpodPodCreateConfig(prefix, cfg.LibpodPodCreate)...)
 	errs = append(errs, validateLogDriverEntries(prefix, "libpod_play_kube", cfg.LibpodPlayKube.AllowedLogDrivers, cfg.LibpodPlayKube.AllowedLogEndpointOptions)...)
 	errs = append(errs, validateBuildkitConfig(prefix, cfg.Buildkit)...)
+	if cfg.LibpodNetwork.RequireInternalNetworks {
+		errs = append(errs, prefix+".libpod_network.require_internal_networks is not supported: set it on network or container_create, which also refuse the libpod create and connect routes")
+	}
 	return errs
 }
 

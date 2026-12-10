@@ -851,6 +851,17 @@ type ContainerCreateRequestBodyConfig struct {
 	// existing namespace (container:<id>, ns:<path>, slirp4netns, pasta) is
 	// refused. POST /networks/{id}/connect is held to this list too. Default empty: any network.
 	AllowedNetworks []string `mapstructure:"allowed_networks"`
+	// RequireInternalNetworks requires every network the container joins to
+	// resolve, through the daemon, to a network created with internal: true
+	// (no external egress). "none" passes. "host", "bridge", "default", an
+	// empty NetworkMode (even with EndpointsConfig entries) and a mode that
+	// joins an existing namespace (container:<id>, ns:<path>, slirp4netns,
+	// pasta) are refused. POST /networks/{id}/connect is held to it too, and
+	// request_body.network.require_internal_networks turns on the same two
+	// checks. The routes it doesn't cover (libpod create, connect, pod create,
+	// play kube, restore and quadlet install, and service create and update)
+	// are refused while it is set. Default false.
+	RequireInternalNetworks bool `mapstructure:"require_internal_networks"`
 }
 
 // LibpodContainerCreateRequestBodyConfig configures body inspection for
@@ -1286,6 +1297,15 @@ type NetworkRequestBodyConfig struct {
 	// already attached to it. See filter/libpod_network.go's
 	// inspectLibpodUpdate.
 	AllowDNSServers bool `mapstructure:"allow_dns_servers"`
+	// RequireInternalNetworks requires the network named in
+	// POST /networks/{id}/connect (and its EndpointConfig.NetworkID) to resolve,
+	// through the daemon, to a network created with internal: true. Either this
+	// or container_create.require_internal_networks turns on both the connect
+	// check and the Docker container create check, and the routes they don't
+	// cover are refused while either is set. It is meaningful under
+	// request_body.network only: the same flag under libpod_network is refused
+	// at load. Default false.
+	RequireInternalNetworks bool `mapstructure:"require_internal_networks"`
 }
 
 // EndpointConfigRequestBodyConfig configures granular per-field admission for
