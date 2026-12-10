@@ -133,6 +133,7 @@ jobs:
           - { name: FuzzPemCertToDER,                 pkg: ./internal/imagefetch/ }
           - { name: FuzzBuildBundle,                  pkg: ./internal/imagefetch/ }
           - { name: FuzzDockerfileInspect,            pkg: ./internal/dockerfileinspect/ }
+          - { name: FuzzSyntaxFrontendMatchesBuildkit, pkg: ./internal/dockerfileinspect/ }
           - { name: FuzzCertificateURIStrings,        pkg: ./internal/certmatch/ }
           - { name: FuzzNormalizeSubjectPublicKeySHA256Pin, pkg: ./internal/pkipin/ }
           - { name: FuzzCompileKeyless,            pkg: ./internal/sigverify/ }

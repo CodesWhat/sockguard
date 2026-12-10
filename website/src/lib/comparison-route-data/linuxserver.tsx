@@ -9,7 +9,7 @@ Packaging|Multi-architecture LSIO image + registries|Multi-architecture signed i
 Community backing|LinuxServer.io project|CodesWhat|competitor
 Podman native libpod API|Yes|Yes (default-deny /libpod coverage)|tie
 Request body inspection|No|Yes (12+ resource types)|self
-Per-client policies|No|Yes (CIDR + labels + cert selectors incl. SPKI + unix peer)|self
+Per-client policies|No|Yes (CIDR + labels + cert selectors incl. SPKI + unix peer + header credentials)|self
 Prometheus metrics|No|Yes (opt-in, socket-proxy request metrics)|self
 Signed policy bundles|No|Yes (cosign keyed + keyless, Rekor)|self
 Rollout modes (enforce / warn / audit)|No|Yes (per-profile shadow mode)|self

@@ -141,3 +141,40 @@ func TestDefinitionNetworkIsolated(t *testing.T) {
 		})
 	}
 }
+
+// TestRequireInternalNetworksRefusesRemoteLLBSources pins that a raw LLB
+// SourceOp fetching over the network is refused with the option on, even when
+// allow_remote_context would otherwise admit it, in both the Solve and the
+// frontend gateway paths. Image and local sources, and the option off, pass.
+func TestRequireInternalNetworksRefusesRemoteLLBSources(t *testing.T) {
+	definition := func(identifier string) *pb.Definition {
+		return &pb.Definition{Def: [][]byte{mustMarshal(t, &pb.Op{Op: &pb.Op_Source{Source: &pb.SourceOp{Identifier: identifier}}})}}
+	}
+	cases := []struct {
+		name       string
+		identifier string
+		on         bool
+		wantDenied bool
+	}{
+		{"http source", "http://example.com/a", true, true},
+		{"https source", "https://example.com/a", true, true},
+		{"git source", "git://example.com/r.git", true, true},
+		{"ssh source", "ssh://git@example.com/r.git", true, true},
+		{"scp-style git source", "git@example.com:o/r.git", true, true},
+		{"docker-image source", "docker-image://busybox", true, false},
+		{"local source", "local://context", true, false},
+		{"https source, option off", "https://example.com/a", false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			solve := SolvePolicy{Allow: true, AllowRunInstructions: true, AllowRemoteContext: true, RequireInternalNetworks: tc.on}
+			req := &control.SolveRequest{Ref: "r", Session: testBuildkitSessionID, Definition: definition(tc.identifier)}
+			if d := checkSolveDefinitionSources(req.GetDefinition(), solve); (d != nil) != tc.wantDenied {
+				t.Fatalf("solve denial = %+v, wantDenied = %v", d, tc.wantDenied)
+			}
+			if d := checkGatewayDefinition(definition(tc.identifier), solve); (d != nil) != tc.wantDenied {
+				t.Fatalf("gateway denial = %+v, wantDenied = %v", d, tc.wantDenied)
+			}
+		})
+	}
+}

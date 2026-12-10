@@ -925,6 +925,9 @@ func buildInstructionsDenyReason(body []byte, name string, runAllowed, requireIn
 		if frontend := dockerfileSyntaxFrontend(body); frontend != "" {
 			return fmt.Sprintf("build denied: BuildKit syntax frontend %q can't be held to no network while require_internal_networks is set", echoRefusedKey(frontend))
 		}
+		if source := dockerfileinspect.RemoteAddSource(body); source != "" {
+			return fmt.Sprintf("build denied: ADD %s fetches from the network, which require_internal_networks doesn't allow", echoRefusedKey(source))
+		}
 		if runAllowed {
 			return ""
 		}
