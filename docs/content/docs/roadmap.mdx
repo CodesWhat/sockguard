@@ -3,10 +3,10 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.4 is the current stable feature line, with v3.4.0 the latest release.
-This release adds approve and remember for operator approvals and a signed
-approvals webhook. See the [migration guide](/migration) before upgrading. The
-v3.3, v3.2 and v3.0 lines continue to receive security fixes.
+Sockguard v3.5 is the current stable feature line, with v3.5.0 the latest release.
+This release adds opt-in create-body gates and a `reason_code` field on
+denial responses under `response.deny_verbosity: verbose`. See the [migration guide](/migration) before upgrading. The
+v3.4, v3.3, v3.2 and v3.0 lines continue to receive security fixes.
 
 The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
 release under the MIT license; 2.2.x and earlier remain Apache-2.0. v2.3.1 is a
@@ -309,6 +309,14 @@ not a published v3.1 release or a statement-coverage score.
 | --- | --- |
 | Operator approvals | `sockguard approvals approve --remember` approves the one request and returns a rule suggestion in the `policy suggest` format when one can be generated for the current policy. |
 | Approvals webhook | The `approvals.webhook` block makes one best-effort, signed, notify-only post for each new approval ask, with no retry and no queue when 4 posts are already in flight. |
+
+## Shipped in v3.5.0
+
+| Track | What landed |
+| --- | --- |
+| Create-body gates | `unknown_fields` on `container_create` and `libpod_container_create` (`allow`, `warn` or `deny`) for body keys no gate reads. Opt-in `require_memory_swap_limit`, `deny_negative_oom_score_adj`, `allow_storage_opts` and `allowed_volume_drivers`. |
+| Denial reason codes | Most denial bodies carry a `reason_code` matching the access and audit logs. The default `response.deny_verbosity: minimal` drops it from every body; `verbose` returns it. |
+| Docs | An AI Coding Agents guide for giving a coding agent or CI job Docker access through sockguard. |
 
 ## Twelve-month direction
 
