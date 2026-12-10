@@ -171,6 +171,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [7,"The profile","the-profile"],
   [7,"Default deny, with a short allowlist","default-deny-with-a-short-allowlist"],
   [7,"Inspect what the agent creates","inspect-what-the-agent-creates"],
+  [7,"Keep containers off the internet","keep-containers-off-the-internet"],
   [7,"Owner isolation","owner-isolation"],
   [7,"Redact what the agent reads","redact-what-the-agent-reads"],
   [7,"An exec allowlist","an-exec-allowlist"],

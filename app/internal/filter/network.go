@@ -73,6 +73,12 @@ type NetworkOptions struct {
 	// to it, including containers the caller does not own. See
 	// networkPolicy.inspectLibpodUpdate.
 	AllowDNSServers bool
+	// RequireInternalNetworks requires the network named in
+	// POST /networks/{id}/connect to resolve, through the daemon, to a network
+	// created with internal: true. It is enforced by the resource-limit guard,
+	// after ownership, and also refuses POST /libpod/networks/{name}/connect.
+	// Default false.
+	RequireInternalNetworks bool
 }
 
 type networkPolicy struct {
