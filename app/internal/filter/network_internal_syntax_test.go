@@ -51,6 +51,9 @@ func TestRequireInternalNetworksBuildRefusesSyntaxFrontend(t *testing.T) {
 		{name: "BUILDKIT_SYNTAX build arg, run instructions restricted, option off", query: "networkmode=none&buildargs=" + buildArgs, body: tarBody(clean), build: BuildOptions{}, on: false, wantDenied: true, wantReason: "syntax frontend overrides cannot be inspected"},
 		{name: "other build args, option on", query: "networkmode=none&buildargs=" + harmlessArgs, body: tarBody(clean), build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: false},
 		{name: "remote context can't be scanned for a directive, option on", query: "networkmode=none&remote=https%3A%2F%2Fexample.com%2Fctx.git", body: tarBody(clean), build: BuildOptions{AllowRunInstructions: true, AllowRemoteContext: true}, on: true, wantDenied: true, wantReason: "remote build context can't be inspected for a syntax frontend"},
+		{name: "Podman upstream, option on", query: "networkmode=none", body: tarBody(clean), build: BuildOptions{AllowRunInstructions: true, AllowHostNetwork: true, PodmanUpstream: true}, on: true, wantDenied: true, wantReason: "Podman upstream's /build can't be held to an internal network"},
+		{name: "Podman upstream, run instructions restricted, option on", query: "networkmode=none", body: tarBody("FROM busybox\n"), build: BuildOptions{PodmanUpstream: true}, on: true, wantDenied: true, wantReason: "Podman upstream's /build can't be held to an internal network"},
+		{name: "Podman upstream, option off keeps today's behavior", query: "networkmode=none", body: tarBody("FROM busybox\n"), build: BuildOptions{PodmanUpstream: true}, on: false, wantDenied: false},
 		{name: "remote context, option off keeps today's behavior", query: "networkmode=none&remote=https%3A%2F%2Fexample.com%2Fctx.git", body: tarBody(clean), build: BuildOptions{AllowRunInstructions: true, AllowRemoteContext: true}, on: false, wantDenied: false},
 	}
 	sources := []struct {

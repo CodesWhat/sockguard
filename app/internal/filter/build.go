@@ -118,6 +118,14 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 	// parameter the decision depends on is refused when it is repeated or not
 	// spelled as documented, and a control refused outright is refused under
 	// any spelling. Read from Podman 5.8.6 (pkg/api/handlers/compat/images_build.go).
+	// Podman 5.8.6 reads networkmode=none on the compat /build route as its
+	// default network, not a disabled one, and without nsoptions it runs RUN
+	// steps on the host network. None of the Docker network-mode checks hold
+	// there, so a Podman upstream's /build is refused while
+	// require_internal_networks is on, like the libpod build routes.
+	if p.requireInternalNetworks && p.podmanUpstream {
+		return "build denied: a Podman upstream's /build can't be held to an internal network while require_internal_networks is set", nil
+	}
 	if denyReason := p.inspectPodmanBuildControls(r, normalizedPath, query); denyReason != "" {
 		return denyReason, nil
 	}
