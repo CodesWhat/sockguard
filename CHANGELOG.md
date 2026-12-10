@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Extend the `libpod_container_create` `unknown_fields` walk into `resource_limits` (with its cpu, memory, pids, blockIO, network, devices and hugepageLimits objects), `overlay_volumes[]`, `portmappings[]`, `Networks`, `image_volumes[]`, `artifact_volumes[]`, `secrets[]`, `r_limits[]`, `intelRdt`, `device_cgroup_rule[]`, the namespace objects and the root `weightDevice` and `throttle*Device` maps, so an unknown key inside one of them is now reported under `warn` and refused under `deny`. The names are Podman v6.2.0's.
 
+## [3.5.0] - 2026-12-10
+
+v3.5.0 promotes v3.5.0-rc.3 unchanged in behavior. It adds opt-in `container_create` and `libpod_container_create` gates for fields that used to pass uninspected, including `unknown_fields` (`allow`, `warn` or `deny`) for create body keys no gate reads, `require_memory_swap_limit`, and a `reason_code` on denial responses under `response.deny_verbosity: verbose`. The default, `minimal`, leaves it out of the body, and logs and metrics keep it in both modes. It also adds an AI Coding Agents docs guide. The per-candidate notes follow below.
+
 ## [3.5.0-rc.3] - 2026-12-10
 
 ### Added
