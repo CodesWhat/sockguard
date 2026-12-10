@@ -501,12 +501,28 @@ func checkSolveDefinitionSources(def *pb.Definition, policy SolvePolicy) *mediat
 		if !policy.AllowRemoteContext && (strings.HasPrefix(identifier, "http://") || strings.HasPrefix(identifier, "https://") || strings.HasPrefix(identifier, "git://")) {
 			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "remote LLB sources are not allowed")
 		}
+		if policy.RequireInternalNetworks && remoteLLBSource(identifier) {
+			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "require_internal_networks refuses LLB sources that fetch from the network")
+		}
 		attrs := op.GetSource().GetAttrs()
 		if (attrs["local.session"] != "" && attrs["local.session"] != policy.returnedSourceSession) || attrs["oci.session"] != "" {
 			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "LLB sources must inherit the Solve session")
 		}
 	}
 	return nil
+}
+
+// remoteLLBSource reports whether a raw LLB SourceOp identifier makes the
+// daemon fetch over the network: http, https, git, ssh or any other scheme
+// except the image, local and OCI layout sources, or a git@host:path form.
+// Image pulls have their own policy.
+func remoteLLBSource(identifier string) bool {
+	for _, local := range []string{"docker-image://", "local://", "oci-layout://"} {
+		if strings.HasPrefix(identifier, local) {
+			return false
+		}
+	}
+	return strings.Contains(identifier, "://") || strings.Contains(identifier, "@")
 }
 
 // checkSolveDefinitionNested refuses a BuildOp whatever RUN policy is in

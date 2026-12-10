@@ -77,6 +77,10 @@ func TestFileSyncRequireInternalNetworksRefusesSyntaxDirective(t *testing.T) {
 		{"directive, run allowed, option off keeps today's behavior", "# syntax=attacker/fe\nFROM busybox\nRUN echo hi\n", true, false, false, ""},
 		{"directive, run restricted, option off", "# syntax=attacker/fe\nFROM busybox\n", false, false, true, "cannot be inspected while RUN instructions are restricted"},
 		{"RUN without a directive, run allowed, option on", "FROM busybox\nRUN echo hi\n", true, true, false, ""},
+		{"ADD url, run allowed, option on", "FROM busybox\nADD https://example.com/a.tgz /a\n", true, true, true, "fetches from the network"},
+		{"ADD git ref, run restricted, option on", "FROM busybox\nADD git@github.com:o/r.git /a\n", false, true, true, "fetches from the network"},
+		{"ADD url, option off keeps today's behavior", "FROM busybox\nADD https://example.com/a.tgz /a\n", true, false, false, ""},
+		{"local ADD and COPY, option on", "FROM busybox\nADD a.tgz /a\nCOPY b /b\n", true, true, false, ""},
 		{"RUN without a directive, run restricted, option on", "FROM busybox\nRUN echo hi\n", false, true, true, "RUN instructions are not allowed"},
 	}
 	for _, tt := range tests {
