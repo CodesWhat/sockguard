@@ -257,8 +257,14 @@ func (s *containerCreateSchema) walkUnknown(raw json.RawMessage, prefix string, 
 // and is non-zero when any occurrence is. A body that is not a JSON object
 // yields nothing.
 func containerCreateUnknownFields(body []byte) []containerCreateUnknownField {
+	return containerCreateBodySchema.unknownFields(body)
+}
+
+// unknownFields is containerCreateUnknownFields for any schema, so the libpod
+// create walk shares the walker and the report shape.
+func (s *containerCreateSchema) unknownFields(body []byte) []containerCreateUnknownField {
 	found := map[string]bool{}
-	containerCreateBodySchema.walkUnknown(body, "", found)
+	s.walkUnknown(body, "", found)
 	if len(found) == 0 {
 		return nil
 	}
@@ -302,10 +308,19 @@ func formatContainerCreateUnknownFields(names []string) string {
 // unknown_fields is warn. It never decides the request. With the option off it
 // returns before touching the body.
 func (p containerCreatePolicy) reportUnknownFields(logger *slog.Logger, r *http.Request, body []byte) {
-	if !p.warnUnknownFields || logger == nil {
+	if !p.warnUnknownFields {
 		return
 	}
-	unknown := containerCreateUnknownFields(body)
+	reportUnknownFieldsFor(containerCreateBodySchema, "container create", logger, r, body)
+}
+
+// reportUnknownFieldsFor is the warn line shared by both create routes.
+// subject is the request name the line starts with.
+func reportUnknownFieldsFor(schema *containerCreateSchema, subject string, logger *slog.Logger, r *http.Request, body []byte) {
+	if logger == nil {
+		return
+	}
+	unknown := schema.unknownFields(body)
 	if len(unknown) == 0 {
 		return
 	}
@@ -317,7 +332,7 @@ func (p containerCreatePolicy) reportUnknownFields(logger *slog.Logger, r *http.
 			zeroValued++
 		}
 	}
-	logger.Log(r.Context(), slog.LevelWarn, "container create request body carries fields this build does not inspect; they are allowed while unknown_fields is warn",
+	logger.Log(r.Context(), slog.LevelWarn, subject+" request body carries fields this build does not inspect; they are allowed while unknown_fields is warn",
 		"unknown_fields", logging.SafeString(formatContainerCreateUnknownFields(names)),
 		"unknown_field_count", len(unknown),
 		"zero_valued_unknown_field_count", zeroValued,
@@ -336,12 +351,18 @@ func (p containerCreatePolicy) denyUnknownFields(body []byte) error {
 	if !p.denyUnknownFieldsMode {
 		return nil
 	}
-	for _, field := range containerCreateUnknownFields(body) {
+	return denyUnknownFieldsFor(containerCreateBodySchema, "container create", "container_create", body)
+}
+
+// denyUnknownFieldsFor is the refusal shared by both create routes. subject is
+// the request name and configBlock the request_body key an operator edits.
+func denyUnknownFieldsFor(schema *containerCreateSchema, subject, configBlock string, body []byte) error {
+	for _, field := range schema.unknownFields(body) {
 		if field.zero {
 			continue
 		}
 		return newRequestRejectionErrorWithCode(http.StatusForbidden, reasonCodeContainerCreateUnknownField,
-			fmt.Sprintf("container create denied: field %+q is not inspected by this build and carries a value; set container_create.unknown_fields to allow or warn to forward it", echoRefusedKey(field.path)))
+			fmt.Sprintf("%s denied: field %+q is not inspected by this build and carries a value; set %s.unknown_fields to allow or warn to forward it", subject, echoRefusedKey(field.path), configBlock))
 	}
 	return nil
 }

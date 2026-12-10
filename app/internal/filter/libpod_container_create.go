@@ -184,6 +184,14 @@ type LibpodContainerCreateOptions struct {
 	// false. See denyUnifiedCgroupReason.
 	AllowUnifiedCgroupSettings bool
 
+	// WarnUnknownFields logs one line per create naming the body keys outside
+	// the SpecGenerator field set and still allows the request. It is the
+	// config key unknown_fields: warn. Off (the zero value) runs no extra work.
+	WarnUnknownFields bool
+	// DenyUnknownFields refuses a create body carrying a key outside that set
+	// whose value is not null, false, 0, "", [] or {}. unknown_fields: deny.
+	DenyUnknownFields bool
+
 	// AllowEnvHost permits "env_host": true, which copies the Podman
 	// daemon's own environment into the container. Default false. See
 	// denyEnvHostReason.
@@ -259,6 +267,8 @@ type libpodContainerCreatePolicy struct {
 	denyUnconfinedSystemPaths bool
 
 	allowUnifiedCgroupSettings bool
+	warnUnknownFields          bool
+	denyUnknownFieldsMode      bool
 	allowEnvHost               bool
 	allowStorageOpts           bool
 	denyNegativeOomScoreAdj    bool
@@ -333,6 +343,8 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		denyUnconfinedSystemPaths:         opts.DenyUnconfinedSystemPaths,
 
 		allowUnifiedCgroupSettings: opts.AllowUnifiedCgroupSettings,
+		warnUnknownFields:          opts.WarnUnknownFields,
+		denyUnknownFieldsMode:      opts.DenyUnknownFields,
 		allowEnvHost:               opts.AllowEnvHost,
 		allowStorageOpts:           opts.AllowStorageOpts,
 		denyNegativeOomScoreAdj:    opts.DenyNegativeOomScoreAdj,
@@ -385,6 +397,13 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 		}
 		logRequestError(logger, r, slog.LevelDebug, "libpod container create request body is not valid JSON; denying", err)
 		return "libpod container create denied: malformed JSON request body", nil
+	}
+
+	// Reported ahead of the gates: a body that also trips one is still
+	// evidence of a field no gate reads. Only deny decides anything.
+	p.reportUnknownFields(logger, r, body)
+	if err := p.denyUnknownFields(body); err != nil {
+		return "", err
 	}
 
 	if reason := p.launch.denyLibpodReason(createReq); reason != "" {

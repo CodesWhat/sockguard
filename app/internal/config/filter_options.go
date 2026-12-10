@@ -173,6 +173,8 @@ func (c ContainerCreateRequestBodyConfig) ToFilterOptions() filter.ContainerCrea
 
 func (c LibpodContainerCreateRequestBodyConfig) ToFilterOptions() filter.LibpodContainerCreateOptions {
 	return filter.LibpodContainerCreateOptions{
+		WarnUnknownFields:                 c.UnknownFields == UnknownFieldsWarn,
+		DenyUnknownFields:                 c.UnknownFields == UnknownFieldsDeny,
 		AllowedCommands:                   c.AllowedCommands,
 		AllowedEntrypoints:                c.AllowedEntrypoints,
 		AllowedEnvVars:                    c.AllowedEnvVars,
