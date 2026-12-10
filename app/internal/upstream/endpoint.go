@@ -21,6 +21,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -379,6 +380,14 @@ func parseDockerTCPAddress(address string) (string, error) {
 	host, port := u.Hostname(), u.Port()
 	if host == "" {
 		host = dockerDefaultHost
+	}
+	// A colon can only be part of an IPv6 literal here. Go's URL parser hands
+	// back inputs like "::" as host ":", which JoinHostPort would bracket into
+	// an address nothing can parse again.
+	if strings.Contains(host, ":") {
+		if _, err := netip.ParseAddr(host); err != nil {
+			return "", fmt.Errorf("invalid TCP address: invalid host %q", host)
+		}
 	}
 	if port == "" {
 		port = dockerDefaultPort

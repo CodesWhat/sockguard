@@ -132,6 +132,15 @@ jobs:
           - { name: FuzzBuildBundle,                  pkg: ./internal/imagefetch/ }
           - { name: FuzzDockerfileInspect,            pkg: ./internal/dockerfileinspect/ }
           - { name: FuzzSyntaxFrontendMatchesBuildkit, pkg: ./internal/dockerfileinspect/ }
+          - { name: FuzzParseTraceparent,             pkg: ./internal/logging/ }
+          - { name: FuzzParseRequestQuery,            pkg: ./internal/logging/ }
+          - { name: FuzzImageselectorParse,           pkg: ./internal/imageselector/ }
+          - { name: FuzzBytesizeParse,                pkg: ./internal/bytesize/ }
+          - { name: FuzzParseEndpointAddress,         pkg: ./internal/upstream/ }
+          - { name: FuzzParseDockerHost,              pkg: ./internal/upstream/ }
+          - { name: FuzzParseRejectedSpans,           pkg: ./internal/otlp/ }
+          - { name: FuzzParseRetryAfter,              pkg: ./internal/otlp/ }
+          - { name: FuzzReadMessage,                  pkg: ./internal/buildkitrunner/ }
           - { name: FuzzCertificateURIStrings,        pkg: ./internal/certmatch/ }
           - { name: FuzzNormalizeSubjectPublicKeySHA256Pin, pkg: ./internal/pkipin/ }
           - { name: FuzzCompileKeyless,            pkg: ./internal/sigverify/ }
