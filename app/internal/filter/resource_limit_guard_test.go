@@ -44,10 +44,17 @@ func withTestContainerID(inspect ContainerUpdateInspectFunc) ContainerUpdateInsp
 	}
 }
 
+// noPersistedUnified is a native Podman container with no stored cgroup v2
+// overrides.
+func noPersistedUnified(context.Context, string) (map[string]string, error) { return nil, nil }
+
 func runResourceGuardRequest(t *testing.T, opts ResourceLimitGuardOptions, method, target, body, rolloutMode string) resourceGuardOutcome {
 	t.Helper()
 
 	opts.InspectContainer = withTestContainerID(opts.InspectContainer)
+	if opts.InspectLibpodCgroupConf == nil {
+		opts.InspectLibpodCgroupConf = noPersistedUnified
+	}
 	return runResourceGuardRequestRaw(t, opts, method, target, body, rolloutMode)
 }
 
@@ -870,6 +877,9 @@ func TestResourceLimitGuardPinsUpdateToInspectedContainer(t *testing.T) {
 			opts := ResourceLimitGuardOptions{
 				PolicyConfig:     PolicyConfig{ContainerUpdate: ContainerUpdateOptions{AllowResourceUpdates: true, RequireMemoryLimit: true}},
 				InspectContainer: NewDockerContainerUpdateInspectorWithRoundTripper(rt),
+				// The native lookup is addressed by the pinned full ID, so the
+				// unified read isn't part of the name-resolution assertion.
+				InspectLibpodCgroupConf: noPersistedUnified,
 			}
 			meta := &logging.RequestMeta{}
 			req := httptest.NewRequest(http.MethodPost, tt.target, strings.NewReader(`{}`))

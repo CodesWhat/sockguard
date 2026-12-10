@@ -45,6 +45,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -86,6 +87,12 @@ type ResourceLimitGuardOptions struct {
 	// require_{memory,cpu,cpu_hard,pids}_limit on container update; a nil
 	// value with an active requirement fails closed (does not panic).
 	InspectContainer ContainerUpdateInspectFunc
+	// InspectLibpodCgroupConf reads the persisted cgroup v2 `unified` map of a
+	// Podman container through the libpod-native inspect, which the
+	// compatibility inspect behind InspectContainer drops. Podman reapplies
+	// that map on every native update, so the libpod update guard merges it
+	// with the request. A nil value fails native Podman updates closed.
+	InspectLibpodCgroupConf LibpodCgroupConfFunc
 	// InspectService resolves a service's current Version/Spec/PreviousSpec
 	// for rollback validation. Required for require_cpu_limit(_hard) on
 	// ?rollback=previous or an automatic-rollback-capable update; a nil value
@@ -111,6 +118,7 @@ func ResourceLimitGuardWithOptions(logger *slog.Logger, opts ResourceLimitGuardO
 		profiles:                 opts.Profiles,
 		resolveProfile:           opts.ResolveProfile,
 		inspectContainer:         opts.InspectContainer,
+		inspectLibpodCgroupConf:  opts.InspectLibpodCgroupConf,
 		inspectService:           opts.InspectService,
 		checkStoredServiceMounts: opts.CheckStoredServiceMounts,
 		inspectNetwork:           opts.InspectNetwork,
@@ -128,6 +136,7 @@ type resourceLimitGuard struct {
 	profiles                 map[string]Policy
 	resolveProfile           func(*http.Request) (string, bool)
 	inspectContainer         ContainerUpdateInspectFunc
+	inspectLibpodCgroupConf  LibpodCgroupConfFunc
 	inspectService           ServiceInspectFunc
 	checkStoredServiceMounts bool
 	inspectNetwork           NetworkInspectFunc
@@ -394,6 +403,25 @@ func (g *resourceLimitGuard) guardContainerUpdate(w http.ResponseWriter, r *http
 		return
 	}
 
+	// Podman merges an update into the persisted resources and reapplies the
+	// whole `unified` map, so the map already stored on the container counts
+	// as part of the post-update state. Compat inspect doesn't carry it.
+	var persistedUnified map[string]string
+	if libpod {
+		if g.inspectLibpodCgroupConf == nil {
+			g.respondHardDeny(w, r, http.StatusBadGateway, reasonCodeResourceLimitPolicyLookupFailed,
+				"container update denied: resource requirement verification unavailable", policy.DenyResponseVerbosity, rp)
+			return
+		}
+		persistedUnified, err = g.inspectLibpodCgroupConf(r.Context(), current.ID)
+		if err != nil {
+			logRequestError(g.logger, r, slog.LevelError, "failed to read persisted cgroup config for resource-limit guard", err)
+			g.respondHardDeny(w, r, http.StatusBadGateway, reasonCodeResourceLimitPolicyLookupFailed,
+				"container update denied: resource requirement verification unavailable", policy.DenyResponseVerbosity, rp)
+			return
+		}
+	}
+
 	effective := containerCreateHostConfig{
 		Memory:     current.Memory,
 		MemorySwap: current.MemorySwap,
@@ -404,7 +432,7 @@ func (g *resourceLimitGuard) guardContainerUpdate(w http.ResponseWriter, r *http
 		PidsLimit:  current.PidsLimit,
 	}
 	if libpod {
-		overlayLibpodContainerUpdateResources(&effective, libpodPatch)
+		overlayLibpodContainerUpdateResources(&effective, libpodPatch, persistedUnified)
 	} else {
 		// Moby-faithful overlay (daemon/container_unix.go Container.UpdateContainer):
 		// scalar fields apply ONLY when explicitly nonzero — an explicit 0 is the
@@ -471,7 +499,11 @@ func pinContainerUpdateTarget(r *http.Request, normPath, identifier, id string) 
 	return true
 }
 
-func overlayLibpodContainerUpdateResources(effective *containerCreateHostConfig, patch libpodContainerUpdateResourcePatch) {
+// overlayLibpodContainerUpdateResources applies a native update to the
+// container's current state. Podman unmarshals the request into the persisted
+// resources, so the `unified` map ends up as the stored map with the request's
+// keys written over it, and the runtime writes that map after the typed values.
+func overlayLibpodContainerUpdateResources(effective *containerCreateHostConfig, patch libpodContainerUpdateResourcePatch, persistedUnified map[string]string) {
 	if patch.Memory != nil && patch.Memory.Limit != nil {
 		effective.Memory = *patch.Memory.Limit
 	}
@@ -498,7 +530,14 @@ func overlayLibpodContainerUpdateResources(effective *containerCreateHostConfig,
 		limit := patch.Pids.Limit
 		effective.PidsLimit = &limit
 	}
-	overlayLibpodUnifiedResources(effective, patch.Unified)
+	unified := make(map[string]string, len(persistedUnified)+len(patch.Unified))
+	for key, value := range persistedUnified {
+		unified[key] = value
+	}
+	for key, value := range patch.Unified {
+		unified[key] = value
+	}
+	overlayLibpodUnifiedResources(effective, unified)
 }
 
 // overlayLibpodUnifiedResources applies the cgroup v2 files of an update's
@@ -512,11 +551,6 @@ func overlayLibpodUnifiedResources(effective *containerCreateHostConfig, unified
 	if value, ok := unified["memory.swap.max"]; ok {
 		// memory.swap.max bounds swap alone: 0 disables swap, "max" removes
 		// the bound, and a negative or unparsable value is read as unlimited.
-		// Podman can also hold a persisted unified memory.swap.max override
-		// that inspect doesn't report, so an update that sets only a typed
-		// swap value can pass here while Podman reapplies "max". Sockguard
-		// can't see that state; the docs tell operators to enable
-		// require_memory_swap_limit before containers are created.
 		if limit, ok := parseCgroupSwapMax(value); ok {
 			effective.MemorySwap = effective.Memory + limit
 		} else {
@@ -669,6 +703,65 @@ func NewDockerContainerUpdateInspectorWithRoundTripper(rt http.RoundTripper) Con
 			CpuShares:  decoded.HostConfig.CpuShares,
 			PidsLimit:  decoded.HostConfig.PidsLimit,
 		}, true, nil
+	}
+}
+
+// LibpodCgroupConfFunc returns the cgroup v2 `unified` map stored on a Podman
+// container, by full container ID. A container with no overrides yields a nil
+// map and a nil error; a missing container or an unusable response is an error.
+type LibpodCgroupConfFunc func(ctx context.Context, id string) (map[string]string, error)
+
+// NewLibpodCgroupConfInspectorWithRoundTripper reads the persisted `unified`
+// map from GET /libpod/containers/{id}/json (HostConfig.CgroupConf, which
+// Podman fills from the OCI spec's Linux.Resources.Unified). The
+// Docker-compatible inspect drops it. Like the container-state inspector it
+// issues the GET through the shared upstream RoundTripper.
+func NewLibpodCgroupConfInspectorWithRoundTripper(rt http.RoundTripper) LibpodCgroupConfFunc {
+	client := &http.Client{Transport: rt}
+	return func(ctx context.Context, id string) (map[string]string, error) {
+		if !dockerresource.ValidID(id) {
+			return nil, fmt.Errorf("no libpod inspect path for container %q", id)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+libpodPathPrefix+"containers/"+url.PathEscape(id)+"/json", nil) // #nosec G704 -- id is a validated engine resource identifier.
+		if err != nil {
+			return nil, err
+		}
+		resp, err := client.Do(req) // #nosec G704 -- the injected transport targets the local container-engine socket, not the URL host.
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _, _ = io.Copy(io.Discard, resp.Body); _ = resp.Body.Close() }()
+
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("libpod inspect container %q returned status %d", id, resp.StatusCode)
+		}
+		body, err := readBoundedResponseBody(resp)
+		if err != nil {
+			return nil, err
+		}
+
+		var decoded struct {
+			ID         string                     `json:"Id"`
+			HostConfig map[string]json.RawMessage `json:"HostConfig"`
+		}
+		if err := json.Unmarshal(body, &decoded); err != nil {
+			return nil, err
+		}
+		if decoded.ID != id {
+			return nil, fmt.Errorf("libpod inspect returned container %q, want %q", decoded.ID, id)
+		}
+		// Podman writes CgroupConf without omitempty, so a missing key means
+		// this isn't a native Podman inspect and the stored state is unknown.
+		// null is a container with no overrides.
+		raw, present := decoded.HostConfig["CgroupConf"]
+		if !present {
+			return nil, fmt.Errorf("libpod inspect of container %q has no HostConfig.CgroupConf", id)
+		}
+		var unified map[string]string
+		if err := json.Unmarshal(raw, &unified); err != nil {
+			return nil, fmt.Errorf("libpod inspect of container %q has malformed HostConfig.CgroupConf: %w", id, err)
+		}
+		return unified, nil
 	}
 }
 

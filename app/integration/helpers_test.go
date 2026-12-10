@@ -133,11 +133,12 @@ func newIntegrationProxyHandlerWithOptions(t *testing.T, socketPath string, rule
 	handler = proxy.HijackHandlerWithDialer(upstream.NewSingleSocket(socketPath), 10*time.Minute, logger, handler)
 	dockerTransport := dockerSocketRoundTripper(socketPath)
 	handler = filter.ResourceLimitGuardWithOptions(logger, filter.ResourceLimitGuardOptions{
-		PolicyConfig:     filterOpts.PolicyConfig,
-		Profiles:         filterOpts.Profiles,
-		ResolveProfile:   filterOpts.ResolveProfile,
-		InspectContainer: filter.NewDockerContainerUpdateInspectorWithRoundTripper(dockerTransport),
-		InspectService:   filter.NewDockerServiceInspectorWithRoundTripper(dockerTransport),
+		PolicyConfig:            filterOpts.PolicyConfig,
+		Profiles:                filterOpts.Profiles,
+		ResolveProfile:          filterOpts.ResolveProfile,
+		InspectContainer:        filter.NewDockerContainerUpdateInspectorWithRoundTripper(dockerTransport),
+		InspectLibpodCgroupConf: filter.NewLibpodCgroupConfInspectorWithRoundTripper(dockerTransport),
+		InspectService:          filter.NewDockerServiceInspectorWithRoundTripper(dockerTransport),
 	})(handler)
 	handler = ownership.Middleware(socketPath, logger, ownerOpts)(handler)
 	handler = filter.MiddlewareWithOptions(compiled, logger, filterOpts)(handler)
