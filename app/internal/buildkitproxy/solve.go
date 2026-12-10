@@ -273,6 +273,9 @@ func evaluateSolveRequest(payload []byte, policy Policy) (*control.SolveRequest,
 	if d := checkSolveDefinitionExec(req, solvePolicy); d != nil {
 		return nil, d
 	}
+	if d := checkSolveDefinitionNetwork(req, solvePolicy); d != nil {
+		return nil, d
+	}
 	if d := checkSolveDefinitionSources(req.GetDefinition(), solvePolicy); d != nil {
 		return nil, d
 	}
@@ -318,6 +321,9 @@ func checkSolveEntitlements(entitlements []string, solvePolicy SolvePolicy) *med
 		case entitlementSecurityInsecure:
 			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "the security.insecure entitlement is denied")
 		case entitlementNetworkHost:
+			if solvePolicy.RequireInternalNetworks {
+				return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "the network.host entitlement is not allowed while require_internal_networks is set")
+			}
 			if !solvePolicy.AllowHostNetwork {
 				return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "the network.host entitlement requires this profile's allow_host_network")
 			}
@@ -377,7 +383,42 @@ func checkSolveFrontend(req *control.SolveRequest, solvePolicy SolvePolicy) *med
 			}
 		}
 	}
+	// With require_internal_networks set, a Dockerfile build's RUN steps have
+	// to run with no network. Leaving force-network-mode out means the sandbox
+	// network, which has egress, so only "none" passes (docker buildx build
+	// --network none). Raw LLB has no such attr; its ExecOps are checked in
+	// definitionNetworkIsolated.
+	if solvePolicy.RequireInternalNetworks && req.GetFrontend() == "dockerfile.v0" && req.GetFrontendAttrs()["force-network-mode"] != "none" {
+		return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "require_internal_networks needs force-network-mode=none on a Dockerfile build (docker buildx build --network none)")
+	}
 	return nil
+}
+
+// definitionNetworkIsolated reports whether every ExecOp in def runs with
+// NetMode NONE, the only mode with no egress (UNSET is the sandbox network and
+// HOST is the host's). An operation that can't be read is not isolated.
+func definitionNetworkIsolated(def *pb.Definition) bool {
+	for _, raw := range def.GetDef() {
+		op := &pb.Op{}
+		if err := proto.Unmarshal(raw, op); err != nil || hasUnknownFields(op) {
+			return false
+		}
+		if exec := op.GetExec(); exec != nil && exec.GetNetwork() != pb.NetMode_NONE {
+			return false
+		}
+	}
+	return true
+}
+
+// checkSolveDefinitionNetwork refuses a raw LLB Solve whose ExecOps can reach
+// the network while require_internal_networks is set. It runs whatever
+// allow_run_instructions says, since that gate only decides whether an ExecOp
+// is approved, not what network it gets.
+func checkSolveDefinitionNetwork(req *control.SolveRequest, solvePolicy SolvePolicy) *mediationDenial {
+	if !solvePolicy.RequireInternalNetworks || definitionNetworkIsolated(req.GetDefinition()) {
+		return nil
+	}
+	return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "require_internal_networks needs every exec operation to use no network")
 }
 
 // checkSolveDefinitionExec enforces AllowRunInstructions against a raw,

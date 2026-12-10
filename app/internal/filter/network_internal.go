@@ -5,14 +5,20 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/queryparam"
 )
 
 // network_internal.go holds require_internal_networks, the opt-in gate for
 // sandboxing a client: every network a Docker container create or network
 // connect puts a container on has to be one created with internal: true, which
-// has no external egress.
+// has no external egress. A Docker build is held to the same rule through its
+// networkmode query parameter, and the BuildKit tunnel through
+// buildkitproxy.SolvePolicy.RequireInternalNetworks.
 //
 // It runs in ResourceLimitGuard, after ownership, next to the allowed_networks
 // gate it shares the network lookup with. Whether a network is internal is the
@@ -46,6 +52,8 @@ func uncoveredInternalRouteSubject(normalizedPath string) string {
 		return "libpod container restore"
 	case isLibpodQuadletInstallPath(normalizedPath):
 		return "libpod quadlet install"
+	case isLibpodBuildPath(normalizedPath):
+		return "libpod build"
 	case isServiceWritePath(normalizedPath):
 		return "service write"
 	default:
@@ -106,6 +114,36 @@ func (n *networkRefs) setRefusal(reason string) {
 	if n.refusal == "" {
 		n.refusal = reason
 	}
+}
+
+// buildInternalNetworks reads the network a Docker POST /build runs its RUN
+// steps on, from the networkmode query parameter. A build with no networkmode
+// (or an empty one) uses the default network, which has egress for both the
+// classic builder and BuildKit, so it is refused and only "none" or an internal
+// network passes. The parameter is read through queryparam like every other
+// build parameter, so a repeated or oddly spelled networkmode is refused rather
+// than guessed at: dockerd and Podman don't agree on which copy they read.
+func buildInternalNetworks(query url.Values) networkRefs {
+	var refs networkRefs
+	mode, _, ok := queryparam.Scalar(query, "networkmode")
+	switch {
+	case !ok:
+		refs.setRefusal(fmt.Sprintf("ambiguous networkmode query parameter (repeated, or not spelled %q)", "networkmode"))
+	case mode == "":
+		refs.setRefusal("a build without networkmode=none runs on the default network, which is not internal, so pass networkmode=none (docker build --network none)")
+	default:
+		internalNetworkModeRefs(mode, &refs)
+	}
+	return refs
+}
+
+// guardBuildInternalNetworks holds POST /build to require_internal_networks.
+// It returns false when a response was written.
+func (g *resourceLimitGuard) guardBuildInternalNetworks(w http.ResponseWriter, r *http.Request, policy PolicyConfig) bool {
+	if !policy.requireInternalNetworks() {
+		return true
+	}
+	return g.enforceInternalNetworks(w, r, "build", buildInternalNetworks(logging.RequestQuery(r)), policy.DenyResponseVerbosity)
 }
 
 // internalNetworks reads the networks a Docker container create joins: the

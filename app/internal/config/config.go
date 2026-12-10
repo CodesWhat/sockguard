@@ -858,9 +858,12 @@ type ContainerCreateRequestBodyConfig struct {
 	// joins an existing namespace (container:<id>, ns:<path>, slirp4netns,
 	// pasta) are refused. POST /networks/{id}/connect is held to it too, and
 	// request_body.network.require_internal_networks turns on the same two
-	// checks. The routes it doesn't cover (libpod create, connect, pod create,
-	// play kube, restore and quadlet install, and service create and update)
-	// are refused while it is set. Default false.
+	// checks. POST /build must pass networkmode=none or name an internal
+	// network, and a BuildKit solve must run with no network (the
+	// network.host entitlement is refused). The routes it doesn't cover
+	// (libpod create, connect, pod create, play kube, restore, quadlet install
+	// and build, and service create and update) are refused while it is set.
+	// Default false.
 	RequireInternalNetworks bool `mapstructure:"require_internal_networks"`
 }
 
@@ -1301,8 +1304,8 @@ type NetworkRequestBodyConfig struct {
 	// POST /networks/{id}/connect (and its EndpointConfig.NetworkID) to resolve,
 	// through the daemon, to a network created with internal: true. Either this
 	// or container_create.require_internal_networks turns on both the connect
-	// check and the Docker container create check, and the routes they don't
-	// cover are refused while either is set. It is meaningful under
+	// check, the Docker container create check and the build check, and the
+	// routes they don't cover are refused while either is set. It is meaningful under
 	// request_body.network only: the same flag under libpod_network is refused
 	// at load. Default false.
 	RequireInternalNetworks bool `mapstructure:"require_internal_networks"`

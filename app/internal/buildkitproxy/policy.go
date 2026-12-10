@@ -204,6 +204,15 @@ type SolvePolicy struct {
 	AllowHostNetwork     bool
 	AllowRemoteContext   bool
 	AllowRunInstructions bool
+	// RequireInternalNetworks holds the build to no network egress, the
+	// BuildKit side of require_internal_networks. It comes from the scope's
+	// container_create or network block, not from request_body.build or
+	// request_body.buildkit, and like AllowHostNetwork it is left out of
+	// Configured: setting it alone doesn't configure mediation. When set, a
+	// Dockerfile solve has to carry force-network-mode=none, every ExecOp in an
+	// LLB definition has to use NetMode NONE, and the network.host entitlement
+	// is refused whatever allow_host_network says.
+	RequireInternalNetworks bool
 	// AllowedExecDigests contains exact SHA-256 approvals for raw ExecOps when
 	// AllowRunInstructions is false. Other execution guards still apply.
 	AllowedExecDigests map[string]struct{}
