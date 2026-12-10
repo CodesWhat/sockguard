@@ -191,6 +191,9 @@ type LibpodContainerCreateOptions struct {
 	// DenyUnknownFields refuses a create body carrying a key outside that set
 	// whose value is not null, false, 0, "", [] or {}. unknown_fields: deny.
 	DenyUnknownFields bool
+	// AllowedUnknownFields lists dotted paths, in the form the unknown-field
+	// walk reports, that count as known. Matching ignores letter case.
+	AllowedUnknownFields []string
 
 	// AllowEnvHost permits "env_host": true, which copies the Podman
 	// daemon's own environment into the container. Default false. See
@@ -269,6 +272,7 @@ type libpodContainerCreatePolicy struct {
 	allowUnifiedCgroupSettings bool
 	warnUnknownFields          bool
 	denyUnknownFieldsMode      bool
+	allowedUnknownFields       map[string]struct{}
 	allowEnvHost               bool
 	allowStorageOpts           bool
 	denyNegativeOomScoreAdj    bool
@@ -345,6 +349,7 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		allowUnifiedCgroupSettings: opts.AllowUnifiedCgroupSettings,
 		warnUnknownFields:          opts.WarnUnknownFields,
 		denyUnknownFieldsMode:      opts.DenyUnknownFields,
+		allowedUnknownFields:       foldedUnknownFieldPaths(opts.AllowedUnknownFields),
 		allowEnvHost:               opts.AllowEnvHost,
 		allowStorageOpts:           opts.AllowStorageOpts,
 		denyNegativeOomScoreAdj:    opts.DenyNegativeOomScoreAdj,

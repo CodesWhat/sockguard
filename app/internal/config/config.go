@@ -736,6 +736,11 @@ type ContainerCreateRequestBodyConfig struct {
 	// unknown keys), or deny (refuse a create whose unknown key has a
 	// non-zero value).
 	UnknownFields string `mapstructure:"unknown_fields"`
+	// AllowedUnknownFields lists dotted paths, in the form the unknown_fields
+	// walk reports (HostConfig.NewField, HostConfig.Mounts[].BindOptions.Foo,
+	// NetworkingConfig.EndpointsConfig.*.Foo), that count as known: no warn
+	// line and no deny. Matching ignores letter case. Default empty.
+	AllowedUnknownFields []string `mapstructure:"allowed_unknown_fields"`
 
 	RequireNoNewPrivileges     bool     `mapstructure:"require_no_new_privileges"`
 	RequireNonRootUser         bool     `mapstructure:"require_non_root_user"`
@@ -863,6 +868,11 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// (forward it and log one line per request naming the unknown keys), or
 	// deny (refuse a create whose unknown key has a non-zero value).
 	UnknownFields string `mapstructure:"unknown_fields"`
+	// AllowedUnknownFields lists dotted paths, in the form the unknown_fields
+	// walk reports (mystery, mounts[].name, healthconfig.name), that count as
+	// known: no warn line and no deny. Matching ignores letter case. Default
+	// empty.
+	AllowedUnknownFields []string `mapstructure:"allowed_unknown_fields"`
 
 	AllowedCommands    [][]string `mapstructure:"allowed_commands"`
 	AllowedEntrypoints [][]string `mapstructure:"allowed_entrypoints"`

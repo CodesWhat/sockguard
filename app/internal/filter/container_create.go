@@ -127,6 +127,10 @@ type ContainerCreateOptions struct {
 	// DenyUnknownFields refuses a create body carrying a key outside the
 	// known sets whose value is not null, false, 0, "", [] or {}.
 	DenyUnknownFields bool
+	// AllowedUnknownFields lists dotted paths, in the form the unknown-field
+	// walk reports, that count as known: no warn entry and no deny. Matching
+	// ignores letter case. Config validation has already checked each entry.
+	AllowedUnknownFields []string
 	// AllowedVolumeDrivers, when non-empty, limits HostConfig.VolumeDriver and
 	// every Mounts[].VolumeOptions.DriverConfig.Name to the listed names. An
 	// empty name (the daemon's default driver) always passes. Empty means no
@@ -383,6 +387,8 @@ type containerCreatePolicy struct {
 	warnUnknownFields bool
 	// denyUnknownFieldsMode refuses those keys when their value is non-zero.
 	denyUnknownFieldsMode bool
+	// allowedUnknownFields is the folded set of allowed_unknown_fields paths.
+	allowedUnknownFields map[string]struct{}
 
 	// Image trust — non-nil when mode != off.
 	imageTrustVerifier imageVerifier
@@ -445,6 +451,7 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 		denyStorageOpts:                   opts.DenyStorageOpts,
 		warnUnknownFields:                 opts.WarnUnknownFields,
 		denyUnknownFieldsMode:             opts.DenyUnknownFields,
+		allowedUnknownFields:              foldedUnknownFieldPaths(opts.AllowedUnknownFields),
 		allowedVolumeDrivers:              volumeDriverAllowlist(opts.AllowedVolumeDrivers),
 		allowDeviceRequests:               opts.AllowDeviceRequests,
 		allowedDeviceRequests:             allowedDeviceRequests,

@@ -217,7 +217,7 @@ func isZeroJSONValue(raw json.RawMessage) bool {
 // then descends into the nested objects s names. found maps a path to whether
 // any occurrence of it held a non-zero value. A value that is not the expected
 // shape yields nothing: the struct decode and the gates own those verdicts.
-func (s *containerCreateSchema) walkUnknown(raw json.RawMessage, prefix string, found map[string]bool) {
+func (s *containerCreateSchema) walkUnknown(raw json.RawMessage, prefix string, allowed map[string]struct{}, found map[string]bool) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &object); err != nil {
 		return
@@ -226,17 +226,20 @@ func (s *containerCreateSchema) walkUnknown(raw json.RawMessage, prefix string, 
 		folded := canonicalFoldKey(key)
 		if _, ok := s.known[folded]; !ok {
 			path := prefix + key
+			if _, ok := allowed[canonicalFoldKey(path)]; ok {
+				continue
+			}
 			found[path] = found[path] || !isZeroJSONValue(value)
 			continue
 		}
 		if child, ok := s.objects[folded]; ok {
-			child.schema.walkUnknown(value, prefix+child.name+".", found)
+			child.schema.walkUnknown(value, prefix+child.name+".", allowed, found)
 		}
 		if child, ok := s.arrays[folded]; ok {
 			var entries []json.RawMessage
 			if err := json.Unmarshal(value, &entries); err == nil {
 				for _, entry := range entries {
-					child.schema.walkUnknown(entry, prefix+child.name+"[].", found)
+					child.schema.walkUnknown(entry, prefix+child.name+"[].", allowed, found)
 				}
 			}
 		}
@@ -244,7 +247,7 @@ func (s *containerCreateSchema) walkUnknown(raw json.RawMessage, prefix string, 
 			var entries map[string]json.RawMessage
 			if err := json.Unmarshal(value, &entries); err == nil {
 				for _, entry := range entries {
-					child.schema.walkUnknown(entry, prefix+child.name+".*.", found)
+					child.schema.walkUnknown(entry, prefix+child.name+".*.", allowed, found)
 				}
 			}
 		}
@@ -263,8 +266,15 @@ func containerCreateUnknownFields(body []byte) []containerCreateUnknownField {
 // unknownFields is containerCreateUnknownFields for any schema, so the libpod
 // create walk shares the walker and the report shape.
 func (s *containerCreateSchema) unknownFields(body []byte) []containerCreateUnknownField {
+	return s.unknownFieldsExcept(body, nil)
+}
+
+// unknownFieldsExcept is unknownFields minus the paths in allowed, a set of
+// canonicalFoldKey-folded dotted paths from allowed_unknown_fields. A listed
+// path is treated as known: it is neither reported nor refused.
+func (s *containerCreateSchema) unknownFieldsExcept(body []byte, allowed map[string]struct{}) []containerCreateUnknownField {
 	found := map[string]bool{}
-	s.walkUnknown(body, "", found)
+	s.walkUnknown(body, "", allowed, found)
 	if len(found) == 0 {
 		return nil
 	}
@@ -311,16 +321,16 @@ func (p containerCreatePolicy) reportUnknownFields(logger *slog.Logger, r *http.
 	if !p.warnUnknownFields {
 		return
 	}
-	reportUnknownFieldsFor(containerCreateBodySchema, "container create", logger, r, body)
+	reportUnknownFieldsFor(containerCreateBodySchema, p.allowedUnknownFields, "container create", logger, r, body)
 }
 
 // reportUnknownFieldsFor is the warn line shared by both create routes.
 // subject is the request name the line starts with.
-func reportUnknownFieldsFor(schema *containerCreateSchema, subject string, logger *slog.Logger, r *http.Request, body []byte) {
+func reportUnknownFieldsFor(schema *containerCreateSchema, allowed map[string]struct{}, subject string, logger *slog.Logger, r *http.Request, body []byte) {
 	if logger == nil {
 		return
 	}
-	unknown := schema.unknownFields(body)
+	unknown := schema.unknownFieldsExcept(body, allowed)
 	if len(unknown) == 0 {
 		return
 	}
@@ -351,13 +361,13 @@ func (p containerCreatePolicy) denyUnknownFields(body []byte) error {
 	if !p.denyUnknownFieldsMode {
 		return nil
 	}
-	return denyUnknownFieldsFor(containerCreateBodySchema, "container create", "container_create", body)
+	return denyUnknownFieldsFor(containerCreateBodySchema, p.allowedUnknownFields, "container create", "container_create", body)
 }
 
 // denyUnknownFieldsFor is the refusal shared by both create routes. subject is
 // the request name and configBlock the request_body key an operator edits.
-func denyUnknownFieldsFor(schema *containerCreateSchema, subject, configBlock string, body []byte) error {
-	for _, field := range schema.unknownFields(body) {
+func denyUnknownFieldsFor(schema *containerCreateSchema, allowed map[string]struct{}, subject, configBlock string, body []byte) error {
+	for _, field := range schema.unknownFieldsExcept(body, allowed) {
 		if field.zero {
 			continue
 		}
@@ -365,4 +375,82 @@ func denyUnknownFieldsFor(schema *containerCreateSchema, subject, configBlock st
 			fmt.Sprintf("%s denied: field %+q is not inspected by this build and carries a value; set %s.unknown_fields to allow or warn to forward it", subject, echoRefusedKey(field.path), configBlock))
 	}
 	return nil
+}
+
+// foldedUnknownFieldPaths builds the lookup set for allowed_unknown_fields.
+// Each path is folded whole: the separators, "[]" and "*" are fixed under
+// canonicalFoldKey, so folding the string equals folding each segment. It runs
+// once at policy build time, so the request path does no parsing.
+func foldedUnknownFieldPaths(paths []string) map[string]struct{} {
+	if len(paths) == 0 {
+		return nil
+	}
+	set := make(map[string]struct{}, len(paths))
+	for _, path := range paths {
+		set[canonicalFoldKey(path)] = struct{}{}
+	}
+	return set
+}
+
+// checkAllowedUnknownField reports why path can't go in allowed_unknown_fields
+// for this schema, or nil. The path has to be in the form the walker reports:
+// every segment before the last names an object the walk descends into
+// (Name, Name[] for an array entry, Name.* for a map entry), and the last is a
+// plain key the schema doesn't already know. Names match with canonicalFoldKey.
+func (s *containerCreateSchema) checkAllowedUnknownField(path string) error {
+	if path == "" || strings.TrimSpace(path) != path {
+		return fmt.Errorf("must be a non-empty dotted path without surrounding whitespace")
+	}
+	segments := strings.Split(path, ".")
+	current := s
+	for i := 0; i < len(segments); i++ {
+		segment := segments[i]
+		if segment == "" {
+			return fmt.Errorf("has an empty path segment")
+		}
+		if i == len(segments)-1 {
+			if strings.ContainsAny(segment, "[]*") {
+				return fmt.Errorf("must end in a plain field name, not %q", segment)
+			}
+			if _, known := current.known[canonicalFoldKey(segment)]; known {
+				return fmt.Errorf("names a field that is already known; remove it")
+			}
+			return nil
+		}
+		if name, isArray := strings.CutSuffix(segment, "[]"); isArray {
+			child, ok := current.arrays[canonicalFoldKey(name)]
+			if !ok {
+				return fmt.Errorf("segment %q is not an array of objects this build walks", segment)
+			}
+			current = child.schema
+			continue
+		}
+		folded := canonicalFoldKey(segment)
+		if child, ok := current.objects[folded]; ok {
+			current = child.schema
+			continue
+		}
+		if child, ok := current.maps[folded]; ok {
+			if i+2 >= len(segments) || segments[i+1] != "*" {
+				return fmt.Errorf("segment %q is a map, so its entries are written %q", segment, segment+".*.<name>")
+			}
+			i++
+			current = child.schema
+			continue
+		}
+		return fmt.Errorf("segment %q is not an object this build walks", segment)
+	}
+	return nil
+}
+
+// CheckContainerCreateAllowedUnknownField reports why path is not a valid
+// request_body.container_create.allowed_unknown_fields entry, or nil.
+func CheckContainerCreateAllowedUnknownField(path string) error {
+	return containerCreateBodySchema.checkAllowedUnknownField(path)
+}
+
+// CheckLibpodContainerCreateAllowedUnknownField is the libpod_container_create
+// counterpart of CheckContainerCreateAllowedUnknownField.
+func CheckLibpodContainerCreateAllowedUnknownField(path string) error {
+	return libpodContainerCreateSchema.checkAllowedUnknownField(path)
 }

@@ -2480,6 +2480,7 @@ func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBody
 	var errs []string
 	errs = append(errs, validateVolumeDriverEntries(prefix, "container_create.allowed_volume_drivers", cfg.AllowedVolumeDrivers)...)
 	errs = append(errs, validateUnknownFields(prefix+".container_create.unknown_fields", cfg.UnknownFields)...)
+	errs = append(errs, validateAllowedUnknownFields(prefix+".container_create.allowed_unknown_fields", cfg.AllowedUnknownFields, filter.CheckContainerCreateAllowedUnknownField)...)
 	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
 	errs = append(errs, validateMemorySwapRequiresMemoryLimit(prefix+".container_create", cfg.RequireMemorySwapLimit, cfg.RequireMemoryLimit)...)
 	errs = append(errs, validateCreateLaunchConfig(prefix+".container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)
@@ -2534,6 +2535,7 @@ func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBody
 func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreateRequestBodyConfig) []string {
 	var errs []string
 	errs = append(errs, validateUnknownFields(prefix+".libpod_container_create.unknown_fields", cfg.UnknownFields)...)
+	errs = append(errs, validateAllowedUnknownFields(prefix+".libpod_container_create.allowed_unknown_fields", cfg.AllowedUnknownFields, filter.CheckLibpodContainerCreateAllowedUnknownField)...)
 	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".libpod_container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
 	errs = append(errs, validateMemorySwapRequiresMemoryLimit(prefix+".libpod_container_create", cfg.RequireMemorySwapLimit, cfg.RequireMemoryLimit)...)
 	errs = append(errs, validateCreateLaunchConfig(prefix+".libpod_container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)
@@ -2792,6 +2794,28 @@ func validateUnknownFields(field, value string) []string {
 	default:
 		return []string{enumValueError(field, value, UnknownFieldsAllow, UnknownFieldsWarn, UnknownFieldsDeny)}
 	}
+}
+
+// validateAllowedUnknownFields checks allowed_unknown_fields: each entry must
+// be a well-formed path under an object the walk covers, must not name a field
+// that is already known, and must not repeat (letter case ignored, as the
+// match does).
+func validateAllowedUnknownFields(field string, paths []string, check func(string) error) []string {
+	var errs []string
+	seen := make(map[string]struct{}, len(paths))
+	for i, path := range paths {
+		if err := check(path); err != nil {
+			errs = append(errs, fmt.Sprintf("%s[%d] %s, got %q", field, i, err, path))
+			continue
+		}
+		folded := strings.ToLower(path)
+		if _, dup := seen[folded]; dup {
+			errs = append(errs, uniqueValueError(fmt.Sprintf("%s[%d]", field, i), path))
+			continue
+		}
+		seen[folded] = struct{}{}
+	}
+	return errs
 }
 
 func enumValueError(field, got string, allowed ...string) string {
