@@ -19,7 +19,7 @@ Signed policy bundles|No (releases are cosign-signed, policy bundles are not doc
 Container image trust|Partial (pull registry and platform allowlists, image load name checks, no signature verification documented)|Yes (cosign + enforce / warn modes)|self
 Podman native libpod API|No (not documented, certified for Docker Engine 29 only)|Yes (default-deny /libpod coverage)|self
 Unknown request-body fields|Yes (always refused, no warn mode or exception list documented)|Yes (opt-in: allow, warn or deny, with an allowed_unknown_fields exception list; allow is the default)|tie
-Internal-network-only containers (agent sandbox)|Yes (egress: none per scope or listener, builders included, containers on other networks can't start)|Yes (opt-in require_internal_networks on Docker create and network connect; build networkmode not covered)|tie
+Internal-network-only containers (agent sandbox)|Yes (egress: none per scope or listener, builders included, containers on other networks can't start)|Yes (opt-in require_internal_networks on Docker create, network connect and builds, BuildKit included)|tie
 Reason codes in refusal bodies|Yes (code, field and allowed values in every refusal)|Yes (reason_code in the body with deny_verbosity: verbose; minimal is the default and leaves it out, logs keep it)|tie
 Tecnativa env compat|No|Yes|self
 Config simplicity|Per-scope JSON files plus one YAML file|Full YAML config|tie
