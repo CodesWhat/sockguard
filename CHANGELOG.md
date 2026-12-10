@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Cap an OTLP exporter `Retry-After` of a huge number of seconds at the 5 second retry limit. A value near the int64 maximum overflowed the seconds-to-duration conversion and wrapped negative, so the exporter retried with no delay instead of backing off.
+
 ## [3.5.1-rc.2] - 2026-12-10
 
 ### Fixed
