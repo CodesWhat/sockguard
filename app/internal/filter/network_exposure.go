@@ -40,8 +40,10 @@ type NetworkExposureOptions struct {
 	AllowedNetworks []string
 	// RequireInternalNetworks requires every network a Docker container create
 	// or network connect joins to resolve, through the daemon, to a network
-	// created with internal: true. Docker-compat routes only: the libpod create
-	// and connect routes are refused while it is set.
+	// created with internal: true. Docker-compat routes only: the routes it
+	// doesn't cover are refused while it is set (see
+	// uncoveredInternalRouteSubject). NetworkOptions.RequireInternalNetworks
+	// turns on the same checks.
 	RequireInternalNetworks bool
 }
 
@@ -634,15 +636,14 @@ func (g *resourceLimitGuard) enforceExposure(w http.ResponseWriter, r *http.Requ
 // guardContainerCreateExposure covers POST /containers/create and
 // POST /libpod/containers/create. It returns false when a response was written.
 func (g *resourceLimitGuard) guardContainerCreateExposure(w http.ResponseWriter, r *http.Request, policy PolicyConfig, libpod bool) bool {
-	if libpod && policy.ContainerCreate.NetworkExposure.RequireInternalNetworks {
-		return !g.exposureDeny(w, r, http.StatusForbidden, reasonCodeNetworkNotInternal,
-			"libpod container create denied: require_internal_networks does not cover the libpod create route, so it is refused while the option is set", policy.DenyResponseVerbosity)
-	}
 	opts := policy.ContainerCreate.NetworkExposure
 	if libpod {
 		opts = policy.LibpodContainerCreate.NetworkExposure
 	}
-	if !opts.active() {
+	// Either spelling of require_internal_networks checks a Docker create.
+	// The libpod create route is refused earlier, by refuseUncoveredInternalRoute.
+	requireInternal := !libpod && policy.requireInternalNetworks()
+	if !opts.active() && !requireInternal {
 		return true
 	}
 	body, err := readBoundedBodyUnchecked(r, maxContainerCreateBodyBytes)
@@ -686,7 +687,7 @@ func (g *resourceLimitGuard) guardContainerCreateExposure(w http.ResponseWriter,
 		policy.ContainerCreate.AllowHostNetwork, policy.DenyResponseVerbosity) {
 		return false
 	}
-	if !opts.RequireInternalNetworks {
+	if !requireInternal {
 		return true
 	}
 	return g.enforceInternalNetworks(w, r, "container create", req.internalNetworks(), policy.DenyResponseVerbosity)
@@ -721,12 +722,9 @@ func (g *resourceLimitGuard) guardNetworkConnectExposure(w http.ResponseWriter, 
 	// Either spelling of require_internal_networks holds a connect: a
 	// sandboxed profile can set it on container_create or on network, and the
 	// connect route has to honor both or a connect after create would undo it.
-	requireInternal := policy.ContainerCreate.NetworkExposure.RequireInternalNetworks || policy.Network.RequireInternalNetworks
+	// The libpod connect route is refused earlier, by refuseUncoveredInternalRoute.
+	requireInternal := !libpod && policy.requireInternalNetworks()
 	if libpod {
-		if requireInternal {
-			return !g.exposureDeny(w, r, http.StatusForbidden, reasonCodeNetworkNotInternal,
-				"libpod network connect denied: require_internal_networks does not cover the libpod connect route, so it is refused while the option is set", policy.DenyResponseVerbosity)
-		}
 		opts, allowHost = policy.LibpodContainerCreate.NetworkExposure, policy.LibpodContainerCreate.AllowHostNetwork
 	}
 	if len(opts.AllowedNetworks) == 0 && !requireInternal {

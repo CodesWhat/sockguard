@@ -22,6 +22,53 @@ import (
 
 const reasonCodeNetworkNotInternal = "network_not_internal"
 
+// requireInternalNetworks reports whether either spelling of the option is on:
+// container_create.require_internal_networks or network.require_internal_networks.
+// Either one turns on both the Docker create check and the connect check.
+func (p PolicyConfig) requireInternalNetworks() bool {
+	return p.ContainerCreate.NetworkExposure.RequireInternalNetworks || p.Network.RequireInternalNetworks
+}
+
+// uncoveredInternalRouteSubject names a route that can put a container on a
+// network but that require_internal_networks has no check for, or "" for any
+// other route. With the option on these are refused outright.
+func uncoveredInternalRouteSubject(normalizedPath string) string {
+	switch {
+	case isLibpodContainerCreatePath(normalizedPath):
+		return "libpod container create"
+	case isLibpodNetworkConnectPath(normalizedPath):
+		return "libpod network connect"
+	case isLibpodPodCreatePath(normalizedPath):
+		return "libpod pod create"
+	case isLibpodPlayKubeCreatePath(normalizedPath):
+		return "libpod play kube"
+	case isLibpodContainerRestorePath(normalizedPath):
+		return "libpod container restore"
+	case isLibpodQuadletInstallPath(normalizedPath):
+		return "libpod quadlet install"
+	case isServiceWritePath(normalizedPath):
+		return "service write"
+	default:
+		return ""
+	}
+}
+
+// refuseUncoveredInternalRoute refuses the routes require_internal_networks
+// doesn't cover while it is on, instead of leaving them as a way around it. It
+// returns false when a response was written. In warn and audit profiles the
+// refusal is logged as would_deny and the request carries on.
+func (g *resourceLimitGuard) refuseUncoveredInternalRoute(w http.ResponseWriter, r *http.Request, normalizedPath string, policy PolicyConfig) bool {
+	if !policy.requireInternalNetworks() {
+		return true
+	}
+	subject := uncoveredInternalRouteSubject(normalizedPath)
+	if subject == "" {
+		return true
+	}
+	return !g.exposureDeny(w, r, http.StatusForbidden, reasonCodeNetworkNotInternal,
+		subject+" denied: require_internal_networks does not cover this route, so it is refused while the option is set", policy.DenyResponseVerbosity)
+}
+
 // internalNetworkModeRefs classifies HostConfig.NetworkMode for
 // require_internal_networks. "none" has no networking and passes. The default
 // bridge ("", "default", "bridge") and "host" are never internal. A mode that
@@ -29,19 +76,22 @@ const reasonCodeNetworkNotInternal = "network_not_internal"
 // slirp4netns, pasta, service:<name>) would need more lookups to verify, so it
 // is refused. Anything else names a network and is resolved.
 //
-// An empty mode with endpoints is not the default bridge: dockerd takes the
-// first endpoint's network as the mode, and every endpoint is checked anyway.
+// An empty mode is refused even with endpoints. Whether dockerd takes the first
+// endpoint's network as the mode, or keeps the default bridge and attaches the
+// endpoints beside it, is not something sockguard verifies, so the client has
+// to set NetworkMode to the internal network.
 // The reserved spellings match exactly, the way dockerd compares them, so
 // "Host" or "None" is the name of a network and goes through the lookup. The
 // namespace-joining refusals stay case-insensitive, since refusing a lookalike
 // is the safe side.
-func internalNetworkModeRefs(mode string, hasEndpoints bool, into *networkRefs) {
+func internalNetworkModeRefs(mode string, into *networkRefs) {
 	lower := strings.ToLower(strings.TrimSpace(mode))
 	switch {
 	case mode == "none":
-	case mode == "" && hasEndpoints:
-	case mode == "", mode == "default":
-		into.setRefusal("the container would join the default bridge network, which is not internal")
+	case mode == "":
+		into.setRefusal("an empty NetworkMode is not allowed, so set NetworkMode to the internal network")
+	case mode == "default":
+		into.setRefusal(fmt.Sprintf("network mode %+q is the default bridge network, which is not internal", echoRefusedKey(mode)))
 	case mode == "bridge", mode == "host":
 		into.setRefusal(fmt.Sprintf("network mode %+q is not an internal network", echoRefusedKey(mode)))
 	case strings.HasPrefix(lower, "container:"), strings.HasPrefix(lower, "ns:"),
@@ -62,7 +112,7 @@ func (n *networkRefs) setRefusal(reason string) {
 // mode and every EndpointsConfig key, each with the NetworkID sent beside it.
 func (req exposureDockerCreate) internalNetworks() networkRefs {
 	var refs networkRefs
-	internalNetworkModeRefs(req.HostConfig.NetworkMode, len(req.NetworkingConfig.EndpointsConfig) > 0, &refs)
+	internalNetworkModeRefs(req.HostConfig.NetworkMode, &refs)
 	keys := make([]string, 0, len(req.NetworkingConfig.EndpointsConfig))
 	for key := range req.NetworkingConfig.EndpointsConfig {
 		keys = append(keys, key)

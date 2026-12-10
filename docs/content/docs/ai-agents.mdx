@@ -60,7 +60,9 @@ clients:
           require_internal_networks: true
 ```
 
-The agent then has to name that network: `docker run --network agent-sandbox ...`. A create with no network, or one that names `bridge`, `host` or another container's network, is refused with the reason code `network_not_internal`, and `none` still passes. Setting it on `network` as well holds `POST /networks/{id}/connect`, so a connect after create can't add a network with egress. It only covers the Docker routes, and the profile's rules have to leave the libpod create and connect routes out, which are refused while it's on. The full rules are in the [request body reference](/configuration#request-body-policy-reference).
+The agent then has to name that network: `docker run --network agent-sandbox ...`. A create with no `NetworkMode`, even when it lists endpoints, or one that names `bridge`, `host` or another container's network, is refused with the reason code `network_not_internal`, and `none` still passes. Either setting turns on both the create check and the check on `POST /networks/{id}/connect`, so a connect after create can't add a network with egress. Setting both, as above, is just for clarity.
+
+It covers the Docker create and connect routes only. While it's on, sockguard refuses these outright and says the option doesn't cover them: libpod container create and network connect, libpod pod create, play kube, restore and quadlet install, and `POST /services/create` and `/services/{id}/update`. The `networkmode` of `POST /build` isn't covered and isn't refused, so leave build out of the profile's rules. The check and the create are separate requests, so a profile that can also delete and create networks could swap a name from an internal network to one with egress in between. Don't give a sandbox profile network create or delete on non-internal networks. The full rules are in the [request body reference](/configuration#request-body-policy-reference).
 
 ### Owner isolation
 

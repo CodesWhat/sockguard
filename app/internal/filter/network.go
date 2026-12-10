@@ -76,8 +76,9 @@ type NetworkOptions struct {
 	// RequireInternalNetworks requires the network named in
 	// POST /networks/{id}/connect to resolve, through the daemon, to a network
 	// created with internal: true. It is enforced by the resource-limit guard,
-	// after ownership, and also refuses POST /libpod/networks/{name}/connect.
-	// Default false.
+	// after ownership. Either this or ContainerCreate.NetworkExposure's
+	// RequireInternalNetworks turns on both the connect check and the Docker
+	// container create check. Default false.
 	RequireInternalNetworks bool
 }
 
