@@ -8,7 +8,7 @@ Config format|ENV vars (zero learning curve)|YAML config|competitor
 Community size|2.9k+ GitHub stars (checked 2026-12-09)|Growing|competitor
 Production maturity|Maintained since 2017|Newer|competitor
 Request body inspection|No|Yes (12+ resource types, Docker + Podman build)|self
-Per-client policies|No|Yes (CIDR + labels + cert selectors incl. SPKI + unix peer)|self
+Per-client policies|No|Yes (CIDR + labels + cert selectors incl. SPKI + unix peer + header credentials)|self
 Prometheus metrics|No|Yes (opt-in, finite-label socket-proxy metrics)|self
 Signed policy bundles|No|Yes (separate pinned trust, keyed + keyless)|self
 Rollout modes (enforce / warn / audit)|No|Yes (per-profile shadow mode)|self

@@ -8,7 +8,7 @@ Read-only focus|Yes (read-only by default; opt-in containers-only mode allows st
 Zero-config|Yes (no file needed)|Partial (Tecnativa-compat env vars work with no file; YAML needed beyond that)|tie
 Attack surface|Minimal (read-only by default)|Broader (configurable)|competitor
 Request body inspection|No|Yes (12+ resource types)|self
-Per-client policies|No|Yes (CIDR + labels + cert selectors incl. SPKI + unix peer)|self
+Per-client policies|No|Yes (CIDR + labels + cert selectors incl. SPKI + unix peer + header credentials)|self
 Write API control|Limited (blocks writes by default; opt-in mode allows container start/stop only)|Yes (default-deny + granular rules)|self
 Read-side redaction|Partial (targets 7 risky GETs; the image-export pattern misses both real export shapes; its image-inspect misfire, 11notes #12, was fixed in v2.1.6)|Full (visibility rules + JSON field redaction)|self
 Signed policy bundles|No|Yes (cosign keyed + keyless, Rekor)|self
