@@ -124,9 +124,9 @@ type ApprovalOptions struct {
 
 // holdResponse is the 403 or 429 body the hold flow answers with. The message
 // is a fixed template and the body is the same at both deny verbosities: it
-// carries nothing from policy or from the request. Reason and ReasonCode always
-// hold the same string: reason is the field clients already read, reason_code
-// the one every other refusal body uses.
+// carries nothing from policy or from the request. Reason is always present and
+// is the field approvals clients read. ReasonCode holds the same string and is
+// dropped under minimal deny verbosity like every other refusal body.
 type holdResponse struct {
 	Message    string        `json:"message"`
 	Reason     string        `json:"reason"`
@@ -744,7 +744,7 @@ func (h *holdRequest) refuseLimited(code, msg string, retryAfter time.Duration) 
 
 // refuse writes a hold response and stamps the decision. It returns false.
 func (h *holdRequest) refuse(code string, status int, msg string, e *approvals.Entry) bool {
-	resp := holdResponse{Message: "sockguard: " + msg, Reason: code, ReasonCode: code}
+	resp := holdResponse{Message: "sockguard: " + msg, Reason: code, ReasonCode: logging.BodyReasonCode(h.r, code)}
 	if e != nil && e.ID != "" {
 		resp.Approval = &holdApproval{ID: e.ID, State: string(e.State)}
 		if code == reasonCodeApprovalPending && !e.Expires.IsZero() {

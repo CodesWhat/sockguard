@@ -1601,6 +1601,7 @@ func TestBuildServeHandlerLayers(t *testing.T) {
 		"withRequestID",
 		"withAuditLog",
 		"withAccessLog",
+		"withDenyBodyVerbosity",
 		"withCredentialCarrier",
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -1628,6 +1629,7 @@ func TestBuildServeHandlerLayers(t *testing.T) {
 		"withRequestTargetGuard",
 		"withTraceContext",
 		"withRequestID",
+		"withDenyBodyVerbosity",
 		"withCredentialCarrier",
 	}
 	if !reflect.DeepEqual(got, want) {

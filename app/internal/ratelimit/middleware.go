@@ -477,7 +477,7 @@ func (h *throttleHandler) checkRateLimit(w http.ResponseWriter, r *http.Request,
 	_ = httpjson.Write(w, http.StatusTooManyRequests, ThrottleResponse{
 		Message:           "sockguard: rate limit exceeded",
 		Reason:            string(ReasonRateLimit),
-		ReasonCode:        string(ReasonRateLimit),
+		ReasonCode:        logging.BodyReasonCode(r, string(ReasonRateLimit)),
 		RetryAfterSeconds: retryAfter,
 	})
 	return true
@@ -529,7 +529,7 @@ func (h *throttleHandler) checkGlobalPriority(w http.ResponseWriter, r *http.Req
 	_ = httpjson.Write(w, http.StatusTooManyRequests, ThrottleResponse{
 		Message:    "sockguard: priority floor exceeded",
 		Reason:     string(ReasonPriorityFloor),
-		ReasonCode: string(ReasonPriorityFloor),
+		ReasonCode: logging.BodyReasonCode(r, string(ReasonPriorityFloor)),
 	})
 	return false, false
 }
@@ -563,7 +563,7 @@ func (h *throttleHandler) checkProfileConcurrency(w http.ResponseWriter, r *http
 		_ = httpjson.Write(w, http.StatusTooManyRequests, ThrottleResponse{
 			Message:    "sockguard: concurrency cap exceeded",
 			Reason:     string(ReasonConcurrency),
-			ReasonCode: string(ReasonConcurrency),
+			ReasonCode: logging.BodyReasonCode(r, string(ReasonConcurrency)),
 		})
 		return nil, false
 	}
@@ -604,7 +604,7 @@ func (h *throttleHandler) checkStreamCap(w http.ResponseWriter, r *http.Request,
 	_ = httpjson.Write(w, http.StatusTooManyRequests, ThrottleResponse{
 		Message:    "sockguard: stream cap exceeded",
 		Reason:     string(ReasonStreamCap),
-		ReasonCode: string(ReasonStreamCap),
+		ReasonCode: logging.BodyReasonCode(r, string(ReasonStreamCap)),
 	})
 	return false, false
 }

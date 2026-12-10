@@ -277,8 +277,8 @@ func TestBuildkitMediatorUnmediatedRefusalReasonCodeFollowsVerbosity(t *testing.
 			cfg.Upstream.Socket = shortSocketPath(t, "buildkit-verbosity-upstream")
 			cfg.Response.DenyVerbosity = tt.verbosity
 			resolver := upstream.NewSingleSocket(cfg.Upstream.Socket)
-			handler := withBuildkitMediator(&cfg, resolver, newDiscardLogger(), "docker")(
-				http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+			handler := withDenyBodyVerbosity(&cfg)(withBuildkitMediator(&cfg, resolver, newDiscardLogger(), "docker")(
+				http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })))
 
 			req := httptest.NewRequest(http.MethodPost, "/session", nil)
 			req = req.WithContext(logging.WithMeta(req.Context(), &logging.RequestMeta{}))

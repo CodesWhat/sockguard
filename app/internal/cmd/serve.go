@@ -1196,6 +1196,7 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	// The carrier layer is appended last, so it is the outermost layer and
 	// runs before the access log, audit log, OTLP and every layer that can
 	// deny. It strips the client credential header unconditionally.
+	layers = append(layers, namedServeHandlerLayer("withDenyBodyVerbosity", withDenyBodyVerbosity(cfg)))
 	layers = append(layers, namedServeHandlerLayer("withCredentialCarrier", headercredential.Middleware()))
 	return layers, teardown, limiterStateActive
 }
@@ -1370,7 +1371,6 @@ func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *sl
 	mediator := buildkitproxy.NewMediator(res, logger)
 	//nolint:staticcheck // SA1019: this is the deprecated acknowledgment's own enforcement point
 	opaqueTunnelsAcknowledged := cfg.InsecureAcceptOpaqueBuildkitTunnels
-	minimalDenyBody := filter.ParseDenyResponseVerbosity(cfg.Response.DenyVerbosity) == filter.DenyResponseVerbosityMinimal
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1390,11 +1390,7 @@ func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *sl
 			if !policy.Configured() {
 				if !opaqueTunnelsAcknowledged {
 					logging.SetDeniedWithCode(w, r, reasonCodeBuildkitTunnelUnmediated, buildkitTunnelUnmediatedReason, filter.NormalizePath)
-					body := httpjson.ErrorResponse{Message: "request denied by sockguard policy"}
-					if !minimalDenyBody {
-						body.ReasonCode = logging.ReasonCodeForRequest(w, r)
-					}
-					_ = httpjson.Write(w, http.StatusForbidden, body)
+					_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: "request denied by sockguard policy", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 					return
 				}
 				next.ServeHTTP(w, r)
@@ -2177,6 +2173,13 @@ func withRequestID() func(http.Handler) http.Handler {
 	return logging.RequestIDMiddleware()
 }
 
+// withDenyBodyVerbosity stamps the resolved response.deny_verbosity once so
+// every denial body writer drops reason_code under minimal. It sits just inside
+// the credential carrier, ahead of every layer that can deny.
+func withDenyBodyVerbosity(cfg *config.Config) func(http.Handler) http.Handler {
+	return logging.MinimalDenyBodiesMiddleware(filter.ParseDenyResponseVerbosity(cfg.Response.DenyVerbosity) == filter.DenyResponseVerbosityMinimal)
+}
+
 func withTraceContext() func(http.Handler) http.Handler {
 	return logging.TraceContextMiddleware()
 }
@@ -2469,6 +2472,7 @@ func buildAdminHandlerChain(cfg *config.Config, logger *slog.Logger, auditLogger
 	// chain uses; nil when otlp.enabled is false.
 	h = otlp.AdminMiddleware(exporter, adminRouteClassifier(cfg))(h)
 	h = withRequestID()(h)
+	h = withDenyBodyVerbosity(cfg)(h)
 	if exporter != nil {
 		h = logging.TraceContextMiddlewareWithRootSampler(otlp.RootSampler(cfg.OTLP.SampleRatio))(h)
 	} else {

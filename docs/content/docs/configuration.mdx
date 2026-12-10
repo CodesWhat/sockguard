@@ -2778,8 +2778,8 @@ multiple entries via the env var; e.g.
 
 `response.deny_verbosity` controls how much metadata Sockguard includes in its own `403` JSON deny responses:
 
-- `minimal` (default): returns only the generic `message`. Never echoes the request method, path, or matched rule reason.
-- `verbose`: returns `message`, `method`, `path` (with `/secrets/*` and `/swarm/unlockkey` paths redacted), and `reason`. Intended for rule authoring and dev work only — never a production default because it can leak request details to denied callers.
+- `minimal` (default): returns only the generic `message`. Never echoes the request method, path, matched rule reason, or `reason_code`, and no other Sockguard refusal body carries `reason_code` either. The access log keeps the code.
+- `verbose`: returns `message`, `method`, `path` (with `/secrets/*` and `/swarm/unlockkey` paths redacted), `reason`, and `reason_code`. Intended for rule authoring and dev work only — never a production default because it can leak request details to denied callers.
 
 `response.redact_container_env`, `response.redact_mount_paths`, `response.redact_network_topology`, `response.redact_sensitive_data`, and `response.redact_host_topology` control response redaction for known protected Docker JSON response shapes. The redaction layer runs on successful body-bearing 2xx responses across request methods, not only `GET 200`, and fails closed with a generic `502` if a protected successful response cannot be parsed or sanitized safely. Non-success responses, `HEAD` responses, no-body statuses, non-protected paths, and streaming endpoints (logs, attach, events) pass through untouched. Streaming-style endpoints are gated by request-side rules and the read-side exfiltration guardrail instead. The toggles:
 
