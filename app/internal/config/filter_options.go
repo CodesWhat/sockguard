@@ -130,6 +130,7 @@ func (c ContainerCreateRequestBodyConfig) ToFilterOptions() filter.ContainerCrea
 		DenyNegativeOomScoreAdj:           c.DenyNegativeOomScoreAdj,
 		DenyStorageOpts:                   c.AllowStorageOpts != nil && !*c.AllowStorageOpts,
 		AllowedVolumeDrivers:              c.AllowedVolumeDrivers,
+		WarnUnknownFields:                 c.UnknownFields == UnknownFieldsWarn,
 		RequireNoNewPrivileges:            c.RequireNoNewPrivileges,
 		RequireNonRootUser:                c.RequireNonRootUser,
 		RequireNumericUser:                c.RequireNumericUser,
