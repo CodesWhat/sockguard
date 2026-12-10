@@ -131,6 +131,7 @@ func (c ContainerCreateRequestBodyConfig) ToFilterOptions() filter.ContainerCrea
 		DenyStorageOpts:                   c.AllowStorageOpts != nil && !*c.AllowStorageOpts,
 		AllowedVolumeDrivers:              c.AllowedVolumeDrivers,
 		WarnUnknownFields:                 c.UnknownFields == UnknownFieldsWarn,
+		DenyUnknownFields:                 c.UnknownFields == UnknownFieldsDeny,
 		RequireNoNewPrivileges:            c.RequireNoNewPrivileges,
 		RequireNonRootUser:                c.RequireNonRootUser,
 		RequireNumericUser:                c.RequireNumericUser,

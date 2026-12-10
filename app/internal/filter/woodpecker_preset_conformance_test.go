@@ -8,6 +8,9 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
 )
 
+// woodpeckerContainerCreateBody is the create body the Woodpecker agent sends for a pipeline step.
+const woodpeckerContainerCreateBody = `{"Image":"alpine:3","Labels":{"wp_uuid":"u","wp_step":"build"},"WorkingDir":"/woodpecker/src","AttachStdout":true,"AttachStderr":true,"Env":["CI=woodpecker"],"Entrypoint":["/bin/sh","-c","echo ok"],"HostConfig":{"Binds":["wp_01abc:/woodpecker/src"],"LogConfig":{"Type":"json-file"},"Tmpfs":{"/tmp":""},"DNS":["1.1.1.1"],"Memory":536870912}}`
+
 // TestWoodpeckerPresetConformance pins the Docker Engine API surface of the
 // Woodpecker agent's docker backend at v3.21.0. The call sites are
 // pipeline/backend/docker/docker.go (Load, SetupWorkflow, StartStep, WaitStep,
@@ -54,7 +57,7 @@ func TestWoodpeckerPresetConformance(t *testing.T) {
 		t.Fatal("woodpecker.yaml must set request_body.container_create.deny_published_ports")
 	}
 
-	stepBody := `{"Image":"alpine:3","Labels":{"wp_uuid":"u","wp_step":"build"},"WorkingDir":"/woodpecker/src","AttachStdout":true,"AttachStderr":true,"Env":["CI=woodpecker"],"Entrypoint":["/bin/sh","-c","echo ok"],"HostConfig":{"Binds":["wp_01abc:/woodpecker/src"],"LogConfig":{"Type":"json-file"},"Tmpfs":{"/tmp":""},"DNS":["1.1.1.1"],"Memory":536870912}}`
+	stepBody := woodpeckerContainerCreateBody
 
 	handler := buildDrydockPresetHandler(t, "woodpecker.yaml")
 	cases := []presetCase{

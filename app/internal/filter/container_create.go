@@ -124,6 +124,9 @@ type ContainerCreateOptions struct {
 	// request, and allows the request. It is the config key
 	// unknown_fields: warn. Off (the zero value) runs no extra work.
 	WarnUnknownFields bool
+	// DenyUnknownFields refuses a create body carrying a key outside the
+	// known sets whose value is not null, false, 0, "", [] or {}.
+	DenyUnknownFields bool
 	// AllowedVolumeDrivers, when non-empty, limits HostConfig.VolumeDriver and
 	// every Mounts[].VolumeOptions.DriverConfig.Name to the listed names. An
 	// empty name (the daemon's default driver) always passes. Empty means no
@@ -378,6 +381,8 @@ type containerCreatePolicy struct {
 	// warnUnknownFields reports create body keys no gate or inert-list entry
 	// classifies. See container_create_unknown_fields.go.
 	warnUnknownFields bool
+	// denyUnknownFieldsMode refuses those keys when their value is non-zero.
+	denyUnknownFieldsMode bool
 
 	// Image trust — non-nil when mode != off.
 	imageTrustVerifier imageVerifier
@@ -439,6 +444,7 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 		denyNegativeOomScoreAdj:           opts.DenyNegativeOomScoreAdj,
 		denyStorageOpts:                   opts.DenyStorageOpts,
 		warnUnknownFields:                 opts.WarnUnknownFields,
+		denyUnknownFieldsMode:             opts.DenyUnknownFields,
 		allowedVolumeDrivers:              volumeDriverAllowlist(opts.AllowedVolumeDrivers),
 		allowDeviceRequests:               opts.AllowDeviceRequests,
 		allowedDeviceRequests:             allowedDeviceRequests,
@@ -1519,6 +1525,9 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	// Reported ahead of the gates: a body that also trips one is still
 	// evidence of a field no gate reads. Nothing here decides the request.
 	p.reportUnknownFields(logger, r, body)
+	if err := p.denyUnknownFields(body); err != nil {
+		return "", err
+	}
 
 	if reason := p.launch.denyReason(createReq.Cmd, createReq.Entrypoint, createReq.Env, "container create"); reason != "" {
 		return reason, nil
