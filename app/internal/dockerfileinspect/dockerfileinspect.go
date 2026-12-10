@@ -228,7 +228,7 @@ func scanWithEscape(lines []string, escape string, singleCR, doubledContinues, s
 			return true
 		}
 		if skipHeredocs {
-			if end, ok := heredocBodyEnd(terminators, i+1, logical.String()); ok {
+			if end, ok := heredocBodyEnd(terminators, i+1, logical.String(), escape); ok {
 				i = end
 			}
 		}
@@ -382,7 +382,14 @@ func isPlainHeredocName(s string) bool {
 // by line as before. JSON-form arguments (a `[` after the flags) open no
 // heredoc in the builder and are read line by line too.
 // ONBUILD is left out: the builder's heredoc handling of it isn't followed.
-func heredocBodyEnd(terminators *terminatorIndex, start int, logical string) (int, bool) {
+//
+// The line is split on whitespace, not by shell rules, so a heredoc word inside
+// a quoted argument (RUN echo 'x <<EOF y') looks like an opener here and opens
+// nothing in the builder. The skip applies only when the rest of the line, once
+// the plain heredoc words are set aside, holds no quote, backslash, backtick or
+// escape character; otherwise it reports false and the lines are read one by
+// one. Quotes that wrap the heredoc word itself (<<'EOF') belong to the word.
+func heredocBodyEnd(terminators *terminatorIndex, start int, logical, escape string) (int, bool) {
 	fields := strings.Fields(logical)
 	if len(fields) == 0 {
 		return 0, false
@@ -404,15 +411,15 @@ func heredocBodyEnd(terminators *terminatorIndex, start int, logical string) (in
 		chomp bool
 	}
 	var wanted []terminator
-	for _, field := range fields[1:] {
-		if !strings.Contains(field, "<<") {
+	for _, field := range fields {
+		if strings.Contains(field, "<<") && plainHeredocWord.MatchString(field) {
+			name, chomp := heredocWord(field)
+			wanted = append(wanted, terminator{name, chomp})
 			continue
 		}
-		if !plainHeredocWord.MatchString(field) {
+		if strings.Contains(field, "<<") || strings.ContainsAny(field, "'\"\\`") || strings.Contains(field, escape) {
 			return 0, false
 		}
-		name, chomp := heredocWord(field)
-		wanted = append(wanted, terminator{name, chomp})
 	}
 	if len(wanted) == 0 {
 		return 0, false
