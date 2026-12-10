@@ -34,6 +34,7 @@ func TestContainerCreateDenyUnknownFields(t *testing.T) {
 		{"array of zeros is refused", `{"Image":"nginx","HostConfig":{"Mystery":[0]}}`, `"HostConfig.Mystery"`},
 		{"object with a key is refused", `{"Image":"nginx","HostConfig":{"Mystery":{"a":null}}}`, `"HostConfig.Mystery"`},
 		{"case variant of a known key passes", `{"image":"nginx","hostconfig":{"DNS":["1.1.1.1"],"networkmode":"bridge"}}`, ""},
+		{"legacy KernelMemory passes", `{"Image":"nginx","HostConfig":{"KernelMemory":1048576,"kernelmemorytcp":1}}`, ""},
 		{"case variant of a struct key passes", `{"Image":"nginx","HostConfig":{"MEMORY":0,"privileged":false}}`, ""},
 		{"first in sorted order is named", `{"Zeta":1,"HostConfig":{"Beta":1,"Alpha":0},"Alpha2":1}`, `"Alpha2"`},
 		{"zero entries do not shadow a later non-zero one", `{"Aaa":0,"Bbb":1}`, `"Bbb"`},

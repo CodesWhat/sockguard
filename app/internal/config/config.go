@@ -733,7 +733,8 @@ type ContainerCreateRequestBodyConfig struct {
 	// UnknownFields chooses what happens to a create body key that no create
 	// struct field or inert-list entry classifies: allow (default, forward it
 	// unread), or warn (forward it and log one line per request naming the
-	// unknown keys). deny is not accepted yet.
+	// unknown keys), or deny (refuse a create whose unknown key has a
+	// non-zero value).
 	UnknownFields string `mapstructure:"unknown_fields"`
 
 	RequireNoNewPrivileges     bool     `mapstructure:"require_no_new_privileges"`

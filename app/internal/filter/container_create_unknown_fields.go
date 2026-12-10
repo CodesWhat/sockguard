@@ -71,6 +71,13 @@ func buildContainerCreateKnownFields() (root, hostConfig map[string]struct{}) {
 			}
 		}
 	}
+	// KernelMemory and KernelMemoryTCP left the swagger in API 1.42, so the
+	// snapshot and inert list don't carry them, but the engine's Resources
+	// struct still decodes both and current daemons ignore them. A client
+	// pinned to an older API version sends them, so they're known here.
+	for _, name := range []string{"KernelMemory", "KernelMemoryTCP"} {
+		hostConfig[canonicalFoldKey(name)] = struct{}{}
+	}
 	return root, hostConfig
 }
 
