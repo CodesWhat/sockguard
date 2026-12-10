@@ -142,6 +142,10 @@ jobs:
           - { name: FuzzRemapBindSourcePath,                 pkg: ./internal/filter/ }
           - { name: FuzzDeviceRequestGrant,                  pkg: ./internal/filter/ }
           - { name: FuzzExecAllowedUsers,                    pkg: ./internal/filter/ }
+          - { name: FuzzParseCgroupSwapMax,                  pkg: ./internal/filter/ }
+          - { name: FuzzRequireMemorySwapLimit,              pkg: ./internal/filter/ }
+          - { name: FuzzContainerCreateFieldGates,           pkg: ./internal/filter/ }
+          - { name: FuzzLibpodCreateOomScoreAdj,             pkg: ./internal/filter/ }
           - { name: FuzzPolicySuggest,                       pkg: ./internal/cmd/ }
           - { name: FuzzValidateFsutilPath,                  pkg: ./internal/buildkitproxy/ }
           - { name: FuzzParseGRPCPath,                       pkg: ./internal/buildkitproxy/ }
