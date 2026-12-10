@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- With `require_memory_swap_limit` on, a native Podman update (`POST /libpod/containers/*/update`) now sees the `unified` cgroup map already stored on the container. Podman merges an update into the stored resources and reapplies that map after the typed values, but the compatibility inspect leaves it out, so a container created with `memory.swap.max: max` could still take an update that changed something else. The guard reads `HostConfig.CgroupConf` from the libpod inspect, puts the request's `unified` keys over it, and denies the update when swap, memory, CPU or pids end up unbounded. It fails closed with a 502 when that read fails or the response has no `CgroupConf`.
+- With `require_memory_swap_limit` on, a native Podman update (`POST /libpod/containers/*/update`) now sees the `unified` cgroup map already stored on the container. Podman merges an update into the stored resources and reapplies that map after the typed values, but the compatibility inspect leaves it out, so a container created with `memory.swap.max: max` could still take an update that changed something else. The guard reads `HostConfig.CgroupConf` from the libpod inspect, puts the request's `unified` keys over it, and denies the update when swap, memory, CPU or pids end up unbounded. It fails closed with a 502 when that read fails or the response has no `CgroupConf`. That needs Podman 4.0 or later, where inspect has `CgroupConf`. On older Podman every native update returns 502 while any `require_*` flag is on.
 
 ## [3.5.0-rc.1] - 2026-12-10
 

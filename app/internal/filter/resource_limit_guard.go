@@ -503,6 +503,10 @@ func pinContainerUpdateTarget(r *http.Request, normPath, identifier, id string) 
 // container's current state. Podman unmarshals the request into the persisted
 // resources, so the `unified` map ends up as the stored map with the request's
 // keys written over it, and the runtime writes that map after the typed values.
+// An omitted, null or empty request `unified` leaves the stored map alone (the
+// re-marshaled request drops it, runtime-spec specs-go/config.go:473 and
+// libpod/container_internal.go:2845-2849 at Podman v5.8.11), which is the same
+// as merging an empty patch here.
 func overlayLibpodContainerUpdateResources(effective *containerCreateHostConfig, patch libpodContainerUpdateResourcePatch, persistedUnified map[string]string) {
 	if patch.Memory != nil && patch.Memory.Limit != nil {
 		effective.Memory = *patch.Memory.Limit
