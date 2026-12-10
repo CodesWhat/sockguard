@@ -35,6 +35,14 @@ func (p PolicyConfig) requireInternalNetworks() bool {
 	return p.ContainerCreate.NetworkExposure.RequireInternalNetworks || p.Network.RequireInternalNetworks
 }
 
+// buildOptions is Build with the profile's require_internal_networks copied in,
+// so the build inspector can inspect for a syntax frontend while it is on.
+func (p PolicyConfig) buildOptions() BuildOptions {
+	opts := p.Build
+	opts.requireInternalNetworks = p.requireInternalNetworks()
+	return opts
+}
+
 // uncoveredInternalRouteSubject names a route that can put a container on a
 // network but that require_internal_networks has no check for, or "" for any
 // other route. With the option on these are refused outright.

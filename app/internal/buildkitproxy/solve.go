@@ -353,6 +353,10 @@ func checkSolveFrontend(req *control.SolveRequest, solvePolicy SolvePolicy) *med
 			return deny(grpcCodeFailedPrecondition, "buildkit_schema_unsupported", "unsupported BuildKit schema")
 		}
 		switch {
+		case key == "build-arg:BUILDKIT_SYNTAX" && solvePolicy.RequireInternalNetworks:
+			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "a BuildKit syntax frontend can't be held to no network while require_internal_networks is set")
+		case key == "cmdline" && value != "" && solvePolicy.RequireInternalNetworks:
+			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "a frontend command line can't be held to no network while require_internal_networks is set")
 		case key == "build-arg:BUILDKIT_SYNTAX" && !solvePolicy.AllowRunInstructions:
 			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "BuildKit syntax frontend overrides cannot be inspected while RUN instructions are restricted")
 		case (key == "context" || strings.HasPrefix(key, "context:")) && isRemoteContextRef(value):
@@ -377,6 +381,11 @@ func checkSolveFrontend(req *control.SolveRequest, solvePolicy SolvePolicy) *med
 			if !solvePolicy.AllowRunInstructions {
 				return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "a remote build context cannot be inspected while RUN instructions are restricted")
 			}
+			// The fetched Dockerfile can carry a # syntax directive, and an
+			// external frontend can't be held to no network.
+			if solvePolicy.RequireInternalNetworks {
+				return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "a remote build context can't be inspected for a syntax frontend, which can't be held to no network while require_internal_networks is set")
+			}
 		case key == "force-network-mode" && value == "host":
 			if !solvePolicy.AllowHostNetwork {
 				return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "force-network-mode=host requires this profile's allow_host_network")
@@ -387,7 +396,9 @@ func checkSolveFrontend(req *control.SolveRequest, solvePolicy SolvePolicy) *med
 	// to run with no network. Leaving force-network-mode out means the sandbox
 	// network, which has egress, so only "none" passes (docker buildx build
 	// --network none). Raw LLB has no such attr; its ExecOps are checked in
-	// definitionNetworkIsolated.
+	// definitionNetworkIsolated. A syntax frontend is refused above (build-arg
+	// and cmdline) and in the Dockerfile's FileSync stream, since it builds its
+	// own graph inside the daemon and can ignore this attr.
 	if solvePolicy.RequireInternalNetworks && req.GetFrontend() == "dockerfile.v0" && req.GetFrontendAttrs()["force-network-mode"] != "none" {
 		return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "require_internal_networks needs force-network-mode=none on a Dockerfile build (docker buildx build --network none)")
 	}
