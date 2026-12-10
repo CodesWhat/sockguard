@@ -713,6 +713,30 @@ type ContainerCreateRequestBodyConfig struct {
 	AllowedGroupAdd   []string `mapstructure:"allowed_group_add"`
 	AllowedExtraHosts []string `mapstructure:"allowed_extra_hosts"`
 
+	// DenyNegativeOomScoreAdj denies HostConfig.OomScoreAdj below zero, which
+	// makes the kernel's OOM killer less likely to pick the container. Default
+	// false.
+	DenyNegativeOomScoreAdj bool `mapstructure:"deny_negative_oom_score_adj"`
+	// AllowStorageOpts permits a non-empty HostConfig.StorageOpt (per-container
+	// storage driver options, such as a rootfs size quota). Unlike the native
+	// libpod_container_create.allow_storage_opts, which defaults to false, this
+	// defaults to true so today's Docker-compat traffic keeps working; set it
+	// to false to deny. A nil value (a client profile that never set it) is
+	// treated as true.
+	AllowStorageOpts *bool `mapstructure:"allow_storage_opts"`
+	// AllowedVolumeDrivers limits HostConfig.VolumeDriver and every
+	// Mounts[].VolumeOptions.DriverConfig.Name (and a service's mount driver)
+	// to the listed volume driver names. An empty name, the daemon's default
+	// driver, always passes. Default empty: no check.
+	AllowedVolumeDrivers []string `mapstructure:"allowed_volume_drivers"`
+
+	// UnknownFields chooses what happens to a create body key that no create
+	// struct field or inert-list entry classifies: allow (default, forward it
+	// unread), or warn (forward it and log one line per request naming the
+	// unknown keys), or deny (refuse a create whose unknown key has a
+	// non-zero value).
+	UnknownFields string `mapstructure:"unknown_fields"`
+
 	RequireNoNewPrivileges     bool     `mapstructure:"require_no_new_privileges"`
 	RequireNonRootUser         bool     `mapstructure:"require_non_root_user"`
 	RequireNumericUser         bool     `mapstructure:"require_numeric_user"`
@@ -721,6 +745,7 @@ type ContainerCreateRequestBodyConfig struct {
 	AllowAllCapabilities       bool     `mapstructure:"allow_all_capabilities"`
 	AllowedCapabilities        []string `mapstructure:"allowed_capabilities"`
 	RequireMemoryLimit         bool     `mapstructure:"require_memory_limit"`
+	RequireMemorySwapLimit     bool     `mapstructure:"require_memory_swap_limit"`
 	RequireCPULimit            bool     `mapstructure:"require_cpu_limit"`
 	// RequireCPULimitHard, unlike RequireCPULimit, only accepts a genuine
 	// CPU-time cap: HostConfig.NanoCpus or CpuQuota. CpuShares (and CpuPeriod
@@ -833,6 +858,12 @@ type ContainerCreateRequestBodyConfig struct {
 // AllowHostUTS has no compat option to mirror, because the compat create
 // refuses a host UTS namespace unconditionally.
 type LibpodContainerCreateRequestBodyConfig struct {
+	// UnknownFields chooses what happens to a body key outside the pinned
+	// SpecGenerator field set: allow (default, forward it unread), warn
+	// (forward it and log one line per request naming the unknown keys), or
+	// deny (refuse a create whose unknown key has a non-zero value).
+	UnknownFields string `mapstructure:"unknown_fields"`
+
 	AllowedCommands    [][]string `mapstructure:"allowed_commands"`
 	AllowedEntrypoints [][]string `mapstructure:"allowed_entrypoints"`
 	AllowedEnvVars     []string   `mapstructure:"allowed_env_vars"`
@@ -878,13 +909,14 @@ type LibpodContainerCreateRequestBodyConfig struct {
 
 	DenySelinuxDisable bool `mapstructure:"deny_selinux_disable"`
 
-	RequireNonRootUser    bool `mapstructure:"require_non_root_user"`
-	RequireNumericUser    bool `mapstructure:"require_numeric_user"`
-	RequireReadonlyRootfs bool `mapstructure:"require_readonly_rootfs"`
-	RequireMemoryLimit    bool `mapstructure:"require_memory_limit"`
-	RequireCPULimit       bool `mapstructure:"require_cpu_limit"`
-	RequireCPULimitHard   bool `mapstructure:"require_cpu_limit_hard"`
-	RequirePidsLimit      bool `mapstructure:"require_pids_limit"`
+	RequireNonRootUser     bool `mapstructure:"require_non_root_user"`
+	RequireNumericUser     bool `mapstructure:"require_numeric_user"`
+	RequireReadonlyRootfs  bool `mapstructure:"require_readonly_rootfs"`
+	RequireMemoryLimit     bool `mapstructure:"require_memory_limit"`
+	RequireMemorySwapLimit bool `mapstructure:"require_memory_swap_limit"`
+	RequireCPULimit        bool `mapstructure:"require_cpu_limit"`
+	RequireCPULimitHard    bool `mapstructure:"require_cpu_limit_hard"`
+	RequirePidsLimit       bool `mapstructure:"require_pids_limit"`
 
 	AllowSysctls bool `mapstructure:"allow_sysctls"`
 
@@ -975,6 +1007,10 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// container's own storage options (a rootfs size quota, for one).
 	// Default false.
 	AllowStorageOpts bool `mapstructure:"allow_storage_opts"`
+
+	// DenyNegativeOomScoreAdj denies a negative "oom_score_adj", mirroring
+	// container_create.deny_negative_oom_score_adj. Default false.
+	DenyNegativeOomScoreAdj bool `mapstructure:"deny_negative_oom_score_adj"`
 
 	// AllowRuntimeAnnotations permits "annotations" keys under run.oci., which
 	// switch OCI runtime behavior on. Other annotation keys, including the
@@ -1147,10 +1183,11 @@ type ContainerUpdateRequestBodyConfig struct {
 	// limit) will have its NEXT guarded update denied until a compliant value
 	// is supplied — even an update that does not itself touch resources. See
 	// the migration note in docs/content/docs/configuration.mdx.
-	RequireMemoryLimit  bool `mapstructure:"require_memory_limit"`
-	RequireCPULimit     bool `mapstructure:"require_cpu_limit"`
-	RequireCPULimitHard bool `mapstructure:"require_cpu_limit_hard"`
-	RequirePidsLimit    bool `mapstructure:"require_pids_limit"`
+	RequireMemoryLimit     bool `mapstructure:"require_memory_limit"`
+	RequireMemorySwapLimit bool `mapstructure:"require_memory_swap_limit"`
+	RequireCPULimit        bool `mapstructure:"require_cpu_limit"`
+	RequireCPULimitHard    bool `mapstructure:"require_cpu_limit_hard"`
+	RequirePidsLimit       bool `mapstructure:"require_pids_limit"`
 }
 
 // ContainerArchiveRequestBodyConfig configures inspection for
@@ -2459,10 +2496,15 @@ func Defaults() Config {
 			// signatures cannot be replayed without a transparency-log entry.
 			// Operators must opt out explicitly.
 			ContainerCreate: ContainerCreateRequestBodyConfig{
-				ImageTrust: ImageTrustConfig{RequireRekorInclusion: true},
+				ImageTrust:    ImageTrustConfig{RequireRekorInclusion: true},
+				UnknownFields: UnknownFieldsAllow,
+				// Default allow keeps today's Docker-compat StorageOpt traffic
+				// working; see AllowStorageOpts.
+				AllowStorageOpts: new(true),
 			},
 			LibpodContainerCreate: LibpodContainerCreateRequestBodyConfig{
-				ImageTrust: ImageTrustConfig{RequireRekorInclusion: true},
+				ImageTrust:    ImageTrustConfig{RequireRekorInclusion: true},
+				UnknownFields: UnknownFieldsAllow,
 			},
 			ImagePull: ImagePullRequestBodyConfig{
 				AllowOfficial: true,

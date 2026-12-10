@@ -31,6 +31,7 @@ func (c RequestBodyConfig) ToFilterOptions() filter.PolicyConfig {
 	// keeping each API family on its own allowlist.
 	service := c.Service.ToFilterOptions()
 	service.AllowTmpfsPrivilegedOptions = c.ContainerCreate.AllowTmpfsPrivilegedOptions
+	service.AllowedVolumeDrivers = c.ContainerCreate.AllowedVolumeDrivers
 
 	volume := c.Volume.ToFilterOptions()
 	volume.AllowedBindMounts = c.ContainerCreate.AllowedBindMounts
@@ -126,6 +127,11 @@ func (c ContainerCreateRequestBodyConfig) ToFilterOptions() filter.ContainerCrea
 		AllowedDeviceCgroupRules:          c.AllowedDeviceCgroupRules,
 		AllowedGroupAdd:                   c.AllowedGroupAdd,
 		AllowedExtraHosts:                 c.AllowedExtraHosts,
+		DenyNegativeOomScoreAdj:           c.DenyNegativeOomScoreAdj,
+		DenyStorageOpts:                   c.AllowStorageOpts != nil && !*c.AllowStorageOpts,
+		AllowedVolumeDrivers:              c.AllowedVolumeDrivers,
+		WarnUnknownFields:                 c.UnknownFields == UnknownFieldsWarn,
+		DenyUnknownFields:                 c.UnknownFields == UnknownFieldsDeny,
 		RequireNoNewPrivileges:            c.RequireNoNewPrivileges,
 		RequireNonRootUser:                c.RequireNonRootUser,
 		RequireNumericUser:                c.RequireNumericUser,
@@ -134,6 +140,7 @@ func (c ContainerCreateRequestBodyConfig) ToFilterOptions() filter.ContainerCrea
 		AllowAllCapabilities:              c.AllowAllCapabilities,
 		AllowedCapabilities:               c.AllowedCapabilities,
 		RequireMemoryLimit:                c.RequireMemoryLimit,
+		RequireMemorySwapLimit:            c.RequireMemorySwapLimit,
 		RequireCPULimit:                   c.RequireCPULimit,
 		RequireCPULimitHard:               c.RequireCPULimitHard,
 		RequirePidsLimit:                  c.RequirePidsLimit,
@@ -166,6 +173,8 @@ func (c ContainerCreateRequestBodyConfig) ToFilterOptions() filter.ContainerCrea
 
 func (c LibpodContainerCreateRequestBodyConfig) ToFilterOptions() filter.LibpodContainerCreateOptions {
 	return filter.LibpodContainerCreateOptions{
+		WarnUnknownFields:                 c.UnknownFields == UnknownFieldsWarn,
+		DenyUnknownFields:                 c.UnknownFields == UnknownFieldsDeny,
 		AllowedCommands:                   c.AllowedCommands,
 		AllowedEntrypoints:                c.AllowedEntrypoints,
 		AllowedEnvVars:                    c.AllowedEnvVars,
@@ -198,6 +207,7 @@ func (c LibpodContainerCreateRequestBodyConfig) ToFilterOptions() filter.LibpodC
 		RequireNumericUser:                c.RequireNumericUser,
 		RequireReadonlyRootfs:             c.RequireReadonlyRootfs,
 		RequireMemoryLimit:                c.RequireMemoryLimit,
+		RequireMemorySwapLimit:            c.RequireMemorySwapLimit,
 		RequireCPULimit:                   c.RequireCPULimit,
 		RequireCPULimitHard:               c.RequireCPULimitHard,
 		RequirePidsLimit:                  c.RequirePidsLimit,
@@ -221,6 +231,7 @@ func (c LibpodContainerCreateRequestBodyConfig) ToFilterOptions() filter.LibpodC
 		AllowUnifiedCgroupSettings:        c.AllowUnifiedCgroupSettings,
 		AllowEnvHost:                      c.AllowEnvHost,
 		AllowStorageOpts:                  c.AllowStorageOpts,
+		DenyNegativeOomScoreAdj:           c.DenyNegativeOomScoreAdj,
 		AllowRuntimeAnnotations:           c.AllowRuntimeAnnotations,
 	}
 }
@@ -306,15 +317,16 @@ func (c BuildRequestBodyConfig) ToFilterOptions() filter.BuildOptions {
 
 func (c ContainerUpdateRequestBodyConfig) ToFilterOptions() filter.ContainerUpdateOptions {
 	return filter.ContainerUpdateOptions{
-		AllowPrivileged:      c.AllowPrivileged,
-		AllowAllDevices:      c.AllowAllDevices,
-		AllowCapabilities:    c.AllowCapabilities,
-		AllowResourceUpdates: c.AllowResourceUpdates,
-		AllowRestartPolicy:   c.AllowRestartPolicy,
-		RequireMemoryLimit:   c.RequireMemoryLimit,
-		RequireCPULimit:      c.RequireCPULimit,
-		RequireCPULimitHard:  c.RequireCPULimitHard,
-		RequirePidsLimit:     c.RequirePidsLimit,
+		AllowPrivileged:        c.AllowPrivileged,
+		AllowAllDevices:        c.AllowAllDevices,
+		AllowCapabilities:      c.AllowCapabilities,
+		AllowResourceUpdates:   c.AllowResourceUpdates,
+		AllowRestartPolicy:     c.AllowRestartPolicy,
+		RequireMemoryLimit:     c.RequireMemoryLimit,
+		RequireMemorySwapLimit: c.RequireMemorySwapLimit,
+		RequireCPULimit:        c.RequireCPULimit,
+		RequireCPULimitHard:    c.RequireCPULimitHard,
+		RequirePidsLimit:       c.RequirePidsLimit,
 	}
 }
 

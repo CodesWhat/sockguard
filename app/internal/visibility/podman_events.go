@@ -112,7 +112,7 @@ func servePodmanEvents(logger *slog.Logger, next http.Handler, w http.ResponseWr
 	forwarded, err := setPodmanEventLabelFilter(r, policy.selectors)
 	if err != nil {
 		logging.SetDeniedWithCode(w, r, filterErrorReasonCode(err), err.Error(), nil)
-		_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error()})
+		_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error(), ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return
 	}
 	serveFilteredEvents(logger, next, w, forwarded, policy, policy.selectors)
@@ -126,7 +126,7 @@ func servePodmanEvents(logger *slog.Logger, next http.Handler, w http.ResponseWr
 // whose existence is public.
 func denyPodmanCompatEvents(w http.ResponseWriter, r *http.Request) {
 	logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPodmanEvents, podmanEventsDenyReason, nil)
-	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: podmanEventsDenyReason})
+	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: podmanEventsDenyReason, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 }
 
 // setPodmanEventLabelFilter REPLACES the `label` filter key with the first of

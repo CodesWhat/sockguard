@@ -108,6 +108,31 @@ type ContainerCreateOptions struct {
 	AllowedGroupAdd   []string
 	AllowedExtraHosts []string
 
+	// DenyNegativeOomScoreAdj denies HostConfig.OomScoreAdj below zero. A
+	// negative score makes the kernel's OOM killer less likely to pick the
+	// container, so it can crowd out the host's own processes under memory
+	// pressure. Default false (opt-in).
+	DenyNegativeOomScoreAdj bool
+	// DenyStorageOpts denies a non-empty HostConfig.StorageOpt (per-container
+	// storage driver options such as a rootfs size quota). The config key is
+	// allow_storage_opts, which defaults to true here so existing traffic
+	// keeps working, so the zero value of this field allows it. Unlike the
+	// native libpod knob, the Docker-compat default is allow.
+	DenyStorageOpts bool
+	// WarnUnknownFields logs the HostConfig and root keys of a create body that
+	// no create struct field or inert-list entry classifies, one line per
+	// request, and allows the request. It is the config key
+	// unknown_fields: warn. Off (the zero value) runs no extra work.
+	WarnUnknownFields bool
+	// DenyUnknownFields refuses a create body carrying a key outside the
+	// known sets whose value is not null, false, 0, "", [] or {}.
+	DenyUnknownFields bool
+	// AllowedVolumeDrivers, when non-empty, limits HostConfig.VolumeDriver and
+	// every Mounts[].VolumeOptions.DriverConfig.Name to the listed names. An
+	// empty name (the daemon's default driver) always passes. Empty means no
+	// check.
+	AllowedVolumeDrivers []string
+
 	RequireNoNewPrivileges bool
 	RequireNonRootUser     bool
 	// RequireNumericUser, under RequireNonRootUser, accepts only a numeric
@@ -120,7 +145,11 @@ type ContainerCreateOptions struct {
 	AllowAllCapabilities       bool
 	AllowedCapabilities        []string
 	RequireMemoryLimit         bool
-	RequireCPULimit            bool
+	// RequireMemorySwapLimit, with RequireMemoryLimit, also denies
+	// HostConfig.MemorySwap of -1 (unlimited swap). 0 stays allowed: the daemon
+	// sets it to twice Memory. Default false (opt-in).
+	RequireMemorySwapLimit bool
+	RequireCPULimit        bool
 	// RequireCPULimitHard narrows RequireCPULimit to accept only a genuine
 	// CPU-time cap (NanoCpus or CpuQuota); CpuShares alone does not satisfy
 	// it. Independent of RequireCPULimit — see hasHardCPULimit.
@@ -302,6 +331,10 @@ type containerCreatePolicy struct {
 	allowedExtraHosts        []extraHostEntry
 	allowedDeviceCgroupRules []string
 
+	denyNegativeOomScoreAdj bool
+	denyStorageOpts         bool
+	allowedVolumeDrivers    map[string]struct{}
+
 	requireNoNewPrivileges            bool
 	requireNonRootUser                bool
 	requireNumericUser                bool
@@ -310,6 +343,7 @@ type containerCreatePolicy struct {
 	allowAllCapabilities              bool
 	allowedCapabilities               []string
 	requireMemoryLimit                bool
+	requireMemorySwapLimit            bool
 	requireCPULimit                   bool
 	requireCPULimitHard               bool
 	requirePidsLimit                  bool
@@ -343,6 +377,12 @@ type containerCreatePolicy struct {
 
 	allowEndpointConfig bool
 	endpointConfig      EndpointConfigOptions
+
+	// warnUnknownFields reports create body keys no gate or inert-list entry
+	// classifies. See container_create_unknown_fields.go.
+	warnUnknownFields bool
+	// denyUnknownFieldsMode refuses those keys when their value is non-zero.
+	denyUnknownFieldsMode bool
 
 	// Image trust — non-nil when mode != off.
 	imageTrustVerifier imageVerifier
@@ -401,6 +441,11 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 		allowedDevices:                    allowedDevices,
 		allowedGroupAdd:                   canonicalGIDAllowlist(opts.AllowedGroupAdd),
 		allowedExtraHosts:                 extraHostAllowlist(opts.AllowedExtraHosts),
+		denyNegativeOomScoreAdj:           opts.DenyNegativeOomScoreAdj,
+		denyStorageOpts:                   opts.DenyStorageOpts,
+		warnUnknownFields:                 opts.WarnUnknownFields,
+		denyUnknownFieldsMode:             opts.DenyUnknownFields,
+		allowedVolumeDrivers:              volumeDriverAllowlist(opts.AllowedVolumeDrivers),
 		allowDeviceRequests:               opts.AllowDeviceRequests,
 		allowedDeviceRequests:             allowedDeviceRequests,
 		allowDeviceCgroupRules:            opts.AllowDeviceCgroupRules,
@@ -413,6 +458,7 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 		allowAllCapabilities:              opts.AllowAllCapabilities,
 		allowedCapabilities:               normalizeCapabilityList(opts.AllowedCapabilities),
 		requireMemoryLimit:                opts.RequireMemoryLimit,
+		requireMemorySwapLimit:            opts.RequireMemorySwapLimit,
 		requireCPULimit:                   opts.RequireCPULimit,
 		requireCPULimitHard:               opts.RequireCPULimitHard,
 		requirePidsLimit:                  opts.RequirePidsLimit,
@@ -1476,6 +1522,13 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 		return "container create denied: malformed JSON request body", nil
 	}
 
+	// Reported ahead of the gates: a body that also trips one is still
+	// evidence of a field no gate reads. Nothing here decides the request.
+	p.reportUnknownFields(logger, r, body)
+	if err := p.denyUnknownFields(body); err != nil {
+		return "", err
+	}
+
 	if reason := p.launch.denyReason(createReq.Cmd, createReq.Entrypoint, createReq.Env, "container create"); reason != "" {
 		return reason, nil
 	}
@@ -1540,6 +1593,15 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 		if reason := denyListEntries("container create", "GroupAdd entry", createReq.HostConfig.GroupAdd, groupAddVerdict(p.allowedGroupAdd)); reason != "" {
 			return reason, nil
 		}
+	}
+	if reason := p.denyOomScoreAdjReason(createReq.HostConfig.OomScoreAdj); reason != "" {
+		return reason, nil
+	}
+	if reason := p.denyStorageOptReason(createReq.HostConfig.StorageOpt); reason != "" {
+		return reason, nil
+	}
+	if reason := p.denyVolumeDriverReason(createReq.HostConfig); reason != "" {
+		return reason, nil
 	}
 	if len(createReq.HostConfig.ExtraHosts) > 0 {
 		if len(p.allowedExtraHosts) == 0 {
@@ -2698,7 +2760,7 @@ func capabilityAddDenyReason(requested []string, allowAll bool, allowed []string
 
 // denyResourceLimitReason enforces the resource limit requirements.
 func (p containerCreatePolicy) denyResourceLimitReason(hostConfig containerCreateHostConfig) string {
-	reason, _ := resourceLimitDenyReason(hostConfig, p.requireMemoryLimit, p.requireCPULimit, p.requireCPULimitHard, p.requirePidsLimit, "container create")
+	reason, _ := resourceLimitDenyReason(hostConfig, p.requireMemoryLimit, p.requireMemorySwapLimit, p.requireCPULimit, p.requireCPULimitHard, p.requirePidsLimit, "container create")
 	return reason
 }
 
@@ -2712,9 +2774,16 @@ func (p containerCreatePolicy) denyResourceLimitReason(hostConfig containerCreat
 // update", ...); violation is a stable machine-readable class
 // ("memory"|"cpu"|"hard_cpu"|"pids"|"") for audit logging — never the actual
 // values, which are not safe to log.
-func resourceLimitDenyReason(hostConfig containerCreateHostConfig, requireMemory, requireCPU, requireCPUHard, requirePids bool, subject string) (reason, violation string) {
+func resourceLimitDenyReason(hostConfig containerCreateHostConfig, requireMemory, requireMemorySwap, requireCPU, requireCPUHard, requirePids bool, subject string) (reason, violation string) {
 	if requireMemory && hostConfig.Memory <= 0 {
 		return fmt.Sprintf("%s denied: a memory limit is required (set HostConfig.Memory)", subject), "memory"
+	}
+	// MemorySwap is memory plus swap. -1 is unlimited swap, which makes the
+	// memory bound meaningless. 0 means the daemon default of 2x Memory, and a
+	// positive value below Memory is rejected by the daemon, so only -1 is
+	// denied here. Sockguard has no max-memory setting to compare against.
+	if requireMemory && requireMemorySwap && hostConfig.MemorySwap < 0 {
+		return fmt.Sprintf("%s denied: unlimited swap is not allowed when a memory limit is required (set HostConfig.MemorySwap to 0 or a positive value, not -1)", subject), "memory_swap"
 	}
 	if requireCPU && !hasCPULimit(hostConfig) {
 		return fmt.Sprintf("%s denied: a CPU limit is required (set HostConfig.NanoCpus, CpuQuota, CpuPeriod, or CpuShares)", subject), "cpu"

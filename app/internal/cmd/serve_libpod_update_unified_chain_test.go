@@ -27,6 +27,11 @@ type libpodUpdateCgroupDaemon struct {
 	mu     sync.Mutex
 	memory int64
 	calls  int
+	// unified is the cgroup v2 map stored on the container. A native update
+	// merges the request's keys into it, key by key, as Podman does.
+	unified map[string]string
+	// failInspect makes the libpod-native inspect answer 500.
+	failInspect bool
 }
 
 func (d *libpodUpdateCgroupDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -37,6 +42,13 @@ func (d *libpodUpdateCgroupDaemon) ServeHTTP(w http.ResponseWriter, r *http.Requ
 	switch {
 	case r.Method == http.MethodGet && norm == "/version":
 		_ = json.NewEncoder(w).Encode(engineChainVersion(true))
+	case r.Method == http.MethodGet && norm == "/libpod/containers/"+libpodUpdateContainerID+"/json" && d.failInspect:
+		w.WriteHeader(http.StatusInternalServerError)
+	case r.Method == http.MethodGet && norm == "/libpod/containers/"+libpodUpdateContainerID+"/json":
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"Id":         libpodUpdateContainerID,
+			"HostConfig": map[string]any{"Memory": d.memory, "CgroupConf": d.unified},
+		})
 	case r.Method == http.MethodGet:
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"Id":         libpodUpdateContainerID,
@@ -56,6 +68,12 @@ func (d *libpodUpdateCgroupDaemon) ServeHTTP(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		d.calls++
+		if len(body.Unified) > 0 && d.unified == nil {
+			d.unified = map[string]string{}
+		}
+		for k, v := range body.Unified {
+			d.unified[k] = v
+		}
 		if body.Memory != nil && body.Memory.Limit != nil {
 			d.memory = *body.Memory.Limit
 		}

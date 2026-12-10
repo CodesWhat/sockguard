@@ -5,7 +5,7 @@ export const tecnativaComparisonRouteData = {
   comparisonTable: `
 Method + path filtering|Yes|Yes|tie
 Config format|ENV vars (zero learning curve)|YAML config|competitor
-Community size|2.9k+ GitHub stars (checked 2026-11-26)|Growing|competitor
+Community size|2.9k+ GitHub stars (checked 2026-12-09)|Growing|competitor
 Production maturity|Maintained since 2017|Newer|competitor
 Request body inspection|No|Yes (12+ resource types, Docker + Podman build)|self
 Per-client policies|No|Yes (CIDR + labels + cert selectors incl. SPKI + unix peer)|self

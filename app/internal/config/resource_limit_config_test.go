@@ -2,6 +2,7 @@ package config
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -108,7 +109,7 @@ func TestResourceLimitConfigSchemaCompleteness(t *testing.T) {
 	}{
 		{
 			typ:  reflect.TypeOf(ContainerUpdateRequestBodyConfig{}),
-			want: []string{"require_memory_limit", "require_cpu_limit", "require_cpu_limit_hard", "require_pids_limit"},
+			want: []string{"require_memory_limit", "require_memory_swap_limit", "require_cpu_limit", "require_cpu_limit_hard", "require_pids_limit"},
 		},
 		{
 			typ:  reflect.TypeOf(ServiceRequestBodyConfig{}),
@@ -138,5 +139,83 @@ func assertAllResourceLimitFlagsEnabled(t *testing.T, requestBody RequestBodyCon
 	svc := requestBody.Service
 	if !cu.AllowResourceUpdates || !cu.RequireMemoryLimit || !cu.RequireCPULimit || !cu.RequireCPULimitHard || !cu.RequirePidsLimit || !svc.RequireCPULimit || !svc.RequireCPULimitHard {
 		t.Fatalf("resource-limit flags incomplete: container_update=%+v service=%+v", cu, svc)
+	}
+}
+
+func TestRequireMemorySwapLimitDefaultsOffAndLoads(t *testing.T) {
+	cfg := Defaults()
+	if cfg.RequestBody.ContainerCreate.RequireMemorySwapLimit || cfg.RequestBody.LibpodContainerCreate.RequireMemorySwapLimit || cfg.RequestBody.ContainerUpdate.RequireMemorySwapLimit {
+		t.Fatal("require_memory_swap_limit must default to false")
+	}
+
+	t.Setenv("SOCKGUARD_REQUEST_BODY_CONTAINER_UPDATE_REQUIRE_MEMORY_SWAP_LIMIT", "true")
+	t.Setenv("SOCKGUARD_REQUEST_BODY_CONTAINER_UPDATE_REQUIRE_MEMORY_LIMIT", "true")
+	loaded, err := Load("/nonexistent-so-defaults-and-env-only.yaml")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if !loaded.RequestBody.ContainerUpdate.RequireMemorySwapLimit {
+		t.Fatal("env override for container_update.require_memory_swap_limit was not applied")
+	}
+	if !loaded.RequestBody.ContainerUpdate.ToFilterOptions().RequireMemorySwapLimit {
+		t.Fatal("container_update filter mapping dropped require_memory_swap_limit")
+	}
+
+	yamlCfg, err := LoadBytes([]byte(`
+request_body:
+  container_create:
+    require_memory_limit: true
+    require_memory_swap_limit: true
+  libpod_container_create:
+    require_memory_limit: true
+    require_memory_swap_limit: true
+`))
+	if err != nil {
+		t.Fatalf("LoadBytes() error = %v", err)
+	}
+	if !yamlCfg.RequestBody.ContainerCreate.ToFilterOptions().RequireMemorySwapLimit {
+		t.Fatal("container_create filter mapping dropped require_memory_swap_limit")
+	}
+	if !yamlCfg.RequestBody.LibpodContainerCreate.ToFilterOptions().RequireMemorySwapLimit {
+		t.Fatal("libpod_container_create filter mapping dropped require_memory_swap_limit")
+	}
+}
+
+func TestValidateRequireMemorySwapLimitNeedsMemoryLimit(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(rb *RequestBodyConfig)
+		wantErr string
+	}{
+		{name: "container_create without memory limit", mutate: func(rb *RequestBodyConfig) { rb.ContainerCreate.RequireMemorySwapLimit = true }, wantErr: "container_create.require_memory_swap_limit requires require_memory_limit"},
+		{name: "libpod_container_create without memory limit", mutate: func(rb *RequestBodyConfig) { rb.LibpodContainerCreate.RequireMemorySwapLimit = true }, wantErr: "libpod_container_create.require_memory_swap_limit requires require_memory_limit"},
+		{name: "container_update without memory limit", mutate: func(rb *RequestBodyConfig) { rb.ContainerUpdate.RequireMemorySwapLimit = true }, wantErr: "container_update.require_memory_swap_limit requires require_memory_limit"},
+		{name: "container_create with memory limit", mutate: func(rb *RequestBodyConfig) {
+			rb.ContainerCreate.RequireMemorySwapLimit = true
+			rb.ContainerCreate.RequireMemoryLimit = true
+		}},
+		{name: "container_update with memory limit", mutate: func(rb *RequestBodyConfig) {
+			rb.ContainerUpdate.RequireMemorySwapLimit = true
+			rb.ContainerUpdate.RequireMemoryLimit = true
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			errs := validateRequestBodyConfig("request_body", func() RequestBodyConfig {
+				rb := Defaults().RequestBody
+				tt.mutate(&rb)
+				return rb
+			}())
+			joined := strings.Join(errs, "\n")
+			if tt.wantErr == "" {
+				if strings.Contains(joined, "require_memory_swap_limit") {
+					t.Fatalf("unexpected swap validation error: %v", errs)
+				}
+				return
+			}
+			if !strings.Contains(joined, tt.wantErr) {
+				t.Fatalf("errors = %v, want one containing %q", errs, tt.wantErr)
+			}
+		})
 	}
 }

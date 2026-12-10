@@ -134,6 +134,7 @@ type containerCreateHostConfig struct {
 	CapDrop           []string                `json:"CapDrop"`
 	ReadonlyRootfs    bool                    `json:"ReadonlyRootfs"`
 	Memory            int64                   `json:"Memory"`
+	MemorySwap        int64                   `json:"MemorySwap"`
 	MemoryReservation int64                   `json:"MemoryReservation"`
 	NanoCpus          int64                   `json:"NanoCpus"`
 	CpuQuota          int64                   `json:"CpuQuota"`
@@ -146,6 +147,12 @@ type containerCreateHostConfig struct {
 	CgroupParent      string                  `json:"CgroupParent"`
 	GroupAdd          []string                `json:"GroupAdd"`
 	ExtraHosts        []string                `json:"ExtraHosts"`
+	// OomScoreAdj, StorageOpt and VolumeDriver are held by the opt-in
+	// deny_negative_oom_score_adj, allow_storage_opts and
+	// allowed_volume_drivers gates. See container_create_field_gates.go.
+	OomScoreAdj  int               `json:"OomScoreAdj"`
+	StorageOpt   map[string]string `json:"StorageOpt"`
+	VolumeDriver string            `json:"VolumeDriver"`
 	// Links is the legacy HostConfig.Links ("container:alias"). dockerd
 	// registers each one as a container name under the linking container, so
 	// a link to a foreign container makes /<linker>/<alias> an alias the
@@ -378,6 +385,7 @@ func (r *containerCreateRequest) resetForReuse() {
 	h.CapDrop = h.CapDrop[:0]
 	h.ReadonlyRootfs = false
 	h.Memory = 0
+	h.MemorySwap = 0
 	h.MemoryReservation = 0
 	h.NanoCpus = 0
 	h.CpuQuota = 0
@@ -391,6 +399,9 @@ func (r *containerCreateRequest) resetForReuse() {
 	h.CgroupParent = ""
 	h.GroupAdd = h.GroupAdd[:0]
 	h.ExtraHosts = h.ExtraHosts[:0]
+	h.OomScoreAdj = 0
+	clear(h.StorageOpt)
+	h.VolumeDriver = ""
 	h.Links = h.Links[:0]
 	h.Runtime = ""
 	h.MaskedPaths = nil
@@ -421,6 +432,7 @@ func (r *containerCreateRequest) oversizedForReuse() bool {
 		len(h.Sysctls) > containerCreateReuseCap ||
 		len(h.Annotations) > containerCreateReuseCap ||
 		len(h.Tmpfs) > containerCreateReuseCap ||
+		len(h.StorageOpt) > containerCreateReuseCap ||
 		len(h.LogConfig.Config) > containerCreateReuseCap ||
 		len(r.NetworkingConfig.EndpointsConfig) > containerCreateReuseCap
 }

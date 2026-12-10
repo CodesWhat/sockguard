@@ -2160,6 +2160,7 @@ func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
 	errs = append(errs, validateContainerArchiveConfig(prefix, cfg.ContainerArchive)...)
 	errs = append(errs, validateContainerCreateConfig(prefix, cfg.ContainerCreate)...)
 	errs = append(errs, validateLibpodContainerCreateConfig(prefix, cfg.LibpodContainerCreate)...)
+	errs = append(errs, validateMemorySwapRequiresMemoryLimit(prefix+".container_update", cfg.ContainerUpdate.RequireMemorySwapLimit, cfg.ContainerUpdate.RequireMemoryLimit)...)
 	errs = append(errs, validateExecConfig(prefix, cfg.Exec)...)
 	errs = append(errs, validateImagePullConfig(prefix, cfg.ImagePull)...)
 	errs = append(errs, validateImagePushConfig(prefix, cfg.ImagePush)...)
@@ -2462,9 +2463,25 @@ func validateExtraHostEntries(prefix, entries string, hosts []string) []string {
 	return errs
 }
 
+// validateVolumeDriverEntries flags allowed_volume_drivers entries that are
+// empty or padded with whitespace. The daemon matches a driver by exact name,
+// and an empty name already passes the gate, so such an entry is a typo.
+func validateVolumeDriverEntries(prefix, entries string, drivers []string) []string {
+	var errs []string
+	for _, driver := range drivers {
+		if driver == "" || strings.TrimSpace(driver) != driver {
+			errs = append(errs, fmt.Sprintf("%s.%s entries must be non-empty volume driver names without surrounding whitespace, got %q", prefix, entries, driver))
+		}
+	}
+	return errs
+}
+
 func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBodyConfig) []string {
 	var errs []string
+	errs = append(errs, validateVolumeDriverEntries(prefix, "container_create.allowed_volume_drivers", cfg.AllowedVolumeDrivers)...)
+	errs = append(errs, validateUnknownFields(prefix+".container_create.unknown_fields", cfg.UnknownFields)...)
 	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
+	errs = append(errs, validateMemorySwapRequiresMemoryLimit(prefix+".container_create", cfg.RequireMemorySwapLimit, cfg.RequireMemoryLimit)...)
 	errs = append(errs, validateCreateLaunchConfig(prefix+".container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)
 	errs = append(errs, validateCreateImageAllowlist(prefix+".container_create.allowed_images", cfg.AllowedImages)...)
 	errs = append(errs, validateHostMountGrants(prefix, "container_create.allowed_bind_mounts", cfg.AllowedBindMounts)...)
@@ -2516,7 +2533,9 @@ func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBody
 // equivalent's allowed_namespace_sharing_containers.
 func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreateRequestBodyConfig) []string {
 	var errs []string
+	errs = append(errs, validateUnknownFields(prefix+".libpod_container_create.unknown_fields", cfg.UnknownFields)...)
 	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".libpod_container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
+	errs = append(errs, validateMemorySwapRequiresMemoryLimit(prefix+".libpod_container_create", cfg.RequireMemorySwapLimit, cfg.RequireMemoryLimit)...)
 	errs = append(errs, validateCreateLaunchConfig(prefix+".libpod_container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)
 	errs = append(errs, validateCreateImageAllowlist(prefix+".libpod_container_create.allowed_images", cfg.AllowedImages)...)
 	errs = append(errs, validateHostMountGrants(prefix, "libpod_container_create.allowed_bind_mounts", cfg.AllowedBindMounts)...)
@@ -2545,6 +2564,13 @@ func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreat
 // validateNumericUserRequiresNonRoot rejects require_numeric_user without
 // require_non_root_user: the strict check only runs under the non-root rail,
 // so on its own it would look enforced and do nothing.
+func validateMemorySwapRequiresMemoryLimit(path string, swap, memory bool) []string {
+	if swap && !memory {
+		return []string{fmt.Sprintf("%s.require_memory_swap_limit requires require_memory_limit to be true", path)}
+	}
+	return nil
+}
+
 func validateNumericUserRequiresNonRoot(path string, numeric, nonRoot bool) []string {
 	if numeric && !nonRoot {
 		return []string{fmt.Sprintf("%s.require_numeric_user requires require_non_root_user to be true", path)}
@@ -2748,6 +2774,24 @@ func configuredMatchError(field, kind, got string) string {
 
 func uniqueValueError(field, got string) string {
 	return fmt.Sprintf("%s must be unique, got duplicate %q", field, got)
+}
+
+// Values of container_create.unknown_fields.
+const (
+	UnknownFieldsAllow = "allow"
+	UnknownFieldsWarn  = "warn"
+	UnknownFieldsDeny  = "deny"
+)
+
+// validateUnknownFields checks container_create.unknown_fields. Empty means
+// allow, so a profile that never sets the key keeps today's behavior.
+func validateUnknownFields(field, value string) []string {
+	switch value {
+	case "", UnknownFieldsAllow, UnknownFieldsWarn, UnknownFieldsDeny:
+		return nil
+	default:
+		return []string{enumValueError(field, value, UnknownFieldsAllow, UnknownFieldsWarn, UnknownFieldsDeny)}
+	}
 }
 
 func enumValueError(field, got string, allowed ...string) string {

@@ -900,7 +900,7 @@ type serveHandlerLayer struct {
 func invalidClientProfileHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		logging.SetDeniedWithCode(w, r, "client_profile_config_invalid", "client profile config invalid", filter.NormalizePath)
-		_ = httpjson.Write(w, http.StatusInternalServerError, httpjson.ErrorResponse{Message: "client profile config invalid"})
+		_ = httpjson.Write(w, http.StatusInternalServerError, httpjson.ErrorResponse{Message: "client profile config invalid", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 	})
 }
 
@@ -1196,6 +1196,7 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 	// The carrier layer is appended last, so it is the outermost layer and
 	// runs before the access log, audit log, OTLP and every layer that can
 	// deny. It strips the client credential header unconditionally.
+	layers = append(layers, namedServeHandlerLayer("withDenyBodyVerbosity", withDenyBodyVerbosity(cfg)))
 	layers = append(layers, namedServeHandlerLayer("withCredentialCarrier", headercredential.Middleware()))
 	return layers, teardown, limiterStateActive
 }
@@ -1389,7 +1390,7 @@ func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *sl
 			if !policy.Configured() {
 				if !opaqueTunnelsAcknowledged {
 					logging.SetDeniedWithCode(w, r, reasonCodeBuildkitTunnelUnmediated, buildkitTunnelUnmediatedReason, filter.NormalizePath)
-					_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: "request denied by sockguard policy"})
+					_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: "request denied by sockguard policy", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 					return
 				}
 				next.ServeHTTP(w, r)
@@ -1400,7 +1401,7 @@ func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *sl
 			if err != nil {
 				logger.ErrorContext(r.Context(), "BuildKit client identity lookup failed", "error", err)
 				logging.SetDeniedWithCode(w, r, "client_identity_lookup_failed", "client identity lookup failed", filter.NormalizePath)
-				_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "client identity lookup failed"})
+				_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "client identity lookup failed", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 				return
 			}
 
@@ -2172,6 +2173,13 @@ func withRequestID() func(http.Handler) http.Handler {
 	return logging.RequestIDMiddleware()
 }
 
+// withDenyBodyVerbosity stamps the resolved response.deny_verbosity once so
+// every denial body writer drops reason_code under minimal. It sits just inside
+// the credential carrier, ahead of every layer that can deny.
+func withDenyBodyVerbosity(cfg *config.Config) func(http.Handler) http.Handler {
+	return logging.MinimalDenyBodiesMiddleware(filter.ParseDenyResponseVerbosity(cfg.Response.DenyVerbosity) == filter.DenyResponseVerbosityMinimal)
+}
+
 func withTraceContext() func(http.Handler) http.Handler {
 	return logging.TraceContextMiddleware()
 }
@@ -2256,6 +2264,7 @@ func withResourceLimitGuard(cfg *config.Config, res *upstream.Resolver, logger *
 		Profiles:                 clientProfiles,
 		ResolveProfile:           clientacl.RequestProfile,
 		InspectContainer:         filter.NewDockerContainerUpdateInspectorWithRoundTripper(rt),
+		InspectLibpodCgroupConf:  filter.NewLibpodCgroupConfInspectorWithRoundTripper(rt),
 		InspectService:           filter.NewDockerServiceInspectorWithRoundTripper(rt),
 		CheckStoredServiceMounts: true,
 		InspectNetwork:           filter.NewDockerNetworkInspectorWithRoundTripper(rt),
@@ -2303,7 +2312,7 @@ func resourceLimitRequireWithoutGate(cu config.ContainerUpdateRequestBodyConfig)
 	if cu.AllowResourceUpdates {
 		return false
 	}
-	return cu.RequireMemoryLimit || cu.RequireCPULimit || cu.RequireCPULimitHard || cu.RequirePidsLimit
+	return cu.RequireMemoryLimit || cu.RequireMemorySwapLimit || cu.RequireCPULimit || cu.RequireCPULimitHard || cu.RequirePidsLimit
 }
 
 func serveClientACLOptions(cfg *config.Config) clientacl.Options {
@@ -2419,7 +2428,7 @@ func buildAdminHandlerChain(cfg *config.Config, logger *slog.Logger, auditLogger
 		// SetDeniedWithCode call used elsewhere so the access/audit logs
 		// carry a consistent reason_code.
 		logging.SetDeniedWithCode(w, r, "admin_unknown_path", "unknown admin path", nil)
-		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "not found"})
+		_ = httpjson.Write(w, http.StatusNotFound, httpjson.ErrorResponse{Message: "not found", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 	})
 
 	var h http.Handler = terminal
@@ -2464,6 +2473,7 @@ func buildAdminHandlerChain(cfg *config.Config, logger *slog.Logger, auditLogger
 	// chain uses; nil when otlp.enabled is false.
 	h = otlp.AdminMiddleware(exporter, adminRouteClassifier(cfg))(h)
 	h = withRequestID()(h)
+	h = withDenyBodyVerbosity(cfg)(h)
 	if exporter != nil {
 		h = logging.TraceContextMiddlewareWithRootSampler(otlp.RootSampler(cfg.OTLP.SampleRatio))(h)
 	} else {

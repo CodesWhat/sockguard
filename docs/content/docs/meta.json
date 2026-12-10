@@ -8,6 +8,7 @@
     "multi-host",
     "swarm",
     "presets",
+    "ai-agents",
     "podman",
     "rootless-quadlet",
     "cis-docker-benchmark",

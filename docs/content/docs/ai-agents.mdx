@@ -1,0 +1,317 @@
+---
+title: AI Coding Agents
+description: Give a coding agent or CI job Docker access through sockguard without handing it the host. A recommended profile, human approval for risky asks, a complete example and what sockguard can't stop.
+---
+
+Coding agents run tests, start databases and build images, so sooner or later someone mounts `/var/run/docker.sock` into the agent's container. This page is a practical profile for doing that through sockguard instead. It uses only features that ship in the current release, and it ends with what the profile doesn't cover.
+
+## What a raw socket gives the agent
+
+Whoever can write to the Docker socket is root on the host. For an agent that takes instructions from files, issues and web pages it reads, that's the whole problem. With the raw socket it can:
+
+- Start a privileged container, or one that shares the host's PID, network or IPC namespace, and walk out of the sandbox.
+- Bind mount `/` or `/etc` or your home directory into a container and read or rewrite anything there, including SSH keys and cloud credentials.
+- `exec` into any other container on the host, including ones that have nothing to do with the agent's task.
+- Read the environment of every container with `docker inspect`, which is where database passwords and API keys usually live.
+- Pull any image from anywhere and run it.
+
+A prompt injection doesn't need a kernel exploit for any of this. It needs one `docker run` line. Escapes of agent sandboxes through a mounted `docker.sock` have been written up for several of the popular tools, and the fix is the same each time: the agent shouldn't be talking to the daemon directly.
+
+## The profile
+
+Sockguard sits between the agent and the daemon. The agent gets its own socket, its own identity and its own rules. The pieces below are all plain config, and each one links to where it's documented in full.
+
+### Default deny, with a short allowlist
+
+The profile's `rules` end with a deny for everything else, and rules run first match wins. Allow the calls a Docker client makes to negotiate a version, list and inspect, create and start containers, and exec. Leave out everything else: networks, volumes, swarm, plugins, builds, `system/df`.
+
+Some read routes are refused unless you set the top-level `insecure_allow_read_exfiltration: true`. Container logs are one of them, because log output can carry secrets. The example leaves logs out, so the agent can't read `docker logs`. If your agent needs them, that flag is the price, and it's global, not per profile.
+
+The example is detached-only. Attach streams container output the same way logs do, so `POST /containers/*/attach` sits behind the same `insecure_allow_read_exfiltration` flag. Without it, a foreground `docker run` or `docker start -a` creates the container and then fails with `unable to upgrade to tcp, received 403`, and `docker run --rm` leaves that container behind. Have the agent run `docker run -d`, then `docker wait`. If it truly needs foreground runs, the flag is the price.
+
+### Inspect what the agent creates
+
+`request_body.container_create` is checked on every `POST /containers/create`. The example turns on or leaves at the safe default:
+
+- No privileged containers, host network, host PID, host IPC, host user namespace or host cgroup namespace.
+- No extra devices, device requests or capabilities, and `require_drop_all_capabilities` so the container starts with none.
+- `require_no_new_privileges`, plus no unconfined seccomp or AppArmor profile.
+- `require_memory_limit` and `require_pids_limit`, so a runaway job can't take the machine down with it.
+- `allowed_bind_mounts` set to the project directory and nothing else.
+
+Two things about bind mounts catch people out. The entries are paths on the daemon's host, not paths inside the agent's container, and each entry grants that exact path. A mount of `/srv/projects/webapp/src` needs its own entry, and config validation refuses an entry that is an ancestor of another, so you list siblings instead. See [Host path grants](/security#host-path-grants) and the [request body reference](/configuration#request-body-policy-reference).
+
+### Owner isolation
+
+Set a per-profile `ownership.owner` and sockguard stamps every container, network and volume the agent creates with an owner label. Lists are filtered to that label, and inspect, start, stop, exec and delete are refused on anything carrying another owner's label. The agent sees and touches only what it made, so it can't reach your database container or another agent's work.
+
+Builds are refused while ownership is on, so the profile has no `POST /build`. Use a separate instance with no owner if the agent has to build images. The details are in [Owner Label Isolation](/configuration#owner-label-isolation).
+
+A per-profile owner is only as strong as the way the profile is selected. A header credential is a strong selector. A source IP or the default profile isn't, and config validation refuses an owner that differs from the root one when a weak selector can reach the profile.
+
+### Redact what the agent reads
+
+`response.redact_container_env` (on by default) replaces the `Env` array with an empty one on container reads, so the agent can inspect its own containers without reading their secrets. `redact_mount_paths` and `redact_network_topology` hide host paths and addresses. The example sets them explicitly so the intent is visible in the file.
+
+One consequence: an agent that copies `docker inspect` output into a new `create` call gets the empty values, not the originals. `sockguard validate` warns about this whenever a profile can create containers while redaction is on.
+
+### An exec allowlist
+
+`request_body.exec.allowed_commands` is a list of exact argument vectors. The example allows `npm test` and `npm run lint` and nothing else, runs as the numeric user `1000:1000`, and refuses a privileged exec. With no allowlist, exec denies every command, so you always opt in.
+
+### Optional rate limits
+
+`limits.rate` puts a token bucket on the profile. The example allows a sustained 20 requests a second with bursts of 40. It won't stop a malicious agent, but it does stop a looping one from hammering the daemon. There's also a `limits.concurrency` cap if you want to bound simultaneous requests. See [Rate Limiting and Concurrency Caps](/configuration#rate-limiting-and-concurrency-caps).
+
+### One credential per agent, with an expiry
+
+Give each agent its own header credential. Sockguard stores only a SHA-256 of it, and it can carry an `expires` time so a forgotten credential stops working on its own:
+
+```bash
+sockguard credential new --profile coding-agent --valid-for 90d --out ./agent-credential
+```
+
+The command prints the YAML entry for `clients.header_credential_profiles` and the Docker CLI setting that presents the credential. It never edits your config. Putting `header_credentials: required` on the listener means a request with no credential is refused rather than falling through to a weaker selector. Credentials are only accepted on a unix socket or a TLS connection, which is why the example uses a socket. Rotation is two credentials on one entry: add the new one, move the agent over, remove the old one. See [Header Credential Profiles](/configuration#header-credential-profiles).
+
+## Human approval for risky asks
+
+Some calls you don't want to allow all the time or deny all the time. The example holds image pulls: the agent can only start from images it's already seen unless a person says yes. A `hold` rule pauses the request, and the body inspectors still run first, so a request the policy refuses outright never reaches a person. Registries are checked as well, so the agent can't be approved into pulling from one you didn't list.
+
+Holds need an admin listener and `approvals.enabled`, both in the example. An operator then works the queue from the CLI:
+
+```bash
+sockguard approvals list
+sockguard approvals show 0a1b2c3d
+sockguard approvals approve 0a1b2c3d --note "ticket 4521"
+```
+
+`approve` prints the request and asks `y/N` first. Container create and exec create also show risk flags, and `Env` values show as `NAME=<hidden>`. Set `approvals.webhook` and sockguard posts a signed notification for each new ask, so you hear about it without polling. The webhook can't approve anything. Keep the admin socket away from the agent: never mount it into the agent's container. The full flow, the audit trail and the limits are in [Operator Approvals](/approvals).
+
+An approval is single use and bound to that exact request. The agent's request waits up to `approvals.wait` (30 seconds here). If nobody answers in time, the agent gets a `403` with `reason: approval_pending` and a hold id, and retries the same request after someone approves. Keep `wait` under your agent's own tool timeout.
+
+## What the agent sees on a denial
+
+A denied request gets a generic `403` with a short message. With `response.deny_verbosity: minimal` (the default) the message doesn't echo the rule or the reason, and it shouldn't, because the reason is a map of your policy. The reason and rule are in the audit log, which is where you look when an agent says it can't do something.
+
+Held requests are the exception. The `approval_pending` body is JSON with a stable `reason` and the hold id, so an agent harness can tell "wait for a human" from "never going to work" without scraping text.
+
+## A complete example
+
+Two files: a Compose project and the sockguard config.
+
+### Compose
+
+```yaml filename="docker-compose.yml"
+services:
+  sockguard:
+    image: codeswhat/sockguard:latest
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    group_add:
+      - "${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./sockguard.yaml:/etc/sockguard/sockguard.yaml:ro
+      - ./approvals-webhook:/run/secrets/approvals-webhook:ro
+      - agent-socket:/var/run/sockguard
+    tmpfs:
+      # Only sockguard mounts this. The agent must never see the admin socket.
+      - /var/run/sockguard-admin:uid=65532,gid=65532,mode=0700
+
+  agent:
+    image: your-agent-image:latest
+    user: "65532:65532"
+    environment:
+      DOCKER_HOST: unix:///var/run/sockguard/agents.sock
+    volumes:
+      - agent-socket:/var/run/sockguard
+      # The agent edits the project here. Its containers bind the same path
+      # on the host, which is the one path allowed_bind_mounts grants.
+      - /srv/projects/webapp:/srv/projects/webapp
+      # config.json holds the HttpHeaders entry with the credential.
+      - ./agent-docker-config:/home/agent/.docker:ro
+    depends_on:
+      - sockguard
+
+volumes:
+  agent-socket:
+```
+
+The agent container doesn't mount `docker.sock`, and it doesn't share a network or volume with the admin socket. The sockguard socket is owner-only for UID 65532, so the agent runs as that user, as described in [Getting Started](/getting-started#installation).
+
+On the agent side, `agent-docker-config/config.json` carries the credential that `sockguard credential new` printed:
+
+```json filename="config.json"
+{
+  "HttpHeaders": {
+    "X-Sockguard-Credential": "sgc1_agent-2027q1_<64 hex characters>"
+  }
+}
+```
+
+### sockguard.yaml
+
+```yaml filename="sockguard.yaml"
+upstream:
+  socket: /var/run/docker.sock
+
+listeners:
+  - name: agents
+    socket: /var/run/sockguard/agents.sock
+    socket_mode: "0600"
+    allowed_profiles: [coding-agent]
+    header_credentials: required
+
+admin:
+  enabled: true
+  listen:
+    socket: /var/run/sockguard-admin/admin.sock
+
+approvals:
+  enabled: true
+  wait: 30s
+  webhook:
+    url: https://hooks.example.com/sockguard
+    secret_file: /run/secrets/approvals-webhook
+
+log:
+  level: info
+  format: json
+  access_log: true
+  audit:
+    enabled: true
+
+response:
+  redact_container_env: true
+  redact_mount_paths: true
+  deny_verbosity: minimal
+
+ownership:
+  label_key: com.example.sockguard.owner
+
+clients:
+  header_credential_profiles:
+    - profile: coding-agent
+      credentials:
+        - id: agent-2027q1
+          sha256: sha256:3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b
+          expires: "2027-03-31T00:00:00Z"
+
+  profiles:
+    - name: coding-agent
+      ownership:
+        owner: coding-agent
+      limits:
+        rate:
+          tokens_per_second: 20
+          burst: 40
+      request_body:
+        container_create:
+          allow_privileged: false
+          allow_host_network: false
+          allow_host_pid: false
+          allow_host_ipc: false
+          allow_host_userns: false
+          allow_host_cgroupns: false
+          allowed_bind_mounts:
+            - /srv/projects/webapp
+          allow_all_devices: false
+          allow_device_requests: false
+          allow_all_capabilities: false
+          require_drop_all_capabilities: true
+          require_no_new_privileges: true
+          deny_unconfined_seccomp: true
+          deny_unconfined_apparmor: true
+          require_memory_limit: true
+          require_pids_limit: true
+        exec:
+          allow_privileged: false
+          allow_root_user: false
+          require_numeric_user: true
+          allowed_users: ["1000:1000"]
+          allowed_commands:
+            - ["npm", "test"]
+            - ["npm", "run", "lint"]
+        image_pull:
+          allow_all_registries: false
+          allowed_registries: ["docker.io", "ghcr.io"]
+      rules:
+        - match: { method: GET, path: "/_ping" }
+          action: allow
+        - match: { method: HEAD, path: "/_ping" }
+          action: allow
+        - match: { method: GET, path: "/version" }
+          action: allow
+        - match: { method: GET, path: "/containers/json" }
+          action: allow
+        - match: { method: GET, path: "/containers/*/json" }
+          action: allow
+        - match: { method: POST, path: "/containers/create" }
+          action: allow
+        - match: { method: POST, path: "/containers/*/start" }
+          action: allow
+        - match: { method: POST, path: "/containers/*/stop" }
+          action: allow
+        - match: { method: POST, path: "/containers/*/wait" }
+          action: allow
+        - match: { method: DELETE, path: "/containers/*" }
+          action: allow
+        - match: { method: POST, path: "/containers/*/exec" }
+          action: allow
+        - match: { method: POST, path: "/exec/*/start" }
+          action: allow
+        - match: { method: GET, path: "/exec/*/json" }
+          action: allow
+        - match: { method: GET, path: "/images/json" }
+          action: allow
+        - match: { method: POST, path: "/images/create" }
+          action: hold
+          reason: "image pulls need a human"
+        - match: { method: "*", path: "/**" }
+          action: deny
+          reason: "not allowed for coding agents"
+```
+
+`sockguard validate --strict` passes on this file. The `sha256` is a throwaway example, so replace it with the digest from `sockguard credential new` and set the `expires` date to match, and put your own webhook URL and project path in. `validate` also checks that `approvals.webhook.secret_file` exists and is a key of at least 32 bytes, so create that file first, for example with `openssl rand -hex 32 > approvals-webhook`.
+
+Add rules as the agent needs them. If it runs `docker compose`, it'll want network and volume routes, and Compose's build path needs more thought than a handful of allow rules, because builds are refused under owner isolation.
+
+### Check the policy before the agent does
+
+`sockguard match` evaluates one request against the config and runs the body inspectors offline. With this `bad-create.json`, a privileged create with a root bind mount, the answer is a denial:
+
+```json filename="bad-create.json"
+{"Image":"alpine","HostConfig":{"Privileged":true,"Binds":["/:/host"]}}
+```
+
+```bash
+sockguard match -c sockguard.yaml --profile coding-agent \
+  -X POST --path /containers/create --body-file bad-create.json
+```
+
+```text
+Decision:        deny
+Reason:          container create denied: privileged containers are not allowed
+Body decision:   deny: container create denied: privileged containers are not allowed (request_body_policy_denied)
+```
+
+A create that mounts only the project directory, drops all capabilities and sets memory and pids limits comes back `allow`. The offline match can't present a header credential or read live ownership labels, so it checks rules and bodies, not identity.
+
+## What this doesn't stop
+
+Sockguard narrows what the agent can ask the daemon for. It doesn't make the agent safe, and the profile above has real gaps.
+
+- **The project directory is writable.** A container the agent starts can write anything into the one path you granted, including files that run on the host later: git hooks, `.envrc`, package scripts, CI config. Treat that directory as untrusted output and review changes before anything outside the sandbox runs them.
+- **An exec allowlist doesn't bound what the command does.** `npm test` runs whatever the project's `test` script says, and the agent can edit that script. The allowlist limits the argument vector, not the behavior.
+- **Containers still have a network.** Sockguard doesn't filter a container's traffic. The agent's containers can reach the internet and anything on the bridge network, so an injected agent can still send out what it can read. If that matters, put egress controls on the host or the network.
+- **It's not a kernel boundary.** A container escape through a daemon or kernel bug is outside what a request filter can see. Run the agent's containers with a hardened runtime if your threat model includes that.
+- **Resource limits are partial.** The profile requires memory and pids limits. CPU, disk, image storage and the number of containers are not capped beyond the rate limit.
+- **The agent holds its credential.** Anything that can read the agent's Docker config can use its identity until it expires. The credential selects a restricted profile, so the damage is bounded by that profile, but it isn't secret from the agent. Short expiries and one credential per agent keep the blast radius small.
+- **Approvals are only as good as the reviewer.** The rendering shows the request in full and flags the risky fields, but a person still has to read it. Approvals live in memory and don't survive a restart.
+- **Logs and archives are off by default for a reason.** Turning on `insecure_allow_read_exfiltration` to give the agent `docker logs` also opens the other read routes in that group, such as archive and export. Think about it before flipping it.
+
+For the rest of the picture, see the [security model](/security), [Operator Approvals](/approvals) and the [Presets](/presets), which include a hardened `github-actions-runner` profile for CI jobs.

@@ -35,6 +35,11 @@ func (p libpodContainerCreatePolicy) denyResidualFieldsReason(req libpodContaine
 	if reason := p.denyStorageOptsReason(req.StorageOpts); reason != "" {
 		return reason
 	}
+	if req.OOMScoreAdj != nil {
+		if reason := denyNegativeOomScoreAdjReason(p.denyNegativeOomScoreAdj, *req.OOMScoreAdj, "libpod container create"); reason != "" {
+			return reason
+		}
+	}
 	if reason := p.denyRuntimeAnnotationsReason(req.Annotations); reason != "" {
 		return reason
 	}

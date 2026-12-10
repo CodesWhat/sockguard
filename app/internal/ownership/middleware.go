@@ -379,7 +379,7 @@ func middlewareWithPullCheck(
 			// Refuse before mutation or inspection, including warn/audit rollouts.
 			if r.Method == http.MethodPost && (normPath == libpodPrefix+"build" || normPath == libpodPrefix+"local/build" || (podmanUpstream && normPath == "/build")) {
 				logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyDeniedAccess, buildDenyPodman, nil)
-				_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: buildDenyPodman})
+				_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: buildDenyPodman, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 				return
 			}
 
@@ -390,7 +390,7 @@ func middlewareWithPullCheck(
 			// Podman is treated as Docker, which fails closed.
 			if r.Method == http.MethodPost && normPath == "/build" && !opts.buildSourcesAuthorized {
 				logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyDeniedAccess, buildDenyOwned, nil)
-				_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: buildDenyOwned})
+				_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: buildDenyOwned, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 				return
 			}
 
@@ -418,7 +418,7 @@ func middlewareWithPullCheck(
 				}
 				if reason != "" {
 					logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyDeniedAccess, reason, nil)
-					_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: reason})
+					_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: reason, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 					return
 				}
 				release, ok := acquireCreateLocks(w, r, opts, adminRefs)
@@ -478,7 +478,7 @@ func middlewareWithPullCheck(
 			if err != nil {
 				logger.ErrorContext(r.Context(), "owner policy lookup failed", "error", logging.SafeString(err.Error()), "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 				logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyLookupFailed, "owner policy lookup failed", nil)
-				_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "owner policy lookup failed"})
+				_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "owner policy lookup failed", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 				return
 			}
 			if !verdict.denied() {
@@ -524,7 +524,7 @@ func middlewareWithPullCheck(
 				// container by this message when retrying teardown.
 				message = "No such container"
 			}
-			_ = httpjson.Write(w, verdict.denialStatus(), httpjson.ErrorResponse{Message: message})
+			_ = httpjson.Write(w, verdict.denialStatus(), httpjson.ErrorResponse{Message: message, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		})
 	}
 }
@@ -652,7 +652,7 @@ func denyOwnershipMutation(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		const message = "request body read timed out"
 		logging.SetDeniedWithCode(w, r, reasonCodeOwnerRequestBodyTimeout, message, nil)
-		_ = httpjson.Write(w, http.StatusRequestTimeout, httpjson.ErrorResponse{Message: message})
+		_ = httpjson.Write(w, http.StatusRequestTimeout, httpjson.ErrorResponse{Message: message, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return
 	}
 	reasonCode := reasonCodeOwnerRequestInvalid
@@ -661,7 +661,7 @@ func denyOwnershipMutation(w http.ResponseWriter, r *http.Request, err error) {
 		reasonCode = filter.ReasonCodeRequestBodyAmbiguous
 	}
 	logging.SetDeniedWithCode(w, r, reasonCode, err.Error(), nil)
-	_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error()})
+	_ = httpjson.Write(w, http.StatusBadRequest, httpjson.ErrorResponse{Message: err.Error(), ReasonCode: logging.ReasonCodeForRequest(w, r)})
 }
 
 func extractNetworkMembershipOwnershipReferences(r *http.Request) (*ownershipRequestReferences, error) {

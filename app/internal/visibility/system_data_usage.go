@@ -58,7 +58,7 @@ func handleVisibilitySystemDataUsageRequest(logger *slog.Logger, next http.Handl
 func denyLibpodSystemDataUsage(w http.ResponseWriter, r *http.Request) {
 	reason := responsefilter.LibpodSystemDataUsageDenyReason
 	logging.SetDeniedWithCode(w, r, reasonCodeVisibilityLibpodDataUsage, reason, nil)
-	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: reason})
+	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: reason, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 }
 
 // denyUnscopeableLibpodRead refuses one of filter.LibpodUnscopeableReads() with
@@ -75,7 +75,7 @@ func denyLibpodSystemDataUsage(w http.ResponseWriter, r *http.Request) {
 // code still says which layer refused it.
 func denyUnscopeableLibpodRead(w http.ResponseWriter, r *http.Request, read filter.LibpodUnscopeableRead) {
 	logging.SetDeniedWithCode(w, r, "visibility_libpod_"+read.ReasonCodeStem+"_unscopeable", read.Reason, nil)
-	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: read.Reason})
+	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: read.Reason, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 }
 
 // flushSystemDataUsage filters the buffered /system/df object response item by

@@ -23,6 +23,7 @@ type contextKey int
 const (
 	contextKeyMeta contextKey = iota
 	contextKeyClientRequestID
+	contextKeyMinimalDenyBody
 )
 
 const (
@@ -372,6 +373,58 @@ func SetDeniedWithCode(w http.ResponseWriter, r *http.Request, reasonCode, reaso
 // deny counter can attribute the would-be-deny to the gate that triggered it.
 func SetWouldDenyWithCode(w http.ResponseWriter, r *http.Request, reasonCode, reason string, normalize func(string) string) {
 	setDecisionWithCode(w, r, DecisionWouldDeny, reasonCode, reason, normalize)
+}
+
+// MinimalDenyBodiesMiddleware stamps the resolved deny_response_verbosity on
+// every request once, early in the chain. When minimal is true, BodyReasonCode
+// and ReasonCodeForRequest return "" for the rest of the request, so no denial
+// body carries a reason_code. The access log, audit log and metrics read
+// RequestMeta directly and keep the code. With minimal false it passes the
+// request through untouched.
+func MinimalDenyBodiesMiddleware(minimal bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if !minimal {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKeyMinimalDenyBody, true)))
+		})
+	}
+}
+
+// MinimalDenyBody reports whether denial bodies on this request must omit
+// reason_code.
+func MinimalDenyBody(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	minimal, _ := r.Context().Value(contextKeyMinimalDenyBody).(bool)
+	return minimal
+}
+
+// BodyReasonCode returns code for a client-facing denial body, or "" when the
+// request is under minimal deny verbosity. Every body writer that emits a
+// reason_code goes through it, directly or via ReasonCodeForRequest.
+func BodyReasonCode(r *http.Request, code string) string {
+	if MinimalDenyBody(r) {
+		return ""
+	}
+	return code
+}
+
+// ReasonCodeForRequest returns the reason code currently stamped on the
+// request metadata for use in a denial body, or "" when none is set or the
+// request is under minimal deny verbosity. Denial bodies use it so the code a
+// client sees is the one the access log records.
+func ReasonCodeForRequest(w http.ResponseWriter, r *http.Request) string {
+	if MinimalDenyBody(r) {
+		return ""
+	}
+	meta := MetaForRequest(w, r)
+	if meta == nil {
+		return ""
+	}
+	return meta.ReasonCode
 }
 
 func setDecisionWithCode(w http.ResponseWriter, r *http.Request, decision, reasonCode, reason string, normalize func(string) string) {

@@ -35,6 +35,6 @@ func refuseUnsupportedPodmanVolumeFilters(w http.ResponseWriter, r *http.Request
 		return false
 	}
 	logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPodmanVolumeFilter, reason, nil)
-	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: reason})
+	_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: reason, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 	return true
 }

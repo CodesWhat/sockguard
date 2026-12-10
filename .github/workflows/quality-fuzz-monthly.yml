@@ -144,6 +144,10 @@ jobs:
           - { name: FuzzRemapBindSourcePath,                 pkg: ./internal/filter/ }
           - { name: FuzzDeviceRequestGrant,                  pkg: ./internal/filter/ }
           - { name: FuzzExecAllowedUsers,                    pkg: ./internal/filter/ }
+          - { name: FuzzParseCgroupSwapMax,                  pkg: ./internal/filter/ }
+          - { name: FuzzRequireMemorySwapLimit,              pkg: ./internal/filter/ }
+          - { name: FuzzContainerCreateFieldGates,           pkg: ./internal/filter/ }
+          - { name: FuzzLibpodCreateOomScoreAdj,             pkg: ./internal/filter/ }
           - { name: FuzzPolicySuggest,                       pkg: ./internal/cmd/ }
           - { name: FuzzValidateFsutilPath,                  pkg: ./internal/buildkitproxy/ }
           - { name: FuzzParseGRPCPath,                       pkg: ./internal/buildkitproxy/ }
@@ -166,6 +170,13 @@ jobs:
           - { name: FuzzLibpodPlayKubeQuery,                pkg: ./internal/filter/ }
           - { name: FuzzStopGraceFromQuery,                 pkg: ./internal/proxy/ }
           - { name: FuzzHasUnknownFields,                   pkg: ./internal/buildkitproxy/ }
+          - { name: FuzzApprovalFingerprint,                pkg: ./internal/approvals/ }
+          - { name: FuzzConnectionHoldable,                 pkg: ./internal/approvals/ }
+          - { name: FuzzRenderEnvelope,                     pkg: ./internal/approvals/ }
+          - { name: FuzzWebhookSignature,                   pkg: ./internal/approvals/ }
+          - { name: FuzzWebhookPayload,                     pkg: ./internal/approvals/ }
+          - { name: FuzzReadWebhookSecret,                  pkg: ./internal/approvals/ }
+          - { name: FuzzAdminApprovalsRequest,              pkg: ./internal/admin/ }
 
     steps:
       # Stays audit for stage 1: this job already has an open, in-repo

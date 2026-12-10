@@ -38,7 +38,8 @@ export const comparisonRows: ComparisonRow[] = [
     wollomatic: "Partial (bind-mount restrictions)",
     elevenNotes: "No",
     cetusguard: "No",
-    yorvogate: "Yes (bodies decoded into the Docker Engine's own types, unknown fields refused)",
+    yorvogate:
+      "Yes (bodies decoded into the Docker Engine's own types, unknown fields refused, MemorySwap checked)",
     sockguard:
       "Yes (container, exec, image, build, volume, network, secret, config, service, swarm, node, plugin)",
   },
@@ -121,7 +122,8 @@ export const comparisonRows: ComparisonRow[] = [
     wollomatic: "No",
     elevenNotes: "No",
     cetusguard: "No",
-    yorvogate: "Partial (versioned JSON log schema and reason codes, no separate audit log)",
+    yorvogate:
+      "Partial (versioned JSON log schema, machine-readable refusal codes with per-field problems, no separate audit log)",
     sockguard: "Yes (opt-in, JSON schema + reason codes)",
   },
   {
@@ -181,7 +183,8 @@ export const comparisonRows: ComparisonRow[] = [
     wollomatic: "No",
     elevenNotes: "No",
     cetusguard: "No",
-    yorvogate: "Partial (per-scope request and connection caps)",
+    yorvogate:
+      "Partial (per-scope in-flight request and connection limits, no rate limit over time)",
     sockguard: "Yes (per-profile token-bucket + global priority gate)",
   },
   {
@@ -201,8 +204,10 @@ export const comparisonRows: ComparisonRow[] = [
     wollomatic: "No",
     elevenNotes: "No",
     cetusguard: "No",
-    yorvogate: "Yes (bounded scope policy, single-use approvals, Unix admin socket)",
-    sockguard: "Yes (opt-in: hold rules, digest-bound single-use approvals, CLI)",
+    yorvogate:
+      "Yes (bounded scope policy, single-use approvals, Unix admin socket, signed webhook)",
+    sockguard:
+      "Yes (opt-in: hold rules, digest-bound single-use approvals, approve-and-remember rule suggestions, signed notify-only webhook, CLI)",
   },
   {
     feature: "Signed policy bundles",
@@ -346,14 +351,14 @@ export const PROJECT_HEALTH: Record<
 // This is the one "versions checked" date the site shows. README.md carries
 // the same line for the same check; page-data.test.mjs fails if the two stop
 // agreeing, so bump this and the README together.
-export const COMPETITOR_VERSIONS_CHECKED_AT = "2026-12-04";
+export const COMPETITOR_VERSIONS_CHECKED_AT = "2026-12-09";
 
 export const COMPETITOR_VERSIONS: Record<Exclude<ComparisonTool, "sockguard">, string> = {
   tecnativa: "v0.6.0",
   linuxserver: "3.4.9-r0-ls109",
   wollomatic: "1.14.0",
   elevenNotes: "v2.2.0",
-  cetusguard: "v1.2.0",
+  cetusguard: "v1.2.1",
   yorvogate: "v0.5.0",
 };
 

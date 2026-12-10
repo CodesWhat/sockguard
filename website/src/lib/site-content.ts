@@ -595,4 +595,15 @@ export const roadmap: Milestone[] = [
       "Adds a signed, notify-only approvals webhook that makes one best-effort post for each new approval ask, with no retry and no queue when 4 posts are already in flight",
     ],
   },
+  {
+    version: "v3.5.0",
+    title: "Create-Body Gates",
+    emoji: "🔐",
+    status: "released",
+    items: [
+      "Adds unknown_fields to container create and libpod create, so a body key no gate reads can be logged or refused",
+      "Adds opt-in checks for swap limits, negative oom_score_adj, storage options and volume drivers",
+      "Adds a reason_code field to most denial responses, dropped in the default minimal verbosity",
+    ],
+  },
 ];

@@ -94,7 +94,10 @@ type LibpodContainerCreateOptions struct {
 	RequireNumericUser    bool
 	RequireReadonlyRootfs bool
 	RequireMemoryLimit    bool
-	RequireCPULimit       bool
+	// RequireMemorySwapLimit, with RequireMemoryLimit, also denies
+	// resource_limits.memory.swap of -1 (unlimited swap).
+	RequireMemorySwapLimit bool
+	RequireCPULimit        bool
 	// RequireCPULimitHard narrows RequireCPULimit to accept only a genuine
 	// CPU-time cap (resource_limits.cpu.quota); shares alone does not
 	// satisfy it — mirrors ContainerCreateOptions.RequireCPULimitHard.
@@ -181,6 +184,14 @@ type LibpodContainerCreateOptions struct {
 	// false. See denyUnifiedCgroupReason.
 	AllowUnifiedCgroupSettings bool
 
+	// WarnUnknownFields logs one line per create naming the body keys outside
+	// the SpecGenerator field set and still allows the request. It is the
+	// config key unknown_fields: warn. Off (the zero value) runs no extra work.
+	WarnUnknownFields bool
+	// DenyUnknownFields refuses a create body carrying a key outside that set
+	// whose value is not null, false, 0, "", [] or {}. unknown_fields: deny.
+	DenyUnknownFields bool
+
 	// AllowEnvHost permits "env_host": true, which copies the Podman
 	// daemon's own environment into the container. Default false. See
 	// denyEnvHostReason.
@@ -189,6 +200,9 @@ type LibpodContainerCreateOptions struct {
 	// AllowStorageOpts permits a non-empty "storage_opts" map. Default false.
 	// See denyStorageOptsReason.
 	AllowStorageOpts bool
+	// DenyNegativeOomScoreAdj denies a negative "oom_score_adj", the native
+	// spelling of container_create's HostConfig.OomScoreAdj gate. Default false.
+	DenyNegativeOomScoreAdj bool
 
 	// AllowRuntimeAnnotations permits "annotations" keys under run.oci.
 	// Default false. See denyRuntimeAnnotationsReason.
@@ -227,13 +241,14 @@ type libpodContainerCreatePolicy struct {
 
 	denySelinuxDisable bool
 
-	requireNonRootUser    bool
-	requireNumericUser    bool
-	requireReadonlyRootfs bool
-	requireMemoryLimit    bool
-	requireCPULimit       bool
-	requireCPULimitHard   bool
-	requirePidsLimit      bool
+	requireNonRootUser     bool
+	requireNumericUser     bool
+	requireReadonlyRootfs  bool
+	requireMemoryLimit     bool
+	requireMemorySwapLimit bool
+	requireCPULimit        bool
+	requireCPULimitHard    bool
+	requirePidsLimit       bool
 
 	allowSysctls bool
 
@@ -252,8 +267,11 @@ type libpodContainerCreatePolicy struct {
 	denyUnconfinedSystemPaths bool
 
 	allowUnifiedCgroupSettings bool
+	warnUnknownFields          bool
+	denyUnknownFieldsMode      bool
 	allowEnvHost               bool
 	allowStorageOpts           bool
+	denyNegativeOomScoreAdj    bool
 	allowRuntimeAnnotations    bool
 
 	imageTrustVerifier imageVerifier
@@ -305,6 +323,7 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		requireNumericUser:                opts.RequireNumericUser,
 		requireReadonlyRootfs:             opts.RequireReadonlyRootfs,
 		requireMemoryLimit:                opts.RequireMemoryLimit,
+		requireMemorySwapLimit:            opts.RequireMemorySwapLimit,
 		requireCPULimit:                   opts.RequireCPULimit,
 		requireCPULimitHard:               opts.RequireCPULimitHard,
 		requirePidsLimit:                  opts.RequirePidsLimit,
@@ -324,8 +343,11 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		denyUnconfinedSystemPaths:         opts.DenyUnconfinedSystemPaths,
 
 		allowUnifiedCgroupSettings: opts.AllowUnifiedCgroupSettings,
+		warnUnknownFields:          opts.WarnUnknownFields,
+		denyUnknownFieldsMode:      opts.DenyUnknownFields,
 		allowEnvHost:               opts.AllowEnvHost,
 		allowStorageOpts:           opts.AllowStorageOpts,
+		denyNegativeOomScoreAdj:    opts.DenyNegativeOomScoreAdj,
 		allowRuntimeAnnotations:    opts.AllowRuntimeAnnotations,
 	}
 
@@ -375,6 +397,13 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 		}
 		logRequestError(logger, r, slog.LevelDebug, "libpod container create request body is not valid JSON; denying", err)
 		return "libpod container create denied: malformed JSON request body", nil
+	}
+
+	// Reported ahead of the gates: a body that also trips one is still
+	// evidence of a field no gate reads. Only deny decides anything.
+	p.reportUnknownFields(logger, r, body)
+	if err := p.denyUnknownFields(body); err != nil {
+		return "", err
 	}
 
 	if reason := p.launch.denyLibpodReason(createReq); reason != "" {
@@ -847,6 +876,13 @@ func overlayLibpodCreateUnified(limits libpodResourceLimits, unified map[string]
 	if value, ok := unified["memory.max"]; ok {
 		limits.Memory.Limit = parseCgroupLimit(value)
 	}
+	if value, ok := unified["memory.swap.max"]; ok {
+		if limit, ok := parseCgroupSwapMax(value); ok {
+			limits.Memory.Swap = limits.Memory.Limit + limit
+		} else {
+			limits.Memory.Swap = -1
+		}
+	}
 	if value, ok := unified["pids.max"]; ok {
 		limits.Pids.Limit = parseCgroupLimit(value)
 	}
@@ -869,6 +905,9 @@ func overlayLibpodCreateUnified(limits libpodResourceLimits, unified map[string]
 func (p libpodContainerCreatePolicy) denyResourceLimitReason(limits libpodResourceLimits) string {
 	if p.requireMemoryLimit && limits.Memory.Limit <= 0 {
 		return "libpod container create denied: a memory limit is required (set resource_limits.memory.limit)"
+	}
+	if p.requireMemoryLimit && p.requireMemorySwapLimit && limits.Memory.Swap < 0 {
+		return "libpod container create denied: unlimited swap is not allowed when a memory limit is required (set resource_limits.memory.swap to 0 or a positive value, not -1)"
 	}
 	if p.requireCPULimit && limits.CPU.Quota <= 0 && limits.CPU.Period == 0 && limits.CPU.Shares == 0 {
 		return "libpod container create denied: a CPU limit is required (set resource_limits.cpu.quota, period, or shares)"

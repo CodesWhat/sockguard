@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-10
+
+v3.5.0 promotes v3.5.0-rc.3 unchanged in behavior. It adds opt-in `container_create` and `libpod_container_create` gates for fields that used to pass uninspected, including `unknown_fields` (`allow`, `warn` or `deny`) for create body keys no gate reads, `require_memory_swap_limit`, and a `reason_code` on denial responses under `response.deny_verbosity: verbose`. The default, `minimal`, leaves it out of the body, and logs and metrics keep it in both modes. It also adds an AI Coding Agents docs guide. The per-candidate notes follow below.
+
+## [3.5.0-rc.3] - 2026-12-10
+
+### Added
+
+- Add `unknown_fields` to `request_body.container_create`, with `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_UNKNOWN_FIELDS` for the global value. The create inspector only reads the fields a gate names, so any other key in a create body reaches the daemon unread. With `unknown_fields: warn`, each create logs one `WARN` line naming the root and `HostConfig` keys that no gate or inert-list entry covers, sorted, capped at 8 and quoted so a key can't forge a log line. The request is still allowed. Letter case is ignored the way the engine ignores it, so a Watchtower recreate body logs nothing. The default, `allow`, runs no extra work. `deny`, added in the entry below, refuses it.
+- Add `unknown_fields` to `request_body.libpod_container_create`, with `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_UNKNOWN_FIELDS` for the global value. `allow` is the default, `warn` logs one line naming the body keys outside Podman's v6.2.0 SpecGenerator field set, and `deny` refuses a create whose unknown key holds a non-zero value, with the reason code `container_create_unknown_field`. It also walks `mounts[]`, `volumes[]`, `devices[]`, `healthconfig`, `log_configuration` and `idmappings`, and it uses its own known set, so Docker field names count as unknown here.
+- Add `deny` to `request_body.container_create.unknown_fields`. A create body key that no gate reads is refused with a `403` and the reason code `container_create_unknown_field` when its value is anything but `null`, `false`, `0`, `""`, `[]` or `{}`, and the message names the first such path in sorted order. The walk now covers `Mounts` entries and their option objects, `LogConfig`, `Healthcheck` and each `NetworkingConfig.EndpointsConfig` entry, not just the root and `HostConfig`, and the `warn` line gains `zero_valued_unknown_field_count`. A repeated key is still refused as ambiguous before the check runs.
+
+## [3.5.0-rc.2] - 2026-12-10
+
+### Changed
+
+- In `response.deny_verbosity: minimal`, which is the default, no denial body carries `reason_code` now. 3.5.0-rc.1 only dropped it from the filter's policy denials and the BuildKit tunnel refusal, so the ownership, visibility, client ACL, rate limit and approval-hold refusals still named the guard that refused. The verbosity is stamped on the request once, early in the chain, so every body writer follows it, including any added later. The access log, audit log and metrics keep the code in both modes, and `verbose` still returns it in the body. The approval-hold and rate-limit bodies keep their `reason` field.
+
+### Fixed
+
+- With `require_memory_swap_limit` on, a native Podman update (`POST /libpod/containers/*/update`) now sees the `unified` cgroup map already stored on the container. Podman merges an update into the stored resources and reapplies that map after the typed values, but the compatibility inspect leaves it out, so a container created with `memory.swap.max: max` could still take an update that changed something else. The guard reads `HostConfig.CgroupConf` from the libpod inspect, puts the request's `unified` keys over it, and denies the update when swap, memory, CPU or pids end up unbounded. It fails closed with a 502 when that read fails or the response has no `CgroupConf`. That needs Podman 4.0 or later, where inspect has `CgroupConf`. On older Podman every native update returns 502 while any `require_*` flag is on.
+
+## [3.5.0-rc.1] - 2026-12-10
+
+### Added
+
+- Add an [AI Coding Agents](https://getsockguard.com/docs/ai-agents) docs guide for giving a coding agent or CI job Docker access through sockguard: default-deny rules, create-body inspection with a project-only bind mount, per-agent owner isolation and header credentials with an expiry, env redaction, an exec allowlist, rate limits, held approvals, a validated Compose and YAML example, and what the profile can't stop.
+- Add three opt-in `container_create` gates for fields that used to pass uninspected. `deny_negative_oom_score_adj` denies a `HostConfig.OomScoreAdj` below zero, and `libpod_container_create.deny_negative_oom_score_adj` does the same for `oom_score_adj` (container update can't set it). `allow_storage_opts: false` denies a non-empty `HostConfig.StorageOpt`. It defaults to `true` on the Docker-compat create so existing traffic is unchanged, unlike the native libpod `allow_storage_opts`, which defaults to `false`. `allowed_volume_drivers` limits `HostConfig.VolumeDriver` and every `Mounts[].VolumeOptions.DriverConfig.Name`, and a service mount's driver, to the listed names; an empty name always passes. All three change nothing unless set.
+- Add `require_memory_swap_limit` to `container_create`, `libpod_container_create` and `container_update`. With `require_memory_limit` also on, a request that sets `MemorySwap` to `-1` (unlimited swap, so `Memory: 512m` no longer bounds anything) is denied on container create and update and on native Podman create and update. The update guard also denies an update to a container whose current `MemorySwap` is `-1`. `0` stays allowed, since the daemon turns it into twice `Memory` on create and treats it as unchanged on update. It defaults to `false`, and config validation rejects it without `require_memory_limit`.
+- Most denial responses now carry a `reason_code` field with the same code the access and audit logs record for the request, so a client can match a refusal to its log line. It is on policy denials, body-inspection refusals, rate and concurrency limits, client ACL denials, approval-hold refusals, and the ownership and visibility guards' other refusals. The existing fields and status codes are unchanged. It is left out where a body is meant to look like the daemon's or be the same for every cause: visibility's 404 for a hidden or absent resource, client header credential failures, and the filter's policy denials and the BuildKit tunnel refusal under `deny_response_verbosity: minimal` (the other guards' refusals keep the code in that mode). The logs keep the specific code in all three.
+
+### Fixed
+
+- The approvals webhook payload now replaces invalid UTF-8 in the request path before cutting it to 512 bytes, so a path with stray bytes can no longer grow past the bound once JSON encoding turns each byte into U+FFFD
+
 ## [3.4.0] - 2026-12-08
 
 ### Added

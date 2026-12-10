@@ -67,6 +67,7 @@ type ThrottleResponse struct {
 	// Message is the Docker error-contract field; docker-py and moby read it.
 	Message           string `json:"message"`
 	Reason            string `json:"reason"`
+	ReasonCode        string `json:"reason_code,omitempty"`
 	RetryAfterSeconds int    `json:"retry_after_seconds,omitempty"`
 }
 
@@ -476,6 +477,7 @@ func (h *throttleHandler) checkRateLimit(w http.ResponseWriter, r *http.Request,
 	_ = httpjson.Write(w, http.StatusTooManyRequests, ThrottleResponse{
 		Message:           "sockguard: rate limit exceeded",
 		Reason:            string(ReasonRateLimit),
+		ReasonCode:        logging.BodyReasonCode(r, string(ReasonRateLimit)),
 		RetryAfterSeconds: retryAfter,
 	})
 	return true
@@ -525,8 +527,9 @@ func (h *throttleHandler) checkGlobalPriority(w http.ResponseWriter, r *http.Req
 	logging.SetDeniedWithCode(w, r, string(ReasonPriorityFloor), "priority floor exceeded", apipath.NormalizePath)
 	w.Header().Set("Retry-After", defaultCapacityRetryAfter)
 	_ = httpjson.Write(w, http.StatusTooManyRequests, ThrottleResponse{
-		Message: "sockguard: priority floor exceeded",
-		Reason:  string(ReasonPriorityFloor),
+		Message:    "sockguard: priority floor exceeded",
+		Reason:     string(ReasonPriorityFloor),
+		ReasonCode: logging.BodyReasonCode(r, string(ReasonPriorityFloor)),
 	})
 	return false, false
 }
@@ -558,8 +561,9 @@ func (h *throttleHandler) checkProfileConcurrency(w http.ResponseWriter, r *http
 		logging.SetDeniedWithCode(w, r, string(ReasonConcurrency), "concurrency cap exceeded", apipath.NormalizePath)
 		w.Header().Set("Retry-After", defaultCapacityRetryAfter)
 		_ = httpjson.Write(w, http.StatusTooManyRequests, ThrottleResponse{
-			Message: "sockguard: concurrency cap exceeded",
-			Reason:  string(ReasonConcurrency),
+			Message:    "sockguard: concurrency cap exceeded",
+			Reason:     string(ReasonConcurrency),
+			ReasonCode: logging.BodyReasonCode(r, string(ReasonConcurrency)),
 		})
 		return nil, false
 	}
@@ -598,8 +602,9 @@ func (h *throttleHandler) checkStreamCap(w http.ResponseWriter, r *http.Request,
 	logging.SetDeniedWithCode(w, r, string(ReasonStreamCap), "stream cap exceeded", apipath.NormalizePath)
 	w.Header().Set("Retry-After", defaultCapacityRetryAfter)
 	_ = httpjson.Write(w, http.StatusTooManyRequests, ThrottleResponse{
-		Message: "sockguard: stream cap exceeded",
-		Reason:  string(ReasonStreamCap),
+		Message:    "sockguard: stream cap exceeded",
+		Reason:     string(ReasonStreamCap),
+		ReasonCode: logging.BodyReasonCode(r, string(ReasonStreamCap)),
 	})
 	return false, false
 }

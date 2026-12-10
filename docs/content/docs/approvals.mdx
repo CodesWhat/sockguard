@@ -79,7 +79,10 @@ refused at startup the same way an allow rule is. See
 }
 ```
 
-Docker CLI and docker-py show the `message` and ignore the other fields. Keep
+`reason` is always present and is the field to read. `reason_code` holds the
+same string, but only under `response.deny_verbosity: verbose`: like every other
+refusal body, `minimal` (the default) leaves it out. Docker CLI and docker-py show the `message` and
+ignore the other fields. Keep
 `approvals.wait` under the client's own timeout. The default 30 seconds is below
 docker-py's 60 second default and the Docker CLI sets no timeout on these calls
 by default.

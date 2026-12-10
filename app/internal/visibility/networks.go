@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
-	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/lookupbudget"
 )
@@ -333,7 +332,7 @@ func (p *patternFilterWriter) flushNetworkInspect(ctx context.Context, deps visi
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPolicyHidResource, reason, nil)
 		clearUpstreamRepresentationHeaders(p.underlying.Header())
 		p.headerWritten = true
-		return httpjson.Write(p.underlying, http.StatusNotFound, httpjson.ErrorResponse{Message: "resource not found"})
+		return writeResourceNotFound(p.underlying)
 	}
 	if err := narrowNetworkMembers(ctx, deps, policy, item, newNetworkMemo()); err != nil {
 		return err
