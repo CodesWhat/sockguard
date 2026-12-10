@@ -33,10 +33,17 @@ func TestLibpodContainerUpdateSideLookupUsesMutualTLSAndBasePath(t *testing.T) {
 		t.Fatal("CA file contains no PEM certificates")
 	}
 
-	var inspectCalls atomic.Int32
+	var inspectCalls, nativeCalls atomic.Int32
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 			t.Error("resource side lookup reached daemon without a verified client certificate")
+		}
+		if r.Method == http.MethodGet && r.URL.EscapedPath() == "/engine%2Fgateway/libpod/containers/9999999999999999999999999999999999999999999999999999999999999999/json" {
+			// The native inspect that carries the stored cgroup v2 map.
+			nativeCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"Id":"9999999999999999999999999999999999999999999999999999999999999999","HostConfig":{"CgroupConf":null}}`)
+			return
 		}
 		if r.Method != http.MethodGet || r.URL.EscapedPath() != "/engine%2Fgateway/containers/demo/json" {
 			t.Errorf("upstream request = %s %s, want GET /engine%%2Fgateway/containers/demo/json", r.Method, r.URL.EscapedPath())
@@ -89,6 +96,9 @@ func TestLibpodContainerUpdateSideLookupUsesMutualTLSAndBasePath(t *testing.T) {
 	}
 	if inspectCalls.Load() != 1 {
 		t.Fatalf("resource side lookups = %d, want 1", inspectCalls.Load())
+	}
+	if nativeCalls.Load() != 1 {
+		t.Fatalf("native libpod lookups = %d, want 1", nativeCalls.Load())
 	}
 }
 

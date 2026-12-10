@@ -2264,6 +2264,7 @@ func withResourceLimitGuard(cfg *config.Config, res *upstream.Resolver, logger *
 		Profiles:                 clientProfiles,
 		ResolveProfile:           clientacl.RequestProfile,
 		InspectContainer:         filter.NewDockerContainerUpdateInspectorWithRoundTripper(rt),
+		InspectLibpodCgroupConf:  filter.NewLibpodCgroupConfInspectorWithRoundTripper(rt),
 		InspectService:           filter.NewDockerServiceInspectorWithRoundTripper(rt),
 		CheckStoredServiceMounts: true,
 		InspectNetwork:           filter.NewDockerNetworkInspectorWithRoundTripper(rt),
