@@ -584,7 +584,7 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 		// names. Critical so no other matched entry can shadow it; the inspector
 		// is a no-op unless request_body.image_push has an allowlist.
 		{http.MethodPost, matchesImagePushInspection, inspectSeverityCritical, newImagePushPolicy(cfg.ImagePush).inspect, "failed to inspect image push request", "unable to inspect image push request"},
-		{http.MethodPost, matchesBuildInspection, inspectSeverityCritical, newBuildPolicy(cfg.Build).inspect, "failed to inspect build request", "unable to inspect build request"},
+		{http.MethodPost, matchesBuildInspection, inspectSeverityCritical, newBuildPolicy(cfg.buildOptions()).inspect, "failed to inspect build request", "unable to inspect build request"},
 		{http.MethodPost, matchesContainerUpdateInspection, inspectSeverityHigh, newContainerUpdatePolicy(cfg.ContainerUpdate).inspect, "failed to inspect container update request body", "unable to inspect container update request body"},
 		{http.MethodDelete, matchesContainerRemoveInspection, inspectSeverityMedium, newContainerRemovePolicy(cfg.ContainerRemove).inspect, "failed to inspect container remove query", "unable to inspect container remove query"},
 		{http.MethodPost, matchesLibpodPodPruneInspection, inspectSeverityMedium, newContainerRemovePolicy(cfg.ContainerRemove).inspectPodPrune, "failed to inspect libpod pod prune request", "unable to inspect libpod pod prune request"},

@@ -194,6 +194,10 @@ func (g *resourceLimitGuard) serve(w http.ResponseWriter, r *http.Request, next 
 		if g.guardNetworkConnectExposure(w, r, normPath, policy) {
 			next.ServeHTTP(w, r)
 		}
+	case normPath == "/build":
+		if g.guardBuildInternalNetworks(w, r, policy) {
+			next.ServeHTTP(w, r)
+		}
 	case isContainerUpdatePath(normPath):
 		g.guardContainerUpdate(w, r, normPath, policy, false, next)
 	case isLibpodContainerUpdatePath(normPath):
