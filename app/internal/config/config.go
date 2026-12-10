@@ -730,6 +730,12 @@ type ContainerCreateRequestBodyConfig struct {
 	// driver, always passes. Default empty: no check.
 	AllowedVolumeDrivers []string `mapstructure:"allowed_volume_drivers"`
 
+	// UnknownFields chooses what happens to a create body key that no create
+	// struct field or inert-list entry classifies: allow (default, forward it
+	// unread), or warn (forward it and log one line per request naming the
+	// unknown keys). deny is not accepted yet.
+	UnknownFields string `mapstructure:"unknown_fields"`
+
 	RequireNoNewPrivileges     bool     `mapstructure:"require_no_new_privileges"`
 	RequireNonRootUser         bool     `mapstructure:"require_non_root_user"`
 	RequireNumericUser         bool     `mapstructure:"require_numeric_user"`
@@ -2483,7 +2489,8 @@ func Defaults() Config {
 			// signatures cannot be replayed without a transparency-log entry.
 			// Operators must opt out explicitly.
 			ContainerCreate: ContainerCreateRequestBodyConfig{
-				ImageTrust: ImageTrustConfig{RequireRekorInclusion: true},
+				ImageTrust:    ImageTrustConfig{RequireRekorInclusion: true},
+				UnknownFields: UnknownFieldsAllow,
 				// Default allow keeps today's Docker-compat StorageOpt traffic
 				// working; see AllowStorageOpts.
 				AllowStorageOpts: new(true),

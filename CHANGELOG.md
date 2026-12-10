@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add `unknown_fields` to `request_body.container_create`, with `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_UNKNOWN_FIELDS` for the global value. The create inspector only reads the fields a gate names, so any other key in a create body reaches the daemon unread. With `unknown_fields: warn`, each create logs one `WARN` line naming the root and `HostConfig` keys that no gate or inert-list entry covers, sorted, capped at 8 and quoted so a key can't forge a log line. The request is still allowed. Letter case is ignored the way the engine ignores it, so a Watchtower recreate body logs nothing. The default, `allow`, runs no extra work, and `deny` is rejected at load until a later release can refuse the request.
+
 ### Changed
 
 - In `response.deny_verbosity: minimal`, which is the default, no denial body carries `reason_code` now. 3.5.0-rc.1 only dropped it from the filter's policy denials and the BuildKit tunnel refusal, so the ownership, visibility, client ACL, rate limit and approval-hold refusals still named the guard that refused. The verbosity is stamped on the request once, early in the chain, so every body writer follows it, including any added later. The access log, audit log and metrics keep the code in both modes, and `verbose` still returns it in the body. The approval-hold and rate-limit bodies keep their `reason` field.

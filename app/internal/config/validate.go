@@ -2479,6 +2479,7 @@ func validateVolumeDriverEntries(prefix, entries string, drivers []string) []str
 func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBodyConfig) []string {
 	var errs []string
 	errs = append(errs, validateVolumeDriverEntries(prefix, "container_create.allowed_volume_drivers", cfg.AllowedVolumeDrivers)...)
+	errs = append(errs, validateUnknownFields(prefix+".container_create.unknown_fields", cfg.UnknownFields)...)
 	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
 	errs = append(errs, validateMemorySwapRequiresMemoryLimit(prefix+".container_create", cfg.RequireMemorySwapLimit, cfg.RequireMemoryLimit)...)
 	errs = append(errs, validateCreateLaunchConfig(prefix+".container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)
@@ -2772,6 +2773,29 @@ func configuredMatchError(field, kind, got string) string {
 
 func uniqueValueError(field, got string) string {
 	return fmt.Sprintf("%s must be unique, got duplicate %q", field, got)
+}
+
+// Values of container_create.unknown_fields.
+const (
+	UnknownFieldsAllow = "allow"
+	UnknownFieldsWarn  = "warn"
+	// unknownFieldsDeny is the slot the next slice fills. It is refused at load
+	// until the filter can deny, because accepting it now would run the
+	// profile as warn while the file says deny.
+	unknownFieldsDeny = "deny"
+)
+
+// validateUnknownFields checks container_create.unknown_fields. Empty means
+// allow, so a profile that never sets the key keeps today's behavior.
+func validateUnknownFields(field, value string) []string {
+	switch value {
+	case "", UnknownFieldsAllow, UnknownFieldsWarn:
+		return nil
+	case unknownFieldsDeny:
+		return []string{fmt.Sprintf("%s: %q is not supported yet, use %q or %q", field, value, UnknownFieldsAllow, UnknownFieldsWarn)}
+	default:
+		return []string{enumValueError(field, value, UnknownFieldsAllow, UnknownFieldsWarn, unknownFieldsDeny)}
+	}
 }
 
 func enumValueError(field, got string, allowed ...string) string {

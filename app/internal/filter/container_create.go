@@ -119,6 +119,11 @@ type ContainerCreateOptions struct {
 	// keeps working, so the zero value of this field allows it. Unlike the
 	// native libpod knob, the Docker-compat default is allow.
 	DenyStorageOpts bool
+	// WarnUnknownFields logs the HostConfig and root keys of a create body that
+	// no create struct field or inert-list entry classifies, one line per
+	// request, and allows the request. It is the config key
+	// unknown_fields: warn. Off (the zero value) runs no extra work.
+	WarnUnknownFields bool
 	// AllowedVolumeDrivers, when non-empty, limits HostConfig.VolumeDriver and
 	// every Mounts[].VolumeOptions.DriverConfig.Name to the listed names. An
 	// empty name (the daemon's default driver) always passes. Empty means no
@@ -370,6 +375,10 @@ type containerCreatePolicy struct {
 	allowEndpointConfig bool
 	endpointConfig      EndpointConfigOptions
 
+	// warnUnknownFields reports create body keys no gate or inert-list entry
+	// classifies. See container_create_unknown_fields.go.
+	warnUnknownFields bool
+
 	// Image trust — non-nil when mode != off.
 	imageTrustVerifier imageVerifier
 	imageFetcher       signatureFetcher
@@ -429,6 +438,7 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 		allowedExtraHosts:                 extraHostAllowlist(opts.AllowedExtraHosts),
 		denyNegativeOomScoreAdj:           opts.DenyNegativeOomScoreAdj,
 		denyStorageOpts:                   opts.DenyStorageOpts,
+		warnUnknownFields:                 opts.WarnUnknownFields,
 		allowedVolumeDrivers:              volumeDriverAllowlist(opts.AllowedVolumeDrivers),
 		allowDeviceRequests:               opts.AllowDeviceRequests,
 		allowedDeviceRequests:             allowedDeviceRequests,
@@ -1505,6 +1515,10 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 		logRequestError(logger, r, slog.LevelDebug, "container create request body is not valid JSON; denying", err)
 		return "container create denied: malformed JSON request body", nil
 	}
+
+	// Reported ahead of the gates: a body that also trips one is still
+	// evidence of a field no gate reads. Nothing here decides the request.
+	p.reportUnknownFields(logger, r, body)
 
 	if reason := p.launch.denyReason(createReq.Cmd, createReq.Entrypoint, createReq.Env, "container create"); reason != "" {
 		return reason, nil
