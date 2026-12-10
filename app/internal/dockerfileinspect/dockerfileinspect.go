@@ -386,8 +386,9 @@ func isPlainHeredocName(s string) bool {
 // The line is split on whitespace, not by shell rules, so a heredoc word inside
 // a quoted argument (RUN echo 'x <<EOF y') looks like an opener here and opens
 // nothing in the builder. The skip applies only when the rest of the line, once
-// the plain heredoc words are set aside, holds no quote, backslash, backtick or
-// escape character; otherwise it reports false and the lines are read one by
+// the plain heredoc words are set aside, holds no quote, backslash, backtick, $ or
+// escape character ($ because the builder expands variables before it
+// splits words); otherwise it reports false and the lines are read one by
 // one. Quotes that wrap the heredoc word itself (<<'EOF') belong to the word.
 func heredocBodyEnd(terminators *terminatorIndex, start int, logical, escape string) (int, bool) {
 	fields := strings.Fields(logical)
@@ -417,7 +418,7 @@ func heredocBodyEnd(terminators *terminatorIndex, start int, logical, escape str
 			wanted = append(wanted, terminator{name, chomp})
 			continue
 		}
-		if strings.Contains(field, "<<") || strings.ContainsAny(field, "'\"\\`") || strings.Contains(field, escape) {
+		if strings.Contains(field, "<<") || strings.ContainsAny(field, "'\"\\`$") || strings.Contains(field, escape) {
 			return 0, false
 		}
 	}

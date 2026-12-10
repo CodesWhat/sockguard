@@ -97,6 +97,8 @@ func TestAddSourceRefusal(t *testing.T) {
 		{"json form with a spaced heredoc word does not open a heredoc", "FROM scratch\nCOPY [\"a\", \"/x\"] <<EOF\nADD https://example.com/a /a\nEOF\n", AddRefusalRemote, "https://example.com/a"},
 		{"json form run does not open a heredoc", "FROM scratch\nRUN --network=none [\"sh\", \"-c\", \"cat\"] <<EOF\nADD https://example.com/a /a\nEOF\n", AddRefusalRemote, "https://example.com/a"},
 		{"single-quoted run argument with a heredoc-like word", "FROM alpine\nRUN echo 'x <<EOF y'\nADD https://example.com/a /a\nCOPY <<EOF /end\nbody\nEOF\n", AddRefusalRemote, "https://example.com/a"},
+		{"variable expansion around a heredoc-like word", "FROM alpine\nRUN cat ${X:- <<EOF }\nADD https://example.com/a /a\nCOPY <<EOF /end\nbody\nEOF\n", AddRefusalRemote, "https://example.com/a"},
+		{"heredoc after a variable argument stays line by line", "FROM alpine\nRUN cat $X <<EOF\nADD https://example.com/a /a\nEOF\n", AddRefusalRemote, "https://example.com/a"},
 		{"double-quoted run argument with a heredoc-like word", "FROM alpine\nRUN echo \"x <<EOF y\"\nADD https://example.com/a /a\nCOPY <<EOF /end\nbody\nEOF\n", AddRefusalRemote, "https://example.com/a"},
 		{"mid-line backslash before a heredoc-like word", "FROM alpine\nRUN echo x\\ <<EOF\nADD https://example.com/a /a\nCOPY <<EOF /end\nbody\nEOF\n", AddRefusalRemote, "https://example.com/a"},
 		{"backtick before a heredoc-like word under a backtick escape", "# escape=`\nFROM alpine\nRUN echo x` <<EOF\nADD https://example.com/a /a\nCOPY <<EOF /end\nbody\nEOF\n", AddRefusalRemote, "https://example.com/a"},
