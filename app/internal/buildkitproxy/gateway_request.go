@@ -115,6 +115,9 @@ func checkGatewayDefinition(def *pb.Definition, policy SolvePolicy) *mediationDe
 	if !policy.AllowRunInstructions && !definitionExecAllowed(def, policy) {
 		return gatewayPolicyDenial("frontend operation is not approved")
 	}
+	if policy.RequireInternalNetworks && !definitionNetworkIsolated(def) {
+		return gatewayPolicyDenial("require_internal_networks needs every exec operation to use no network")
+	}
 	if d := checkSolveDefinitionSources(def, policy); d != nil {
 		return d
 	}
