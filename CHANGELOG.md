@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.0-rc.1] - 2026-12-10
+
 ### Added
 
 - Add an [AI Coding Agents](https://getsockguard.com/docs/ai-agents) docs guide for giving a coding agent or CI job Docker access through sockguard: default-deny rules, create-body inspection with a project-only bind mount, per-agent owner isolation and header credentials with an expiry, env redaction, an exec allowlist, rate limits, held approvals, a validated Compose and YAML example, and what the profile can't stop.
