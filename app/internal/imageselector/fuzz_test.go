@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func FuzzParse(f *testing.F) {
+func FuzzImageselectorParse(f *testing.F) {
 	for _, seed := range []string{
 		"",
 		"images=alpine",

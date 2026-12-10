@@ -40,7 +40,7 @@ func oracleParse(s string) (*big.Int, bool) {
 	return n.Mul(n, big.NewInt(mult)), true
 }
 
-func FuzzParse(f *testing.F) {
+func FuzzBytesizeParse(f *testing.F) {
 	for _, seed := range []string{
 		"",
 		"1",
