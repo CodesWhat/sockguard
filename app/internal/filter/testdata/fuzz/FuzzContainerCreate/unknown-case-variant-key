@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"image\":\"busybox:1.37\",\"hostconfig\":{\"NETWORKMODE\":\"bridge\",\"mystery\":true},\"MYSTERY\":1}")

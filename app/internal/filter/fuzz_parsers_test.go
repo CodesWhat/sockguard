@@ -96,6 +96,10 @@ func FuzzContainerCreate(f *testing.F) {
 	f.Add([]byte(`{"HostConfig":{"Mounts":[{"Type":"bind","Source":"/srv/sockguard","Target":"/d","BindOptions":{"Propagation":"Shared"}}]}}`))
 	f.Add([]byte(`{"HostConfig":{"Mounts":[{"Type":"bind","Source":"/var/lib/docker/x","Target":"/d"}]}}`))
 	f.Add([]byte(`{"Volumes":{"/srv/sockguard:/v:rslave,ro":{}}}`))
+	// Unknown-field seeds, walked by the deny-unknown policy below.
+	f.Add([]byte(`{"Image":"busybox:1.37","HostConfig":{"Mounts":[{"Type":"volume","VolumeOptions":{"DriverConfig":{"Name":"local","Mystery":1}}}]}}`))
+	f.Add([]byte(`{"image":"busybox:1.37","hostconfig":{"NETWORKMODE":"bridge","Mystery":true}}`))
+	f.Add([]byte(`{"Image":"busybox:1.37","Mystery":0,"HostConfig":{"Mystery":null,"Other":"","More":[]}}`))
 
 	// permissive policy: exercises JSON decode and existing checks.
 	policy := newContainerCreatePolicy(ContainerCreateOptions{
@@ -115,10 +119,17 @@ func FuzzContainerCreate(f *testing.F) {
 		DaemonRootDir:             fixedDaemonRoot,
 	})
 
+	// unknown_fields: deny policy, so the corpus also walks the unknown-key
+	// scan over nested, case-variant and zero-valued keys.
+	denyUnknownPolicy := newContainerCreatePolicy(ContainerCreateOptions{
+		AllowedBindMounts: []string{"/srv/sockguard"},
+		DenyUnknownFields: true,
+	})
+
 	f.Fuzz(func(t *testing.T, body []byte) {
 		body = truncateParserFuzzBytes(body, maxContainerCreateBodyBytes+1024)
 
-		for name, p := range map[string]containerCreatePolicy{"permissive": policy, "strict": strictPolicy} {
+		for name, p := range map[string]containerCreatePolicy{"permissive": policy, "strict": strictPolicy, "deny-unknown": denyUnknownPolicy} {
 			reason, err := fuzzVerdictOracle(t, "container create "+name, body, func(b []byte) (string, error) {
 				req := httptest.NewRequest(http.MethodPost, "/containers/create", bytes.NewReader(b))
 				defer func() {

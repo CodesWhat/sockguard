@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"Image\":\"busybox:1.37\",\"HostConfig\":{\"Mounts\":[{\"Type\":\"bind\",\"Source\":\"/srv/sockguard/a\",\"Target\":\"/a\",\"BindOptions\":{\"Mystery\":1}}]}}")
