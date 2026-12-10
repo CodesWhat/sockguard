@@ -2,6 +2,7 @@ package dockerfileinspect
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -173,16 +174,35 @@ func unterminatedOpeners(size int) []byte {
 	return []byte(b.String())
 }
 
-func TestAddSourceRefusalUnterminatedOpenersAreLinear(t *testing.T) {
-	raw := unterminatedOpeners(1 << 20)
-	start := time.Now()
-	got := AddSourceRefusal(raw)
-	elapsed := time.Since(start)
-	if got.Kind != AddRefusalNone {
-		t.Fatalf("AddSourceRefusal = %+v, want none", got)
+// fastestAddSourceRefusal reports the quickest of three scans of raw, so one
+// descheduled run on a shared CI runner doesn't skew a timing comparison.
+func fastestAddSourceRefusal(t *testing.T, raw []byte) time.Duration {
+	t.Helper()
+	best := time.Duration(math.MaxInt64)
+	for range 3 {
+		start := time.Now()
+		got := AddSourceRefusal(raw)
+		elapsed := time.Since(start)
+		if got.Kind != AddRefusalNone {
+			t.Fatalf("AddSourceRefusal = %+v, want none", got)
+		}
+		best = min(best, elapsed)
 	}
-	if elapsed > 2*time.Second {
-		t.Fatalf("AddSourceRefusal took %v on %d bytes of unterminated heredoc openers", elapsed, len(raw))
+	return best
+}
+
+// The scan has to grow linearly with unterminated heredoc openers. Comparing
+// two sizes keeps the check independent of how fast the runner is: four times
+// the input costs about four times as much when linear and about sixteen when
+// quadratic, so a ratio of 8 separates the two with room for noise.
+func TestAddSourceRefusalUnterminatedOpenersAreLinear(t *testing.T) {
+	small := fastestAddSourceRefusal(t, unterminatedOpeners(1<<18))
+	raw := unterminatedOpeners(1 << 20)
+	large := fastestAddSourceRefusal(t, raw)
+	ratio := float64(large) / float64(max(small, time.Microsecond))
+	t.Logf("%v on %d bytes, %v on a quarter (ratio %.1f)", large, len(raw), small, ratio)
+	if ratio > 8 {
+		t.Fatalf("AddSourceRefusal took %v on %d bytes and %v on a quarter of that (ratio %.1f); the scan isn't linear", large, len(raw), small, ratio)
 	}
 
 	// A remote ADD behind them is still found, since none of them skips.
