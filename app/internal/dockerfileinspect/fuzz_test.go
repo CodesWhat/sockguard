@@ -33,6 +33,8 @@ func FuzzDockerfileInspect(f *testing.F) {
 	f.Add([]byte("FROM a\nCOPY <<EOF /x\nRUN no\nEOF\n"))
 	f.Add([]byte("\xef\xbb\xbf#!/bin/sh\n# syntax=x\n"))
 	f.Add([]byte("RUN a \\\r\r\n b\r\n"))
+	f.Add([]byte("FROM a\nCOPY <<'E\\' /x\npayload\nE\\\nADD https://example.com/a /a\n"))
+	f.Add([]byte("FROM a\nADD h\"ttps\"://example.com/a /a\nADD [\"a\",\"/a\"]\n"))
 	f.Add([]byte(""))
 
 	f.Fuzz(func(t *testing.T, raw []byte) {
@@ -50,6 +52,19 @@ func FuzzDockerfileInspect(f *testing.F) {
 		// A plain RUN line at the top is an instruction under every reading.
 		if !ContainsRunInstruction(append([]byte("RUN true\n"), raw...)) {
 			t.Fatalf("a leading RUN line was missed in front of %q", raw)
+		}
+
+		// ADD is default-deny: a remote source on a line of its own at the top
+		// is refused whatever follows, and the verdict is stable.
+		refusal := AddSourceRefusal(raw)
+		if AddSourceRefusal(raw) != refusal {
+			t.Fatalf("AddSourceRefusal not deterministic for %q", raw)
+		}
+		if AddSourceRefusal(append([]byte("ADD https://example.com/a /a\n"), raw...)).Kind == AddRefusalNone {
+			t.Fatalf("a leading remote ADD line was missed in front of %q", raw)
+		}
+		if refusal.Kind != AddRefusalNone && refusal.Message() == "" {
+			t.Fatalf("refusal %+v has no message for %q", refusal, raw)
 		}
 
 		// Only one BOM is dropped, so a second one is content, not a no-op.
