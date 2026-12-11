@@ -102,7 +102,7 @@ func TestSleepCtx(t *testing.T) {
 			t.Error("sleepCtx = false, want true when the timer fires first")
 		}
 	})
-	t.Run("context cancelled first", func(t *testing.T) {
+	t.Run("context canceled first", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		if sleepCtx(ctx, time.Hour) {
