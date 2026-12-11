@@ -235,7 +235,7 @@ func parseEndpointAddress(raw string) (parsedEndpointAddress, error) {
 		if u.Host == "" {
 			return parsedEndpointAddress{}, fmt.Errorf("upstream endpoint %q: missing host:port", raw)
 		}
-		if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		if u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || strings.Contains(raw, "#") {
 			return parsedEndpointAddress{}, fmt.Errorf("upstream endpoint %q: TCP query, fragment, and userinfo components are not supported", raw)
 		}
 		host := u.Host
@@ -314,27 +314,40 @@ func buildClientTLS(spec EndpointSpec, address string) (*tls.Config, error) {
 }
 
 // validateTCPHost accepts a decoded hostname only if its canonical URL form
-// parses back to the same host. A '%' is valid solely as the start of an IPv6
-// zone (fe80::1%eth0, written fe80::1%25eth0 in a URL), and the zone must be
-// plain ASCII, because Go's URL host parser rejects escaped high bytes.
+// parses back to the same host. A '%' is valid solely as the start of a zone
+// after an IPv6 literal (fe80::1%eth0, written fe80::1%25eth0 in a URL). The
+// zone is printable ASCII, and the RFC 6874 escaping Go's URL String applies
+// must parse back to the same zone, which rules out bytes such as '/' and '?'.
 func validateTCPHost(host string) error {
 	base, zone, hasZone := strings.Cut(host, "%")
 	if !hasZone {
 		return nil
 	}
-	if !strings.Contains(base, ":") {
+	ip := net.ParseIP(base)
+	if ip == nil || ip.To4() != nil || !strings.Contains(base, ":") {
 		return fmt.Errorf("invalid host %q: percent sign is only valid in an IPv6 zone", host)
 	}
 	if zone == "" {
 		return fmt.Errorf("invalid host %q: empty IPv6 zone", host)
 	}
 	for i := 0; i < len(zone); i++ {
-		c := zone[i]
-		if c <= 0x20 || c >= 0x7f || c == '%' || c == '/' || c == '?' || c == '#' || c == '[' || c == ']' {
+		if zone[i] < 0x20 || zone[i] >= 0x7f {
 			return fmt.Errorf("invalid host %q: IPv6 zone contains an unsupported character", host)
 		}
 	}
+	canonical := canonicalZonedHost(host, "1")
+	back, err := url.Parse("tcp://" + canonical)
+	if err != nil || back.Hostname() != host {
+		return fmt.Errorf("invalid host %q: IPv6 zone contains an unsupported character", host)
+	}
 	return nil
+}
+
+// canonicalZonedHost returns host:port with an IPv6 zone escaped the way Go's
+// URL String writes it (fe80::1%25eth0), so the result parses to the same host.
+func canonicalZonedHost(host, port string) string {
+	u := url.URL{Scheme: "tcp", Host: net.JoinHostPort(host, port)}
+	return strings.TrimPrefix(u.String(), "tcp://")
 }
 
 // splitHostPort splits host:port without failing on IPv6 literals the way a
@@ -403,7 +416,7 @@ func parseDockerTCPAddress(address string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("invalid TCP address: %w", err)
 	}
-	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || strings.Contains(address, "#") {
 		return "", fmt.Errorf("TCP query, fragment, and userinfo components are not supported")
 	}
 	host, port := u.Hostname(), u.Port()
@@ -431,7 +444,10 @@ func parseDockerTCPAddress(address string) (string, error) {
 	}
 	// A zone's percent sign is written as %25 in the URL form so the result
 	// parses back to the same host.
-	return net.JoinHostPort(strings.Replace(host, "%", "%25", 1), port) + u.EscapedPath(), nil
+	if strings.Contains(host, "%") {
+		return canonicalZonedHost(host, port) + u.EscapedPath(), nil
+	}
+	return net.JoinHostPort(host, port) + u.EscapedPath(), nil
 }
 
 // SpecsFromDockerEnv reads the standard Docker client environment variables
