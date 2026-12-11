@@ -60,9 +60,12 @@ health:
   enabled: true
   path: /health
 
-# Owner isolation. Every container, network and volume the runner creates is
-# stamped with this owner label, and later calls that name one must resolve
-# to the same owner. Change the owner if several proxies share one daemon.
+# Owner isolation. Every container and network the runner creates, every
+# volume it creates through the volume API, and every named volume sockguard
+# creates for it (see below) is stamped with this owner label, and later calls
+# that name one must resolve to the same owner. Anonymous volumes (a container
+# create's Volumes map, or a mount with no source) are not labeled and keep
+# their prior behavior. Change the owner if several proxies share one daemon.
 #
 # implicit_volumes: create is what lets this work for a runner. Docker creates
 # a named volume the first time a container create mounts it, and a workflow's
@@ -70,8 +73,10 @@ health:
 # refuses a reference it can't resolve, so without this setting those jobs
 # fail with a 404. With it, sockguard creates the missing volume itself, with
 # the owner label, before forwarding the container create. A volume that exists
-# but isn't this owner's is still refused, and a mount that asks for a volume
-# driver or driver options is refused rather than created.
+# but isn't this owner's is still refused. When sockguard has to create a
+# missing named volume, a mount that asks for a non-local volume driver or any
+# driver options is refused rather than created. Existing volumes stay subject
+# to the ownership and request-body checks.
 ownership:
   owner: github-actions-runner
   implicit_volumes: create
@@ -284,9 +289,10 @@ rules:
     action: allow
 
   # Default deny — build, swarm, secrets, configs, plugins, and any
-  # endpoint not enumerated above are denied. Operators that need build
-  # support (e.g. docker/build-push-action) must add POST /build here
-  # and accept the expanded attack surface.
+  # endpoint not enumerated above are denied. Builds are not available under
+  # owner isolation: ownership refuses POST /build with a 403 even when a rule
+  # allows it. Workflows that build images need a separate sockguard instance
+  # without ownership.owner, and the expanded attack surface that comes with it.
   - match: { method: "*", path: "/**" }
     action: deny
     reason: "not allowed by github-actions-runner preset"
