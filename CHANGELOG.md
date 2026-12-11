@@ -31,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Deny a request from an IPv6 link-local source address (`fe80::/10`, zoned or not) that does not resolve to a container when `clients.container_labels.enabled` is on. The daemon does not report a container's link-local address, so a labelled container connecting from it skipped its label ACL and fell through to the global rules. The refusal is a `403` with `client_label_acl_link_local_unresolved`, and warn and audit modes record a would-deny and forward. Other unresolved callers, such as the host network or the bridge gateway, still fall through.
 
 ||||||| parent of 808be377 (fix(reload): detect Kubernetes ConfigMap symlink swaps)
+||||||| parent of 19728519 (fix(reload): reject a reload when the config file is missing)
+### Security
+
+- Hot reload no longer swaps in the built-in default policy when the config file is briefly missing, for example during a non-atomic replace such as `mv` followed by a later write. The reload is now rejected with `result=reject_load`, the running policy stays in place, and a later valid file reloads normally. Before this, client profiles, `clients.allowed_cidrs`, label ACLs and ownership isolation could be silently reset to defaults.
+
 ### Fixed
 
 - Hot reload now notices config updates delivered through a Kubernetes ConfigMap or Secret volume. The kubelet swaps a `..data` symlink instead of touching the config file, so the file watcher never fired and the old policy stayed live with nothing logged. The watcher now reloads when the config path starts resolving to a different file.

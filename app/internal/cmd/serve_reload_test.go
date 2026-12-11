@@ -906,3 +906,42 @@ func TestProfileNamesWithConcurrency_MaxInflightBoundary(t *testing.T) {
 		t.Fatalf("profileNamesWithConcurrency() = %v, want exactly {\"capped\"}", got)
 	}
 }
+
+// TestReloadCoordinatorRejectsMissingConfigFile pins that a reload firing
+// while the config file is absent (a non-atomic replace in flight) is refused
+// instead of applying built-in defaults, and that a later valid file reloads.
+func TestReloadCoordinatorRejectsMissingConfigFile(t *testing.T) {
+	initial := config.Defaults()
+	initial.Rules = []config.RuleConfig{{Match: config.MatchConfig{Method: "GET", Path: "/x"}, Action: "allow"}}
+	initial.Clients.AllowedCIDRs = []string{"10.0.0.0/8"}
+	f := newReloadCoordinatorFixture(t, &initial)
+	f.coordinator.deps.loadConfigData = config.LoadWithData
+
+	if err := os.Remove(f.cfgPath); err != nil {
+		t.Fatalf("remove cfg: %v", err)
+	}
+	f.coordinator.reload()
+
+	if got, ok := f.reloadCount("reject_load"); !ok || got != 1 {
+		t.Fatalf("reject_load count = %d (found=%v), want 1", got, ok)
+	}
+	if got, ok := f.reloadCount("ok"); ok && got != 0 {
+		t.Fatalf("ok count = %d, want 0 after missing-file reload", got)
+	}
+	active := f.coordinator.activeCfg
+	if len(active.Rules) != 1 || active.Rules[0].Match.Path != "/x" {
+		t.Fatalf("active rules changed: %+v", active.Rules)
+	}
+	if len(active.Clients.AllowedCIDRs) != 1 || active.Clients.AllowedCIDRs[0] != "10.0.0.0/8" {
+		t.Fatalf("active allowed_cidrs changed: %v", active.Clients.AllowedCIDRs)
+	}
+
+	// A later valid replacement still reloads.
+	if err := os.WriteFile(f.cfgPath, []byte("rules:\n  - match: {method: GET, path: \"/x\"}\n    action: allow\nclients:\n  allowed_cidrs: [\"10.0.0.0/8\"]\n"), 0o600); err != nil {
+		t.Fatalf("write cfg: %v", err)
+	}
+	f.coordinator.reload()
+	if got, ok := f.reloadCount("reject_load"); !ok || got != 1 {
+		t.Fatalf("reject_load count after valid file = %d (found=%v), want still 1", got, ok)
+	}
+}
