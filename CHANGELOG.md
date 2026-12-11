@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ||||||| parent of 86379f57 (fix(chart): mount the config value byte for byte)
 ### Fixed
 
+- The Helm chart verification steps in the docs now resolve the chart tag to a digest once, run `cosign verify` on that digest, and install by the same digest. Before, the signature check and the install could see different artifacts if the tag moved between them.
 - The Helm chart now mounts the `config` value into the ConfigMap byte for byte. The old block scalar added a trailing newline, so a signed policy file without a final newline (passed with `--set-file config=...`) failed signature verification at startup.
 
 ## [3.5.1-rc.3] - 2026-12-10
