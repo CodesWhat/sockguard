@@ -26,7 +26,27 @@ func TestParseDockerHostEdges(t *testing.T) {
 	if got, network, err := parseDockerHost("unix://"); err != nil || got != "unix:///var/run/docker.sock" || network != "unix" {
 		t.Fatalf("parseDockerHost(unix://) = (%q, %q, %v)", got, network, err)
 	}
-	for _, raw := range []string{"unix://unix://x", "tcp://tcp://x", "tcp://host:notaport", "ssh://host"} {
+	if got, network, err := parseDockerHost("tcp://[fe80::1%25eth0]:2375"); err != nil || got != "tcp://[fe80::1%25eth0]:2375" || network != "tcp" {
+		t.Fatalf("parseDockerHost(zoned ipv6) = (%q, %q, %v)", got, network, err)
+	}
+	for raw, want := range map[string]string{
+		"tcp://[fe80::1%25Ethernet%202]:2375": "tcp://[fe80::1%25Ethernet%202]:2375",
+		"tcp://[fe80::1%25a%25b]:2375":        "tcp://[fe80::1%25a%25b]:2375",
+	} {
+		if got, network, err := parseDockerHost(raw); err != nil || got != want || network != "tcp" {
+			t.Fatalf("parseDockerHost(%q) = (%q, %q, %v), want %q", raw, got, network, err, want)
+		}
+		again, _, err := parseDockerHost(want)
+		if err != nil || again != want {
+			t.Fatalf("canonical %q did not round-trip: (%q, %v)", want, again, err)
+		}
+	}
+	for _, raw := range []string{"tcp://?", "tcp://host:2375?", "tcp://host:2375?x=1", "tcp://host:2375#", "tcp://host:2375#f", "?", "host:2375?", "tcp://not:ipv6%25eth0:2375", "tcp://[fe80::1%25a%2Fb]:2375"} {
+		if _, _, err := parseDockerHost(raw); err == nil {
+			t.Fatalf("parseDockerHost(%q) succeeded, want error", raw)
+		}
+	}
+	for _, raw := range []string{"%25", "tcp://a%25b:2375", "tcp://[::%25]:2375", "unix://unix://x", "tcp://tcp://x", "tcp://host:notaport", "ssh://host"} {
 		if _, _, err := parseDockerHost(raw); err == nil {
 			t.Fatalf("parseDockerHost(%q) succeeded, want error", raw)
 		}

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Upstream endpoint addresses and `DOCKER_HOST` values now normalize to a form that parses back to the same address. A zoned IPv6 host such as `tcp://[fe80::1%25eth0]:2375` keeps its zone written as `%25`, a zone with a space (`tcp://[fe80::1%25Ethernet%202]:2375`) is accepted and re-escaped the same way, and a host with a stray `%` (for example `DOCKER_HOST=%25`, or `tcp://not:ipv6%25eth0:2375` where the part before the zone isn't an IPv6 address) or a non-ASCII IPv6 zone is refused at startup instead of producing a canonical form that fails to re-parse. A `DOCKER_HOST` or endpoint with a query (including a bare `?`, which used to fall back to `tcp://localhost:2375`) or a fragment is refused too. Found by the nightly deep fuzz run.
+
 ## [3.5.2-rc.1] - 2026-12-11
 
 ### Security
