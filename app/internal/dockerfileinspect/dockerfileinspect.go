@@ -606,6 +606,10 @@ var (
 	// each is something the builder's word processing can turn into a different
 	// source (h"ttps"://..., https://x/$F, a:b@c) than the one read here.
 	plainLocalSourcePattern = regexp.MustCompile(`^[A-Za-z0-9._/*?\[\]{}+=,~-]+$`)
+	// jsonLocalSourcePattern is plainLocalSourcePattern plus the space, for a
+	// source taken from a JSON-array ADD, where the elements are not split on
+	// whitespace.
+	jsonLocalSourcePattern = regexp.MustCompile(`^[A-Za-z0-9._/*?\[\]{}+=,~ -]+$`)
 )
 
 // AddSourceRefusal reports whether raw has an ADD source (including inside
@@ -669,6 +673,7 @@ func addRefusalIn(logical string) AddRefusal {
 	}
 
 	var args []string
+	jsonForm := false
 	if strings.HasPrefix(rest, "[") {
 		// JSON form. The builder reads anything that isn't a JSON array of
 		// strings as the shell form, so a failed decode falls back to the
@@ -676,6 +681,8 @@ func addRefusalIn(logical string) AddRefusal {
 		// check below and `[ab].txt` stays a plain glob.
 		if err := json.Unmarshal([]byte(rest), &args); err != nil {
 			args = strings.Fields(rest)
+		} else {
+			jsonForm = true
 		}
 	} else {
 		args = strings.Fields(rest)
@@ -690,6 +697,11 @@ func addRefusalIn(logical string) AddRefusal {
 		}
 		if isRemoteAddSource(source) {
 			return AddRefusal{Kind: AddRefusalRemote, Source: source}
+		}
+		// A decoded JSON element is one source whatever whitespace it holds,
+		// so a space is part of the file name there, not a word break.
+		if jsonForm && jsonLocalSourcePattern.MatchString(source) {
+			continue
 		}
 		if !plainLocalSourcePattern.MatchString(source) {
 			return AddRefusal{Kind: AddRefusalNotLocal, Source: source}

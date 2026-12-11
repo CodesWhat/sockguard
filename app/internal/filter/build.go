@@ -670,13 +670,13 @@ func (io_ ioDeps) inspectBuildContext(file *os.File, contentType string, files [
 	// look for a tar. Sockguard only decodes gzip, so a compressed body that
 	// didn't open as a tar above can't be inspected.
 	if hasBuildContextCompressionMagic(raw) {
-		return uninspectableBuildFilesReason(files), nil
+		return io_.uninspectableReason(files), nil
 	}
 	if len(raw) > maxBuildDockerfileBytes {
 		return "", fmt.Errorf("%w: %d bytes", errBuildDockerfileTooLarge, maxBuildDockerfileBytes)
 	}
 	if !looksLikeDockerfile(raw, contentType) {
-		return uninspectableBuildFilesReason(files), nil
+		return io_.uninspectableReason(files), nil
 	}
 	return buildInstructionsDenyReason(raw, "", io_.runAllowed, io_.requireInternalNetworks, io_.allowRemoteContext), nil
 }
@@ -879,7 +879,7 @@ func (io_ ioDeps) inspectBuildContextTar(tr *tar.Reader, files []string) (bool, 
 		found = true
 	}
 	if !found {
-		return true, uninspectableBuildFilesReason(files), nil
+		return true, io_.uninspectableReason(files), nil
 	}
 	return true, "", nil
 }
@@ -960,6 +960,19 @@ func buildInstructionsDenyReason(body []byte, name string, runAllowed, requireIn
 
 func buildContextEntryReason(entry, why string) string {
 	return fmt.Sprintf("build denied: unable to inspect build context: tar entry %q %s", entry, why)
+}
+
+// uninspectableReason is the denial for a context whose Dockerfile can't be
+// read. When RUN is allowed and no network rule is set, the only scan left is
+// the ADD <url> one that allow_remote_context off asks for, and a context
+// sockguard can't decode (bzip2, xz, zstd) is let through there. That is the
+// posture before the ADD scan existed: an undecodable context was never read
+// at all when RUN was allowed.
+func (io_ ioDeps) uninspectableReason(files []string) string {
+	if io_.runAllowed && !io_.requireInternalNetworks {
+		return ""
+	}
+	return uninspectableBuildFilesReason(files)
 }
 
 func uninspectableBuildFilesReason(files []string) string {

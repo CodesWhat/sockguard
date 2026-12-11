@@ -1246,6 +1246,53 @@ func TestBuildPolicyInspectRefusesCompressedBodyThatIsNotAGzipTar(t *testing.T) 
 	}
 }
 
+func TestBuildContextUndecodableArchiveOnlyScannedForRemoteADD(t *testing.T) {
+	bodies := []struct {
+		name string
+		body []byte
+	}{
+		{name: "bzip2", body: append([]byte("BZh91AY&SY"), bytes.Repeat([]byte{0x01}, 64)...)},
+		{name: "xz", body: append([]byte{0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00}, bytes.Repeat([]byte{0x01}, 64)...)},
+	}
+	tests := []struct {
+		name         string
+		runAllowed   bool
+		requireInter bool
+		wantDenied   bool
+	}{
+		// Only the allow_remote_context scan is left: pre-batch an undecodable
+		// context was never read, so it still isn't refused.
+		{name: "run allowed, remote scan only", runAllowed: true, wantDenied: false},
+		{name: "run restricted", runAllowed: false, wantDenied: true},
+		{name: "require internal networks", runAllowed: true, requireInter: true, wantDenied: true},
+	}
+	for _, body := range bodies {
+		for _, tt := range tests {
+			t.Run(body.name+"/"+tt.name, func(t *testing.T) {
+				file, err := os.CreateTemp(t.TempDir(), "build-context-*")
+				if err != nil {
+					t.Fatalf("CreateTemp: %v", err)
+				}
+				t.Cleanup(func() { _ = file.Close() })
+				if _, err := file.Write(body.body); err != nil {
+					t.Fatalf("Write: %v", err)
+				}
+				io_ := defaultIODeps()
+				io_.runAllowed = tt.runAllowed
+				io_.requireInternalNetworks = tt.requireInter
+				io_.allowRemoteContext = false
+				reason, err := io_.inspectBuildContext(file, "text/plain", []string{"Dockerfile"})
+				if err != nil {
+					t.Fatalf("inspectBuildContext: %v", err)
+				}
+				if (reason != "") != tt.wantDenied {
+					t.Fatalf("reason = %q, wantDenied = %v", reason, tt.wantDenied)
+				}
+			})
+		}
+	}
+}
+
 func TestLooksLikeDockerfile(t *testing.T) {
 	tests := []struct {
 		name        string
