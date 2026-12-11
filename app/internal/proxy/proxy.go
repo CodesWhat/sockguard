@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
+	"sync"
 	"syscall"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/bodycodec"
@@ -24,6 +25,31 @@ const (
 	reasonCodeUpstreamRequestTimeout    = "upstream_request_timeout"
 	reasonCodeUpstreamPathRejected      = "upstream_path_rejected"
 )
+
+// copyBufferSize matches the 32KB buffer httputil.ReverseProxy allocates per
+// response when it has no BufferPool.
+const copyBufferSize = 32 << 10
+
+// copyBuffers hands the reverse proxy's response copy loop a reusable buffer
+// instead of a fresh 32KB allocation per proxied response. Buffers go back as
+// *[]byte so Put does not allocate.
+var copyBuffers = sync.Pool{New: func() any {
+	buf := make([]byte, copyBufferSize)
+	return &buf
+}}
+
+// copyBufferPool adapts copyBuffers to httputil.BufferPool.
+type copyBufferPool struct{}
+
+func (copyBufferPool) Get() []byte { return *copyBuffers.Get().(*[]byte) }
+
+func (copyBufferPool) Put(buf []byte) {
+	if cap(buf) != copyBufferSize {
+		return
+	}
+	buf = buf[:copyBufferSize]
+	copyBuffers.Put(&buf)
+}
 
 // Options configures reverse-proxy behavior beyond the fixed upstream socket.
 type Options struct {
@@ -83,6 +109,7 @@ func NewWithTransport(rt http.RoundTripper, logger *slog.Logger, opts Options) *
 			headercredential.StripTrailer(pr.Out.Trailer)
 		},
 		Transport:      rt,
+		BufferPool:     copyBufferPool{},
 		ModifyResponse: opts.ModifyResponse,
 		FlushInterval:  -1, // immediate flush for streaming endpoints
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {

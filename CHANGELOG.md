@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The reverse proxy now reuses its 32KB response copy buffers through a pool instead of allocating a fresh one for every proxied response. On a 4 MiB proxied body this cut per-request allocation from about 40.4 KB to about 7.7 KB. Behavior is unchanged.
+
 ## [3.5.3-rc.1] - 2026-12-11
 
 ### Fixed
