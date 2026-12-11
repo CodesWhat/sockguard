@@ -258,6 +258,17 @@ func longLivedClassification(w http.ResponseWriter, r *http.Request, podmanUpstr
 			return true
 		case strings.HasPrefix(path, "/images/") && strings.HasSuffix(path, "/push"):
 			return true
+		case path == "/commit" || path == "/play/kube":
+			// POST /commit (Docker and libpod) snapshots a container and sends
+			// no headers until it finishes; POST /libpod/play/kube pulls
+			// images inline before it replies.
+			return true
+		case nativeLibpod && strings.HasPrefix(path, "/manifests/") &&
+			(strings.HasSuffix(path, "/push") || strings.Contains(path, "/registry/")):
+			// Podman manifest list pushes (legacy /push form and the v4+
+			// /registry/{destination} form) stream a registry transfer like
+			// image push. Manifest create and the other writes stay bounded.
+			return true
 		case path == "/plugins/pull":
 			// Plugin pull streams registry download progress like image create.
 			return true

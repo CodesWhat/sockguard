@@ -49,6 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - BuildKit solve requests now treat a scheme-less git context such as `host/path.git` as a remote context. BuildKit v0.13.x (Docker Engine 26.x) retries such a value as an https git remote, so it could get past `allow_remote_context` and `allow_run_instructions`. Explicit `./` and `../` paths still count as local.
 - A classic `POST /build` now has its `networkmode` held to `container_create.allowed_networks` and `container_create.restrict_namespace_sharing`. Before, a build's `RUN` steps could join another container's network namespace or a network outside the allowlist, which the same request on `POST /containers/create` would have been refused. Podman's `/libpod/build` route is not covered yet.
 
+||||||| parent of aa6564dd (fix(proxy): exempt manifest push, commit and kube play from request timeouts)
+### Fixed
+
+- Exempt Podman manifest list pushes, `POST /commit`, `POST /libpod/commit` and `POST /libpod/play/kube` from `upstream.request_timeout` and `upstream.response_header_timeout`. These routes can run for minutes, and under the default 60s and 30s limits a slow push was cut off mid-stream or failed with a 502 that also demoted the endpoint in a failover set. Manifest create and the other manifest writes stay bounded.
+
 ## [3.5.1-rc.3] - 2026-12-10
 
 ### Security
