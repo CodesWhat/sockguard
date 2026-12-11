@@ -216,6 +216,8 @@ func longLivedClassification(w http.ResponseWriter, r *http.Request, podmanUpstr
 			// Podman's libpod logs handler decodes follow with gorilla/schema:
 			// case-insensitive keys, last repeated value wins.
 			return podmanBoolValue(r, "follow")
+		case podmanUpstream && matchContainerAction(path, "logs"):
+			return podmanCompatBoolValue(r, "follow")
 		case matchContainerAction(path, "logs"):
 			return dockerBoolValue(r, "follow")
 		case matchResourceAction(path, "services", "logs"):
@@ -233,6 +235,9 @@ func longLivedClassification(w http.ResponseWriter, r *http.Request, podmanUpstr
 			return podmanBoolValueOrDefault(r, "stream", true)
 		case nativeLibpod && matchContainerAction(path, "stats"):
 			return podmanBoolValueOrDefault(r, "stream", true)
+		case podmanUpstream && matchContainerAction(path, "stats"):
+			possible, _ := podmanCompatBoolResults(r, "stream", true)
+			return possible
 		case matchContainerAction(path, "stats"):
 			// Stats streams by default; only an explicitly false stream makes it
 			// one-shot — mirror the daemon's BoolValueOrDefault(stream, true).
