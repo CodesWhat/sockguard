@@ -3,9 +3,9 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.5 is the current stable feature line, with v3.5.1 the latest release.
-This release adds a config JSON Schema and an opt-in internal-network gate
-on top of the v3.5.0 create-body gates and `reason_code` field. See the [migration guide](/migration) before upgrading. The
+Sockguard v3.5 is the current stable feature line, with v3.5.2 the latest release.
+This release is a security hardening pass from a whole-app review, on top of the v3.5.1 config schema and
+internal-network gate. See the [migration guide](/migration) before upgrading. The
 v3.4, v3.3, v3.2 and v3.0 lines continue to receive security fixes.
 
 The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
@@ -326,6 +326,18 @@ not a published v3.1 release or a statement-coverage score.
 | Unknown fields | `allowed_unknown_fields` on `container_create` and `libpod_container_create` lists dotted paths the `unknown_fields` walk treats as known. |
 | Internal networks | Opt-in `require_internal_networks` on container create, network connect and builds, for sandboxing AI coding agents. |
 | Security | Builds with Go 1.27.5 and golang.org/x/net 0.64.0 for GO-2026-7051 and GO-2026-7052. |
+
+## Shipped in v3.5.2
+
+| Track | What landed |
+| --- | --- |
+| Service and Swarm | Service create and update on an API version too old to carry `CapabilityDrop` or `NoNewPrivileges` is refused. A Swarm service rollback is refused while `service.image_trust` is in `enforce` mode. |
+| Network namespaces and callers | A container or pod create that joins another network namespace is refused for callers under container-label ACLs unless their grants cover every method and path. A request from an IPv6 link-local address that does not resolve to a container is denied when container-label ACLs are on. |
+| Builds | With `allow_remote_context` off, a build refuses a Dockerfile `ADD` of a URL, git remote or unproven local path. A scheme-less git context counts as remote. A classic build's `networkmode` is held to `container_create.allowed_networks` and `restrict_namespace_sharing`. |
+| Requests | A method that is a case variant of a standard HTTP method is refused with reason code `non_canonical_method`. Attach, including libpod attach, hides a container that a visibility policy hides. |
+| Hot reload | A briefly missing config file no longer swaps in the default policy. Updates delivered through a Kubernetes ConfigMap or Secret volume now trigger a reload. |
+| Helm | A `probes.mode` value for TLS and mutual TLS listeners, byte-for-byte config mounting, and chart verification that installs by the digest it verified. |
+| Timeouts | Podman manifest list pushes, commit and play kube are exempt from the upstream request and response header timeouts. |
 
 ## Twelve-month direction
 

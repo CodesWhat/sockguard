@@ -617,4 +617,15 @@ export const roadmap: Milestone[] = [
       "Adds opt-in require_internal_networks for sandboxing AI coding agents, covering creates, network connect and builds",
     ],
   },
+  {
+    version: "v3.5.2",
+    title: "Security Hardening",
+    emoji: "🔐",
+    status: "released",
+    items: [
+      "Closes several ways a request could get around a configured policy, including old API versions, Swarm rollback, shared network namespaces and lowercase HTTP methods",
+      "Holds build ADD URLs and classic build networkmode to the existing remote context and network policy",
+      "Adds a probes.mode Helm value for TLS listeners and reloads config delivered through a Kubernetes ConfigMap volume",
+    ],
+  },
 ];
