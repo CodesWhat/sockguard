@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.4-rc.1] - 2026-12-11
+
 ### Fixed
 
 - A `WATCHDOG_USEC` of about 9.2e15 or more (up to the int64 limit) made the systemd watchdog interval wrap negative, so the keep-alive loop could stop pinging and systemd would restart a healthy service. The interval is now halved before it is converted to nanoseconds, and a period too long for a `time.Duration` saturates at the longest one. Found by a new fuzz target.
