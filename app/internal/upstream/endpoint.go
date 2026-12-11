@@ -445,9 +445,19 @@ func parseDockerTCPAddress(address string) (string, error) {
 	// A zone's percent sign is written as %25 in the URL form so the result
 	// parses back to the same host.
 	if strings.Contains(host, "%") {
-		return canonicalZonedHost(host, port) + u.EscapedPath(), nil
+		return canonicalZonedHost(host, port) + canonicalDockerBasePath(u), nil
 	}
-	return net.JoinHostPort(host, port) + u.EscapedPath(), nil
+	return net.JoinHostPort(host, port) + canonicalDockerBasePath(u), nil
+}
+
+// canonicalDockerBasePath returns the escaped base path for a normalized
+// DOCKER_HOST. EscapedPath falls back to default escaping when the input's
+// raw form isn't a valid encoding (a literal space beside %3A%2F%2F, for
+// example), and that fallback decodes the encoded "://" into a literal one,
+// which the nested-scheme check rejects on the next parse. Re-encoding the
+// colon keeps the decoded path identical and the output re-parseable.
+func canonicalDockerBasePath(u *url.URL) string {
+	return strings.ReplaceAll(u.EscapedPath(), "://", "%3A//")
 }
 
 // SpecsFromDockerEnv reads the standard Docker client environment variables
