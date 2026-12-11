@@ -60,6 +60,22 @@ health:
   enabled: true
   path: /health
 
+# Owner isolation. Every container, network and volume the runner creates is
+# stamped with this owner label, and later calls that name one must resolve
+# to the same owner. Change the owner if several proxies share one daemon.
+#
+# implicit_volumes: create is what lets this work for a runner. Docker creates
+# a named volume the first time a container create mounts it, and a workflow's
+# container or service mounts can name one that doesn't exist yet. Ownership
+# refuses a reference it can't resolve, so without this setting those jobs
+# fail with a 404. With it, sockguard creates the missing volume itself, with
+# the owner label, before forwarding the container create. A volume that exists
+# but isn't this owner's is still refused, and a mount that asks for a volume
+# driver or driver options is refused rather than created.
+ownership:
+  owner: github-actions-runner
+  implicit_volumes: create
+
 # Container-create body inspection — strict CI posture.
 # Job and service containers should be ephemeral, non-privileged, and
 # isolated from the host. Workflows that require host access or extra
