@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.3-rc.1] - 2026-12-11
+
 ### Fixed
 
 - The request timeout exemption for `follow` and `stream` now exempts a request only when every query decoder that could serve it reads a stream. For Podman's native `/libpod/containers/{id}/logs` and `stats`, and for the Docker-compatible `/containers/{id}/logs` and `stats` routes against a Podman upstream, keys match case-insensitively, each spelling counts by its last value, and every spelling has to be true, so `?follow=false&Follow=true` keeps the deadline instead of depending on map order. Before, `?follow=false&follow=true` or `?Follow=true` made Podman stream while sockguard cut the log stream at the request deadline. A container named `libpod` on an unversioned path gets Podman's native decoder only, chosen from the escaped path the way Podman does, so `%6cibpod` stays on the compat decoder. When `upstream.flavor: podman` is forced over endpoints that didn't all probe as Podman, Docker's first-value parsing has to agree too. Docker upstreams keep Docker's parsing.
