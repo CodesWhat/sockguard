@@ -17,6 +17,65 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
+// holdOperatorWait is the real wait the operator-driven tests give a request.
+// It is far longer than any scheduling delay, and the operator goroutine below
+// is bounded well inside it, so the wait never runs out under a decision.
+const holdOperatorWait = 30 * time.Second
+
+type operatorResult struct {
+	id  string
+	err error
+}
+
+// operatorDecides answers the first ask to become pending from its own
+// goroutine. That goroutine never calls t.Fatal: a failure comes back on the
+// channel, and awaitOperator reports it from the test goroutine.
+func (h *holdHarness) operatorDecides(approve bool) <-chan operatorResult {
+	out := make(chan operatorResult, 1)
+	go func() {
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if list := h.reg.List(approvals.StatePending); len(list) > 0 {
+				e := list[0]
+				_, err := h.reg.Decide(e.ID, approvals.Decision{Approve: approve, Seen: e.RenderSHA256, Approver: "test"})
+				out <- operatorResult{id: e.ID, err: err}
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		out <- operatorResult{err: errors.New("no ask became pending")}
+	}()
+	return out
+}
+
+// awaitOperator returns the id the operator decided, failing the test when the
+// operator hit an error or never reported.
+func (h *holdHarness) awaitOperator(ch <-chan operatorResult) string {
+	h.t.Helper()
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			h.t.Fatalf("operator: %v", r.err)
+		}
+		return r.id
+	case <-time.After(holdOperatorWait):
+		h.t.Fatal("operator never reported")
+		return ""
+	}
+}
+
+// waitForWaiter blocks until the request's approval wait is registered.
+func (h *holdHarness) waitForWaiter() {
+	h.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for h.reg.Stats().Waiters != 1 {
+		if time.Now().After(deadline) {
+			h.t.Fatal("approval wait did not register")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
 // holdMessage returns the client-facing message of a hold response.
 func holdMessage(res holdResult) string {
 	var body struct {
@@ -133,15 +192,10 @@ func TestApprovalHoldPendingResponseCarriesTheAskExpiry(t *testing.T) {
 }
 
 func TestApprovalHoldDenialNamesTheHold(t *testing.T) {
-	h := newHoldHarness(t, holdHarnessConfig{wait: 5 * time.Second})
-	ids := make(chan string, 1)
-	go func() {
-		e := h.waitPending()
-		ids <- e.ID
-		h.decide(e.ID, false)
-	}()
+	h := newHoldHarness(t, holdHarnessConfig{wait: holdOperatorWait})
+	op := h.operatorDecides(false)
 	res := h.do(holdCreateRequest(holdAlpineBody))
-	id := <-ids
+	id := h.awaitOperator(op)
 	if want := "an operator denied this request (hold " + id + ")."; !strings.Contains(holdMessage(res), want) {
 		t.Fatalf("denial message = %q, want it to contain %q", holdMessage(res), want)
 	}
@@ -165,19 +219,16 @@ func TestApprovalHoldLateApprovalMessageTails(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := newHoldHarness(t, holdHarnessConfig{wait: 5 * time.Second})
+			// The wait runs on the real clock and the registry's deadline
+			// check on the fake one, so a wait far longer than the test
+			// keeps the waiter parked until the fake clock has moved past it.
+			h := newHoldHarness(t, holdHarnessConfig{wait: time.Minute})
 			h.opts.GrantTTL = tt.grantTTL
 			done := make(chan holdResult, 1)
 			go func() { done <- h.do(holdCreateRequest(holdAlpineBody)) }()
 			e := h.waitPending()
-			deadline := time.Now().Add(5 * time.Second)
-			for h.reg.Stats().Waiters != 1 {
-				if time.Now().After(deadline) {
-					t.Fatal("approval wait did not register")
-				}
-				time.Sleep(2 * time.Millisecond)
-			}
-			h.clock.Advance(6 * time.Second)
+			h.waitForWaiter()
+			h.clock.Advance(2 * time.Minute)
 			h.decide(e.ID, true)
 			var res holdResult
 			select {
@@ -301,6 +352,14 @@ func (deadlineErrWriter) SetReadDeadline(time.Time) error { return errors.New("d
 
 func (w deadlineErrWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// unsupportedDeadlineWriter reports read deadlines as unsupported, which the
+// hold flow treats as nothing to log.
+type unsupportedDeadlineWriter struct{ http.ResponseWriter }
+
+func (unsupportedDeadlineWriter) SetReadDeadline(time.Time) error { return http.ErrNotSupported }
+
+func (w unsupportedDeadlineWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 // brokenPipeWriter fails every body write, and accepts read deadlines.
 type brokenPipeWriter struct{ http.ResponseWriter }
 
@@ -332,6 +391,11 @@ func TestApprovalHoldLogsOnlyRealFailures(t *testing.T) {
 			name:   "inspector refusal on a writer that takes deadlines",
 			body:   privileged,
 			writer: func(w http.ResponseWriter) http.ResponseWriter { return &deadlineCapturingWriter{ResponseWriter: w} },
+		},
+		{
+			name:   "deadlines unsupported",
+			body:   holdAlpineBody,
+			writer: func(w http.ResponseWriter) http.ResponseWriter { return unsupportedDeadlineWriter{w} },
 		},
 		{
 			name:   "deadlines refused",
@@ -410,10 +474,11 @@ func TestApprovalHoldPreflightRefusalKeepsTheInspectorStatus(t *testing.T) {
 // The whole flow runs for a request with no access-log record on its context:
 // the ask, the approval inside the wait, the second pass and the forward.
 func TestApprovalHoldRunsWithoutRequestMeta(t *testing.T) {
-	h := newHoldHarness(t, holdHarnessConfig{wait: 5 * time.Second})
-	go func() { h.decide(h.waitPending().ID, true) }()
+	h := newHoldHarness(t, holdHarnessConfig{wait: holdOperatorWait})
+	op := h.operatorDecides(true)
 	rec := httptest.NewRecorder()
 	h.handler.ServeHTTP(rec, holdCreateRequest(holdAlpineBody))
+	h.awaitOperator(op)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want the approved request forwarded; body %s", rec.Code, rec.Body.String())
 	}
@@ -440,9 +505,10 @@ func TestApprovalHoldRedecideKeepsTheBodyForABodyMatchingRule(t *testing.T) {
 			Body: map[string][]string{"Image": {"alpine*"}}}),
 		mustCompileRule(t, Rule{Methods: []string{"*"}, Pattern: "/**", Action: ActionDeny, Index: 2}),
 	}
-	h := newHoldHarness(t, holdHarnessConfig{wait: 5 * time.Second, rules: rules})
-	go func() { h.decide(h.waitPending().ID, true) }()
+	h := newHoldHarness(t, holdHarnessConfig{wait: holdOperatorWait, rules: rules})
+	op := h.operatorDecides(true)
 	res := h.do(holdCreateRequest(holdAlpineBody))
+	h.awaitOperator(op)
 	if res.status() != http.StatusOK {
 		t.Fatalf("status = %d, want the approved request forwarded; body %s", res.status(), res.rec.Body.String())
 	}
@@ -457,7 +523,7 @@ func TestApprovalHoldRedecideKeepsTheBodyForABodyMatchingRule(t *testing.T) {
 func TestApprovalHoldJoinsAnAskThatAppearsDuringPreflight(t *testing.T) {
 	var h *holdHarness
 	var nested atomic.Bool
-	var nestedReason atomic.Value
+	var nestedReason, nestedID atomic.Value
 	h = newHoldHarness(t, holdHarnessConfig{
 		wait: 10 * time.Millisecond,
 		policyConfig: PolicyConfig{Exec: ExecOptions{
@@ -465,7 +531,9 @@ func TestApprovalHoldJoinsAnAskThatAppearsDuringPreflight(t *testing.T) {
 			AllowedCommands: [][]string{{"sh", "-c", "id"}},
 			InspectTarget: func(context.Context, string) (ExecTargetInspectResult, bool, error) {
 				if nested.CompareAndSwap(false, true) {
-					nestedReason.Store(h.do(holdExecRequest("web")).reason())
+					first := h.do(holdExecRequest("web"))
+					nestedReason.Store(first.reason())
+					nestedID.Store(first.approvalID())
 				}
 				return ExecTargetInspectResult{ContainerID: strings.Repeat("a", 64)}, true, nil
 			},
@@ -483,5 +551,8 @@ func TestApprovalHoldJoinsAnAskThatAppearsDuringPreflight(t *testing.T) {
 	}
 	if res.approvalID() == "" {
 		t.Fatalf("response names no hold: %s", res.rec.Body.String())
+	}
+	if first, _ := nestedID.Load().(string); first == "" || res.approvalID() != first {
+		t.Fatalf("outer request names hold %q, want it to join the ask %q the raced request made", res.approvalID(), first)
 	}
 }
