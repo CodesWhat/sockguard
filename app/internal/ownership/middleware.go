@@ -314,6 +314,9 @@ func reuseRequestInspect(
 		if kind == dockerresource.KindVolume && localVolumeOnly(ctx) {
 			skipMemo = true
 		}
+		if freshInspect(ctx) {
+			skipMemo = true
+		}
 		if labels, found, ok := logging.Meta(ctx).InspectedLabels(string(kind), identifier); ok && !skipMemo {
 			return labels, found, nil
 		}
@@ -561,6 +564,14 @@ func middlewareWithPullCheck(
 				if pull, libpod := isImagePullDestinations(refsImageDestinations(refs)); pull && post != nil && !logging.MetaForRequest(w, r).AllowsPassThrough() {
 					servePullWithOwnerCheck(logger, next, w, r, refs.imageDestinations, libpod, opts, post)
 					return
+				}
+				if isOwnerCheckedVolumeWrite(r.Method, normPath) {
+					// The executor takes the name lock after this check, so
+					// it runs the check again once it holds the lock.
+					method := r.Method
+					r = r.WithContext(withVolumeWriteRecheck(r.Context(), func(ctx context.Context) (ownershipVerdict, string, error) {
+						return allowPathOwnershipRequest(ctx, method, normPath, routePath, opts, inspectResource, inspectExec, refs)
+					}))
 				}
 				serveOwnershipAllowed(logger, next, w, r, normPath, opts, inspectResource)
 				return

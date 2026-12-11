@@ -516,6 +516,9 @@ func (e *VolumeCreateExecutor) Wrap(next http.Handler) http.Handler {
 			return
 		}
 		defer release()
+		if !recheckVolumeWrite(w, r) {
+			return
+		}
 		if p := pendingVolumeCreatesFrom(r.Context()); p != nil {
 			if !p.run(w, r) {
 				return
@@ -546,8 +549,9 @@ func requireVolumePlansExecuted(next http.Handler) http.Handler {
 	})
 }
 
-// lockVolumeWrite takes the lock a volume delete or prune needs: the name for
-// DELETE /volumes/{name} and DELETE /libpod/volumes/{name}, the volume write
+// lockVolumeWrite takes the lock a volume delete, update or prune needs: the
+// name for DELETE /volumes/{name}, DELETE /libpod/volumes/{name} and
+// PUT /volumes/{name}, the volume write
 // key for POST /volumes/prune and POST /libpod/volumes/prune. Every other
 // request takes nothing, and nothing else in the chain takes locks for these
 // routes, so no request holds one set while waiting for another.
@@ -562,6 +566,10 @@ func (e *VolumeCreateExecutor) lockVolumeWrite(w http.ResponseWriter, r *http.Re
 		if id, ok := volumeIdentifier(r.Method, normPath); ok {
 			refs.addLockName(dockerresource.KindVolume, id)
 		} else if id, ok := libpodVolumeIdentifier(r.Method, normPath); ok {
+			refs.addLockName(dockerresource.KindVolume, id)
+		}
+	case r.Method == http.MethodPut:
+		if id, ok := volumeIdentifier(r.Method, normPath); ok {
 			refs.addLockName(dockerresource.KindVolume, id)
 		}
 	case r.Method == http.MethodPost && (normPath == "/volumes/prune" || normPath == libpodPrefix+"volumes/prune"):
