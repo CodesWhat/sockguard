@@ -257,7 +257,7 @@ request_body:
       - from: mirror.corp.example
         to: registry.internal:5000
   build:
-    allow_remote_context: false
+    allow_remote_context: false   # off: remote build contexts are refused, and so is a Dockerfile ADD <url>, git remote or non-local source
     allow_host_network: false
     allow_run_instructions: false
   # Mediated BuildKit gRPC policy (issue #185) — gates POST /session and

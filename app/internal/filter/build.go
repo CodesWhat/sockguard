@@ -92,6 +92,7 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 	}
 	p.io.runAllowed = p.allowRunInstructions
 	p.io.requireInternalNetworks = p.requireInternalNetworks
+	p.io.allowRemoteContext = p.allowRemoteContext
 
 	if denyReason := denyRegistryConfigHeaderReason(r.Header.Get("X-Registry-Config"), "build"); denyReason != "" {
 		return denyReason, nil
@@ -175,7 +176,7 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 			return "build denied: remote build context is not allowed", nil
 		}
 	}
-	if (p.allowRunInstructions && !p.requireInternalNetworks) || r.Body == nil {
+	if (p.allowRunInstructions && p.allowRemoteContext && !p.requireInternalNetworks) || r.Body == nil {
 		return "", nil
 	}
 
@@ -677,7 +678,7 @@ func (io_ ioDeps) inspectBuildContext(file *os.File, contentType string, files [
 	if !looksLikeDockerfile(raw, contentType) {
 		return uninspectableBuildFilesReason(files), nil
 	}
-	return buildInstructionsDenyReason(raw, "", io_.runAllowed, io_.requireInternalNetworks), nil
+	return buildInstructionsDenyReason(raw, "", io_.runAllowed, io_.requireInternalNetworks, io_.allowRemoteContext), nil
 }
 
 func (io_ ioDeps) inspectGzipBuildContext(file *os.File, files []string) (bool, string, error) {
@@ -872,7 +873,7 @@ func (io_ ioDeps) inspectBuildContextTar(tr *tar.Reader, files []string) (bool, 
 		if len(body) > maxBuildDockerfileBytes {
 			return true, "", fmt.Errorf("%w: %d bytes", errBuildDockerfileTooLarge, maxBuildDockerfileBytes)
 		}
-		if denyReason := buildInstructionsDenyReason(body, name, io_.runAllowed, io_.requireInternalNetworks); denyReason != "" {
+		if denyReason := buildInstructionsDenyReason(body, name, io_.runAllowed, io_.requireInternalNetworks, io_.allowRemoteContext); denyReason != "" {
 			return true, denyReason, nil
 		}
 		found = true
@@ -919,14 +920,23 @@ const (
 // the RUN scan is skipped. A syntax frontend is refused either way when
 // requireInternal is set, since an external frontend builds its own graph
 // inside the daemon and can ignore the network mode the request names, so it
-// can't be held to no network.
-func buildInstructionsDenyReason(body []byte, name string, runAllowed, requireInternal bool) string {
+// can't be held to no network. An ADD source the daemon would fetch is refused
+// when requireInternal is set or remoteAllowed (allow_remote_context) is off,
+// since that fetch is the daemon reaching a host the caller named.
+func buildInstructionsDenyReason(body []byte, name string, runAllowed, requireInternal, remoteAllowed bool) string {
 	if requireInternal {
 		if frontend := dockerfileSyntaxFrontend(body); frontend != "" {
 			return fmt.Sprintf("build denied: BuildKit syntax frontend %q can't be held to no network while require_internal_networks is set", echoRefusedKey(frontend))
 		}
 		if refusal := dockerfileinspect.AddSourceRefusal(body); refusal.Kind != dockerfileinspect.AddRefusalNone {
 			return refusal.Message()
+		}
+		if runAllowed {
+			return ""
+		}
+	} else if !remoteAllowed {
+		if refusal := dockerfileinspect.AddSourceRefusal(body); refusal.Kind != dockerfileinspect.AddRefusalNone {
+			return refusal.RemoteContextMessage()
 		}
 		if runAllowed {
 			return ""

@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 ||||||| parent of ca009b83 (fix(buildkitproxy): treat scheme-less git context refs as remote)
+||||||| parent of fe1dd20d (fix(filter): refuse build ADD sources when remote contexts are disallowed)
+- With `request_body.build.allow_remote_context` off (the default), a build now refuses a Dockerfile whose `ADD` source is a URL or git remote, or can't be shown to be a local path, for both classic `POST /build` and BuildKit sessions. Before, `ADD http://...` made the daemon fetch from any host, including loopback and link-local addresses, even though remote contexts were disallowed. Builds that rely on `ADD <url>` need `allow_remote_context: true`. `FROM` and `COPY --from` image pulls are still not held to `image_pull` registries, and a `# syntax=` frontend with `allow_run_instructions` on is not inspected unless `require_internal_networks` is set.
 - BuildKit solve requests now treat a scheme-less git context such as `host/path.git` as a remote context. BuildKit v0.13.x (Docker Engine 26.x) retries such a value as an https git remote, so it could get past `allow_remote_context` and `allow_run_instructions`. Explicit `./` and `../` paths still count as local.
 - A classic `POST /build` now has its `networkmode` held to `container_create.allowed_networks` and `container_create.restrict_namespace_sharing`. Before, a build's `RUN` steps could join another container's network namespace or a network outside the allowlist, which the same request on `POST /containers/create` would have been refused. Podman's `/libpod/build` route is not covered yet.
 

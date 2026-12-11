@@ -556,6 +556,22 @@ func (r AddRefusal) Message() string {
 	return ""
 }
 
+// RemoteContextMessage is Message for a refusal made because the profile
+// doesn't allow remote build contexts (allow_remote_context off), where ADD
+// <url> is the daemon fetching from a host the caller named.
+func (r AddRefusal) RemoteContextMessage() string {
+	source := echoAddSource(r.Source)
+	switch r.Kind {
+	case AddRefusalRemote:
+		return "build denied: ADD " + source + " fetches from the network, which allow_remote_context doesn't allow"
+	case AddRefusalNotLocal:
+		return "build denied: ADD source " + source + " can't be shown to be local while allow_remote_context is off"
+	case AddRefusalUnreadable:
+		return "build denied: the Dockerfile has a heredoc sockguard can't read, so its ADD sources can't be checked while allow_remote_context is off"
+	}
+	return ""
+}
+
 const addSourceEchoLimit = 64
 
 func echoAddSource(source string) string {
