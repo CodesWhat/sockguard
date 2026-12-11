@@ -1,8 +1,10 @@
 package metrics
 
 import (
+	"regexp"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // routeLabelSet is every label RouteCategory is allowed to emit. It is built
@@ -32,6 +34,11 @@ func routeLabelSet() map[string]struct{} {
 	}
 	return set
 }
+
+// oracleVersionSegment spells out the API version prefix form independently of
+// isDockerVersionSegment: "v" and a digit, then digits, letters, '.' and '-'
+// (Docker's "v1.45" and Podman's "v5.8.1-dev").
+var oracleVersionSegment = regexp.MustCompile(`^v[0-9][0-9A-Za-z.-]*$`)
 
 func firstRouteSegment(path string) string {
 	trimmed := strings.TrimLeft(path, "/")
@@ -67,7 +74,7 @@ func FuzzRouteCategory(f *testing.F) {
 		// last segment must not decide whether that segment looks like a
 		// version once a prefix is in front of it.
 		if strings.HasPrefix(path, "/") && strings.TrimSpace(path) == path &&
-			!isDockerVersionSegment(firstRouteSegment(path)) {
+			!oracleVersionSegment.MatchString(firstRouteSegment(path)) {
 			if prefixed := RouteCategory("/v1.45" + path); prefixed != got {
 				t.Fatalf("version prefix changed the label: RouteCategory(%q) = %q, with /v1.45 = %q", path, got, prefixed)
 			}
@@ -117,8 +124,9 @@ func unescapePrometheusLabel(t *testing.T, quoted string) (string, bool) {
 }
 
 // FuzzLabelValueRoundTrip checks labelValue against an independent parser for
-// the exposition format: the quoted value must survive a scrape-side decode
-// byte for byte and must never contain a raw newline or an unescaped quote.
+// the exposition format. The output must be valid UTF-8 and never contain a raw
+// newline or an unescaped quote, and decoding it must give back the input with
+// any invalid UTF-8 replaced by U+FFFD.
 func FuzzLabelValueRoundTrip(f *testing.F) {
 	for _, seed := range []string{
 		"", "default", `a"b`, "a\nb", `a\b`, `\"`, `\\n`, "line1\nline2\\\"", "profile-ci",
@@ -128,12 +136,15 @@ func FuzzLabelValueRoundTrip(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, value string) {
 		quoted := labelValue(value)
+		if !utf8.ValidString(quoted) {
+			t.Fatalf("labelValue(%q) = %q is not valid UTF-8", value, quoted)
+		}
 		got, ok := unescapePrometheusLabel(t, quoted)
 		if !ok {
 			t.Fatalf("labelValue(%q) = %q is not a well-formed quoted label value", value, quoted)
 		}
-		if got != value {
-			t.Fatalf("labelValue(%q) = %q decodes to %q", value, quoted, got)
+		if want := strings.ToValidUTF8(value, "\uFFFD"); got != want {
+			t.Fatalf("labelValue(%q) = %q decodes to %q, want %q", value, quoted, got, want)
 		}
 	})
 }
