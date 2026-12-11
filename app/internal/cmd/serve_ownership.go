@@ -17,6 +17,7 @@ type ownerScopeKey struct {
 	owner              string
 	allowUnownedImages bool
 	allowCrossOwnerNS  bool
+	implicitVolumes    string
 	allOwners          bool
 }
 
@@ -25,6 +26,7 @@ func ownerScopeKeyOf(eff config.EffectiveOwnership) ownerScopeKey {
 		owner:              eff.Owner,
 		allowUnownedImages: eff.AllowUnownedImages,
 		allowCrossOwnerNS:  eff.AllowCrossOwnerNamespaceSharing,
+		implicitVolumes:    eff.ImplicitVolumes,
 		allOwners:          eff.AllOwners,
 	}
 }
@@ -78,6 +80,7 @@ func (k ownerScopeKey) options(cfg *config.Config, capabilities upstreamflavor.C
 		LabelKey:                        cfg.Ownership.LabelKey,
 		AllowUnownedImages:              k.allowUnownedImages,
 		AllowCrossOwnerNamespaceSharing: k.allowCrossOwnerNS,
+		ImplicitVolumes:                 k.implicitVolumes,
 		AllOwners:                       k.allOwners,
 		UpstreamFlavor:                  capabilities.Flavor,
 		UpstreamProbedDocker:            capabilities.ProbedDocker,

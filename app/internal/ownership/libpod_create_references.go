@@ -37,6 +37,9 @@ type libpodCreateReferences struct {
 	denyReason     string
 	resources      []embeddedOwnershipReference
 	imageVolumeIDs map[string]bool
+	// implicitVolumes are the named volumes `volumes` lists, for
+	// Options.ImplicitVolumes. See implicit_volumes.go.
+	implicitVolumes *implicitVolumeCandidates
 }
 
 // count is how much of libpodCreateMaxReferences the create has used. A nil
@@ -399,6 +402,12 @@ func (r *libpodCreateReferenceReader) namedVolumes(decoded map[string]any, field
 		}
 		if name != "" && !r.add(dockerresource.KindVolume, name, field) {
 			return
+		}
+		if anonymous, _ := libpodCreateField(volume, "IsAnonymous"); name != "" && anonymous != true {
+			if r.refs.implicitVolumes == nil {
+				r.refs.implicitVolumes = &implicitVolumeCandidates{}
+			}
+			r.refs.implicitVolumes.add(name, nil, "")
 		}
 	}
 }

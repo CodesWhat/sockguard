@@ -156,6 +156,10 @@ type ownershipRequestReferences struct {
 	// lockNames are the names the request creates or takes over, for the
 	// keyed create locks. See keyed_lock.go.
 	lockNames []lockName
+	// implicitVolumes are the named volumes a Docker-compatible container
+	// create references, for Options.ImplicitVolumes. A libpod create keeps
+	// its own on libpodCreate. See implicit_volumes.go.
+	implicitVolumes *implicitVolumeCandidates
 }
 
 // Options configures per-proxy resource ownership labeling and enforcement.
@@ -226,6 +230,15 @@ type Options struct {
 	// has to share the same set, or two owners would hold different locks for
 	// one name.
 	Locks *KeyedLocks
+	// ImplicitVolumes is ImplicitVolumesCreate to have the proxy create a
+	// named volume a container create references and nothing holds yet,
+	// stamped with Owner, before the create is forwarded. Any other value
+	// refuses such a create with a 404. See implicit_volumes.go.
+	ImplicitVolumes string
+	// createVolume makes one volume with labels and returns the labels the
+	// upstream stored. Set from the upstream inspector; nil, as in a test
+	// that stubs only the inspects, keeps the default refusal.
+	createVolume func(ctx context.Context, libpod bool, name string, labels map[string]string) (map[string]string, error)
 }
 
 type upstreamInspector struct {
@@ -250,6 +263,9 @@ func MiddlewareWithRoundTripper(rt http.RoundTripper, logger *slog.Logger, opts 
 func middlewareWithClient(client *http.Client, logger *slog.Logger, opts Options) func(http.Handler) http.Handler {
 	inspector := upstreamInspector{
 		client: client,
+	}
+	if opts.createVolume == nil {
+		opts.createVolume = inspector.createVolume
 	}
 	// Ownership decisions must observe current daemon state. Docker names and
 	// image tags are mutable, so memoizing even a positive label result can
@@ -442,6 +458,9 @@ func middlewareWithPullCheck(
 				denyOwnershipMutation(w, r, err)
 				return
 			}
+			// Volumes a create may have made implicitly are names it creates,
+			// so they are locked with the rest.
+			refs.lockImplicitVolumes(opts)
 
 			// The SCP route view is filter.NormalizePodmanRoutePath, not
 			// filter.NormalizePath. Podman's router matches on the escaped
@@ -474,7 +493,12 @@ func middlewareWithPullCheck(
 			if r.Method == http.MethodPost && strings.HasPrefix(normPath, libpodPrefix+"images/scp") {
 				routePath = filter.NormalizePodmanRoutePath(r.URL.EscapedPath())
 			}
-			verdict, reason, err := allowOwnershipRequestWithRoutePath(r.Context(), r.Method, normPath, routePath, opts, inspectResource, inspectExec, refs)
+			implicitPlan, err := planImplicitVolumes(r.Context(), inspectResource, refs, opts)
+			var verdict ownershipVerdict
+			var reason string
+			if err == nil {
+				verdict, reason, err = allowOwnershipRequestWithRoutePath(r.Context(), r.Method, normPath, routePath, opts, inspectResource, inspectExec, refs)
+			}
 			if err != nil {
 				logger.ErrorContext(r.Context(), "owner policy lookup failed", "error", logging.SafeString(err.Error()), "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 				logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyLookupFailed, "owner policy lookup failed", nil)
@@ -482,6 +506,11 @@ func middlewareWithPullCheck(
 				return
 			}
 			if !verdict.denied() {
+				// Create the volumes the plan set aside only now that nothing
+				// else refused the request, still under the name locks.
+				if !createImplicitVolumes(logger, w, r, implicitPlan, opts) {
+					return
+				}
 				// Bind what was authorized to the resource that was inspected,
 				// so a name the daemon resolves again can't land on another
 				// owner's replacement. Image export references are not pinned:
@@ -1167,6 +1196,7 @@ func mutateContainerCreateOwnershipBody(r *http.Request, labelKey, owner string,
 		}
 		labels[labelKey] = owner
 		refs.namespaceContainers = containerCreateNamespaceRefs(decoded)
+		refs.implicitVolumes = collectCompatImplicitVolumes(decoded)
 		var overflow bool
 		var hasImageMount bool
 		refs.embeddedResources, overflow, hasImageMount = collectContainerCreateEmbeddedReferencesWithImageMounts(decoded)
