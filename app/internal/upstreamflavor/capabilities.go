@@ -30,6 +30,11 @@ type Capabilities struct {
 	// the evidence a gate that loosens for Docker needs. For a set of
 	// endpoints it is true only when every one probed as Docker.
 	ProbedDocker bool
+	// MixedEngines is set when upstream.flavor forces Podman but at least one
+	// endpoint was not positively identified as Podman by a successful probe,
+	// so a Docker daemon may serve requests. Auto detection refuses a set that
+	// disagrees, so this only arises from an explicit override.
+	MixedEngines bool
 }
 
 // Probe reads identity from /version and the Libpod product in Server headers.
