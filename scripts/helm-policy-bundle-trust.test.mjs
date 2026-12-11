@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
 
@@ -152,9 +152,12 @@ describe("Helm policy bundle trust reference", () => {
     const candidateConfigMap = documentOfKind(rendered, "ConfigMap");
 
     assert.doesNotMatch(daemonSet, /SOCKGUARD_LISTEN_/u);
-    assert.match(candidateConfigMap, /listen:\s+address: ":2375"/u);
-    assert.match(candidateConfigMap, /insecure_allow_plain_tcp: true/u);
-    assert.match(candidateConfigMap, /insecure_allow_unauthenticated_clients: true/u);
+    const mountedConfig = JSON.parse(
+      candidateConfigMap.match(/^ {2}sockguard\.yaml: (".*")$/mu)[1],
+    );
+    assert.match(mountedConfig, /listen:\s+address: ":2375"/u);
+    assert.match(mountedConfig, /insecure_allow_plain_tcp: true/u);
+    assert.match(mountedConfig, /insecure_allow_unauthenticated_clients: true/u);
   });
 
   it("mounts externally managed ConfigMaps as alternative trust and signature sources", () => {
@@ -348,4 +351,27 @@ describe("Helm policy bundle trust reference", () => {
     const malformed = renderFailure(["--set-string", "policyBundleTrust.configMapRef=not-a-map"]);
     assert.match(malformed, /configMapRef must be a map with name and key/u);
   });
+});
+
+describe("Helm config ConfigMap byte fidelity", () => {
+  const cases = [
+    ["no trailing newline", "a: 1"],
+    ["one trailing newline", "a: 1\n"],
+    ["multiple trailing newlines", "a: 1\n\n\n"],
+    ["CRLF line endings", "a: 1\r\nb: 2\r\n"],
+  ];
+
+  for (const [name, config] of cases) {
+    it(`mounts config byte-for-byte with ${name}`, () => {
+      const dir = resolve(repoRoot, ".claude/scratch");
+      mkdirSync(dir, { recursive: true });
+      const file = resolve(dir, `config-${name.replace(/\W+/gu, "-")}.yaml`);
+      writeFileSync(file, config);
+      const rendered = renderChart(["--set-file", `config=${file}`]);
+      const configMap = documentOfKind(rendered, "ConfigMap");
+      const match = configMap.match(/^ {2}sockguard\.yaml: (".*")$/mu);
+      assert.ok(match, "config must render as a double-quoted scalar");
+      assert.equal(JSON.parse(match[1]), config);
+    });
+  }
 });

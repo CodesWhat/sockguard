@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Refuse service create and update requests sent to an API version too old to carry a required hardening field. Docker drops `ContainerSpec.CapabilityDrop` before API 1.41 and `Privileges.NoNewPrivileges` before API 1.44, so a request that passed `require_drop_all_capabilities` or `require_no_new_privileges` could still deploy without the restriction. A versioned path below the floor, or one whose version can't be read, is now a `403`. Unversioned paths are unaffected.
 - Refuse a Swarm service rollback while `service.image_trust` is in `enforce` mode. A manual rollback or an update with `FailureAction: rollback` restores a stored spec whose image was never verified under the current policy, and the proxy can't pin or check it, so it used to restore an unsigned image. The request is now a `403`. `warn` mode is unchanged.
 
+||||||| parent of 86379f57 (fix(chart): mount the config value byte for byte)
+### Fixed
+
+- The Helm chart now mounts the `config` value into the ConfigMap byte for byte. The old block scalar added a trailing newline, so a signed policy file without a final newline (passed with `--set-file config=...`) failed signature verification at startup.
+
 ## [3.5.1-rc.3] - 2026-12-10
 
 ### Security
