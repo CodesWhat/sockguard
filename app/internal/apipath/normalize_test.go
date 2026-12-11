@@ -469,3 +469,30 @@ func TestPinIdentifier(t *testing.T) {
 		})
 	}
 }
+
+func TestVersionPrefixMajorMinor(t *testing.T) {
+	tests := []struct {
+		path                string
+		major, minor        int
+		wantPresent, wantOK bool
+	}{
+		{"/v1.44/services/create", 1, 44, true, true},
+		{"/v1.40/../v1.53/services/create", 1, 53, true, true},
+		{"/v1/services/create", 1, 0, true, true},
+		{"/services/create", 0, 0, false, true},
+		{"/v1.4x/services/create", 0, 0, true, false},
+		{"/v1.44.0/services/create", 1, 44, true, true},
+		{"/v1.44.1/services/create", 1, 44, true, true},
+		{"/v1.44.x/services/create", 0, 0, true, false},
+		{"/v1.44./services/create", 0, 0, true, false},
+		{"/v1.44.1.2/services/create", 0, 0, true, false},
+		{"/v1../services/create", 0, 0, true, false},
+	}
+	for _, tt := range tests {
+		major, minor, present, ok := VersionPrefixMajorMinor(tt.path)
+		if major != tt.major || minor != tt.minor || present != tt.wantPresent || ok != tt.wantOK {
+			t.Errorf("VersionPrefixMajorMinor(%q) = %d,%d,%v,%v want %d,%d,%v,%v",
+				tt.path, major, minor, present, ok, tt.major, tt.minor, tt.wantPresent, tt.wantOK)
+		}
+	}
+}

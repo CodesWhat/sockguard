@@ -1649,3 +1649,44 @@ func TestResolveAmbiguousAddr(t *testing.T) {
 		})
 	}
 }
+
+func TestLabelACLDeniesUnresolvedIPv6LinkLocalPeer(t *testing.T) {
+	tests := []struct {
+		name       string
+		remoteAddr string
+		mode       string
+		wantStatus int
+		wantNext   int
+	}{
+		{"zoned link-local enforce", "[fe80::42:acff:fe12:5%eth0]:45678", "enforce", http.StatusForbidden, 0},
+		{"unzoned link-local enforce", "[fe80::42:acff:fe12:5]:45678", "enforce", http.StatusForbidden, 0},
+		{"zoned link-local warn", "[fe80::42:acff:fe12:5%eth0]:45678", "warn", http.StatusOK, 1},
+		{"bridge gateway still falls through", "172.18.0.1:45678", "enforce", http.StatusOK, 1},
+		{"unresolved global v6 still falls through", "[2001:db8::5]:45678", "enforce", http.StatusOK, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nextCalls := 0
+			handler := middlewareWithImageInspector(testLogger(), Options{
+				ContainerLabels: ContainerLabelOptions{Enabled: true, LabelPrefix: testPrefix},
+			}, fakeResolver{found: false}.resolveClient, nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				nextCalls++
+				w.WriteHeader(http.StatusOK)
+			}))
+			req := httptest.NewRequest(http.MethodPost, "/containers/create", nil)
+			req.RemoteAddr = tt.remoteAddr
+			meta := &logging.RequestMeta{RolloutMode: tt.mode}
+			req = req.WithContext(logging.WithMeta(req.Context(), meta))
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tt.wantStatus || nextCalls != tt.wantNext {
+				t.Fatalf("status=%d next=%d, want %d/%d", rec.Code, nextCalls, tt.wantStatus, tt.wantNext)
+			}
+			if strings.Contains(tt.name, "link-local") {
+				if meta.ReasonCode != reasonCodeClientLabelACLLinkLocalUnresolved {
+					t.Fatalf("reason = %q, want %s", meta.ReasonCode, reasonCodeClientLabelACLLinkLocalUnresolved)
+				}
+			}
+		})
+	}
+}

@@ -1233,3 +1233,59 @@ func TestServiceTmpfsVolumePrivilegeBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestServiceInspectDeniesAPIVersionsThatDropHardeningFields(t *testing.T) {
+	const body = `{"TaskTemplate":{"ContainerSpec":{"Image":"nginx:latest",` +
+		`"CapabilityDrop":["ALL"],"Privileges":{"NoNewPrivileges":true}}}}`
+	capDrop := ServiceOptions{AllowOfficial: true, RequireDropAllCapabilities: true}
+	noNew := ServiceOptions{AllowOfficial: true, RequireNoNewPrivileges: true}
+	both := ServiceOptions{AllowOfficial: true, RequireDropAllCapabilities: true, RequireNoNewPrivileges: true}
+
+	tests := []struct {
+		name       string
+		opts       ServiceOptions
+		path       string
+		wantDenied bool
+		wantSubstr string
+	}{
+		{"cap drop create v1.40 denied", capDrop, "/v1.40/services/create", true, "CapabilityDrop"},
+		{"cap drop create v1.41 allowed", capDrop, "/v1.41/services/create", false, ""},
+		{"cap drop update v1.40 denied", capDrop, "/v1.40/services/web/update?version=3", true, "CapabilityDrop"},
+		{"cap drop update v1.41 allowed", capDrop, "/v1.41/services/web/update?version=3", false, ""},
+		{"no-new-privileges create v1.43 denied", noNew, "/v1.43/services/create", true, "NoNewPrivileges"},
+		{"no-new-privileges create v1.44 allowed", noNew, "/v1.44/services/create", false, ""},
+		{"no-new-privileges update v1.43 denied", noNew, "/v1.43/services/web/update?version=3", true, "NoNewPrivileges"},
+		{"no-new-privileges update v1.44 allowed", noNew, "/v1.44/services/web/update?version=3", false, ""},
+		{"cap drop alone allows v1.43 for no-new-privileges", capDrop, "/v1.43/services/create", false, ""},
+		{"both rails v1.40 denied", both, "/v1.40/services/create", true, "CapabilityDrop"},
+		{"both rails v1.43 denied", both, "/v1.43/services/create", true, "NoNewPrivileges"},
+		{"both rails v1.44 allowed", both, "/v1.44/services/create", false, ""},
+		{"both rails v1.53 allowed", both, "/v1.53/services/create", false, ""},
+		{"both rails unversioned allowed", both, "/services/create", false, ""},
+		{"major 2 allowed", both, "/v2.0/services/create", false, ""},
+		{"major 1 only denied", both, "/v1/services/create", true, "CapabilityDrop"},
+		{"unparseable version denied", both, "/v1.4x/services/create", true, "could not be read"},
+		{"three part version read as major.minor allowed", both, "/v1.44.0/services/create", false, ""},
+		{"three part old version denied by its major.minor", both, "/v1.43.0/services/create", true, "NoNewPrivileges"},
+		{"three part non-numeric patch denied", both, "/v1.44.x/services/create", true, "could not be read"},
+		{"old version allowed with no rails", ServiceOptions{AllowOfficial: true}, "/v1.24/services/create", false, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tt.path, strings.NewReader(body))
+			reason, err := newServicePolicy(tt.opts).inspect(nil, req, NormalizePath(req.URL.Path))
+			if err != nil {
+				t.Fatalf("inspect() error = %v", err)
+			}
+			if tt.wantDenied {
+				if !strings.Contains(reason, tt.wantSubstr) {
+					t.Fatalf("reason = %q, want substring %q", reason, tt.wantSubstr)
+				}
+				return
+			}
+			if reason != "" {
+				t.Fatalf("reason = %q, want allow", reason)
+			}
+		})
+	}
+}
