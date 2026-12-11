@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -11,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/admin"
 	"github.com/codeswhat/sockguard/v3/app/internal/approvals"
@@ -476,5 +479,69 @@ func TestVerifyApprovalAdminSocket(t *testing.T) {
 	}
 	if err := verifyApprovalAdminSocket(sock, nil, os.ErrNotExist, 0o600, nil, nil); err == nil {
 		t.Fatal("an unverifiable socket was accepted")
+	}
+}
+
+// A socket that comes up in a group other than the configured one is refused
+// and removed, so an operator socket never serves for the wrong group.
+func TestApprovalAdminSocketRefusesGroupMismatch(t *testing.T) {
+	// A unix socket path is capped near 104 bytes, and the default temp root
+	// plus this test's name overruns it.
+	t.Setenv("TMPDIR", "/tmp")
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "a.sock")
+	// BSD-derived systems give a new file its directory's group, so the group
+	// the socket comes up in is read off the directory.
+	dirInfo, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirStat, ok := dirInfo.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Skip("no Stat_t on this platform")
+	}
+	boundGID := int(dirStat.Gid)
+	wrongGID := boundGID + 1
+	cfg := approvalAdminSocketConfig(socket)
+	cfg.Admin.Listen.SocketMode = config.GroupReadableListenSocketMode
+	cfg.Admin.Listen.SocketGID = &wrongGID
+
+	deps := newServeTestDeps()
+	// The chown is a no-op, so the socket keeps this process's group.
+	deps.chown = func(string, int, int) error { return nil }
+
+	ln, err := deps.createAdminListenerImpl(cfg)
+	if err == nil {
+		_ = ln.Close()
+		t.Fatal("a socket in the wrong group was served")
+	}
+	if ln != nil {
+		t.Fatalf("listener = %v, want nil on refusal", ln)
+	}
+	want := fmt.Sprintf("admin.listen.socket %q is owned by gid %d after bind, want %d", socket, boundGID, wrongGID)
+	if err.Error() != want {
+		t.Fatalf("err = %q, want %q", err.Error(), want)
+	}
+	if _, statErr := os.Lstat(socket); !os.IsNotExist(statErr) {
+		t.Fatalf("refused socket still on disk: %v", statErr)
+	}
+}
+
+// fakeSocketInfo is a socket whose owner cannot be read, as on a platform
+// without a Stat_t.
+type fakeSocketInfo struct{}
+
+func (fakeSocketInfo) Name() string       { return "a.sock" }
+func (fakeSocketInfo) Size() int64        { return 0 }
+func (fakeSocketInfo) Mode() os.FileMode  { return os.ModeSocket | 0o600 }
+func (fakeSocketInfo) ModTime() time.Time { return time.Time{} }
+func (fakeSocketInfo) IsDir() bool        { return false }
+func (fakeSocketInfo) Sys() any           { return nil }
+
+func TestVerifyApprovalAdminSocketRefusesUnreadableOwner(t *testing.T) {
+	err := verifyApprovalAdminSocket("/run/a.sock", fakeSocketInfo{}, nil, 0o600, nil, nil)
+	want := `admin.listen.socket "/run/a.sock": cannot read its owner after bind`
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
 	}
 }
