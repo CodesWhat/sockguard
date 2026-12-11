@@ -2418,16 +2418,16 @@ func TestImagePatternHidesImageInspect(t *testing.T) {
 	}
 }
 
-// ---- inspectResourceMeta via httptest mock ----
+// ---- inspectResourceDetails meta via httptest mock ----
 
 func TestInspectResourceMetaContainerNotFound(t *testing.T) {
 	t.Parallel()
 	ins := newMockInspector(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
-	meta, found, err := ins.inspectResourceMeta(context.Background(), dockerresource.KindContainer, "missing")
-	if err != nil || found || meta != nil {
-		t.Fatalf("err=%v found=%v meta=%v, want nil/false/nil", err, found, meta)
+	details, found, err := ins.inspectResourceDetails(context.Background(), dockerresource.KindContainer, "missing")
+	if err != nil || found || details != nil {
+		t.Fatalf("err=%v found=%v details=%v, want nil/false/nil", err, found, details)
 	}
 }
 
@@ -2436,7 +2436,7 @@ func TestInspectResourceMetaContainerNon200(t *testing.T) {
 	ins := newMockInspector(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
-	_, _, err := ins.inspectResourceMeta(context.Background(), dockerresource.KindContainer, "abc")
+	_, _, err := ins.inspectResourceDetails(context.Background(), dockerresource.KindContainer, "abc")
 	if err == nil || !strings.Contains(err.Error(), "returned status") {
 		t.Fatalf("err = %v, want 'returned status'", err)
 	}
@@ -2448,10 +2448,11 @@ func TestInspectResourceMetaContainerDecodes(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"Name":"/traefik","Image":"traefik:latest"}`)
 	}))
-	meta, found, err := ins.inspectResourceMeta(context.Background(), dockerresource.KindContainer, "abc")
+	details, found, err := ins.inspectResourceDetails(context.Background(), dockerresource.KindContainer, "abc")
 	if err != nil || !found {
 		t.Fatalf("err=%v found=%v", err, found)
 	}
+	meta := details.meta
 	if len(meta.names) == 0 || meta.names[0] != "/traefik" {
 		t.Fatalf("names = %v, want [/traefik]", meta.names)
 	}
@@ -2466,10 +2467,11 @@ func TestInspectResourceMetaImageDecodes(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"RepoTags":["traefik:latest","traefik:v2"]}`)
 	}))
-	meta, found, err := ins.inspectResourceMeta(context.Background(), dockerresource.KindImage, "sha256:abc")
+	details, found, err := ins.inspectResourceDetails(context.Background(), dockerresource.KindImage, "sha256:abc")
 	if err != nil || !found {
 		t.Fatalf("err=%v found=%v", err, found)
 	}
+	meta := details.meta
 	if len(meta.repoTags) != 2 {
 		t.Fatalf("repoTags = %v, want [traefik:latest traefik:v2]", meta.repoTags)
 	}
@@ -2478,50 +2480,52 @@ func TestInspectResourceMetaImageDecodes(t *testing.T) {
 func TestInspectResourceMetaUnsupportedKind(t *testing.T) {
 	t.Parallel()
 	ins := upstreamInspector{client: &http.Client{}}
-	_, _, err := ins.inspectResourceMeta(context.Background(), dockerresource.KindNetwork, "net-1")
+	_, _, err := ins.inspectResourceDetails(context.Background(), dockerresource.KindNetwork, "net-1")
 	if err == nil || !strings.Contains(err.Error(), "unsupported resource kind") {
 		t.Fatalf("err = %v, want unsupported resource kind", err)
 	}
 }
 
-// ---- decodeResourceMeta ----
+// ---- decodeResourceDetails meta ----
 
-func TestDecodeResourceMetaContainerUsesNamesWhenPresent(t *testing.T) {
+func TestDecodeResourceDetailsMetaContainerUsesNamesWhenPresent(t *testing.T) {
 	t.Parallel()
 	body := strings.NewReader(`{"Name":"/single","Names":["/multi"],"Image":"img:tag"}`)
-	meta, err := decodeResourceMeta(body, dockerresource.KindContainer)
+	details, err := decodeResourceDetails(body, dockerresource.KindContainer)
 	if err != nil {
 		t.Fatalf("err = %v", err)
 	}
+	meta := details.meta
 	// Names takes priority over Name when present.
 	if len(meta.names) != 1 || meta.names[0] != "/multi" {
 		t.Fatalf("names = %v, want [/multi]", meta.names)
 	}
 }
 
-func TestDecodeResourceMetaContainerFallsBackToName(t *testing.T) {
+func TestDecodeResourceDetailsMetaContainerFallsBackToName(t *testing.T) {
 	t.Parallel()
 	body := strings.NewReader(`{"Name":"/solo","Names":[],"Image":"img:tag"}`)
-	meta, err := decodeResourceMeta(body, dockerresource.KindContainer)
+	details, err := decodeResourceDetails(body, dockerresource.KindContainer)
 	if err != nil {
 		t.Fatalf("err = %v", err)
 	}
+	meta := details.meta
 	if len(meta.names) != 1 || meta.names[0] != "/solo" {
 		t.Fatalf("names = %v, want [/solo]", meta.names)
 	}
 }
 
-func TestDecodeResourceMetaUnsupportedKind(t *testing.T) {
+func TestDecodeResourceDetailsMetaUnsupportedKind(t *testing.T) {
 	t.Parallel()
-	_, err := decodeResourceMeta(strings.NewReader(`{}`), dockerresource.KindNetwork)
+	_, err := decodeResourceDetails(strings.NewReader(`{}`), dockerresource.KindNetwork)
 	if err == nil || !strings.Contains(err.Error(), "unsupported resource kind") {
 		t.Fatalf("err = %v, want unsupported resource kind", err)
 	}
 }
 
-func TestDecodeResourceMetaDecodeError(t *testing.T) {
+func TestDecodeResourceDetailsMetaDecodeError(t *testing.T) {
 	t.Parallel()
-	_, err := decodeResourceMeta(strings.NewReader(`not-json`), dockerresource.KindContainer)
+	_, err := decodeResourceDetails(strings.NewReader(`not-json`), dockerresource.KindContainer)
 	if err == nil {
 		t.Fatal("expected decode error for invalid JSON body")
 	}
