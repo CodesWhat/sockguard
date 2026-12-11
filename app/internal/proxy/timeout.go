@@ -212,6 +212,10 @@ func longLivedClassification(w http.ResponseWriter, r *http.Request, podmanUpstr
 			return podmanBoolValue(r, "stream")
 		case podmanUpstream && matchContainerAction(path, "top"):
 			return podmanCompatBoolValue(r, "stream")
+		case nativeLibpod && matchContainerAction(path, "logs"):
+			// Podman's libpod logs handler decodes follow with gorilla/schema:
+			// case-insensitive keys, last repeated value wins.
+			return podmanBoolValue(r, "follow")
 		case matchContainerAction(path, "logs"):
 			return dockerBoolValue(r, "follow")
 		case matchResourceAction(path, "services", "logs"):
@@ -226,6 +230,8 @@ func longLivedClassification(w http.ResponseWriter, r *http.Request, podmanUpstr
 			// Podman's collection stats (GET /libpod/containers/stats) streams
 			// by default, like the per-container route below, but it decodes
 			// the query with gorilla/schema rather than the Docker bool rules.
+			return podmanBoolValueOrDefault(r, "stream", true)
+		case nativeLibpod && matchContainerAction(path, "stats"):
 			return podmanBoolValueOrDefault(r, "stream", true)
 		case matchContainerAction(path, "stats"):
 			// Stats streams by default; only an explicitly false stream makes it
