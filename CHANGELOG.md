@@ -40,6 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Hot reload now notices config updates delivered through a Kubernetes ConfigMap or Secret volume. The kubelet swaps a `..data` symlink instead of touching the config file, so the file watcher never fired and the old policy stayed live with nothing logged. The watcher now reloads when the config path starts resolving to a different file.
 
+||||||| parent of 57ed9ee4 (fix(filter): hold build networkmode to allowed_networks and namespace sharing)
+### Security
+
+- A classic `POST /build` now has its `networkmode` held to `container_create.allowed_networks` and `container_create.restrict_namespace_sharing`. Before, a build's `RUN` steps could join another container's network namespace or a network outside the allowlist, which the same request on `POST /containers/create` would have been refused. Podman's `/libpod/build` route is not covered yet.
+
 ## [3.5.1-rc.3] - 2026-12-10
 
 ### Security

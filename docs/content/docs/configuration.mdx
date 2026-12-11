@@ -112,7 +112,7 @@ request_body:
     allowed_bind_propagation: []          # opt-in: when set, every bind's propagation (named, or the daemon's default when it names none) must be listed; e.g. [private, rprivate, slave, rslave]
     deny_published_ports: false           # opt-in: refuse HostConfig.PortBindings with a binding, and HostConfig.PublishAllPorts (default off)
     allowed_port_host_ips: []             # opt-in: when set, every published port's HostIp must be listed; an empty HostIp counts as 0.0.0.0
-    allowed_networks: []                  # opt-in: when set, every network joined (NetworkMode, EndpointsConfig keys, POST /networks/*/connect) must resolve to a listed name
+    allowed_networks: []                  # opt-in: when set, every network joined (NetworkMode, EndpointsConfig keys, POST /networks/*/connect, and the networkmode of a classic POST /build) must resolve to a listed name
     require_internal_networks: false      # opt-in: every network joined (NetworkMode, EndpointsConfig keys, POST /networks/*/connect, POST /build networkmode) must be created with internal: true or be none; for sandboxing agents, and refuses the routes it doesn't cover (default off)
     require_no_new_privileges: false      # require HostConfig.SecurityOpt to include "no-new-privileges:true"
     require_non_root_user: false          # require Config.User to be a non-zero UID / non-root name
@@ -136,7 +136,7 @@ request_body:
     allow_host_userns: false              # deny HostConfig.UsernsMode=host and ns:<path> (default)
     allow_host_cgroupns: false            # deny HostConfig.CgroupnsMode=host and ns:<path> (default)
     allow_host_cgroupns_on_cgroup_v1: false # allow CgroupnsMode=host only while every upstream endpoint reports CgroupVersion "1" in GET /info (not ns:<path>)
-    restrict_namespace_sharing: false     # gate container:<ref> NetworkMode/PidMode/IpcMode/UTSMode/UsernsMode/CgroupnsMode joins, and refuse ns:<path> on them (default: pass through unchecked)
+    restrict_namespace_sharing: false     # gate container:<ref> NetworkMode/PidMode/IpcMode/UTSMode/UsernsMode/CgroupnsMode joins, and refuse ns:<path> on them; also holds the networkmode of a classic POST /build (default: pass through unchecked)
     allowed_namespace_sharing_containers: [] # only consulted when restrict_namespace_sharing=true; empty denies every container:<ref>
     deny_namespace_path_mode: false       # deny NetworkMode=ns:<path> even with allow_host_network on
     allow_sysctls: false                  # deny a non-empty HostConfig.Sysctls map (default)
