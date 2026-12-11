@@ -1230,3 +1230,111 @@ func TestSafeOnReloadLogsOnlyOnPanic(t *testing.T) {
 		}
 	})
 }
+
+// TestSymlinkSwapEventsTriggerReload covers the Kubernetes ConfigMap and
+// Secret volume layout: the config path is a symlink through ..data, and an
+// update swaps ..data to a new timestamped directory without ever emitting
+// an event named after the config file.
+func TestSymlinkSwapEventsTriggerReload(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink layout needs unprivileged symlinks")
+	}
+
+	setup := func(t *testing.T) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		ts1 := filepath.Join(dir, "..TS1")
+		if err := os.Mkdir(ts1, 0o700); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(ts1, "sockguard.yaml"), []byte("a"), 0o600); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		if err := os.Symlink("..TS1", filepath.Join(dir, "..data")); err != nil {
+			t.Fatalf("symlink data: %v", err)
+		}
+		cfgPath := filepath.Join(dir, "sockguard.yaml")
+		if err := os.Symlink(filepath.Join("..data", "sockguard.yaml"), cfgPath); err != nil {
+			t.Fatalf("symlink cfg: %v", err)
+		}
+		return dir, cfgPath
+	}
+
+	swap := func(t *testing.T, dir, name string) {
+		t.Helper()
+		next := filepath.Join(dir, name)
+		if err := os.Mkdir(next, 0o700); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(next, "sockguard.yaml"), []byte(name), 0o600); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		tmp := filepath.Join(dir, "..data_tmp")
+		if err := os.Symlink(name, tmp); err != nil {
+			t.Fatalf("symlink tmp: %v", err)
+		}
+		if err := os.Rename(tmp, filepath.Join(dir, "..data")); err != nil {
+			t.Fatalf("rename: %v", err)
+		}
+	}
+
+	start := func(t *testing.T, cfgPath string) (*fakeWatcher, chan struct{}) {
+		t.Helper()
+		fw := newFakeWatcher()
+		fired := make(chan struct{}, 4)
+		r, err := New(Options{
+			Path:         cfgPath,
+			Debounce:     30 * time.Millisecond,
+			Logger:       discardLogger(),
+			NewWatcher:   func() (Watcher, error) { return fw, nil },
+			SignalNotify: func(c chan<- os.Signal, _ ...os.Signal) {},
+			SignalStop:   func(c chan<- os.Signal) {},
+			OnReload:     func() { fired <- struct{}{} },
+		})
+		if err != nil {
+			t.Fatalf("New(): %v", err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); _ = r.Run(ctx) }()
+		t.Cleanup(func() { cancel(); <-done })
+		// Let Run seed its baseline before the swap happens.
+		time.Sleep(50 * time.Millisecond)
+		return fw, fired
+	}
+
+	t.Run("data swap fires once per update", func(t *testing.T) {
+		t.Parallel()
+		dir, cfgPath := setup(t)
+		fw, fired := start(t, cfgPath)
+		for i, name := range []string{"..TS2", "..TS3"} {
+			swap(t, dir, name)
+			fw.emit(fsnotify.Event{Name: filepath.Join(dir, "..data_tmp"), Op: fsnotify.Rename})
+			fw.emit(fsnotify.Event{Name: filepath.Join(dir, "..data"), Op: fsnotify.Create})
+			select {
+			case <-fired:
+			case <-time.After(time.Second):
+				t.Fatalf("OnReload did not fire for swap %d", i+1)
+			}
+		}
+		select {
+		case <-fired:
+			t.Fatal("OnReload fired more than once per swap")
+		case <-time.After(100 * time.Millisecond):
+		}
+	})
+
+	t.Run("unrelated sibling with unchanged target is ignored", func(t *testing.T) {
+		t.Parallel()
+		dir, cfgPath := setup(t)
+		fw, fired := start(t, cfgPath)
+		fw.emit(fsnotify.Event{Name: filepath.Join(dir, "other.yaml"), Op: fsnotify.Create})
+		fw.emit(fsnotify.Event{Name: filepath.Join(dir, "..data"), Op: fsnotify.Chmod})
+		select {
+		case <-fired:
+			t.Fatal("OnReload fired for unrelated sibling event")
+		case <-time.After(100 * time.Millisecond):
+		}
+	})
+}

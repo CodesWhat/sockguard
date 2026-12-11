@@ -188,6 +188,12 @@ func (r *Reloader) loop(ctx context.Context, watcher Watcher, signalCh <-chan os
 	pollChan, pollStop, lastSnapshot := r.setupPoller()
 	defer pollStop()
 
+	// Kubernetes ConfigMap and Secret volumes publish updates by swapping
+	// the ..data symlink, so no event ever carries the config file's own
+	// name. Track where the config path resolves and treat a change in that
+	// target as an update.
+	realPath, _ := filepath.EvalSymlinks(r.opts.Path)
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -196,7 +202,7 @@ func (r *Reloader) loop(ctx context.Context, watcher Watcher, signalCh <-chan os
 			if !ok {
 				return errors.New("reload: watcher events channel closed unexpectedly")
 			}
-			if r.eventTargetsConfig(ev) {
+			if r.eventTargetsConfig(ev) || r.symlinkTargetMoved(ev, &realPath) {
 				deb.arm()
 			}
 		case err, ok := <-watcher.Errors():
@@ -359,6 +365,24 @@ func (r *Reloader) eventTargetsConfig(ev fsnotify.Event) bool {
 		return true
 	}
 	return false
+}
+
+// symlinkTargetMoved reports whether a directory event coincided with the
+// config path resolving to a different file than before. EvalSymlinks errors
+// (the file can be briefly missing mid-swap) leave the baseline untouched.
+func (r *Reloader) symlinkTargetMoved(ev fsnotify.Event, realPath *string) bool {
+	if ev.Name == "" || ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename) == 0 {
+		return false
+	}
+	if filepath.Dir(filepath.Clean(ev.Name)) != filepath.Dir(r.opts.Path) {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(r.opts.Path)
+	if err != nil || resolved == *realPath {
+		return false
+	}
+	*realPath = resolved
+	return true
 }
 
 func (r *Reloader) installSignalHandler(ch chan os.Signal) {

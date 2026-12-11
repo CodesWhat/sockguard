@@ -1605,7 +1605,9 @@ When `reload.enabled: true`:
 - **fsnotify file watch** — Sockguard watches the loaded config file via Linux
   inotify / macOS kqueue. A burst of editor-save events (vim's chmod + write +
   rename + create sequence, for example) is debounced by `reload.debounce`
-  into a single reload.
+  into a single reload. Kubernetes ConfigMap and Secret volume updates, which
+  swap a `..data` symlink instead of touching the config file's own name, are
+  detected too.
 - **SIGHUP** — sending `SIGHUP` triggers a reload. Without `reload.enabled`,
   SIGHUP terminates the process (Go's default); with reload on, SIGHUP never
   terminates. **On Synology / DSM and other btrfs bind-mount backends,
