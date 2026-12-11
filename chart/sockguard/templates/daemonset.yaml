@@ -88,7 +88,7 @@ spec:
               containerPort: 2375
               protocol: TCP
           livenessProbe:
-            {{- if eq (.Values.probes.mode | default "http") "tcp" }}
+            {{- if eq ((.Values.probes | default dict).mode | default "http") "tcp" }}
             tcpSocket:
               port: proxy
             {{- else }}
@@ -99,7 +99,7 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 15
           readinessProbe:
-            {{- if eq (.Values.probes.mode | default "http") "tcp" }}
+            {{- if eq ((.Values.probes | default dict).mode | default "http") "tcp" }}
             tcpSocket:
               port: proxy
             {{- else }}

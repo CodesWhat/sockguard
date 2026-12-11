@@ -383,6 +383,12 @@ describe("Helm probe mode", () => {
     assert.doesNotMatch(daemonSet, /tcpSocket:/u);
   });
 
+  it("falls back to HTTP probes when the probes map is absent", () => {
+    const daemonSet = documentOfKind(renderChart(["--set", "probes=null"]), "DaemonSet");
+    assert.equal(daemonSet.match(/httpGet:/gu)?.length, 2);
+    assert.doesNotMatch(daemonSet, /tcpSocket:/u);
+  });
+
   it("uses TCP probes for a TLS listener", () => {
     const daemonSet = documentOfKind(renderChart(["--set", "probes.mode=tcp"]), "DaemonSet");
     assert.equal(daemonSet.match(/tcpSocket:/gu)?.length, 2);
