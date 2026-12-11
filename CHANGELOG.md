@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hot reload now notices config updates delivered through a Kubernetes ConfigMap or Secret volume. The kubelet swaps a `..data` symlink instead of touching the config file, so the file watcher never fired and the old policy stayed live with nothing logged. The watcher now reloads when the config path starts resolving to a different file.
 - Exempt Podman manifest list pushes, `POST /commit`, `POST /libpod/commit` and `POST /libpod/play/kube` (and its `POST /libpod/kube/play` alias) from `upstream.request_timeout` and `upstream.response_header_timeout`. These routes can run for minutes, and under the default 60s and 30s limits a slow push was cut off mid-stream or failed with a 502 that also demoted the endpoint in a failover set. Manifest create and the other manifest writes stay bounded.
 
+## [3.5.1] - 2026-12-11
+
+v3.5.1 promotes v3.5.1-rc.3 unchanged in behavior. It adds a JSON Schema for the YAML config file, `allowed_unknown_fields` for the `unknown_fields` walk, and opt-in `require_internal_networks` for sandboxing AI coding agents, and it builds with Go 1.27.5 and golang.org/x/net 0.64.0 for GO-2026-7051 and GO-2026-7052. The per-candidate notes follow below.
+
 ## [3.5.1-rc.3] - 2026-12-10
 
 ### Security
