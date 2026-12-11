@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.3] - 2026-12-11
+
+v3.5.3 promotes v3.5.3-rc.1 unchanged in behavior. It is a fix release. `DOCKER_HOST` and upstream endpoint addresses now normalize to a form that parses back to the same address, which fixes zoned IPv6 hosts, and a host or query that can't round-trip is refused at startup. It also fixes how the `follow` and `stream` request timeout exemption reads query values on Podman routes, so a Podman log stream is no longer cut at the request deadline. The per-candidate notes follow below.
+
 ## [3.5.3-rc.1] - 2026-12-11
 
 ### Fixed
