@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Refuse a container or pod create that joins another network namespace (`HostConfig.NetworkMode` of `container:<id>` or `ns:<path>`, or a libpod `netns` of mode `container` or `path`) from a caller under container-label ACLs unless its grants cover every method and path. Such a child shares the target's addresses, so its requests resolved to the target container and picked up that container's labels, profile and CIDR admission instead of the caller's. The refusal is a `403` with `client_label_acl_delegation_denied`.
+- Deny a request from an IPv6 link-local source address (`fe80::/10`, zoned or not) that does not resolve to a container when `clients.container_labels.enabled` is on. The daemon does not report a container's link-local address, so a labelled container connecting from it skipped its label ACL and fell through to the global rules. The refusal is a `403` with `client_label_acl_link_local_unresolved`, and warn and audit modes record a would-deny and forward. Other unresolved callers, such as the host network or the bridge gateway, still fall through.
 
 ## [3.5.1-rc.3] - 2026-12-10
 
