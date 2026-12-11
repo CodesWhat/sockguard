@@ -258,10 +258,10 @@ func longLivedClassification(w http.ResponseWriter, r *http.Request, podmanUpstr
 			return true
 		case strings.HasPrefix(path, "/images/") && strings.HasSuffix(path, "/push"):
 			return true
-		case path == "/commit" || path == "/play/kube":
+		case path == "/commit" || path == "/play/kube" || (nativeLibpod && path == "/kube/play"):
 			// POST /commit (Docker and libpod) snapshots a container and sends
-			// no headers until it finishes; POST /libpod/play/kube pulls
-			// images inline before it replies.
+			// no headers until it finishes; POST /libpod/play/kube and its
+			// /libpod/kube/play alias pull images inline before they reply.
 			return true
 		case nativeLibpod && strings.HasPrefix(path, "/manifests/") &&
 			(strings.HasSuffix(path, "/push") || strings.Contains(path, "/registry/")):
