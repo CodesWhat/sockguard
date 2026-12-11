@@ -640,7 +640,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          fetch-depth: 0  # gitleaks scans full history, not just the checked-out ref
+          fetch-depth: 0  # full history so the PR range and full scans both resolve
           persist-credentials: false
 
       - name: Download gitleaks
@@ -653,7 +653,23 @@ jobs:
           tar -xzf "$asset" gitleaks
 
       - name: Scan for committed secrets
-        run: ./gitleaks detect --source . --no-banner --redact -v
+        # Pull requests scan only their own commits. A full-history scan on a PR
+        # fails it for a credential-looking fixture pushed on some other branch.
+        # Push, merge_group, schedule and workflow_dispatch keep the full scan so
+        # history stays covered. The SHAs come in through env, never `${{ }}`
+        # inside `run:`.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            ./gitleaks detect --source . --no-banner --redact -v \
+              --log-opts="${PR_BASE_SHA}..${PR_HEAD_SHA}"
+          else
+            ./gitleaks detect --source . --no-banner --redact -v
+          fi
 
   actionlint:
     name: "Actionlint"
