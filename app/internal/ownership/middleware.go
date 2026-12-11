@@ -1227,10 +1227,18 @@ func mutateContainerCreateOwnershipBodyWith(r *http.Request, labelKey, owner str
 		refs.namespaceContainers = containerCreateNamespaceRefs(decoded)
 		if implicit {
 			refs.implicitVolumes = collectCompatImplicitVolumes(decoded)
+			if flavor == upstreamflavor.Podman {
+				for _, name := range podmanTopLevelVolumeSources(decoded) {
+					if refs.implicitVolumes == nil {
+						refs.implicitVolumes = &implicitVolumeCandidates{}
+					}
+					refs.implicitVolumes.add(name, nil, "")
+				}
+			}
 		}
 		var overflow bool
 		var hasImageMount bool
-		refs.embeddedResources, overflow, hasImageMount = collectContainerCreateEmbeddedReferencesWithImageMounts(decoded)
+		refs.embeddedResources, overflow, hasImageMount = collectContainerCreateEmbeddedReferencesForFlavor(decoded, flavor)
 		switch {
 		case overflow:
 			refs.denyReason = fmt.Sprintf(embeddedReferencesDenyTooMany, "container create")
@@ -1304,6 +1312,13 @@ func collectContainerCreateEmbeddedReferences(decoded map[string]any) ([]embedde
 // the body carries a Type=image mount, which only a Docker upstream can have
 // authorized through the image references collected here.
 func collectContainerCreateEmbeddedReferencesWithImageMounts(decoded map[string]any) ([]embeddedOwnershipReference, bool, bool) {
+	return collectContainerCreateEmbeddedReferencesForFlavor(decoded, upstreamflavor.Docker)
+}
+
+// collectContainerCreateEmbeddedReferencesForFlavor adds the named volumes a
+// Podman upstream reads from the top-level Volumes keys (see
+// podmanTopLevelVolumeSources) when flavor is Podman.
+func collectContainerCreateEmbeddedReferencesForFlavor(decoded map[string]any, flavor upstreamflavor.Flavor) ([]embeddedOwnershipReference, bool, bool) {
 	refs := &embeddedRefCollector{}
 	hasImageMount := false
 	for _, image := range filter.FoldedStrings(decoded, "Image") {
@@ -1325,8 +1340,46 @@ func collectContainerCreateEmbeddedReferencesWithImageMounts(decoded map[string]
 		}
 	}
 
+	if flavor == upstreamflavor.Podman {
+		for _, name := range podmanTopLevelVolumeSources(decoded) {
+			refs.add(dockerresource.KindVolume, name, "container Volumes")
+		}
+	}
+
 	appendContainerNetworkEndpointReferences(refs, decoded)
 	return refs.list, refs.overflow, hasImageMount
+}
+
+// podmanTopLevelVolumeSources returns the named volumes a Podman compat
+// container create reads from the keys of the top-level Volumes map. Docker
+// takes those keys as anonymous volume destinations, but Podman hands each key
+// to the same "[SOURCE-VOLUME|HOST-DIR:]CONTAINER-DIR[:OPTIONS]" parser as a
+// HostConfig.Binds entry (pkg/api/handlers/compat/containers_create.go feeds
+// them to cliOpts.Volume; pkg/specgen/volumes.go GenVolumeMounts), so
+// "name:/dst" mounts the named volume "name" without it appearing in Binds or
+// Mounts. A source that starts with "/" or "." is a host path, and a key with
+// no ":" is an anonymous volume, so neither is a named source.
+func podmanTopLevelVolumeSources(decoded map[string]any) []string {
+	var sources []string
+	for k, v := range decoded {
+		if !strings.EqualFold(k, "Volumes") {
+			continue
+		}
+		volumes, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, key := range slices.Sorted(maps.Keys(volumes)) {
+			source, _, ok := strings.Cut(key, ":")
+			if !ok || source == "" || strings.HasPrefix(source, "/") || strings.HasPrefix(source, ".") {
+				continue
+			}
+			if !slices.Contains(sources, source) {
+				sources = append(sources, source)
+			}
+		}
+	}
+	return sources
 }
 
 func appendContainerBindOwnershipReferences(refs *embeddedRefCollector, hostConfig map[string]any) {
