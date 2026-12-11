@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hot reload now notices config updates delivered through a Kubernetes ConfigMap or Secret volume. The kubelet swaps a `..data` symlink instead of touching the config file, so the file watcher never fired and the old policy stayed live with nothing logged. The watcher now reloads when the config path starts resolving to a different file.
 - Exempt Podman manifest list pushes, `POST /commit`, `POST /libpod/commit` and `POST /libpod/play/kube` (and its `POST /libpod/kube/play` alias) from `upstream.request_timeout` and `upstream.response_header_timeout`. These routes can run for minutes, and under the default 60s and 30s limits a slow push was cut off mid-stream or failed with a 502 that also demoted the endpoint in a failover set. Manifest create and the other manifest writes stay bounded.
 
+### Documentation
+
+- README Features table trimmed to one line per feature, with details moved to the docs.
+
 ## [3.5.1-rc.3] - 2026-12-10
 
 ### Security
