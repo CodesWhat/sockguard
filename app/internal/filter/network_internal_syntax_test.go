@@ -135,9 +135,13 @@ func TestRequireInternalNetworksBuildRefusesRemoteAdd(t *testing.T) {
 		{name: "local ADD glob", dockerfile: "FROM busybox\nADD src/*.txt /a\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: false},
 		{name: "local ADD JSON form", dockerfile: "FROM busybox\nADD [\"a.txt\",\"/a\"]\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: false},
 		{name: "ADD heredoc", dockerfile: "FROM busybox\nADD <<EOF /a\ncontent\nEOF\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: false},
-		{name: "unreadable heredoc, option off", dockerfile: "FROM busybox\nCOPY <<'E\\' /x\npayload\nE\\\nADD https://example.com/a /a\n", build: BuildOptions{AllowRunInstructions: true}, on: false, wantDenied: false},
+		{name: "unreadable heredoc, option off", dockerfile: "FROM busybox\nCOPY <<'E\\' /x\npayload\nE\\\nADD https://example.com/a /a\n", build: BuildOptions{AllowRunInstructions: true, AllowRemoteContext: true}, on: false, wantDenied: false},
 		{name: "COPY", dockerfile: "FROM busybox\nCOPY a /a\nCOPY --from=busybox /bin/true /t\n", build: BuildOptions{AllowRunInstructions: true}, on: true, wantDenied: false},
-		{name: "ADD url, option off", dockerfile: "FROM busybox\nADD https://example.com/a.tgz /a\n", build: BuildOptions{AllowRunInstructions: true}, on: false, wantDenied: false},
+		{name: "ADD url, option off, remote context allowed", dockerfile: "FROM busybox\nADD https://example.com/a.tgz /a\n", build: BuildOptions{AllowRunInstructions: true, AllowRemoteContext: true}, on: false, wantDenied: false},
+		{name: "ADD url, option off, remote context denied", dockerfile: "FROM busybox\nADD https://example.com/a.tgz /a\n", build: BuildOptions{AllowRunInstructions: true}, on: false, wantDenied: true, wantReason: "ADD"},
+		{name: "ADD url, run restricted, remote context denied", dockerfile: "FROM busybox\nADD http://127.0.0.1:9100/metrics /out\n", on: false, wantDenied: true, wantReason: "ADD"},
+		{name: "local ADD, option off, remote context denied", dockerfile: "FROM busybox\nADD a.tgz /a\nRUN echo hi\n", build: BuildOptions{AllowRunInstructions: true}, on: false, wantDenied: false},
+		{name: "syntax directive still passes with run allowed and remote denied", dockerfile: "# syntax=docker/dockerfile:1\nFROM busybox\nRUN echo hi\n", build: BuildOptions{AllowRunInstructions: true}, on: false, wantDenied: false},
 	}
 	r1, _ := CompileRule(Rule{Methods: []string{http.MethodPost}, Pattern: "/build", Action: ActionAllow, Index: 0})
 	r2, _ := CompileRule(Rule{Methods: []string{"*"}, Pattern: "/**", Action: ActionDeny, Reason: "deny all", Index: 1})

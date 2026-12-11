@@ -203,3 +203,52 @@ func PinIdentifier(p, prefix, identifier, id string) (string, bool) {
 	}
 	return version + prefix + id + tail, true
 }
+
+// VersionPrefixMajorMinor reads the Docker API version prefix off a raw
+// request path. It canonicalizes the path first, so the version it reports is
+// the one StripVersionPrefix removes. present is false when the path carries no
+// version prefix (the daemon then serves its own current version). ok is false
+// when a prefix is present but is not a plain "vMAJOR", "vMAJOR.MINOR" or
+// "vMAJOR.MINOR.PATCH" of digits, so callers can fail closed on a version they
+// cannot compare. Docker accepts a numeric patch and compares 1.44.0 as equal
+// to 1.44, so the patch is checked but not returned.
+func VersionPrefixMajorMinor(rawPath string) (major, minor int, present, ok bool) {
+	p := CanonicalizePath(rawPath)
+	stripped := StripVersionPrefix(p)
+	if stripped == p {
+		return 0, 0, false, true
+	}
+	version := strings.TrimPrefix(p[:len(p)-len(stripped)], "/v")
+	version = strings.TrimSuffix(version, "/")
+	majorStr, minorStr, hasMinor := strings.Cut(version, ".")
+	minorStr, patchStr, hasPatch := strings.Cut(minorStr, ".")
+	major, ok = parseVersionPart(majorStr)
+	if !ok {
+		return 0, 0, true, false
+	}
+	if hasMinor {
+		if minor, ok = parseVersionPart(minorStr); !ok {
+			return 0, 0, true, false
+		}
+	}
+	if hasPatch {
+		if _, ok = parseVersionPart(patchStr); !ok {
+			return 0, 0, true, false
+		}
+	}
+	return major, minor, true, true
+}
+
+func parseVersionPart(s string) (int, bool) {
+	if s == "" || len(s) > 4 {
+		return 0, false
+	}
+	n := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+		n = n*10 + int(s[i]-'0')
+	}
+	return n, true
+}

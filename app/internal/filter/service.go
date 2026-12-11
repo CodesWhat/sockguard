@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/imagefetch"
 	"github.com/codeswhat/sockguard/v3/app/internal/imagetrust"
 )
@@ -476,6 +477,35 @@ func (p servicePolicy) denyAppArmorModeReason(priv *serviceContainerPrivileges) 
 	return ""
 }
 
+// denyAPIVersionReason fails closed when a hardening rail needs a spec field
+// the requested API version does not carry. Docker Engine's swarm
+// compatibility code clears ContainerSpec.CapabilityDrop for API versions
+// before 1.41 and Privileges.NoNewPrivileges before 1.44, so a body that
+// satisfies the rail would still deploy without it. An unversioned path is
+// served at the daemon's current version and needs no gate.
+func (p servicePolicy) denyAPIVersionReason(rawPath string) string {
+	if !p.requireDropAllCapabilities && !p.requireNoNewPrivileges {
+		return ""
+	}
+	major, minor, present, ok := apipath.VersionPrefixMajorMinor(rawPath)
+	if !present {
+		return ""
+	}
+	if !ok {
+		return "service denied: the API version could not be read, so the required hardening rails cannot be enforced"
+	}
+	atLeast := func(wantMajor, wantMinor int) bool {
+		return major > wantMajor || (major == wantMajor && minor >= wantMinor)
+	}
+	if p.requireDropAllCapabilities && !atLeast(1, 41) {
+		return "service denied: API version is too old to carry CapabilityDrop (Docker ignores it before 1.41); use API 1.41 or newer"
+	}
+	if p.requireNoNewPrivileges && !atLeast(1, 44) {
+		return "service denied: API version is too old to carry NoNewPrivileges (Docker ignores it before 1.44); use API 1.44 or newer"
+	}
+	return ""
+}
+
 func (p servicePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
 	if r == nil || r.Method != http.MethodPost || !isServiceWritePath(normalizedPath) {
 		return "", nil
@@ -485,6 +515,9 @@ func (p servicePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedP
 		if _, present := r.URL.Query()["rollback"]; present {
 			return "service denied: stored rollback is not supported with allowed_images", nil
 		}
+	}
+	if reason := p.denyAPIVersionReason(r.URL.Path); reason != "" {
+		return reason, nil
 	}
 	if r.Body == nil {
 		return p.allowedImages.denyReason("", "service"), nil

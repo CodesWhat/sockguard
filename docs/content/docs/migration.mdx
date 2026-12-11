@@ -295,7 +295,8 @@ together. The chart mounts the external signature object at
 `policy_bundle.signature_path` to that path before signing. The trust ConfigMap
 reference cannot name the chart-generated candidate ConfigMap, and trust plus
 signature data cannot share one Secret or ConfigMap because Kubernetes grants
-write authority at the object level. The chart also moves its default listener
+write authority at the object level. The chart mounts the `config` value
+byte for byte, so the signed bytes reach Sockguard unchanged. The chart also moves its default listener
 settings from unsigned environment variables into the candidate YAML. If you
 replace the chart's `config` value, keep an explicit `listen` block in the
 signed policy so the Service and probes can reach the pod.

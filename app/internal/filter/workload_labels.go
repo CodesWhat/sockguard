@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -36,6 +37,33 @@ type SubmittedWorkload struct {
 	// inherit labels from an image the nodes pull, which this request's
 	// labels and Image cannot show, so the image's baked labels are unknown.
 	Service bool
+	// JoinsNetNS marks a container or pod create that joins an existing
+	// network namespace: a Docker NetworkMode of "container:<id>" or
+	// "ns:<path>", a libpod netns of mode "container" or "path", or a libpod
+	// container create into a pod. The child
+	// then shares that namespace's addresses, so its requests reach Sockguard
+	// from the same source IP as the target.
+	JoinsNetNS bool
+}
+
+// joinsNetNSMode reports whether a Docker NetworkMode names another
+// container's or a path's network namespace.
+func joinsNetNSMode(mode string) bool {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	return strings.HasPrefix(mode, "container:") || strings.HasPrefix(mode, "ns:")
+}
+
+// submittedNetNS is the libpod namespace object ({"nsmode":"container","value":"x"}).
+type submittedNetNS struct {
+	NSMode string `json:"nsmode"`
+}
+
+func (n submittedNetNS) joins() bool {
+	switch strings.ToLower(strings.TrimSpace(n.NSMode)) {
+	case "container", "path":
+		return true
+	}
+	return false
 }
 
 // SubmittedWorkloadLabels returns the label maps a workload-creating request
@@ -173,35 +201,42 @@ func readWorkloadBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 
 func decodeDockerCreateWorkload(body []byte) (SubmittedWorkload, error) {
 	var req struct {
-		Image  string            `json:"Image"`
-		Labels map[string]string `json:"Labels"`
+		Image      string            `json:"Image"`
+		Labels     map[string]string `json:"Labels"`
+		HostConfig struct {
+			NetworkMode string `json:"NetworkMode"`
+		} `json:"HostConfig"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return SubmittedWorkload{}, err
 	}
-	return SubmittedWorkload{Labels: []map[string]string{req.Labels}, Image: req.Image}, nil
+	return SubmittedWorkload{Labels: []map[string]string{req.Labels}, Image: req.Image, JoinsNetNS: joinsNetNSMode(req.HostConfig.NetworkMode)}, nil
 }
 
 func decodeLibpodCreateWorkload(body []byte) (SubmittedWorkload, error) {
 	var req struct {
 		Image  string            `json:"image"`
 		Labels map[string]string `json:"labels"`
+		NetNS  submittedNetNS    `json:"netns"`
+		Pod    string            `json:"pod"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return SubmittedWorkload{}, err
 	}
-	return SubmittedWorkload{Labels: []map[string]string{req.Labels}, Image: req.Image}, nil
+	// Joining a pod shares the pod's infra namespaces, network included.
+	return SubmittedWorkload{Labels: []map[string]string{req.Labels}, Image: req.Image, JoinsNetNS: req.NetNS.joins() || strings.TrimSpace(req.Pod) != ""}, nil
 }
 
 func decodeLibpodPodCreateWorkload(body []byte) (SubmittedWorkload, error) {
 	var req struct {
 		InfraImage string            `json:"infra_image"`
 		Labels     map[string]string `json:"labels"`
+		NetNS      submittedNetNS    `json:"netns"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return SubmittedWorkload{}, err
 	}
-	return SubmittedWorkload{Labels: []map[string]string{req.Labels}, Image: req.InfraImage}, nil
+	return SubmittedWorkload{Labels: []map[string]string{req.Labels}, Image: req.InfraImage, JoinsNetNS: req.NetNS.joins()}, nil
 }
 
 func decodeServiceWorkload(body []byte) (SubmittedWorkload, error) {

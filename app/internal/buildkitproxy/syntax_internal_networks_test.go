@@ -96,6 +96,8 @@ func TestFileSyncRequireInternalNetworksRefusesSyntaxDirective(t *testing.T) {
 			policy := allowAllPolicy
 			policy.Control.Solve.AllowRunInstructions = tt.runAllowed
 			policy.Control.Solve.RequireInternalNetworks = tt.on
+			// These cases are about require_internal_networks alone.
+			policy.Control.Solve.AllowRemoteContext = true
 			respBody := framedPackets(t,
 				statPacket("Dockerfile"),
 				statTerminatorPacket(),
@@ -125,6 +127,61 @@ func TestFileSyncRequireInternalNetworksRefusesSyntaxDirective(t *testing.T) {
 			}
 			if bytes.Contains(body, []byte("attacker/fe")) {
 				t.Fatal("held Dockerfile content leaked to the client despite being denied")
+			}
+		})
+	}
+}
+
+// TestFileSyncRemoteContextOffRefusesRemoteAdd pins that with
+// allow_remote_context off the Dockerfile is held and scanned for ADD sources
+// the daemon would fetch, even when RUN instructions are allowed.
+func TestFileSyncRemoteContextOffRefusesRemoteAdd(t *testing.T) {
+	tests := []struct {
+		name          string
+		dockerfile    string
+		runAllowed    bool
+		remoteAllowed bool
+		wantDenied    bool
+		wantMsg       string
+	}{
+		{"ADD url, run allowed, remote off", "FROM busybox\nADD http://127.0.0.1:9100/metrics /out\n", true, false, true, "allow_remote_context"},
+		{"ADD url, run restricted, remote off", "FROM busybox\nADD https://example.com/a.tgz /a\n", false, false, true, "allow_remote_context"},
+		{"ADD url, run allowed, remote on", "FROM busybox\nADD https://example.com/a.tgz /a\n", true, true, false, ""},
+		{"local ADD and RUN, run allowed, remote off", "FROM busybox\nADD a.tgz /a\nRUN echo hi\n", true, false, false, ""},
+		{"RUN, run restricted, remote off", "FROM busybox\nRUN echo hi\n", false, false, true, "RUN instructions are not allowed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			policy := allowAllPolicy
+			policy.Control.Solve.AllowRunInstructions = tt.runAllowed
+			policy.Control.Solve.AllowRemoteContext = tt.remoteAllowed
+			policy.Control.Solve.RequireInternalNetworks = false
+			respBody := framedPackets(t,
+				statPacket("Dockerfile"),
+				statTerminatorPacket(),
+				dataPacket(0, []byte(tt.dockerfile)),
+				dataEOFPacket(0),
+				finPacket(),
+			)
+			tb := newTestBridge(t, EndpointSession, policy, DefaultLimits(), fileSyncDaemonHandler(respBody))
+
+			resp, err := tb.driver.RoundTrip(newFileSyncGRPCRequest(t, fsutilDirNameDockerfile, framedPackets(t, reqPacket(0), finPacket())))
+			if err != nil {
+				t.Fatalf("RoundTrip: %v", err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			code, message := grpcStatusOf(t, resp)
+			if !tt.wantDenied {
+				if code != 0 || !bytes.Equal(body, respBody) {
+					t.Fatalf("Grpc-Status = %d, body = %v, want OK and the original frames", code, body)
+				}
+				return
+			}
+			if code != grpcCodePermissionDenied {
+				t.Fatalf("Grpc-Status = %d, want %d (PermissionDenied)", code, grpcCodePermissionDenied)
+			}
+			if !strings.Contains(message, tt.wantMsg) {
+				t.Fatalf("message = %q, want it to contain %q", message, tt.wantMsg)
 			}
 		})
 	}

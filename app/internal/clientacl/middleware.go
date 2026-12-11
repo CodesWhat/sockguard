@@ -33,12 +33,13 @@ import (
 const DefaultLabelPrefix = "com.sockguard.allow."
 
 const (
-	reasonCodeClientACLMisconfigured     = "client_acl_misconfigured"
-	reasonCodeClientIPNotAllowed         = "client_ip_not_allowed"
-	reasonCodeClientIdentityLookupFailed = "client_identity_lookup_failed"
-	reasonCodeClientLabelACLLookupFailed = "client_label_acl_lookup_failed"
-	reasonCodeClientLabelACLEvalFailed   = "client_label_acl_evaluation_failed"
-	reasonCodeClientLabelPolicyDenied    = "client_label_policy_denied_request"
+	reasonCodeClientACLMisconfigured            = "client_acl_misconfigured"
+	reasonCodeClientIPNotAllowed                = "client_ip_not_allowed"
+	reasonCodeClientIdentityLookupFailed        = "client_identity_lookup_failed"
+	reasonCodeClientLabelACLLookupFailed        = "client_label_acl_lookup_failed"
+	reasonCodeClientLabelACLEvalFailed          = "client_label_acl_evaluation_failed"
+	reasonCodeClientLabelACLLinkLocalUnresolved = "client_label_acl_link_local_unresolved"
+	reasonCodeClientLabelPolicyDenied           = "client_label_policy_denied_request"
 )
 
 // Options configures client admission and per-client container-label ACLs.
@@ -440,6 +441,21 @@ func evaluateLabelACL(req labelACLRequest) {
 		return
 	}
 	if !found {
+		// An IPv6 link-local source is an on-link peer, which is exactly the
+		// population label ACLs identify, but containerHasIP only knows the
+		// IPv4 and global IPv6 addresses the daemon reports. Unknown there
+		// must not mean unrestricted.
+		if clientIP.Is6() && clientIP.IsLinkLocalUnicast() {
+			const message = "client label policy denied request: IPv6 link-local caller could not be resolved to a container"
+			if logging.MetaForRequest(w, r).AllowsPassThrough() {
+				logging.SetWouldDenyWithCode(w, r, reasonCodeClientLabelACLLinkLocalUnresolved, message, filter.NormalizePath)
+				next.ServeHTTP(w, r)
+				return
+			}
+			logging.SetDeniedWithCode(w, r, reasonCodeClientLabelACLLinkLocalUnresolved, message, filter.NormalizePath)
+			_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: message, ReasonCode: logging.ReasonCodeForRequest(w, r)})
+			return
+		}
 		next.ServeHTTP(w, r)
 		return
 	}
