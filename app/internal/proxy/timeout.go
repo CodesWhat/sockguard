@@ -56,11 +56,15 @@ import (
 // Podman; Docker-compatible top can stream on Podman but is always finite on
 // Docker.
 func WithRequestTimeoutForFlavor(next http.Handler, timeout time.Duration, podmanUpstream bool) http.Handler {
+	return withRequestTimeoutForSet(next, timeout, podmanUpstream, false)
+}
+
+func withRequestTimeoutForSet(next http.Handler, timeout time.Duration, podmanUpstream, mixed bool) http.Handler {
 	if timeout <= 0 {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mode, grace := upstreamExemptionForFlavor(w, r, podmanUpstream)
+		mode, grace := upstreamExemptionForSet(w, r, podmanUpstream, mixed)
 		if mode == exemptFull {
 			next.ServeHTTP(w, r)
 			return
@@ -86,9 +90,18 @@ func WithRequestTimeoutForFlavor(next http.Handler, timeout time.Duration, podma
 // get a deadline derived from their grace period and /system/df keeps the
 // configured request timeout.
 func WithUpstreamDeadlines(next http.Handler, requestTimeout time.Duration, podmanUpstream bool) http.Handler {
-	bounded := WithRequestTimeoutForFlavor(next, requestTimeout, podmanUpstream)
+	return WithUpstreamDeadlinesForSet(next, requestTimeout, podmanUpstream, false)
+}
+
+// WithUpstreamDeadlinesForSet is WithUpstreamDeadlines for an upstream set that
+// may mix engines. mixed is true when upstream.flavor forces Podman but not
+// every endpoint was positively identified as Podman, so a Docker daemon may
+// serve the request. follow and stream then exempt a request only when Docker's
+// parsing and Podman's agree that it streams.
+func WithUpstreamDeadlinesForSet(next http.Handler, requestTimeout time.Duration, podmanUpstream, mixed bool) http.Handler {
+	bounded := withRequestTimeoutForSet(next, requestTimeout, podmanUpstream, mixed)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if mode, _ := upstreamExemptionForFlavor(w, r, podmanUpstream); mode != exemptNone {
+		if mode, _ := upstreamExemptionForSet(w, r, podmanUpstream, mixed); mode != exemptNone {
 			r = r.WithContext(upstream.MarkLongLived(r.Context()))
 		}
 		bounded.ServeHTTP(w, r)
@@ -172,6 +185,10 @@ func stopGraceFromQuery(r *http.Request) time.Duration {
 // upstreamExemptionForFlavor classifies r. For exemptGraceBound it also
 // returns the clamped stop grace period.
 func upstreamExemptionForFlavor(w http.ResponseWriter, r *http.Request, podmanUpstream bool) (upstreamExemption, time.Duration) {
+	return upstreamExemptionForSet(w, r, podmanUpstream, false)
+}
+
+func upstreamExemptionForSet(w http.ResponseWriter, r *http.Request, podmanUpstream, mixed bool) (upstreamExemption, time.Duration) {
 	if r != nil && r.Method == http.MethodPost {
 		path := requestNormalizedPath(w, r)
 		path = strings.TrimPrefix(path, "/libpod")
@@ -187,13 +204,20 @@ func upstreamExemptionForFlavor(w http.ResponseWriter, r *http.Request, podmanUp
 			return exemptHeaderOnly, 0
 		}
 	}
-	if longLivedClassification(w, r, podmanUpstream) {
+	if longLivedClassificationSet(w, r, podmanUpstream, mixed) {
 		return exemptFull, 0
 	}
 	return exemptNone, 0
 }
 
 func longLivedClassification(w http.ResponseWriter, r *http.Request, podmanUpstream bool) bool {
+	return longLivedClassificationSet(w, r, podmanUpstream, false)
+}
+
+// longLivedClassificationSet is longLivedClassification for an upstream set
+// that may mix engines (mixed): follow and stream exempt a request only when
+// every decoder that could serve it reads a stream.
+func longLivedClassificationSet(w http.ResponseWriter, r *http.Request, podmanUpstream, mixed bool) bool {
 	if r == nil {
 		return false
 	}
@@ -209,11 +233,13 @@ func longLivedClassification(w http.ResponseWriter, r *http.Request, podmanUpstr
 		case path == "/events":
 			return true
 		case nativeLibpod && (matchContainerAction(path, "top") || matchPodAction(path, "top")):
-			return podmanBoolValue(r, "stream")
+			return decodersFor(r, true, podmanUpstream, mixed).streams(r, "stream", false)
 		case podmanUpstream && matchContainerAction(path, "top"):
-			return podmanCompatBoolValue(r, "stream")
+			// Docker's top never streams, so an endpoint of unknown engine in
+			// the set keeps the deadline.
+			return !mixed && decodersFor(r, false, podmanUpstream, mixed).streams(r, "stream", false)
 		case matchContainerAction(path, "logs"):
-			return dockerBoolValue(r, "follow")
+			return decodersFor(r, nativeLibpod, podmanUpstream, mixed).streams(r, "follow", false)
 		case matchResourceAction(path, "services", "logs"):
 			// GET /services/{id}/logs?follow=1 tails a swarm service's
 			// aggregated log stream the same way container logs do.
@@ -224,13 +250,12 @@ func longLivedClassification(w http.ResponseWriter, r *http.Request, podmanUpstr
 			return dockerBoolValue(r, "follow")
 		case nativeLibpod && path == "/containers/stats":
 			// Podman's collection stats (GET /libpod/containers/stats) streams
-			// by default, like the per-container route below, but it decodes
-			// the query with gorilla/schema rather than the Docker bool rules.
-			return podmanBoolValueOrDefault(r, "stream", true)
+			// by default, like the per-container route below.
+			return decodersFor(r, true, podmanUpstream, mixed).streams(r, "stream", true)
 		case matchContainerAction(path, "stats"):
 			// Stats streams by default; only an explicitly false stream makes it
-			// one-shot — mirror the daemon's BoolValueOrDefault(stream, true).
-			return dockerBoolValueOrDefault(r, "stream", true)
+			// one-shot, mirroring the daemon's BoolValueOrDefault(stream, true).
+			return decodersFor(r, nativeLibpod, podmanUpstream, mixed).streams(r, "stream", true)
 		case matchContainerAction(path, "export"):
 			return true
 		case matchContainerAction(path, "archive"):
@@ -350,6 +375,113 @@ func matchPodAction(path, action string) bool {
 		return false
 	}
 	return act == action
+}
+
+// queryDecoders is the set of query decoders that could read a follow or
+// stream parameter for one request. A request is exempt from the deadline only
+// when every decoder in the set reads a stream, so any disagreement or
+// ambiguity keeps the deadline.
+type queryDecoders struct {
+	docker bool
+	native bool
+	compat bool
+}
+
+// rawPathSelectsNativeDecoder mirrors how Podman picks its decoder: the
+// request counts as libpod when the third "/"-separated element of the URL's
+// escaped form is exactly "libpod" (apiutil.IsLibpodRequest splits
+// URL.String()). That is true for /v5.0.0/libpod/... and for an unversioned
+// /containers/libpod/..., and false for /containers/%6cibpod/....
+func rawPathSelectsNativeDecoder(r *http.Request) bool {
+	parts := strings.SplitN(r.URL.EscapedPath(), "/", 4)
+	return len(parts) >= 3 && parts[2] == "libpod"
+}
+
+// decodersFor lists the decoders that may serve r. nativeRoute is true for a
+// /libpod route, which uses the native decoder. A compat route whose escaped
+// path selects Podman's native decoder (a container named libpod) is decoded
+// by it alone. Otherwise a Podman upstream decodes compat routes with the
+// compat decoder, and a Docker upstream only ever uses Docker's rules. mixed
+// adds Docker's rules for compat routes when a Docker daemon may sit in a set
+// that was forced to Podman.
+func decodersFor(r *http.Request, nativeRoute, podmanUpstream, mixed bool) queryDecoders {
+	if nativeRoute {
+		return queryDecoders{native: true}
+	}
+	if !podmanUpstream {
+		return queryDecoders{docker: true}
+	}
+	if rawPathSelectsNativeDecoder(r) {
+		return queryDecoders{docker: mixed, native: true}
+	}
+	return queryDecoders{docker: mixed, compat: true}
+}
+
+// streams reports whether every decoder in d reads key as a stream, with def
+// applying when the key is absent.
+func (d queryDecoders) streams(r *http.Request, key string, def bool) bool {
+	if d.docker && !dockerBoolValueOrDefault(r, key, def) {
+		return false
+	}
+	if d.native && !podmanNativeAllStreams(r, key, def) {
+		return false
+	}
+	if d.compat && !podmanCompatAllStreams(r, key, def) {
+		return false
+	}
+	return true
+}
+
+// podmanNativeAllStreams reads key the way Podman's libpod decoder does.
+// gorilla/schema assigns differently-cased spellings of one field in map
+// order, so the result depends on that order. Each exact-case spelling counts
+// by its last value, empty values are skipped (the default stays), and every
+// remaining spelling must parse true. The default applies only when no
+// spelling carries a value.
+func podmanNativeAllStreams(r *http.Request, key string, def bool) bool {
+	seen := false
+	for queryKey, values := range logging.RequestQuery(r) {
+		if !strings.EqualFold(queryKey, key) || len(values) == 0 {
+			continue
+		}
+		value := values[len(values)-1]
+		if value == "" {
+			continue
+		}
+		seen = true
+		if value == "on" {
+			continue
+		}
+		if parsed, err := strconv.ParseBool(value); err != nil || !parsed {
+			return false
+		}
+	}
+	if !seen {
+		return def
+	}
+	return true
+}
+
+// podmanCompatAllStreams reads key the way Podman's compatibility decoder
+// does: Docker's falsy set (empty, 0, no, false, none), case-insensitive keys,
+// last value per exact-case spelling. Every present spelling must be truthy,
+// and the default applies only when none is present.
+func podmanCompatAllStreams(r *http.Request, key string, def bool) bool {
+	present := false
+	for queryKey, values := range logging.RequestQuery(r) {
+		if !strings.EqualFold(queryKey, key) || len(values) == 0 {
+			continue
+		}
+		present = true
+		switch strings.ToLower(strings.TrimSpace(values[len(values)-1])) {
+		case "", "0", "no", "false", "none":
+			return false
+		}
+	}
+	if !present {
+		return def
+	}
+	return true
 }
 
 // podmanBoolValue mirrors the gorilla/schema bool conversion used by Podman's

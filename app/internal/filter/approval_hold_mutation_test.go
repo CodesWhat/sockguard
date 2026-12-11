@@ -20,7 +20,13 @@ import (
 // holdOperatorWait is the real wait the operator-driven tests give a request.
 // It is far longer than any scheduling delay, and the operator goroutine below
 // is bounded well inside it, so the wait never runs out under a decision.
-const holdOperatorWait = 30 * time.Second
+const holdOperatorWait = 2 * time.Minute
+
+// holdSafetyNet bounds the helpers that wait for the registry to reach a state
+// (an ask pending, a waiter parked). The registry has no notification for
+// either, so they poll its own state, never a wall-clock decision. The bound
+// is only there so a broken test ends, and is far past any slow runner.
+const holdSafetyNet = time.Minute
 
 type operatorResult struct {
 	id  string
@@ -33,7 +39,7 @@ type operatorResult struct {
 func (h *holdHarness) operatorDecides(approve bool) <-chan operatorResult {
 	out := make(chan operatorResult, 1)
 	go func() {
-		deadline := time.Now().Add(10 * time.Second)
+		deadline := time.Now().Add(holdSafetyNet)
 		for time.Now().Before(deadline) {
 			if list := h.reg.List(approvals.StatePending); len(list) > 0 {
 				e := list[0]
@@ -67,7 +73,7 @@ func (h *holdHarness) awaitOperator(ch <-chan operatorResult) string {
 // waitForWaiter blocks until the request's approval wait is registered.
 func (h *holdHarness) waitForWaiter() {
 	h.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(holdSafetyNet)
 	for h.reg.Stats().Waiters != 1 {
 		if time.Now().After(deadline) {
 			h.t.Fatal("approval wait did not register")
@@ -554,5 +560,117 @@ func TestApprovalHoldJoinsAnAskThatAppearsDuringPreflight(t *testing.T) {
 	}
 	if first, _ := nestedID.Load().(string); first == "" || res.approvalID() != first {
 		t.Fatalf("outer request names hold %q, want it to join the ask %q the raced request made", res.approvalID(), first)
+	}
+}
+
+// The consume failures reachable at the end of a redecide are each a refusal,
+// and none of them forwards the request. The exec target inspector runs once for
+// the ask and once for the redecide, so the second call is where the registry
+// or the daemon moves under the approved request.
+func TestApprovalHoldRedecideRefusesWhenTheConsumeFails(t *testing.T) {
+	tests := []struct {
+		name       string
+		onRedecide func(h *holdHarness) string
+		wantReason string
+		wantText   string
+		// wantForwarded counts the requests that legitimately reached the
+		// upstream: only the one that used the approval, never the redecide.
+		wantForwarded int
+	}{
+		{
+			name: "container behind the name changed",
+			onRedecide: func(*holdHarness) string {
+				return strings.Repeat("b", 64)
+			},
+			wantReason: reasonCodeApprovalStale,
+			wantText:   "the request changed after it was held. Ask again.",
+		},
+		{
+			name: "grant ran out",
+			onRedecide: func(h *holdHarness) string {
+				h.clock.Advance(11 * time.Minute)
+				return strings.Repeat("a", 64)
+			},
+			wantReason: reasonCodeApprovalExpired,
+			wantText:   "the approval for this request expired before it was used (hold ",
+		},
+		{
+			name: "policy reload canceled the approval",
+			onRedecide: func(h *holdHarness) string {
+				if err := h.reg.ActivateEpoch(h.reg.ReserveEpoch()); err != nil {
+					t.Errorf("ActivateEpoch: %v", err)
+				}
+				return strings.Repeat("a", 64)
+			},
+			wantReason: reasonCodeApprovalCancelled,
+			wantText:   "the hold was canceled by a policy reload or a shutdown. Run the command again.",
+		},
+		{
+			// The approval was used by another request, and the replacement ask
+			// for the same fingerprint was then denied, so the redecide finds a
+			// denied entry under its fingerprint.
+			name: "approval used elsewhere then the replacement ask denied",
+			onRedecide: func(h *holdHarness) string {
+				h.opts.Wait = 0
+				if retry := h.do(holdExecRequest("web")); retry.status() != http.StatusOK {
+					t.Errorf("the request that used the approval = %d %s", retry.status(), retry.rec.Body.String())
+				}
+				ask := h.do(holdExecRequest("web"))
+				if ask.reason() != reasonCodeApprovalPending {
+					t.Errorf("replacement ask = %d %s, want approval_pending", ask.status(), ask.rec.Body.String())
+				}
+				h.decide(ask.approvalID(), false)
+				return strings.Repeat("a", 64)
+			},
+			wantReason:    reasonCodeApprovalDenied,
+			wantText:      "an operator denied this request (hold ",
+			wantForwarded: 1,
+		},
+		{
+			name: "registry closed",
+			onRedecide: func(h *holdHarness) string {
+				h.reg.Close()
+				return strings.Repeat("a", 64)
+			},
+			wantReason: reasonCodeApprovalCancelled,
+			wantText:   "the hold was canceled by a policy reload or a shutdown. Run the command again.",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var h *holdHarness
+			var calls atomic.Int64
+			h = newHoldHarness(t, holdHarnessConfig{
+				wait: holdOperatorWait,
+				policyConfig: PolicyConfig{Exec: ExecOptions{
+					AllowRootUser:   true,
+					AllowedCommands: [][]string{{"sh", "-c", "id"}},
+					InspectTarget: func(context.Context, string) (ExecTargetInspectResult, bool, error) {
+						if calls.Add(1) == 2 {
+							return ExecTargetInspectResult{ContainerID: tt.onRedecide(h)}, true, nil
+						}
+						return ExecTargetInspectResult{ContainerID: strings.Repeat("a", 64)}, true, nil
+					},
+				}},
+			})
+			op := h.operatorDecides(true)
+			res := h.do(holdExecRequest("web"))
+			h.awaitOperator(op)
+			if res.status() != http.StatusForbidden || res.reason() != tt.wantReason {
+				t.Fatalf("status %d body %s, want 403 %s", res.status(), res.rec.Body.String(), tt.wantReason)
+			}
+			if got := holdMessage(res); !strings.Contains(got, tt.wantText) {
+				t.Fatalf("message = %q, want it to contain %q", got, tt.wantText)
+			}
+			if res.meta.ReasonCode != tt.wantReason || res.meta.Decision != string(ActionDeny) {
+				t.Fatalf("meta = %+v, want a deny with reason %s", res.meta, tt.wantReason)
+			}
+			if got := calls.Load(); got < 2 {
+				t.Fatalf("inspector ran %d times, want the ask and the redecide", got)
+			}
+			if got := len(h.forwardedRequests()); got != tt.wantForwarded {
+				t.Fatalf("upstream saw %d requests, want %d", got, tt.wantForwarded)
+			}
+		})
 	}
 }

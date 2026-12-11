@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.3] - 2026-12-11
+
+v3.5.3 promotes v3.5.3-rc.1 unchanged in behavior. It is a fix release. `DOCKER_HOST` and upstream endpoint addresses now normalize to a form that parses back to the same address, which fixes zoned IPv6 hosts, and a host or query that can't round-trip is refused at startup. It also fixes how the `follow` and `stream` request timeout exemption reads query values on Podman routes, so a Podman log stream is no longer cut at the request deadline. The per-candidate notes follow below.
+
+## [3.5.3-rc.1] - 2026-12-11
+
+### Fixed
+
+- The request timeout exemption for `follow` and `stream` now exempts a request only when every query decoder that could serve it reads a stream. For Podman's native `/libpod/containers/{id}/logs` and `stats`, and for the Docker-compatible `/containers/{id}/logs` and `stats` routes against a Podman upstream, keys match case-insensitively, each spelling counts by its last value, and every spelling has to be true, so `?follow=false&Follow=true` keeps the deadline instead of depending on map order. Before, `?follow=false&follow=true` or `?Follow=true` made Podman stream while sockguard cut the log stream at the request deadline. A container named `libpod` on an unversioned path gets Podman's native decoder only, chosen from the escaped path the way Podman does, so `%6cibpod` stays on the compat decoder. When `upstream.flavor: podman` is forced over endpoints that didn't all probe as Podman, Docker's first-value parsing has to agree too. Docker upstreams keep Docker's parsing.
+- Upstream endpoint addresses and `DOCKER_HOST` values now normalize to a form that parses back to the same address. A zoned IPv6 host such as `tcp://[fe80::1%25eth0]:2375` keeps its zone written as `%25`, a zone with a space (`tcp://[fe80::1%25Ethernet%202]:2375`) is accepted and re-escaped the same way, and a host with a stray `%` (for example `DOCKER_HOST=%25`, or `tcp://not:ipv6%25eth0:2375` where the part before the zone isn't an IPv6 address) or a non-ASCII IPv6 zone is refused at startup instead of producing a canonical form that fails to re-parse. A `DOCKER_HOST` or endpoint with a query (including a bare `?`, which used to fall back to `tcp://localhost:2375`) or a fragment is refused too. Found by the nightly deep fuzz run.
+
 ## [3.5.2] - 2026-12-11
 
 v3.5.2 promotes v3.5.2-rc.1 unchanged in behavior. It is a security hardening release from a whole-app review. It closes gaps where a service create or update on an old API version, a Swarm rollback, a shared network namespace, an IPv6 link-local caller, a missing config file during hot reload, a Dockerfile `ADD` URL, a classic build's `networkmode`, a lowercase HTTP method, and container attach could get around a configured policy. It also adds a `probes.mode` Helm value for TLS listeners and fixes Helm config mounting and verification, ConfigMap hot reload, and request timeouts on long Podman routes. The per-candidate notes follow below.

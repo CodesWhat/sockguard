@@ -266,7 +266,7 @@ func holdCreateRequest(body string) *http.Request {
 
 func (h *holdHarness) waitPending() approvals.Entry {
 	h.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(holdSafetyNet)
 	for time.Now().Before(deadline) {
 		if list := h.reg.List(approvals.StatePending); len(list) > 0 {
 			return list[0]
@@ -1310,25 +1310,20 @@ func TestApprovalHoldForwardedRequestCannotBeReplayed(t *testing.T) {
 // request that waited. The client is told it was approved and the retry uses
 // it.
 func TestApprovalHoldLateApprovalIsLeftForTheRetry(t *testing.T) {
-	h := newHoldHarness(t, holdHarnessConfig{wait: 5 * time.Second})
+	h := newHoldHarness(t, holdHarnessConfig{wait: time.Minute})
 	done := make(chan holdResult, 1)
 	go func() { done <- h.do(holdCreateRequest(holdAlpineBody)) }()
 	e := h.waitPending()
-	deadline := time.Now().Add(5 * time.Second)
-	for h.reg.Stats().Waiters != 1 {
-		if time.Now().After(deadline) {
-			t.Fatal("approval wait did not register")
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	// The registry's clock runs past the wait before the operator decides.
-	h.clock.Advance(6 * time.Second)
+	h.waitForWaiter()
+	// The registry's clock runs past the wait before the operator decides. The
+	// real wait is far longer, so the waiter stays parked until then.
+	h.clock.Advance(2 * time.Minute)
 	h.decide(e.ID, true)
 
 	var res holdResult
 	select {
 	case res = <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(holdSafetyNet):
 		t.Fatal("the request never finished")
 	}
 	if res.reason() != reasonCodeApprovalPending || !strings.Contains(res.rec.Body.String(), "approved just after the wait ended") {
