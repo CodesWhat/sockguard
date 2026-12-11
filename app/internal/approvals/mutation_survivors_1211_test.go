@@ -2,9 +2,10 @@ package approvals
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -96,28 +97,48 @@ func TestWebhookWarnIncludesReasonOnlyWhenSet(t *testing.T) {
 	tests := []struct {
 		name       string
 		reason     string
-		wantReason bool
+		wantReason string
 	}{
-		{"empty reason", "", false},
-		{"with reason", "boom", true},
+		{"empty reason", "", ""},
+		{"with reason", "boom", "boom"},
+		{"with another reason", "receiver unreachable", "receiver unreachable"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			w := &Webhook{logger: slog.New(slog.NewTextHandler(&buf, nil))}
+			w := &Webhook{logger: slog.New(slog.NewJSONHandler(&buf, nil))}
 			w.warn("msg", "id-1", tt.reason)
-			out := buf.String()
-			if !strings.Contains(out, "approval_id=id-1") {
-				t.Fatalf("log %q lacks approval_id", out)
+			var rec map[string]any
+			if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
+				t.Fatalf("log %q is not JSON: %v", buf.String(), err)
 			}
-			if tt.wantReason != strings.Contains(out, "reason=boom") {
-				t.Fatalf("log %q reason present = %v, want %v", out, !tt.wantReason, tt.wantReason)
+			if rec["approval_id"] != "id-1" {
+				t.Fatalf("log %q approval_id = %v, want id-1", buf.String(), rec["approval_id"])
 			}
-			if !tt.wantReason && strings.Contains(out, "reason=") {
-				t.Fatalf("log %q has an unexpected reason attribute", out)
+			got, present := rec["reason"]
+			if tt.wantReason == "" {
+				if present {
+					t.Fatalf("log %q has an unexpected reason attribute", buf.String())
+				}
+				return
+			}
+			if got != tt.wantReason {
+				t.Fatalf("log %q reason = %v, want %q", buf.String(), got, tt.wantReason)
 			}
 		})
 	}
+}
+
+type statusRoundTripper int
+
+func (s statusRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: int(s),
+		Status:     strconv.Itoa(int(s)),
+		Header:     http.Header{},
+		Body:       io.NopCloser(strings.NewReader("")),
+		Request:    r,
+	}, nil
 }
 
 func TestWebhookPostStatusBoundaries(t *testing.T) {
@@ -125,6 +146,8 @@ func TestWebhookPostStatusBoundaries(t *testing.T) {
 		status  int
 		wantErr bool
 	}{
+		{100, true},
+		{199, true},
 		{200, false},
 		{204, false},
 		{299, false},
@@ -133,14 +156,17 @@ func TestWebhookPostStatusBoundaries(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(strconv.Itoa(tt.status), func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
-				rw.WriteHeader(tt.status)
-			}))
-			t.Cleanup(srv.Close)
-			w := newTestWebhook(t, srv.URL, testWebhookSecret, newResultLog(), nil)
+			w := newTestWebhook(t, "https://hooks.example.com/x", testWebhookSecret, newResultLog(), nil)
+			w.client.Transport = statusRoundTripper(tt.status)
 			err := w.post(webhookEvent("id-status").Entry)
-			if tt.wantErr != (err != nil) {
-				t.Fatalf("status %d: err = %v, wantErr %v", tt.status, err, tt.wantErr)
+			if !tt.wantErr {
+				if err != nil {
+					t.Fatalf("status %d: unexpected error %v", tt.status, err)
+				}
+				return
+			}
+			if want := "receiver answered " + strconv.Itoa(tt.status); err == nil || err.Error() != want {
+				t.Fatalf("status %d: err = %v, want %q", tt.status, err, want)
 			}
 		})
 	}

@@ -2,6 +2,7 @@ package clientacl
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -59,9 +60,9 @@ func TestMiddlewareWithRoundTripperResolvesLabelsThroughTheTransport(t *testing.
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			calls := 0
-			rt := roundTripperFunc(func(*http.Request) (*http.Response, error) {
-				calls++
+			var seen []string
+			rt := roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+				seen = append(seen, r.Method+" "+r.URL.Path)
 				return nil, errors.New("daemon unreachable")
 			})
 			reached := false
@@ -75,8 +76,8 @@ func TestMiddlewareWithRoundTripperResolvesLabelsThroughTheTransport(t *testing.
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 
-			if calls == 0 {
-				t.Fatal("the shared transport was never used for the label lookup")
+			if len(seen) != 1 || seen[0] != "GET /containers/json" {
+				t.Fatalf("transport requests = %q, want exactly [GET /containers/json]", seen)
 			}
 			if rec.Code != http.StatusBadGateway || reached {
 				t.Fatalf("status = %d reached = %v, want 502 and the handler not reached", rec.Code, reached)
@@ -122,8 +123,8 @@ func TestDelegationLogsInspectFailureOnlyWhenTheBodyCouldNotBeInspected(t *testi
 		wantMsg string
 		wantLog bool
 	}{
-		{"malformed body", `{"Labels":`, delegationUninspectableMsg, true},
-		{"joins another network namespace", `{"Image":"alpine","HostConfig":{"NetworkMode":"container:other"}}`, delegationNetNSDeniedMsg, false},
+		{"malformed body", `{"Labels":`, "client label policy denied request: workload ACL labels could not be inspected", true},
+		{"joins another network namespace", `{"Image":"alpine","HostConfig":{"NetworkMode":"container:other"}}`, "client label policy denied request: workload would join another network namespace and the caller's grants are not unrestricted", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -144,8 +145,14 @@ func TestDelegationLogsInspectFailureOnlyWhenTheBodyCouldNotBeInspected(t *testi
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 
-			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), tt.wantMsg) {
-				t.Fatalf("status = %d body = %q, want 403 with %q", rec.Code, rec.Body.String(), tt.wantMsg)
+			var denial struct {
+				Message string `json:"message"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &denial); err != nil {
+				t.Fatalf("body %q is not JSON: %v", rec.Body.String(), err)
+			}
+			if rec.Code != http.StatusForbidden || denial.Message != tt.wantMsg {
+				t.Fatalf("status = %d message = %q, want 403 with %q", rec.Code, denial.Message, tt.wantMsg)
 			}
 			if got := strings.Contains(logs.String(), logLine); got != tt.wantLog {
 				t.Fatalf("inspect failure logged = %v, want %v; log = %q", got, tt.wantLog, logs.String())
