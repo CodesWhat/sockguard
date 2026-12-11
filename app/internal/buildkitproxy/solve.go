@@ -273,6 +273,9 @@ func evaluateSolveRequest(payload []byte, policy Policy) (*control.SolveRequest,
 	if d := checkSolveDefinitionExec(req, solvePolicy); d != nil {
 		return nil, d
 	}
+	if d := checkSolveDefinitionNetwork(req, solvePolicy); d != nil {
+		return nil, d
+	}
 	if d := checkSolveDefinitionSources(req.GetDefinition(), solvePolicy); d != nil {
 		return nil, d
 	}
@@ -318,6 +321,9 @@ func checkSolveEntitlements(entitlements []string, solvePolicy SolvePolicy) *med
 		case entitlementSecurityInsecure:
 			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "the security.insecure entitlement is denied")
 		case entitlementNetworkHost:
+			if solvePolicy.RequireInternalNetworks {
+				return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "the network.host entitlement is not allowed while require_internal_networks is set")
+			}
 			if !solvePolicy.AllowHostNetwork {
 				return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "the network.host entitlement requires this profile's allow_host_network")
 			}
@@ -347,6 +353,10 @@ func checkSolveFrontend(req *control.SolveRequest, solvePolicy SolvePolicy) *med
 			return deny(grpcCodeFailedPrecondition, "buildkit_schema_unsupported", "unsupported BuildKit schema")
 		}
 		switch {
+		case key == "build-arg:BUILDKIT_SYNTAX" && solvePolicy.RequireInternalNetworks:
+			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "a BuildKit syntax frontend can't be held to no network while require_internal_networks is set")
+		case key == "cmdline" && value != "" && solvePolicy.RequireInternalNetworks:
+			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "a frontend command line can't be held to no network while require_internal_networks is set")
 		case key == "build-arg:BUILDKIT_SYNTAX" && !solvePolicy.AllowRunInstructions:
 			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "BuildKit syntax frontend overrides cannot be inspected while RUN instructions are restricted")
 		case (key == "context" || strings.HasPrefix(key, "context:")) && isRemoteContextRef(value):
@@ -371,13 +381,55 @@ func checkSolveFrontend(req *control.SolveRequest, solvePolicy SolvePolicy) *med
 			if !solvePolicy.AllowRunInstructions {
 				return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "a remote build context cannot be inspected while RUN instructions are restricted")
 			}
+			// The fetched Dockerfile can carry a # syntax directive, and an
+			// external frontend can't be held to no network.
+			if solvePolicy.RequireInternalNetworks {
+				return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "a remote build context can't be inspected for a syntax frontend, which can't be held to no network while require_internal_networks is set")
+			}
 		case key == "force-network-mode" && value == "host":
 			if !solvePolicy.AllowHostNetwork {
 				return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "force-network-mode=host requires this profile's allow_host_network")
 			}
 		}
 	}
+	// With require_internal_networks set, a Dockerfile build's RUN steps have
+	// to run with no network. Leaving force-network-mode out means the sandbox
+	// network, which has egress, so only "none" passes (docker buildx build
+	// --network none). Raw LLB has no such attr; its ExecOps are checked in
+	// definitionNetworkIsolated. A syntax frontend is refused above (build-arg
+	// and cmdline) and in the Dockerfile's FileSync stream, since it builds its
+	// own graph inside the daemon and can ignore this attr.
+	if solvePolicy.RequireInternalNetworks && req.GetFrontend() == "dockerfile.v0" && req.GetFrontendAttrs()["force-network-mode"] != "none" {
+		return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "require_internal_networks needs force-network-mode=none on a Dockerfile build (docker buildx build --network none)")
+	}
 	return nil
+}
+
+// definitionNetworkIsolated reports whether every ExecOp in def runs with
+// NetMode NONE, the only mode with no egress (UNSET is the sandbox network and
+// HOST is the host's). An operation that can't be read is not isolated.
+func definitionNetworkIsolated(def *pb.Definition) bool {
+	for _, raw := range def.GetDef() {
+		op := &pb.Op{}
+		if err := proto.Unmarshal(raw, op); err != nil || hasUnknownFields(op) {
+			return false
+		}
+		if exec := op.GetExec(); exec != nil && exec.GetNetwork() != pb.NetMode_NONE {
+			return false
+		}
+	}
+	return true
+}
+
+// checkSolveDefinitionNetwork refuses a raw LLB Solve whose ExecOps can reach
+// the network while require_internal_networks is set. It runs whatever
+// allow_run_instructions says, since that gate only decides whether an ExecOp
+// is approved, not what network it gets.
+func checkSolveDefinitionNetwork(req *control.SolveRequest, solvePolicy SolvePolicy) *mediationDenial {
+	if !solvePolicy.RequireInternalNetworks || definitionNetworkIsolated(req.GetDefinition()) {
+		return nil
+	}
+	return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "require_internal_networks needs every exec operation to use no network")
 }
 
 // checkSolveDefinitionExec enforces AllowRunInstructions against a raw,
@@ -449,12 +501,28 @@ func checkSolveDefinitionSources(def *pb.Definition, policy SolvePolicy) *mediat
 		if !policy.AllowRemoteContext && (strings.HasPrefix(identifier, "http://") || strings.HasPrefix(identifier, "https://") || strings.HasPrefix(identifier, "git://")) {
 			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "remote LLB sources are not allowed")
 		}
+		if policy.RequireInternalNetworks && remoteLLBSource(identifier) {
+			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "require_internal_networks refuses LLB sources that fetch from the network")
+		}
 		attrs := op.GetSource().GetAttrs()
 		if (attrs["local.session"] != "" && attrs["local.session"] != policy.returnedSourceSession) || attrs["oci.session"] != "" {
 			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "LLB sources must inherit the Solve session")
 		}
 	}
 	return nil
+}
+
+// remoteLLBSource reports whether a raw LLB SourceOp identifier makes the
+// daemon fetch over the network: http, https, git, ssh or any other scheme
+// except the image, local and OCI layout sources, or a git@host:path form.
+// Image pulls have their own policy.
+func remoteLLBSource(identifier string) bool {
+	for _, local := range []string{"docker-image://", "local://", "oci-layout://"} {
+		if strings.HasPrefix(identifier, local) {
+			return false
+		}
+	}
+	return strings.Contains(identifier, "://") || strings.Contains(identifier, "@")
 }
 
 // checkSolveDefinitionNested refuses a BuildOp whatever RUN policy is in

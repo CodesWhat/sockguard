@@ -619,6 +619,9 @@ jobs:
       #     production.cloudfront.docker.com: Log in to Docker Hub, Set up
       #     QEMU's binfmt image pull, and the docker.io half of Build and push,
       #     Sign container images and Verify container image signatures
+      #   docker-images-prod.s3.dualstack.us-east-1.amazonaws.com: Docker Hub's
+      #     blob redirect target for some runners since 2026-12-10 (harden-runner
+      #     logged it blocked on the v3.5.1-rc.1 binfmt pull)
       #   quay.io, cdn01.quay.io: Log in to Quay.io and the quay.io half of
       #     those same three steps
       #   cgr.dev, *.r2.cloudflarestorage.com: the Chainguard static base image
@@ -652,6 +655,7 @@ jobs:
             auth.docker.io:443
             index.docker.io:443
             production.cloudfront.docker.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
             quay.io:443
             cdn01.quay.io:443
             cgr.dev:443
@@ -1614,6 +1618,7 @@ jobs:
             index.docker.io:443
             auth.docker.io:443
             production.cloudfront.docker.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
             quay.io:443
             cdn01.quay.io:443
             tuf-repo-cdn.sigstore.dev:443
@@ -1749,6 +1754,7 @@ jobs:
             registry-1.docker.io:443
             auth.docker.io:443
             production.cloudfront.docker.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
             get.anchore.io:443
             grype.anchore.io:443
             *.actions.githubusercontent.com:443

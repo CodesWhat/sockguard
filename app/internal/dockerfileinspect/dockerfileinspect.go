@@ -150,6 +150,19 @@ func syntaxDirective(raw []byte, prefix string) string {
 //   - whether a doubled escape at the end of a line is an escaped escape
 //     (BuildKit) or a continuation (Podman's builder).
 func ContainsRunInstruction(raw []byte) bool {
+	return scanLogicalLines(raw, func(logical string) bool {
+		return isRunInstruction(logical) || hasUnreadableHeredoc(logical)
+	}, false)
+}
+
+// scanLogicalLines assembles raw into logical instruction lines under every
+// reading ContainsRunInstruction documents and reports whether match returns
+// true for any line under any of them.
+//
+// With skipHeredocs, the body lines of a readable heredoc are passed over
+// instead of being read as instructions. ContainsRunInstruction leaves it off,
+// because a RUN in a body is one a builder without heredoc support runs.
+func scanLogicalLines(raw []byte, match func(logical string) bool, skipHeredocs bool) bool {
 	raw = bytes.TrimPrefix(raw, utf8BOM)
 	lines := strings.Split(string(raw), "\n")
 
@@ -167,7 +180,7 @@ func ContainsRunInstruction(raw []byte) bool {
 		}
 		for _, singleCR := range carriageReadings {
 			for _, doubledContinues := range doubledReadings {
-				if containsRunWithEscape(lines, escape, singleCR, doubledContinues) {
+				if scanWithEscape(lines, escape, singleCR, doubledContinues, skipHeredocs, match) {
 					return true
 				}
 			}
@@ -178,16 +191,24 @@ func ContainsRunInstruction(raw []byte) bool {
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
-func containsRunWithEscape(lines []string, escape string, singleCR, doubledContinues bool) bool {
+func scanWithEscape(lines []string, escape string, singleCR, doubledContinues, skipHeredocs bool, match func(string) bool) bool {
 	var logical strings.Builder
 	continued := false
 
-	for _, line := range lines {
+	trimCR := func(line string) string {
 		if singleCR {
-			line = strings.TrimSuffix(line, "\r")
-		} else {
-			line = strings.TrimRight(line, "\r")
+			return strings.TrimSuffix(line, "\r")
 		}
+		return strings.TrimRight(line, "\r")
+	}
+
+	var terminators *terminatorIndex
+	if skipHeredocs {
+		terminators = &terminatorIndex{lines: lines, trimCR: trimCR}
+	}
+
+	for i := 0; i < len(lines); i++ {
+		line := trimCR(lines[i])
 		leading := strings.TrimLeftFunc(line, unicode.IsSpace)
 		if leading == "" || strings.HasPrefix(leading, "#") {
 			continue
@@ -203,15 +224,20 @@ func containsRunWithEscape(lines []string, escape string, singleCR, doubledConti
 			continue
 		}
 
-		if isRunInstruction(logical.String()) || hasUnreadableHeredoc(logical.String()) {
+		if match(logical.String()) {
 			return true
+		}
+		if skipHeredocs {
+			if end, ok := heredocBodyEnd(terminators, i+1, logical.String(), escape); ok {
+				i = end
+			}
 		}
 		logical.Reset()
 		continued = false
 	}
 
 	// A continuation left open at EOF is still whatever instruction it began.
-	return isRunInstruction(logical.String()) || hasUnreadableHeredoc(logical.String())
+	return match(logical.String())
 }
 
 // trimContinuation removes a trailing line continuation from line and reports
@@ -266,6 +292,148 @@ func hasUnreadableHeredoc(logical string) bool {
 		}
 	}
 	return false
+}
+
+// heredocWord splits a plain heredoc word (see plainHeredocWord) into its
+// terminator and whether it is the tab-stripping `<<-` form.
+func heredocWord(word string) (name string, chomp bool) {
+	word = strings.TrimLeft(word, "0123456789")
+	word = strings.TrimPrefix(word, "<<")
+	word, chomp = strings.CutPrefix(word, "-")
+	if len(word) >= 2 && (word[0] == '\'' || word[0] == '"') {
+		word = word[1 : len(word)-1]
+	}
+	return word, chomp
+}
+
+// terminatorIndex maps each line that could be a heredoc terminator to the
+// ascending indices it appears at, so a terminator lookup is a binary search
+// instead of a walk to the end of the file. One is built per reading, lazily,
+// because an unterminated opener otherwise rescans every line after it and a
+// file of such openers costs quadratic time.
+//
+// Two keys are kept per line: the line as the reading trims it (a plain
+// heredoc compares that to its name) and the same with leading tabs removed
+// (`<<-`). Only lines made of the characters a plain heredoc word allows are
+// indexed, since nothing else can equal a terminator name.
+type terminatorIndex struct {
+	lines    []string
+	trimCR   func(string) string
+	built    bool
+	exact    map[string][]int
+	stripped map[string][]int
+}
+
+func (x *terminatorIndex) build() {
+	x.built = true
+	x.exact = make(map[string][]int)
+	x.stripped = make(map[string][]int)
+	for i, raw := range x.lines {
+		line := x.trimCR(raw)
+		if isPlainHeredocName(line) {
+			x.exact[line] = append(x.exact[line], i)
+		}
+		if tabless := strings.TrimLeft(line, "\t"); isPlainHeredocName(tabless) {
+			x.stripped[tabless] = append(x.stripped[tabless], i)
+		}
+	}
+}
+
+// next returns the first index at or after from whose line is name, compared
+// as `<<-` does when chomp is set.
+func (x *terminatorIndex) next(name string, chomp bool, from int) (int, bool) {
+	if !x.built {
+		x.build()
+	}
+	positions := x.exact[name]
+	if chomp {
+		positions = x.stripped[name]
+	}
+	at, _ := slices.BinarySearch(positions, from)
+	if at == len(positions) {
+		return 0, false
+	}
+	return positions[at], true
+}
+
+// isPlainHeredocName reports whether s is non-empty and made only of the
+// characters plainHeredocWord allows in a terminator name.
+func isPlainHeredocName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// heredocBodyEnd returns the index of the last body line of the heredocs the
+// RUN, COPY or ADD instruction logical opens, reading from index start of the
+// lines terminators was built over. A body runs to the first line equal to its
+// terminator (with leading tabs removed for `<<-`), in the order the heredocs
+// were opened, and its lines aren't instructions. It reports false when
+// logical opens no heredoc, when any word looks like a heredoc this scan can't
+// follow, or when a terminator is missing, so every one of those is read line
+// by line as before. JSON-form arguments (a `[` after the flags) open no
+// heredoc in the builder and are read line by line too.
+// ONBUILD is left out: the builder's heredoc handling of it isn't followed.
+//
+// The line is split on whitespace, not by shell rules, so a heredoc word inside
+// a quoted argument (RUN echo 'x <<EOF y') looks like an opener here and opens
+// nothing in the builder. The skip applies only when the rest of the line, once
+// the plain heredoc words are set aside, holds no quote, backslash, backtick, $ or
+// escape character ($ because the builder expands variables before it
+// splits words); otherwise it reports false and the lines are read one by
+// one. Quotes that wrap the heredoc word itself (<<'EOF') belong to the word.
+func heredocBodyEnd(terminators *terminatorIndex, start int, logical, escape string) (int, bool) {
+	fields := strings.Fields(logical)
+	if len(fields) == 0 {
+		return 0, false
+	}
+	switch strings.ToUpper(fields[0]) {
+	case "RUN", "COPY", "ADD":
+	default:
+		return 0, false
+	}
+	args := fields[1:]
+	for len(args) > 0 && strings.HasPrefix(args[0], "--") {
+		args = args[1:]
+	}
+	if len(args) > 0 && strings.HasPrefix(args[0], "[") {
+		return 0, false
+	}
+	type terminator struct {
+		name  string
+		chomp bool
+	}
+	var wanted []terminator
+	for _, field := range fields {
+		if strings.Contains(field, "<<") && plainHeredocWord.MatchString(field) {
+			name, chomp := heredocWord(field)
+			wanted = append(wanted, terminator{name, chomp})
+			continue
+		}
+		if strings.Contains(field, "<<") || strings.ContainsAny(field, "'\"\\`$") || strings.Contains(field, escape) {
+			return 0, false
+		}
+	}
+	if len(wanted) == 0 {
+		return 0, false
+	}
+	cursor := start
+	for _, t := range wanted {
+		at, found := terminators.next(t.name, t.chomp, cursor)
+		if !found {
+			return 0, false
+		}
+		cursor = at + 1
+	}
+	return cursor - 1, true
 }
 
 // escapeChars returns every line-continuation character a supported builder
@@ -347,4 +515,184 @@ func Instruction(line string) string {
 		return first
 	}
 	return first + " " + strings.ToUpper(fields[1])
+}
+
+// AddRefusalKind says why AddSourceRefusal refused a Dockerfile.
+type AddRefusalKind int
+
+const (
+	// AddRefusalNone means every ADD source was shown to be local.
+	AddRefusalNone AddRefusalKind = iota
+	// AddRefusalRemote means an ADD source is one the builder fetches itself.
+	AddRefusalRemote
+	// AddRefusalNotLocal means an ADD source isn't provably remote but can't be
+	// shown to be a plain local path either.
+	AddRefusalNotLocal
+	// AddRefusalUnreadable means a heredoc this scan can't follow makes the
+	// ADD instructions after it unreliable to read.
+	AddRefusalUnreadable
+)
+
+// AddRefusal is the verdict AddSourceRefusal reaches. Source is the offending
+// ADD source for the Remote and NotLocal kinds.
+type AddRefusal struct {
+	Kind   AddRefusalKind
+	Source string
+}
+
+// Message is the denial reason for a refusal, or "" for AddRefusalNone. The
+// source is client data, so it is cut short and stripped of anything that
+// isn't printable before it goes into a reason.
+func (r AddRefusal) Message() string {
+	source := echoAddSource(r.Source)
+	switch r.Kind {
+	case AddRefusalRemote:
+		return "build denied: ADD " + source + " fetches from the network, which require_internal_networks doesn't allow"
+	case AddRefusalNotLocal:
+		return "build denied: ADD source " + source + " can't be shown to be local while require_internal_networks is set"
+	case AddRefusalUnreadable:
+		return "build denied: the Dockerfile has a heredoc sockguard can't read, so its ADD sources can't be checked while require_internal_networks is set"
+	}
+	return ""
+}
+
+const addSourceEchoLimit = 64
+
+func echoAddSource(source string) string {
+	var b strings.Builder
+	for n, r := range source {
+		if n >= addSourceEchoLimit {
+			b.WriteString("...")
+			break
+		}
+		if !unicode.IsPrint(r) {
+			r = '?'
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+var (
+	// remoteSchemePattern matches any scheme:// prefix. BuildKit only treats
+	// http, https, git and ssh as remote sources, but a scheme it doesn't know
+	// is no reason to let the source through.
+	remoteSchemePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+	// scpGitPattern is BuildKit's sshutil.IsImplicitSSHTransport: user@host:path.
+	scpGitPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]+:`)
+	// scpGitPrefixPattern is a prefix a variable could complete into scpGitPattern.
+	scpGitPrefixPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]*$`)
+	// schemePrefixPattern is a prefix a variable could complete into a scheme.
+	schemePrefixPattern = regexp.MustCompile(`^[A-Za-z0-9+.-]*$`)
+	// plainLocalSourcePattern is the only spelling of an ADD source treated as
+	// a local path: word characters and the usual path and glob characters.
+	// Quotes, backslashes, $, :, @, # and whitespace are all left out, because
+	// each is something the builder's word processing can turn into a different
+	// source (h"ttps"://..., https://x/$F, a:b@c) than the one read here.
+	plainLocalSourcePattern = regexp.MustCompile(`^[A-Za-z0-9._/*?\[\]{}+=,~-]+$`)
+)
+
+// AddSourceRefusal reports whether raw has an ADD source (including inside
+// ONBUILD) that require_internal_networks has to refuse, and which one. It is
+// default-deny: the builder fetches an http or https URL, a git reference and
+// any other scheme:// source by itself, and processes every source's quotes
+// and variables before it uses it, so a source counts as local only when it
+// is a plain path (plainLocalSourcePattern) that isn't spelled like a git
+// reference. A heredoc source (ADD <<EOF) is inline content and is local.
+// COPY can't fetch, so it is never refused.
+//
+// The body of a readable heredoc (<<EOF, <<-EOF, <<"EOF", <<'EOF') opened by
+// RUN, COPY or ADD is content, not instructions, so an ADD inside one isn't
+// read. A heredoc with no terminator is not skipped, so what follows it is
+// still read as instructions.
+//
+// A logical line holding a heredoc this scan can't follow (hasUnreadableHeredoc)
+// is refused outright: the builder and this scan may disagree about where its
+// body ends, and then an ADD after it is read as part of something else.
+func AddSourceRefusal(raw []byte) AddRefusal {
+	var found AddRefusal
+	scanLogicalLines(raw, func(logical string) bool {
+		if hasUnreadableHeredoc(logical) {
+			found = AddRefusal{Kind: AddRefusalUnreadable}
+			return true
+		}
+		if refusal := addRefusalIn(logical); refusal.Kind != AddRefusalNone {
+			found = refusal
+			return true
+		}
+		return false
+	}, true)
+	return found
+}
+
+// nextWord splits the first whitespace-delimited word off s.
+func nextWord(s string) (word, rest string) {
+	s = strings.TrimLeftFunc(s, unicode.IsSpace)
+	end := strings.IndexFunc(s, unicode.IsSpace)
+	if end < 0 {
+		return s, ""
+	}
+	return s[:end], strings.TrimLeftFunc(s[end:], unicode.IsSpace)
+}
+
+func addRefusalIn(logical string) AddRefusal {
+	keyword, rest := nextWord(logical)
+	if strings.EqualFold(keyword, "ONBUILD") {
+		for {
+			keyword, rest = nextWord(rest)
+			if !strings.HasPrefix(keyword, "--") {
+				break
+			}
+		}
+	}
+	if !strings.EqualFold(keyword, "ADD") {
+		return AddRefusal{}
+	}
+	for strings.HasPrefix(rest, "--") {
+		_, rest = nextWord(rest)
+	}
+
+	var args []string
+	if strings.HasPrefix(rest, "[") {
+		// JSON form. The builder reads anything that isn't a JSON array of
+		// strings as the shell form, so a failed decode falls back to the
+		// shell split, where a leftover quote or colon fails the local-path
+		// check below and `[ab].txt` stays a plain glob.
+		if err := json.Unmarshal([]byte(rest), &args); err != nil {
+			args = strings.Fields(rest)
+		}
+	} else {
+		args = strings.Fields(rest)
+	}
+	sources := args
+	if len(args) > 1 {
+		sources = args[:len(args)-1]
+	}
+	for _, source := range sources {
+		if plainHeredocWord.MatchString(source) {
+			continue
+		}
+		if isRemoteAddSource(source) {
+			return AddRefusal{Kind: AddRefusalRemote, Source: source}
+		}
+		if !plainLocalSourcePattern.MatchString(source) {
+			return AddRefusal{Kind: AddRefusalNotLocal, Source: source}
+		}
+	}
+	return AddRefusal{}
+}
+
+// isRemoteAddSource reports whether source is spelled like something the
+// builder fetches. The explicit URL and git spellings are checked first, so a
+// variable later in the source can't hide them, and a source a variable could
+// complete into one is counted too.
+func isRemoteAddSource(source string) bool {
+	if remoteSchemePattern.MatchString(source) || scpGitPattern.MatchString(source) || strings.HasPrefix(source, "github.com/") {
+		return true
+	}
+	if before, _, found := strings.Cut(source, "$"); found {
+		return before == "" || schemePrefixPattern.MatchString(before) || scpGitPrefixPattern.MatchString(before)
+	}
+	path, _, _ := strings.Cut(source, "#")
+	return strings.HasSuffix(path, ".git") || strings.Contains(source, ".git#")
 }

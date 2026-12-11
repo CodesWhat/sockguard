@@ -13,12 +13,12 @@ export const SITE_CONFIG = {
   /** Brand name shown in the header, footer, and metadata. */
   name: "Sockguard",
   /** Current release version shown in the hero badge. */
-  version: "3.5.0",
+  version: "3.5.1",
   /** Explicit placeholders and real toolchain version used by the hand-rendered CLI demo. */
   cliDemo: {
     commit: "<sha>",
     built: "<rfc3339>",
-    goVersion: "go1.27.4",
+    goVersion: "go1.27.5",
     logTime: "<rfc3339>",
   },
   /** Short product tagline used in page titles and OG metadata. */

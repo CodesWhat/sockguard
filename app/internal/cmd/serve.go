@@ -1327,6 +1327,10 @@ func effectiveShutdownGracePeriod(cfg *config.Config) time.Duration {
 const (
 	reasonCodeBuildkitTunnelUnmediated = "buildkit_tunnel_unmediated"
 	buildkitTunnelUnmediatedReason     = "BuildKit session/gRPC tunnels need request_body.buildkit mediation or insecure_accept_opaque_buildkit_tunnels"
+	// buildkitTunnelInternalReason is the refusal for an opaque tunnel while
+	// require_internal_networks is set: the acknowledgment admits the tunnel
+	// with no inspection, so nothing would hold the build to no network.
+	buildkitTunnelInternalReason = "BuildKit session/gRPC tunnels need request_body.buildkit mediation while require_internal_networks is set"
 )
 
 // withBuildkitMediator intercepts POST /session and POST /grpc once
@@ -1351,6 +1355,7 @@ const (
 func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, flavor upstreamflavor.Flavor) func(http.Handler) http.Handler {
 	warnIfOpaqueBuildkitTunnelDeprecated(cfg, logger)
 	defaultPolicy := cfg.RequestBody.Buildkit.ToPolicy(cfg.RequestBody.Build)
+	defaultPolicy.Control.Solve.RequireInternalNetworks = cfg.RequestBody.RequiresInternalNetworks()
 	scopes := newOwnerScopes(cfg)
 	ownerPolicyFor := func(key ownerScopeKey) buildkitproxy.ImageOwnershipPolicy {
 		return buildkitproxy.ImageOwnershipPolicy{
@@ -1365,6 +1370,7 @@ func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *sl
 	profilePolicies := make(map[string]buildkitproxy.Policy, len(cfg.Clients.Profiles))
 	for _, profile := range cfg.Clients.Profiles {
 		policy := profile.RequestBody.Buildkit.ToPolicy(profile.RequestBody.Build)
+		policy.Control.Solve.RequireInternalNetworks = profile.RequestBody.RequiresInternalNetworks()
 		policy.ImageOwnership = ownerPolicyFor(scopes.keyFor(profile.Name, true))
 		profilePolicies[profile.Name] = policy
 	}
@@ -1388,6 +1394,11 @@ func withBuildkitMediator(cfg *config.Config, res *upstream.Resolver, logger *sl
 				}
 			}
 			if !policy.Configured() {
+				if policy.Control.Solve.RequireInternalNetworks {
+					logging.SetDeniedWithCode(w, r, reasonCodeBuildkitTunnelUnmediated, buildkitTunnelInternalReason, filter.NormalizePath)
+					_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: "request denied by sockguard policy", ReasonCode: logging.ReasonCodeForRequest(w, r)})
+					return
+				}
 				if !opaqueTunnelsAcknowledged {
 					logging.SetDeniedWithCode(w, r, reasonCodeBuildkitTunnelUnmediated, buildkitTunnelUnmediatedReason, filter.NormalizePath)
 					_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: "request denied by sockguard policy", ReasonCode: logging.ReasonCodeForRequest(w, r)})

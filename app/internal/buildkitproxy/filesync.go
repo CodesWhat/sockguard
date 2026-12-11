@@ -122,9 +122,14 @@ const fsutilDirNameDockerfile = "dockerfile"
 // header-copy/audit plumbing shared by every Phase 5 streaming method.
 func (b *bridge) forwardFileSyncMediated(w http.ResponseWriter, r *http.Request, service, method string) {
 	isDockerfile := r.Header.Get(fsutilDirNameHeader) == fsutilDirNameDockerfile
-	holdForInspection := isDockerfile && !b.policy.Control.Solve.AllowRunInstructions
+	solve := b.policy.Control.Solve
+	// With require_internal_networks set the Dockerfile is held and scanned for
+	// a syntax frontend even when RUN instructions are allowed.
+	holdForInspection := isDockerfile && (!solve.AllowRunInstructions || solve.RequireInternalNetworks)
 
 	resp := newFileSyncRespRelay(holdForInspection, b.limits.MaxFileSyncFiles, b.limits.MaxFileSyncPathLength, b.limits.MaxFileSyncFileBytes, b.limits.MaxFileSyncTotalBytes)
+	resp.runAllowed = solve.AllowRunInstructions
+	resp.requireInternalNetworks = solve.RequireInternalNetworks
 
 	b.forwardStreamRelay(w, r, service, method, validateFileSyncRequestPacket, func(w http.ResponseWriter, src io.Reader) (*mediationDenial, error) {
 		return resp.relay(w, src, b.limits.MaxMessageBytes)
@@ -172,13 +177,17 @@ type heldFileSyncEntry struct {
 // on interleaving) until that file's own EOF, running dockerfileinspect
 // against the reassembled bytes before releasing them.
 type fileSyncRespRelay struct {
-	holdForInspection   bool
-	maxFiles            int
-	maxPathLength       int
-	maxFileBytes        int64
-	maxTotalBytes       int64
-	maxRetainedOverhead uint64
-	retainedOverhead    uint64
+	holdForInspection bool
+	// runAllowed skips the RUN scan of a held Dockerfile. It only matters with
+	// requireInternalNetworks, which holds the file for the syntax scan alone.
+	runAllowed              bool
+	requireInternalNetworks bool
+	maxFiles                int
+	maxPathLength           int
+	maxFileBytes            int64
+	maxTotalBytes           int64
+	maxRetainedOverhead     uint64
+	retainedOverhead        uint64
 
 	fileCount     int
 	totalBytes    int64
@@ -378,9 +387,17 @@ func (s *fileSyncRespRelay) handleData(pkt *fsutiltypes.Packet, frame []byte) (d
 	delete(s.held, id)
 	s.retainedOverhead -= entry.retainedOverhead
 	if frontend := dockerfileinspect.SyntaxFrontend(entry.content); frontend != "" {
+		if s.requireInternalNetworks {
+			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "a BuildKit syntax frontend directive can't be held to no network while require_internal_networks is set"), nil
+		}
 		return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "BuildKit syntax frontend directives cannot be inspected while RUN instructions are restricted"), nil
 	}
-	if dockerfileinspect.ContainsRunInstruction(entry.content) {
+	if s.requireInternalNetworks {
+		if refusal := dockerfileinspect.AddSourceRefusal(entry.content); refusal.Kind != dockerfileinspect.AddRefusalNone {
+			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", refusal.Message()), nil
+		}
+	}
+	if !s.runAllowed && dockerfileinspect.ContainsRunInstruction(entry.content) {
 		return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "RUN instructions are not allowed"), nil
 	}
 	return nil, entry.frames

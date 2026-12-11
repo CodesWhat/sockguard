@@ -606,4 +606,15 @@ export const roadmap: Milestone[] = [
       "Adds a reason_code field to most denial responses, dropped in the default minimal verbosity",
     ],
   },
+  {
+    version: "v3.5.1",
+    title: "Config Schema and Internal Networks",
+    emoji: "🔐",
+    status: "released",
+    items: [
+      "Publishes a JSON Schema for the YAML config file so editors can validate and autocomplete keys",
+      "Adds allowed_unknown_fields to list create body paths the unknown_fields walk treats as known",
+      "Adds opt-in require_internal_networks for sandboxing AI coding agents, covering creates, network connect and builds",
+    ],
+  },
 ];

@@ -132,6 +132,7 @@ func (c ContainerCreateRequestBodyConfig) ToFilterOptions() filter.ContainerCrea
 		AllowedVolumeDrivers:              c.AllowedVolumeDrivers,
 		WarnUnknownFields:                 c.UnknownFields == UnknownFieldsWarn,
 		DenyUnknownFields:                 c.UnknownFields == UnknownFieldsDeny,
+		AllowedUnknownFields:              c.AllowedUnknownFields,
 		RequireNoNewPrivileges:            c.RequireNoNewPrivileges,
 		RequireNonRootUser:                c.RequireNonRootUser,
 		RequireNumericUser:                c.RequireNumericUser,
@@ -167,7 +168,7 @@ func (c ContainerCreateRequestBodyConfig) ToFilterOptions() filter.ContainerCrea
 		AllowedLogDrivers:                 c.AllowedLogDrivers,
 		AllowedLogEndpointOptions:         c.AllowedLogEndpointOptions,
 		AllowedBindPropagation:            c.AllowedBindPropagation,
-		NetworkExposure:                   filter.NetworkExposureOptions{DenyPublishedPorts: c.DenyPublishedPorts, AllowedPortHostIPs: c.AllowedPortHostIPs, AllowedNetworks: c.AllowedNetworks},
+		NetworkExposure:                   filter.NetworkExposureOptions{DenyPublishedPorts: c.DenyPublishedPorts, AllowedPortHostIPs: c.AllowedPortHostIPs, AllowedNetworks: c.AllowedNetworks, RequireInternalNetworks: c.RequireInternalNetworks},
 	}
 }
 
@@ -175,6 +176,7 @@ func (c LibpodContainerCreateRequestBodyConfig) ToFilterOptions() filter.LibpodC
 	return filter.LibpodContainerCreateOptions{
 		WarnUnknownFields:                 c.UnknownFields == UnknownFieldsWarn,
 		DenyUnknownFields:                 c.UnknownFields == UnknownFieldsDeny,
+		AllowedUnknownFields:              c.AllowedUnknownFields,
 		AllowedCommands:                   c.AllowedCommands,
 		AllowedEntrypoints:                c.AllowedEntrypoints,
 		AllowedEnvVars:                    c.AllowedEnvVars,
@@ -374,6 +376,8 @@ func (c NetworkRequestBodyConfig) ToFilterOptions() filter.NetworkOptions {
 		AllowDisconnectForce:   c.AllowDisconnectForce,
 		AllowDisableIPv4:       c.AllowDisableIPv4,
 		AllowDNSServers:        c.AllowDNSServers,
+
+		RequireInternalNetworks: c.RequireInternalNetworks,
 	}
 }
 

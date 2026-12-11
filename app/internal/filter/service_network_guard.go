@@ -27,11 +27,13 @@ import (
 // after ownership. The literal-name fast path in servicePolicy.inspect stays.
 
 // NetworkInspectResult carries the part of GET /networks/{target} the host
-// network check needs.
+// network and require_internal_networks checks need.
 type NetworkInspectResult struct {
 	ID     string
 	Name   string
 	Driver string
+	// Internal is the network's `Internal` flag: it has no external egress.
+	Internal bool
 }
 
 // NetworkInspectFunc resolves a network reference (ID, ID prefix or name) the
@@ -68,14 +70,15 @@ func NewDockerNetworkInspectorWithRoundTripper(rt http.RoundTripper) NetworkInsp
 			return NetworkInspectResult{}, false, err
 		}
 		var decoded struct {
-			ID     string `json:"Id"`
-			Name   string `json:"Name"`
-			Driver string `json:"Driver"`
+			ID       string `json:"Id"`
+			Name     string `json:"Name"`
+			Driver   string `json:"Driver"`
+			Internal bool   `json:"Internal"`
 		}
 		if err := json.Unmarshal(body, &decoded); err != nil {
 			return NetworkInspectResult{}, false, err
 		}
-		return NetworkInspectResult{ID: decoded.ID, Name: decoded.Name, Driver: decoded.Driver}, true, nil
+		return NetworkInspectResult{ID: decoded.ID, Name: decoded.Name, Driver: decoded.Driver, Internal: decoded.Internal}, true, nil
 	}
 }
 

@@ -161,6 +161,10 @@ func (g *resourceLimitGuard) serve(w http.ResponseWriter, r *http.Request, next 
 		return
 	}
 
+	if !g.refuseUncoveredInternalRoute(w, r, normPath, policy) {
+		return
+	}
+
 	switch {
 	case matchesContainerCreateInspection(normPath):
 		if g.guardContainerCreateExposure(w, r, policy, false) {
@@ -188,6 +192,10 @@ func (g *resourceLimitGuard) serve(w http.ResponseWriter, r *http.Request, next 
 		}
 	case isNetworkActionPath(normPath, "connect"), isLibpodNetworkConnectPath(normPath):
 		if g.guardNetworkConnectExposure(w, r, normPath, policy) {
+			next.ServeHTTP(w, r)
+		}
+	case normPath == "/build":
+		if g.guardBuildInternalNetworks(w, r, policy) {
 			next.ServeHTTP(w, r)
 		}
 	case isContainerUpdatePath(normPath):

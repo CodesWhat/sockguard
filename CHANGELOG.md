@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.1] - 2026-12-11
+
+v3.5.1 promotes v3.5.1-rc.3 unchanged in behavior. It adds a JSON Schema for the YAML config file, `allowed_unknown_fields` for the `unknown_fields` walk, and opt-in `require_internal_networks` for sandboxing AI coding agents, and it builds with Go 1.27.5 and golang.org/x/net 0.64.0 for GO-2026-7051 and GO-2026-7052. The per-candidate notes follow below.
+
+## [3.5.1-rc.3] - 2026-12-10
+
+### Security
+
+- Build with Go 1.27.5 and golang.org/x/net 0.64.0 for GO-2026-7051 (CPU cost in IDNA processing) and GO-2026-7052 (CPU cost in `httputil.ReverseProxy` forwarding many trailers, which the proxy uses). The builder image moves to `golang:1.27.5-alpine3.24`, since 1.27.5 has no alpine3.23 build.
+
+### Fixed
+
+- Cap an OTLP exporter `Retry-After` of a huge number of seconds at the 5 second retry limit. A value near the int64 maximum overflowed the seconds-to-duration conversion and wrapped negative, so the exporter retried with no delay instead of backing off.
+- Reject a `DOCKER_HOST` such as `tcp://::` at startup with an invalid host error. It used to normalize to `tcp://[:]:2375`, which the endpoint parser then refused later with a less direct message.
+
+## [3.5.1-rc.2] - 2026-12-10
+
+### Fixed
+
+- Stop refusing a Dockerfile under `require_internal_networks` because of an `ADD` line that sits inside the body of a readable `RUN`, `COPY` or `ADD` heredoc. The body is content, so the scan now skips it up to each terminator (tab-stripped for `<<-`) and carries on, while an unterminated heredoc, an unreadable one, and any real `ADD` after the terminator are refused as before.
+
+## [3.5.1-rc.1] - 2026-12-10
+
+### Added
+
+- Publish a JSON Schema for the YAML config file at `https://getsockguard.com/schema/sockguard.schema.json`, generated from the config structs, so editors that read a `# yaml-language-server: $schema=...` modeline validate keys and autocomplete them. A drift test fails if the committed file falls behind the config, and every bundled preset and example config is checked against it.
+- Add `allowed_unknown_fields` to `request_body.container_create` and `request_body.libpod_container_create`, with `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_UNKNOWN_FIELDS` and `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_UNKNOWN_FIELDS` for the global values. Each entry is a dotted path in the form the `unknown_fields` warn line prints, such as `HostConfig.NewFutureField` or `HostConfig.Mounts[].BindOptions.Foo`, and a listed path is treated as known, so `warn` doesn't log it and `deny` doesn't refuse it. Letter case is ignored. Config load fails on a malformed path, a path under an object the walk doesn't cover, a duplicate, or a field this build already knows.
+- Add opt-in `require_internal_networks` to `request_body.container_create` and `request_body.network`, with `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_REQUIRE_INTERNAL_NETWORKS` and `SOCKGUARD_REQUEST_BODY_NETWORK_REQUIRE_INTERNAL_NETWORKS`, for sandboxing AI coding agents. A profile with it on can only put containers on networks created with `internal: true`. Either setting turns on both checks: a create's `NetworkMode` and every `EndpointsConfig` key (and endpoint `NetworkID`), and the network in `POST /networks/{id}/connect`, are resolved through the daemon and refused with `network_not_internal` unless the network is internal. `none` passes, `host`, `bridge`, `default`, an empty `NetworkMode` (even with endpoints) and `container:<id>` are refused, an unknown network is a `403` and a failed lookup is a `502`. The routes it doesn't cover are refused while it is on: libpod container create, network connect, pod create, play kube, restore and quadlet install, and service create and update. Default off, with no lookups.
+- Hold builds to `require_internal_networks`. `POST /build` has to pass `networkmode=none` or name an internal network, so an agent profile runs `docker build --network none`. A missing or empty `networkmode` means `default`, which has egress, so it is refused with `default`, `bridge`, `host` and `container:<id>`. Any other value is looked up like a create, with a `403` for an unknown network and a `502` for a failed lookup, and a repeated `networkmode` is refused as ambiguous. BuildKit solves over `/session` and `/grpc` are checked too: a Dockerfile solve needs `force-network-mode=none`, raw LLB exec operations can't use a network, and the `network.host` entitlement is refused. A `# syntax=` Dockerfile directive, a `BUILDKIT_SYNTAX` build argument, a frontend `cmdline` and a remote build context are refused on both routes even when `allow_run_instructions` is on, because an external frontend builds its own graph inside the daemon and can't be held to no network. A Dockerfile `ADD` source has to be a plain local path (letters, digits and `. _ / * ? [ ] { } + = , ~ -`, with no quotes, variables or URL-like spelling, in shell or JSON form, also under `ONBUILD`), or an inline heredoc. Any other `ADD` source is refused on both routes, the daemon-fetched ones (an `http`, `https`, `git` or `ssh` URL, a `git@host:path` reference or a `.git` ref, with or without `--checksum`) with a network reason, and so is a Dockerfile with a heredoc sockguard can't read, because its `ADD` sources can't be checked. A raw LLB source with a network scheme is refused too, because `networkmode=none` doesn't stop that fetch. A scope with the option on needs `request_body.buildkit` mediation, so the opaque-tunnel acknowledgment no longer admits its tunnel. `POST /libpod/build` and `/libpod/local/build` are refused outright, like the other libpod routes. So is `POST /build` on a Podman upstream, which reads `networkmode=none` as its default network and can run `RUN` steps on the host network.
+
+### Changed
+
+- Extend the `libpod_container_create` `unknown_fields` walk into `resource_limits` (with its cpu, memory, pids, blockIO, network, devices and hugepageLimits objects), `overlay_volumes[]`, `portmappings[]`, `Networks`, `image_volumes[]`, `artifact_volumes[]`, `secrets[]`, `r_limits[]`, `intelRdt`, `device_cgroup_rule[]`, the namespace objects and the root `weightDevice` and `throttle*Device` maps, so an unknown key inside one of them is now reported under `warn` and refused under `deny`. The names are Podman v6.2.0's.
+
 ## [3.5.0] - 2026-12-10
 
 v3.5.0 promotes v3.5.0-rc.3 unchanged in behavior. It adds opt-in `container_create` and `libpod_container_create` gates for fields that used to pass uninspected, including `unknown_fields` (`allow`, `warn` or `deny`) for create body keys no gate reads, `require_memory_swap_limit`, and a `reason_code` on denial responses under `response.deny_verbosity: verbose`. The default, `minimal`, leaves it out of the body, and logs and metrics keep it in both modes. It also adds an AI Coding Agents docs guide. The per-candidate notes follow below.

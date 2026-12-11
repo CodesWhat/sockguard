@@ -41,6 +41,29 @@ The example is detached-only. Attach streams container output the same way logs 
 
 Two things about bind mounts catch people out. The entries are paths on the daemon's host, not paths inside the agent's container, and each entry grants that exact path. A mount of `/srv/projects/webapp/src` needs its own entry, and config validation refuses an entry that is an ancestor of another, so you list siblings instead. See [Host path grants](/security#host-path-grants) and the [request body reference](/configuration#request-body-policy-reference).
 
+### Keep containers off the internet
+
+`require_internal_networks` is off by default. Turn it on for a profile and the agent's containers can only join networks created with `internal: true`, which have no route to the outside. Create the network yourself, and give it the profile's owner label so owner isolation lets the agent use it:
+
+```bash
+docker network create --internal --label com.example.sockguard.owner=coding-agent agent-sandbox
+```
+
+```yaml
+clients:
+  profiles:
+    - name: coding-agent
+      request_body:
+        container_create:
+          require_internal_networks: true
+        network:
+          require_internal_networks: true
+```
+
+The agent then has to name that network: `docker run --network agent-sandbox ...`. A create with no `NetworkMode`, even when it lists endpoints, or one that names `bridge`, `host` or another container's network, is refused with the reason code `network_not_internal`, and `none` still passes. Either setting turns on both the create check and the check on `POST /networks/{id}/connect`, so a connect after create can't add a network with egress. Setting both, as above, is just for clarity.
+
+It covers the Docker create, connect and build routes. A build has to pass `networkmode=none` or name an internal network, so have the agent run `docker build --network none` (or `docker buildx build --network none`). A build with no `networkmode` runs on the default network, which has egress, so it's refused. BuildKit builds over `/session` and `/grpc` are held to the same rule: the Dockerfile solve needs `force-network-mode=none`, which `--network none` sends, raw build steps can't have network access, and the `network.host` entitlement is refused. A `# syntax=` frontend, set by a Dockerfile directive or a `BUILDKIT_SYNTAX` build argument, is refused while the option is on, even if the profile allows RUN instructions, because an external frontend can't be held to no network. The profile needs `request_body.buildkit` mediation for that, because the opaque tunnel acknowledgment can't hold a build to no network and is refused while the option is on. While it's on, sockguard refuses these outright and says the option doesn't cover them: libpod container create, network connect, pod create, play kube, restore, quadlet install and build, and `POST /services/create` and `/services/{id}/update`. The check and the create are separate requests, so a profile that can also delete and create networks could swap a name from an internal network to one with egress in between. Don't give a sandbox profile network create or delete on non-internal networks. The full rules are in the [request body reference](/configuration#request-body-policy-reference).
+
 ### Owner isolation
 
 Set a per-profile `ownership.owner` and sockguard stamps every container, network and volume the agent creates with an owner label. Lists are filtered to that label, and inspect, start, stop, exec and delete are refused on anything carrying another owner's label. The agent sees and touches only what it made, so it can't reach your database container or another agent's work.
@@ -307,7 +330,7 @@ Sockguard narrows what the agent can ask the daemon for. It doesn't make the age
 
 - **The project directory is writable.** A container the agent starts can write anything into the one path you granted, including files that run on the host later: git hooks, `.envrc`, package scripts, CI config. Treat that directory as untrusted output and review changes before anything outside the sandbox runs them.
 - **An exec allowlist doesn't bound what the command does.** `npm test` runs whatever the project's `test` script says, and the agent can edit that script. The allowlist limits the argument vector, not the behavior.
-- **Containers still have a network.** Sockguard doesn't filter a container's traffic. The agent's containers can reach the internet and anything on the bridge network, so an injected agent can still send out what it can read. If that matters, put egress controls on the host or the network.
+- **Containers still have a network unless you require an internal one.** Sockguard doesn't filter a container's traffic. By default the agent's containers can reach the internet and anything on the bridge network, so an injected agent can still send out what it can read. `require_internal_networks` closes that for the Docker routes by limiting the profile to networks with no egress. Without it, put egress controls on the host or the network.
 - **It's not a kernel boundary.** A container escape through a daemon or kernel bug is outside what a request filter can see. Run the agent's containers with a hardened runtime if your threat model includes that.
 - **Resource limits are partial.** The profile requires memory and pids limits. CPU, disk, image storage and the number of containers are not capped beyond the rate limit.
 - **The agent holds its credential.** Anything that can read the agent's Docker config can use its identity until it expires. The credential selects a restricted profile, so the damage is bounded by that profile, but it isn't secret from the agent. Short expiries and one credential per agent keep the blast radius small.

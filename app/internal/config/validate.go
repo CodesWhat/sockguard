@@ -524,15 +524,11 @@ func endpointSpec(ep UpstreamEndpoint) upstream.EndpointSpec {
 
 func validateLogging(cfg *Config) []string {
 	var errs []string
-	switch cfg.Log.Level {
-	case "debug", "info", "warn", "error":
-	default:
-		errs = append(errs, enumValueError("log.level", cfg.Log.Level, "debug", "info", "warn", "error"))
+	if !slices.Contains(logLevels, cfg.Log.Level) {
+		errs = append(errs, enumValueError("log.level", cfg.Log.Level, logLevels...))
 	}
-	switch cfg.Log.Format {
-	case "json", "text":
-	default:
-		errs = append(errs, enumValueError("log.format", cfg.Log.Format, "json", "text"))
+	if !slices.Contains(logFormats, cfg.Log.Format) {
+		errs = append(errs, enumValueError("log.format", cfg.Log.Format, logFormats...))
 	}
 	if err := validateLogOutput(cfg.Log.Output); err != nil {
 		errs = append(errs, err.Error())
@@ -550,10 +546,8 @@ func validateLogging(cfg *Config) []string {
 
 func validateResponse(cfg *Config) []string {
 	var errs []string
-	switch cfg.Response.DenyVerbosity {
-	case "minimal", "verbose":
-	default:
-		errs = append(errs, enumValueError("response.deny_verbosity", cfg.Response.DenyVerbosity, "minimal", "verbose"))
+	if !slices.Contains(denyVerbosities, cfg.Response.DenyVerbosity) {
+		errs = append(errs, enumValueError("response.deny_verbosity", cfg.Response.DenyVerbosity, denyVerbosities...))
 	}
 	errs = append(errs, validateMaxBufferedBody(cfg.Response.MaxBufferedBody)...)
 	errs = append(errs, validateVisibleResourceLabels("response.visible_resource_labels", cfg.Response.VisibleResourceLabels, ownerReservedLabelKey(cfg))...)
@@ -723,10 +717,8 @@ func validateRules(cfg *Config) []string {
 		}
 		errs = append(errs, validateRuleQuery(fmt.Sprintf("rule %d: match.query", i+1), r.Match.Query)...)
 		errs = append(errs, validateRuleBody(fmt.Sprintf("rule %d: match.body", i+1), r.Match.Body)...)
-		switch r.Action {
-		case "allow", "deny", RuleActionHold:
-		default:
-			errs = append(errs, fmt.Sprintf("rule %d: %s", i+1, enumValueError("action", r.Action, "allow", "deny", RuleActionHold)))
+		if !slices.Contains(ruleActions, r.Action) {
+			errs = append(errs, fmt.Sprintf("rule %d: %s", i+1, enumValueError("action", r.Action, ruleActions...)))
 		}
 	}
 	return errs
@@ -2170,6 +2162,9 @@ func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
 	errs = append(errs, validateLibpodPodCreateConfig(prefix, cfg.LibpodPodCreate)...)
 	errs = append(errs, validateLogDriverEntries(prefix, "libpod_play_kube", cfg.LibpodPlayKube.AllowedLogDrivers, cfg.LibpodPlayKube.AllowedLogEndpointOptions)...)
 	errs = append(errs, validateBuildkitConfig(prefix, cfg.Buildkit)...)
+	if cfg.LibpodNetwork.RequireInternalNetworks {
+		errs = append(errs, prefix+".libpod_network.require_internal_networks is not supported: set it on network or container_create, which also refuse the libpod create and connect routes")
+	}
 	return errs
 }
 
@@ -2480,6 +2475,7 @@ func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBody
 	var errs []string
 	errs = append(errs, validateVolumeDriverEntries(prefix, "container_create.allowed_volume_drivers", cfg.AllowedVolumeDrivers)...)
 	errs = append(errs, validateUnknownFields(prefix+".container_create.unknown_fields", cfg.UnknownFields)...)
+	errs = append(errs, validateAllowedUnknownFields(prefix+".container_create.allowed_unknown_fields", cfg.AllowedUnknownFields, filter.CheckContainerCreateAllowedUnknownField)...)
 	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
 	errs = append(errs, validateMemorySwapRequiresMemoryLimit(prefix+".container_create", cfg.RequireMemorySwapLimit, cfg.RequireMemoryLimit)...)
 	errs = append(errs, validateCreateLaunchConfig(prefix+".container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)
@@ -2534,6 +2530,7 @@ func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBody
 func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreateRequestBodyConfig) []string {
 	var errs []string
 	errs = append(errs, validateUnknownFields(prefix+".libpod_container_create.unknown_fields", cfg.UnknownFields)...)
+	errs = append(errs, validateAllowedUnknownFields(prefix+".libpod_container_create.allowed_unknown_fields", cfg.AllowedUnknownFields, filter.CheckLibpodContainerCreateAllowedUnknownField)...)
 	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".libpod_container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
 	errs = append(errs, validateMemorySwapRequiresMemoryLimit(prefix+".libpod_container_create", cfg.RequireMemorySwapLimit, cfg.RequireMemoryLimit)...)
 	errs = append(errs, validateCreateLaunchConfig(prefix+".libpod_container_create", cfg.AllowedCommands, cfg.AllowedEntrypoints, cfg.AllowedEnvVars, cfg.DeniedEnvVars, cfg.AllowedEnvValues)...)
@@ -2743,10 +2740,8 @@ func validateRuleConfigs(rules []RuleConfig, prefix string) []string {
 		}
 		errs = append(errs, validateRuleQuery(rulePrefix+".match.query", r.Match.Query)...)
 		errs = append(errs, validateRuleBody(rulePrefix+".match.body", r.Match.Body)...)
-		switch r.Action {
-		case "allow", "deny", RuleActionHold:
-		default:
-			errs = append(errs, fmt.Sprintf("%s %s", rulePrefix, enumValueError("action", r.Action, "allow", "deny", RuleActionHold)))
+		if !slices.Contains(ruleActions, r.Action) {
+			errs = append(errs, fmt.Sprintf("%s %s", rulePrefix, enumValueError("action", r.Action, ruleActions...)))
 		}
 	}
 	return errs
@@ -2792,6 +2787,28 @@ func validateUnknownFields(field, value string) []string {
 	default:
 		return []string{enumValueError(field, value, UnknownFieldsAllow, UnknownFieldsWarn, UnknownFieldsDeny)}
 	}
+}
+
+// validateAllowedUnknownFields checks allowed_unknown_fields: each entry must
+// be a well-formed path under an object the walk covers, must not name a field
+// that is already known, and must not repeat (letter case ignored, as the
+// match does).
+func validateAllowedUnknownFields(field string, paths []string, check func(string) error) []string {
+	var errs []string
+	seen := make(map[string]struct{}, len(paths))
+	for i, path := range paths {
+		if err := check(path); err != nil {
+			errs = append(errs, fmt.Sprintf("%s[%d] %s, got %q", field, i, err, path))
+			continue
+		}
+		folded := strings.ToLower(path)
+		if _, dup := seen[folded]; dup {
+			errs = append(errs, uniqueValueError(fmt.Sprintf("%s[%d]", field, i), path))
+			continue
+		}
+		seen[folded] = struct{}{}
+	}
+	return errs
 }
 
 func enumValueError(field, got string, allowed ...string) string {
@@ -2878,14 +2895,12 @@ func validPluginCapability(value string) bool {
 }
 
 func validateImageTrustConfig(prefix string, cfg ImageTrustConfig, allowedImages []string) []string {
-	switch cfg.Mode {
-	case "", "off":
+	if cfg.Mode == "" || cfg.Mode == "off" {
 		// nothing to validate when feature is disabled
 		return nil
-	case "warn", "enforce":
-		// valid
-	default:
-		return []string{enumValueError(prefix+".mode", cfg.Mode, "off", "warn", "enforce")}
+	}
+	if !slices.Contains(imageTrustModes, cfg.Mode) {
+		return []string{enumValueError(prefix+".mode", cfg.Mode, imageTrustModes...)}
 	}
 
 	var errs []string

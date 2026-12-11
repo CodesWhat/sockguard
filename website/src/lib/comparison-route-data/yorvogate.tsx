@@ -6,7 +6,7 @@ export const yorvogateComparisonRouteData = {
 Method + path filtering|Yes (endpoint groups on trusted listeners, per-endpoint rules per scope)|Yes|tie
 Request body inspection|Yes (bodies decoded into the Docker Engine's own types, unknown fields refused, MemorySwap checked)|Yes (12+ resource types)|tie
 Query-string rule matching|Yes (per-endpoint query parameter allowlist, any other refused)|Yes (per-key match.query)|tie
-Per-client policies|Yes (scopes by token, client certificate or own socket, optional peer user)|Yes (CIDR + labels + cert selectors incl. SPKI + unix peer)|tie
+Per-client policies|Yes (scopes by token, client certificate or own socket, optional peer user)|Yes (CIDR + labels + cert selectors incl. SPKI + unix peer + header credentials)|tie
 Resource owner labels|Yes (per-scope owner label and name prefixes)|Yes (workload + control plane)|tie
 Remote TCP mTLS (listener)|Yes (TLS 1.3, mTLS required off loopback)|Yes (TLS 1.3)|tie
 Remote daemon upstream (TLS)|No (upstream must be a unix socket)|Yes (active/passive failover)|self
@@ -18,6 +18,9 @@ Operator approval of held requests|Yes (bounded scope policy, single-use approva
 Signed policy bundles|No (releases are cosign-signed, policy bundles are not documented)|Yes (cosign keyed + keyless, Rekor)|self
 Container image trust|Partial (pull registry and platform allowlists, image load name checks, no signature verification documented)|Yes (cosign + enforce / warn modes)|self
 Podman native libpod API|No (not documented, certified for Docker Engine 29 only)|Yes (default-deny /libpod coverage)|self
+Unknown request-body fields|Yes (always refused, no warn mode or exception list documented)|Yes (opt-in: allow, warn or deny, with an allowed_unknown_fields exception list; allow is the default)|tie
+Internal-network-only containers (agent sandbox)|Yes (egress: none per scope or listener, builders included, containers on other networks can't start)|Yes (opt-in require_internal_networks on Docker create, network connect and builds, BuildKit included)|tie
+Reason codes in refusal bodies|Yes (code, field and allowed values in every refusal)|Yes (reason_code in the body with deny_verbosity: verbose; minimal is the default and leaves it out, logs keep it)|tie
 Tecnativa env compat|No|Yes|self
 Config simplicity|Per-scope JSON files plus one YAML file|Full YAML config|tie
 `,
@@ -64,8 +67,9 @@ users|Scope Isolation|YorvoGate documents per-scope in-flight request, connectio
       and an admin metrics endpoint. Sockguard v3.4.0 also has operator approvals, with explicitly
       configured hold rules and single-use approvals on a dedicated Unix or mutual TLS admin
       listener, a signed notify-only webhook and header-credential client identity, plus
-      approve-and-remember rule suggestions and Podman and Swarm coverage. This comparison uses the
-      projects&apos; documentation.{" "}
+      approve-and-remember rule suggestions and Podman and Swarm coverage. The unknown-field and
+      internal-network rows describe Sockguard 3.5 (release candidate and dev line), not v3.4.0.
+      This comparison uses the projects&apos; documentation.{" "}
       <a href="https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.0">
         YorvoGate v0.5.0 release notes
       </a>

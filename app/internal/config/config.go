@@ -736,6 +736,11 @@ type ContainerCreateRequestBodyConfig struct {
 	// unknown keys), or deny (refuse a create whose unknown key has a
 	// non-zero value).
 	UnknownFields string `mapstructure:"unknown_fields"`
+	// AllowedUnknownFields lists dotted paths, in the form the unknown_fields
+	// walk reports (HostConfig.NewField, HostConfig.Mounts[].BindOptions.Foo,
+	// NetworkingConfig.EndpointsConfig.*.Foo), that count as known: no warn
+	// line and no deny. Matching ignores letter case. Default empty.
+	AllowedUnknownFields []string `mapstructure:"allowed_unknown_fields"`
 
 	RequireNoNewPrivileges     bool     `mapstructure:"require_no_new_privileges"`
 	RequireNonRootUser         bool     `mapstructure:"require_non_root_user"`
@@ -846,6 +851,20 @@ type ContainerCreateRequestBodyConfig struct {
 	// existing namespace (container:<id>, ns:<path>, slirp4netns, pasta) is
 	// refused. POST /networks/{id}/connect is held to this list too. Default empty: any network.
 	AllowedNetworks []string `mapstructure:"allowed_networks"`
+	// RequireInternalNetworks requires every network the container joins to
+	// resolve, through the daemon, to a network created with internal: true
+	// (no external egress). "none" passes. "host", "bridge", "default", an
+	// empty NetworkMode (even with EndpointsConfig entries) and a mode that
+	// joins an existing namespace (container:<id>, ns:<path>, slirp4netns,
+	// pasta) are refused. POST /networks/{id}/connect is held to it too, and
+	// request_body.network.require_internal_networks turns on the same two
+	// checks. POST /build must pass networkmode=none or name an internal
+	// network, and a BuildKit solve must run with no network (the
+	// network.host entitlement is refused). The routes it doesn't cover
+	// (libpod create, connect, pod create, play kube, restore, quadlet install
+	// and build, and service create and update) are refused while it is set.
+	// Default false.
+	RequireInternalNetworks bool `mapstructure:"require_internal_networks"`
 }
 
 // LibpodContainerCreateRequestBodyConfig configures body inspection for
@@ -863,6 +882,11 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// (forward it and log one line per request naming the unknown keys), or
 	// deny (refuse a create whose unknown key has a non-zero value).
 	UnknownFields string `mapstructure:"unknown_fields"`
+	// AllowedUnknownFields lists dotted paths, in the form the unknown_fields
+	// walk reports (mystery, mounts[].name, healthconfig.name), that count as
+	// known: no warn line and no deny. Matching ignores letter case. Default
+	// empty.
+	AllowedUnknownFields []string `mapstructure:"allowed_unknown_fields"`
 
 	AllowedCommands    [][]string `mapstructure:"allowed_commands"`
 	AllowedEntrypoints [][]string `mapstructure:"allowed_entrypoints"`
@@ -1276,6 +1300,15 @@ type NetworkRequestBodyConfig struct {
 	// already attached to it. See filter/libpod_network.go's
 	// inspectLibpodUpdate.
 	AllowDNSServers bool `mapstructure:"allow_dns_servers"`
+	// RequireInternalNetworks requires the network named in
+	// POST /networks/{id}/connect (and its EndpointConfig.NetworkID) to resolve,
+	// through the daemon, to a network created with internal: true. Either this
+	// or container_create.require_internal_networks turns on both the connect
+	// check, the Docker container create check and the build check, and the
+	// routes they don't cover are refused while either is set. It is meaningful under
+	// request_body.network only: the same flag under libpod_network is refused
+	// at load. Default false.
+	RequireInternalNetworks bool `mapstructure:"require_internal_networks"`
 }
 
 // EndpointConfigRequestBodyConfig configures granular per-field admission for

@@ -9,7 +9,7 @@ Structured logging|Yes (JSON option)|Yes (request + W3C trace correlation)|tie
 Bind-mount restriction|Yes (body inspection)|Yes (bind + structured mount policy)|tie
 Config simplicity|ENV vars, no file needed|YAML config required|competitor
 Request body inspection (full)|Partial (bind mounts only)|Yes (12+ resource types)|self
-Per-client policies|Partial (IP/hostname + labels)|Yes (CIDR + labels + cert selectors incl. SPKI + unix peer)|self
+Per-client policies|Partial (IP/hostname + labels)|Yes (CIDR + labels + cert selectors incl. SPKI + unix peer + header credentials)|self
 Signed policy bundles|No|Yes (cosign keyed + keyless, Rekor)|self
 Container image trust|No|Yes (cosign + enforce / warn modes)|self
 Prometheus metrics|No|Yes (opt-in, socket-proxy request metrics)|self

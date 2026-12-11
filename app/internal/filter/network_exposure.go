@@ -38,6 +38,13 @@ type NetworkExposureOptions struct {
 	// AllowedNetworks, when non-empty, requires every network joined to
 	// resolve to a listed network name.
 	AllowedNetworks []string
+	// RequireInternalNetworks requires every network a Docker container create
+	// or network connect joins to resolve, through the daemon, to a network
+	// created with internal: true. Docker-compat routes only: the routes it
+	// doesn't cover are refused while it is set (see
+	// uncoveredInternalRouteSubject). NetworkOptions.RequireInternalNetworks
+	// turns on the same checks.
+	RequireInternalNetworks bool
 }
 
 func (o NetworkExposureOptions) portsActive() bool {
@@ -45,7 +52,7 @@ func (o NetworkExposureOptions) portsActive() bool {
 }
 
 func (o NetworkExposureOptions) active() bool {
-	return o.portsActive() || len(o.AllowedNetworks) > 0
+	return o.portsActive() || len(o.AllowedNetworks) > 0 || o.RequireInternalNetworks
 }
 
 // publishedBinding is one published port reduced to what the host IP gate
@@ -633,7 +640,10 @@ func (g *resourceLimitGuard) guardContainerCreateExposure(w http.ResponseWriter,
 	if libpod {
 		opts = policy.LibpodContainerCreate.NetworkExposure
 	}
-	if !opts.active() {
+	// Either spelling of require_internal_networks checks a Docker create.
+	// The libpod create route is refused earlier, by refuseUncoveredInternalRoute.
+	requireInternal := !libpod && policy.requireInternalNetworks()
+	if !opts.active() && !requireInternal {
 		return true
 	}
 	body, err := readBoundedBodyUnchecked(r, maxContainerCreateBodyBytes)
@@ -673,8 +683,14 @@ func (g *resourceLimitGuard) guardContainerCreateExposure(w http.ResponseWriter,
 		return false
 	}
 	published, bindings := req.ports()
-	return g.enforceExposure(w, r, "container create", opts, published, bindings, req.networks(),
-		policy.ContainerCreate.AllowHostNetwork, policy.DenyResponseVerbosity)
+	if !g.enforceExposure(w, r, "container create", opts, published, bindings, req.networks(),
+		policy.ContainerCreate.AllowHostNetwork, policy.DenyResponseVerbosity) {
+		return false
+	}
+	if !requireInternal {
+		return true
+	}
+	return g.enforceInternalNetworks(w, r, "container create", req.internalNetworks(), policy.DenyResponseVerbosity)
 }
 
 // networkConnectTarget extracts the network reference from a Docker-compat or
@@ -703,10 +719,15 @@ func (g *resourceLimitGuard) guardNetworkConnectExposure(w http.ResponseWriter, 
 		return true
 	}
 	opts, allowHost := policy.ContainerCreate.NetworkExposure, policy.ContainerCreate.AllowHostNetwork
+	// Either spelling of require_internal_networks holds a connect: a
+	// sandboxed profile can set it on container_create or on network, and the
+	// connect route has to honor both or a connect after create would undo it.
+	// The libpod connect route is refused earlier, by refuseUncoveredInternalRoute.
+	requireInternal := !libpod && policy.requireInternalNetworks()
 	if libpod {
 		opts, allowHost = policy.LibpodContainerCreate.NetworkExposure, policy.LibpodContainerCreate.AllowHostNetwork
 	}
-	if len(opts.AllowedNetworks) == 0 {
+	if len(opts.AllowedNetworks) == 0 && !requireInternal {
 		return true
 	}
 	var refs networkRefs
@@ -736,7 +757,13 @@ func (g *resourceLimitGuard) guardNetworkConnectExposure(w http.ResponseWriter, 
 			refs.bind(target, req.EndpointConfig.NetworkID)
 		}
 	}
-	return g.enforceNetworkRefs(w, r, "network connect", refs, opts.AllowedNetworks, allowHost, policy.DenyResponseVerbosity)
+	if !g.enforceNetworkRefs(w, r, "network connect", refs, opts.AllowedNetworks, allowHost, policy.DenyResponseVerbosity) {
+		return false
+	}
+	if !requireInternal {
+		return true
+	}
+	return g.enforceInternalNetworks(w, r, "network connect", refs, policy.DenyResponseVerbosity)
 }
 
 // guardServiceExposure covers service create and update. An update replaces

@@ -30,5 +30,6 @@
   { "name": "FuzzHijackHeadersAndBody", "pkg": "./internal/proxy/" },
   { "name": "FuzzPathRoutingDifferential", "pkg": "./internal/differential/" },
   { "name": "FuzzVisibilityFilter", "pkg": "./internal/visibility/" },
-  { "name": "FuzzLibpodPathIdentifiers", "pkg": "./internal/visibility/" }
+  { "name": "FuzzLibpodPathIdentifiers", "pkg": "./internal/visibility/" },
+  { "name": "FuzzSyntaxFrontendMatchesBuildkit", "pkg": "./internal/dockerfileinspect/" }
 ]
