@@ -912,14 +912,7 @@ override `MaskedPaths` or `ReadonlyPaths`, or disable SELinux
 The preset enforces what a workflow can *do* once admitted. Pair it
 with `clients.allowed_cidrs` (TCP listener) or `clients.unix_peer_profiles`
 (unix listener) to authenticate which process is connecting — sockguard
-on its own does not know which runner identity is on the other end. The preset
-sets `ownership.owner: github-actions-runner`, so the runner can only exec into,
-attach to, kill, remove or mount volumes of containers and volumes it created.
-That is what keeps a poisoned workflow step away from other containers on the
-same daemon; redaction alone does not. Jobs behind one proxy share an owner, so
-give separate runner proxies on one daemon distinct owner values. Cache volumes
-or networks that already exist need the `com.sockguard.owner` label before the
-runner can use them. The runner
+on its own does not know which runner identity is on the other end. The runner
 cleans up with `docker rm --force`, so force removal is enabled; anonymous-volume
 and legacy-link deletion stay denied.
 

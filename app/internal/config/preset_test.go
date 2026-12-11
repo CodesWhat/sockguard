@@ -90,20 +90,3 @@ func TestDiscoveryPresetUsesDedicatedSocket(t *testing.T) {
 		t.Fatalf("listeners[0].allowed_profiles = %v, want [discovery]", listener.AllowedProfiles)
 	}
 }
-
-func TestRunnerPresetsScopeAccessWithOwnership(t *testing.T) {
-	for _, path := range []string{
-		filepath.Join("..", "..", "configs", "github-actions-runner.yaml"),
-		filepath.Join("..", "..", "..", "examples", "compose", "github-actions-runner", "sockguard.yaml"),
-	} {
-		t.Run(path, func(t *testing.T) {
-			cfg, err := Load(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if cfg.Ownership.Owner == "" {
-				t.Fatal("ownership.owner is empty: workflow steps could reach every container on the daemon")
-			}
-		})
-	}
-}
