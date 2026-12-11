@@ -109,24 +109,25 @@ release workflow and identity as the image, so the verification command
 is the same one with the chart reference:
 
 ```bash
+digest=$(docker buildx imagetools inspect \
+  ghcr.io/codeswhat/charts/sockguard:<TAG> --format '{{json .Manifest.Digest}}' \
+  | tr -d '"')
+case "$digest" in sha256:[0-9a-f]*) ;; *) echo "bad digest: $digest" >&2; false ;; esac
+
+chart_ref="ghcr.io/codeswhat/charts/sockguard@${digest}"
+
 cosign verify \
   --certificate-identity-regexp '^https://github.com/CodesWhat/sockguard/.github/workflows/release-from-tag.yml@refs/tags/.+$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-  ghcr.io/codeswhat/charts/sockguard:<TAG>
+  "$chart_ref" \
+  && helm install sockguard "oci://$chart_ref"
 ```
 
 `<TAG>` is the release version without the leading `v` (for example
 `3.0.0`). The chart version, its `appVersion` and the release tag are
-always the same number. To install the exact artifact you verified,
-resolve its digest and install by digest:
-
-```bash
-digest=$(docker buildx imagetools inspect \
-  ghcr.io/codeswhat/charts/sockguard:<TAG> --format '{{json .Manifest.Digest}}' \
-  | tr -d '"')
-
-helm install sockguard "oci://ghcr.io/codeswhat/charts/sockguard@${digest}"
-```
+always the same number. The tag is resolved to a digest once, and both
+the signature check and the install use that digest, so Helm installs the
+exact artifact that was verified even if the tag moves afterward.
 
 The chart's default `image.tag` is the release version pinned to that
 release's multi-arch image digest, so the installed image is the one

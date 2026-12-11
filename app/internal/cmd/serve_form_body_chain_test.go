@@ -120,6 +120,7 @@ func newFormBodyChain(t *testing.T, configure func(*config.Config)) *formBodyCha
 	// remote contexts and host networking stay denied, which is what the
 	// build cases below get around.
 	cfg.RequestBody.Build.AllowRunInstructions = true
+	cfg.RequestBody.Build.AllowRemoteContext = true
 	cfg.Rules = []config.RuleConfig{
 		{Match: config.MatchConfig{Method: http.MethodPost, Path: "/containers/prune"}, Action: "allow"},
 		{Match: config.MatchConfig{Method: http.MethodPost, Path: "/images/prune"}, Action: "allow"},

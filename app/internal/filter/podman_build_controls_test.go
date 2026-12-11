@@ -11,7 +11,7 @@ import (
 
 func TestDockerBuildOptionsDoNotRequirePodmanGrants(t *testing.T) {
 	for _, query := range []string{"shmsize=67108864", "ulimits=%5B%5D", "extrahosts=one:127.0.0.1&extrahosts=two:127.0.0.2", "isolation=default"} {
-		p := newBuildPolicy(BuildOptions{AllowRunInstructions: true})
+		p := newBuildPolicy(BuildOptions{AllowRunInstructions: true, AllowRemoteContext: true})
 		req := httptest.NewRequest("POST", "/build?"+query, strings.NewReader("build context"))
 		reason, err := p.inspect(testLogger(), req, "/build")
 		if err != nil || reason != "" {
@@ -54,7 +54,7 @@ func TestPodmanRunBuildIsolationModes(t *testing.T) {
 		for _, mode := range []string{"0", "1", "3", "oci", "rootless", "2", "chroot", "4"} {
 			for _, granted := range []bool{false, true} {
 				t.Run(route+"/"+mode+"/granted="+strconv.FormatBool(granted), func(t *testing.T) {
-					opts := BuildOptions{AllowRunInstructions: true, PodmanUpstream: true}
+					opts := BuildOptions{AllowRunInstructions: true, AllowRemoteContext: true, PodmanUpstream: true}
 					if granted {
 						opts.AllowedPodmanControls = []string{"isolation"}
 					}

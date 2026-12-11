@@ -1238,7 +1238,7 @@ container by source IP through the Docker API. This is *soft isolation*:
 adequate against
 configuration drift and friendly-fire mistakes, but **not a hard boundary**
 against an attacker who can influence which container a given bridge IP
-points at:
+points at: With container labels enabled, an unresolved IPv6 link-local caller is denied in `enforce` mode rather than falling through to the global rules. In `warn` and `audit` mode the request is recorded as `would_deny` and continues.
 
 - A container restart can race the label lookup: if a new container acquires
   the same bridge IP before the lookup completes, the lookup may return the

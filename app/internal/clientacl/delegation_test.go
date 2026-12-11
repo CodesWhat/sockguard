@@ -654,3 +654,61 @@ func (rt rewriteTo) RoundTrip(r *http.Request) (*http.Response, error) {
 	r2.URL.Scheme, r2.URL.Host = u.Scheme, u.Host
 	return http.DefaultTransport.RoundTrip(r2)
 }
+
+func TestDelegationDeniesJoiningAnotherNetworkNamespace(t *testing.T) {
+	caller := map[string]string{testPrefix + "post": "/containers/create,/libpod/containers/create,/libpod/pods/create"}
+	tests := []struct {
+		name   string
+		path   string
+		body   string
+		denied bool
+	}{
+		{"docker container network mode", "/containers/create", `{"Image":"alpine","HostConfig":{"NetworkMode":"container:privileged-tool"}}`, true},
+		{"docker container network mode mixed case field", "/containers/create", `{"Image":"alpine","hostconfig":{"networkmode":"container:privileged-tool"}}`, true},
+		{"docker container network mode upper case value", "/containers/create", `{"Image":"alpine","HostConfig":{"NetworkMode":"Container:privileged-tool"}}`, true},
+		{"docker ns path network mode", "/containers/create", `{"Image":"alpine","HostConfig":{"NetworkMode":"ns:/proc/1/ns/net"}}`, true},
+		{"docker bridge network mode", "/containers/create", `{"Image":"alpine","HostConfig":{"NetworkMode":"bridge"}}`, false},
+		{"docker no host config", "/containers/create", `{"Image":"alpine"}`, false},
+		{"libpod container netns", "/libpod/containers/create", `{"image":"alpine","netns":{"nsmode":"container","value":"privileged-tool"}}`, true},
+		{"libpod path netns", "/libpod/containers/create", `{"image":"alpine","netns":{"nsmode":"path","value":"/proc/1/ns/net"}}`, true},
+		{"libpod pod membership", "/libpod/containers/create", `{"image":"alpine","pod":"privileged-pod"}`, true},
+		{"libpod bridge netns", "/libpod/containers/create", `{"image":"alpine","netns":{"nsmode":"bridge"}}`, false},
+		{"pod container netns", "/libpod/pods/create", `{"netns":{"nsmode":"container","value":"privileged-tool"}}`, true},
+		{"pod private netns", "/libpod/pods/create", `{"netns":{"nsmode":"private"}}`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := runDelegationWith(t, caller, noImageLabels, http.MethodPost, tt.path, tt.body, "enforce")
+			if tt.denied {
+				if got.status != http.StatusForbidden || got.nextCalls != 0 || got.reasonCode != reasonCodeClientLabelACLDelegationDenied {
+					t.Fatalf("status=%d next=%d code=%q, want 403/0/%s", got.status, got.nextCalls, got.reasonCode, reasonCodeClientLabelACLDelegationDenied)
+				}
+				if !strings.Contains(got.respBody, delegationNetNSDeniedMsg) {
+					t.Fatalf("body = %q, want %q", got.respBody, delegationNetNSDeniedMsg)
+				}
+				return
+			}
+			if got.status != http.StatusCreated || got.nextCalls != 1 {
+				t.Fatalf("status=%d next=%d, want forwarded", got.status, got.nextCalls)
+			}
+		})
+	}
+
+	body := `{"Image":"alpine","HostConfig":{"NetworkMode":"container:privileged-tool"}}`
+	t.Run("warn mode records would-deny and forwards", func(t *testing.T) {
+		got := runDelegationWith(t, caller, noImageLabels, http.MethodPost, "/containers/create", body, "warn")
+		if got.status != http.StatusCreated || got.nextCalls != 1 || got.meta.ReasonCode != reasonCodeClientLabelACLDelegationDenied {
+			t.Fatalf("status=%d next=%d code=%q, want forwarded with would-deny", got.status, got.nextCalls, got.meta.ReasonCode)
+		}
+	})
+	t.Run("unrestricted caller may join", func(t *testing.T) {
+		all := map[string]string{}
+		for _, m := range []string{"get", "head", "post", "put", "delete", "patch", "options", "connect", "trace"} {
+			all[testPrefix+m] = "/**"
+		}
+		got := runDelegationWith(t, all, noImageLabels, http.MethodPost, "/containers/create", body, "enforce")
+		if got.status != http.StatusCreated || got.nextCalls != 1 {
+			t.Fatalf("status=%d next=%d, want forwarded", got.status, got.nextCalls)
+		}
+	})
+}

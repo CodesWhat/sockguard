@@ -125,11 +125,14 @@ func (b *bridge) forwardFileSyncMediated(w http.ResponseWriter, r *http.Request,
 	solve := b.policy.Control.Solve
 	// With require_internal_networks set the Dockerfile is held and scanned for
 	// a syntax frontend even when RUN instructions are allowed.
-	holdForInspection := isDockerfile && (!solve.AllowRunInstructions || solve.RequireInternalNetworks)
+	// With allow_remote_context off it is held too, to refuse an ADD <url> the
+	// daemon would fetch.
+	holdForInspection := isDockerfile && (!solve.AllowRunInstructions || solve.RequireInternalNetworks || !solve.AllowRemoteContext)
 
 	resp := newFileSyncRespRelay(holdForInspection, b.limits.MaxFileSyncFiles, b.limits.MaxFileSyncPathLength, b.limits.MaxFileSyncFileBytes, b.limits.MaxFileSyncTotalBytes)
 	resp.runAllowed = solve.AllowRunInstructions
 	resp.requireInternalNetworks = solve.RequireInternalNetworks
+	resp.allowRemoteContext = solve.AllowRemoteContext
 
 	b.forwardStreamRelay(w, r, service, method, validateFileSyncRequestPacket, func(w http.ResponseWriter, src io.Reader) (*mediationDenial, error) {
 		return resp.relay(w, src, b.limits.MaxMessageBytes)
@@ -182,12 +185,15 @@ type fileSyncRespRelay struct {
 	// requireInternalNetworks, which holds the file for the syntax scan alone.
 	runAllowed              bool
 	requireInternalNetworks bool
-	maxFiles                int
-	maxPathLength           int
-	maxFileBytes            int64
-	maxTotalBytes           int64
-	maxRetainedOverhead     uint64
-	retainedOverhead        uint64
+	// allowRemoteContext is allow_remote_context. Off, a held Dockerfile is
+	// scanned for ADD sources the daemon would fetch.
+	allowRemoteContext  bool
+	maxFiles            int
+	maxPathLength       int
+	maxFileBytes        int64
+	maxTotalBytes       int64
+	maxRetainedOverhead uint64
+	retainedOverhead    uint64
 
 	fileCount     int
 	totalBytes    int64
@@ -386,7 +392,9 @@ func (s *fileSyncRespRelay) handleData(pkt *fsutiltypes.Packet, frame []byte) (d
 	s.doneFiles[id] = true
 	delete(s.held, id)
 	s.retainedOverhead -= entry.retainedOverhead
-	if frontend := dockerfileinspect.SyntaxFrontend(entry.content); frontend != "" {
+	// A file held only for the ADD scan (RUN allowed, no network rule) keeps
+	// today's behavior of letting a syntax directive through.
+	if frontend := dockerfileinspect.SyntaxFrontend(entry.content); frontend != "" && (s.requireInternalNetworks || !s.runAllowed) {
 		if s.requireInternalNetworks {
 			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "a BuildKit syntax frontend directive can't be held to no network while require_internal_networks is set"), nil
 		}
@@ -395,6 +403,10 @@ func (s *fileSyncRespRelay) handleData(pkt *fsutiltypes.Packet, frame []byte) (d
 	if s.requireInternalNetworks {
 		if refusal := dockerfileinspect.AddSourceRefusal(entry.content); refusal.Kind != dockerfileinspect.AddRefusalNone {
 			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", refusal.Message()), nil
+		}
+	} else if !s.allowRemoteContext {
+		if refusal := dockerfileinspect.AddSourceRefusal(entry.content); refusal.Kind != dockerfileinspect.AddRefusalNone {
+			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", refusal.RemoteContextMessage()), nil
 		}
 	}
 	if !s.runAllowed && dockerfileinspect.ContainsRunInstruction(entry.content) {
