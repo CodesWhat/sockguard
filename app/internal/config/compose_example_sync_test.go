@@ -211,9 +211,13 @@ func TestComposeExamplesInSyncWithCanonicalPresets(t *testing.T) {
 				t.Errorf("response policy drifted between %s and %s\n canonical: %+v\n example:   %+v",
 					tc.canonical, tc.example, canonical.Response, example.Response)
 			}
-			if !reflect.DeepEqual(canonical.Ownership, example.Ownership) {
+			// Load applies SOCKGUARD_* overrides, which can make both sides
+			// agree; compare the files' own ownership values.
+			canonicalFileOwnership := ownershipFromFile(t, tc.canonical)
+			exampleFileOwnership := ownershipFromFile(t, tc.example)
+			if !reflect.DeepEqual(canonicalFileOwnership, exampleFileOwnership) {
 				t.Errorf("ownership drifted between %s and %s\n canonical: %+v\n example:   %+v",
-					tc.canonical, tc.example, canonical.Ownership, example.Ownership)
+					tc.canonical, tc.example, canonicalFileOwnership, exampleFileOwnership)
 			}
 			if canonical.InsecureAllowBodyBlindWrites != example.InsecureAllowBodyBlindWrites {
 				t.Errorf("insecure_allow_body_blind_writes drifted between %s (%v) and %s (%v)",
@@ -225,4 +229,18 @@ func TestComposeExamplesInSyncWithCanonicalPresets(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ownershipFromFile parses one config file without the environment overlay.
+func ownershipFromFile(t *testing.T, path string) OwnershipConfig {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	cfg, err := LoadBytes(data)
+	if err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	return cfg.Ownership
 }

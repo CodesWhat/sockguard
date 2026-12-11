@@ -963,13 +963,12 @@ func buildContextEntryReason(entry, why string) string {
 }
 
 // uninspectableReason is the denial for a context whose Dockerfile can't be
-// read. When RUN is allowed and no network rule is set, the only scan left is
-// the ADD <url> one that allow_remote_context off asks for, and a context
-// sockguard can't decode (bzip2, xz, zstd) is let through there. That is the
-// posture before the ADD scan existed: an undecodable context was never read
-// at all when RUN was allowed.
+// read. Only when RUN is allowed, no network rule is set and remote contexts
+// are allowed is nothing left to scan, so an undecodable context (bzip2, xz,
+// zstd) passes. With allow_remote_context off the ADD <url> scan applies, and
+// a context sockguard can't read can't be held to it, so it is refused.
 func (io_ ioDeps) uninspectableReason(files []string) string {
-	if io_.runAllowed && !io_.requireInternalNetworks {
+	if io_.runAllowed && !io_.requireInternalNetworks && io_.allowRemoteContext {
 		return ""
 	}
 	return uninspectableBuildFilesReason(files)

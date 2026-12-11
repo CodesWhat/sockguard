@@ -36,6 +36,7 @@ func TestIsLongLivedUpstreamRequest(t *testing.T) {
 		{"libpod manifest registry push", http.MethodPost, "/v5.0.0/libpod/manifests/myapp/registry/quay.io%2Facme%2Fmyapp:1.0", true},
 		{"libpod manifest legacy push", http.MethodPost, "/libpod/manifests/myapp/push?destination=quay.io/acme/myapp", true},
 		{"libpod manifest legacy push versioned", http.MethodPost, "/v3.4.0/libpod/manifests/myapp/push?destination=quay.io/acme/myapp", true},
+		{"libpod manifest create named myapp/push on v5 stays bounded", http.MethodPost, "/v5.0.0/libpod/manifests/myapp/push?images=abc", false},
 		{"libpod manifest create for a repo ending in push stays bounded", http.MethodPost, "/v5.0.0/libpod/manifests/example.com/foo/push?images=abc", false},
 		{"libpod manifest create unversioned for a repo ending in push stays bounded", http.MethodPost, "/libpod/manifests/example.com/foo/push", false},
 		{"libpod manifest create named push stays bounded", http.MethodPost, "/libpod/manifests/push", false},

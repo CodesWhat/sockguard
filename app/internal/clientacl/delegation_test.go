@@ -671,6 +671,7 @@ func TestDelegationDeniesJoiningAnotherNetworkNamespace(t *testing.T) {
 		{"docker no host config", "/containers/create", `{"Image":"alpine"}`, false},
 		{"libpod container netns", "/libpod/containers/create", `{"image":"alpine","netns":{"nsmode":"container","value":"privileged-tool"}}`, true},
 		{"libpod path netns", "/libpod/containers/create", `{"image":"alpine","netns":{"nsmode":"path","value":"/proc/1/ns/net"}}`, true},
+		{"libpod pod membership", "/libpod/containers/create", `{"image":"alpine","pod":"privileged-pod"}`, true},
 		{"libpod bridge netns", "/libpod/containers/create", `{"image":"alpine","netns":{"nsmode":"bridge"}}`, false},
 		{"pod container netns", "/libpod/pods/create", `{"netns":{"nsmode":"container","value":"privileged-tool"}}`, true},
 		{"pod private netns", "/libpod/pods/create", `{"netns":{"nsmode":"private"}}`, false},

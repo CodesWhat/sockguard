@@ -304,7 +304,7 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, deps visibilityDeps) 
 				// so each gets the same hidden-container 404 as the GET export
 				// it sits beside. Every other write is scoped by ownership, not
 				// visibility.
-				if r.Method == http.MethodPost && isLibpodContainerDataPostSuffix(r.URL.Path) {
+				if r.Method == http.MethodPost {
 					if normPath := normalizedPathForRequest(w, r); isLibpodContainerDataPost(normPath) || isContainerAttachPost(normPath) {
 						handleVisibilityInspectRequest(logger, next, deps, w, r, normPath, &effectivePolicy)
 						return

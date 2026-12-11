@@ -6,4 +6,4 @@ metadata:
   labels:
     {{- include "sockguard.labels" . | nindent 4 }}
 data:
-  sockguard.yaml: {{ .Values.config | toJson }}
+  sockguard.yaml: {{ .Values.config | toJson | replace "\u0085" "\\u0085" }}

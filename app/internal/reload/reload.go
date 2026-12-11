@@ -202,7 +202,10 @@ func (r *Reloader) loop(ctx context.Context, watcher Watcher, signalCh <-chan os
 			if !ok {
 				return errors.New("reload: watcher events channel closed unexpectedly")
 			}
-			if r.eventTargetsConfig(ev) || r.symlinkTargetMoved(ev, &realPath) {
+			// Evaluate the move first so realPath advances even when the event
+			// also names the config file itself.
+			moved := r.symlinkTargetMoved(ev, &realPath)
+			if r.eventTargetsConfig(ev) || moved {
 				deb.arm()
 			}
 		case err, ok := <-watcher.Errors():

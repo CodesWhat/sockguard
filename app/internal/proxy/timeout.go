@@ -264,7 +264,7 @@ func longLivedClassification(w http.ResponseWriter, r *http.Request, podmanUpstr
 			// /libpod/kube/play alias pull images inline before they reply.
 			return true
 		case nativeLibpod && strings.HasPrefix(path, "/manifests/") &&
-			(isLegacyManifestPushPath(path) || strings.Contains(path, "/registry/")):
+			((isLegacyManifestPushPath(path) && legacyManifestAPIVersion(r)) || strings.Contains(path, "/registry/")):
 			// Podman manifest list pushes (legacy /push form and the v4+
 			// /registry/{destination} form) stream a registry transfer like
 			// image push. Manifest create and the other writes stay bounded.
@@ -464,6 +464,19 @@ func requestNormalizedPath(w http.ResponseWriter, r *http.Request) string {
 		return meta.NormPath
 	}
 	return filter.NormalizePath(r.URL.Path)
+}
+
+// legacyManifestAPIVersion reports whether the request's API version prefix
+// can reach Podman's legacy /manifests/{name}/push route, which is registered
+// only for versions 0 through 3. From v4 on the same shape is a manifest
+// create for a name ending in "push". An unversioned request keeps the legacy
+// reading; a version that can't be parsed doesn't get it.
+func legacyManifestAPIVersion(r *http.Request) bool {
+	major, _, present, ok := apipath.VersionPrefixMajorMinor(r.URL.Path)
+	if !present {
+		return true
+	}
+	return ok && major < 4
 }
 
 // isLegacyManifestPushPath reports whether path, with the /libpod prefix

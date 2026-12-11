@@ -109,13 +109,6 @@ func isLibpodContainerDataPost(normPath string) bool {
 	return ok
 }
 
-// isLibpodContainerDataPostSuffix is the allocation-free prefilter the
-// middleware runs on the raw request path before it normalizes it, so ordinary
-// POSTs never pay for the classification.
-func isLibpodContainerDataPostSuffix(path string) bool {
-	return strings.HasSuffix(path, "/checkpoint") || strings.HasSuffix(path, "/mount") || strings.HasSuffix(path, "/attach")
-}
-
 // libpodImageReadIdentifier matches every GET libpod image read endpoint that
 // discloses or exfiltrates image data — inspect (/json), history, layer tree,
 // filesystem changes, single-image export (/get), and the /exists existence

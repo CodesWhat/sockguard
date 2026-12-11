@@ -1246,7 +1246,7 @@ func TestBuildPolicyInspectRefusesCompressedBodyThatIsNotAGzipTar(t *testing.T) 
 	}
 }
 
-func TestBuildContextUndecodableArchiveOnlyScannedForRemoteADD(t *testing.T) {
+func TestBuildContextUndecodableArchiveRefusedUnlessNothingToScan(t *testing.T) {
 	bodies := []struct {
 		name string
 		body []byte
@@ -1258,11 +1258,13 @@ func TestBuildContextUndecodableArchiveOnlyScannedForRemoteADD(t *testing.T) {
 		name         string
 		runAllowed   bool
 		requireInter bool
+		allowRemote  bool
 		wantDenied   bool
 	}{
-		// Only the allow_remote_context scan is left: pre-batch an undecodable
-		// context was never read, so it still isn't refused.
-		{name: "run allowed, remote scan only", runAllowed: true, wantDenied: false},
+		// Nothing is left to scan, so an undecodable context isn't refused.
+		{name: "run allowed, remote allowed", runAllowed: true, allowRemote: true, wantDenied: false},
+		// The ADD <url> scan can't read the context, so it fails closed.
+		{name: "run allowed, remote refused", runAllowed: true, wantDenied: true},
 		{name: "run restricted", runAllowed: false, wantDenied: true},
 		{name: "require internal networks", runAllowed: true, requireInter: true, wantDenied: true},
 	}
@@ -1280,7 +1282,7 @@ func TestBuildContextUndecodableArchiveOnlyScannedForRemoteADD(t *testing.T) {
 				io_ := defaultIODeps()
 				io_.runAllowed = tt.runAllowed
 				io_.requireInternalNetworks = tt.requireInter
-				io_.allowRemoteContext = false
+				io_.allowRemoteContext = tt.allowRemote
 				reason, err := io_.inspectBuildContext(file, "text/plain", []string{"Dockerfile"})
 				if err != nil {
 					t.Fatalf("inspectBuildContext: %v", err)

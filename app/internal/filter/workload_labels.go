@@ -39,7 +39,8 @@ type SubmittedWorkload struct {
 	Service bool
 	// JoinsNetNS marks a container or pod create that joins an existing
 	// network namespace: a Docker NetworkMode of "container:<id>" or
-	// "ns:<path>", or a libpod netns of mode "container" or "path". The child
+	// "ns:<path>", a libpod netns of mode "container" or "path", or a libpod
+	// container create into a pod. The child
 	// then shares that namespace's addresses, so its requests reach Sockguard
 	// from the same source IP as the target.
 	JoinsNetNS bool
@@ -217,11 +218,13 @@ func decodeLibpodCreateWorkload(body []byte) (SubmittedWorkload, error) {
 		Image  string            `json:"image"`
 		Labels map[string]string `json:"labels"`
 		NetNS  submittedNetNS    `json:"netns"`
+		Pod    string            `json:"pod"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return SubmittedWorkload{}, err
 	}
-	return SubmittedWorkload{Labels: []map[string]string{req.Labels}, Image: req.Image, JoinsNetNS: req.NetNS.joins()}, nil
+	// Joining a pod shares the pod's infra namespaces, network included.
+	return SubmittedWorkload{Labels: []map[string]string{req.Labels}, Image: req.Image, JoinsNetNS: req.NetNS.joins() || strings.TrimSpace(req.Pod) != ""}, nil
 }
 
 func decodeLibpodPodCreateWorkload(body []byte) (SubmittedWorkload, error) {

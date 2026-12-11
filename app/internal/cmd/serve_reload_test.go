@@ -907,6 +907,28 @@ func TestProfileNamesWithConcurrency_MaxInflightBoundary(t *testing.T) {
 	}
 }
 
+// TestReloadCoordinatorRejectsNilBytesFromByteLoader pins the race where the
+// file is absent at load and present again at the later stat: a byte loader
+// that saw no file returns nil bytes, and those defaults must not be applied.
+func TestReloadCoordinatorRejectsNilBytesFromByteLoader(t *testing.T) {
+	initial := config.Defaults()
+	initial.Clients.AllowedCIDRs = []string{"10.0.0.0/8"}
+	f := newReloadCoordinatorFixture(t, &initial)
+	f.coordinator.deps.loadConfigData = func(string) (*config.Config, []byte, error) {
+		cfg := config.Defaults()
+		return &cfg, nil, nil
+	}
+
+	f.coordinator.reload()
+
+	if got, ok := f.reloadCount("reject_load"); !ok || got != 1 {
+		t.Fatalf("reject_load count = %d (found=%v), want 1", got, ok)
+	}
+	if got := f.coordinator.activeCfg.Clients.AllowedCIDRs; len(got) != 1 || got[0] != "10.0.0.0/8" {
+		t.Fatalf("active allowed_cidrs changed: %v", got)
+	}
+}
+
 // TestReloadCoordinatorRejectsMissingConfigFile pins that a reload firing
 // while the config file is absent (a non-atomic replace in flight) is refused
 // instead of applying built-in defaults, and that a later valid file reloads.

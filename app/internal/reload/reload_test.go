@@ -1281,7 +1281,7 @@ func TestSymlinkSwapEventsTriggerReload(t *testing.T) {
 
 	start := func(t *testing.T, cfgPath string) (*fakeWatcher, chan struct{}) {
 		t.Helper()
-		fw := newFakeWatcher()
+		fw := &pollReadyWatcher{fakeWatcher: newFakeWatcher(), ready: make(chan struct{})}
 		fired := make(chan struct{}, 4)
 		r, err := New(Options{
 			Path:         cfgPath,
@@ -1299,9 +1299,14 @@ func TestSymlinkSwapEventsTriggerReload(t *testing.T) {
 		done := make(chan struct{})
 		go func() { defer close(done); _ = r.Run(ctx) }()
 		t.Cleanup(func() { cancel(); <-done })
-		// Let Run seed its baseline before the swap happens.
-		time.Sleep(50 * time.Millisecond)
-		return fw, fired
+		// Events is first read after Run seeds its baseline; wait for that
+		// before the swap happens.
+		select {
+		case <-fw.ready:
+		case <-time.After(2 * time.Second):
+			t.Fatal("reload loop did not reach its first select")
+		}
+		return fw.fakeWatcher, fired
 	}
 
 	t.Run("data swap fires once per update", func(t *testing.T) {
@@ -1323,6 +1328,34 @@ func TestSymlinkSwapEventsTriggerReload(t *testing.T) {
 			t.Fatal("OnReload fired more than once per swap")
 		case <-time.After(100 * time.Millisecond):
 		}
+	})
+
+	t.Run("exact-name event advances the symlink baseline", func(t *testing.T) {
+		t.Parallel()
+		dir, cfgPath := setup(t)
+		fw, fired := start(t, cfgPath)
+		waitFired := func(what string) {
+			t.Helper()
+			select {
+			case <-fired:
+			case <-time.After(time.Second):
+				t.Fatalf("OnReload did not fire for %s", what)
+			}
+		}
+		swap(t, dir, "..TS2")
+		fw.emit(fsnotify.Event{Name: cfgPath, Op: fsnotify.Write})
+		waitFired("exact-name event")
+		// ..data returns to the original target. The baseline must have moved
+		// to TS2 on the exact-name event, so this counts as a change.
+		tmp := filepath.Join(dir, "..data_tmp")
+		if err := os.Symlink("..TS1", tmp); err != nil {
+			t.Fatalf("symlink tmp: %v", err)
+		}
+		if err := os.Rename(tmp, filepath.Join(dir, "..data")); err != nil {
+			t.Fatalf("rename: %v", err)
+		}
+		fw.emit(fsnotify.Event{Name: filepath.Join(dir, "..data"), Op: fsnotify.Create})
+		waitFired("swap back to the original target")
 	})
 
 	t.Run("unrelated sibling with unchanged target is ignored", func(t *testing.T) {

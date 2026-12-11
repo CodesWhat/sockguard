@@ -220,7 +220,11 @@ func (c *reloadCoordinator) reload() {
 		// policy here when a non-atomic replace has the file briefly absent.
 		// Nil bytes with a nil error means the loader saw no file.
 		if err == nil && warnBytes == nil {
-			if _, statErr := os.Stat(c.cfgFile); statErr != nil {
+			if c.deps.loadConfigData != nil {
+				// The byte loader returns bytes for every file it reads, so
+				// nil means it saw none and the candidate is the defaults.
+				err = fmt.Errorf("reload requires a configuration file: %s", c.cfgFile)
+			} else if _, statErr := os.Stat(c.cfgFile); statErr != nil {
 				err = statErr
 			}
 		}

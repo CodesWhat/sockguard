@@ -359,6 +359,7 @@ describe("Helm config ConfigMap byte fidelity", () => {
     ["one trailing newline", "a: 1\n"],
     ["multiple trailing newlines", "a: 1\n\n\n"],
     ["CRLF line endings", "a: 1\r\nb: 2\r\n"],
+    ["NEL control character", "# a\u0085\n"],
   ];
 
   for (const [name, config] of cases) {
@@ -372,6 +373,8 @@ describe("Helm config ConfigMap byte fidelity", () => {
       const match = configMap.match(/^ {2}sockguard\.yaml: (".*")$/mu);
       assert.ok(match, "config must render as a double-quoted scalar");
       assert.equal(JSON.parse(match[1]), config);
+      // A YAML decoder folds a raw U+0085 into a line break, so it must stay escaped.
+      assert.doesNotMatch(match[1], /\u0085/u);
     });
   }
 });

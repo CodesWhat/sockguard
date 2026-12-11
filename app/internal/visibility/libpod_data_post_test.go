@@ -91,6 +91,7 @@ func TestMiddlewareHidesContainerAttachPosts(t *testing.T) {
 		{"libpod attach hidden", "/v5.0.0/libpod/containers/abc123/attach?logs=true&stdout=true", map[string]string{"visible": "false"}, "abc123", false, "", ""},
 		{"libpod attach visible", "/libpod/containers/abc123/attach?stream=true", map[string]string{"visible": "true"}, "abc123", true, "/libpod/containers/" + pinVisibleID + "/attach", "stream=true"},
 		{"libpod attach visible versioned", "/v5.0.0/libpod/containers/abc123/attach?logs=true&stdout=true", map[string]string{"visible": "true"}, "abc123", true, "/v5.0.0/libpod/containers/" + pinVisibleID + "/attach", "logs=true&stdout=true"},
+		{"attach trailing slash hidden", "/containers/abc123/attach/?logs=1&stdout=1", map[string]string{"visible": "false"}, "abc123", false, "", ""},
 		{"attach with no query hidden", "/containers/abc123/attach", map[string]string{"visible": "false"}, "abc123", false, "", ""},
 		{"attach with no query visible", "/containers/abc123/attach", map[string]string{"visible": "true"}, "abc123", true, "/containers/" + pinVisibleID + "/attach", ""},
 		{"attach by ID is already pinned", "/containers/" + pinVisibleID + "/attach?stream=1", map[string]string{"visible": "true"}, pinVisibleID, true, "/containers/" + pinVisibleID + "/attach", "stream=1"},
