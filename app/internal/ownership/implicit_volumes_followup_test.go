@@ -2,6 +2,7 @@ package ownership
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,22 +17,22 @@ import (
 )
 
 func deferredHandler(store *volumeStore, locks *KeyedLocks, guard func(http.Handler) http.Handler, forwarded *atomic.Int32) http.Handler {
+	executor := NewVolumeCreateExecutor(locks)
 	opts := Options{
 		Owner:              "job-123",
 		LabelKey:           implicitTestLabelKey,
 		AllowUnownedImages: true,
 		ImplicitVolumes:    ImplicitVolumesCreate,
-		DeferVolumeCreates: true,
-		VolumeWriteLocks:   true,
+		VolumeExecutor:     executor,
 		createVolume:       store.create,
-		deleteVolume:       store.remove,
 		Locks:              locks,
 	}
-	final := ExecutePendingVolumeCreates(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	final := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		forwarded.Add(1)
 		_, _ = io.Copy(io.Discard, r.Body)
 		w.WriteHeader(http.StatusNoContent)
 	}))
+	final = executor.Wrap(final)
 	if guard != nil {
 		final = guard(final)
 	}
@@ -87,11 +88,14 @@ func TestImplicitVolumesDeferredPastLaterGuards(t *testing.T) {
 	})
 }
 
-func TestImplicitVolumesBatchRollback(t *testing.T) {
+// There is no rollback: a success response can't prove this request made a
+// volume, so a batch that fails part way leaves the earlier volumes behind,
+// owned and empty, and deletes nothing.
+func TestImplicitVolumesBatchFailureKeepsEarlierVolumes(t *testing.T) {
 	t.Parallel()
 	body := `{"HostConfig":{"Binds":["first:/a","second:/b"]}}`
 
-	t.Run("a later create fails and the earlier volume is deleted", func(t *testing.T) {
+	t.Run("a later create fails", func(t *testing.T) {
 		t.Parallel()
 		store := newVolumeStore(nil)
 		store.failOn = "second"
@@ -100,15 +104,12 @@ func TestImplicitVolumesBatchRollback(t *testing.T) {
 		if rec.Code != http.StatusBadGateway || forwarded.Load() != 0 {
 			t.Fatalf("status %d, forwarded %d; want 502, not forwarded", rec.Code, forwarded.Load())
 		}
-		if !slices.Equal(store.deleted, []string{"first"}) {
-			t.Fatalf("deleted = %v, want [first]", store.deleted)
-		}
-		if _, ok := store.volumes["first"]; ok {
-			t.Fatal("first volume survived the rollback")
+		if got := store.volumes["first"][implicitTestLabelKey]; got != "job-123" {
+			t.Fatalf("first volume = %v, want it left behind and owned", store.volumes["first"])
 		}
 	})
 
-	t.Run("a later volume that is another owner's is refused and never deleted", func(t *testing.T) {
+	t.Run("a later volume is another owner's", func(t *testing.T) {
 		t.Parallel()
 		store := newVolumeStore(nil)
 		store.failOn = "second"
@@ -118,11 +119,11 @@ func TestImplicitVolumesBatchRollback(t *testing.T) {
 		if rec.Code != http.StatusForbidden || forwarded.Load() != 0 {
 			t.Fatalf("status %d, forwarded %d; want 403, not forwarded", rec.Code, forwarded.Load())
 		}
-		if !slices.Equal(store.deleted, []string{"first"}) {
-			t.Fatalf("deleted = %v, want only the volume this request made", store.deleted)
+		if _, ok := store.volumes["first"]; !ok {
+			t.Fatal("first volume was removed")
 		}
-		if _, ok := store.volumes["second"]; !ok {
-			t.Fatal("the other owner's volume was deleted")
+		if got := store.volumes["second"][implicitTestLabelKey]; got != "other" {
+			t.Fatalf("the other owner's volume = %v, want it untouched", store.volumes["second"])
 		}
 	})
 }
@@ -136,12 +137,11 @@ func TestImplicitVolumesCreateErrorReinspects(t *testing.T) {
 		name       string
 		leaves     map[string]string
 		wantStatus int
-		wantDelete bool
 	}{
-		{"owned volume is accepted", map[string]string{implicitTestLabelKey: "job-123"}, http.StatusNoContent, false},
-		{"foreign volume is refused", map[string]string{implicitTestLabelKey: "other"}, http.StatusForbidden, false},
-		{"unlabeled volume is refused", map[string]string{}, http.StatusForbidden, false},
-		{"no volume at all fails closed", nil, http.StatusBadGateway, false},
+		{"owned volume is accepted", map[string]string{implicitTestLabelKey: "job-123"}, http.StatusNoContent},
+		{"foreign volume is refused", map[string]string{implicitTestLabelKey: "other"}, http.StatusForbidden},
+		{"unlabeled volume is refused", map[string]string{}, http.StatusForbidden},
+		{"no volume at all fails closed", nil, http.StatusBadGateway},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -153,9 +153,6 @@ func TestImplicitVolumesCreateErrorReinspects(t *testing.T) {
 			rec := post(implicitHandler(t, store, ImplicitVolumesCreate, &forwarded), "/libpod/containers/create", body)
 			if rec.Code != tt.wantStatus {
 				t.Fatalf("status = %d, want %d; body %s", rec.Code, tt.wantStatus, rec.Body.String())
-			}
-			if len(store.deleted) != 0 {
-				t.Fatalf("deleted %v, want none: nothing was freshly created", store.deleted)
 			}
 		})
 	}
@@ -293,74 +290,87 @@ func TestImplicitVolumesLockKeysFoldCase(t *testing.T) {
 	}
 }
 
-func TestVolumeWriteLocks(t *testing.T) {
+// A delete or prune takes the volume lock in the terminal handler, with no
+// ownership middleware in front of it at all (an unscoped request), and it
+// waits while a holder has the volume's lock or the volume write key.
+func TestVolumeDeleteAndPruneTakeLocksInTheExecutor(t *testing.T) {
 	t.Parallel()
-	opts := Options{Owner: "o", LabelKey: implicitTestLabelKey, VolumeWriteLocks: true}
 	vol := func(n string) lockKey { return lockKey{kind: dockerresource.KindVolume, name: n} }
 	tests := []struct {
-		method, path string
-		want         []lockKey
+		name, method, path string
+		hold               lockKey
+		blocks             bool
 	}{
-		{http.MethodDelete, "/volumes/Cache", []lockKey{vol("cache")}},
-		{http.MethodDelete, "/libpod/volumes/cache", []lockKey{vol("cache")}},
-		{http.MethodPost, "/volumes/prune", []lockKey{vol("*")}},
-		{http.MethodPost, "/libpod/volumes/prune", []lockKey{vol("*")}},
-		{http.MethodGet, "/volumes/cache", nil},
-		{http.MethodPost, "/volumes/create", nil},
-		{http.MethodPost, "/networks/prune", nil},
+		{"compat delete", http.MethodDelete, "/volumes/Cache", vol("cache"), true},
+		{"versioned compat delete", http.MethodDelete, "/v1.45/volumes/cache", vol("cache"), true},
+		{"libpod delete", http.MethodDelete, "/libpod/volumes/cache", vol("cache"), true},
+		{"versioned libpod delete", http.MethodDelete, "/v5.0.0/libpod/volumes/cache", vol("cache"), true},
+		{"compat prune", http.MethodPost, "/volumes/prune", vol(volumeWriteSentinel), true},
+		{"libpod prune", http.MethodPost, "/libpod/volumes/prune", vol(volumeWriteSentinel), true},
+		{"delete of another name", http.MethodDelete, "/volumes/other", vol("cache"), false},
+		{"read", http.MethodGet, "/volumes/cache", vol("cache"), false},
+		{"create is not locked here", http.MethodPost, "/volumes/create", vol("cache"), false},
+		{"network prune", http.MethodPost, "/networks/prune", vol(volumeWriteSentinel), false},
 	}
 	for _, tt := range tests {
-		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := lockKeysFor((*ownershipRequestReferences)(nil).withVolumeLocks(opts, tt.method, tt.path))
-			if !slices.Equal(got, tt.want) {
-				t.Fatalf("keys = %v, want %v", got, tt.want)
+			locks := NewKeyedLocks(0, 0)
+			var forwarded atomic.Int32
+			handler := NewVolumeCreateExecutor(locks).Wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				forwarded.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			held, err := locks.Acquire(t.Context(), []lockKey{tt.hold})
+			if err != nil {
+				t.Fatal(err)
 			}
-			if off := lockKeysFor((*ownershipRequestReferences)(nil).withVolumeLocks(Options{}, tt.method, tt.path)); len(off) != 0 {
-				t.Fatalf("without VolumeWriteLocks keys = %v, want none", off)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(tt.method, tt.path, nil))
+			}()
+			time.Sleep(50 * time.Millisecond)
+			if blocked := forwarded.Load() == 0; blocked != tt.blocks {
+				t.Fatalf("forwarded while held = %v, want blocked = %v", !blocked, tt.blocks)
+			}
+			held()
+			<-done
+			if forwarded.Load() != 1 {
+				t.Fatalf("forwarded = %d after release, want 1", forwarded.Load())
 			}
 		})
 	}
 }
 
-// A delete or prune waits while a request that may create the volume holds
-// its lock, so it can't remove the volume before the container create is
-// forwarded.
-func TestVolumeDeleteWaitsForImplicitCreate(t *testing.T) {
+// Requests that name the volume write key and names take them in one fixed
+// order, so crossed requests can't deadlock.
+func TestVolumeLocksAcquireInFixedOrder(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct{ name, path string }{
-		{"compat delete", "/volumes/cache"},
-		{"libpod delete", "/libpod/volumes/cache"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			owned := map[string]string{implicitTestLabelKey: "job-123"}
-			store := newVolumeStore(map[string]map[string]string{"cache": owned})
-			locks := NewKeyedLocks(0, 0)
-			var forwarded atomic.Int32
-			handler := deferredHandler(store, locks, nil, &forwarded)
-
-			held, err := locks.Acquire(t.Context(), []lockKey{{kind: dockerresource.KindVolume, name: "cache"}})
-			if err != nil {
-				t.Fatal(err)
+	locks := NewKeyedLocks(0, 0)
+	vol := func(n string) lockKey { return lockKey{kind: dockerresource.KindVolume, name: n} }
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 200 {
+				keys := []lockKey{vol("a"), vol(volumeWriteSentinel), vol("b")}
+				if i%2 == 0 {
+					keys = []lockKey{vol("b"), vol("a"), vol(volumeWriteSentinel)}
+				}
+				release, err := locks.Acquire(context.Background(), keys)
+				if err != nil {
+					t.Errorf("Acquire: %v", err)
+					return
+				}
+				release()
 			}
-			var wg sync.WaitGroup
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				rec := httptest.NewRecorder()
-				handler.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, tt.path, nil))
-			}()
-			time.Sleep(50 * time.Millisecond)
-			if forwarded.Load() != 0 {
-				t.Fatal("delete was forwarded while the volume's lock was held")
-			}
-			held()
-			wg.Wait()
-			if forwarded.Load() != 1 {
-				t.Fatalf("forwarded = %d, want the delete after release", forwarded.Load())
-			}
-		})
+		}()
+	}
+	wg.Wait()
+	if !(volumeWriteSentinel < "0" && volumeWriteSentinel < "a") {
+		t.Fatalf("the volume write key %q has to sort before every volume name", volumeWriteSentinel)
 	}
 }
 
@@ -373,9 +383,10 @@ func TestVolumePruneWaitsForImplicitCreate(t *testing.T) {
 	var order []string
 	var mu sync.Mutex
 	record := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
+	executor := NewVolumeCreateExecutor(locks)
 	opts := Options{
 		Owner: "job-123", LabelKey: implicitTestLabelKey, AllowUnownedImages: true,
-		ImplicitVolumes: ImplicitVolumesCreate, VolumeWriteLocks: true, DeferVolumeCreates: true,
+		ImplicitVolumes: ImplicitVolumesCreate, VolumeExecutor: executor,
 		createVolume: func(ctx context.Context, libpod bool, prefix, name string, labels map[string]string) (map[string]string, error) {
 			record("create")
 			out, err := store.create(ctx, libpod, prefix, name, labels)
@@ -384,7 +395,7 @@ func TestVolumePruneWaitsForImplicitCreate(t *testing.T) {
 		},
 		Locks: locks,
 	}
-	final := ExecutePendingVolumeCreates(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	final := executor.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		forwarded.Add(1)
 		if r.URL.Path == "/volumes/prune" {
 			record("prune")
@@ -408,5 +419,147 @@ func TestVolumePruneWaitsForImplicitCreate(t *testing.T) {
 	defer mu.Unlock()
 	if !slices.Equal(order, []string{"create", "created", "prune"}) {
 		t.Fatalf("order = %v, want the prune after the create finished", order)
+	}
+}
+
+// A doubled wrapper runs the plan once.
+func TestVolumeExecutorRunsPlanOnce(t *testing.T) {
+	t.Parallel()
+	store := newVolumeStore(nil)
+	locks := NewKeyedLocks(0, 0)
+	executor := NewVolumeCreateExecutor(locks)
+	var forwarded atomic.Int32
+	final := executor.Wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		forwarded.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	opts := Options{
+		Owner: "job-123", LabelKey: implicitTestLabelKey, AllowUnownedImages: true,
+		ImplicitVolumes: ImplicitVolumesCreate, VolumeExecutor: executor, createVolume: store.create, Locks: locks,
+	}
+	// Two executors in a row, the second with no delete or prune lock to take.
+	doubled := NewVolumeCreateExecutor(nil).Wrap(final)
+	rec := post(middlewareWithDeps(testLogger(), opts, store.inspect, fakeInspector{}.inspectExec)(doubled), "/containers/create", `{"HostConfig":{"Binds":["cache:/cache"]}}`)
+	if rec.Code != http.StatusNoContent || forwarded.Load() != 1 {
+		t.Fatalf("status %d, forwarded %d", rec.Code, forwarded.Load())
+	}
+	if got := store.createdNames(); !slices.Equal(got, []string{"cache"}) {
+		t.Fatalf("created = %v, want one create", got)
+	}
+}
+
+// An ownership middleware holding an executor the chain never installed
+// refuses a request that has volumes to create, instead of forwarding it for
+// the daemon to create them unowned.
+func TestVolumeExecutorNeverInstalledRefuses(t *testing.T) {
+	t.Parallel()
+	store := newVolumeStore(nil)
+	locks := NewKeyedLocks(0, 0)
+	opts := Options{
+		Owner: "job-123", LabelKey: implicitTestLabelKey, AllowUnownedImages: true,
+		ImplicitVolumes: ImplicitVolumesCreate, VolumeExecutor: NewVolumeCreateExecutor(locks), createVolume: store.create, Locks: locks,
+	}
+	var forwarded atomic.Int32
+	handler := middlewareWithDeps(testLogger(), opts, store.inspect, fakeInspector{}.inspectExec)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		forwarded.Add(1)
+	}))
+	rec := post(handler, "/containers/create", `{"HostConfig":{"Binds":["cache:/cache"]}}`)
+	if rec.Code != http.StatusInternalServerError || forwarded.Load() != 0 || len(store.created) != 0 {
+		t.Fatalf("status %d, forwarded %d, created %v; want 500 and nothing else", rec.Code, forwarded.Load(), store.created)
+	}
+	// A request with nothing to create is unaffected.
+	if rec := post(handler, "/containers/create", `{}`); rec.Code != http.StatusNoContent && rec.Code != http.StatusOK {
+		t.Fatalf("plain create status = %d", rec.Code)
+	}
+}
+
+// A request that reaches the upstream handler with its plan pending and
+// unexecuted is refused with a 500 rather than forwarded.
+func TestVolumeExecutorGuardRefusesUnexecutedPlan(t *testing.T) {
+	t.Parallel()
+	var forwarded atomic.Int32
+	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { forwarded.Add(1) })
+	guard := requireVolumeCreatesExecuted(next)
+	pending := &pendingVolumeCreates{plan: &implicitVolumePlan{}, logger: testLogger()}
+	req := httptest.NewRequest(http.MethodPost, "/containers/create", nil)
+	req = req.WithContext(withPendingVolumeCreates(req.Context(), pending))
+
+	rec := httptest.NewRecorder()
+	guard.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError || forwarded.Load() != 0 {
+		t.Fatalf("unexecuted: status %d, forwarded %d; want 500, not forwarded", rec.Code, forwarded.Load())
+	}
+
+	pending.executed.Store(true)
+	rec = httptest.NewRecorder()
+	guard.ServeHTTP(rec, req)
+	if forwarded.Load() != 1 {
+		t.Fatalf("executed: forwarded %d, want 1", forwarded.Load())
+	}
+	forwarded.Store(0)
+	guard.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/_ping", nil))
+	if forwarded.Load() != 1 {
+		t.Fatal("a request with no plan must pass the guard")
+	}
+}
+
+// A guard that returns early, or panics, never reaches the executor: nothing is
+// created and nothing is forwarded.
+func TestImplicitVolumesGuardEarlyReturnOrPanicCreatesNothing(t *testing.T) {
+	t.Parallel()
+	body := `{"HostConfig":{"Binds":["cache:/cache"]}}`
+	t.Run("early return", func(t *testing.T) {
+		t.Parallel()
+		store := newVolumeStore(nil)
+		var forwarded atomic.Int32
+		guard := func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+		}
+		post(deferredHandler(store, NewKeyedLocks(0, 0), guard, &forwarded), "/containers/create", body)
+		if forwarded.Load() != 0 || len(store.created) != 0 {
+			t.Fatalf("forwarded %d, created %v", forwarded.Load(), store.created)
+		}
+	})
+	t.Run("panic", func(t *testing.T) {
+		t.Parallel()
+		store := newVolumeStore(nil)
+		var forwarded atomic.Int32
+		guard := func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("guard blew up") })
+		}
+		func() {
+			defer func() { _ = recover() }()
+			post(deferredHandler(store, NewKeyedLocks(0, 0), guard, &forwarded), "/containers/create", body)
+		}()
+		if forwarded.Load() != 0 || len(store.created) != 0 {
+			t.Fatalf("forwarded %d, created %v", forwarded.Load(), store.created)
+		}
+	})
+}
+
+// nocreate marks only names that are candidates, so the set stays within the
+// same cap.
+func TestImplicitVolumeNoCreateIsBoundedByTheCap(t *testing.T) {
+	t.Parallel()
+	c := &implicitVolumeCandidates{}
+	for i := range embeddedReferencesMax {
+		c.add("v"+strings.Repeat("x", i+1), nil, "")
+	}
+	c.markNoCreate("overflow-name")
+	if len(c.noCreate) != 0 {
+		t.Fatalf("noCreate = %v, want a non-candidate left unmarked", c.noCreate)
+	}
+	var binds []string
+	for i := range embeddedReferencesMax * 2 {
+		binds = append(binds, `"n`+strings.Repeat("y", i+1)+`:/d:nocreate"`)
+	}
+	body := `{"HostConfig":{"Binds":[` + strings.Join(binds, ",") + `]}}`
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	cands := collectCompatImplicitVolumes(decoded)
+	if len(cands.names) != embeddedReferencesMax || len(cands.noCreate) > embeddedReferencesMax {
+		t.Fatalf("names %d, noCreate %d; want both within %d", len(cands.names), len(cands.noCreate), embeddedReferencesMax)
 	}
 }

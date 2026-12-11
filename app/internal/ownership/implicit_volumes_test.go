@@ -42,7 +42,6 @@ type volumeStore struct {
 	// an existing name with an error).
 	failOn     string
 	failLeaves map[string]string
-	deleted    []string
 }
 
 func newVolumeStore(existing map[string]map[string]string) *volumeStore {
@@ -89,14 +88,6 @@ func (s *volumeStore) create(_ context.Context, libpod bool, prefix, name string
 	return labels, nil
 }
 
-func (s *volumeStore) remove(_ context.Context, _ bool, _, name string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.deleted = append(s.deleted, name)
-	delete(s.volumes, name)
-	return nil
-}
-
 func (s *volumeStore) createdNames() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -115,7 +106,6 @@ func implicitHandler(t *testing.T, store *volumeStore, mode string, forwarded *a
 		AllowUnownedImages: true,
 		ImplicitVolumes:    mode,
 		createVolume:       store.create,
-		deleteVolume:       store.remove,
 		Locks:              NewKeyedLocks(0, 0),
 	}
 	return middlewareWithDeps(testLogger(), opts, store.inspect, fakeInspector{}.inspectExec)(
@@ -567,12 +557,12 @@ func TestImplicitVolumesLockNames(t *testing.T) {
 
 	locked := func(mode string) []lockKey {
 		req := httptest.NewRequest(http.MethodPost, "/containers/create", strings.NewReader(body))
-		opts := Options{Owner: "job-123", LabelKey: implicitTestLabelKey, ImplicitVolumes: mode, createVolume: newVolumeStore(nil).create, VolumeWriteLocks: true}
+		opts := Options{Owner: "job-123", LabelKey: implicitTestLabelKey, ImplicitVolumes: mode, createVolume: newVolumeStore(nil).create}
 		refs, err := mutateOwnershipRequest(req, "/containers/create", opts)
 		if err != nil {
 			t.Fatalf("mutate: %v", err)
 		}
-		refs = refs.withVolumeLocks(opts, req.Method, "/containers/create")
+		refs = refs.withVolumeLocks(opts)
 		return lockKeysFor(refs)
 	}
 

@@ -112,25 +112,18 @@ func logOwnerScopes(cfg *config.Config, scopes ownerScopes, logger *slog.Logger)
 // profile (clientacl.RequestProfile) picks which one runs, and a request with
 // no profile uses the root ownership. With no profile overriding the root this
 // is exactly the single root middleware.
-func withOwnership(cfg *config.Config, res http.RoundTripper, logger *slog.Logger, capabilities upstreamflavor.Capabilities, locks *ownership.KeyedLocks) func(http.Handler) http.Handler {
+func withOwnership(cfg *config.Config, res http.RoundTripper, logger *slog.Logger, capabilities upstreamflavor.Capabilities, locks *ownership.KeyedLocks, volumes *ownership.VolumeCreateExecutor) func(http.Handler) http.Handler {
 	scopes := newOwnerScopes(cfg)
 	if locks == nil {
 		locks = ownership.NewKeyedLocks(0, 0)
 	}
-	// Any profile that creates implicit volumes makes every profile's volume
-	// deletes and prunes wait for them.
-	volumeWriteLocks := false
-	for _, key := range scopes.distinct() {
-		if key.implicitVolumes == config.OwnershipImplicitVolumesCreate {
-			volumeWriteLocks = true
-		}
-	}
-	// The chain ends in ownership.ExecutePendingVolumeCreates, so volume
-	// creates wait until every guard after ownership has admitted the request.
+	// volumes is nil when the chain isn't built through
+	// buildServeHandlerChainWithRuntime, and then the ownership middleware
+	// creates implicit volumes itself instead of handing them to the terminal
+	// handler.
 	configure := func(opts ownership.Options) ownership.Options {
 		opts.Locks = locks
-		opts.DeferVolumeCreates = true
-		opts.VolumeWriteLocks = volumeWriteLocks
+		opts.VolumeExecutor = volumes
 		return opts
 	}
 	if len(scopes.byProfile) == 0 {

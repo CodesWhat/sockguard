@@ -596,14 +596,18 @@ func reloadDuration(logger *slog.Logger, key, value string, fallback time.Durati
 // the optional admin versioner; grouping them avoids 6-8 positional params
 // at every call site.
 type serveHandlerBuild struct {
-	Cfg            *config.Config
-	Logger         *slog.Logger
-	AuditLogger    *logging.AuditLogger
-	Rules          []*filter.CompiledRule
-	Deps           *serveDeps
-	Runtime        *serveRuntime
-	Versioner      *admin.PolicyVersioner
-	resolver       *upstream.Resolver
+	Cfg         *config.Config
+	Logger      *slog.Logger
+	AuditLogger *logging.AuditLogger
+	Rules       []*filter.CompiledRule
+	Deps        *serveDeps
+	Runtime     *serveRuntime
+	Versioner   *admin.PolicyVersioner
+	resolver    *upstream.Resolver
+	// volumeExecutor is the terminal handler's volume executor, set by
+	// buildServeHandlerChainWithRuntime. Nil leaves the ownership layer
+	// creating implicit volumes inline.
+	volumeExecutor *ownership.VolumeCreateExecutor
 	ClientProfiles map[string]filter.Policy
 	// ApprovalEpoch is the approval policy epoch the chain is built for. Zero
 	// means the registry's active epoch (startup, tests); a reload passes the
@@ -666,10 +670,18 @@ func buildServeHandlerChainWithRuntime(b serveHandlerBuild) (http.Handler, func(
 		return invalidClientProfileHandler(), func() {}, false
 	}
 
-	// ExecutePendingVolumeCreates is the last handler before the proxy: the
-	// ownership layer defers implicit volume creates to it (see
-	// ownership.Options.DeferVolumeCreates).
-	handler := ownership.ExecutePendingVolumeCreates(newServeUpstreamHandler(b.Cfg, b.resolver, b.Logger, b.Runtime))
+	// The executor is the terminal handler: it makes the volumes the ownership
+	// layer deferred (see ownership.Options.VolumeExecutor) after every guard
+	// has admitted the request, and takes the volume delete and prune locks
+	// for every request. It shares the process-wide name locks the ownership
+	// middlewares hold, which survive reloads. The same executor goes to the
+	// ownership layer through b.volumeExecutor, so the layer only defers when
+	// this chain installs it.
+	if b.Runtime.ownerNameLocks == nil {
+		b.Runtime.ownerNameLocks = ownership.NewKeyedLocks(0, 0)
+	}
+	b.volumeExecutor = ownership.NewVolumeCreateExecutor(b.Runtime.ownerNameLocks)
+	handler := b.volumeExecutor.Wrap(newServeUpstreamHandler(b.Cfg, b.resolver, b.Logger, b.Runtime))
 	b.ClientProfiles = clientProfiles
 	layers, teardown, limiterStateActive := buildServeHandlerLayersWithRuntime(b)
 	for _, layer := range layers {
@@ -1068,7 +1080,7 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 		// lookup, and the guard still runs before hijack/proxy for every
 		// request ownership allowed.
 		namedServeHandlerLayer("withResourceLimitGuard", withResourceLimitGuard(cfg, resolver, logger, clientProfiles)),
-		namedServeHandlerLayer("withOwnership", withOwnership(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime), runtime.ownerNameLocks)),
+		namedServeHandlerLayer("withOwnership", withOwnership(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime), runtime.ownerNameLocks, b.volumeExecutor)),
 		namedServeHandlerLayer("withVisibility", withVisibility(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime))),
 		namedServeHandlerLayer("withFilter", withFilterRuntime(cfg, resolver, logger, rules, clientProfiles, runtimeUpstreamFlavor(runtime), runtimeCgroupV1Func(runtime), runtimeUpstreamCapabilities(runtime).ProbedDocker, runtime.execSessions, approvalFilterOptions(cfg, runtime, runtimeUpstreamFlavor(runtime), b.ApprovalEpoch, b.approvalPolicyVersion()))),
 		// withFormBodyGuard is appended right AFTER withFilter so it executes

@@ -239,20 +239,14 @@ type Options struct {
 	// upstream stored. Set from the upstream inspector; nil, as in a test
 	// that stubs only the inspects, keeps the default refusal.
 	createVolume func(ctx context.Context, libpod bool, versionPrefix, name string, labels map[string]string) (map[string]string, error)
-	// deleteVolume removes a volume this request just created, when a later
-	// volume in the same request can't be created.
-	deleteVolume func(ctx context.Context, libpod bool, versionPrefix, name string) error
-	// DeferVolumeCreates has the middleware hand the planned volume creates
-	// to ExecutePendingVolumeCreates, the last handler before the proxy, so
-	// they run after every later guard has admitted the request. Without it
-	// they run in the middleware as soon as it authorizes the request. The
-	// serve chain sets it and wires the executor.
-	DeferVolumeCreates bool
-	// VolumeWriteLocks makes volume deletes and volume prunes take the volume
-	// name locks, so they can't remove a volume another request has just
-	// created for its container create. Set when any profile of the instance
-	// creates implicit volumes.
-	VolumeWriteLocks bool
+	// VolumeExecutor, when set, has the middleware leave its planned volume
+	// creates on the request for the executor to make at the last moment
+	// before the proxy, after every later guard has admitted the request.
+	// Without one they are made in the middleware as soon as it authorizes the
+	// request. The serve chain sets it and wraps the proxy with it. A request
+	// that has volumes to create is refused with a 500 when the executor was
+	// never wrapped.
+	VolumeExecutor *VolumeCreateExecutor
 }
 
 type upstreamInspector struct {
@@ -280,9 +274,6 @@ func middlewareWithClient(client *http.Client, logger *slog.Logger, opts Options
 	}
 	if opts.createVolume == nil {
 		opts.createVolume = inspector.createVolume
-	}
-	if opts.deleteVolume == nil {
-		opts.deleteVolume = inspector.deleteVolume
 	}
 	// Ownership decisions must observe current daemon state. Docker names and
 	// image tags are mutable, so memoizing even a positive label result can
@@ -435,9 +426,6 @@ func middlewareWithPullCheck(
 					denyOwnershipMutation(w, r, err)
 					return
 				}
-				// An all-owners delete or prune waits for implicit volume
-				// creates like any other.
-				adminRefs = adminRefs.withVolumeLocks(opts, r.Method, normPath)
 				// Image writes must still expose every destination for stamping
 				// and locking. Refusals about referenced resource owners, such
 				// as service volume templates, do not apply to admin scope.
@@ -478,10 +466,9 @@ func middlewareWithPullCheck(
 				denyOwnershipMutation(w, r, err)
 				return
 			}
-			// Volumes a create may make implicitly are names it creates, and a
-			// volume delete or prune must wait for them, so both are locked
-			// with the rest.
-			refs = refs.withVolumeLocks(opts, r.Method, normPath)
+			// Volumes a create may make implicitly are names it creates, so
+			// they are locked with the rest.
+			refs = refs.withVolumeLocks(opts)
 
 			// The SCP route view is filter.NormalizePodmanRoutePath, not
 			// filter.NormalizePath. Podman's router matches on the escaped
@@ -533,7 +520,11 @@ func middlewareWithPullCheck(
 				// last handler before the proxy runs them, still under the
 				// name locks this middleware holds until the response is done.
 				if implicitPlan != nil {
-					if opts.DeferVolumeCreates {
+					if opts.VolumeExecutor != nil {
+						if !opts.VolumeExecutor.installed.Load() {
+							refuseMissingVolumeExecutor(w, r)
+							return
+						}
 						r = r.WithContext(withPendingVolumeCreates(r.Context(), &pendingVolumeCreates{plan: implicitPlan, logger: logger}))
 					} else if !(&pendingVolumeCreates{plan: implicitPlan, logger: logger}).run(w, r) {
 						return
