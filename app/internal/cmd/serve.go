@@ -858,7 +858,7 @@ func startSystemdNotify(ctx context.Context, n *sdnotify.Notifier, r *serveRunti
 	if err := n.Ready(); err != nil {
 		logger.Warn("systemd READY notification failed", "error", err)
 	}
-	interval, ok := sdnotify.WatchdogInterval(os.Getenv, os.Getpid())
+	interval, ok := sdnotify.WatchdogInterval(os.LookupEnv, os.Getpid())
 	if !ok {
 		return func() {}
 	}
