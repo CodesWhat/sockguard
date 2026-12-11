@@ -50,6 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A classic `POST /build` now has its `networkmode` held to `container_create.allowed_networks` and `container_create.restrict_namespace_sharing`. Before, a build's `RUN` steps could join another container's network namespace or a network outside the allowlist, which the same request on `POST /containers/create` would have been refused. Podman's `/libpod/build` route is not covered yet.
 
 ||||||| parent of aa6564dd (fix(proxy): exempt manifest push, commit and kube play from request timeouts)
+||||||| parent of c28ae0df (fix(filter): refuse non-canonical request method spellings)
+### Security
+
+- Refuse a request whose method is a case variant of a standard HTTP method, such as `post`, with a `403` and reason code `non_canonical_method`, in every rollout mode. Rule matching folded the method's case but the body inspectors, ownership stamping and visibility checks compared it exactly, so a lowercase `post /containers/create` could match an allow rule and skip all of them. Docker and Podman reject such a method today, so this closes the gap for any upstream or intermediary that doesn't.
+
 ### Fixed
 
 - Exempt Podman manifest list pushes, `POST /commit`, `POST /libpod/commit` and `POST /libpod/play/kube` from `upstream.request_timeout` and `upstream.response_header_timeout`. These routes can run for minutes, and under the default 60s and 30s limits a slow push was cut off mid-stream or failed with a 502 that also demoted the endpoint in a failover set. Manifest create and the other manifest writes stay bounded.
