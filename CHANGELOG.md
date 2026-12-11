@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.1] - 2026-12-11
+
+v3.5.1 promotes v3.5.1-rc.3 unchanged in behavior. It adds a JSON Schema for the YAML config file, `allowed_unknown_fields` for the `unknown_fields` walk, and opt-in `require_internal_networks` for sandboxing AI coding agents, and it builds with Go 1.27.5 and golang.org/x/net 0.64.0 for GO-2026-7051 and GO-2026-7052. The per-candidate notes follow below.
+
 ## [3.5.1-rc.3] - 2026-12-10
 
 ### Security
