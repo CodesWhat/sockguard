@@ -507,8 +507,12 @@ func TestApprovalAdminSocketRefusesGroupMismatch(t *testing.T) {
 	cfg.Admin.Listen.SocketGID = &wrongGID
 
 	deps := newServeTestDeps()
-	// The chown is a no-op, so the socket keeps this process's group.
-	deps.chown = func(string, int, int) error { return nil }
+	// The process umask is never touched: the bind's umask call is stubbed,
+	// and the chown hook stands in for the mode the umask would have given
+	// the socket. It changes no owner, so the socket keeps this process's
+	// group.
+	deps.umask = func(int) int { return 0o022 }
+	deps.chown = func(path string, _, _ int) error { return os.Chmod(path, 0o660) }
 
 	ln, err := deps.createAdminListenerImpl(cfg)
 	if err == nil {
