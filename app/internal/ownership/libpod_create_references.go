@@ -91,7 +91,13 @@ func (refs *libpodCreateReferences) count() int {
 // and it forwards the body it decoded, re-encoded, so a key given twice
 // reaches Podman once, with the value read here.
 func libpodContainerCreateReferences(decoded map[string]any) *libpodCreateReferences {
-	reader := libpodCreateReferenceReader{create: "container create"}
+	return libpodContainerCreateReferencesWith(decoded, false)
+}
+
+// libpodContainerCreateReferencesWith also collects the named volumes for
+// Options.ImplicitVolumes when implicit is set.
+func libpodContainerCreateReferencesWith(decoded map[string]any, implicit bool) *libpodCreateReferences {
+	reader := libpodCreateReferenceReader{create: "container create", implicit: implicit}
 	reader.containerList(decoded, "volumes_from", libpodVolumesFromContainer)
 	reader.containerList(decoded, "dependencyContainers", nil)
 	reader.shared(decoded)
@@ -132,7 +138,13 @@ func libpodContainerCreateReferences(decoded map[string]any) *libpodCreateRefere
 // fields aren't checked on such a pod, which is what podman-remote sends for
 // `pod create --infra=false --volume ...`.
 func libpodPodCreateReferences(decoded map[string]any) *libpodCreateReferences {
-	reader := libpodCreateReferenceReader{create: "pod create"}
+	return libpodPodCreateReferencesWith(decoded, false)
+}
+
+// libpodPodCreateReferencesWith also collects the named volumes for
+// Options.ImplicitVolumes when implicit is set.
+func libpodPodCreateReferencesWith(decoded map[string]any, implicit bool) *libpodCreateReferences {
+	reader := libpodCreateReferenceReader{create: "pod create", implicit: implicit}
 	infra := !libpodPodCreateNoInfra(decoded)
 	if infra {
 		reader.containerList(decoded, "volumes_from", libpodVolumesFromContainer)
@@ -196,6 +208,8 @@ func checkLibpodCreateReferences(
 type libpodCreateReferenceReader struct {
 	create string
 	refs   libpodCreateReferences
+	// implicit collects named volumes for Options.ImplicitVolumes.
+	implicit bool
 }
 
 func (r *libpodCreateReferenceReader) references() *libpodCreateReferences {
@@ -403,13 +417,40 @@ func (r *libpodCreateReferenceReader) namedVolumes(decoded map[string]any, field
 		if name != "" && !r.add(dockerresource.KindVolume, name, field) {
 			return
 		}
-		if anonymous, _ := libpodCreateField(volume, "IsAnonymous"); name != "" && anonymous != true {
-			if r.refs.implicitVolumes == nil {
-				r.refs.implicitVolumes = &implicitVolumeCandidates{}
-			}
-			r.refs.implicitVolumes.add(name, nil, "")
+		if r.implicit && name != "" {
+			r.collectImplicitVolume(volume, name)
 		}
 	}
+}
+
+// collectImplicitVolume records a named volume entry as a candidate for
+// implicit creation. An anonymous entry is created new by Podman and stays
+// refused. An entry carrying Options is a candidate the proxy won't create:
+// Podman passes those to the volume create, and the proxy creates volumes on
+// its own account outside the request body rules.
+func (r *libpodCreateReferenceReader) collectImplicitVolume(volume map[string]any, name string) {
+	if anonymous, _ := libpodCreateField(volume, "IsAnonymous"); anonymous == true {
+		return
+	}
+	if r.refs.implicitVolumes == nil {
+		r.refs.implicitVolumes = &implicitVolumeCandidates{}
+	}
+	refuse := ""
+	if options, _ := libpodCreateField(volume, "Options"); !libpodVolumeOptionsEmpty(options) {
+		refuse = fmt.Sprintf(implicitVolumeDenyDriver, name)
+	}
+	r.refs.implicitVolumes.add(name, nil, refuse)
+}
+
+// libpodVolumeOptionsEmpty reports whether a NamedVolume Options value asks
+// for nothing. A value that isn't a list counts as options, so it is refused
+// rather than dropped.
+func libpodVolumeOptionsEmpty(value any) bool {
+	if value == nil {
+		return true
+	}
+	list, ok := value.([]any)
+	return ok && len(list) == 0
 }
 
 // imageVolumes reads `image_volumes`, a list of ImageVolume objects whose

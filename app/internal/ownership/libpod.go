@@ -64,6 +64,12 @@ var libpodNamespaceSharingFields = [...]string{"netns", "pidns", "ipcns", "usern
 // SpecGenerator's (Podman 5.8.6 pkg/api/handlers/types.go:150-158 and
 // compat/containers_create.go).
 func mutateLibpodContainerCreateOwnershipBody(r *http.Request, labelKey, owner string) (*ownershipRequestReferences, error) {
+	return mutateLibpodContainerCreateOwnershipBodyWith(r, labelKey, owner, false)
+}
+
+// mutateLibpodContainerCreateOwnershipBodyWith also collects the named volumes
+// for Options.ImplicitVolumes when implicit is set.
+func mutateLibpodContainerCreateOwnershipBodyWith(r *http.Request, labelKey, owner string, implicit bool) (*ownershipRequestReferences, error) {
 	refs := &ownershipRequestReferences{}
 	err := mutateJSONBody(r, func(decoded map[string]any) error {
 		labels, err := filter.NestedObject(decoded, "labels")
@@ -73,7 +79,7 @@ func mutateLibpodContainerCreateOwnershipBody(r *http.Request, labelKey, owner s
 		labels[labelKey] = owner
 
 		refs.namespaceContainers = libpodNamespaceRefs(decoded)
-		refs.libpodCreate = libpodContainerCreateReferences(decoded)
+		refs.libpodCreate = libpodContainerCreateReferencesWith(decoded, implicit)
 		for _, name := range filter.FoldedStrings(decoded, "name") {
 			refs.addLockName(dockerresource.KindContainer, name)
 		}
@@ -113,6 +119,12 @@ func mutateLibpodContainerCreateOwnershipBody(r *http.Request, labelKey, owner s
 // any container exists (Podman 5.8.6 pkg/specgen/podspecgen.go and
 // pkg/api/handlers/libpod/pods.go:37-65).
 func mutateLibpodPodCreateOwnershipBody(r *http.Request, labelKey, owner string) (*ownershipRequestReferences, error) {
+	return mutateLibpodPodCreateOwnershipBodyWith(r, labelKey, owner, false)
+}
+
+// mutateLibpodPodCreateOwnershipBodyWith also collects the named volumes for
+// Options.ImplicitVolumes when implicit is set.
+func mutateLibpodPodCreateOwnershipBodyWith(r *http.Request, labelKey, owner string, implicit bool) (*ownershipRequestReferences, error) {
 	refs := &ownershipRequestReferences{}
 	err := mutateJSONBody(r, func(decoded map[string]any) error {
 		labels, err := filter.NestedObject(decoded, "labels")
@@ -122,7 +134,7 @@ func mutateLibpodPodCreateOwnershipBody(r *http.Request, labelKey, owner string)
 		labels[labelKey] = owner
 
 		refs.namespaceContainers = libpodNamespaceRefs(decoded)
-		refs.libpodCreate = libpodPodCreateReferences(decoded)
+		refs.libpodCreate = libpodPodCreateReferencesWith(decoded, implicit)
 		for _, name := range filter.FoldedStrings(decoded, "name") {
 			refs.addLockName(dockerresource.KindLibpodPod, name)
 		}

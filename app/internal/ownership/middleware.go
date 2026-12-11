@@ -238,7 +238,21 @@ type Options struct {
 	// createVolume makes one volume with labels and returns the labels the
 	// upstream stored. Set from the upstream inspector; nil, as in a test
 	// that stubs only the inspects, keeps the default refusal.
-	createVolume func(ctx context.Context, libpod bool, name string, labels map[string]string) (map[string]string, error)
+	createVolume func(ctx context.Context, libpod bool, versionPrefix, name string, labels map[string]string) (map[string]string, error)
+	// deleteVolume removes a volume this request just created, when a later
+	// volume in the same request can't be created.
+	deleteVolume func(ctx context.Context, libpod bool, versionPrefix, name string) error
+	// DeferVolumeCreates has the middleware hand the planned volume creates
+	// to ExecutePendingVolumeCreates, the last handler before the proxy, so
+	// they run after every later guard has admitted the request. Without it
+	// they run in the middleware as soon as it authorizes the request. The
+	// serve chain sets it and wires the executor.
+	DeferVolumeCreates bool
+	// VolumeWriteLocks makes volume deletes and volume prunes take the volume
+	// name locks, so they can't remove a volume another request has just
+	// created for its container create. Set when any profile of the instance
+	// creates implicit volumes.
+	VolumeWriteLocks bool
 }
 
 type upstreamInspector struct {
@@ -266,6 +280,9 @@ func middlewareWithClient(client *http.Client, logger *slog.Logger, opts Options
 	}
 	if opts.createVolume == nil {
 		opts.createVolume = inspector.createVolume
+	}
+	if opts.deleteVolume == nil {
+		opts.deleteVolume = inspector.deleteVolume
 	}
 	// Ownership decisions must observe current daemon state. Docker names and
 	// image tags are mutable, so memoizing even a positive label result can
@@ -418,6 +435,9 @@ func middlewareWithPullCheck(
 					denyOwnershipMutation(w, r, err)
 					return
 				}
+				// An all-owners delete or prune waits for implicit volume
+				// creates like any other.
+				adminRefs = adminRefs.withVolumeLocks(opts, r.Method, normPath)
 				// Image writes must still expose every destination for stamping
 				// and locking. Refusals about referenced resource owners, such
 				// as service volume templates, do not apply to admin scope.
@@ -458,9 +478,10 @@ func middlewareWithPullCheck(
 				denyOwnershipMutation(w, r, err)
 				return
 			}
-			// Volumes a create may have made implicitly are names it creates,
-			// so they are locked with the rest.
-			refs.lockImplicitVolumes(opts)
+			// Volumes a create may make implicitly are names it creates, and a
+			// volume delete or prune must wait for them, so both are locked
+			// with the rest.
+			refs = refs.withVolumeLocks(opts, r.Method, normPath)
 
 			// The SCP route view is filter.NormalizePodmanRoutePath, not
 			// filter.NormalizePath. Podman's router matches on the escaped
@@ -493,7 +514,7 @@ func middlewareWithPullCheck(
 			if r.Method == http.MethodPost && strings.HasPrefix(normPath, libpodPrefix+"images/scp") {
 				routePath = filter.NormalizePodmanRoutePath(r.URL.EscapedPath())
 			}
-			implicitPlan, err := planImplicitVolumes(r.Context(), inspectResource, refs, opts)
+			implicitPlan, err := planImplicitVolumes(r.Context(), inspectResource, refs, opts, requestVersionPrefix(r.URL.Path))
 			var verdict ownershipVerdict
 			var reason string
 			if err == nil {
@@ -506,10 +527,17 @@ func middlewareWithPullCheck(
 				return
 			}
 			if !verdict.denied() {
-				// Create the volumes the plan set aside only now that nothing
-				// else refused the request, still under the name locks.
-				if !createImplicitVolumes(logger, w, r, implicitPlan, opts) {
-					return
+				// The volumes the plan set aside are created only now that
+				// nothing here refused the request, and, when the chain defers
+				// them, only after every later guard has admitted it too: the
+				// last handler before the proxy runs them, still under the
+				// name locks this middleware holds until the response is done.
+				if implicitPlan != nil {
+					if opts.DeferVolumeCreates {
+						r = r.WithContext(withPendingVolumeCreates(r.Context(), &pendingVolumeCreates{plan: implicitPlan, logger: logger}))
+					} else if !(&pendingVolumeCreates{plan: implicitPlan, logger: logger}).run(w, r) {
+						return
+					}
 				}
 				// Bind what was authorized to the resource that was inspected,
 				// so a name the daemon resolves again can't land on another
@@ -608,7 +636,7 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 		}
 		return &ownershipRequestReferences{imageBatch: batch}, nil
 	case r.Method == http.MethodPost && normPath == "/containers/create":
-		refs, err := mutateContainerCreateOwnershipBody(r, opts.LabelKey, opts.Owner, opts.UpstreamFlavor)
+		refs, err := mutateContainerCreateOwnershipBodyWith(r, opts.LabelKey, opts.Owner, opts.UpstreamFlavor, opts.implicitVolumesOn())
 		if refs != nil {
 			refs.addNameQueryLockNames(r, dockerresource.KindContainer)
 		}
@@ -652,11 +680,11 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 	case r.Method == http.MethodPost && (normPath == "/build" || normPath == libpodPrefix+"build"):
 		return mutateBuildOwnershipRequest(r, normPath, opts)
 	case r.Method == http.MethodPost && normPath == libpodContainerCreatePath:
-		return mutateLibpodContainerCreateOwnershipBody(r, opts.LabelKey, opts.Owner)
+		return mutateLibpodContainerCreateOwnershipBodyWith(r, opts.LabelKey, opts.Owner, opts.implicitVolumesOn())
 	case r.Method == http.MethodPost && isLibpodContainerRestorePath(normPath):
 		return libpodContainerRestoreOwnershipReferences(r.URL.Query()), nil
 	case r.Method == http.MethodPost && normPath == libpodPodCreatePath:
-		return mutateLibpodPodCreateOwnershipBody(r, opts.LabelKey, opts.Owner)
+		return mutateLibpodPodCreateOwnershipBodyWith(r, opts.LabelKey, opts.Owner, opts.implicitVolumesOn())
 	case r.Method == http.MethodPost && normPath == libpodNetworkCreatePath:
 		return mutateLibpodNetworkCreateOwnershipBody(r, opts.LabelKey, opts.Owner)
 	case r.Method == http.MethodPost && normPath == libpodVolumeCreatePath:
@@ -1188,6 +1216,12 @@ func addOwnerLabelToContainerCreateBody(r *http.Request, labelKey, owner string)
 }
 
 func mutateContainerCreateOwnershipBody(r *http.Request, labelKey, owner string, flavor upstreamflavor.Flavor) (*ownershipRequestReferences, error) {
+	return mutateContainerCreateOwnershipBodyWith(r, labelKey, owner, flavor, false)
+}
+
+// mutateContainerCreateOwnershipBodyWith also collects the named volumes for
+// Options.ImplicitVolumes when implicit is set.
+func mutateContainerCreateOwnershipBodyWith(r *http.Request, labelKey, owner string, flavor upstreamflavor.Flavor, implicit bool) (*ownershipRequestReferences, error) {
 	refs := &ownershipRequestReferences{}
 	err := mutateJSONBody(r, func(decoded map[string]any) error {
 		labels, err := filter.NestedObject(decoded, "Labels")
@@ -1196,7 +1230,9 @@ func mutateContainerCreateOwnershipBody(r *http.Request, labelKey, owner string,
 		}
 		labels[labelKey] = owner
 		refs.namespaceContainers = containerCreateNamespaceRefs(decoded)
-		refs.implicitVolumes = collectCompatImplicitVolumes(decoded)
+		if implicit {
+			refs.implicitVolumes = collectCompatImplicitVolumes(decoded)
+		}
 		var overflow bool
 		var hasImageMount bool
 		refs.embeddedResources, overflow, hasImageMount = collectContainerCreateEmbeddedReferencesWithImageMounts(decoded)

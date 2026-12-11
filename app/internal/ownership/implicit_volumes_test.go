@@ -19,6 +19,7 @@ const implicitTestLabelKey = "com.sockguard.owner"
 
 type createdVolume struct {
 	libpod bool
+	prefix string
 	name   string
 	labels map[string]string
 }
@@ -36,6 +37,12 @@ type volumeStore struct {
 	createErr  error
 	delay      time.Duration
 	inspects   []string
+	// failOn makes the create of one name fail, leaving the volume absent
+	// unless failLeaves holds labels for it (Podman's native create answers
+	// an existing name with an error).
+	failOn     string
+	failLeaves map[string]string
+	deleted    []string
 }
 
 func newVolumeStore(existing map[string]map[string]string) *volumeStore {
@@ -56,15 +63,21 @@ func (s *volumeStore) inspect(_ context.Context, kind dockerresource.Kind, id st
 	return labels, ok, nil
 }
 
-func (s *volumeStore) create(_ context.Context, libpod bool, name string, labels map[string]string) (map[string]string, error) {
+func (s *volumeStore) create(_ context.Context, libpod bool, prefix, name string, labels map[string]string) (map[string]string, error) {
 	if s.delay > 0 {
 		time.Sleep(s.delay)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.created = append(s.created, createdVolume{libpod: libpod, name: name, labels: labels})
+	s.created = append(s.created, createdVolume{libpod: libpod, prefix: prefix, name: name, labels: labels})
 	if s.createErr != nil {
 		return nil, s.createErr
+	}
+	if name == s.failOn {
+		if s.failLeaves != nil {
+			s.volumes[name] = s.failLeaves
+		}
+		return nil, io.ErrUnexpectedEOF
 	}
 	if s.raceLabels != nil {
 		s.volumes[name] = s.raceLabels
@@ -74,6 +87,14 @@ func (s *volumeStore) create(_ context.Context, libpod bool, name string, labels
 	}
 	s.volumes[name] = labels
 	return labels, nil
+}
+
+func (s *volumeStore) remove(_ context.Context, _ bool, _, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deleted = append(s.deleted, name)
+	delete(s.volumes, name)
+	return nil
 }
 
 func (s *volumeStore) createdNames() []string {
@@ -94,6 +115,7 @@ func implicitHandler(t *testing.T, store *volumeStore, mode string, forwarded *a
 		AllowUnownedImages: true,
 		ImplicitVolumes:    mode,
 		createVolume:       store.create,
+		deleteVolume:       store.remove,
 		Locks:              NewKeyedLocks(0, 0),
 	}
 	return middlewareWithDeps(testLogger(), opts, store.inspect, fakeInspector{}.inspectExec)(
@@ -545,12 +567,12 @@ func TestImplicitVolumesLockNames(t *testing.T) {
 
 	locked := func(mode string) []lockKey {
 		req := httptest.NewRequest(http.MethodPost, "/containers/create", strings.NewReader(body))
-		opts := Options{Owner: "job-123", LabelKey: implicitTestLabelKey, ImplicitVolumes: mode, createVolume: newVolumeStore(nil).create}
+		opts := Options{Owner: "job-123", LabelKey: implicitTestLabelKey, ImplicitVolumes: mode, createVolume: newVolumeStore(nil).create, VolumeWriteLocks: true}
 		refs, err := mutateOwnershipRequest(req, "/containers/create", opts)
 		if err != nil {
 			t.Fatalf("mutate: %v", err)
 		}
-		refs.lockImplicitVolumes(opts)
+		refs = refs.withVolumeLocks(opts, req.Method, "/containers/create")
 		return lockKeysFor(refs)
 	}
 
@@ -595,12 +617,15 @@ func TestUpstreamCreateVolume(t *testing.T) {
 	tests := []struct {
 		name       string
 		libpod     bool
+		prefix     string
 		status     int
 		response   string
 		wantPath   string
 		wantLabels map[string]string
 		wantErr    bool
 	}{
+		{name: "compat versioned", prefix: "/v1.45", status: http.StatusCreated, response: `{"Name":"cache","Labels":{"com.sockguard.owner":"job-123"}}`, wantPath: "/v1.45/volumes/create", wantLabels: map[string]string{"com.sockguard.owner": "job-123"}},
+		{name: "libpod versioned", libpod: true, prefix: "/v5.0.0", status: http.StatusCreated, response: `{"Name":"cache","Labels":{"com.sockguard.owner":"job-123"}}`, wantPath: "/v5.0.0/libpod/volumes/create", wantLabels: map[string]string{"com.sockguard.owner": "job-123"}},
 		{name: "compat", status: http.StatusCreated, response: `{"Name":"cache","Labels":{"com.sockguard.owner":"job-123"}}`, wantPath: "/volumes/create", wantLabels: map[string]string{"com.sockguard.owner": "job-123"}},
 		{name: "libpod", libpod: true, status: http.StatusCreated, response: `{"Name":"cache","Labels":{"com.sockguard.owner":"job-123"}}`, wantPath: "/libpod/volumes/create", wantLabels: map[string]string{"com.sockguard.owner": "job-123"}},
 		{name: "no labels in the answer", status: http.StatusCreated, response: `{"Name":"cache"}`, wantPath: "/volumes/create", wantLabels: map[string]string{}},
@@ -620,7 +645,7 @@ func TestUpstreamCreateVolume(t *testing.T) {
 			defer srv.Close()
 			inspector := upstreamInspector{client: &http.Client{Transport: rewriteHostTransport{target: srv.URL}}}
 
-			labels, err := inspector.createVolume(t.Context(), tt.libpod, "cache", map[string]string{"com.sockguard.owner": "job-123"})
+			labels, err := inspector.createVolume(t.Context(), tt.libpod, tt.prefix, "cache", map[string]string{"com.sockguard.owner": "job-123"})
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
 			}

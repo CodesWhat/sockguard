@@ -117,9 +117,24 @@ func withOwnership(cfg *config.Config, res http.RoundTripper, logger *slog.Logge
 	if locks == nil {
 		locks = ownership.NewKeyedLocks(0, 0)
 	}
-	if len(scopes.byProfile) == 0 {
-		opts := scopes.root.options(cfg, capabilities)
+	// Any profile that creates implicit volumes makes every profile's volume
+	// deletes and prunes wait for them.
+	volumeWriteLocks := false
+	for _, key := range scopes.distinct() {
+		if key.implicitVolumes == config.OwnershipImplicitVolumesCreate {
+			volumeWriteLocks = true
+		}
+	}
+	// The chain ends in ownership.ExecutePendingVolumeCreates, so volume
+	// creates wait until every guard after ownership has admitted the request.
+	configure := func(opts ownership.Options) ownership.Options {
 		opts.Locks = locks
+		opts.DeferVolumeCreates = true
+		opts.VolumeWriteLocks = volumeWriteLocks
+		return opts
+	}
+	if len(scopes.byProfile) == 0 {
+		opts := configure(scopes.root.options(cfg, capabilities))
 		return ownership.MiddlewareWithRoundTripper(res, logger, opts)
 	}
 	logOwnerScopes(cfg, scopes, logger)
@@ -127,8 +142,7 @@ func withOwnership(cfg *config.Config, res http.RoundTripper, logger *slog.Logge
 	// Every generation shares the process lock set, including single-owner
 	// generations that overlap a reload changing the effective owners.
 	for _, key := range scopes.distinct() {
-		opts := key.options(cfg, capabilities)
-		opts.Locks = locks
+		opts := configure(key.options(cfg, capabilities))
 		middlewares[key] = ownership.MiddlewareWithRoundTripper(res, logger, opts)
 	}
 	return func(next http.Handler) http.Handler {

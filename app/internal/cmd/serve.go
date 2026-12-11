@@ -666,7 +666,10 @@ func buildServeHandlerChainWithRuntime(b serveHandlerBuild) (http.Handler, func(
 		return invalidClientProfileHandler(), func() {}, false
 	}
 
-	handler := newServeUpstreamHandler(b.Cfg, b.resolver, b.Logger, b.Runtime)
+	// ExecutePendingVolumeCreates is the last handler before the proxy: the
+	// ownership layer defers implicit volume creates to it (see
+	// ownership.Options.DeferVolumeCreates).
+	handler := ownership.ExecutePendingVolumeCreates(newServeUpstreamHandler(b.Cfg, b.resolver, b.Logger, b.Runtime))
 	b.ClientProfiles = clientProfiles
 	layers, teardown, limiterStateActive := buildServeHandlerLayersWithRuntime(b)
 	for _, layer := range layers {

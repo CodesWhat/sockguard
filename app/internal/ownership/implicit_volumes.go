@@ -5,13 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
@@ -43,25 +46,44 @@ const (
 // body is only decoded once; Options.ImplicitVolumes decides whether they are
 // used.
 type implicitVolumeCandidates struct {
-	// names are the distinct volume names, in first-seen order, spelled as
-	// the embedded references carry them (the compat collector trims, libpod
-	// doesn't), so a name here is always the identifier of a reference.
+	// names are the distinct volume names, in first-seen order, spelled
+	// exactly as the body spells them. Nothing is trimmed: Docker sees the
+	// bytes the client sent, so a padded name is a different name, and it
+	// fails the name grammar and keeps its 404.
 	names []string
+	seen  map[string]struct{}
 	// labels are the labels a Mounts[].VolumeOptions.Labels entry asked for.
 	labels map[string]map[string]string
 	// refuse maps a name to why the proxy won't create it: its mount carries
-	// a driver or driver options.
+	// a driver, driver options or volume options.
 	refuse map[string]string
+	// noCreate holds the names a bind mode marks nocreate. Docker is told not
+	// to create those, so the proxy doesn't plan them either.
+	noCreate map[string]struct{}
 	// volumeDriverRefusal is set when HostConfig.VolumeDriver names a driver
 	// other than local. Docker applies it to every volume the create makes.
 	volumeDriverRefusal bool
+}
+
+// full reports whether the candidates have reached the reference cap. The
+// body's references are capped at embeddedReferencesMax and refused past it,
+// so collecting more is wasted work.
+func (c *implicitVolumeCandidates) full() bool {
+	return len(c.names) >= embeddedReferencesMax
 }
 
 func (c *implicitVolumeCandidates) add(name string, labels map[string]string, refuse string) {
 	if name == "" {
 		return
 	}
-	if !slices.Contains(c.names, name) {
+	if _, dup := c.seen[name]; !dup {
+		if c.full() {
+			return
+		}
+		if c.seen == nil {
+			c.seen = map[string]struct{}{}
+		}
+		c.seen[name] = struct{}{}
 		c.names = append(c.names, name)
 	}
 	if len(labels) > 0 {
@@ -80,6 +102,13 @@ func (c *implicitVolumeCandidates) add(name string, labels map[string]string, re
 			c.refuse[name] = refuse
 		}
 	}
+}
+
+func (c *implicitVolumeCandidates) markNoCreate(name string) {
+	if c.noCreate == nil {
+		c.noCreate = map[string]struct{}{}
+	}
+	c.noCreate[name] = struct{}{}
 }
 
 // refusalFor is the reason the proxy won't create name, or "".
@@ -120,12 +149,14 @@ func collectCompatImplicitVolumes(decoded map[string]any) *implicitVolumeCandida
 				if !ok {
 					continue
 				}
-				source, _, ok := strings.Cut(bind, ":")
-				source = strings.TrimSpace(source)
+				source, rest, ok := strings.Cut(bind, ":")
 				if !ok || source == "" || strings.HasPrefix(source, "/") {
 					continue
 				}
 				c.add(source, nil, "")
+				if bindModeNoCreate(rest) {
+					c.markNoCreate(source)
+				}
 			}
 		}
 		for _, mounts := range filter.FoldedArrays(hostConfig, "Mounts") {
@@ -136,7 +167,7 @@ func collectCompatImplicitVolumes(decoded map[string]any) *implicitVolumeCandida
 				}
 				labels, refuse := mountVolumeOptions(mount)
 				for _, source := range filter.FoldedStrings(mount, "Source") {
-					name := strings.TrimSpace(source)
+					name := source
 					reason := ""
 					if refuse {
 						reason = fmt.Sprintf(implicitVolumeDenyDriver, name)
@@ -150,6 +181,23 @@ func collectCompatImplicitVolumes(decoded map[string]any) *implicitVolumeCandida
 		return nil
 	}
 	return c
+}
+
+// bindModeNoCreate reports whether the mode part of a bind entry
+// ("dest[:mode]") carries nocreate, which tells Docker not to create the
+// mount source. The proxy leaves such a volume's missing-volume behavior
+// alone.
+func bindModeNoCreate(rest string) bool {
+	_, mode, ok := strings.Cut(rest, ":")
+	if !ok {
+		return false
+	}
+	for _, m := range strings.Split(mode, ",") {
+		if strings.EqualFold(strings.TrimSpace(m), "nocreate") {
+			return true
+		}
+	}
+	return false
 }
 
 // mountVolumeOptions reads the labels a volume mount asks for and reports
@@ -184,15 +232,67 @@ func mountVolumeOptions(mount map[string]any) (map[string]string, bool) {
 	return labels, refuse
 }
 
-// addLockNames holds the candidate names under the same keyed lock a volume
-// create takes, so the proxy's own create and another client's create of the
-// name run one at a time.
-func (c *implicitVolumeCandidates) addLockNames(refs *ownershipRequestReferences) {
-	for _, name := range c.names {
-		if implicitVolumeNamePattern.MatchString(name) {
-			refs.addLockName(dockerresource.KindVolume, name)
+// volumeWriteSentinel is the lock name a volume prune and every implicit
+// create share. A prune can't name the volumes it removes, so it takes this
+// one key, and so does each request that may create a volume, which keeps a
+// prune from removing a volume created for a container create that hasn't
+// been forwarded yet. It can't collide with a volume name: "*" fails the name
+// grammar.
+const volumeWriteSentinel = "*"
+
+// withVolumeLocks adds the volume names the request creates or removes to its
+// create locks, and returns the references to lock (a request with none
+// gets a new set, so a delete or prune carries its lock).
+//
+//   - An implicit-create candidate takes its own name and the sentinel.
+//   - DELETE /volumes/{name} and DELETE /libpod/volumes/{name} take the
+//     name, so a delete can't remove a volume between its creation and the
+//     container create that uses it.
+//   - POST /volumes/prune and /libpod/volumes/prune take the sentinel.
+//
+// Only an instance that creates implicit volumes does any of this.
+func (refs *ownershipRequestReferences) withVolumeLocks(opts Options, method, normPath string) *ownershipRequestReferences {
+	if opts.implicitVolumesOn() {
+		if c, _ := refs.implicitCandidates(); c != nil {
+			added := false
+			for _, name := range c.names {
+				if implicitVolumeNamePattern.MatchString(name) {
+					refs.addLockName(dockerresource.KindVolume, name)
+					added = true
+				}
+			}
+			if added {
+				refs.addLockName(dockerresource.KindVolume, volumeWriteSentinel)
+			}
 		}
 	}
+	if !opts.VolumeWriteLocks {
+		return refs
+	}
+	var name string
+	prune := false
+	switch {
+	case method == http.MethodDelete:
+		if id, ok := volumeIdentifier(method, normPath); ok {
+			name = id
+		} else if id, ok := libpodVolumeIdentifier(method, normPath); ok {
+			name = id
+		}
+	case method == http.MethodPost && (normPath == "/volumes/prune" || normPath == libpodPrefix+"volumes/prune"):
+		prune = true
+	}
+	if name == "" && !prune {
+		return refs
+	}
+	if refs == nil {
+		refs = &ownershipRequestReferences{}
+	}
+	if prune {
+		refs.addLockName(dockerresource.KindVolume, volumeWriteSentinel)
+	} else {
+		refs.addLockName(dockerresource.KindVolume, name)
+	}
+	return refs
 }
 
 // implicitCandidates returns the request's candidates and whether they came
@@ -210,19 +310,16 @@ func (refs *ownershipRequestReferences) implicitCandidates() (*implicitVolumeCan
 	return nil, false
 }
 
-// lockImplicitVolumes adds the candidate volume names to the request's create
-// locks when implicit creation is on, before the locks are taken.
-func (refs *ownershipRequestReferences) lockImplicitVolumes(opts Options) {
-	if !opts.implicitVolumesOn() {
-		return
-	}
-	if c, _ := refs.implicitCandidates(); c != nil {
-		c.addLockNames(refs)
-	}
-}
-
 func (o Options) implicitVolumesOn() bool {
 	return o.ImplicitVolumes == ImplicitVolumesCreate && o.createVolume != nil && !o.AllOwners
+}
+
+// requestVersionPrefix returns the API version prefix of a request path
+// ("/v5.0.0", "/v1.45"), or "" when it has none. The volume calls the proxy
+// makes carry it, so they reach the daemon at the version the client chose.
+func requestVersionPrefix(rawPath string) string {
+	p := apipath.CanonicalizePath(rawPath)
+	return p[:len(p)-len(apipath.StripVersionPrefix(p))]
 }
 
 type plannedVolume struct {
@@ -233,8 +330,12 @@ type plannedVolume struct {
 // implicitVolumePlan is the volumes a request will have created once it is
 // authorized.
 type implicitVolumePlan struct {
-	libpod bool
-	create []plannedVolume
+	libpod        bool
+	versionPrefix string
+	create        []plannedVolume
+	opts          Options
+	// inspect re-reads a volume when its create fails.
+	inspect func(context.Context, dockerresource.Kind, string) (map[string]string, bool, error)
 }
 
 // planImplicitVolumes finds which candidate volumes don't exist. It returns
@@ -245,8 +346,9 @@ type implicitVolumePlan struct {
 // created, stamped, and the response read back before the request is
 // forwarded (see apply). A volume that exists stays in the references, so an
 // existing foreign or unowned volume is denied exactly as it is without this
-// setting. A missing volume the proxy won't create (a driver or driver options
-// on its mount) sets refs.denyReason, which refuses the request as a 403.
+// setting. A missing volume the proxy won't create (a driver, driver options
+// or volume options on it) sets refs.denyReason, which refuses the request as
+// a 403. A name a bind marks nocreate is left alone and keeps its 404.
 //
 // Nothing is created here. A request the authorization pass refuses for any
 // other reason leaves no volume behind.
@@ -255,6 +357,7 @@ func planImplicitVolumes(
 	inspectResource func(context.Context, dockerresource.Kind, string) (map[string]string, bool, error),
 	refs *ownershipRequestReferences,
 	opts Options,
+	versionPrefix string,
 ) (*implicitVolumePlan, error) {
 	if !opts.implicitVolumesOn() || refs == nil || refs.denyReason != "" {
 		return nil, nil
@@ -263,9 +366,12 @@ func planImplicitVolumes(
 	if cands == nil {
 		return nil, nil
 	}
-	plan := &implicitVolumePlan{libpod: libpod}
+	plan := &implicitVolumePlan{libpod: libpod, versionPrefix: versionPrefix, opts: opts, inspect: inspectResource}
 	for _, name := range cands.names {
 		if !implicitVolumeNamePattern.MatchString(name) {
+			continue
+		}
+		if _, skip := cands.noCreate[name]; skip {
 			continue
 		}
 		_, found, err := inspectResource(ctx, dockerresource.KindVolume, name)
@@ -304,30 +410,56 @@ func planImplicitVolumes(
 	return plan, nil
 }
 
+// rollbackTimeout bounds the cleanup deletes after a failed batch.
+const rollbackTimeout = 5 * time.Second
+
 // apply creates the planned volumes through the upstream, each stamped with
 // the owner label, and reads the label back from the create response. A
-// create over a name that exists answers with the stored volume on both
-// engines, so a same-named volume another client made between the plan's
-// inspect and this create comes back with its own labels, and one that isn't
-// this owner's is refused. The response is the authority, not a second
-// inspect: it describes the volume the create acted on. The name locks keep a
-// create that goes through this proxy out of that window; a client on the
-// upstream socket directly is why the response is still read.
+// create over a name that exists answers with the stored volume on Docker, so
+// a same-named volume another client made between the plan's inspect and this
+// create comes back with its own labels, and one that isn't this owner's is
+// refused. Podman's native create answers an existing name with an error
+// instead, so a failed create re-inspects the volume and accepts it only if it
+// carries this owner's label. The answer, or that inspect, is the authority,
+// not the plan's earlier look. The name locks keep a create that goes through
+// this proxy out of that window.
 //
-// It returns a refusal reason, or an error when the create couldn't be made
-// or read.
-func (p *implicitVolumePlan) apply(ctx context.Context, opts Options) (string, error) {
+// When a later volume in the batch can't be created, the ones this call made
+// are deleted again, best effort: they are fresh, owned, and still under the
+// name locks. A volume that came back already existing is never deleted.
+//
+// It returns a refusal reason, or an error when a create couldn't be made or
+// read.
+func (p *implicitVolumePlan) apply(ctx context.Context) (string, error) {
+	var made []string
+	rollback := func() {
+		if len(made) == 0 || p.opts.deleteVolume == nil {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+		defer cancel()
+		for i := len(made) - 1; i >= 0; i-- {
+			_ = p.opts.deleteVolume(cleanup, p.libpod, p.versionPrefix, made[i])
+		}
+	}
 	for _, v := range p.create {
 		labels := maps.Clone(v.labels)
 		if labels == nil {
 			labels = map[string]string{}
 		}
-		labels[opts.LabelKey] = opts.Owner
-		stored, err := opts.createVolume(ctx, p.libpod, v.name, labels)
+		labels[p.opts.LabelKey] = p.opts.Owner
+		stored, err := p.opts.createVolume(ctx, p.libpod, p.versionPrefix, v.name, labels)
+		fresh := err == nil
 		if err != nil {
-			return "", err
+			existing, found, inspectErr := p.inspect(ctx, dockerresource.KindVolume, v.name)
+			if inspectErr != nil || !found {
+				rollback()
+				return "", err
+			}
+			stored = existing
 		}
-		if value, ok := stored[opts.LabelKey]; !ok || value != opts.Owner {
+		if value, ok := stored[p.opts.LabelKey]; !ok || value != p.opts.Owner {
+			rollback()
 			reason := fmt.Sprintf("owner policy denied access to volume %q referenced by %s", v.name, implicitVolumeSource)
 			if p.libpod {
 				// The prefix the route wrapper puts on every libpod refusal.
@@ -335,19 +467,49 @@ func (p *implicitVolumePlan) apply(ctx context.Context, opts Options) (string, e
 			}
 			return reason, nil
 		}
+		if fresh {
+			made = append(made, v.name)
+		}
 	}
 	return "", nil
 }
 
-// createImplicitVolumes runs the plan for an authorized request and answers
-// for it when it can't be completed. It reports whether the request may go on.
-func createImplicitVolumes(logger *slog.Logger, w http.ResponseWriter, r *http.Request, plan *implicitVolumePlan, opts Options) bool {
-	if plan == nil {
-		return true
-	}
-	reason, err := plan.apply(r.Context(), opts)
+// pendingVolumeCreates is a plan waiting on the request context for the last
+// handler before the proxy.
+type pendingVolumeCreates struct {
+	plan   *implicitVolumePlan
+	logger *slog.Logger
+}
+
+type pendingVolumeCreatesKey struct{}
+
+func withPendingVolumeCreates(ctx context.Context, p *pendingVolumeCreates) context.Context {
+	return context.WithValue(ctx, pendingVolumeCreatesKey{}, p)
+}
+
+// ExecutePendingVolumeCreates is the handler that goes directly in front of
+// the reverse proxy. The ownership middleware, when it defers volume creates
+// (Options.DeferVolumeCreates), leaves its plan on the request, and this
+// creates those volumes at the last moment, so a guard between ownership and
+// the proxy that refuses the request leaves nothing behind. The ownership
+// middleware's name locks are still held while this runs.
+func ExecutePendingVolumeCreates(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p, ok := r.Context().Value(pendingVolumeCreatesKey{}).(*pendingVolumeCreates); ok && p != nil {
+			if !p.run(w, r) {
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// run creates the planned volumes and answers for the request when it can't be
+// completed. It reports whether the request may go on.
+func (p *pendingVolumeCreates) run(w http.ResponseWriter, r *http.Request) bool {
+	reason, err := p.plan.apply(r.Context())
 	if err != nil {
-		logger.ErrorContext(r.Context(), "owner implicit volume create failed", "error", logging.SafeString(err.Error()), "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
+		p.logger.ErrorContext(r.Context(), "owner implicit volume create failed", "error", logging.SafeString(err.Error()), "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 		logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyLookupFailed, "owner policy lookup failed", nil)
 		_ = httpjson.Write(w, http.StatusBadGateway, httpjson.ErrorResponse{Message: "owner policy lookup failed", ReasonCode: logging.ReasonCodeForRequest(w, r)})
 		return false
@@ -365,20 +527,20 @@ func createImplicitVolumes(logger *slog.Logger, w http.ResponseWriter, r *http.R
 }
 
 // createVolume makes one named volume with labels through the upstream's
-// volume create, on the Docker-compatible route or the libpod one, and returns
-// the labels of the volume the answer describes. Neither the driver nor any
-// driver options are sent: the daemon's default local volume is the only kind
-// the proxy creates on its own.
-func (u upstreamInspector) createVolume(ctx context.Context, libpod bool, name string, labels map[string]string) (map[string]string, error) {
+// volume create, on the Docker-compatible route or the libpod one, at the API
+// version the client's request used, and returns the labels of the volume the
+// answer describes. Neither the driver nor any driver options are sent: the
+// daemon's default local volume is the only kind the proxy creates on its own.
+func (u upstreamInspector) createVolume(ctx context.Context, libpod bool, versionPrefix, name string, labels map[string]string) (map[string]string, error) {
 	body, err := json.Marshal(map[string]any{"Name": name, "Labels": labels})
 	if err != nil {
 		return nil, fmt.Errorf("encode volume create %q: %w", name, err)
 	}
-	target := "http://docker/volumes/create"
+	target := "http://docker" + versionPrefix + "/volumes/create"
 	if libpod {
-		target = "http://docker" + libpodVolumeCreatePath
+		target = "http://docker" + versionPrefix + libpodVolumeCreatePath
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body)) // #nosec G704 -- fixed engine route, the name is the request body.
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body)) // #nosec G704 -- fixed engine route and a validated version prefix, the name is the request body.
 	if err != nil {
 		return nil, fmt.Errorf("build volume create request: %w", err)
 	}
@@ -405,4 +567,25 @@ func (u upstreamInspector) createVolume(ctx context.Context, libpod bool, name s
 		volume.Labels = map[string]string{}
 	}
 	return volume.Labels, nil
+}
+
+// deleteVolume removes one named volume. A volume already gone is success.
+func (u upstreamInspector) deleteVolume(ctx context.Context, libpod bool, versionPrefix, name string) error {
+	target := "http://docker" + versionPrefix + "/volumes/" + name
+	if libpod {
+		target = "http://docker" + versionPrefix + libpodPrefix + "volumes/" + name
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, target, nil) // #nosec G704 -- fixed engine route, the name passed the volume name grammar.
+	if err != nil {
+		return fmt.Errorf("build volume delete request: %w", err)
+	}
+	resp, err := u.client.Do(req) // #nosec G704 -- the inspector client targets the local container-engine socket, not the URL host.
+	if err != nil {
+		return err
+	}
+	defer func() { _, _ = io.Copy(io.Discard, resp.Body); _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound || (resp.StatusCode >= 200 && resp.StatusCode < 300) {
+		return nil
+	}
+	return fmt.Errorf("delete volume %q: upstream returned %s", name, resp.Status)
 }
