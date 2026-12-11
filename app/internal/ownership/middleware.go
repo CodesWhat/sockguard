@@ -1332,8 +1332,8 @@ func appendContainerBindOwnershipReferences(refs *embeddedRefCollector, hostConf
 			if !ok {
 				continue
 			}
+			// The source is the exact bytes Docker will see, not trimmed.
 			source, _, ok := strings.Cut(bind, ":")
-			source = strings.TrimSpace(source)
 			if !ok || source == "" || strings.HasPrefix(source, "/") {
 				continue
 			}
@@ -1477,9 +1477,24 @@ func containerCreateNamespaceRefs(decoded map[string]any) []string {
 	return refs
 }
 
+// embeddedIdentifier is the identifier a reference is looked up under. A
+// volume name is the exact bytes the daemon will see: Docker doesn't trim one,
+// so a padded name is a different name, fails the name grammar and takes the
+// normal 404 path rather than being authorized as its trimmed spelling. The
+// other kinds are trimmed. A blank identifier names nothing.
+func embeddedIdentifier(kind dockerresource.Kind, identifier string) (string, bool) {
+	if strings.TrimSpace(identifier) == "" {
+		return "", false
+	}
+	if kind == dockerresource.KindVolume || kind == kindClusterVolume {
+		return identifier, true
+	}
+	return strings.TrimSpace(identifier), true
+}
+
 func appendEmbeddedOwnershipReference(refs *[]embeddedOwnershipReference, kind dockerresource.Kind, identifier, source string) {
-	identifier = strings.TrimSpace(identifier)
-	if identifier == "" || slices.ContainsFunc(*refs, func(ref embeddedOwnershipReference) bool {
+	identifier, named := embeddedIdentifier(kind, identifier)
+	if !named || slices.ContainsFunc(*refs, func(ref embeddedOwnershipReference) bool {
 		return ref.kind == kind && ref.identifier == identifier
 	}) {
 		return
@@ -1538,8 +1553,8 @@ func (c *embeddedRefCollector) refuseClusterGroup(value, source string) {
 }
 
 func (c *embeddedRefCollector) add(kind dockerresource.Kind, identifier, source string) {
-	identifier = strings.TrimSpace(identifier)
-	if identifier == "" {
+	identifier, named := embeddedIdentifier(kind, identifier)
+	if !named {
 		return
 	}
 	key := embeddedRefKey{kind: kind, identifier: identifier}
