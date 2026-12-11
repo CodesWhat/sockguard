@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.2] - 2026-12-11
+
+v3.5.2 promotes v3.5.2-rc.1 unchanged in behavior. It is a security hardening release from a whole-app review. It closes gaps where a service create or update on an old API version, a Swarm rollback, a shared network namespace, an IPv6 link-local caller, a missing config file during hot reload, a Dockerfile `ADD` URL, a classic build's `networkmode`, a lowercase HTTP method, and container attach could get around a configured policy. It also adds a `probes.mode` Helm value for TLS listeners and fixes Helm config mounting and verification, ConfigMap hot reload, and request timeouts on long Podman routes. The per-candidate notes follow below.
+
 ## [3.5.2-rc.1] - 2026-12-11
 
 ### Security
