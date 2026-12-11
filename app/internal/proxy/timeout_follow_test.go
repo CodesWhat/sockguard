@@ -137,12 +137,16 @@ func TestLongLivedFollowRequiresEveryDecoderToAgree(t *testing.T) {
 		{"compat podman logs agreeing spellings", "/containers/abc/logs?follow=true&Follow=1", true, false, true},
 		{"compat podman top conflicting spellings", "/containers/abc/top?stream=false&Stream=true", true, false, false},
 		// Unversioned /containers/libpod/... selects Podman's native decoder, an
-		// compat route whose raw path selects it keeps both Podman decoders in play.
-		{"unversioned libpod-named stats blank value", "/containers/libpod/stats?Stream=", true, false, false},
+		// compat route whose escaped path selects it is decoded natively only.
+		{"unversioned libpod-named stats blank value keeps default", "/containers/libpod/stats?Stream=", true, false, true},
+		{"unversioned libpod-named stats true plus blank spelling", "/containers/libpod/stats?stream=true&Stream=", true, false, true},
 		{"unversioned libpod-named logs f", "/containers/libpod/logs?stdout=true&Follow=f", true, false, false},
 		{"unversioned libpod-named logs true", "/containers/libpod/logs?Follow=true", true, false, true},
 		{"unversioned libpod-named stats default", "/containers/libpod/stats", true, false, true},
+		{"escaped libpod name is compat only", "/containers/%6cibpod/logs?stdout=true&follow=yes", true, false, true},
+		{"escaped libpod name is compat, blank stream is false", "/containers/%6cibpod/stats?Stream=", true, false, false},
 		{"versioned libpod-named stats blank value is compat", "/v1.41/containers/libpod/stats?Stream=", true, false, false},
+		{"mixed unversioned libpod-named logs needs Docker too", "/containers/libpod/logs?follow=false&follow=true", true, true, false},
 		{"unversioned native logs f", "/libpod/containers/abc/logs?follow=f", true, false, false},
 		{"unversioned native logs true", "/libpod/containers/abc/logs?follow=true", true, false, true},
 		{"unversioned native stats blank value", "/libpod/containers/abc/stats?stream=", true, false, true},

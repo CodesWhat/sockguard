@@ -388,30 +388,33 @@ type queryDecoders struct {
 }
 
 // rawPathSelectsNativeDecoder mirrors how Podman picks its decoder: the
-// request counts as libpod when the third "/"-separated element of the URL is
-// "libpod" (apiutil.IsLibpodRequest). That is true for /v5.0.0/libpod/... and
-// for an unversioned /containers/libpod/..., and false for an unversioned
-// /libpod/....
+// request counts as libpod when the third "/"-separated element of the URL's
+// escaped form is exactly "libpod" (apiutil.IsLibpodRequest splits
+// URL.String()). That is true for /v5.0.0/libpod/... and for an unversioned
+// /containers/libpod/..., and false for /containers/%6cibpod/....
 func rawPathSelectsNativeDecoder(r *http.Request) bool {
-	parts := strings.SplitN(r.URL.Path, "/", 4)
+	parts := strings.SplitN(r.URL.EscapedPath(), "/", 4)
 	return len(parts) >= 3 && parts[2] == "libpod"
 }
 
 // decodersFor lists the decoders that may serve r. nativeRoute is true for a
-// /libpod route, which uses the native decoder. A compat route whose raw path
-// still selects the native decoder (a container named libpod) keeps both
-// Podman decoders in the set. A Docker upstream only ever uses Docker's rules
-// on compat routes. mixed adds Docker's rules for compat routes
-// when a Docker daemon may sit in a set that was forced to Podman.
+// /libpod route, which uses the native decoder. A compat route whose escaped
+// path selects Podman's native decoder (a container named libpod) is decoded
+// by it alone. Otherwise a Podman upstream decodes compat routes with the
+// compat decoder, and a Docker upstream only ever uses Docker's rules. mixed
+// adds Docker's rules for compat routes when a Docker daemon may sit in a set
+// that was forced to Podman.
 func decodersFor(r *http.Request, nativeRoute, podmanUpstream, mixed bool) queryDecoders {
-	selectsNative := rawPathSelectsNativeDecoder(r)
 	if nativeRoute {
 		return queryDecoders{native: true}
 	}
 	if !podmanUpstream {
 		return queryDecoders{docker: true}
 	}
-	return queryDecoders{docker: mixed, compat: true, native: selectsNative}
+	if rawPathSelectsNativeDecoder(r) {
+		return queryDecoders{docker: mixed, native: true}
+	}
+	return queryDecoders{docker: mixed, compat: true}
 }
 
 // streams reports whether every decoder in d reads key as a stream, with def
