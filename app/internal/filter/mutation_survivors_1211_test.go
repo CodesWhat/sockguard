@@ -17,6 +17,39 @@ func debugCaptureLogger() (*slog.Logger, *bytes.Buffer) {
 	return slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})), &buf
 }
 
+// logLine returns the one captured log line carrying msg, or "" if none does.
+func logLine(out, msg string) string {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, msg) {
+			return line
+		}
+	}
+	return ""
+}
+
+// assertLogged checks that msg was logged at level with the error attribute
+// set to errText, or that it was not logged at all.
+func assertLogged(t *testing.T, out, msg, level, errText string, want bool) {
+	t.Helper()
+	line := logLine(out, msg)
+	if !want {
+		if line != "" {
+			t.Errorf("%q logged, want no log; line: %s", msg, line)
+		}
+		return
+	}
+	if line == "" {
+		t.Errorf("%q not logged; log:\n%s", msg, out)
+		return
+	}
+	if !strings.Contains(line, "level="+level+" ") {
+		t.Errorf("%q logged at the wrong level, want %s; line: %s", msg, level, line)
+	}
+	if !strings.Contains(line, "error=\""+errText+"\"") && !strings.HasSuffix(line, "error="+errText) {
+		t.Errorf("%q missing error attribute %q; line: %s", msg, errText, line)
+	}
+}
+
 // runRequiredMutations logs a failure to apply or clear the read deadline,
 // and only a failure: a success or an unsupported writer logs nothing.
 func TestMutationSurvivors1211RunRequiredMutationsDeadlineLogs(t *testing.T) {
@@ -58,12 +91,8 @@ func TestMutationSurvivors1211RunRequiredMutationsDeadlineLogs(t *testing.T) {
 				t.Fatalf("SetReadDeadline calls = %d, want 2", w.calls)
 			}
 			out := buf.String()
-			if got := strings.Contains(out, notApplied); got != tt.wantApplied {
-				t.Errorf("%q logged = %v, want %v; log:\n%s", notApplied, got, tt.wantApplied, out)
-			}
-			if got := strings.Contains(out, notCleared); got != tt.wantCleared {
-				t.Errorf("%q logged = %v, want %v; log:\n%s", notCleared, got, tt.wantCleared, out)
-			}
+			assertLogged(t, out, notApplied, "DEBUG", boom.Error(), tt.wantApplied)
+			assertLogged(t, out, notCleared, "ERROR", boom.Error(), tt.wantCleared)
 		})
 	}
 }
@@ -74,6 +103,7 @@ func TestMutationSurvivors1211PinContainerUpdateTarget(t *testing.T) {
 		name      string
 		path      string
 		normPath  string
+		rawPath   bool
 		withMeta  bool
 		wantPath  string
 		wantNorm  string
@@ -84,6 +114,8 @@ func TestMutationSurvivors1211PinContainerUpdateTarget(t *testing.T) {
 		{name: "docker path, no meta", path: "/containers/web/update", normPath: "/containers/web/update", wantPath: "/containers/" + id + "/update", wantOK: true},
 		{name: "libpod path, meta present", path: "/libpod/containers/web/update", normPath: "/libpod/containers/web/update", withMeta: true, wantPath: "/libpod/containers/" + id + "/update", wantNorm: "/libpod/containers/" + id + "/update", wantOK: true},
 		{name: "libpod path, no meta", path: "/libpod/containers/web/update", normPath: "/libpod/containers/web/update", wantPath: "/libpod/containers/" + id + "/update", wantOK: true},
+		{name: "escaped docker path clears RawPath", path: "/containers/%77eb/update", normPath: "/containers/web/update", rawPath: true, withMeta: true, wantPath: "/containers/" + id + "/update", wantNorm: "/containers/" + id + "/update", wantOK: true},
+		{name: "escaped libpod path clears RawPath", path: "/libpod/containers/%77eb/update", normPath: "/libpod/containers/web/update", rawPath: true, withMeta: true, wantPath: "/libpod/containers/" + id + "/update", wantNorm: "/libpod/containers/" + id + "/update", wantOK: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -93,6 +125,9 @@ func TestMutationSurvivors1211PinContainerUpdateTarget(t *testing.T) {
 				}
 			}()
 			req := httptest.NewRequest(http.MethodPost, tt.path, nil)
+			if tt.rawPath && req.URL.RawPath == "" {
+				t.Fatalf("setup: %q left RawPath empty", tt.path)
+			}
 			meta := &logging.RequestMeta{}
 			if tt.withMeta {
 				req = req.WithContext(logging.WithMeta(req.Context(), meta))
@@ -123,10 +158,12 @@ func TestMutationSurvivors1211OverlayUnifiedMergesPersistedAndPatch(t *testing.T
 		patch     map[string]string
 		wantMem   int64
 		wantPids  int64
+		wantQuota int64
+		wantPer   int64
 	}{
 		{name: "empty persisted, two keys", persisted: nil, patch: map[string]string{"memory.max": "1048576", "pids.max": "64"}, wantMem: 1048576, wantPids: 64},
 		{name: "one persisted, three keys", persisted: map[string]string{"memory.max": "2097152"}, patch: map[string]string{"memory.max": "1048576", "pids.max": "64", "cpu.max": "max"}, wantMem: 1048576, wantPids: 64},
-		{name: "persisted only keys survive", persisted: map[string]string{"memory.max": "2097152", "pids.max": "8"}, patch: map[string]string{"cpu.max": "50000 100000"}, wantMem: 2097152, wantPids: 8},
+		{name: "persisted only keys survive", persisted: map[string]string{"memory.max": "2097152", "pids.max": "8"}, patch: map[string]string{"cpu.max": "50000 100000"}, wantMem: 2097152, wantPids: 8, wantQuota: 50000, wantPer: 100000},
 		{name: "patch key wins over persisted", persisted: map[string]string{"pids.max": "8"}, patch: map[string]string{"pids.max": "16"}, wantPids: 16},
 	}
 	for _, tt := range tests {
@@ -140,6 +177,9 @@ func TestMutationSurvivors1211OverlayUnifiedMergesPersistedAndPatch(t *testing.T
 			overlayLibpodContainerUpdateResources(&effective, libpodContainerUpdateResourcePatch{Unified: tt.patch}, tt.persisted)
 			if effective.Memory != tt.wantMem {
 				t.Errorf("Memory = %d, want %d", effective.Memory, tt.wantMem)
+			}
+			if effective.CpuQuota != tt.wantQuota || effective.CpuPeriod != tt.wantPer {
+				t.Errorf("CpuQuota/CpuPeriod = %d/%d, want %d/%d", effective.CpuQuota, effective.CpuPeriod, tt.wantQuota, tt.wantPer)
 			}
 			if effective.PidsLimit == nil || *effective.PidsLimit != tt.wantPids {
 				if tt.wantPids != 0 || effective.PidsLimit != nil {
@@ -163,8 +203,9 @@ func TestMutationSurvivors1211ValidateQueryConstraintsKeyOrder(t *testing.T) {
 		{"three-way, first pair reported sorted", map[string][]string{"Z": {"1"}, "z": {"1"}}, `query keys "Z" and "z" differ only in letter case, which is ambiguous`},
 	}
 	for _, tt := range tests {
-		// Map iteration order is random; repeat so both orders are seen.
-		for i := 0; i < 64; i++ {
+		// Map iteration order is random and cannot be pinned from a test, so
+		// repeat until both orders have been seen (the miss odds are 2^-255).
+		for i := 0; i < 256; i++ {
 			err := ValidateQueryConstraints(tt.query)
 			if err == nil || err.Error() != tt.want {
 				t.Fatalf("%s: err = %v, want %q", tt.name, err, tt.want)
@@ -230,9 +271,7 @@ func TestMutationSurvivors1211DenyServiceGuardLogsWriteFailure(t *testing.T) {
 			if !wrote {
 				t.Fatal("denyServiceGuard reported no response written")
 			}
-			if got := strings.Contains(buf.String(), msg); got != tt.wantLog {
-				t.Fatalf("%q logged = %v, want %v; log:\n%s", msg, got, tt.wantLog, buf.String())
-			}
+			assertLogged(t, buf.String(), msg, "ERROR", "broken pipe", tt.wantLog)
 		})
 	}
 }

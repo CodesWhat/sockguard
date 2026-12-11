@@ -21,7 +21,9 @@ func TestValidHostnameLengthBoundaries(t *testing.T) {
 		{"total 253", l63 + "." + l63 + "." + l63 + "." + strings.Repeat("a", 61), true},
 		{"total 254", l63 + "." + l63 + "." + l63 + "." + strings.Repeat("a", 62), false},
 		{"total 252", l63 + "." + l63 + "." + l63 + "." + strings.Repeat("a", 60), true},
-		{"multibyte label under 64 runes but over 63 bytes", strings.Repeat("é", 32), false},
+		// The character check is ASCII only, so no multibyte label can pass;
+		// the length boundary is pinned by the ASCII 63 and 64 cases above.
+		{"multibyte label is refused by the character check", strings.Repeat("é", 4), false},
 	}
 	for _, tc := range cases {
 		if got := validHostname(tc.in); got != tc.want {
@@ -41,9 +43,15 @@ func TestValidHostnameCharacterClassBoundaries(t *testing.T) {
 			t.Errorf("validHostname(%q) = %v, want %v", in, got, allowed)
 		}
 	}
-	for _, c := range []string{"a", "z", "A", "Z", "0", "9", "-"} {
-		if c != "-" && !validHostname(c) {
+	for _, c := range []string{"a", "z", "A", "Z", "0", "9"} {
+		if !validHostname(c) {
 			t.Errorf("validHostname(%q) = false, want true", c)
+		}
+	}
+	// A hyphen is a legal character but never legal at either end of a label.
+	for _, c := range []string{"-", "-a", "a-", "a.-b", "a-.b"} {
+		if validHostname(c) {
+			t.Errorf("validHostname(%q) = true, want false", c)
 		}
 	}
 	for _, c := range []string{"`", "{", "@", "[", "/", ":", "_"} {
@@ -59,7 +67,10 @@ func TestBootstrapExistingCARenewWindowBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	notAfter := loadCert(t, filepath.Join(dir, CAFileName)).NotAfter
-	threshold := notAfter.Add(-renewWindow)
+	if renewWindow != 30*24*time.Hour {
+		t.Fatalf("renewWindow = %v, want 30 days", renewWindow)
+	}
+	threshold := notAfter.Add(-30 * 24 * time.Hour)
 
 	real := now
 	defer func() { now = real }()
@@ -72,7 +83,7 @@ func TestBootstrapExistingCARenewWindowBoundary(t *testing.T) {
 		{"one second before threshold", threshold.Add(-time.Second), false},
 		{"exactly at threshold", threshold, true},
 		{"one second after threshold", threshold.Add(time.Second), true},
-		{"inside the old plus-window", notAfter.Add(-renewWindow / 2), true},
+		{"inside the old plus-window", notAfter.Add(-15 * 24 * time.Hour), true},
 	}
 	for _, tc := range cases {
 		at := tc.at
@@ -84,6 +95,11 @@ func TestBootstrapExistingCARenewWindowBoundary(t *testing.T) {
 		}
 		if err != nil && !tc.wantError {
 			t.Errorf("%s: unexpected error %v", tc.name, err)
+		}
+		if tc.wantError && err != nil {
+			if want := "existing CA expires " + notAfter.Format(time.DateOnly) + ";"; !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: err = %v, want it to contain %q", tc.name, err, want)
+			}
 		}
 	}
 }

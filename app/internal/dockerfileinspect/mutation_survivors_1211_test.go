@@ -28,6 +28,11 @@ func TestMutationSurvivorsAddSourceRefusal1211(t *testing.T) {
 		// line, not before it: a continuation line equal to the terminator
 		// must not end the body.
 		{"terminator lookalike inside the opener's continuation", "FROM a\nRUN cat <<EOF && \\\nEOF\nADD http://example.com/x /x\nEOF\n", AddRefusalNone, ""},
+		// A terminator on the very next line closes the body; a later line
+		// equal to it must not be mistaken for it, so the search starts at the
+		// line after the opener, not two lines on.
+		{"terminator right after opener, later lookalike", "FROM a\nRUN cat <<EOF\nEOF\nADD http://example.com/x /x\nEOF\n", AddRefusalRemote, "http://example.com/x"},
+		{"chomped terminator right after opener, later lookalike", "FROM a\nRUN cat <<-EOF\n\tEOF\nADD http://example.com/x /x\n\tEOF\n", AddRefusalRemote, "http://example.com/x"},
 		{"same shape, body really is read when no closing terminator", "FROM a\nRUN cat <<EOF && \\\nEOF\nADD http://example.com/x /x\n", AddRefusalRemote, "http://example.com/x"},
 
 		// RUN with no arguments, or only flags, reaches the flag loop with an
