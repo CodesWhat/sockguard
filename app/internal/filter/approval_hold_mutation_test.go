@@ -556,3 +556,91 @@ func TestApprovalHoldJoinsAnAskThatAppearsDuringPreflight(t *testing.T) {
 		t.Fatalf("outer request names hold %q, want it to join the ask %q the raced request made", res.approvalID(), first)
 	}
 }
+
+// Every way the consume at the end of a redecide can fail is a refusal, and
+// none of them forwards the request. The exec target inspector runs once for
+// the ask and once for the redecide, so the second call is where the registry
+// or the daemon moves under the approved request.
+func TestApprovalHoldRedecideRefusesWhenTheConsumeFails(t *testing.T) {
+	tests := []struct {
+		name       string
+		onRedecide func(h *holdHarness) string
+		wantReason string
+		wantText   string
+	}{
+		{
+			name: "container behind the name changed",
+			onRedecide: func(*holdHarness) string {
+				return strings.Repeat("b", 64)
+			},
+			wantReason: reasonCodeApprovalStale,
+			wantText:   "the request changed after it was held. Ask again.",
+		},
+		{
+			name: "grant ran out",
+			onRedecide: func(h *holdHarness) string {
+				h.clock.Advance(11 * time.Minute)
+				return strings.Repeat("a", 64)
+			},
+			wantReason: reasonCodeApprovalExpired,
+			wantText:   "the approval for this request expired before it was used (hold ",
+		},
+		{
+			name: "policy reload canceled the approval",
+			onRedecide: func(h *holdHarness) string {
+				if err := h.reg.ActivateEpoch(h.reg.ReserveEpoch()); err != nil {
+					t.Errorf("ActivateEpoch: %v", err)
+				}
+				return strings.Repeat("a", 64)
+			},
+			wantReason: reasonCodeApprovalCancelled,
+			wantText:   "the hold was canceled by a policy reload or a shutdown. Run the command again.",
+		},
+		{
+			name: "registry closed",
+			onRedecide: func(h *holdHarness) string {
+				h.reg.Close()
+				return strings.Repeat("a", 64)
+			},
+			wantReason: reasonCodeApprovalCancelled,
+			wantText:   "the hold was canceled by a policy reload or a shutdown. Run the command again.",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var h *holdHarness
+			var calls atomic.Int64
+			h = newHoldHarness(t, holdHarnessConfig{
+				wait: holdOperatorWait,
+				policyConfig: PolicyConfig{Exec: ExecOptions{
+					AllowRootUser:   true,
+					AllowedCommands: [][]string{{"sh", "-c", "id"}},
+					InspectTarget: func(context.Context, string) (ExecTargetInspectResult, bool, error) {
+						if calls.Add(1) >= 2 {
+							return ExecTargetInspectResult{ContainerID: tt.onRedecide(h)}, true, nil
+						}
+						return ExecTargetInspectResult{ContainerID: strings.Repeat("a", 64)}, true, nil
+					},
+				}},
+			})
+			op := h.operatorDecides(true)
+			res := h.do(holdExecRequest("web"))
+			id := h.awaitOperator(op)
+			if res.status() != http.StatusForbidden || res.reason() != tt.wantReason {
+				t.Fatalf("status %d body %s, want 403 %s", res.status(), res.rec.Body.String(), tt.wantReason)
+			}
+			if got := holdMessage(res); !strings.Contains(got, tt.wantText) {
+				t.Fatalf("message = %q, want it to contain %q", got, tt.wantText)
+			}
+			if res.meta.ReasonCode != tt.wantReason || res.meta.Decision != string(ActionDeny) {
+				t.Fatalf("meta = %+v, want a deny with reason %s", res.meta, tt.wantReason)
+			}
+			if got := calls.Load(); got != 2 {
+				t.Fatalf("inspector ran %d times, want the ask and one redecide", got)
+			}
+			if len(h.forwardedRequests()) != 0 {
+				t.Fatalf("a refused redecide of %s reached the upstream", id)
+			}
+		})
+	}
+}
