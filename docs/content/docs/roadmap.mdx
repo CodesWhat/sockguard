@@ -3,9 +3,9 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.5 is the current stable feature line, with v3.5.2 the latest release.
-This release is a security hardening pass from a whole-app review, on top of the v3.5.1 config schema and
-internal-network gate. See the [migration guide](/migration) before upgrading. The
+Sockguard v3.5 is the current stable feature line, with v3.5.3 the latest release.
+This release is a fix release for address normalization and Podman stream timeouts, on top of the v3.5.2 security
+hardening pass. See the [migration guide](/migration) before upgrading. The
 v3.4, v3.3, v3.2 and v3.0 lines continue to receive security fixes.
 
 The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
@@ -338,6 +338,13 @@ not a published v3.1 release or a statement-coverage score.
 | Hot reload | A briefly missing config file no longer swaps in the default policy. Updates delivered through a Kubernetes ConfigMap or Secret volume now trigger a reload. |
 | Helm | A `probes.mode` value for TLS and mutual TLS listeners, byte-for-byte config mounting, and chart verification that installs by the digest it verified. |
 | Timeouts | Podman manifest list pushes, commit and play kube are exempt from the upstream request and response header timeouts. |
+
+## Shipped in v3.5.3
+
+| Track | What landed |
+| --- | --- |
+| Addresses | `DOCKER_HOST` and upstream endpoint addresses normalize to a form that parses back to the same address. A zoned IPv6 host keeps its zone written as `%25`. A stray `%`, a non-ASCII zone, a query or a fragment is refused at startup. |
+| Timeouts | The `follow` and `stream` request timeout exemption on Podman routes exempts a request only when every decoder that could serve it reads a stream, so a Podman log stream is no longer cut at the request deadline. |
 
 ## Twelve-month direction
 
