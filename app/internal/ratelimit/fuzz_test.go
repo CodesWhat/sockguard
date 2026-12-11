@@ -5,6 +5,9 @@ import (
 	"testing"
 )
 
+// maxReferenceInput bounds the pattern and path the reference matcher sees.
+const maxReferenceInput = 128
+
 // referenceGlobMatch is an independent matcher for the sockguard glob dialect
 // ("*" within a segment, "**" across segments, "/**" as an optional group). It
 // walks the pattern directly instead of going through a compiled regexp, so
@@ -67,6 +70,11 @@ func FuzzCompileEndpointCosts(f *testing.F) {
 	f.Add("/x**y", "", "GET", "/x/z/y", 2.0)
 
 	f.Fuzz(func(t *testing.T, pattern, ruleMethod, reqMethod, path string, cost float64) {
+		// The reference matcher is memoized but still cubic in the worst case,
+		// so keep the inputs small enough for it to stay fast.
+		if len(pattern) > maxReferenceInput || len(path) > maxReferenceInput {
+			t.Skip("input too large for the reference matcher")
+		}
 		var methods []string
 		if ruleMethod != "" {
 			methods = []string{ruleMethod}
@@ -93,32 +101,51 @@ func FuzzCompileEndpointCosts(f *testing.F) {
 	})
 }
 
-// FuzzParsePriority checks that ParsePriority is a total function whose
-// accepted values round-trip through String, ignores case and surrounding
-// space, and only flags input that names no tier.
+// priorityNames is the literal contract for ParsePriority: the only names it
+// knows, after lowercasing and trimming, and the tier each one means.
+var priorityNames = map[string]Priority{
+	"":       PriorityNormal,
+	"normal": PriorityNormal,
+	"low":    PriorityLow,
+	"high":   PriorityHigh,
+}
+
+// FuzzParsePriority checks ParsePriority against that literal table: known
+// names (any case, any surrounding space) map to the listed tier, every other
+// string is rejected with PriorityNormal, and an accepted tier round-trips
+// through String.
 func FuzzParsePriority(f *testing.F) {
-	for _, seed := range []string{"", "low", "normal", "high", " HIGH ", "Low\n", "urgent", "hi gh", "\x00"} {
+	for _, seed := range []string{"", "low", "normal", "high", " HIGH ", "Low\n", "urgent", "hi gh", "\x00", "LoW", "\tnormal\t", "highest", "lowx"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
-		p, ok := ParsePriority(s)
-		if !ok {
-			if p != PriorityNormal {
-				t.Fatalf("ParsePriority(%q) rejected but returned %v, want PriorityNormal", s, p)
-			}
-			switch strings.ToLower(strings.TrimSpace(s)) {
-			case "", "normal", "low", "high":
-				t.Fatalf("ParsePriority(%q) rejected a known tier name", s)
-			}
-			return
+		want, known := priorityNames[strings.ToLower(strings.TrimSpace(s))]
+		got, ok := ParsePriority(s)
+		if ok != known {
+			t.Fatalf("ParsePriority(%q) ok = %v, want %v", s, ok, known)
 		}
-		back, backOK := ParsePriority(p.String())
-		if !backOK || back != p {
-			t.Fatalf("ParsePriority(%q) = %v, but String() %q parses to (%v, %v)", s, p, p.String(), back, backOK)
+		if got != want {
+			t.Fatalf("ParsePriority(%q) = %v, want %v", s, got, want)
 		}
-		canonical, canonicalOK := ParsePriority(strings.ToUpper("  " + strings.TrimSpace(s) + "\t"))
-		if !canonicalOK || canonical != p {
-			t.Fatalf("ParsePriority(%q) = %v, but a re-cased and re-padded copy gives (%v, %v)", s, p, canonical, canonicalOK)
+		if ok {
+			back, backOK := ParsePriority(got.String())
+			if !backOK || back != got {
+				t.Fatalf("ParsePriority(%q) = %v, but String() %q parses to (%v, %v)", s, got, got.String(), back, backOK)
+			}
 		}
 	})
+}
+
+// TestParsePriorityKnownNames pins the table the fuzz target checks against.
+func TestParsePriorityKnownNames(t *testing.T) {
+	for name, want := range map[string]Priority{"": PriorityNormal, "normal": PriorityNormal, "LOW": PriorityLow, " high ": PriorityHigh} {
+		if got, ok := ParsePriority(name); !ok || got != want {
+			t.Errorf("ParsePriority(%q) = (%v, %v), want (%v, true)", name, got, ok, want)
+		}
+	}
+	for _, name := range []string{"urgent", "hi gh", "lowest"} {
+		if got, ok := ParsePriority(name); ok || got != PriorityNormal {
+			t.Errorf("ParsePriority(%q) = (%v, %v), want (PriorityNormal, false)", name, got, ok)
+		}
+	}
 }
