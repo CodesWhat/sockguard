@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
@@ -437,12 +438,33 @@ func (p *implicitVolumePlan) apply(ctx context.Context) (string, error) {
 	return "", nil
 }
 
+// volumePlanState is where a pending plan stands. It only moves from pending
+// to one of the other two, once.
+type volumePlanState int
+
+const (
+	volumePlanPending volumePlanState = iota
+	volumePlanSucceeded
+	volumePlanFailed
+)
+
 // pendingVolumeCreates is a plan waiting on the request context for the last
-// handler before the proxy.
+// handler before the proxy. It records its outcome, not just that it ran: a
+// plan that failed stays failed, so a repeated run refuses again instead of
+// letting the request through.
 type pendingVolumeCreates struct {
-	plan     *implicitVolumePlan
-	logger   *slog.Logger
-	executed atomic.Bool
+	plan   *implicitVolumePlan
+	logger *slog.Logger
+
+	mu    sync.Mutex
+	state volumePlanState
+}
+
+// succeeded reports whether the plan ran and the request may be forwarded.
+func (p *pendingVolumeCreates) succeeded() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.state == volumePlanSucceeded
 }
 
 type pendingVolumeCreatesKey struct{}
@@ -486,7 +508,6 @@ func NewVolumeCreateExecutor(locks *KeyedLocks) *VolumeCreateExecutor {
 // to create, rather than forwarding it without them.
 func (e *VolumeCreateExecutor) Wrap(next http.Handler) http.Handler {
 	e.installed.Store(true)
-	guarded := requireVolumeCreatesExecuted(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		release, ok := e.lockVolumeWrite(w, r)
 		if !ok {
@@ -498,17 +519,24 @@ func (e *VolumeCreateExecutor) Wrap(next http.Handler) http.Handler {
 				return
 			}
 		}
-		guarded.ServeHTTP(w, r)
+		next.ServeHTTP(w, r)
 	})
 }
 
-// requireVolumeCreatesExecuted is the check in front of the upstream handler.
-// By construction the executor has already run the request's plan. If one is
-// still pending the chain was put together wrong, and forwarding would let the
-// daemon create the volume unowned, so the request is refused with a 500.
-func requireVolumeCreatesExecuted(next http.Handler) http.Handler {
+// RequireVolumePlansExecuted goes directly around the handler that hands a
+// request to the reverse proxy, the one point every forwarded request passes
+// through, whatever the chain in front of it looks like. A request that
+// arrives with an implicit volume plan that is still pending or that failed is
+// refused with a 500: the executor never ran it, or it ran and refused, and
+// forwarding would let the daemon create the volume unowned. A request with no
+// plan, or whose plan succeeded, goes on.
+func RequireVolumePlansExecuted(next http.Handler) http.Handler {
+	return requireVolumePlansExecuted(next)
+}
+
+func requireVolumePlansExecuted(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if p := pendingVolumeCreatesFrom(r.Context()); p != nil && !p.executed.Load() {
+		if p := pendingVolumeCreatesFrom(r.Context()); p != nil && !p.succeeded() {
 			refuseMissingVolumeExecutor(w, r)
 			return
 		}
@@ -547,12 +575,17 @@ func refuseMissingVolumeExecutor(w http.ResponseWriter, r *http.Request) {
 }
 
 // run creates the planned volumes, once, and answers for the request when it
-// can't be completed. It reports whether the request may go on. A second call
-// for the same plan, as a doubled wrapper would make, creates nothing.
+// can't be completed. It reports whether the request may go on. A later call
+// for the same plan, as a doubled wrapper would make, creates nothing and
+// returns the first call's result, so a plan that failed refuses again. The
+// first call has already written the refusal, so a repeat writes nothing.
 func (p *pendingVolumeCreates) run(w http.ResponseWriter, r *http.Request) bool {
-	if !p.executed.CompareAndSwap(false, true) {
-		return true
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.state != volumePlanPending {
+		return p.state == volumePlanSucceeded
 	}
+	p.state = volumePlanFailed
 	reason, err := p.plan.apply(r.Context())
 	if err != nil {
 		p.logger.ErrorContext(r.Context(), "owner implicit volume create failed", "error", logging.SafeString(err.Error()), "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
@@ -561,10 +594,13 @@ func (p *pendingVolumeCreates) run(w http.ResponseWriter, r *http.Request) bool 
 		return false
 	}
 	if reason == "" {
+		p.state = volumePlanSucceeded
 		return true
 	}
 	if logging.MetaForRequest(w, r).AllowsPassThrough() {
+		// Warn and audit rollouts forward what enforce would refuse.
 		logging.SetWouldDenyWithCode(w, r, reasonCodeOwnerPolicyDeniedAccess, reason, nil)
+		p.state = volumePlanSucceeded
 		return true
 	}
 	logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyDeniedAccess, reason, nil)

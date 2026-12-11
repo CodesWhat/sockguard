@@ -473,33 +473,132 @@ func TestVolumeExecutorNeverInstalledRefuses(t *testing.T) {
 	}
 }
 
-// A request that reaches the upstream handler with its plan pending and
-// unexecuted is refused with a 500 rather than forwarded.
-func TestVolumeExecutorGuardRefusesUnexecutedPlan(t *testing.T) {
+func failingPlan(store *volumeStore, libpod bool) *implicitVolumePlan {
+	store.createErr = io.ErrUnexpectedEOF
+	return &implicitVolumePlan{
+		libpod:  libpod,
+		create:  []plannedVolume{{name: "cache"}},
+		opts:    Options{Owner: "job-123", LabelKey: implicitTestLabelKey, createVolume: store.create},
+		inspect: store.inspect,
+	}
+}
+
+// A plan that failed stays failed. The first run answers the request, and a
+// second run, as a doubled wrapper makes, refuses again instead of reporting
+// the plan as done, so the request is not forwarded.
+func TestPendingVolumePlanRecordsItsOutcome(t *testing.T) {
 	t.Parallel()
+	t.Run("failed plan refuses again", func(t *testing.T) {
+		t.Parallel()
+		store := newVolumeStore(nil)
+		pending := &pendingVolumeCreates{plan: failingPlan(store, false), logger: testLogger()}
+		req := httptest.NewRequest(http.MethodPost, "/containers/create", nil)
+
+		first := httptest.NewRecorder()
+		if pending.run(first, req) || first.Code != http.StatusBadGateway {
+			t.Fatalf("first run: status %d; want a refusal with 502", first.Code)
+		}
+		second := httptest.NewRecorder()
+		if pending.run(second, req) {
+			t.Fatal("second run of a failed plan reported success")
+		}
+		if got := store.createdNames(); len(got) != 1 {
+			t.Fatalf("creates = %v, want the failed attempt only", got)
+		}
+		if pending.succeeded() {
+			t.Fatal("a failed plan reports success")
+		}
+	})
+
+	t.Run("refused plan refuses again", func(t *testing.T) {
+		t.Parallel()
+		store := newVolumeStore(nil)
+		store.raceLabels = map[string]string{implicitTestLabelKey: "other"}
+		plan := &implicitVolumePlan{
+			create:  []plannedVolume{{name: "cache"}},
+			opts:    Options{Owner: "job-123", LabelKey: implicitTestLabelKey, createVolume: store.create},
+			inspect: store.inspect,
+		}
+		pending := &pendingVolumeCreates{plan: plan, logger: testLogger()}
+		req := httptest.NewRequest(http.MethodPost, "/containers/create", nil)
+		first := pending.run(httptest.NewRecorder(), req)
+		second := pending.run(httptest.NewRecorder(), req)
+		if first || second {
+			t.Fatalf("a refused plan went through: first %v, second %v", first, second)
+		}
+	})
+
+	t.Run("succeeded plan stays succeeded and creates once", func(t *testing.T) {
+		t.Parallel()
+		store := newVolumeStore(nil)
+		plan := &implicitVolumePlan{
+			create:  []plannedVolume{{name: "cache"}},
+			opts:    Options{Owner: "job-123", LabelKey: implicitTestLabelKey, createVolume: store.create},
+			inspect: store.inspect,
+		}
+		pending := &pendingVolumeCreates{plan: plan, logger: testLogger()}
+		req := httptest.NewRequest(http.MethodPost, "/containers/create", nil)
+		first := pending.run(httptest.NewRecorder(), req)
+		second := pending.run(httptest.NewRecorder(), req)
+		if !first || !second || !pending.succeeded() {
+			t.Fatalf("a succeeded plan stopped reporting success: first %v, second %v", first, second)
+		}
+		if got := store.createdNames(); len(got) != 1 {
+			t.Fatalf("creates = %v, want one", got)
+		}
+	})
+}
+
+// With a failed plan, a doubled wrapper forwards nothing: the first executor
+// answers, and the proxy-side guard refuses the plan too.
+func TestFailedVolumePlanIsNeverForwarded(t *testing.T) {
+	t.Parallel()
+	store := newVolumeStore(nil)
+	store.createErr = io.ErrUnexpectedEOF
+	locks := NewKeyedLocks(0, 0)
+	executor := NewVolumeCreateExecutor(locks)
 	var forwarded atomic.Int32
-	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { forwarded.Add(1) })
-	guard := requireVolumeCreatesExecuted(next)
-	pending := &pendingVolumeCreates{plan: &implicitVolumePlan{}, logger: testLogger()}
-	req := httptest.NewRequest(http.MethodPost, "/containers/create", nil)
-	req = req.WithContext(withPendingVolumeCreates(req.Context(), pending))
-
-	rec := httptest.NewRecorder()
-	guard.ServeHTTP(rec, req)
-	if rec.Code != http.StatusInternalServerError || forwarded.Load() != 0 {
-		t.Fatalf("unexecuted: status %d, forwarded %d; want 500, not forwarded", rec.Code, forwarded.Load())
+	terminal := RequireVolumePlansExecuted(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		forwarded.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	doubled := NewVolumeCreateExecutor(locks).Wrap(executor.Wrap(terminal))
+	opts := Options{
+		Owner: "job-123", LabelKey: implicitTestLabelKey, AllowUnownedImages: true,
+		ImplicitVolumes: ImplicitVolumesCreate, VolumeExecutor: executor, createVolume: store.create, Locks: nil,
 	}
-
-	pending.executed.Store(true)
-	rec = httptest.NewRecorder()
-	guard.ServeHTTP(rec, req)
-	if forwarded.Load() != 1 {
-		t.Fatalf("executed: forwarded %d, want 1", forwarded.Load())
+	rec := post(middlewareWithDeps(testLogger(), opts, store.inspect, fakeInspector{}.inspectExec)(doubled), "/containers/create", `{"HostConfig":{"Binds":["cache:/cache"]}}`)
+	if rec.Code != http.StatusBadGateway || forwarded.Load() != 0 {
+		t.Fatalf("status %d, forwarded %d; want 502, not forwarded", rec.Code, forwarded.Load())
 	}
-	forwarded.Store(0)
-	guard.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/_ping", nil))
-	if forwarded.Load() != 1 {
-		t.Fatal("a request with no plan must pass the guard")
+}
+
+// The guard sits at the point every forwarded request passes through. A chain
+// that calls Wrap but leaves the wrapped handler out of the live chain loses
+// the executor, and the guard still refuses the request with a 500 before the
+// upstream sees it.
+func TestUpstreamGuardRefusesWhenTheExecutorIsOutOfTheChain(t *testing.T) {
+	t.Parallel()
+	store := newVolumeStore(nil)
+	locks := NewKeyedLocks(0, 0)
+	executor := NewVolumeCreateExecutor(locks)
+	var upstreamCalls atomic.Int32
+	terminal := RequireVolumePlansExecuted(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	_ = executor.Wrap(terminal) // installed, but the live chain below doesn't use it
+	opts := Options{
+		Owner: "job-123", LabelKey: implicitTestLabelKey, AllowUnownedImages: true,
+		ImplicitVolumes: ImplicitVolumesCreate, VolumeExecutor: executor, createVolume: store.create, Locks: locks,
+	}
+	rec := post(middlewareWithDeps(testLogger(), opts, store.inspect, fakeInspector{}.inspectExec)(terminal), "/containers/create", `{"HostConfig":{"Binds":["cache:/cache"]}}`)
+	if rec.Code != http.StatusInternalServerError || upstreamCalls.Load() != 0 || len(store.created) != 0 {
+		t.Fatalf("status %d, upstream calls %d, creates %v; want 500, none, none", rec.Code, upstreamCalls.Load(), store.created)
+	}
+	// A request with no plan passes the guard.
+	if rec := post(middlewareWithDeps(testLogger(), opts, store.inspect, fakeInspector{}.inspectExec)(terminal), "/containers/create", `{}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("plain create status = %d, want the guard to pass it", rec.Code)
 	}
 }
 

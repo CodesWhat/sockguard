@@ -991,7 +991,12 @@ func newServeUpstreamHandler(cfg *config.Config, res *upstream.Resolver, logger 
 	// WithFullDuplex sits innermost, directly around the proxy, so it only
 	// runs for requests every earlier layer admitted. Docker Engine 29.5+ writes
 	// build progress while it is still reading a streamed context.
-	return withUpstreamRequestTimeout(cfg, runtime, proxy.WithFullDuplex(rp))
+	//
+	// RequireVolumePlansExecuted is outermost here, so every request that
+	// reaches the proxy passes it whatever the layers in front look like: one
+	// whose implicit volume plan never ran, or failed, gets a 500 instead of
+	// being forwarded for the daemon to create the volume unowned.
+	return ownership.RequireVolumePlansExecuted(withUpstreamRequestTimeout(cfg, runtime, proxy.WithFullDuplex(rp)))
 }
 
 // serveResponseHook is the proxy's response hook: the exec session recorder

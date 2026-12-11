@@ -12,6 +12,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
 	"github.com/codeswhat/sockguard/v3/app/internal/ownership"
+	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
 
@@ -205,5 +206,43 @@ func TestServeChainCreatesImplicitVolumesThroughTheExecutor(t *testing.T) {
 	}
 	if strings.Join(seen, ",") != strings.Join(want, ",") {
 		t.Fatalf("calls = %v, want the volume create before the container create", daemon.calls)
+	}
+}
+
+// The terminal handler the serve chain really uses refuses a request whose
+// implicit volume plan was never executed. The chain here calls Wrap, which
+// marks the executor installed, but leaves the wrapped handler out, so only
+// the guard at the proxy hand-off stands between the request and the daemon.
+func TestUpstreamHandlerRefusesUnexecutedVolumePlans(t *testing.T) {
+	socketPath := shortSocketPath(t, "implicit-guard")
+	daemon := &implicitVolumeDaemon{volumes: map[string]map[string]string{}}
+	startUnixHTTPUpstream(t, socketPath, daemon)
+
+	cfg := config.Defaults()
+	cfg.Upstream.Socket = socketPath
+	cfg.Health.Enabled = false
+	cfg.Ownership.Owner = "ci"
+	cfg.Ownership.LabelKey = ownerScopesLabelKey
+	cfg.Ownership.ImplicitVolumes = config.OwnershipImplicitVolumesCreate
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	resolver := upstream.NewSingleSocket(socketPath)
+
+	locks := ownership.NewKeyedLocks(0, 0)
+	executor := ownership.NewVolumeCreateExecutor(locks)
+	terminal := newServeUpstreamHandler(&cfg, resolver, logger, &serveRuntime{})
+	_ = executor.Wrap(terminal)
+	handler := withOwnership(&cfg, resolver, logger, upstreamflavor.Capabilities{}, locks, executor)(terminal)
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1.45/containers/create", strings.NewReader(`{"HostConfig":{"Binds":["cache:/cache"]}}`)))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d %s, want 500", rec.Code, rec.Body.String())
+	}
+	daemon.mu.Lock()
+	defer daemon.mu.Unlock()
+	for _, call := range daemon.calls {
+		if strings.HasPrefix(call, "POST ") {
+			t.Fatalf("upstream saw %q, want no writes (calls %v)", call, daemon.calls)
+		}
 	}
 }
