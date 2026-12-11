@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"bytes"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -32,9 +31,14 @@ func BenchmarkProxyLargeBody(b *testing.B) {
 	b.SetBytes(int64(len(payload)))
 	b.ResetTimer()
 	for b.Loop() {
-		rec := httptest.NewRecorder()
-		rec.Body = nil
-		rp.ServeHTTP(discardResponseWriter{rec}, req)
+		w := &discardResponseWriter{header: http.Header{}}
+		rp.ServeHTTP(w, req)
+		if w.status != http.StatusOK {
+			b.Fatalf("status = %d, want 200", w.status)
+		}
+		if w.written != int64(len(payload)) {
+			b.Fatalf("copied %d bytes, want %d", w.written, len(payload))
+		}
 	}
 }
 
@@ -42,11 +46,28 @@ type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// discardResponseWriter drops the body so the benchmark does not measure the
-// recorder's own buffer growth.
-type discardResponseWriter struct{ *httptest.ResponseRecorder }
-
-func (d discardResponseWriter) Write(p []byte) (int, error) { return len(p), nil }
-func (d discardResponseWriter) ReadFrom(r io.Reader) (int64, error) {
-	return io.Copy(io.Discard, r)
+// discardResponseWriter drops the body, so the benchmark does not measure a
+// recorder's buffer growth, but counts what was written and keeps the status.
+type discardResponseWriter struct {
+	header  http.Header
+	status  int
+	written int64
 }
+
+func (d *discardResponseWriter) Header() http.Header { return d.header }
+
+func (d *discardResponseWriter) WriteHeader(code int) {
+	if d.status == 0 {
+		d.status = code
+	}
+}
+
+func (d *discardResponseWriter) Write(p []byte) (int, error) {
+	if d.status == 0 {
+		d.status = http.StatusOK
+	}
+	d.written += int64(len(p))
+	return len(p), nil
+}
+
+func (d *discardResponseWriter) Flush() {}

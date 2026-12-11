@@ -31,24 +31,21 @@ const (
 const copyBufferSize = 32 << 10
 
 // copyBuffers hands the reverse proxy's response copy loop a reusable buffer
-// instead of a fresh 32KB allocation per proxied response. Buffers go back as
-// *[]byte so Put does not allocate.
-var copyBuffers = sync.Pool{New: func() any {
-	buf := make([]byte, copyBufferSize)
-	return &buf
-}}
+// instead of a fresh 32KB allocation per proxied response. It pools pointers to
+// fixed-size arrays so Put stores the original pointer and never builds a new
+// slice header.
+var copyBuffers = sync.Pool{New: func() any { return new([copyBufferSize]byte) }}
 
 // copyBufferPool adapts copyBuffers to httputil.BufferPool.
 type copyBufferPool struct{}
 
-func (copyBufferPool) Get() []byte { return *copyBuffers.Get().(*[]byte) }
+func (copyBufferPool) Get() []byte { return copyBuffers.Get().(*[copyBufferSize]byte)[:] }
 
 func (copyBufferPool) Put(buf []byte) {
-	if cap(buf) != copyBufferSize {
+	if cap(buf) < copyBufferSize {
 		return
 	}
-	buf = buf[:copyBufferSize]
-	copyBuffers.Put(&buf)
+	copyBuffers.Put((*[copyBufferSize]byte)(buf[:copyBufferSize]))
 }
 
 // Options configures reverse-proxy behavior beyond the fixed upstream socket.
