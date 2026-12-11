@@ -695,6 +695,26 @@ func TestPullFollowsReportedImageIDsOnPodman(t *testing.T) {
 			t.Fatalf("body = %q, want the unverified line", rec.Body.String())
 		}
 	})
+
+	t.Run("reported ID whose inspect fails is reported unverified", func(t *testing.T) {
+		t.Parallel()
+		daemon := &pullMockDaemon{
+			written:     map[string]map[string]string{"localhost/team/app:v2": {testOwnerKey: "job-123"}},
+			writtenIDs:  map[string]string{"localhost/team/app:v2": id},
+			inspectFail: map[string]bool{id: true},
+		}
+		rec, logs := servePull(t, daemon, pullRun{target: target, status: http.StatusOK, stream: report, flavor: upstreamflavor.Podman})
+		tail := strings.TrimPrefix(rec.Body.String(), report)
+		if want := `"error":"owner policy could not verify pulled image ` + id; !strings.Contains(tail, want) || strings.Count(tail, "\n") != 1 {
+			t.Fatalf("tail = %q, want one error line containing %q", tail, want)
+		}
+		if len(daemon.untagged) != 0 {
+			t.Fatalf("untagged = %v, want nothing removed on an inspect failure", daemon.untagged)
+		}
+		if !strings.Contains(logs, "level=WARN") || !strings.Contains(logs, "owner policy could not verify pulled image") || !strings.Contains(logs, "reference="+id) {
+			t.Fatalf("logs = %q, want a warning naming the reported ID", logs)
+		}
+	})
 }
 
 // A name registries.conf resolved a short name to, on an image the pull
