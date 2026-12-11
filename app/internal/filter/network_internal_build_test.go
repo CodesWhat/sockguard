@@ -167,3 +167,86 @@ func TestRequireInternalNetworksBuildRolloutModes(t *testing.T) {
 		})
 	}
 }
+
+// TestBuildNetworkModeHeldToCreateGates holds POST /build's networkmode to the
+// same allowed_networks and restrict_namespace_sharing gates a container create
+// answers to, since a classic build's RUN steps run with that network mode.
+func TestBuildNetworkModeHeldToCreateGates(t *testing.T) {
+	tests := []struct {
+		name        string
+		apply       func(*ResourceLimitGuardOptions)
+		target      string
+		wantStatus  int
+		wantLookups []string
+		wantReason  string
+	}{
+		{name: "allowlisted network passes", apply: allowNets("sandbox"), target: "/build?networkmode=sandbox", wantStatus: ok, wantLookups: []string{"sandbox"}},
+		{name: "allowlisted network by ID passes", apply: allowNets("sandbox"), target: "/build?networkmode=" + sandboxNetworkID, wantStatus: ok, wantLookups: []string{sandboxNetworkID}},
+		{name: "none passes", apply: allowNets("sandbox"), target: "/build?networkmode=none", wantStatus: ok},
+		{name: "network outside the allowlist", apply: allowNets("sandbox"), target: "/build?networkmode=appnet", wantStatus: deny, wantLookups: []string{"appnet"}, wantReason: `network "appnet" is not in allowed_networks`},
+		{name: "network ID outside the allowlist", apply: allowNets("sandbox"), target: "/build?networkmode=" + appNetworkID, wantStatus: deny, wantLookups: []string{appNetworkID}, wantReason: "is not in allowed_networks"},
+		{name: "omitted mode is the default bridge", apply: allowNets("sandbox"), target: "/build", wantStatus: deny, wantLookups: []string{"bridge"}, wantReason: `network "bridge" is not in allowed_networks`},
+		{name: "default bridge allowlisted", apply: allowNets("bridge"), target: "/build", wantStatus: ok, wantLookups: []string{"bridge"}},
+		{name: "container join under allowed_networks", apply: allowNets("sandbox"), target: "/build?networkmode=container:victim", wantStatus: deny, wantReason: "joins a namespace allowed_networks can't verify"},
+		{name: "ns path under allowed_networks", apply: allowNets("sandbox"), target: "/build?networkmode=ns:/proc/1/ns/net", wantStatus: deny, wantReason: "joins a namespace allowed_networks can't verify"},
+		{name: "ambiguous networkmode under allowed_networks", apply: allowNets("sandbox"), target: "/build?networkmode=sandbox&networkmode=none", wantStatus: deny, wantReason: "ambiguous networkmode"},
+		{name: "host refused unless the build opts in", apply: allowNets("sandbox"), target: "/build?networkmode=host", wantStatus: deny, wantReason: "host network is not allowed"},
+		{name: "container join under restrict_namespace_sharing", apply: restrictNS(), target: "/build?networkmode=container:victim", wantStatus: deny, wantReason: "network namespace sharing with another container is not allowed"},
+		{name: "odd-case container join", apply: restrictNS(), target: "/build?networkmode=Container:victim", wantStatus: deny, wantReason: "network namespace sharing with another container is not allowed"},
+		{name: "ns path under restrict_namespace_sharing", apply: restrictNS(), target: "/build?networkmode=ns:/proc/1/ns/net", wantStatus: deny, wantReason: "joined by path is not allowed"},
+		{name: "container join outside the namespace allowlist", apply: restrictNS("proxy"), target: "/build?networkmode=container:victim", wantStatus: deny, wantReason: `namespace-sharing target "victim" is not in the allowed list`},
+		{name: "allowlisted container join", apply: restrictNS("proxy"), target: "/build?networkmode=container:proxy", wantStatus: ok},
+		{name: "plain network under restrict_namespace_sharing", apply: restrictNS(), target: "/build?networkmode=appnet", wantStatus: ok},
+		{name: "ambiguous networkmode under restrict_namespace_sharing", apply: restrictNS(), target: "/build?networkmode=none&networkmode=container:victim", wantStatus: deny, wantReason: "ambiguous networkmode"},
+		{name: "no gate set leaves the build alone", apply: func(*ResourceLimitGuardOptions) {}, target: "/build?networkmode=container:victim", wantStatus: ok},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &internalNetworks{}
+			opts := ResourceLimitGuardOptions{InspectNetwork: fake.inspect}
+			tt.apply(&opts)
+			out := runResourceGuardRequest(t, opts, http.MethodPost, tt.target, "", "")
+			if out.status != tt.wantStatus {
+				t.Fatalf("status = %d, want %d; body: %s", out.status, tt.wantStatus, out.body)
+			}
+			if tt.wantStatus == ok && out.forwarded != 1 {
+				t.Fatalf("forwarded = %d, want 1", out.forwarded)
+			}
+			if tt.wantStatus != ok && out.forwarded != 0 {
+				t.Fatalf("forwarded = %d, want 0", out.forwarded)
+			}
+			if !slices.Equal(fake.lookups, tt.wantLookups) {
+				t.Fatalf("lookups = %v, want %v", fake.lookups, tt.wantLookups)
+			}
+			if tt.wantStatus == deny {
+				if !strings.HasPrefix(out.meta.Reason, "build denied: ") || !strings.Contains(out.meta.Reason, tt.wantReason) {
+					t.Fatalf("reason = %q, want a build denial containing %q", out.meta.Reason, tt.wantReason)
+				}
+			}
+		})
+	}
+}
+
+func TestBuildNetworkModeHostFollowsBuildOptIn(t *testing.T) {
+	fake := &internalNetworks{}
+	opts := ResourceLimitGuardOptions{InspectNetwork: fake.inspect}
+	allowNets("sandbox")(&opts)
+	opts.Build.AllowHostNetwork = true
+	out := runResourceGuardRequest(t, opts, http.MethodPost, "/build?networkmode=host", "", "")
+	if out.status != ok || out.forwarded != 1 {
+		t.Fatalf("status = %d forwarded = %d, want an allowed build; body: %s", out.status, out.forwarded, out.body)
+	}
+}
+
+func allowNets(names ...string) func(*ResourceLimitGuardOptions) {
+	return func(o *ResourceLimitGuardOptions) {
+		o.ContainerCreate.NetworkExposure.AllowedNetworks = names
+	}
+}
+
+func restrictNS(containers ...string) func(*ResourceLimitGuardOptions) {
+	return func(o *ResourceLimitGuardOptions) {
+		o.ContainerCreate.RestrictNamespaceSharing = true
+		o.ContainerCreate.AllowedNamespaceSharingContainers = containers
+	}
+}

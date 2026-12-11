@@ -61,6 +61,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"maps"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -182,7 +183,9 @@ var scpLikeGitRefRegexp = regexp.MustCompile(`^([a-zA-Z0-9-_]+)@([a-zA-Z0-9-.]+)
 // isRemoteContextRef reports whether a "context" or "context:<name>"
 // FrontendAttrs value names a remote location (a URL-shaped git/http(s)
 // context, mirroring classic POST /build's remote-context detection, or an
-// scp-style git remote — see scpLikeGitRefRegexp) rather than a path within
+// scp-style git remote — see scpLikeGitRefRegexp — or the scheme-less
+// "host/path.git" form BuildKit v0.13.x retries as https, see
+// isImplicitHTTPSGitRef) rather than a path within
 // the build context sockguard already treats as local.
 func isRemoteContextRef(value string) bool {
 	for _, prefix := range []string{"http://", "https://", "git://", "github.com/"} {
@@ -193,7 +196,28 @@ func isRemoteContextRef(value string) bool {
 	if strings.Contains(value, "://") {
 		return true
 	}
-	return scpLikeGitRefRegexp.MatchString(value)
+	if scpLikeGitRefRegexp.MatchString(value) {
+		return true
+	}
+	return isImplicitHTTPSGitRef(value)
+}
+
+// isImplicitHTTPSGitRef reports whether a scheme-less value is a git remote
+// BuildKit v0.13.x resolves by retrying it as "https://"+value: the URL must
+// have a host and a path ending in ".git" (the "#ref:subdir" fragment and any
+// query are not part of the path). Explicit "./" and "../" values are local
+// paths. Later BuildKit releases reject such a value, and classifying it as
+// remote costs a local path shaped like "dir/repo.git" nothing, since buildx
+// never sends one in a context attr.
+func isImplicitHTTPSGitRef(value string) bool {
+	if strings.HasPrefix(value, "./") || strings.HasPrefix(value, "../") {
+		return false
+	}
+	u, err := url.Parse("https://" + value)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return strings.HasSuffix(u.Path, ".git")
 }
 
 // registryHostFromImageRef extracts the registry authority from an

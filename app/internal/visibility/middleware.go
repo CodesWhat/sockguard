@@ -296,14 +296,16 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, deps visibilityDeps) 
 						return
 					}
 				}
-				// Visibility is read-side, with two Podman POSTs the exception:
-				// checkpoint ?export=1 streams the container's memory dump and
-				// mount returns its rootfs path on the daemon host. Both
-				// disclose a container's data, so they get the same hidden-
-				// container 404 as the GET export they sit beside. Every other
-				// write is scoped by ownership, not visibility.
-				if r.Method == http.MethodPost && isLibpodContainerDataPostSuffix(r.URL.Path) {
-					if normPath := normalizedPathForRequest(w, r); isLibpodContainerDataPost(normPath) {
+				// Visibility is read-side, with a few POSTs the exception: attach
+				// (logs=1 replays the container's stored output, the same data
+				// GET logs hides) and, on Podman, checkpoint ?export=1 (streams
+				// the container's memory dump) and mount (returns its rootfs
+				// path on the daemon host). Each discloses a container's data,
+				// so each gets the same hidden-container 404 as the GET export
+				// it sits beside. Every other write is scoped by ownership, not
+				// visibility.
+				if r.Method == http.MethodPost {
+					if normPath := normalizedPathForRequest(w, r); isLibpodContainerDataPost(normPath) || isContainerAttachPost(normPath) {
 						handleVisibilityInspectRequest(logger, next, deps, w, r, normPath, &effectivePolicy)
 						return
 					}
@@ -1499,6 +1501,9 @@ func requestVisibilityWithPolicy(ctx context.Context, normPath string, policy *c
 		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
 	}
 	if identifier, ok := libpodContainerDataPostIdentifier(normPath); ok {
+		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
+	}
+	if identifier, ok := containerAttachPostIdentifier(normPath); ok {
 		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
 	}
 	if identifier, ok := imageReadIdentifier(normPath); ok {

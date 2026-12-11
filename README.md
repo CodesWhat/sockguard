@@ -254,7 +254,7 @@ Most existing socket proxies stop at method/path or regex filtering. Tecnativa g
 |---|---|
 | **Default-Deny Posture** | Blocks everything unless a rule allows it, so no match means deny. [Docs](https://getsockguard.com/docs/security) |
 | **Granular Control** | Allow start and stop while blocking create and exec, with per-operation POST rules. [Docs](https://getsockguard.com/docs/configuration) |
-| **Operator Approvals** | Opt-in `hold` rules wait up to a bounded time for an operator to approve that exact call, then return `403 approval_pending` so it can be retried. [Docs](https://getsockguard.com/docs/approvals) |
+| **Operator Approvals** | Opt-in `hold` rules wait up to a bounded time for an operator to approve that exact call, then forward it. A wait that expires returns `403 approval_pending` for a retry. [Docs](https://getsockguard.com/docs/approvals) |
 | **YAML Configuration** | Declarative rules with glob paths, first-match-wins, and bundled presets for common Docker clients. [Docs](https://getsockguard.com/docs/configuration) |
 | **Structured Access Logging** | JSON access logs record the decision, matched rule, raw and normalized path, request ID and client. [Docs](https://getsockguard.com/docs/configuration#logging-and-audit) |
 | **mTLS for Remote TCP** | Non-loopback TCP listeners require mutual TLS by default. [Docs](https://getsockguard.com/docs/configuration) |
@@ -265,7 +265,7 @@ Most existing socket proxies stop at method/path or regex filtering. Tecnativa g
 | **Image Trust** | Opt-in keyed or keyless cosign checks on container and Swarm-service images. It can require a valid signature before deployment. [Docs](https://getsockguard.com/docs/security) |
 | **Owner Label Isolation** | Stamps owner labels on supported creates and, depending on ownership scope and rollout mode, denies access to resources owned by anyone else. [Docs](https://getsockguard.com/docs/security) |
 | **Visibility-Controlled Reads** | Redacts sensitive metadata by default and hides resources from list and inspect per client. [Docs](https://getsockguard.com/docs/security) |
-| **Body-Blind Write Guardrail** | Startup validation fails for routes Sockguard can't inspect until you set `insecure_allow_body_blind_writes`. [Docs](https://getsockguard.com/docs/security) |
+| **Body-Blind Write Guardrail** | Startup validation, and some request-time checks, refuse routes Sockguard can't inspect until you set `insecure_allow_body_blind_writes`. [Docs](https://getsockguard.com/docs/security) |
 | **Tecnativa Compatible** | Drop-in replacement for the Tecnativa env var surface, including section vars and `ALLOW_RESTARTS`. [Docs](https://getsockguard.com/docs/migration) |
 | **Rollout Modes** | Per-profile `enforce`, `warn` or `audit` mode lets you stage a tighter policy without breaking callers. [Docs](https://getsockguard.com/docs/configuration#rollout-modes) |
 | **Hot-Reload + Policy Versioning** | With `reload.enabled: true`, reloads the config on file change or `SIGHUP` with an atomic swap and a policy generation counter. [Docs](https://getsockguard.com/docs/configuration) |
@@ -276,7 +276,7 @@ Most existing socket proxies stop at method/path or regex filtering. Tecnativa g
 | **Minimal Attack Surface** | Distroless image with no shell or package manager, running as UID 65532, cosign-signed with SBOM and provenance. [Docs](https://getsockguard.com/docs/verification) |
 | **Streaming-Safe** | Keeps logs, attach and events streams working, with idle timeouts that reap forgotten sessions. [Docs](https://getsockguard.com/docs/configuration) |
 | **Health, Watchdog + Readiness** | `/health`, an optional Docker socket watchdog, systemd `sd_notify` and a `/ready` probe that checks the daemon answers. [Docs](https://getsockguard.com/docs/observability) |
-| **Upstream Request Timeout** | `upstream.request_timeout` (default `60s`) aborts hung requests, with a `504` if no response headers were sent yet. Streaming endpoints are exempt. [Docs](https://getsockguard.com/docs/configuration) |
+| **Upstream Request Timeout** | `upstream.request_timeout` (default `60s`) bounds each request so a hung daemon returns an error, not a hang. Streaming endpoints are exempt. [Docs](https://getsockguard.com/docs/configuration) |
 | **Prometheus Metrics** | Opt-in `/metrics` endpoint with request, deny, latency, throttle, reload and watchdog series. [Docs](https://getsockguard.com/docs/observability) |
 | **Trace/Log Correlation** | Logs the trace ID, parent ID and sampled flag from W3C `traceparent`, with optional OTLP/HTTP span export. [Docs](https://getsockguard.com/docs/observability) |
 | **Battle-Tested** | 96%+ statement coverage, race-detector clean, monthly mutation testing and 129 fuzz targets. [Docs](https://getsockguard.com/docs/security#test-evidence) |

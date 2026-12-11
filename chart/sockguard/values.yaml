@@ -14,6 +14,13 @@ image:
 # Path the liveness/readiness probes hit. Must match config.health.path below.
 healthPath: /health
 
+# Probe style. "http" sends plaintext HTTP GETs to healthPath. Set "tcp" when
+# the listener requires TLS or mutual TLS (listen.tls in config), because the
+# kubelet cannot present a client certificate and a plaintext GET never passes.
+# "tcp" only checks that the proxy port accepts connections.
+probes:
+  mode: http
+
 # Sockguard configuration — passed verbatim as sockguard.yaml via ConfigMap.
 # The upstream socket must be /var/run/docker.sock because the DaemonSet
 # mounts the host socket at that path.
@@ -79,7 +86,9 @@ service:
   port: 2375
   # The default candidate YAML listens on plaintext TCP :2375 inside the pod
   # with both explicit acknowledgments. This is for trusted cluster-internal
-  # traffic only. Configure listen.tls in config above for untrusted networks.
+  # traffic only. The chart does not mount TLS certificate files yet, so
+  # listen.tls needs files you provide another way, and probes.mode must be tcp
+  # because the kubelet cannot pass a TLS or mTLS listener with an HTTP probe.
 
 # Extra environment variables for unsigned deployments. Signed-policy mode
 # intentionally discards SOCKGUARD_* overlays, so every setting that affects a
