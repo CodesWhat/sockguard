@@ -59,8 +59,13 @@ func TestMutationSurvivors1211ReadAdminBodyDeadline(t *testing.T) {
 			if len(w.deadlines) != tt.wantDeadlines {
 				t.Fatalf("SetReadDeadline calls = %d, want %d", len(w.deadlines), tt.wantDeadlines)
 			}
-			if tt.wantDeadlines == 2 && (w.deadlines[0].IsZero() || !w.deadlines[1].IsZero()) {
-				t.Fatalf("deadlines = %v, want a set then a cleared deadline", w.deadlines)
+			if tt.wantDeadlines == 2 {
+				if w.deadlines[0].IsZero() || !w.deadlines[1].IsZero() {
+					t.Fatalf("deadlines = %v, want a set then a cleared deadline", w.deadlines)
+				}
+				if until := time.Until(w.deadlines[0]); until <= tt.timeout/2 || until > tt.timeout+time.Second {
+					t.Fatalf("deadline is %v from now, want about %v", until, tt.timeout)
+				}
 			}
 		})
 	}
@@ -107,6 +112,7 @@ func TestMutationSurvivors1211ApprovalsRecordsApprovalIDOnMeta(t *testing.T) {
 	}{
 		{"valid id is stamped", "/admin/approvals/" + e.ID, e.ID},
 		{"list has no id", "/admin/approvals", ""},
+		{"invalid id is not stamped", "/admin/approvals/zz", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -129,6 +135,12 @@ func TestMutationSurvivors1211ValidApprovalID(t *testing.T) {
 	}{
 		{"empty", "", false},
 		{"one hex char", "a", true},
+		{"letter then digit", "a0", true},
+		{"digits only", "0123456789", true},
+		{"all hex letters", "abcdef", true},
+		{"just past f", "g", false},
+		{"just below zero", "/", false},
+		{"just past nine", ":", false},
 		{"64 hex chars", strings.Repeat("a", 64), true},
 		{"65 hex chars", strings.Repeat("a", 65), false},
 		{"non hex", "zz", false},
@@ -167,6 +179,15 @@ func TestMutationSurvivors1211FirstViewResetsOnlyWhenFull(t *testing.T) {
 	if h.firstView("id2", "who") {
 		t.Fatal("repeat view must not be reported as new")
 	}
+	for len(h.viewed) < maxViewedKeys {
+		h.viewed["pad|"+time.Duration(len(h.viewed)).String()] = struct{}{}
+	}
+	if h.firstView("id2", "who") {
+		t.Fatal("repeat view with the cache full must not be reported as new")
+	}
+	if len(h.viewed) != maxViewedKeys {
+		t.Fatalf("repeat view with the cache full must not reset the set: len = %d, want %d", len(h.viewed), maxViewedKeys)
+	}
 }
 
 func TestMutationSurvivors1211CheckNoteLengthBoundary(t *testing.T) {
@@ -177,6 +198,8 @@ func TestMutationSurvivors1211CheckNoteLengthBoundary(t *testing.T) {
 	}{
 		{"exactly the cap", strings.Repeat("n", approvals.MaxNoteBytes), false},
 		{"one over the cap", strings.Repeat("n", approvals.MaxNoteBytes+1), true},
+		{"multibyte note under the byte cap", strings.Repeat("é", approvals.MaxNoteBytes/2), false},
+		{"multibyte note over the byte cap but under it in runes", strings.Repeat("é", approvals.MaxNoteBytes/2+1), true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -205,6 +228,7 @@ func TestMutationSurvivors1211ApproverFrom(t *testing.T) {
 	}{
 		{"zero pid is omitted", 0, "unix:uid=7,gid=8", false},
 		{"positive pid is recorded", 1, "unix:uid=7,gid=8,pid=1", true},
+		{"larger pid is recorded", 4242, "unix:uid=7,gid=8,pid=4242", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -216,6 +240,9 @@ func TestMutationSurvivors1211ApproverFrom(t *testing.T) {
 			}
 			if (who.PID != nil) != tt.wantPID {
 				t.Fatalf("PID = %v, wantPID %v", who.PID, tt.wantPID)
+			}
+			if tt.wantPID && *who.PID != tt.pid {
+				t.Fatalf("PID = %d, want %d", *who.PID, tt.pid)
 			}
 		})
 	}
@@ -231,12 +258,25 @@ func policyDiffFixture(t *testing.T, opts PolicyDiffOptions) http.Handler {
 }
 
 func TestMutationSurvivors1211PolicyDiffDefaultsMaxRequestBytes(t *testing.T) {
-	handler := policyDiffFixture(t, PolicyDiffOptions{})
-	r := httptest.NewRequest(http.MethodPost, "/admin/policy/diff", strings.NewReader("ok"))
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, r)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 with the default body cap", rec.Code)
+	const defaultMax = 524288
+	tests := []struct {
+		name string
+		size int
+		want int
+	}{
+		{"body at the default cap is accepted", defaultMax, http.StatusOK},
+		{"body one byte over the default cap is rejected", defaultMax + 1, http.StatusRequestEntityTooLarge},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := policyDiffFixture(t, PolicyDiffOptions{})
+			r := httptest.NewRequest(http.MethodPost, "/admin/policy/diff", strings.NewReader(strings.Repeat("x", tt.size)))
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, r)
+			if rec.Code != tt.want {
+				t.Fatalf("status = %d, want %d", rec.Code, tt.want)
+			}
+		})
 	}
 }
 

@@ -132,6 +132,28 @@ func TestMutationSurvivors1211SwarmProbeCountsInEvidence(t *testing.T) {
 	}
 }
 
+func TestMutationSurvivors1211SwarmProbeAllowedCount(t *testing.T) {
+	cfg, data := loadPreset(t)
+	cfg.Rules = []config.RuleConfig{
+		{Match: config.MatchConfig{Method: "GET", Path: "/secrets"}, Action: "allow"},
+		{Match: config.MatchConfig{Method: "*", Path: "/**"}, Action: "deny"},
+	}
+	c := control(t, Generate(cfg, data), "7.x")
+	if c.Status != StatusNotConfigured {
+		t.Fatalf("7.x = %s, want %s", c.Status, StatusNotConfigured)
+	}
+	got := map[string]string{}
+	for _, e := range c.Evidence {
+		got[e.Expected] = e.Observed
+	}
+	if o := got["0 of 4 GET/POST probes allowed for /secrets/**"]; o != "1 of 4 probes allowed" {
+		t.Errorf("secrets observed %q, want %q", o, "1 of 4 probes allowed")
+	}
+	if o := got["0 of 4 GET/POST probes allowed for /swarm/**"]; o != "0 of 4 probes allowed" {
+		t.Errorf("swarm observed %q, want %q", o, "0 of 4 probes allowed")
+	}
+}
+
 func TestMutationSurvivors1211SummaryCountsPartial(t *testing.T) {
 	cfg, data := loadPreset(t)
 	body := cfg.RequestBody
