@@ -264,7 +264,7 @@ func longLivedClassification(w http.ResponseWriter, r *http.Request, podmanUpstr
 			// /libpod/kube/play alias pull images inline before they reply.
 			return true
 		case nativeLibpod && strings.HasPrefix(path, "/manifests/") &&
-			(strings.HasSuffix(path, "/push") || strings.Contains(path, "/registry/")):
+			(isLegacyManifestPushPath(path) || strings.Contains(path, "/registry/")):
 			// Podman manifest list pushes (legacy /push form and the v4+
 			// /registry/{destination} form) stream a registry transfer like
 			// image push. Manifest create and the other writes stay bounded.
@@ -464,4 +464,20 @@ func requestNormalizedPath(w http.ResponseWriter, r *http.Request) string {
 		return meta.NormPath
 	}
 	return filter.NormalizePath(r.URL.Path)
+}
+
+// isLegacyManifestPushPath reports whether path, with the /libpod prefix
+// already cut, is Podman's legacy manifest push route,
+// /manifests/{name}/push. Podman registers {name} there as a single segment
+// (gorilla/mux's default pattern, unlike the {name:.*} of its v4 routes), so
+// only that exact three-segment shape counts. A suffix match would also catch
+// a v4 manifest create for a repository whose name ends in "push", such as
+// POST /libpod/manifests/example.com/foo/push.
+func isLegacyManifestPushPath(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/manifests/")
+	if !ok {
+		return false
+	}
+	name, last, ok := strings.Cut(rest, "/")
+	return ok && name != "" && last == "push"
 }
