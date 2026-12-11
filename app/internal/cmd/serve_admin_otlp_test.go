@@ -220,8 +220,11 @@ func TestAdminSpansBackpressureNeverBlocksRequests(t *testing.T) {
 			worst = d
 		}
 	}
-	if worst > 50*time.Millisecond {
-		t.Errorf("slowest admin request took %v, want < 50ms", worst)
+	// A request that waited on the stalled collector would hang until the
+	// collector is released, so a generous bound separates "never blocks" from
+	// "blocks" without flaking on a loaded CI runner.
+	if worst > 2*time.Second {
+		t.Errorf("slowest admin request took %v, want < 2s", worst)
 	}
 	if f.exporter.Stats().DroppedQueueFull == 0 {
 		t.Error("DroppedQueueFull = 0, want > 0 with a stalled collector")
