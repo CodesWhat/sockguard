@@ -46,7 +46,7 @@ CodesWhat develops and maintains Sockguard at [getsockguard.com](https://www.get
 This is a separate project from [Buildkite's Sockguard](https://github.com/buildkite/sockguard), which was archived in 2021.
 
 > [!NOTE]
-> **v3.5.0 is the latest stable release.** It adds opt-in create-body gates (`unknown_fields`, `require_memory_swap_limit`, storage and volume driver checks) and a `reason_code` field on denial responses under `response.deny_verbosity: verbose`. Review the [migration guide](https://getsockguard.com/docs/migration) before upgrading and see [CHANGELOG.md](CHANGELOG.md) for the release notes.
+> **v3.5.1 is the latest stable release.** It adds a JSON Schema for the config file, `allowed_unknown_fields`, and opt-in `require_internal_networks` for sandboxing AI coding agents, and it builds with Go 1.27.5 for two Go advisories. Review the [migration guide](https://getsockguard.com/docs/migration) before upgrading and see [CHANGELOG.md](CHANGELOG.md) for the release notes.
 
 <h2 align="center">Contents</h2>
 
@@ -443,7 +443,7 @@ The container image is the supported install path; see the [getting-started guid
 Kubernetes users get a Helm chart as a signed OCI artifact for stable releases from the current line, starting with v3.0.0:
 
 ```bash
-helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.0
+helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.1
 ```
 
 See [Helm in the getting-started guide](https://getsockguard.com/docs/getting-started#helm) and [chart verification](https://getsockguard.com/docs/verification#verifying-the-helm-chart).
@@ -598,6 +598,7 @@ Added in 2.2.11: native Podman container and pod creates refuse caller-selected 
 | **v3.3.0** ✅ | Bind propagation policy | Opt-in `allowed_bind_propagation` on container, libpod and service create (and per client profile) checks each bind's mount propagation, including Podman pod create. Rule reachability now flags every quadlet unit file read. |
 | **v3.4.0** ✅ | Approve and remember, signed approvals webhook | `sockguard approvals approve --remember` approves the one request and returns a rule suggestion, and the new `approvals.webhook` block makes one best-effort, signed, notify-only post for each new approval ask, with no retry and no queue when 4 posts are already in flight. |
 | **v3.5.0** ✅ | Create-body gates and denial reason codes | Opt-in `unknown_fields` (`allow`, `warn`, `deny`) on Docker and libpod container create for body keys no gate reads, `require_memory_swap_limit`, `deny_negative_oom_score_adj`, `allow_storage_opts` and `allowed_volume_drivers`, and a `reason_code` field on most denial responses that follows `response.deny_verbosity`. |
+| **v3.5.1** ✅ | Config schema and internal-network gate | A published JSON Schema for the YAML config file, `allowed_unknown_fields` for the create `unknown_fields` walk, and opt-in `require_internal_networks` on container create, network connect and builds. Builds with Go 1.27.5 and golang.org/x/net 0.64.0. |
 | **v3.1** | Security Hardening | Mutation-test hardening covers admission, ownership, bounded parsing and runtime limits, including OCI archives, drive-letter mounts, denial formatting and engine-specific CPU and profile policies. The [November 6 whole-suite run](https://github.com/CodesWhat/sockguard/actions/runs/42288257125) measured 97.9821% test efficacy across all 43 packages at the source tree merged as `7dbc523f`, exceeding the unchanged 97.8% target; timeouts are counted separately. |
 | **v2.4.0** ✅ | BuildKit Compatibility | Local Dockerfile builds with Buildx v0.33.0 and v0.38.0 are verified against Docker 29.5.2. The built-in compiler is mediated under the existing policy and owner checks; arbitrary daemon frontend images, attestations and filesystem-loaded nested builds remain denied. See the [docs roadmap](https://getsockguard.com/docs/roadmap#shipped-in-v240) |
 | **v2.4.1** ✅ | Exec Target Protection & CA Refresh | Protected container labels block Docker and Podman exec create/start, including in the proxy itself. Exec-create pins the inspected ID; the CA bundle is refreshed and published-image Grype no longer sets up a builder. |

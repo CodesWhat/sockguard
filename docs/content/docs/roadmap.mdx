@@ -3,9 +3,9 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.5 is the current stable feature line, with v3.5.0 the latest release.
-This release adds opt-in create-body gates and a `reason_code` field on
-denial responses under `response.deny_verbosity: verbose`. See the [migration guide](/migration) before upgrading. The
+Sockguard v3.5 is the current stable feature line, with v3.5.1 the latest release.
+This release adds a config JSON Schema and an opt-in internal-network gate
+on top of the v3.5.0 create-body gates and `reason_code` field. See the [migration guide](/migration) before upgrading. The
 v3.4, v3.3, v3.2 and v3.0 lines continue to receive security fixes.
 
 The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
@@ -317,6 +317,15 @@ not a published v3.1 release or a statement-coverage score.
 | Create-body gates | `unknown_fields` on `container_create` and `libpod_container_create` (`allow`, `warn` or `deny`) for body keys no gate reads. Opt-in `require_memory_swap_limit`, `deny_negative_oom_score_adj`, `allow_storage_opts` and `allowed_volume_drivers`. |
 | Denial reason codes | Most denial bodies carry a `reason_code` matching the access and audit logs. The default `response.deny_verbosity: minimal` drops it from every body; `verbose` returns it. |
 | Docs | An AI Coding Agents guide for giving a coding agent or CI job Docker access through sockguard. |
+
+## Shipped in v3.5.1
+
+| Track | What landed |
+| --- | --- |
+| Config schema | A JSON Schema for the YAML config file at `https://getsockguard.com/schema/sockguard.schema.json`, checked against every bundled preset and example. |
+| Unknown fields | `allowed_unknown_fields` on `container_create` and `libpod_container_create` lists dotted paths the `unknown_fields` walk treats as known. |
+| Internal networks | Opt-in `require_internal_networks` on container create, network connect and builds, for sandboxing AI coding agents. |
+| Security | Builds with Go 1.27.5 and golang.org/x/net 0.64.0 for GO-2026-7051 and GO-2026-7052. |
 
 ## Twelve-month direction
 
