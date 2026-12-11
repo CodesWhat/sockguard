@@ -311,6 +311,9 @@ func reuseRequestInspect(
 		if _, bothNamespaces := volumeNamespacesLabelKey(ctx); bothNamespaces && kind == dockerresource.KindVolume {
 			skipMemo = true
 		}
+		if kind == dockerresource.KindVolume && localVolumeOnly(ctx) {
+			skipMemo = true
+		}
 		if labels, found, ok := logging.Meta(ctx).InspectedLabels(string(kind), identifier); ok && !skipMemo {
 			return labels, found, nil
 		}
@@ -988,11 +991,16 @@ func checkEmbeddedOwnershipReferences(
 	strictest := verdictPassThrough
 	for _, ref := range refs {
 		kind, lookupCtx := ref.kind, ctx
-		if kind == kindClusterVolume {
+		switch kind {
+		case kindClusterVolume:
 			// Swarm binds the cluster volume of this name, which the
 			// local-first inspect can hide behind a local volume of the same
 			// name. See volume_namespaces.go.
 			kind, lookupCtx = dockerresource.KindVolume, withVolumeNamespaces(ctx, opts.LabelKey)
+		case dockerresource.KindVolume:
+			// A mount binds the local volume of this name. See
+			// volume_local_store.go.
+			lookupCtx = withLocalVolumeOnly(ctx)
 		}
 		labels, found, err := inspectResource(lookupCtx, kind, ref.identifier)
 		if err != nil {
@@ -2192,6 +2200,9 @@ func (u upstreamInspector) inspectResource(ctx context.Context, kind dockerresou
 		return nil, false, fmt.Errorf("inspect %s %q: %w", kind, identifier, err)
 	}
 	reader := bytes.NewReader(body)
+	if kind == dockerresource.KindVolume && !bothNamespaces && localVolumeOnly(ctx) && isClusterVolumeInspect(body) {
+		return nil, false, nil
+	}
 	if bothNamespaces {
 		return decodeVolumeNamespaces(reader, identifier, volumeLabelKey)
 	}

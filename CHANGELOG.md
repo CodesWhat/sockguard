@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Container creates against a Podman upstream now check the named volumes referenced by the keys of the top-level `Volumes` map. Podman reads a key like `name:/dst` as a named volume mount, and neither the owner check nor `implicit_volumes` looked at that field, so a client could mount a volume another owner holds. Those names now go through the same owner check as `HostConfig.Binds` and `Mounts`, and through implicit volume creation when it is on.
+- The owner check on a container mount now looks at the local volume store only. On a Swarm manager, a volume lookup falls back to a cluster volume when no local volume has the name, so a mount could be authorized against a cluster volume while the container binds a different, local one. A cluster volume now counts as missing for a mount, which is denied as before, or created for the caller when `ownership.implicit_volumes` is `create`.
 
 ### Added
 

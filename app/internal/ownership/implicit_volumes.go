@@ -359,7 +359,7 @@ func planImplicitVolumes(
 		if _, skip := cands.noCreate[name]; skip {
 			continue
 		}
-		_, found, err := inspectResource(ctx, dockerresource.KindVolume, name)
+		_, found, err := inspectResource(withLocalVolumeOnly(ctx), dockerresource.KindVolume, name)
 		if err != nil {
 			return nil, err
 		}
@@ -422,7 +422,7 @@ func (p *implicitVolumePlan) apply(ctx context.Context) (string, error) {
 		labels[p.opts.LabelKey] = p.opts.Owner
 		stored, err := p.opts.createVolume(ctx, p.libpod, p.versionPrefix, v.name, labels)
 		if err != nil {
-			existing, found, inspectErr := p.inspect(ctx, dockerresource.KindVolume, v.name)
+			existing, found, inspectErr := p.inspect(withLocalVolumeOnly(ctx), dockerresource.KindVolume, v.name)
 			if inspectErr != nil || !found {
 				return "", err
 			}
