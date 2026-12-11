@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ownership.implicit_volumes: create` (root and per client profile) lets a container create name a volume that doesn't exist yet while owner isolation is on. Docker creates such a volume on the spot, and the ownership check used to refuse it with a 404, which kept the GitHub Actions runner preset from using ownership at all. With the setting, sockguard creates the volume itself with the owner label before it forwards the container create, for Docker-compatible binds and volume mounts and for libpod container and pod creates. It holds the volume's name lock and reads the owner label back from the create response, so a same-named volume another client got in first is refused with a 403. A mount that asks for a volume driver or driver options is refused rather than created. The default is still `deny`. The `github-actions-runner` preset now sets an owner and `implicit_volumes: create`.
+
 ## [3.5.4-rc.1] - 2026-12-11
 
 ### Fixed
