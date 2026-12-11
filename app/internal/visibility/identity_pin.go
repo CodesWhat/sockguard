@@ -44,6 +44,12 @@ func readPinTarget(normPath string) (pinTarget, bool) {
 	if identifier, ok := libpodContainerReadIdentifier(normPath); ok {
 		return pinTarget{dockerresource.KindContainer, libpodPrefix + "containers/", identifier}, true
 	}
+	if identifier, ok := containerAttachPostIdentifier(normPath); ok {
+		return pinTarget{dockerresource.KindContainer, "/containers/", identifier}, true
+	}
+	if identifier, ok := libpodContainerDataPostIdentifier(normPath); ok && strings.HasSuffix(normPath, "/attach") {
+		return pinTarget{dockerresource.KindContainer, libpodPrefix + "containers/", identifier}, true
+	}
 	if identifier, ok := imageReadIdentifier(normPath); ok {
 		return pinTarget{dockerresource.KindImage, "/images/", identifier}, true
 	}

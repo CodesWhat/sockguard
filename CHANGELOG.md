@@ -55,6 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Refuse a request whose method is a case variant of a standard HTTP method, such as `post`, with a `403` and reason code `non_canonical_method`, in every rollout mode. Rule matching folded the method's case but the body inspectors, ownership stamping and visibility checks compared it exactly, so a lowercase `post /containers/create` could match an allow rule and skip all of them. Docker and Podman reject such a method today, so this closes the gap for any upstream or intermediary that doesn't.
 
+- Hide a container from `POST /containers/{id}/attach` and `POST /libpod/containers/{id}/attach` when a visibility policy hides it. With `logs=1` those calls replayed the same stored output that the already-hidden `GET /containers/{id}/logs` refused, so a hidden container's logs could be read through attach. A hidden or missing container now gets the same 404, and a visible one is attached by its inspected ID.
+
 ### Fixed
 
 - Exempt Podman manifest list pushes, `POST /commit`, `POST /libpod/commit` and `POST /libpod/play/kube` from `upstream.request_timeout` and `upstream.response_header_timeout`. These routes can run for minutes, and under the default 60s and 30s limits a slow push was cut off mid-stream or failed with a 502 that also demoted the endpoint in a failover set. Manifest create and the other manifest writes stay bounded.

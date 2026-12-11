@@ -93,7 +93,15 @@ func libpodContainerReadIdentifier(normPath string) (string, bool) {
 // Podman routes {name} as a single segment, so the identifier is split on the
 // first "/". The write half of the family stays with ownership.
 func libpodContainerDataPostIdentifier(normPath string) (string, bool) {
-	return suffixedIdentifierAny(normPath, libpodPrefix+"containers/", "checkpoint", "mount")
+	return suffixedIdentifierAny(normPath, libpodPrefix+"containers/", "checkpoint", "mount", "attach")
+}
+
+// containerAttachPostIdentifier matches POST /containers/{name}/attach. With
+// logs=1 it returns the container's stored log output, the same data GET
+// /containers/{name}/logs serves, so it takes the same hidden-container 404.
+// The trailing-suffix form keeps a slash-bearing legacy link name whole.
+func containerAttachPostIdentifier(normPath string) (string, bool) {
+	return readSubresourceIdentifier(normPath, "/containers/", "attach")
 }
 
 func isLibpodContainerDataPost(normPath string) bool {
@@ -105,7 +113,7 @@ func isLibpodContainerDataPost(normPath string) bool {
 // middleware runs on the raw request path before it normalizes it, so ordinary
 // POSTs never pay for the classification.
 func isLibpodContainerDataPostSuffix(path string) bool {
-	return strings.HasSuffix(path, "/checkpoint") || strings.HasSuffix(path, "/mount")
+	return strings.HasSuffix(path, "/checkpoint") || strings.HasSuffix(path, "/mount") || strings.HasSuffix(path, "/attach")
 }
 
 // libpodImageReadIdentifier matches every GET libpod image read endpoint that
@@ -217,4 +225,9 @@ func libpodSecretInspectIdentifier(normPath string) (string, bool) {
 // prefix convention (#148 design doc item 5) to the hidden-resource 404.
 func isLibpodVisibilityPath(normPath string) bool {
 	return strings.HasPrefix(normPath, libpodPrefix)
+}
+
+func isContainerAttachPost(normPath string) bool {
+	_, ok := containerAttachPostIdentifier(normPath)
+	return ok
 }

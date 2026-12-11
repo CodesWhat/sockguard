@@ -68,3 +68,58 @@ func TestMiddlewareHidesLibpodContainerDataPosts(t *testing.T) {
 		})
 	}
 }
+
+// POST /containers/{id}/attach and POST /libpod/containers/{id}/attach with
+// logs=1 return a container's stored log output, so a hidden container must
+// 404 on them like it does on GET logs and GET attach/ws.
+func TestMiddlewareHidesContainerAttachPosts(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		target      string
+		labels      map[string]string
+		wantInspect string
+		wantVisible bool
+	}{
+		{"compat attach hidden", "/containers/abc123/attach?logs=1&stdout=1&stderr=1&stream=0", map[string]string{"visible": "false"}, "abc123", false},
+		{"compat attach versioned hidden", "/v1.45/containers/abc123/attach?logs=1&stdout=1", map[string]string{"visible": "false"}, "abc123", false},
+		{"compat attach visible", "/containers/abc123/attach?stream=1", map[string]string{"visible": "true"}, "abc123", true},
+		{"libpod attach hidden", "/v5.0.0/libpod/containers/abc123/attach?logs=true&stdout=true", map[string]string{"visible": "false"}, "abc123", false},
+		{"libpod attach visible", "/libpod/containers/abc123/attach?stream=true", map[string]string{"visible": "true"}, "abc123", true},
+		{"attach with no query hidden", "/containers/abc123/attach", map[string]string{"visible": "false"}, "abc123", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var inspected string
+			nextCalled := false
+			handler := middlewareWithDeps(slog.New(slog.NewTextHandler(io.Discard, nil)), Options{
+				VisibleResourceLabels: []string{"visible=true"},
+			}, visibilityDeps{
+				inspectResource: func(_ context.Context, kind dockerresource.Kind, identifier string) (map[string]string, bool, error) {
+					if kind != dockerresource.KindContainer {
+						t.Errorf("inspect kind = %q, want %q", kind, dockerresource.KindContainer)
+					}
+					inspected = identifier
+					return tc.labels, true, nil
+				},
+			})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				nextCalled = true
+				w.WriteHeader(http.StatusOK)
+			}))
+
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tc.target, nil))
+
+			if inspected != tc.wantInspect {
+				t.Fatalf("inspected %q, want %q", inspected, tc.wantInspect)
+			}
+			if nextCalled != tc.wantVisible {
+				t.Fatalf("next called = %v, want %v (status %d)", nextCalled, tc.wantVisible, rec.Code)
+			}
+			if !tc.wantVisible && rec.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
+			}
+		})
+	}
+}
