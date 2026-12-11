@@ -85,6 +85,11 @@ func (n *Notifier) send(state string) error {
 //     range check to a positive pid_t. An empty value fails to parse, so it
 //     disables the watchdog instead of skipping the PID check.
 //
+// Sockguard follows systemd and pings at half the period. Very small periods,
+// such as WatchdogSec=1us (a 500ns interval, with each ping a socket write),
+// can't be serviced reliably, and periods under a few milliseconds aren't
+// practical.
+//
 // The one place this differs is the result: systemd hands back the full period
 // and leaves the halving to the caller, and a period too long for a
 // time.Duration saturates at the longest one so the interval stays positive.
@@ -128,8 +133,13 @@ func WatchdogInterval(lookup func(string) (string, bool), pid int) (time.Duratio
 //  4. the whole string must be consumed, and a value that overflows uint64 is
 //     rejected.
 //
-// A "-" sign always ends up rejected here. systemd returns ERANGE for any
-// negative non-zero value, and a negated zero is 0, which both callers refuse.
+// A "-" sign is always rejected here, and that is a deliberate deviation. systemd
+// only checks the first byte after the WHITESPACE skip for '-', so input such as
+// "\v-2" (a \v or \f that strtoull skips itself) gets through and strtoull
+// wraps it to UINT64_MAX-1, which systemd accepts. A wrapped negative period or
+// PID is never a real setting, so refusing it is safer than matching. Without
+// that quirk systemd returns ERANGE for any negative non-zero value, and a
+// negated zero is 0, which both callers refuse.
 // glibc 2.38 built for C23 also lets strtoull base 2 skip a second "0b"; that
 // is not modeled, so "0b0b1" is refused.
 func parseSystemdUint64(s string) (uint64, bool) {
