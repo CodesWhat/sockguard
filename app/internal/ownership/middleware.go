@@ -1232,6 +1232,9 @@ func mutateContainerCreateOwnershipBodyWith(r *http.Request, labelKey, owner str
 			return err
 		}
 		labels[labelKey] = owner
+		for _, hostConfig := range filter.FoldedObjects(decoded, "HostConfig") {
+			stampMountVolumeLabels(hostConfig, labelKey, owner)
+		}
 		refs.namespaceContainers = containerCreateNamespaceRefs(decoded)
 		if implicit {
 			refs.implicitVolumes = collectCompatImplicitVolumes(decoded)
@@ -1262,6 +1265,34 @@ func mutateContainerCreateOwnershipBodyWith(r *http.Request, labelKey, owner str
 		return nil
 	})
 	return refs, err
+}
+
+// stampMountVolumeLabels rewrites the owner label in the VolumeOptions.Labels
+// of every mount in parent's Mounts to the caller's own value. The daemon
+// creates a volume a mount names but doesn't find, and an anonymous volume
+// (Type=volume with no Source), with exactly those labels, so a client could
+// otherwise attribute a volume to another owner. Docker label keys are
+// case-sensitive, so only the exact key is an owner label and a case variant
+// is left alone. A mount whose labels don't carry the key is left as sent.
+// Every mount is rewritten whatever its Type: only a volume mount's options
+// are read, but the body keys are matched case-insensitively and a mutation
+// that tracks the daemon's type parsing is one a spelling can slip past.
+func stampMountVolumeLabels(parent map[string]any, labelKey, owner string) {
+	for _, mounts := range filter.FoldedArrays(parent, "Mounts") {
+		for _, value := range mounts {
+			mount, ok := value.(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, options := range filter.FoldedObjects(mount, "VolumeOptions") {
+				for _, labels := range filter.FoldedObjects(options, "Labels") {
+					if _, ok := labels[labelKey]; ok {
+						labels[labelKey] = owner
+					}
+				}
+			}
+		}
+	}
 }
 
 // podmanSwarmNetworkNames are the names isCustomNetworkMode leaves alone
@@ -1690,6 +1721,11 @@ func mutateServiceOwnershipBody(r *http.Request, labelKey, owner string) (*owner
 			return err
 		}
 		containerLabels[labelKey] = owner
+		for _, taskTemplate := range filter.FoldedObjects(decoded, "TaskTemplate") {
+			for _, containerSpec := range filter.FoldedObjects(taskTemplate, "ContainerSpec") {
+				stampMountVolumeLabels(containerSpec, labelKey, owner)
+			}
+		}
 		var overflow bool
 		var templated, group string
 		refs.embeddedResources, overflow, templated, group = collectServiceEmbeddedReferencesWithTemplates(decoded)
