@@ -153,3 +153,44 @@ func TestProbedDockerNeedsEveryEndpointToProbeAsDocker(t *testing.T) {
 		})
 	}
 }
+
+// TestMixedEnginesNeedsEveryEndpointToProbeAsPodman pins when an explicit
+// upstream.flavor: podman is treated as possibly fronting a Docker daemon.
+func TestMixedEnginesNeedsEveryEndpointToProbeAsPodman(t *testing.T) {
+	t.Parallel()
+	type server struct {
+		status int
+		body   string
+	}
+	podman := server{http.StatusOK, flavorTestPodmanVersionBody}
+	docker := server{http.StatusOK, flavorTestDockerVersionBody}
+	for _, test := range []struct {
+		name, configured string
+		servers          []server
+		want             bool
+	}{
+		{"podman override, one podman endpoint", "podman", []server{podman}, false},
+		{"podman override, two podman endpoints", "podman", []server{podman, podman}, false},
+		{"podman override, podman then docker", "podman", []server{podman, docker}, true},
+		{"podman override, docker then podman", "podman", []server{docker, podman}, true},
+		{"podman override, failed probe", "podman", []server{{503, `unavailable`}}, true},
+		{"auto, one podman endpoint", "auto", []server{podman}, false},
+		{"docker, one docker endpoint", "docker", []server{docker}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			addrs := make([]string, len(test.servers))
+			for i, s := range test.servers {
+				addrs[i] = newVersionServer(t, s.status, s.body).addr()
+			}
+			logger, _ := flavorTestLogger()
+			got, err := resolveUpstreamCapabilities(t.Context(), newServeDeps(), flavorTestConfig(test.configured), multiEndpointResolver(t, addrs...), logger)
+			if err != nil {
+				t.Fatalf("error = %v", err)
+			}
+			if got.MixedEngines != test.want {
+				t.Fatalf("MixedEngines = %v, want %v (capabilities %+v)", got.MixedEngines, test.want, got)
+			}
+		})
+	}
+}

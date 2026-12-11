@@ -221,19 +221,19 @@ func TestIsLongLivedUpstreamRequestPodmanTopMixedCaseDuplicateStreamKeys(t *test
 		want           bool
 	}{
 		{
-			name:   "native truthy second case-folded group",
+			name:   "native conflicting second case-folded group",
 			target: "/libpod/containers/abc/top?stream=false&Stream=true",
-			want:   true,
+			want:   false,
 		},
 		{
-			name:   "native truthy first case-folded group",
+			name:   "native conflicting first case-folded group",
 			target: "/libpod/pods/abc/top?stream=true&Stream=false",
-			want:   true,
+			want:   false,
 		},
 		{
-			name:   "native identical-key last true",
+			name:   "native identical-key last true but other group false",
 			target: "/libpod/containers/abc/top?stream=false&stream=true&Stream=false",
-			want:   true,
+			want:   false,
 		},
 		{
 			name:   "native identical-key last false in every group",
@@ -241,10 +241,10 @@ func TestIsLongLivedUpstreamRequestPodmanTopMixedCaseDuplicateStreamKeys(t *test
 			want:   false,
 		},
 		{
-			name:           "Podman-compatible truthy second case-folded group",
+			name:           "Podman-compatible conflicting second case-folded group",
 			podmanUpstream: true,
 			target:         "/containers/abc/top?stream=false&Stream=yes",
-			want:           true,
+			want:           false,
 		},
 		{
 			name:           "Podman-compatible false in every group",

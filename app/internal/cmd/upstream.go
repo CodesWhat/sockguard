@@ -201,6 +201,7 @@ func resolveUpstreamCapabilities(ctx context.Context, deps *serveDeps, cfg *conf
 	cgroupV1 := cgroupV1OptInConfigured(cfg)
 	cgroupV1ProbeFailed := false
 	allProbedDocker := true
+	allProbedPodman := true
 	for i, ep := range endpoints {
 		rt, err := res.EndpointRoundTripper(i)
 		if err != nil {
@@ -209,6 +210,7 @@ func resolveUpstreamCapabilities(ctx context.Context, deps *serveDeps, cfg *conf
 		probeCtx, cancel := context.WithTimeout(ctx, upstreamflavor.DetectTimeout)
 		observed, err := deps.probeUpstream(probeCtx, dockerclient.NewWithRoundTripper(rt))
 		cancel()
+		allProbedPodman = allProbedPodman && err == nil && observed.Flavor == upstreamflavor.Podman
 		if configured == upstreamflavor.Docker && (observed.Flavor == upstreamflavor.Podman || errors.Is(err, upstreamflavor.ErrAmbiguous)) {
 			return upstreamflavor.Capabilities{}, fmt.Errorf("upstream.flavor docker contradicts Podman identity at %s; use auto or podman", ep.String())
 		}
@@ -231,7 +233,7 @@ func resolveUpstreamCapabilities(ctx context.Context, deps *serveDeps, cfg *conf
 	}
 	if configured != upstreamflavor.Auto {
 		logger.Info("upstream flavor resolved", "flavor", string(configured), "probed", true, "endpoints", len(endpoints), "podman_conjunctive_volume_filters", configured == upstreamflavor.Podman && conjunctiveVolumes)
-		return upstreamflavor.Capabilities{Flavor: configured, PodmanConjunctiveVolumeFilters: configured == upstreamflavor.Podman && conjunctiveVolumes, CgroupV1: cgroupV1, CgroupV1ProbeFailed: cgroupV1ProbeFailed, ProbedDocker: configured == upstreamflavor.Docker && allProbedDocker}, nil
+		return upstreamflavor.Capabilities{Flavor: configured, PodmanConjunctiveVolumeFilters: configured == upstreamflavor.Podman && conjunctiveVolumes, CgroupV1: cgroupV1, CgroupV1ProbeFailed: cgroupV1ProbeFailed, ProbedDocker: configured == upstreamflavor.Docker && allProbedDocker, MixedEngines: configured == upstreamflavor.Podman && !allProbedPodman}, nil
 	}
 	for i := 1; i < len(detected); i++ {
 		if detected[i] != detected[0] {
@@ -318,6 +320,7 @@ func resolveUpstreamFlavorForRuntime(ctx context.Context, deps *serveDeps, runti
 			runtime.cgroupV1.kick()
 		}
 		runtime.upstreamProbedDocker = capabilities.ProbedDocker
+		runtime.upstreamMixedEngines = capabilities.MixedEngines
 	}
 	return nil
 }
@@ -385,6 +388,7 @@ func runtimeUpstreamCapabilities(runtime *serveRuntime) upstreamflavor.Capabilit
 		capabilities.PodmanConjunctiveVolumeFilters = runtime.upstreamPodmanConjunctiveVolumeFilters
 		capabilities.CgroupV1 = runtime.cgroupV1.isV1()
 		capabilities.ProbedDocker = runtime.upstreamProbedDocker
+		capabilities.MixedEngines = runtime.upstreamMixedEngines
 	}
 	return capabilities
 }

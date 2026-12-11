@@ -705,7 +705,11 @@ type serveRuntime struct {
 	upstreamFlavor upstreamflavor.Flavor
 	// upstreamProbedDocker is set only when every endpoint's GET /version
 	// positively identified dockerd. See upstreamflavor.Capabilities.
-	upstreamProbedDocker                   bool
+	upstreamProbedDocker bool
+	// upstreamMixedEngines is set when upstream.flavor forces Podman over a set
+	// where some endpoint did not probe as Podman. See
+	// upstreamflavor.Capabilities.
+	upstreamMixedEngines                   bool
 	upstreamPodmanConjunctiveVolumeFilters bool
 	// cgroupV1 holds the live cgroup version probe result, re-probed
 	// periodically and on upstream health changes. Process-scoped like the
@@ -991,10 +995,11 @@ func (h serveResponseHook) ModifyResponse(resp *http.Response) error {
 }
 
 func withUpstreamRequestTimeout(cfg *config.Config, runtime *serveRuntime, next http.Handler) http.Handler {
-	return proxy.WithUpstreamDeadlines(
+	return proxy.WithUpstreamDeadlinesForSet(
 		next,
 		effectiveUpstreamRequestTimeout(cfg),
 		runtimeUpstreamFlavor(runtime) == upstreamflavor.Podman,
+		runtime != nil && runtime.upstreamMixedEngines,
 	)
 }
 

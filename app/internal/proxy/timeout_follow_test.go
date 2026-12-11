@@ -113,3 +113,59 @@ func TestLongLivedCompatFollowParsingByUpstream(t *testing.T) {
 		}
 	}
 }
+
+// TestLongLivedFollowRequiresEveryDecoderToAgree covers requests where the
+// decoders that could serve them disagree or where gorilla/schema's result
+// would depend on map order. Those keep the deadline.
+func TestLongLivedFollowRequiresEveryDecoderToAgree(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		target string
+		podman bool
+		mixed  bool
+		want   bool
+	}{
+		// Differently-cased spellings of one field: every spelling must stream.
+		{"native logs conflicting spellings", "/v5.0.0/libpod/containers/abc/logs?stdout=true&follow=false&Follow=true", true, false, false},
+		{"native logs agreeing spellings", "/v5.0.0/libpod/containers/abc/logs?follow=true&Follow=1", true, false, true},
+		{"native stats conflicting spellings", "/v5.0.0/libpod/containers/abc/stats?stream=false&Stream=true", true, false, false},
+		{"native stats agreeing spellings", "/v5.0.0/libpod/containers/abc/stats?stream=true&STREAM=true", true, false, true},
+		{"native top conflicting spellings", "/v5.0.0/libpod/containers/abc/top?stream=false&Stream=true", true, false, false},
+		{"compat podman stats conflicting spellings", "/containers/abc/stats?stream=false&Stream=true", true, false, false},
+		{"compat podman logs conflicting spellings", "/containers/abc/logs?follow=false&Follow=true", true, false, false},
+		{"compat podman logs agreeing spellings", "/containers/abc/logs?follow=true&Follow=1", true, false, true},
+		{"compat podman top conflicting spellings", "/containers/abc/top?stream=false&Stream=true", true, false, false},
+		// Unversioned /containers/libpod/... selects Podman's native decoder, an
+		// compat route whose raw path selects it keeps both Podman decoders in play.
+		{"unversioned libpod-named stats blank value", "/containers/libpod/stats?Stream=", true, false, false},
+		{"unversioned libpod-named logs f", "/containers/libpod/logs?stdout=true&Follow=f", true, false, false},
+		{"unversioned libpod-named logs true", "/containers/libpod/logs?Follow=true", true, false, true},
+		{"unversioned libpod-named stats default", "/containers/libpod/stats", true, false, true},
+		{"versioned libpod-named stats blank value is compat", "/v1.41/containers/libpod/stats?Stream=", true, false, false},
+		{"unversioned native logs f", "/libpod/containers/abc/logs?follow=f", true, false, false},
+		{"unversioned native logs true", "/libpod/containers/abc/logs?follow=true", true, false, true},
+		{"unversioned native stats blank value", "/libpod/containers/abc/stats?stream=", true, false, true},
+		{"versioned native stats blank value", "/v5.0.0/libpod/containers/abc/stats?stream=", true, false, true},
+		// A set forced to Podman that may include Docker: Docker's first
+		// exact-case value must also read a stream.
+		{"mixed compat logs false then true", "/containers/abc/logs?follow=false&follow=true", true, true, false},
+		{"mixed compat logs true then false", "/containers/abc/logs?follow=true&follow=false", true, true, false},
+		{"mixed compat logs capitalised key", "/containers/abc/logs?Follow=true", true, true, false},
+		{"mixed compat logs true", "/containers/abc/logs?follow=true", true, true, true},
+		{"mixed compat stats default", "/containers/abc/stats", true, true, true},
+		{"mixed compat stats false then true", "/containers/abc/stats?stream=false&stream=true", true, true, false},
+		{"mixed compat top never streams on Docker", "/containers/abc/top?stream=true", true, true, false},
+		{"mixed native logs ignores Docker", "/v5.0.0/libpod/containers/abc/logs?follow=true", true, true, true},
+		{"uniform podman compat logs false then true", "/containers/abc/logs?follow=false&follow=true", true, false, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequest(http.MethodGet, tc.target, nil)
+			if got := longLivedClassificationSet(httptest.NewRecorder(), req, tc.podman, tc.mixed); got != tc.want {
+				t.Fatalf("longLivedClassificationSet(GET %s, podman=%v, mixed=%v) = %v, want %v", tc.target, tc.podman, tc.mixed, got, tc.want)
+			}
+		})
+	}
+}
