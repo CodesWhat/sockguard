@@ -134,23 +134,44 @@ func TestNewCAFileHandling(t *testing.T) {
 }
 
 func TestEnqueueWarnsOnlyWhenSpanIsDropped(t *testing.T) {
-	c := newCollector(t, nil)
+	// A batch size of one sends each span at once, and the collector holds
+	// that request open, so the worker is stuck mid-export and the queue of one
+	// can only fill.
+	release := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	c := newCollector(t, func(http.ResponseWriter, *http.Request, int) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+	})
 	o := testOptions(c.srv.URL)
 	o.FlushInterval = time.Hour
+	o.BatchSize = 1
+	o.QueueSize = 1
 	e := newTestExporter(t, o)
+	// Registered after the exporter's own cleanup, so it runs first and lets
+	// the held request finish before Close waits on the worker.
+	t.Cleanup(func() { close(release) })
 
+	e.Enqueue(mutSpan("sent"))
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker never started the export")
+	}
 	e.Enqueue(mutSpan("kept"))
 	if got := e.lastWarn.Load(); got != 0 {
 		t.Fatalf("accepted span armed the warning limiter (lastWarn=%d)", got)
 	}
-
-	// The worker moves spans into its batch, so keep pushing until the
-	// bounded queue actually overflows.
-	for i := 0; i < 1000 && e.Stats().DroppedQueueFull == 0; i++ {
-		e.Enqueue(mutSpan("fill"))
+	if got := e.Stats().DroppedQueueFull; got != 0 {
+		t.Fatalf("DroppedQueueFull = %d before the queue overflowed", got)
 	}
-	if e.Stats().DroppedQueueFull == 0 {
-		t.Fatal("queue never filled")
+
+	e.Enqueue(mutSpan("dropped"))
+	if got := e.Stats().DroppedQueueFull; got != 1 {
+		t.Fatalf("DroppedQueueFull = %d, want 1", got)
 	}
 	if e.lastWarn.Load() == 0 {
 		t.Error("dropped span did not warn")
@@ -158,11 +179,9 @@ func TestEnqueueWarnsOnlyWhenSpanIsDropped(t *testing.T) {
 }
 
 func TestWarnIsRateLimitedToOnePerInterval(t *testing.T) {
-	c := newCollector(t, nil)
-	e := newTestExporter(t, testOptions(c.srv.URL))
-	// Stop the reporter so warnCh keeps what warn queued.
-	e.cancelRun()
-	time.Sleep(20 * time.Millisecond)
+	// No reporter goroutine runs against this exporter, so warnCh keeps
+	// whatever warn queued.
+	e := &Exporter{warnCh: make(chan logEvent, 1)}
 
 	tests := []struct {
 		name     string
@@ -176,8 +195,12 @@ func TestWarnIsRateLimitedToOnePerInterval(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			for len(e.warnCh) > 0 {
-				<-e.warnCh
+			for drained := false; !drained; {
+				select {
+				case <-e.warnCh:
+				default:
+					drained = true
+				}
 			}
 			e.lastWarn.Store(tt.lastWarn())
 			e.warn("otlp spans dropped", "reason", "queue full")
@@ -212,14 +235,16 @@ func TestBatchFlushesExactlyAtBatchSize(t *testing.T) {
 	e := newTestExporter(t, o)
 
 	e.Enqueue(mutSpan("one"))
-	// One span is below the batch size and the timer is an hour out.
-	time.Sleep(50 * time.Millisecond)
+	// One span is below the batch size and the timer is an hour out. Once the
+	// worker has taken it off the queue it is sitting in the partial batch.
+	waitFor(t, "worker to take the span", func() bool { return len(e.queue) == 0 })
 	if n := c.requests(); n != 0 {
 		t.Fatalf("flushed %d requests with a partial batch", n)
 	}
 	e.Enqueue(mutSpan("two"))
 	waitFor(t, "full batch flush", func() bool { return c.requests() >= 1 })
-	time.Sleep(50 * time.Millisecond)
+	// Close flushes anything left, so a stray extra request would show here.
+	closeExporter(t, e)
 
 	counts := spanCounts(t, c)
 	if len(counts) != 1 || counts[0] != 2 {
@@ -311,7 +336,9 @@ func TestParseRetryAfterValues(t *testing.T) {
 		{"above cap", "6", maxRetryDelay, maxRetryDelay},
 		{"huge", "9223372036854775807", maxRetryDelay, maxRetryDelay},
 		{"garbage", "soon", 0, 0},
-		{"http date near future", future(3 * time.Second), time.Second, 3 * time.Second},
+		// The header has whole-second resolution and the cap is 5s, so 4s
+		// leaves seconds of margin on both sides for a slow test run.
+		{"http date near future", future(4 * time.Second), time.Second, 4 * time.Second},
 		{"http date far future", future(time.Hour), maxRetryDelay, maxRetryDelay},
 		{"http date past", time.Now().Add(-time.Hour).UTC().Format(http.TimeFormat), 0, 0},
 	}
