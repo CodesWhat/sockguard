@@ -1265,7 +1265,9 @@ func TestServiceInspectDeniesAPIVersionsThatDropHardeningFields(t *testing.T) {
 		{"major 2 allowed", both, "/v2.0/services/create", false, ""},
 		{"major 1 only denied", both, "/v1/services/create", true, "CapabilityDrop"},
 		{"unparseable version denied", both, "/v1.4x/services/create", true, "could not be read"},
-		{"three part version denied", both, "/v1.44.1/services/create", true, "could not be read"},
+		{"three part version read as major.minor allowed", both, "/v1.44.0/services/create", false, ""},
+		{"three part old version denied by its major.minor", both, "/v1.43.0/services/create", true, "NoNewPrivileges"},
+		{"three part non-numeric patch denied", both, "/v1.44.x/services/create", true, "could not be read"},
 		{"old version allowed with no rails", ServiceOptions{AllowOfficial: true}, "/v1.24/services/create", false, ""},
 	}
 	for _, tt := range tests {

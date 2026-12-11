@@ -481,7 +481,11 @@ func TestVersionPrefixMajorMinor(t *testing.T) {
 		{"/v1/services/create", 1, 0, true, true},
 		{"/services/create", 0, 0, false, true},
 		{"/v1.4x/services/create", 0, 0, true, false},
-		{"/v1.44.1/services/create", 0, 0, true, false},
+		{"/v1.44.0/services/create", 1, 44, true, true},
+		{"/v1.44.1/services/create", 1, 44, true, true},
+		{"/v1.44.x/services/create", 0, 0, true, false},
+		{"/v1.44./services/create", 0, 0, true, false},
+		{"/v1.44.1.2/services/create", 0, 0, true, false},
 		{"/v1../services/create", 0, 0, true, false},
 	}
 	for _, tt := range tests {
