@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -86,6 +87,8 @@ type holdHarnessConfig struct {
 	// rules replaces the default rule set, and observer sees registry events.
 	rules    []*CompiledRule
 	observer func(approvals.Event)
+	// logger replaces the discarding logger the middleware gets.
+	logger *slog.Logger
 }
 
 func newHoldHarness(t *testing.T, cfg holdHarnessConfig) *holdHarness {
@@ -201,7 +204,11 @@ func newHoldHarness(t *testing.T, cfg holdHarnessConfig) *holdHarness {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"Id":"abc"}`))
 	})
-	h.handler = MiddlewareWithOptions(rules, testLogger(), opts)(next)
+	logger := cfg.logger
+	if logger == nil {
+		logger = testLogger()
+	}
+	h.handler = MiddlewareWithOptions(rules, logger, opts)(next)
 	return h
 }
 
