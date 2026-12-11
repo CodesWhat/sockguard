@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The `github-actions-runner` preset and its compose example now set `ownership.owner`. Before, a workflow step could exec as root into, attach to, kill or remove any container on the daemon, and mount any named volume, because the preset allowed those calls without an owner check. The runner is now limited to containers, networks and volumes it created. Existing cache volumes or networks need the `com.sockguard.owner` label set to `github-actions-runner`, and separate runner proxies sharing one daemon need distinct owner values.
 
+||||||| parent of f1dc6862 (fix(clientacl): refuse netns-joining creates from label-restricted callers)
+### Security
+
+- Refuse a container or pod create that joins another network namespace (`HostConfig.NetworkMode` of `container:<id>` or `ns:<path>`, or a libpod `netns` of mode `container` or `path`) from a caller under container-label ACLs unless its grants cover every method and path. Such a child shares the target's addresses, so its requests resolved to the target container and picked up that container's labels, profile and CIDR admission instead of the caller's. The refusal is a `403` with `client_label_acl_delegation_denied`.
+
 ## [3.5.1-rc.3] - 2026-12-10
 
 ### Security

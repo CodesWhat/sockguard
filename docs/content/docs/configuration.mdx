@@ -791,6 +791,8 @@ an unresolved lookup.
 
 In enforce mode, Sockguard sets the managed label `label_prefix + delegated` with the resolved creator container ID and the child's grants at create time. A child with no ACL labels, including one created by a Compose project, inherits the creator's grants. The recorded grants bound the child's label ACL even if the image tag changes during creation. A child with stored grants outside that bound returns `502`. Existing workloads and new workloads from callers without label ACLs keep their existing behavior. In warn and audit modes Sockguard leaves the create body intact and records a would-deny when delegation fails.
 
+A caller whose label ACL covers every method and path can also create a container or pod that joins another network namespace (`HostConfig.NetworkMode` of `container:<id>` or `ns:<path>`, or a libpod `netns` of mode `container` or `path`). Other callers under label ACLs receive `403` with `client_label_acl_delegation_denied`, because the child would share the target's source address and be identified as that container.
+
 A caller whose label ACL covers every method and path can use Swarm service create and update, libpod kube play, and libpod checkpoint restore. Other callers under label ACLs receive `403` on those operations because Sockguard cannot establish the created workload's grants from the request.
 
 Label grants narrow the selected profile. Sockguard returns `502` if multiple containers claim the source address with different labels. Use mTLS or Unix peer profiles when workloads need separate authenticated identities.
