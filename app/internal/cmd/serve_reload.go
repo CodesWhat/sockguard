@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -214,6 +215,19 @@ func (c *reloadCoordinator) reload() {
 		newCfg, err = c.deps.loadConfigBytes(verifiedBytes)
 	} else {
 		newCfg, warnBytes, err = loadConfigAndData(c.deps, c.cfgFile)
+		// The loader treats a missing file as "use defaults", which is right
+		// for an optional startup file but would silently swap in the default
+		// policy here when a non-atomic replace has the file briefly absent.
+		// Nil bytes with a nil error means the loader saw no file.
+		if err == nil && warnBytes == nil {
+			if c.deps.loadConfigData != nil {
+				// The byte loader returns bytes for every file it reads, so
+				// nil means it saw none and the candidate is the defaults.
+				err = fmt.Errorf("reload requires a configuration file: %s", c.cfgFile)
+			} else if _, statErr := os.Stat(c.cfgFile); statErr != nil {
+				err = statErr
+			}
+		}
 	}
 	if err != nil {
 		c.logger.Warn("config reload rejected: load failed",

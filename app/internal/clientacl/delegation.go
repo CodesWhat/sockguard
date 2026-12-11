@@ -21,6 +21,7 @@ const (
 	delegationUninspectableMsg = "client label policy denied request: workload ACL labels could not be inspected"
 	delegationKubeDeniedMsg    = "client label policy denied request: kube YAML workload ACL labels cannot be inspected and the caller's grants are not unrestricted"
 	delegationRestoreDeniedMsg = "client label policy denied request: checkpoint workload ACL labels cannot be inspected and the caller's grants are not unrestricted"
+	delegationNetNSDeniedMsg   = "client label policy denied request: workload would join another network namespace and the caller's grants are not unrestricted"
 	delegationServiceDeniedMsg = "client label policy denied request: Swarm service task image ACL labels cannot be inspected and the caller's grants are not unrestricted"
 )
 
@@ -62,6 +63,9 @@ func delegationDenial(w http.ResponseWriter, r *http.Request, client resolvedCli
 			return delegationRestoreDeniedMsg, nil
 		}
 		return delegationKubeDeniedMsg, nil
+	}
+	if spec.JoinsNetNS && !caller.unrestricted() {
+		return delegationNetNSDeniedMsg, nil
 	}
 	if spec.Service && !caller.unrestricted() {
 		return delegationServiceDeniedMsg, nil

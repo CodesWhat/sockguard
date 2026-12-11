@@ -55,6 +55,7 @@ func TestServeChainStreamedBuildSurvivesEarlyDaemonResponse(t *testing.T) {
 		cfg.Log.AccessLog = true
 		cfg.Metrics.Enabled = true
 		cfg.RequestBody.Build.AllowRunInstructions = true
+		cfg.RequestBody.Build.AllowRemoteContext = true
 		cfg.Rules = []config.RuleConfig{
 			{Match: config.MatchConfig{Method: http.MethodPost, Path: "/build"}, Action: "allow"},
 			{Match: config.MatchConfig{Method: "*", Path: "/**"}, Action: "deny"},

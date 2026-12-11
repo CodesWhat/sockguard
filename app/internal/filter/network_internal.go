@@ -244,3 +244,48 @@ func (g *resourceLimitGuard) requireInternalRef(w http.ResponseWriter, r *http.R
 	}
 	return true
 }
+
+// guardBuildNetworkMode holds POST /build's networkmode to the create-side
+// network gates of the same profile. A classic build copies networkmode into
+// the HostConfig of each RUN container, so a mode a container create would be
+// refused (another container's namespace, a network outside allowed_networks)
+// has to be refused here too. It returns false when a response was written.
+func (g *resourceLimitGuard) guardBuildNetworkMode(w http.ResponseWriter, r *http.Request, policy PolicyConfig) bool {
+	cc := policy.ContainerCreate
+	allowed := cc.NetworkExposure.AllowedNetworks
+	if !cc.RestrictNamespaceSharing && len(allowed) == 0 {
+		return true
+	}
+	mode, _, ok := queryparam.Scalar(logging.RequestQuery(r), "networkmode")
+	if !ok {
+		return !g.exposureDeny(w, r, http.StatusForbidden, reasonCodeRequestBodyPolicyDenied,
+			ambiguousQueryReason("build", "networkmode"), policy.DenyResponseVerbosity)
+	}
+	if cc.RestrictNamespaceSharing {
+		if reason := buildNamespaceSharingReason(mode, cc.AllowedNamespaceSharingContainers); reason != "" {
+			return !g.exposureDeny(w, r, http.StatusForbidden, reasonCodeRequestBodyPolicyDenied, reason, policy.DenyResponseVerbosity)
+		}
+	}
+	var refs networkRefs
+	dockerNetworkModeRefs(mode, &refs)
+	return g.enforceNetworkRefs(w, r, "build", refs, allowed, policy.Build.AllowHostNetwork, policy.DenyResponseVerbosity)
+}
+
+// buildNamespaceSharingReason is restrict_namespace_sharing applied to a
+// build's networkmode, with the same allowlist a container create uses.
+func buildNamespaceSharingReason(mode string, allowedContainers []string) string {
+	if isNamespacePathMode(mode) {
+		return "build denied: network namespace joined by path is not allowed while namespace sharing is restricted"
+	}
+	ref, ok := ContainerNamespaceRef(mode)
+	if !ok {
+		return ""
+	}
+	if len(allowedContainers) == 0 {
+		return "build denied: network namespace sharing with another container is not allowed"
+	}
+	if !slices.Contains(normalizeStringList(allowedContainers), ref) {
+		return fmt.Sprintf("build denied: namespace-sharing target %q is not in the allowed list", echoRefusedKey(ref))
+	}
+	return ""
+}

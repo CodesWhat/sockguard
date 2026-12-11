@@ -258,6 +258,17 @@ func longLivedClassification(w http.ResponseWriter, r *http.Request, podmanUpstr
 			return true
 		case strings.HasPrefix(path, "/images/") && strings.HasSuffix(path, "/push"):
 			return true
+		case path == "/commit" || path == "/play/kube" || (nativeLibpod && path == "/kube/play"):
+			// POST /commit (Docker and libpod) snapshots a container and sends
+			// no headers until it finishes; POST /libpod/play/kube and its
+			// /libpod/kube/play alias pull images inline before they reply.
+			return true
+		case nativeLibpod && strings.HasPrefix(path, "/manifests/") &&
+			((isLegacyManifestPushPath(path) && legacyManifestAPIVersion(r)) || strings.Contains(path, "/registry/")):
+			// Podman manifest list pushes (legacy /push form and the v4+
+			// /registry/{destination} form) stream a registry transfer like
+			// image push. Manifest create and the other writes stay bounded.
+			return true
 		case path == "/plugins/pull":
 			// Plugin pull streams registry download progress like image create.
 			return true
@@ -453,4 +464,33 @@ func requestNormalizedPath(w http.ResponseWriter, r *http.Request) string {
 		return meta.NormPath
 	}
 	return filter.NormalizePath(r.URL.Path)
+}
+
+// legacyManifestAPIVersion reports whether the request's API version prefix
+// can reach Podman's legacy /manifests/{name}/push route, which is registered
+// only for versions 0 through 3. From v4 on the same shape is a manifest
+// create for a name ending in "push". An unversioned request keeps the legacy
+// reading; a version that can't be parsed doesn't get it.
+func legacyManifestAPIVersion(r *http.Request) bool {
+	major, _, present, ok := apipath.VersionPrefixMajorMinor(r.URL.Path)
+	if !present {
+		return true
+	}
+	return ok && major < 4
+}
+
+// isLegacyManifestPushPath reports whether path, with the /libpod prefix
+// already cut, is Podman's legacy manifest push route,
+// /manifests/{name}/push. Podman registers {name} there as a single segment
+// (gorilla/mux's default pattern, unlike the {name:.*} of its v4 routes), so
+// only that exact three-segment shape counts. A suffix match would also catch
+// a v4 manifest create for a repository whose name ends in "push", such as
+// POST /libpod/manifests/example.com/foo/push.
+func isLegacyManifestPushPath(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/manifests/")
+	if !ok {
+		return false
+	}
+	name, last, ok := strings.Cut(rest, "/")
+	return ok && name != "" && last == "push"
 }

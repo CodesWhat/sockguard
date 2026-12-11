@@ -281,6 +281,98 @@ func TestEvaluateSolveRequest(t *testing.T) {
 			wantDenied: false,
 		},
 		{
+			name: "scheme-less git context context, defaults",
+			payload: mustMarshal(t, &control.SolveRequest{
+				Ref:           "r",
+				Frontend:      "dockerfile.v0",
+				FrontendAttrs: map[string]string{"context": "evil.example/x/repo.git"},
+			}),
+			policy:     SolvePolicy{Allow: true},
+			wantDenied: true,
+			wantReason: "buildkit_policy_denied",
+			wantCode:   grpcCodePermissionDenied,
+		},
+		{
+			name: "scheme-less git context context, AllowRemoteContext: true",
+			payload: mustMarshal(t, &control.SolveRequest{
+				Ref:           "r",
+				Frontend:      "dockerfile.v0",
+				FrontendAttrs: map[string]string{"context": "evil.example/x/repo.git"},
+			}),
+			policy:     SolvePolicy{Allow: true, AllowRemoteContext: true},
+			wantDenied: true,
+			wantReason: "buildkit_policy_denied",
+			wantCode:   grpcCodePermissionDenied,
+		},
+		{
+			name: "scheme-less git context context, AllowRunInstructions: true",
+			payload: mustMarshal(t, &control.SolveRequest{
+				Ref:           "r",
+				Frontend:      "dockerfile.v0",
+				FrontendAttrs: map[string]string{"context": "evil.example/x/repo.git"},
+			}),
+			policy:     SolvePolicy{Allow: true, AllowRunInstructions: true},
+			wantDenied: true,
+			wantReason: "buildkit_policy_denied",
+			wantCode:   grpcCodePermissionDenied,
+		},
+		{
+			name: "scheme-less git context context, AllowRemoteContext: true, AllowRunInstructions: true",
+			payload: mustMarshal(t, &control.SolveRequest{
+				Ref:           "r",
+				Frontend:      "dockerfile.v0",
+				FrontendAttrs: map[string]string{"context": "evil.example/x/repo.git"},
+			}),
+			policy:     SolvePolicy{Allow: true, AllowRemoteContext: true, AllowRunInstructions: true},
+			wantDenied: false,
+		},
+		{
+			name: "scheme-less git context context:foo, defaults",
+			payload: mustMarshal(t, &control.SolveRequest{
+				Ref:           "r",
+				Frontend:      "dockerfile.v0",
+				FrontendAttrs: map[string]string{"context:foo": "evil.example/x/repo.git"},
+			}),
+			policy:     SolvePolicy{Allow: true},
+			wantDenied: true,
+			wantReason: "buildkit_policy_denied",
+			wantCode:   grpcCodePermissionDenied,
+		},
+		{
+			name: "scheme-less git context context:foo, AllowRemoteContext: true",
+			payload: mustMarshal(t, &control.SolveRequest{
+				Ref:           "r",
+				Frontend:      "dockerfile.v0",
+				FrontendAttrs: map[string]string{"context:foo": "evil.example/x/repo.git"},
+			}),
+			policy:     SolvePolicy{Allow: true, AllowRemoteContext: true},
+			wantDenied: true,
+			wantReason: "buildkit_policy_denied",
+			wantCode:   grpcCodePermissionDenied,
+		},
+		{
+			name: "scheme-less git context context:foo, AllowRunInstructions: true",
+			payload: mustMarshal(t, &control.SolveRequest{
+				Ref:           "r",
+				Frontend:      "dockerfile.v0",
+				FrontendAttrs: map[string]string{"context:foo": "evil.example/x/repo.git"},
+			}),
+			policy:     SolvePolicy{Allow: true, AllowRunInstructions: true},
+			wantDenied: true,
+			wantReason: "buildkit_policy_denied",
+			wantCode:   grpcCodePermissionDenied,
+		},
+		{
+			name: "scheme-less git context context:foo, AllowRemoteContext: true, AllowRunInstructions: true",
+			payload: mustMarshal(t, &control.SolveRequest{
+				Ref:           "r",
+				Frontend:      "dockerfile.v0",
+				FrontendAttrs: map[string]string{"context:foo": "evil.example/x/repo.git"},
+			}),
+			policy:     SolvePolicy{Allow: true, AllowRemoteContext: true, AllowRunInstructions: true},
+			wantDenied: false,
+		},
+		{
 			name: "local build context needs no allow_remote_context",
 			payload: mustMarshal(t, &control.SolveRequest{
 				Ref:           "r",
@@ -859,6 +951,15 @@ func TestIsRemoteContextRef(t *testing.T) {
 		// flagged: any "<user>@<host>:<path>" shape is a git remote to
 		// BuildKit's own gitutil/sshutil, not just a literal "git@" prefix.
 		{"bob@example.com:org/repo.git", true},
+		// BuildKit v0.13 falls back to https:// for a scheme-less ref whose
+		// URL path ends in .git.
+		{"evil.example/x/repo.git", true},
+		{"evil.example/x/repo.git#main", true},
+		{"evil.example/x/repo.git#main:sub", true},
+		{"evil.example/x/repo.git?x=1", true},
+		{"./x/repo.git", false},
+		{"../repo.git", false},
+		{"evil.example/x/repo", false},
 		{"deploy-key@git.internal.example:team/app.git", true},
 		{".", false},
 		{"subdir", false},

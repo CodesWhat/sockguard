@@ -195,7 +195,7 @@ func (g *resourceLimitGuard) serve(w http.ResponseWriter, r *http.Request, next 
 			next.ServeHTTP(w, r)
 		}
 	case normPath == "/build":
-		if g.guardBuildInternalNetworks(w, r, policy) {
+		if g.guardBuildNetworkMode(w, r, policy) && g.guardBuildInternalNetworks(w, r, policy) {
 			next.ServeHTTP(w, r)
 		}
 	case isContainerUpdatePath(normPath):
