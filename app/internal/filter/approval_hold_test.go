@@ -266,7 +266,7 @@ func holdCreateRequest(body string) *http.Request {
 
 func (h *holdHarness) waitPending() approvals.Entry {
 	h.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(holdSafetyNet)
 	for time.Now().Before(deadline) {
 		if list := h.reg.List(approvals.StatePending); len(list) > 0 {
 			return list[0]
@@ -1323,7 +1323,7 @@ func TestApprovalHoldLateApprovalIsLeftForTheRetry(t *testing.T) {
 	var res holdResult
 	select {
 	case res = <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(holdSafetyNet):
 		t.Fatal("the request never finished")
 	}
 	if res.reason() != reasonCodeApprovalPending || !strings.Contains(res.rec.Body.String(), "approved just after the wait ended") {
