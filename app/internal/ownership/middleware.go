@@ -156,6 +156,10 @@ type ownershipRequestReferences struct {
 	// lockNames are the names the request creates or takes over, for the
 	// keyed create locks. See keyed_lock.go.
 	lockNames []lockName
+	// volumeLockKeys counts the lock names added for implicit volume creates
+	// (the names and the volume write key), which are allowed on top of
+	// maxLockKeysPerRequest. See acquireCreateLocks.
+	volumeLockKeys int
 	// implicitVolumes are the named volumes a Docker-compatible container
 	// create references, for Options.ImplicitVolumes. A libpod create keeps
 	// its own on libpodCreate. See implicit_volumes.go.

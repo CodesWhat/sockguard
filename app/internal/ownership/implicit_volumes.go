@@ -269,11 +269,13 @@ func (refs *ownershipRequestReferences) withVolumeLocks(opts Options) *ownership
 	for _, name := range c.names {
 		if implicitVolumeNamePattern.MatchString(name) {
 			refs.addLockName(dockerresource.KindVolume, name)
+			refs.volumeLockKeys++
 			added = true
 		}
 	}
 	if added {
 		refs.addLockName(dockerresource.KindVolume, volumeWriteSentinel)
+		refs.volumeLockKeys++
 	}
 	return refs
 }

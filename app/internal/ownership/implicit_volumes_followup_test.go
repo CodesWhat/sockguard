@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -330,7 +331,13 @@ func TestVolumeDeleteAndPruneTakeLocksInTheExecutor(t *testing.T) {
 				defer close(done)
 				handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(tt.method, tt.path, nil))
 			}()
-			time.Sleep(50 * time.Millisecond)
+			if tt.blocks {
+				// The held key has one user (the holder); a second means the
+				// request is parked on it.
+				waitForLockUsers(t, locks, tt.hold, 2)
+			} else {
+				<-done
+			}
 			if blocked := forwarded.Load() == 0; blocked != tt.blocks {
 				t.Fatalf("forwarded while held = %v, want blocked = %v", !blocked, tt.blocks)
 			}
@@ -383,12 +390,14 @@ func TestVolumePruneWaitsForImplicitCreate(t *testing.T) {
 	var order []string
 	var mu sync.Mutex
 	record := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
+	createStarted := make(chan struct{})
 	executor := NewVolumeCreateExecutor(locks)
 	opts := Options{
 		Owner: "job-123", LabelKey: implicitTestLabelKey, AllowUnownedImages: true,
 		ImplicitVolumes: ImplicitVolumesCreate, VolumeExecutor: executor,
 		createVolume: func(ctx context.Context, libpod bool, prefix, name string, labels map[string]string) (map[string]string, error) {
 			record("create")
+			close(createStarted)
 			out, err := store.create(ctx, libpod, prefix, name, labels)
 			record("created")
 			return out, err
@@ -411,7 +420,7 @@ func TestVolumePruneWaitsForImplicitCreate(t *testing.T) {
 		defer wg.Done()
 		post(handler, "/containers/create", `{"HostConfig":{"Binds":["cache:/cache"]}}`)
 	}()
-	time.Sleep(30 * time.Millisecond)
+	<-createStarted
 	post(handler, "/volumes/prune", ``)
 	wg.Wait()
 
@@ -660,5 +669,52 @@ func TestImplicitVolumeNoCreateIsBoundedByTheCap(t *testing.T) {
 	cands := collectCompatImplicitVolumes(decoded)
 	if len(cands.names) != embeddedReferencesMax || len(cands.noCreate) > embeddedReferencesMax {
 		t.Fatalf("names %d, noCreate %d; want both within %d", len(cands.names), len(cands.noCreate), embeddedReferencesMax)
+	}
+}
+
+// A create that fills the reference cap with volume names can still be locked:
+// the per-request lock limit makes room for those names and the volume write
+// key, so it isn't refused with a 503 a retry can't clear. Other requests keep
+// the bound.
+func TestImplicitVolumesLockLimitCoversTheReferenceCap(t *testing.T) {
+	t.Parallel()
+	owned := map[string]string{implicitTestLabelKey: "job-123"}
+	existing := map[string]map[string]string{}
+	binds := make([]string, 0, embeddedReferencesMax)
+	for i := range embeddedReferencesMax {
+		name := "vol" + strings.Repeat("x", i+1)
+		existing[name] = owned
+		binds = append(binds, `"`+name+`:/d`+strings.Repeat("y", 1)+`"`)
+	}
+	store := newVolumeStore(existing)
+	var forwarded atomic.Int32
+	body := `{"HostConfig":{"Binds":[` + strings.Join(binds, ",") + `]}}`
+	rec := post(implicitHandler(t, store, ImplicitVolumesCreate, &forwarded), "/containers/create?name=job", body)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d (not a lock capacity 503): %.200s", rec.Code, http.StatusNoContent, rec.Body.String())
+	}
+}
+
+// waitForLockUsers returns once key has at least n users (the holder plus
+// waiters), so a test knows a goroutine is parked on the lock without
+// guessing how long scheduling takes.
+func waitForLockUsers(t *testing.T, locks *KeyedLocks, key lockKey, n int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		locks.mu.Lock()
+		entry := locks.entries[key]
+		users := 0
+		if entry != nil {
+			users = entry.users
+		}
+		locks.mu.Unlock()
+		if users >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("lock %v never reached %d users (has %d)", key, n, users)
+		}
+		runtime.Gosched()
 	}
 }

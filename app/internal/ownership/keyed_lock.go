@@ -271,7 +271,11 @@ func acquireCreateLocks(w http.ResponseWriter, r *http.Request, opts Options, re
 	if len(keys) == 0 {
 		return noRelease, true
 	}
-	if len(keys) > maxLockKeysPerRequest {
+	// A request that locks volume names for implicit creation locks one more
+	// key per name than the bound allows for, since the reference cap admits
+	// far more names than the bound. Without the allowance a create the cap
+	// accepts would fail to lock with a 503 a retry can't clear.
+	if len(keys) > maxLockKeysPerRequest+refs.volumeLockKeys {
 		writeLockRefusal(w, r, reasonCodeOwnerLockCapacity, ownerLockCapacityMessage)
 		return nil, false
 	}

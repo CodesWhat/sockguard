@@ -681,7 +681,14 @@ func buildServeHandlerChainWithRuntime(b serveHandlerBuild) (http.Handler, func(
 		b.Runtime.ownerNameLocks = ownership.NewKeyedLocks(0, 0)
 	}
 	b.volumeExecutor = ownership.NewVolumeCreateExecutor(b.Runtime.ownerNameLocks)
-	handler := b.volumeExecutor.Wrap(newServeUpstreamHandler(b.Cfg, b.resolver, b.Logger, b.Runtime))
+	//
+	// The upstream request deadline wraps the executor and the proxy together,
+	// so the volume create, the inspect that follows a failed create and the
+	// wait for a volume lock all run under the same bound as the forwarded
+	// request. Requests exempt from the deadline (attach, exec, streams) are
+	// not volume writes.
+	handler := withUpstreamRequestTimeout(b.Cfg, b.Runtime,
+		b.volumeExecutor.Wrap(newServeUpstreamHandler(b.Cfg, b.resolver, b.Logger, b.Runtime)))
 	b.ClientProfiles = clientProfiles
 	layers, teardown, limiterStateActive := buildServeHandlerLayersWithRuntime(b)
 	for _, layer := range layers {
@@ -983,10 +990,10 @@ func newServeUpstreamHandler(cfg *config.Config, res *upstream.Resolver, logger 
 	rp := proxy.NewWithTransport(upstreamResolverFor(res, cfg), logger, proxy.Options{
 		ModifyResponse: hook.ModifyResponse,
 	})
-	// Bound finite upstream requests with a total deadline when configured.
-	// Wrapping the proxy itself (rather than adding a chain layer) keeps the
-	// deadline off the hijack path: HijackHandler short-circuits before this
-	// handler runs.
+	// The caller bounds finite upstream requests with a total deadline when
+	// configured (withUpstreamRequestTimeout), around this handler and the
+	// volume executor together. That keeps the deadline off the hijack path:
+	// HijackHandler short-circuits before this handler runs.
 	//
 	// WithFullDuplex sits innermost, directly around the proxy, so it only
 	// runs for requests every earlier layer admitted. Docker Engine 29.5+ writes
@@ -996,7 +1003,7 @@ func newServeUpstreamHandler(cfg *config.Config, res *upstream.Resolver, logger 
 	// reaches the proxy passes it whatever the layers in front look like: one
 	// whose implicit volume plan never ran, or failed, gets a 500 instead of
 	// being forwarded for the daemon to create the volume unowned.
-	return ownership.RequireVolumePlansExecuted(withUpstreamRequestTimeout(cfg, runtime, proxy.WithFullDuplex(rp)))
+	return ownership.RequireVolumePlansExecuted(proxy.WithFullDuplex(rp))
 }
 
 // serveResponseHook is the proxy's response hook: the exec session recorder
