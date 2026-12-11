@@ -254,7 +254,7 @@ Most existing socket proxies stop at method/path or regex filtering. Tecnativa g
 |---|---|
 | **Default-Deny Posture** | Blocks everything unless a rule allows it, so no match means deny. [Docs](https://getsockguard.com/docs/security) |
 | **Granular Control** | Allow start and stop while blocking create and exec, with per-operation POST rules. [Docs](https://getsockguard.com/docs/configuration) |
-| **Operator Approvals** | Opt-in `hold` rules wait up to a bounded time for an operator to approve that exact call, then forward it. A wait that expires returns `403 approval_pending` for a retry. [Docs](https://getsockguard.com/docs/approvals) |
+| **Operator Approvals** | Opt-in `hold` rules wait a bounded time for operator approval, then forward the call. An expired wait returns `403 approval_pending` for a retry. [Docs](https://getsockguard.com/docs/approvals) |
 | **YAML Configuration** | Declarative rules with glob paths, first-match-wins, and bundled presets for common Docker clients. [Docs](https://getsockguard.com/docs/configuration) |
 | **Structured Access Logging** | JSON access logs record the decision, matched rule, raw and normalized path, request ID and client. [Docs](https://getsockguard.com/docs/configuration#logging-and-audit) |
 | **mTLS for Remote TCP** | Non-loopback TCP listeners require mutual TLS by default. [Docs](https://getsockguard.com/docs/configuration) |
