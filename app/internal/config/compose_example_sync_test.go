@@ -211,6 +211,10 @@ func TestComposeExamplesInSyncWithCanonicalPresets(t *testing.T) {
 				t.Errorf("response policy drifted between %s and %s\n canonical: %+v\n example:   %+v",
 					tc.canonical, tc.example, canonical.Response, example.Response)
 			}
+			if !reflect.DeepEqual(canonical.Ownership, example.Ownership) {
+				t.Errorf("ownership drifted between %s and %s\n canonical: %+v\n example:   %+v",
+					tc.canonical, tc.example, canonical.Ownership, example.Ownership)
+			}
 			if canonical.InsecureAllowBodyBlindWrites != example.InsecureAllowBodyBlindWrites {
 				t.Errorf("insecure_allow_body_blind_writes drifted between %s (%v) and %s (%v)",
 					tc.canonical, canonical.InsecureAllowBodyBlindWrites, tc.example, example.InsecureAllowBodyBlindWrites)

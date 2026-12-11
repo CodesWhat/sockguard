@@ -17,6 +17,17 @@ health:
   enabled: true
   path: /health
 
+# Ownership — scopes the runner to the containers, networks and volumes it
+# creates itself. Every create is stamped with the com.sockguard.owner label,
+# and exec, attach, kill, remove and volume use against anything without that
+# label (a database, a Traefik or Portainer container, another stack's
+# volumes) is refused. Jobs behind the same proxy share one owner and can see
+# each other's resources, so run separate runner proxies with distinct owner
+# values. Pre-existing cache volumes or networks need the com.sockguard.owner
+# label set to this owner before the runner can use them.
+ownership:
+  owner: github-actions-runner
+
 # Container-create body inspection — strict CI posture.
 # Job and service containers should be ephemeral, non-privileged, and
 # isolated from the host. Workflows that require host access or extra
@@ -115,7 +126,8 @@ insecure_allow_read_exfiltration: true
 # inspect output to set up log streaming, not to enumerate host paths or
 # env vars. Keeping redactions on means a compromised workflow step
 # cannot exfiltrate host mount points or runner secrets injected as env
-# vars into sibling containers.
+# vars into the runner's own containers. Isolation from sibling containers
+# on the daemon comes from the ownership block above, not from redaction.
 response:
   redact_container_env: true
   redact_mount_paths: true

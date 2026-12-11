@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Helm chart verification steps in the docs now resolve the chart tag to a digest once, run `cosign verify` on that digest, and install by the same digest. Before, the signature check and the install could see different artifacts if the tag moved between them.
 - The Helm chart now mounts the `config` value into the ConfigMap byte for byte. The old block scalar added a trailing newline, so a signed policy file without a final newline (passed with `--set-file config=...`) failed signature verification at startup.
 
+||||||| parent of 4fa75276 (fix(presets): scope github-actions-runner to its own resources with ownership)
+### Security
+
+- The `github-actions-runner` preset and its compose example now set `ownership.owner`. Before, a workflow step could exec as root into, attach to, kill or remove any container on the daemon, and mount any named volume, because the preset allowed those calls without an owner check. The runner is now limited to containers, networks and volumes it created. Existing cache volumes or networks need the `com.sockguard.owner` label set to `github-actions-runner`, and separate runner proxies sharing one daemon need distinct owner values.
+
 ## [3.5.1-rc.3] - 2026-12-10
 
 ### Security
