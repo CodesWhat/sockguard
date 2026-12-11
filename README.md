@@ -279,7 +279,7 @@ Most existing socket proxies stop at method/path or regex filtering. Tecnativa g
 | **Upstream Request Timeout** | `upstream.request_timeout` (default `60s`) bounds each request so a hung daemon returns an error, not a hang. Streaming endpoints are exempt. [Docs](https://getsockguard.com/docs/configuration) |
 | **Prometheus Metrics** | Opt-in `/metrics` endpoint with request, deny, latency, throttle, reload and watchdog series. [Docs](https://getsockguard.com/docs/observability) |
 | **Trace/Log Correlation** | Logs the trace ID, parent ID and sampled flag from W3C `traceparent`, with optional OTLP/HTTP span export. [Docs](https://getsockguard.com/docs/observability) |
-| **Battle-Tested** | 96%+ statement coverage, race-detector clean, monthly mutation testing and 135 fuzz targets. [Docs](https://getsockguard.com/docs/security#test-evidence) |
+| **Battle-Tested** | 96%+ statement coverage, race-detector clean, monthly mutation testing and 144 fuzz targets. [Docs](https://getsockguard.com/docs/security#test-evidence) |
 
 <hr>
 

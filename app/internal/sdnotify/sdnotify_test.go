@@ -2,6 +2,7 @@ package sdnotify
 
 import (
 	"context"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -103,6 +104,10 @@ func TestSendErrorWhenSocketGone(t *testing.T) {
 	}
 }
 
+// clampedInterval is the longest time.Duration, what an interval too long to
+// represent saturates at.
+const clampedInterval = time.Duration(math.MaxInt64)
+
 func TestWatchdogInterval(t *testing.T) {
 	pid := os.Getpid()
 	cases := []struct {
@@ -118,6 +123,13 @@ func TestWatchdogInterval(t *testing.T) {
 		{"bad pid", map[string]string{"WATCHDOG_USEC": "2000000", "WATCHDOG_PID": "x"}, 0, false},
 		{"zero", map[string]string{"WATCHDOG_USEC": "0"}, 0, false},
 		{"garbage", map[string]string{"WATCHDOG_USEC": "abc"}, 0, false},
+		// A period past what a time.Duration holds used to wrap negative, which
+		// made KeepAlive stop pinging. It clamps to the longest period instead.
+		{"max int64 period", map[string]string{"WATCHDOG_USEC": "9223372036854775807"}, clampedInterval, true},
+		{"period whose nanoseconds overflow but half fits", map[string]string{"WATCHDOG_USEC": "9227000000000000"}, 4613500000000000 * time.Microsecond, true},
+		{"largest period whose half fits", map[string]string{"WATCHDOG_USEC": "18446744073709551"}, 9223372036854775500 * time.Nanosecond, true},
+		{"smallest period whose half does not fit", map[string]string{"WATCHDOG_USEC": "18446744073709552"}, clampedInterval, true},
+		{"odd period keeps the half microsecond", map[string]string{"WATCHDOG_USEC": "3"}, 1500 * time.Nanosecond, true},
 	}
 	for _, tc := range cases {
 		got, ok := WatchdogInterval(env(tc.env), pid)

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A `WATCHDOG_USEC` of about 9.2e15 or more (up to the int64 limit) made the systemd watchdog interval wrap negative, so the keep-alive loop could stop pinging and systemd would restart a healthy service. The interval is now halved before it is converted to nanoseconds, and a period too long for a `time.Duration` saturates at the longest one. Found by a new fuzz target.
+- Metrics label values with invalid UTF-8 (a profile, listener or credential name from config) are now emitted with U+FFFD in place of the bad bytes, instead of producing a scrape a Prometheus parser rejects.
+
 ### Changed
 
 - The reverse proxy now reuses its 32KB response copy buffers through a pool instead of allocating a fresh one for every proxied response. On a 4 MiB proxied body this cut per-request allocation from about 40.4 KB to about 7.7 KB. Behavior is unchanged.
