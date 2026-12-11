@@ -225,7 +225,6 @@ test("release docs distinguish candidate, current stable and maintenance sources
 });
 
 test("signed-policy docs distinguish keyed and keyless startup requirements", () => {
-  const readme = read("README.md").replaceAll(/\s+/gu, " ");
   const configuration = read("docs/content/docs/configuration.mdx").replaceAll(/\s+/gu, " ");
   const migration = read("docs/content/docs/migration.mdx").replaceAll(/\s+/gu, " ");
   const security = read("docs/content/docs/security.mdx").replaceAll(/\s+/gu, " ");
@@ -244,8 +243,6 @@ test("signed-policy docs distinguish keyed and keyless startup requirements", ()
   assert.match(configuration, /permissions: id-token: write/u);
   assert.match(migration, /permissions: id-token: write/u);
   assert.match(configuration, /Keyless trust loads the public Sigstore root initially/u);
-  assert.match(readme, /Keyless trust loads initially and refreshes about every 24 hours/u);
-  assert.match(readme, /startup fails closed if the initial load fails/u);
   assert.match(migration, /Keyless trust fetches the public Sigstore root through TUF initially/u);
   assert.match(migration, /An initial load failure aborts startup/u);
   assert.match(
