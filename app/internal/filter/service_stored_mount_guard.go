@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/imagetrust"
 )
 
 // guardStoredServiceMounts checks the daemon-owned rollback spec against the
@@ -101,7 +103,15 @@ func (g *resourceLimitGuard) guardStoredServiceMounts(w http.ResponseWriter, r *
 	// The daemon re-applies the stored spec whole, so it answers to every
 	// workload rule a submitted spec does. Image trust is the one it can't
 	// answer here: that needs a live signature lookup bound to the digest the
-	// daemon will pull, which a stored tag can't give.
+	// daemon will pull, which a stored tag can't give, and the proxy can't
+	// rewrite a stored spec to pin it. Under enforce mode a stored rollback is
+	// refused rather than restoring an image nobody verified.
+	if imagetrust.Mode(policy.Service.ImageTrust.Mode) == imagetrust.ModeEnforce {
+		if g.denyServiceGuard(w, r, http.StatusForbidden, reasonCodeRequestBodyPolicyDenied,
+			"service update denied: stored rollback is not supported with image_trust enforce", verbosity) {
+			return nil
+		}
+	}
 	storedPolicy := policy.Service
 	storedPolicy.ImageTrust = ImageTrustOptions{}
 	checker := newServicePolicy(storedPolicy)
