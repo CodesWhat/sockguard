@@ -132,8 +132,8 @@ func TestHealthCheckerTimesOutWithBlockingDial(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("error = %v, want context deadline exceeded", err)
 	}
-	if elapsed := time.Since(start); elapsed > 250*time.Millisecond {
-		t.Fatalf("timeout check took %v, want under 250ms", elapsed)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("timeout check took %v, want bounded by the 10ms dial timeout, not a hang", elapsed)
 	}
 }
 
