@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.2-rc.1] - 2026-12-11
+
 ### Security
 
 - Refuse service create and update requests sent to an API version too old to carry a required hardening field. Docker drops `ContainerSpec.CapabilityDrop` before API 1.41 and `Privileges.NoNewPrivileges` before API 1.44, so a request that passed `require_drop_all_capabilities` or `require_no_new_privileges` could still deploy without the restriction. A versioned path below the floor, or one whose version can't be read, is now a `403`. Unversioned paths are unaffected.
