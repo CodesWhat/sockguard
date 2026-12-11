@@ -353,6 +353,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [19,"Dangerous Docker API Endpoints","dangerous-docker-api-endpoints"],
   [19,"Image Security","image-security"],
   [19,"Runtime Hardening","runtime-hardening"],
+  [19,"Test evidence","test-evidence"],
   [19,"Policy specification decision","policy-specification-decision"],
   [19,"Host path grants","host-path-grants"],
   [19,"Numeric-only users","numeric-only-users"],
