@@ -369,7 +369,7 @@ func TestVolumeLocksAcquireInFixedOrder(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if !(volumeWriteSentinel < "0" && volumeWriteSentinel < "a") {
+	if volumeWriteSentinel >= "0" || volumeWriteSentinel >= "a" {
 		t.Fatalf("the volume write key %q has to sort before every volume name", volumeWriteSentinel)
 	}
 }
