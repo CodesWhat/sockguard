@@ -24,6 +24,9 @@ type ioDeps struct {
 	// the restricted behavior: RUN instructions refused, no network rule.
 	runAllowed              bool
 	requireInternalNetworks bool
+	// allowRemoteContext is allow_remote_context. Off, the Dockerfile is
+	// scanned for ADD sources the daemon would fetch from the network.
+	allowRemoteContext bool
 }
 
 // defaultIODeps returns the production wiring backed by the os and io

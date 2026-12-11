@@ -57,6 +57,7 @@ const (
 	reasonCodeRequestBodyInspectionFailed   = "request_body_inspection_failed"
 	reasonCodeRequestBodyAmbiguous          = "request_body_ambiguous"
 	reasonCodeReadExfiltrationAckRequired   = "read_exfiltration_acknowledgment_required"
+	reasonCodeNonCanonicalMethod            = "non_canonical_method"
 )
 
 // PolicyConfig configures deny-response behavior plus request-body inspection
@@ -306,6 +307,16 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 				return
 			}
 
+			// Rule matching folds method case, but every layer behind an allow
+			// verdict (inspectors, ownership, visibility, hijack) compares
+			// r.Method exactly. A lowercase wire method would match an allow
+			// rule and skip all of them, so it is refused outright, in every
+			// rollout mode.
+			if isNonCanonicalMethodSpelling(r.Method) {
+				denyWithReasonCode(w, r, logger, reasonCodeNonCanonicalMethod, "request method must use its canonical upper-case spelling", activePolicy.denyResponseVerbosity)
+				return
+			}
+
 			normPath, scpRoutePath, encodedScp := resolveNormalizedRoute(meta, r)
 			action, ruleIndex, reason, normPath := evaluateRequestPolicyBounded(logger, w, r, activePolicy.rules, normPath, scpRoutePath, encodedScp)
 			denyStatus := http.StatusForbidden
@@ -395,6 +406,22 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// isNonCanonicalMethodSpelling reports whether method is a case variant of a
+// standard HTTP method rather than its upper-case form. Unknown methods are
+// left to rule matching.
+func isNonCanonicalMethodSpelling(method string) bool {
+	upper := upperHTTPMethodASCII(method)
+	if upper == method {
+		return false
+	}
+	switch upper {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodOptions, http.MethodConnect, http.MethodTrace:
+		return true
+	}
+	return false
 }
 
 // EnforceReadExfiltrationAcknowledgment applies the hard process-list gate

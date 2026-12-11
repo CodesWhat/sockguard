@@ -2419,3 +2419,50 @@ func assertFilterCreateRoundTrip(t *testing.T, path, body string, cfg PolicyConf
 		t.Fatalf("status = %d, reached = %v; want %d, %v; response %s", rec.Code, reached, want, !denied, rec.Body)
 	}
 }
+
+func TestMiddlewareDeniesNonCanonicalMethodSpelling(t *testing.T) {
+	allow, _ := CompileRule(Rule{Methods: []string{"POST"}, Pattern: "/containers/create", Action: ActionAllow, Index: 0})
+	rules := []*CompiledRule{allow}
+
+	cases := []struct {
+		name       string
+		method     string
+		mode       string
+		wantReach  bool
+		wantStatus int
+	}{
+		{name: "lowercase enforce", method: "post", mode: "enforce", wantStatus: http.StatusForbidden},
+		{name: "lowercase default mode", method: "post", mode: "", wantStatus: http.StatusForbidden},
+		{name: "mixed case enforce", method: "pOsT", mode: "enforce", wantStatus: http.StatusForbidden},
+		{name: "lowercase warn", method: "post", mode: "warn", wantStatus: http.StatusForbidden},
+		{name: "mixed case audit", method: "PoSt", mode: "audit", wantStatus: http.StatusForbidden},
+		{name: "canonical POST still allowed", method: "POST", mode: "enforce", wantReach: true, wantStatus: http.StatusTeapot},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reached := false
+			inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reached = true
+				w.WriteHeader(http.StatusTeapot)
+			})
+
+			handler := verboseMiddleware(rules, testLogger())(inner)
+			req := httptest.NewRequest(tc.method, "/v1.45/containers/create", nil)
+			meta := &logging.RequestMeta{RolloutMode: tc.mode}
+			req = req.WithContext(logging.WithMeta(req.Context(), meta))
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			if reached != tc.wantReach {
+				t.Fatalf("inner reached=%v, want %v", reached, tc.wantReach)
+			}
+			if rec.Code != tc.wantStatus {
+				t.Errorf("status = %d, want %d", rec.Code, tc.wantStatus)
+			}
+			if !tc.wantReach && meta.ReasonCode != reasonCodeNonCanonicalMethod {
+				t.Errorf("meta.ReasonCode = %q, want %q", meta.ReasonCode, reasonCodeNonCanonicalMethod)
+			}
+		})
+	}
+}

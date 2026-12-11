@@ -17,7 +17,7 @@ Owner-scoped creates use bounded in-process create-name locks, including single-
 
 | Line | Availability | Upgrade guidance |
 | --- | --- | --- |
-| v3.5.1 | Current stable | Select the `3.5.1` image or Go tag. Review the TLS settings below if upgrading from v2. |
+| v3.5.2 | Current stable | Select the `3.5.2` image or Go tag. Review the TLS settings below if upgrading from v2. |
 | v3.4.0 | Supported | Receives security fixes on the 3.4.x line. |
 | v3.3.1 | Supported | Receives security fixes on the 3.3.x line. |
 | v3.2.0 | Supported | Receives security fixes on the 3.2.x line. |
@@ -99,11 +99,11 @@ Docker environment's existing plaintext behavior when neither TLS variable is
 set. The opaque BuildKit acknowledgment remains accepted; its removal target is
 still undecided.
 
-Select `ghcr.io/codeswhat/sockguard:3.5.1` (or `latest`), download a platform
+Select `ghcr.io/codeswhat/sockguard:3.5.2` (or `latest`), download a platform
 binary from the release, or install with Go 1.27:
 
 ```bash
-go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.5.1
+go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.5.2
 ```
 
 The v3 module is `github.com/codeswhat/sockguard/v3`. Go consumers must
@@ -295,7 +295,8 @@ together. The chart mounts the external signature object at
 `policy_bundle.signature_path` to that path before signing. The trust ConfigMap
 reference cannot name the chart-generated candidate ConfigMap, and trust plus
 signature data cannot share one Secret or ConfigMap because Kubernetes grants
-write authority at the object level. The chart also moves its default listener
+write authority at the object level. The chart mounts the `config` value
+byte for byte, so the signed bytes reach Sockguard unchanged. The chart also moves its default listener
 settings from unsigned environment variables into the candidate YAML. If you
 replace the chart's `config` value, keep an explicit `listen` block in the
 signed policy so the Service and probes can reach the pod.

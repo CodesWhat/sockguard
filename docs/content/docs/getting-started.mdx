@@ -64,10 +64,10 @@ The filtered socket and its named-volume directory are owner-only and owned by U
 From v3.0.0, stable releases from the current line publish their Helm chart to GitHub Container Registry as a signed OCI artifact. Chart version, app version and release tag are the same number, and the chart's default image reference is pinned to that release's multi-arch image digest.
 
 ```bash
-helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.1
+helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.2
 ```
 
-Replace `3.5.1` with the release you want. Release candidates and patches from maintenance branches do not publish a chart; for those, install from the `chart/sockguard` directory of the matching tag. The chart does not grant Docker socket access beyond what its values configure, so review `helm show values oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.1` and set an explicit policy before installing. To check the chart's signature first, see [Verifying the Helm chart](/verification#verifying-the-helm-chart).
+Replace `3.5.2` with the release you want. Release candidates and patches from maintenance branches do not publish a chart; for those, install from the `chart/sockguard` directory of the matching tag. The chart does not grant Docker socket access beyond what its values configure, so review `helm show values oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.2` and set an explicit policy before installing. To check the chart's signature first, see [Verifying the Helm chart](/verification#verifying-the-helm-chart).
 
 ### Binary
 
@@ -81,12 +81,12 @@ This guide uses a unix socket because it is the simplest secure deployment. If y
 
 ### v3
 
-[v3.5.1](https://github.com/CodesWhat/sockguard/releases/tag/v3.5.1) is the
-latest stable release. Pull `ghcr.io/codeswhat/sockguard:3.5.1` or the `latest`
+[v3.5.2](https://github.com/CodesWhat/sockguard/releases/tag/v3.5.2) is the
+latest stable release. Pull `ghcr.io/codeswhat/sockguard:3.5.2` or the `latest`
 tag, download a platform binary from the release, or install with Go 1.27:
 
 ```bash
-go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.5.1
+go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.5.2
 ```
 
 Go consumers must use `/v3` imports; v2 tags retain `/v2`. See the
