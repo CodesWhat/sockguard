@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.1-rc.3] - 2026-12-10
+
 ### Security
 
 - Build with Go 1.27.5 and golang.org/x/net 0.64.0 for GO-2026-7051 (CPU cost in IDNA processing) and GO-2026-7052 (CPU cost in `httputil.ReverseProxy` forwarding many trailers, which the proxy uses). The builder image moves to `golang:1.27.5-alpine3.24`, since 1.27.5 has no alpine3.23 build.
