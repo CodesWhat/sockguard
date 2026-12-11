@@ -47,8 +47,8 @@ func FuzzWatchdogInterval(f *testing.F) {
 					if ns.IsInt64() {
 						wantOK, wantDur = true, time.Duration(ns.Int64())
 					} else {
-						// Too large for a time.Duration: the period is clamped.
-						wantOK, wantDur = true, time.Duration(math.MaxInt64/int64(time.Microsecond))*time.Microsecond
+						// Too large for a time.Duration: saturate at the longest one.
+						wantOK, wantDur = true, time.Duration(math.MaxInt64)
 					}
 				}
 			}

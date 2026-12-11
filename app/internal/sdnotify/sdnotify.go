@@ -84,16 +84,15 @@ func WatchdogInterval(getenv func(string) string, pid int) (time.Duration, bool)
 			return 0, false
 		}
 	}
-	// Halve in microseconds first: doubling the period into nanoseconds
-	// wraps negative for a period near the int64 limit, and a non-positive
-	// interval makes KeepAlive stop pinging. A period too long even for half
-	// of it to fit a time.Duration clamps to the longest representable one.
-	const maxHalfUsec = math.MaxInt64 / int64(time.Microsecond)
-	half, odd := usec/2, usec%2
-	if half > maxHalfUsec {
-		return time.Duration(maxHalfUsec) * time.Microsecond, true
+	// The interval is usec/2 microseconds, which is usec*500 nanoseconds.
+	// Doing that multiply in int64 wraps negative for a period near the
+	// limit, and a non-positive interval makes KeepAlive stop pinging, so a
+	// period too long for a time.Duration saturates at the longest one.
+	const nsPerHalfUsec = int64(time.Microsecond / 2)
+	if usec > math.MaxInt64/nsPerHalfUsec {
+		return time.Duration(math.MaxInt64), true
 	}
-	return time.Duration(half)*time.Microsecond + time.Duration(odd)*(time.Microsecond/2), true
+	return time.Duration(usec * nsPerHalfUsec), true
 }
 
 // KeepAlive pings systemd's watchdog every interval until ctx is canceled, but
