@@ -242,6 +242,11 @@ func parseEndpointAddress(raw string) (parsedEndpointAddress, error) {
 		if u.Port() == "" {
 			return parsedEndpointAddress{}, fmt.Errorf("upstream endpoint %q: TCP address must include a port (e.g. tcp://host:2376)", raw)
 		}
+		// u.Host holds the decoded host. A percent sign or non-ASCII byte left
+		// in it cannot be written back as a URL that parses to the same host.
+		if err := validateTCPHost(u.Hostname()); err != nil {
+			return parsedEndpointAddress{}, fmt.Errorf("upstream endpoint %q: %w", raw, err)
+		}
 		return parsedEndpointAddress{
 			network:     "tcp",
 			address:     host,
@@ -306,6 +311,30 @@ func buildClientTLS(spec EndpointSpec, address string) (*tls.Config, error) {
 	}
 
 	return tlsConfig, nil
+}
+
+// validateTCPHost accepts a decoded hostname only if its canonical URL form
+// parses back to the same host. A '%' is valid solely as the start of an IPv6
+// zone (fe80::1%eth0, written fe80::1%25eth0 in a URL), and the zone must be
+// plain ASCII, because Go's URL host parser rejects escaped high bytes.
+func validateTCPHost(host string) error {
+	base, zone, hasZone := strings.Cut(host, "%")
+	if !hasZone {
+		return nil
+	}
+	if !strings.Contains(base, ":") {
+		return fmt.Errorf("invalid host %q: percent sign is only valid in an IPv6 zone", host)
+	}
+	if zone == "" {
+		return fmt.Errorf("invalid host %q: empty IPv6 zone", host)
+	}
+	for i := 0; i < len(zone); i++ {
+		c := zone[i]
+		if c <= 0x20 || c >= 0x7f || c == '%' || c == '/' || c == '?' || c == '#' || c == '[' || c == ']' {
+			return fmt.Errorf("invalid host %q: IPv6 zone contains an unsupported character", host)
+		}
+	}
+	return nil
 }
 
 // splitHostPort splits host:port without failing on IPv6 literals the way a
@@ -389,6 +418,9 @@ func parseDockerTCPAddress(address string) (string, error) {
 			return "", fmt.Errorf("invalid TCP address: invalid host %q", host)
 		}
 	}
+	if err := validateTCPHost(host); err != nil {
+		return "", fmt.Errorf("invalid TCP address: %w", err)
+	}
 	if port == "" {
 		port = dockerDefaultPort
 	}
@@ -397,7 +429,9 @@ func parseDockerTCPAddress(address string) (string, error) {
 	if parsedPort, err := strconv.Atoi(port); err != nil && parsedPort == 0 {
 		return "", fmt.Errorf("invalid TCP port %q", port)
 	}
-	return net.JoinHostPort(host, port) + u.EscapedPath(), nil
+	// A zone's percent sign is written as %25 in the URL form so the result
+	// parses back to the same host.
+	return net.JoinHostPort(strings.Replace(host, "%", "%25", 1), port) + u.EscapedPath(), nil
 }
 
 // SpecsFromDockerEnv reads the standard Docker client environment variables

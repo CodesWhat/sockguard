@@ -91,6 +91,9 @@ func TestParseAddress(t *testing.T) {
 		{name: "tcp url", input: "tcp://host:2376", wantNetwork: "tcp", wantAddress: "host:2376"},
 		{name: "http url", input: "http://host:2375", wantNetwork: "tcp", wantAddress: "host:2375"},
 		{name: "https url", input: "https://host:2376", wantNetwork: "tcp", wantAddress: "host:2376"},
+		{name: "tcp zoned ipv6", input: "tcp://[fe80::1%25eth0]:2375", wantNetwork: "tcp", wantAddress: "[fe80::1%eth0]:2375"},
+		{name: "tcp non-ascii ipv6 zone cannot round-trip", input: "tCp://[::%25\x8e]:0", wantErr: true},
+		{name: "tcp percent in non-ipv6 host", input: "tcp://a%25b:2375", wantErr: true},
 		// errors
 		{name: "empty", input: "", wantErr: true},
 		{name: "whitespace only", input: "   ", wantErr: true},

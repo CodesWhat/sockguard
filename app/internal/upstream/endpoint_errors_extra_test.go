@@ -26,7 +26,10 @@ func TestParseDockerHostEdges(t *testing.T) {
 	if got, network, err := parseDockerHost("unix://"); err != nil || got != "unix:///var/run/docker.sock" || network != "unix" {
 		t.Fatalf("parseDockerHost(unix://) = (%q, %q, %v)", got, network, err)
 	}
-	for _, raw := range []string{"unix://unix://x", "tcp://tcp://x", "tcp://host:notaport", "ssh://host"} {
+	if got, network, err := parseDockerHost("tcp://[fe80::1%25eth0]:2375"); err != nil || got != "tcp://[fe80::1%25eth0]:2375" || network != "tcp" {
+		t.Fatalf("parseDockerHost(zoned ipv6) = (%q, %q, %v)", got, network, err)
+	}
+	for _, raw := range []string{"%25", "tcp://a%25b:2375", "tcp://[::%25]:2375", "unix://unix://x", "tcp://tcp://x", "tcp://host:notaport", "ssh://host"} {
 		if _, _, err := parseDockerHost(raw); err == nil {
 			t.Fatalf("parseDockerHost(%q) succeeded, want error", raw)
 		}

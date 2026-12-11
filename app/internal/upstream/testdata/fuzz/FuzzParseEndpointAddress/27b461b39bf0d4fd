@@ -1,0 +1,2 @@
+go test fuzz v1
+string("tCp://[::%25\x8e]:0")
