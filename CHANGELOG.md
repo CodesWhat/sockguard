@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The reverse proxy now reuses its 32KB response copy buffers through a pool instead of allocating a fresh one for every proxied response. On a 4 MiB proxied body this cut per-request allocation from about 40.4 KB to about 7.7 KB. Behavior is unchanged.
 
+## [3.5.3] - 2026-12-11
+
+v3.5.3 promotes v3.5.3-rc.1 unchanged in behavior. It is a fix release. `DOCKER_HOST` and upstream endpoint addresses now normalize to a form that parses back to the same address, which fixes zoned IPv6 hosts, and a host or query that can't round-trip is refused at startup. It also fixes how the `follow` and `stream` request timeout exemption reads query values on Podman routes, so a Podman log stream is no longer cut at the request deadline. The per-candidate notes follow below.
+
 ## [3.5.3-rc.1] - 2026-12-11
 
 ### Fixed
