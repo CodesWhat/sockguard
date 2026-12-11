@@ -375,3 +375,17 @@ describe("Helm config ConfigMap byte fidelity", () => {
     });
   }
 });
+
+describe("Helm probe mode", () => {
+  it("defaults to HTTP probes", () => {
+    const daemonSet = documentOfKind(renderChart(), "DaemonSet");
+    assert.match(daemonSet, /httpGet:/u);
+    assert.doesNotMatch(daemonSet, /tcpSocket:/u);
+  });
+
+  it("uses TCP probes for a TLS listener", () => {
+    const daemonSet = documentOfKind(renderChart(["--set", "probes.mode=tcp"]), "DaemonSet");
+    assert.equal(daemonSet.match(/tcpSocket:/gu)?.length, 2);
+    assert.doesNotMatch(daemonSet, /httpGet:/u);
+  });
+});

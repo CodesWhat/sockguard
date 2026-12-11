@@ -88,15 +88,25 @@ spec:
               containerPort: 2375
               protocol: TCP
           livenessProbe:
+            {{- if eq (.Values.probes.mode | default "http") "tcp" }}
+            tcpSocket:
+              port: proxy
+            {{- else }}
             httpGet:
               path: {{ .Values.healthPath }}
               port: proxy
+            {{- end }}
             initialDelaySeconds: 5
             periodSeconds: 15
           readinessProbe:
+            {{- if eq (.Values.probes.mode | default "http") "tcp" }}
+            tcpSocket:
+              port: proxy
+            {{- else }}
             httpGet:
               path: {{ .Values.healthPath }}
               port: proxy
+            {{- end }}
             initialDelaySeconds: 3
             periodSeconds: 10
           securityContext:
