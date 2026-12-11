@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- README Features table trimmed to one line per feature, with details moved to the docs.
+
 ## [3.5.1-rc.3] - 2026-12-10
 
 ### Security
