@@ -1,6 +1,9 @@
 package filter
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -193,6 +196,83 @@ func TestLibpodContainerCreateHostDeviceListAndResourceDevices(t *testing.T) {
 			policy := newLibpodContainerCreatePolicy(tt.opts)
 			if got := inspectLibpod(t, policy, base(tt.body)); got != tt.want {
 				t.Fatalf("reason = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// libpodCreateWithNetworks returns basic_create.json with its Networks map
+// replaced by networks, a JSON object literal.
+func libpodCreateWithNetworks(t *testing.T, networks string) []byte {
+	t.Helper()
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(loadLibpodFixture(t, "basic_create.json"), &body); err != nil {
+		t.Fatalf("decode basic_create: %v", err)
+	}
+	body["Networks"] = json.RawMessage(networks)
+	out, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("encode body: %v", err)
+	}
+	return out
+}
+
+func TestLibpodContainerCreateNetworksEndpointConfig(t *testing.T) {
+	const subject = "libpod container create denied: "
+	tests := []struct {
+		name     string
+		networks string
+		opts     LibpodContainerCreateOptions
+		want     string
+	}{
+		{"no networks", `null`, LibpodContainerCreateOptions{}, ""},
+		{"empty networks", `{}`, LibpodContainerCreateOptions{}, ""},
+		{"network without static fields", `{"app":{"interface_name":"eth0"}}`, LibpodContainerCreateOptions{}, ""},
+		{"null network entry", `{"app":null}`, LibpodContainerCreateOptions{}, ""},
+		{"aliases pass by default", `{"app":{"aliases":["web"]}}`, LibpodContainerCreateOptions{}, ""},
+		{"static ip denied", `{"app":{"static_ips":["10.89.0.5"]}}`, LibpodContainerCreateOptions{}, subject + "endpoint static IP configuration is not allowed"},
+		{"static mac string denied", `{"app":{"static_mac":"02:42:ac:11:00:02"}}`, LibpodContainerCreateOptions{}, subject + "endpoint MAC address is not allowed"},
+		{"static mac byte array denied", `{"app":{"static_mac":[2,66,172,17,0,2]}}`, LibpodContainerCreateOptions{}, subject + "endpoint MAC address is not allowed"},
+		{"options denied", `{"app":{"options":{"mtu":"1400"}}}`, LibpodContainerCreateOptions{}, subject + "endpoint driver options are not allowed"},
+		{"denied on a later network", `{"a":{},"b":{"static_ips":["10.89.0.5"]}}`, LibpodContainerCreateOptions{}, subject + "endpoint static IP configuration is not allowed"},
+		{"allow_endpoint_config admits all", `{"app":{"static_ips":["10.89.0.5"],"static_mac":"02:42:ac:11:00:02","options":{"mtu":"1400"}}}`, LibpodContainerCreateOptions{AllowEndpointConfig: true}, ""},
+		{"allow_static_addressing admits ip", `{"app":{"static_ips":["10.89.0.5"]}}`, LibpodContainerCreateOptions{EndpointConfig: EndpointConfigOptions{AllowStaticAddressing: true}}, ""},
+		{"allow_static_addressing still denies mac", `{"app":{"static_ips":["10.89.0.5"],"static_mac":"02:42:ac:11:00:02"}}`, LibpodContainerCreateOptions{EndpointConfig: EndpointConfigOptions{AllowStaticAddressing: true}}, subject + "endpoint MAC address is not allowed"},
+		{"allow_mac_pinning admits mac", `{"app":{"static_mac":"02:42:ac:11:00:02"}}`, LibpodContainerCreateOptions{EndpointConfig: EndpointConfigOptions{AllowMACPinning: true}}, ""},
+		{"deny aliases", `{"app":{"aliases":["web"]}}`, LibpodContainerCreateOptions{EndpointConfig: EndpointConfigOptions{DenyAliases: true}}, subject + "endpoint aliases are not allowed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.opts.AllowSystemdMode = true
+			policy := newLibpodContainerCreatePolicy(tt.opts)
+			if got := inspectLibpod(t, policy, libpodCreateWithNetworks(t, tt.networks)); got != tt.want {
+				t.Fatalf("reason = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestLibpodContainerCreateNetworksMatchConnect pins that create and connect
+// reach the same verdict for the same per-network options.
+func TestLibpodContainerCreateNetworksMatchConnect(t *testing.T) {
+	bodies := []string{
+		`{"static_ips":["10.89.0.5"]}`,
+		`{"static_mac":"02:42:ac:11:00:02"}`,
+		`{"options":{"mtu":"1400"}}`,
+		`{"aliases":["web"]}`,
+		`{"interface_name":"eth1"}`,
+	}
+	for _, perNetwork := range bodies {
+		t.Run(perNetwork, func(t *testing.T) {
+			create := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowSystemdMode: true})
+			got := inspectLibpod(t, create, libpodCreateWithNetworks(t, `{"app":`+perNetwork+`}`))
+
+			connect := newNetworkPolicy(NetworkOptions{})
+			req := httptest.NewRequest(http.MethodPost, "/libpod/networks/app/connect", strings.NewReader(perNetwork))
+			reason, err := connect.inspectLibpod(nil, req, "/libpod/networks/app/connect")
+			want := strings.Replace(inspectorDenyReason(t, reason, err), "libpod network connect denied", "libpod container create denied", 1)
+			if got != want {
+				t.Fatalf("create = %q, connect = %q", got, want)
 			}
 		})
 	}
