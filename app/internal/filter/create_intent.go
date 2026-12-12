@@ -1,0 +1,1194 @@
+package filter
+
+import (
+	"cmp"
+	"encoding/json"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+)
+
+// create_intent.go holds createIntent, the shape-neutral form of a container
+// create body, and the two lowerers that fill it: lowerCompat for
+// POST /containers/create and lowerLibpod for POST /libpod/containers/create.
+// See DR1211-ARCH-CREATE (design slice 3). Nothing calls either lowerer from
+// production code yet. The inspectors still run their own deny functions, and
+// the parity harness (create_parity_test.go) plus the round-trip test in
+// create_intent_test.go are what keep the two lowerers honest until the
+// dimensions move over one group at a time.
+//
+// A lowerer only assigns. Strings and slices alias the decoded request, so an
+// intent is valid only while its request is, and nothing here copies a body
+// field. The few values a shape has to compute (the compat bind and tmpfs
+// strings split into options, the libpod env map joined into "k=v", a libpod
+// device cgroup rule rendered in Docker's form) are built into buffers the
+// intent owns and keeps between requests, so the compat lowerer allocates
+// nothing once the pooled intent has grown to fit a body.
+//
+// Two kinds of slice live in createIntent and the difference matters:
+//
+//   - Aliased slices (Cmd, CapAdd, DeviceRequests, ...) are assigned straight
+//     from the decoded request. They are set to nil on reset and never
+//     appended to, because an append could write into the request's backing
+//     array.
+//   - Owned slices (Mounts, HostPaths, Devices, Endpoints, Nets, Ports and the
+//     Sec profile and SELinux lists) and the unexported scratch buffer are
+//     built by the lowerers. They are cleared and truncated to [:0] on reset so
+//     their capacity survives.
+
+// createShape names the body shape an intent was lowered from.
+type createShape uint8
+
+const (
+	createShapeCompat createShape = iota + 1
+	createShapeLibpod
+)
+
+func (s createShape) String() string {
+	switch s {
+	case createShapeCompat:
+		return "compat"
+	case createShapeLibpod:
+		return "libpod"
+	}
+	return "unset"
+}
+
+// nsMode is the normalised mode of one namespace field. The same six values
+// cover both spellings: Docker's single "host" / "container:<ref>" / "ns:<path>"
+// string and libpod's {"nsmode", "value"} object.
+type nsMode uint8
+
+const (
+	// nsDefault is the daemon's own default: an empty mode, or "default".
+	nsDefault nsMode = iota
+	// nsHost is the host's namespace.
+	nsHost
+	// nsPath joins the namespace at Ref, a path on the daemon host.
+	nsPath
+	// nsContainer joins the namespace of the container named by Ref.
+	nsContainer
+	// nsPrivate is any other mode the daemon accepts for that field that
+	// keeps the container out of the host's namespace and out of another
+	// container's: "private", Docker's network name or "none", libpod's
+	// "bridge", "pasta", "shareable", "keep-id" and "pod", and the like. Raw
+	// keeps the spelling.
+	nsPrivate
+	// nsUnknown is a mode this package has no posture for. Compat passes such
+	// a string to the daemon and libpod refuses it, which is recorded drift.
+	nsUnknown
+)
+
+func (m nsMode) String() string {
+	switch m {
+	case nsDefault:
+		return "default"
+	case nsHost:
+		return "host"
+	case nsPath:
+		return "path"
+	case nsContainer:
+		return "container"
+	case nsPrivate:
+		return "private"
+	}
+	return "unknown"
+}
+
+// The six namespace fields, in the order libpodNamespaceKind numbers them.
+const (
+	createNSNet = iota
+	createNSPID
+	createNSIPC
+	createNSUser
+	createNSUTS
+	createNSCgroup
+	createNSCount
+)
+
+// nsIntent is one namespace field. Ref is the container name or ID for
+// nsContainer and the host path for nsPath, trimmed. Raw is the mode exactly
+// as the body spelled it, kept for deny reasons, and is shape-specific.
+type nsIntent struct {
+	Mode nsMode
+	Ref  string
+	Raw  string
+}
+
+// createOrigin records which body field an entry came from. The two shapes
+// spell the same intent in different places and a deny reason names the
+// spelling, so the evaluator needs it. It is never part of a cross-shape
+// comparison.
+type createOrigin uint8
+
+const (
+	// Zero is unset.
+	_ createOrigin = iota
+	// Compat: HostConfig.Binds, HostConfig.Mounts, HostConfig.Tmpfs and
+	// Config.Volumes.
+	createOriginBinds
+	createOriginMounts
+	createOriginTmpfs
+	createOriginConfigVolumes
+	// Libpod: mounts[] shares createOriginMounts. The others are libpod only.
+	createOriginVolumes
+	createOriginOverlay
+	createOriginImageVolumes
+	// Devices.
+	createOriginDevices
+	createOriginHostDeviceList
+	createOriginDevicesFrom
+)
+
+type mountKind uint8
+
+const (
+	mountBind mountKind = iota + 1
+	mountVolume
+	mountTmpfs
+	mountImage
+	mountOverlay
+	// mountOther is a type with no posture of its own: a libpod ramfs, proc
+	// or sysfs mount, or a compat Mount.Type this package doesn't know. Type
+	// carries the spelling.
+	mountOther
+)
+
+func (k mountKind) String() string {
+	switch k {
+	case mountBind:
+		return "bind"
+	case mountVolume:
+		return "volume"
+	case mountTmpfs:
+		return "tmpfs"
+	case mountImage:
+		return "image"
+	case mountOverlay:
+		return "overlay"
+	case mountOther:
+		return "other"
+	}
+	return "unset"
+}
+
+// mountIntent is one mount of any kind. Options is the mount's option list as
+// the daemon would split it. Compat spells it as one comma-joined string
+// ("ro,rshared") or a BindOptions.Propagation field, libpod as an array, so
+// both land here as the same list. libpod adds "rbind" to every bind mount and
+// compat doesn't, which is shape-only.
+type mountIntent struct {
+	Kind mountKind
+	// Type is Mount.Type or mounts[].type as the body spelled it. Empty for
+	// the compat string forms, which carry no type.
+	Type    string
+	Source  string
+	Dest    string
+	Options []string
+	Subpath string
+	Origin  createOrigin
+
+	// Compat Mounts only. DriverName and DriverOpts are
+	// VolumeOptions.DriverConfig, TmpfsOpts is TmpfsOptions.Options and
+	// Consistency is Mount.Consistency, all of which a gate reads.
+	DriverName  string
+	DriverOpts  map[string]string
+	TmpfsOpts   [][]string
+	Consistency string
+}
+
+type hostPathKind uint8
+
+const (
+	hostPathRootfs hostPathKind = iota + 1
+	hostPathInit
+	hostPathConmonPid
+	hostPathBaseHosts
+	hostPathLogPath
+	hostPathHealthLog
+)
+
+func (k hostPathKind) String() string {
+	switch k {
+	case hostPathRootfs:
+		return "rootfs"
+	case hostPathInit:
+		return "init"
+	case hostPathConmonPid:
+		return "conmonPid"
+	case hostPathBaseHosts:
+		return "baseHosts"
+	case hostPathLogPath:
+		return "logPath"
+	case hostPathHealthLog:
+		return "healthLog"
+	}
+	return "unset"
+}
+
+// hostPathIntent is a host path a create names that is not a mount: a path
+// the daemon reads, runs or writes to. Overlay is rootfs_overlay, which makes
+// the rootfs an overlay lowerdir.
+type hostPathIntent struct {
+	Kind    hostPathKind
+	Path    string
+	Overlay bool
+}
+
+// deviceIntent is one host device. A libpod CDI name is flagged CDI and keeps
+// its whole spelling in HostPath. Otherwise HostPath is the host side of the
+// device, which libpod has to cut out of "host[:container[:perms]]".
+type deviceIntent struct {
+	HostPath string
+	CDI      bool
+	Origin   createOrigin
+}
+
+// triState is a boolean a body can leave unset.
+type triState uint8
+
+const (
+	triUnset triState = iota
+	triTrue
+	triFalse
+)
+
+func (t triState) String() string {
+	switch t {
+	case triTrue:
+		return "true"
+	case triFalse:
+		return "false"
+	}
+	return "unset"
+}
+
+// secProfile is one seccomp or AppArmor profile a body names. Inline marks
+// profile content, a JSON document, as opposed to a name or path.
+type secProfile struct {
+	Value  string
+	Inline bool
+}
+
+// optProfile is every profile a body names for one security module. An empty
+// list is the daemon default, which is what an absent compat SecurityOpt entry
+// and an empty libpod path both mean. Compat takes any number of entries and
+// gates each, so the list keeps them all rather than the one the daemon
+// honors.
+type optProfile struct {
+	Entries []secProfile
+}
+
+// Set reports whether the body named a profile at all.
+func (p optProfile) Set() bool { return len(p.Entries) > 0 }
+
+// secIntent holds the security options. SELinux is every label option with
+// its value ("disable", "type:spc_t", "nested"), and NoNewPrivs is
+// no-new-privileges. SystemPathsUnconfined is systempaths=unconfined however
+// the shape spells it, and WritableCgroups is compat's writable-cgroups
+// SecurityOpt.
+type secIntent struct {
+	Seccomp               optProfile
+	AppArmor              optProfile
+	SELinux               []string
+	NoNewPrivs            triState
+	SystemPathsUnconfined bool
+	WritableCgroups       bool
+}
+
+// hostEnvSources is what libpod can add to the container's environment beyond
+// the env map: the daemon's own environment, the proxy variables, secrets and
+// envmerge.
+type hostEnvSources struct {
+	EnvHost   bool
+	HTTPProxy bool
+	Secrets   json.RawMessage
+	Merge     []string
+}
+
+// launchIntent is what the container runs. Env is "KEY=value" entries. Health
+// is the healthcheck test and, for libpod, the startup healthcheck test.
+type launchIntent struct {
+	Cmd            []string
+	Entrypoint     []string
+	Env            []string
+	Health         [2][]string
+	HostEnvSources hostEnvSources
+}
+
+// resIntent is the resource limits. Pids is nil when the body set none. Libpod
+// has no absent value for it, so a lowered libpod body always points it at the
+// limit, 0 when unset, and every gate reads nil and 0 alike.
+type resIntent struct {
+	Mem       int64
+	Swap      int64
+	CPUQuota  int64
+	CPUPeriod int64
+	CPUShares int64
+	NanoCPUs  int64
+	Pids      *int64
+}
+
+// scalarsIntent is the remaining one-value and key-value fields. LogDriver and
+// LogOpts are the log driver and its options, which the design's list leaves
+// out although allowed_log_drivers reads them.
+type scalarsIntent struct {
+	Sysctls      map[string]string
+	VolumesFrom  []string
+	CgroupParent string
+	Groups       []string
+	ExtraHosts   []string
+	Runtime      string
+	OOMScoreAdj  *int
+	StorageOpts  map[string]string
+	Annotations  map[string]string
+	Labels       map[string]string
+	LogDriver    string
+	LogOpts      map[string]string
+}
+
+// endpointIntent is the per-network settings of one create-time network
+// attachment. An empty Network is the deprecated container-wide MacAddress,
+// which the daemon applies to the primary endpoint. StaticIPs is every static
+// address field the body sets and StaticPrefix is compat's address prefix
+// lengths, which count as static addressing on their own. HasMAC is presence
+// only: libpod carries the address as bytes and no gate reads its value.
+// DriverOpts is the option count, for the same reason.
+type endpointIntent struct {
+	Network      string
+	StaticIPs    []string
+	StaticPrefix bool
+	LinkLocalIPs []string
+	HasMAC       bool
+	Aliases      []string
+	Links        []string
+	DriverOpts   int
+	GwPriority   int
+}
+
+// portIntent is one published port. Neither decoded request names its ports
+// (network_exposure.go decodes them separately), so no lowerer fills this yet.
+// It is the home the exposure slice moves them to.
+type portIntent struct {
+	HostIP string
+}
+
+// createIntent is one container create body, in the form every policy
+// dimension reads, whichever shape it arrived in.
+type createIntent struct {
+	Shape      createShape
+	Image      string
+	Launch     launchIntent
+	Privileged bool
+
+	NS      [createNSCount]nsIntent
+	PodJoin string
+
+	Mounts    []mountIntent
+	HostPaths []hostPathIntent
+	Devices   []deviceIntent
+
+	DeviceRequests []dockerDeviceRequest
+	GPUs           []string
+	CgroupRules    []string
+
+	CapAdd  []string
+	CapDrop []string
+	Sec     secIntent
+
+	User           string
+	ReadonlyRootfs bool
+	Res            resIntent
+	Scalars        scalarsIntent
+
+	Endpoints []endpointIntent
+	Ports     []portIntent
+	Nets      []string
+
+	// scratch backs the slices a lowerer builds out of strings it only has in
+	// one piece: option lists, static addresses, the libpod env and device
+	// cgroup rules. A slice handed out of it is a window with its capacity
+	// capped, so a later append can never write into it. When scratch grows,
+	// earlier windows keep pointing at the array they were cut from, which is
+	// still correct and never written again.
+	scratch []string
+	// pidsBuf is what Res.Pids points at for a libpod body, and oomBuf is what
+	// Scalars.OOMScoreAdj points at for a compat one.
+	pidsBuf int64
+	oomBuf  int
+}
+
+// createIntentPool recycles intents the way containerCreateRequestPool
+// recycles decode targets, so a lowered body costs no allocation once the
+// pooled intent has grown to fit.
+var createIntentPool = sync.Pool{
+	New: func() any { return new(createIntent) },
+}
+
+// createIntentReuseCap bounds what a recycled intent may hold on to, as
+// containerCreateReuseCap does for the decode target. createIntentScratchCap
+// is the same bound for the scratch buffer, which holds one entry per option
+// and address of the whole body.
+const (
+	createIntentReuseCap   = 64
+	createIntentScratchCap = 256
+)
+
+// acquireCreateIntent returns an intent with every field at its zero value.
+// The reset happens here, not on release, so whatever comes out of the pool
+// can't show a previous request's mounts, which would be a policy decision
+// made against another client's body.
+func acquireCreateIntent() *createIntent {
+	it, _ := createIntentPool.Get().(*createIntent)
+	if it == nil {
+		return new(createIntent)
+	}
+	it.resetForReuse()
+	return it
+}
+
+// releaseCreateIntent returns it to the pool unless it holds more memory than
+// it is worth recycling.
+func releaseCreateIntent(it *createIntent) {
+	if it == nil || it.oversizedForReuse() {
+		return
+	}
+	createIntentPool.Put(it)
+}
+
+// resetForReuse puts every field back to the value a new createIntent has,
+// keeping the capacity of the owned slices. Aliased fields are dropped rather
+// than truncated: they point into a decoded request that is no longer this
+// intent's to write to. The owned elements are cleared before truncation so
+// the pool doesn't keep the last body's strings alive.
+func (it *createIntent) resetForReuse() {
+	mounts := resetOwned(it.Mounts)
+	hostPaths := resetOwned(it.HostPaths)
+	devices := resetOwned(it.Devices)
+	endpoints := resetOwned(it.Endpoints)
+	ports := resetOwned(it.Ports)
+	nets := resetOwned(it.Nets)
+	seccomp := resetOwned(it.Sec.Seccomp.Entries)
+	apparmor := resetOwned(it.Sec.AppArmor.Entries)
+	selinux := resetOwned(it.Sec.SELinux)
+	scratch := resetOwned(it.scratch)
+
+	*it = createIntent{}
+
+	it.Mounts = mounts
+	it.HostPaths = hostPaths
+	it.Devices = devices
+	it.Endpoints = endpoints
+	it.Ports = ports
+	it.Nets = nets
+	it.Sec.Seccomp.Entries = seccomp
+	it.Sec.AppArmor.Entries = apparmor
+	it.Sec.SELinux = selinux
+	it.scratch = scratch
+}
+
+func resetOwned[T any](s []T) []T {
+	clear(s)
+	return s[:0]
+}
+
+// oversizedForReuse reports whether it grew past the reuse caps in any owned
+// slice.
+func (it *createIntent) oversizedForReuse() bool {
+	return cap(it.Mounts) > createIntentReuseCap ||
+		cap(it.HostPaths) > createIntentReuseCap ||
+		cap(it.Devices) > createIntentReuseCap ||
+		cap(it.Endpoints) > createIntentReuseCap ||
+		cap(it.Ports) > createIntentReuseCap ||
+		cap(it.Nets) > createIntentReuseCap ||
+		cap(it.Sec.Seccomp.Entries) > createIntentReuseCap ||
+		cap(it.Sec.AppArmor.Entries) > createIntentReuseCap ||
+		cap(it.Sec.SELinux) > createIntentReuseCap ||
+		cap(it.scratch) > createIntentScratchCap
+}
+
+// window is the scratch entries appended since start, with their capacity
+// capped. It is nil when there are none.
+func (it *createIntent) window(start int) []string {
+	n := len(it.scratch)
+	if n == start {
+		return nil
+	}
+	return it.scratch[start:n:n]
+}
+
+// splitOptions splits a comma-joined option string the way the daemon does,
+// keeping empty entries. The parts alias csv.
+func (it *createIntent) splitOptions(csv string) []string {
+	if csv == "" {
+		return nil
+	}
+	start := len(it.scratch)
+	for {
+		part, rest, found := strings.Cut(csv, ",")
+		it.scratch = append(it.scratch, part)
+		if !found {
+			break
+		}
+		csv = rest
+	}
+	return it.window(start)
+}
+
+// ---------------------------------------------------------------------------
+// Compat
+// ---------------------------------------------------------------------------
+
+// lowerCompat fills it from a decoded POST /containers/create body. it must be
+// freshly acquired or reset.
+func lowerCompat(req *containerCreateRequest, it *createIntent) {
+	h := &req.HostConfig
+	it.Shape = createShapeCompat
+	it.Image = req.Image
+	it.User = req.User
+	it.Privileged = h.Privileged
+	it.ReadonlyRootfs = h.ReadonlyRootfs
+
+	it.Launch.Cmd = req.Cmd
+	it.Launch.Entrypoint = req.Entrypoint
+	it.Launch.Env = req.Env
+	if req.Healthcheck != nil {
+		it.Launch.Health[0] = req.Healthcheck.Test
+	}
+
+	it.NS[createNSNet] = lowerCompatNS(createNSNet, h.NetworkMode)
+	it.NS[createNSPID] = lowerCompatNS(createNSPID, h.PidMode)
+	it.NS[createNSIPC] = lowerCompatNS(createNSIPC, h.IpcMode)
+	it.NS[createNSUser] = lowerCompatNS(createNSUser, h.UsernsMode)
+	it.NS[createNSUTS] = lowerCompatNS(createNSUTS, h.UTSMode)
+	it.NS[createNSCgroup] = lowerCompatNS(createNSCgroup, h.CgroupnsMode)
+
+	lowerCompatMounts(req, it)
+	lowerCompatLog(h, it)
+	for _, device := range h.Devices {
+		it.Devices = append(it.Devices, deviceIntent{HostPath: device.PathOnHost, Origin: createOriginDevices})
+	}
+	it.DeviceRequests = h.DeviceRequests
+	it.CgroupRules = h.DeviceCgroupRules
+
+	it.CapAdd = h.CapAdd
+	it.CapDrop = h.CapDrop
+	lowerCompatSecurity(h, it)
+
+	it.Res = resIntent{
+		Mem:       h.Memory,
+		Swap:      h.MemorySwap,
+		CPUQuota:  h.CpuQuota,
+		CPUPeriod: h.CpuPeriod,
+		CPUShares: h.CpuShares,
+		NanoCPUs:  h.NanoCpus,
+		Pids:      h.PidsLimit,
+	}
+
+	it.Scalars.Sysctls = h.Sysctls
+	it.Scalars.VolumesFrom = h.VolumesFrom
+	it.Scalars.CgroupParent = h.CgroupParent
+	it.Scalars.Groups = h.GroupAdd
+	it.Scalars.ExtraHosts = h.ExtraHosts
+	it.Scalars.Runtime = h.Runtime
+	if h.OomScoreAdj != 0 {
+		it.oomBuf = h.OomScoreAdj
+		it.Scalars.OOMScoreAdj = &it.oomBuf
+	}
+	it.Scalars.StorageOpts = h.StorageOpt
+	it.Scalars.Annotations = h.Annotations
+	it.Scalars.Labels = req.Labels
+
+	lowerCompatNetworks(req, it)
+}
+
+// lowerCompatNS normalises one HostConfig namespace mode. Compat takes
+// "host", "container:<ref>" and, for a Podman upstream, "ns:<path>". NetworkMode
+// is also a network name, so anything it holds that isn't one of the keywords
+// below is a private network.
+func lowerCompatNS(kind int, mode string) nsIntent {
+	n := nsIntent{Raw: mode}
+	trimmed := strings.TrimSpace(mode)
+	switch {
+	case trimmed == "" || strings.EqualFold(trimmed, "default"):
+		n.Mode = nsDefault
+	case strings.EqualFold(trimmed, "host"):
+		n.Mode = nsHost
+	case isNamespacePathMode(mode):
+		n.Mode = nsPath
+		n.Ref = strings.TrimSpace(trimmed[len("ns:"):])
+	default:
+		if ref, ok := ContainerNamespaceRef(mode); ok {
+			n.Mode = nsContainer
+			n.Ref = ref
+			return n
+		}
+		n.Mode = compatPrivateNS(kind, trimmed)
+	}
+	return n
+}
+
+// compatPrivateNS classifies a compat mode that is none of default, host, path
+// or a container join. A container: join with no ref is unknown, like any
+// prefix the daemon would reject.
+func compatPrivateNS(kind int, trimmed string) nsMode {
+	if hasFoldPrefix(trimmed, "container:") || hasFoldPrefix(trimmed, "service:") {
+		return nsUnknown
+	}
+	if strings.EqualFold(trimmed, "private") {
+		return nsPrivate
+	}
+	switch kind {
+	case createNSNet:
+		// "bridge", "none", "pasta", "slirp4netns" and a user network name.
+		return nsPrivate
+	case createNSIPC:
+		if strings.EqualFold(trimmed, "shareable") || strings.EqualFold(trimmed, "none") {
+			return nsPrivate
+		}
+	}
+	return nsUnknown
+}
+
+func hasFoldPrefix(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+}
+
+// lowerCompatMounts lowers every compat mount spelling: Binds, Mounts, Tmpfs
+// and the Config.Volumes keys. Tmpfs and Config.Volumes are maps, so their
+// entries are sorted by destination to keep the intent deterministic.
+func lowerCompatMounts(req *containerCreateRequest, it *createIntent) {
+	h := &req.HostConfig
+	for _, bind := range h.Binds {
+		it.lowerCompatBindString(bind, createOriginBinds)
+	}
+	for i := range h.Mounts {
+		m := &h.Mounts[i]
+		mount := mountIntent{
+			Type:        m.Type,
+			Source:      m.Source,
+			Dest:        m.Target,
+			Consistency: m.Consistency,
+			Origin:      createOriginMounts,
+		}
+		switch {
+		case strings.EqualFold(m.Type, "bind"):
+			mount.Kind = mountBind
+		case strings.EqualFold(m.Type, "volume"):
+			mount.Kind = mountVolume
+		case strings.EqualFold(m.Type, "tmpfs"):
+			mount.Kind = mountTmpfs
+		case strings.EqualFold(m.Type, "image"):
+			mount.Kind = mountImage
+		default:
+			mount.Kind = mountOther
+		}
+		if m.BindOptions != nil && m.BindOptions.Propagation != "" {
+			start := len(it.scratch)
+			it.scratch = append(it.scratch, m.BindOptions.Propagation)
+			mount.Options = it.window(start)
+		}
+		if m.VolumeOptions != nil {
+			mount.Subpath = m.VolumeOptions.Subpath
+			if dc := m.VolumeOptions.DriverConfig; dc != nil {
+				mount.DriverName = dc.Name
+				mount.DriverOpts = dc.Options
+			}
+		}
+		if m.ImageOptions != nil && mount.Subpath == "" {
+			mount.Subpath = m.ImageOptions.Subpath
+		}
+		if m.TmpfsOptions != nil {
+			mount.TmpfsOpts = m.TmpfsOptions.Options
+		}
+		it.Mounts = append(it.Mounts, mount)
+	}
+
+	start := len(it.Mounts)
+	for dest, options := range h.Tmpfs {
+		it.Mounts = append(it.Mounts, mountIntent{
+			Kind:    mountTmpfs,
+			Dest:    dest,
+			Options: it.splitOptions(options),
+			Origin:  createOriginTmpfs,
+		})
+	}
+	sortMountsByDest(it.Mounts[start:])
+
+	start = len(it.Mounts)
+	for spec := range req.Volumes {
+		it.lowerCompatBindString(spec, createOriginConfigVolumes)
+	}
+	sortMountsByDest(it.Mounts[start:])
+}
+
+func sortMountsByDest(mounts []mountIntent) {
+	slices.SortFunc(mounts, func(a, b mountIntent) int {
+		return cmp.Or(strings.Compare(a.Dest, b.Dest), strings.Compare(a.Source, b.Source))
+	})
+}
+
+// lowerCompatBindString lowers one "source:dest[:options]" string, or a bare
+// container path, which is an anonymous volume. A source is a host path when
+// it starts the way Podman reads a host path: "/", "./", "../" or "~".
+// Anything else is a volume name.
+func (it *createIntent) lowerCompatBindString(spec string, origin createOrigin) {
+	source, rest, hasDest := strings.Cut(spec, ":")
+	if !hasDest {
+		it.Mounts = append(it.Mounts, mountIntent{Kind: mountVolume, Dest: spec, Origin: origin})
+		return
+	}
+	dest, options, _ := strings.Cut(rest, ":")
+	kind := mountVolume
+	if isHostPathSource(source) {
+		kind = mountBind
+	}
+	it.Mounts = append(it.Mounts, mountIntent{
+		Kind:    kind,
+		Source:  source,
+		Dest:    dest,
+		Options: it.splitOptions(options),
+		Origin:  origin,
+	})
+}
+
+func isHostPathSource(source string) bool {
+	return strings.HasPrefix(source, "/") ||
+		strings.HasPrefix(source, "./") ||
+		strings.HasPrefix(source, "../") ||
+		strings.HasPrefix(source, "~") ||
+		source == "." || source == ".."
+}
+
+// lowerCompatLog lowers HostConfig.LogConfig. A log option named "path" is the
+// file the daemon writes the log to, so it is also a host path.
+func lowerCompatLog(h *containerCreateHostConfig, it *createIntent) {
+	it.Scalars.LogDriver = h.LogConfig.Type
+	it.Scalars.LogOpts = h.LogConfig.Config
+	start := len(it.HostPaths)
+	for key, value := range h.LogConfig.Config {
+		if logOptionNamesLogPath(key) {
+			it.HostPaths = append(it.HostPaths, hostPathIntent{Kind: hostPathLogPath, Path: value})
+		}
+	}
+	slices.SortFunc(it.HostPaths[start:], func(a, b hostPathIntent) int {
+		return strings.Compare(a.Path, b.Path)
+	})
+}
+
+// lowerCompatSecurity folds HostConfig.SecurityOpt, MaskedPaths and
+// ReadonlyPaths into Sec. A seccomp= or apparmor= entry is a profile, label=
+// is an SELinux option, and no-new-privileges follows the same reading
+// hasNoNewPrivileges gives it: any entry that isn't true makes it false.
+func lowerCompatSecurity(h *containerCreateHostConfig, it *createIntent) {
+	sec := &it.Sec
+	for _, raw := range h.SecurityOpt {
+		if denyWritableCgroupsReason(raw) != "" {
+			sec.WritableCgroups = true
+		}
+		kind, value, ok := parseSecurityOpt(raw)
+		if !ok {
+			continue
+		}
+		switch kind {
+		case "seccomp":
+			sec.Seccomp.Entries = append(sec.Seccomp.Entries, secProfile{Value: value, Inline: isInlineSeccompProfile(value)})
+		case "apparmor":
+			sec.AppArmor.Entries = append(sec.AppArmor.Entries, secProfile{Value: value})
+		case "label":
+			sec.SELinux = append(sec.SELinux, value)
+		case "systempaths":
+			if strings.EqualFold(value, "unconfined") {
+				sec.SystemPathsUnconfined = true
+			}
+		}
+	}
+	if h.MaskedPaths != nil || h.ReadonlyPaths != nil {
+		sec.SystemPathsUnconfined = true
+	}
+	sec.NoNewPrivs = compatNoNewPrivs(h.SecurityOpt)
+}
+
+// compatNoNewPrivs is hasNoNewPrivileges as a tri-state. An absent entry is
+// unset, as libpod's false is, since a libpod bool can't say "set to false".
+func compatNoNewPrivs(securityOpt []string) triState {
+	state := triUnset
+	for _, raw := range securityOpt {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			continue
+		}
+		key, value, hasValue := splitSecurityOptKV(entry)
+		if !strings.EqualFold(strings.TrimSpace(key), "no-new-privileges") {
+			continue
+		}
+		if hasValue && !strings.EqualFold(strings.TrimSpace(value), "true") {
+			return triFalse
+		}
+		state = triTrue
+	}
+	return state
+}
+
+// lowerCompatNetworks lowers NetworkMode's network name, the endpoint configs
+// and the container-wide MacAddress. Endpoints are sorted by network name, as
+// denyNetworkingConfigReason visits them, and Nets is the sorted union of the
+// names.
+func lowerCompatNetworks(req *containerCreateRequest, it *createIntent) {
+	if name, ok := compatNetworkName(req.HostConfig.NetworkMode); ok {
+		it.Nets = append(it.Nets, name)
+	}
+	if strings.TrimSpace(req.MacAddress) != "" {
+		it.Endpoints = append(it.Endpoints, endpointIntent{HasMAC: true})
+	}
+	for name, ep := range req.NetworkingConfig.EndpointsConfig {
+		endpoint := endpointIntent{Network: name}
+		if ep != nil {
+			it.lowerCompatEndpoint(ep, &endpoint)
+		}
+		it.Endpoints = append(it.Endpoints, endpoint)
+		if !slices.Contains(it.Nets, name) {
+			it.Nets = append(it.Nets, name)
+		}
+	}
+	slices.SortFunc(it.Endpoints, func(a, b endpointIntent) int {
+		return strings.Compare(a.Network, b.Network)
+	})
+	slices.Sort(it.Nets)
+}
+
+// compatNetworkName is the network a NetworkMode names, as
+// dockerNetworkModeRefs reads it: every mode that isn't a keyword or a
+// namespace join is a network name.
+func compatNetworkName(mode string) (string, bool) {
+	lower := strings.TrimSpace(mode)
+	switch {
+	case mode == "" || mode == "default" || mode == "none" || mode == "host":
+		return "", false
+	case hasFoldPrefix(lower, "container:"), hasFoldPrefix(lower, "ns:"), hasFoldPrefix(lower, "service:"),
+		strings.EqualFold(lower, "slirp4netns"), strings.EqualFold(lower, "pasta"):
+		return "", false
+	}
+	return mode, true
+}
+
+func (it *createIntent) lowerCompatEndpoint(ep *networkEndpointConfig, out *endpointIntent) {
+	start := len(it.scratch)
+	if ep.IPAMConfig != nil {
+		it.appendNonBlank(ep.IPAMConfig.IPv4Address)
+		it.appendNonBlank(ep.IPAMConfig.IPv6Address)
+		out.LinkLocalIPs = ep.IPAMConfig.LinkLocalIPs
+	}
+	it.appendNonBlank(ep.IPAddress)
+	it.appendNonBlank(ep.Gateway)
+	it.appendNonBlank(ep.IPv6Gateway)
+	it.appendNonBlank(ep.GlobalIPv6Address)
+	out.StaticIPs = it.window(start)
+	out.StaticPrefix = ep.IPPrefixLen != 0 || ep.GlobalIPv6PrefixLen != 0
+	out.HasMAC = strings.TrimSpace(ep.MacAddress) != ""
+	out.Aliases = ep.Aliases
+	out.Links = ep.Links
+	out.DriverOpts = len(ep.DriverOpts)
+	out.GwPriority = ep.GwPriority
+}
+
+func (it *createIntent) appendNonBlank(value string) {
+	if strings.TrimSpace(value) != "" {
+		it.scratch = append(it.scratch, value)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Libpod
+// ---------------------------------------------------------------------------
+
+// lowerLibpod fills it from a decoded POST /libpod/containers/create body. it
+// must be freshly acquired or reset. Unlike compat it allocates: the env map is
+// joined into "k=v" strings and each device cgroup rule is rendered in Docker's
+// form.
+func lowerLibpod(req *libpodContainerCreateRequest, it *createIntent) {
+	it.Shape = createShapeLibpod
+	it.Image = req.Image
+	it.User = req.User
+	it.Privileged = req.Privileged
+	it.ReadonlyRootfs = req.ReadOnlyFilesystem
+	it.PodJoin = req.Pod
+
+	lowerLibpodLaunch(req, it)
+
+	it.NS[createNSNet] = lowerLibpodNS(libpodNetNS, req.NetNS)
+	it.NS[createNSPID] = lowerLibpodNS(libpodPidNS, req.PidNS)
+	it.NS[createNSIPC] = lowerLibpodNS(libpodIpcNS, req.IpcNS)
+	it.NS[createNSUser] = lowerLibpodNS(libpodUserNS, req.UserNS)
+	it.NS[createNSUTS] = lowerLibpodNS(libpodUtsNS, req.UtsNS)
+	it.NS[createNSCgroup] = lowerLibpodNS(libpodCgroupNS, req.CgroupNS)
+
+	lowerLibpodMounts(req, it)
+	lowerLibpodHostPaths(req, it)
+	lowerLibpodDevices(req, it)
+	it.GPUs = req.GPUs
+	lowerLibpodCgroupRules(req, it)
+
+	it.CapAdd = req.CapAdd
+	it.CapDrop = req.CapDrop
+	lowerLibpodSecurity(req, it)
+
+	// The resource gates read the limits Podman ends up with, so the unified
+	// cgroup v2 overlay is applied here.
+	limits := overlayLibpodCreateUnified(req.ResourceLimits, req.Unified)
+	it.pidsBuf = limits.Pids.Limit
+	it.Res = resIntent{
+		Mem:       limits.Memory.Limit,
+		Swap:      limits.Memory.Swap,
+		CPUQuota:  limits.CPU.Quota,
+		CPUPeriod: clampUint64(limits.CPU.Period),
+		CPUShares: clampUint64(limits.CPU.Shares),
+		Pids:      &it.pidsBuf,
+	}
+
+	it.Scalars.Sysctls = req.Sysctl
+	it.Scalars.VolumesFrom = req.VolumesFrom
+	it.Scalars.CgroupParent = req.CgroupParent
+	it.Scalars.Groups = req.Groups
+	it.Scalars.ExtraHosts = req.HostAdd
+	it.Scalars.Runtime = req.OCIRuntime
+	it.Scalars.OOMScoreAdj = req.OOMScoreAdj
+	it.Scalars.StorageOpts = req.StorageOpts
+	it.Scalars.Annotations = req.Annotations
+	it.Scalars.Labels = req.Labels
+	it.Scalars.LogDriver = req.LogConfiguration.Driver
+	it.Scalars.LogOpts = req.LogConfiguration.Options
+
+	lowerLibpodNetworks(req, it)
+}
+
+func clampUint64(v uint64) int64 {
+	if v > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(v)
+}
+
+func lowerLibpodLaunch(req *libpodContainerCreateRequest, it *createIntent) {
+	it.Launch.Cmd = req.Command
+	it.Launch.Entrypoint = req.Entrypoint
+	if len(req.Env) > 0 {
+		start := len(it.scratch)
+		for name, value := range req.Env {
+			it.scratch = append(it.scratch, name+"="+value)
+		}
+		env := it.window(start)
+		slices.Sort(env)
+		it.Launch.Env = env
+	}
+	if req.HealthConfig != nil {
+		it.Launch.Health[0] = req.HealthConfig.Test
+	}
+	if req.StartupHealthConfig != nil {
+		it.Launch.Health[1] = req.StartupHealthConfig.Test
+	}
+	it.Launch.HostEnvSources = hostEnvSources{
+		EnvHost:   req.EnvHost,
+		HTTPProxy: req.HTTPProxy != nil && *req.HTTPProxy,
+		Secrets:   req.EnvSecrets,
+		Merge:     req.EnvMerge,
+	}
+}
+
+// lowerLibpodNS normalises one specgen namespace object. The host, path and
+// container checks are as loose as libpodNamespace's own (case and
+// surrounding space), so a spelling Podman would refuse is still seen as what
+// it would be. The rest of the modes are matched byte for byte, as Podman does.
+func lowerLibpodNS(kind libpodNamespaceKind, ns libpodNamespace) nsIntent {
+	n := nsIntent{Raw: ns.NSMode}
+	switch {
+	case ns.isHost():
+		n.Mode = nsHost
+	case ns.isPath():
+		n.Mode = nsPath
+		n.Ref = strings.TrimSpace(ns.Value)
+	default:
+		if ref, ok := ns.containerRef(); ok {
+			n.Mode = nsContainer
+			n.Ref = ref
+			return n
+		}
+		switch {
+		case strings.EqualFold(strings.TrimSpace(ns.NSMode), "container"):
+			// A join with no target. Podman rejects it.
+			n.Mode = nsUnknown
+		case ns.NSMode == "" || ns.NSMode == "default":
+			n.Mode = nsDefault
+		case kind.knowsMode(ns.NSMode):
+			n.Mode = nsPrivate
+		default:
+			n.Mode = nsUnknown
+		}
+	}
+	return n
+}
+
+// lowerLibpodMounts lowers mounts[], volumes[], overlay_volumes[] and
+// image_volumes[]. A mount is a bind when its type says so or its options
+// carry bind or rbind, which is how the bind gate reads it, since the kernel
+// treats those options as a host bind on any type.
+func lowerLibpodMounts(req *libpodContainerCreateRequest, it *createIntent) {
+	for i := range req.Mounts {
+		m := &req.Mounts[i]
+		mount := mountIntent{
+			Type:    m.Type,
+			Source:  m.Source,
+			Dest:    m.Destination,
+			Options: m.Options,
+			Origin:  createOriginMounts,
+		}
+		switch {
+		case strings.EqualFold(m.Type, "bind") || slices.Contains(m.Options, "bind") || slices.Contains(m.Options, "rbind"):
+			mount.Kind = mountBind
+		case strings.EqualFold(m.Type, "tmpfs"):
+			mount.Kind = mountTmpfs
+		case strings.EqualFold(m.Type, "image"):
+			mount.Kind = mountImage
+		default:
+			mount.Kind = mountOther
+		}
+		it.Mounts = append(it.Mounts, mount)
+	}
+	for i := range req.Volumes {
+		v := &req.Volumes[i]
+		it.Mounts = append(it.Mounts, mountIntent{
+			Kind:    mountVolume,
+			Source:  v.Name,
+			Dest:    v.Dest,
+			Options: v.Options,
+			Subpath: v.SubPath,
+			Origin:  createOriginVolumes,
+		})
+	}
+	for i := range req.OverlayVolumes {
+		o := &req.OverlayVolumes[i]
+		it.Mounts = append(it.Mounts, mountIntent{
+			Kind:    mountOverlay,
+			Source:  o.Source,
+			Dest:    o.Destination,
+			Options: o.Options,
+			Origin:  createOriginOverlay,
+		})
+	}
+	// Each image volume mounts another image's filesystem. Only the count is
+	// read, so the entries carry no source.
+	for range req.ImageVolumes {
+		it.Mounts = append(it.Mounts, mountIntent{Kind: mountImage, Origin: createOriginImageVolumes})
+	}
+}
+
+func lowerLibpodHostPaths(req *libpodContainerCreateRequest, it *createIntent) {
+	if req.Rootfs != "" {
+		it.HostPaths = append(it.HostPaths, hostPathIntent{Kind: hostPathRootfs, Path: req.Rootfs, Overlay: req.RootfsOverlay})
+	}
+	if req.InitPath != "" {
+		it.HostPaths = append(it.HostPaths, hostPathIntent{Kind: hostPathInit, Path: req.InitPath})
+	}
+	if req.ConmonPidFile != "" {
+		it.HostPaths = append(it.HostPaths, hostPathIntent{Kind: hostPathConmonPid, Path: req.ConmonPidFile})
+	}
+	if req.BaseHostsFile != "" {
+		it.HostPaths = append(it.HostPaths, hostPathIntent{Kind: hostPathBaseHosts, Path: req.BaseHostsFile})
+	}
+	if req.LogConfiguration.Path != "" {
+		it.HostPaths = append(it.HostPaths, hostPathIntent{Kind: hostPathLogPath, Path: req.LogConfiguration.Path})
+	}
+	if req.HealthLogDestination != "" {
+		it.HostPaths = append(it.HostPaths, hostPathIntent{Kind: hostPathHealthLog, Path: req.HealthLogDestination})
+	}
+}
+
+// lowerLibpodDevices lowers devices[], host_device_list[] and devices_from[].
+// devices_from is inert in Podman today and any value is refused, so each entry
+// is carried as a device of its own origin.
+func lowerLibpodDevices(req *libpodContainerCreateRequest, it *createIntent) {
+	for _, device := range req.Devices {
+		it.Devices = append(it.Devices, lowerLibpodDevice(device, createOriginDevices))
+	}
+	for _, device := range req.HostDeviceList {
+		it.Devices = append(it.Devices, lowerLibpodDevice(device, createOriginHostDeviceList))
+	}
+	for _, from := range req.DevicesFrom {
+		it.Devices = append(it.Devices, deviceIntent{HostPath: from, Origin: createOriginDevicesFrom})
+	}
+}
+
+func lowerLibpodDevice(device libpodDevice, origin createOrigin) deviceIntent {
+	// A fully qualified CDI name is kept whole: it can carry a colon of its
+	// own, which the host-path split would cut in half.
+	if qualifiedCDIDevice.MatchString(device.Path) {
+		return deviceIntent{HostPath: device.Path, CDI: true, Origin: origin}
+	}
+	hostPath, _ := splitLibpodDevicePath(device.Path)
+	return deviceIntent{HostPath: hostPath, Origin: origin}
+}
+
+// lowerLibpodCgroupRules renders device_cgroup_rule and the allow entries of
+// resource_limits.devices in Docker's "<type> <major>:<minor> <perms>" form.
+// An allow:false entry is a deny rule and grants nothing.
+func lowerLibpodCgroupRules(req *libpodContainerCreateRequest, it *createIntent) {
+	start := len(it.scratch)
+	for _, rule := range req.DeviceCgroupRule {
+		it.scratch = append(it.scratch, rule.docker())
+	}
+	for _, rule := range req.ResourceLimits.Devices {
+		if rule.Allow {
+			it.scratch = append(it.scratch, rule.docker())
+		}
+	}
+	it.CgroupRules = it.window(start)
+}
+
+// lowerLibpodSecurity folds the libpod security fields into Sec. An empty
+// seccomp_profile_path or apparmor_profile is the default, so it is no entry.
+// seccomp_profile is the inline profile and is an entry of its own, since
+// Podman reads it ahead of the path. unmask names paths to unmask and any value
+// is the systempaths=unconfined equivalent.
+func lowerLibpodSecurity(req *libpodContainerCreateRequest, it *createIntent) {
+	sec := &it.Sec
+	if path := strings.TrimSpace(req.SeccompProfilePath); path != "" {
+		sec.Seccomp.Entries = append(sec.Seccomp.Entries, secProfile{Value: path})
+	}
+	if req.SeccompProfile != "" {
+		sec.Seccomp.Entries = append(sec.Seccomp.Entries, secProfile{Value: strings.TrimSpace(req.SeccompProfile), Inline: true})
+	}
+	if profile := strings.TrimSpace(req.ApparmorProfile); profile != "" {
+		sec.AppArmor.Entries = append(sec.AppArmor.Entries, secProfile{Value: profile})
+	}
+	for _, opt := range req.SelinuxOpts {
+		sec.SELinux = append(sec.SELinux, strings.TrimSpace(opt))
+	}
+	if req.LabelNested {
+		sec.SELinux = append(sec.SELinux, "nested")
+	}
+	if req.NoNewPrivileges {
+		sec.NoNewPrivs = triTrue
+	}
+	sec.SystemPathsUnconfined = len(req.Unmask) > 0
+}
+
+// lowerLibpodNetworks lowers the Networks map. Endpoints and Nets are sorted by
+// network name.
+func lowerLibpodNetworks(req *libpodContainerCreateRequest, it *createIntent) {
+	for name, opts := range req.Networks {
+		endpoint := endpointIntent{Network: name}
+		if opts != nil {
+			endpoint.StaticIPs = opts.StaticIPs
+			endpoint.HasMAC = len(opts.StaticMAC) > 0
+			endpoint.Aliases = opts.Aliases
+			endpoint.DriverOpts = len(opts.Options)
+		}
+		it.Endpoints = append(it.Endpoints, endpoint)
+		it.Nets = append(it.Nets, name)
+	}
+	slices.SortFunc(it.Endpoints, func(a, b endpointIntent) int {
+		return strings.Compare(a.Network, b.Network)
+	})
+	slices.Sort(it.Nets)
+}
