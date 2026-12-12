@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// Kills the `usec <= 1` boundary in WatchdogInterval: a one microsecond
-// watchdog is refused, two is the smallest accepted value.
+// Kills the `usec == 0` boundary in WatchdogInterval: systemd's
+// timestamp_is_set() refuses 0, so one microsecond is the smallest accepted value.
 func TestWatchdogIntervalMinimumUsec(t *testing.T) {
 	pid := os.Getpid()
 	tests := []struct {
@@ -20,13 +20,13 @@ func TestWatchdogIntervalMinimumUsec(t *testing.T) {
 	}{
 		{"negative", "-5", 0, false},
 		{"zero", "0", 0, false},
-		{"one microsecond is refused", "1", 0, false},
+		{"one microsecond is accepted", "1", 500 * time.Nanosecond, true},
 		{"two microseconds", "2", time.Microsecond, true},
 		{"three microseconds keeps the half", "3", 1500 * time.Nanosecond, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok := WatchdogInterval(env(map[string]string{"WATCHDOG_USEC": tt.usec}), pid)
+			got, ok := WatchdogInterval(lookup(map[string]string{"WATCHDOG_USEC": tt.usec}), pid)
 			if got != tt.want || ok != tt.ok {
 				t.Fatalf("WatchdogInterval(%q) = (%v, %v), want (%v, %v)", tt.usec, got, ok, tt.want, tt.ok)
 			}
