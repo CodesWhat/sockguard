@@ -1486,10 +1486,8 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 		return "", nil
 	}
 	if r.Body == nil {
-		if reason := p.launch.denyReason(nil, nil, nil, "container create"); reason != "" {
-			return reason, nil
-		}
-		return p.allowedImages.denyReason("", "container create"), nil
+		policy := fromCompatPolicy(&p)
+		return evaluateEmptyCreate(&policy), nil
 	}
 	// Fail closed if the image trust policy failed to initialize: a
 	// misconfigured trust config must not silently allow all images through.
@@ -1505,10 +1503,8 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	}
 
 	if len(body) == 0 {
-		if reason := p.launch.denyReason(nil, nil, nil, "container create"); reason != "" {
-			return reason, nil
-		}
-		return p.allowedImages.denyReason("", "container create"), nil
+		policy := fromCompatPolicy(&p)
+		return evaluateEmptyCreate(&policy), nil
 	}
 
 	// Docker 24.x-26.x read HostConfig fields from the top level of the body
@@ -1536,29 +1532,19 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 		return "", err
 	}
 
-	if reason := p.launch.denyReason(createReq.Cmd, createReq.Entrypoint, createReq.Env, "container create"); reason != "" {
-		return reason, nil
-	}
-
-	if createReq.Healthcheck != nil {
-		if reason := p.launch.healthcheckDenyReason(createReq.Healthcheck.Test, "container create", "Healthcheck"); reason != "" {
-			return reason, nil
-		}
-	}
-
-	if reason := p.allowedImages.denyReason(createReq.Image, "container create"); reason != "" {
-		return reason, nil
-	}
-
 	it := acquireCreateIntent()
 	defer releaseCreateIntent(it)
+	lowerCompatWorkload(createReq, it)
 	lowerCompatHostAccess(createReq, it)
 	policy := fromCompatPolicy(&p)
+	if reason, _ := evaluate(it, &policy, launchImageDims); reason != "" {
+		return reason, nil
+	}
 	if reason, _ := evaluate(it, &policy, compatHostAccessDims); reason != "" {
 		return reason, nil
 	}
-	if !p.allowSysctls && len(createReq.HostConfig.Sysctls) > 0 {
-		return "container create denied: setting sysctls is not allowed", nil
+	if reason, _ := evaluate(it, &policy, sysctlsDims); reason != "" {
+		return reason, nil
 	}
 	if len(createReq.HostConfig.VolumesFrom) > 0 {
 		return "container create denied: VolumesFrom is not allowed", nil
@@ -1661,7 +1647,7 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	if denyReason := p.denyCapabilityReason(createReq.HostConfig); denyReason != "" {
 		return denyReason, nil
 	}
-	if denyReason := p.denyHardeningReason(*createReq); denyReason != "" {
+	if denyReason := p.denyHardeningReason(*createReq, it, &policy); denyReason != "" {
 		return denyReason, nil
 	}
 	if denyReason := p.denyResourceLimitReason(createReq.HostConfig); denyReason != "" {
@@ -2617,18 +2603,12 @@ func (p containerCreatePolicy) denyRootMacAddressReason(macAddress string) strin
 
 // denyHardeningReason enforces the simple boolean "rails": no-new-privileges,
 // non-root execution, and read-only root filesystem.
-func (p containerCreatePolicy) denyHardeningReason(req containerCreateRequest) string {
+func (p containerCreatePolicy) denyHardeningReason(req containerCreateRequest, it *createIntent, policy *createPolicy) string {
 	if p.requireNoNewPrivileges && !hasNoNewPrivileges(req.HostConfig.SecurityOpt) {
 		return "container create denied: no-new-privileges is required (set HostConfig.SecurityOpt to include \"no-new-privileges:true\")"
 	}
-	if p.requireNonRootUser && !isNonRootUser(req.User) {
-		return "container create denied: non-root user is required (set Config.User to a non-zero UID or non-root username)"
-	}
-	if p.requireNonRootUser && p.requireNumericUser && !IsNumericUserSpec(req.User) {
-		return "container create denied: Config.User must be a numeric uid[:gid] when require_numeric_user is set"
-	}
-	if p.requireReadonlyRootfs && !req.HostConfig.ReadonlyRootfs {
-		return "container create denied: read-only root filesystem is required (set HostConfig.ReadonlyRootfs to true)"
+	if reason, _ := evaluate(it, policy, userRootfsDims); reason != "" {
+		return reason
 	}
 	if p.requireDropAllCapabilities && !capDropContainsAll(req.HostConfig.CapDrop) {
 		return "container create denied: HostConfig.CapDrop must include \"ALL\""

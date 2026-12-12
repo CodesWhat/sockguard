@@ -545,16 +545,7 @@ func (it *createIntent) splitOptions(csv string) []string {
 func lowerCompat(req *containerCreateRequest, it *createIntent) {
 	h := &req.HostConfig
 	lowerCompatHostAccess(req, it)
-	it.Image = req.Image
-	it.User = req.User
-	it.ReadonlyRootfs = h.ReadonlyRootfs
-
-	it.Launch.Cmd = req.Cmd
-	it.Launch.Entrypoint = req.Entrypoint
-	it.Launch.Env = req.Env
-	if req.Healthcheck != nil {
-		it.Launch.Health[0] = req.Healthcheck.Test
-	}
+	lowerCompatWorkload(req, it)
 
 	lowerCompatMounts(req, it)
 	lowerCompatLog(h, it)
@@ -578,7 +569,6 @@ func lowerCompat(req *containerCreateRequest, it *createIntent) {
 		Pids:      h.PidsLimit,
 	}
 
-	it.Scalars.Sysctls = h.Sysctls
 	it.Scalars.VolumesFrom = h.VolumesFrom
 	it.Scalars.CgroupParent = h.CgroupParent
 	it.Scalars.Groups = h.GroupAdd
@@ -609,6 +599,22 @@ func lowerCompatHostAccess(req *containerCreateRequest, it *createIntent) {
 	it.NS[createNSUser] = lowerCompatNS(createNSUser, h.UsernsMode)
 	it.NS[createNSUTS] = lowerCompatNS(createNSUTS, h.UTSMode)
 	it.NS[createNSCgroup] = lowerCompatNS(createNSCgroup, h.CgroupnsMode)
+}
+
+// lowerCompatWorkload lowers what the container is and runs: the image, user,
+// read-only root, command, entrypoint, environment, health check and sysctls.
+// See lowerCompatHostAccess.
+func lowerCompatWorkload(req *containerCreateRequest, it *createIntent) {
+	it.Image = req.Image
+	it.User = req.User
+	it.ReadonlyRootfs = req.HostConfig.ReadonlyRootfs
+	it.Launch.Cmd = req.Cmd
+	it.Launch.Entrypoint = req.Entrypoint
+	it.Launch.Env = req.Env
+	if req.Healthcheck != nil {
+		it.Launch.Health[0] = req.Healthcheck.Test
+	}
+	it.Scalars.Sysctls = req.HostConfig.Sysctls
 }
 
 // lowerCompatNS normalises one HostConfig namespace mode. Compat takes
@@ -917,11 +923,7 @@ func (it *createIntent) appendNonBlank(value string) {
 // form.
 func lowerLibpod(req *libpodContainerCreateRequest, it *createIntent) {
 	lowerLibpodHostAccess(req, it)
-	it.Image = req.Image
-	it.User = req.User
-	it.ReadonlyRootfs = req.ReadOnlyFilesystem
-
-	lowerLibpodLaunch(req, it)
+	lowerLibpodWorkload(req, it)
 
 	lowerLibpodMounts(req, it)
 	lowerLibpodHostPaths(req, it)
@@ -946,7 +948,6 @@ func lowerLibpod(req *libpodContainerCreateRequest, it *createIntent) {
 		Pids:      &it.pidsBuf,
 	}
 
-	it.Scalars.Sysctls = req.Sysctl
 	it.Scalars.VolumesFrom = req.VolumesFrom
 	it.Scalars.CgroupParent = req.CgroupParent
 	it.Scalars.Groups = req.Groups
@@ -967,6 +968,15 @@ func clampUint64(v uint64) int64 {
 		return math.MaxInt64
 	}
 	return int64(v)
+}
+
+// lowerLibpodWorkload lowers the libpod counterpart of lowerCompatWorkload.
+func lowerLibpodWorkload(req *libpodContainerCreateRequest, it *createIntent) {
+	it.Image = req.Image
+	it.User = req.User
+	it.ReadonlyRootfs = req.ReadOnlyFilesystem
+	it.Scalars.Sysctls = req.Sysctl
+	lowerLibpodLaunch(req, it)
 }
 
 func lowerLibpodLaunch(req *libpodContainerCreateRequest, it *createIntent) {

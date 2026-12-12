@@ -412,10 +412,8 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 		return "", nil
 	}
 	if r.Body == nil {
-		if reason := p.launch.denyReason(nil, nil, nil, "libpod container create"); reason != "" {
-			return reason, nil
-		}
-		return p.allowedImages.denyReason("", "libpod container create"), nil
+		policy := fromLibpodPolicy(&p)
+		return evaluateEmptyCreate(&policy), nil
 	}
 	if p.imageTrustInitErr != nil {
 		return fmt.Sprintf("libpod container create denied: image trust policy initialization error: %s", p.imageTrustInitErr.Error()), nil
@@ -429,10 +427,8 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	}
 
 	if len(body) == 0 {
-		if reason := p.launch.denyReason(nil, nil, nil, "libpod container create"); reason != "" {
-			return reason, nil
-		}
-		return p.allowedImages.denyReason("", "libpod container create"), nil
+		policy := fromLibpodPolicy(&p)
+		return evaluateEmptyCreate(&policy), nil
 	}
 
 	var createReq libpodContainerCreateRequest
@@ -451,11 +447,12 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 		return "", err
 	}
 
-	if reason := p.launch.denyLibpodReason(createReq); reason != "" {
-		return reason, nil
-	}
-
-	if reason := p.allowedImages.denyReason(createReq.Image, "libpod container create"); reason != "" {
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	lowerLibpodWorkload(&createReq, it)
+	lowerLibpodHostAccess(&createReq, it)
+	policy := fromLibpodPolicy(&p)
+	if reason, _ := evaluate(it, &policy, launchImageDims); reason != "" {
 		return reason, nil
 	}
 
@@ -474,10 +471,6 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 		return denyReason, nil
 	}
 
-	it := acquireCreateIntent()
-	defer releaseCreateIntent(it)
-	lowerLibpodHostAccess(&createReq, it)
-	policy := fromLibpodPolicy(&p)
 	if reason, _ := evaluate(it, &policy, libpodHostAccessDims); reason != "" {
 		return reason, nil
 	}
@@ -535,14 +528,8 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	if p.requireNoNewPrivileges && !createReq.NoNewPrivileges {
 		return "libpod container create denied: no-new-privileges is required (set no_new_privileges to true)", nil
 	}
-	if p.requireNonRootUser && !isNonRootUser(createReq.User) {
-		return "libpod container create denied: non-root user is required (set User to a non-zero UID or non-root username)", nil
-	}
-	if p.requireNonRootUser && p.requireNumericUser && !IsNumericUserSpec(createReq.User) {
-		return "libpod container create denied: User must be a numeric uid[:gid] when require_numeric_user is set", nil
-	}
-	if p.requireReadonlyRootfs && !createReq.ReadOnlyFilesystem {
-		return "libpod container create denied: read-only root filesystem is required (set read_only_filesystem to true)", nil
+	if reason, _ := evaluate(it, &policy, userRootfsDims); reason != "" {
+		return reason, nil
 	}
 	if p.requireDropAllCapabilities && !capDropContainsAll(createReq.CapDrop) {
 		return "libpod container create denied: cap_drop must include \"ALL\"", nil
@@ -553,8 +540,8 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	if denyReason := p.denyRequiredLabelsReason(createReq.Labels); denyReason != "" {
 		return denyReason, nil
 	}
-	if !p.allowSysctls && len(createReq.Sysctl) > 0 {
-		return "libpod container create denied: setting sysctls is not allowed", nil
+	if reason, _ := evaluate(it, &policy, sysctlsDims); reason != "" {
+		return reason, nil
 	}
 	if denyReason := p.denySystemdModeReason(createReq.Systemd); denyReason != "" {
 		return denyReason, nil

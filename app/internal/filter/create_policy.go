@@ -1,14 +1,17 @@
 package filter
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 )
 
 // create_policy.go is the shape-neutral evaluator for the create rules that
-// have moved onto createIntent: privileged, the host namespaces, namespace
-// path joins, namespace sharing and pod joins. Both create inspectors lower
+// have moved onto createIntent: launch (command, entrypoint, environment and
+// health checks), the image allowlist, the user and read-only root
+// requirements, sysctls, privileged, the host namespaces, namespace path
+// joins, namespace sharing and pod joins. Both create inspectors lower
 // their decoded body once, build a createPolicy from their own options and
 // call evaluate with the dimensions they run, in the order they run them.
 //
@@ -53,6 +56,20 @@ const (
 	dimHostUTS
 	// dimPodJoin is restrict_namespace_sharing on libpod's "pod" field.
 	dimPodJoin
+	// dimLaunch is the command, entrypoint and environment allowlists, and
+	// for libpod the env sources that bypass the env map.
+	dimLaunch
+	// dimHealthcheck holds the health check tests to the command allowlist.
+	dimHealthcheck
+	// dimImageAllowlist is allowed_images, matched on the exact reference.
+	// Image trust and digest pinning are not part of it.
+	dimImageAllowlist
+	// dimUser is require_non_root_user and require_numeric_user.
+	dimUser
+	// dimReadonlyRoot is require_readonly_rootfs.
+	dimReadonlyRoot
+	// dimSysctls is allow_sysctls.
+	dimSysctls
 )
 
 // The dimension lists each inspector runs. Compat's host UTS and libpod's pod
@@ -63,6 +80,14 @@ var (
 	libpodHostAccessDims = []createDim{dimPrivileged, dimHostNS, dimNSSharing}
 	libpodPodJoinDims    = []createDim{dimPodJoin}
 	libpodSharingDims    = []createDim{dimNSSharing}
+	// Both shapes run launch, health checks and the image allowlist together,
+	// first after the body decodes. A body that decodes to nothing runs them
+	// against an empty intent.
+	launchImageDims = []createDim{dimLaunch, dimHealthcheck, dimImageAllowlist}
+	// require_non_root_user, require_numeric_user and require_readonly_rootfs
+	// sit between no-new-privileges and cap_drop in both shapes.
+	userRootfsDims = []createDim{dimUser, dimReadonlyRoot}
+	sysctlsDims    = []createDim{dimSysctls}
 )
 
 // The order each shape walks the six namespaces in. The first deny wins, so
@@ -98,6 +123,13 @@ type createPolicy struct {
 	sharingAllowed  []string
 	denyNSPathMode  bool
 
+	launch            *createLaunchPolicy
+	allowedImages     createImageAllowlist
+	requireNonRoot    bool
+	requireNumeric    bool
+	requireReadonlyFS bool
+	allowSysctls      bool
+
 	hostOrder  []int
 	pathOrder  []int
 	shareOrder []int
@@ -117,6 +149,12 @@ func fromCompatPolicy(p *containerCreatePolicy) createPolicy {
 		restrictSharing:      p.restrictNamespaceSharing,
 		sharingAllowed:       p.allowedNamespaceSharingContainers,
 		denyNSPathMode:       p.denyNamespacePathMode,
+		launch:               &p.launch,
+		allowedImages:        p.allowedImages,
+		requireNonRoot:       p.requireNonRootUser,
+		requireNumeric:       p.requireNumericUser,
+		requireReadonlyFS:    p.requireReadonlyRootfs,
+		allowSysctls:         p.allowSysctls,
 		hostOrder:            compatHostOrder,
 		pathOrder:            compatPathOrder,
 		shareOrder:           compatShareOrder,
@@ -134,12 +172,18 @@ func fromCompatPolicy(p *containerCreatePolicy) createPolicy {
 // host gate, and has neither the cgroup v1 opt-in nor deny_namespace_path_mode.
 func fromLibpodPolicy(p *libpodContainerCreatePolicy) createPolicy {
 	cp := createPolicy{
-		shape:           createShapeLibpod,
-		allowPrivileged: p.allowPrivileged,
-		restrictSharing: p.restrictNamespaceSharing,
-		sharingAllowed:  p.allowedNamespaceSharingContainers,
-		hostOrder:       libpodHostOrder,
-		shareOrder:      libpodShareOrder,
+		shape:             createShapeLibpod,
+		allowPrivileged:   p.allowPrivileged,
+		restrictSharing:   p.restrictNamespaceSharing,
+		sharingAllowed:    p.allowedNamespaceSharingContainers,
+		launch:            &p.launch,
+		allowedImages:     p.allowedImages,
+		requireNonRoot:    p.requireNonRootUser,
+		requireNumeric:    p.requireNumericUser,
+		requireReadonlyFS: p.requireReadonlyRootfs,
+		allowSysctls:      p.allowSysctls,
+		hostOrder:         libpodHostOrder,
+		shareOrder:        libpodShareOrder,
 	}
 	cp.allowHost[createNSNet] = p.allowHostNetwork
 	cp.allowHost[createNSPID] = p.allowHostPID
@@ -185,12 +229,38 @@ func evaluate(it *createIntent, p *createPolicy, dims []createDim) (string, crea
 			reason = evalHostUTS(it, p)
 		case dimPodJoin:
 			reason = evalPodJoin(it, p)
+		case dimLaunch:
+			reason = evalLaunch(it, p)
+		case dimHealthcheck:
+			reason = evalHealthcheck(it, p)
+		case dimImageAllowlist:
+			reason = p.allowedImages.denyReason(it.Image, createTemplates(p).prefix)
+		case dimUser:
+			reason = evalUser(it, p)
+		case dimReadonlyRoot:
+			if p.requireReadonlyFS && !it.ReadonlyRootfs {
+				reason = createReasonText(p, reasonReadonlyRoot, 0, "")
+			}
+		case dimSysctls:
+			if !p.allowSysctls && len(it.Scalars.Sysctls) > 0 {
+				reason = createReasonText(p, reasonSysctls, 0, "")
+			}
 		}
 		if reason != "" {
 			return reason, dim
 		}
 	}
 	return "", 0
+}
+
+// evaluateEmptyCreate runs the launch and image allowlists against a create
+// body that carries nothing, so a profile that pins either still refuses it.
+func evaluateEmptyCreate(p *createPolicy) string {
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	it.Shape = p.shape
+	reason, _ := evaluate(it, p, launchImageDims)
+	return reason
 }
 
 func evalPrivileged(it *createIntent, p *createPolicy) string {
@@ -279,6 +349,45 @@ func evalPodJoin(it *createIntent, p *createPolicy) string {
 	return ""
 }
 
+func evalLaunch(it *createIntent, p *createPolicy) string {
+	prefix := createTemplates(p).prefix
+	// Env sources that don't pass through the env map: the daemon's own
+	// environment, the proxy variables, secrets and envmerge. Only libpod has
+	// them, so a compat intent never trips this.
+	if p.launch.envRestricted() {
+		src := &it.Launch.HostEnvSources
+		var secrets map[string]string
+		var secretErr error
+		if len(src.Secrets) > 0 {
+			secretErr = json.Unmarshal(src.Secrets, &secrets)
+		}
+		if src.EnvHost || src.HTTPProxy || secretErr != nil || len(secrets) > 0 || len(src.Merge) > 0 {
+			return prefix + " denied: environment policy forbids env_host, httpproxy, secret_env and envmerge"
+		}
+	}
+	return p.launch.denyReason(it.Launch.Cmd, it.Launch.Entrypoint, it.Launch.Env, prefix)
+}
+
+func evalHealthcheck(it *createIntent, p *createPolicy) string {
+	t := createTemplates(p)
+	for i, test := range it.Launch.Health {
+		if reason := p.launch.healthcheckDenyReason(test, t.prefix, t.healthField[i]); reason != "" {
+			return reason
+		}
+	}
+	return ""
+}
+
+func evalUser(it *createIntent, p *createPolicy) string {
+	if p.requireNonRoot && !isNonRootUser(it.User) {
+		return createReasonText(p, reasonNonRoot, 0, "")
+	}
+	if p.requireNonRoot && p.requireNumeric && !IsNumericUserSpec(it.User) {
+		return createReasonText(p, reasonNumericUser, 0, "")
+	}
+	return ""
+}
+
 // createReasonTemplates is the per-shape wording. Each shape keeps its own
 // spelling, so the strings stay what each inspector has always returned.
 type createReasonTemplates struct {
@@ -286,10 +395,21 @@ type createReasonTemplates struct {
 	prefix string
 	// host is the phrase for the host's namespace, by namespace.
 	host [createNSCount]string
+	// healthField names the health check field in a reason: the health check
+	// and, for libpod, the startup health check.
+	healthField [2]string
+	// nonRoot, numericUser and readonlyRoot spell the field a user set.
+	nonRoot      string
+	numericUser  string
+	readonlyRoot string
 }
 
 var compatReasons = createReasonTemplates{
-	prefix: "container create",
+	prefix:       "container create",
+	healthField:  [2]string{"Healthcheck"},
+	nonRoot:      "non-root user is required (set Config.User to a non-zero UID or non-root username)",
+	numericUser:  "Config.User must be a numeric uid[:gid] when require_numeric_user is set",
+	readonlyRoot: "read-only root filesystem is required (set HostConfig.ReadonlyRootfs to true)",
 	host: [createNSCount]string{
 		createNSNet:    "host network mode",
 		createNSPID:    "host PID mode",
@@ -301,7 +421,11 @@ var compatReasons = createReasonTemplates{
 }
 
 var libpodReasons = createReasonTemplates{
-	prefix: "libpod container create",
+	prefix:       "libpod container create",
+	healthField:  [2]string{"healthconfig", "startupHealthConfig"},
+	nonRoot:      "non-root user is required (set User to a non-zero UID or non-root username)",
+	numericUser:  "User must be a numeric uid[:gid] when require_numeric_user is set",
+	readonlyRoot: "read-only root filesystem is required (set read_only_filesystem to true)",
 	host: [createNSCount]string{
 		createNSNet:    "host network namespace",
 		createNSPID:    "host PID namespace",
@@ -336,15 +460,24 @@ const (
 	reasonShareTarget
 	reasonPathMode
 	reasonPodJoin
+	reasonNonRoot
+	reasonNumericUser
+	reasonReadonlyRoot
+	reasonSysctls
 )
+
+// createTemplates returns the wording for p's shape.
+func createTemplates(p *createPolicy) *createReasonTemplates {
+	if p.shape == createShapeLibpod {
+		return &libpodReasons
+	}
+	return &compatReasons
+}
 
 // createReasonText renders one deny reason. arg is the unrecognized mode for
 // reasonUnrecognized and the target that isn't allowed for reasonShareTarget.
 func createReasonText(p *createPolicy, reason createReason, ns int, arg string) string {
-	t := &compatReasons
-	if p.shape == createShapeLibpod {
-		t = &libpodReasons
-	}
+	t := createTemplates(p)
 	label := createNSLabels[ns]
 	switch reason {
 	case reasonPrivileged:
@@ -365,6 +498,14 @@ func createReasonText(p *createPolicy, reason createReason, ns int, arg string) 
 		return t.prefix + " denied: ns: namespace path mode is not allowed"
 	case reasonPodJoin:
 		return t.prefix + " denied: joining a pod is not allowed while namespace sharing is restricted"
+	case reasonNonRoot:
+		return t.prefix + " denied: " + t.nonRoot
+	case reasonNumericUser:
+		return t.prefix + " denied: " + t.numericUser
+	case reasonReadonlyRoot:
+		return t.prefix + " denied: " + t.readonlyRoot
+	case reasonSysctls:
+		return t.prefix + " denied: setting sysctls is not allowed"
 	}
 	return ""
 }

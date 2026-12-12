@@ -92,3 +92,64 @@ func TestEvaluateLibpodHostAccess(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluateWorkloadDims(t *testing.T) {
+	compat := func(p containerCreatePolicy, set func(it *createIntent)) string {
+		it := acquireCreateIntent()
+		defer releaseCreateIntent(it)
+		it.Shape = createShapeCompat
+		set(it)
+		policy := fromCompatPolicy(&p)
+		reason, _ := evaluate(it, &policy, append(append(append([]createDim{}, launchImageDims...), sysctlsDims...), userRootfsDims...))
+		return reason
+	}
+	libpod := func(p libpodContainerCreatePolicy, set func(it *createIntent)) string {
+		it := acquireCreateIntent()
+		defer releaseCreateIntent(it)
+		it.Shape = createShapeLibpod
+		set(it)
+		policy := fromLibpodPolicy(&p)
+		reason, _ := evaluate(it, &policy, append(append(append([]createDim{}, launchImageDims...), sysctlsDims...), userRootfsDims...))
+		return reason
+	}
+	images := newCreateImageAllowlist([]string{"alpine"})
+	cmds := newCreateLaunchPolicy([][]string{{"echo"}}, nil, nil, nil, nil)
+	envs := newCreateLaunchPolicy(nil, nil, []string{"A"}, nil, nil)
+	sysctls := func(it *createIntent) { it.Scalars.Sysctls = map[string]string{"a": "b"} }
+
+	tests := []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"compat image", compat(containerCreatePolicy{allowedImages: images}, func(it *createIntent) { it.Image = "x" }), `container create denied: image "x" is not allowlisted`},
+		{"libpod image", libpod(libpodContainerCreatePolicy{allowedImages: images}, func(it *createIntent) { it.Image = "x" }), `libpod container create denied: image "x" is not allowlisted`},
+		{"compat command", compat(containerCreatePolicy{launch: cmds}, func(it *createIntent) { it.Launch.Cmd = []string{"ls"} }), "container create denied: command must be explicitly allowlisted"},
+		{"compat healthcheck field", compat(containerCreatePolicy{launch: cmds}, func(it *createIntent) {
+			it.Launch.Cmd = []string{"echo"}
+			it.Launch.Health[0] = []string{"CMD-SHELL", "x"}
+		}), "container create denied: Healthcheck command must be explicitly allowlisted in allowed_commands (exec form only)"},
+		{"libpod startup healthcheck field", libpod(libpodContainerCreatePolicy{launch: cmds}, func(it *createIntent) {
+			it.Launch.Cmd = []string{"echo"}
+			it.Launch.Health[1] = []string{"CMD-SHELL", "x"}
+		}), "libpod container create denied: startupHealthConfig command must be explicitly allowlisted in allowed_commands (exec form only)"},
+		{"libpod env host with an env restriction", libpod(libpodContainerCreatePolicy{launch: envs}, func(it *createIntent) { it.Launch.HostEnvSources.EnvHost = true }), "libpod container create denied: environment policy forbids env_host, httpproxy, secret_env and envmerge"},
+		{"libpod env host without one", libpod(libpodContainerCreatePolicy{}, func(it *createIntent) { it.Launch.HostEnvSources.EnvHost = true }), ""},
+		{"compat sysctls", compat(containerCreatePolicy{}, sysctls), "container create denied: setting sysctls is not allowed"},
+		{"libpod sysctls allowed", libpod(libpodContainerCreatePolicy{allowSysctls: true}, sysctls), ""},
+		{"compat non-root", compat(containerCreatePolicy{requireNonRootUser: true}, func(it *createIntent) { it.User = "root" }), "container create denied: non-root user is required (set Config.User to a non-zero UID or non-root username)"},
+		{"libpod non-root", libpod(libpodContainerCreatePolicy{requireNonRootUser: true}, func(it *createIntent) {}), "libpod container create denied: non-root user is required (set User to a non-zero UID or non-root username)"},
+		{"compat numeric", compat(containerCreatePolicy{requireNonRootUser: true, requireNumericUser: true}, func(it *createIntent) { it.User = "app" }), "container create denied: Config.User must be a numeric uid[:gid] when require_numeric_user is set"},
+		{"libpod numeric", libpod(libpodContainerCreatePolicy{requireNonRootUser: true, requireNumericUser: true}, func(it *createIntent) { it.User = "app" }), "libpod container create denied: User must be a numeric uid[:gid] when require_numeric_user is set"},
+		{"numeric needs non-root", compat(containerCreatePolicy{requireNumericUser: true}, func(it *createIntent) { it.User = "app" }), ""},
+		{"compat read-only", compat(containerCreatePolicy{requireReadonlyRootfs: true}, func(it *createIntent) {}), "container create denied: read-only root filesystem is required (set HostConfig.ReadonlyRootfs to true)"},
+		{"libpod read-only", libpod(libpodContainerCreatePolicy{requireReadonlyRootfs: true}, func(it *createIntent) {}), "libpod container create denied: read-only root filesystem is required (set read_only_filesystem to true)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Fatalf("reason = %q, want %q", tt.got, tt.want)
+			}
+		})
+	}
+}
