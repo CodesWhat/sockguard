@@ -967,3 +967,42 @@ func TestReloadCoordinatorRejectsMissingConfigFile(t *testing.T) {
 		t.Fatalf("reject_load count after valid file = %d (found=%v), want still 1", got, ok)
 	}
 }
+
+// TestReloadCoordinatorKeepsPolicyWhenFileVanishesMidReload removes the file
+// after the reload has started but before the loader reads it, which is the
+// window an editor's atomic rename or a ConfigMap swap opens.
+func TestReloadCoordinatorKeepsPolicyWhenFileVanishesMidReload(t *testing.T) {
+	initial := config.Defaults()
+	initial.Rules = []config.RuleConfig{{Match: config.MatchConfig{Method: "GET", Path: "/x"}, Action: "allow"}}
+	initial.Clients.AllowedCIDRs = []string{"10.0.0.0/8"}
+	f := newReloadCoordinatorFixture(t, &initial)
+
+	var buf bytes.Buffer
+	f.coordinator.logger = slog.New(slog.NewTextHandler(&buf, nil))
+	f.coordinator.deps.loadConfigRequired = func(path string) (*config.Config, []byte, error) {
+		if err := os.Remove(path); err != nil {
+			t.Fatalf("remove cfg: %v", err)
+		}
+		return config.LoadWithDataRequired(path)
+	}
+
+	f.coordinator.reload()
+
+	if got, ok := f.reloadCount("reject_load"); !ok || got != 1 {
+		t.Fatalf("reject_load count = %d (found=%v), want 1", got, ok)
+	}
+	if got, ok := f.reloadCount("ok"); ok && got != 0 {
+		t.Fatalf("ok count = %d, want 0", got)
+	}
+	active := f.coordinator.activeCfg
+	if len(active.Rules) != 1 || active.Rules[0].Match.Path != "/x" {
+		t.Fatalf("active rules changed: %+v", active.Rules)
+	}
+	if len(active.Clients.AllowedCIDRs) != 1 || active.Clients.AllowedCIDRs[0] != "10.0.0.0/8" {
+		t.Fatalf("active allowed_cidrs changed: %v", active.Clients.AllowedCIDRs)
+	}
+	logged := buf.String()
+	if !strings.Contains(logged, "config reload rejected: load failed") || !strings.Contains(logged, "no such file") {
+		t.Fatalf("reload failure not logged with the read error:\n%s", logged)
+	}
+}
