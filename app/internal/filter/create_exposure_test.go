@@ -173,6 +173,23 @@ func TestExposureNetworkRefs(t *testing.T) {
 			t.Fatalf("internal refusal = %q", got)
 		}
 	})
+	t.Run("compat refuses an endpoint NetworkID that isn't a string", func(t *testing.T) {
+		for _, value := range []string{`5`, `true`, `{}`, `[]`} {
+			it := lowerExposureCompat(t, `{"HostConfig":{"NetworkMode":"sandbox"},"NetworkingConfig":{"EndpointsConfig":{"sandbox":{"NetworkID":`+value+`}}}}`)
+			if got := compatNetworkRefs(it).refusal; got != `endpoint config for "sandbox" could not be decoded` {
+				t.Fatalf("NetworkID %s: refusal = %q", value, got)
+			}
+			if got := compatInternalRefs(it).refusal; got != `endpoint config for "sandbox" could not be decoded` {
+				t.Fatalf("NetworkID %s: internal refusal = %q", value, got)
+			}
+		}
+		for _, value := range []string{`null`, `"id-s"`, `""`} {
+			it := lowerExposureCompat(t, `{"HostConfig":{"NetworkMode":"sandbox"},"NetworkingConfig":{"EndpointsConfig":{"sandbox":{"NetworkID":`+value+`}}}}`)
+			if got := compatNetworkRefs(it).refusal; got != "" {
+				t.Fatalf("NetworkID %s: refusal = %q, want none", value, got)
+			}
+		}
+	})
 	t.Run("compat internal refuses an unnamed endpoint", func(t *testing.T) {
 		it := lowerExposureCompat(t, `{"HostConfig":{"NetworkMode":"sandbox"},"NetworkingConfig":{"EndpointsConfig":{"":{}}}}`)
 		if got := compatInternalRefs(it).refusal; got != "an endpoint config has an empty network name, so it can't be shown to be internal" {

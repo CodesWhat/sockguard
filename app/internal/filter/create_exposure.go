@@ -202,7 +202,7 @@ func compatNetworkRefs(it *createIntent) networkRefs {
 		ep := &it.Endpoints[i]
 		switch {
 		case ep.Legacy:
-		case ep.Undecodable:
+		case ep.Undecodable || ep.NetworkIDNotString:
 			refs.setRefusal(fmt.Sprintf("endpoint config for %q could not be decoded", ep.Network))
 		default:
 			refs.bind(ep.Network, ep.NetworkID)
@@ -226,7 +226,7 @@ func compatInternalRefs(it *createIntent) networkRefs {
 			continue
 		}
 		refs.add(ep.Network)
-		if ep.Undecodable {
+		if ep.Undecodable || ep.NetworkIDNotString {
 			refs.setRefusal(fmt.Sprintf("endpoint config for %+q could not be decoded", echoRefusedKey(ep.Network)))
 			continue
 		}

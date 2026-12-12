@@ -146,6 +146,23 @@ func (c *networkEndpointConfig) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(c))
 }
 
+// endpointNetworkID decodes an endpoint's NetworkID. A value that isn't a
+// string (null aside) reads as empty with NotString set.
+type endpointNetworkID struct {
+	Value     string
+	NotString bool
+}
+
+func (n *endpointNetworkID) UnmarshalJSON(data []byte) error {
+	var value string
+	if json.Unmarshal(data, &value) == nil {
+		n.Value, n.NotString = value, false
+		return nil
+	}
+	n.Value, n.NotString = "", true
+	return nil
+}
+
 type networkEndpointConfig struct {
 	// Undecodable marks a value that wasn't an object. See UnmarshalJSON.
 	Undecodable         bool                       `json:"-"`
@@ -166,9 +183,10 @@ type networkEndpointConfig struct {
 	// endpoint-config fields — see denyEndpointConfigReason.
 	GwPriority int `json:"GwPriority"`
 	// NetworkID is the ID of the network the endpoint joins. Create reads it
-	// for the network it names. A value that isn't a string reads as empty,
-	// so a body that carried one still decodes.
-	NetworkID lenientString `json:"NetworkID"`
+	// for the network it names. A value that isn't a string reads as empty and
+	// is flagged, so a body that carried one still decodes and the network
+	// exposure gates can refuse it.
+	NetworkID endpointNetworkID `json:"NetworkID"`
 }
 
 type networkEndpointIPAMConfig struct {

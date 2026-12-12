@@ -439,6 +439,9 @@ type endpointIntent struct {
 	// NetworkID is compat's EndpointSettings.NetworkID, a network the
 	// endpoint names by ID.
 	NetworkID string
+	// NetworkIDNotString marks a NetworkID that wasn't a JSON string. It reads
+	// as empty in NetworkID; only the network exposure gates refuse it.
+	NetworkIDNotString bool
 	// Undecodable marks an endpoint whose value wasn't an object. Only the
 	// network exposure gates see one: the inspectors refuse the body first.
 	Undecodable bool
@@ -1080,7 +1083,8 @@ func (it *createIntent) lowerCompatEndpoint(ep *networkEndpointConfig, out *endp
 	out.Links = ep.Links
 	out.DriverOpts = len(ep.DriverOpts)
 	out.GwPriority = ep.GwPriority
-	out.NetworkID = string(ep.NetworkID)
+	out.NetworkID = ep.NetworkID.Value
+	out.NetworkIDNotString = ep.NetworkID.NotString
 }
 
 func (it *createIntent) appendNonBlank(value string) {

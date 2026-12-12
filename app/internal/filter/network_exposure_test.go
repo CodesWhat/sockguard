@@ -224,6 +224,11 @@ func TestNetworkExposureDockerCreateNetworks(t *testing.T) {
 		{name: "no inspector fails closed", path: p, body: mode("proxy"), opts: only, noInspector: true, wantStatus: bad},
 		{name: "off by default needs no lookup", path: p, body: mode("anything"), opts: NetworkExposureOptions{}, noInspector: true, wantStatus: ok},
 		{name: "a repeated network is looked up once", path: p, body: endpoints("proxy", "proxy"), opts: only, wantStatus: ok, wantLookups: []string{"proxy"}},
+		{name: "endpoint NetworkID 5 is refused", path: p, body: `{"HostConfig":{"NetworkMode":"proxy"},"NetworkingConfig":{"EndpointsConfig":{"proxy":{"NetworkID":5}}}}`, opts: only, wantStatus: deny, wantLookups: nil},
+		{name: "endpoint NetworkID true is refused", path: p, body: `{"HostConfig":{"NetworkMode":"proxy"},"NetworkingConfig":{"EndpointsConfig":{"proxy":{"NetworkID":true}}}}`, opts: only, wantStatus: deny, wantLookups: nil},
+		{name: "endpoint NetworkID {} is refused", path: p, body: `{"HostConfig":{"NetworkMode":"proxy"},"NetworkingConfig":{"EndpointsConfig":{"proxy":{"NetworkID":{}}}}}`, opts: only, wantStatus: deny, wantLookups: nil},
+		{name: "endpoint NetworkID [] is refused", path: p, body: `{"HostConfig":{"NetworkMode":"proxy"},"NetworkingConfig":{"EndpointsConfig":{"proxy":{"NetworkID":[]}}}}`, opts: only, wantStatus: deny, wantLookups: nil},
+		{name: "endpoint NetworkID string is read", path: p, body: `{"HostConfig":{"NetworkMode":"proxy"},"NetworkingConfig":{"EndpointsConfig":{"proxy":{"NetworkID":"` + proxyNetworkID + `"}}}}`, opts: only, wantStatus: ok, wantLookups: []string{"proxy", proxyNetworkID}},
 		{name: "ports and networks both checked", path: p, body: `{"HostConfig":{"NetworkMode":"proxy","PublishAllPorts":true}}`, opts: NetworkExposureOptions{DenyPublishedPorts: true, AllowedNetworks: []string{"proxy"}}, wantStatus: deny, wantLookups: nil},
 	}, applyDocker)
 }
