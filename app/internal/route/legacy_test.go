@@ -1,0 +1,62 @@
+package route
+
+import "testing"
+
+func TestLegacyRowsExist(t *testing.T) {
+	seen := map[[3]string]bool{}
+	for _, l := range legacyRows {
+		key := [3]string{string(rune('0' + l.consumer)), l.method, l.pattern}
+		if seen[key] {
+			t.Errorf("legacy override for %s %s is listed twice", l.method, l.pattern)
+		}
+		seen[key] = true
+		if l.override == OverrideNone {
+			t.Errorf("%s %s has an empty override", l.method, l.pattern)
+		}
+		found := false
+		for _, e := range table {
+			if e.Method == l.method && e.Pattern == l.pattern {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("legacy override names no table row: %s %s", l.method, l.pattern)
+		}
+	}
+}
+
+func TestLegacy(t *testing.T) {
+	m, ok := Lookup("GET", "/containers/web/logs")
+	if !ok {
+		t.Fatal("no route for GET /containers/web/logs")
+	}
+	if got := Legacy(ConsumerProxy, m.ID); got != OverrideLibpodGrammar {
+		t.Errorf("Legacy(proxy, container logs) = %d, want OverrideLibpodGrammar", got)
+	}
+	m, _ = Lookup("POST", "/containers/web/attach")
+	if got := Legacy(ConsumerProxy, m.ID); got != OverrideNone {
+		t.Errorf("Legacy(proxy, container attach) = %d, want OverrideNone (upgrade rows are matched on the full path)", got)
+	}
+	m, _ = Lookup("POST", "/exec/abc/start")
+	if got := Legacy(ConsumerProxy, m.ID); got != OverrideSingleSegment {
+		t.Errorf("Legacy(proxy, exec start) = %d, want OverrideSingleSegment", got)
+	}
+	m, _ = Lookup("POST", "/libpod/manifests/web/push")
+	if got := Legacy(ConsumerProxy, m.ID); got != OverrideLegacyAPIVersion {
+		t.Errorf("Legacy(proxy, manifest push) = %d, want OverrideLegacyAPIVersion", got)
+	}
+	m, _ = Lookup("GET", "/libpod/containers/web/logs")
+	if got := Legacy(ConsumerProxy, m.ID); got != OverrideNone {
+		t.Errorf("Legacy(proxy, libpod logs) = %d, want OverrideNone", got)
+	}
+	// Out-of-range arguments read as no override.
+	if got := Legacy(0, 0); got != OverrideNone {
+		t.Errorf("Legacy(0, 0) = %d", got)
+	}
+	if got := Legacy(consumerEnd, 0); got != OverrideNone {
+		t.Errorf("Legacy(end, 0) = %d", got)
+	}
+	if got := Legacy(ConsumerProxy, ID(len(table))); got != OverrideNone {
+		t.Errorf("Legacy(proxy, past the table) = %d", got)
+	}
+}

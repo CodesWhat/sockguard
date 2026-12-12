@@ -215,6 +215,20 @@ type Match struct {
 // Entry returns the matched table row.
 func (m Match) Entry() Entry { return m.ID.Entry() }
 
+// Class is the part of a row that the per-request classifiers read.
+type Class struct {
+	Stream Stream
+	Kind   Kind
+	Name   NameRule
+	Flavor Flavor
+}
+
+// Class returns the matched row's classifying fields without copying the row.
+func (m Match) Class() Class {
+	e := &table[m.ID]
+	return Class{Stream: e.Stream, Kind: e.Kind, Name: e.Name, Flavor: e.Flavor}
+}
+
 // Name returns the resource name the route carries in the path: the first
 // template parameter. p must be the path that was passed to Lookup. The result
 // is a substring of p, so it allocates nothing. It is empty for routes with no

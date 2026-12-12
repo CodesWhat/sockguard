@@ -126,11 +126,11 @@ func boolText(b bool) string {
 // classifiers and the route table, each with why it exists.
 //
 // Two kinds of drift. The libpod container routes take one segment in Podman,
-// but proxy applies the Docker greedy grammar (matchContainerAction) to libpod
-// paths after cutting the prefix, so GET /libpod/containers/a/b/logs?follow=1
+// but proxy applies the Docker greedy grammar (route.OverrideLibpodGrammar) to
+// libpod paths after cutting the prefix, so GET /libpod/containers/a/b/logs?follow=1
 // streams here and is a 404 upstream. That is harmless but it is drift. The
 // other two are one-offs noted on their entries.
-const libpodGreedyReason = "matchContainerAction applies Docker's greedy {name:.*} grammar to libpod paths; Podman's name is one segment, so a nested name classifies here and 404s upstream"
+const libpodGreedyReason = "route.Legacy applies Docker's greedy {name:.*} grammar to libpod paths; Podman's name is one segment, so a nested name classifies here and 404s upstream"
 
 var knownDrift = routetest.Drift{
 	"GET /libpod/containers/{name}/archive | exemption":      libpodGreedyReason,
@@ -148,7 +148,7 @@ var knownDrift = routetest.Drift{
 	"POST /libpod/containers/{name}/wait | streaming":        libpodGreedyReason,
 	"PUT /libpod/containers/{name}/archive | exemption":      libpodGreedyReason,
 
-	"POST /exec/{name:.*}/start | always-streaming": "apipath.IsExecStartPath takes one segment; moby registers {name:.*}, so a hijack on /exec/a/b/start is not recognized",
+	"POST /exec/{name:.*}/start | always-streaming": "route.OverrideSingleSegment keeps the one-segment reading apipath.IsExecStartPath has; moby registers {name:.*}, so a hijack on /exec/a/b/start is not recognized",
 	"POST /exec/{name:.*}/start | streaming":        "same single-segment exec start reading as always-streaming",
 
 	"POST /libpod/manifests/{name}/push | exemption": "the legacy manifest push route exists only for API versions below 4 (legacyManifestAPIVersion), so under /v5.8.1-dev the same path is a manifest create and keeps the deadline; the table's Stream cannot depend on the version prefix",

@@ -685,3 +685,17 @@ func TestBodySensitiveRowsAreWrites(t *testing.T) {
 		t.Error("no row is flagged BodySensitive")
 	}
 }
+
+func TestMatchClass(t *testing.T) {
+	m, ok := Lookup("GET", "/libpod/containers/web/logs")
+	if !ok {
+		t.Fatal("no route for GET /libpod/containers/web/logs")
+	}
+	e := m.Entry()
+	if got, want := m.Class(), (Class{Stream: e.Stream, Kind: e.Kind, Name: e.Name, Flavor: e.Flavor}); got != want {
+		t.Errorf("Class() = %+v, want %+v", got, want)
+	}
+	if m.Class().Stream != StreamQueryFollow {
+		t.Errorf("libpod logs stream = %d, want StreamQueryFollow", m.Class().Stream)
+	}
+}

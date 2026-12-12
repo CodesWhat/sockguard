@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/inbound"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 type contextKey int
@@ -43,6 +44,13 @@ type RequestMeta struct {
 	Reason     string
 	ReasonCode string
 	NormPath   string
+	// Route is the route table row NormPath resolves to, valid only when
+	// RouteFound is true. SetNormPath stamps both once per request so the
+	// proxy's timeout, stream and hijack classifiers read the row instead of
+	// parsing the path again. A request with no stamp (RouteFound false) is
+	// looked up from its path by the reader.
+	Route      route.Match
+	RouteFound bool
 	Profile    string
 	// CredentialID is the id of the header credential that selected Profile,
 	// set only when one verified. It is public, never the secret.
@@ -438,6 +446,19 @@ func setDecisionWithCode(w http.ResponseWriter, r *http.Request, decision, reaso
 	if meta.NormPath == "" && normalize != nil && r != nil {
 		meta.NormPath = normalize(r.URL.Path)
 	}
+}
+
+// SetNormPath records the normalized path and the route table row it resolves
+// to for method. It skips the lookup when the same path is already stamped.
+func (m *RequestMeta) SetNormPath(method, normPath string) {
+	if m == nil {
+		return
+	}
+	if m.NormPath == normPath && m.RouteFound {
+		return
+	}
+	m.NormPath = normPath
+	m.Route, m.RouteFound = route.Lookup(method, normPath)
 }
 
 func getRequestMeta() *RequestMeta {
