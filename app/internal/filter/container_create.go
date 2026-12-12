@@ -1553,7 +1553,16 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 // one that doesn't parse. A valid create request must be parseable, and letting
 // an unparseable body reach Docker would silently skip all policy checks.
 func decodeCompatCreate(logger *slog.Logger, r *http.Request, body []byte, dst *containerCreateRequest) string {
-	if err := json.Unmarshal(body, dst); err != nil {
+	err := json.Unmarshal(body, dst)
+	if err == nil {
+		for name, ep := range dst.NetworkingConfig.EndpointsConfig {
+			if ep != nil && ep.Undecodable {
+				err = fmt.Errorf("EndpointsConfig entry %q is not an object", name)
+				break
+			}
+		}
+	}
+	if err != nil {
 		logRequestError(logger, r, slog.LevelDebug, "container create request body is not valid JSON; denying", err)
 		return "container create denied: malformed JSON request body"
 	}

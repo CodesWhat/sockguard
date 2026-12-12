@@ -274,8 +274,9 @@ func libpodCoverageInputs(t *testing.T, runs []parityRun) fieldCoverageInputs {
 	t.Helper()
 	fragments, merged := pairBodies(t, shapeLibpod)
 	gated := structJSONNames(t, reflect.TypeFor[libpodContainerCreateRequest]())
-	// The network exposure guard reads these from the forwarded body.
-	maps.Copy(gated, structJSONNames(t, reflect.TypeFor[exposureLibpodCreate]()))
+	// The network exposure guard reads cni_networks from the forwarded body, since
+	// the typed request can't name it.
+	maps.Copy(gated, map[string]bool{"cni_networks": true})
 	return fieldCoverageInputs{
 		shape:     shapeLibpod,
 		universe:  slices.Sorted(slices.Values(libpodSpecGeneratorRootFields)),

@@ -117,8 +117,13 @@ type containerCreateNetworkingConfig struct {
 }
 
 type containerCreateHostConfig struct {
-	Privileged        bool                    `json:"Privileged"`
-	NetworkMode       string                  `json:"NetworkMode"`
+	Privileged  bool   `json:"Privileged"`
+	NetworkMode string `json:"NetworkMode"`
+	// PortBindings and PublishAllPorts stay raw: only the network exposure gates
+	// read them, and they read them from the lowered intent, so a body that
+	// spells one oddly still decodes here.
+	PortBindings      json.RawMessage         `json:"PortBindings"`
+	PublishAllPorts   json.RawMessage         `json:"PublishAllPorts"`
 	PidMode           string                  `json:"PidMode"`
 	IpcMode           string                  `json:"IpcMode"`
 	UsernsMode        string                  `json:"UsernsMode"`
@@ -361,6 +366,8 @@ func (r *containerCreateRequest) resetForReuse() {
 	h := &r.HostConfig
 	h.Privileged = false
 	h.NetworkMode = ""
+	h.PortBindings = h.PortBindings[:0]
+	h.PublishAllPorts = h.PublishAllPorts[:0]
 	h.PidMode = ""
 	h.IpcMode = ""
 	h.UsernsMode = ""

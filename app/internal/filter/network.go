@@ -1,6 +1,9 @@
 package filter
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -129,7 +132,23 @@ type networkConnectRequest struct {
 	EndpointConfig *networkEndpointConfig `json:"EndpointConfig"`
 }
 
+// UnmarshalJSON reads an endpoint config. A value that isn't an object doesn't
+// fail the whole body: it is kept as an undecodable endpoint, so the network
+// exposure gates can refuse it by name. The inspectors that decode it treat it
+// as the malformed body it is.
+func (c *networkEndpointConfig) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] != '{' {
+		c.Undecodable = !bytes.Equal(trimmed, []byte("null"))
+		return nil
+	}
+	type plain networkEndpointConfig
+	return json.Unmarshal(data, (*plain)(c))
+}
+
 type networkEndpointConfig struct {
+	// Undecodable marks a value that wasn't an object. See UnmarshalJSON.
+	Undecodable         bool                       `json:"-"`
 	IPAMConfig          *networkEndpointIPAMConfig `json:"IPAMConfig"`
 	Links               []string                   `json:"Links"`
 	Aliases             []string                   `json:"Aliases"`
@@ -290,6 +309,10 @@ func (p networkPolicy) inspectConnect(logger *slog.Logger, r *http.Request, body
 
 	if req.EndpointConfig == nil {
 		return "", nil
+	}
+	if req.EndpointConfig.Undecodable {
+		logDeferredNetworkValidation(logger, r, errors.New("EndpointConfig is not an object"))
+		return "network connect denied: request body could not be inspected", nil
 	}
 	if reason := denyEndpointConfigReason(*req.EndpointConfig, p.allowEndpointConfig, p.endpointConfig, "network connect"); reason != "" {
 		return reason, nil

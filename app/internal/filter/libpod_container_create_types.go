@@ -81,6 +81,12 @@ type libpodContainerCreateRequest struct {
 	// request type is reused and both routes share one gate.
 	Networks map[string]*libpodNetworkConnectRequest `json:"Networks"`
 
+	// PortMappings, PublishImagePorts and NetworkOptions stay raw: only the
+	// network exposure gates read them, from the lowered intent.
+	PortMappings      json.RawMessage `json:"portmappings"`
+	PublishImagePorts json.RawMessage `json:"publish_image_ports"`
+	NetworkOptions    json.RawMessage `json:"network_options"`
+
 	NetNS     libpodNamespace  `json:"netns"`
 	PidNS     libpodNamespace  `json:"pidns"`
 	IpcNS     libpodNamespace  `json:"ipcns"`

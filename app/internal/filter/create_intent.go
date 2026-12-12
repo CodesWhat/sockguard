@@ -439,17 +439,22 @@ type endpointIntent struct {
 	// NetworkID is compat's EndpointSettings.NetworkID, a network the
 	// endpoint names by ID.
 	NetworkID string
+	// Undecodable marks an endpoint whose value wasn't an object. Only the
+	// network exposure gates see one: the inspectors refuse the body first.
+	Undecodable bool
 	// Legacy marks the unnamed endpoint the deprecated container-wide
 	// MacAddress stands for, which compat refuses with a reason of its own. A
 	// real endpoint can have the empty name too.
 	Legacy bool
 }
 
-// portIntent is one published port. Neither decoded request names its ports
-// (network_exposure.go decodes them separately), so no lowerer fills this yet.
-// It is the home the exposure slice moves them to.
+// portIntent is one published port, read by the network exposure gates. A
+// publish-all flag lowers to one with an empty HostIP, the engine's default
+// address. UnknownKey is the first key of the entry's own object that the
+// host IP decoder doesn't know, so a host IP it may have missed can be refused.
 type portIntent struct {
-	HostIP string
+	HostIP     string
+	UnknownKey string
 }
 
 // createIntent is one container create body, in the form every policy
@@ -490,6 +495,16 @@ type createIntent struct {
 	Endpoints []endpointIntent
 	Ports     []portIntent
 	Nets      []string
+
+	// NetCNI is libpod's cni_networks, which the typed request doesn't carry
+	// (naming it would make it a known root field), so the exposure guard sets
+	// it from the body. HostStackReason is the refusal for options handed to
+	// Podman's pasta or slirp4netns, which can forward host ports the Ports
+	// never list. DecodeErr is the first error reading a field the typed
+	// request holds raw: the port, publish and network option fields.
+	NetCNI          []string
+	HostStackReason string
+	DecodeErr       error
 
 	// scratch backs the slices a lowerer builds out of strings it only has in
 	// one piece: option lists, static addresses, the libpod env and device
@@ -992,6 +1007,7 @@ func lowerCompatEndpoints(req *containerCreateRequest, it *createIntent) {
 		endpoint := endpointIntent{Network: name}
 		if ep != nil {
 			it.lowerCompatEndpoint(ep, &endpoint)
+			endpoint.Undecodable = ep.Undecodable
 		}
 		it.Endpoints = append(it.Endpoints, endpoint)
 	}
@@ -999,9 +1015,11 @@ func lowerCompatEndpoints(req *containerCreateRequest, it *createIntent) {
 }
 
 // lowerCompatNetworks lowers NetworkMode's network name and the endpoint
-// configs. Nets is the sorted union of the names. No evaluated dimension reads
-// it, so the inspector uses lowerCompatEndpoints instead.
+// configs. Nets is the sorted union of the names. No create dimension reads it,
+// so the inspector uses lowerCompatEndpoints instead. The network exposure
+// guard adds the ports through lowerCompatExposure.
 func lowerCompatNetworks(req *containerCreateRequest, it *createIntent) {
+	it.NS[createNSNet] = lowerCompatNS(createNSNet, req.HostConfig.NetworkMode)
 	lowerCompatEndpoints(req, it)
 	for i := range it.Endpoints {
 		if !it.Endpoints[i].Legacy {
@@ -1470,9 +1488,12 @@ func lowerLibpodSecurity(req *libpodContainerCreateRequest, it *createIntent) {
 	sec.SystemPathsUnconfined = len(req.Unmask) > 0
 }
 
-// lowerLibpodNetworks lowers the Networks map. Endpoints and Nets are sorted by
-// network name.
+// lowerLibpodNetworks lowers the Networks map and the namespace the networks
+// attach through. Endpoints and Nets are sorted by network name. The network
+// exposure guard adds the ports through lowerLibpodExposure.
 func lowerLibpodNetworks(req *libpodContainerCreateRequest, it *createIntent) {
+	it.PodJoin = req.Pod
+	it.NS[createNSNet] = lowerLibpodNS(libpodNetNS, req.NetNS)
 	for name, opts := range req.Networks {
 		endpoint := endpointIntent{Network: name}
 		if opts != nil {
