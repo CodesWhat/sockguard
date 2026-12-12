@@ -25,7 +25,7 @@ const (
 	srcPodmanManifest   = "podman pkg/api/server/register_manifest.go"
 	srcPodmanNetworks   = "podman pkg/api/server/register_networks.go"
 	srcPodmanPods       = "podman pkg/api/server/register_pods.go"
-	srcPodmanSecrets    = "podman pkg/api/server/register_secrets.go" //nolint:gosec // G101: a router file name, not a credential.
+	srcPodmanSecrets    = "podman pkg/api/server/register_secrets.go" // #nosec G101 -- a router file name, not a credential.
 	srcPodmanVolumes    = "podman pkg/api/server/register_volumes.go"
 )
 
