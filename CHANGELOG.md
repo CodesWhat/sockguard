@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Build context inspection now stops when the client disconnects. Decompressing a spooled gzip context (up to 1 GiB), walking its tar and draining the stream used to keep running after the request was gone, and now each read checks the request context. A canceled inspection ends as a client-closed request instead of an internal error logged with a 403.
+
 ## [3.5.4-rc.1] - 2026-12-11
 
 ### Fixed
