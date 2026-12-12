@@ -24,6 +24,39 @@ import (
 //     namespace joins. When owner isolation is enabled it is also owner-checked
 //     (libpod.go).
 
+// denyNetworksEndpointReason gates the per-network options in the Networks
+// map of POST /libpod/containers/create (static_ips, static_mac, options,
+// and aliases when endpoint_config.allow_aliases is false). Podman attaches
+// the container to each entry exactly as a libpod network connect does, so
+// each entry goes through the same projection and the same
+// denyEndpointConfigReason that inspectLibpodConnect uses. Without it a client
+// the operator denied on connect could pin an address or MAC at create time.
+// interface_name stays ungated, matching connect. Entries are checked in name
+// order so the reason is stable when more than one entry is denied. Podman's
+// top-level static_ip, static_ipv6 and static_mac fields no longer exist in
+// the v6.2 SpecGenerator (see libpodSpecGeneratorRootFields), so there is no
+// second spelling to close.
+func (p libpodContainerCreatePolicy) denyNetworksEndpointReason(networks map[string]*libpodNetworkConnectRequest) string {
+	if len(networks) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(networks))
+	for name := range networks {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		opts := networks[name]
+		if opts == nil {
+			continue
+		}
+		if reason := denyEndpointConfigReason(opts.toEndpointConfig(), p.allowEndpointConfig, p.endpointConfig, "libpod container create"); reason != "" {
+			return reason
+		}
+	}
+	return ""
+}
+
 // denyResidualFieldsReason runs the gates in this file.
 func (p libpodContainerCreatePolicy) denyResidualFieldsReason(req libpodContainerCreateRequest) string {
 	if reason := p.denyUnifiedCgroupReason(req.Unified); reason != "" {

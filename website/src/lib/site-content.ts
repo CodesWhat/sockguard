@@ -638,4 +638,15 @@ export const roadmap: Milestone[] = [
       "Fixes Podman follow and stream timeout parsing so a log stream is not cut at the request deadline",
     ],
   },
+  {
+    version: "v3.5.4",
+    title: "Watchdog and Metrics Fixes",
+    emoji: "🔧",
+    status: "released",
+    items: [
+      "Fixes the systemd watchdog interval wrapping negative on a very large WATCHDOG_USEC",
+      "Emits metrics label values with invalid UTF-8 using U+FFFD so a scrape still parses",
+      "Reuses response copy buffers in the reverse proxy through a pool",
+    ],
+  },
 ];
