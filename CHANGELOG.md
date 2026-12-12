@@ -7,18 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+### Security
 
-- A config reload no longer applies the default policy when the config file vanishes mid-reload (an editor's atomic rename, a ConfigMap swap). The reload now reads the file once with a required-file loader and parses those bytes, so an unreadable file is a rejected reload and the running policy stays in place. Startup with no config file still uses the defaults.
+- Container creates against a Podman upstream now check the named volumes referenced by the keys of the top-level `Volumes` map. Podman reads a key like `name:/dst` as a named volume mount, and neither the owner check nor `implicit_volumes` looked at that field, so a client could mount a volume another owner holds. Those names now go through the same owner check as `HostConfig.Binds` and `Mounts`, and through implicit volume creation when it is on.
+- The owner check on a container mount now looks at the local volume store only. On a Swarm manager, a volume lookup falls back to a cluster volume when no local volume has the name, so a mount could be authorized against a cluster volume while the container binds a different, local one. A cluster volume now counts as missing for a mount, which is denied as before, or created for the caller when `ownership.implicit_volumes` is `create`.
+- A container or service mount of Type `volume` can no longer set the owner label on the volume the daemon creates for it. `VolumeOptions.Labels` was forwarded as sent, so an anonymous volume (no `Source`) or a new named volume could be attributed to another owner. The owner label key in those labels is now rewritten to the caller's own value. Label keys are case-sensitive, so only the exact key is treated as the owner label.
+- A volume delete or update is now owner-checked again after it takes the volume's name lock and before it is forwarded. The check used to run before the lock, so a delete queued behind another write to the same name could remove a volume a different owner created in between. A volume that has changed hands is refused. `PUT /volumes/{name}` now takes the same name lock as a delete.
 
 ### Added
 
 - `ownership.implicit_volumes: create` (root and per client profile) lets a container create name a volume that doesn't exist yet while owner isolation is on. Docker creates such a volume on the spot, and the ownership check used to refuse it with a 404, which kept the GitHub Actions runner preset from using ownership at all. With the setting, sockguard creates the volume itself with the owner label before it forwards the container create, for Docker-compatible binds and volume mounts and for libpod container and pod creates. The create runs last, in the handler directly in front of the proxy, so a request that a later guard refuses leaves no volume behind. The volume's name lock is held, and every volume delete and prune takes the same lock (the name, or one volume write key for a prune) whatever the profile, so none can remove a volume before its container create is forwarded. The owner label is read back from the create response (or from a fresh inspect when Podman answers an existing name with an error), so a same-named volume another client got in first is refused with a 403. There is no rollback: volumes created for a batch that later fails stay, owned and empty. A mount that asks for a volume driver or driver options, a libpod volume that carries options, and a bind marked `nocreate` are refused or left alone rather than created. The default is still `deny`. The `github-actions-runner` preset now sets an owner and `implicit_volumes: create`.
 
+### Fixed
+
+- A config reload no longer applies the default policy when the config file vanishes mid-reload (an editor's atomic rename, a ConfigMap swap). The reload now reads the file once with a required-file loader and parses those bytes, so an unreadable file is a rejected reload and the running policy stays in place. Startup with no config file still uses the defaults.
+
 ## [3.5.4-rc.1] - 2026-12-11
 
 ### Fixed
 
+- The systemd watchdog settings are now parsed the way `sd_watchdog_enabled()` does. A `WATCHDOG_USEC` of 1 now enables the watchdog (it was refused), values above the int64 range are accepted and saturate the ping interval at the longest `time.Duration`, and only 0 and the maximum uint64 value (systemd's "infinity") are refused. An empty `WATCHDOG_PID` now disables the watchdog instead of skipping the PID check, and a `WATCHDOG_PID` above the 32-bit pid range no longer matches by truncation. Both variables accept the same number forms systemd does, including a leading `+`, leading whitespace, and `0x`, `0b`, `0o` and leading-zero octal prefixes. The fuzz target now models these rules with big integers.
 - A `WATCHDOG_USEC` of about 9.2e15 or more (up to the int64 limit) made the systemd watchdog interval wrap negative, so the keep-alive loop could stop pinging and systemd would restart a healthy service. The interval is now halved before it is converted to nanoseconds, and a period too long for a `time.Duration` saturates at the longest one. Found by a new fuzz target.
 - Metrics label values with invalid UTF-8 (a profile, listener or credential name from config) are now emitted with U+FFFD in place of the bad bytes, instead of producing a scrape a Prometheus parser rejects.
 

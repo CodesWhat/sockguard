@@ -146,6 +146,17 @@ func (c *implicitVolumeCandidates) refusalFor(name string) string {
 // bind mount of a host path that allowed_bind_mounts never saw. The same goes
 // for HostConfig.VolumeDriver. See the refusal text for the way out.
 func collectCompatImplicitVolumes(decoded map[string]any) *implicitVolumeCandidates {
+	c := collectCompatImplicitVolumeCandidates(decoded)
+	if len(c.names) == 0 {
+		return nil
+	}
+	return c
+}
+
+// collectCompatImplicitVolumeCandidates is collectCompatImplicitVolumes
+// without the empty-result nil, so a caller adding more sources keeps the
+// VolumeDriver refusal this pass recorded.
+func collectCompatImplicitVolumeCandidates(decoded map[string]any) *implicitVolumeCandidates {
 	c := &implicitVolumeCandidates{}
 	for _, hostConfig := range filter.FoldedObjects(decoded, "HostConfig") {
 		for _, driver := range filter.FoldedStrings(hostConfig, "VolumeDriver") {
@@ -185,9 +196,6 @@ func collectCompatImplicitVolumes(decoded map[string]any) *implicitVolumeCandida
 				}
 			}
 		}
-	}
-	if len(c.names) == 0 {
-		return nil
 	}
 	return c
 }
@@ -359,7 +367,7 @@ func planImplicitVolumes(
 		if _, skip := cands.noCreate[name]; skip {
 			continue
 		}
-		_, found, err := inspectResource(ctx, dockerresource.KindVolume, name)
+		_, found, err := inspectResource(withLocalVolumeOnly(ctx), dockerresource.KindVolume, name)
 		if err != nil {
 			return nil, err
 		}
@@ -422,7 +430,7 @@ func (p *implicitVolumePlan) apply(ctx context.Context) (string, error) {
 		labels[p.opts.LabelKey] = p.opts.Owner
 		stored, err := p.opts.createVolume(ctx, p.libpod, p.versionPrefix, v.name, labels)
 		if err != nil {
-			existing, found, inspectErr := p.inspect(ctx, dockerresource.KindVolume, v.name)
+			existing, found, inspectErr := p.inspect(withLocalVolumeOnly(ctx), dockerresource.KindVolume, v.name)
 			if inspectErr != nil || !found {
 				return "", err
 			}
@@ -516,6 +524,9 @@ func (e *VolumeCreateExecutor) Wrap(next http.Handler) http.Handler {
 			return
 		}
 		defer release()
+		if !recheckVolumeWrite(w, r) {
+			return
+		}
 		if p := pendingVolumeCreatesFrom(r.Context()); p != nil {
 			if !p.run(w, r) {
 				return
@@ -546,8 +557,9 @@ func requireVolumePlansExecuted(next http.Handler) http.Handler {
 	})
 }
 
-// lockVolumeWrite takes the lock a volume delete or prune needs: the name for
-// DELETE /volumes/{name} and DELETE /libpod/volumes/{name}, the volume write
+// lockVolumeWrite takes the lock a volume delete, update or prune needs: the
+// name for DELETE /volumes/{name}, DELETE /libpod/volumes/{name} and
+// PUT /volumes/{name}, the volume write
 // key for POST /volumes/prune and POST /libpod/volumes/prune. Every other
 // request takes nothing, and nothing else in the chain takes locks for these
 // routes, so no request holds one set while waiting for another.
@@ -562,6 +574,10 @@ func (e *VolumeCreateExecutor) lockVolumeWrite(w http.ResponseWriter, r *http.Re
 		if id, ok := volumeIdentifier(r.Method, normPath); ok {
 			refs.addLockName(dockerresource.KindVolume, id)
 		} else if id, ok := libpodVolumeIdentifier(r.Method, normPath); ok {
+			refs.addLockName(dockerresource.KindVolume, id)
+		}
+	case r.Method == http.MethodPut:
+		if id, ok := volumeIdentifier(r.Method, normPath); ok {
 			refs.addLockName(dockerresource.KindVolume, id)
 		}
 	case r.Method == http.MethodPost && (normPath == "/volumes/prune" || normPath == libpodPrefix+"volumes/prune"):
