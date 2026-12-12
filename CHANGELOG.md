@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A config reload no longer applies the default policy when the config file vanishes mid-reload (an editor's atomic rename, a ConfigMap swap). The reload now reads the file once with a required-file loader and parses those bytes, so an unreadable file is a rejected reload and the running policy stays in place. Startup with no config file still uses the defaults.
+
 ### Added
 
 - `ownership.implicit_volumes: create` (root and per client profile) lets a container create name a volume that doesn't exist yet while owner isolation is on. Docker creates such a volume on the spot, and the ownership check used to refuse it with a 404, which kept the GitHub Actions runner preset from using ownership at all. With the setting, sockguard creates the volume itself with the owner label before it forwards the container create, for Docker-compatible binds and volume mounts and for libpod container and pod creates. The create runs last, in the handler directly in front of the proxy, so a request that a later guard refuses leaves no volume behind. The volume's name lock is held, and every volume delete and prune takes the same lock (the name, or one volume write key for a prune) whatever the profile, so none can remove a volume before its container create is forwarded. The owner label is read back from the create response (or from a fresh inspect when Podman answers an existing name with an error), so a same-named volume another client got in first is refused with a 403. There is no rollback: volumes created for a batch that later fails stay, owned and empty. A mount that asks for a volume driver or driver options, a libpod volume that carries options, and a bind marked `nocreate` are refused or left alone rather than created. The default is still `deny`. The `github-actions-runner` preset now sets an owner and `implicit_volumes: create`.

@@ -87,6 +87,7 @@ func init() {
 func runServe(cmd *cobra.Command, args []string) error {
 	deps := newServeDeps()
 	deps.loadConfigData = config.LoadWithData
+	deps.loadConfigRequired = config.LoadWithDataRequired
 	return runServeWithDeps(cmd, args, deps)
 }
 

@@ -214,12 +214,18 @@ func (c *reloadCoordinator) reload() {
 	if verifiedBytes != nil {
 		newCfg, err = c.deps.loadConfigBytes(verifiedBytes)
 	} else {
-		newCfg, warnBytes, err = loadConfigAndData(c.deps, c.cfgFile)
+		if c.deps.loadConfigRequired != nil {
+			// One read, parsed as read: a vanished file is an error here, never
+			// the default policy.
+			newCfg, warnBytes, err = c.deps.loadConfigRequired(c.cfgFile)
+		} else {
+			newCfg, warnBytes, err = loadConfigAndData(c.deps, c.cfgFile)
+		}
 		// The loader treats a missing file as "use defaults", which is right
 		// for an optional startup file but would silently swap in the default
 		// policy here when a non-atomic replace has the file briefly absent.
 		// Nil bytes with a nil error means the loader saw no file.
-		if err == nil && warnBytes == nil {
+		if err == nil && warnBytes == nil && c.deps.loadConfigRequired == nil {
 			if c.deps.loadConfigData != nil {
 				// The byte loader returns bytes for every file it reads, so
 				// nil means it saw none and the candidate is the defaults.
