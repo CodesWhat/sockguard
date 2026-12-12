@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -209,10 +210,16 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 		return "", nil
 	}
 
-	denyReason, err = p.io.inspectBuildContext(spool.file, r.Header.Get("Content-Type"), files)
+	denyReason, err = p.io.inspectBuildContext(r.Context(), spool.file, r.Header.Get("Content-Type"), files)
 	if err != nil {
 		if errors.Is(err, errBuildContextDecompressedTooLarge) {
 			return fmt.Sprintf("build denied: decompressed build context exceeds %d byte limit", maxBuildContextDecompressedBytes), nil
+		}
+		if ctxErr := r.Context().Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+			// The client went away mid-inspection. That is not an internal
+			// failure and not a policy denial, so report it as a client-closed
+			// rejection rather than logging an error and answering 403.
+			return "", asHardRequestRejection(newRequestRejectionErrorWithCode(statusClientClosedRequest, reasonCodeRequestBodyInspectionFailed, "build inspection stopped: client closed the request"))
 		}
 		return "", fmt.Errorf("inspect build context: %w", err)
 	}
@@ -637,7 +644,7 @@ func buildContextEntryName(name string) string {
 // inspectBuildContext reports why the build whose body is spooled in file may
 // not run while RUN instructions are restricted, or "" when every one of files
 // the context carries can be read and is free of RUN.
-func (io_ ioDeps) inspectBuildContext(file *os.File, contentType string, files []string) (string, error) {
+func (io_ ioDeps) inspectBuildContext(ctx context.Context, file *os.File, contentType string, files []string) (string, error) {
 	if err := io_.SeekToStart(file); err != nil {
 		return "", fmt.Errorf("rewind build context reader: %w", err)
 	}
@@ -647,13 +654,13 @@ func (io_ ioDeps) inspectBuildContext(file *os.File, contentType string, files [
 	// opens as a tar is a tar: what the scan finds in it is the answer, and
 	// falling through to read the archive as one Dockerfile would scan bytes
 	// the engine never parses as instructions.
-	if isTar, denyReason, err := io_.inspectGzipBuildContext(file, files); isTar || err != nil {
+	if isTar, denyReason, err := io_.inspectGzipBuildContext(ctx, file, files); isTar || err != nil {
 		return denyReason, err
 	}
 	if err := io_.SeekToStart(file); err != nil {
 		return "", fmt.Errorf("rewind build context reader: %w", err)
 	}
-	if isTar, denyReason, err := io_.inspectBuildContextTar(tar.NewReader(file), files); isTar || err != nil {
+	if isTar, denyReason, err := io_.inspectBuildContextTar(tar.NewReader(&ctxReadSeeker{ctx: ctx, rs: file}), files); isTar || err != nil {
 		return denyReason, err
 	}
 	if err := io_.SeekToStart(file); err != nil {
@@ -662,7 +669,7 @@ func (io_ ioDeps) inspectBuildContext(file *os.File, contentType string, files [
 
 	// BuildKit builds a body that is not an archive as the Dockerfile itself,
 	// whatever `dockerfile` says; the classic builder and Podman refuse it.
-	raw, err := io_.ReadAllLimited(file, maxBuildDockerfileBytes+1)
+	raw, err := io_.ReadAllLimited(&ctxReader{ctx: ctx, r: file}, maxBuildDockerfileBytes+1)
 	if err != nil {
 		return "", fmt.Errorf("read raw Dockerfile: %w", err)
 	}
@@ -681,8 +688,8 @@ func (io_ ioDeps) inspectBuildContext(file *os.File, contentType string, files [
 	return buildInstructionsDenyReason(raw, "", io_.runAllowed, io_.requireInternalNetworks, io_.allowRemoteContext), nil
 }
 
-func (io_ ioDeps) inspectGzipBuildContext(file *os.File, files []string) (bool, string, error) {
-	gzr, err := gzip.NewReader(file)
+func (io_ ioDeps) inspectGzipBuildContext(ctx context.Context, file *os.File, files []string) (bool, string, error) {
+	gzr, err := gzip.NewReader(&ctxReader{ctx: ctx, r: file})
 	if err != nil {
 		// A body shorter than a gzip header can't be gzip; the magic check
 		// before the raw read still refuses one that opens like it.
@@ -695,7 +702,9 @@ func (io_ ioDeps) inspectGzipBuildContext(file *os.File, files []string) (bool, 
 	// Bound the *decompressed* byte count to defuse gzip bombs: a body within
 	// the compressed maxBuildContextBytes cap can still expand to hundreds of
 	// GiB. Both the tar walk and the drain below read through this limit.
-	limited := &limitedReader{r: gzr, remaining: maxBuildContextDecompressedBytes}
+	// The ctx check sits on top so a client that disconnects stops both the
+	// decompression and the tar walk.
+	limited := &ctxReader{ctx: ctx, r: &limitedReader{r: gzr, remaining: maxBuildContextDecompressedBytes}}
 
 	isTar, denyReason, err := io_.inspectBuildContextTar(tar.NewReader(limited), files)
 	if err == nil && isTar && denyReason == "" {
@@ -712,6 +721,46 @@ func (io_ ioDeps) inspectGzipBuildContext(file *os.File, files []string) (bool, 
 		return true, "", errBuildContextDecompressedTooLarge
 	}
 	return isTar, denyReason, err
+}
+
+// statusClientClosedRequest is the nginx convention for a request the client
+// abandoned before the server answered. net/http has no constant for it.
+const statusClientClosedRequest = 499
+
+// ctxReader fails each Read with ctx.Err() once ctx is done, so work that
+// reads through it stops promptly when the client disconnects.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c *ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
+// ctxReadSeeker is ctxReader for a source that can seek. archive/tar skips an
+// entry's body with Seek when its reader is an io.Seeker, so wrapping a spool
+// file in the read-only ctxReader would make the scan read every skipped byte.
+type ctxReadSeeker struct {
+	ctx context.Context
+	rs  io.ReadSeeker
+}
+
+func (c *ctxReadSeeker) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.rs.Read(p)
+}
+
+func (c *ctxReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.rs.Seek(offset, whence)
 }
 
 // limitedReader returns its tooLarge sentinel once more than `remaining` bytes
@@ -817,7 +866,7 @@ func (io_ ioDeps) inspectBuildContextTar(tr *tar.Reader, files []string) (bool, 
 			break
 		}
 		if err != nil {
-			if errors.Is(err, errBuildContextDecompressedTooLarge) {
+			if errors.Is(err, errBuildContextDecompressedTooLarge) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return true, "", err
 			}
 			if entries == 0 {
