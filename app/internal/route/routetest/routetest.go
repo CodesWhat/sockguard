@@ -98,3 +98,58 @@ func Compare(t T, found Found, drift Drift) {
 
 // Key spells a drift key for a row and facet.
 func Key(method, pattern, facet string) string { return method + " " + pattern + " | " + facet }
+
+// Scopable reports whether kind is a resource family the owner and visibility
+// layers scope to a caller: the ones a label or an owner can sit on. Plugins,
+// manifests, artifacts and quadlets carry no label, and a route with no kind
+// names nothing to scope.
+func Scopable(kind route.Kind) bool {
+	switch kind {
+	case route.KindContainer, route.KindExec, route.KindImage, route.KindNetwork,
+		route.KindVolume, route.KindPod, route.KindSecret, route.KindConfig,
+		route.KindService, route.KindTask, route.KindNode, route.KindSwarm:
+		return true
+	default:
+		return false
+	}
+}
+
+// Detail spells a facet disagreement the way the parity tests report it.
+func Detail(got, want string) string { return "got " + got + ", want " + want }
+
+// collectionParts splits a route's pattern into its segments with the /libpod
+// prefix dropped, for a row that names no resource and belongs to a kind that
+// has a collection. ok is false for every other row.
+func collectionParts(e route.Entry) (parts []string, ok bool) {
+	if e.Name != route.NameNone {
+		return nil, false
+	}
+	switch e.Kind {
+	case route.KindContainer, route.KindImage, route.KindNetwork, route.KindVolume, route.KindPod,
+		route.KindSecret, route.KindConfig, route.KindService, route.KindTask, route.KindNode:
+	default:
+		return nil, false
+	}
+	return strings.Split(strings.TrimPrefix(strings.TrimPrefix(e.Pattern, "/libpod"), "/"), "/"), true
+}
+
+// CollectionRead reports whether e lists a collection: a GET with no resource
+// name whose path is the collection root or its /json twin, on a kind that has
+// a collection.
+func CollectionRead(e route.Entry) bool {
+	parts, ok := collectionParts(e)
+	return ok && e.Method == "GET" && e.Effect == route.EffectRead &&
+		(len(parts) == 1 || (len(parts) == 2 && parts[1] == "json"))
+}
+
+// Prune reports whether e is a POST that deletes a whole collection's
+// unused members: /<collection>/prune on a kind that has a collection.
+func Prune(e route.Entry) bool {
+	parts, ok := collectionParts(e)
+	return ok && e.Method == "POST" && e.Effect == route.EffectDelete && len(parts) == 2 && parts[1] == "prune"
+}
+
+// Events reports whether e is the event stream, in either spelling.
+func Events(e route.Entry) bool {
+	return e.Method == "GET" && (e.Pattern == "/events" || e.Pattern == "/libpod/events")
+}

@@ -82,3 +82,49 @@ func TestRowsAndMerge(t *testing.T) {
 	}()
 	Merge(other, other)
 }
+
+func TestScopable(t *testing.T) {
+	for _, k := range []route.Kind{route.KindContainer, route.KindExec, route.KindImage, route.KindNetwork, route.KindVolume, route.KindPod, route.KindSecret, route.KindConfig, route.KindService, route.KindTask, route.KindNode, route.KindSwarm} {
+		if !Scopable(k) {
+			t.Errorf("Scopable(%d) = false, want true", k)
+		}
+	}
+	for _, k := range []route.Kind{route.KindNone, route.KindPlugin, route.KindManifest, route.KindArtifact, route.KindQuadlet} {
+		if Scopable(k) {
+			t.Errorf("Scopable(%d) = true, want false", k)
+		}
+	}
+	if got := Detail("a", "b"); got != "got a, want b" {
+		t.Errorf("Detail = %q", got)
+	}
+}
+
+func TestCollectionShapes(t *testing.T) {
+	byKey := map[string]route.Entry{}
+	for _, e := range route.Entries() {
+		byKey[e.Method+" "+e.Pattern] = e
+	}
+	for key, want := range map[string][3]bool{
+		// collection read, prune, events
+		"GET /containers/json":           {true, false, false},
+		"GET /networks":                  {true, false, false},
+		"GET /libpod/pods/json":          {true, false, false},
+		"POST /libpod/volumes/prune":     {false, true, false},
+		"POST /build/prune":              {false, false, false},
+		"POST /containers/prune":         {false, true, false},
+		"GET /events":                    {false, false, true},
+		"GET /libpod/events":             {false, false, true},
+		"GET /swarm":                     {false, false, false},
+		"GET /containers/{name:.*}/json": {false, false, false},
+		"GET /plugins":                   {false, false, false},
+		"POST /containers/create":        {false, false, false},
+	} {
+		e, ok := byKey[key]
+		if !ok {
+			t.Fatalf("no row %q", key)
+		}
+		if got := [3]bool{CollectionRead(e), Prune(e), Events(e)}; got != want {
+			t.Errorf("%s: (collection, prune, events) = %v, want %v", key, got, want)
+		}
+	}
+}

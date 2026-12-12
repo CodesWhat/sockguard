@@ -119,10 +119,9 @@ const (
 
 // Hook names the request inspector the filter package runs on a route. It is
 // an enum so route never imports filter; filter maps each value onto its own
-// inspector. HookNone means no inspector runs, either because none exists
-// (a blind write that needs insecure_allow_body_blind_writes) or because the
-// row has not been compared against filter yet; the table says which with a
-// TODO(R2 parity) marker.
+// inspector. HookNone means no inspector runs: either the route has no body to
+// inspect, or none exists (a blind write that needs
+// insecure_allow_body_blind_writes).
 type Hook uint8
 
 const (
