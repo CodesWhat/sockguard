@@ -166,10 +166,14 @@ func TestModeOff_NoopVerifier(t *testing.T) {
 	}
 }
 
-func TestVerifyWithMode_Off_AlwaysAllows(t *testing.T) {
+// singleCandidate is the one-signature candidate set the single-candidate
+// mode-semantics tests below feed through the production entry point.
+var singleCandidate = []Candidate{{DigestHex: "abc"}}
+
+func TestVerifyCandidatesSingle_Off_AlwaysAllows(t *testing.T) {
 	t.Parallel()
 	cfg := Config{Mode: ModeOff}
-	outcome := VerifyWithMode(context.Background(), &offVerifier{}, cfg, nil, "img:latest", "abc", nil)
+	outcome := VerifyCandidatesWithMode(context.Background(), &offVerifier{}, cfg, nil, "img:latest", singleCandidate, nil)
 	if !outcome.Allowed {
 		t.Fatal("mode=off must always allow")
 	}
@@ -178,12 +182,12 @@ func TestVerifyWithMode_Off_AlwaysAllows(t *testing.T) {
 	}
 }
 
-func TestVerifyWithMode_ContextBoundaries(t *testing.T) {
+func TestVerifyCandidatesSingle_ContextBoundaries(t *testing.T) {
 	t.Parallel()
 	cfg := minimalCfgForMode(t, ModeEnforce)
 
 	t.Run("successful verification", func(t *testing.T) {
-		outcome := VerifyWithMode(context.Background(), &alwaysPassVerifier{}, cfg, nil, "img:latest", "abc", nil)
+		outcome := VerifyCandidatesWithMode(context.Background(), &alwaysPassVerifier{}, cfg, nil, "img:latest", singleCandidate, nil)
 		if !outcome.Allowed || outcome.Verifier != "verified" {
 			t.Fatalf("successful outcome = %+v, want verified allowance", outcome)
 		}
@@ -193,7 +197,7 @@ func TestVerifyWithMode_ContextBoundaries(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		v := &countingVerifier{inner: &alwaysPassVerifier{}}
-		outcome := VerifyWithMode(ctx, v, cfg, nil, "img:latest", "abc", nil)
+		outcome := VerifyCandidatesWithMode(ctx, v, cfg, nil, "img:latest", singleCandidate, nil)
 		if outcome.Allowed || v.calls != 0 || !strings.Contains(outcome.FailureMsg, context.Canceled.Error()) {
 			t.Fatalf("pre-canceled outcome = %+v, calls = %d; want denial without verification", outcome, v.calls)
 		}
@@ -202,7 +206,7 @@ func TestVerifyWithMode_ContextBoundaries(t *testing.T) {
 	t.Run("canceled after successful verification", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		v := &cancelThenSucceedVerifier{cancel: cancel}
-		outcome := VerifyWithMode(ctx, v, cfg, nil, "img:latest", "abc", nil)
+		outcome := VerifyCandidatesWithMode(ctx, v, cfg, nil, "img:latest", singleCandidate, nil)
 		if outcome.Allowed || v.calls != 1 || !strings.Contains(outcome.FailureMsg, context.Canceled.Error()) {
 			t.Fatalf("post-canceled outcome = %+v, calls = %d; want denial after one verification", outcome, v.calls)
 		}
@@ -211,9 +215,9 @@ func TestVerifyWithMode_ContextBoundaries(t *testing.T) {
 
 // --- mode=warn ---
 
-// TestVerifyWithMode_Warn_AllowsOnFailure ensures that a verification failure
+// TestVerifyCandidatesSingle_Warn_AllowsOnFailure ensures that a verification failure
 // in warn mode does NOT deny the request; instead it logs and returns Allowed=true.
-func TestVerifyWithMode_Warn_AllowsOnFailure(t *testing.T) {
+func TestVerifyCandidatesSingle_Warn_AllowsOnFailure(t *testing.T) {
 	t.Parallel()
 	pemStr, _ := generateECDSAKey(t)
 	cfg, err := BuildConfig(RawConfig{
@@ -223,7 +227,7 @@ func TestVerifyWithMode_Warn_AllowsOnFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildConfig: %v", err)
 	}
-	outcome := VerifyWithMode(context.Background(), &alwaysFailVerifier{}, cfg, slog.Default(), "img:latest", "abc", nil)
+	outcome := VerifyCandidatesWithMode(context.Background(), &alwaysFailVerifier{}, cfg, slog.Default(), "img:latest", singleCandidate, nil)
 	if !outcome.Allowed {
 		t.Fatal("mode=warn must allow even when verification fails")
 	}
@@ -235,12 +239,12 @@ func TestVerifyWithMode_Warn_AllowsOnFailure(t *testing.T) {
 	}
 }
 
-// TestVerifyWithMode_Warn_NilLoggerDoesNotPanic ensures that VerifyWithMode's
+// TestVerifyCandidatesSingle_Warn_NilLoggerDoesNotPanic ensures that VerifyCandidatesWithMode's
 // warn-mode logging is guarded on a nil logger: it must not attempt to call
 // through it just because a failure needs to be recorded. This mirrors the
 // mode=off construction path (New(...) passes through whatever *slog.Logger
 // the caller wired up, which callers may leave nil).
-func TestVerifyWithMode_Warn_NilLoggerDoesNotPanic(t *testing.T) {
+func TestVerifyCandidatesSingle_Warn_NilLoggerDoesNotPanic(t *testing.T) {
 	t.Parallel()
 	pemStr, _ := generateECDSAKey(t)
 	cfg, err := BuildConfig(RawConfig{
@@ -250,7 +254,7 @@ func TestVerifyWithMode_Warn_NilLoggerDoesNotPanic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildConfig: %v", err)
 	}
-	outcome := VerifyWithMode(context.Background(), &alwaysFailVerifier{}, cfg, nil, "img:latest", "abc", nil)
+	outcome := VerifyCandidatesWithMode(context.Background(), &alwaysFailVerifier{}, cfg, nil, "img:latest", singleCandidate, nil)
 	if !outcome.Allowed {
 		t.Fatal("mode=warn must allow even when verification fails, with a nil logger")
 	}
@@ -261,9 +265,9 @@ func TestVerifyWithMode_Warn_NilLoggerDoesNotPanic(t *testing.T) {
 
 // --- mode=enforce ---
 
-// TestVerifyWithMode_Enforce_DeniesOnFailure ensures that a verification
+// TestVerifyCandidatesSingle_Enforce_DeniesOnFailure ensures that a verification
 // failure in enforce mode returns Allowed=false.
-func TestVerifyWithMode_Enforce_DeniesOnFailure(t *testing.T) {
+func TestVerifyCandidatesSingle_Enforce_DeniesOnFailure(t *testing.T) {
 	t.Parallel()
 	pemStr, _ := generateECDSAKey(t)
 	cfg, err := BuildConfig(RawConfig{
@@ -273,7 +277,7 @@ func TestVerifyWithMode_Enforce_DeniesOnFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildConfig: %v", err)
 	}
-	outcome := VerifyWithMode(context.Background(), &alwaysFailVerifier{}, cfg, nil, "img:latest", "abc", nil)
+	outcome := VerifyCandidatesWithMode(context.Background(), &alwaysFailVerifier{}, cfg, nil, "img:latest", singleCandidate, nil)
 	if outcome.Allowed {
 		t.Fatal("mode=enforce must deny on verification failure")
 	}
