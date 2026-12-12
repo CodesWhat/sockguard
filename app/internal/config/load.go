@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -34,6 +35,19 @@ func Load(configPath string) (*Config, error) {
 // bytes (for example UnknownKeysBytes) without a second read that could see a
 // different file.
 func LoadWithData(configPath string) (*Config, []byte, error) {
+	return loadWithData(configPath, false)
+}
+
+// LoadWithDataRequired is LoadWithData for callers that must not fall back to
+// defaults when the file is unreadable (a hot reload). The file is read once
+// and those bytes are parsed, so a file that vanishes between a caller's
+// check and the read surfaces as an error rather than the default policy. An
+// empty path is also an error.
+func LoadWithDataRequired(configPath string) (*Config, []byte, error) {
+	return loadWithData(configPath, true)
+}
+
+func loadWithData(configPath string, required bool) (*Config, []byte, error) {
 	var fileData []byte
 	v := viper.New()
 
@@ -45,11 +59,15 @@ func LoadWithData(configPath string) (*Config, []byte, error) {
 	defaults := Defaults()
 	setLoadDefaults(v, defaults)
 
+	if required && configPath == "" {
+		return nil, nil, errors.New("config file path is required")
+	}
+
 	// Read YAML file if it exists.
 	if configPath != "" {
 		data, err := ReadFile(configPath)
 		if err != nil {
-			if os.IsNotExist(err) {
+			if os.IsNotExist(err) && !required {
 				// File doesn't exist — that's fine, use defaults
 			} else {
 				return nil, nil, err

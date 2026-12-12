@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The systemd watchdog settings are now parsed the way `sd_watchdog_enabled()` does. A `WATCHDOG_USEC` of 1 now enables the watchdog (it was refused), values above the int64 range are accepted and saturate the ping interval at the longest `time.Duration`, and only 0 and the maximum uint64 value (systemd's "infinity") are refused. An empty `WATCHDOG_PID` now disables the watchdog instead of skipping the PID check, and a `WATCHDOG_PID` above the 32-bit pid range no longer matches by truncation. Both variables accept the same number forms systemd does, including a leading `+`, leading whitespace, and `0x`, `0b`, `0o` and leading-zero octal prefixes. The fuzz target now models these rules with big integers.
 - Build context inspection now stops when the client disconnects. Decompressing a spooled gzip context (up to 1 GiB), walking its tar and draining the stream used to keep running after the request was gone, and now each read checks the request context. A canceled inspection ends as a client-closed request instead of an internal error logged with a 403.
+- A config reload no longer applies the default policy when the config file vanishes mid-reload (an editor's atomic rename, a ConfigMap swap). The reload now reads the file once with a required-file loader and parses those bytes, so an unreadable file is a rejected reload and the running policy stays in place. Startup with no config file still uses the defaults.
 
 ## [3.5.4] - 2026-12-12
 
