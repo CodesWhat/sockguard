@@ -1,50 +1,85 @@
 package cmd
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 )
 
 // GET /libpod/containers/{name}/healthcheck makes Podman run the container's
-// healthcheck command inside the container, so it is classed with the
-// uninspected exec routes: a rule that reaches it needs
-// insecure_allow_body_blind_writes, even though its method is a read.
-func TestValidateRefusesLibpodHealthcheckWithoutBlindWriteAck(t *testing.T) {
-	for _, path := range []string{"/libpod/containers/**", "/libpod/containers/*/healthcheck", "/libpod/**"} {
-		t.Run(path, func(t *testing.T) {
-			cfg := config.Defaults()
-			cfg.Rules = []config.RuleConfig{
-				{Match: config.MatchConfig{Method: http.MethodGet, Path: path}, Action: "allow"},
-				{Match: config.MatchConfig{Method: "*", Path: "/**"}, Action: "deny"},
-			}
-			cfg.InsecureAllowReadExfiltration = true
-
-			err := errorFromValidate(t, &cfg)
-			if !strings.Contains(err.Error(), "GET /libpod/containers/") || !strings.Contains(err.Error(), "healthcheck") ||
-				!strings.Contains(err.Error(), "insecure_allow_body_blind_writes=true") {
-				t.Fatalf("error = %q, want the healthcheck route named with the blind-write acknowledgment demanded", err)
-			}
-
-			cfg.InsecureAllowBodyBlindWrites = true
-			if _, err := validateAndCompileRules(&cfg); err != nil {
-				t.Fatalf("validateAndCompileRules() error = %v once acknowledged, want nil", err)
-			}
-		})
+// healthcheck command, but it is only a startup warning: a broad
+// GET /libpod/containers/** rule keeps validating without any acknowledgment.
+func TestBroadLibpodContainerReadsStillValidateWithoutAck(t *testing.T) {
+	for _, path := range []string{"/libpod/containers/**", "/libpod/**"} {
+		cfg := config.Defaults()
+		cfg.Rules = []config.RuleConfig{
+			{Match: config.MatchConfig{Method: http.MethodGet, Path: path}, Action: "allow"},
+			{Match: config.MatchConfig{Method: "*", Path: "/**"}, Action: "deny"},
+		}
+		cfg.InsecureAllowReadExfiltration = true
+		if _, err := validateAndCompileRules(&cfg); err != nil {
+			t.Fatalf("%s: validateAndCompileRules() error = %v, want nil", path, err)
+		}
 	}
 }
 
-func TestValidateAllowsNarrowLibpodContainerReadsWithoutBlindWriteAck(t *testing.T) {
-	cfg := config.Defaults()
-	cfg.Rules = []config.RuleConfig{
-		{Match: config.MatchConfig{Method: http.MethodGet, Path: "/libpod/containers/json"}, Action: "allow"},
-		{Match: config.MatchConfig{Method: http.MethodGet, Path: "/libpod/containers/*/json"}, Action: "allow"},
-		{Match: config.MatchConfig{Method: "*", Path: "/**"}, Action: "deny"},
+func healthcheckWarnLog(t *testing.T, rules []config.RuleConfig, profileRules []config.RuleConfig) string {
+	t.Helper()
+	compiled, err := compileConfiguredRules(rules)
+	if err != nil {
+		t.Fatalf("compileConfiguredRules: %v", err)
 	}
-	if _, err := validateAndCompileRules(&cfg); err != nil {
-		t.Fatalf("validateAndCompileRules() error = %v, want nil for list and inspect reads", err)
+	cfg := config.Defaults()
+	cfg.Rules = rules
+	profiles := map[string]filter.Policy{}
+	if profileRules != nil {
+		cfg.Clients.Profiles = []config.ClientProfileConfig{{Name: "reader", Rules: profileRules}}
+		profileCompiled, err := compileConfiguredRules(profileRules)
+		if err != nil {
+			t.Fatalf("compileConfiguredRules: %v", err)
+		}
+		profiles["reader"] = filter.Policy{Rules: profileCompiled}
+	}
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	warnLibpodHealthcheckOnce(&cfg, compiled, profiles, logger, &sync.Once{})
+	return buf.String()
+}
+
+func TestWarnsWhenRulesReachLibpodHealthcheck(t *testing.T) {
+	broad := []config.RuleConfig{
+		{Match: config.MatchConfig{Method: http.MethodGet, Path: "/libpod/containers/**"}, Action: "allow"},
+	}
+	log := healthcheckWarnLog(t, broad, nil)
+	if !strings.Contains(log, "level=WARN") || !strings.Contains(log, "/libpod/containers/{name}/healthcheck") ||
+		!strings.Contains(log, "healthcheck command inside the container") {
+		t.Fatalf("warning missing the route or reason; log: %q", log)
+	}
+
+	profile := healthcheckWarnLog(t, nil, broad)
+	if !strings.Contains(profile, "reader: GET ") {
+		t.Fatalf("warning did not name the profile; log: %q", profile)
+	}
+}
+
+func TestNoHealthcheckWarningWhenUnreachable(t *testing.T) {
+	denied := []config.RuleConfig{
+		{Match: config.MatchConfig{Method: http.MethodGet, Path: "/libpod/containers/**/healthcheck"}, Action: "deny"},
+		{Match: config.MatchConfig{Method: http.MethodGet, Path: "/libpod/containers/**"}, Action: "allow"},
+	}
+	narrow := []config.RuleConfig{
+		{Match: config.MatchConfig{Method: http.MethodGet, Path: "/libpod/containers/*/json"}, Action: "allow"},
+	}
+	for name, rules := range map[string][]config.RuleConfig{"denied ahead of allow": denied, "narrow reads": narrow} {
+		if log := healthcheckWarnLog(t, rules, nil); log != "" {
+			t.Fatalf("%s: unexpected warning: %q", name, log)
+		}
 	}
 }
 
@@ -70,31 +105,5 @@ func TestValidateRefusesLibpodArtifactPushWithoutExfiltrationAck(t *testing.T) {
 				t.Fatalf("validateAndCompileRules() error = %v once acknowledged, want nil", err)
 			}
 		})
-	}
-}
-
-// A GET route is skipped by the write-route classification, so a read with an
-// execution side effect is pinned here: it has to sit in a layer the proxy
-// enforces, not only in the catalog.
-func TestKnownSideEffectReadRoutesAreClassified(t *testing.T) {
-	routes, err := loadKnownAPIRoutes()
-	if err != nil {
-		t.Fatalf("load catalog: %v", err)
-	}
-	sideEffectReads := []string{"GET /libpod/containers/{name:.*}/healthcheck"}
-	for _, key := range sideEffectReads {
-		found := false
-		for _, route := range routes {
-			if route.Method+" "+route.Path != key {
-				continue
-			}
-			found = true
-			if layer := classifyWriteRoute(route); layer == "" {
-				t.Errorf("%s is a read with an execution side effect and no layer classifies it", key)
-			}
-		}
-		if !found {
-			t.Errorf("%s is not in the route catalog", key)
-		}
 	}
 }

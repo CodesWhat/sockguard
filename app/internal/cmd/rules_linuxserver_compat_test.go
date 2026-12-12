@@ -108,9 +108,7 @@ func TestLinuxServerCompatLibpodGatedLikeDocker(t *testing.T) {
 		env  map[string]string
 		gate string
 	}{
-		// The section-wide read also reaches GET .../healthcheck, which runs a
-		// command in the container, so its first refusal is the body-blind gate.
-		{"LIBPOD_CONTAINERS read", map[string]string{"LIBPOD_CONTAINERS": "1"}, blindGate},
+		{"LIBPOD_CONTAINERS read", map[string]string{"LIBPOD_CONTAINERS": "1"}, readGate},
 		{"LIBPOD_IMAGES read", map[string]string{"LIBPOD_IMAGES": "1"}, readGate},
 		{"LIBPOD_GENERATE read", map[string]string{"LIBPOD_GENERATE": "1"}, readGate},
 		{"LIBPOD_PLAY body blind", map[string]string{"LIBPOD_PLAY": "1", "POST": "1"}, blindGate},
@@ -174,5 +172,34 @@ func TestLinuxServerCompatLibpodSystemDoesNotReachAutoupdate(t *testing.T) {
 	}
 	if got := evalCompat(rules, http.MethodPost, "/libpod/autoupdate"); got != filter.ActionDeny {
 		t.Fatalf("POST /libpod/autoupdate = %s, want deny", got)
+	}
+}
+
+// LIBPOD_CONTAINERS=1 admits every GET under /libpod/containers, including the
+// healthcheck route that runs a command in the container. Without EXEC the
+// generated rules deny it ahead of the section read; with EXEC=1 they allow it.
+func TestLinuxServerCompatDeniesLibpodHealthcheckWithoutExec(t *testing.T) {
+	const path = "/libpod/containers/abc/healthcheck"
+	tests := []struct {
+		name string
+		env  map[string]string
+		want filter.Action
+	}{
+		{"read only", map[string]string{"LIBPOD_CONTAINERS": "1", "ALLOW_LOGS": "0"}, filter.ActionDeny},
+		{"exec enabled", map[string]string{"LIBPOD_CONTAINERS": "1", "ALLOW_LOGS": "0", "EXEC": "1"}, filter.ActionAllow},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rules, err := compileCompatEnv(t, tt.env, ackBoth)
+			if err != nil {
+				t.Fatalf("validate: %v", err)
+			}
+			if got := evalCompat(rules, http.MethodGet, path); got != tt.want {
+				t.Fatalf("GET %s = %s, want %s", path, got, tt.want)
+			}
+			if got := evalCompat(rules, http.MethodGet, "/libpod/containers/abc/json"); got != filter.ActionAllow {
+				t.Fatalf("GET inspect = %s, want allow", got)
+			}
+		})
 	}
 }

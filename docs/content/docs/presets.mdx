@@ -1040,6 +1040,8 @@ This preset intentionally includes raw archive/export and log/attach stream read
 
 It also denies `GET /libpod/containers/**/healthcheck` and `GET /containers/**/attach/ws` ahead of the blanket read. Podman runs the container's healthcheck command inside the container for that route, so it is a command execution behind a `GET`.
 
+A rule of your own that allows the route logs a startup warning naming it.
+
 ## Podman Read-Only (`podman-readonly.yaml`)
 
 Read-only monitoring posture covering both of Podman's API surfaces — the
