@@ -938,7 +938,9 @@ func lowerCompatSecurity(h *containerCreateHostConfig, it *createIntent) {
 			sec.Order = append(sec.Order, secRef{Kind: secRefLabel, Idx: len(sec.SELinux)})
 			sec.SELinux = append(sec.SELinux, value)
 		case "systempaths":
-			if strings.EqualFold(value, "unconfined") {
+			// Lowered, not folded: ToLower maps U+0130 to "i", which EqualFold
+			// doesn't, and the gate has always matched on the lowered value.
+			if strings.ToLower(strings.TrimSpace(value)) == "unconfined" {
 				sec.SystemPathsUnconfined = true
 				sec.Order = append(sec.Order, secRef{Kind: secRefSystemPaths})
 			}
@@ -1013,12 +1015,12 @@ func compareEndpoints(a, b endpointIntent) int {
 // dockerNetworkModeRefs reads it: every mode that isn't a keyword or a
 // namespace join is a network name.
 func compatNetworkName(mode string) (string, bool) {
-	lower := strings.TrimSpace(mode)
+	lower := strings.ToLower(strings.TrimSpace(mode))
 	switch {
 	case mode == "" || mode == "default" || mode == "none" || mode == "host":
 		return "", false
-	case hasFoldPrefix(lower, "container:"), hasFoldPrefix(lower, "ns:"), hasFoldPrefix(lower, "service:"),
-		strings.EqualFold(lower, "slirp4netns"), strings.EqualFold(lower, "pasta"):
+	case strings.HasPrefix(lower, "container:"), strings.HasPrefix(lower, "ns:"), strings.HasPrefix(lower, "service:"),
+		lower == "slirp4netns", lower == "pasta":
 		return "", false
 	}
 	return mode, true
