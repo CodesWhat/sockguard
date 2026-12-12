@@ -660,7 +660,7 @@ func (io_ ioDeps) inspectBuildContext(ctx context.Context, file *os.File, conten
 	if err := io_.SeekToStart(file); err != nil {
 		return "", fmt.Errorf("rewind build context reader: %w", err)
 	}
-	if isTar, denyReason, err := io_.inspectBuildContextTar(tar.NewReader(&ctxReader{ctx: ctx, r: file}), files); isTar || err != nil {
+	if isTar, denyReason, err := io_.inspectBuildContextTar(tar.NewReader(&ctxReadSeeker{ctx: ctx, rs: file}), files); isTar || err != nil {
 		return denyReason, err
 	}
 	if err := io_.SeekToStart(file); err != nil {
@@ -739,6 +739,28 @@ func (c *ctxReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return c.r.Read(p)
+}
+
+// ctxReadSeeker is ctxReader for a source that can seek. archive/tar skips an
+// entry's body with Seek when its reader is an io.Seeker, so wrapping a spool
+// file in the read-only ctxReader would make the scan read every skipped byte.
+type ctxReadSeeker struct {
+	ctx context.Context
+	rs  io.ReadSeeker
+}
+
+func (c *ctxReadSeeker) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.rs.Read(p)
+}
+
+func (c *ctxReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.rs.Seek(offset, whence)
 }
 
 // limitedReader returns its tooLarge sentinel once more than `remaining` bytes

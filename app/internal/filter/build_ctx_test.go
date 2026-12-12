@@ -136,3 +136,46 @@ func isHardRejectionForTest(err error) bool {
 	rejection, ok := requestRejectionFromError(err)
 	return ok && rejection.hard
 }
+
+type countingReadSeeker struct {
+	rs   io.ReadSeeker
+	read int64
+}
+
+func (c *countingReadSeeker) Read(p []byte) (int, error) {
+	n, err := c.rs.Read(p)
+	c.read += int64(n)
+	return n, err
+}
+
+func (c *countingReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	return c.rs.Seek(offset, whence)
+}
+
+func TestInspectBuildContextTarSeeksPastLargeEntries(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	const big = 8 << 20
+	if err := tw.WriteHeader(&tar.Header{Name: "big.bin", Mode: 0o644, Size: big, Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(make([]byte, big)); err != nil {
+		t.Fatal(err)
+	}
+	dockerfile := "FROM busybox:latest\n"
+	if err := tw.WriteHeader(&tar.Header{Name: "Dockerfile", Mode: 0o644, Size: int64(len(dockerfile)), Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = tw.Write([]byte(dockerfile))
+	_ = tw.Close()
+
+	counter := &countingReadSeeker{rs: bytes.NewReader(buf.Bytes())}
+	isTar, reason, err := defaultIODeps().inspectBuildContextTar(tar.NewReader(&ctxReadSeeker{ctx: context.Background(), rs: counter}), []string{"Dockerfile"})
+	if err != nil || !isTar || reason != "" {
+		t.Fatalf("inspectBuildContextTar() = (%v, %q, %v), want a clean tar", isTar, reason, err)
+	}
+	if counter.read > 64<<10 {
+		t.Fatalf("read %d bytes, want the 8 MiB entry skipped by seeking", counter.read)
+	}
+}
