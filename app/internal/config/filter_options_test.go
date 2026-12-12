@@ -545,3 +545,30 @@ func TestExecRequestBodyConfigToFilterOptionsMapsEnvAllowlists(t *testing.T) {
 		t.Fatalf("AllowedEnvValues = %#v, want %#v", got.AllowedEnvValues, want)
 	}
 }
+
+func TestRequestBodyConfigToFilterOptionsWiresLibpodNetworkEndpointConfigIntoLibpodContainerCreate(t *testing.T) {
+	t.Run("allow flows into libpod create", func(t *testing.T) {
+		got := (RequestBodyConfig{
+			LibpodNetwork: NetworkRequestBodyConfig{AllowEndpointConfig: true},
+		}).ToFilterOptions()
+		if !got.LibpodContainerCreate.AllowEndpointConfig {
+			t.Error("LibpodContainerCreate.AllowEndpointConfig = false, want true (cross-wired from LibpodNetwork)")
+		}
+	})
+	t.Run("granular block flows into libpod create", func(t *testing.T) {
+		got := (RequestBodyConfig{
+			LibpodNetwork: NetworkRequestBodyConfig{EndpointConfig: EndpointConfigRequestBodyConfig{AllowMACPinning: true}},
+		}).ToFilterOptions()
+		if !got.LibpodContainerCreate.EndpointConfig.AllowMACPinning {
+			t.Error("LibpodContainerCreate.EndpointConfig.AllowMACPinning = false, want true")
+		}
+	})
+	t.Run("default denies and ignores the Docker network knob", func(t *testing.T) {
+		got := (RequestBodyConfig{
+			Network: NetworkRequestBodyConfig{AllowEndpointConfig: true},
+		}).ToFilterOptions()
+		if got.LibpodContainerCreate.AllowEndpointConfig {
+			t.Error("LibpodContainerCreate.AllowEndpointConfig = true, want false")
+		}
+	})
+}
