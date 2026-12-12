@@ -1099,6 +1099,7 @@ func validateRequestBody(cfg *Config) []string {
 	if cfg.OwnershipActive() && cfg.Ownership.LabelKey == "" {
 		errs = append(errs, requiredWhenError("ownership.label_key", "ownership.owner or a client profile ownership.owner is set"))
 	}
+	errs = append(errs, validateImplicitVolumes("ownership.implicit_volumes", cfg.Ownership.ImplicitVolumes)...)
 	return errs
 }
 
@@ -1720,6 +1721,16 @@ func validateClientsConfig(cfg *Config) []string {
 	return errs
 }
 
+// validateImplicitVolumes accepts the two implicit_volumes values and the
+// unset default.
+func validateImplicitVolumes(field, value string) []string {
+	switch value {
+	case "", OwnershipImplicitVolumesDeny, OwnershipImplicitVolumesCreate:
+		return nil
+	}
+	return []string{fmt.Sprintf("%s must be %q or %q, got %q", field, OwnershipImplicitVolumesDeny, OwnershipImplicitVolumesCreate, value)}
+}
+
 // validateClientProfileOwnerships checks each profile's ownership override:
 // the owner may not be explicitly empty, scope must be "" or "all", scope all
 // needs an effective owner to stamp creates with, and a profile whose owner
@@ -1748,6 +1759,9 @@ func validateClientProfileOwnerships(cfg *Config) []string {
 		own := profile.Ownership
 		if own.Owner != nil && strings.TrimSpace(*own.Owner) == "" {
 			errs = append(errs, fmt.Sprintf("%s.owner must not be empty when set; omit it to inherit ownership.owner", prefix))
+		}
+		if own.ImplicitVolumes != nil {
+			errs = append(errs, validateImplicitVolumes(prefix+".implicit_volumes", *own.ImplicitVolumes)...)
 		}
 		scopeValid := true
 		switch own.Scope {
