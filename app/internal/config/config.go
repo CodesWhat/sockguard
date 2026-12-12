@@ -2022,7 +2022,22 @@ type OwnershipConfig struct {
 	// validator refuses that combination. Setting this true accepts it for
 	// per-profile owners. It never admits scope: all on a weak selector.
 	InsecureAllowWeakOwnerSelection bool `mapstructure:"insecure_allow_weak_owner_selection"`
+	// ImplicitVolumes is what a container create does with a named volume it
+	// references that does not exist yet: "deny" (the default, also the empty
+	// string) refuses it with a 404, "create" has the proxy create the volume
+	// with the owner label before forwarding the container create, the way
+	// Docker would have created it implicitly. See OwnershipImplicitVolumesCreate.
+	ImplicitVolumes string `mapstructure:"implicit_volumes"`
 }
+
+const (
+	// OwnershipImplicitVolumesDeny refuses a container create that names a
+	// named volume nothing holds. It is the default.
+	OwnershipImplicitVolumesDeny = "deny"
+	// OwnershipImplicitVolumesCreate has the proxy create such a volume,
+	// stamped with the owner label, before the container create is forwarded.
+	OwnershipImplicitVolumesCreate = "create"
+)
 
 // ClientProfileOwnershipConfig is a client profile's ownership override.
 // Every field is optional and an unset field inherits the root ownership
@@ -2034,6 +2049,9 @@ type ClientProfileOwnershipConfig struct {
 	Owner                           *string `mapstructure:"owner"`
 	AllowUnownedImages              *bool   `mapstructure:"allow_unowned_images"`
 	AllowCrossOwnerNamespaceSharing *bool   `mapstructure:"allow_cross_owner_namespace_sharing"`
+	// ImplicitVolumes overrides ownership.implicit_volumes. A pointer so unset
+	// inherits the root value.
+	ImplicitVolumes *string `mapstructure:"implicit_volumes"`
 	// Scope is "" (the profile's own owner) or "all" (every owner's
 	// resources are visible and actionable; creates are still stamped with
 	// the effective owner).
@@ -2050,7 +2068,9 @@ type EffectiveOwnership struct {
 	Owner                           string
 	AllowUnownedImages              bool
 	AllowCrossOwnerNamespaceSharing bool
-	AllOwners                       bool
+	// ImplicitVolumes is "deny" or "create", never empty.
+	ImplicitVolumes string
+	AllOwners       bool
 }
 
 // EffectiveOwnership merges profile over the root ownership block. A nil
@@ -2060,6 +2080,7 @@ func (c *Config) EffectiveOwnership(profile *ClientProfileConfig) EffectiveOwner
 		Owner:                           c.Ownership.Owner,
 		AllowUnownedImages:              c.Ownership.AllowUnownedImages,
 		AllowCrossOwnerNamespaceSharing: c.Ownership.AllowCrossOwnerNamespaceSharing,
+		ImplicitVolumes:                 normalizeImplicitVolumes(c.Ownership.ImplicitVolumes),
 	}
 	if profile == nil {
 		return eff
@@ -2074,8 +2095,19 @@ func (c *Config) EffectiveOwnership(profile *ClientProfileConfig) EffectiveOwner
 	if o.AllowCrossOwnerNamespaceSharing != nil {
 		eff.AllowCrossOwnerNamespaceSharing = *o.AllowCrossOwnerNamespaceSharing
 	}
+	if o.ImplicitVolumes != nil {
+		eff.ImplicitVolumes = normalizeImplicitVolumes(*o.ImplicitVolumes)
+	}
 	eff.AllOwners = o.Scope == OwnershipScopeAll
 	return eff
+}
+
+// normalizeImplicitVolumes maps the unset value to the default.
+func normalizeImplicitVolumes(v string) string {
+	if v == "" {
+		return OwnershipImplicitVolumesDeny
+	}
+	return v
 }
 
 // OwnershipActive reports whether the root or any client profile has an
