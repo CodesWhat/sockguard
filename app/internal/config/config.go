@@ -932,6 +932,19 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	DenyUnconfinedAppArmor  bool     `mapstructure:"deny_unconfined_apparmor"`
 
 	DenySelinuxDisable bool `mapstructure:"deny_selinux_disable"`
+	// DenySelinuxLabelOverride denies selinux_opts entries other than
+	// "disable" (type:, level:, user:, role:). Same name and meaning as
+	// container_create.deny_selinux_label_override. Default false.
+	DenySelinuxLabelOverride bool `mapstructure:"deny_selinux_label_override"`
+
+	// RequireNoNewPrivileges requires no_new_privileges: true, and
+	// RequireDropAllCapabilities requires cap_drop to include "ALL". Same
+	// names and meanings as the container_create keys. Default false.
+	RequireNoNewPrivileges     bool `mapstructure:"require_no_new_privileges"`
+	RequireDropAllCapabilities bool `mapstructure:"require_drop_all_capabilities"`
+	// RequiredLabels lists label keys the "labels" map must carry with a
+	// non-blank value, like container_create.required_labels. Default empty.
+	RequiredLabels []string `mapstructure:"required_labels"`
 
 	RequireNonRootUser     bool `mapstructure:"require_non_root_user"`
 	RequireNumericUser     bool `mapstructure:"require_numeric_user"`
