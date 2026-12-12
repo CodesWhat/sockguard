@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ownership.implicit_volumes: create` (root and per client profile) lets a container create name a volume that doesn't exist yet while owner isolation is on. Docker creates such a volume on the spot, and the ownership check used to refuse it with a 404, which kept the GitHub Actions runner preset from using ownership at all. With the setting, sockguard creates the volume itself with the owner label before it forwards the container create, for Docker-compatible binds and volume mounts and for libpod container and pod creates. The create runs last, in the handler directly in front of the proxy, so a request that a later guard refuses leaves no volume behind. The volume's name lock is held, and every volume delete and prune takes the same lock (the name, or one volume write key for a prune) whatever the profile, so none can remove a volume before its container create is forwarded. The owner label is read back from the create response (or from a fresh inspect when Podman answers an existing name with an error), so a same-named volume another client got in first is refused with a 403. There is no rollback: volumes created for a batch that later fails stay, owned and empty. A mount that asks for a volume driver or driver options, a libpod volume that carries options, and a bind marked `nocreate` are refused or left alone rather than created. The default is still `deny`. The `github-actions-runner` preset now sets an owner and `implicit_volumes: create`.
+
 ### Fixed
 
 - Build context inspection now stops when the client disconnects. Decompressing a spooled gzip context (up to 1 GiB), walking its tar and draining the stream used to keep running after the request was gone, and now each read checks the request context. A canceled inspection ends as a client-closed request instead of an internal error logged with a 403.
@@ -15,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The systemd watchdog settings are now parsed the way `sd_watchdog_enabled()` does. A `WATCHDOG_USEC` of 1 now enables the watchdog (it was refused), values above the int64 range are accepted and saturate the ping interval at the longest `time.Duration`, and only 0 and the maximum uint64 value (systemd's "infinity") are refused. An empty `WATCHDOG_PID` now disables the watchdog instead of skipping the PID check, and a `WATCHDOG_PID` above the 32-bit pid range no longer matches by truncation. Both variables accept the same number forms systemd does, including a leading `+`, leading whitespace, and `0x`, `0b`, `0o` and leading-zero octal prefixes. The fuzz target now models these rules with big integers.
 - A `WATCHDOG_USEC` of about 9.2e15 or more (up to the int64 limit) made the systemd watchdog interval wrap negative, so the keep-alive loop could stop pinging and systemd would restart a healthy service. The interval is now halved before it is converted to nanoseconds, and a period too long for a `time.Duration` saturates at the longest one. Found by a new fuzz target.
 - Metrics label values with invalid UTF-8 (a profile, listener or credential name from config) are now emitted with U+FFFD in place of the bad bytes, instead of producing a scrape a Prometheus parser rejects.
 

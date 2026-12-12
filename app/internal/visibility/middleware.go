@@ -1950,43 +1950,6 @@ func (i upstreamInspector) inspectExec(ctx context.Context, identifier string) (
 	return payload.ContainerID, true, nil
 }
 
-func (i upstreamInspector) inspectResourceMeta(ctx context.Context, kind dockerresource.Kind, identifier string) (*resourceMeta, bool, error) {
-	var requestPath string
-	switch kind {
-	case dockerresource.KindContainer:
-		requestPath = "/containers/" + url.PathEscape(identifier) + "/json"
-	case dockerresource.KindImage:
-		requestPath = "/images/" + url.PathEscape(identifier) + "/json"
-	default:
-		return nil, false, fmt.Errorf("unsupported resource kind %q for meta inspect", kind)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+requestPath, nil)
-	if err != nil {
-		return nil, false, err
-	}
-	resp, err := i.client.Do(req)
-	if err != nil {
-		return nil, false, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, false, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, false, fmt.Errorf("inspect meta %s %q returned status %d", kind, identifier, resp.StatusCode)
-	}
-	body, err := httpjson.ReadResponseBody(resp, filter.ResponseBodyLimit())
-	if err != nil {
-		return nil, false, fmt.Errorf("inspect meta %s %q: %w", kind, identifier, err)
-	}
-	meta, err := decodeResourceMeta(bytes.NewReader(body), kind)
-	if err != nil {
-		return nil, false, err
-	}
-	return meta, true, nil
-}
-
 func (i upstreamInspector) inspectResourceDetails(ctx context.Context, kind dockerresource.Kind, identifier string) (*resourceDetails, bool, error) {
 	requestPath, ok := dockerresource.InspectPath(kind, identifier)
 	if !ok || kind != dockerresource.KindContainer && kind != dockerresource.KindImage && kind != dockerresource.KindSecret {
@@ -2067,27 +2030,6 @@ func decodeResourceDetails(body io.Reader, kind dockerresource.Kind) (*resourceD
 		return &resourceDetails{id: payload.ID, labels: payload.Spec.Labels}, nil
 	default:
 		return nil, fmt.Errorf("unsupported resource kind %q for combined inspect", kind)
-	}
-}
-
-func decodeResourceMeta(body io.Reader, kind dockerresource.Kind) (*resourceMeta, error) {
-	switch kind {
-	case dockerresource.KindContainer:
-		inspect, err := dockerresource.DecodeContainerInspect(body)
-		if err != nil {
-			return nil, err
-		}
-		return &resourceMeta{names: inspect.Names, image: inspect.Image, networks: inspect.Networks}, nil
-	case dockerresource.KindImage:
-		var payload struct {
-			RepoTags []string `json:"RepoTags"`
-		}
-		if err := json.NewDecoder(body).Decode(&payload); err != nil {
-			return nil, err
-		}
-		return &resourceMeta{repoTags: payload.RepoTags}, nil
-	default:
-		return nil, fmt.Errorf("unsupported resource kind %q for meta decode", kind)
 	}
 }
 
