@@ -130,9 +130,9 @@ func modelUint64(s string) (*big.Int, bool) {
 		}
 		acc.Mul(acc, big.NewInt(base))
 		acc.Add(acc, big.NewInt(d))
-	}
-	if acc.Cmp(maxUint64) > 0 {
-		return nil, false
+		if acc.Cmp(maxUint64) > 0 {
+			return nil, false
+		}
 	}
 	return acc, true
 }
