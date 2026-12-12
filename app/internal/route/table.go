@@ -50,7 +50,7 @@ const (
 // KindNone, NameNone, EffectRead, StreamNever and HookNone. A row with no Hook
 // is not necessarily uninspected: blind-write routes (no body inspector exists)
 // and routes not yet compared against filter both read HookNone, and the
-// second kind carries a TODO(R2 parity) marker.
+// second kind carries a TODO(R3 parity) marker.
 var table = []Entry{
 	// _ping
 	{Method: "GET", Pattern: "/_ping", Flavor: FlavorCompat, Source: srcMobySystem},
@@ -69,7 +69,7 @@ var table = []Entry{
 	{Method: "GET", Pattern: "/system/df", Flavor: FlavorCompat, Stream: StreamHeaderOnly, Source: srcMobySystem},
 
 	// auth
-	{Method: "POST", Pattern: "/auth", Flavor: FlavorCompat, Effect: EffectMutate, Source: srcMobySystem}, // TODO(R2 parity): Effect: registry credential check, not a daemon mutation; Mutate is the POST default
+	{Method: "POST", Pattern: "/auth", Flavor: FlavorCompat, Source: srcMobySystem}, // A registry credential check; changes no daemon state (cmd reviewedWriteRoutes), so Read.
 
 	// containers
 	{Method: "GET", Pattern: "/containers/json", Flavor: FlavorCompat, Kind: KindContainer, Source: srcMobyContainer},
@@ -96,16 +96,16 @@ var table = []Entry{
 	{Method: "POST", Pattern: "/containers/{name:.*}/kill", Flavor: FlavorCompat, Kind: KindContainer, Name: NameGreedy, Effect: EffectMutate, Source: srcMobyContainer},
 	{Method: "POST", Pattern: "/containers/{name:.*}/stop", Flavor: FlavorCompat, Kind: KindContainer, Name: NameGreedy, Effect: EffectMutate, Stream: StreamGraceBound, Source: srcMobyContainer},
 	{Method: "POST", Pattern: "/containers/{name:.*}/wait", Flavor: FlavorCompat, Kind: KindContainer, Name: NameGreedy, Effect: EffectMutate, Stream: StreamAlways, Source: srcMobyContainer},
-	{Method: "GET", Pattern: "/containers/{name:.*}/top", Flavor: FlavorCompat, Kind: KindContainer, Name: NameGreedy, Effect: EffectExfil, Stream: StreamQueryStream, Source: srcMobyContainer}, // TODO(R2 parity): Stream: streams only on a Podman upstream (podmanCompatBoolValue); Docker ignores stream
+	{Method: "GET", Pattern: "/containers/{name:.*}/top", Flavor: FlavorCompat, Kind: KindContainer, Name: NameGreedy, Effect: EffectExfil, Stream: StreamQueryStream, Source: srcMobyContainer}, // Streams only on a Podman upstream; Docker ignores ?stream. proxy's parity test confirms it.
 	{Method: "DELETE", Pattern: "/containers/{name:.*}", Flavor: FlavorCompat, Kind: KindContainer, Name: NameGreedy, Effect: EffectDelete, Hook: HookContainerRemove, Source: srcMobyContainer},
 
 	// commit
 	{Method: "POST", Pattern: "/commit", Flavor: FlavorCompat, Kind: KindContainer, Name: NameQuery, Effect: EffectCreate, Stream: StreamLongFinite, Source: srcMobyContainer},
 
 	// exec
-	{Method: "POST", Pattern: "/exec/{name:.*}/resize", Flavor: FlavorCompat, Kind: KindExec, Name: NameGreedy, Effect: EffectMutate, Hook: HookExec, Source: srcMobyContainer},                       // TODO(R2 parity): moby registers /exec/{name:.*}/start|resize and /exec/{id:.*}/json greedy; filter.isExecStartPath, apipath.IsExecStartPath and ownership take one segment (design drift 4)
-	{Method: "POST", Pattern: "/exec/{name:.*}/start", Flavor: FlavorCompat, Kind: KindExec, Name: NameGreedy, Effect: EffectMutate, Stream: StreamUpgrade, Hook: HookExec, Source: srcMobyContainer}, // TODO(R2 parity): moby registers /exec/{name:.*}/start|resize and /exec/{id:.*}/json greedy; filter.isExecStartPath, apipath.IsExecStartPath and ownership take one segment (design drift 4)
-	{Method: "GET", Pattern: "/exec/{id:.*}/json", Flavor: FlavorCompat, Kind: KindExec, Name: NameGreedy, Source: srcMobyContainer},                                                                  // TODO(R2 parity): moby registers /exec/{name:.*}/start|resize and /exec/{id:.*}/json greedy; filter.isExecStartPath, apipath.IsExecStartPath and ownership take one segment (design drift 4)
+	{Method: "POST", Pattern: "/exec/{name:.*}/resize", Flavor: FlavorCompat, Kind: KindExec, Name: NameGreedy, Effect: EffectMutate, Hook: HookExec, Source: srcMobyContainer},                       // moby registers this greedy (router/container/container.go). apipath, filter and proxy read one segment; each records it in knownDrift.
+	{Method: "POST", Pattern: "/exec/{name:.*}/start", Flavor: FlavorCompat, Kind: KindExec, Name: NameGreedy, Effect: EffectMutate, Stream: StreamUpgrade, Hook: HookExec, Source: srcMobyContainer}, // moby registers this greedy (router/container/container.go). apipath, filter and proxy read one segment; each records it in knownDrift.
+	{Method: "GET", Pattern: "/exec/{id:.*}/json", Flavor: FlavorCompat, Kind: KindExec, Name: NameGreedy, Source: srcMobyContainer},                                                                  // moby registers this greedy (router/container/container.go). apipath, filter and proxy read one segment; each records it in knownDrift.
 
 	// images
 	{Method: "GET", Pattern: "/images/get", Flavor: FlavorCompat, Kind: KindImage, Effect: EffectExfil, Stream: StreamLongFinite, Source: srcMobyImage},
@@ -123,17 +123,17 @@ var table = []Entry{
 	{Method: "DELETE", Pattern: "/images/{name:.*}", Flavor: FlavorCompat, Kind: KindImage, Name: NameGreedy, Effect: EffectDelete, Source: srcMobyImage},
 
 	// distribution
-	{Method: "GET", Pattern: "/distribution/{name:.*}/json", Kind: KindImage, Name: NameGreedy, Hook: HookDistribution, Source: srcMobyDistribution}, // TODO(R2 parity): Kind: the name is an image reference sent to a registry; Image is a guess
+	{Method: "GET", Pattern: "/distribution/{name:.*}/json", Kind: KindImage, Name: NameGreedy, Hook: HookDistribution, Source: srcMobyDistribution}, // TODO(R3 parity): Kind: the name is an image reference sent to a registry; compare with ownership and visibility.
 
 	// build
-	{Method: "POST", Pattern: "/build", Flavor: FlavorCompat, Kind: KindImage, Effect: EffectCreate, Stream: StreamLongFinite, Hook: HookBuild, Source: srcMobyBuild}, // TODO(R2 parity): Kind: image vs none; ownership and visibility treat builds differently per layer
-	{Method: "POST", Pattern: "/build/prune", Kind: KindImage, Effect: EffectDelete, Stream: StreamLongFinite, Source: srcMobyBuild},                                  // TODO(R2 parity): Kind: image vs none; ownership and visibility treat builds differently per layer
+	{Method: "POST", Pattern: "/build", Flavor: FlavorCompat, Kind: KindImage, Effect: EffectCreate, Stream: StreamLongFinite, Hook: HookBuild, Source: srcMobyBuild}, // TODO(R3 parity): Kind: image vs none; ownership and visibility treat builds differently per layer.
+	{Method: "POST", Pattern: "/build/prune", Kind: KindImage, Effect: EffectDelete, Stream: StreamLongFinite, Source: srcMobyBuild},                                  // TODO(R3 parity): Kind: image vs none; ownership and visibility treat builds differently per layer.
 
 	// session
-	{Method: "POST", Pattern: "/session", Effect: EffectMutate, Stream: StreamLongFinite, Hook: HookBuildkitTunnel, Source: srcMobySession}, // TODO(R2 parity): hijack tunnel: Stream is LongFinite (timeout.go) but the hijack layer upgrades it; Effect Mutate is the POST default
+	{Method: "POST", Pattern: "/session", Effect: EffectMutate, Stream: StreamLongFinite, Hook: HookBuildkitTunnel, Source: srcMobySession}, // LongFinite matches proxy/timeout.go (the parity test confirms it); the hijack layer upgrades the connection separately.
 
 	// grpc
-	{Method: "POST", Pattern: "/grpc", Effect: EffectMutate, Stream: StreamLongFinite, Hook: HookBuildkitTunnel, Source: srcMobyGrpc}, // TODO(R2 parity): hijack tunnel: Stream is LongFinite (timeout.go) but the hijack layer upgrades it; Effect Mutate is the POST default
+	{Method: "POST", Pattern: "/grpc", Effect: EffectMutate, Stream: StreamLongFinite, Hook: HookBuildkitTunnel, Source: srcMobyGrpc}, // LongFinite matches proxy/timeout.go (the parity test confirms it); the hijack layer upgrades the connection separately.
 
 	// networks
 	{Method: "GET", Pattern: "/networks", Flavor: FlavorCompat, Kind: KindNetwork, Source: srcMobyNetwork},
@@ -218,8 +218,8 @@ var table = []Entry{
 	{Method: "GET", Pattern: "/debug/pprof/{name}", Name: NameSegment, Effect: EffectExfil, Source: srcMobyDebug},
 
 	// buildkit
-	// TODO(R2 parity): opaque BuildKit and containerd gRPC methods. Kind, Effect (POST default Mutate) and Hook are
-	// placeholders until buildkitproxy's own classification is compared.
+	// TODO(R3 parity): opaque BuildKit and containerd gRPC methods. Kind and Effect (POST default Mutate) are placeholders
+	// until cmd's buildkit classification is compared. The Control/* methods carry HookBuildkitTunnel, which filter confirms.
 	{Method: "POST", Pattern: "/containerd.services.content.v1.Content/Abort", Effect: EffectMutate, Source: srcBuildkitRegistry},
 	{Method: "POST", Pattern: "/containerd.services.content.v1.Content/Delete", Effect: EffectMutate, Source: srcBuildkitRegistry},
 	{Method: "POST", Pattern: "/containerd.services.content.v1.Content/Info", Effect: EffectMutate, Source: srcBuildkitRegistry},
@@ -232,15 +232,15 @@ var table = []Entry{
 	{Method: "POST", Pattern: "/grpc.health.v1.Health/Check", Effect: EffectMutate, Source: srcBuildkitRegistry},
 	{Method: "POST", Pattern: "/grpc.health.v1.Health/Watch", Effect: EffectMutate, Source: srcBuildkitRegistry},
 	{Method: "POST", Pattern: "/moby.buildkit.secrets.v1.Secrets/GetSecret", Effect: EffectMutate, Source: srcBuildkitRegistry},
-	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/DiskUsage", Effect: EffectMutate, Source: srcBuildkitRegistry},
-	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/Info", Effect: EffectMutate, Source: srcBuildkitRegistry},
-	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/ListWorkers", Effect: EffectMutate, Source: srcBuildkitRegistry},
-	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/ListenBuildHistory", Effect: EffectMutate, Source: srcBuildkitRegistry},
-	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/Prune", Effect: EffectMutate, Source: srcBuildkitRegistry},
-	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/Session", Effect: EffectMutate, Source: srcBuildkitRegistry},
-	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/Solve", Effect: EffectMutate, Source: srcBuildkitRegistry},
-	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/Status", Effect: EffectMutate, Source: srcBuildkitRegistry},
-	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/UpdateBuildHistory", Effect: EffectMutate, Source: srcBuildkitRegistry},
+	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/DiskUsage", Effect: EffectMutate, Hook: HookBuildkitTunnel, Source: srcBuildkitRegistry},
+	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/Info", Effect: EffectMutate, Hook: HookBuildkitTunnel, Source: srcBuildkitRegistry},
+	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/ListWorkers", Effect: EffectMutate, Hook: HookBuildkitTunnel, Source: srcBuildkitRegistry},
+	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/ListenBuildHistory", Effect: EffectMutate, Hook: HookBuildkitTunnel, Source: srcBuildkitRegistry},
+	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/Prune", Effect: EffectMutate, Hook: HookBuildkitTunnel, Source: srcBuildkitRegistry},
+	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/Session", Effect: EffectMutate, Hook: HookBuildkitTunnel, Source: srcBuildkitRegistry},
+	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/Solve", Effect: EffectMutate, Hook: HookBuildkitTunnel, Source: srcBuildkitRegistry},
+	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/Status", Effect: EffectMutate, Hook: HookBuildkitTunnel, Source: srcBuildkitRegistry},
+	{Method: "POST", Pattern: "/moby.buildkit.v1.Control/UpdateBuildHistory", Effect: EffectMutate, Hook: HookBuildkitTunnel, Source: srcBuildkitRegistry},
 	{Method: "POST", Pattern: "/moby.buildkit.v1.frontend.LLBBridge/Evaluate", Effect: EffectMutate, Source: srcBuildkitRegistry},
 	{Method: "POST", Pattern: "/moby.buildkit.v1.frontend.LLBBridge/ExecProcess", Effect: EffectMutate, Source: srcBuildkitRegistry},
 	{Method: "POST", Pattern: "/moby.buildkit.v1.frontend.LLBBridge/Inputs", Effect: EffectMutate, Source: srcBuildkitRegistry},
@@ -279,20 +279,20 @@ var table = []Entry{
 
 	// libpod/artifacts
 	{Method: "GET", Pattern: "/libpod/artifacts/json", Flavor: FlavorLibpod, Kind: KindArtifact},
-	{Method: "POST", Pattern: "/libpod/artifacts/add", Flavor: FlavorLibpod, Kind: KindArtifact, Effect: EffectCreate},       // TODO(R2 parity): Name: the identifier is in the query or body; NameNone until ownership's reading is compared
-	{Method: "POST", Pattern: "/libpod/artifacts/local/add", Flavor: FlavorLibpod, Kind: KindArtifact, Effect: EffectCreate}, // TODO(R2 parity): Name: the identifier is in the query or body; NameNone until ownership's reading is compared
-	{Method: "POST", Pattern: "/libpod/artifacts/pull", Flavor: FlavorLibpod, Kind: KindArtifact, Effect: EffectCreate},      // TODO(R2 parity): Name: the identifier is in the query or body; NameNone until ownership's reading is compared
+	{Method: "POST", Pattern: "/libpod/artifacts/add", Flavor: FlavorLibpod, Kind: KindArtifact, Effect: EffectCreate},       // TODO(R3 parity): Name: the identifier is in the query or body; NameNone until ownership's reading is compared.
+	{Method: "POST", Pattern: "/libpod/artifacts/local/add", Flavor: FlavorLibpod, Kind: KindArtifact, Effect: EffectCreate}, // TODO(R3 parity): Name: the identifier is in the query or body; NameNone until ownership's reading is compared.
+	{Method: "POST", Pattern: "/libpod/artifacts/pull", Flavor: FlavorLibpod, Kind: KindArtifact, Effect: EffectCreate},      // TODO(R3 parity): Name: the identifier is in the query or body; NameNone until ownership's reading is compared.
 	{Method: "DELETE", Pattern: "/libpod/artifacts/remove", Flavor: FlavorLibpod, Kind: KindArtifact, Name: NameQuery, Effect: EffectDelete},
 	{Method: "GET", Pattern: "/libpod/artifacts/{name:.*}/extract", Flavor: FlavorLibpod, Kind: KindArtifact, Name: NameGreedy, Effect: EffectExfil},
 	{Method: "GET", Pattern: "/libpod/artifacts/{name:.*}/json", Flavor: FlavorLibpod, Kind: KindArtifact, Name: NameGreedy},
-	{Method: "POST", Pattern: "/libpod/artifacts/{name:.*}/push", Flavor: FlavorLibpod, Kind: KindArtifact, Name: NameGreedy, Effect: EffectMutate}, // TODO(R2 parity): Effect: a registry push that is not on sensitiveExfilEndpoints, so Mutate; Hook: not in classifyPushRoutes
+	{Method: "POST", Pattern: "/libpod/artifacts/{name:.*}/push", Flavor: FlavorLibpod, Kind: KindArtifact, Name: NameGreedy, Effect: EffectMutate}, // A registry push that is not on sensitiveExfilEndpoints. Code treats it as an unscopeable artifact write (filter.LibpodArtifactPushPath), so Mutate with no hook.
 	{Method: "DELETE", Pattern: "/libpod/artifacts/{name:.*}", Flavor: FlavorLibpod, Kind: KindArtifact, Name: NameGreedy, Effect: EffectDelete},
 
 	// libpod/autoupdate
-	{Method: "POST", Pattern: "/libpod/autoupdate", Flavor: FlavorLibpod, Effect: EffectExfil}, // TODO(R2 parity): also on bodySensitiveWriteEndpoints; Effect holds one value, so the write side is not recorded
+	{Method: "POST", Pattern: "/libpod/autoupdate", Flavor: FlavorLibpod, Effect: EffectExfil}, // TODO(R3 parity): also on bodySensitiveWriteEndpoints; Effect holds one value, so the write side is not recorded.
 
 	// libpod/build
-	{Method: "POST", Pattern: "/libpod/build", Flavor: FlavorLibpod, Kind: KindImage, Effect: EffectCreate, Stream: StreamLongFinite, Hook: HookBuild}, // TODO(R2 parity): Kind: image vs none; ownership and visibility treat builds differently per layer
+	{Method: "POST", Pattern: "/libpod/build", Flavor: FlavorLibpod, Kind: KindImage, Effect: EffectCreate, Stream: StreamLongFinite, Hook: HookBuild}, // TODO(R3 parity): Kind: image vs none; ownership and visibility treat builds differently per layer.
 
 	// libpod/commit
 	{Method: "POST", Pattern: "/libpod/commit", Flavor: FlavorLibpod, Kind: KindContainer, Name: NameQuery, Effect: EffectCreate, Stream: StreamLongFinite},
@@ -331,7 +331,7 @@ var table = []Entry{
 	{Method: "POST", Pattern: "/libpod/containers/{name}/wait", Flavor: FlavorLibpod, Kind: KindContainer, Name: NameSegment, Effect: EffectMutate, Stream: StreamAlways, Source: srcPodmanContainers},
 	{Method: "PUT", Pattern: "/libpod/containers/{name}/archive", Flavor: FlavorLibpod, Kind: KindContainer, Name: NameSegment, Effect: EffectMutate, Stream: StreamLongFinite, Hook: HookContainerArchive, Source: srcPodmanArchive},
 	{Method: "DELETE", Pattern: "/libpod/containers/{name}", Flavor: FlavorLibpod, Kind: KindContainer, Name: NameSegment, Effect: EffectDelete, Hook: HookContainerRemove, Source: srcPodmanContainers},
-	{Method: "GET", Pattern: "/libpod/containers/{name:.*}/healthcheck", Flavor: FlavorLibpod, Kind: KindContainer, Name: NameGreedy, Source: srcPodmanContainers}, // TODO(R2 parity): Effect: the handler runs the healthcheck inside the container; Read is the GET default and no code classifies it
+	{Method: "GET", Pattern: "/libpod/containers/{name:.*}/healthcheck", Flavor: FlavorLibpod, Kind: KindContainer, Name: NameGreedy, Source: srcPodmanContainers}, // TODO(R3 parity): Effect: the handler runs the healthcheck inside the container; no layer classifies it, so Read.
 
 	// libpod/events
 	{Method: "GET", Pattern: "/libpod/events", Flavor: FlavorLibpod, Stream: StreamAlways},
@@ -345,13 +345,13 @@ var table = []Entry{
 
 	// libpod/generate
 	{Method: "GET", Pattern: "/libpod/generate/kube", Flavor: FlavorLibpod, Effect: EffectExfil, Source: srcPodmanGenerate},
-	{Method: "GET", Pattern: "/libpod/generate/{name:.*}/systemd", Flavor: FlavorLibpod, Kind: KindContainer, Name: NameGreedy, Effect: EffectExfil, Source: srcPodmanGenerate}, // TODO(R2 parity): Kind: name may be a container or a pod; Container is a guess
+	{Method: "GET", Pattern: "/libpod/generate/{name:.*}/systemd", Flavor: FlavorLibpod, Kind: KindContainer, Name: NameGreedy, Effect: EffectExfil, Source: srcPodmanGenerate}, // TODO(R3 parity): Kind: the name may be a container or a pod; Container is a guess.
 
 	// libpod/images
 	{Method: "GET", Pattern: "/libpod/images/export", Flavor: FlavorLibpod, Kind: KindImage, Effect: EffectExfil, Stream: StreamLongFinite, Source: srcPodmanImages},
 	{Method: "GET", Pattern: "/libpod/images/json", Flavor: FlavorLibpod, Kind: KindImage, Source: srcPodmanImages},
 	{Method: "GET", Pattern: "/libpod/images/search", Flavor: FlavorLibpod, Kind: KindImage, Source: srcPodmanImages},
-	{Method: "POST", Pattern: "/libpod/images/import", Flavor: FlavorLibpod, Kind: KindImage, Effect: EffectCreate, Hook: HookLibpodImageImport, Source: srcPodmanImages}, // TODO(R2 parity): Name: the identifier is in the query or body; NameNone until ownership's reading is compared
+	{Method: "POST", Pattern: "/libpod/images/import", Flavor: FlavorLibpod, Kind: KindImage, Effect: EffectCreate, Hook: HookLibpodImageImport, Source: srcPodmanImages}, // TODO(R3 parity): Name: the identifier is in the query or body; NameNone until ownership's reading is compared.
 	{Method: "POST", Pattern: "/libpod/images/load", Flavor: FlavorLibpod, Kind: KindImage, Effect: EffectCreate, Stream: StreamLongFinite, Hook: HookImageLoad, Source: srcPodmanImages},
 	{Method: "POST", Pattern: "/libpod/images/prune", Flavor: FlavorLibpod, Kind: KindImage, Effect: EffectDelete, Stream: StreamLongFinite, Source: srcPodmanImages},
 	{Method: "POST", Pattern: "/libpod/images/pull", Flavor: FlavorLibpod, Kind: KindImage, Name: NameQuery, Effect: EffectCreate, Stream: StreamLongFinite, Hook: HookLibpodImagePull, Source: srcPodmanImages},
@@ -366,7 +366,7 @@ var table = []Entry{
 	{Method: "POST", Pattern: "/libpod/images/{name:.*}/push", Flavor: FlavorLibpod, Kind: KindImage, Name: NameGreedy, Effect: EffectExfil, Stream: StreamLongFinite, Hook: HookImagePush, Escaped: true, Source: srcPodmanImages},
 	{Method: "GET", Pattern: "/libpod/images/{name:.*}/get", Flavor: FlavorLibpod, Kind: KindImage, Name: NameGreedy, Effect: EffectExfil, Stream: StreamLongFinite, Source: srcPodmanImages},
 	{Method: "POST", Pattern: "/libpod/images/{name:.*}/tag", Flavor: FlavorLibpod, Kind: KindImage, Name: NameGreedy, Effect: EffectMutate, Escaped: true, Source: srcPodmanImages},
-	{Method: "POST", Pattern: "/libpod/images/scp/{name:.*}", Flavor: FlavorLibpod, Kind: KindImage, Name: NameGreedy, Effect: EffectExfil, Escaped: true, Source: srcPodmanImages}, // TODO(R2 parity): also on bodySensitiveWriteEndpoints; Effect holds one value, so the write side is not recorded
+	{Method: "POST", Pattern: "/libpod/images/scp/{name:.*}", Flavor: FlavorLibpod, Kind: KindImage, Name: NameGreedy, Effect: EffectExfil, Escaped: true, Source: srcPodmanImages}, // TODO(R3 parity): also on bodySensitiveWriteEndpoints; Effect holds one value, so the write side is not recorded.
 	{Method: "DELETE", Pattern: "/libpod/images/{name:.*}", Flavor: FlavorLibpod, Kind: KindImage, Name: NameGreedy, Effect: EffectDelete, Source: srcPodmanImages},
 
 	// libpod/info
@@ -374,18 +374,18 @@ var table = []Entry{
 
 	// libpod/kube
 	{Method: "GET", Pattern: "/libpod/kube/generate", Flavor: FlavorLibpod, Effect: EffectExfil, Source: srcPodmanKube},
-	{Method: "POST", Pattern: "/libpod/kube/apply", Flavor: FlavorLibpod, Effect: EffectCreate, Source: srcPodmanKube}, // TODO(R2 parity): Hook: no inspector exists (blind write on rules.go); HookNone is deliberate
+	{Method: "POST", Pattern: "/libpod/kube/apply", Flavor: FlavorLibpod, Effect: EffectCreate, Source: srcPodmanKube}, // No inspector exists (blind write on rules.go); HookNone is deliberate.
 	{Method: "POST", Pattern: "/libpod/kube/play", Flavor: FlavorLibpod, Effect: EffectCreate, Stream: StreamLongFinite, Hook: HookLibpodPlayKube, Source: srcPodmanKube},
 	{Method: "DELETE", Pattern: "/libpod/kube/play", Flavor: FlavorLibpod, Effect: EffectDelete, Hook: HookContainerRemove, Source: srcPodmanKube},
 
 	// libpod/local
-	{Method: "POST", Pattern: "/libpod/local/build", Flavor: FlavorLibpod, Kind: KindImage, Effect: EffectCreate, Hook: HookBuild},           // TODO(R2 parity): Kind: image vs none; ownership and visibility treat builds differently per layer
-	{Method: "POST", Pattern: "/libpod/local/images/load", Flavor: FlavorLibpod, Kind: KindImage, Effect: EffectCreate, Hook: HookImageLoad}, // TODO(R2 parity): Kind: image vs none; ownership and visibility treat builds differently per layer
+	{Method: "POST", Pattern: "/libpod/local/build", Flavor: FlavorLibpod, Kind: KindImage, Effect: EffectCreate, Hook: HookBuild},           // TODO(R3 parity): Kind: image vs none; ownership and visibility treat builds differently per layer.
+	{Method: "POST", Pattern: "/libpod/local/images/load", Flavor: FlavorLibpod, Kind: KindImage, Effect: EffectCreate, Hook: HookImageLoad}, // TODO(R3 parity): Kind: image vs none; ownership and visibility treat builds differently per layer.
 
 	// libpod/manifests
-	{Method: "POST", Pattern: "/libpod/manifests/create", Flavor: FlavorLibpod, Kind: KindManifest, Effect: EffectCreate, Source: srcPodmanManifest},                                                                                              // TODO(R2 parity): Name: the identifier is in the query or body; NameNone until ownership's reading is compared
-	{Method: "POST", Pattern: "/libpod/manifests/{name}/push", Flavor: FlavorLibpod, Kind: KindManifest, Name: NameSegment, Effect: EffectExfil, Stream: StreamLongFinite, Hook: HookImagePush, Source: srcPodmanManifest},                        // TODO(R2 parity): Stream: LongFinite only for API versions below 4 (legacyManifestAPIVersion); Order vs the bare POST /libpod/manifests/{name:.*} unverified against podman
-	{Method: "POST", Pattern: "/libpod/manifests/{name:.*}/registry/{destination:.*}", Flavor: FlavorLibpod, Kind: KindManifest, Name: NameGreedy, Effect: EffectExfil, Stream: StreamLongFinite, Hook: HookImagePush, Source: srcPodmanManifest}, // TODO(R2 parity): second parameter is not exposed by Match; registered ahead of the bare POST /libpod/manifests/{name:.*} per rules.go
+	{Method: "POST", Pattern: "/libpod/manifests/create", Flavor: FlavorLibpod, Kind: KindManifest, Effect: EffectCreate, Source: srcPodmanManifest},                                                                                              // TODO(R3 parity): Name: the identifier is in the query or body; NameNone until ownership's reading is compared.
+	{Method: "POST", Pattern: "/libpod/manifests/{name}/push", Flavor: FlavorLibpod, Kind: KindManifest, Name: NameSegment, Effect: EffectExfil, Stream: StreamLongFinite, Hook: HookImagePush, Source: srcPodmanManifest},                        // LongFinite only below API v4 (legacyManifestAPIVersion); proxy records the v5 disagreement. Order against the bare POST route is pinned by knownOverlaps.
+	{Method: "POST", Pattern: "/libpod/manifests/{name:.*}/registry/{destination:.*}", Flavor: FlavorLibpod, Kind: KindManifest, Name: NameGreedy, Effect: EffectExfil, Stream: StreamLongFinite, Hook: HookImagePush, Source: srcPodmanManifest}, // The second parameter is not exposed by Match; no consumer needs it yet. Registered ahead of the bare POST /libpod/manifests/{name:.*} per rules.go.
 	{Method: "GET", Pattern: "/libpod/manifests/{name:.*}/exists", Flavor: FlavorLibpod, Kind: KindManifest, Name: NameGreedy, Source: srcPodmanManifest},
 	{Method: "GET", Pattern: "/libpod/manifests/{name:.*}/json", Flavor: FlavorLibpod, Kind: KindManifest, Name: NameGreedy, Source: srcPodmanManifest},
 	{Method: "POST", Pattern: "/libpod/manifests/{name:.*}/add", Flavor: FlavorLibpod, Kind: KindManifest, Name: NameGreedy, Effect: EffectMutate, Source: srcPodmanManifest},
@@ -411,7 +411,7 @@ var table = []Entry{
 
 	// libpod/pods
 	{Method: "GET", Pattern: "/libpod/pods/json", Flavor: FlavorLibpod, Kind: KindPod, Source: srcPodmanPods},
-	{Method: "GET", Pattern: "/libpod/pods/stats", Flavor: FlavorLibpod, Kind: KindPod, Source: srcPodmanPods}, // TODO(R2 parity): Stream: Podman streams by default; proxy.isStreamingRequest does not classify pods/stats, so Never
+	{Method: "GET", Pattern: "/libpod/pods/stats", Flavor: FlavorLibpod, Kind: KindPod, Source: srcPodmanPods}, // Podman streams this by default, but proxy does not classify pods/stats, so the table follows the code.
 	{Method: "POST", Pattern: "/libpod/pods/create", Flavor: FlavorLibpod, Kind: KindPod, Effect: EffectCreate, Hook: HookLibpodPodCreate, Source: srcPodmanPods},
 	{Method: "POST", Pattern: "/libpod/pods/prune", Flavor: FlavorLibpod, Kind: KindPod, Effect: EffectDelete, Stream: StreamLongFinite, Hook: HookLibpodPodPrune, Source: srcPodmanPods},
 	{Method: "GET", Pattern: "/libpod/pods/{name}/exists", Flavor: FlavorLibpod, Kind: KindPod, Name: NameSegment, Source: srcPodmanPods},

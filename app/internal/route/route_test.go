@@ -280,6 +280,9 @@ func TestLookupGreedyNames(t *testing.T) {
 		{"POST", "/services/abc/update", "/services/{id}/update", "abc"},
 		{"GET", "/secrets/abc", "/secrets/{id}", "abc"},
 		{"GET", "/debug/pprof/", "/debug/pprof/", ""},
+		// Normalization drops the trailing slash, so the slashless form is the
+		// one a normalized request carries.
+		{"GET", "/debug/pprof", "/debug/pprof/", ""},
 		{"GET", "/debug/pprof/heap", "/debug/pprof/{name}", "heap"},
 		{"GET", "/debug/pprof/cmdline", "/debug/pprof/cmdline", ""},
 		// distribution

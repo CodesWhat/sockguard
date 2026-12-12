@@ -329,6 +329,13 @@ func compile(entries []Entry) (*matcher, error) {
 		set := &m.byMethod[mi]
 		if p.literal {
 			set.exact[e.Pattern] = id
+			// Normalization drops a trailing slash, so a row registered with one
+			// (moby's /debug/pprof/) is reached by the form without it too.
+			if trimmed := strings.TrimSuffix(e.Pattern, "/"); trimmed != "" && trimmed != e.Pattern {
+				if _, taken := set.exact[trimmed]; !taken {
+					set.exact[trimmed] = id
+				}
+			}
 			continue
 		}
 		head := p.lits0(e.Pattern)

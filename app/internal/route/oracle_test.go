@@ -43,7 +43,14 @@ func newOracle(entries []Entry) *oracle {
 			}
 			pos = loc[1]
 		}
-		sb.WriteString(regexp.QuoteMeta(e.Pattern[pos:]))
+		tail := e.Pattern[pos:]
+		if rank == 0 && len(tail) > 1 && strings.HasSuffix(tail, "/") {
+			// A literal row registered with a trailing slash also answers to the
+			// form without it, which is what normalization produces.
+			sb.WriteString(regexp.QuoteMeta(strings.TrimSuffix(tail, "/")) + "/?")
+		} else {
+			sb.WriteString(regexp.QuoteMeta(tail))
+		}
 		sb.WriteString("$")
 		o.rows = append(o.rows, oracleRow{id: ID(i), method: e.Method, rank: rank, re: regexp.MustCompile(sb.String())})
 	}
