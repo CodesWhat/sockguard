@@ -974,14 +974,12 @@ func compatNoNewPrivs(securityOpt []string) triState {
 	return state
 }
 
-// lowerCompatNetworks lowers NetworkMode's network name, the endpoint configs
-// and the container-wide MacAddress. Endpoints are sorted by network name, as
-// denyNetworkingConfigReason visits them, and Nets is the sorted union of the
-// names.
-func lowerCompatNetworks(req *containerCreateRequest, it *createIntent) {
-	if name, ok := compatNetworkName(req.HostConfig.NetworkMode); ok {
-		it.Nets = append(it.Nets, name)
-	}
+// lowerCompatEndpoints lowers the endpoint configs and the container-wide
+// MacAddress, which is all the endpoint and MAC dimensions read. Endpoints are
+// sorted by network name, as denyNetworkingConfigReason visits them. The
+// inspector calls it ahead of those dimensions only, so a body that an earlier
+// check denies doesn't pay for a large EndpointsConfig.
+func lowerCompatEndpoints(req *containerCreateRequest, it *createIntent) {
 	if strings.TrimSpace(req.MacAddress) != "" {
 		it.Endpoints = append(it.Endpoints, endpointIntent{HasMAC: true, Legacy: true})
 	}
@@ -991,12 +989,27 @@ func lowerCompatNetworks(req *containerCreateRequest, it *createIntent) {
 			it.lowerCompatEndpoint(ep, &endpoint)
 		}
 		it.Endpoints = append(it.Endpoints, endpoint)
-		if !slices.Contains(it.Nets, name) {
-			it.Nets = append(it.Nets, name)
-		}
 	}
 	slices.SortFunc(it.Endpoints, compareEndpoints)
-	slices.Sort(it.Nets)
+}
+
+// lowerCompatNetworks lowers NetworkMode's network name and the endpoint
+// configs. Nets is the sorted union of the names. No evaluated dimension reads
+// it, so the inspector uses lowerCompatEndpoints instead.
+func lowerCompatNetworks(req *containerCreateRequest, it *createIntent) {
+	lowerCompatEndpoints(req, it)
+	for i := range it.Endpoints {
+		if !it.Endpoints[i].Legacy {
+			it.Nets = append(it.Nets, it.Endpoints[i].Network)
+		}
+	}
+	// The endpoints are sorted and their names are map keys, so Nets is sorted
+	// and unique already. The mode's own network joins it in place.
+	if name, ok := compatNetworkName(req.HostConfig.NetworkMode); ok {
+		if i, found := slices.BinarySearch(it.Nets, name); !found {
+			it.Nets = slices.Insert(it.Nets, i, name)
+		}
+	}
 }
 
 // compareEndpoints orders endpoints by network name, the legacy unnamed one

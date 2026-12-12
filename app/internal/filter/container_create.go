@@ -1540,7 +1540,6 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	lowerCompatDevices(createReq, it)
 	lowerCompatMountAccess(createReq, it)
 	lowerCompatScalars(createReq, it)
-	lowerCompatNetworks(createReq, it)
 	policy := fromCompatPolicy(&p)
 	if reason, _ := evaluate(it, &policy, launchImageDims); reason != "" {
 		return reason, nil
@@ -1574,6 +1573,7 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	} else if reason != "" {
 		return reason, nil
 	}
+	lowerCompatEndpoints(createReq, it)
 	if reason, _ := evaluate(it, &policy, compatNetworkDims); reason != "" {
 		return reason, nil
 	}
@@ -2096,7 +2096,7 @@ func (p containerCreatePolicy) denyNetworkingConfigReason(networkingConfig conta
 	req := containerCreateRequest{NetworkingConfig: networkingConfig}
 	it := acquireCreateIntent()
 	defer releaseCreateIntent(it)
-	lowerCompatNetworks(&req, it)
+	lowerCompatEndpoints(&req, it)
 	policy := fromCompatPolicy(&p)
 	reason, _ := evaluate(it, &policy, []createDim{dimEndpointConfig})
 	return reason
