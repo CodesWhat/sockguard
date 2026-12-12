@@ -67,14 +67,16 @@ func (refs *libpodCreateReferences) count() int {
 //     the list Podman reads when that map is empty (namespaces.go:363-372).
 //   - `volumes` lists named volumes. See namedVolumes.
 //   - `image_volumes` lists images to mount. See imageVolumes.
+//   - `mounts` entries of type "image" name an image in `source`. See
+//     imageMounts.
 //   - `artifact_volumes` lists artifacts to mount. See artifactVolumes.
 //
 // The rest of the SpecGenerator isn't read here:
 //
-//   - `rootfs`, `overlay_volumes`, `mounts`, `devices`, `init_path`,
-//     `base_hosts_file`, `seccomp_profile_path`, `conmon_pid_file`,
-//     `cgroup_parent`, `oci_runtime` and a namespace with nsmode "path" all
-//     name something on the daemon host. That has no owner label to check,
+//   - `rootfs`, `overlay_volumes`, the other types of `mounts`, `devices`,
+//     `init_path`, `base_hosts_file`, `seccomp_profile_path`,
+//     `conmon_pid_file`, `cgroup_parent`, `oci_runtime` and a namespace with
+//     nsmode "path" all name something on the daemon host. That has no owner label to check,
 //     so it's a question for the request-body inspector (internal/filter),
 //     not for owner isolation.
 //   - `network_options` is keyed by network mode ("slirp4netns", "pasta"),
@@ -225,6 +227,7 @@ func (r *libpodCreateReferenceReader) shared(decoded map[string]any) {
 	r.networkList(decoded, "cni_networks")
 	r.namedVolumes(decoded, "volumes")
 	r.imageVolumes(decoded, "image_volumes")
+	r.imageMounts(decoded, "mounts")
 }
 
 // unreadable refuses the create for a field whose value isn't the shape
@@ -485,18 +488,88 @@ func (r *libpodCreateReferenceReader) imageVolumes(decoded map[string]any, field
 			r.unreadable(field)
 			return
 		}
-		if !isFullImageID(source) {
-			r.deny(fmt.Sprintf(libpodCreateDenyImageVolumeName, r.create))
+		if !r.imageSource(source, field) {
 			return
 		}
-		if !r.add(dockerresource.KindImage, source, field) {
-			return
-		}
-		if r.refs.imageVolumeIDs == nil {
-			r.refs.imageVolumeIDs = make(map[string]bool)
-		}
-		r.refs.imageVolumeIDs[source] = true
 	}
+}
+
+// imageMounts reads `mounts`, a list of OCI runtime mounts, for entries of
+// type "image", whose `source` names an image.
+//
+// Podman 6.2.1's specgen doesn't give such an entry a meaning. `mounts` is a
+// []spec.Mount that finalizeMounts copies through to the OCI spec as it came
+// (pkg/specgen/generate/storage.go finalizeMounts), and the only places that
+// mount an image's filesystem read an `image_volumes` entry
+// (libpod/container_internal_common.go, pkg/specgen/generate/container_create.go).
+// The `--mount type=image` flag is turned into an image volume client side
+// (pkg/specgenutil/volumes.go), so it never reaches the daemon as a mount.
+// The runtime is left to mount a filesystem of type "image", which it can't.
+//
+// This is a guard for a Podman that starts honoring the type, or a runtime
+// that does. The filter's image-source gate treats the same entry as an image
+// mount, so owner isolation does too, and holds it to the rule an image
+// volume is held to: Podman would look up a name again at every start, so the
+// source has to be a full image ID, and that ID has to resolve to an image
+// carrying the caller's owner label.
+func (r *libpodCreateReferenceReader) imageMounts(decoded map[string]any, field string) {
+	value, ok := libpodCreateField(decoded, field)
+	if !ok {
+		r.unreadable(field)
+		return
+	}
+	if value == nil {
+		return
+	}
+	mounts, isList := value.([]any)
+	if !isList {
+		r.unreadable(field)
+		return
+	}
+	for _, element := range mounts {
+		if element == nil {
+			continue
+		}
+		mount, isObject := element.(map[string]any)
+		if !isObject {
+			r.unreadable(field)
+			return
+		}
+		mountType, ok := libpodCreateStringField(mount, "type")
+		if !ok {
+			r.unreadable(field)
+			return
+		}
+		if !strings.EqualFold(mountType, "image") {
+			continue
+		}
+		source, ok := libpodCreateStringField(mount, "source")
+		if !ok {
+			r.unreadable(field)
+			return
+		}
+		if !r.imageSource(source, field) {
+			return
+		}
+	}
+}
+
+// imageSource records an image Podman looks up again at every start. It
+// reports false when the create is refused or names more than it will be
+// checked for.
+func (r *libpodCreateReferenceReader) imageSource(source, field string) bool {
+	if !isFullImageID(source) {
+		r.deny(fmt.Sprintf(libpodCreateDenyImageVolumeName, r.create))
+		return false
+	}
+	if !r.add(dockerresource.KindImage, source, field) {
+		return false
+	}
+	if r.refs.imageVolumeIDs == nil {
+		r.refs.imageVolumeIDs = make(map[string]bool)
+	}
+	r.refs.imageVolumeIDs[source] = true
+	return true
 }
 
 // isFullImageID reports whether reference is a full image ID as libimage
