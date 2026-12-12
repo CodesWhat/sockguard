@@ -617,6 +617,10 @@
         "allow_unowned_images": {
           "type": ["boolean", "null"]
         },
+        "implicit_volumes": {
+          "description": "ImplicitVolumes overrides ownership.implicit_volumes. A pointer so unset inherits the root value.",
+          "type": ["string", "null"]
+        },
         "owner": {
           "description": "Owner is a pointer so \"unset\" (inherit ownership.owner) and an explicit empty string (refused by validation) are distinguishable.",
           "type": ["string", "null"]
@@ -2375,6 +2379,10 @@
         },
         "allow_unowned_images": {
           "type": ["boolean", "null"]
+        },
+        "implicit_volumes": {
+          "description": "ImplicitVolumes is what a container create does with a named volume it references that does not exist yet: \"deny\" (the default, also the empty string) refuses it with a 404, \"create\" has the proxy create the volume with the owner label before forwarding the container create, the way Docker would have created it implicitly. See OwnershipImplicitVolumesCreate.",
+          "type": ["string", "null"]
         },
         "insecure_allow_weak_owner_selection": {
           "description": "InsecureAllowWeakOwnerSelection acknowledges that a client profile carrying its own ownership.owner (or scope: all) may be selected by a weak selector: clients.source_ip_profiles or clients.default_profile. A source IP on a shared bridge is spoofable by any container on it, and default_profile is what every unmatched client gets, so by default the validator refuses that combination. Setting this true accepts it for per-profile owners. It never admits scope: all on a weak selector.",

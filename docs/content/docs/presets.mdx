@@ -39,7 +39,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `diun` | Unit-pinned | Read from the crazy-max/diun default branch with no version pinned, not yet tested against a live Diun |
 | `homepage` | Unit-pinned | Read from the gethomepage/homepage default branch with no version pinned, not yet tested against a live Homepage |
 | `portainer` | Policy-pinned | Only the inspect-output passthrough and the container-remove query controls are tested. There is no call-surface test and no live Portainer |
-| `github-actions-runner`, `gitlab-runner`, `cis-docker-benchmark` | Policy-pinned | Run through the integration suite against a real dockerd, not against a live runner or the benchmark scanner |
+| `github-actions-runner`, `gitlab-runner`, `cis-docker-benchmark` | Policy-pinned | Run through the integration suite against a real dockerd, not against a live runner or the benchmark scanner. The GitHub Actions preset also runs under `ownership.implicit_volumes: create`; unit tests pin that a missing named volume is created with the owner label and a volume held by another owner is refused, and no live runner has exercised it |
 | `podman-readonly` | Policy-pinned | Representative requests on both the Docker-compatible and native `/libpod` paths, with no live monitoring consumer |
 | `readonly` | Policy-pinned | Generic read-only policy with no named consumer. Tests cover the WebSocket attach refusal |
 | `autoheal` | Consumer-tested | The published Autoheal image, pinned by digest in `scripts/preset-conformance/`, restarted a labeled unhealthy container through Sockguard's Unix socket. The unhealthy control stayed running and a stop request returned HTTP 403. Verified against Sockguard 3.0.0 on Docker Engine 29.9.1 |
@@ -915,6 +915,8 @@ with `clients.allowed_cidrs` (TCP listener) or `clients.unix_peer_profiles`
 on its own does not know which runner identity is on the other end. The runner
 cleans up with `docker rm --force`, so force removal is enabled; anonymous-volume
 and legacy-link deletion stay denied.
+
+The preset runs under `ownership.owner: github-actions-runner`, so every container and network the runner creates, every volume it creates through the volume API, and every named volume sockguard creates for it carries an owner label, and later calls on them must resolve to the same owner. Anonymous volumes are not labeled and keep their prior behavior. It sets `ownership.implicit_volumes: create`. A job or service container can mount a named volume that doesn't exist yet and Docker creates it on the spot, but ownership refuses a reference it can't resolve. With the setting, sockguard creates the missing volume itself with the owner label before forwarding the container create. A volume that exists under another owner or with no label is still refused. When sockguard has to create a missing named volume, a mount that asks for a non-local volume driver or any driver options is refused instead; existing volumes stay subject to the ownership and request-body checks. Builds are not available under this preset: ownership refuses `POST /build` even if a rule allows it, so workflows that build images need a separate instance without `ownership.owner`. Change the owner if several proxies share one daemon.
 
 ## GitLab Runner (Docker Executor) (`gitlab-runner.yaml`)
 

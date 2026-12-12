@@ -628,4 +628,14 @@ export const roadmap: Milestone[] = [
       "Adds a probes.mode Helm value for TLS listeners and reloads config delivered through a Kubernetes ConfigMap volume",
     ],
   },
+  {
+    version: "v3.5.3",
+    title: "Address Normalization",
+    emoji: "🔧",
+    status: "released",
+    items: [
+      "Normalizes DOCKER_HOST and endpoint addresses to a form that parses back to itself, which fixes zoned IPv6 hosts",
+      "Fixes Podman follow and stream timeout parsing so a log stream is not cut at the request deadline",
+    ],
+  },
 ];

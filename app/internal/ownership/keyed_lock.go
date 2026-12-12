@@ -181,14 +181,19 @@ type lockName struct {
 
 // normalizeLockName reduces a name to the form the daemon compares. Docker
 // stores container and pod names with a leading slash and accepts the create
-// with or without one, so both spellings are one name. Other kinds compare
-// exactly.
+// with or without one, so both spellings are one name. Volume names are folded to
+// lower case. Other kinds compare exactly.
 func normalizeLockName(kind dockerresource.Kind, name string) string {
 	switch kind {
 	case dockerresource.KindContainer, dockerresource.KindLibpodPod:
 		if len(name) > 1 && name[0] == '/' {
 			return name[1:]
 		}
+	case dockerresource.KindVolume:
+		// Lowercased so Cache and cache share a lock. Over-serializing two
+		// names that differ only in case is harmless, and a case-insensitive
+		// volume store would otherwise let them race.
+		return strings.ToLower(name)
 	}
 	return name
 }
@@ -266,7 +271,11 @@ func acquireCreateLocks(w http.ResponseWriter, r *http.Request, opts Options, re
 	if len(keys) == 0 {
 		return noRelease, true
 	}
-	if len(keys) > maxLockKeysPerRequest {
+	// A request that locks volume names for implicit creation locks one more
+	// key per name than the bound allows for, since the reference cap admits
+	// far more names than the bound. Without the allowance a create the cap
+	// accepts would fail to lock with a 503 a retry can't clear.
+	if len(keys) > maxLockKeysPerRequest+refs.volumeLockKeys {
 		writeLockRefusal(w, r, reasonCodeOwnerLockCapacity, ownerLockCapacityMessage)
 		return nil, false
 	}
