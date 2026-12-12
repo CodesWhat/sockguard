@@ -337,6 +337,7 @@ var parityCorpus = []parityPair{
 	{name: "limit-memory-missing", compat: `{"HostConfig":{"Memory":0}}`, libpod: `{"resource_limits":{"memory":{"limit":0}}}`, knobs: []string{"require-memory"}},
 	{name: "limit-swap-unlimited", compat: `{"HostConfig":{"MemorySwap":-1}}`, libpod: `{"resource_limits":{"memory":{"swap":-1}}}`, knobs: []string{"require-swap"}},
 	{name: "limit-cpu-missing", compat: `{"HostConfig":{"CpuQuota":0,"CpuPeriod":0}}`, libpod: `{"resource_limits":{"cpu":{"quota":0,"period":0}}}`, knobs: []string{"require-cpu", "require-cpu-hard"}},
+	{name: "limit-cpu-nano-missing", compat: `{"HostConfig":{"NanoCpus":0,"CpuQuota":0,"CpuPeriod":0}}`, libpod: `{"resource_limits":{"cpu":{"quota":0,"period":0}}}`, knobs: []string{"require-cpu", "require-cpu-hard"}},
 	{name: "limit-cpu-shares-only", compat: `{"HostConfig":{"CpuQuota":0,"CpuPeriod":0,"CpuShares":512}}`, libpod: `{"resource_limits":{"cpu":{"quota":0,"period":0,"shares":512}}}`, knobs: []string{"require-cpu", "require-cpu-hard"}},
 	{name: "limit-pids-missing", compat: `{"HostConfig":{"PidsLimit":0}}`, libpod: `{"resource_limits":{"pids":{"limit":0}}}`, knobs: []string{"require-pids"}},
 

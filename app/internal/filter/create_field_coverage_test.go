@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"reflect"
@@ -80,6 +81,38 @@ type fieldCoverageInputs struct {
 	denies map[string]bool
 	// pairs is every corpus pair name.
 	pairs map[string]bool
+	// fragments is each pair's own body fragment for the shape, and merged is
+	// that fragment over the shape's base body. A mapped pair has to set the
+	// field in its fragment, so a field the base body already carries is not
+	// covered by a pair that never touches it.
+	fragments map[string]map[string]any
+	merged    map[string]map[string]any
+}
+
+// fieldBodyPath turns a field name into the path of JSON keys that holds it in
+// a request body. Compat names are root.<Name> or HostConfig.<Name>; libpod
+// names are the SpecGenerator key. encoding/json matches keys without regard
+// to case, so the lookup does too.
+func fieldBodyPath(field string) []string {
+	if name, ok := strings.CutPrefix(field, createFieldsRootScope+"."); ok {
+		return []string{name}
+	}
+	return strings.Split(field, ".")
+}
+
+func bodyHasPath(body map[string]any, path []string) bool {
+	for key, value := range body {
+		if !strings.EqualFold(key, path[0]) {
+			continue
+		}
+		if len(path) == 1 {
+			return true
+		}
+		if child, ok := value.(map[string]any); ok && bodyHasPath(child, path[1:]) {
+			return true
+		}
+	}
+	return false
 }
 
 // fieldCoverageProblems checks one shape's coverage and returns every
@@ -135,6 +168,8 @@ func fieldCoverageProblems(in fieldCoverageInputs) []string {
 				add("%s coverage entry %s names pair %q, which is not in the corpus", in.shape, field, pair)
 			case !in.denies[pair]:
 				add("%s coverage entry %s names pair %q, which the %s inspector never denies, so the field is not shown to be gated", in.shape, field, pair, in.shape)
+			case !bodyHasPath(in.fragments[pair], fieldBodyPath(field)) || !bodyHasPath(in.merged[pair], fieldBodyPath(field)):
+				add("%s coverage entry %s names pair %q, which does not set %s in its %s body, so the pair proves nothing about the field", in.shape, field, pair, field, in.shape)
 			}
 		}
 		if _, dup := in.inert[field]; dup && entry.Ungated != "" {
@@ -158,6 +193,29 @@ func pairDenials(runs []parityRun, shape parityShape) map[string]bool {
 		}
 	}
 	return out
+}
+
+// pairBodies returns each pair's fragment and merged body for the shape.
+func pairBodies(t *testing.T, shape parityShape) (fragments, merged map[string]map[string]any) {
+	t.Helper()
+	fragments = map[string]map[string]any{}
+	merged = map[string]map[string]any{}
+	for _, pair := range parityCorpus {
+		fragment, base := pair.compat, parityCompatBase
+		if shape == shapeLibpod {
+			fragment, base = pair.libpod, parityLibpodBase
+		}
+		var frag, body map[string]any
+		if err := json.Unmarshal([]byte(fragment), &frag); err != nil {
+			t.Fatalf("pair %s %s fragment: %v", pair.name, shape, err)
+		}
+		if err := json.Unmarshal([]byte(mergeParityJSON(t, base, fragment)), &body); err != nil {
+			t.Fatalf("pair %s %s merged body: %v", pair.name, shape, err)
+		}
+		fragments[pair.name] = frag
+		merged[pair.name] = body
+	}
+	return fragments, merged
 }
 
 func corpusPairNames() map[string]bool {
@@ -192,6 +250,7 @@ func structJSONNames(t *testing.T, typ reflect.Type) map[string]bool {
 
 func compatCoverageInputs(t *testing.T, runs []parityRun) fieldCoverageInputs {
 	t.Helper()
+	fragments, merged := pairBodies(t, shapeCompat)
 	snapshot := readCreateFieldsSnapshot(t)
 	universe := sortedKeys(snapshot.scoped())
 	for field := range containerCreateStructOnlyFields {
@@ -199,28 +258,33 @@ func compatCoverageInputs(t *testing.T, runs []parityRun) fieldCoverageInputs {
 	}
 	slices.Sort(universe)
 	return fieldCoverageInputs{
-		shape:    shapeCompat,
-		universe: universe,
-		gated:    setOf(createStructNamedFields(t)),
-		table:    compatFieldCoverage,
-		inert:    containerCreateInertFields,
-		denies:   pairDenials(runs, shapeCompat),
-		pairs:    corpusPairNames(),
+		shape:     shapeCompat,
+		universe:  universe,
+		gated:     setOf(createStructNamedFields(t)),
+		table:     compatFieldCoverage,
+		inert:     containerCreateInertFields,
+		denies:    pairDenials(runs, shapeCompat),
+		pairs:     corpusPairNames(),
+		fragments: fragments,
+		merged:    merged,
 	}
 }
 
 func libpodCoverageInputs(t *testing.T, runs []parityRun) fieldCoverageInputs {
 	t.Helper()
+	fragments, merged := pairBodies(t, shapeLibpod)
 	gated := structJSONNames(t, reflect.TypeFor[libpodContainerCreateRequest]())
 	// The network exposure guard reads these from the forwarded body.
 	maps.Copy(gated, structJSONNames(t, reflect.TypeFor[exposureLibpodCreate]()))
 	return fieldCoverageInputs{
-		shape:    shapeLibpod,
-		universe: slices.Sorted(slices.Values(libpodSpecGeneratorRootFields)),
-		gated:    foldedGated(gated),
-		table:    libpodFieldCoverage,
-		denies:   pairDenials(runs, shapeLibpod),
-		pairs:    corpusPairNames(),
+		shape:     shapeLibpod,
+		universe:  slices.Sorted(slices.Values(libpodSpecGeneratorRootFields)),
+		gated:     foldedGated(gated),
+		table:     libpodFieldCoverage,
+		denies:    pairDenials(runs, shapeLibpod),
+		pairs:     corpusPairNames(),
+		fragments: fragments,
+		merged:    merged,
 	}
 }
 
@@ -296,8 +360,8 @@ var compatFieldCoverage = map[string]fieldCoverage{
 	"HostConfig.MaskedPaths":       pairs("system-paths-masked-override"),
 	"HostConfig.Memory":            pairs("limit-memory-missing"),
 	"HostConfig.MemorySwap":        pairs("limit-swap-unlimited"),
-	"HostConfig.Mounts":            pairs("bind-mounts-form", "tmpfs-exec"),
-	"HostConfig.NanoCpus":          pairs("limit-cpu-missing"),
+	"HostConfig.Mounts":            pairs("bind-mounts-form"),
+	"HostConfig.NanoCpus":          pairs("limit-cpu-nano-missing"),
 	"HostConfig.NetworkMode":       pairs("ns-host-net", "ns-path-net", "ns-share-net"),
 	"HostConfig.OomScoreAdj":       pairs("oom-score-negative"),
 	"HostConfig.PidMode":           pairs("ns-host-pid", "ns-share-pid"),
@@ -573,6 +637,30 @@ func TestCreateFieldCoverageRatchetBites(t *testing.T) {
 						t.Errorf("a pair the %s inspector no longer denies (first pair of %s) passed", base.shape, field)
 					}
 					break
+				}
+			})
+
+			t.Run("a denied pair that does not set the field fails", func(t *testing.T) {
+				// The pair is denied and in the corpus, so only the presence
+				// check can catch the mapping.
+				for field, entry := range base.table {
+					if len(entry.Pairs) == 0 {
+						continue
+					}
+					var other string
+					for _, pair := range sortedKeys(base.denies) {
+						if !bodyHasPath(base.fragments[pair], fieldBodyPath(field)) {
+							other = pair
+							break
+						}
+					}
+					if other == "" {
+						t.Fatalf("no denied pair leaves %s unset", field)
+					}
+					in := base
+					in.table = cloneCoverage(base.table)
+					in.table[field] = fieldCoverage{Pairs: []string{other}, Gap: entry.Gap}
+					want(t, in, "names pair \""+other+"\", which does not set "+field)
 				}
 			})
 
