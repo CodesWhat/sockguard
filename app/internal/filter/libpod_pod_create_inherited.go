@@ -140,7 +140,7 @@ func (p libpodPodCreatePolicy) denySecurityOptReason(opts []string, noInfra bool
 				return reason
 			}
 		case "label":
-			if reason := p.container.denySelinuxReason([]string{value}); reason != "" {
+			if reason := p.container.denySelinuxReason([]string{value}, false); reason != "" {
 				return reason
 			}
 		case "systempaths":
