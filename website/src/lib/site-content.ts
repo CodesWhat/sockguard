@@ -595,4 +595,13 @@ export const roadmap: Milestone[] = [
       "Adds a signed, notify-only approvals webhook that makes one best-effort post for each new approval ask, with no retry and no queue when 4 posts are already in flight",
     ],
   },
+  {
+    version: "v3.4.1",
+    title: "Go 1.27.5 Rebuild",
+    emoji: "🔐",
+    status: "released",
+    items: [
+      "Rebuilds on Go 1.27.5 and golang.org/x/net v0.64.0 to fix HTTP/2, ReverseProxy trailer and IDNA CPU-use advisories, and gates static IP and MAC settings on libpod container create",
+    ],
+  },
 ];
