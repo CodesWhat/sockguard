@@ -424,6 +424,11 @@ var sensitiveExfilEndpoints = []sensitiveExfilEndpoint{
 	// pkg/api/server/register_manifest.go.
 	{method: http.MethodPost, path: "/libpod/manifests/sockguard-test/registry/sockguard-test", identifierShape: catalogIdentifierPath},
 	{method: http.MethodPost, path: "/libpod/manifests/sockguard-test/push"},
+	// POST /libpod/artifacts/{name}/push sends a local OCI artifact's content
+	// to a caller-selected registry, the same egress as the image and manifest
+	// pushes above. Podman registers {name:.*}, so the identifier may hold
+	// slashes (an artifact named by a registry reference).
+	{method: http.MethodPost, path: "/libpod/artifacts/sockguard-test/push", identifierShape: catalogIdentifierPath},
 }
 
 // validateAndCompileRules validates and compiles an operator-supplied config.
