@@ -78,16 +78,8 @@ func TestInspectResourceDetailsOutcomes(t *testing.T) {
 		if _, _, err := ins.inspectResourceDetails(context.Background(), dockerresource.KindContainer, "abc"); !errors.Is(err, boom) {
 			t.Fatalf("err = %v, want transport error", err)
 		}
-		if _, _, err := ins.inspectResourceMeta(context.Background(), dockerresource.KindImage, "abc"); !errors.Is(err, boom) {
-			t.Fatalf("meta err = %v, want transport error", err)
+		if _, _, err := ins.inspectResourceDetails(context.Background(), dockerresource.KindImage, "abc"); !errors.Is(err, boom) {
+			t.Fatalf("image err = %v, want transport error", err)
 		}
 	})
-}
-
-func TestInspectResourceMetaUndecodableBody(t *testing.T) {
-	t.Parallel()
-	ins := newMockInspector(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, `{`) }))
-	if _, _, err := ins.inspectResourceMeta(context.Background(), dockerresource.KindContainer, "abc"); err == nil {
-		t.Fatal("malformed meta body must error")
-	}
 }
