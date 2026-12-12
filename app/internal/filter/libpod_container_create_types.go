@@ -121,6 +121,11 @@ type libpodContainerCreateRequest struct {
 	CapAdd  []string `json:"cap_add"`
 	CapDrop []string `json:"cap_drop"`
 
+	// NoNewPrivileges is SpecGenerator's no_new_privileges, the libpod
+	// spelling of the no-new-privileges security option. See
+	// require_no_new_privileges.
+	NoNewPrivileges bool `json:"no_new_privileges"`
+
 	// SeccompProfile is the inline seccomp profile (Podman 6.2+), a JSON
 	// document read ahead of seccomp_profile_path. See denySeccompReason.
 	SeccompProfile     string   `json:"seccomp_profile"`

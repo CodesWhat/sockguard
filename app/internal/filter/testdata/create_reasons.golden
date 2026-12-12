@@ -73,7 +73,9 @@ cap-add-sys-admin	default	libpod	libpod container create denied: capability "SYS
 cap-add-sys-admin	strict	compat	container create denied: capability "SYS_ADMIN" is not in the allowed list
 cap-add-sys-admin	strict	libpod	libpod container create denied: capability "SYS_ADMIN" is not in the allowed list
 cap-drop-missing	require-drop-all	compat	container create denied: HostConfig.CapDrop must include "ALL"
+cap-drop-missing	require-drop-all	libpod	libpod container create denied: cap_drop must include "ALL"
 cap-drop-missing	strict	compat	container create denied: HostConfig.CapDrop must include "ALL"
+cap-drop-missing	strict	libpod	libpod container create denied: cap_drop must include "ALL"
 cgroup-parent	default	compat	container create denied: custom cgroup parent is not allowed
 cgroup-parent	default	libpod	libpod container create denied: custom cgroup parent is not allowed
 cgroup-parent	strict	compat	container create denied: custom cgroup parent is not allowed
@@ -157,9 +159,13 @@ groups-other	strict	libpod	libpod container create denied: supplemental group ID
 image-not-listed	image-allowlist	compat	container create denied: image "evil:latest" is not allowlisted
 image-not-listed	image-allowlist	libpod	libpod container create denied: image "evil:latest" is not allowlisted
 labels-empty-value	required-labels	compat	container create denied: required label "owner" is missing or empty
+labels-empty-value	required-labels	libpod	libpod container create denied: required label "owner" is missing or empty
 labels-empty-value	strict	compat	container create denied: required label "owner" is missing or empty
+labels-empty-value	strict	libpod	libpod container create denied: required label "owner" is missing or empty
 labels-missing	required-labels	compat	container create denied: required label "owner" is missing or empty
+labels-missing	required-labels	libpod	libpod container create denied: required label "owner" is missing or empty
 labels-missing	strict	compat	container create denied: required label "owner" is missing or empty
+labels-missing	strict	libpod	libpod container create denied: required label "owner" is missing or empty
 launch-cmd	cmd-allowlist	compat	container create denied: command must be explicitly allowlisted
 launch-cmd	cmd-allowlist	libpod	libpod container create denied: command must be explicitly allowlisted
 launch-entrypoint	entrypoint-allowlist	compat	container create denied: entrypoint must be explicitly allowlisted
@@ -215,7 +221,9 @@ networks-not-internal	require-internal	libpod	libpod container create denied: re
 networks-unlisted	networks-proxy	compat	container create denied: network "backend" is not in allowed_networks
 networks-unlisted	networks-proxy	libpod	libpod container create denied: network "backend" is not in allowed_networks
 nnp-missing	require-nnp	compat	container create denied: no-new-privileges is required (set HostConfig.SecurityOpt to include "no-new-privileges:true")
+nnp-missing	require-nnp	libpod	libpod container create denied: no-new-privileges is required (set no_new_privileges to true)
 nnp-missing	strict	compat	container create denied: no-new-privileges is required (set HostConfig.SecurityOpt to include "no-new-privileges:true")
+nnp-missing	strict	libpod	libpod container create denied: no-new-privileges is required (set no_new_privileges to true)
 ns-host-case	default	compat	container create denied: host PID mode is not allowed
 ns-host-case	default	libpod	libpod container create denied: host PID namespace is not allowed
 ns-host-case	strict	compat	container create denied: host PID mode is not allowed
@@ -369,7 +377,9 @@ selinux-disable	selinux-deny-disable	libpod	libpod container create denied: seli
 selinux-disable	strict	compat	container create denied: label=disable (SELinux disable) is not allowed
 selinux-disable	strict	libpod	libpod container create denied: selinux disable is not allowed
 selinux-label-override	selinux-deny-override	compat	container create denied: selinux label override "type:spc_t" is not allowed (set deny_selinux_label_override: false to permit)
+selinux-label-override	selinux-deny-override	libpod	libpod container create denied: selinux label override "type:spc_t" is not allowed (set deny_selinux_label_override: false to permit)
 selinux-label-override	strict	compat	container create denied: selinux label override "type:spc_t" is not allowed (set deny_selinux_label_override: false to permit)
+selinux-label-override	strict	libpod	libpod container create denied: selinux label override "type:spc_t" is not allowed (set deny_selinux_label_override: false to permit)
 storage-opts	default	libpod	libpod container create denied: storage_opts is not allowed (set allow_storage_opts: true)
 storage-opts	storage-opts-deny	compat	container create denied: StorageOpt is not allowed (set allow_storage_opts: true)
 storage-opts	storage-opts-deny	libpod	libpod container create denied: storage_opts is not allowed (set allow_storage_opts: true)

@@ -98,9 +98,8 @@ type parityPolicy struct {
 	AllowedLogEndpointOptions []string
 	AllowLogPath              bool
 
-	AllowAllCapabilities bool
-	AllowedCapabilities  []string
-	// RequireDropAllCapabilities and RequireNoNewPrivileges are compat only.
+	AllowAllCapabilities       bool
+	AllowedCapabilities        []string
 	RequireDropAllCapabilities bool
 	RequireNoNewPrivileges     bool
 
@@ -110,8 +109,7 @@ type parityPolicy struct {
 	DenyUnconfinedAppArmor    bool
 	DenySelinuxDisable        bool
 	DenyUnconfinedSystemPaths bool
-	// DenySelinuxLabelOverride is compat only.
-	DenySelinuxLabelOverride bool
+	DenySelinuxLabelOverride  bool
 
 	RequireNonRootUser     bool
 	RequireNumericUser     bool
@@ -122,7 +120,6 @@ type parityPolicy struct {
 	RequireCPULimitHard    bool
 	RequirePidsLimit       bool
 
-	// RequiredLabels is compat only.
 	RequiredLabels []string
 
 	// AllowEndpointConfig, AllowStaticAddressing, AllowMACPinning and
@@ -289,15 +286,19 @@ func (p parityPolicy) libpodOptions() LibpodContainerCreateOptions {
 			DenyAliases:           p.DenyAliases,
 		},
 
-		AllowedCapabilities:  p.AllowedCapabilities,
-		AllowAllCapabilities: p.AllowAllCapabilities,
+		AllowedCapabilities:        p.AllowedCapabilities,
+		AllowAllCapabilities:       p.AllowAllCapabilities,
+		RequireDropAllCapabilities: p.RequireDropAllCapabilities,
+		RequireNoNewPrivileges:     p.RequireNoNewPrivileges,
 
 		AllowedSeccompProfiles:    p.AllowedSeccompProfiles,
 		DenyUnconfinedSeccomp:     p.DenyUnconfinedSeccomp,
 		AllowedAppArmorProfiles:   p.AllowedAppArmorProfiles,
 		DenyUnconfinedAppArmor:    p.DenyUnconfinedAppArmor,
 		DenySelinuxDisable:        p.DenySelinuxDisable,
+		DenySelinuxLabelOverride:  p.DenySelinuxLabelOverride,
 		DenyUnconfinedSystemPaths: p.DenyUnconfinedSystemPaths,
+		RequiredLabels:            p.RequiredLabels,
 
 		RequireNonRootUser:     p.RequireNonRootUser,
 		RequireNumericUser:     p.RequireNumericUser,
@@ -494,6 +495,7 @@ var reasonDimensions = []struct{ contains, dim string }{
 	{"writable-cgroups", "system-paths"},
 	{"capability", "capabilities-add"},
 	{"CapDrop", "capabilities-drop"},
+	{"cap_drop", "capabilities-drop"},
 	{"no-new-privileges", "no-new-privileges"},
 	{"numeric", "user"},
 	{"non-root user", "user"},

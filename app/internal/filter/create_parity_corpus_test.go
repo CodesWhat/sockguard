@@ -43,6 +43,7 @@ const parityLibpodBase = `{
   "systemd": "false",
   "read_only_filesystem": true,
   "cap_drop": ["ALL"],
+  "no_new_privileges": true,
   "resource_limits": {
     "memory": {"limit": 268435456, "swap": 0},
     "cpu": {"quota": 50000, "period": 100000},
@@ -53,7 +54,7 @@ const parityLibpodBase = `{
 func boolPtr(v bool) *bool { return &v }
 
 // parityStrictPolicy turns on every gate that has a twin on both sides, plus
-// the compat-only requirement flags. The bases comply with all of it.
+// the requirement flags. The bases comply with all of it.
 func parityStrictPolicy() parityPolicy {
 	return parityPolicy{
 		RequireNonRootUser:        true,
@@ -74,12 +75,13 @@ func parityStrictPolicy() parityPolicy {
 		AllowStorageOpts:          boolPtr(false),
 		AllowedLogDrivers:         []string{"json-file"},
 
-		// compat only
 		RequireNoNewPrivileges:     true,
 		RequireDropAllCapabilities: true,
 		DenySelinuxLabelOverride:   true,
-		DenyNamespacePathMode:      true,
 		RequiredLabels:             []string{"owner"},
+
+		// compat only
+		DenyNamespacePathMode: true,
 	}
 }
 
@@ -367,10 +369,6 @@ var parityCorpus = []parityPair{
 
 // Each reason below is shared by every row that cites it.
 const (
-	driftNoNewPrivileges  = `require_no_new_privileges has no libpod spelling. no_new_privileges appears only in the libpod known-field list and is never read (design 13b).`
-	driftCapDrop          = `require_drop_all_capabilities has no libpod twin. cap_drop is decoded into libpodContainerCreateRequest and never read, and the libpod config section has no such key (design 13b).`
-	driftRequiredLabels   = `required_labels has no libpod twin. labels is decoded into libpodContainerCreateRequest and never read, and the libpod config section has no such key (design 13b).`
-	driftSelinuxOverride  = `deny_selinux_label_override is compat only. The libpod inspector reads selinux_opts for disable and nothing else (acknowledged in denySelinuxReason, design 13c).`
 	driftAppArmorSynonyms = `With no profile set, compat accepts docker-default and runtime/default in allowed_apparmor_profiles as the unset default. Libpod maps an empty apparmor_profile only to default, so an allowlist of docker-default or runtime/default denies a plain libpod create (design 13d).`
 	driftHostUTS          = `Compat always denies host UTS mode and UTS ns:<path>, since it has no host-UTS opt-in. Libpod has allow_host_uts, which opens both nsmode host and nsmode path for utsns.`
 	driftCgroupV1         = `allow_host_cgroupns_on_cgroup_v1 and the startup cgroup version probe exist only on compat, where host is the default cgroup namespace on a cgroup v1 daemon. Libpod has no such opt-in, so the same replayed value is denied there.`
@@ -388,38 +386,28 @@ const (
 // disagreement that has no row, on a row that no longer disagrees, and on a
 // row with no reason. A row leaves when the drift is fixed (design slice 13).
 var knownDrift = map[driftKey]string{
-	{"apparmor-unset", "apparmor-docker-default"}:       driftAppArmorSynonyms,
-	{"apparmor-unset", "apparmor-runtime-default"}:      driftAppArmorSynonyms,
-	{"cap-drop-missing", "require-drop-all"}:            driftCapDrop,
-	{"cap-drop-missing", "strict"}:                      driftCapDrop,
-	{"device-cdi-name", "allow-all-devices"}:            driftCDI,
-	{"device-cdi-name", "allow-device-request"}:         driftCDI,
-	{"device-cdi-name", "default"}:                      driftCDI,
-	{"device-cdi-name", "strict"}:                       driftCDI,
-	{"device-gpu-request", "compat-gpu-allowlist"}:      driftGPUAllowlists,
-	{"device-gpu-request", "libpod-gpu-allowlist"}:      driftGPUAllowlists,
-	{"labels-empty-value", "required-labels"}:           driftRequiredLabels,
-	{"labels-empty-value", "strict"}:                    driftRequiredLabels,
-	{"labels-missing", "required-labels"}:               driftRequiredLabels,
-	{"labels-missing", "strict"}:                        driftRequiredLabels,
-	{"networks-internal-listed", "require-internal"}:    driftRequireInternal,
-	{"networks-none-internal", "require-internal"}:      driftRequireInternal,
-	{"nnp-missing", "require-nnp"}:                      driftNoNewPrivileges,
-	{"nnp-missing", "strict"}:                           driftNoNewPrivileges,
-	{"ns-host-cgroup", "cgroup-v1-optin"}:               driftCgroupV1,
-	{"ns-host-uts", "allow-host-uts"}:                   driftHostUTS,
-	{"ns-path-net", "deny-ns-path-mode"}:                driftNsPathMode,
-	{"ns-path-uts", "allow-host-uts"}:                   driftHostUTS,
-	{"ns-unknown-mode-ipc", "default"}:                  driftUnknownNSMode,
-	{"ns-unknown-mode-ipc", "strict"}:                   driftUnknownNSMode,
-	{"ns-unknown-mode-pid", "default"}:                  driftUnknownNSMode,
-	{"ns-unknown-mode-pid", "strict"}:                   driftUnknownNSMode,
-	{"order-device-then-log-driver", "strict"}:          driftCheckOrder,
-	{"order-runtime-then-device", "default"}:            driftCheckOrder,
-	{"order-runtime-then-device", "strict"}:             driftCheckOrder,
-	{"order-sysctl-then-bind", "default"}:               driftCheckOrder,
-	{"order-sysctl-then-bind", "strict"}:                driftCheckOrder,
-	{"selinux-label-override", "selinux-deny-override"}: driftSelinuxOverride,
-	{"selinux-label-override", "strict"}:                driftSelinuxOverride,
-	{"storage-opts", "default"}:                         driftStorageOpts,
+	{"apparmor-unset", "apparmor-docker-default"}:    driftAppArmorSynonyms,
+	{"apparmor-unset", "apparmor-runtime-default"}:   driftAppArmorSynonyms,
+	{"device-cdi-name", "allow-all-devices"}:         driftCDI,
+	{"device-cdi-name", "allow-device-request"}:      driftCDI,
+	{"device-cdi-name", "default"}:                   driftCDI,
+	{"device-cdi-name", "strict"}:                    driftCDI,
+	{"device-gpu-request", "compat-gpu-allowlist"}:   driftGPUAllowlists,
+	{"device-gpu-request", "libpod-gpu-allowlist"}:   driftGPUAllowlists,
+	{"networks-internal-listed", "require-internal"}: driftRequireInternal,
+	{"networks-none-internal", "require-internal"}:   driftRequireInternal,
+	{"ns-host-cgroup", "cgroup-v1-optin"}:            driftCgroupV1,
+	{"ns-host-uts", "allow-host-uts"}:                driftHostUTS,
+	{"ns-path-net", "deny-ns-path-mode"}:             driftNsPathMode,
+	{"ns-path-uts", "allow-host-uts"}:                driftHostUTS,
+	{"ns-unknown-mode-ipc", "default"}:               driftUnknownNSMode,
+	{"ns-unknown-mode-ipc", "strict"}:                driftUnknownNSMode,
+	{"ns-unknown-mode-pid", "default"}:               driftUnknownNSMode,
+	{"ns-unknown-mode-pid", "strict"}:                driftUnknownNSMode,
+	{"order-device-then-log-driver", "strict"}:       driftCheckOrder,
+	{"order-runtime-then-device", "default"}:         driftCheckOrder,
+	{"order-runtime-then-device", "strict"}:          driftCheckOrder,
+	{"order-sysctl-then-bind", "default"}:            driftCheckOrder,
+	{"order-sysctl-then-bind", "strict"}:             driftCheckOrder,
+	{"storage-opts", "default"}:                      driftStorageOpts,
 }
