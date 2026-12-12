@@ -120,6 +120,11 @@ func TestBuildPolicyReportsClientGoneAsClosedRequest(t *testing.T) {
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/build", bytes.NewReader(payload))
 
 	_, err := newBuildPolicy(BuildOptions{}).inspect(nil, req, "/build")
+	t.Cleanup(func() {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+	})
 	if err == nil {
 		t.Fatal("inspect() error = nil, want a client-closed rejection")
 	}
