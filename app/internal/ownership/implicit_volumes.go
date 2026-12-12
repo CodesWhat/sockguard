@@ -146,6 +146,17 @@ func (c *implicitVolumeCandidates) refusalFor(name string) string {
 // bind mount of a host path that allowed_bind_mounts never saw. The same goes
 // for HostConfig.VolumeDriver. See the refusal text for the way out.
 func collectCompatImplicitVolumes(decoded map[string]any) *implicitVolumeCandidates {
+	c := collectCompatImplicitVolumeCandidates(decoded)
+	if len(c.names) == 0 {
+		return nil
+	}
+	return c
+}
+
+// collectCompatImplicitVolumeCandidates is collectCompatImplicitVolumes
+// without the empty-result nil, so a caller adding more sources keeps the
+// VolumeDriver refusal this pass recorded.
+func collectCompatImplicitVolumeCandidates(decoded map[string]any) *implicitVolumeCandidates {
 	c := &implicitVolumeCandidates{}
 	for _, hostConfig := range filter.FoldedObjects(decoded, "HostConfig") {
 		for _, driver := range filter.FoldedStrings(hostConfig, "VolumeDriver") {
@@ -185,9 +196,6 @@ func collectCompatImplicitVolumes(decoded map[string]any) *implicitVolumeCandida
 				}
 			}
 		}
-	}
-	if len(c.names) == 0 {
-		return nil
 	}
 	return c
 }

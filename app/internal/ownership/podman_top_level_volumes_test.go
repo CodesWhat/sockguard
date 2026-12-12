@@ -101,3 +101,64 @@ func TestMiddlewareChecksPodmanTopLevelVolumeKeys(t *testing.T) {
 		})
 	}
 }
+
+// A top-level Volumes key takes the same mode syntax as a Binds entry, so
+// nocreate keeps the proxy from creating it, and a non-local VolumeDriver is
+// still refused when the body has no Binds or Mounts.
+func TestPodmanTopLevelVolumeKeysKeepModeAndDriverRefusal(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name         string
+		body         string
+		wantNames    []string
+		wantNoCreate []string
+		wantDriver   bool
+	}{
+		{"nocreate mode", `{"Volumes":{"cache:/cache:nocreate":{}}}`, []string{"cache"}, []string{"cache"}, false},
+		{"nocreate among modes", `{"Volumes":{"cache:/cache:ro,nocreate":{}}}`, []string{"cache"}, []string{"cache"}, false},
+		{"other modes are plannable", `{"Volumes":{"cache:/cache:ro":{}}}`, []string{"cache"}, nil, false},
+		{"nocreate on any key for a name wins", `{"Volumes":{"cache:/a":{},"cache:/b:nocreate":{}}}`, []string{"cache"}, []string{"cache"}, false},
+		{"driver refusal survives with only top-level volumes", `{"HostConfig":{"VolumeDriver":"nfs-vol"},"Volumes":{"cache:/dst":{}}}`, []string{"cache"}, nil, true},
+		{"local driver is no refusal", `{"HostConfig":{"VolumeDriver":"local"},"Volumes":{"cache:/dst":{}}}`, []string{"cache"}, nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequest(http.MethodPost, "/containers/create", strings.NewReader(tt.body))
+			refs, err := mutateContainerCreateOwnershipBodyWith(req, DefaultLabelKey, "job-123", upstreamflavor.Podman, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := refs.implicitVolumes
+			if c == nil {
+				t.Fatal("no implicit candidates")
+			}
+			if !reflect.DeepEqual(c.names, tt.wantNames) {
+				t.Fatalf("names = %v, want %v", c.names, tt.wantNames)
+			}
+			var noCreate []string
+			for name := range c.noCreate {
+				noCreate = append(noCreate, name)
+			}
+			if !reflect.DeepEqual(noCreate, tt.wantNoCreate) {
+				t.Fatalf("noCreate = %v, want %v", noCreate, tt.wantNoCreate)
+			}
+			if c.volumeDriverRefusal != tt.wantDriver {
+				t.Fatalf("volumeDriverRefusal = %v, want %v", c.volumeDriverRefusal, tt.wantDriver)
+			}
+		})
+	}
+}
+
+// Dedup uses a set, so many keys naming one source stay linear.
+func TestPodmanTopLevelVolumeSourcesDedup(t *testing.T) {
+	t.Parallel()
+	volumes := map[string]any{}
+	for i := range 20000 {
+		volumes[fmt.Sprintf("same:/d%d", i)] = map[string]any{}
+	}
+	got := podmanTopLevelVolumeSources(map[string]any{"Volumes": volumes})
+	if len(got) != 1 || got[0].name != "same" {
+		t.Fatalf("sources = %v, want one named same", got)
+	}
+}

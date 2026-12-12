@@ -1248,14 +1248,16 @@ func mutateContainerCreateOwnershipBodyWith(r *http.Request, labelKey, owner str
 		}
 		refs.namespaceContainers = containerCreateNamespaceRefs(decoded)
 		if implicit {
-			refs.implicitVolumes = collectCompatImplicitVolumes(decoded)
+			cands := collectCompatImplicitVolumeCandidates(decoded)
 			if flavor == upstreamflavor.Podman {
-				for _, name := range podmanTopLevelVolumeSources(decoded) {
-					if refs.implicitVolumes == nil {
-						refs.implicitVolumes = &implicitVolumeCandidates{}
+				for _, src := range podmanTopLevelVolumeSources(decoded) {
+					if cands.add(src.name, nil, "") && src.noCreate {
+						cands.markNoCreate(src.name)
 					}
-					refs.implicitVolumes.add(name, nil, "")
 				}
+			}
+			if len(cands.names) > 0 {
+				refs.implicitVolumes = cands
 			}
 		}
 		var overflow bool
@@ -1391,13 +1393,20 @@ func collectContainerCreateEmbeddedReferencesForFlavor(decoded map[string]any, f
 	}
 
 	if flavor == upstreamflavor.Podman {
-		for _, name := range podmanTopLevelVolumeSources(decoded) {
-			refs.add(dockerresource.KindVolume, name, "container Volumes")
+		for _, src := range podmanTopLevelVolumeSources(decoded) {
+			refs.add(dockerresource.KindVolume, src.name, "container Volumes")
 		}
 	}
 
 	appendContainerNetworkEndpointReferences(refs, decoded)
 	return refs.list, refs.overflow, hasImageMount
+}
+
+// podmanVolumeSource is a named volume source from a top-level Volumes key and
+// whether its mode carries nocreate.
+type podmanVolumeSource struct {
+	name     string
+	noCreate bool
 }
 
 // podmanTopLevelVolumeSources returns the named volumes a Podman compat
@@ -1409,8 +1418,9 @@ func collectContainerCreateEmbeddedReferencesForFlavor(decoded map[string]any, f
 // "name:/dst" mounts the named volume "name" without it appearing in Binds or
 // Mounts. A source that starts with "/" or "." is a host path, and a key with
 // no ":" is an anonymous volume, so neither is a named source.
-func podmanTopLevelVolumeSources(decoded map[string]any) []string {
-	var sources []string
+func podmanTopLevelVolumeSources(decoded map[string]any) []podmanVolumeSource {
+	var sources []podmanVolumeSource
+	index := map[string]int{}
 	for k, v := range decoded {
 		if !strings.EqualFold(k, "Volumes") {
 			continue
@@ -1420,13 +1430,17 @@ func podmanTopLevelVolumeSources(decoded map[string]any) []string {
 			continue
 		}
 		for _, key := range slices.Sorted(maps.Keys(volumes)) {
-			source, _, ok := strings.Cut(key, ":")
+			source, rest, ok := strings.Cut(key, ":")
 			if !ok || source == "" || strings.HasPrefix(source, "/") || strings.HasPrefix(source, ".") {
 				continue
 			}
-			if !slices.Contains(sources, source) {
-				sources = append(sources, source)
+			noCreate := bindModeNoCreate(rest)
+			if i, dup := index[source]; dup {
+				sources[i].noCreate = sources[i].noCreate || noCreate
+				continue
 			}
+			index[source] = len(sources)
+			sources = append(sources, podmanVolumeSource{name: source, noCreate: noCreate})
 		}
 	}
 	return sources
