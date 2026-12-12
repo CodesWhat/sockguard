@@ -192,6 +192,15 @@ jobs:
           - { name: FuzzWebhookPayload,                     pkg: ./internal/approvals/ }
           - { name: FuzzReadWebhookSecret,                  pkg: ./internal/approvals/ }
           - { name: FuzzAdminApprovalsRequest,              pkg: ./internal/admin/ }
+          - { name: FuzzRouteCategory,                             pkg: ./internal/metrics/ }
+          - { name: FuzzLabelValueRoundTrip,                       pkg: ./internal/metrics/ }
+          - { name: FuzzCompileEndpointCosts,                      pkg: ./internal/ratelimit/ }
+          - { name: FuzzParsePriority,                             pkg: ./internal/ratelimit/ }
+          - { name: FuzzWatchdogInterval,                          pkg: ./internal/sdnotify/ }
+          - { name: FuzzNormalizeServerNames,                      pkg: ./internal/tlsbootstrap/ }
+          - { name: FuzzNormalizeClients,                          pkg: ./internal/tlsbootstrap/ }
+          - { name: FuzzReadFile,                                  pkg: ./internal/boundedio/ }
+          - { name: FuzzServeWire,                                 pkg: ./internal/h2conn/ }
 
     steps:
       # audit, not block. `block` on this job is what kills 3 to 5 legs a

@@ -1,0 +1,4 @@
+go test fuzz v1
+string("9227000000000000")
+string("")
+int(1)

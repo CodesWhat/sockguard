@@ -845,8 +845,12 @@ func formatBucket(bucket float64) string {
 	return strconv.FormatFloat(bucket, 'g', -1, 64)
 }
 
+// labelValue quotes value as a Prometheus label value. The text format is
+// UTF-8, and profile names, listener names and credential IDs come from
+// operator config, so invalid bytes are replaced with U+FFFD rather than
+// emitted into a scrape a parser would reject.
 func labelValue(value string) string {
-	return `"` + prometheusLabelEscaper.Replace(value) + `"`
+	return `"` + prometheusLabelEscaper.Replace(strings.ToValidUTF8(value, "\uFFFD")) + `"`
 }
 
 func decisionLabel(meta *logging.RequestMeta, status int) string {

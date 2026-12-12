@@ -7,6 +7,7 @@ package sdnotify
 import (
 	"context"
 	"fmt"
+	"math"
 	"net"
 	"strconv"
 	"time"
@@ -83,7 +84,15 @@ func WatchdogInterval(getenv func(string) string, pid int) (time.Duration, bool)
 			return 0, false
 		}
 	}
-	return time.Duration(usec) * time.Microsecond / 2, true
+	// The interval is usec/2 microseconds, which is usec*500 nanoseconds.
+	// Doing that multiply in int64 wraps negative for a period near the
+	// limit, and a non-positive interval makes KeepAlive stop pinging, so a
+	// period too long for a time.Duration saturates at the longest one.
+	const nsPerHalfUsec = int64(time.Microsecond / 2)
+	if usec > math.MaxInt64/nsPerHalfUsec {
+		return time.Duration(math.MaxInt64), true
+	}
+	return time.Duration(usec * nsPerHalfUsec), true
 }
 
 // KeepAlive pings systemd's watchdog every interval until ctx is canceled, but

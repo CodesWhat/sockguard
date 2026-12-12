@@ -24,6 +24,7 @@ func FuzzParseEndpointAddress(f *testing.F) {
 		"ftp://host:1",
 		"  tcp://host:1  ",
 		"tcp://[fe80::1%25en0]:2375",
+		"tcp://daemon:2375/a b%3A%2F%2Fc",
 	} {
 		f.Add(seed)
 	}
@@ -81,6 +82,7 @@ func FuzzParseDockerHost(f *testing.F) {
 		"tcp://user@host:1",
 		"tcp://host:abc",
 		"tcp://host:99999",
+		"tcp://daemon:2375/a b%3A%2F%2Fc",
 	} {
 		f.Add(seed)
 	}

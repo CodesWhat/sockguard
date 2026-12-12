@@ -46,7 +46,7 @@ CodesWhat develops and maintains Sockguard at [getsockguard.com](https://www.get
 This is a separate project from [Buildkite's Sockguard](https://github.com/buildkite/sockguard), which was archived in 2021.
 
 > [!NOTE]
-> **v3.5.3 is the latest stable release.** It is a fix release: `DOCKER_HOST` and endpoint addresses now normalize to a form that parses back to itself, which fixes zoned IPv6 hosts, and Podman `follow` and `stream` timeout parsing no longer cuts a log stream at the request deadline. Review the [migration guide](https://getsockguard.com/docs/migration) before upgrading and see [CHANGELOG.md](CHANGELOG.md) for the release notes.
+> **v3.5.4 is the latest stable release.** It is a fix and performance release: a very large `WATCHDOG_USEC` no longer wraps the systemd watchdog interval negative, metrics label values with invalid UTF-8 no longer break a scrape, and the reverse proxy reuses its response copy buffers. Review the [migration guide](https://getsockguard.com/docs/migration) before upgrading and see [CHANGELOG.md](CHANGELOG.md) for the release notes.
 
 <h2 align="center">Contents</h2>
 
@@ -279,7 +279,7 @@ Most existing socket proxies stop at method/path or regex filtering. Tecnativa g
 | **Upstream Request Timeout** | `upstream.request_timeout` (default `60s`) bounds each request so a hung daemon returns an error, not a hang. Streaming endpoints are exempt. [Docs](https://getsockguard.com/docs/configuration) |
 | **Prometheus Metrics** | Opt-in `/metrics` endpoint with request, deny, latency, throttle, reload and watchdog series. [Docs](https://getsockguard.com/docs/observability) |
 | **Trace/Log Correlation** | Logs the trace ID, parent ID and sampled flag from W3C `traceparent`, with optional OTLP/HTTP span export. [Docs](https://getsockguard.com/docs/observability) |
-| **Battle-Tested** | 96%+ statement coverage, race-detector clean, monthly mutation testing and 135 fuzz targets. [Docs](https://getsockguard.com/docs/security#test-evidence) |
+| **Battle-Tested** | 96%+ statement coverage, race-detector clean, monthly mutation testing and 144 fuzz targets. [Docs](https://getsockguard.com/docs/security#test-evidence) |
 
 <hr>
 
@@ -443,7 +443,7 @@ The container image is the supported install path; see the [getting-started guid
 Kubernetes users get a Helm chart as a signed OCI artifact for stable releases from the current line, starting with v3.0.0:
 
 ```bash
-helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.3
+helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.4
 ```
 
 See [Helm in the getting-started guide](https://getsockguard.com/docs/getting-started#helm) and [chart verification](https://getsockguard.com/docs/verification#verifying-the-helm-chart).
@@ -601,6 +601,7 @@ Added in 2.2.11: native Podman container and pod creates refuse caller-selected 
 | **v3.5.1** ✅ | Config schema and internal-network gate | A published JSON Schema for the YAML config file, `allowed_unknown_fields` for the create `unknown_fields` walk, and opt-in `require_internal_networks` on container create, network connect and builds. Builds with Go 1.27.5 and golang.org/x/net 0.64.0. |
 | **v3.5.2** ✅ | Security hardening | Closes gaps found in a whole-app review: old API versions on service create and update, Swarm rollback under image trust, shared network namespaces, IPv6 link-local callers, config loss during hot reload, `ADD` URLs in builds, classic build `networkmode`, lowercase HTTP methods and container attach on hidden containers. Adds a `probes.mode` Helm value. |
 | **v3.5.3** ✅ | Address normalization and Podman stream timeouts | `DOCKER_HOST` and upstream endpoint addresses normalize to a form that parses back to itself, which fixes zoned IPv6 hosts, and Podman `follow` and `stream` timeout parsing no longer cuts a log stream at the request deadline. |
+| **v3.5.4** ✅ | Watchdog, metrics and buffer pooling | A very large `WATCHDOG_USEC` no longer wraps the systemd watchdog interval negative, metrics label values with invalid UTF-8 are emitted with U+FFFD, and the reverse proxy reuses its response copy buffers through a pool. |
 | **v3.1** | Security Hardening | Mutation-test hardening covers admission, ownership, bounded parsing and runtime limits, including OCI archives, drive-letter mounts, denial formatting and engine-specific CPU and profile policies. The [November 6 whole-suite run](https://github.com/CodesWhat/sockguard/actions/runs/42288257125) measured 97.9821% test efficacy across all 43 packages at the source tree merged as `7dbc523f`, exceeding the unchanged 97.8% target; timeouts are counted separately. |
 | **v2.4.0** ✅ | BuildKit Compatibility | Local Dockerfile builds with Buildx v0.33.0 and v0.38.0 are verified against Docker 29.5.2. The built-in compiler is mediated under the existing policy and owner checks; arbitrary daemon frontend images, attestations and filesystem-loaded nested builds remain denied. See the [docs roadmap](https://getsockguard.com/docs/roadmap#shipped-in-v240) |
 | **v2.4.1** ✅ | Exec Target Protection & CA Refresh | Protected container labels block Docker and Podman exec create/start, including in the proxy itself. Exec-create pins the inspected ID; the CA bundle is refreshed and published-image Grype no longer sets up a builder. |
