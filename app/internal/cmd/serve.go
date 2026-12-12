@@ -1528,6 +1528,7 @@ func withFilterExecSessions(cfg *config.Config, res *upstream.Resolver, logger *
 func withFilterRuntime(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, rules []*filter.CompiledRule, clientProfiles map[string]filter.Policy, flavor upstreamflavor.Flavor, upstreamCgroupV1 func() bool, probedDocker bool, execSessions *filter.ExecSessionRegistry, approvalOpts *filter.ApprovalOptions) func(http.Handler) http.Handler {
 	warnIfBodyBlindWritesEnabled(cfg, logger)
 	warnIfReadExfiltrationEnabled(cfg, rules, clientProfiles, logger)
+	warnIfLibpodHealthcheckReachable(cfg, rules, clientProfiles, logger)
 	opts := serveFilterOptions(cfg, res, clientProfiles)
 	opts.ExecSessions = execSessions
 	opts.Approvals = approvalOpts
