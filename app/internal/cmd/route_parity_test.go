@@ -95,10 +95,12 @@ func writesBody(e route.Entry) bool {
 	}
 }
 
-// TestRouteParity holds the three endpoint lists in rules.go to the route
-// table in both directions. Each list entry has to resolve to a row whose
-// Effect and identifier shape agree with the list it sits on, and each row
-// whose Effect puts it on a list has to be there. A disagreement is keyed by
+// TestRouteParity holds the three endpoint lists to the route table. They are
+// derived from it (route_endpoints.go), so what this pins is the derivation:
+// the rows it leaves out on purpose and the routes it adds that the table
+// lacks. Each list entry has to resolve to a row whose Effect and identifier
+// shape agree with the list it sits on, and each row whose Effect puts it on a
+// list has to be there. A disagreement is keyed by
 // the list entry's own spelling when the entry has no row, and by the row
 // otherwise.
 func TestRouteParity(t *testing.T) {
@@ -217,10 +219,7 @@ var knownDrift = routetest.Merge(
 		"POST /debug/pprof/symbol | exfil-listed": pprofLiteral + " (the POST form is also in reviewedWriteRoutes, which only says it is reviewed)",
 	},
 	routetest.Drift{
-		"POST /containers/{name:.*}/update | write-shape": greedyListedAsSegment,
-		"PUT /containers/{name:.*}/archive | write-shape": greedyListedAsSegment,
-		"POST /exec/{name:.*}/start | write-shape":        greedyListedAsSegment,
-		"POST /plugins/{name:.*}/upgrade | write-shape":   greedyListedAsSegment,
+		"POST /exec/{name:.*}/start | write-shape": greedyListedAsSegment,
 	},
 	routetest.Drift{
 		"POST /moby.buildkit.v1.Control/DiskUsage | tunnel-listed":          tunnelRepresentative,
@@ -244,8 +243,9 @@ var knownDrift = routetest.Merge(
 )
 
 const (
-	checkpoints           = "the experimental checkpoint routes are on the list but not in the catalog or the table, which are built from the stable API; moby registers them only with --experimental"
-	pprofLiteral          = "the list probes /debug/pprof/{name} with one name, so a rule that admits only this literal route is never matched against it; the validator does not see the route as reachable"
-	greedyListedAsSegment = "moby registers this as {name:.*}, but the list spells one segment, so a rule constrained below one literal segment is not probed as reaching it (the other container entries carry the path shape)"
-	tunnelRepresentative  = "the list probes only Control/Solve for the native gRPC service, since the h2c-less listener cannot carry one today; the other Control methods are held by the buildkitproxy registry"
+	checkpoints          = "the experimental checkpoint routes are on the list but not in the catalog or the table, which are built from the stable API; moby registers them only with --experimental"
+	pprofLiteral         = "the list probes /debug/pprof/{name} with one name, so a rule that admits only this literal route is never matched against it; the validator does not see the route as reachable"
+	tunnelRepresentative = "the list probes only Control/Solve for the native gRPC service, since the h2c-less listener cannot carry one today; the other Control methods are held by the buildkitproxy registry"
 )
+
+var greedyListedAsSegment = legacySegmentShape["POST /exec/{name:.*}/start"]

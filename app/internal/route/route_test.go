@@ -1,10 +1,8 @@
 package route
 
 import (
-	"encoding/json"
 	"go/parser"
 	"go/token"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -12,30 +10,18 @@ import (
 	"testing"
 )
 
-// catalogPath is where the route catalog lives until slice 4 moves it here.
-const catalogPath = "../cmd/known_api_routes.json"
-
 type routeKey struct{ method, pattern string }
 
 func (k routeKey) String() string { return k.method + " " + k.pattern }
 
-func loadCatalog(t *testing.T) []routeKey {
+func loadCatalogKeys(t *testing.T) []routeKey {
 	t.Helper()
-	raw, err := os.ReadFile(catalogPath)
+	routes, err := Catalog()
 	if err != nil {
-		t.Fatalf("read catalog: %v", err)
+		t.Fatalf("load catalog: %v", err)
 	}
-	var doc struct {
-		Routes []struct {
-			Method string `json:"method"`
-			Path   string `json:"path"`
-		} `json:"routes"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("parse catalog: %v", err)
-	}
-	rows := make([]routeKey, 0, len(doc.Routes))
-	for _, r := range doc.Routes {
+	rows := make([]routeKey, 0, len(routes))
+	for _, r := range routes {
 		rows = append(rows, routeKey{r.Method, r.Path})
 	}
 	return rows
@@ -45,7 +31,7 @@ func loadCatalog(t *testing.T) []routeKey {
 // route without a table row: the table's (method, pattern) set must equal the
 // catalog's set once the alias list is applied.
 func TestTableMatchesCatalog(t *testing.T) {
-	catalog := loadCatalog(t)
+	catalog := loadCatalogKeys(t)
 	catalogSet := make(map[routeKey]struct{}, len(catalog))
 	for _, k := range catalog {
 		if _, dup := catalogSet[k]; dup {
@@ -680,4 +666,22 @@ func BenchmarkLookup(b *testing.B) {
 		}
 	}
 	sink = n
+}
+
+// TestBodySensitiveRowsAreWrites keeps the flag on rows that write: a read
+// method or a read-only effect cannot be a body-sensitive write.
+func TestBodySensitiveRowsAreWrites(t *testing.T) {
+	n := 0
+	for _, e := range table {
+		if !e.BodySensitive {
+			continue
+		}
+		n++
+		if e.Method == "GET" || e.Method == "HEAD" || e.Effect == EffectRead {
+			t.Errorf("%s %s is flagged BodySensitive but is not a write", e.Method, e.Pattern)
+		}
+	}
+	if n == 0 {
+		t.Error("no row is flagged BodySensitive")
+	}
 }

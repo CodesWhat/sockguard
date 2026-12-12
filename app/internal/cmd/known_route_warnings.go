@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	_ "embed"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -11,10 +9,8 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
 	"github.com/codeswhat/sockguard/v3/app/internal/proxy"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
-
-//go:embed known_api_routes.json
-var knownAPIRoutesJSON []byte
 
 type knownAPIRoute struct {
 	Method        string `json:"method"`
@@ -26,14 +22,14 @@ type knownAPIRoute struct {
 var knownRouteParameter = regexp.MustCompile(`\{[^{}]+\}`)
 
 var loadKnownAPIRoutes = sync.OnceValues(func() ([]knownAPIRoute, error) {
-	var catalog struct {
-		Routes []knownAPIRoute `json:"routes"`
-	}
-	if err := json.Unmarshal(knownAPIRoutesJSON, &catalog); err != nil {
+	catalog, err := route.Catalog()
+	if err != nil {
 		return nil, err
 	}
-	for i := range catalog.Routes {
-		route := &catalog.Routes[i]
+	routes := make([]knownAPIRoute, len(catalog))
+	for i, entry := range catalog {
+		routes[i] = knownAPIRoute{Method: entry.Method, Path: entry.Path}
+		route := &routes[i]
 		var expression strings.Builder
 		position := 0
 		for _, bounds := range knownRouteParameter.FindAllStringIndex(route.Path, -1) {
@@ -60,7 +56,7 @@ var loadKnownAPIRoutes = sync.OnceValues(func() ([]knownAPIRoute, error) {
 			route.alwaysStreams = proxy.IsAlwaysStreamingPath(route.Method, sample)
 		}
 	}
-	return catalog.Routes, nil
+	return routes, nil
 })
 
 func classifyKnownAPIRoutes(rule config.RuleConfig, routes []knownAPIRoute) (known, onlyUnholdable bool) {

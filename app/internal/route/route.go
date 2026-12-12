@@ -179,6 +179,13 @@ type Entry struct {
 	// table. It only matters between templates that can match the same path:
 	// the lower Order wins, like gorilla/mux's first-registered-wins.
 	Order int16
+	// BodySensitive marks a write whose request body or query decides what it
+	// does and that sockguard cannot bound without a body inspector: a create
+	// that carries a spec, an exec, an archive upload, a build or an image
+	// load. A config that allows one needs the matching request_body block or
+	// insecure_allow_body_blind_writes. It is not set on lifecycle verbs,
+	// removals or prunes, whose effect is the path and the owner check.
+	BodySensitive bool
 	// Escaped marks routes whose upstream router matches the escaped path
 	// (Podman's UseEncodedPath), so the decoded and escaped views can disagree
 	// about which route a request is. Today: image SCP, push, tag and untag.
