@@ -100,7 +100,7 @@ func TestEvaluateWorkloadDims(t *testing.T) {
 		it.Shape = createShapeCompat
 		set(it)
 		policy := fromCompatPolicy(&p)
-		reason, _ := evaluate(it, &policy, append(append(append([]createDim{}, launchImageDims...), sysctlsDims...), userRootfsDims...))
+		reason, _ := evaluate(it, &policy, append(append(append([]createDim{}, launchImageDims...), sysctlsDims...), dimUser, dimReadonlyRoot))
 		return reason
 	}
 	libpod := func(p libpodContainerCreatePolicy, set func(it *createIntent)) string {
@@ -109,7 +109,7 @@ func TestEvaluateWorkloadDims(t *testing.T) {
 		it.Shape = createShapeLibpod
 		set(it)
 		policy := fromLibpodPolicy(&p)
-		reason, _ := evaluate(it, &policy, append(append(append([]createDim{}, launchImageDims...), sysctlsDims...), userRootfsDims...))
+		reason, _ := evaluate(it, &policy, append(append(append([]createDim{}, launchImageDims...), sysctlsDims...), dimUser, dimReadonlyRoot))
 		return reason
 	}
 	images := newCreateImageAllowlist([]string{"alpine"})
@@ -151,5 +151,92 @@ func TestEvaluateWorkloadDims(t *testing.T) {
 				t.Fatalf("reason = %q, want %q", tt.got, tt.want)
 			}
 		})
+	}
+}
+
+func TestEvaluateConfinementDims(t *testing.T) {
+	compat := func(p containerCreatePolicy, req containerCreateRequest) string {
+		it := acquireCreateIntent()
+		defer releaseCreateIntent(it)
+		lowerCompatWorkload(&req, it)
+		lowerCompatConfinement(&req, it)
+		policy := fromCompatPolicy(&p)
+		reason, _ := evaluate(it, &policy, compatConfinementDims)
+		return reason
+	}
+	libpod := func(p libpodContainerCreatePolicy, req libpodContainerCreateRequest) string {
+		it := acquireCreateIntent()
+		defer releaseCreateIntent(it)
+		lowerLibpodWorkload(&req, it)
+		lowerLibpodConfinement(&req, it)
+		policy := fromLibpodPolicy(&p)
+		reason, _ := evaluate(it, &policy, libpodConfinementDims)
+		return reason
+	}
+	secOpt := func(opts ...string) containerCreateRequest {
+		return containerCreateRequest{HostConfig: containerCreateHostConfig{SecurityOpt: opts}}
+	}
+	strict := containerCreatePolicy{
+		denyUnconfinedSeccomp:    true,
+		denyUnconfinedAppArmor:   true,
+		denySelinuxDisable:       true,
+		denySelinuxLabelOverride: true,
+	}
+	emptyPaths := &[]string{}
+
+	tests := []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"compat first SecurityOpt entry wins, label before seccomp", compat(strict, secOpt("label=type:spc_t", "seccomp=unconfined")), `container create denied: selinux label override "type:spc_t" is not allowed (set deny_selinux_label_override: false to permit)`},
+		{"compat first SecurityOpt entry wins, seccomp before label", compat(strict, secOpt("seccomp=unconfined", "label=type:spc_t")), "container create denied: unconfined seccomp profile is not allowed"},
+		{"compat writable-cgroups ahead of a later deny", compat(strict, secOpt("writable-cgroups", "seccomp=unconfined")), "container create denied: writable-cgroups security option is not allowed"},
+		{"compat writable-cgroups=false passes", compat(containerCreatePolicy{}, secOpt("writable-cgroups=false")), ""},
+		{"compat inline seccomp", compat(strict, secOpt(`seccomp={"defaultAction":"SCMP_ACT_ALLOW"}`)), "container create denied: an inline seccomp profile is not allowed while deny_unconfined_seccomp is set"},
+		{"compat seccomp list", compat(containerCreatePolicy{allowedSeccompProfiles: []string{"a"}}, secOpt("seccomp=b")), `container create denied: seccomp profile "b" is not in the allowed list`},
+		{"compat seccomp required", compat(containerCreatePolicy{allowedSeccompProfiles: []string{"a"}}, secOpt()), "container create denied: a seccomp profile is required (set HostConfig.SecurityOpt to include seccomp=<profile>)"},
+		{"compat seccomp default listed", compat(containerCreatePolicy{allowedSeccompProfiles: []string{"default"}}, secOpt()), ""},
+		{"compat apparmor required", compat(containerCreatePolicy{allowedAppArmorProfiles: []string{"a"}}, secOpt()), "container create denied: an apparmor profile is required (set HostConfig.SecurityOpt to include apparmor=<profile>)"},
+		{"compat apparmor docker-default listed", compat(containerCreatePolicy{allowedAppArmorProfiles: []string{"docker-default"}}, secOpt()), ""},
+		{"compat selinux disable allowed through", compat(containerCreatePolicy{denySelinuxLabelOverride: true}, secOpt("label=disable")), ""},
+		{"compat selinux disable denied", compat(strict, secOpt("label:disable")), "container create denied: label=disable (SELinux disable) is not allowed"},
+		{"compat systempaths entry", compat(containerCreatePolicy{denyUnconfinedSystemPaths: true}, secOpt("systempaths=unconfined")), "container create denied: systempaths=unconfined is not allowed"},
+		{"compat masked paths", compat(containerCreatePolicy{denyUnconfinedSystemPaths: true}, containerCreateRequest{HostConfig: containerCreateHostConfig{MaskedPaths: emptyPaths}}), "container create denied: overriding MaskedPaths/ReadonlyPaths (systempaths=unconfined equivalent) is not allowed"},
+		{"compat paths gate off", compat(containerCreatePolicy{}, containerCreateRequest{HostConfig: containerCreateHostConfig{ReadonlyPaths: emptyPaths}}), ""},
+		{"compat cap add", compat(containerCreatePolicy{}, containerCreateRequest{HostConfig: containerCreateHostConfig{CapAdd: []string{"NET_ADMIN"}}}), `container create denied: capability "NET_ADMIN" is not in the allowed list`},
+		{"compat no-new-privileges", compat(containerCreatePolicy{requireNoNewPrivileges: true}, secOpt("no-new-privileges:false")), `container create denied: no-new-privileges is required (set HostConfig.SecurityOpt to include "no-new-privileges:true")`},
+		{"compat cap drop", compat(containerCreatePolicy{requireDropAllCapabilities: true}, containerCreateRequest{HostConfig: containerCreateHostConfig{CapDrop: []string{"NET_RAW"}}}), `container create denied: HostConfig.CapDrop must include "ALL"`},
+		{"libpod inline only skips the path gate", libpod(libpodContainerCreatePolicy{allowedSeccompProfiles: []string{"x"}}, libpodContainerCreateRequest{SeccompProfile: "x"}), ""},
+		{"libpod inline refused", libpod(libpodContainerCreatePolicy{denyUnconfinedSeccomp: true}, libpodContainerCreateRequest{SeccompProfile: "{}"}), "libpod container create denied: an inline seccomp profile (seccomp_profile) is not allowed while deny_unconfined_seccomp is set"},
+		{"libpod inline not listed", libpod(libpodContainerCreatePolicy{allowedSeccompProfiles: []string{"x"}}, libpodContainerCreateRequest{SeccompProfile: "y"}), "libpod container create denied: an inline seccomp profile (seccomp_profile) is not in the allowed list"},
+		{"libpod inline with a path still gates the path", libpod(libpodContainerCreatePolicy{allowedSeccompProfiles: []string{"x"}}, libpodContainerCreateRequest{SeccompProfile: "x", SeccompProfilePath: "p"}), `libpod container create denied: seccomp profile "p" is not in the allowed list`},
+		{"libpod seccomp default sentinel", libpod(libpodContainerCreatePolicy{allowedSeccompProfiles: []string{"a"}}, libpodContainerCreateRequest{}), `libpod container create denied: seccomp profile "default" is not in the allowed list`},
+		{"libpod apparmor default sentinel", libpod(libpodContainerCreatePolicy{allowedAppArmorProfiles: []string{"a"}}, libpodContainerCreateRequest{}), `libpod container create denied: apparmor profile "default" is not in the allowed list`},
+		{"libpod apparmor unconfined", libpod(libpodContainerCreatePolicy{denyUnconfinedAppArmor: true}, libpodContainerCreateRequest{ApparmorProfile: " unconfined "}), "libpod container create denied: unconfined apparmor profile is not allowed"},
+		{"libpod selinux disable", libpod(libpodContainerCreatePolicy{denySelinuxDisable: true}, libpodContainerCreateRequest{SelinuxOpts: []string{" disable"}}), "libpod container create denied: selinux disable is not allowed"},
+		{"libpod selinux nested", libpod(libpodContainerCreatePolicy{denySelinuxLabelOverride: true}, libpodContainerCreateRequest{LabelNested: true}), `libpod container create denied: selinux label override "nested" is not allowed (set deny_selinux_label_override: false to permit)`},
+		{"libpod selinux blank entry passes", libpod(libpodContainerCreatePolicy{denySelinuxLabelOverride: true}, libpodContainerCreateRequest{SelinuxOpts: []string{"  "}}), ""},
+		{"libpod no-new-privileges", libpod(libpodContainerCreatePolicy{requireNoNewPrivileges: true}, libpodContainerCreateRequest{}), "libpod container create denied: no-new-privileges is required (set no_new_privileges to true)"},
+		{"libpod cap drop", libpod(libpodContainerCreatePolicy{requireDropAllCapabilities: true}, libpodContainerCreateRequest{}), `libpod container create denied: cap_drop must include "ALL"`},
+		{"libpod cap add", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{CapAdd: []string{"SYS_ADMIN"}}), `libpod container create denied: capability "SYS_ADMIN" is not in the allowed list`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Fatalf("reason = %q, want %q", tt.got, tt.want)
+			}
+		})
+	}
+
+	// Unmask is the libpod system paths gate and runs on its own.
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	req := libpodContainerCreateRequest{Unmask: []string{"ALL"}}
+	lowerLibpodConfinement(&req, it)
+	policy := fromLibpodPolicy(&libpodContainerCreatePolicy{denyUnconfinedSystemPaths: true})
+	const want = "libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed"
+	if got, _ := evaluate(it, &policy, libpodSystemPathsDims); got != want {
+		t.Fatalf("unmask reason = %q, want %q", got, want)
 	}
 }

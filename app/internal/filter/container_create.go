@@ -1536,6 +1536,7 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	defer releaseCreateIntent(it)
 	lowerCompatWorkload(createReq, it)
 	lowerCompatHostAccess(createReq, it)
+	lowerCompatConfinement(createReq, it)
 	policy := fromCompatPolicy(&p)
 	if reason, _ := evaluate(it, &policy, launchImageDims); reason != "" {
 		return reason, nil
@@ -1638,17 +1639,8 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	if denyReason := p.denyRootMacAddressReason(createReq.MacAddress); denyReason != "" {
 		return denyReason, nil
 	}
-	if denyReason := p.denySecurityOptReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denySystemPathsReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyCapabilityReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyHardeningReason(*createReq, it, &policy); denyReason != "" {
-		return denyReason, nil
+	if reason, _ := evaluate(it, &policy, compatConfinementDims); reason != "" {
+		return reason, nil
 	}
 	if denyReason := p.denyResourceLimitReason(createReq.HostConfig); denyReason != "" {
 		return denyReason, nil
@@ -2601,27 +2593,6 @@ func (p containerCreatePolicy) denyRootMacAddressReason(macAddress string) strin
 	return "container create denied: container MAC address is not allowed"
 }
 
-// denyHardeningReason enforces the simple boolean "rails": no-new-privileges,
-// non-root execution, and read-only root filesystem.
-func (p containerCreatePolicy) denyHardeningReason(req containerCreateRequest, it *createIntent, policy *createPolicy) string {
-	if p.requireNoNewPrivileges && !hasNoNewPrivileges(req.HostConfig.SecurityOpt) {
-		return "container create denied: no-new-privileges is required (set HostConfig.SecurityOpt to include \"no-new-privileges:true\")"
-	}
-	if reason, _ := evaluate(it, policy, userRootfsDims); reason != "" {
-		return reason
-	}
-	if p.requireDropAllCapabilities && !capDropContainsAll(req.HostConfig.CapDrop) {
-		return "container create denied: HostConfig.CapDrop must include \"ALL\""
-	}
-	return ""
-}
-
-// denyCapabilityReason enforces the CapAdd allowlist. RequireDropAll is
-// handled by denyHardeningReason.
-func (p containerCreatePolicy) denyCapabilityReason(hostConfig containerCreateHostConfig) string {
-	return capabilityAddDenyReason(hostConfig.CapAdd, p.allowAllCapabilities, p.allowedCapabilities, "container create")
-}
-
 // capabilityAddDenyReason enforces a CapAdd-style allowlist against the
 // requested capabilities, shared by the container-create and service
 // inspectors. subject prefixes the deny reason; "" means allowed.
@@ -2682,82 +2653,6 @@ func resourceLimitDenyReason(hostConfig containerCreateHostConfig, requireMemory
 	return "", ""
 }
 
-// denySecurityOptReason inspects each HostConfig.SecurityOpt entry for
-// seccomp= / apparmor= / label= directives and enforces allowlists.
-func (p containerCreatePolicy) denySecurityOptReason(hostConfig containerCreateHostConfig) string {
-	seenSeccomp := false
-	seenAppArmor := false
-	for _, raw := range hostConfig.SecurityOpt {
-		if reason := denyWritableCgroupsReason(raw); reason != "" {
-			return reason
-		}
-		kind, value, ok := parseSecurityOpt(raw)
-		if !ok {
-			continue
-		}
-		switch kind {
-		case "seccomp":
-			seenSeccomp = true
-			// The deny-unconfined flag wins independently of the allowlist: an
-			// admin who set deny_unconfined_seccomp must not be silently
-			// overridden by an allowlist that happens to include "unconfined".
-			if p.denyUnconfinedSeccomp && strings.EqualFold(value, "unconfined") {
-				return "container create denied: unconfined seccomp profile is not allowed"
-			}
-			// A value that is a JSON document is an inline profile, which
-			// dockerd (and Podman 6.2) load as given, so "{}" or an allow-all
-			// document disables seccomp without being spelled "unconfined".
-			if p.denyUnconfinedSeccomp && isInlineSeccompProfile(value) {
-				return "container create denied: an inline seccomp profile is not allowed while deny_unconfined_seccomp is set"
-			}
-			if len(p.allowedSeccompProfiles) > 0 && !slices.Contains(p.allowedSeccompProfiles, value) {
-				return fmt.Sprintf("container create denied: seccomp profile %q is not in the allowed list", value)
-			}
-		case "apparmor":
-			seenAppArmor = true
-			if p.denyUnconfinedAppArmor && strings.EqualFold(value, "unconfined") {
-				return "container create denied: unconfined apparmor profile is not allowed"
-			}
-			if len(p.allowedAppArmorProfiles) > 0 && !slices.Contains(p.allowedAppArmorProfiles, value) {
-				return fmt.Sprintf("container create denied: apparmor profile %q is not in the allowed list", value)
-			}
-		case "label":
-			labelValue := strings.ToLower(strings.TrimSpace(value))
-			if labelValue == "disable" {
-				if p.denySelinuxDisable {
-					return "container create denied: label=disable (SELinux disable) is not allowed"
-				}
-				// Otherwise pass through — existing behavior.
-			} else {
-				// Any other label= entry (user:, role:, type:, level:) is a
-				// SELinux context override.
-				if p.denySelinuxLabelOverride {
-					return fmt.Sprintf("container create denied: selinux label override %q is not allowed (set deny_selinux_label_override: false to permit)", value)
-				}
-			}
-		case "systempaths":
-			sysValue := strings.ToLower(strings.TrimSpace(value))
-			if sysValue == "unconfined" && p.denyUnconfinedSystemPaths {
-				return "container create denied: systempaths=unconfined is not allowed"
-			}
-		}
-	}
-
-	if len(p.allowedSeccompProfiles) > 0 && !seenSeccomp {
-		if !slices.Contains(p.allowedSeccompProfiles, "default") {
-			return "container create denied: a seccomp profile is required (set HostConfig.SecurityOpt to include seccomp=<profile>)"
-		}
-	}
-	if len(p.allowedAppArmorProfiles) > 0 && !seenAppArmor {
-		if !slices.Contains(p.allowedAppArmorProfiles, "default") &&
-			!slices.Contains(p.allowedAppArmorProfiles, "docker-default") &&
-			!slices.Contains(p.allowedAppArmorProfiles, "runtime/default") {
-			return "container create denied: an apparmor profile is required (set HostConfig.SecurityOpt to include apparmor=<profile>)"
-		}
-	}
-	return ""
-}
-
 // isInlineSeccompProfile reports whether a seccomp= SecurityOpt value is
 // profile content rather than a name or path: a JSON object or array, or the
 // JSON null.
@@ -2783,28 +2678,6 @@ func denyWritableCgroupsReason(raw string) string {
 		}
 	}
 	return "container create denied: writable-cgroups security option is not allowed"
-}
-
-// denySystemPathsReason rejects requests that supply MaskedPaths or
-// ReadonlyPaths at all. The Docker CLI translates
-// --security-opt systempaths=unconfined into HostConfig.MaskedPaths=[] and
-// HostConfig.ReadonlyPaths=[] client-side (using the =unconfined form only).
-// Direct API clients can achieve the same effect without the SecurityOpt
-// string, and a non-empty list replaces the daemon's default sets just as
-// well (a list naming only /x unmasks /proc/kcore and leaves /proc/sys
-// writable). nil means the field was absent or JSON null and daemon defaults
-// apply, so only an explicitly supplied list is refused.
-func (p containerCreatePolicy) denySystemPathsReason(hostConfig containerCreateHostConfig) string {
-	if !p.denyUnconfinedSystemPaths {
-		return ""
-	}
-	if hostConfig.MaskedPaths != nil {
-		return "container create denied: overriding MaskedPaths/ReadonlyPaths (systempaths=unconfined equivalent) is not allowed"
-	}
-	if hostConfig.ReadonlyPaths != nil {
-		return "container create denied: overriding MaskedPaths/ReadonlyPaths (systempaths=unconfined equivalent) is not allowed"
-	}
-	return ""
 }
 
 func (p containerCreatePolicy) denyRequiredLabelsReason(req containerCreateRequest) string {

@@ -10,7 +10,8 @@ import (
 // create_policy.go is the shape-neutral evaluator for the create rules that
 // have moved onto createIntent: launch (command, entrypoint, environment and
 // health checks), the image allowlist, the user and read-only root
-// requirements, sysctls, privileged, the host namespaces, namespace path
+// requirements, sysctls, capabilities, seccomp, AppArmor, SELinux, system
+// paths, no-new-privileges, cap_drop ALL, privileged, the host namespaces, namespace path
 // joins, namespace sharing and pod joins. Both create inspectors lower
 // their decoded body once, build a createPolicy from their own options and
 // call evaluate with the dimensions they run, in the order they run them.
@@ -70,6 +71,28 @@ const (
 	dimReadonlyRoot
 	// dimSysctls is allow_sysctls.
 	dimSysctls
+	// dimCapAdd is the capability add allowlist.
+	dimCapAdd
+	// dimSecurityOpt is compat's HostConfig.SecurityOpt: seccomp, apparmor,
+	// label, systempaths and writable-cgroups, each entry in the order the
+	// body lists them, then the profile-required checks. Compat only.
+	dimSecurityOpt
+	// dimSeccomp is libpod's seccomp_profile and seccomp_profile_path. Libpod
+	// only; compat's are part of dimSecurityOpt.
+	dimSeccomp
+	// dimAppArmor is libpod's apparmor_profile. Libpod only.
+	dimAppArmor
+	// dimSELinux is libpod's selinux_opts and label_nested. Libpod only.
+	dimSELinux
+	// dimSystemPaths is deny_unconfined_system_paths on the fields that
+	// replace the daemon's masked and read-only path sets: compat's
+	// MaskedPaths and ReadonlyPaths and libpod's unmask. A systempaths
+	// SecurityOpt entry is part of dimSecurityOpt.
+	dimSystemPaths
+	// dimNoNewPrivs is require_no_new_privileges.
+	dimNoNewPrivs
+	// dimDropAll is require_drop_all_capabilities.
+	dimDropAll
 )
 
 // The dimension lists each inspector runs. Compat's host UTS and libpod's pod
@@ -86,8 +109,18 @@ var (
 	launchImageDims = []createDim{dimLaunch, dimHealthcheck, dimImageAllowlist}
 	// require_non_root_user, require_numeric_user and require_readonly_rootfs
 	// sit between no-new-privileges and cap_drop in both shapes.
-	userRootfsDims = []createDim{dimUser, dimReadonlyRoot}
-	sysctlsDims    = []createDim{dimSysctls}
+	sysctlsDims = []createDim{dimSysctls}
+	// What each shape checks once the host access and image rules have
+	// passed: the capability add list, the security options, the system
+	// paths, no-new-privileges, the user and read-only root requirements and
+	// cap_drop ALL. The two shapes order them differently.
+	compatConfinementDims = []createDim{dimSecurityOpt, dimSystemPaths, dimCapAdd, dimNoNewPrivs, dimUser, dimReadonlyRoot, dimDropAll}
+	libpodConfinementDims = []createDim{dimCapAdd, dimSeccomp, dimAppArmor, dimSELinux, dimNoNewPrivs, dimUser, dimReadonlyRoot, dimDropAll}
+	// libpod unmask sits at the end of the Docker-parity checks.
+	libpodSystemPathsDims = []createDim{dimSystemPaths}
+	libpodSeccompDims     = []createDim{dimSeccomp}
+	libpodAppArmorDims    = []createDim{dimAppArmor}
+	libpodSELinuxDims     = []createDim{dimSELinux}
 )
 
 // The order each shape walks the six namespaces in. The first deny wins, so
@@ -130,6 +163,18 @@ type createPolicy struct {
 	requireReadonlyFS bool
 	allowSysctls      bool
 
+	allowAllCaps           bool
+	allowedCaps            []string
+	denyUnconfinedSeccomp  bool
+	allowedSeccomp         []string
+	denyUnconfinedAppArmor bool
+	allowedAppArmor        []string
+	denySELinuxDisable     bool
+	denySELinuxOverride    bool
+	denyUnconfinedPaths    bool
+	requireNoNewPrivs      bool
+	requireDropAll         bool
+
 	hostOrder  []int
 	pathOrder  []int
 	shareOrder []int
@@ -164,6 +209,17 @@ func fromCompatPolicy(p *containerCreatePolicy) createPolicy {
 	cp.allowHost[createNSIPC] = p.allowHostIPC
 	cp.allowHost[createNSUser] = p.allowHostUserNS
 	cp.allowHost[createNSCgroup] = p.allowHostCgroupNS
+	cp.allowAllCaps = p.allowAllCapabilities
+	cp.allowedCaps = p.allowedCapabilities
+	cp.denyUnconfinedSeccomp = p.denyUnconfinedSeccomp
+	cp.allowedSeccomp = p.allowedSeccompProfiles
+	cp.denyUnconfinedAppArmor = p.denyUnconfinedAppArmor
+	cp.allowedAppArmor = p.allowedAppArmorProfiles
+	cp.denySELinuxDisable = p.denySelinuxDisable
+	cp.denySELinuxOverride = p.denySelinuxLabelOverride
+	cp.denyUnconfinedPaths = p.denyUnconfinedSystemPaths
+	cp.requireNoNewPrivs = p.requireNoNewPrivileges
+	cp.requireDropAll = p.requireDropAllCapabilities
 	return cp
 }
 
@@ -191,6 +247,17 @@ func fromLibpodPolicy(p *libpodContainerCreatePolicy) createPolicy {
 	cp.allowHost[createNSUser] = p.allowHostUserNS
 	cp.allowHost[createNSUTS] = p.allowHostUTS
 	cp.allowHost[createNSCgroup] = p.allowHostCgroupNS
+	cp.allowAllCaps = p.allowAllCapabilities
+	cp.allowedCaps = p.allowedCapabilities
+	cp.denyUnconfinedSeccomp = p.denyUnconfinedSeccomp
+	cp.allowedSeccomp = p.allowedSeccompProfiles
+	cp.denyUnconfinedAppArmor = p.denyUnconfinedAppArmor
+	cp.allowedAppArmor = p.allowedAppArmorProfiles
+	cp.denySELinuxDisable = p.denySelinuxDisable
+	cp.denySELinuxOverride = p.denySelinuxLabelOverride
+	cp.denyUnconfinedPaths = p.denyUnconfinedSystemPaths
+	cp.requireNoNewPrivs = p.requireNoNewPrivileges
+	cp.requireDropAll = p.requireDropAllCapabilities
 	return cp
 }
 
@@ -244,6 +311,26 @@ func evaluate(it *createIntent, p *createPolicy, dims []createDim) (string, crea
 		case dimSysctls:
 			if !p.allowSysctls && len(it.Scalars.Sysctls) > 0 {
 				reason = createReasonText(p, reasonSysctls, 0, "")
+			}
+		case dimCapAdd:
+			reason = capabilityAddDenyReason(it.CapAdd, p.allowAllCaps, p.allowedCaps, createTemplates(p).prefix)
+		case dimSecurityOpt:
+			reason = evalSecurityOpt(it, p)
+		case dimSeccomp:
+			reason = evalLibpodSeccomp(it, p)
+		case dimAppArmor:
+			reason = evalLibpodAppArmor(it, p)
+		case dimSELinux:
+			reason = evalLibpodSELinux(it, p)
+		case dimSystemPaths:
+			reason = evalSystemPaths(it, p)
+		case dimNoNewPrivs:
+			if p.requireNoNewPrivs && it.Sec.NoNewPrivs != triTrue {
+				reason = createReasonText(p, reasonNoNewPrivs, 0, "")
+			}
+		case dimDropAll:
+			if p.requireDropAll && !capDropContainsAll(it.CapDrop) {
+				reason = createReasonText(p, reasonDropAll, 0, "")
 			}
 		}
 		if reason != "" {
@@ -388,6 +475,184 @@ func evalUser(it *createIntent, p *createPolicy) string {
 	return ""
 }
 
+// evalSecurityOpt walks compat's SecurityOpt entries in body order, so the
+// first one that breaks a rule is the one reported, then holds the allowlists
+// to an absent seccomp or apparmor entry, which the daemon reads as default.
+func evalSecurityOpt(it *createIntent, p *createPolicy) string {
+	sec := &it.Sec
+	for _, ref := range sec.Order {
+		switch ref.Kind {
+		case secRefWritable:
+			return createReasonText(p, reasonWritableCgroups, 0, "")
+		case secRefSeccomp:
+			e := sec.Seccomp.Entries[ref.Idx]
+			// The deny-unconfined flag wins independently of the allowlist: an
+			// admin who set deny_unconfined_seccomp must not be silently
+			// overridden by an allowlist that happens to include "unconfined".
+			if p.denyUnconfinedSeccomp && strings.EqualFold(e.Value, "unconfined") {
+				return createReasonText(p, reasonSeccompUnconfined, 0, "")
+			}
+			// A value that is a JSON document is an inline profile, which
+			// dockerd (and Podman 6.2) load as given, so "{}" or an allow-all
+			// document disables seccomp without being spelled "unconfined".
+			if p.denyUnconfinedSeccomp && e.Inline {
+				return createReasonText(p, reasonSeccompInline, 0, "")
+			}
+			if len(p.allowedSeccomp) > 0 && !slices.Contains(p.allowedSeccomp, e.Value) {
+				return createReasonText(p, reasonSeccompList, 0, e.Value)
+			}
+		case secRefAppArmor:
+			e := sec.AppArmor.Entries[ref.Idx]
+			if p.denyUnconfinedAppArmor && strings.EqualFold(e.Value, "unconfined") {
+				return createReasonText(p, reasonAppArmorUnconfined, 0, "")
+			}
+			if len(p.allowedAppArmor) > 0 && !slices.Contains(p.allowedAppArmor, e.Value) {
+				return createReasonText(p, reasonAppArmorList, 0, e.Value)
+			}
+		case secRefLabel:
+			value := sec.SELinux[ref.Idx]
+			if strings.ToLower(strings.TrimSpace(value)) == "disable" {
+				// Without deny_selinux_disable it passes, as it always has.
+				if p.denySELinuxDisable {
+					return createReasonText(p, reasonSELinuxDisable, 0, "")
+				}
+			} else if p.denySELinuxOverride {
+				// Any other label= entry (user:, role:, type:, level:) is a
+				// SELinux context override.
+				return createReasonText(p, reasonSELinuxOverride, 0, value)
+			}
+		case secRefSystemPaths:
+			if p.denyUnconfinedPaths {
+				return createReasonText(p, reasonSystemPathsEntry, 0, "")
+			}
+		}
+	}
+	if len(p.allowedSeccomp) > 0 && len(sec.Seccomp.Entries) == 0 && !slices.Contains(p.allowedSeccomp, "default") {
+		return createReasonText(p, reasonSeccompRequired, 0, "")
+	}
+	if len(p.allowedAppArmor) > 0 && len(sec.AppArmor.Entries) == 0 &&
+		!slices.Contains(p.allowedAppArmor, "default") &&
+		!slices.Contains(p.allowedAppArmor, "docker-default") &&
+		!slices.Contains(p.allowedAppArmor, "runtime/default") {
+		return createReasonText(p, reasonAppArmorRequired, 0, "")
+	}
+	return ""
+}
+
+// evalLibpodSeccomp gates seccomp_profile, the inline profile Podman 6.2 reads
+// ahead of seccomp_profile_path, and then the path. With the path omitted the
+// allowlist would otherwise see the default sentinel while Podman loads the
+// inline document, which can allow every syscall, so any inline profile is
+// refused while deny_unconfined_seccomp is on, and while an allowlist is
+// active unless it lists that exact content. Podman 5.x reads the field as a
+// file name. An empty path is SpecGenerator's "default profile" sentinel
+// (see basic_create.json), mapped onto the allowlist's "default" entry. An
+// inline profile that got past its gate replaces the default an empty path
+// would otherwise be read as, so the path gate has nothing to say about it.
+func evalLibpodSeccomp(it *createIntent, p *createPolicy) string {
+	var inline *secProfile
+	path := ""
+	for i := range it.Sec.Seccomp.Entries {
+		e := &it.Sec.Seccomp.Entries[i]
+		if e.Inline {
+			inline = e
+		} else {
+			path = e.Value
+		}
+	}
+	if inline != nil {
+		if p.denyUnconfinedSeccomp {
+			return createReasonText(p, reasonSeccompInline, 0, "")
+		}
+		if len(p.allowedSeccomp) > 0 && !slices.Contains(p.allowedSeccomp, inline.Value) {
+			return createReasonText(p, reasonSeccompInlineList, 0, "")
+		}
+		if path == "" {
+			return ""
+		}
+	}
+	if p.denyUnconfinedSeccomp && strings.EqualFold(path, "unconfined") {
+		return createReasonText(p, reasonSeccompUnconfined, 0, "")
+	}
+	if len(p.allowedSeccomp) == 0 {
+		return ""
+	}
+	if path == "" {
+		path = "default"
+	}
+	if !slices.Contains(p.allowedSeccomp, path) {
+		return createReasonText(p, reasonSeccompList, 0, path)
+	}
+	return ""
+}
+
+// evalLibpodAppArmor gates apparmor_profile. An empty profile is
+// SpecGenerator's "container-default confinement" sentinel, mapped onto the
+// allowlist's "default" entry.
+func evalLibpodAppArmor(it *createIntent, p *createPolicy) string {
+	profile := ""
+	if len(it.Sec.AppArmor.Entries) > 0 {
+		profile = it.Sec.AppArmor.Entries[0].Value
+	}
+	if p.denyUnconfinedAppArmor && strings.EqualFold(profile, "unconfined") {
+		return createReasonText(p, reasonAppArmorUnconfined, 0, "")
+	}
+	if len(p.allowedAppArmor) == 0 {
+		return ""
+	}
+	if profile == "" {
+		profile = "default"
+	}
+	if !slices.Contains(p.allowedAppArmor, profile) {
+		return createReasonText(p, reasonAppArmorList, 0, profile)
+	}
+	return ""
+}
+
+// evalLibpodSELinux gates selinux_opts. "disable" turns SELinux confinement
+// off and is held by deny_selinux_disable. Any other entry (type:, level:,
+// user:, role:, and the like) customizes the context the container runs in
+// and is held by deny_selinux_label_override, which holds label_nested, the
+// lowered "nested" entry, too. The two are independent.
+func evalLibpodSELinux(it *createIntent, p *createPolicy) string {
+	if !p.denySELinuxDisable && !p.denySELinuxOverride {
+		return ""
+	}
+	for _, entry := range it.Sec.SELinux {
+		if strings.EqualFold(entry, "disable") {
+			if p.denySELinuxDisable {
+				return createReasonText(p, reasonSELinuxDisable, 0, "")
+			}
+			continue
+		}
+		if entry != "" && p.denySELinuxOverride {
+			return createReasonText(p, reasonSELinuxOverride, 0, entry)
+		}
+	}
+	return ""
+}
+
+// evalSystemPaths holds the fields that replace the daemon's masked and
+// read-only path sets to deny_unconfined_system_paths. A non-empty list
+// replaces the default sets just as well as an empty one (a list naming only
+// /x unmasks /proc/kcore and leaves /proc/sys writable), so any list is
+// refused. Compat's nil means the field was absent or JSON null.
+func evalSystemPaths(it *createIntent, p *createPolicy) string {
+	if !p.denyUnconfinedPaths {
+		return ""
+	}
+	if p.shape == createShapeLibpod {
+		if it.Sec.SystemPathsUnconfined {
+			return createReasonText(p, reasonSystemPathsUnmask, 0, "")
+		}
+		return ""
+	}
+	if it.Sec.PathsOverridden {
+		return createReasonText(p, reasonSystemPathsOverride, 0, "")
+	}
+	return ""
+}
+
 // createReasonTemplates is the per-shape wording. Each shape keeps its own
 // spelling, so the strings stay what each inspector has always returned.
 type createReasonTemplates struct {
@@ -398,6 +663,14 @@ type createReasonTemplates struct {
 	// healthField names the health check field in a reason: the health check
 	// and, for libpod, the startup health check.
 	healthField [2]string
+	// noNewPrivs and dropAll spell the field a hardening requirement reads.
+	noNewPrivs string
+	dropAll    string
+	// seccompInline, seccompInlineList and selinuxDisable are worded for the
+	// field each shape takes the setting from.
+	seccompInline     string
+	seccompInlineList string
+	selinuxDisable    string
 	// nonRoot, numericUser and readonlyRoot spell the field a user set.
 	nonRoot      string
 	numericUser  string
@@ -405,11 +678,15 @@ type createReasonTemplates struct {
 }
 
 var compatReasons = createReasonTemplates{
-	prefix:       "container create",
-	healthField:  [2]string{"Healthcheck"},
-	nonRoot:      "non-root user is required (set Config.User to a non-zero UID or non-root username)",
-	numericUser:  "Config.User must be a numeric uid[:gid] when require_numeric_user is set",
-	readonlyRoot: "read-only root filesystem is required (set HostConfig.ReadonlyRootfs to true)",
+	prefix:         "container create",
+	healthField:    [2]string{"Healthcheck"},
+	noNewPrivs:     "no-new-privileges is required (set HostConfig.SecurityOpt to include \"no-new-privileges:true\")",
+	dropAll:        "HostConfig.CapDrop must include \"ALL\"",
+	seccompInline:  "an inline seccomp profile is not allowed while deny_unconfined_seccomp is set",
+	selinuxDisable: "label=disable (SELinux disable) is not allowed",
+	nonRoot:        "non-root user is required (set Config.User to a non-zero UID or non-root username)",
+	numericUser:    "Config.User must be a numeric uid[:gid] when require_numeric_user is set",
+	readonlyRoot:   "read-only root filesystem is required (set HostConfig.ReadonlyRootfs to true)",
 	host: [createNSCount]string{
 		createNSNet:    "host network mode",
 		createNSPID:    "host PID mode",
@@ -421,11 +698,16 @@ var compatReasons = createReasonTemplates{
 }
 
 var libpodReasons = createReasonTemplates{
-	prefix:       "libpod container create",
-	healthField:  [2]string{"healthconfig", "startupHealthConfig"},
-	nonRoot:      "non-root user is required (set User to a non-zero UID or non-root username)",
-	numericUser:  "User must be a numeric uid[:gid] when require_numeric_user is set",
-	readonlyRoot: "read-only root filesystem is required (set read_only_filesystem to true)",
+	prefix:            "libpod container create",
+	healthField:       [2]string{"healthconfig", "startupHealthConfig"},
+	noNewPrivs:        "no-new-privileges is required (set no_new_privileges to true)",
+	dropAll:           "cap_drop must include \"ALL\"",
+	seccompInline:     "an inline seccomp profile (seccomp_profile) is not allowed while deny_unconfined_seccomp is set",
+	seccompInlineList: "an inline seccomp profile (seccomp_profile) is not in the allowed list",
+	selinuxDisable:    "selinux disable is not allowed",
+	nonRoot:           "non-root user is required (set User to a non-zero UID or non-root username)",
+	numericUser:       "User must be a numeric uid[:gid] when require_numeric_user is set",
+	readonlyRoot:      "read-only root filesystem is required (set read_only_filesystem to true)",
 	host: [createNSCount]string{
 		createNSNet:    "host network namespace",
 		createNSPID:    "host PID namespace",
@@ -464,6 +746,22 @@ const (
 	reasonNumericUser
 	reasonReadonlyRoot
 	reasonSysctls
+	reasonNoNewPrivs
+	reasonDropAll
+	reasonWritableCgroups
+	reasonSeccompUnconfined
+	reasonSeccompInline
+	reasonSeccompInlineList
+	reasonSeccompList
+	reasonSeccompRequired
+	reasonAppArmorUnconfined
+	reasonAppArmorList
+	reasonAppArmorRequired
+	reasonSELinuxDisable
+	reasonSELinuxOverride
+	reasonSystemPathsEntry
+	reasonSystemPathsOverride
+	reasonSystemPathsUnmask
 )
 
 // createTemplates returns the wording for p's shape.
@@ -506,6 +804,38 @@ func createReasonText(p *createPolicy, reason createReason, ns int, arg string) 
 		return t.prefix + " denied: " + t.readonlyRoot
 	case reasonSysctls:
 		return t.prefix + " denied: setting sysctls is not allowed"
+	case reasonNoNewPrivs:
+		return t.prefix + " denied: " + t.noNewPrivs
+	case reasonDropAll:
+		return t.prefix + " denied: " + t.dropAll
+	case reasonWritableCgroups:
+		return t.prefix + " denied: writable-cgroups security option is not allowed"
+	case reasonSeccompUnconfined:
+		return t.prefix + " denied: unconfined seccomp profile is not allowed"
+	case reasonSeccompInline:
+		return t.prefix + " denied: " + t.seccompInline
+	case reasonSeccompInlineList:
+		return t.prefix + " denied: " + t.seccompInlineList
+	case reasonSeccompList:
+		return fmt.Sprintf("%s denied: seccomp profile %q is not in the allowed list", t.prefix, arg)
+	case reasonSeccompRequired:
+		return t.prefix + " denied: a seccomp profile is required (set HostConfig.SecurityOpt to include seccomp=<profile>)"
+	case reasonAppArmorUnconfined:
+		return t.prefix + " denied: unconfined apparmor profile is not allowed"
+	case reasonAppArmorList:
+		return fmt.Sprintf("%s denied: apparmor profile %q is not in the allowed list", t.prefix, arg)
+	case reasonAppArmorRequired:
+		return t.prefix + " denied: an apparmor profile is required (set HostConfig.SecurityOpt to include apparmor=<profile>)"
+	case reasonSELinuxDisable:
+		return t.prefix + " denied: " + t.selinuxDisable
+	case reasonSELinuxOverride:
+		return fmt.Sprintf("%s denied: selinux label override %q is not allowed (set deny_selinux_label_override: false to permit)", t.prefix, arg)
+	case reasonSystemPathsEntry:
+		return t.prefix + " denied: systempaths=unconfined is not allowed"
+	case reasonSystemPathsOverride:
+		return t.prefix + " denied: overriding MaskedPaths/ReadonlyPaths (systempaths=unconfined equivalent) is not allowed"
+	case reasonSystemPathsUnmask:
+		return t.prefix + " denied: unmask (systempaths=unconfined equivalent) is not allowed"
 	}
 	return ""
 }

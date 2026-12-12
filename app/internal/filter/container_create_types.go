@@ -342,7 +342,7 @@ func releaseContainerCreateRequest(req *containerCreateRequest) {
 //   - Maps are cleared and pointer fields are nil'd. A surviving PidsLimit
 //     would satisfy a required-limit check the new body never asked for, and
 //     a surviving MaskedPaths pointer reads as "explicitly set to empty",
-//     which is the exact signal denySystemPathsReason denies on.
+//     which is the exact signal dimSystemPaths denies on.
 func (r *containerCreateRequest) resetForReuse() {
 	clear(r.Cmd)
 	clear(r.Entrypoint)

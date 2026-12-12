@@ -295,6 +295,40 @@ type secIntent struct {
 	NoNewPrivs            triState
 	SystemPathsUnconfined bool
 	WritableCgroups       bool
+	// PathsOverridden is compat's MaskedPaths or ReadonlyPaths being present,
+	// which replaces the daemon's default sets. It is part of
+	// SystemPathsUnconfined, kept apart because compat refuses it with its own
+	// reason, after the SecurityOpt entries.
+	PathsOverridden bool
+	// Order is compat's SecurityOpt entries the gates act on, in the order the
+	// body lists them. The gates deny the first entry that breaks a rule, so
+	// the order across seccomp, apparmor, label, systempaths and
+	// writable-cgroups is part of the reason a body gets. Each entry points
+	// into the per-module list it was appended to. Libpod has separate
+	// fields and leaves this empty.
+	Order []secRef
+}
+
+// secRefKind names the SecurityOpt directive a secRef came from.
+type secRefKind uint8
+
+const (
+	// secRefWritable is writable-cgroups.
+	secRefWritable secRefKind = iota
+	// secRefSeccomp indexes Sec.Seccomp.Entries.
+	secRefSeccomp
+	// secRefAppArmor indexes Sec.AppArmor.Entries.
+	secRefAppArmor
+	// secRefLabel indexes Sec.SELinux.
+	secRefLabel
+	// secRefSystemPaths is systempaths=unconfined.
+	secRefSystemPaths
+)
+
+// secRef is one SecurityOpt entry, by kind and index into its module's list.
+type secRef struct {
+	Kind secRefKind
+	Idx  int
 }
 
 // hostEnvSources is what libpod can add to the container's environment beyond
@@ -472,6 +506,7 @@ func (it *createIntent) resetForReuse() {
 	seccomp := resetOwned(it.Sec.Seccomp.Entries)
 	apparmor := resetOwned(it.Sec.AppArmor.Entries)
 	selinux := resetOwned(it.Sec.SELinux)
+	order := resetOwned(it.Sec.Order)
 	scratch := resetOwned(it.scratch)
 
 	*it = createIntent{}
@@ -485,6 +520,7 @@ func (it *createIntent) resetForReuse() {
 	it.Sec.Seccomp.Entries = seccomp
 	it.Sec.AppArmor.Entries = apparmor
 	it.Sec.SELinux = selinux
+	it.Sec.Order = order
 	it.scratch = scratch
 }
 
@@ -505,6 +541,7 @@ func (it *createIntent) oversizedForReuse() bool {
 		cap(it.Sec.Seccomp.Entries) > createIntentReuseCap ||
 		cap(it.Sec.AppArmor.Entries) > createIntentReuseCap ||
 		cap(it.Sec.SELinux) > createIntentReuseCap ||
+		cap(it.Sec.Order) > createIntentReuseCap ||
 		cap(it.scratch) > createIntentScratchCap
 }
 
@@ -546,6 +583,7 @@ func lowerCompat(req *containerCreateRequest, it *createIntent) {
 	h := &req.HostConfig
 	lowerCompatHostAccess(req, it)
 	lowerCompatWorkload(req, it)
+	lowerCompatConfinement(req, it)
 
 	lowerCompatMounts(req, it)
 	lowerCompatLog(h, it)
@@ -554,10 +592,6 @@ func lowerCompat(req *containerCreateRequest, it *createIntent) {
 	}
 	it.DeviceRequests = h.DeviceRequests
 	it.CgroupRules = h.DeviceCgroupRules
-
-	it.CapAdd = h.CapAdd
-	it.CapDrop = h.CapDrop
-	lowerCompatSecurity(h, it)
 
 	it.Res = resIntent{
 		Mem:       h.Memory,
@@ -791,6 +825,14 @@ func lowerCompatLog(h *containerCreateHostConfig, it *createIntent) {
 	})
 }
 
+// lowerCompatConfinement lowers the capabilities and the security options. See
+// lowerCompatHostAccess.
+func lowerCompatConfinement(req *containerCreateRequest, it *createIntent) {
+	it.CapAdd = req.HostConfig.CapAdd
+	it.CapDrop = req.HostConfig.CapDrop
+	lowerCompatSecurity(&req.HostConfig, it)
+}
+
 // lowerCompatSecurity folds HostConfig.SecurityOpt, MaskedPaths and
 // ReadonlyPaths into Sec. A seccomp= or apparmor= entry is a profile, label=
 // is an SELinux option, and no-new-privileges follows the same reading
@@ -800,6 +842,7 @@ func lowerCompatSecurity(h *containerCreateHostConfig, it *createIntent) {
 	for _, raw := range h.SecurityOpt {
 		if denyWritableCgroupsReason(raw) != "" {
 			sec.WritableCgroups = true
+			sec.Order = append(sec.Order, secRef{Kind: secRefWritable})
 		}
 		kind, value, ok := parseSecurityOpt(raw)
 		if !ok {
@@ -807,19 +850,24 @@ func lowerCompatSecurity(h *containerCreateHostConfig, it *createIntent) {
 		}
 		switch kind {
 		case "seccomp":
+			sec.Order = append(sec.Order, secRef{Kind: secRefSeccomp, Idx: len(sec.Seccomp.Entries)})
 			sec.Seccomp.Entries = append(sec.Seccomp.Entries, secProfile{Value: value, Inline: isInlineSeccompProfile(value)})
 		case "apparmor":
+			sec.Order = append(sec.Order, secRef{Kind: secRefAppArmor, Idx: len(sec.AppArmor.Entries)})
 			sec.AppArmor.Entries = append(sec.AppArmor.Entries, secProfile{Value: value})
 		case "label":
+			sec.Order = append(sec.Order, secRef{Kind: secRefLabel, Idx: len(sec.SELinux)})
 			sec.SELinux = append(sec.SELinux, value)
 		case "systempaths":
 			if strings.EqualFold(value, "unconfined") {
 				sec.SystemPathsUnconfined = true
+				sec.Order = append(sec.Order, secRef{Kind: secRefSystemPaths})
 			}
 		}
 	}
 	if h.MaskedPaths != nil || h.ReadonlyPaths != nil {
 		sec.SystemPathsUnconfined = true
+		sec.PathsOverridden = true
 	}
 	sec.NoNewPrivs = compatNoNewPrivs(h.SecurityOpt)
 }
@@ -924,16 +972,13 @@ func (it *createIntent) appendNonBlank(value string) {
 func lowerLibpod(req *libpodContainerCreateRequest, it *createIntent) {
 	lowerLibpodHostAccess(req, it)
 	lowerLibpodWorkload(req, it)
+	lowerLibpodConfinement(req, it)
 
 	lowerLibpodMounts(req, it)
 	lowerLibpodHostPaths(req, it)
 	lowerLibpodDevices(req, it)
 	it.GPUs = req.GPUs
 	lowerLibpodCgroupRules(req, it)
-
-	it.CapAdd = req.CapAdd
-	it.CapDrop = req.CapDrop
-	lowerLibpodSecurity(req, it)
 
 	// The resource gates read the limits Podman ends up with, so the unified
 	// cgroup v2 overlay is applied here.
@@ -1167,6 +1212,14 @@ func lowerLibpodCgroupRules(req *libpodContainerCreateRequest, it *createIntent)
 		}
 	}
 	it.CgroupRules = it.window(start)
+}
+
+// lowerLibpodConfinement lowers the libpod counterpart of
+// lowerCompatConfinement.
+func lowerLibpodConfinement(req *libpodContainerCreateRequest, it *createIntent) {
+	it.CapAdd = req.CapAdd
+	it.CapDrop = req.CapDrop
+	lowerLibpodSecurity(req, it)
 }
 
 // lowerLibpodSecurity folds the libpod security fields into Sec. An empty

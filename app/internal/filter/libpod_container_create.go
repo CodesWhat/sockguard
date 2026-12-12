@@ -451,6 +451,7 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	defer releaseCreateIntent(it)
 	lowerLibpodWorkload(&createReq, it)
 	lowerLibpodHostAccess(&createReq, it)
+	lowerLibpodConfinement(&createReq, it)
 	policy := fromLibpodPolicy(&p)
 	if reason, _ := evaluate(it, &policy, launchImageDims); reason != "" {
 		return reason, nil
@@ -501,38 +502,14 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	if denyReason := p.denyDockerParityReason(createReq); denyReason != "" {
 		return denyReason, nil
 	}
+	if reason, _ := evaluate(it, &policy, libpodSystemPathsDims); reason != "" {
+		return reason, nil
+	}
 	if denyReason := p.denyNetworksEndpointReason(createReq.Networks); denyReason != "" {
 		return denyReason, nil
 	}
-	if denyReason := capabilityAddDenyReason(createReq.CapAdd, p.allowAllCapabilities, p.allowedCapabilities, "libpod container create"); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denySeccompInlineReason(createReq.SeccompProfile); denyReason != "" {
-		return denyReason, nil
-	}
-	// An inline profile that got past the gate above replaces the default an
-	// empty path would otherwise be read as, so the path gate has nothing to
-	// say about it.
-	inlineOnly := createReq.SeccompProfile != "" && strings.TrimSpace(createReq.SeccompProfilePath) == ""
-	if !inlineOnly {
-		if denyReason := p.denySeccompReason(createReq.SeccompProfilePath); denyReason != "" {
-			return denyReason, nil
-		}
-	}
-	if denyReason := p.denyAppArmorReason(createReq.ApparmorProfile); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denySelinuxReason(createReq.SelinuxOpts, createReq.LabelNested); denyReason != "" {
-		return denyReason, nil
-	}
-	if p.requireNoNewPrivileges && !createReq.NoNewPrivileges {
-		return "libpod container create denied: no-new-privileges is required (set no_new_privileges to true)", nil
-	}
-	if reason, _ := evaluate(it, &policy, userRootfsDims); reason != "" {
+	if reason, _ := evaluate(it, &policy, libpodConfinementDims); reason != "" {
 		return reason, nil
-	}
-	if p.requireDropAllCapabilities && !capDropContainsAll(createReq.CapDrop) {
-		return "libpod container create denied: cap_drop must include \"ALL\"", nil
 	}
 	if denyReason := p.denyResourceLimitReason(overlayLibpodCreateUnified(createReq.ResourceLimits, createReq.Unified)); denyReason != "" {
 		return denyReason, nil
@@ -654,9 +631,6 @@ func (p libpodContainerCreatePolicy) denyDockerParityReason(req libpodContainerC
 			}
 		}
 	}
-	if p.denyUnconfinedSystemPaths && len(req.Unmask) > 0 {
-		return "libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed"
-	}
 	return ""
 }
 
@@ -766,99 +740,6 @@ func (p libpodContainerCreatePolicy) denyDeviceReason(devices []libpodDevice) st
 		if !ok || !normOK || !bindPathAllowed(hostPath, p.allowedDevices) {
 			return fmt.Sprintf("libpod container create denied: device %q is not allowlisted", device.Path)
 		}
-	}
-	return ""
-}
-
-// denySeccompReason gates seccomp_profile_path. An empty path is
-// SpecGenerator's "default profile" sentinel (see basic_create.json), mapped
-// onto the allowlist's "default" entry the same way container_create.go's
-// denySecurityOptReason treats an unset seccomp= SecurityOpt.
-func (p libpodContainerCreatePolicy) denySeccompReason(profilePath string) string {
-	profilePath = strings.TrimSpace(profilePath)
-	if p.denyUnconfinedSeccomp && strings.EqualFold(profilePath, "unconfined") {
-		return "libpod container create denied: unconfined seccomp profile is not allowed"
-	}
-	if len(p.allowedSeccompProfiles) == 0 {
-		return ""
-	}
-	effective := profilePath
-	if effective == "" {
-		effective = "default"
-	}
-	if !slices.Contains(p.allowedSeccompProfiles, effective) {
-		return fmt.Sprintf("libpod container create denied: seccomp profile %q is not in the allowed list", effective)
-	}
-	return ""
-}
-
-// denySeccompInlineReason gates seccomp_profile, the inline profile Podman 6.2
-// reads ahead of seccomp_profile_path. With the path omitted the allowlist
-// would otherwise see the default sentinel while Podman loads the inline
-// document, which can allow every syscall. Any non-empty value is refused
-// while deny_unconfined_seccomp is on, and while an allowlist is active unless
-// it lists that exact content. Podman 5.x reads the field as a file name.
-func (p libpodContainerCreatePolicy) denySeccompInlineReason(inline string) string {
-	if inline == "" {
-		return ""
-	}
-	if p.denyUnconfinedSeccomp {
-		return "libpod container create denied: an inline seccomp profile (seccomp_profile) is not allowed while deny_unconfined_seccomp is set"
-	}
-	if len(p.allowedSeccompProfiles) > 0 && !slices.Contains(p.allowedSeccompProfiles, strings.TrimSpace(inline)) {
-		return "libpod container create denied: an inline seccomp profile (seccomp_profile) is not in the allowed list"
-	}
-	return ""
-}
-
-// denyAppArmorReason gates apparmor_profile. An empty profile is
-// SpecGenerator's "container-default confinement" sentinel, mapped onto the
-// allowlist's "default" entry — mirrors container_create.go's
-// denySecurityOptReason treatment of the analogous Docker default synonyms.
-func (p libpodContainerCreatePolicy) denyAppArmorReason(profile string) string {
-	profile = strings.TrimSpace(profile)
-	if p.denyUnconfinedAppArmor && strings.EqualFold(profile, "unconfined") {
-		return "libpod container create denied: unconfined apparmor profile is not allowed"
-	}
-	if len(p.allowedAppArmorProfiles) == 0 {
-		return ""
-	}
-	effective := profile
-	if effective == "" {
-		effective = "default"
-	}
-	if !slices.Contains(p.allowedAppArmorProfiles, effective) {
-		return fmt.Sprintf("libpod container create denied: apparmor profile %q is not in the allowed list", effective)
-	}
-	return ""
-}
-
-// denySelinuxReason gates selinux_opts. "disable" turns SELinux confinement
-// off and is held by deny_selinux_disable. Any other entry (type:, level:,
-// user:, role:, and the like) customizes the context the container runs in
-// and is held by deny_selinux_label_override, the libpod spelling of
-// container_create's gate of the same name. The two are independent.
-// labelNested is the label_nested field, SELinux nested labeling, which is the
-// spelling of container_create's SecurityOpt label=nested and is held by
-// deny_selinux_label_override too.
-func (p libpodContainerCreatePolicy) denySelinuxReason(opts []string, labelNested bool) string {
-	if !p.denySelinuxDisable && !p.denySelinuxLabelOverride {
-		return ""
-	}
-	for _, raw := range opts {
-		entry := strings.TrimSpace(raw)
-		if strings.EqualFold(entry, "disable") {
-			if p.denySelinuxDisable {
-				return "libpod container create denied: selinux disable is not allowed"
-			}
-			continue
-		}
-		if entry != "" && p.denySelinuxLabelOverride {
-			return fmt.Sprintf("libpod container create denied: selinux label override %q is not allowed (set deny_selinux_label_override: false to permit)", entry)
-		}
-	}
-	if labelNested && p.denySelinuxLabelOverride {
-		return "libpod container create denied: selinux label override \"nested\" is not allowed (set deny_selinux_label_override: false to permit)"
 	}
 	return ""
 }
