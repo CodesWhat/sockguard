@@ -151,6 +151,18 @@ type LibpodContainerCreateOptions struct {
 	// for ContainerCreateOptions.AllowTmpfsPrivilegedOptions. Default false.
 	AllowTmpfsPrivilegedOptions bool
 
+	// AllowEndpointConfig permits per-network static_ips, static_mac and
+	// options in the Networks map. It is the libpod spelling of
+	// ContainerCreateOptions.AllowEndpointConfig and is cross-wired from
+	// request_body.libpod_network.allow_endpoint_config, the knob already
+	// governing POST /libpod/networks/*/connect, so one flag covers both
+	// ways of attaching a container to a network. Default false.
+	AllowEndpointConfig bool
+	// EndpointConfig narrows AllowEndpointConfig into per-field gates (#186),
+	// cross-wired from request_body.libpod_network.endpoint_config. Only
+	// consulted when AllowEndpointConfig is false.
+	EndpointConfig EndpointConfigOptions
+
 	// AllowedRuntimes allowlists oci_runtime values, mirroring
 	// ContainerCreateOptions.AllowedRuntimes: an empty oci_runtime selects
 	// the daemon default and is always permitted.
@@ -196,6 +208,8 @@ type LibpodContainerCreateOptions struct {
 }
 
 type libpodContainerCreatePolicy struct {
+	allowEndpointConfig      bool
+	endpointConfig           EndpointConfigOptions
 	launch                   createLaunchPolicy
 	allowedImages            createImageAllowlist
 	allowPrivileged          bool
@@ -316,6 +330,8 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		bindPropagation:                   newBindPropagationPolicy(opts.AllowedBindPropagation, nil),
 		allowTmpfsPrivilegedOptions:       opts.AllowTmpfsPrivilegedOptions,
 		allowedRuntimes:                   normalizeStringList(opts.AllowedRuntimes),
+		allowEndpointConfig:               opts.AllowEndpointConfig,
+		endpointConfig:                    opts.EndpointConfig,
 		allowDeviceCgroupRules:            opts.AllowDeviceCgroupRules,
 		allowedDeviceCgroupRules:          canonicalDeviceCgroupAllowlist(opts.AllowedDeviceCgroupRules),
 		allowDeviceRequests:               opts.AllowDeviceRequests,
@@ -434,6 +450,9 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 		return "libpod container create denied: devices_from is not allowed", nil
 	}
 	if denyReason := p.denyDockerParityReason(createReq); denyReason != "" {
+		return denyReason, nil
+	}
+	if denyReason := p.denyNetworksEndpointReason(createReq.Networks); denyReason != "" {
 		return denyReason, nil
 	}
 	if denyReason := capabilityAddDenyReason(createReq.CapAdd, p.allowAllCapabilities, p.allowedCapabilities, "libpod container create"); denyReason != "" {

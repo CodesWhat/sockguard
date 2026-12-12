@@ -68,6 +68,11 @@ type libpodContainerCreateRequest struct {
 	Labels          map[string]string `json:"labels"`
 	Privileged      bool              `json:"privileged"`
 
+	// Networks is SpecGenerator.Networks, name to PerNetworkOptions. It has
+	// the same wire shape as a libpod network connect body, so the connect
+	// request type is reused and both routes share one gate.
+	Networks map[string]*libpodNetworkConnectRequest `json:"Networks"`
+
 	NetNS     libpodNamespace  `json:"netns"`
 	PidNS     libpodNamespace  `json:"pidns"`
 	IpcNS     libpodNamespace  `json:"ipcns"`
