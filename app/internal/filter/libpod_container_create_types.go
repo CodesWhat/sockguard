@@ -172,7 +172,7 @@ type libpodContainerCreateRequest struct {
 
 	// Pod is the pod this container joins. It shares the pod's infra
 	// namespaces, so it follows restrictNamespaceSharing. See
-	// denyPodJoinReason.
+	// dimPodJoin.
 	Pod string `json:"pod"`
 
 	// OOMScoreAdj is SpecGenerator's "oom_score_adj". See

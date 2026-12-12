@@ -544,10 +544,9 @@ func (it *createIntent) splitOptions(csv string) []string {
 // freshly acquired or reset.
 func lowerCompat(req *containerCreateRequest, it *createIntent) {
 	h := &req.HostConfig
-	it.Shape = createShapeCompat
+	lowerCompatHostAccess(req, it)
 	it.Image = req.Image
 	it.User = req.User
-	it.Privileged = h.Privileged
 	it.ReadonlyRootfs = h.ReadonlyRootfs
 
 	it.Launch.Cmd = req.Cmd
@@ -556,13 +555,6 @@ func lowerCompat(req *containerCreateRequest, it *createIntent) {
 	if req.Healthcheck != nil {
 		it.Launch.Health[0] = req.Healthcheck.Test
 	}
-
-	it.NS[createNSNet] = lowerCompatNS(createNSNet, h.NetworkMode)
-	it.NS[createNSPID] = lowerCompatNS(createNSPID, h.PidMode)
-	it.NS[createNSIPC] = lowerCompatNS(createNSIPC, h.IpcMode)
-	it.NS[createNSUser] = lowerCompatNS(createNSUser, h.UsernsMode)
-	it.NS[createNSUTS] = lowerCompatNS(createNSUTS, h.UTSMode)
-	it.NS[createNSCgroup] = lowerCompatNS(createNSCgroup, h.CgroupnsMode)
 
 	lowerCompatMounts(req, it)
 	lowerCompatLog(h, it)
@@ -601,6 +593,22 @@ func lowerCompat(req *containerCreateRequest, it *createIntent) {
 	it.Scalars.Labels = req.Labels
 
 	lowerCompatNetworks(req, it)
+}
+
+// lowerCompatHostAccess lowers the privileged flag and the six namespace
+// modes, the fields the host-access rules read. The inspector calls it alone
+// until the rest of its rules move onto the intent, so lowerCompat starts with
+// it and the rest follow.
+func lowerCompatHostAccess(req *containerCreateRequest, it *createIntent) {
+	h := &req.HostConfig
+	it.Shape = createShapeCompat
+	it.Privileged = h.Privileged
+	it.NS[createNSNet] = lowerCompatNS(createNSNet, h.NetworkMode)
+	it.NS[createNSPID] = lowerCompatNS(createNSPID, h.PidMode)
+	it.NS[createNSIPC] = lowerCompatNS(createNSIPC, h.IpcMode)
+	it.NS[createNSUser] = lowerCompatNS(createNSUser, h.UsernsMode)
+	it.NS[createNSUTS] = lowerCompatNS(createNSUTS, h.UTSMode)
+	it.NS[createNSCgroup] = lowerCompatNS(createNSCgroup, h.CgroupnsMode)
 }
 
 // lowerCompatNS normalises one HostConfig namespace mode. Compat takes
@@ -908,21 +916,12 @@ func (it *createIntent) appendNonBlank(value string) {
 // joined into "k=v" strings and each device cgroup rule is rendered in Docker's
 // form.
 func lowerLibpod(req *libpodContainerCreateRequest, it *createIntent) {
-	it.Shape = createShapeLibpod
+	lowerLibpodHostAccess(req, it)
 	it.Image = req.Image
 	it.User = req.User
-	it.Privileged = req.Privileged
 	it.ReadonlyRootfs = req.ReadOnlyFilesystem
-	it.PodJoin = req.Pod
 
 	lowerLibpodLaunch(req, it)
-
-	it.NS[createNSNet] = lowerLibpodNS(libpodNetNS, req.NetNS)
-	it.NS[createNSPID] = lowerLibpodNS(libpodPidNS, req.PidNS)
-	it.NS[createNSIPC] = lowerLibpodNS(libpodIpcNS, req.IpcNS)
-	it.NS[createNSUser] = lowerLibpodNS(libpodUserNS, req.UserNS)
-	it.NS[createNSUTS] = lowerLibpodNS(libpodUtsNS, req.UtsNS)
-	it.NS[createNSCgroup] = lowerLibpodNS(libpodCgroupNS, req.CgroupNS)
 
 	lowerLibpodMounts(req, it)
 	lowerLibpodHostPaths(req, it)
@@ -994,6 +993,21 @@ func lowerLibpodLaunch(req *libpodContainerCreateRequest, it *createIntent) {
 		Secrets:   req.EnvSecrets,
 		Merge:     req.EnvMerge,
 	}
+}
+
+// lowerLibpodHostAccess lowers the privileged flag, the six namespace objects
+// and the pod join, the fields the host-access rules read. See
+// lowerCompatHostAccess.
+func lowerLibpodHostAccess(req *libpodContainerCreateRequest, it *createIntent) {
+	it.Shape = createShapeLibpod
+	it.Privileged = req.Privileged
+	it.PodJoin = req.Pod
+	it.NS[createNSNet] = lowerLibpodNS(libpodNetNS, req.NetNS)
+	it.NS[createNSPID] = lowerLibpodNS(libpodPidNS, req.PidNS)
+	it.NS[createNSIPC] = lowerLibpodNS(libpodIpcNS, req.IpcNS)
+	it.NS[createNSUser] = lowerLibpodNS(libpodUserNS, req.UserNS)
+	it.NS[createNSUTS] = lowerLibpodNS(libpodUtsNS, req.UtsNS)
+	it.NS[createNSCgroup] = lowerLibpodNS(libpodCgroupNS, req.CgroupNS)
 }
 
 // lowerLibpodNS normalises one specgen namespace object. The host, path and

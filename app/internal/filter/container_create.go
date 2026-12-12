@@ -200,7 +200,7 @@ type ContainerCreateOptions struct {
 	// "ns:" prefix (case-insensitive) even when AllowHostNetwork is true.
 	// With AllowHostNetwork false the value is already refused, as
 	// "ns:<path>" is on every namespace mode whose host gate is off (see
-	// denyNamespacePathReason). Scoped to NetworkMode only. Default false.
+	// dimNSPath). Scoped to NetworkMode only. Default false.
 	DenyNamespacePathMode bool
 	RequiredLabels        []string
 
@@ -1550,36 +1550,12 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 		return reason, nil
 	}
 
-	if !p.allowPrivileged && createReq.HostConfig.Privileged {
-		return "container create denied: privileged containers are not allowed", nil
-	}
-	if !p.allowHostNetwork && isHostNamespaceMode(createReq.HostConfig.NetworkMode) {
-		return "container create denied: host network mode is not allowed", nil
-	}
-	if !p.allowHostPID && isHostNamespaceMode(createReq.HostConfig.PidMode) {
-		return "container create denied: host PID mode is not allowed", nil
-	}
-	if !p.allowHostIPC && isHostNamespaceMode(createReq.HostConfig.IpcMode) {
-		return "container create denied: host IPC mode is not allowed", nil
-	}
-	if !p.allowHostUserNS && isHostNamespaceMode(createReq.HostConfig.UsernsMode) {
-		return "container create denied: host user namespace mode is not allowed", nil
-	}
-	// On a cgroup v1 daemon "host" is the default cgroup namespace mode and
-	// docker inspect reports it, so a recreate tool replaying it asks for
-	// nothing new. The opt-in therefore only opens while every upstream
-	// endpoint is confirmed cgroup v1; unknown stays denied.
-	if !p.allowHostCgroupNS && (!p.allowHostCgroupNSOnCgroupV1 || !p.isUpstreamCgroupV1()) && isHostNamespaceMode(createReq.HostConfig.CgroupnsMode) {
-		return "container create denied: host cgroup namespace mode is not allowed", nil
-	}
-	if denyReason := p.denyNamespacePathReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyNamespaceSharingReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if p.denyNamespacePathMode && isNamespacePathMode(createReq.HostConfig.NetworkMode) {
-		return "container create denied: ns: namespace path mode is not allowed", nil
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	lowerCompatHostAccess(createReq, it)
+	policy := fromCompatPolicy(&p)
+	if reason, _ := evaluate(it, &policy, compatHostAccessDims); reason != "" {
+		return reason, nil
 	}
 	if !p.allowSysctls && len(createReq.HostConfig.Sysctls) > 0 {
 		return "container create denied: setting sysctls is not allowed", nil
@@ -1587,8 +1563,8 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	if len(createReq.HostConfig.VolumesFrom) > 0 {
 		return "container create denied: VolumesFrom is not allowed", nil
 	}
-	if isHostNamespaceMode(createReq.HostConfig.UTSMode) {
-		return "container create denied: host UTS mode is not allowed", nil
+	if reason, _ := evaluate(it, &policy, compatHostUTSDims); reason != "" {
+		return reason, nil
 	}
 	if strings.TrimSpace(createReq.HostConfig.CgroupParent) != "" {
 		return "container create denied: custom cgroup parent is not allowed", nil
@@ -1762,91 +1738,11 @@ func ContainerNamespaceRef(mode string) (ref string, ok bool) {
 // isNamespacePathMode reports whether mode has a case-insensitive "ns:"
 // prefix — the syntax for joining the namespace at an arbitrary path on the
 // daemon host, a form that bypasses the "host" literal check entirely.
-// Podman reads it on every HostConfig namespace mode; see
-// denyNamespacePathReason.
+// Podman reads it on every HostConfig namespace mode; see dimNSPath.
 func isNamespacePathMode(mode string) bool {
 	trimmed := strings.TrimSpace(mode)
 	const prefix = "ns:"
 	return len(trimmed) >= len(prefix) && strings.EqualFold(trimmed[:len(prefix)], prefix)
-}
-
-// denyNamespacePathReason holds a HostConfig namespace mode of "ns:<path>"
-// to the same gate as "host" for that namespace. Podman's compat create
-// parses NetworkMode, PidMode, IpcMode, UTSMode, UsernsMode and CgroupnsMode
-// with the same parsers its own CLI flags use, and "ns:<path>" joins
-// whatever namespace the path names, the host's included (Podman 5.8.6
-// pkg/specgen/namespaces.go ParseNamespace and ParseNetworkFlag). dockerd
-// has no such mode. Host UTS has no gate to open, so a UTS path never passes.
-func (p containerCreatePolicy) denyNamespacePathReason(hostConfig containerCreateHostConfig) string {
-	gates := [...]struct {
-		allowed bool
-		label   string
-		mode    string
-	}{
-		{p.allowHostNetwork, "network", hostConfig.NetworkMode},
-		{p.allowHostPID, "PID", hostConfig.PidMode},
-		{p.allowHostIPC, "IPC", hostConfig.IpcMode},
-		{p.allowHostUserNS, "user", hostConfig.UsernsMode},
-		{p.allowHostCgroupNS, "cgroup", hostConfig.CgroupnsMode},
-		{false, "UTS", hostConfig.UTSMode},
-	}
-	for _, g := range gates {
-		if !g.allowed && isNamespacePathMode(g.mode) {
-			return fmt.Sprintf("container create denied: %s namespace joined by path is not allowed", g.label)
-		}
-	}
-	return ""
-}
-
-// denyNamespaceSharingReason enforces restrictNamespaceSharing against every
-// HostConfig field that can join another container's namespace via
-// "container:<ref>": NetworkMode, PidMode, IpcMode, UTSMode, and (defensively —
-// stock Docker's support for a container: form here is unconfirmed) UsernsMode.
-// UTSMode is included because Docker does honor a "container:<ref>" join for it
-// (moby's UTSMode has an IsContainer/Container form); the separate host-UTS mode
-// is denied unconditionally above and is a different attack surface.
-//
-// CgroupnsMode is included for a Podman upstream. dockerd refuses any value
-// but "private", "host" and "" (moby 28.5.1
-// api/types/container/hostconfig.go:42-44, daemon/daemon_unix.go:726-727).
-// Podman's compat create parses the field with specgen.ParseNamespace, where
-// "container:<ref>" joins that container's cgroup namespace (Podman 5.8.6
-// pkg/api/handlers/compat/containers_create.go:485,
-// pkg/specgenutil/specgen.go:218-223 and
-// pkg/specgen/generate/namespaces.go:299-310).
-func (p containerCreatePolicy) denyNamespaceSharingReason(hostConfig containerCreateHostConfig) string {
-	if !p.restrictNamespaceSharing {
-		return ""
-	}
-	fields := [...]struct {
-		label string
-		mode  string
-	}{
-		{"network", hostConfig.NetworkMode},
-		{"PID", hostConfig.PidMode},
-		{"IPC", hostConfig.IpcMode},
-		{"UTS", hostConfig.UTSMode},
-		{"user", hostConfig.UsernsMode},
-		{"cgroup", hostConfig.CgroupnsMode},
-	}
-	for _, f := range fields {
-		// A path can name another container's namespace, and no list of
-		// container names can vouch for it.
-		if isNamespacePathMode(f.mode) {
-			return fmt.Sprintf("container create denied: %s namespace joined by path is not allowed while namespace sharing is restricted", f.label)
-		}
-		ref, ok := ContainerNamespaceRef(f.mode)
-		if !ok {
-			continue
-		}
-		if len(p.allowedNamespaceSharingContainers) == 0 {
-			return fmt.Sprintf("container create denied: %s namespace sharing with another container is not allowed", f.label)
-		}
-		if !slices.Contains(p.allowedNamespaceSharingContainers, ref) {
-			return fmt.Sprintf("container create denied: namespace-sharing target %q is not in the allowed list", ref)
-		}
-	}
-	return ""
 }
 
 func (p containerCreatePolicy) denyDeviceReason(hostConfig containerCreateHostConfig) string {
@@ -3147,13 +3043,4 @@ func normalizeStringList(values []string) []string {
 
 func isASCIILetter(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-}
-
-// isUpstreamCgroupV1 reports the current cgroup v1 confirmation, preferring
-// the live func over the static snapshot.
-func (p containerCreatePolicy) isUpstreamCgroupV1() bool {
-	if p.upstreamCgroupV1Func != nil {
-		return p.upstreamCgroupV1Func()
-	}
-	return p.upstreamCgroupV1
 }

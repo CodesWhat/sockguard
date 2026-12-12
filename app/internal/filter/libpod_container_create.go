@@ -474,14 +474,12 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 		return denyReason, nil
 	}
 
-	if !p.allowPrivileged && createReq.Privileged {
-		return "libpod container create denied: privileged containers are not allowed", nil
-	}
-	if denyReason := p.denyHostNamespaceReason(createReq); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyNamespaceSharingReason(createReq); denyReason != "" {
-		return denyReason, nil
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	lowerLibpodHostAccess(&createReq, it)
+	policy := fromLibpodPolicy(&p)
+	if reason, _ := evaluate(it, &policy, libpodHostAccessDims); reason != "" {
+		return reason, nil
 	}
 	if !p.allowTmpfsPrivilegedOptions && strings.EqualFold(strings.TrimSpace(createReq.ImageVolumeMode), "tmpfs") {
 		return "libpod container create denied: image_volume_mode \"tmpfs\" mounts the image's volumes as executable tmpfs; use \"bind\" or \"ignore\", or set request_body.libpod_container_create.allow_tmpfs_privileged_options", nil
@@ -564,7 +562,7 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	if denyReason := p.denyIDMappingsReason(createReq.IDMapping); denyReason != "" {
 		return denyReason, nil
 	}
-	if denyReason := p.denyResidualFieldsReason(createReq); denyReason != "" {
+	if denyReason := p.denyResidualFieldsReason(createReq, it); denyReason != "" {
 		return denyReason, nil
 	}
 
@@ -675,74 +673,16 @@ func (p libpodContainerCreatePolicy) denyDockerParityReason(req libpodContainerC
 	return ""
 }
 
-// denyHostNamespaceReason holds netns, pidns, ipcns, userns, utsns and
-// cgroupns to their host gates. While a gate is off its namespace can't be
-// the host's, can't be joined by path, and can't use a mode this package
-// doesn't know (see libpod_namespace.go).
-func (p libpodContainerCreatePolicy) denyHostNamespaceReason(req libpodContainerCreateRequest) string {
-	gates := [...]struct {
-		allowed bool
-		kind    libpodNamespaceKind
-		ns      libpodNamespace
-	}{
-		{p.allowHostNetwork, libpodNetNS, req.NetNS},
-		{p.allowHostPID, libpodPidNS, req.PidNS},
-		{p.allowHostIPC, libpodIpcNS, req.IpcNS},
-		{p.allowHostUserNS, libpodUserNS, req.UserNS},
-		{p.allowHostUTS, libpodUtsNS, req.UtsNS},
-		{p.allowHostCgroupNS, libpodCgroupNS, req.CgroupNS},
-	}
-	for _, g := range gates {
-		if g.allowed {
-			continue
-		}
-		if denyReason := g.ns.hostGateDenyReason("libpod container create", g.kind); denyReason != "" {
-			return denyReason
-		}
-	}
-	return ""
-}
-
-// denyNamespaceSharingReason enforces restrictNamespaceSharing against every
-// namespace field that can join another container's namespace via
-// {"nsmode":"container","value":"<ref>"}: netns, pidns, ipcns, userns, utsns
-// and cgroupns. Podman resolves all six with LookupContainer (Podman 5.8.6
-// pkg/specgen/generate/namespaces.go:146-310). Mirrors
-// containerCreatePolicy.denyNamespaceSharingReason's field coverage. A
-// namespace joined by path is refused on the same fields: the path can name
-// another container's namespace, and no list of container names can vouch for
-// it.
+// denyNamespaceSharingReason runs restrict_namespace_sharing against the five
+// namespaces a pod create carries, which are copied onto the infra container.
+// The pod inspector calls it with a request holding only those fields.
 func (p libpodContainerCreatePolicy) denyNamespaceSharingReason(req libpodContainerCreateRequest) string {
-	if !p.restrictNamespaceSharing {
-		return ""
-	}
-	fields := [...]struct {
-		label string
-		ns    libpodNamespace
-	}{
-		{"network", req.NetNS},
-		{"PID", req.PidNS},
-		{"IPC", req.IpcNS},
-		{"user", req.UserNS},
-		{"UTS", req.UtsNS},
-		{"cgroup", req.CgroupNS},
-	}
-	for _, f := range fields {
-		if f.ns.isPath() {
-			return fmt.Sprintf("libpod container create denied: %s namespace joined by path is not allowed while namespace sharing is restricted", f.label)
-		}
-		ref, ok := f.ns.containerRef()
-		if !ok {
-			continue
-		}
-		if len(p.allowedNamespaceSharingContainers) == 0 {
-			return fmt.Sprintf("libpod container create denied: %s namespace sharing with another container is not allowed", f.label)
-		}
-		if !slices.Contains(p.allowedNamespaceSharingContainers, ref) {
-			return fmt.Sprintf("libpod container create denied: namespace-sharing target %q is not in the allowed list", ref)
-		}
-	}
-	return ""
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	lowerLibpodHostAccess(&req, it)
+	policy := fromLibpodPolicy(&p)
+	reason, _ := evaluate(it, &policy, libpodSharingDims)
+	return reason
 }
 
 // denyImageSourceTrustReason is the native twin of denyImageMountReason on the

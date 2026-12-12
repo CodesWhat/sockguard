@@ -19,7 +19,7 @@ import (
 //   - "dependencyContainers" only orders startup, so it is left ungated here.
 //     When owner isolation is enabled, internal/ownership owner-checks it
 //     (libpod_create_references.go).
-//   - "pod" joins the pod's infra namespaces, so denyPodJoinReason holds it to
+//   - "pod" joins the pod's infra namespaces, so dimPodJoin holds it to
 //     restrictNamespaceSharing, the same switch that governs container:<ref>
 //     namespace joins. When owner isolation is enabled it is also owner-checked
 //     (libpod.go).
@@ -58,11 +58,12 @@ func (p libpodContainerCreatePolicy) denyNetworksEndpointReason(networks map[str
 }
 
 // denyResidualFieldsReason runs the gates in this file.
-func (p libpodContainerCreatePolicy) denyResidualFieldsReason(req libpodContainerCreateRequest) string {
+func (p libpodContainerCreatePolicy) denyResidualFieldsReason(req libpodContainerCreateRequest, it *createIntent) string {
 	if reason := p.denyUnifiedCgroupReason(req.Unified); reason != "" {
 		return reason
 	}
-	if reason := p.denyPodJoinReason(req.Pod); reason != "" {
+	policy := fromLibpodPolicy(&p)
+	if reason, _ := evaluate(it, &policy, libpodPodJoinDims); reason != "" {
 		return reason
 	}
 	if reason := p.denyStorageOptsReason(req.StorageOpts); reason != "" {
@@ -77,18 +78,6 @@ func (p libpodContainerCreatePolicy) denyResidualFieldsReason(req libpodContaine
 		return reason
 	}
 	return p.denyEnvHostReason(req.EnvHost)
-}
-
-// denyPodJoinReason refuses a non-empty "pod" while restrictNamespaceSharing
-// is on. Joining a pod shares its infra container's namespaces, which is the
-// same exposure as a {"nsmode":"container"} join, and a pod name can't be
-// vouched for by allowedNamespaceSharingContainers, which lists containers.
-// With the option off it passes, as container joins do.
-func (p libpodContainerCreatePolicy) denyPodJoinReason(pod string) string {
-	if !p.restrictNamespaceSharing || strings.TrimSpace(pod) == "" {
-		return ""
-	}
-	return "libpod container create denied: joining a pod is not allowed while namespace sharing is restricted"
 }
 
 // denyUnifiedCgroupReason refuses a non-empty "unified" map unless
