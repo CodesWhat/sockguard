@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.4] - 2026-12-12
+
+v3.5.4 promotes v3.5.4-rc.1 unchanged in behavior. It is a fix and performance release. A very large `WATCHDOG_USEC` no longer makes the systemd watchdog interval wrap negative, which could stop the keep-alive pings and get a healthy service restarted. Metrics label values with invalid UTF-8 are now written with U+FFFD instead of producing a scrape Prometheus rejects. The reverse proxy also reuses its response copy buffers through a pool, which cuts per-request allocation on large bodies with no change in behavior. The per-candidate notes follow below.
+
 ## [3.5.4-rc.1] - 2026-12-11
 
 ### Fixed

@@ -3,9 +3,9 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.5 is the current stable feature line, with v3.5.3 the latest release.
-This release is a fix release for address normalization and Podman stream timeouts, on top of the v3.5.2 security
-hardening pass. See the [migration guide](/migration) before upgrading. The
+Sockguard v3.5 is the current stable feature line, with v3.5.4 the latest release.
+This release is a fix and performance release for the systemd watchdog interval, metrics label encoding and proxy
+buffer reuse, on top of the v3.5.3 address normalization fixes. See the [migration guide](/migration) before upgrading. The
 v3.4, v3.3, v3.2 and v3.0 lines continue to receive security fixes.
 
 The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
@@ -345,6 +345,14 @@ not a published v3.1 release or a statement-coverage score.
 | --- | --- |
 | Addresses | `DOCKER_HOST` and upstream endpoint addresses normalize to a form that parses back to the same address. A zoned IPv6 host keeps its zone written as `%25`. A stray `%`, a non-ASCII zone, a query or a fragment is refused at startup. |
 | Timeouts | The `follow` and `stream` request timeout exemption on Podman routes exempts a request only when every decoder that could serve it reads a stream, so a Podman log stream is no longer cut at the request deadline. |
+
+## Shipped in v3.5.4
+
+| Track | What landed |
+| --- | --- |
+| Watchdog | A `WATCHDOG_USEC` of about 9.2e15 or more no longer makes the watchdog interval wrap negative. The interval is halved before conversion and a period too long for a `time.Duration` saturates at the longest one. |
+| Metrics | Label values with invalid UTF-8 are emitted with U+FFFD in place of the bad bytes, so a scrape no longer fails to parse. |
+| Performance | The reverse proxy reuses its 32KB response copy buffers through a pool, cutting per-request allocation on a 4 MiB body from about 40.4 KB to about 7.7 KB. |
 
 ## Twelve-month direction
 
