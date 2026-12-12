@@ -120,7 +120,7 @@ func TestRouteParity(t *testing.T) {
 			found.Add(s, "hook", norm+": filter runs "+hookNames(got)+", table says "+hookNames([]route.Hook{want}))
 		}
 	}
-	routetest.Compare(t, found, knownDrift)
+	routetest.Compare(t, found, knownRouteDrift)
 }
 
 func uniqueHooks(hooks []route.Hook) []route.Hook {
@@ -154,13 +154,13 @@ func hookNames(hooks []route.Hook) string {
 	return strings.Join(names, "+")
 }
 
-// knownDrift is every current disagreement between filter's inspector
+// knownRouteDrift is every current disagreement between filter's inspector
 // dispatch and the route table, each with why it exists.
 //
 // All of it is filter reading a path more widely than the route it names, to
 // inspect more rather than less, except exec start and resize, where the daemon
 // accepts more than filter does.
-var knownDrift = routetest.Drift{
+var knownRouteDrift = routetest.Drift{
 	"POST /exec/{name:.*}/start | hook":  "isExecStartPath and execActionIdentifier take one segment; moby registers {name:.*}, so POST /exec/a/b/start reaches the handler uninspected",
 	"POST /exec/{name:.*}/resize | hook": "isExecResizePath takes one segment; moby registers {name:.*}, so POST /exec/a/b/resize reaches the handler uninspected",
 
