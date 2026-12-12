@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Built with Go 1.27.5 and golang.org/x/net v0.64.0, which fix GO-2026-7052, GO-2026-7051 and GO-2026-7049 (CPU use in HTTP/2 and ReverseProxy trailer handling and IDNA processing)
+- `POST /libpod/containers/create` now applies the same endpoint rules as the Docker-compatible create and the libpod network connect route. A static IP, static MAC or per-network option in the `Networks` map is denied unless `request_body.libpod_network.allow_endpoint_config` or the matching `endpoint_config` field allows it, so a client can no longer pin an address at create time that the operator denied elsewhere. Setups that pin addresses through libpod creates on purpose need that setting.
+
 ## [3.4.0] - 2026-12-08
 
 ### Added
