@@ -413,3 +413,142 @@ func TestEvaluateMountDims(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluateScalarDims(t *testing.T) {
+	compat := func(p containerCreatePolicy, req containerCreateRequest, dims ...[]createDim) string {
+		it := acquireCreateIntent()
+		defer releaseCreateIntent(it)
+		lowerCompatScalars(&req, it)
+		lowerCompatMountAccess(&req, it)
+		lowerCompatNetworks(&req, it)
+		policy := fromCompatPolicy(&p)
+		var all []createDim
+		for _, d := range dims {
+			all = append(all, d...)
+		}
+		reason, _ := evaluate(it, &policy, all)
+		return reason
+	}
+	libpod := func(p libpodContainerCreatePolicy, req libpodContainerCreateRequest, dims ...[]createDim) string {
+		it := acquireCreateIntent()
+		defer releaseCreateIntent(it)
+		lowerLibpodScalars(&req, it)
+		lowerLibpodNetworks(&req, it)
+		lowerLibpodWorkload(&req, it)
+		policy := fromLibpodPolicy(&p)
+		var all []createDim
+		for _, d := range dims {
+			all = append(all, d...)
+		}
+		reason, _ := evaluate(it, &policy, all)
+		return reason
+	}
+	neg := -5
+	pids := int64(0)
+	gids := map[string]struct{}{"1000": {}}
+	compatHC := func(h containerCreateHostConfig) containerCreateRequest {
+		return containerCreateRequest{HostConfig: h}
+	}
+
+	tests := []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"compat volumes from", compat(containerCreatePolicy{}, compatHC(containerCreateHostConfig{VolumesFrom: []string{"a"}}), compatVolumesFromDims), "container create denied: VolumesFrom is not allowed"},
+		{"libpod volumes from", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{VolumesFrom: []string{"a"}}, libpodScalarDims), "libpod container create denied: VolumesFrom is not allowed"},
+		{"cgroup parent is trimmed", compat(containerCreatePolicy{}, compatHC(containerCreateHostConfig{CgroupParent: " "}), compatScalarDims), ""},
+		{"cgroup parent", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{CgroupParent: "x"}, libpodScalarDims), "libpod container create denied: custom cgroup parent is not allowed"},
+		{"compat group wording", compat(containerCreatePolicy{allowedGroupAdd: gids}, compatHC(containerCreateHostConfig{GroupAdd: []string{"0"}}), compatScalarDims), `container create denied: GroupAdd entry "0" is not an allowlisted numeric gid`},
+		{"libpod group wording", libpod(libpodContainerCreatePolicy{allowedGroupAdd: gids}, libpodContainerCreateRequest{Groups: []string{"0"}}, libpodScalarDims), `libpod container create denied: groups entry "0" is not an allowlisted numeric gid`},
+		{"groups with no allowlist", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{Groups: []string{"0"}}, libpodScalarDims), "libpod container create denied: supplemental group IDs are not allowed"},
+		{"compat hosts wording", compat(containerCreatePolicy{allowedExtraHosts: []extraHostEntry{{}}}, compatHC(containerCreateHostConfig{ExtraHosts: []string{"x:1.2.3.4"}}), compatScalarDims), `container create denied: ExtraHosts entry "x:1.2.3.4" is not allowlisted`},
+		{"libpod hosts wording", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{HostAdd: []string{"x:1.2.3.4"}}, libpodScalarDims), "libpod container create denied: ExtraHosts is not allowed"},
+		{"runtime", libpod(libpodContainerCreatePolicy{allowedRuntimes: []string{"runc"}}, libpodContainerCreateRequest{OCIRuntime: " crun "}, libpodScalarDims), `libpod container create denied: runtime "crun" is not allowlisted`},
+		{"links", compat(containerCreatePolicy{}, compatHC(containerCreateHostConfig{Links: []string{"db:a"}}), compatScalarDims), "container create denied: legacy container links (HostConfig.Links) are not allowed"},
+		{"oom opt-in", compat(containerCreatePolicy{}, compatHC(containerCreateHostConfig{OomScoreAdj: neg}), compatScalarDims), ""},
+		{"oom denied", compat(containerCreatePolicy{denyNegativeOomScoreAdj: true}, compatHC(containerCreateHostConfig{OomScoreAdj: neg}), compatScalarDims), "container create denied: negative OOM score adjustment is not allowed (OomScoreAdj -5)"},
+		{"libpod oom denied", libpod(libpodContainerCreatePolicy{denyNegativeOomScoreAdj: true}, libpodContainerCreateRequest{OOMScoreAdj: &neg}, libpodResidualDims), "libpod container create denied: negative OOM score adjustment is not allowed (OomScoreAdj -5)"},
+		{"compat storage opts allowed by default", compat(containerCreatePolicy{}, compatHC(containerCreateHostConfig{StorageOpt: map[string]string{"size": "1g"}}), compatScalarDims), ""},
+		{"compat storage opts denied", compat(containerCreatePolicy{denyStorageOpts: true}, compatHC(containerCreateHostConfig{StorageOpt: map[string]string{"size": "1g"}}), compatScalarDims), "container create denied: StorageOpt is not allowed (set allow_storage_opts: true)"},
+		{"libpod storage opts denied by default", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{StorageOpts: map[string]string{"size": "1g"}}, libpodResidualDims), "libpod container create denied: storage_opts is not allowed (set allow_storage_opts: true)"},
+		{"volume driver on a mount", compat(containerCreatePolicy{allowedVolumeDrivers: map[string]struct{}{"local": {}}}, compatHC(containerCreateHostConfig{Mounts: []containerCreateMount{{Type: "volume", Source: "v", Target: "/d", VolumeOptions: &containerCreateMountVolumeOptions{DriverConfig: &containerCreateMountVolumeDriverConfig{Name: "nfs"}}}}}), compatScalarDims), `container create denied: mount volume driver "nfs" is not in allowed_volume_drivers`},
+		{"annotations", compat(containerCreatePolicy{}, compatHC(containerCreateHostConfig{Annotations: map[string]string{"RUN.OCI.handler": "x"}}), compatAnnotationDims), `container create denied: runtime annotation "RUN.OCI.handler" is not allowed (set allow_runtime_annotations: true)`},
+		{"dockerd exempts podman annotations", compat(containerCreatePolicy{dockerUpstream: true}, compatHC(containerCreateHostConfig{Annotations: map[string]string{"io.podman.annotations.autoremove": "true"}}), compatAnnotationDims), ""},
+		{"compat endpoint", compat(containerCreatePolicy{}, containerCreateRequest{NetworkingConfig: containerCreateNetworkingConfig{EndpointsConfig: map[string]*networkEndpointConfig{"n": {Links: []string{"a"}}}}}, compatNetworkDims), "container create denied: endpoint links are not allowed"},
+		{"compat endpoint opened", compat(containerCreatePolicy{allowEndpointConfig: true}, containerCreateRequest{MacAddress: "02:42:ac:11:00:02"}, compatNetworkDims), ""},
+		{"compat endpoint static address prefix", compat(containerCreatePolicy{}, containerCreateRequest{NetworkingConfig: containerCreateNetworkingConfig{EndpointsConfig: map[string]*networkEndpointConfig{"n": {IPPrefixLen: 24}}}}, compatNetworkDims), "container create denied: endpoint static IP configuration is not allowed"},
+		{"compat root mac", compat(containerCreatePolicy{}, containerCreateRequest{MacAddress: "02:42:ac:11:00:02"}, compatNetworkDims), "container create denied: container MAC address is not allowed"},
+		{"compat root mac granular opt-in", compat(containerCreatePolicy{endpointConfig: EndpointConfigOptions{AllowMACPinning: true}}, containerCreateRequest{MacAddress: "02:42:ac:11:00:02"}, compatNetworkDims), ""},
+		{"an endpoint named empty is not the legacy one", compat(containerCreatePolicy{}, containerCreateRequest{NetworkingConfig: containerCreateNetworkingConfig{EndpointsConfig: map[string]*networkEndpointConfig{"": {GwPriority: 1}}}}, compatNetworkDims), "container create denied: endpoint gateway priority is not allowed"},
+		{"libpod endpoint blank static ip passes", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{Networks: map[string]*libpodNetworkConnectRequest{"n": {StaticIPs: []string{" "}}}}, libpodEndpointDims), ""},
+		{"libpod endpoint static ip", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{Networks: map[string]*libpodNetworkConnectRequest{"n": {StaticIPs: []string{"10.0.0.2"}}}}, libpodEndpointDims), "libpod container create denied: endpoint static IP configuration is not allowed"},
+		{"libpod endpoints in name order", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{Networks: map[string]*libpodNetworkConnectRequest{"b": {StaticIPs: []string{"10.0.0.2"}}, "a": {Options: map[string]string{"x": "y"}}}}, libpodEndpointDims), "libpod container create denied: endpoint driver options are not allowed"},
+		{"compat memory", compat(containerCreatePolicy{requireMemoryLimit: true}, compatHC(containerCreateHostConfig{}), compatResourceDims), "container create denied: a memory limit is required (set HostConfig.Memory)"},
+		{"libpod memory", libpod(libpodContainerCreatePolicy{requireMemoryLimit: true}, libpodContainerCreateRequest{}, libpodResourceDims), "libpod container create denied: a memory limit is required (set resource_limits.memory.limit)"},
+		{"swap", compat(containerCreatePolicy{requireMemoryLimit: true, requireMemorySwapLimit: true}, compatHC(containerCreateHostConfig{Memory: 1, MemorySwap: -1}), compatResourceDims), "container create denied: unlimited swap is not allowed when a memory limit is required (set HostConfig.MemorySwap to 0 or a positive value, not -1)"},
+		{"compat cpu shares count", compat(containerCreatePolicy{requireCPULimit: true}, compatHC(containerCreateHostConfig{CpuShares: 2}), compatResourceDims), ""},
+		{"hard cpu does not take shares", compat(containerCreatePolicy{requireCPULimitHard: true}, compatHC(containerCreateHostConfig{CpuShares: 2}), compatResourceDims), "container create denied: a hard CPU cap is required (set HostConfig.NanoCpus or CpuQuota; CpuShares is a relative priority weight, not a cap, and does not satisfy this check)"},
+		{"compat nano cpus is a hard cap", compat(containerCreatePolicy{requireCPULimitHard: true}, compatHC(containerCreateHostConfig{NanoCpus: 1}), compatResourceDims), ""},
+		{"compat pids", compat(containerCreatePolicy{requirePidsLimit: true}, compatHC(containerCreateHostConfig{PidsLimit: &pids}), compatResourceDims), "container create denied: a PIDs limit is required (set HostConfig.PidsLimit to a positive value)"},
+		{"libpod unified clears the memory limit", libpod(libpodContainerCreatePolicy{requireMemoryLimit: true}, libpodContainerCreateRequest{ResourceLimits: libpodResourceLimits{Memory: libpodMemoryResourceLimit{Limit: 1 << 30}}, Unified: map[string]string{"memory.max": "max"}}, libpodResourceDims), "libpod container create denied: a memory limit is required (set resource_limits.memory.limit)"},
+		{"labels", compat(containerCreatePolicy{requiredLabels: []string{"owner"}}, containerCreateRequest{Labels: map[string]string{"owner": " "}}, compatResourceDims), `container create denied: required label "owner" is missing or empty`},
+		{"libpod labels", libpod(libpodContainerCreatePolicy{requiredLabels: []string{"owner"}}, libpodContainerCreateRequest{}, libpodResourceDims), `libpod container create denied: required label "owner" is missing or empty`},
+		{"unified", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{Unified: map[string]string{"memory.max": "1"}}, libpodUnifiedDims), "libpod container create denied: raw cgroup v2 settings (unified) are not allowed (set allow_unified_cgroup_settings: true)"},
+		{"env_host", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{EnvHost: true}, libpodResidualDims), "libpod container create denied: inheriting the host environment (env_host) is not allowed (set allow_env_host: true)"},
+		{"image volume mode", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{ImageVolumeMode: " TMPFS "}, libpodImageVolumeModeDims), `libpod container create denied: image_volume_mode "tmpfs" mounts the image's volumes as executable tmpfs; use "bind" or "ignore", or set request_body.libpod_container_create.allow_tmpfs_privileged_options`},
+		{"log driver", compat(containerCreatePolicy{logDrivers: newLogDriverPolicy([]string{"json-file"}, nil)}, compatHC(containerCreateHostConfig{LogConfig: containerCreateLogConfig{Type: "syslog"}}), compatNetworkDims), `container create denied: log driver "syslog" is not allowed (see allowed_log_drivers)`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Fatalf("reason = %q, want %q", tt.got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLowerReferenceGaps(t *testing.T) {
+	var compat containerCreateRequest
+	body := `{"HostConfig":{"Links":["/db:alias"]},"NetworkingConfig":{"EndpointsConfig":{"a":{"NetworkID":"abc"},"b":{"NetworkID":7}}}}`
+	if err := json.Unmarshal([]byte(body), &compat); err != nil {
+		t.Fatalf("a NetworkID that isn't a string must still decode: %v", err)
+	}
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	lowerCompatScalars(&compat, it)
+	lowerCompatNetworks(&compat, it)
+	if len(it.Scalars.Links) != 1 || len(it.Endpoints) != 2 || it.Endpoints[0].NetworkID != "abc" || it.Endpoints[1].NetworkID != "" {
+		t.Fatalf("links = %q, endpoints = %+v", it.Scalars.Links, it.Endpoints)
+	}
+
+	var libpod libpodContainerCreateRequest
+	body = `{"secrets":[{"Source":"s1"},null,{"Source":3}],"dependencyContainers":["dep",4],"image_volumes":[{"Source":"img"},"junk"]}`
+	if err := json.Unmarshal([]byte(body), &libpod); err != nil {
+		t.Fatal(err)
+	}
+	it2 := acquireCreateIntent()
+	defer releaseCreateIntent(it2)
+	lowerLibpodMountAccess(&libpod, it2)
+	lowerLibpodReferences(&libpod, it2)
+	if got := it2.Scalars.Secrets; len(got) != 2 || got[0] != "s1" || got[1] != "" {
+		t.Errorf("secrets = %q", got)
+	}
+	if got := it2.Scalars.DependsOn; len(got) != 2 || got[0] != "dep" || got[1] != "" {
+		t.Errorf("dependencyContainers = %q", got)
+	}
+	if len(it2.Mounts) != 2 || it2.Mounts[0].Source != "img" || it2.Mounts[1].Source != "" {
+		t.Errorf("image volumes = %+v", it2.Mounts)
+	}
+
+	var odd libpodContainerCreateRequest
+	if err := json.Unmarshal([]byte(`{"secrets":"x","dependencyContainers":{"a":1}}`), &odd); err != nil {
+		t.Fatalf("an oddly typed field must still decode: %v", err)
+	}
+	it3 := acquireCreateIntent()
+	defer releaseCreateIntent(it3)
+	lowerLibpodReferences(&odd, it3)
+	if len(it3.Scalars.Secrets) != 0 || len(it3.Scalars.DependsOn) != 0 {
+		t.Errorf("odd = %+v", it3.Scalars)
+	}
+}

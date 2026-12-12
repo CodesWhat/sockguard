@@ -209,7 +209,7 @@ type LibpodContainerCreateOptions struct {
 
 	// AllowUnifiedCgroupSettings permits a non-empty "unified" map, raw
 	// cgroup v2 knobs written straight into the container's cgroup. Default
-	// false. See denyUnifiedCgroupReason.
+	// false. See evalUnified.
 	AllowUnifiedCgroupSettings bool
 
 	// WarnUnknownFields logs one line per create naming the body keys outside
@@ -225,18 +225,18 @@ type LibpodContainerCreateOptions struct {
 
 	// AllowEnvHost permits "env_host": true, which copies the Podman
 	// daemon's own environment into the container. Default false. See
-	// denyEnvHostReason.
+	// evalEnvHost.
 	AllowEnvHost bool
 
 	// AllowStorageOpts permits a non-empty "storage_opts" map. Default false.
-	// See denyStorageOptsReason.
+	// See evalStorageOpts.
 	AllowStorageOpts bool
 	// DenyNegativeOomScoreAdj denies a negative "oom_score_adj", the native
 	// spelling of container_create's HostConfig.OomScoreAdj gate. Default false.
 	DenyNegativeOomScoreAdj bool
 
 	// AllowRuntimeAnnotations permits "annotations" keys under run.oci.
-	// Default false. See denyRuntimeAnnotationsReason.
+	// Default false. See evalAnnotations.
 	AllowRuntimeAnnotations bool
 }
 
@@ -455,6 +455,8 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	lowerLibpodConfinement(&createReq, it)
 	lowerLibpodDeviceAccess(&createReq, it)
 	lowerLibpodMountAccess(&createReq, it)
+	lowerLibpodScalars(&createReq, it)
+	lowerLibpodNetworks(&createReq, it)
 	policy := fromLibpodPolicy(&p)
 	if reason, _ := evaluate(it, &policy, launchImageDims); reason != "" {
 		return reason, nil
@@ -467,35 +469,32 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	if reason, _ := evaluate(it, &policy, libpodHostAccessDims); reason != "" {
 		return reason, nil
 	}
-	if !p.allowTmpfsPrivilegedOptions && strings.EqualFold(strings.TrimSpace(createReq.ImageVolumeMode), "tmpfs") {
-		return "libpod container create denied: image_volume_mode \"tmpfs\" mounts the image's volumes as executable tmpfs; use \"bind\" or \"ignore\", or set request_body.libpod_container_create.allow_tmpfs_privileged_options", nil
+	if reason, _ := evaluate(it, &policy, libpodImageVolumeModeDims); reason != "" {
+		return reason, nil
 	}
 	if reason, _, _ := evaluateCtx(r.Context(), it, &policy, libpodMountDims); reason != "" {
 		return reason, nil
 	}
-	if denyReason := p.logDrivers.denyMapReason("libpod container create", createReq.LogConfiguration.Driver, createReq.LogConfiguration.Options); denyReason != "" {
-		return denyReason, nil
+	if reason, _ := evaluate(it, &policy, libpodLogDriverDims); reason != "" {
+		return reason, nil
 	}
 	if reason, _ := evaluate(it, &policy, libpodDeviceDims); reason != "" {
 		return reason, nil
 	}
-	if denyReason := p.denyDockerParityReason(createReq); denyReason != "" {
-		return denyReason, nil
+	if reason, _ := evaluate(it, &policy, libpodScalarDims); reason != "" {
+		return reason, nil
 	}
 	if reason, _ := evaluate(it, &policy, libpodDeviceRuleDims); reason != "" {
 		return reason, nil
 	}
-	if denyReason := p.denyNetworksEndpointReason(createReq.Networks); denyReason != "" {
-		return denyReason, nil
+	if reason, _ := evaluate(it, &policy, libpodEndpointDims); reason != "" {
+		return reason, nil
 	}
 	if reason, _ := evaluate(it, &policy, libpodConfinementDims); reason != "" {
 		return reason, nil
 	}
-	if denyReason := p.denyResourceLimitReason(overlayLibpodCreateUnified(createReq.ResourceLimits, createReq.Unified)); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyRequiredLabelsReason(createReq.Labels); denyReason != "" {
-		return denyReason, nil
+	if reason, _ := evaluate(it, &policy, libpodResourceDims); reason != "" {
+		return reason, nil
 	}
 	if reason, _ := evaluate(it, &policy, sysctlsDims); reason != "" {
 		return reason, nil
@@ -506,8 +505,14 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	if denyReason := p.denyIDMappingsReason(createReq.IDMapping); denyReason != "" {
 		return denyReason, nil
 	}
-	if denyReason := p.denyResidualFieldsReason(createReq, it); denyReason != "" {
-		return denyReason, nil
+	if reason, _ := evaluate(it, &policy, libpodUnifiedDims); reason != "" {
+		return reason, nil
+	}
+	if reason, _ := evaluate(it, &policy, libpodPodJoinDims); reason != "" {
+		return reason, nil
+	}
+	if reason, _ := evaluate(it, &policy, libpodResidualDims); reason != "" {
+		return reason, nil
 	}
 
 	if p.imageTrustVerifier != nil {
@@ -542,36 +547,17 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	return "", nil
 }
 
-// denyDockerParityReason holds the libpod spellings of the fields
-// container_create denies or gates to the same posture and, where Docker takes
-// an opt-in, the same opt-in. The reasons are Docker's with the libpod prefix.
-func (p libpodContainerCreatePolicy) denyDockerParityReason(req libpodContainerCreateRequest) string {
-	if len(req.VolumesFrom) > 0 {
-		return "libpod container create denied: VolumesFrom is not allowed"
-	}
-	if strings.TrimSpace(req.CgroupParent) != "" {
-		return "libpod container create denied: custom cgroup parent is not allowed"
-	}
-	if len(req.Groups) > 0 {
-		if len(p.allowedGroupAdd) == 0 {
-			return "libpod container create denied: supplemental group IDs are not allowed"
-		}
-		if reason := denyListEntries("libpod container create", "groups entry", req.Groups, groupAddVerdict(p.allowedGroupAdd)); reason != "" {
-			return reason
-		}
-	}
-	if len(req.HostAdd) > 0 {
-		if len(p.allowedExtraHosts) == 0 {
-			return "libpod container create denied: ExtraHosts is not allowed"
-		}
-		if reason := denyListEntries("libpod container create", "hostadd entry", req.HostAdd, extraHostVerdict(p.allowedExtraHosts)); reason != "" {
-			return reason
-		}
-	}
-	if runtime := strings.TrimSpace(req.OCIRuntime); runtime != "" && !slices.Contains(p.allowedRuntimes, runtime) {
-		return fmt.Sprintf("libpod container create denied: runtime %q is not allowlisted", runtime)
-	}
-	return ""
+// scalarReason lowers the names a pod create shares with a container create
+// (volumes_from and cgroup_parent) and runs dims over them. The pod inspector
+// holds them to the same gates through it.
+func (p libpodContainerCreatePolicy) scalarReason(req *libpodContainerCreateRequest, dims []createDim) string {
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	it.Shape = createShapeLibpod
+	lowerLibpodNames(req, it)
+	policy := fromLibpodPolicy(&p)
+	reason, _ := evaluate(it, &policy, dims)
+	return reason
 }
 
 // denyNamespaceSharingReason runs restrict_namespace_sharing against the five
@@ -604,17 +590,6 @@ func (p libpodContainerCreatePolicy) mountReason(ctx context.Context, req *libpo
 	return reason
 }
 
-// denyRequiredLabelsReason enforces required_labels against the labels map.
-// A key must be present with a value that isn't blank, as on container_create.
-func (p libpodContainerCreatePolicy) denyRequiredLabelsReason(labels map[string]string) string {
-	for _, key := range p.requiredLabels {
-		if value, ok := labels[key]; !ok || strings.TrimSpace(value) == "" {
-			return fmt.Sprintf("libpod container create denied: required label %q is missing or empty", key)
-		}
-	}
-	return ""
-}
-
 // overlayLibpodCreateUnified applies the cgroup v2 files of a create's
 // `unified` map to its resource limits. With allow_unified_cgroup_settings on,
 // Podman writes the map after the typed limits, so memory.max, cpu.max and
@@ -645,29 +620,16 @@ func overlayLibpodCreateUnified(limits libpodResourceLimits, unified map[string]
 	return limits
 }
 
-// denyResourceLimitReason enforces requireMemoryLimit/requireCPULimit/
-// requireCPULimitHard/requirePidsLimit against resource_limits. Mirrors
-// container_create.go's resourceLimitDenyReason semantics: requireCPULimit
-// accepts any of quota/period/shares as evidence of intent; requireCPULimitHard
-// only accepts quota (a genuine CFS time cap — shares/period alone enforce
-// nothing on an uncontended host).
+// denyResourceLimitReason runs the require_*_limit gate over limits alone, for
+// the tests that exercise it without a whole body.
 func (p libpodContainerCreatePolicy) denyResourceLimitReason(limits libpodResourceLimits) string {
-	if p.requireMemoryLimit && limits.Memory.Limit <= 0 {
-		return "libpod container create denied: a memory limit is required (set resource_limits.memory.limit)"
-	}
-	if p.requireMemoryLimit && p.requireMemorySwapLimit && limits.Memory.Swap < 0 {
-		return "libpod container create denied: unlimited swap is not allowed when a memory limit is required (set resource_limits.memory.swap to 0 or a positive value, not -1)"
-	}
-	if p.requireCPULimit && limits.CPU.Quota <= 0 && limits.CPU.Period == 0 && limits.CPU.Shares == 0 {
-		return "libpod container create denied: a CPU limit is required (set resource_limits.cpu.quota, period, or shares)"
-	}
-	if p.requireCPULimitHard && limits.CPU.Quota <= 0 {
-		return "libpod container create denied: a hard CPU cap is required (set resource_limits.cpu.quota; shares is a relative priority weight, not a cap, and does not satisfy this check)"
-	}
-	if p.requirePidsLimit && limits.Pids.Limit <= 0 {
-		return "libpod container create denied: a PIDs limit is required (set resource_limits.pids.limit to a positive value)"
-	}
-	return ""
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	it.Shape = createShapeLibpod
+	lowerLibpodResources(&libpodContainerCreateRequest{ResourceLimits: limits}, it)
+	policy := fromLibpodPolicy(&p)
+	reason, _ := evaluate(it, &policy, []createDim{dimResources})
+	return reason
 }
 
 // denySystemdModeReason denies any "systemd" value other than the literal

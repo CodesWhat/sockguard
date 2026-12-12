@@ -142,6 +142,34 @@ const (
 	dimMountSubpaths
 	dimTmpfsOptions
 	dimLegacyTmpfs
+	// dimVolumesFrom, dimCgroupParent, dimGroups, dimExtraHosts and dimRuntime
+	// are the fields both shapes hold to the same posture. dimLinks, dimOOMScore
+	// and dimStorageOpts follow them, and dimVolumeDrivers is compat's.
+	dimVolumesFrom
+	dimCgroupParent
+	dimGroups
+	dimExtraHosts
+	dimRuntime
+	dimLinks
+	dimOOMScore
+	dimStorageOpts
+	dimVolumeDrivers
+	// dimAnnotations is the run.oci.* annotation gate. dimLogDriver is
+	// allowed_log_drivers.
+	dimAnnotations
+	dimLogDriver
+	// dimEndpointConfig is the per-network endpoint settings, and
+	// dimRootMAC is compat's deprecated container-wide MacAddress.
+	dimEndpointConfig
+	dimRootMAC
+	// dimResources is the require_*_limit options, and dimRequiredLabels is
+	// required_labels.
+	dimResources
+	dimRequiredLabels
+	// dimUnified, dimEnvHost and dimImageVolumeMode are libpod's.
+	dimUnified
+	dimEnvHost
+	dimImageVolumeMode
 )
 
 // The dimension lists each inspector runs. Compat's host UTS and libpod's pod
@@ -163,8 +191,26 @@ var (
 	// its mounts, propagation, image mounts, types, subpaths, tmpfs options and
 	// log path. Libpod checks mounts[], then its host paths, then propagation.
 	compatMountFieldDims = []createDim{dimMountFields}
-	compatMountDims      = []createDim{dimBindMounts, dimBindPropagation, dimImageSources, dimMountTypes, dimMountSubpaths, dimTmpfsOptions, dimLegacyTmpfs, dimLogPath}
-	libpodMountDims      = []createDim{dimBindMounts, dimRootfs, dimOverlayVolumes, dimNamedVolumes, dimInitPath, dimHostFiles, dimLogPath, dimBindPropagation}
+	// Compat runs VolumesFrom ahead of the UTS gate, and the rest of its
+	// scalars after it. Annotations sit between the devices and the mounts, and
+	// the log driver and endpoint settings after them.
+	compatVolumesFromDims = []createDim{dimVolumesFrom}
+	compatScalarDims      = []createDim{dimCgroupParent, dimGroups, dimOOMScore, dimStorageOpts, dimVolumeDrivers, dimExtraHosts, dimLinks, dimRuntime}
+	compatAnnotationDims  = []createDim{dimAnnotations}
+	compatNetworkDims     = []createDim{dimLogDriver, dimEndpointConfig, dimRootMAC}
+	compatResourceDims    = []createDim{dimResources, dimRequiredLabels}
+	// Libpod checks the log driver right after its mounts, the fields it shares
+	// with compat after its devices, and its endpoints, resources and labels
+	// around the confinement. Its residual gates close the list.
+	libpodLogDriverDims       = []createDim{dimLogDriver}
+	libpodScalarDims          = []createDim{dimVolumesFrom, dimCgroupParent, dimGroups, dimExtraHosts, dimRuntime}
+	libpodEndpointDims        = []createDim{dimEndpointConfig}
+	libpodResourceDims        = []createDim{dimResources, dimRequiredLabels}
+	libpodResidualDims        = []createDim{dimStorageOpts, dimOOMScore, dimAnnotations, dimEnvHost}
+	libpodUnifiedDims         = []createDim{dimUnified}
+	compatMountDims           = []createDim{dimBindMounts, dimBindPropagation, dimImageSources, dimMountTypes, dimMountSubpaths, dimTmpfsOptions, dimLegacyTmpfs, dimLogPath}
+	libpodImageVolumeModeDims = []createDim{dimImageVolumeMode}
+	libpodMountDims           = []createDim{dimBindMounts, dimRootfs, dimOverlayVolumes, dimNamedVolumes, dimInitPath, dimHostFiles, dimLogPath, dimBindPropagation}
 	// require_non_root_user, require_numeric_user and require_readonly_rootfs
 	// sit between no-new-privileges and cap_drop in both shapes.
 	sysctlsDims = []createDim{dimSysctls}
@@ -243,6 +289,27 @@ type createPolicy struct {
 	imageTrustEnforce        bool
 	bindPropagation          *bindPropagationPolicy
 
+	// The resource limits a create must set, and the labels it must carry.
+	requireMemory     bool
+	requireMemorySwap bool
+	requireCPU        bool
+	requireCPUHard    bool
+	requirePids       bool
+	requiredLabels    []string
+
+	allowedGroups           map[string]struct{}
+	allowedExtraHosts       []extraHostEntry
+	allowedRuntimes         []string
+	denyNegativeOOM         bool
+	denyStorageOpts         bool
+	allowRuntimeAnnotations bool
+	allowedVolumeDrivers    map[string]struct{}
+	logDrivers              *logDriverPolicy
+	allowEndpointConfig     bool
+	endpointConfig          EndpointConfigOptions
+	allowUnified            bool
+	allowEnvHost            bool
+
 	allowAllCaps           bool
 	allowedCaps            []string
 	denyUnconfinedSeccomp  bool
@@ -320,6 +387,22 @@ func fromCompatPolicy(p *containerCreatePolicy) createPolicy {
 	cp.allowLogPath = p.allowLogPath
 	cp.imageTrustEnforce = p.imageTrustCfg.Mode == imagetrust.ModeEnforce
 	cp.bindPropagation = &p.bindPropagation
+	cp.requireMemory = p.requireMemoryLimit
+	cp.requireMemorySwap = p.requireMemorySwapLimit
+	cp.requireCPU = p.requireCPULimit
+	cp.requireCPUHard = p.requireCPULimitHard
+	cp.requirePids = p.requirePidsLimit
+	cp.requiredLabels = p.requiredLabels
+	cp.allowedGroups = p.allowedGroupAdd
+	cp.allowedExtraHosts = p.allowedExtraHosts
+	cp.allowedRuntimes = p.allowedRuntimes
+	cp.denyNegativeOOM = p.denyNegativeOomScoreAdj
+	cp.allowRuntimeAnnotations = p.allowRuntimeAnnotations
+	cp.logDrivers = &p.logDrivers
+	cp.allowEndpointConfig = p.allowEndpointConfig
+	cp.endpointConfig = p.endpointConfig
+	cp.denyStorageOpts = p.denyStorageOpts
+	cp.allowedVolumeDrivers = p.allowedVolumeDrivers
 	return cp
 }
 
@@ -378,6 +461,23 @@ func fromLibpodPolicy(p *libpodContainerCreatePolicy) createPolicy {
 	cp.allowLogPath = p.allowLogPath
 	cp.imageTrustEnforce = p.imageTrustCfg.Mode == imagetrust.ModeEnforce
 	cp.bindPropagation = &p.bindPropagation
+	cp.requireMemory = p.requireMemoryLimit
+	cp.requireMemorySwap = p.requireMemorySwapLimit
+	cp.requireCPU = p.requireCPULimit
+	cp.requireCPUHard = p.requireCPULimitHard
+	cp.requirePids = p.requirePidsLimit
+	cp.requiredLabels = p.requiredLabels
+	cp.allowedGroups = p.allowedGroupAdd
+	cp.allowedExtraHosts = p.allowedExtraHosts
+	cp.allowedRuntimes = p.allowedRuntimes
+	cp.denyNegativeOOM = p.denyNegativeOomScoreAdj
+	cp.allowRuntimeAnnotations = p.allowRuntimeAnnotations
+	cp.logDrivers = &p.logDrivers
+	cp.allowEndpointConfig = p.allowEndpointConfig
+	cp.endpointConfig = p.endpointConfig
+	cp.denyStorageOpts = !p.allowStorageOpts
+	cp.allowUnified = p.allowUnifiedCgroupSettings
+	cp.allowEnvHost = p.allowEnvHost
 	return cp
 }
 
@@ -503,6 +603,42 @@ func evaluateCtx(ctx context.Context, it *createIntent, p *createPolicy, dims []
 			reason = evalTmpfsOptions(it, p)
 		case dimLegacyTmpfs:
 			reason = evalLegacyTmpfs(it, p)
+		case dimVolumesFrom:
+			reason = evalVolumesFrom(it, p)
+		case dimCgroupParent:
+			reason = evalCgroupParent(it, p)
+		case dimGroups:
+			reason = evalGroups(it, p)
+		case dimExtraHosts:
+			reason = evalExtraHosts(it, p)
+		case dimRuntime:
+			reason = evalRuntime(it, p)
+		case dimLinks:
+			reason = evalLinks(it, p)
+		case dimOOMScore:
+			reason = evalOOMScore(it, p)
+		case dimStorageOpts:
+			reason = evalStorageOpts(it, p)
+		case dimVolumeDrivers:
+			reason = evalVolumeDrivers(it, p)
+		case dimAnnotations:
+			reason = evalAnnotations(it, p)
+		case dimLogDriver:
+			reason = evalLogDriver(it, p)
+		case dimEndpointConfig:
+			reason = evalEndpointConfig(it, p)
+		case dimRootMAC:
+			reason = evalRootMAC(it, p)
+		case dimResources:
+			reason = evalResources(it, p)
+		case dimRequiredLabels:
+			reason = evalRequiredLabels(it, p)
+		case dimUnified:
+			reason = evalUnified(it, p)
+		case dimEnvHost:
+			reason = evalEnvHost(it, p)
+		case dimImageVolumeMode:
+			reason = evalImageVolumeMode(it, p)
 		}
 		if reason != "" {
 			return reason, dim, nil
@@ -971,6 +1107,18 @@ type createReasonTemplates struct {
 	nonRoot      string
 	numericUser  string
 	readonlyRoot string
+	// groupsField and hostsField name the list entry in a reason, and
+	// storageOpts the field the storage options came from.
+	groupsField string
+	hostsField  string
+	storageOpts string
+	// memory, memorySwap, cpu, cpuHard and pids spell the limit a
+	// require_*_limit option asks for.
+	memory     string
+	memorySwap string
+	cpu        string
+	cpuHard    string
+	pids       string
 }
 
 var compatReasons = createReasonTemplates{
@@ -983,6 +1131,14 @@ var compatReasons = createReasonTemplates{
 	nonRoot:        "non-root user is required (set Config.User to a non-zero UID or non-root username)",
 	numericUser:    "Config.User must be a numeric uid[:gid] when require_numeric_user is set",
 	readonlyRoot:   "read-only root filesystem is required (set HostConfig.ReadonlyRootfs to true)",
+	groupsField:    "GroupAdd entry",
+	hostsField:     "ExtraHosts entry",
+	storageOpts:    "StorageOpt is not allowed (set allow_storage_opts: true)",
+	memory:         "a memory limit is required (set HostConfig.Memory)",
+	memorySwap:     "unlimited swap is not allowed when a memory limit is required (set HostConfig.MemorySwap to 0 or a positive value, not -1)",
+	cpu:            "a CPU limit is required (set HostConfig.NanoCpus, CpuQuota, CpuPeriod, or CpuShares)",
+	cpuHard:        "a hard CPU cap is required (set HostConfig.NanoCpus or CpuQuota; CpuShares is a relative priority weight, not a cap, and does not satisfy this check)",
+	pids:           "a PIDs limit is required (set HostConfig.PidsLimit to a positive value)",
 	host: [createNSCount]string{
 		createNSNet:    "host network mode",
 		createNSPID:    "host PID mode",
@@ -1004,6 +1160,14 @@ var libpodReasons = createReasonTemplates{
 	nonRoot:           "non-root user is required (set User to a non-zero UID or non-root username)",
 	numericUser:       "User must be a numeric uid[:gid] when require_numeric_user is set",
 	readonlyRoot:      "read-only root filesystem is required (set read_only_filesystem to true)",
+	groupsField:       "groups entry",
+	hostsField:        "hostadd entry",
+	storageOpts:       "storage_opts is not allowed (set allow_storage_opts: true)",
+	memory:            "a memory limit is required (set resource_limits.memory.limit)",
+	memorySwap:        "unlimited swap is not allowed when a memory limit is required (set resource_limits.memory.swap to 0 or a positive value, not -1)",
+	cpu:               "a CPU limit is required (set resource_limits.cpu.quota, period, or shares)",
+	cpuHard:           "a hard CPU cap is required (set resource_limits.cpu.quota; shares is a relative priority weight, not a cap, and does not satisfy this check)",
+	pids:              "a PIDs limit is required (set resource_limits.pids.limit to a positive value)",
 	host: [createNSCount]string{
 		createNSNet:    "host network namespace",
 		createNSPID:    "host PID namespace",

@@ -17,7 +17,7 @@ package filter
 // the struct names it, or write the reason it is safe in the inert list.
 // HostConfig.OomScoreAdj, HostConfig.StorageOpt and HostConfig.VolumeDriver are
 // gated this way, by deny_negative_oom_score_adj, allow_storage_opts and
-// allowed_volume_drivers (container_create_field_gates.go).
+// allowed_volume_drivers (evalVolumeDrivers in create_policy_scalars.go).
 //
 // TestCreateFields* enforces that, so a field Docker adds shows up as a red
 // test instead of an uninspected key. Keys are "root.<Name>" for the body root

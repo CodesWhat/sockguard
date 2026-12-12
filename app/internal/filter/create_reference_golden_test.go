@@ -44,10 +44,10 @@ type createReferenceCase struct {
 }
 
 // intentReferences lists what a lowered intent names, sorted and deduplicated.
-// The lowerers don't carry everything the collectors read: compat Links, an
-// endpoint's NetworkID, and libpod's secrets, image_volumes, cni_networks and
-// dependencyContainers are not decoded into the typed requests, so they are
-// absent here and show up as recorded differences on the ownership side.
+// The one thing the collectors read that it lacks is libpod's cni_networks.
+// The typed request has no field for it, since naming it would make it a known
+// root field and change what unknown_fields reports, so it stays a recorded
+// difference on the ownership side.
 func intentReferences(it *createIntent) []string {
 	var refs []string
 	add := func(kind, identifier string) {
@@ -67,6 +67,19 @@ func intentReferences(it *createIntent) []string {
 	for _, entry := range it.Scalars.VolumesFrom {
 		container, _, _ := strings.Cut(entry, ":")
 		add("containers", container)
+	}
+	for _, link := range it.Scalars.Links {
+		source, _, _ := strings.Cut(link, ":")
+		add("containers", strings.TrimPrefix(strings.TrimSpace(source), "/"))
+	}
+	for _, name := range it.Scalars.DependsOn {
+		add("containers", name)
+	}
+	for _, name := range it.Scalars.Secrets {
+		add("secrets", name)
+	}
+	for _, endpoint := range it.Endpoints {
+		add("networks", endpoint.NetworkID)
 	}
 	add("images", strings.TrimSpace(it.Image))
 	add("libpod-pods", strings.TrimSpace(it.PodJoin))
@@ -226,7 +239,7 @@ func TestCreateReferenceIntentValues(t *testing.T) {
 		"ref-image-mount/libpod":          {"images|alpine:latest", "images|img1"},
 		"ref-libpod-pod-join/libpod":      {"images|alpine:latest", "libpod-pods|mypod"},
 		"ref-libpod-secret-env/libpod":    {"images|alpine:latest", "refuse|secret_env"},
-		"ref-libpod-secrets/libpod":       {"images|alpine:latest"},
+		"ref-libpod-secrets/libpod":       {"images|alpine:latest", "secrets|mysecret"},
 		"bind-host-etc/compat":            {"images|alpine:latest"},
 	}
 	got := map[string][]string{}

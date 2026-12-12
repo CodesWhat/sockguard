@@ -471,14 +471,14 @@ var libpodFieldCoverage = map[string]fieldCoverage{
 
 	// Not read by anything in the inspector.
 	"label_nested":                   pairs("selinux-label-nested"),
-	"secrets":                        ungated("Podman secrets mounted into the container by name. No inspector gate and no allowlist. Only owner isolation reads it, and only when enabled. Compat has no secrets outside Swarm."),
+	"secrets":                        decodedOnly("Podman secrets mounted into the container by name. No inspector gate and no allowlist. Only owner isolation reads it, and only when enabled. Compat has no secrets outside Swarm."),
 	"seccomp_policy":                 ungated("default or image. With image, Podman takes the seccomp profile from the image's label, while the inspector reads an unset seccomp_profile_path as the default profile for allowed_seccomp_profiles. The image is the only input, so allowed_images and image trust bound it."),
 	"cgroups_mode":                   ungated("enabled, disabled, no-conmon or split. Disabled and no-conmon change where the cgroup, and so the resource_limits that require_*_limit read, are applied. Not read."),
 	"artifact_volumes":               ungated("mounts the content of a named Podman artifact. The source is the daemon's artifact store, not a host path, and nothing reads it."),
 	"mask":                           ungated("adds paths to mask inside the container. Podman keeps its default masked set, and removing it is unmask, which is gated."),
 	"hostusers":                      ungated("copies named host user accounts into the container's /etc/passwd. Reveals host account lines only."),
 	"timezone":                       ungated("local copies the host's timezone setting into the container."),
-	"dependencyContainers":           ungated("orders startup after other containers. Owner isolation owner-checks it when enabled (libpod_create_references.go)."),
+	"dependencyContainers":           decodedOnly("orders startup after other containers. Owner isolation owner-checks it when enabled (libpod_create_references.go)."),
 	"r_limits":                       ungated("per-process rlimits. Compat HostConfig.Ulimits is ungated on the same reasoning (libpod_container_create_residual.go)."),
 	"throttleReadBpsDevice":          ungated("block I/O throttle that can only slow the container. Compat BlkioDeviceReadBps is inert on the same reasoning."),
 	"throttleReadIOPSDevice":         ungated("block I/O throttle that can only slow the container. Compat BlkioDeviceReadIOps is inert on the same reasoning."),

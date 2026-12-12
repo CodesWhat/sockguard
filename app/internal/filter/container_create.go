@@ -1539,6 +1539,8 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	lowerCompatConfinement(createReq, it)
 	lowerCompatDevices(createReq, it)
 	lowerCompatMountAccess(createReq, it)
+	lowerCompatScalars(createReq, it)
+	lowerCompatNetworks(createReq, it)
 	policy := fromCompatPolicy(&p)
 	if reason, _ := evaluate(it, &policy, launchImageDims); reason != "" {
 		return reason, nil
@@ -1549,45 +1551,14 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	if reason, _ := evaluate(it, &policy, sysctlsDims); reason != "" {
 		return reason, nil
 	}
-	if len(createReq.HostConfig.VolumesFrom) > 0 {
-		return "container create denied: VolumesFrom is not allowed", nil
+	if reason, _ := evaluate(it, &policy, compatVolumesFromDims); reason != "" {
+		return reason, nil
 	}
 	if reason, _ := evaluate(it, &policy, compatHostUTSDims); reason != "" {
 		return reason, nil
 	}
-	if strings.TrimSpace(createReq.HostConfig.CgroupParent) != "" {
-		return "container create denied: custom cgroup parent is not allowed", nil
-	}
-	if len(createReq.HostConfig.GroupAdd) > 0 {
-		if len(p.allowedGroupAdd) == 0 {
-			return "container create denied: supplemental group IDs are not allowed", nil
-		}
-		if reason := denyListEntries("container create", "GroupAdd entry", createReq.HostConfig.GroupAdd, groupAddVerdict(p.allowedGroupAdd)); reason != "" {
-			return reason, nil
-		}
-	}
-	if reason := p.denyOomScoreAdjReason(createReq.HostConfig.OomScoreAdj); reason != "" {
+	if reason, _ := evaluate(it, &policy, compatScalarDims); reason != "" {
 		return reason, nil
-	}
-	if reason := p.denyStorageOptReason(createReq.HostConfig.StorageOpt); reason != "" {
-		return reason, nil
-	}
-	if reason := p.denyVolumeDriverReason(createReq.HostConfig); reason != "" {
-		return reason, nil
-	}
-	if len(createReq.HostConfig.ExtraHosts) > 0 {
-		if len(p.allowedExtraHosts) == 0 {
-			return "container create denied: ExtraHosts is not allowed", nil
-		}
-		if reason := denyListEntries("container create", "ExtraHosts entry", createReq.HostConfig.ExtraHosts, extraHostVerdict(p.allowedExtraHosts)); reason != "" {
-			return reason, nil
-		}
-	}
-	if len(createReq.HostConfig.Links) > 0 {
-		return "container create denied: legacy container links (HostConfig.Links) are not allowed", nil
-	}
-	if runtime := strings.TrimSpace(createReq.HostConfig.Runtime); runtime != "" && !slices.Contains(p.allowedRuntimes, runtime) {
-		return fmt.Sprintf("container create denied: runtime %q is not allowlisted", runtime), nil
 	}
 	if reason, _ := evaluate(it, &policy, compatDeviceDims); reason != "" {
 		return reason, nil
@@ -1595,34 +1566,22 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	if reason, _ := evaluate(it, &policy, compatMountFieldDims); reason != "" {
 		return reason, nil
 	}
-	// dockerd forwards HostConfig.Annotations into the OCI spec, where crun
-	// honors run.oci.* keys, so those are refused on every upstream. Only the
-	// Podman-specific io.podman.annotations.* keys are exempt on dockerd.
-	if denyReason := runtimeAnnotationsDenyReason(createReq.HostConfig.Annotations, p.allowRuntimeAnnotations, p.dockerUpstream, "container create"); denyReason != "" {
-		return denyReason, nil
+	if reason, _ := evaluate(it, &policy, compatAnnotationDims); reason != "" {
+		return reason, nil
 	}
 	if reason, _, err := evaluateCtx(r.Context(), it, &policy, compatMountDims); err != nil {
 		return "", bindPropagationLookupFailure(logger, r, "container create", err)
 	} else if reason != "" {
 		return reason, nil
 	}
-	if denyReason := p.logDrivers.denyMapReason("container create", createReq.HostConfig.LogConfig.Type, createReq.HostConfig.LogConfig.Config); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyNetworkingConfigReason(createReq.NetworkingConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyRootMacAddressReason(createReq.MacAddress); denyReason != "" {
-		return denyReason, nil
+	if reason, _ := evaluate(it, &policy, compatNetworkDims); reason != "" {
+		return reason, nil
 	}
 	if reason, _ := evaluate(it, &policy, compatConfinementDims); reason != "" {
 		return reason, nil
 	}
-	if denyReason := p.denyResourceLimitReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyRequiredLabelsReason(*createReq); denyReason != "" {
-		return denyReason, nil
+	if reason, _ := evaluate(it, &policy, compatResourceDims); reason != "" {
+		return reason, nil
 	}
 
 	if p.imageTrustVerifier != nil {
@@ -2130,46 +2089,17 @@ func logOptionNamesLogPath(key string) bool {
 // by putting it on the primary (or any) network at create time instead of a
 // follow-up connect. Map keys (network names) are iterated in sorted order
 // so a request with multiple networks produces a deterministic denial
-// message regardless of Go's randomized map iteration order.
+// message regardless of Go's randomized map iteration order. The inspector
+// runs the same gate through evaluate. This runs it over a NetworkingConfig
+// alone, for the tests that exercise it without a whole body.
 func (p containerCreatePolicy) denyNetworkingConfigReason(networkingConfig containerCreateNetworkingConfig) string {
-	if len(networkingConfig.EndpointsConfig) == 0 {
-		return ""
-	}
-	names := make([]string, 0, len(networkingConfig.EndpointsConfig))
-	for name := range networkingConfig.EndpointsConfig {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		endpoint := networkingConfig.EndpointsConfig[name]
-		if endpoint == nil {
-			continue
-		}
-		if reason := denyEndpointConfigReason(*endpoint, p.allowEndpointConfig, p.endpointConfig, "container create"); reason != "" {
-			return reason
-		}
-	}
-	return ""
-}
-
-// denyRootMacAddressReason gates the deprecated, top-level (pre-API-1.44)
-// MacAddress field POST /containers/create still accepts alongside
-// NetworkingConfig. The daemon applies it to the container's primary network
-// endpoint exactly the way a NetworkingConfig.EndpointsConfig[*].MacAddress
-// entry does, so it carries the identical MAC-pinning attack surface and
-// must be governed by the same allow_endpoint_config / endpoint_config
-// policy (#186: either the legacy whole-object allow, or the granular
-// AllowMACPinning gate) — otherwise a client denied on EndpointsConfig could
-// simply move the MAC address to this legacy field and sail through
-// unchecked.
-func (p containerCreatePolicy) denyRootMacAddressReason(macAddress string) string {
-	if p.allowEndpointConfig || p.endpointConfig.AllowMACPinning {
-		return ""
-	}
-	if strings.TrimSpace(macAddress) == "" {
-		return ""
-	}
-	return "container create denied: container MAC address is not allowed"
+	req := containerCreateRequest{NetworkingConfig: networkingConfig}
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	lowerCompatNetworks(&req, it)
+	policy := fromCompatPolicy(&p)
+	reason, _ := evaluate(it, &policy, []createDim{dimEndpointConfig})
+	return reason
 }
 
 // capabilityAddDenyReason enforces a CapAdd-style allowlist against the
@@ -2189,12 +2119,6 @@ func capabilityAddDenyReason(requested []string, allowAll bool, allowed []string
 		}
 	}
 	return ""
-}
-
-// denyResourceLimitReason enforces the resource limit requirements.
-func (p containerCreatePolicy) denyResourceLimitReason(hostConfig containerCreateHostConfig) string {
-	reason, _ := resourceLimitDenyReason(hostConfig, p.requireMemoryLimit, p.requireMemorySwapLimit, p.requireCPULimit, p.requireCPULimitHard, p.requirePidsLimit, "container create")
-	return reason
 }
 
 // resourceLimitDenyReason is the shared resource-limit predicate for both
@@ -2257,16 +2181,6 @@ func denyWritableCgroupsReason(raw string) string {
 		}
 	}
 	return "container create denied: writable-cgroups security option is not allowed"
-}
-
-func (p containerCreatePolicy) denyRequiredLabelsReason(req containerCreateRequest) string {
-	for _, key := range p.requiredLabels {
-		value, ok := req.Labels[key]
-		if !ok || strings.TrimSpace(value) == "" {
-			return fmt.Sprintf("container create denied: required label %q is missing or empty", key)
-		}
-	}
-	return ""
 }
 
 func bindPathAllowed(source string, allowedPaths []string) bool {

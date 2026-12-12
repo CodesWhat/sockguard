@@ -379,28 +379,8 @@ var createReferenceDrift = map[referenceDriftKey]referenceDrift{
 		Reason: driftBuiltinNetwork,
 		Bypass: bypassNone + `: Podman renames the "default" key to its default network, which a create naming none joins anyway.`,
 	},
-	{"ref-compat-links/compat", driftIntentMisses}: {
-		Refs:   []string{"containers|db"},
-		Reason: driftTypedRequest + ` HostConfig.Links is decoded but has no createIntent field, and compat's Links is one of the shape-only fields in the design.`,
-	},
-	{"ref-compat-endpoint-network-id/compat", driftIntentMisses}: {
-		Refs:   []string{"networks|abc123"},
-		Reason: driftTypedRequest + ` EndpointsConfig.NetworkID isn't a field of networkEndpointConfig.`,
-	},
-	{"ref-libpod-secrets/libpod", driftIntentMisses}: {
-		Refs:   []string{"secrets|mysecret"},
-		Reason: driftTypedRequest + ` The libpod request decodes secret_env but not secrets, which mounts a secret by Source.`,
-	},
-	{"ref-libpod-dependency-containers/libpod", driftIntentMisses}: {
-		Refs:   []string{"containers|dep"},
-		Reason: driftTypedRequest + ` dependencyContainers isn't a field of libpodContainerCreateRequest.`,
-	},
 	{"ref-libpod-cni-networks/libpod", driftIntentMisses}: {
 		Refs:   []string{"networks|cnet"},
-		Reason: driftTypedRequest + ` cni_networks isn't a field of libpodContainerCreateRequest.`,
-	},
-	{"ref-libpod-image-volumes/libpod", driftIntentMisses}: {
-		Refs:   []string{"images|0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
-		Reason: driftTypedRequest + ` image_volumes is decoded as raw JSON entries, so the intent counts each as an image mount but has no Source for it.`,
+		Reason: driftTypedRequest + ` cni_networks isn't a field of libpodContainerCreateRequest, and can't become one: naming it makes it a known root field, which changes what unknown_fields reports.`,
 	},
 }

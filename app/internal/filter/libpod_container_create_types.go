@@ -61,6 +61,14 @@ type libpodContainerCreateRequest struct {
 	Name         string            `json:"name"`
 	Image        string            `json:"image"`
 	ImageVolumes []json.RawMessage `json:"image_volumes"`
+	// Secrets and DependencyContainers name other resources. No rule reads
+	// them, and the intent carries them for the reference parity test, so they
+	// stay raw and a body that spells one oddly still decodes. cni_networks
+	// isn't here: naming it makes it a known root field, which changes what
+	// unknown_fields reports, and the pinned SpecGenerator snapshot doesn't
+	// have it.
+	Secrets              json.RawMessage `json:"secrets"`
+	DependencyContainers json.RawMessage `json:"dependencyContainers"`
 	// ImageVolumeMode is how the image's declared VOLUMEs are mounted:
 	// "bind" (default), "tmpfs" or "ignore". "tmpfs" mounts them executable.
 	ImageVolumeMode string            `json:"image_volume_mode"`
@@ -149,7 +157,7 @@ type libpodContainerCreateRequest struct {
 	// DeviceRequests a GPU passthrough rides on) and unmask (the
 	// MaskedPaths/ReadonlyPaths half of systempaths=unconfined). Names and
 	// shapes are pinned to Podman v5.8.1 and v6.1.4 pkg/specgen/specgen.go;
-	// gpus exists from v6 only. See denyDockerParityReason.
+	// gpus exists from v6 only. See evalGPUs.
 	VolumesFrom      []string                 `json:"volumes_from"`
 	CgroupParent     string                   `json:"cgroup_parent"`
 	Groups           []string                 `json:"groups"`
@@ -161,12 +169,12 @@ type libpodContainerCreateRequest struct {
 
 	// Unified is SpecGenerator's "unified" map: raw cgroup v2 controller
 	// knobs Podman writes into the container's cgroup. See
-	// denyUnifiedCgroupReason in libpod_container_create_residual.go.
+	// evalUnified in create_policy_scalars.go.
 	Unified map[string]string `json:"unified"`
 
 	// StorageOpts and Annotations are the container's storage options and
 	// the key-value options handed to the OCI runtime. See
-	// denyStorageOptsReason and denyRuntimeAnnotationsReason.
+	// evalStorageOpts and evalAnnotations.
 	StorageOpts map[string]string `json:"storage_opts"`
 	Annotations map[string]string `json:"annotations"`
 

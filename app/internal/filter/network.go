@@ -28,7 +28,7 @@ type EndpointConfigOptions struct {
 	AllowLinkLocalIPs bool
 	// AllowMACPinning permits MacAddress — shared by network connect's
 	// EndpointConfig and container-create's deprecated top-level MacAddress
-	// field (see container_create.go's denyRootMacAddressReason). Default false.
+	// field (see evalRootMAC in create_policy_scalars.go). Default false.
 	AllowMACPinning bool
 	// AllowGwPriority permits GwPriority (Engine API 1.55+). Default false.
 	AllowGwPriority bool
@@ -146,6 +146,10 @@ type networkEndpointConfig struct {
 	// Gated by the same allow_endpoint_config posture as the other
 	// endpoint-config fields — see denyEndpointConfigReason.
 	GwPriority int `json:"GwPriority"`
+	// NetworkID is the ID of the network the endpoint joins. Create reads it
+	// for the network it names. A value that isn't a string reads as empty,
+	// so a body that carried one still decodes.
+	NetworkID lenientString `json:"NetworkID"`
 }
 
 type networkEndpointIPAMConfig struct {

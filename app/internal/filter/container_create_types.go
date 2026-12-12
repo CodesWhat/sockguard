@@ -99,7 +99,7 @@ type containerCreateRequest struct {
 	// MAC address field. The daemon still honors it, applying it to the
 	// container's primary network endpoint exactly like
 	// NetworkingConfig.EndpointsConfig[*].MacAddress does — see
-	// denyRootMacAddressReason in container_create.go for why it is gated
+	// evalRootMAC in create_policy_scalars.go for why it is gated
 	// identically to that field rather than left as an unchecked bypass.
 	MacAddress       string                          `json:"MacAddress"`
 	NetworkingConfig containerCreateNetworkingConfig `json:"NetworkingConfig"`
@@ -149,7 +149,7 @@ type containerCreateHostConfig struct {
 	ExtraHosts        []string                `json:"ExtraHosts"`
 	// OomScoreAdj, StorageOpt and VolumeDriver are held by the opt-in
 	// deny_negative_oom_score_adj, allow_storage_opts and
-	// allowed_volume_drivers gates. See container_create_field_gates.go.
+	// allowed_volume_drivers gates. See evalVolumeDrivers in create_policy_scalars.go.
 	OomScoreAdj  int               `json:"OomScoreAdj"`
 	StorageOpt   map[string]string `json:"StorageOpt"`
 	VolumeDriver string            `json:"VolumeDriver"`

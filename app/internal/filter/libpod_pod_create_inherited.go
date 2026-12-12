@@ -96,11 +96,10 @@ func (p libpodPodCreatePolicy) denyInheritedVolumesReason(req libpodPodCreateReq
 			}
 		}
 	}
-	if reason := p.container.denyDockerParityReason(libpodContainerCreateRequest{
-		VolumesFrom:    req.VolumesFrom,
-		CgroupParent:   req.CgroupParent,
-		ResourceLimits: req.ResourceLimits,
-	}); reason != "" {
+	if reason := p.container.scalarReason(&libpodContainerCreateRequest{
+		VolumesFrom:  req.VolumesFrom,
+		CgroupParent: req.CgroupParent,
+	}, []createDim{dimVolumesFrom, dimCgroupParent}); reason != "" {
 		return podCreateReason(reason)
 	}
 	if reason := p.limitRulesReason(req.ResourceLimits); reason != "" {

@@ -397,6 +397,21 @@ type scalarsIntent struct {
 	Labels       map[string]string
 	LogDriver    string
 	LogOpts      map[string]string
+
+	// Links is compat's legacy HostConfig.Links ("container:alias") and
+	// VolumeDriver its HostConfig.VolumeDriver. Libpod has neither.
+	Links        []string
+	VolumeDriver string
+
+	// Unified, ImageVolumeMode, Secrets and DependsOn are libpod's unified
+	// cgroup v2 map, image_volume_mode, the Source of each secrets[] entry
+	// and dependencyContainers. Secrets and DependsOn are windows into the
+	// scratch buffer, and only lowerLibpodReferences fills them, since no rule
+	// reads either.
+	Unified         map[string]string
+	ImageVolumeMode string
+	Secrets         []string
+	DependsOn       []string
 }
 
 // endpointIntent is the per-network settings of one create-time network
@@ -416,6 +431,13 @@ type endpointIntent struct {
 	Links        []string
 	DriverOpts   int
 	GwPriority   int
+	// NetworkID is compat's EndpointSettings.NetworkID, a network the
+	// endpoint names by ID.
+	NetworkID string
+	// Legacy marks the unnamed endpoint the deprecated container-wide
+	// MacAddress stands for, which compat refuses with a reason of its own. A
+	// real endpoint can have the empty name too.
+	Legacy bool
 }
 
 // portIntent is one published port. Neither decoded request names its ports
@@ -604,7 +626,6 @@ func (it *createIntent) splitOptions(csv string) []string {
 // lowerCompat fills it from a decoded POST /containers/create body. it must be
 // freshly acquired or reset.
 func lowerCompat(req *containerCreateRequest, it *createIntent) {
-	h := &req.HostConfig
 	lowerCompatHostAccess(req, it)
 	lowerCompatWorkload(req, it)
 	lowerCompatConfinement(req, it)
@@ -612,6 +633,15 @@ func lowerCompat(req *containerCreateRequest, it *createIntent) {
 
 	lowerCompatMountAccess(req, it)
 
+	lowerCompatScalars(req, it)
+	lowerCompatNetworks(req, it)
+}
+
+// lowerCompatScalars lowers the resource limits and the one-value and
+// key-value fields the resource and scalar rules read. See
+// lowerCompatHostAccess.
+func lowerCompatScalars(req *containerCreateRequest, it *createIntent) {
+	h := &req.HostConfig
 	it.Res = resIntent{
 		Mem:       h.Memory,
 		Swap:      h.MemorySwap,
@@ -634,8 +664,8 @@ func lowerCompat(req *containerCreateRequest, it *createIntent) {
 	it.Scalars.StorageOpts = h.StorageOpt
 	it.Scalars.Annotations = h.Annotations
 	it.Scalars.Labels = req.Labels
-
-	lowerCompatNetworks(req, it)
+	it.Scalars.Links = h.Links
+	it.Scalars.VolumeDriver = h.VolumeDriver
 }
 
 // lowerCompatHostAccess lowers the privileged flag and the six namespace
@@ -951,7 +981,7 @@ func lowerCompatNetworks(req *containerCreateRequest, it *createIntent) {
 		it.Nets = append(it.Nets, name)
 	}
 	if strings.TrimSpace(req.MacAddress) != "" {
-		it.Endpoints = append(it.Endpoints, endpointIntent{HasMAC: true})
+		it.Endpoints = append(it.Endpoints, endpointIntent{HasMAC: true, Legacy: true})
 	}
 	for name, ep := range req.NetworkingConfig.EndpointsConfig {
 		endpoint := endpointIntent{Network: name}
@@ -963,10 +993,20 @@ func lowerCompatNetworks(req *containerCreateRequest, it *createIntent) {
 			it.Nets = append(it.Nets, name)
 		}
 	}
-	slices.SortFunc(it.Endpoints, func(a, b endpointIntent) int {
-		return strings.Compare(a.Network, b.Network)
-	})
+	slices.SortFunc(it.Endpoints, compareEndpoints)
 	slices.Sort(it.Nets)
+}
+
+// compareEndpoints orders endpoints by network name, the legacy unnamed one
+// first.
+func compareEndpoints(a, b endpointIntent) int {
+	if a.Legacy != b.Legacy {
+		if a.Legacy {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(a.Network, b.Network)
 }
 
 // compatNetworkName is the network a NetworkMode names, as
@@ -1002,6 +1042,7 @@ func (it *createIntent) lowerCompatEndpoint(ep *networkEndpointConfig, out *endp
 	out.Links = ep.Links
 	out.DriverOpts = len(ep.DriverOpts)
 	out.GwPriority = ep.GwPriority
+	out.NetworkID = string(ep.NetworkID)
 }
 
 func (it *createIntent) appendNonBlank(value string) {
@@ -1026,8 +1067,41 @@ func lowerLibpod(req *libpodContainerCreateRequest, it *createIntent) {
 
 	lowerLibpodMountAccess(req, it)
 
-	// The resource gates read the limits Podman ends up with, so the unified
-	// cgroup v2 overlay is applied here.
+	lowerLibpodScalars(req, it)
+	lowerLibpodNetworks(req, it)
+	lowerLibpodReferences(req, it)
+}
+
+// lowerLibpodScalars lowers the resource limits and the one-value and
+// key-value fields the resource and scalar rules read, the log driver
+// included. See lowerLibpodHostAccess.
+func lowerLibpodScalars(req *libpodContainerCreateRequest, it *createIntent) {
+	lowerLibpodResources(req, it)
+	lowerLibpodNames(req, it)
+	it.Scalars.OOMScoreAdj = req.OOMScoreAdj
+	it.Scalars.StorageOpts = req.StorageOpts
+	it.Scalars.Annotations = req.Annotations
+	it.Scalars.Labels = req.Labels
+	it.Scalars.LogDriver = req.LogConfiguration.Driver
+	it.Scalars.LogOpts = req.LogConfiguration.Options
+	it.Scalars.Unified = req.Unified
+	it.Scalars.ImageVolumeMode = req.ImageVolumeMode
+}
+
+// lowerLibpodNames lowers the fields the container-parity rules read:
+// volumes_from, cgroup_parent, groups, hostadd and oci_runtime. A pod create
+// carries the first two.
+func lowerLibpodNames(req *libpodContainerCreateRequest, it *createIntent) {
+	it.Scalars.VolumesFrom = req.VolumesFrom
+	it.Scalars.CgroupParent = req.CgroupParent
+	it.Scalars.Groups = req.Groups
+	it.Scalars.ExtraHosts = req.HostAdd
+	it.Scalars.Runtime = req.OCIRuntime
+}
+
+// lowerLibpodResources lowers the limits Podman ends up with, so the unified
+// cgroup v2 overlay is applied here.
+func lowerLibpodResources(req *libpodContainerCreateRequest, it *createIntent) {
 	limits := overlayLibpodCreateUnified(req.ResourceLimits, req.Unified)
 	it.pidsBuf = limits.Pids.Limit
 	it.Res = resIntent{
@@ -1038,20 +1112,73 @@ func lowerLibpod(req *libpodContainerCreateRequest, it *createIntent) {
 		CPUShares: clampUint64(limits.CPU.Shares),
 		Pids:      &it.pidsBuf,
 	}
+}
 
-	it.Scalars.VolumesFrom = req.VolumesFrom
-	it.Scalars.CgroupParent = req.CgroupParent
-	it.Scalars.Groups = req.Groups
-	it.Scalars.ExtraHosts = req.HostAdd
-	it.Scalars.Runtime = req.OCIRuntime
-	it.Scalars.OOMScoreAdj = req.OOMScoreAdj
-	it.Scalars.StorageOpts = req.StorageOpts
-	it.Scalars.Annotations = req.Annotations
-	it.Scalars.Labels = req.Labels
-	it.Scalars.LogDriver = req.LogConfiguration.Driver
-	it.Scalars.LogOpts = req.LogConfiguration.Options
+// lenientString decodes a JSON string and leaves anything else empty, so a
+// field a gate doesn't read can be typed without turning a body the daemon
+// would answer for itself into a malformed one here.
+type lenientString string
 
-	lowerLibpodNetworks(req, it)
+func (s *lenientString) UnmarshalJSON(data []byte) error {
+	var value string
+	if json.Unmarshal(data, &value) == nil {
+		*s = lenientString(value)
+	}
+	return nil
+}
+
+// lowerLibpodReferences lowers the references no rule reads yet: the Source
+// of each image volume and of each secrets[] entry, and dependencyContainers.
+// They are read the way the owner-isolation collectors read them, and an entry
+// of another type counts as none. cni_networks is not lowered: the typed request
+// has no field for it, because a field would make it a known root field. The golden reference file is
+// what looks at them, so the inspector doesn't pay for them.
+func lowerLibpodReferences(req *libpodContainerCreateRequest, it *createIntent) {
+	imageVolume := 0
+	for i := range it.Mounts {
+		if it.Mounts[i].Origin != createOriginImageVolumes || imageVolume >= len(req.ImageVolumes) {
+			continue
+		}
+		var volume struct {
+			Source lenientString `json:"Source"`
+		}
+		if json.Unmarshal(req.ImageVolumes[imageVolume], &volume) == nil {
+			it.Mounts[i].Source = string(volume.Source)
+		}
+		imageVolume++
+	}
+
+	if len(req.Secrets) > 0 {
+		var secrets []*struct {
+			Source lenientString `json:"Source"`
+		}
+		start := len(it.scratch)
+		if json.Unmarshal(req.Secrets, &secrets) == nil {
+			for _, secret := range secrets {
+				if secret != nil {
+					it.scratch = append(it.scratch, string(secret.Source))
+				}
+			}
+		}
+		it.Scalars.Secrets = it.window(start)
+	}
+
+	if len(req.DependencyContainers) > 0 {
+		start := len(it.scratch)
+		it.scratch = appendLenientStrings(it.scratch, req.DependencyContainers)
+		it.Scalars.DependsOn = it.window(start)
+	}
+}
+
+func appendLenientStrings(dst []string, raw json.RawMessage) []string {
+	var names []lenientString
+	if json.Unmarshal(raw, &names) != nil {
+		return dst
+	}
+	for _, name := range names {
+		dst = append(dst, string(name))
+	}
+	return dst
 }
 
 func clampUint64(v uint64) int64 {
@@ -1328,8 +1455,6 @@ func lowerLibpodNetworks(req *libpodContainerCreateRequest, it *createIntent) {
 		it.Endpoints = append(it.Endpoints, endpoint)
 		it.Nets = append(it.Nets, name)
 	}
-	slices.SortFunc(it.Endpoints, func(a, b endpointIntent) int {
-		return strings.Compare(a.Network, b.Network)
-	})
+	slices.SortFunc(it.Endpoints, compareEndpoints)
 	slices.Sort(it.Nets)
 }
