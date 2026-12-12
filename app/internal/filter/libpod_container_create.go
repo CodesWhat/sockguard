@@ -85,6 +85,21 @@ type LibpodContainerCreateOptions struct {
 	DenyUnconfinedAppArmor  bool
 
 	DenySelinuxDisable bool
+	// DenySelinuxLabelOverride denies selinux_opts entries that customize the
+	// SELinux context (type:, level:, user:, role: and the like), mirroring
+	// ContainerCreateOptions.DenySelinuxLabelOverride. Independent of
+	// DenySelinuxDisable. Default false.
+	DenySelinuxLabelOverride bool
+
+	// RequireNoNewPrivileges requires no_new_privileges: true, mirroring
+	// ContainerCreateOptions.RequireNoNewPrivileges. Default false.
+	RequireNoNewPrivileges bool
+	// RequireDropAllCapabilities requires cap_drop to include "ALL", mirroring
+	// ContainerCreateOptions.RequireDropAllCapabilities. Default false.
+	RequireDropAllCapabilities bool
+	// RequiredLabels lists label keys the labels map must carry with a
+	// non-blank value, mirroring ContainerCreateOptions.RequiredLabels.
+	RequiredLabels []string
 
 	RequireNonRootUser bool
 	// RequireNumericUser, under RequireNonRootUser, accepts only a numeric
@@ -256,7 +271,12 @@ type libpodContainerCreatePolicy struct {
 	allowedAppArmorProfiles []string
 	denyUnconfinedAppArmor  bool
 
-	denySelinuxDisable bool
+	denySelinuxDisable       bool
+	denySelinuxLabelOverride bool
+
+	requireNoNewPrivileges     bool
+	requireDropAllCapabilities bool
+	requiredLabels             []string
 
 	requireNonRootUser     bool
 	requireNumericUser     bool
@@ -337,6 +357,10 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		allowedAppArmorProfiles:           normalizeStringList(opts.AllowedAppArmorProfiles),
 		denyUnconfinedAppArmor:            opts.DenyUnconfinedAppArmor,
 		denySelinuxDisable:                opts.DenySelinuxDisable,
+		denySelinuxLabelOverride:          opts.DenySelinuxLabelOverride,
+		requireNoNewPrivileges:            opts.RequireNoNewPrivileges,
+		requireDropAllCapabilities:        opts.RequireDropAllCapabilities,
+		requiredLabels:                    normalizeStringList(opts.RequiredLabels),
 		requireNonRootUser:                opts.RequireNonRootUser,
 		requireNumericUser:                opts.RequireNumericUser,
 		requireReadonlyRootfs:             opts.RequireReadonlyRootfs,
@@ -507,8 +531,11 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	if denyReason := p.denyAppArmorReason(createReq.ApparmorProfile); denyReason != "" {
 		return denyReason, nil
 	}
-	if denyReason := p.denySelinuxReason(createReq.SelinuxOpts); denyReason != "" {
+	if denyReason := p.denySelinuxReason(createReq.SelinuxOpts, createReq.LabelNested); denyReason != "" {
 		return denyReason, nil
+	}
+	if p.requireNoNewPrivileges && !createReq.NoNewPrivileges {
+		return "libpod container create denied: no-new-privileges is required (set no_new_privileges to true)", nil
 	}
 	if p.requireNonRootUser && !isNonRootUser(createReq.User) {
 		return "libpod container create denied: non-root user is required (set User to a non-zero UID or non-root username)", nil
@@ -519,7 +546,13 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	if p.requireReadonlyRootfs && !createReq.ReadOnlyFilesystem {
 		return "libpod container create denied: read-only root filesystem is required (set read_only_filesystem to true)", nil
 	}
+	if p.requireDropAllCapabilities && !capDropContainsAll(createReq.CapDrop) {
+		return "libpod container create denied: cap_drop must include \"ALL\"", nil
+	}
 	if denyReason := p.denyResourceLimitReason(overlayLibpodCreateUnified(createReq.ResourceLimits, createReq.Unified)); denyReason != "" {
+		return denyReason, nil
+	}
+	if denyReason := p.denyRequiredLabelsReason(createReq.Labels); denyReason != "" {
 		return denyReason, nil
 	}
 	if !p.allowSysctls && len(createReq.Sysctl) > 0 {
@@ -873,18 +906,42 @@ func (p libpodContainerCreatePolicy) denyAppArmorReason(profile string) string {
 	return ""
 }
 
-// denySelinuxReason gates selinux_opts. The only libpod-specific SELinux
-// posture PR2 scopes is "disable" (see design doc "Scope" item 2); per-field
-// label overrides (user:/role:/type:/level:) are not gated here, matching
-// container_create.go's DenySelinuxLabelOverride being a separate,
-// independently-scoped flag this inspector does not carry.
-func (p libpodContainerCreatePolicy) denySelinuxReason(opts []string) string {
-	if !p.denySelinuxDisable {
+// denySelinuxReason gates selinux_opts. "disable" turns SELinux confinement
+// off and is held by deny_selinux_disable. Any other entry (type:, level:,
+// user:, role:, and the like) customizes the context the container runs in
+// and is held by deny_selinux_label_override, the libpod spelling of
+// container_create's gate of the same name. The two are independent.
+// labelNested is the label_nested field, SELinux nested labeling, which is the
+// spelling of container_create's SecurityOpt label=nested and is held by
+// deny_selinux_label_override too.
+func (p libpodContainerCreatePolicy) denySelinuxReason(opts []string, labelNested bool) string {
+	if !p.denySelinuxDisable && !p.denySelinuxLabelOverride {
 		return ""
 	}
 	for _, raw := range opts {
-		if strings.EqualFold(strings.TrimSpace(raw), "disable") {
-			return "libpod container create denied: selinux disable is not allowed"
+		entry := strings.TrimSpace(raw)
+		if strings.EqualFold(entry, "disable") {
+			if p.denySelinuxDisable {
+				return "libpod container create denied: selinux disable is not allowed"
+			}
+			continue
+		}
+		if entry != "" && p.denySelinuxLabelOverride {
+			return fmt.Sprintf("libpod container create denied: selinux label override %q is not allowed (set deny_selinux_label_override: false to permit)", entry)
+		}
+	}
+	if labelNested && p.denySelinuxLabelOverride {
+		return "libpod container create denied: selinux label override \"nested\" is not allowed (set deny_selinux_label_override: false to permit)"
+	}
+	return ""
+}
+
+// denyRequiredLabelsReason enforces required_labels against the labels map.
+// A key must be present with a value that isn't blank, as on container_create.
+func (p libpodContainerCreatePolicy) denyRequiredLabelsReason(labels map[string]string) string {
+	for _, key := range p.requiredLabels {
+		if value, ok := labels[key]; !ok || strings.TrimSpace(value) == "" {
+			return fmt.Sprintf("libpod container create denied: required label %q is missing or empty", key)
 		}
 	}
 	return ""
