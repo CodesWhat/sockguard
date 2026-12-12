@@ -132,6 +132,9 @@ type libpodContainerCreateRequest struct {
 	SeccompProfilePath string   `json:"seccomp_profile_path"`
 	ApparmorProfile    string   `json:"apparmor_profile"`
 	SelinuxOpts        []string `json:"selinux_opts"`
+	// LabelNested is SELinux nested labeling (label=nested), held by
+	// deny_selinux_label_override. See denySelinuxReason.
+	LabelNested bool `json:"label_nested"`
 
 	ResourceLimits libpodResourceLimits `json:"resource_limits"`
 

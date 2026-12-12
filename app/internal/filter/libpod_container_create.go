@@ -531,7 +531,7 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	if denyReason := p.denyAppArmorReason(createReq.ApparmorProfile); denyReason != "" {
 		return denyReason, nil
 	}
-	if denyReason := p.denySelinuxReason(createReq.SelinuxOpts); denyReason != "" {
+	if denyReason := p.denySelinuxReason(createReq.SelinuxOpts, createReq.LabelNested); denyReason != "" {
 		return denyReason, nil
 	}
 	if p.requireNoNewPrivileges && !createReq.NoNewPrivileges {
@@ -911,7 +911,10 @@ func (p libpodContainerCreatePolicy) denyAppArmorReason(profile string) string {
 // user:, role:, and the like) customizes the context the container runs in
 // and is held by deny_selinux_label_override, the libpod spelling of
 // container_create's gate of the same name. The two are independent.
-func (p libpodContainerCreatePolicy) denySelinuxReason(opts []string) string {
+// labelNested is the label_nested field, SELinux nested labeling, which is the
+// spelling of container_create's SecurityOpt label=nested and is held by
+// deny_selinux_label_override too.
+func (p libpodContainerCreatePolicy) denySelinuxReason(opts []string, labelNested bool) string {
 	if !p.denySelinuxDisable && !p.denySelinuxLabelOverride {
 		return ""
 	}
@@ -926,6 +929,9 @@ func (p libpodContainerCreatePolicy) denySelinuxReason(opts []string) string {
 		if entry != "" && p.denySelinuxLabelOverride {
 			return fmt.Sprintf("libpod container create denied: selinux label override %q is not allowed (set deny_selinux_label_override: false to permit)", entry)
 		}
+	}
+	if labelNested && p.denySelinuxLabelOverride {
+		return "libpod container create denied: selinux label override \"nested\" is not allowed (set deny_selinux_label_override: false to permit)"
 	}
 	return ""
 }

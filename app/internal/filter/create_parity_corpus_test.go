@@ -316,6 +316,8 @@ var parityCorpus = []parityPair{
 	{name: "selinux-disable", compat: `{"HostConfig":{"SecurityOpt":` + secOpt("label=disable") + `}}`, libpod: `{"selinux_opts":["disable"]}`, knobs: []string{"selinux-deny-disable"}},
 	{name: "selinux-label-override", compat: `{"HostConfig":{"SecurityOpt":` + secOpt("label=type:spc_t") + `}}`, libpod: `{"selinux_opts":["type:spc_t"]}`, knobs: []string{"selinux-deny-override", "selinux-deny-disable"}},
 
+	{name: "selinux-label-nested", compat: `{"HostConfig":{"SecurityOpt":` + secOpt("label=nested") + `}}`, libpod: `{"label_nested":true}`, knobs: []string{"selinux-deny-override"}},
+
 	// --- system paths ---
 	{name: "system-paths-unconfined", compat: `{"HostConfig":{"SecurityOpt":` + secOpt("systempaths=unconfined") + `}}`, libpod: `{"unmask":["ALL"]}`, knobs: []string{"deny-unconfined-paths"}},
 	{name: "system-paths-masked-override", compat: `{"HostConfig":{"MaskedPaths":[],"ReadonlyPaths":[]}}`, libpod: `{"unmask":["/proc/kcore"]}`, knobs: []string{"deny-unconfined-paths"}},

@@ -376,6 +376,10 @@ selinux-disable	selinux-deny-disable	compat	container create denied: label=disab
 selinux-disable	selinux-deny-disable	libpod	libpod container create denied: selinux disable is not allowed
 selinux-disable	strict	compat	container create denied: label=disable (SELinux disable) is not allowed
 selinux-disable	strict	libpod	libpod container create denied: selinux disable is not allowed
+selinux-label-nested	selinux-deny-override	compat	container create denied: selinux label override "nested" is not allowed (set deny_selinux_label_override: false to permit)
+selinux-label-nested	selinux-deny-override	libpod	libpod container create denied: selinux label override "nested" is not allowed (set deny_selinux_label_override: false to permit)
+selinux-label-nested	strict	compat	container create denied: selinux label override "nested" is not allowed (set deny_selinux_label_override: false to permit)
+selinux-label-nested	strict	libpod	libpod container create denied: selinux label override "nested" is not allowed (set deny_selinux_label_override: false to permit)
 selinux-label-override	selinux-deny-override	compat	container create denied: selinux label override "type:spc_t" is not allowed (set deny_selinux_label_override: false to permit)
 selinux-label-override	selinux-deny-override	libpod	libpod container create denied: selinux label override "type:spc_t" is not allowed (set deny_selinux_label_override: false to permit)
 selinux-label-override	strict	compat	container create denied: selinux label override "type:spc_t" is not allowed (set deny_selinux_label_override: false to permit)
