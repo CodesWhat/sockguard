@@ -1409,6 +1409,10 @@ func TestValidateAndCompileRulesLibpodGates(t *testing.T) {
 			// from the design doc's literal placement).
 			name: "rejects libpod read exfil rules without explicit opt-in",
 			configure: func(cfg *config.Config) {
+				// GET /libpod/containers/** also reaches the healthcheck
+				// route, an uninspected exec; acknowledge that so the
+				// read-exfiltration refusal is what is being pinned.
+				cfg.InsecureAllowBodyBlindWrites = true
 				cfg.Rules = []config.RuleConfig{
 					{Match: config.MatchConfig{Method: http.MethodGet, Path: "/libpod/containers/**"}, Action: "allow"},
 					{Match: config.MatchConfig{Method: http.MethodPost, Path: "/libpod/containers/*/attach"}, Action: "allow"},
@@ -1435,6 +1439,7 @@ func TestValidateAndCompileRulesLibpodGates(t *testing.T) {
 		{
 			name: "allows libpod read exfil with explicit opt-in",
 			configure: func(cfg *config.Config) {
+				cfg.InsecureAllowBodyBlindWrites = true
 				cfg.InsecureAllowReadExfiltration = true
 				cfg.Rules = []config.RuleConfig{
 					{Match: config.MatchConfig{Method: http.MethodGet, Path: "/libpod/containers/**"}, Action: "allow"},

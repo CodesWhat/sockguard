@@ -103,6 +103,14 @@ var bodySensitiveWriteEndpoints = []bodySensitiveWriteEndpoint{
 	{method: http.MethodPost, path: "/libpod/pods/create"},
 	{method: http.MethodPost, path: "/libpod/containers/sockguard-test/exec"},
 	{method: http.MethodPost, path: "/libpod/exec/sockguard-test/start"},
+	// GET /libpod/containers/{name}/healthcheck is a read by method only:
+	// Podman runs the container's configured healthcheck command inside the
+	// container and returns the result. It is an exec primitive with no
+	// request body, so it has no case in bodyInspectionConfiguredForEndpoint
+	// and admitting it takes insecure_allow_body_blind_writes, like the other
+	// uninspectable execution routes. Podman registers {name:.*}, so the
+	// identifier may hold slashes.
+	{method: http.MethodGet, path: "/libpod/containers/sockguard-test/healthcheck", identifierShape: catalogIdentifierPath},
 	{method: http.MethodPost, path: "/libpod/volumes/create"},
 	{method: http.MethodPost, path: "/libpod/networks/create"},
 	// Podman's native network connect/disconnect. Connect runs its own
@@ -424,6 +432,11 @@ var sensitiveExfilEndpoints = []sensitiveExfilEndpoint{
 	// pkg/api/server/register_manifest.go.
 	{method: http.MethodPost, path: "/libpod/manifests/sockguard-test/registry/sockguard-test", identifierShape: catalogIdentifierPath},
 	{method: http.MethodPost, path: "/libpod/manifests/sockguard-test/push"},
+	// POST /libpod/artifacts/{name}/push sends a local OCI artifact's content
+	// to a caller-selected registry, the same egress as the image and manifest
+	// pushes above. Podman registers {name:.*}, so the identifier may hold
+	// slashes (an artifact named by a registry reference).
+	{method: http.MethodPost, path: "/libpod/artifacts/sockguard-test/push", identifierShape: catalogIdentifierPath},
 }
 
 // validateAndCompileRules validates and compiles an operator-supplied config.

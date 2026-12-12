@@ -441,7 +441,7 @@ Because the guards come first, they beat a granular allow too: with `ALLOW_PAUSE
 
 The Tecnativa-style `ALLOW_CREATE`, `ALLOW_DELETE`, `ALLOW_EXEC`, `ALLOW_KILL` and `ALLOW_PRUNE` still work in either flavor. [Granular Operations](/configuration#granular-operations-linuxserver-compatible) and [LinuxServer flavor](/configuration#linuxserver-flavor) list the rules each one generates. In the LinuxServer flavor, exec create still needs `EXEC=1` because that guard comes first, so `ALLOW_EXEC=1` alone won't open it. `EXEC=1` also doesn't open `/containers/*/exec` by itself, as in LinuxServer: that path needs `CONTAINERS=1` too, and exec request bodies are still inspected.
 
-The libpod sections get the same startup checks as their Docker twins. `LIBPOD_CONTAINERS=1`, `LIBPOD_IMAGES=1` and `LIBPOD_GENERATE=1` need `insecure_allow_read_exfiltration`, and `LIBPOD_PLAY=1` with `POST=1` needs `insecure_allow_body_blind_writes`. Container create, build and the other body-inspected libpod writes are inspected exactly as they are on a hand-written rule.
+The libpod sections get the same startup checks as their Docker twins. `LIBPOD_IMAGES=1` and `LIBPOD_GENERATE=1` need `insecure_allow_read_exfiltration`, `LIBPOD_CONTAINERS=1` needs it too plus `insecure_allow_body_blind_writes` (the section also admits `GET /libpod/containers/*/healthcheck`, which runs the container's healthcheck command), and `LIBPOD_PLAY=1` with `POST=1` needs `insecure_allow_body_blind_writes`. Container create, build and the other body-inspected libpod writes are inspected exactly as they are on a hand-written rule.
 
 ### Not mapped
 

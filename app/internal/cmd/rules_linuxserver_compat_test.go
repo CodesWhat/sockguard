@@ -108,7 +108,9 @@ func TestLinuxServerCompatLibpodGatedLikeDocker(t *testing.T) {
 		env  map[string]string
 		gate string
 	}{
-		{"LIBPOD_CONTAINERS read", map[string]string{"LIBPOD_CONTAINERS": "1"}, readGate},
+		// The section-wide read also reaches GET .../healthcheck, which runs a
+		// command in the container, so its first refusal is the body-blind gate.
+		{"LIBPOD_CONTAINERS read", map[string]string{"LIBPOD_CONTAINERS": "1"}, blindGate},
 		{"LIBPOD_IMAGES read", map[string]string{"LIBPOD_IMAGES": "1"}, readGate},
 		{"LIBPOD_GENERATE read", map[string]string{"LIBPOD_GENERATE": "1"}, readGate},
 		{"LIBPOD_PLAY body blind", map[string]string{"LIBPOD_PLAY": "1", "POST": "1"}, blindGate},

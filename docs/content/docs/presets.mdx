@@ -1038,6 +1038,8 @@ Allows GET access to all Docker API endpoints. Denies all write operations.
 
 This preset intentionally includes raw archive/export and log/attach stream reads, so it sets `insecure_allow_read_exfiltration: true`. Tighten it if your client only needs list/inspect endpoints.
 
+It also denies `GET /libpod/containers/**/healthcheck` and `GET /containers/**/attach/ws` ahead of the blanket read. Podman runs the container's healthcheck command inside the container for that route, so it is a command execution behind a `GET`.
+
 ## Podman Read-Only (`podman-readonly.yaml`)
 
 Read-only monitoring posture covering both of Podman's API surfaces — the
