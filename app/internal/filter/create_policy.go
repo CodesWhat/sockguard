@@ -4,13 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
 // create_policy.go is the shape-neutral evaluator for the create rules that
 // have moved onto createIntent: launch (command, entrypoint, environment and
 // health checks), the image allowlist, the user and read-only root
-// requirements, sysctls, capabilities, seccomp, AppArmor, SELinux, system
+// requirements, sysctls, devices, CDI names, device requests, GPUs, device
+// cgroup rules, capabilities, seccomp, AppArmor, SELinux, system
 // paths, no-new-privileges, cap_drop ALL, privileged, the host namespaces, namespace path
 // joins, namespace sharing and pod joins. Both create inspectors lower
 // their decoded body once, build a createPolicy from their own options and
@@ -93,6 +95,22 @@ const (
 	dimNoNewPrivs
 	// dimDropAll is require_drop_all_capabilities.
 	dimDropAll
+	// dimDeviceRequests is compat's HostConfig.DeviceRequests, which also
+	// carries CDI names as requests with driver cdi. Compat only.
+	dimDeviceRequests
+	// dimDevices is the host devices: compat's HostConfig.Devices and libpod's
+	// devices[] with the CDI names it takes there, host_device_list[], and
+	// the refusal of devices_from[]. allow_all_devices skips the path and CDI
+	// checks, never the refusal.
+	dimDevices
+	// dimCgroupRules is the device cgroup rules: compat's DeviceCgroupRules
+	// and libpod's device_cgroup_rule.
+	dimCgroupRules
+	// dimLimitRules is libpod's resource_limits.devices allow rules, held to
+	// the same list as dimCgroupRules but reported on their own. Libpod only.
+	dimLimitRules
+	// dimGPUs is libpod's gpus[], held to allowed_gpus. Libpod only.
+	dimGPUs
 )
 
 // The dimension lists each inspector runs. Compat's host UTS and libpod's pod
@@ -116,11 +134,15 @@ var (
 	// cap_drop ALL. The two shapes order them differently.
 	compatConfinementDims = []createDim{dimSecurityOpt, dimSystemPaths, dimCapAdd, dimNoNewPrivs, dimUser, dimReadonlyRoot, dimDropAll}
 	libpodConfinementDims = []createDim{dimCapAdd, dimSeccomp, dimAppArmor, dimSELinux, dimNoNewPrivs, dimUser, dimReadonlyRoot, dimDropAll}
-	// libpod unmask sits at the end of the Docker-parity checks.
-	libpodSystemPathsDims = []createDim{dimSystemPaths}
-	libpodSeccompDims     = []createDim{dimSeccomp}
-	libpodAppArmorDims    = []createDim{dimAppArmor}
-	libpodSELinuxDims     = []createDim{dimSELinux}
+	// Compat checks device requests, device cgroup rules and then the devices
+	// after the runtime. Libpod checks its devices ahead of the Docker-parity
+	// fields, and its cgroup rules, GPUs and unmask at the end of them.
+	compatDeviceDims     = []createDim{dimDeviceRequests, dimCgroupRules, dimDevices}
+	libpodDeviceDims     = []createDim{dimDevices}
+	libpodDeviceRuleDims = []createDim{dimCgroupRules, dimLimitRules, dimGPUs, dimSystemPaths}
+	libpodSeccompDims    = []createDim{dimSeccomp}
+	libpodAppArmorDims   = []createDim{dimAppArmor}
+	libpodSELinuxDims    = []createDim{dimSELinux}
 )
 
 // The order each shape walks the six namespaces in. The first deny wins, so
@@ -162,6 +184,15 @@ type createPolicy struct {
 	requireNumeric    bool
 	requireReadonlyFS bool
 	allowSysctls      bool
+
+	allowAllDevices          bool
+	allowedDevices           []string
+	allowedCDIDevices        []string
+	allowDeviceRequests      bool
+	allowedDeviceRequests    []allowedDeviceRequestEntry
+	allowedGPUs              []string
+	allowDeviceCgroupRules   bool
+	allowedDeviceCgroupRules []string
 
 	allowAllCaps           bool
 	allowedCaps            []string
@@ -220,6 +251,15 @@ func fromCompatPolicy(p *containerCreatePolicy) createPolicy {
 	cp.denyUnconfinedPaths = p.denyUnconfinedSystemPaths
 	cp.requireNoNewPrivs = p.requireNoNewPrivileges
 	cp.requireDropAll = p.requireDropAllCapabilities
+	// A CDI name reaches compat as a device request, so only the request
+	// grants and the host-device list decide it, and there is no CDI list or
+	// GPU list. See the device-cdi-name and device-gpu-request drift.
+	cp.allowAllDevices = p.allowAllDevices
+	cp.allowedDevices = p.allowedDevices
+	cp.allowDeviceRequests = p.allowDeviceRequests
+	cp.allowedDeviceRequests = p.allowedDeviceRequests
+	cp.allowDeviceCgroupRules = p.allowDeviceCgroupRules
+	cp.allowedDeviceCgroupRules = p.allowedDeviceCgroupRules
 	return cp
 }
 
@@ -258,6 +298,18 @@ func fromLibpodPolicy(p *libpodContainerCreatePolicy) createPolicy {
 	cp.denyUnconfinedPaths = p.denyUnconfinedSystemPaths
 	cp.requireNoNewPrivs = p.requireNoNewPrivileges
 	cp.requireDropAll = p.requireDropAllCapabilities
+	// A CDI name reaches libpod as a devices[] path, opened by
+	// allowed_cdi_devices or allow_all_devices, and allow_device_requests
+	// opens only gpus[], which allowed_gpus narrows. There is no structured
+	// device request list. See the device-cdi-name and device-gpu-request
+	// drift.
+	cp.allowAllDevices = p.allowAllDevices
+	cp.allowedDevices = p.allowedDevices
+	cp.allowedCDIDevices = p.allowedCDIDevices
+	cp.allowDeviceRequests = p.allowDeviceRequests
+	cp.allowedGPUs = p.allowedGPUs
+	cp.allowDeviceCgroupRules = p.allowDeviceCgroupRules
+	cp.allowedDeviceCgroupRules = p.allowedDeviceCgroupRules
 	return cp
 }
 
@@ -328,6 +380,18 @@ func evaluate(it *createIntent, p *createPolicy, dims []createDim) (string, crea
 			if p.requireNoNewPrivs && it.Sec.NoNewPrivs != triTrue {
 				reason = createReasonText(p, reasonNoNewPrivs, 0, "")
 			}
+		case dimDeviceRequests:
+			if len(it.DeviceRequests) > 0 {
+				reason = evalDeviceRequests(p, it.DeviceRequests)
+			}
+		case dimDevices:
+			reason = evalDevices(it, p)
+		case dimCgroupRules:
+			reason = evalCgroupRules(p, it.CgroupRules[:it.LimitRulesFrom], reasonCgroupRule)
+		case dimLimitRules:
+			reason = evalCgroupRules(p, it.CgroupRules[it.LimitRulesFrom:], reasonLimitRule)
+		case dimGPUs:
+			reason = evalGPUs(it, p)
 		case dimDropAll:
 			if p.requireDropAll && !capDropContainsAll(it.CapDrop) {
 				reason = createReasonText(p, reasonDropAll, 0, "")
@@ -653,6 +717,131 @@ func evalSystemPaths(it *createIntent, p *createPolicy) string {
 	return ""
 }
 
+// evalDeviceRequests checks each DeviceRequest against the policy. CDI raw
+// host paths always follow the host-device policy: Podman's compat API sends
+// CDI DeviceIDs through its raw --device parser, so the request-driver grant
+// alone must not grant host devices. Otherwise allowDeviceRequests skips the
+// driver and capability checks. If allowedDeviceRequests is non-empty, every
+// request must match an entry by driver (exact, lowercase) and capabilities
+// (each request capability set must be a subset of at least one allowlisted
+// set), and optionally by count (max_count). An empty Driver in the request
+// is rejected as malformed. With neither a grant nor an allowlist, every
+// request is denied.
+func evalDeviceRequests(p *createPolicy, reqs []dockerDeviceRequest) string {
+	if !p.allowAllDevices {
+		for _, req := range reqs {
+			if !strings.EqualFold(strings.TrimSpace(req.Driver), "cdi") {
+				continue
+			}
+			for _, id := range req.DeviceIDs {
+				if qualifiedCDIDevice.MatchString(id) {
+					continue
+				}
+				raw, ok := splitLibpodDevicePath(id)
+				host, normalized := normalizeContainerCreateDevicePath(raw)
+				if !ok || !normalized || !bindPathAllowed(host, p.allowedDevices) {
+					return createReasonText(p, reasonCDIRequest, 0, id)
+				}
+			}
+		}
+	}
+	if p.allowDeviceRequests {
+		return ""
+	}
+	if len(p.allowedDeviceRequests) == 0 {
+		return createReasonText(p, reasonDeviceRequestsOff, 0, "")
+	}
+	for i, req := range reqs {
+		driver := strings.ToLower(strings.TrimSpace(req.Driver))
+		if driver == "" {
+			return fmt.Sprintf("%s denied: device request %d has an empty Driver field", createTemplates(p).prefix, i)
+		}
+		if !deviceRequestAllowed(req, driver, p.allowedDeviceRequests) {
+			return fmt.Sprintf("%s denied: device request %d (driver %q) is not permitted by the allowlist", createTemplates(p).prefix, i, req.Driver)
+		}
+	}
+	return ""
+}
+
+// evalDevices holds each host device to allowed_devices. A fully qualified CDI
+// name on libpod is matched whole against allowed_cdi_devices: it can carry a
+// colon of its own, which the host-path split would cut in half. Compat trims
+// the path and quotes what it trimmed, libpod quotes the whole spelling.
+// devices_from is inert in Podman today and any value is refused.
+func evalDevices(it *createIntent, p *createPolicy) string {
+	for i := range it.Devices {
+		d := &it.Devices[i]
+		if d.Origin == createOriginDevicesFrom {
+			return createReasonText(p, reasonDevicesFrom, 0, "")
+		}
+		if p.allowAllDevices {
+			continue
+		}
+		noun := "device"
+		if d.Origin == createOriginHostDeviceList {
+			noun = "host_device_list entry"
+		}
+		if d.CDI {
+			if !slices.Contains(p.allowedCDIDevices, d.HostPath) {
+				return createReasonText(p, reasonDeviceNotAllowed, 0, "CDI "+noun+" "+strconv.Quote(d.Raw))
+			}
+			continue
+		}
+		raw := d.Raw
+		path := d.HostPath
+		if p.shape != createShapeLibpod {
+			raw = strings.TrimSpace(d.HostPath)
+			path = raw
+		}
+		host, ok := normalizeContainerCreateDevicePath(path)
+		if !ok || !bindPathAllowed(host, p.allowedDevices) {
+			return createReasonText(p, reasonDeviceNotAllowed, 0, noun+" "+strconv.Quote(raw))
+		}
+	}
+	return ""
+}
+
+// evalCgroupRules checks each requested device cgroup rule against the
+// policy. If allowDeviceCgroupRules is true, all rules are allowed without
+// inspection. If allowedDeviceCgroupRules is non-empty, each rule must
+// canonicalize successfully and match an entry in the allowlist. Otherwise all
+// rules are denied.
+func evalCgroupRules(p *createPolicy, rules []string, kind createReason) string {
+	if len(rules) == 0 || p.allowDeviceCgroupRules {
+		return ""
+	}
+	if len(p.allowedDeviceCgroupRules) == 0 {
+		return createReasonText(p, kind, 0, "")
+	}
+	for _, raw := range rules {
+		canonical, ok := canonicalizeDeviceCgroupRule(raw)
+		if !ok {
+			return createReasonText(p, kind, 1, raw)
+		}
+		if !deviceCgroupRuleAllowed(canonical, p.allowedDeviceCgroupRules) {
+			return createReasonText(p, kind, 2, raw)
+		}
+	}
+	return ""
+}
+
+// evalGPUs holds libpod's gpus[] to allowed_gpus unless allow_device_requests
+// opens every device request.
+func evalGPUs(it *createIntent, p *createPolicy) string {
+	if len(it.GPUs) == 0 || p.allowDeviceRequests {
+		return ""
+	}
+	if len(p.allowedGPUs) == 0 {
+		return createReasonText(p, reasonDeviceRequestsOff, 0, "")
+	}
+	for _, gpu := range it.GPUs {
+		if !slices.Contains(p.allowedGPUs, gpu) {
+			return createReasonText(p, reasonGPUNotAllowed, 0, gpu)
+		}
+	}
+	return ""
+}
+
 // createReasonTemplates is the per-shape wording. Each shape keeps its own
 // spelling, so the strings stay what each inspector has always returned.
 type createReasonTemplates struct {
@@ -762,7 +951,35 @@ const (
 	reasonSystemPathsEntry
 	reasonSystemPathsOverride
 	reasonSystemPathsUnmask
+	reasonCDIRequest
+	reasonDeviceRequestsOff
+	reasonDevicesFrom
+	reasonDeviceNotAllowed
+	reasonGPUNotAllowed
+	reasonCgroupRule
+	reasonLimitRule
 )
+
+// cgroupRuleReason words a device cgroup rule deny. The wording is compat's
+// ("container create denied: ..."), which libpod's rules carry under a
+// "libpod " prefix, and its resource_limits.devices rules under their own.
+// form is 0 for no allowlist, 1 for a malformed rule and 2 for one the list
+// doesn't hold.
+func cgroupRuleReason(t *createReasonTemplates, kind createReason, form int, rule string) string {
+	var body string
+	switch form {
+	case 0:
+		body = "device cgroup rules are not allowed"
+	case 1:
+		body = fmt.Sprintf("device cgroup rule %q is malformed", rule)
+	default:
+		body = fmt.Sprintf("device cgroup rule %q is not in the allowed list", rule)
+	}
+	if kind == reasonLimitRule {
+		return "libpod resource_limits.devices: container create denied: " + body
+	}
+	return t.prefix + " denied: " + body
+}
 
 // createTemplates returns the wording for p's shape.
 func createTemplates(p *createPolicy) *createReasonTemplates {
@@ -836,6 +1053,19 @@ func createReasonText(p *createPolicy, reason createReason, ns int, arg string) 
 		return t.prefix + " denied: overriding MaskedPaths/ReadonlyPaths (systempaths=unconfined equivalent) is not allowed"
 	case reasonSystemPathsUnmask:
 		return t.prefix + " denied: unmask (systempaths=unconfined equivalent) is not allowed"
+	case reasonCDIRequest:
+		return fmt.Sprintf("%s denied: CDI device %q is not allowlisted", t.prefix, arg)
+	case reasonDeviceRequestsOff:
+		return t.prefix + " denied: device requests are not allowed"
+	case reasonDevicesFrom:
+		return t.prefix + " denied: devices_from is not allowed"
+	case reasonDeviceNotAllowed:
+		// arg is the noun and the quoted spelling, already joined.
+		return t.prefix + " denied: " + arg + " is not allowlisted"
+	case reasonGPUNotAllowed:
+		return fmt.Sprintf("%s denied: gpus entry %q is not allowlisted", t.prefix, arg)
+	case reasonCgroupRule, reasonLimitRule:
+		return cgroupRuleReason(t, reason, ns, arg)
 	}
 	return ""
 }

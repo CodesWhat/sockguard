@@ -44,11 +44,7 @@ func (p libpodPodCreatePolicy) denyInheritedFieldsReason(ctx context.Context, re
 		return podCreateReason(reason)
 	}
 	if len(req.Devices) > 0 {
-		devices := make([]libpodDevice, 0, len(req.Devices))
-		for _, path := range req.Devices {
-			devices = append(devices, libpodDevice{Path: path})
-		}
-		if reason := p.container.denyDeviceReason(devices); reason != "" {
+		if reason := p.devicesReason(req.Devices); reason != "" {
 			return podCreateReason(reason)
 		}
 	}
@@ -105,6 +101,9 @@ func (p libpodPodCreatePolicy) denyInheritedVolumesReason(req libpodPodCreateReq
 		CgroupParent:   req.CgroupParent,
 		ResourceLimits: req.ResourceLimits,
 	}); reason != "" {
+		return podCreateReason(reason)
+	}
+	if reason := p.limitRulesReason(req.ResourceLimits); reason != "" {
 		return podCreateReason(reason)
 	}
 	// The require_*_limit options are not applied: a pod is an optional
@@ -174,6 +173,32 @@ func (p libpodPodCreatePolicy) denySecurityOptReason(opts []string, noInfra bool
 		}
 	}
 	return ""
+}
+
+// limitRulesReason holds the pod's resource_limits.devices allow rules to the
+// container create device cgroup rule list.
+func (p libpodPodCreatePolicy) limitRulesReason(limits libpodResourceLimits) string {
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	it.Shape = createShapeLibpod
+	lowerLibpodCgroupRules(&libpodContainerCreateRequest{ResourceLimits: limits}, it)
+	policy := fromLibpodPolicy(&p.container)
+	reason, _ := evaluate(it, &policy, []createDim{dimLimitRules})
+	return reason
+}
+
+// devicesReason holds the pod's devices to the container create device gate,
+// by lowering each path onto an intent the way a devices[] entry would be.
+func (p libpodPodCreatePolicy) devicesReason(paths []string) string {
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	it.Shape = createShapeLibpod
+	for _, path := range paths {
+		it.Devices = append(it.Devices, lowerLibpodDevice(libpodDevice{Path: path}, createOriginDevices))
+	}
+	policy := fromLibpodPolicy(&p.container)
+	reason, _ := evaluate(it, &policy, libpodDeviceDims)
+	return reason
 }
 
 // seccompReason, appArmorReason and selinuxReason hold one security_opt value

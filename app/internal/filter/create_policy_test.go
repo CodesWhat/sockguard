@@ -236,7 +236,79 @@ func TestEvaluateConfinementDims(t *testing.T) {
 	lowerLibpodConfinement(&req, it)
 	policy := fromLibpodPolicy(&libpodContainerCreatePolicy{denyUnconfinedSystemPaths: true})
 	const want = "libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed"
-	if got, _ := evaluate(it, &policy, libpodSystemPathsDims); got != want {
+	if got, _ := evaluate(it, &policy, []createDim{dimSystemPaths}); got != want {
 		t.Fatalf("unmask reason = %q, want %q", got, want)
+	}
+}
+
+func TestEvaluateDeviceDims(t *testing.T) {
+	compat := func(p containerCreatePolicy, hc containerCreateHostConfig) string {
+		it := acquireCreateIntent()
+		defer releaseCreateIntent(it)
+		req := containerCreateRequest{HostConfig: hc}
+		lowerCompatDevices(&req, it)
+		policy := fromCompatPolicy(&p)
+		reason, _ := evaluate(it, &policy, compatDeviceDims)
+		return reason
+	}
+	libpod := func(p libpodContainerCreatePolicy, req libpodContainerCreateRequest) string {
+		it := acquireCreateIntent()
+		defer releaseCreateIntent(it)
+		lowerLibpodDeviceAccess(&req, it)
+		policy := fromLibpodPolicy(&p)
+		var dims []createDim
+		dims = append(dims, libpodDeviceDims...)
+		dims = append(dims, libpodDeviceRuleDims...)
+		reason, _ := evaluate(it, &policy, dims)
+		return reason
+	}
+	major := int64(10)
+	cdi := "vendor.com/gpu=0"
+	allowDev := []string{"/dev/null"}
+	cgroupRule := func(minor int64) libpodDeviceCgroupRule {
+		return libpodDeviceCgroupRule{Type: "c", Major: &major, Minor: &minor, Access: "rwm"}
+	}
+
+	tests := []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"compat device trimmed in the reason", compat(containerCreatePolicy{}, containerCreateHostConfig{Devices: []containerCreateDevice{{PathOnHost: " /dev/x "}}}), `container create denied: device "/dev/x" is not allowlisted`},
+		{"compat device allowed", compat(containerCreatePolicy{allowedDevices: allowDev}, containerCreateHostConfig{Devices: []containerCreateDevice{{PathOnHost: "/dev/null"}}}), ""},
+		{"compat allow_all_devices", compat(containerCreatePolicy{allowAllDevices: true}, containerCreateHostConfig{Devices: []containerCreateDevice{{PathOnHost: "/dev/x"}}}), ""},
+		{"compat requests refused by default", compat(containerCreatePolicy{}, containerCreateHostConfig{DeviceRequests: []dockerDeviceRequest{{Driver: "nvidia"}}}), "container create denied: device requests are not allowed"},
+		{"compat requests granted", compat(containerCreatePolicy{allowDeviceRequests: true}, containerCreateHostConfig{DeviceRequests: []dockerDeviceRequest{{Driver: "nvidia"}}}), ""},
+		{"compat CDI request is not opened by allow_device_requests", compat(containerCreatePolicy{allowDeviceRequests: true}, containerCreateHostConfig{DeviceRequests: []dockerDeviceRequest{{Driver: "cdi", DeviceIDs: []string{"/dev/x"}}}}), `container create denied: CDI device "/dev/x" is not allowlisted`},
+		{"compat CDI qualified name is a request", compat(containerCreatePolicy{allowDeviceRequests: true}, containerCreateHostConfig{DeviceRequests: []dockerDeviceRequest{{Driver: "cdi", DeviceIDs: []string{cdi}}}}), ""},
+		{"compat empty driver", compat(containerCreatePolicy{allowedDeviceRequests: []allowedDeviceRequestEntry{{driver: "nvidia"}}}, containerCreateHostConfig{DeviceRequests: []dockerDeviceRequest{{}}}), "container create denied: device request 0 has an empty Driver field"},
+		{"compat cgroup rules refused", compat(containerCreatePolicy{}, containerCreateHostConfig{DeviceCgroupRules: []string{"c 1:3 rwm"}}), "container create denied: device cgroup rules are not allowed"},
+		{"compat cgroup rule malformed", compat(containerCreatePolicy{allowedDeviceCgroupRules: []string{"c 1:3 rwm"}}, containerCreateHostConfig{DeviceCgroupRules: []string{"bogus"}}), `container create denied: device cgroup rule "bogus" is malformed`},
+		{"compat cgroup rule not listed", compat(containerCreatePolicy{allowedDeviceCgroupRules: []string{"c 1:3 rwm"}}, containerCreateHostConfig{DeviceCgroupRules: []string{"c 1:5 rwm"}}), `container create denied: device cgroup rule "c 1:5 rwm" is not in the allowed list`},
+		{"compat requests run ahead of rules", compat(containerCreatePolicy{}, containerCreateHostConfig{DeviceRequests: []dockerDeviceRequest{{Driver: "x"}}, DeviceCgroupRules: []string{"c 1:3 rwm"}}), "container create denied: device requests are not allowed"},
+
+		{"libpod device quotes the whole spelling", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{Devices: []libpodDevice{{Path: "/dev/x:/dev/y:rwm"}}}), `libpod container create denied: device "/dev/x:/dev/y:rwm" is not allowlisted`},
+		{"libpod device allowed by host side", libpod(libpodContainerCreatePolicy{allowedDevices: allowDev}, libpodContainerCreateRequest{Devices: []libpodDevice{{Path: "/dev/null:/dev/n"}}}), ""},
+		{"libpod CDI name", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{Devices: []libpodDevice{{Path: cdi}}}), `libpod container create denied: CDI device "vendor.com/gpu=0" is not allowlisted`},
+		{"libpod CDI name listed", libpod(libpodContainerCreatePolicy{allowedCDIDevices: []string{cdi}}, libpodContainerCreateRequest{Devices: []libpodDevice{{Path: cdi}}}), ""},
+		{"libpod CDI not opened by allow_device_requests", libpod(libpodContainerCreatePolicy{allowDeviceRequests: true}, libpodContainerCreateRequest{Devices: []libpodDevice{{Path: cdi}}}), `libpod container create denied: CDI device "vendor.com/gpu=0" is not allowlisted`},
+		{"libpod host_device_list wording", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{HostDeviceList: []libpodDevice{{Path: "/dev/x"}}}), `libpod container create denied: host_device_list entry "/dev/x" is not allowlisted`},
+		{"libpod host_device_list CDI wording", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{HostDeviceList: []libpodDevice{{Path: cdi}}}), `libpod container create denied: CDI host_device_list entry "vendor.com/gpu=0" is not allowlisted`},
+		{"libpod devices ahead of host_device_list", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{Devices: []libpodDevice{{Path: "/dev/a"}}, HostDeviceList: []libpodDevice{{Path: "/dev/b"}}}), `libpod container create denied: device "/dev/a" is not allowlisted`},
+		{"libpod devices_from refused even with allow_all_devices", libpod(libpodContainerCreatePolicy{allowAllDevices: true}, libpodContainerCreateRequest{DevicesFrom: []string{"c"}}), "libpod container create denied: devices_from is not allowed"},
+		{"libpod device_cgroup_rule", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{DeviceCgroupRule: []libpodDeviceCgroupRule{cgroupRule(3)}}), "libpod container create denied: device cgroup rules are not allowed"},
+		{"libpod resource_limits.devices rule", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{ResourceLimits: libpodResourceLimits{Devices: []libpodResourceDeviceRule{{Allow: true, Type: "c", Major: &major, Minor: &major, Access: "rwm"}}}}), "libpod resource_limits.devices: container create denied: device cgroup rules are not allowed"},
+		{"libpod resource_limits.devices deny rule grants nothing", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{ResourceLimits: libpodResourceLimits{Devices: []libpodResourceDeviceRule{{Allow: false, Type: "c", Major: &major, Minor: &major, Access: "rwm"}}}}), ""},
+		{"libpod gpus refused", libpod(libpodContainerCreatePolicy{}, libpodContainerCreateRequest{GPUs: []string{"all"}}), "libpod container create denied: device requests are not allowed"},
+		{"libpod gpus listed", libpod(libpodContainerCreatePolicy{allowedGPUs: []string{"all"}}, libpodContainerCreateRequest{GPUs: []string{"all"}}), ""},
+		{"libpod gpus not listed", libpod(libpodContainerCreatePolicy{allowedGPUs: []string{"all"}}, libpodContainerCreateRequest{GPUs: []string{"0"}}), `libpod container create denied: gpus entry "0" is not allowlisted`},
+		{"libpod gpus opened by allow_device_requests", libpod(libpodContainerCreatePolicy{allowDeviceRequests: true}, libpodContainerCreateRequest{GPUs: []string{"0"}}), ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Fatalf("reason = %q, want %q", tt.got, tt.want)
+			}
+		})
 	}
 }

@@ -1537,6 +1537,7 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	lowerCompatWorkload(createReq, it)
 	lowerCompatHostAccess(createReq, it)
 	lowerCompatConfinement(createReq, it)
+	lowerCompatDevices(createReq, it)
 	policy := fromCompatPolicy(&p)
 	if reason, _ := evaluate(it, &policy, launchImageDims); reason != "" {
 		return reason, nil
@@ -1587,8 +1588,8 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	if runtime := strings.TrimSpace(createReq.HostConfig.Runtime); runtime != "" && !slices.Contains(p.allowedRuntimes, runtime) {
 		return fmt.Sprintf("container create denied: runtime %q is not allowlisted", runtime), nil
 	}
-	if denyReason := p.denyDeviceReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
+	if reason, _ := evaluate(it, &policy, compatDeviceDims); reason != "" {
+		return reason, nil
 	}
 	if !p.dockerUpstream {
 		if denyReason := denyCompatMountFieldInjectionReason(createReq.HostConfig.Mounts, "container create"); denyReason != "" {
@@ -1723,74 +1724,11 @@ func isNamespacePathMode(mode string) bool {
 	return len(trimmed) >= len(prefix) && strings.EqualFold(trimmed[:len(prefix)], prefix)
 }
 
-func (p containerCreatePolicy) denyDeviceReason(hostConfig containerCreateHostConfig) string {
-	if len(hostConfig.DeviceRequests) > 0 {
-		if denyReason := p.denyDeviceRequestsReason(hostConfig.DeviceRequests); denyReason != "" {
-			return denyReason
-		}
-	}
-	if len(hostConfig.DeviceCgroupRules) > 0 {
-		if denyReason := p.denyCgroupRulesReason(hostConfig.DeviceCgroupRules); denyReason != "" {
-			return denyReason
-		}
-	}
-	if p.allowAllDevices {
-		return ""
-	}
-	for _, device := range hostConfig.Devices {
-		rawPath := strings.TrimSpace(device.PathOnHost)
-		hostPath, ok := normalizeContainerCreateDevicePath(rawPath)
-		if !ok || !bindPathAllowed(hostPath, p.allowedDevices) {
-			return fmt.Sprintf("container create denied: device %q is not allowlisted", rawPath)
-		}
-	}
-	return ""
-}
-
-// denyDeviceRequestsReason checks each DeviceRequest against the policy.
-// CDI raw host paths always follow the host-device policy. Otherwise,
-// allowDeviceRequests skips driver/capability checks. If allowedDeviceRequests
-// is non-empty, every request must match an
-// entry by driver (exact, lowercase) and capabilities (each request capability
-// set must be a subset of at least one allowlisted set), and optionally by
-// count (max_count). Empty Driver in the request is rejected as malformed.
-// If neither flag nor allowlist is set, all requests are denied (default-deny).
+// denyDeviceRequestsReason runs the device request rules (evalDeviceRequests)
+// against reqs alone, for the tests that exercise them without a whole body.
 func (p containerCreatePolicy) denyDeviceRequestsReason(reqs []dockerDeviceRequest) string {
-	// Podman's compat API sends CDI DeviceIDs through its raw --device
-	// parser. The request-driver grant alone must not grant host devices.
-	if !p.allowAllDevices {
-		for _, req := range reqs {
-			if !strings.EqualFold(strings.TrimSpace(req.Driver), "cdi") {
-				continue
-			}
-			for _, id := range req.DeviceIDs {
-				if qualifiedCDIDevice.MatchString(id) {
-					continue
-				}
-				raw, ok := splitLibpodDevicePath(id)
-				host, normalized := normalizeContainerCreateDevicePath(raw)
-				if !ok || !normalized || !bindPathAllowed(host, p.allowedDevices) {
-					return fmt.Sprintf("container create denied: CDI device %q is not allowlisted", id)
-				}
-			}
-		}
-	}
-	if p.allowDeviceRequests {
-		return ""
-	}
-	if len(p.allowedDeviceRequests) == 0 {
-		return "container create denied: device requests are not allowed"
-	}
-	for i, req := range reqs {
-		driver := strings.ToLower(strings.TrimSpace(req.Driver))
-		if driver == "" {
-			return fmt.Sprintf("container create denied: device request %d has an empty Driver field", i)
-		}
-		if !deviceRequestAllowed(req, driver, p.allowedDeviceRequests) {
-			return fmt.Sprintf("container create denied: device request %d (driver %q) is not permitted by the allowlist", i, req.Driver)
-		}
-	}
-	return ""
+	policy := fromCompatPolicy(&p)
+	return evalDeviceRequests(&policy, reqs)
 }
 
 // deviceRequestAllowed reports whether a single DeviceRequest is permitted by
@@ -1971,30 +1909,6 @@ func canonicalDeviceCgroupAllowlist(rules []string) []string {
 		out = append(out, canonical)
 	}
 	return out
-}
-
-// denyCgroupRulesReason checks each requested DeviceCgroupRule against the
-// policy. If allowDeviceCgroupRules is true, all rules are allowed without
-// inspection. If allowedDeviceCgroupRules is non-empty, each rule must
-// canonicalize successfully and match an entry in the allowlist. Otherwise all
-// rules are denied.
-func (p containerCreatePolicy) denyCgroupRulesReason(rules []string) string {
-	if p.allowDeviceCgroupRules {
-		return ""
-	}
-	if len(p.allowedDeviceCgroupRules) == 0 {
-		return "container create denied: device cgroup rules are not allowed"
-	}
-	for _, raw := range rules {
-		canonical, ok := canonicalizeDeviceCgroupRule(raw)
-		if !ok {
-			return fmt.Sprintf("container create denied: device cgroup rule %q is malformed", raw)
-		}
-		if !deviceCgroupRuleAllowed(canonical, p.allowedDeviceCgroupRules) {
-			return fmt.Sprintf("container create denied: device cgroup rule %q is not in the allowed list", raw)
-		}
-	}
-	return ""
 }
 
 // deviceCgroupRuleAllowed reports whether the canonicalized request rule is

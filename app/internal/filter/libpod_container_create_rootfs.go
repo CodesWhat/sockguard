@@ -7,7 +7,7 @@ import (
 
 // libpod_container_create_rootfs.go gates the host-filesystem fields of
 // POST /libpod/containers/create that are neither a "mounts" bind entry nor a
-// "devices" entry, so denyBindMountReason and denyDeviceReason never saw them:
+// "devices" entry, so denyBindMountReason and dimDevices never saw them:
 // rootfs, overlay_volumes sources, the overlay upper and work directories an
 // overlay_volumes or volumes entry names in its options, init_path and
 // conmon_pid_file, and the two log destinations, log_configuration.path and

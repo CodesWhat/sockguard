@@ -243,6 +243,10 @@ type deviceIntent struct {
 	HostPath string
 	CDI      bool
 	Origin   createOrigin
+	// Raw is the whole spelling libpod's deny reason quotes, which can carry
+	// the container side and permissions HostPath leaves out. Compat quotes
+	// HostPath and leaves it empty.
+	Raw string
 }
 
 // triState is a boolean a body can leave unset.
@@ -426,6 +430,10 @@ type createIntent struct {
 	DeviceRequests []dockerDeviceRequest
 	GPUs           []string
 	CgroupRules    []string
+	// LimitRulesFrom is where libpod's resource_limits.devices rules start in
+	// CgroupRules, after device_cgroup_rule's. They are refused with a reason
+	// of their own. Compat has only the first kind, so it is len(CgroupRules).
+	LimitRulesFrom int
 
 	CapAdd  []string
 	CapDrop []string
@@ -584,14 +592,10 @@ func lowerCompat(req *containerCreateRequest, it *createIntent) {
 	lowerCompatHostAccess(req, it)
 	lowerCompatWorkload(req, it)
 	lowerCompatConfinement(req, it)
+	lowerCompatDevices(req, it)
 
 	lowerCompatMounts(req, it)
 	lowerCompatLog(h, it)
-	for _, device := range h.Devices {
-		it.Devices = append(it.Devices, deviceIntent{HostPath: device.PathOnHost, Origin: createOriginDevices})
-	}
-	it.DeviceRequests = h.DeviceRequests
-	it.CgroupRules = h.DeviceCgroupRules
 
 	it.Res = resIntent{
 		Mem:       h.Memory,
@@ -825,6 +829,18 @@ func lowerCompatLog(h *containerCreateHostConfig, it *createIntent) {
 	})
 }
 
+// lowerCompatDevices lowers the devices, device requests and device cgroup
+// rules. See lowerCompatHostAccess.
+func lowerCompatDevices(req *containerCreateRequest, it *createIntent) {
+	h := &req.HostConfig
+	for _, device := range h.Devices {
+		it.Devices = append(it.Devices, deviceIntent{HostPath: device.PathOnHost, Origin: createOriginDevices})
+	}
+	it.DeviceRequests = h.DeviceRequests
+	it.CgroupRules = h.DeviceCgroupRules
+	it.LimitRulesFrom = len(it.CgroupRules)
+}
+
 // lowerCompatConfinement lowers the capabilities and the security options. See
 // lowerCompatHostAccess.
 func lowerCompatConfinement(req *containerCreateRequest, it *createIntent) {
@@ -973,12 +989,10 @@ func lowerLibpod(req *libpodContainerCreateRequest, it *createIntent) {
 	lowerLibpodHostAccess(req, it)
 	lowerLibpodWorkload(req, it)
 	lowerLibpodConfinement(req, it)
+	lowerLibpodDeviceAccess(req, it)
 
 	lowerLibpodMounts(req, it)
 	lowerLibpodHostPaths(req, it)
-	lowerLibpodDevices(req, it)
-	it.GPUs = req.GPUs
-	lowerLibpodCgroupRules(req, it)
 
 	// The resource gates read the limits Podman ends up with, so the unified
 	// cgroup v2 overlay is applied here.
@@ -1173,6 +1187,14 @@ func lowerLibpodHostPaths(req *libpodContainerCreateRequest, it *createIntent) {
 	}
 }
 
+// lowerLibpodDeviceAccess lowers the devices, GPUs and device cgroup rules. See
+// lowerLibpodHostAccess.
+func lowerLibpodDeviceAccess(req *libpodContainerCreateRequest, it *createIntent) {
+	lowerLibpodDevices(req, it)
+	it.GPUs = req.GPUs
+	lowerLibpodCgroupRules(req, it)
+}
+
 // lowerLibpodDevices lowers devices[], host_device_list[] and devices_from[].
 // devices_from is inert in Podman today and any value is refused, so each entry
 // is carried as a device of its own origin.
@@ -1192,10 +1214,10 @@ func lowerLibpodDevice(device libpodDevice, origin createOrigin) deviceIntent {
 	// A fully qualified CDI name is kept whole: it can carry a colon of its
 	// own, which the host-path split would cut in half.
 	if qualifiedCDIDevice.MatchString(device.Path) {
-		return deviceIntent{HostPath: device.Path, CDI: true, Origin: origin}
+		return deviceIntent{HostPath: device.Path, CDI: true, Origin: origin, Raw: device.Path}
 	}
 	hostPath, _ := splitLibpodDevicePath(device.Path)
-	return deviceIntent{HostPath: hostPath, Origin: origin}
+	return deviceIntent{HostPath: hostPath, Origin: origin, Raw: device.Path}
 }
 
 // lowerLibpodCgroupRules renders device_cgroup_rule and the allow entries of
@@ -1206,12 +1228,14 @@ func lowerLibpodCgroupRules(req *libpodContainerCreateRequest, it *createIntent)
 	for _, rule := range req.DeviceCgroupRule {
 		it.scratch = append(it.scratch, rule.docker())
 	}
+	limitsFrom := len(it.scratch) - start
 	for _, rule := range req.ResourceLimits.Devices {
 		if rule.Allow {
 			it.scratch = append(it.scratch, rule.docker())
 		}
 	}
 	it.CgroupRules = it.window(start)
+	it.LimitRulesFrom = limitsFrom
 }
 
 // lowerLibpodConfinement lowers the libpod counterpart of

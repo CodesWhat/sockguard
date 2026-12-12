@@ -452,6 +452,7 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	lowerLibpodWorkload(&createReq, it)
 	lowerLibpodHostAccess(&createReq, it)
 	lowerLibpodConfinement(&createReq, it)
+	lowerLibpodDeviceAccess(&createReq, it)
 	policy := fromLibpodPolicy(&p)
 	if reason, _ := evaluate(it, &policy, launchImageDims); reason != "" {
 		return reason, nil
@@ -490,19 +491,13 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	if denyReason := p.logDrivers.denyMapReason("libpod container create", createReq.LogConfiguration.Driver, createReq.LogConfiguration.Options); denyReason != "" {
 		return denyReason, nil
 	}
-	if denyReason := p.denyDeviceReason(createReq.Devices); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyDeviceReason(createReq.HostDeviceList); denyReason != "" {
-		return strings.Replace(denyReason, "device ", "host_device_list entry ", 1), nil
-	}
-	if len(createReq.DevicesFrom) > 0 {
-		return "libpod container create denied: devices_from is not allowed", nil
+	if reason, _ := evaluate(it, &policy, libpodDeviceDims); reason != "" {
+		return reason, nil
 	}
 	if denyReason := p.denyDockerParityReason(createReq); denyReason != "" {
 		return denyReason, nil
 	}
-	if reason, _ := evaluate(it, &policy, libpodSystemPathsDims); reason != "" {
+	if reason, _ := evaluate(it, &policy, libpodDeviceRuleDims); reason != "" {
 		return reason, nil
 	}
 	if denyReason := p.denyNetworksEndpointReason(createReq.Networks); denyReason != "" {
@@ -591,46 +586,6 @@ func (p libpodContainerCreatePolicy) denyDockerParityReason(req libpodContainerC
 	if runtime := strings.TrimSpace(req.OCIRuntime); runtime != "" && !slices.Contains(p.allowedRuntimes, runtime) {
 		return fmt.Sprintf("libpod container create denied: runtime %q is not allowlisted", runtime)
 	}
-	if len(req.DeviceCgroupRule) > 0 {
-		rules := make([]string, 0, len(req.DeviceCgroupRule))
-		for _, rule := range req.DeviceCgroupRule {
-			rules = append(rules, rule.docker())
-		}
-		shared := containerCreatePolicy{
-			allowDeviceCgroupRules:   p.allowDeviceCgroupRules,
-			allowedDeviceCgroupRules: p.allowedDeviceCgroupRules,
-		}
-		if reason := shared.denyCgroupRulesReason(rules); reason != "" {
-			return "libpod " + reason
-		}
-	}
-	if len(req.ResourceLimits.Devices) > 0 {
-		rules := make([]string, 0, len(req.ResourceLimits.Devices))
-		for _, rule := range req.ResourceLimits.Devices {
-			if rule.Allow {
-				rules = append(rules, rule.docker())
-			}
-		}
-		shared := containerCreatePolicy{
-			allowDeviceCgroupRules:   p.allowDeviceCgroupRules,
-			allowedDeviceCgroupRules: p.allowedDeviceCgroupRules,
-		}
-		if len(rules) > 0 {
-			if reason := shared.denyCgroupRulesReason(rules); reason != "" {
-				return "libpod resource_limits.devices: " + reason
-			}
-		}
-	}
-	if len(req.GPUs) > 0 && !p.allowDeviceRequests {
-		if len(p.allowedGPUs) == 0 {
-			return "libpod container create denied: device requests are not allowed"
-		}
-		for _, gpu := range req.GPUs {
-			if !slices.Contains(p.allowedGPUs, gpu) {
-				return fmt.Sprintf("libpod container create denied: gpus entry %q is not allowlisted", gpu)
-			}
-		}
-	}
 	return ""
 }
 
@@ -716,30 +671,6 @@ func (p libpodContainerCreatePolicy) denyBindMountReason(mounts []libpodMount) s
 			continue
 		}
 		return fmt.Sprintf("libpod container create denied: bind mount source %q is noncanonical or not allowlisted", mount.Source)
-	}
-	return ""
-}
-
-// denyDeviceReason enforces allowAllDevices/allowedDevices against every
-// entry of the top-level "devices" array.
-func (p libpodContainerCreatePolicy) denyDeviceReason(devices []libpodDevice) string {
-	if p.allowAllDevices {
-		return ""
-	}
-	for _, device := range devices {
-		// A fully qualified CDI name is matched whole: it can carry a colon
-		// of its own, which the host-path split below would cut in half.
-		if qualifiedCDIDevice.MatchString(device.Path) {
-			if !slices.Contains(p.allowedCDIDevices, device.Path) {
-				return fmt.Sprintf("libpod container create denied: CDI device %q is not allowlisted", device.Path)
-			}
-			continue
-		}
-		rawHostPath, ok := splitLibpodDevicePath(device.Path)
-		hostPath, normOK := normalizeContainerCreateDevicePath(rawHostPath)
-		if !ok || !normOK || !bindPathAllowed(hostPath, p.allowedDevices) {
-			return fmt.Sprintf("libpod container create denied: device %q is not allowlisted", device.Path)
-		}
 	}
 	return ""
 }
