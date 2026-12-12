@@ -1383,6 +1383,7 @@ func collectContainerCreateEmbeddedReferencesForFlavor(decoded map[string]any, f
 			hasImageMount = true
 		}
 		appendContainerLinkOwnershipReferences(refs, hostConfig)
+		appendContainerVolumesFromOwnershipReferences(refs, hostConfig)
 
 		for _, mode := range filter.FoldedStrings(hostConfig, "NetworkMode") {
 			if !isCustomNetworkMode(mode) {
@@ -1479,6 +1480,26 @@ func appendContainerLinkOwnershipReferences(refs *embeddedRefCollector, hostConf
 			}
 			source, _, _ := strings.Cut(link, ":")
 			refs.add(dockerresource.KindContainer, strings.TrimPrefix(strings.TrimSpace(source), "/"), "container HostConfig.Links")
+		}
+	}
+}
+
+// appendContainerVolumesFromOwnershipReferences collects the source container
+// of each HostConfig.VolumesFrom entry ("name", "name:ro" or "name:rw").
+// dockerd copies every mount of the source container into the new one, so the
+// source is authorized like any other container reference. The filter denies
+// VolumesFrom outright today, so this holds only if that gate is ever relaxed.
+// The name is everything before the first ":", with a leading "/" read the
+// same as none, as for Links.
+func appendContainerVolumesFromOwnershipReferences(refs *embeddedRefCollector, hostConfig map[string]any) {
+	for _, entries := range filter.FoldedArrays(hostConfig, "VolumesFrom") {
+		for _, value := range entries {
+			entry, ok := value.(string)
+			if !ok {
+				continue
+			}
+			source, _, _ := strings.Cut(entry, ":")
+			refs.add(dockerresource.KindContainer, strings.TrimPrefix(strings.TrimSpace(source), "/"), "container HostConfig.VolumesFrom")
 		}
 	}
 }
