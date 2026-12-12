@@ -21,13 +21,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The systemd watchdog settings are now parsed the way `sd_watchdog_enabled()` does. A `WATCHDOG_USEC` of 1 now enables the watchdog (it was refused), values above the int64 range are accepted and saturate the ping interval at the longest `time.Duration`, and only 0 and the maximum uint64 value (systemd's "infinity") are refused. An empty `WATCHDOG_PID` now disables the watchdog instead of skipping the PID check, and a `WATCHDOG_PID` above the 32-bit pid range no longer matches by truncation. Both variables accept the same number forms systemd does, including a leading `+`, leading whitespace, and `0x`, `0b`, `0o` and leading-zero octal prefixes. The fuzz target now models these rules with big integers.
 - Build context inspection now stops when the client disconnects. Decompressing a spooled gzip context (up to 1 GiB), walking its tar and draining the stream used to keep running after the request was gone, and now each read checks the request context. A canceled inspection ends as a client-closed request instead of an internal error logged with a 403.
+
+## [3.5.4] - 2026-12-12
+
+v3.5.4 promotes v3.5.4-rc.1 unchanged in behavior. It is a fix and performance release. A very large `WATCHDOG_USEC` no longer makes the systemd watchdog interval wrap negative, which could stop the keep-alive pings and get a healthy service restarted. Metrics label values with invalid UTF-8 are now written with U+FFFD instead of producing a scrape Prometheus rejects. The reverse proxy also reuses its response copy buffers through a pool, which cuts per-request allocation on large bodies with no change in behavior. The per-candidate notes follow below.
 
 ## [3.5.4-rc.1] - 2026-12-11
 
 ### Fixed
 
-- The systemd watchdog settings are now parsed the way `sd_watchdog_enabled()` does. A `WATCHDOG_USEC` of 1 now enables the watchdog (it was refused), values above the int64 range are accepted and saturate the ping interval at the longest `time.Duration`, and only 0 and the maximum uint64 value (systemd's "infinity") are refused. An empty `WATCHDOG_PID` now disables the watchdog instead of skipping the PID check, and a `WATCHDOG_PID` above the 32-bit pid range no longer matches by truncation. Both variables accept the same number forms systemd does, including a leading `+`, leading whitespace, and `0x`, `0b`, `0o` and leading-zero octal prefixes. The fuzz target now models these rules with big integers.
 - A `WATCHDOG_USEC` of about 9.2e15 or more (up to the int64 limit) made the systemd watchdog interval wrap negative, so the keep-alive loop could stop pinging and systemd would restart a healthy service. The interval is now halved before it is converted to nanoseconds, and a period too long for a `time.Duration` saturates at the longest one. Found by a new fuzz target.
 - Metrics label values with invalid UTF-8 (a profile, listener or credential name from config) are now emitted with U+FFFD in place of the bad bytes, instead of producing a scrape a Prometheus parser rejects.
 
