@@ -1,6 +1,9 @@
 package filter
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 // evalCompat and evalLibpod run the dims an inspector runs for the host-access
 // group against a hand-built intent.
@@ -303,6 +306,104 @@ func TestEvaluateDeviceDims(t *testing.T) {
 		{"libpod gpus listed", libpod(libpodContainerCreatePolicy{allowedGPUs: []string{"all"}}, libpodContainerCreateRequest{GPUs: []string{"all"}}), ""},
 		{"libpod gpus not listed", libpod(libpodContainerCreatePolicy{allowedGPUs: []string{"all"}}, libpodContainerCreateRequest{GPUs: []string{"0"}}), `libpod container create denied: gpus entry "0" is not allowlisted`},
 		{"libpod gpus opened by allow_device_requests", libpod(libpodContainerCreatePolicy{allowDeviceRequests: true}, libpodContainerCreateRequest{GPUs: []string{"0"}}), ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Fatalf("reason = %q, want %q", tt.got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEvaluateMountDims(t *testing.T) {
+	compat := func(p containerCreatePolicy, req containerCreateRequest) string {
+		it := acquireCreateIntent()
+		defer releaseCreateIntent(it)
+		lowerCompatMountAccess(&req, it)
+		policy := fromCompatPolicy(&p)
+		var dims []createDim
+		dims = append(dims, compatMountFieldDims...)
+		dims = append(dims, compatMountDims...)
+		reason, _, err := evaluateCtx(t.Context(), it, &policy, dims)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		return reason
+	}
+	libpod := func(p libpodContainerCreatePolicy, req libpodContainerCreateRequest) string {
+		it := acquireCreateIntent()
+		defer releaseCreateIntent(it)
+		lowerLibpodMountAccess(&req, it)
+		policy := fromLibpodPolicy(&p)
+		var dims []createDim
+		dims = append(dims, libpodImageSourceDims...)
+		dims = append(dims, libpodMountDims...)
+		reason, _, err := evaluateCtx(t.Context(), it, &policy, dims)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		return reason
+	}
+	grants := []string{"/srv/data"}
+	binds := func(specs ...string) containerCreateRequest {
+		return containerCreateRequest{HostConfig: containerCreateHostConfig{Binds: specs}}
+	}
+	mounts := func(m ...containerCreateMount) containerCreateRequest {
+		return containerCreateRequest{HostConfig: containerCreateHostConfig{Mounts: m}}
+	}
+	lmounts := func(m ...libpodMount) libpodContainerCreateRequest {
+		return libpodContainerCreateRequest{Mounts: m}
+	}
+	compatPolicy := containerCreatePolicy{allowedBindMounts: grants}
+	libpodPolicy := libpodContainerCreatePolicy{allowedBindMounts: grants}
+
+	tests := []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"compat granted bind", compat(compatPolicy, binds("/srv/data:/d")), ""},
+		{"compat ungranted bind", compat(compatPolicy, binds("/etc:/d")), `container create denied: bind mount source "/etc" is not allowlisted`},
+		{"compat traversal is not granted", compat(compatPolicy, binds("/srv/data/../../etc:/d")), `container create denied: bind mount source "/srv/data/../../etc" is not allowlisted`},
+		{"compat relative bind", compat(compatPolicy, binds("../etc:/d")), `container create denied: bind mount source "../etc" is not an absolute path`},
+		{"compat drive letter", compat(compatPolicy, binds("c:/:/h:ro")), `container create denied: bind mount source "c" is a Windows drive letter path`},
+		{"compat backslash source", compat(compatPolicy, binds(`\\.\x:/h`)), `container create denied: bind mount source "\\\\.\\x" is a backslash path`},
+		{"compat mount bind granted", compat(compatPolicy, mounts(containerCreateMount{Type: "bind", Source: "/srv/data", Target: "/d"})), ""},
+		{"compat mount bind relative", compat(compatPolicy, mounts(containerCreateMount{Type: "bind", Source: "rel", Target: "/d"})), `container create denied: bind mount source "rel" is not an absolute path`},
+		{"compat mount bind ungranted", compat(compatPolicy, mounts(containerCreateMount{Type: "bind", Source: "/etc", Target: "/d"})), `container create denied: bind mount source "/etc" is noncanonical or not allowlisted`},
+		{"compat mount volume absolute source", compat(compatPolicy, mounts(containerCreateMount{Type: "volume", Source: "/etc", Target: "/d"})), `container create denied: volume mount source "/etc" is an absolute path`},
+		{"compat comma injection", compat(compatPolicy, mounts(containerCreateMount{Type: "bind", Source: "/srv/data", Target: "/h,source=/etc"})), `container create denied: mount target "/h,source=/etc" contains a comma a Podman upstream reads as a mount field separator`},
+		{"compat comma injection is a dockerd literal", compat(containerCreatePolicy{allowedBindMounts: grants, dockerUpstream: true}, mounts(containerCreateMount{Type: "bind", Source: "/srv/data", Target: "/h,x"})), ""},
+		{"compat binds run ahead of mounts", compat(compatPolicy, containerCreateRequest{HostConfig: containerCreateHostConfig{Binds: []string{"/a:/d"}, Mounts: []containerCreateMount{{Type: "bind", Source: "/b", Target: "/d"}}}}), `container create denied: bind mount source "/a" is not allowlisted`},
+		{"compat config volume is a bind", compat(compatPolicy, containerCreateRequest{Volumes: map[string]struct{}{"/etc:/h": {}}}), `container create denied: bind mount source "/etc" is not allowlisted`},
+		{"compat config volume container path passes", compat(compatPolicy, containerCreateRequest{Volumes: map[string]struct{}{"/data:ro": {}}}), ""},
+		{"compat config volumes report the first by spec", compat(compatPolicy, containerCreateRequest{Volumes: map[string]struct{}{"/z:/h": {}, "/a:/h": {}}}), `container create denied: bind mount source "/a" is not allowlisted`},
+		{"compat unknown mount type", compat(compatPolicy, mounts(containerCreateMount{Type: "weird", Target: "/d"})), `container create denied: mount type "weird" is not allowed`},
+		{"compat subpath traversal", compat(compatPolicy, mounts(containerCreateMount{Type: "volume", Source: "v", Target: "/d", VolumeOptions: &containerCreateMountVolumeOptions{Subpath: "../x"}})), `container create denied: mount volume subpath "../x" is invalid`},
+		{"compat image subpath traversal", compat(compatPolicy, mounts(containerCreateMount{Type: "image", Source: "i", Target: "/d", ImageOptions: &containerCreateMountImageOptions{Subpath: "../x"}})), `container create denied: mount image subpath "../x" is invalid`},
+		{"compat image mount under an allowlist", compat(containerCreatePolicy{allowedImages: newCreateImageAllowlist([]string{"x"})}, mounts(containerCreateMount{Type: "image", Source: "i", Target: "/d"})), "container create denied: image mounts are not supported with allowed_images"},
+		{"compat legacy tmpfs exec", compat(compatPolicy, containerCreateRequest{HostConfig: containerCreateHostConfig{Tmpfs: map[string]string{"/t": "exec"}}}), "container create denied: legacy tmpfs mount enables exec, dev, or suid"},
+		{"compat log path", compat(compatPolicy, containerCreateRequest{HostConfig: containerCreateHostConfig{LogConfig: containerCreateLogConfig{Config: map[string]string{"path": "/x"}}}}), "container create denied: setting a log path in HostConfig.LogConfig.Config is not allowed (set allow_log_path: true)"},
+		{"compat log path opened", compat(containerCreatePolicy{allowLogPath: true}, containerCreateRequest{HostConfig: containerCreateHostConfig{LogConfig: containerCreateLogConfig{Config: map[string]string{"path": "/x"}}}}), ""},
+		{"compat explicit propagation", compat(containerCreatePolicy{allowedBindMounts: grants, bindPropagation: newBindPropagationPolicy([]string{"rprivate"}, nil)}, binds("/srv/data:/d:shared")), `container create denied: bind mount "/srv/data" propagation "shared" is not allowed (see allowed_bind_propagation)`},
+
+		{"libpod granted bind", libpod(libpodPolicy, lmounts(libpodMount{Type: "bind", Source: "/srv/data", Destination: "/d"})), ""},
+		{"libpod relative bind", libpod(libpodPolicy, lmounts(libpodMount{Type: "bind", Source: "rel", Destination: "/d"})), `libpod container create denied: bind mount source "rel" is not an absolute path`},
+		{"libpod rbind option on another type", libpod(libpodPolicy, lmounts(libpodMount{Type: "none", Source: "/etc", Destination: "/d", Options: []string{"rbind"}})), `libpod container create denied: bind mount source "/etc" is noncanonical or not allowlisted`},
+		{"libpod unmodeled mount type", libpod(libpodPolicy, lmounts(libpodMount{Type: "nfs", Source: "x", Destination: "/d"})), `libpod container create denied: mount type "nfs" is not supported; use a constrained bind or overlay_volumes mount`},
+		{"libpod rootfs", libpod(libpodPolicy, libpodContainerCreateRequest{Rootfs: "/"}), `libpod container create denied: rootfs path "/" is not allowlisted (add it to allowed_bind_mounts)`},
+		{"libpod rootfs overlay metacharacter", libpod(libpodPolicy, libpodContainerCreateRequest{Rootfs: "/srv/a,b", RootfsOverlay: true}), `libpod container create denied: rootfs path "/srv/a,b" contains a comma or backslash, which rootfs_overlay can't mount safely`},
+		{"libpod overlay volume", libpod(libpodPolicy, libpodContainerCreateRequest{OverlayVolumes: []libpodOverlayVolume{{Source: "/"}}}), `libpod container create denied: overlay volume source "/" is not allowlisted (add it to allowed_bind_mounts)`},
+		{"libpod overlay runs ahead of volumes", libpod(libpodPolicy, libpodContainerCreateRequest{Volumes: []libpodVolume{{Name: "v", Options: []string{"upperdir=/etc"}}}, OverlayVolumes: []libpodOverlayVolume{{Source: "/"}}}), `libpod container create denied: overlay volume source "/" is not allowlisted (add it to allowed_bind_mounts)`},
+		{"libpod init_path", libpod(libpodPolicy, libpodContainerCreateRequest{InitPath: "/bin/x"}), `libpod container create denied: init_path "/bin/x" is not allowlisted (add it to allowed_bind_mounts)`},
+		{"libpod base_hosts_file", libpod(libpodPolicy, libpodContainerCreateRequest{BaseHostsFile: "/etc/hosts"}), "libpod container create denied: setting base_hosts_file to a host path is not allowed"},
+		{"libpod conmon_pid_file", libpod(libpodPolicy, libpodContainerCreateRequest{ConmonPidFile: "/x"}), "libpod container create denied: setting conmon_pid_file is not allowed"},
+		{"libpod healthLogDestination", libpod(libpodPolicy, libpodContainerCreateRequest{HealthLogDestination: "/x"}), `libpod container create denied: setting healthLogDestination to a host directory is not allowed (set allow_log_path: true, or use "local" or "events_logger")`},
+		{"libpod local healthLogDestination", libpod(libpodPolicy, libpodContainerCreateRequest{HealthLogDestination: "local"}), ""},
+		{"libpod rootfs ahead of overlay", libpod(libpodPolicy, libpodContainerCreateRequest{Rootfs: "/", OverlayVolumes: []libpodOverlayVolume{{Source: "/"}}}), `libpod container create denied: rootfs path "/" is not allowlisted (add it to allowed_bind_mounts)`},
+		{"libpod rootfs propagation", libpod(libpodContainerCreatePolicy{bindPropagation: newBindPropagationPolicy([]string{"rprivate"}, nil)}, libpodContainerCreateRequest{RootfsPropagation: "shared"}), `libpod container create denied: rootfs propagation "shared" is not allowed (see allowed_bind_propagation)`},
+		{"libpod image volumes under an allowlist", libpod(libpodContainerCreatePolicy{allowedImages: newCreateImageAllowlist([]string{"x"})}, libpodContainerCreateRequest{ImageVolumes: []json.RawMessage{json.RawMessage(`{}`)}}), "libpod container create denied: rootfs and image volumes are not supported with allowed_images"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

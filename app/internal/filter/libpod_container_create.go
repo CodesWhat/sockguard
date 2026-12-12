@@ -2,6 +2,7 @@ package filter
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -453,24 +454,14 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	lowerLibpodHostAccess(&createReq, it)
 	lowerLibpodConfinement(&createReq, it)
 	lowerLibpodDeviceAccess(&createReq, it)
+	lowerLibpodMountAccess(&createReq, it)
 	policy := fromLibpodPolicy(&p)
 	if reason, _ := evaluate(it, &policy, launchImageDims); reason != "" {
 		return reason, nil
 	}
 
-	if len(p.allowedImages) > 0 && (createReq.Rootfs != "" || len(createReq.ImageVolumes) > 0) {
-		return "libpod container create denied: rootfs and image volumes are not supported with allowed_images", nil
-	}
-	if len(p.allowedImages) > 0 {
-		for _, mount := range createReq.Mounts {
-			if strings.EqualFold(mount.Type, "image") {
-				return "libpod container create denied: image mounts are not supported with allowed_images", nil
-			}
-		}
-	}
-
-	if denyReason := p.denyImageSourceTrustReason(createReq); denyReason != "" {
-		return denyReason, nil
+	if reason, _ := evaluate(it, &policy, libpodImageSourceDims); reason != "" {
+		return reason, nil
 	}
 
 	if reason, _ := evaluate(it, &policy, libpodHostAccessDims); reason != "" {
@@ -479,14 +470,8 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	if !p.allowTmpfsPrivilegedOptions && strings.EqualFold(strings.TrimSpace(createReq.ImageVolumeMode), "tmpfs") {
 		return "libpod container create denied: image_volume_mode \"tmpfs\" mounts the image's volumes as executable tmpfs; use \"bind\" or \"ignore\", or set request_body.libpod_container_create.allow_tmpfs_privileged_options", nil
 	}
-	if denyReason := p.denyBindMountReason(createReq.Mounts); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyHostPathReason(createReq); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyBindPropagationReason(r.Context(), createReq); denyReason != "" {
-		return denyReason, nil
+	if reason, _, _ := evaluateCtx(r.Context(), it, &policy, libpodMountDims); reason != "" {
+		return reason, nil
 	}
 	if denyReason := p.logDrivers.denyMapReason("libpod container create", createReq.LogConfiguration.Driver, createReq.LogConfiguration.Options); denyReason != "" {
 		return denyReason, nil
@@ -601,78 +586,22 @@ func (p libpodContainerCreatePolicy) denyNamespaceSharingReason(req libpodContai
 	return reason
 }
 
-// denyImageSourceTrustReason is the native twin of denyImageMountReason on the
-// Docker route. Image trust verifies and pins the one image in the create
-// body's "image" field, but image_volumes[] and mounts[] of type image each
-// mount the filesystem of a different image, which is never verified. In
-// enforce mode that content would reach the workload under a policy that
-// promises every image is signed, so the create is refused until each source
-// can be verified and pinned. warn mode and mode off don't claim that, and are
-// left alone.
-func (p libpodContainerCreatePolicy) denyImageSourceTrustReason(req libpodContainerCreateRequest) string {
-	if p.imageTrustCfg.Mode != imagetrust.ModeEnforce {
-		return ""
-	}
-	if len(req.ImageVolumes) > 0 {
-		return "libpod container create denied: image volumes are not covered by image trust verification"
-	}
-	for _, mount := range req.Mounts {
-		if strings.EqualFold(mount.Type, "image") {
-			return fmt.Sprintf("libpod container create denied: image mount source %q is not covered by image trust verification", mount.Source)
-		}
-	}
-	return ""
+// denyBindMountReason runs the bind gate over mounts[] alone, for the tests
+// that exercise it without a whole body.
+func (p libpodContainerCreatePolicy) denyBindMountReason(mounts []libpodMount) string {
+	return p.mountReason(context.Background(), &libpodContainerCreateRequest{Mounts: mounts}, []createDim{dimBindMounts})
 }
 
-// denyBindMountReason enforces allowedBindMounts against every "bind"-typed
-// entry of the top-level "mounts" array. Named-volume mounts (the "volumes"
-// array) reference a volume by name, not a host filesystem path, so the
-// volume isn't checked here; the overlay directories its options can name are
-// (denyNamedVolumeOverlayReason).
-//
-// A bind source that isn't an absolute path is refused rather than skipped.
-// Podman 5.8.6 makes every bind source absolute with filepath.Abs before it
-// builds the container (pkg/specgen/generate/storage.go:203-208), which
-// resolves a relative source, and an empty one, against the daemon's own
-// working directory. "../../../../etc" is /etc from anywhere on the host, and
-// this proxy can't see where the daemon is standing, so no allowlist entry can
-// vouch for a relative path. The kernel also treats bind/rbind options on
-// other types as host binds. Unmodeled filesystem/device mounts are refused;
-// virtual filesystems without bind options do not read a host source.
-func (p libpodContainerCreatePolicy) denyBindMountReason(mounts []libpodMount) string {
-	for _, mount := range mounts {
-		if reason := denyMountSourceMutationReason(mount.Options, mount.Type == "tmpfs", p.allowMountSourceMutation, "libpod container create"); reason != "" {
-			return reason
-		}
-		if strings.EqualFold(mount.Type, "tmpfs") && !p.allowTmpfsPrivilegedOptions {
-			posture := tmpfsPostureOfList(mount.Options...)
-			if posture.enablesPrivilege() {
-				return "libpod container create denied: tmpfs mount enables exec, dev, or suid (set " + tmpfsOptionKeyLibpod + ": true)"
-			}
-			// Podman mounts a tmpfs executable, and gives /dev no default
-			// options, so a tmpfs here is only safe when it says so itself.
-			if !posture.podmanSafe(mount.Destination) {
-				return "libpod container create denied: " + tmpfsPodmanRefusal(mount.Destination, "request_body.libpod_container_create.allow_tmpfs_privileged_options")
-			}
-		}
-		bind := strings.EqualFold(mount.Type, "bind") || slices.Contains(mount.Options, "bind") || slices.Contains(mount.Options, "rbind")
-		if !bind {
-			switch mount.Type {
-			case "tmpfs", "ramfs", "proc", "sysfs", "devpts", "mqueue", "cgroup", "cgroup2":
-			default:
-				return fmt.Sprintf("libpod container create denied: mount type %q is not supported; use a constrained bind or overlay_volumes mount", mount.Type)
-			}
-			continue
-		}
-		if _, ok := normalizeBindMount(mount.Source); !ok {
-			return fmt.Sprintf("libpod container create denied: bind mount source %q is not an absolute path", mount.Source)
-		}
-		if hostMountPathAllowed(mount.Source, p.allowedBindMounts) {
-			continue
-		}
-		return fmt.Sprintf("libpod container create denied: bind mount source %q is noncanonical or not allowlisted", mount.Source)
-	}
-	return ""
+// mountReason lowers req's mounts and host paths and runs dims over them. The
+// pod inspector holds the mounts a pod passes to its infra container to the
+// same gates through it.
+func (p libpodContainerCreatePolicy) mountReason(ctx context.Context, req *libpodContainerCreateRequest, dims []createDim) string {
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	lowerLibpodMountAccess(req, it)
+	policy := fromLibpodPolicy(&p)
+	reason, _, _ := evaluateCtx(ctx, it, &policy, dims)
+	return reason
 }
 
 // denyRequiredLabelsReason enforces required_labels against the labels map.

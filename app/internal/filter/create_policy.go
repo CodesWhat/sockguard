@@ -1,11 +1,14 @@
 package filter
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/imagetrust"
 )
 
 // create_policy.go is the shape-neutral evaluator for the create rules that
@@ -111,6 +114,34 @@ const (
 	dimLimitRules
 	// dimGPUs is libpod's gpus[], held to allowed_gpus. Libpod only.
 	dimGPUs
+	// dimMountFields is the comma in a HostConfig.Mounts field a Podman
+	// upstream would read as a mount field separator. Compat only.
+	dimMountFields
+	// dimBindMounts is the bind gate. Compat's covers HostConfig.Binds, each
+	// Mounts entry and the Config.Volumes keys a Podman upstream reads as
+	// binds. Libpod's covers mounts[].
+	dimBindMounts
+	// dimOverlayVolumes is libpod's overlay_volumes[]. Libpod only.
+	dimOverlayVolumes
+	// dimNamedVolumes is libpod's volumes[] options. Libpod only.
+	dimNamedVolumes
+	// dimRootfs, dimInitPath, dimHostFiles and dimLogPath are the host paths a
+	// create names that are not mounts. Only dimLogPath is compat's too.
+	dimRootfs
+	dimInitPath
+	dimHostFiles
+	dimLogPath
+	// dimBindPropagation is allowed_bind_propagation.
+	dimBindPropagation
+	// dimImageSources is the image mounts and volumes the image allowlist and
+	// image trust enforce mode refuse.
+	dimImageSources
+	// dimMountTypes, dimMountSubpaths, dimTmpfsOptions and dimLegacyTmpfs are
+	// compat's remaining mount gates.
+	dimMountTypes
+	dimMountSubpaths
+	dimTmpfsOptions
+	dimLegacyTmpfs
 )
 
 // The dimension lists each inspector runs. Compat's host UTS and libpod's pod
@@ -125,6 +156,15 @@ var (
 	// first after the body decodes. A body that decodes to nothing runs them
 	// against an empty intent.
 	launchImageDims = []createDim{dimLaunch, dimHealthcheck, dimImageAllowlist}
+	// The image sources sit right after them. Libpod checks them ahead of the
+	// rest of its create rules and compat after the mounts.
+	libpodImageSourceDims = []createDim{dimImageSources}
+	// Compat checks the mount field injection, then the annotations, and then
+	// its mounts, propagation, image mounts, types, subpaths, tmpfs options and
+	// log path. Libpod checks mounts[], then its host paths, then propagation.
+	compatMountFieldDims = []createDim{dimMountFields}
+	compatMountDims      = []createDim{dimBindMounts, dimBindPropagation, dimImageSources, dimMountTypes, dimMountSubpaths, dimTmpfsOptions, dimLegacyTmpfs, dimLogPath}
+	libpodMountDims      = []createDim{dimBindMounts, dimRootfs, dimOverlayVolumes, dimNamedVolumes, dimInitPath, dimHostFiles, dimLogPath, dimBindPropagation}
 	// require_non_root_user, require_numeric_user and require_readonly_rootfs
 	// sit between no-new-privileges and cap_drop in both shapes.
 	sysctlsDims = []createDim{dimSysctls}
@@ -194,6 +234,15 @@ type createPolicy struct {
 	allowDeviceCgroupRules   bool
 	allowedDeviceCgroupRules []string
 
+	allowedBindMounts        []string
+	allowMountSourceMutation bool
+	allowTmpfsPrivileged     bool
+	podmanUpstream           bool
+	dockerUpstream           bool
+	allowLogPath             bool
+	imageTrustEnforce        bool
+	bindPropagation          *bindPropagationPolicy
+
 	allowAllCaps           bool
 	allowedCaps            []string
 	denyUnconfinedSeccomp  bool
@@ -260,6 +309,17 @@ func fromCompatPolicy(p *containerCreatePolicy) createPolicy {
 	cp.allowedDeviceRequests = p.allowedDeviceRequests
 	cp.allowDeviceCgroupRules = p.allowDeviceCgroupRules
 	cp.allowedDeviceCgroupRules = p.allowedDeviceCgroupRules
+	// Compat reads the daemon root to decide the default propagation of a
+	// bind that names none, and takes a Podman upstream's tmpfs and log path
+	// handling from the upstream it was told about.
+	cp.allowedBindMounts = p.allowedBindMounts
+	cp.allowMountSourceMutation = p.allowMountSourceMutation
+	cp.allowTmpfsPrivileged = p.allowTmpfsPrivilegedOptions
+	cp.podmanUpstream = p.podmanUpstream
+	cp.dockerUpstream = p.dockerUpstream
+	cp.allowLogPath = p.allowLogPath
+	cp.imageTrustEnforce = p.imageTrustCfg.Mode == imagetrust.ModeEnforce
+	cp.bindPropagation = &p.bindPropagation
 	return cp
 }
 
@@ -310,6 +370,14 @@ func fromLibpodPolicy(p *libpodContainerCreatePolicy) createPolicy {
 	cp.allowedGPUs = p.allowedGPUs
 	cp.allowDeviceCgroupRules = p.allowDeviceCgroupRules
 	cp.allowedDeviceCgroupRules = p.allowedDeviceCgroupRules
+	// Libpod reads every mount as Podman does, so its propagation default is
+	// Podman's rprivate and needs no daemon root.
+	cp.allowedBindMounts = p.allowedBindMounts
+	cp.allowMountSourceMutation = p.allowMountSourceMutation
+	cp.allowTmpfsPrivileged = p.allowTmpfsPrivilegedOptions
+	cp.allowLogPath = p.allowLogPath
+	cp.imageTrustEnforce = p.imageTrustCfg.Mode == imagetrust.ModeEnforce
+	cp.bindPropagation = &p.bindPropagation
 	return cp
 }
 
@@ -331,6 +399,14 @@ func (p *createPolicy) hostGateOpen(ns int) bool {
 // evaluate runs dims against it in order and returns the first deny reason and
 // the dimension that produced it, or "" when every one passes.
 func evaluate(it *createIntent, p *createPolicy, dims []createDim) (string, createDim) {
+	reason, dim, _ := evaluateCtx(context.Background(), it, p, dims)
+	return reason, dim
+}
+
+// evaluateCtx is evaluate for dims that may need the request's context, and
+// can fail: bind propagation reads the daemon root on compat, and an error is
+// returned instead of a verdict when it can't be read.
+func evaluateCtx(ctx context.Context, it *createIntent, p *createPolicy, dims []createDim) (string, createDim, error) {
 	for _, dim := range dims {
 		var reason string
 		switch dim {
@@ -396,12 +472,43 @@ func evaluate(it *createIntent, p *createPolicy, dims []createDim) (string, crea
 			if p.requireDropAll && !capDropContainsAll(it.CapDrop) {
 				reason = createReasonText(p, reasonDropAll, 0, "")
 			}
+		case dimMountFields:
+			reason = evalMountFields(it, p)
+		case dimBindMounts:
+			reason = evalBindMounts(it, p)
+		case dimOverlayVolumes:
+			reason = evalOverlayVolumes(it, p)
+		case dimNamedVolumes:
+			reason = evalNamedVolumes(it, p)
+		case dimRootfs:
+			reason = evalRootfs(it, p)
+		case dimInitPath:
+			reason = evalInitPath(it, p)
+		case dimHostFiles:
+			reason = evalHostFiles(it, p)
+		case dimLogPath:
+			reason = evalLogPath(it, p)
+		case dimBindPropagation:
+			var err error
+			if reason, err = evalBindPropagation(ctx, it, p); err != nil {
+				return "", dim, err
+			}
+		case dimImageSources:
+			reason = evalImageSources(it, p)
+		case dimMountTypes:
+			reason = evalMountTypes(it, p)
+		case dimMountSubpaths:
+			reason = evalMountSubpaths(it, p)
+		case dimTmpfsOptions:
+			reason = evalTmpfsOptions(it, p)
+		case dimLegacyTmpfs:
+			reason = evalLegacyTmpfs(it, p)
 		}
 		if reason != "" {
-			return reason, dim
+			return reason, dim, nil
 		}
 	}
-	return "", 0
+	return "", 0, nil
 }
 
 // evaluateEmptyCreate runs the launch and image allowlists against a create

@@ -196,6 +196,19 @@ type mountIntent struct {
 	DriverOpts  map[string]string
 	TmpfsOpts   [][]string
 	Consistency string
+	// HasDriver is VolumeOptions.DriverConfig being present, which the driver
+	// gates read only then. VolumeSubpath and ImageSubpath are each option
+	// block's Subpath, which are refused with different reasons, so Subpath
+	// alone can't stand for both.
+	HasDriver     bool
+	VolumeSubpath string
+	ImageSubpath  string
+
+	// Raw is the string a compat form came from: the whole
+	// "source:dest[:options]" spec of a Binds entry or Config.Volumes key, and
+	// a HostConfig.Tmpfs option string. The bind gates read the spec as the
+	// daemon would split it, which Options can't stand for.
+	Raw string
 }
 
 type hostPathKind uint8
@@ -425,7 +438,10 @@ type createIntent struct {
 
 	Mounts    []mountIntent
 	HostPaths []hostPathIntent
-	Devices   []deviceIntent
+	// RootfsPropagation is libpod's rootfs_propagation, the propagation mode
+	// of the root filesystem.
+	RootfsPropagation string
+	Devices           []deviceIntent
 
 	DeviceRequests []dockerDeviceRequest
 	GPUs           []string
@@ -594,8 +610,7 @@ func lowerCompat(req *containerCreateRequest, it *createIntent) {
 	lowerCompatConfinement(req, it)
 	lowerCompatDevices(req, it)
 
-	lowerCompatMounts(req, it)
-	lowerCompatLog(h, it)
+	lowerCompatMountAccess(req, it)
 
 	it.Res = resIntent{
 		Mem:       h.Memory,
@@ -743,13 +758,18 @@ func lowerCompatMounts(req *containerCreateRequest, it *createIntent) {
 		}
 		if m.VolumeOptions != nil {
 			mount.Subpath = m.VolumeOptions.Subpath
+			mount.VolumeSubpath = m.VolumeOptions.Subpath
 			if dc := m.VolumeOptions.DriverConfig; dc != nil {
+				mount.HasDriver = true
 				mount.DriverName = dc.Name
 				mount.DriverOpts = dc.Options
 			}
 		}
-		if m.ImageOptions != nil && mount.Subpath == "" {
-			mount.Subpath = m.ImageOptions.Subpath
+		if m.ImageOptions != nil {
+			mount.ImageSubpath = m.ImageOptions.Subpath
+			if mount.Subpath == "" {
+				mount.Subpath = m.ImageOptions.Subpath
+			}
 		}
 		if m.TmpfsOptions != nil {
 			mount.TmpfsOpts = m.TmpfsOptions.Options
@@ -764,6 +784,7 @@ func lowerCompatMounts(req *containerCreateRequest, it *createIntent) {
 			Dest:    dest,
 			Options: it.splitOptions(options),
 			Origin:  createOriginTmpfs,
+			Raw:     options,
 		})
 	}
 	sortMountsByDest(it.Mounts[start:])
@@ -772,7 +793,11 @@ func lowerCompatMounts(req *containerCreateRequest, it *createIntent) {
 	for spec := range req.Volumes {
 		it.lowerCompatBindString(spec, createOriginConfigVolumes)
 	}
-	sortMountsByDest(it.Mounts[start:])
+	// The gates visit the keys in spec order, so a body with two bad keys
+	// always names the same one.
+	slices.SortFunc(it.Mounts[start:], func(a, b mountIntent) int {
+		return strings.Compare(a.Raw, b.Raw)
+	})
 }
 
 func sortMountsByDest(mounts []mountIntent) {
@@ -788,7 +813,7 @@ func sortMountsByDest(mounts []mountIntent) {
 func (it *createIntent) lowerCompatBindString(spec string, origin createOrigin) {
 	source, rest, hasDest := strings.Cut(spec, ":")
 	if !hasDest {
-		it.Mounts = append(it.Mounts, mountIntent{Kind: mountVolume, Dest: spec, Origin: origin})
+		it.Mounts = append(it.Mounts, mountIntent{Kind: mountVolume, Dest: spec, Origin: origin, Raw: spec})
 		return
 	}
 	dest, options, _ := strings.Cut(rest, ":")
@@ -802,6 +827,7 @@ func (it *createIntent) lowerCompatBindString(spec string, origin createOrigin) 
 		Dest:    dest,
 		Options: it.splitOptions(options),
 		Origin:  origin,
+		Raw:     spec,
 	})
 }
 
@@ -827,6 +853,13 @@ func lowerCompatLog(h *containerCreateHostConfig, it *createIntent) {
 	slices.SortFunc(it.HostPaths[start:], func(a, b hostPathIntent) int {
 		return strings.Compare(a.Path, b.Path)
 	})
+}
+
+// lowerCompatMountAccess lowers the mounts and the log path, the fields the
+// mount and host path rules read. See lowerCompatHostAccess.
+func lowerCompatMountAccess(req *containerCreateRequest, it *createIntent) {
+	lowerCompatMounts(req, it)
+	lowerCompatLog(&req.HostConfig, it)
 }
 
 // lowerCompatDevices lowers the devices, device requests and device cgroup
@@ -991,8 +1024,7 @@ func lowerLibpod(req *libpodContainerCreateRequest, it *createIntent) {
 	lowerLibpodConfinement(req, it)
 	lowerLibpodDeviceAccess(req, it)
 
-	lowerLibpodMounts(req, it)
-	lowerLibpodHostPaths(req, it)
+	lowerLibpodMountAccess(req, it)
 
 	// The resource gates read the limits Podman ends up with, so the unified
 	// cgroup v2 overlay is applied here.
@@ -1138,6 +1170,16 @@ func lowerLibpodMounts(req *libpodContainerCreateRequest, it *createIntent) {
 		}
 		it.Mounts = append(it.Mounts, mount)
 	}
+	for i := range req.OverlayVolumes {
+		o := &req.OverlayVolumes[i]
+		it.Mounts = append(it.Mounts, mountIntent{
+			Kind:    mountOverlay,
+			Source:  o.Source,
+			Dest:    o.Destination,
+			Options: o.Options,
+			Origin:  createOriginOverlay,
+		})
+	}
 	for i := range req.Volumes {
 		v := &req.Volumes[i]
 		it.Mounts = append(it.Mounts, mountIntent{
@@ -1149,16 +1191,6 @@ func lowerLibpodMounts(req *libpodContainerCreateRequest, it *createIntent) {
 			Origin:  createOriginVolumes,
 		})
 	}
-	for i := range req.OverlayVolumes {
-		o := &req.OverlayVolumes[i]
-		it.Mounts = append(it.Mounts, mountIntent{
-			Kind:    mountOverlay,
-			Source:  o.Source,
-			Dest:    o.Destination,
-			Options: o.Options,
-			Origin:  createOriginOverlay,
-		})
-	}
 	// Each image volume mounts another image's filesystem. Only the count is
 	// read, so the entries carry no source.
 	for range req.ImageVolumes {
@@ -1167,6 +1199,7 @@ func lowerLibpodMounts(req *libpodContainerCreateRequest, it *createIntent) {
 }
 
 func lowerLibpodHostPaths(req *libpodContainerCreateRequest, it *createIntent) {
+	it.RootfsPropagation = req.RootfsPropagation
 	if req.Rootfs != "" {
 		it.HostPaths = append(it.HostPaths, hostPathIntent{Kind: hostPathRootfs, Path: req.Rootfs, Overlay: req.RootfsOverlay})
 	}
@@ -1185,6 +1218,13 @@ func lowerLibpodHostPaths(req *libpodContainerCreateRequest, it *createIntent) {
 	if req.HealthLogDestination != "" {
 		it.HostPaths = append(it.HostPaths, hostPathIntent{Kind: hostPathHealthLog, Path: req.HealthLogDestination})
 	}
+}
+
+// lowerLibpodMountAccess lowers the mounts and the host paths. See
+// lowerLibpodHostAccess.
+func lowerLibpodMountAccess(req *libpodContainerCreateRequest, it *createIntent) {
+	lowerLibpodMounts(req, it)
+	lowerLibpodHostPaths(req, it)
 }
 
 // lowerLibpodDeviceAccess lowers the devices, GPUs and device cgroup rules. See

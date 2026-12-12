@@ -30,17 +30,17 @@ import (
 // denyInheritedFieldsReason runs the container create gates over the pod's
 // inherited fields.
 func (p libpodPodCreatePolicy) denyInheritedFieldsReason(ctx context.Context, req libpodPodCreateRequest) string {
-	if reason := p.container.denyBindMountReason(req.Mounts); reason != "" {
+	if reason := p.container.mountReason(ctx, &libpodContainerCreateRequest{Mounts: req.Mounts}, []createDim{dimBindMounts}); reason != "" {
 		return podCreateReason(reason)
 	}
 	// allowed_bind_propagation over the pod's mounts[] and volumes[], which are
 	// copied onto the infra container the same way allowed_bind_mounts is
 	// checked above. Podman always defaults a bind to rprivate, so this needs
 	// no daemon root lookup; ctx only carries the request logger.
-	if reason := p.container.denyBindPropagationReason(ctx, libpodContainerCreateRequest{
+	if reason := p.container.mountReason(ctx, &libpodContainerCreateRequest{
 		Mounts:  req.Mounts,
 		Volumes: req.Volumes,
-	}); reason != "" {
+	}, []createDim{dimBindPropagation}); reason != "" {
 		return podCreateReason(reason)
 	}
 	if len(req.Devices) > 0 {
@@ -80,10 +80,10 @@ func (p libpodPodCreatePolicy) denyInheritedFieldsReason(ctx context.Context, re
 // references in volumes, image_volumes and volumes_from are checked by the
 // ownership layer when isolation is on (libpodPodCreateReferences).
 func (p libpodPodCreatePolicy) denyInheritedVolumesReason(req libpodPodCreateRequest) string {
-	if reason := p.container.denyOverlayVolumeReason(req.OverlayVolumes); reason != "" {
-		return podCreateReason(reason)
-	}
-	if reason := p.container.denyNamedVolumeOverlayReason(req.Volumes); reason != "" {
+	if reason := p.container.mountReason(context.Background(), &libpodContainerCreateRequest{
+		OverlayVolumes: req.OverlayVolumes,
+		Volumes:        req.Volumes,
+	}, []createDim{dimOverlayVolumes, dimNamedVolumes}); reason != "" {
 		return podCreateReason(reason)
 	}
 	if len(p.container.allowedImages) > 0 {

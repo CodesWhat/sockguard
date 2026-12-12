@@ -1538,6 +1538,7 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	lowerCompatHostAccess(createReq, it)
 	lowerCompatConfinement(createReq, it)
 	lowerCompatDevices(createReq, it)
+	lowerCompatMountAccess(createReq, it)
 	policy := fromCompatPolicy(&p)
 	if reason, _ := evaluate(it, &policy, launchImageDims); reason != "" {
 		return reason, nil
@@ -1591,10 +1592,8 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	if reason, _ := evaluate(it, &policy, compatDeviceDims); reason != "" {
 		return reason, nil
 	}
-	if !p.dockerUpstream {
-		if denyReason := denyCompatMountFieldInjectionReason(createReq.HostConfig.Mounts, "container create"); denyReason != "" {
-			return denyReason, nil
-		}
+	if reason, _ := evaluate(it, &policy, compatMountFieldDims); reason != "" {
+		return reason, nil
 	}
 	// dockerd forwards HostConfig.Annotations into the OCI spec, where crun
 	// honors run.oci.* keys, so those are refused on every upstream. Only the
@@ -1602,34 +1601,10 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	if denyReason := runtimeAnnotationsDenyReason(createReq.HostConfig.Annotations, p.allowRuntimeAnnotations, p.dockerUpstream, "container create"); denyReason != "" {
 		return denyReason, nil
 	}
-	if denyReason := p.denyBindMountReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyVolumeSpecReason(createReq.Volumes); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason, err := p.denyBindPropagationReason(r.Context(), createReq); err != nil {
+	if reason, _, err := evaluateCtx(r.Context(), it, &policy, compatMountDims); err != nil {
 		return "", bindPropagationLookupFailure(logger, r, "container create", err)
-	} else if denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyImageMountReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := denyUnknownMountTypeReason(createReq.HostConfig.Mounts, "container create"); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := denyMountSubpathReason(createReq.HostConfig.Mounts, "container create"); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyTmpfsOptionsReason(createReq.HostConfig.Mounts); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyLegacyTmpfsOptionsReason(createReq.HostConfig.Tmpfs); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyLogPathReason(createReq.HostConfig.LogConfig); denyReason != "" {
-		return denyReason, nil
+	} else if reason != "" {
+		return reason, nil
 	}
 	if denyReason := p.logDrivers.denyMapReason("container create", createReq.HostConfig.LogConfig.Type, createReq.HostConfig.LogConfig.Config); denyReason != "" {
 		return denyReason, nil
@@ -2069,181 +2044,28 @@ func cgroupPermOrder(c byte) int {
 	}
 }
 
-// denyBindSpecReason holds one "source:destination[:options]" bind spec to
-// allowedBindMounts: its source when that's an absolute host path, and the
-// overlay directories its options name.
+// denyBindSpecReason runs bindSpecReason against one spec alone, for the
+// tests that exercise it without a whole body.
 func (p containerCreatePolicy) denyBindSpecReason(bind string) string {
-	if parts := strings.SplitN(bind, ":", 3); len(parts) == 3 {
-		options := strings.FieldsFunc(parts[2], func(r rune) bool { return r == ',' || r == ':' })
-		if reason := denyMountSourceMutationReason(options, false, p.allowMountSourceMutation, "container create"); reason != "" {
-			return reason
-		}
-		// Podman can turn options on a legacy named-volume record into
-		// local volume driver options when it creates the volume.
-		// Driver option values can hold ":" (an NFS device is ":/exports/data"),
-		// so this list splits on "," only.
-		driverOptions := strings.Split(parts[2], ",")
-		if reason := denyNamedVolumeDriverOptionsReason(driverOptions, p.allowedBindMounts, p.allowTmpfsPrivilegedOptions, "container create", tmpfsOptionKeyCompat); reason != "" {
-			return reason
-		}
-	}
-	// Podman reads a spec whose source starts with "/" or "." as a host path,
-	// and only a source that starts with neither as a named volume
-	// (specgen/volumes.go GenVolumeMounts). A "."-prefixed source is a relative
-	// host path Podman resolves against the daemon's working directory
-	// ("../../../../etc" is /etc from anywhere), which this proxy can't see, so
-	// no allowlist entry can vouch for it. It used to be skipped as a named
-	// volume; refuse it the way a relative mounts[] bind source is refused.
-	if rawSource, _, hasDest := strings.Cut(bind, ":"); hasDest && strings.HasPrefix(rawSource, ".") {
-		return fmt.Sprintf("container create denied: bind mount source %q is not an absolute path", rawSource)
-	}
-	// A Podman upstream reads the spec's third field as mount options and
-	// takes an overlay's upper and work directory from them, for a named
-	// volume as much as a host path. dockerd refuses those options itself.
-	// See overlay_mount_options.go.
-	if denyReason := denyBindOverlayReason(bind, p.allowedBindMounts, "container create"); denyReason != "" {
-		return denyReason
-	}
-	if source, hasDest := extractHostBindSource(bind); hasDest && !hostMountPathAllowed(source, p.allowedBindMounts) {
-		return fmt.Sprintf("container create denied: bind mount source %q is not allowlisted", source)
-	}
-	// On a Podman machine hosted on Windows (wsl, hyperv) Podman also re-joins
-	// a drive letter into a host path: "c:/:/h" binds /mnt/c, "c:/../../etc:/h"
-	// binds /etc, and a UNC-style "\\.\..\..\etc:/h" binds /etc. The source is
-	// the first ":" field, so a single ASCII letter there with a third field
-	// that starts with "/" (or a fourth field) is a drive-letter spec; "c:/h"
-	// and "c:/h:ro" are still a one-letter named volume. This runs after the
-	// overlay check so a drive-letter spec carrying overlay directories still
-	// names the directory.
-	if parts := strings.Split(bind, ":"); len(parts) > 1 {
-		if strings.HasPrefix(parts[0], `\`) {
-			return fmt.Sprintf("container create denied: bind mount source %q is a backslash path", parts[0])
-		}
-		if len(parts[0]) == 1 && isASCIILetter(parts[0][0]) && (len(parts) >= 4 || (len(parts) == 3 && strings.HasPrefix(parts[2], "/"))) {
-			return fmt.Sprintf("container create denied: bind mount source %q is a Windows drive letter path", parts[0])
-		}
-	}
-	return ""
+	policy := fromCompatPolicy(&p)
+	return bindSpecReason(&policy, bind)
 }
 
-// denyVolumeSpecReason checks the keys of Config.Volumes the way
-// HostConfig.Binds entries are checked. To dockerd a key is the container path
-// of an anonymous volume and nothing more (daemon/create_unix.go:45-73 in
-// moby 28.5.1). Podman 5.8.6 appends every key to the same "-v" list it
-// builds from Binds (pkg/api/handlers/compat/containers_create.go:536-541), so
-// {"Volumes":{"/etc:/h":{}}} is a bind mount of the host's /etc there, and
-// {"Volumes":{"myvol:/d:O,upperdir=/etc,workdir=/mnt":{}}} is the overlay a
-// Binds entry spelled the same way would be. Podman only mounts a key whose
-// destination is an absolute container path, and the destination always
-// follows a ":", so a key is checked only when it has ":/" in it. A container
-// path with a mode ("/data:z", "/data:ro,z", "/data:nocopy", as docker-py and
-// Ansible send) has no ":/" and passes. A whole "/abs:/abs" spec is checked on
-// any upstream, because on Podman it's a real bind. The checked keys are
-// sorted first, so a body with two bad keys always names the same one.
-func (p containerCreatePolicy) denyVolumeSpecReason(volumes map[string]struct{}) string {
-	var specs []string
-	for spec := range volumes {
-		if strings.Contains(spec, ":/") {
-			specs = append(specs, spec)
-		}
-	}
-	slices.Sort(specs)
-	for _, spec := range specs {
-		if denyReason := p.denyBindSpecReason(spec); denyReason != "" {
-			return denyReason
-		}
-	}
-	return ""
-}
-
-// denyCompatMountFieldInjectionReason refuses a HostConfig.Mounts entry whose
-// Type, Source, Target, Consistency, BindOptions.Propagation or
-// VolumeOptions.Subpath carries a comma. A Podman upstream rebuilds each Mount
-// into one comma-joined "--mount" string (compat containers_create.go's
-// addField writes those fields raw) and re-splits it on commas
-// (specgenutilexternal.FindMountType, specgenutil.parseMountOptions), so a
-// comma in any of them injects additional mount fields: a "source=" that binds
-// a host path past allowed_bind_mounts ({"Type":"bind","Target":"/h,source=/etc"}
-// binds host /etc), a "U" that recursively chowns the source, or "exec", "suid"
-// and "dev" that strip a tmpfs's safe defaults
-// ({"Type":"tmpfs","Target":"/scratch,exec,suid,dev"}). Sockguard reads the
-// fields as structured JSON and never re-splits them, so every injected field
-// is invisible to the other gates. dockerd reads the structured Mount and never
-// rebuilds this string, so a comma there is a literal character: a comma in a
-// destination or source path is legal on dockerd but vanishingly rare, and
-// refusing it is the price of closing the Podman injection (see podman.mdx).
-func denyCompatMountFieldInjectionReason(mounts []containerCreateMount, subject string) string {
-	for _, mount := range mounts {
-		fields := []struct{ label, value string }{
-			{"type", mount.Type},
-			{"source", mount.Source},
-			{"target", mount.Target},
-			{"consistency", mount.Consistency},
-		}
-		if mount.BindOptions != nil {
-			fields = append(fields, struct{ label, value string }{"bind propagation", mount.BindOptions.Propagation})
-		}
-		if mount.VolumeOptions != nil {
-			fields = append(fields, struct{ label, value string }{"subpath", mount.VolumeOptions.Subpath})
-		}
-		for _, f := range fields {
-			if strings.Contains(f.value, ",") {
-				return fmt.Sprintf("%s denied: mount %s %q contains a comma a Podman upstream reads as a mount field separator", subject, f.label, f.value)
-			}
-		}
-	}
-	return ""
-}
-
+// denyBindMountReason runs the bind gate over hostConfig's Binds and Mounts
+// alone, for the tests that exercise it without a whole body.
 func (p containerCreatePolicy) denyBindMountReason(hostConfig containerCreateHostConfig) string {
-	for _, bind := range hostConfig.Binds {
-		if denyReason := p.denyBindSpecReason(bind); denyReason != "" {
-			return denyReason
-		}
-	}
+	return p.mountReason(hostConfig, []createDim{dimBindMounts})
+}
 
-	for _, mount := range hostConfig.Mounts {
-		if mount.VolumeOptions != nil && mount.VolumeOptions.DriverConfig != nil {
-			driverConfig := mount.VolumeOptions.DriverConfig
-			if denyReason := denyLocalVolumeBindDeviceReason(driverConfig.Name, driverConfig.Options, p.allowedBindMounts, "container create"); denyReason != "" {
-				return denyReason
-			}
-			if denyReason := denyLocalVolumeTmpfsPrivilegeReason(driverConfig.Name, driverConfig.Options, p.allowTmpfsPrivilegedOptions, "container create", tmpfsOptionKeyCompat); denyReason != "" {
-				return denyReason
-			}
-		}
-
-		// Podman's compat handler calls os.MkdirAll on a volume-type Source
-		// before it parses the entry, so an absolute one creates a host
-		// directory. dockerd rejects an absolute path as a volume name, and a
-		// tmpfs mount takes no Source there at all. npipe sources are
-		// path-shaped by design and image sources are references, so those
-		// types are left alone.
-		if (strings.EqualFold(mount.Type, "volume") || strings.EqualFold(mount.Type, "tmpfs")) && strings.HasPrefix(mount.Source, "/") {
-			return fmt.Sprintf("container create denied: %s mount source %q is an absolute path", mount.Type, mount.Source)
-		}
-
-		if !strings.EqualFold(mount.Type, "bind") {
-			continue
-		}
-		if _, ok := normalizeBindMount(mount.Source); !ok {
-			// Podman sets an empty bind source to the destination
-			// ({"Type":"bind","Target":"/etc"} binds host /etc) and resolves a
-			// relative one against the daemon's working directory, both host
-			// paths this proxy can't see. The compat handler feeds the entry to
-			// the same -v/--mount parser the native create uses
-			// (specgenutil/volumes.go getBindMount), which is why this mirrors
-			// the native create's refusal of a non-absolute bind source rather
-			// than skipping it.
-			return fmt.Sprintf("container create denied: bind mount source %q is not an absolute path", mount.Source)
-		}
-		if hostMountPathAllowed(mount.Source, p.allowedBindMounts) {
-			continue
-		}
-		return fmt.Sprintf("container create denied: bind mount source %q is noncanonical or not allowlisted", mount.Source)
-	}
-
-	return ""
+// mountReason lowers hostConfig's mounts and runs dims over them.
+func (p containerCreatePolicy) mountReason(hostConfig containerCreateHostConfig, dims []createDim) string {
+	req := containerCreateRequest{HostConfig: hostConfig}
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	lowerCompatMountAccess(&req, it)
+	policy := fromCompatPolicy(&p)
+	reason, _ := evaluate(it, &policy, dims)
+	return reason
 }
 
 // denyImageMountReason denies any HostConfig.Mounts entry of Type "image"
@@ -2262,56 +2084,7 @@ func (p containerCreatePolicy) denyBindMountReason(hostConfig containerCreateHos
 // apply. An active image allowlist also refuses image mounts, whose content
 // is independent of the primary Image field checked at create time.
 func (p containerCreatePolicy) denyImageMountReason(hostConfig containerCreateHostConfig) string {
-	if len(p.allowedImages) > 0 {
-		for _, mount := range hostConfig.Mounts {
-			if strings.EqualFold(mount.Type, "image") {
-				return "container create denied: image mounts are not supported with allowed_images"
-			}
-		}
-	}
-	if p.imageTrustCfg.Mode != imagetrust.ModeEnforce {
-		return ""
-	}
-	for _, mount := range hostConfig.Mounts {
-		if strings.EqualFold(mount.Type, "image") {
-			return fmt.Sprintf("container create denied: image mount source %q is not covered by image trust verification", mount.Source)
-		}
-	}
-	return ""
-}
-
-// denyUnknownMountTypeReason denies any HostConfig.Mounts entry whose Type is
-// not one of the known set Sockguard's policy has an explicit posture for
-// (see knownContainerCreateMountTypes). Shared by the container-create
-// inspector (subject "container create") and reused nowhere else today, but
-// kept subject-parameterized to match the pattern of the other shared deny
-// helpers in this file (capabilityAddDenyReason, denyEndpointConfigReason).
-func denyUnknownMountTypeReason(mounts []containerCreateMount, subject string) string {
-	for _, mount := range mounts {
-		mountType := strings.ToLower(strings.TrimSpace(mount.Type))
-		if mountType == "" || !knownContainerCreateMountTypes[mountType] {
-			return fmt.Sprintf("%s denied: mount type %q is not allowed", subject, mount.Type)
-		}
-	}
-	return ""
-}
-
-// denyMountSubpathReason validates Mount.VolumeOptions.Subpath (Engine API
-// 1.45+) and Mount.ImageOptions.Subpath (Engine API 1.55+): each must be
-// empty or a clean relative path that does not escape the mount root via
-// "..". Docker resolves the subpath inside the volume/image filesystem, so an
-// unvalidated ".." component is a path-traversal escape from the intended
-// mount root into arbitrary sibling content.
-func denyMountSubpathReason(mounts []containerCreateMount, subject string) string {
-	for _, mount := range mounts {
-		if mount.VolumeOptions != nil && !validMountSubpath(mount.VolumeOptions.Subpath) {
-			return fmt.Sprintf("%s denied: mount volume subpath %q is invalid", subject, mount.VolumeOptions.Subpath)
-		}
-		if mount.ImageOptions != nil && !validMountSubpath(mount.ImageOptions.Subpath) {
-			return fmt.Sprintf("%s denied: mount image subpath %q is invalid", subject, mount.ImageOptions.Subpath)
-		}
-	}
-	return ""
+	return p.mountReason(hostConfig, []createDim{dimImageSources})
 }
 
 // validMountSubpath reports whether subpath is safe to pass through to
@@ -2329,119 +2102,11 @@ func validMountSubpath(subpath string) bool {
 	return cleaned != ".." && !strings.HasPrefix(cleaned, "../")
 }
 
-// denyTmpfsOptionsReason validates HostConfig.Mounts[].TmpfsOptions.Options
-// (Engine API 1.46+): each entry must be a well-formed 1-or-2-element token
-// list (malformed entries are rejected fail-closed rather than silently
-// ignored), and exec/dev/suid-enabling options are denied unless
-// allowTmpfsPrivilegedOptions is set.
-func (p containerCreatePolicy) denyTmpfsOptionsReason(mounts []containerCreateMount) string {
-	for _, mount := range mounts {
-		if mount.TmpfsOptions != nil {
-			switch verdict, option := checkStructuredTmpfsOptions(mount.TmpfsOptions.Options); verdict {
-			case tmpfsStructuredMalformed:
-				return "container create denied: malformed tmpfs mount option"
-			case tmpfsStructuredPrivileged:
-				if !p.allowTmpfsPrivilegedOptions {
-					return fmt.Sprintf("container create denied: tmpfs mount option %q is not allowed", option)
-				}
-			}
-		}
-		// Podman's compat handler forwards only tmpfs-size and tmpfs-mode of a
-		// Mounts tmpfs entry, so options listed here never reach the mount and
-		// it comes up executable whatever they say.
-		if p.podmanUpstream && !p.allowTmpfsPrivilegedOptions && strings.EqualFold(mount.Type, "tmpfs") {
-			return "container create denied: a Mounts tmpfs entry on a Podman upstream ignores TmpfsOptions.Options and mounts executable; use HostConfig.Tmpfs with noexec (for example /run:noexec) or set request_body.container_create.allow_tmpfs_privileged_options"
-		}
-	}
-	return ""
-}
-
-// denyLegacyTmpfsOptionsReason follows Docker's comma-separated, last-wins
-// handling of the legacy HostConfig.Tmpfs mount flags. dockerd reads the whole
-// value as the option string, while Podman splits "key" or "key:value" on every
-// colon and reads only the segment between the first and second colon, which
-// comes from the key when the key has a colon and from the value otherwise.
-// So the whole value, that key segment, and the value up to its first colon are
-// each judged on their own, and a privileged option in any of them denies.
-//
-// A Podman upstream reads one of those: the key segment when the key holds a
-// colon, the value head otherwise. That list must end with noexec, nosuid and
-// nodev, because Podman leaves a tmpfs executable and gives /dev no default
-// options at all.
-func (p containerCreatePolicy) denyLegacyTmpfsOptionsReason(mounts map[string]string) string {
-	if p.allowTmpfsPrivilegedOptions {
-		return ""
-	}
-	for dest, options := range mounts {
-		_, keyOptions, hasKeyColon := strings.Cut(dest, ":")
-		keyOptions, _, _ = strings.Cut(keyOptions, ":") // Podman drops everything after the second colon
-		valueHead, _, _ := strings.Cut(options, ":")    // Podman's option list when the key has no colon
-		if legacyTmpfsOptionsEnablePrivilege(keyOptions) || legacyTmpfsOptionsEnablePrivilege(options) || legacyTmpfsOptionsEnablePrivilege(valueHead) {
-			return "container create denied: legacy tmpfs mount enables exec, dev, or suid"
-		}
-		if p.podmanUpstream {
-			podmanOptions := valueHead
-			if hasKeyColon {
-				podmanOptions = keyOptions
-			}
-			podmanDest, _, _ := strings.Cut(dest, ":")
-			if !tmpfsPostureOfList(podmanOptions).podmanSafe(podmanDest) {
-				return "container create denied: " + tmpfsPodmanRefusal(podmanDest, "request_body.container_create.allow_tmpfs_privileged_options")
-			}
-		}
-	}
-	return ""
-}
-
 // legacyTmpfsOptionsEnablePrivilege reports whether a comma-separated tmpfs
 // option string ends with exec, dev, or suid enabled (last option wins). See
 // tmpfsPosture for how a token is read, "suid=1" included.
 func legacyTmpfsOptionsEnablePrivilege(options string) bool {
 	return tmpfsPostureOfList(options).enablesPrivilege()
-}
-
-// denyLogPathReason refuses a HostConfig.LogConfig.Config key that a Podman
-// upstream reads as the container's log path, unless allowLogPath is set.
-//
-// Podman's compat create has no log path field. It writes each Config entry
-// out as a "--log-opt" argument, key + "=" + value (stringMaptoArray,
-// pkg/api/handlers/compat/containers_create.go:144-150 in Podman 6.1.3), and
-// FillOutSpecGen cuts each argument at its first "=" and switches on the
-// lowered name (pkg/specgenutil/specgen.go:848-875). "path" becomes
-// LogConfiguration.Path, and from there libpod.WithLogPath
-// (pkg/specgen/generate/container_create.go:569-570), the file conmon writes
-// the container's output to as the daemon's user. Podman 5.8.6 reads it the
-// same way (specgen.go:855-875).
-//
-// Any driver is refused, and a create that names none. WithLogPath runs
-// whatever the driver is and makes a directory under the path when the path
-// is one (libpod/options.go:1016-1032), and a "driver" entry in the same map
-// replaces HostConfig.LogConfig.Type anyway.
-//
-// The key is what's refused, whatever its value. Config is a data map, so the
-// body key check doesn't refuse a key given twice there
-// (isCaseSensitiveDataMapField), and judging the value would mean agreeing
-// with the daemon's decoder about which of the two it keeps.
-//
-// dockerd picks the log file itself (daemon/container/container.go:462-481
-// in moby docker-v29.9.0). Each of its built-in drivers refuses an option it
-// doesn't know, "path" included, and the none driver ignores its options
-// (ValidateLogOpts, daemon/logger/factory.go:134-178). So this costs a Docker
-// upstream nothing, unless a logging plugin there takes a "path" option of
-// its own: a plugin's options aren't validated.
-//
-// allowed_bind_mounts isn't consulted. It lists host paths a container may
-// mount, and this is a path the daemon writes.
-func (p containerCreatePolicy) denyLogPathReason(logConfig containerCreateLogConfig) string {
-	if p.allowLogPath {
-		return ""
-	}
-	for key := range logConfig.Config {
-		if logOptionNamesLogPath(key) {
-			return "container create denied: setting a log path in HostConfig.LogConfig.Config is not allowed (set allow_log_path: true)"
-		}
-	}
-	return ""
 }
 
 // logOptionNamesLogPath reports whether a Podman upstream reads the
