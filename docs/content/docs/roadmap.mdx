@@ -3,9 +3,10 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.4 is the current stable feature line, with v3.4.0 the latest release.
-This release adds approve and remember for operator approvals and a signed
-approvals webhook. See the [migration guide](/migration) before upgrading. The
+Sockguard v3.4 is the current stable feature line, with v3.4.1 the latest release.
+v3.4.0 added approve and remember for operator approvals and a signed approvals
+webhook; v3.4.1 is a security release that rebuilds on Go 1.27.5 and x/net v0.64.0
+and gates static IP and MAC settings on libpod container create. See the [migration guide](/migration) before upgrading. The
 v3.3, v3.2 and v3.0 lines continue to receive security fixes.
 
 The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
@@ -309,6 +310,13 @@ not a published v3.1 release or a statement-coverage score.
 | --- | --- |
 | Operator approvals | `sockguard approvals approve --remember` approves the one request and returns a rule suggestion in the `policy suggest` format when one can be generated for the current policy. |
 | Approvals webhook | The `approvals.webhook` block makes one best-effort, signed, notify-only post for each new approval ask, with no retry and no queue when 4 posts are already in flight. |
+
+## Shipped in v3.4.1
+
+| Track | What landed |
+| --- | --- |
+| Go toolchain | Built with Go 1.27.5 and golang.org/x/net v0.64.0, which fix GO-2026-7052, GO-2026-7051 and GO-2026-7049 (CPU use in HTTP/2 and ReverseProxy trailer handling and IDNA processing). |
+| Libpod create | `POST /libpod/containers/create` refuses static IPs, static MAC addresses and per-network driver options unless the endpoint settings allow them, matching the Docker-compatible create. |
 
 ## Twelve-month direction
 

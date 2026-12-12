@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.4.1] - 2026-12-12
+
+v3.4.1 is a security release for the 3.4 line. It rebuilds on Go 1.27.5 and golang.org/x/net v0.64.0, and libpod container create now refuses static IPs, static MAC addresses and per-network driver options unless the endpoint settings allow them, matching the Docker-compatible create.
+
 ### Security
 
 - Built with Go 1.27.5 and golang.org/x/net v0.64.0, which fix GO-2026-7052, GO-2026-7051 and GO-2026-7049 (CPU use in HTTP/2 and ReverseProxy trailer handling and IDNA processing)

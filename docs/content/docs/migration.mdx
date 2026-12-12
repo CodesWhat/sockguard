@@ -17,7 +17,7 @@ Owner-scoped creates use bounded in-process create-name locks, including single-
 
 | Line | Availability | Upgrade guidance |
 | --- | --- | --- |
-| v3.4.0 | Current stable | Select the `3.4.0` image or Go tag. Review the TLS settings below if upgrading from v2. |
+| v3.4.1 | Current stable | Select the `3.4.1` image or Go tag. Review the TLS settings below if upgrading from v2. |
 | v3.3.1 | Supported | Receives security fixes on the 3.3.x line. |
 | v3.2.0 | Supported | Receives security fixes on the 3.2.x line. |
 | v3.0.0 | Supported | Receives security fixes on the 3.0.x line. |
@@ -98,11 +98,11 @@ Docker environment's existing plaintext behavior when neither TLS variable is
 set. The opaque BuildKit acknowledgment remains accepted; its removal target is
 still undecided.
 
-Select `ghcr.io/codeswhat/sockguard:3.4.0` (or `latest`), download a platform
+Select `ghcr.io/codeswhat/sockguard:3.4.1` (or `latest`), download a platform
 binary from the release, or install with Go 1.27:
 
 ```bash
-go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.4.0
+go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.4.1
 ```
 
 The v3 module is `github.com/codeswhat/sockguard/v3`. Go consumers must
