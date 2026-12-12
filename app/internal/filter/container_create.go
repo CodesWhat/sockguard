@@ -1481,12 +1481,24 @@ func buildImageTrustRaw(opts ImageTrustOptions) imagetrust.RawConfig {
 	}
 }
 
+// compatEarlyStages and compatLateStages are the dimension groups the compat
+// inspector runs, in order. The endpoint configs are lowered between them, so a
+// body an early check denies never pays for a large EndpointsConfig.
+var (
+	compatEarlyStages = [][]createDim{
+		launchImageDims, compatHostAccessDims, sysctlsDims, compatVolumesFromDims,
+		compatHostUTSDims, compatScalarDims, compatDeviceDims, compatMountFieldDims,
+		compatAnnotationDims, compatMountDims,
+	}
+	compatLateStages = [][]createDim{compatNetworkDims, compatConfinementDims, compatResourceDims}
+)
+
 func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
 	if r == nil || r.Method != http.MethodPost || normalizedPath != "/containers/create" {
 		return "", nil
 	}
+	policy := fromCompatPolicy(&p)
 	if r.Body == nil {
-		policy := fromCompatPolicy(&p)
 		return evaluateEmptyCreate(&policy), nil
 	}
 	// Fail closed if the image trust policy failed to initialize: a
@@ -1494,19 +1506,13 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	if p.imageTrustInitErr != nil {
 		return fmt.Sprintf("container create denied: image trust policy initialization error: %s", p.imageTrustInitErr.Error()), nil
 	}
-	body, err := readBoundedBody(r, maxContainerCreateBodyBytes)
+	body, err := readCreateBody(r, "container create")
 	if err != nil {
-		if isBodyTooLargeError(err) {
-			return "", newRequestRejectionError(http.StatusRequestEntityTooLarge, fmt.Sprintf("container create denied: request body exceeds %d byte limit", maxContainerCreateBodyBytes))
-		}
-		return "", fmt.Errorf("read body: %w", err)
+		return "", err
 	}
-
 	if len(body) == 0 {
-		policy := fromCompatPolicy(&p)
 		return evaluateEmptyCreate(&policy), nil
 	}
-
 	// Docker 24.x-26.x read HostConfig fields from the top level of the body
 	// when the nested HostConfig is absent, so the nested object this
 	// inspector reads is not the whole picture there. See
@@ -1514,21 +1520,12 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	if reason := denyLegacyRootHostConfigReason(body); reason != "" {
 		return reason, nil
 	}
-
 	createReq := acquireContainerCreateRequest()
 	defer releaseContainerCreateRequest(createReq)
-	if err := json.Unmarshal(body, createReq); err != nil {
-		// Deny malformed JSON bodies rather than passing them through. A valid
-		// create request must be parseable; letting an unparseable body reach
-		// Docker would silently skip all policy checks (fail-open).
-		logRequestError(logger, r, slog.LevelDebug, "container create request body is not valid JSON; denying", err)
-		return "container create denied: malformed JSON request body", nil
+	if reason := decodeCompatCreate(logger, r, body, createReq); reason != "" {
+		return reason, nil
 	}
-
-	// Reported ahead of the gates: a body that also trips one is still
-	// evidence of a field no gate reads. Nothing here decides the request.
-	p.reportUnknownFields(logger, r, body)
-	if err := p.denyUnknownFields(body); err != nil {
+	if err := p.screenUnknownFields(logger, r, body); err != nil {
 		return "", err
 	}
 
@@ -1540,86 +1537,105 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	lowerCompatDevices(createReq, it)
 	lowerCompatMountAccess(createReq, it)
 	lowerCompatScalars(createReq, it)
-	policy := fromCompatPolicy(&p)
-	if reason, _ := evaluate(it, &policy, launchImageDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, compatHostAccessDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, sysctlsDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, compatVolumesFromDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, compatHostUTSDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, compatScalarDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, compatDeviceDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, compatMountFieldDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, compatAnnotationDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _, err := evaluateCtx(r.Context(), it, &policy, compatMountDims); err != nil {
+	if reason, err := evaluateStages(r.Context(), it, &policy, compatEarlyStages); err != nil {
 		return "", bindPropagationLookupFailure(logger, r, "container create", err)
 	} else if reason != "" {
 		return reason, nil
 	}
 	lowerCompatEndpoints(createReq, it)
-	if reason, _ := evaluate(it, &policy, compatNetworkDims); reason != "" {
+	if reason, _ := evaluateStages(r.Context(), it, &policy, compatLateStages); reason != "" {
 		return reason, nil
 	}
-	if reason, _ := evaluate(it, &policy, compatConfinementDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, compatResourceDims); reason != "" {
-		return reason, nil
-	}
+	return pinVerifiedImage(logger, r, p.imageTrust(), "container create", createReq.Image, body, rewriteJSONImageField)
+}
 
-	if p.imageTrustVerifier != nil {
-		imageRef := strings.TrimSpace(createReq.Image)
-		fields := imageTrustFields{
-			verifier: p.imageTrustVerifier,
-			fetcher:  p.imageFetcher,
-			cfg:      p.imageTrustCfg,
-			timeout:  p.imageTrustTimeout,
-			registry: p.imageTrustRegistry,
-		}
-		denyReason, verifiedDigest := verifyImageTrust(r.Context(), logger, fields, imageRef, "container create")
-		if denyReason != "" {
-			return denyReason, nil
-		}
-		// Close the verify→pull TOCTOU: forward the digest-pinned reference that
-		// was actually verified, so a registry that swaps the tag after
-		// verification cannot make dockerd pull an unsigned image.
-		if verifiedDigest != "" {
-			pinned, perr := imagefetch.PinnedReference(imageRef, verifiedDigest)
-			if perr != nil {
-				// Verification succeeded but the verified reference cannot be
-				// digest-pinned. Forwarding the original tag would reopen the
-				// verify→pull TOCTOU this block exists to close, so deny rather
-				// than fall through and forward an unpinned reference.
-				return "", fmt.Errorf("pin verified image digest: %w", perr)
-			}
-			if pinned != imageRef {
-				rewritten, rerr := rewriteJSONImageField(body, pinned)
-				if rerr != nil {
-					return "", fmt.Errorf("pin verified image digest: %w", rerr)
-				}
-				r.Body = io.NopCloser(bytes.NewReader(rewritten))
-				r.ContentLength = int64(len(rewritten))
-			}
+// decodeCompatCreate decodes the body into dst and returns the deny reason for
+// one that doesn't parse. A valid create request must be parseable, and letting
+// an unparseable body reach Docker would silently skip all policy checks.
+func decodeCompatCreate(logger *slog.Logger, r *http.Request, body []byte, dst *containerCreateRequest) string {
+	if err := json.Unmarshal(body, dst); err != nil {
+		logRequestError(logger, r, slog.LevelDebug, "container create request body is not valid JSON; denying", err)
+		return "container create denied: malformed JSON request body"
+	}
+	return ""
+}
+
+// screenUnknownFields reports the body's unknown fields, then refuses them
+// when deny_unknown_fields is on. The report comes first: a body that also
+// trips a gate is still evidence of a field no gate reads.
+func (p containerCreatePolicy) screenUnknownFields(logger *slog.Logger, r *http.Request, body []byte) error {
+	p.reportUnknownFields(logger, r, body)
+	return p.denyUnknownFields(body)
+}
+
+// imageTrust is the image trust configuration the inspector verifies with.
+func (p containerCreatePolicy) imageTrust() imageTrustFields {
+	return imageTrustFields{
+		verifier: p.imageTrustVerifier,
+		fetcher:  p.imageFetcher,
+		cfg:      p.imageTrustCfg,
+		timeout:  p.imageTrustTimeout,
+		registry: p.imageTrustRegistry,
+	}
+}
+
+// readCreateBody reads a create request body up to the size limit. subject
+// names the route in the refusal for an oversized one.
+func readCreateBody(r *http.Request, subject string) ([]byte, error) {
+	body, err := readBoundedBody(r, maxContainerCreateBodyBytes)
+	if err == nil {
+		return body, nil
+	}
+	if isBodyTooLargeError(err) {
+		return nil, newRequestRejectionError(http.StatusRequestEntityTooLarge, fmt.Sprintf("%s denied: request body exceeds %d byte limit", subject, maxContainerCreateBodyBytes))
+	}
+	return nil, fmt.Errorf("read body: %w", err)
+}
+
+// evaluateStages runs each dimension group in order and stops at the first
+// verdict or error.
+func evaluateStages(ctx context.Context, it *createIntent, p *createPolicy, stages [][]createDim) (string, error) {
+	for _, dims := range stages {
+		if reason, _, err := evaluateCtx(ctx, it, p, dims); err != nil || reason != "" {
+			return reason, err
 		}
 	}
+	return "", nil
+}
 
+// pinVerifiedImage verifies the create's image against the trust policy when
+// one is configured, and pins the forwarded body to the digest that was
+// verified. rewrite swaps the image field of the shape's body. It returns the
+// deny reason for an image that fails verification.
+func pinVerifiedImage(logger *slog.Logger, r *http.Request, f imageTrustFields, subject, image string, body []byte, rewrite func([]byte, string) ([]byte, error)) (string, error) {
+	if f.verifier == nil {
+		return "", nil
+	}
+	imageRef := strings.TrimSpace(image)
+	denyReason, verifiedDigest := verifyImageTrust(r.Context(), logger, f, imageRef, subject)
+	if denyReason != "" || verifiedDigest == "" {
+		return denyReason, nil
+	}
+	// Close the verify→pull TOCTOU: forward the digest-pinned reference that
+	// was actually verified, so a registry that swaps the tag after
+	// verification cannot make the daemon pull an unsigned image.
+	pinned, err := imagefetch.PinnedReference(imageRef, verifiedDigest)
+	if err != nil {
+		// Verification succeeded but the verified reference cannot be
+		// digest-pinned. Forwarding the original tag would reopen the
+		// verify→pull TOCTOU this exists to close, so fail rather than
+		// forward an unpinned reference.
+		return "", fmt.Errorf("pin verified image digest: %w", err)
+	}
+	if pinned == imageRef {
+		return "", nil
+	}
+	rewritten, err := rewrite(body, pinned)
+	if err != nil {
+		return "", fmt.Errorf("pin verified image digest: %w", err)
+	}
+	r.Body = io.NopCloser(bytes.NewReader(rewritten))
+	r.ContentLength = int64(len(rewritten))
 	return "", nil
 }
 

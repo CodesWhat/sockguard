@@ -410,8 +410,13 @@ type scalarsIntent struct {
 	// reads either.
 	Unified         map[string]string
 	ImageVolumeMode string
-	Secrets         []string
-	DependsOn       []string
+	// Systemd is libpod's raw systemd value, and CustomIDMappings whether its
+	// idmappings carry a UID or GID map or ask for an automatic user
+	// namespace.
+	Systemd          string
+	CustomIDMappings bool
+	Secrets          []string
+	DependsOn        []string
 }
 
 // endpointIntent is the per-network settings of one create-time network
@@ -1101,6 +1106,15 @@ func lowerLibpodScalars(req *libpodContainerCreateRequest, it *createIntent) {
 	it.Scalars.LogOpts = req.LogConfiguration.Options
 	it.Scalars.Unified = req.Unified
 	it.Scalars.ImageVolumeMode = req.ImageVolumeMode
+	it.Scalars.Systemd = req.Systemd
+	lowerLibpodIDMappings(req, it)
+}
+
+// lowerLibpodIDMappings lowers whether idmappings ask for anything but the
+// default mapping. A pod create carries the same field.
+func lowerLibpodIDMappings(req *libpodContainerCreateRequest, it *createIntent) {
+	idm := &req.IDMapping
+	it.Scalars.CustomIDMappings = len(idm.UIDMap) > 0 || len(idm.GIDMap) > 0 || idm.AutoUserNs
 }
 
 // lowerLibpodNames lowers the fields the container-parity rules read:

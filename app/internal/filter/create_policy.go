@@ -170,6 +170,10 @@ const (
 	dimUnified
 	dimEnvHost
 	dimImageVolumeMode
+	// dimSystemdMode and dimIDMappings are libpod's systemd and idmappings
+	// fields.
+	dimSystemdMode
+	dimIDMappings
 )
 
 // The dimension lists each inspector runs. Compat's host UTS and libpod's pod
@@ -208,6 +212,7 @@ var (
 	libpodResourceDims        = []createDim{dimResources, dimRequiredLabels}
 	libpodResidualDims        = []createDim{dimStorageOpts, dimOOMScore, dimAnnotations, dimEnvHost}
 	libpodUnifiedDims         = []createDim{dimUnified}
+	libpodSystemdDims         = []createDim{dimSystemdMode, dimIDMappings}
 	compatMountDims           = []createDim{dimBindMounts, dimBindPropagation, dimImageSources, dimMountTypes, dimMountSubpaths, dimTmpfsOptions, dimLegacyTmpfs, dimLogPath}
 	libpodImageVolumeModeDims = []createDim{dimImageVolumeMode}
 	libpodMountDims           = []createDim{dimBindMounts, dimRootfs, dimOverlayVolumes, dimNamedVolumes, dimInitPath, dimHostFiles, dimLogPath, dimBindPropagation}
@@ -309,6 +314,8 @@ type createPolicy struct {
 	endpointConfig          EndpointConfigOptions
 	allowUnified            bool
 	allowEnvHost            bool
+	allowSystemd            bool
+	allowIDMappings         bool
 
 	allowAllCaps           bool
 	allowedCaps            []string
@@ -478,6 +485,8 @@ func fromLibpodPolicy(p *libpodContainerCreatePolicy) createPolicy {
 	cp.denyStorageOpts = !p.allowStorageOpts
 	cp.allowUnified = p.allowUnifiedCgroupSettings
 	cp.allowEnvHost = p.allowEnvHost
+	cp.allowSystemd = p.allowSystemdMode
+	cp.allowIDMappings = p.allowCustomIDMappings
 	return cp
 }
 
@@ -639,6 +648,10 @@ func evaluateCtx(ctx context.Context, it *createIntent, p *createPolicy, dims []
 			reason = evalEnvHost(it, p)
 		case dimImageVolumeMode:
 			reason = evalImageVolumeMode(it, p)
+		case dimSystemdMode:
+			reason = evalSystemdMode(it, p)
+		case dimIDMappings:
+			reason = evalIDMappings(it, p)
 		}
 		if reason != "" {
 			return reason, dim, nil

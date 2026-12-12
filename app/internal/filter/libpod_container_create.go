@@ -1,18 +1,15 @@
 package filter
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/codeswhat/sockguard/v3/app/internal/imagefetch"
 	"github.com/codeswhat/sockguard/v3/app/internal/imagetrust"
 )
 
@@ -408,43 +405,38 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 	return p
 }
 
+// libpodCreateStages is every dimension group the libpod inspector runs, in
+// the order it runs them.
+var libpodCreateStages = [][]createDim{
+	launchImageDims, libpodImageSourceDims, libpodHostAccessDims, libpodImageVolumeModeDims,
+	libpodMountDims, libpodLogDriverDims, libpodDeviceDims, libpodScalarDims,
+	libpodDeviceRuleDims, libpodEndpointDims, libpodConfinementDims, libpodResourceDims,
+	sysctlsDims, libpodSystemdDims, libpodUnifiedDims, libpodPodJoinDims, libpodResidualDims,
+}
+
 func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
 	if r == nil || r.Method != http.MethodPost || !isLibpodContainerCreatePath(normalizedPath) {
 		return "", nil
 	}
+	policy := fromLibpodPolicy(&p)
 	if r.Body == nil {
-		policy := fromLibpodPolicy(&p)
 		return evaluateEmptyCreate(&policy), nil
 	}
 	if p.imageTrustInitErr != nil {
 		return fmt.Sprintf("libpod container create denied: image trust policy initialization error: %s", p.imageTrustInitErr.Error()), nil
 	}
-	body, err := readBoundedBody(r, maxContainerCreateBodyBytes)
+	body, err := readCreateBody(r, "libpod container create")
 	if err != nil {
-		if isBodyTooLargeError(err) {
-			return "", newRequestRejectionError(http.StatusRequestEntityTooLarge, fmt.Sprintf("libpod container create denied: request body exceeds %d byte limit", maxContainerCreateBodyBytes))
-		}
-		return "", fmt.Errorf("read body: %w", err)
+		return "", err
 	}
-
 	if len(body) == 0 {
-		policy := fromLibpodPolicy(&p)
 		return evaluateEmptyCreate(&policy), nil
 	}
-
 	var createReq libpodContainerCreateRequest
-	if err := json.Unmarshal(body, &createReq); err != nil {
-		if reason := libpodNamespaceKeyReason("libpod container create", err); reason != "" {
-			return reason, nil
-		}
-		logRequestError(logger, r, slog.LevelDebug, "libpod container create request body is not valid JSON; denying", err)
-		return "libpod container create denied: malformed JSON request body", nil
+	if reason := decodeLibpodCreate(logger, r, body, &createReq); reason != "" {
+		return reason, nil
 	}
-
-	// Reported ahead of the gates: a body that also trips one is still
-	// evidence of a field no gate reads. Only deny decides anything.
-	p.reportUnknownFields(logger, r, body)
-	if err := p.denyUnknownFields(body); err != nil {
+	if err := p.screenUnknownFields(logger, r, body); err != nil {
 		return "", err
 	}
 
@@ -457,94 +449,44 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	lowerLibpodMountAccess(&createReq, it)
 	lowerLibpodScalars(&createReq, it)
 	lowerLibpodNetworks(&createReq, it)
-	policy := fromLibpodPolicy(&p)
-	if reason, _ := evaluate(it, &policy, launchImageDims); reason != "" {
+	// Libpod's mount rules read no daemon state, so only a verdict comes back.
+	if reason, _ := evaluateStages(r.Context(), it, &policy, libpodCreateStages); reason != "" {
 		return reason, nil
 	}
+	return pinVerifiedImage(logger, r, p.imageTrust(), "libpod container create", createReq.Image, body, rewriteLibpodJSONImageField)
+}
 
-	if reason, _ := evaluate(it, &policy, libpodImageSourceDims); reason != "" {
-		return reason, nil
+// decodeLibpodCreate decodes the body into dst and returns the deny reason for
+// one that doesn't parse, since letting it through would skip every gate.
+func decodeLibpodCreate(logger *slog.Logger, r *http.Request, body []byte, dst *libpodContainerCreateRequest) string {
+	err := json.Unmarshal(body, dst)
+	if err == nil {
+		return ""
 	}
+	if reason := libpodNamespaceKeyReason("libpod container create", err); reason != "" {
+		return reason
+	}
+	logRequestError(logger, r, slog.LevelDebug, "libpod container create request body is not valid JSON; denying", err)
+	return "libpod container create denied: malformed JSON request body"
+}
 
-	if reason, _ := evaluate(it, &policy, libpodHostAccessDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, libpodImageVolumeModeDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _, _ := evaluateCtx(r.Context(), it, &policy, libpodMountDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, libpodLogDriverDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, libpodDeviceDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, libpodScalarDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, libpodDeviceRuleDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, libpodEndpointDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, libpodConfinementDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, libpodResourceDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, sysctlsDims); reason != "" {
-		return reason, nil
-	}
-	if denyReason := p.denySystemdModeReason(createReq.Systemd); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyIDMappingsReason(createReq.IDMapping); denyReason != "" {
-		return denyReason, nil
-	}
-	if reason, _ := evaluate(it, &policy, libpodUnifiedDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, libpodPodJoinDims); reason != "" {
-		return reason, nil
-	}
-	if reason, _ := evaluate(it, &policy, libpodResidualDims); reason != "" {
-		return reason, nil
-	}
+// screenUnknownFields reports the body's unknown fields, then refuses them
+// when deny_unknown_fields is on. The report comes first: a body that also
+// trips a gate is still evidence of a field no gate reads.
+func (p libpodContainerCreatePolicy) screenUnknownFields(logger *slog.Logger, r *http.Request, body []byte) error {
+	p.reportUnknownFields(logger, r, body)
+	return p.denyUnknownFields(body)
+}
 
-	if p.imageTrustVerifier != nil {
-		imageRef := strings.TrimSpace(createReq.Image)
-		fields := imageTrustFields{
-			verifier: p.imageTrustVerifier,
-			fetcher:  p.imageFetcher,
-			cfg:      p.imageTrustCfg,
-			timeout:  p.imageTrustTimeout,
-			registry: p.imageTrustRegistry,
-		}
-		denyReason, verifiedDigest := verifyImageTrust(r.Context(), logger, fields, imageRef, "libpod container create")
-		if denyReason != "" {
-			return denyReason, nil
-		}
-		if verifiedDigest != "" {
-			pinned, perr := imagefetch.PinnedReference(imageRef, verifiedDigest)
-			if perr != nil {
-				return "", fmt.Errorf("pin verified image digest: %w", perr)
-			}
-			if pinned != imageRef {
-				rewritten, rerr := rewriteLibpodJSONImageField(body, pinned)
-				if rerr != nil {
-					return "", fmt.Errorf("pin verified image digest: %w", rerr)
-				}
-				r.Body = io.NopCloser(bytes.NewReader(rewritten))
-				r.ContentLength = int64(len(rewritten))
-			}
-		}
+// imageTrust is the image trust configuration the inspector verifies with.
+func (p libpodContainerCreatePolicy) imageTrust() imageTrustFields {
+	return imageTrustFields{
+		verifier: p.imageTrustVerifier,
+		fetcher:  p.imageFetcher,
+		cfg:      p.imageTrustCfg,
+		timeout:  p.imageTrustTimeout,
+		registry: p.imageTrustRegistry,
 	}
-
-	return "", nil
 }
 
 // scalarReason lowers the names a pod create shares with a container create
@@ -620,6 +562,18 @@ func overlayLibpodCreateUnified(limits libpodResourceLimits, unified map[string]
 	return limits
 }
 
+// denyIDMappingsReason runs the idmappings gate over idm alone. The pod
+// inspector holds a pod's idmappings to the same gate through it.
+func (p libpodContainerCreatePolicy) denyIDMappingsReason(idm libpodIDMappings) string {
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	it.Shape = createShapeLibpod
+	lowerLibpodIDMappings(&libpodContainerCreateRequest{IDMapping: idm}, it)
+	policy := fromLibpodPolicy(&p)
+	reason, _ := evaluate(it, &policy, []createDim{dimIDMappings})
+	return reason
+}
+
 // denyResourceLimitReason runs the require_*_limit gate over limits alone, for
 // the tests that exercise it without a whole body.
 func (p libpodContainerCreatePolicy) denyResourceLimitReason(limits libpodResourceLimits) string {
@@ -630,37 +584,6 @@ func (p libpodContainerCreatePolicy) denyResourceLimitReason(limits libpodResour
 	policy := fromLibpodPolicy(&p)
 	reason, _ := evaluate(it, &policy, []createDim{dimResources})
 	return reason
-}
-
-// denySystemdModeReason denies any "systemd" value other than the literal
-// "false" unless allowSystemdMode is set. SpecGenerator sends a non-empty
-// default ("true") even when --systemd was never passed on the CLI — see
-// basic_create.json — so this gate denies the common case by default; that
-// is the intended, deliberately strict posture for a libpod-only gate with
-// no Docker Engine API analog (see LibpodContainerCreateOptions.AllowSystemdMode).
-func (p libpodContainerCreatePolicy) denySystemdModeReason(systemd string) string {
-	if p.allowSystemdMode {
-		return ""
-	}
-	if strings.EqualFold(strings.TrimSpace(systemd), "false") {
-		return ""
-	}
-	return fmt.Sprintf("libpod container create denied: systemd mode %q is not allowed (set allow_systemd_mode: true, or use systemd=false)", systemd)
-}
-
-// denyIDMappingsReason is the "blunt gate" (design doc term) on
-// idmappings: any non-default UID/GID mapping or --userns=auto request is
-// denied unless allowCustomIDMappings is set. No range-overlap or
-// host-UID-collision analysis — see the design doc's "Deferred past v1.6"
-// list.
-func (p libpodContainerCreatePolicy) denyIDMappingsReason(idm libpodIDMappings) string {
-	if p.allowCustomIDMappings {
-		return ""
-	}
-	if len(idm.UIDMap) > 0 || len(idm.GIDMap) > 0 || idm.AutoUserNs {
-		return "libpod container create denied: custom UID/GID mappings are not allowed (set allow_custom_id_mappings: true)"
-	}
-	return ""
 }
 
 // foldedRawKeysLibpod returns every key in m that case-folds to canonical.

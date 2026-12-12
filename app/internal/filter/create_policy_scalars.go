@@ -376,3 +376,27 @@ func runtimeAnnotationsDenyReason(annotations map[string]string, allow, dockerUp
 	}
 	return ""
 }
+
+// evalSystemdMode refuses any systemd value other than the literal "false"
+// unless allow_systemd_mode is set. SpecGenerator sends a non-empty default
+// ("true") even when --systemd was never passed on the CLI (see
+// basic_create.json), so this denies the common case by default, which is the
+// deliberately strict posture for a libpod-only gate with no Docker Engine API
+// analog (see LibpodContainerCreateOptions.AllowSystemdMode). Libpod only.
+func evalSystemdMode(it *createIntent, p *createPolicy) string {
+	if p.allowSystemd || strings.EqualFold(strings.TrimSpace(it.Scalars.Systemd), "false") {
+		return ""
+	}
+	return fmt.Sprintf("libpod container create denied: systemd mode %q is not allowed (set allow_systemd_mode: true, or use systemd=false)", it.Scalars.Systemd)
+}
+
+// evalIDMappings is the "blunt gate" (design doc term) on idmappings: any
+// non-default UID/GID mapping or --userns=auto request is denied unless
+// allow_custom_id_mappings is set. No range-overlap or host-UID-collision
+// analysis, see the design doc's "Deferred past v1.6" list. Libpod only.
+func evalIDMappings(it *createIntent, p *createPolicy) string {
+	if p.allowIDMappings || !it.Scalars.CustomIDMappings {
+		return ""
+	}
+	return "libpod container create denied: custom UID/GID mappings are not allowed (set allow_custom_id_mappings: true)"
+}
