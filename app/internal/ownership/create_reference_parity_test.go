@@ -323,39 +323,20 @@ func TestCreateReferenceParityMatrixDump(t *testing.T) {
 
 // Each reason below is shared by every row that cites it.
 const (
-	driftVolumesFromCompat = `The compat collectors don't read HostConfig.VolumesFrom. The libpod ones read volumes_from, one container per entry up to the first colon. VolumesFrom copies another container's mounts and named volumes into the new one, so it is a reference to another owner's container.`
-	driftImageMountLibpod  = `The libpod collectors read image and image_volumes, and say in libpod_create_references.go that mounts[] names only host paths. A mounts[] entry of type image names an image by Source, which the filter's own image-trust gate (denyImageSourceTrustReason) treats as an image source. The compat collectors do read the image Source of a Type=image mount, so the shapes disagree. Not checked against Podman's specgen whether mounts[] honors type image, the filter's reading is the only evidence here.`
-	driftRelativeBind      = `A compat bind whose source is relative ("./data") is read by the collectors as a named volume, since they only skip sources starting with "/". The intent reads it as a bind, the way Podman does. The collectors look up a volume named "./data", which resolves to nothing and is refused as an unresolved reference, so the over-read only denies.`
-	driftBuiltinNetwork    = `The collectors leave the names Docker and Podman read as built-in network modes alone, because they carry no owner label and a lookup would refuse every default create. The intent lists any name that isn't a mode keyword, so it lists "bridge" and libpod's "default" key. Podman renames the "default" key to its default network before it resolves anything.`
-	driftTypedRequest      = `The typed request has no field for this reference, so the lowerer can't carry it. The collectors read it from the decoded body map. This is a gap in what the shared evaluator will see, for the slice that moves this dimension, and no gap in owner isolation.`
+	driftImageMountLibpod = `The libpod collectors read an image mounted through mounts[] with type image, but only by ID. They pin the ID and refuse a name, a short ID or a name@digest outright (libpodCreateDenyImageVolumeName) rather than collect it, because a name can't be owner-checked without resolving it. The compat collectors read the image Source of a Type=image mount as a reference, so the parity body, which names the image "img1", is a reference compat collects and libpod refuses. Not checked against Podman's specgen whether mounts[] honors type image, the filter's reading is the only evidence here.`
+	driftRelativeBind     = `A compat bind whose source is relative ("./data") is read by the collectors as a named volume, since they only skip sources starting with "/". The intent reads it as a bind, the way Podman does. The collectors look up a volume named "./data", which resolves to nothing and is refused as an unresolved reference, so the over-read only denies.`
+	driftBuiltinNetwork   = `The collectors leave the names Docker and Podman read as built-in network modes alone, because they carry no owner label and a lookup would refuse every default create. The intent lists any name that isn't a mode keyword, so it lists "bridge" and libpod's "default" key. Podman renames the "default" key to its default network before it resolves anything.`
+	driftTypedRequest     = `The typed request has no field for this reference, so the lowerer can't carry it. The collectors read it from the decoded body map. This is a gap in what the shared evaluator will see, for the slice that moves this dimension, and no gap in owner isolation.`
 )
 
 // createReferenceDrift records every difference between what the collectors
 // read and what the intent carries, and between the two bodies of an
 // equivalent pair. Like knownDrift in the filter package it can only shrink.
 var createReferenceDrift = map[referenceDriftKey]referenceDrift{
-	{"volumes-from/compat", driftCollectorMisses}: {
-		Refs:   []string{"containers|other"},
-		Reason: driftVolumesFromCompat,
-		Bypass: bypassPossible + `: a compat create with HostConfig.VolumesFrom reaches the daemon with no owner check on the container it copies from. Stopped by the filter, which denies VolumesFrom on every compat create with no option to allow it (container_create.go, "VolumesFrom is not allowed"). Owner isolation alone doesn't hold it. Fix: collect VolumesFrom next to HostConfig.Links in collectContainerCreateEmbeddedReferencesForFlavor, so isolation stands without the filter.`,
-	},
-	{"ref-volumes-from-options/compat", driftCollectorMisses}: {
-		Refs:   []string{"containers|other", "containers|second"},
-		Reason: driftVolumesFromCompat,
-		Bypass: bypassPossible + `: same as volumes-from/compat. The ":ro" mode suffix on an entry makes no difference to what is missed.`,
-	},
-	{"volumes-from", driftCrossShape}: {
-		Refs:   []string{"libpod:containers|other"},
-		Reason: driftVolumesFromCompat,
-	},
-	{"ref-volumes-from-options", driftCrossShape}: {
-		Refs:   []string{"libpod:containers|other", "libpod:containers|second"},
-		Reason: driftVolumesFromCompat,
-	},
 	{"ref-image-mount/libpod", driftCollectorMisses}: {
 		Refs:   []string{"images|img1"},
 		Reason: driftImageMountLibpod,
-		Bypass: bypassPossible + `: a libpod create mounting another owner's image through mounts[] type image isn't owner-checked. Stopped only while allowed_images is set (the filter refuses image mounts then) or image trust is in enforce mode. Otherwise unstopped, if Podman honors the mount, which is unverified.`,
+		Bypass: bypassNone + `: #1014 refuses a name-based image mount instead of collecting it, so the create is denied before it reaches the daemon, and an ID-based one is collected and owner-checked. The row stays because the corpus names the image, which libpod refuses and compat collects.`,
 	},
 	{"ref-image-mount", driftCrossShape}: {
 		Refs:   []string{"compat:images|img1"},
