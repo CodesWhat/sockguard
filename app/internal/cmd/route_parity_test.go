@@ -237,7 +237,6 @@ var knownDrift = routetest.Merge(
 		"POST /libpod/exec/{id}/resize | write-listed": "terminal size query only; the exec inspector is keyed to the route but reads no body, and the owner check resolves the session's container",
 	},
 	routetest.Drift{
-		"POST /libpod/artifacts/{name:.*}/push | exfil-listed":             "a registry push of local artifact content, the same exfiltration shape as the image, plugin and manifest pushes on the list, but not on it. Owner isolation refuses it as an unscopeable write, so only a deployment without owner isolation is exposed. Another worker owns the fix",
 		"GET /libpod/containers/{name:.*}/healthcheck | read-method-write": "a GET that runs the container's healthcheck command and records the result. Nothing classifies it: the write walk skips reads, and it is on no exfil list. Another worker owns the fix",
 	},
 )

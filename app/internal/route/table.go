@@ -286,7 +286,7 @@ var table = []Entry{
 	{Method: "DELETE", Pattern: "/libpod/artifacts/remove", Flavor: FlavorLibpod, Kind: KindArtifact, Name: NameQuery, Effect: EffectDelete},
 	{Method: "GET", Pattern: "/libpod/artifacts/{name:.*}/extract", Flavor: FlavorLibpod, Kind: KindArtifact, Name: NameGreedy, Effect: EffectExfil},
 	{Method: "GET", Pattern: "/libpod/artifacts/{name:.*}/json", Flavor: FlavorLibpod, Kind: KindArtifact, Name: NameGreedy},
-	{Method: "POST", Pattern: "/libpod/artifacts/{name:.*}/push", Flavor: FlavorLibpod, Kind: KindArtifact, Name: NameGreedy, Effect: EffectExfil}, // Exfil: reads a local artifact and transmits it to a registry the caller names, like the image and manifest pushes. It is not on sensitiveExfilEndpoints; owner isolation refuses it as an unscopeable artifact write (filter.LibpodArtifactPushPath).
+	{Method: "POST", Pattern: "/libpod/artifacts/{name:.*}/push", Flavor: FlavorLibpod, Kind: KindArtifact, Name: NameGreedy, Effect: EffectExfil}, // Exfil: reads a local artifact and transmits it to a registry the caller names, like the image and manifest pushes. Owner isolation also refuses it as an unscopeable artifact write (filter.LibpodArtifactPushPath).
 	{Method: "DELETE", Pattern: "/libpod/artifacts/{name:.*}", Flavor: FlavorLibpod, Kind: KindArtifact, Name: NameGreedy, Effect: EffectDelete},
 
 	// libpod/autoupdate

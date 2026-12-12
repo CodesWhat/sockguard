@@ -77,12 +77,11 @@ var pathExclusions = map[string][]catalogPathExclusion{
 // exfil list. Probing them would refuse a config that allows only that route
 // and starts today.
 var exfilNotProbed = map[string]string{
-	"GET /debug/pprof/cmdline":              "the list probes /debug/pprof/{name} with one name, so a rule that admits only this literal route is not matched against it",
-	"GET /debug/pprof/profile":              "the list probes /debug/pprof/{name} with one name, so a rule that admits only this literal route is not matched against it",
-	"GET /debug/pprof/symbol":               "the list probes /debug/pprof/{name} with one name, so a rule that admits only this literal route is not matched against it",
-	"GET /debug/pprof/trace":                "the list probes /debug/pprof/{name} with one name, so a rule that admits only this literal route is not matched against it",
-	"POST /debug/pprof/symbol":              "the list probes /debug/pprof/{name} with one name, so a rule that admits only this literal route is not matched against it",
-	"POST /libpod/artifacts/{name:.*}/push": "a registry push of local artifact content that no exfil probe covers; owner isolation refuses it as an unscopeable write",
+	"GET /debug/pprof/cmdline": "the list probes /debug/pprof/{name} with one name, so a rule that admits only this literal route is not matched against it",
+	"GET /debug/pprof/profile": "the list probes /debug/pprof/{name} with one name, so a rule that admits only this literal route is not matched against it",
+	"GET /debug/pprof/symbol":  "the list probes /debug/pprof/{name} with one name, so a rule that admits only this literal route is not matched against it",
+	"GET /debug/pprof/trace":   "the list probes /debug/pprof/{name} with one name, so a rule that admits only this literal route is not matched against it",
+	"POST /debug/pprof/symbol": "the list probes /debug/pprof/{name} with one name, so a rule that admits only this literal route is not matched against it",
 }
 
 // tunnelNotProbed holds the BuildKit Control methods the tunnel list does not

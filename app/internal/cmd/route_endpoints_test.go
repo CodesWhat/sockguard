@@ -109,7 +109,7 @@ func TestDerivedEndpointLists(t *testing.T) {
 				t.Errorf("%s %s is not on the exfil list", want[0], want[1])
 			}
 		}
-		for _, absent := range [][2]string{{"GET", "/debug/pprof/cmdline"}, {"POST", "/libpod/artifacts/sockguard-test/push"}} {
+		for _, absent := range [][2]string{{"GET", "/debug/pprof/cmdline"}} {
 			if has(absent[0], absent[1]) {
 				t.Errorf("%s %s is on the exfil list, but it is recorded as not probed", absent[0], absent[1])
 			}
