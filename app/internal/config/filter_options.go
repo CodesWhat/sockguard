@@ -40,9 +40,16 @@ func (c RequestBodyConfig) ToFilterOptions() filter.PolicyConfig {
 	libpodVolume.AllowedBindMounts = c.LibpodContainerCreate.AllowedBindMounts
 	libpodVolume.AllowTmpfsPrivilegedOptions = c.LibpodContainerCreate.AllowTmpfsPrivilegedOptions
 
+	// The libpod create's Networks map carries the same static-IP/MAC/options
+	// surface as POST /libpod/networks/*/connect, so it is cross-wired from
+	// libpod_network the same way containerCreate is from network above.
+	libpodContainerCreate := c.LibpodContainerCreate.ToFilterOptions()
+	libpodContainerCreate.AllowEndpointConfig = c.LibpodNetwork.AllowEndpointConfig
+	libpodContainerCreate.EndpointConfig = c.LibpodNetwork.EndpointConfig.ToFilterOptions()
+
 	return filter.PolicyConfig{
 		ContainerCreate:       containerCreate,
-		LibpodContainerCreate: c.LibpodContainerCreate.ToFilterOptions(),
+		LibpodContainerCreate: libpodContainerCreate,
 		Exec:                  c.Exec.ToFilterOptions(),
 		ImagePull:             c.ImagePull.ToFilterOptions(),
 		ImagePush:             c.ImagePush.ToFilterOptions(),
@@ -205,6 +212,10 @@ func (c LibpodContainerCreateRequestBodyConfig) ToFilterOptions() filter.LibpodC
 		AllowedAppArmorProfiles:           c.AllowedAppArmorProfiles,
 		DenyUnconfinedAppArmor:            c.DenyUnconfinedAppArmor,
 		DenySelinuxDisable:                c.DenySelinuxDisable,
+		DenySelinuxLabelOverride:          c.DenySelinuxLabelOverride,
+		RequireNoNewPrivileges:            c.RequireNoNewPrivileges,
+		RequireDropAllCapabilities:        c.RequireDropAllCapabilities,
+		RequiredLabels:                    c.RequiredLabels,
 		RequireNonRootUser:                c.RequireNonRootUser,
 		RequireNumericUser:                c.RequireNumericUser,
 		RequireReadonlyRootfs:             c.RequireReadonlyRootfs,

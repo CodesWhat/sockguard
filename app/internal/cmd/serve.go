@@ -880,7 +880,7 @@ func startSystemdNotify(ctx context.Context, n *sdnotify.Notifier, r *serveRunti
 	if err := n.Ready(); err != nil {
 		logger.Warn("systemd READY notification failed", "error", err)
 	}
-	interval, ok := sdnotify.WatchdogInterval(os.Getenv, os.Getpid())
+	interval, ok := sdnotify.WatchdogInterval(os.LookupEnv, os.Getpid())
 	if !ok {
 		return func() {}
 	}
@@ -1527,6 +1527,7 @@ func withFilterExecSessions(cfg *config.Config, res *upstream.Resolver, logger *
 func withFilterRuntime(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, rules []*filter.CompiledRule, clientProfiles map[string]filter.Policy, flavor upstreamflavor.Flavor, upstreamCgroupV1 func() bool, probedDocker bool, execSessions *filter.ExecSessionRegistry, approvalOpts *filter.ApprovalOptions) func(http.Handler) http.Handler {
 	warnIfBodyBlindWritesEnabled(cfg, logger)
 	warnIfReadExfiltrationEnabled(cfg, rules, clientProfiles, logger)
+	warnIfLibpodHealthcheckReachable(cfg, rules, clientProfiles, logger)
 	opts := serveFilterOptions(cfg, res, clientProfiles)
 	opts.ExecSessions = execSessions
 	opts.Approvals = approvalOpts
