@@ -142,10 +142,16 @@ type libpodContainerCreateRequest struct {
 
 	// SeccompProfile is the inline seccomp profile (Podman 6.2+), a JSON
 	// document read ahead of seccomp_profile_path. See evalLibpodSeccomp.
-	SeccompProfile     string   `json:"seccomp_profile"`
-	SeccompProfilePath string   `json:"seccomp_profile_path"`
-	ApparmorProfile    string   `json:"apparmor_profile"`
-	SelinuxOpts        []string `json:"selinux_opts"`
+	SeccompProfile     string `json:"seccomp_profile"`
+	SeccompProfilePath string `json:"seccomp_profile_path"`
+	// SeccompPolicy is "default" or "image". "image" takes the profile from
+	// the image's label. See evalLibpodSeccomp.
+	SeccompPolicy string `json:"seccomp_policy"`
+	// CgroupsMode is "enabled", "disabled", "no-conmon" or "split". See
+	// evalResources.
+	CgroupsMode     string   `json:"cgroups_mode"`
+	ApparmorProfile string   `json:"apparmor_profile"`
+	SelinuxOpts     []string `json:"selinux_opts"`
 	// LabelNested is SELinux nested labeling (label=nested), held by
 	// deny_selinux_label_override. See evalLibpodSELinux.
 	LabelNested bool `json:"label_nested"`

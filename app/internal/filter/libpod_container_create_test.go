@@ -1440,7 +1440,21 @@ func FuzzLibpodContainerCreate(f *testing.F) {
 	f.Add([]byte(`{"pod":"p","netns":{"nsmode":"container","value":"c"}}`))
 	f.Add([]byte(`{"Unified":null,"ENV_HOST":false}`))
 	f.Add([]byte(`{"unified":{"a":1}}`))
+	f.Add([]byte(`{"cgroups_mode":"disabled","resource_limits":{"memory":{"limit":1048576}}}`))
+	f.Add([]byte(`{"cgroups_mode":" No-Conmon ","resource_limits":{"pids":{"limit":10}}}`))
+	f.Add([]byte(`{"CGROUPS_MODE":"split","cgroups_mode":"disabled"}`))
+	f.Add([]byte(`{"cgroups_mode":7}`))
+	f.Add([]byte(`{"seccomp_policy":"image"}`))
+	f.Add([]byte(`{"seccomp_policy":" IMAGE ","seccomp_profile_path":"/etc/seccomp/app.json"}`))
+	f.Add([]byte(`{"SECCOMP_POLICY":"default","seccomp_policy":"image"}`))
+	f.Add([]byte(`{"seccomp_policy":null,"cgroups_mode":null}`))
 
+	limitPolicy := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{
+		RequireMemoryLimit:     true,
+		RequirePidsLimit:       true,
+		DenyUnconfinedSeccomp:  true,
+		AllowedSeccompProfiles: []string{"default"},
+	})
 	policy := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{
 		AllowedBindMounts: []string{"/tmp"},
 	})
@@ -1452,7 +1466,46 @@ func FuzzLibpodContainerCreate(f *testing.F) {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
+		req = httptest.NewRequest(http.MethodPost, "/libpod/containers/create", bytes.NewReader(body))
+		_, _ = limitPolicy.inspect(nil, req, "/libpod/containers/create")
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
 	})
+}
+
+func TestLibpodCgroupsModeAndSeccompPolicyBodies(t *testing.T) {
+	limits := `"resource_limits":{"memory":{"limit":1048576},"pids":{"limit":10}}`
+	limited := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{RequireMemoryLimit: true, RequirePidsLimit: true})
+	seccomp := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowedSeccompProfiles: []string{"default"}})
+	unconfined := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{DenyUnconfinedSeccomp: true})
+	open := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{})
+	const cgroupsDeny = `libpod container create denied: cgroups_mode "disabled" does not enforce resource limits, so it is not allowed while a resource limit is required (use "enabled" or "split")`
+	const seccompDeny = `libpod container create denied: seccomp_policy "image" takes the seccomp profile from an image label, which the seccomp profile restrictions cannot check (use "default")`
+	for _, tt := range []struct {
+		name   string
+		policy libpodContainerCreatePolicy
+		body   string
+		want   string
+	}{
+		{"disabled under a limit requirement", limited, `{"image":"a","systemd":"false","cgroups_mode":"disabled",` + limits + `}`, cgroupsDeny},
+		{"upper case key and value", limited, `{"image":"a","systemd":"false","CGROUPS_MODE":" Disabled ",` + limits + `}`, `libpod container create denied: cgroups_mode "Disabled" does not enforce resource limits, so it is not allowed while a resource limit is required (use "enabled" or "split")`},
+		{"no-conmon under a limit requirement", limited, `{"image":"a","systemd":"false","cgroups_mode":"no-conmon",` + limits + `}`, `libpod container create denied: cgroups_mode "no-conmon" does not enforce resource limits, so it is not allowed while a resource limit is required (use "enabled" or "split")`},
+		{"enabled", limited, `{"image":"a","systemd":"false","cgroups_mode":"enabled",` + limits + `}`, ""},
+		{"split", limited, `{"image":"a","systemd":"false","cgroups_mode":"split",` + limits + `}`, ""},
+		{"disabled without a requirement", open, `{"image":"a","systemd":"false","cgroups_mode":"disabled"}`, ""},
+		{"image under an allowlist", seccomp, `{"image":"a","systemd":"false","seccomp_policy":"image"}`, seccompDeny},
+		{"image under deny_unconfined_seccomp", unconfined, `{"image":"a","systemd":"false","Seccomp_Policy":" IMAGE "}`, seccompDeny},
+		{"default under an allowlist", seccomp, `{"image":"a","systemd":"false","seccomp_policy":"default"}`, ""},
+		{"empty under an allowlist", seccomp, `{"image":"a","systemd":"false","seccomp_policy":""}`, ""},
+		{"image without a restriction", open, `{"image":"a","systemd":"false","seccomp_policy":"image"}`, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := inspectLibpod(t, tt.policy, []byte(tt.body)); got != tt.want {
+				t.Fatalf("reason = %q, want %q", got, tt.want)
+			}
+		})
+	}
 }
 
 func TestLibpodImageMountDenialExplainsActivePolicy(t *testing.T) {
