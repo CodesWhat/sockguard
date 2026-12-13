@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/inbound"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/version"
@@ -1100,7 +1101,7 @@ func appendRouteSegments(dst []string, path string) []string {
 	if i := strings.IndexByte(rest, '/'); i >= 0 {
 		first = rest[:i]
 	}
-	if isDockerVersionSegment(first) {
+	if apipath.IsVersionSegment(first) {
 		rest = rest[len(first):]
 		for len(rest) > 0 && rest[0] == '/' {
 			rest = rest[1:]
@@ -1118,30 +1119,6 @@ func appendRouteSegments(dst []string, path string) []string {
 		dst = append(dst, rest[:i])
 		rest = rest[i+1:]
 	}
-}
-
-// isDockerVersionSegment reports whether segment is an API version prefix
-// segment. Docker's router only accepts digits and a dot; Podman's libpod
-// bindings send the daemon's full three-part semver plus prerelease/build
-// suffixes like "v5.8.1-dev" (VersionedPath regex [0-9][0-9A-Za-z.-]*, see
-// apipath.StripVersionPrefix in internal/apipath/normalize.go). Mirroring
-// that class here keeps route labels for Podman dev clients from all
-// collapsing into "unknown".
-func isDockerVersionSegment(segment string) bool {
-	if len(segment) < 2 || segment[0] != 'v' {
-		return false
-	}
-	if segment[1] < '0' || segment[1] > '9' {
-		return false
-	}
-	for i := 2; i < len(segment); i++ {
-		c := segment[i]
-		if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-' {
-			continue
-		}
-		return false
-	}
-	return true
 }
 
 func containerRoute(segments []string) string {

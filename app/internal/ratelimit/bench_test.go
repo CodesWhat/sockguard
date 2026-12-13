@@ -213,3 +213,16 @@ func BenchmarkBucket_AllowNPackedParallel(b *testing.B) {
 		}
 	})
 }
+
+var isPingSink bool
+
+func BenchmarkIsPingPath(b *testing.B) {
+	for _, p := range []string{"/_ping", "/libpod/_ping", "/containers/json", "/containers/abc123/start"} {
+		b.Run(p, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				isPingSink = isPingPath(p)
+			}
+		})
+	}
+}

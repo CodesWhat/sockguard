@@ -20,6 +20,8 @@
 // second percent-decode. Lookup does no cleaning of its own.
 package route
 
+import "strings"
+
 // Flavor names which engines serve a route.
 type Flavor uint8
 
@@ -214,6 +216,24 @@ type Match struct {
 
 // Entry returns the matched table row.
 func (m Match) Entry() Entry { return m.ID.Entry() }
+
+// IsPing reports whether normPath is the daemon liveness probe, Docker's
+// /_ping or Podman's /libpod/_ping, on any method. Rate limiting exempts it
+// whatever the verb, so the lookup asks as GET and does not depend on which
+// ping rows list which methods.
+func IsPing(normPath string) bool {
+	// Every other request fails this suffix test, so the lookup is paid only
+	// by a ping.
+	if !strings.HasSuffix(normPath, "/_ping") {
+		return false
+	}
+	m, ok := Lookup("GET", normPath)
+	if !ok {
+		return false
+	}
+	p := table[m.ID].Pattern
+	return p == "/_ping" || p == "/libpod/_ping"
+}
 
 // Class is the part of a row that the per-request classifiers read.
 type Class struct {
