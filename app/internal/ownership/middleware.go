@@ -22,6 +22,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
 
@@ -637,6 +638,7 @@ func mutateOwnershipRequestBounded(logger *slog.Logger, w http.ResponseWriter, r
 // cover those identifiers as well as the resource named by the URL; otherwise
 // a permitted request could still consume or modify another owner's resource.
 func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ownershipRequestReferences, error) {
+	post := postRouteFor(r, normPath)
 	switch {
 	case isImageBatchOwnershipPath(r.Method, normPath):
 		batch, err := parseImageBatchOwnershipReferences(r, normPath)
@@ -650,7 +652,7 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 			refs.addNameQueryLockNames(r, dockerresource.KindContainer)
 		}
 		return refs, err
-	case r.Method == http.MethodPost && isNetworkMembershipChangePath(normPath):
+	case post.networkMembershipChange(normPath):
 		return extractNetworkMembershipOwnershipReferences(r)
 	case r.Method == http.MethodPost && normPath == "/secrets/create":
 		return mutateCompatSecretCreateOwnershipRequest(r, opts)
@@ -660,11 +662,11 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 		return mutateNamedCreateBody(r, opts.LabelKey, opts.Owner, dockerresource.KindNetwork)
 	case r.Method == http.MethodPost && normPath == "/configs/create":
 		return mutateNamedCreateBody(r, opts.LabelKey, opts.Owner, dockerresource.KindConfig)
-	case r.Method == http.MethodPost && (normPath == "/services/create" || isServiceUpdatePath(normPath)):
+	case r.Method == http.MethodPost && (normPath == "/services/create" || post.serviceUpdate()):
 		return mutateServiceOwnershipBody(r, opts.LabelKey, opts.Owner)
-	case r.Method == http.MethodPost && (isNodeUpdatePath(normPath) || isSwarmUpdatePath(normPath)):
+	case post.nodeUpdate() || post.swarmUpdate():
 		return nil, addOwnerLabelToBody(r, opts.LabelKey, opts.Owner)
-	case r.Method == http.MethodPost && isSecretOrConfigUpdatePath(normPath):
+	case post.secretOrConfigUpdate():
 		// The update replaces the stored labels with the body's, and every
 		// later ownership decision reads the stored owner label back. The
 		// target was already authorized as this owner's, so re-stamping the
@@ -684,7 +686,7 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 		return mutateImageCreateOwnershipRequest(r, normPath, opts)
 	case isImageLoadRoutePath(r.Method, normPath):
 		return imageLoadOwnershipReferences(r, normPath, opts), nil
-	case r.Method == http.MethodPost && isCommitPath(normPath):
+	case post.commit(normPath):
 		return mutateCommitOwnershipRequest(r, normPath, opts)
 	case r.Method == http.MethodPost && (normPath == "/build" || normPath == libpodPrefix+"build"):
 		return mutateBuildOwnershipRequest(r, normPath, opts)
@@ -879,58 +881,51 @@ func allowPathOwnershipRequest(
 	if reason, deny := imageEffectDenial(method, normPath); deny {
 		return verdictDeny, reason, nil
 	}
-	if identifier, ok := containerIdentifier(method, normPath); ok {
-		return checkOwnedResource(ctx, inspectResource, dockerresource.KindContainer, identifier, opts, false)
-	}
-	if execID, ok := execIdentifier(normPath); ok {
-		containerID, found, err := inspectExec(ctx, execID)
-		if err != nil {
-			return verdictPassThrough, "", err
+	if kind, identifier, ok := dockerResource(method, normPath); ok {
+		switch kind {
+		case route.KindContainer:
+			return checkOwnedResource(ctx, inspectResource, dockerresource.KindContainer, identifier, opts, false)
+		case route.KindExec:
+			containerID, found, err := inspectExec(ctx, identifier)
+			if err != nil {
+				return verdictPassThrough, "", err
+			}
+			if !found {
+				return verdictDenyMissing, "owner policy could not resolve exec session", nil
+			}
+			return checkOwnedResource(ctx, inspectResource, dockerresource.KindContainer, containerID, opts, false)
+		case route.KindNetwork:
+			if opts.UpstreamFlavor == upstreamflavor.Podman && method == http.MethodDelete {
+				ctx = withNetworkDeleteName(ctx)
+			}
+			return checkOwnedResource(ctx, inspectResource, dockerresource.KindNetwork, identifier, opts, false)
+		case route.KindVolume:
+			if refs != nil && refs.volumeNamespaces {
+				ctx = withVolumeNamespaces(ctx, opts.LabelKey)
+			}
+			return checkOwnedResource(ctx, inspectResource, dockerresource.KindVolume, identifier, opts, false)
+		case route.KindImage:
+			identifier, ok := imagePushIdentifier(identifier, refs, method, normPath)
+			if !ok {
+				return verdictDeny, imagePushDenyNoTag, nil
+			}
+			return checkOwnedImageRoute(ctx, inspectResource, identifier, opts, refs, method, normPath)
+		case route.KindService:
+			return checkOwnedResource(ctx, inspectResource, dockerresource.KindService, identifier, opts, false)
+		case route.KindTask:
+			return checkOwnedResource(ctx, inspectResource, dockerresource.KindTask, identifier, opts, false)
+		case route.KindSecret:
+			if reason := refuseShadowableSecretName(identifier, opts); reason != "" {
+				return verdictDeny, reason, nil
+			}
+			return checkOwnedResource(ctx, inspectResource, dockerresource.KindSecret, identifier, opts, false)
+		case route.KindConfig:
+			return checkOwnedResource(ctx, inspectResource, dockerresource.KindConfig, identifier, opts, false)
+		case route.KindNode:
+			return checkOwnedResource(ctx, inspectResource, dockerresource.KindNode, identifier, opts, isNodeUpdatePath(normPath))
+		case route.KindSwarm:
+			return checkOwnedResource(ctx, inspectResource, dockerresource.KindSwarm, "", opts, isSwarmUpdatePath(normPath))
 		}
-		if !found {
-			return verdictDenyMissing, "owner policy could not resolve exec session", nil
-		}
-		return checkOwnedResource(ctx, inspectResource, dockerresource.KindContainer, containerID, opts, false)
-	}
-	if identifier, ok := networkIdentifier(method, normPath); ok {
-		if opts.UpstreamFlavor == upstreamflavor.Podman && method == http.MethodDelete {
-			ctx = withNetworkDeleteName(ctx)
-		}
-		return checkOwnedResource(ctx, inspectResource, dockerresource.KindNetwork, identifier, opts, false)
-	}
-	if identifier, ok := volumeIdentifier(method, normPath); ok {
-		if refs != nil && refs.volumeNamespaces {
-			ctx = withVolumeNamespaces(ctx, opts.LabelKey)
-		}
-		return checkOwnedResource(ctx, inspectResource, dockerresource.KindVolume, identifier, opts, false)
-	}
-	if identifier, ok := imageIdentifier(method, normPath); ok {
-		identifier, ok := imagePushIdentifier(identifier, refs, method, normPath)
-		if !ok {
-			return verdictDeny, imagePushDenyNoTag, nil
-		}
-		return checkOwnedImageRoute(ctx, inspectResource, identifier, opts, refs, method, normPath)
-	}
-	if identifier, ok := serviceIdentifier(method, normPath); ok {
-		return checkOwnedResource(ctx, inspectResource, dockerresource.KindService, identifier, opts, false)
-	}
-	if identifier, ok := taskIdentifier(normPath); ok {
-		return checkOwnedResource(ctx, inspectResource, dockerresource.KindTask, identifier, opts, false)
-	}
-	if identifier, ok := secretIdentifier(method, normPath); ok {
-		if reason := refuseShadowableSecretName(identifier, opts); reason != "" {
-			return verdictDeny, reason, nil
-		}
-		return checkOwnedResource(ctx, inspectResource, dockerresource.KindSecret, identifier, opts, false)
-	}
-	if identifier, ok := configIdentifier(method, normPath); ok {
-		return checkOwnedResource(ctx, inspectResource, dockerresource.KindConfig, identifier, opts, false)
-	}
-	if identifier, ok := nodeIdentifier(normPath); ok {
-		return checkOwnedResource(ctx, inspectResource, dockerresource.KindNode, identifier, opts, isNodeUpdatePath(normPath))
-	}
-	if isSwarmPath(normPath) || isSwarmUpdatePath(normPath) {
-		return checkOwnedResource(ctx, inspectResource, dockerresource.KindSwarm, "", opts, isSwarmUpdatePath(normPath))
 	}
 	// libpod route family (#148 PR5): mirrors the Docker-compat dispatch
 	// above resource-for-resource so a client cannot evade ownership

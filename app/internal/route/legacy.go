@@ -13,6 +13,9 @@ const (
 	// ConsumerVisibility is internal/visibility: which reads need a visibility
 	// check, and on which identifier.
 	ConsumerVisibility
+	// ConsumerOwnership is internal/ownership: which resource a request names,
+	// for the owner check.
+	ConsumerOwnership
 
 	consumerEnd
 )
@@ -55,6 +58,16 @@ const (
 	// OverrideUngated: the consumer deliberately takes no action on the row
 	// although its kind and name say it should.
 	OverrideUngated
+	// OverrideImageSuffixTrim: the consumer cuts a registered image action
+	// suffix (/json, /history, /push, /tag, /get, /attestations) off the name
+	// whatever the method, so DELETE /images/foo/json names image foo although
+	// moby's {name:.*} makes the whole path the name (design drift item 2).
+	OverrideImageSuffixTrim
+	// OverrideCheckpointDelete: the consumer reads DELETE
+	// /containers/{name}/checkpoints/{checkpoint} as a checkpoint delete on the
+	// single-segment container before it. The table has no checkpoint rows, so
+	// the greedy container delete would otherwise take the whole remainder.
+	OverrideCheckpointDelete
 )
 
 type legacyRow struct {
@@ -87,6 +100,22 @@ var legacyRows = []legacyRow{
 	// resolve expands a short name against registries.conf and answers for
 	// names no local image has, so there is no stored image to check.
 	{ConsumerVisibility, "GET", "/libpod/images/{name:.*}/resolve", OverrideUngated},
+
+	// ownership reads the volume and exec names as the first segment, although
+	// moby registers all of them greedy (design drift items 1 and 4).
+	{ConsumerOwnership, "GET", "/volumes/{name:.*}", OverrideSingleSegment},
+	{ConsumerOwnership, "PUT", "/volumes/{name:.*}", OverrideSingleSegment},
+	{ConsumerOwnership, "DELETE", "/volumes/{name:.*}", OverrideSingleSegment},
+	{ConsumerOwnership, "POST", "/exec/{name:.*}/resize", OverrideSingleSegment},
+	{ConsumerOwnership, "POST", "/exec/{name:.*}/start", OverrideSingleSegment},
+	{ConsumerOwnership, "GET", "/exec/{id:.*}/json", OverrideSingleSegment},
+	{ConsumerOwnership, "DELETE", "/images/{name:.*}", OverrideImageSuffixTrim},
+	{ConsumerOwnership, "DELETE", "/containers/{name:.*}", OverrideCheckpointDelete},
+	// Swarm init, join and unlock create or rejoin a swarm instead of acting on
+	// an existing one; the swarm body inspector and the rules gate them.
+	{ConsumerOwnership, "POST", "/swarm/init", OverrideUngated},
+	{ConsumerOwnership, "POST", "/swarm/join", OverrideUngated},
+	{ConsumerOwnership, "POST", "/swarm/unlock", OverrideUngated},
 }
 
 // legacyByConsumer holds each consumer's overrides indexed by row ID.

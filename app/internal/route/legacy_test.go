@@ -72,3 +72,26 @@ func TestLegacy(t *testing.T) {
 		t.Errorf("Legacy(responsefilter, volume inspect) = %d, want OverrideSingleSegment", got)
 	}
 }
+
+func TestLegacyOwnership(t *testing.T) {
+	for _, tc := range []struct {
+		method, path string
+		want         Override
+	}{
+		{"GET", "/volumes/web", OverrideSingleSegment},
+		{"POST", "/exec/abc/start", OverrideSingleSegment},
+		{"DELETE", "/images/web", OverrideImageSuffixTrim},
+		{"DELETE", "/containers/web", OverrideCheckpointDelete},
+		{"POST", "/swarm/join", OverrideUngated},
+		{"POST", "/swarm/leave", OverrideNone},
+		{"GET", "/containers/web/json", OverrideNone},
+	} {
+		m, ok := Lookup(tc.method, tc.path)
+		if !ok {
+			t.Fatalf("no route for %s %s", tc.method, tc.path)
+		}
+		if got := Legacy(ConsumerOwnership, m.ID); got != tc.want {
+			t.Errorf("Legacy(ownership, %s %s) = %d, want %d", tc.method, tc.path, got, tc.want)
+		}
+	}
+}
