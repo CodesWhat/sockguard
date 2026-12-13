@@ -585,4 +585,13 @@ export const roadmap: Milestone[] = [
       "Refuses allowed_bind_mounts grants where one host path is an ancestor of another, at startup and on hot reload",
     ],
   },
+  {
+    version: "v3.3.2",
+    title: "Go 1.27.5 Rebuild",
+    emoji: "🔐",
+    status: "released",
+    items: [
+      "Rebuilds on Go 1.27.5 and golang.org/x/net v0.64.0 to fix ReverseProxy trailer and IDNA CPU-use advisories",
+    ],
+  },
 ];

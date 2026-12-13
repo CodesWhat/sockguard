@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.2] - 2026-12-13
+
+v3.3.2 is a security release for the 3.3 line. It rebuilds on Go 1.27.5 and golang.org/x/net v0.64.0.
+
 ### Security
 
 - Built with Go 1.27.5 and golang.org/x/net v0.64.0, which fix GO-2026-7052 and GO-2026-7051 (CPU use in ReverseProxy trailer handling and IDNA processing). The container builder image, both module toolchain directives and the benchmarks module move together.
