@@ -115,29 +115,48 @@ func pathSegmentNeedsClean(p string, start, end int, absolutePath, hasNormalSegm
 func StripVersionPrefix(p string) string {
 	// Minimum version prefix is /vN/ (4 chars). Docker and Podman both use
 	// lowercase 'v' only.
-	if len(p) < 4 || p[0] != '/' || p[1] != 'v' {
+	if len(p) < 4 || p[0] != '/' {
 		return p
 	}
-	i := 2
-	// First character after "v" must be a digit.
-	if p[i] < '0' || p[i] > '9' {
+	i := versionSegmentEnd(p, 1)
+	// Must end with /
+	if i < 0 || i >= len(p) || p[i] != '/' {
 		return p
+	}
+	return p[i:]
+}
+
+// IsVersionSegment reports whether segment, one path segment with no slashes
+// such as "v1.45" or "v5.8.1-dev", is a daemon API version prefix. It is the
+// same class StripVersionPrefix strips, for callers that split a path into
+// segments themselves.
+func IsVersionSegment(segment string) bool {
+	return versionSegmentEnd(segment, 0) == len(segment)
+}
+
+// versionSegmentEnd returns the index just past the version segment that
+// starts at s[start] ("v", a digit, then [0-9A-Za-z.-]*), or -1 when none
+// starts there.
+func versionSegmentEnd(s string, start int) int {
+	if start+1 >= len(s) || s[start] != 'v' {
+		return -1
+	}
+	i := start + 1
+	// First character after "v" must be a digit.
+	if s[i] < '0' || s[i] > '9' {
+		return -1
 	}
 	i++
 	// Consume the rest of Podman's VersionedPath class: [0-9A-Za-z.-]*.
-	for i < len(p) {
-		c := p[i]
+	for i < len(s) {
+		c := s[i]
 		if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-' {
 			i++
 			continue
 		}
 		break
 	}
-	// Must end with /
-	if i >= len(p) || p[i] != '/' {
-		return p
-	}
-	return p[i:]
+	return i
 }
 
 // HasVersionPrefix reports whether p begins with a daemon API version prefix
