@@ -3,6 +3,7 @@ package filter
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -58,26 +59,27 @@ func TestCompatNetworkNameMatchesNetworkModeRefs(t *testing.T) {
 		mode     string
 		wantName string
 		wantOK   bool
+		wantRefs []string
 	}{
-		{"", "", false},
-		{"default", "", false},
-		{"none", "", false},
-		{"host", "", false},
-		{"Host", "Host", true},
-		{"NONE", "NONE", true},
-		{"bridge", "bridge", true},
-		{"mynet", "mynet", true},
-		{"container:abc", "", false},
-		{"Container:abc", "", false},
-		{"contaIner:abc", "", false},
-		{"contaİner:abc", "", false},
-		{"servİce:abc", "", false},
-		{"ſervice:abc", "ſervice:abc", true},
-		{" ns:/proc/1/ns/net", "", false},
-		{"NS:/x", "", false},
-		{"SLİRP4NETNS", "", false},
-		{" pasta ", "", false},
-		{"paſta", "paſta", true},
+		{"", "", false, []string{"bridge"}},
+		{"default", "", false, []string{"bridge"}},
+		{"none", "", false, nil},
+		{"host", "", false, []string{"host"}},
+		{"Host", "Host", true, []string{"Host"}},
+		{"NONE", "NONE", true, []string{"NONE"}},
+		{"bridge", "bridge", true, []string{"bridge"}},
+		{"mynet", "mynet", true, []string{"mynet"}},
+		{"container:abc", "", false, nil},
+		{"Container:abc", "", false, nil},
+		{"contaIner:abc", "", false, nil},
+		{"contaİner:abc", "", false, nil},
+		{"servİce:abc", "", false, nil},
+		{"ſervice:abc", "ſervice:abc", true, []string{"ſervice:abc"}},
+		{" ns:/proc/1/ns/net", "", false, nil},
+		{"NS:/x", "", false, nil},
+		{"SLİRP4NETNS", "", false, nil},
+		{" pasta ", "", false, nil},
+		{"paſta", "paſta", true, []string{"paſta"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.mode, func(t *testing.T) {
@@ -87,6 +89,9 @@ func TestCompatNetworkNameMatchesNetworkModeRefs(t *testing.T) {
 			}
 			var refs networkRefs
 			dockerNetworkModeRefs(tc.mode, &refs)
+			if !slices.Equal(refs.refs, tc.wantRefs) {
+				t.Fatalf("dockerNetworkModeRefs(%q) refs = %q, want %q", tc.mode, refs.refs, tc.wantRefs)
+			}
 			refused := refs.refusal != ""
 			if refused && ok {
 				t.Fatalf("dockerNetworkModeRefs refuses %q but compatNetworkName names %q", tc.mode, name)
