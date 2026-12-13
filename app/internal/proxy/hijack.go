@@ -16,10 +16,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
 )
 
@@ -167,7 +167,12 @@ func isHijackRequest(w http.ResponseWriter, r *http.Request) bool {
 	if r == nil {
 		return false
 	}
-	return filter.IsHijackCandidatePath(r.Method, requestHijackPath(w, r))
+	// Every upgrade route is a POST.
+	if r.Method != http.MethodPost {
+		return false
+	}
+	rc := routeForRequest(w, r)
+	return rc.ok && rc.stream == route.StreamUpgrade
 }
 
 func requestHijackPath(w http.ResponseWriter, r *http.Request) string {
@@ -298,7 +303,7 @@ func PassClientUpgrade(next http.Handler) http.Handler {
 		// through with the very same *http.Request, so the wrapper cannot
 		// change how they are handled.
 		if r != nil && r.Method == http.MethodPost {
-			if p := requestHijackPath(w, r); apipath.IsContainerAttachPath(p) || apipath.IsExecStartPath(p) {
+			if rc := routeForRequest(w, r); rc.ok && rc.stream == route.StreamUpgrade && rc.flavor != route.FlavorLibpod {
 				r = r.WithContext(context.WithValue(r.Context(), passClientUpgradeKey{}, true))
 			}
 		}
