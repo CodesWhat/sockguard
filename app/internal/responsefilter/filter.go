@@ -12,8 +12,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	requestfilter "github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // streamArrayBufferPool keeps growable bytes.Buffer instances warm so that
@@ -197,6 +197,10 @@ func (f *Filter) ModifyResponse(resp *http.Response) error {
 		return nil
 	}
 
+	// The route table row of the request's path, asked as GET (see
+	// route_class.go).
+	rt := requestRoute(resp.Request, normPath)
+
 	// Bespoke handlers (non-uniform guard or body shape).
 	switch {
 	case isLibpodPath(normPath):
@@ -213,23 +217,23 @@ func (f *Filter) ModifyResponse(resp *http.Response) error {
 		// visibility middlewares refuse instead — see
 		// LibpodSystemDataUsageDenyReason and modifyLibpodResponse's own
 		// comment for the rest of that list.
-		return f.modifyLibpodResponse(resp.Request.Method, normPath, resp)
-	case isContainerInspectPath(normPath):
+		return f.modifyLibpodResponse(resp.Request.Method, normPath, rt, resp)
+	case rt.is(route.KindContainer, "json"):
 		return f.modifyContainerInspect(resp)
-	case isImageInspectPath(normPath):
+	case rt.is(route.KindImage, "json"):
 		return f.modifyImageInspect(resp)
-	case isImageHistoryPath(normPath):
+	case rt.is(route.KindImage, "history"):
 		return f.modifyImageHistory(resp)
 	case normPath == "/containers/json":
 		return f.modifyContainerList(resp)
 	case normPath == "/networks":
 		return f.modifyNetworkList(resp)
-	case method == http.MethodGet && isNetworkInspectPath(normPath),
+	case method == http.MethodGet && rt.is(route.KindNetwork, ""),
 		method == http.MethodPost && normPath == "/networks/create":
 		return f.modifyNetworkInspect(resp)
 	case normPath == "/volumes":
 		return f.modifyVolumeList(resp)
-	case isVolumeInspectPath(normPath):
+	case rt.is(route.KindVolume, ""):
 		return f.modifyVolumeInspect(resp)
 	case normPath == "/swarm/unlockkey":
 		return f.modifySwarmUnlockKey(resp)
@@ -251,7 +255,7 @@ func (f *Filter) ModifyResponse(resp *http.Response) error {
 	}
 
 	// Table-driven list/inspect pairs (uniform guard + streamArrayResponse / modifyMapResponse).
-	return f.dispatchTableEntry(normPath, resp)
+	return f.dispatchTableEntry(normPath, rt, resp)
 }
 
 func isSuccessfulBodyResponse(statusCode int) bool {
@@ -677,9 +681,9 @@ func redactOptionMap(payload map[string]any, path ...string) error {
 // call streamArrayResponse (isList=true) or modifyMapResponse (isList=false).
 type tableEntry struct {
 	// path is the exact normalized path (e.g. "/services") or "" for
-	// inspect paths matched by an isXInspectPath predicate.
+	// inspect routes matched through the route table.
 	path    string
-	inspect func(string) bool // non-nil for inspect-path entries; nil for exact-match list entries
+	inspect inspectRoute // the zero value for exact-match list entries
 	isList  bool
 	active  func(*Options) bool
 	mutate  func(*Filter) func(map[string]any) error
@@ -705,7 +709,7 @@ var responseTable = []tableEntry{
 		mutate: func(f *Filter) func(map[string]any) error { return f.redactServicePayload },
 	},
 	{
-		inspect: isServiceInspectPath,
+		inspect: inspectRoute{route.KindService, ""},
 		isList:  false,
 		active: func(o *Options) bool {
 			return o.RedactContainerEnv || o.RedactMountPaths || o.RedactNetworkTopology || o.RedactSensitiveData
@@ -722,7 +726,7 @@ var responseTable = []tableEntry{
 		mutate: func(f *Filter) func(map[string]any) error { return f.redactTaskPayload },
 	},
 	{
-		inspect: isTaskInspectPath,
+		inspect: inspectRoute{route.KindTask, ""},
 		isList:  false,
 		active: func(o *Options) bool {
 			return o.RedactContainerEnv || o.RedactMountPaths || o.RedactNetworkTopology || o.RedactSensitiveData
@@ -737,7 +741,7 @@ var responseTable = []tableEntry{
 		mutate:     func(*Filter) func(map[string]any) error { return redactSecretPayload },
 	},
 	{
-		inspect: isSecretInspectPath,
+		inspect: inspectRoute{route.KindSecret, ""},
 		isList:  false,
 		active:  func(o *Options) bool { return o.RedactSensitiveData },
 		mutate:  func(*Filter) func(map[string]any) error { return redactSecretPayload },
@@ -750,7 +754,7 @@ var responseTable = []tableEntry{
 		mutate:     func(*Filter) func(map[string]any) error { return redactConfigPayload },
 	},
 	{
-		inspect: isConfigInspectPath,
+		inspect: inspectRoute{route.KindConfig, ""},
 		isList:  false,
 		active:  func(o *Options) bool { return o.RedactSensitiveData },
 		mutate:  func(*Filter) func(map[string]any) error { return redactConfigPayload },
@@ -763,7 +767,7 @@ var responseTable = []tableEntry{
 		mutate:     func(f *Filter) func(map[string]any) error { return f.redactPluginPayload },
 	},
 	{
-		inspect: isPluginInspectPath,
+		inspect: inspectRoute{route.KindPlugin, "json"},
 		isList:  false,
 		active:  func(o *Options) bool { return o.RedactContainerEnv || o.RedactMountPaths },
 		mutate:  func(f *Filter) func(map[string]any) error { return f.redactPluginPayload },
@@ -776,7 +780,7 @@ var responseTable = []tableEntry{
 		mutate:     func(f *Filter) func(map[string]any) error { return f.redactNodePayload },
 	},
 	{
-		inspect: isNodeInspectPath,
+		inspect: inspectRoute{route.KindNode, ""},
 		isList:  false,
 		active:  func(o *Options) bool { return o.RedactNetworkTopology || o.RedactSensitiveData },
 		mutate:  func(f *Filter) func(map[string]any) error { return f.redactNodePayload },
@@ -798,13 +802,13 @@ var responseTable = []tableEntry{
 // rewrites a response the daemon got right. A GET that comes back 2xx with an
 // empty body is still rejected, on purpose: it is malformed, and relaying it
 // unredacted would fail open.
-func (f *Filter) dispatchTableEntry(normPath string, resp *http.Response) error {
+func (f *Filter) dispatchTableEntry(normPath string, rt responseRoute, resp *http.Response) error {
 	if resp.Request.Method != http.MethodGet {
 		return nil
 	}
 	for _, e := range responseTable {
 		matched := (e.path != "" && normPath == e.path) ||
-			(e.inspect != nil && e.inspect(normPath))
+			(e.inspect.kind != route.KindNone && rt.is(e.inspect.kind, e.inspect.tail))
 		if !matched {
 			continue
 		}
@@ -841,7 +845,7 @@ func (f *Filter) modifyInfo(resp *http.Response) error {
 // /images/{name}/attestations. The image name segment itself may contain
 // slashes (registry/owner/repo), so the match is anchored on the last path
 // segment being "attestations" with a non-empty identifier before it, mirroring
-// isContainerInspectPath's approach for a similarly-shaped path.
+// the container inspect route's approach for a similarly-shaped path.
 func isImageAttestationsPath(normPath string) bool {
 	if !strings.HasPrefix(normPath, "/images/") {
 		return false
@@ -852,43 +856,6 @@ func isImageAttestationsPath(normPath string) bool {
 		return false
 	}
 	return rest[idx+1:] == "attestations"
-}
-
-// isImageInspectPath reports whether normPath is /images/{name}/json. The
-// image name segment itself may contain slashes (registry/owner/repo), so
-// this cannot reuse isContainerInspectPath's single-Cut split — a container
-// ID never contains a slash, an image reference routinely does. It follows
-// isImageAttestationsPath's approach instead: anchor on the last path
-// segment being "json" with a non-empty identifier before it.
-func isImageInspectPath(normPath string) bool {
-	if !strings.HasPrefix(normPath, "/images/") {
-		return false
-	}
-	rest := strings.TrimPrefix(normPath, "/images/")
-	idx := strings.LastIndex(rest, "/")
-	if idx <= 0 {
-		return false
-	}
-	return rest[idx+1:] == "json"
-}
-
-// isImageHistoryPath reports whether normPath is /images/{name}/history. The
-// name may contain slashes, so it anchors on the last segment like
-// isImageInspectPath does.
-func isImageHistoryPath(normPath string) bool {
-	return hasImageNameSuffix(normPath, "/images/", "history")
-}
-
-func hasImageNameSuffix(normPath, prefix, last string) bool {
-	rest, ok := strings.CutPrefix(normPath, prefix)
-	if !ok {
-		return false
-	}
-	idx := strings.LastIndex(rest, "/")
-	if idx <= 0 {
-		return false
-	}
-	return rest[idx+1:] == last
 }
 
 // denyAttestationStatement reports whether resp is a
@@ -2239,81 +2206,6 @@ func isWindowsAbsolutePath(value string) bool {
 	return ((drive >= 'a' && drive <= 'z') || (drive >= 'A' && drive <= 'Z')) &&
 		value[1] == ':' &&
 		(value[2] == '\\' || value[2] == '/')
-}
-
-func isContainerInspectPath(normPath string) bool {
-	// dockerd's {name:.*} is slash-permissive, so the name is everything
-	// before the suffix, not the first segment.
-	_, ok := apipath.DockerContainerAction(normPath, "json")
-	return ok
-}
-
-func isVolumeInspectPath(normPath string) bool {
-	if !strings.HasPrefix(normPath, "/volumes/") {
-		return false
-	}
-	rest := strings.TrimPrefix(normPath, "/volumes/")
-	return rest != "" && !strings.Contains(rest, "/")
-}
-
-func isServiceInspectPath(normPath string) bool {
-	if !strings.HasPrefix(normPath, "/services/") {
-		return false
-	}
-	rest := strings.TrimPrefix(normPath, "/services/")
-	return rest != "" && !strings.Contains(rest, "/")
-}
-
-func isTaskInspectPath(normPath string) bool {
-	if !strings.HasPrefix(normPath, "/tasks/") {
-		return false
-	}
-	rest := strings.TrimPrefix(normPath, "/tasks/")
-	return rest != "" && !strings.Contains(rest, "/")
-}
-
-// isNetworkInspectPath matches GET /networks/{id}. dockerd registers the route
-// as /networks/{id:.*}, so a network name may itself contain slashes and the
-// whole remainder is the identifier.
-func isNetworkInspectPath(normPath string) bool {
-	rest, ok := strings.CutPrefix(normPath, "/networks/")
-	return ok && rest != ""
-}
-
-func isSecretInspectPath(normPath string) bool {
-	if !strings.HasPrefix(normPath, "/secrets/") {
-		return false
-	}
-	rest := strings.TrimPrefix(normPath, "/secrets/")
-	return rest != "" && !strings.Contains(rest, "/")
-}
-
-func isConfigInspectPath(normPath string) bool {
-	if !strings.HasPrefix(normPath, "/configs/") {
-		return false
-	}
-	rest := strings.TrimPrefix(normPath, "/configs/")
-	return rest != "" && !strings.Contains(rest, "/")
-}
-
-// isPluginInspectPath matches GET /plugins/{name}/json. dockerd registers it as
-// /plugins/{name:.*}/json, so a namespaced plugin such as "vendor/driver:tag"
-// is addressable and the name is everything before the final "/json".
-func isPluginInspectPath(normPath string) bool {
-	rest, ok := strings.CutPrefix(normPath, "/plugins/")
-	if !ok {
-		return false
-	}
-	name, ok := strings.CutSuffix(rest, "/json")
-	return ok && name != ""
-}
-
-func isNodeInspectPath(normPath string) bool {
-	if !strings.HasPrefix(normPath, "/nodes/") {
-		return false
-	}
-	rest := strings.TrimPrefix(normPath, "/nodes/")
-	return rest != "" && !strings.Contains(rest, "/")
 }
 
 func redactContainerNetworkTopology(payload map[string]any) error {

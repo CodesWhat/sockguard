@@ -11,6 +11,7 @@ import (
 	"testing/iotest"
 
 	requestfilter "github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // ─── Enabled ────────────────────────────────────────────────────────────────
@@ -886,7 +887,7 @@ func TestIsWindowsAbsolutePath(t *testing.T) {
 	}
 }
 
-// ─── isVolumeInspectPath ──────────────────────────────────────────────────────
+// ─── volume inspect route ──────────────────────────────────────────────────────
 
 func TestIsVolumeInspectPath(t *testing.T) {
 	t.Parallel()
@@ -902,14 +903,14 @@ func TestIsVolumeInspectPath(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.path, func(t *testing.T) {
-			if got := isVolumeInspectPath(tc.path); got != tc.want {
-				t.Fatalf("isVolumeInspectPath(%q) = %v, want %v", tc.path, got, tc.want)
+			if got := pathRoute(tc.path).is(route.KindVolume, ""); got != tc.want {
+				t.Fatalf("volume inspect route (%q) = %v, want %v", tc.path, got, tc.want)
 			}
 		})
 	}
 }
 
-// ─── isServiceInspectPath ─────────────────────────────────────────────────────
+// ─── service inspect route ─────────────────────────────────────────────────────
 
 func TestIsServiceInspectPath(t *testing.T) {
 	t.Parallel()
@@ -924,14 +925,14 @@ func TestIsServiceInspectPath(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.path, func(t *testing.T) {
-			if got := isServiceInspectPath(tc.path); got != tc.want {
-				t.Fatalf("isServiceInspectPath(%q) = %v, want %v", tc.path, got, tc.want)
+			if got := pathRoute(tc.path).is(route.KindService, ""); got != tc.want {
+				t.Fatalf("service inspect route (%q) = %v, want %v", tc.path, got, tc.want)
 			}
 		})
 	}
 }
 
-// ─── isSecretInspectPath ──────────────────────────────────────────────────────
+// ─── secret inspect route ──────────────────────────────────────────────────────
 
 func TestIsSecretInspectPath(t *testing.T) {
 	t.Parallel()
@@ -946,8 +947,8 @@ func TestIsSecretInspectPath(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.path, func(t *testing.T) {
-			if got := isSecretInspectPath(tc.path); got != tc.want {
-				t.Fatalf("isSecretInspectPath(%q) = %v, want %v", tc.path, got, tc.want)
+			if got := pathRoute(tc.path).is(route.KindSecret, ""); got != tc.want {
+				t.Fatalf("secret inspect route (%q) = %v, want %v", tc.path, got, tc.want)
 			}
 		})
 	}

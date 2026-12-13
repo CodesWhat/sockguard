@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	requestfilter "github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 type readFailAfterCloser struct {
@@ -1485,8 +1486,8 @@ func TestIsImageInspectPath(t *testing.T) {
 		{"/images//json", false},
 	}
 	for _, tt := range tests {
-		if got := isImageInspectPath(tt.path); got != tt.want {
-			t.Errorf("isImageInspectPath(%q) = %v, want %v", tt.path, got, tt.want)
+		if got := pathRoute(tt.path).is(route.KindImage, "json"); got != tt.want {
+			t.Errorf("image inspect route (%q) = %v, want %v", tt.path, got, tt.want)
 		}
 	}
 }

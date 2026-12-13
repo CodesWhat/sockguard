@@ -2,6 +2,7 @@ package responsefilter
 
 import (
 	"errors"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 	"io"
 	"net/http"
 	"strconv"
@@ -30,8 +31,8 @@ func TestHasImageNameSuffixBoundaries(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := hasImageNameSuffix(tt.normPath, "/images/", "history"); got != tt.want {
-				t.Fatalf("hasImageNameSuffix(%q) = %v, want %v", tt.normPath, got, tt.want)
+			if got := pathRoute(tt.normPath).is(route.KindImage, "history"); got != tt.want {
+				t.Fatalf("history route (%q) = %v, want %v", tt.normPath, got, tt.want)
 			}
 		})
 	}

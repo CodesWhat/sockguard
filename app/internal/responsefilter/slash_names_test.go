@@ -1,6 +1,7 @@
 package responsefilter
 
 import (
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 	"net/http"
 	"testing"
 )
@@ -82,8 +83,8 @@ func TestIsPluginInspectPathShapes(t *testing.T) {
 		"/plugins//json":            false,
 		"/containers/name/json":     false,
 	} {
-		if got := isPluginInspectPath(path); got != want {
-			t.Errorf("isPluginInspectPath(%q) = %v, want %v", path, got, want)
+		if got := pathRoute(path).is(route.KindPlugin, "json"); got != want {
+			t.Errorf("plugin inspect route (%q) = %v, want %v", path, got, want)
 		}
 	}
 }

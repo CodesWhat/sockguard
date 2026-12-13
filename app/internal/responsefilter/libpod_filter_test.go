@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 	"io"
 	"net/http"
 	"os"
@@ -490,8 +491,8 @@ func TestIsLibpodImageInspectPath(t *testing.T) {
 		{"/libpod/images//json", false},
 	}
 	for _, tt := range tests {
-		if got := isLibpodImageInspectPath(tt.path); got != tt.want {
-			t.Errorf("isLibpodImageInspectPath(%q) = %v, want %v", tt.path, got, tt.want)
+		if got := libpodInspect(tt.path, route.KindImage); got != tt.want {
+			t.Errorf("libpod image inspect route (%q) = %v, want %v", tt.path, got, tt.want)
 		}
 	}
 }
@@ -1390,8 +1391,8 @@ func TestLibpodPathPredicates(t *testing.T) {
 		{"/libpod/system/df", "system", false},
 	}
 	for _, tc := range inspectCases {
-		if got := isLibpodInspectPath(tc.normPath, tc.collection); got != tc.want {
-			t.Errorf("isLibpodInspectPath(%q, %q) = %v, want %v", tc.normPath, tc.collection, got, tc.want)
+		if got := libpodInspect(tc.normPath, libpodCollectionKinds[tc.collection]); got != tc.want {
+			t.Errorf("libpod inspect route (%q, %q) = %v, want %v", tc.normPath, tc.collection, got, tc.want)
 		}
 	}
 
@@ -1419,8 +1420,8 @@ func TestLibpodPathPredicates(t *testing.T) {
 		{http.MethodDelete, "/libpod/networks/net-a/json", true},
 	}
 	for _, tc := range networkInspectCases {
-		if got := isLibpodNetworkInspectPath(tc.method, tc.normPath); got != tc.want {
-			t.Errorf("isLibpodNetworkInspectPath(%q, %q) = %v, want %v", tc.method, tc.normPath, got, tc.want)
+		if got := networkInspect(tc.method, tc.normPath); got != tc.want {
+			t.Errorf("libpod network inspect route (%q, %q) = %v, want %v", tc.method, tc.normPath, got, tc.want)
 		}
 	}
 
