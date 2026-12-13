@@ -66,7 +66,7 @@ func classifyImageExportRoute(method, normPath string) imageExportRoute {
 	case libpodPrefix + "images/export":
 		return imageExportRouteLibpodBatch
 	}
-	if _, ok := readSubresourceIdentifier(normPath, "/images/", "get"); ok {
+	if t := readTarget(normPath); t.kind == dockerresource.KindImage && !t.libpod && t.tail == "get" {
 		return imageExportRouteDockerSingle
 	}
 	return imageExportRouteNone

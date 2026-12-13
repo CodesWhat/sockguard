@@ -36,7 +36,7 @@ func classifyVisibility(method, normPath string) visibilityOutcome {
 	switch method {
 	case http.MethodGet, http.MethodHead:
 	case http.MethodPost:
-		if !isLibpodContainerDataPost(normPath) && !isContainerAttachPost(normPath) {
+		if !postTarget(normPath).ok {
 			return visibilityOutcome{}
 		}
 	default:
@@ -172,11 +172,11 @@ func boolText(b bool) string {
 // knownDrift is every current disagreement between visibility and the route
 // table, each with why it exists.
 var knownDrift = routetest.Drift{
-	"GET /volumes/{name:.*} | kind": "moby registers /volumes/{name:.*}, so a volume named a/b is addressable; volumeInspectIdentifier takes one segment and skips the check on a slash-bearing name (design drift item 1: filter treats it as greedy, ownership takes the first segment, visibility and responsefilter take one segment and skip)",
+	"GET /volumes/{name:.*} | kind": "moby registers /volumes/{name:.*}, so a volume named a/b is addressable; the gate takes one segment and skips the check on a slash-bearing name (design drift item 1: filter treats it as greedy, ownership takes the first segment, visibility and responsefilter take one segment and skip)",
 
-	"GET /exec/{id:.*}/json | kind": "moby registers the exec inspect route as {id:.*}; execInspectIdentifier takes one segment and skips a slash-bearing id. Exec IDs are hex, so no real client sends one",
+	"GET /exec/{id:.*}/json | kind": "moby registers the exec inspect route as {id:.*}; the gate takes one segment and skips a slash-bearing id. Exec IDs are hex, so no real client sends one",
 
-	"GET /libpod/images/{name:.*}/resolve | kind": "deliberately ungated: resolve expands a short name against registries.conf and answers for names no local image has, so there is no stored image for a selector to match (see libpodImageReadIdentifier)",
+	"GET /libpod/images/{name:.*}/resolve | kind": "deliberately ungated: resolve expands a short name against registries.conf and answers for names no local image has, so there is no stored image for a selector to match (see route.OverrideUngated)",
 
 	"GET /libpod/secrets/json | list-filter": "refused as filter.LibpodSecretListPath instead of filtered: Podman's secret filter grammar rejects a label key, so injecting the selector broke the endpoint",
 }
