@@ -175,7 +175,9 @@ func (t *fixedTemplate) match(path string) (lo, hi int, ok bool) {
 	return lo, hi, true
 }
 
-// match checks prefix and suffix literals around a non-empty middle. With two
+// match checks prefix and suffix literals around a non-empty middle. A
+// captured run holds no LF, since the regexp "." the pattern stands for does not
+// match one. With two
 // parameters the first takes as much as it can, like a greedy regexp group, so
 // the separator is the last one that still leaves both parameters non-empty.
 func (t *greedyTemplate) match(path string) (lo, hi int, ok bool) {
@@ -189,6 +191,9 @@ func (t *greedyTemplate) match(path string) (lo, hi int, ok bool) {
 		if len(rest) <= len(suffix) || !strings.HasSuffix(rest, suffix) {
 			return 0, 0, false
 		}
+		if strings.IndexByte(rest[:len(rest)-len(suffix)], '\n') >= 0 {
+			return 0, 0, false
+		}
 		return len(prefix), len(path) - len(suffix), true
 	}
 	sep, tail := t.lits[1], t.lits[2]
@@ -196,6 +201,9 @@ func (t *greedyTemplate) match(path string) (lo, hi int, ok bool) {
 		return 0, 0, false
 	}
 	rest = rest[:len(rest)-len(tail)]
+	if strings.IndexByte(rest, '\n') >= 0 {
+		return 0, 0, false
+	}
 	for end := len(rest); end > 0; {
 		i := strings.LastIndex(rest[:end], sep)
 		if i < 0 {
@@ -215,6 +223,7 @@ type parsed struct {
 	lits    []string  // greedy templates
 	params  int
 	greedy  bool
+	nGreedy int // parameters written {name:.*} or {name:.+}
 	literal bool // no parameters
 }
 
@@ -252,6 +261,7 @@ func parsePattern(pattern string) (parsed, error) {
 		case !hasExpr:
 		case expr == ".*" || expr == ".+":
 			p.greedy = true
+			p.nGreedy++
 		default:
 			return p, fmt.Errorf("pattern %q: unsupported parameter expression %q", pattern, expr)
 		}
@@ -273,7 +283,7 @@ func parsePattern(pattern string) (parsed, error) {
 	}
 	if p.greedy {
 		// A one-segment parameter before a greedy one is also a mix.
-		if strings.Count(pattern, ":") != p.params {
+		if p.nGreedy != p.params {
 			return p, fmt.Errorf("pattern %q mixes one-segment and greedy parameters", pattern)
 		}
 		if p.params > 2 {

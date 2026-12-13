@@ -27,6 +27,20 @@ func loadCatalogKeys(t *testing.T) []routeKey {
 	return rows
 }
 
+// patternShape replaces each parameter with a placeholder, so two spellings of
+// one endpoint compare equal when their literal segments and parameter
+// positions agree and differ only in parameter names or in whether the table
+// spells the parameter greedy.
+func patternShape(pattern string) string {
+	segs := strings.Split(pattern, "/")
+	for i, s := range segs {
+		if strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}") {
+			segs[i] = "{}"
+		}
+	}
+	return strings.Join(segs, "/")
+}
+
 // TestTableMatchesCatalog is the guard that a catalog refresh cannot add a
 // route without a table row: the table's (method, pattern) set must equal the
 // catalog's set once the alias list is applied.
@@ -57,6 +71,9 @@ func TestTableMatchesCatalog(t *testing.T) {
 		}
 		if _, ok := tableSet[to]; !ok {
 			t.Errorf("alias %s -> %s: the table has no row %s", from, to, to)
+		}
+		if patternShape(a.Catalog) != patternShape(a.Table) {
+			t.Errorf("alias %s -> %s: the endpoint shapes differ (%s vs %s)", from, to, patternShape(a.Catalog), patternShape(a.Table))
 		}
 		if _, ok := tableSet[from]; ok {
 			t.Errorf("alias %s -> %s: the table already has a row with the catalog spelling", from, to)
@@ -440,7 +457,7 @@ func TestNameOutOfRange(t *testing.T) {
 // shapes that make two templates match one path), and near misses.
 func TestLookupAgainstOracle(t *testing.T) {
 	o := newOracle(table)
-	names := []string{"sockguard-test", "a/b", "json", "create", "x/json", "scp/x", "registry/y", "a/registry/b", "x/push", "libpod"}
+	names := []string{"sockguard-test", "a\nb", "x\n/json", "a/b", "json", "create", "x/json", "scp/x", "registry/y", "a/registry/b", "x/push", "libpod"}
 
 	type probe struct{ method, path string }
 	corpus := make(map[probe]struct{})
@@ -548,6 +565,7 @@ func TestCompileRejects(t *testing.T) {
 		{"other expression", []Entry{{Method: "GET", Pattern: "/x/{name:[a-z]+}"}}},
 		{"mixed parameters", []Entry{{Method: "GET", Pattern: "/x/{a}/y/{b:.*}"}}},
 		{"mixed parameters reversed", []Entry{{Method: "GET", Pattern: "/x/{a:.*}/y/{b}"}}},
+		{"colon in text hides a mixed pair", []Entry{{Method: "GET", Pattern: "/x/{a}/api:port/{b:.*}"}}},
 		{"three greedy", []Entry{{Method: "GET", Pattern: "/x/{a:.*}/y/{b:.*}/z/{c:.*}"}}},
 		{"empty segment", []Entry{{Method: "GET", Pattern: "/x//{a}"}}},
 		{"no family", []Entry{{Method: "GET", Pattern: "/{a}/x"}}},
@@ -561,6 +579,9 @@ func TestCompileRejects(t *testing.T) {
 	}
 	if _, err := compile([]Entry{{Method: "GET", Pattern: "/a/{x}/b"}, {Method: "POST", Pattern: "/a/{x:.*}"}, {Method: "GET", Pattern: "/c"}}); err != nil {
 		t.Errorf("compile refused a valid table: %v", err)
+	}
+	if _, err := compile([]Entry{{Method: "GET", Pattern: "/x/{a:.*}/api:port/{b:.*}"}}); err != nil {
+		t.Errorf("compile refused two greedy parameters around a colon in the text: %v", err)
 	}
 }
 
