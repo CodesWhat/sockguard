@@ -304,6 +304,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [17,"Shipped in v3.2.0","shipped-in-v320"],
   [17,"Shipped in v3.3.0","shipped-in-v330"],
   [17,"Shipped in v3.3.1","shipped-in-v331"],
+  [17,"Shipped in v3.3.2","shipped-in-v332"],
   [17,"Twelve-month direction","twelve-month-direction"],
   [17,"Shipped in v1.7","shipped-in-v17"],
   [17,"Compatibility boundary","compatibility-boundary"],
