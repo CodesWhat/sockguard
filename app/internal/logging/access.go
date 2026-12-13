@@ -444,7 +444,7 @@ func setDecisionWithCode(w http.ResponseWriter, r *http.Request, decision, reaso
 	meta.ReasonCode = reasonCode
 	meta.Reason = reason
 	if meta.NormPath == "" && normalize != nil && r != nil {
-		meta.NormPath = normalize(r.URL.Path)
+		meta.SetNormPath(r.Method, normalize(r.URL.Path))
 	}
 }
 

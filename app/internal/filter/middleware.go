@@ -1004,7 +1004,7 @@ func denyWithReasonCode(w http.ResponseWriter, r *http.Request, logger *slog.Log
 		meta.ReasonCode = reasonCode
 		meta.Reason = reason
 		if meta.NormPath == "" {
-			meta.NormPath = NormalizePath(r.URL.Path)
+			meta.SetNormPath(r.Method, NormalizePath(r.URL.Path))
 		}
 	}
 	if err := httpjson.Write(w, http.StatusForbidden, denyResponse(r, reasonCode, reason, verbosity)); err != nil {

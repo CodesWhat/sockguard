@@ -502,7 +502,7 @@ func pinContainerUpdateTarget(r *http.Request, normPath, identifier, id string) 
 	r.URL.Path = pinned
 	r.URL.RawPath = ""
 	if meta := logging.Meta(r.Context()); meta != nil {
-		meta.NormPath = NormalizePath(pinned)
+		meta.SetNormPath(r.Method, NormalizePath(pinned))
 	}
 	return true
 }
