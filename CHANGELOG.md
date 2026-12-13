@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Built with Go 1.27.5 and golang.org/x/net v0.64.0, which fix GO-2026-7052 and GO-2026-7051 (CPU use in ReverseProxy trailer handling and IDNA processing). The container builder image, both module toolchain directives and the benchmarks module move together.
+
 ## [3.3.1] - 2026-12-08
 
 ### Security
