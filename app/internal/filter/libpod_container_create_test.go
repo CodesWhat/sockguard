@@ -1420,6 +1420,15 @@ func FuzzLibpodContainerCreate(f *testing.F) {
 		}
 		f.Add(data)
 	}
+	// A network entry that isn't an object, with a duplicate key on either side.
+	f.Add([]byte(`{"Networks":{"sandbox":[],"sandbox":{}}}`))
+	f.Add([]byte(`{"Networks":{"sandbox":{},"sandbox":[]}}`))
+	f.Add([]byte(`{"Networks":{"sandbox":5,"sandbox":{}}}`))
+	f.Add([]byte(`{"Networks":{"sandbox":{},"sandbox":5}}`))
+	f.Add([]byte(`{"Networks":{"sandbox":"x","sandbox":{}}}`))
+	f.Add([]byte(`{"Networks":{"sandbox":{},"sandbox":"x"}}`))
+	f.Add([]byte(`{"Networks":{"sandbox":true,"sandbox":{}}}`))
+	f.Add([]byte(`{"Networks":{"sandbox":{},"sandbox":true}}`))
 	f.Add([]byte(`{"image":`))
 	f.Add([]byte(`{"image":"a","Image":"b"}`))
 	f.Add(bytes.Repeat([]byte("a"), maxContainerCreateBodyBytes+1))

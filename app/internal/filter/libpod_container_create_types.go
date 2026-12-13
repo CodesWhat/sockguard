@@ -61,6 +61,14 @@ type libpodContainerCreateRequest struct {
 	Name         string            `json:"name"`
 	Image        string            `json:"image"`
 	ImageVolumes []json.RawMessage `json:"image_volumes"`
+	// Secrets and DependencyContainers name other resources. No rule reads
+	// them, and the intent carries them for the reference parity test, so they
+	// stay raw and a body that spells one oddly still decodes. cni_networks
+	// isn't here: naming it makes it a known root field, which changes what
+	// unknown_fields reports, and the pinned SpecGenerator snapshot doesn't
+	// have it.
+	Secrets              json.RawMessage `json:"secrets"`
+	DependencyContainers json.RawMessage `json:"dependencyContainers"`
 	// ImageVolumeMode is how the image's declared VOLUMEs are mounted:
 	// "bind" (default), "tmpfs" or "ignore". "tmpfs" mounts them executable.
 	ImageVolumeMode string            `json:"image_volume_mode"`
@@ -72,6 +80,12 @@ type libpodContainerCreateRequest struct {
 	// the same wire shape as a libpod network connect body, so the connect
 	// request type is reused and both routes share one gate.
 	Networks map[string]*libpodNetworkConnectRequest `json:"Networks"`
+
+	// PortMappings, PublishImagePorts and NetworkOptions stay raw: only the
+	// network exposure gates read them, from the lowered intent.
+	PortMappings      json.RawMessage `json:"portmappings"`
+	PublishImagePorts json.RawMessage `json:"publish_image_ports"`
+	NetworkOptions    json.RawMessage `json:"network_options"`
 
 	NetNS     libpodNamespace  `json:"netns"`
 	PidNS     libpodNamespace  `json:"pidns"`
@@ -127,13 +141,13 @@ type libpodContainerCreateRequest struct {
 	NoNewPrivileges bool `json:"no_new_privileges"`
 
 	// SeccompProfile is the inline seccomp profile (Podman 6.2+), a JSON
-	// document read ahead of seccomp_profile_path. See denySeccompReason.
+	// document read ahead of seccomp_profile_path. See evalLibpodSeccomp.
 	SeccompProfile     string   `json:"seccomp_profile"`
 	SeccompProfilePath string   `json:"seccomp_profile_path"`
 	ApparmorProfile    string   `json:"apparmor_profile"`
 	SelinuxOpts        []string `json:"selinux_opts"`
 	// LabelNested is SELinux nested labeling (label=nested), held by
-	// deny_selinux_label_override. See denySelinuxReason.
+	// deny_selinux_label_override. See evalLibpodSELinux.
 	LabelNested bool `json:"label_nested"`
 
 	ResourceLimits libpodResourceLimits `json:"resource_limits"`
@@ -149,7 +163,7 @@ type libpodContainerCreateRequest struct {
 	// DeviceRequests a GPU passthrough rides on) and unmask (the
 	// MaskedPaths/ReadonlyPaths half of systempaths=unconfined). Names and
 	// shapes are pinned to Podman v5.8.1 and v6.1.4 pkg/specgen/specgen.go;
-	// gpus exists from v6 only. See denyDockerParityReason.
+	// gpus exists from v6 only. See evalGPUs.
 	VolumesFrom      []string                 `json:"volumes_from"`
 	CgroupParent     string                   `json:"cgroup_parent"`
 	Groups           []string                 `json:"groups"`
@@ -161,18 +175,18 @@ type libpodContainerCreateRequest struct {
 
 	// Unified is SpecGenerator's "unified" map: raw cgroup v2 controller
 	// knobs Podman writes into the container's cgroup. See
-	// denyUnifiedCgroupReason in libpod_container_create_residual.go.
+	// evalUnified in create_policy_scalars.go.
 	Unified map[string]string `json:"unified"`
 
 	// StorageOpts and Annotations are the container's storage options and
 	// the key-value options handed to the OCI runtime. See
-	// denyStorageOptsReason and denyRuntimeAnnotationsReason.
+	// evalStorageOpts and evalAnnotations.
 	StorageOpts map[string]string `json:"storage_opts"`
 	Annotations map[string]string `json:"annotations"`
 
 	// Pod is the pod this container joins. It shares the pod's infra
 	// namespaces, so it follows restrictNamespaceSharing. See
-	// denyPodJoinReason.
+	// dimPodJoin.
 	Pod string `json:"pod"`
 
 	// OOMScoreAdj is SpecGenerator's "oom_score_adj". See

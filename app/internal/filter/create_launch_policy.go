@@ -1,9 +1,6 @@
 package filter
 
-import (
-	"encoding/json"
-	"strings"
-)
+import "strings"
 
 type createLaunchPolicy struct {
 	commands    execPolicy
@@ -78,33 +75,4 @@ func (p createLaunchPolicy) healthcheckDenyReason(test []string, subject, field 
 
 func (p createLaunchPolicy) envRestricted() bool {
 	return len(p.commands.allowedEnvVars) > 0 || len(p.commands.deniedEnvVars) > 0 || len(p.commands.allowedEnvValues) > 0
-}
-
-func (p createLaunchPolicy) denyLibpodReason(req libpodContainerCreateRequest) string {
-	var secrets map[string]string
-	secretErr := error(nil)
-	if p.envRestricted() && len(req.EnvSecrets) > 0 {
-		secretErr = json.Unmarshal(req.EnvSecrets, &secrets)
-	}
-	if p.envRestricted() && (req.EnvHost || (req.HTTPProxy != nil && *req.HTTPProxy) || secretErr != nil || len(secrets) > 0 || len(req.EnvMerge) > 0) {
-		return "libpod container create denied: environment policy forbids env_host, httpproxy, secret_env and envmerge"
-	}
-	env := make([]string, 0, len(req.Env))
-	for name, value := range req.Env {
-		env = append(env, name+"="+value)
-	}
-	if reason := p.denyReason(req.Command, req.Entrypoint, env, "libpod container create"); reason != "" {
-		return reason
-	}
-	if req.HealthConfig != nil {
-		if reason := p.healthcheckDenyReason(req.HealthConfig.Test, "libpod container create", "healthconfig"); reason != "" {
-			return reason
-		}
-	}
-	if req.StartupHealthConfig != nil {
-		if reason := p.healthcheckDenyReason(req.StartupHealthConfig.Test, "libpod container create", "startupHealthConfig"); reason != "" {
-			return reason
-		}
-	}
-	return ""
 }

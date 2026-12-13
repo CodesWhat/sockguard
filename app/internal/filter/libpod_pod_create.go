@@ -98,7 +98,15 @@ type libpodPodCreateRequest struct {
 	SharedNamespaces   []string        `json:"shared_namespaces"`
 	InfraImage         string          `json:"infra_image"`
 	InfraConmonPidFile string          `json:"infra_conmon_pid_file"`
-	HostsFile          string          `json:"hostsFile"`
+	// Pod, PortMappings, PublishImagePorts, Networks and NetworkOptions are
+	// read only by the network exposure gates, from the lowered intent, so they
+	// stay raw and a body that spells one oddly still decodes here.
+	Pod               json.RawMessage `json:"pod"`
+	PortMappings      json.RawMessage `json:"portmappings"`
+	PublishImagePorts json.RawMessage `json:"publish_image_ports"`
+	Networks          json.RawMessage `json:"networks"`
+	NetworkOptions    json.RawMessage `json:"network_options"`
+	HostsFile         string          `json:"hostsFile"`
 	// NoInfra is PodBasicConfig.NoInfra. A pod without an infra container
 	// has no container to confine, see denySecurityOptReason.
 	NoInfra bool `json:"no_infra"`
