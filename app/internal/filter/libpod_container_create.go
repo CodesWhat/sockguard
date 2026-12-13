@@ -17,7 +17,7 @@ import (
 // inspector: Podman's native SpecGenerator-shaped create endpoint, distinct
 // from the Docker-compat POST /containers/create this package already gates
 // (container_create.go). Routing between the two is structural — the
-// isLibpodContainerCreatePath / matchesContainerCreateInspection predicates
+// isLibpodContainerCreatePath / HookContainerCreate predicates
 // are mutually exclusive by construction (see libpod_normalize.go and
 // TestInspectorRoutingIsPathExclusive) — so a Docker-shaped body can never
 // reach this inspector's gates and vice versa. See design doc #148 "Agreed

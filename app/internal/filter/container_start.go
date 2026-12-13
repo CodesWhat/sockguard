@@ -50,10 +50,6 @@ func isContainerStartPath(normalizedPath string) bool {
 	return ok && name != ""
 }
 
-func matchesContainerStartInspection(normalizedPath string) bool {
-	return isContainerStartPath(normalizedPath)
-}
-
 const containerStartBodyDeniedReason = "container start denied: a request body longer than 7 bytes or of unknown length is not allowed (Docker applies a HostConfig sent with start on older API versions)"
 
 const containerStartCheckpointDeniedReason = "container start denied: restoring from a checkpoint (checkpoint, checkpoint-dir) is not allowed"

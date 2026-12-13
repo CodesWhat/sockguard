@@ -198,7 +198,7 @@ func TestLibpodNetworkUpdateVersionedPrefixBehavesIdentically(t *testing.T) {
 
 // TestLibpodNetworkUpdateIsWiredIntoTheMiddleware drives the real filter
 // chain, so it fails if compileRuntimePolicy's table or
-// matchesLibpodNetworkInspection stops routing the update path at the
+// HookLibpodNetwork stops routing the update path at the
 // inspector — the half a method-level test cannot see.
 func TestLibpodNetworkUpdateIsWiredIntoTheMiddleware(t *testing.T) {
 	allowAll, err := CompileRule(Rule{Methods: []string{"*"}, Pattern: "/**", Action: ActionAllow, Index: 0})

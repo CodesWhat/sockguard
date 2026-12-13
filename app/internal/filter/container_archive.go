@@ -12,6 +12,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/queryparam"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 const maxContainerArchiveBodyBytes = 512 << 20 // 512 MiB
@@ -50,7 +51,7 @@ func newContainerArchivePolicy(opts ContainerArchiveOptions) containerArchivePol
 }
 
 func (p containerArchivePolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
-	if !matchesContainerArchiveInspection(normalizedPath) || r.Body == nil {
+	if hookOf(http.MethodPut, normalizedPath) != route.HookContainerArchive || r.Body == nil {
 		return "", nil
 	}
 	if p.io.CreateTempFile == nil {

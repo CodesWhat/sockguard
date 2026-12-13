@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 const maxContainerUpdateBodyBytes = 1 << 20 // 1 MiB
@@ -62,7 +64,7 @@ func newContainerUpdatePolicy(opts ContainerUpdateOptions) containerUpdatePolicy
 }
 
 func (p containerUpdatePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
-	if !matchesContainerUpdateInspection(normalizedPath) || r.Body == nil {
+	if hookOf(http.MethodPost, normalizedPath) != route.HookContainerUpdate || r.Body == nil {
 		return "", nil
 	}
 

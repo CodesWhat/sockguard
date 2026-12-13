@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 const maxImageLoadBodyBytes = 512 << 20   // 512 MiB
@@ -123,7 +124,7 @@ func newImageLoadPolicy(opts ImageLoadOptions) imageLoadPolicy {
 }
 
 func (p imageLoadPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
-	if !matchesImageLoadInspection(normalizedPath) {
+	if hookOf(http.MethodPost, normalizedPath) != route.HookImageLoad {
 		return "", nil
 	}
 	// POST /libpod/local/images/load carries no archive: it names one by

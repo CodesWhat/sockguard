@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 func enforceLabelMutation() MutationOptions {
@@ -104,9 +105,8 @@ func TestRunRequiredMutationsOutcomes(t *testing.T) {
 		ID: "label", Mode: "warn", Surfaces: []string{mutationSurfaceContainerCreate},
 		InjectLabels: &InjectLabelsMutationOptions{Labels: map[string]string{"a": "b"}},
 	}}}))
-	always := func(string) bool { return true }
 	entry := func(fn inspectorFunc) requestInspectPolicy {
-		return requestInspectPolicy{method: http.MethodPost, matches: always, inspect: fn, errorLogMessage: "x", denyReasonOnError: "unable to apply mutations"}
+		return requestInspectPolicy{method: http.MethodPost, hook: route.HookContainerCreate, inspect: fn, errorLogMessage: "x", denyReasonOnError: "unable to apply mutations"}
 	}
 	fails := func(err error) inspectorFunc {
 		return func(*slog.Logger, *http.Request, string) (string, error) { return "", err }
