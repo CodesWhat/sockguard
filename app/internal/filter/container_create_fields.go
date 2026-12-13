@@ -17,7 +17,7 @@ package filter
 // the struct names it, or write the reason it is safe in the inert list.
 // HostConfig.OomScoreAdj, HostConfig.StorageOpt and HostConfig.VolumeDriver are
 // gated this way, by deny_negative_oom_score_adj, allow_storage_opts and
-// allowed_volume_drivers (container_create_field_gates.go).
+// allowed_volume_drivers (evalVolumeDrivers in create_policy_scalars.go).
 //
 // TestCreateFields* enforces that, so a field Docker adds shows up as a red
 // test instead of an uninspected key. Keys are "root.<Name>" for the body root
@@ -73,8 +73,6 @@ var containerCreateInertFields = map[string]string{
 	"HostConfig.Isolation":            "Windows isolation mode; the Linux daemon refuses any value but the default",
 	"HostConfig.MemorySwappiness":     "swap preference inside the container's own memory cgroup",
 	"HostConfig.OomKillDisable":       "stops the OOM killer inside the container's own memory cgroup; the Memory limit that require_memory_limit demands still caps it",
-	"HostConfig.PortBindings":         "gated by the opt-in network exposure gates (deny_published_ports, allowed_port_host_ips), which read it from the raw body; with no gate set, publishing is allowed by design",
-	"HostConfig.PublishAllPorts":      "gated by the same opt-in network exposure gates as PortBindings, which count it as a binding on the default address",
 	"HostConfig.RestartPolicy":        "restarts the container after it exits; the container's own lifecycle",
 	"HostConfig.ShmSize":              "size of the container's /dev/shm tmpfs, charged to the container's own memory cgroup",
 	"HostConfig.Ulimits":              "per-process rlimits for the container's processes; the Podman-native create leaves rlimits ungated on the same reasoning (libpod_container_create_residual.go)",

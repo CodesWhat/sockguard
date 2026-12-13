@@ -1,17 +1,15 @@
 package filter
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/codeswhat/sockguard/v3/app/internal/imagefetch"
 	"github.com/codeswhat/sockguard/v3/app/internal/imagetrust"
 )
 
@@ -208,7 +206,7 @@ type LibpodContainerCreateOptions struct {
 
 	// AllowUnifiedCgroupSettings permits a non-empty "unified" map, raw
 	// cgroup v2 knobs written straight into the container's cgroup. Default
-	// false. See denyUnifiedCgroupReason.
+	// false. See evalUnified.
 	AllowUnifiedCgroupSettings bool
 
 	// WarnUnknownFields logs one line per create naming the body keys outside
@@ -224,18 +222,18 @@ type LibpodContainerCreateOptions struct {
 
 	// AllowEnvHost permits "env_host": true, which copies the Podman
 	// daemon's own environment into the container. Default false. See
-	// denyEnvHostReason.
+	// evalEnvHost.
 	AllowEnvHost bool
 
 	// AllowStorageOpts permits a non-empty "storage_opts" map. Default false.
-	// See denyStorageOptsReason.
+	// See evalStorageOpts.
 	AllowStorageOpts bool
 	// DenyNegativeOomScoreAdj denies a negative "oom_score_adj", the native
 	// spelling of container_create's HostConfig.OomScoreAdj gate. Default false.
 	DenyNegativeOomScoreAdj bool
 
 	// AllowRuntimeAnnotations permits "annotations" keys under run.oci.
-	// Default false. See denyRuntimeAnnotationsReason.
+	// Default false. See evalAnnotations.
 	AllowRuntimeAnnotations bool
 }
 
@@ -407,544 +405,141 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 	return p
 }
 
+// The dimension groups the libpod inspector runs, in order. The endpoints are
+// lowered between them, so a body an earlier check denies never pays for a
+// large networks map.
+var (
+	libpodHeadStages = [][]createDim{
+		launchImageDims, libpodImageSourceDims, libpodHostAccessDims, libpodImageVolumeModeDims,
+		libpodMountDims, libpodLogDriverDims, libpodDeviceDims, libpodScalarDims,
+		libpodDeviceRuleDims,
+	}
+	libpodTailStages = [][]createDim{
+		libpodEndpointDims, libpodConfinementDims, libpodResourceDims,
+		sysctlsDims, libpodSystemdDims, libpodUnifiedDims, libpodPodJoinDims, libpodResidualDims,
+	}
+)
+
 func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
 	if r == nil || r.Method != http.MethodPost || !isLibpodContainerCreatePath(normalizedPath) {
 		return "", nil
 	}
+	policy := fromLibpodPolicy(&p)
 	if r.Body == nil {
-		if reason := p.launch.denyReason(nil, nil, nil, "libpod container create"); reason != "" {
-			return reason, nil
-		}
-		return p.allowedImages.denyReason("", "libpod container create"), nil
+		return evaluateEmptyCreate(&policy), nil
 	}
 	if p.imageTrustInitErr != nil {
 		return fmt.Sprintf("libpod container create denied: image trust policy initialization error: %s", p.imageTrustInitErr.Error()), nil
 	}
-	body, err := readBoundedBody(r, maxContainerCreateBodyBytes)
+	body, err := readCreateBody(r, "libpod container create")
 	if err != nil {
-		if isBodyTooLargeError(err) {
-			return "", newRequestRejectionError(http.StatusRequestEntityTooLarge, fmt.Sprintf("libpod container create denied: request body exceeds %d byte limit", maxContainerCreateBodyBytes))
-		}
-		return "", fmt.Errorf("read body: %w", err)
+		return "", err
 	}
-
 	if len(body) == 0 {
-		if reason := p.launch.denyReason(nil, nil, nil, "libpod container create"); reason != "" {
-			return reason, nil
-		}
-		return p.allowedImages.denyReason("", "libpod container create"), nil
+		return evaluateEmptyCreate(&policy), nil
 	}
-
 	var createReq libpodContainerCreateRequest
-	if err := json.Unmarshal(body, &createReq); err != nil {
-		if reason := libpodNamespaceKeyReason("libpod container create", err); reason != "" {
-			return reason, nil
-		}
-		logRequestError(logger, r, slog.LevelDebug, "libpod container create request body is not valid JSON; denying", err)
-		return "libpod container create denied: malformed JSON request body", nil
+	if reason := decodeLibpodCreate(logger, r, body, &createReq); reason != "" {
+		return reason, nil
 	}
-
-	// Reported ahead of the gates: a body that also trips one is still
-	// evidence of a field no gate reads. Only deny decides anything.
-	p.reportUnknownFields(logger, r, body)
-	if err := p.denyUnknownFields(body); err != nil {
+	if err := p.screenUnknownFields(logger, r, body); err != nil {
 		return "", err
 	}
 
-	if reason := p.launch.denyLibpodReason(createReq); reason != "" {
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	lowerLibpodWorkload(&createReq, it)
+	lowerLibpodHostAccess(&createReq, it)
+	lowerLibpodConfinement(&createReq, it)
+	lowerLibpodDeviceAccess(&createReq, it)
+	lowerLibpodMountAccess(&createReq, it)
+	lowerLibpodScalars(&createReq, it)
+	lowerLibpodNetworkMode(&createReq, it)
+	// Libpod's mount rules read no daemon state, so only a verdict comes back.
+	if reason, _ := evaluateStages(r.Context(), it, &policy, libpodHeadStages); reason != "" {
 		return reason, nil
 	}
-
-	if reason := p.allowedImages.denyReason(createReq.Image, "libpod container create"); reason != "" {
+	lowerLibpodEndpoints(&createReq, it)
+	if reason, _ := evaluateStages(r.Context(), it, &policy, libpodTailStages); reason != "" {
 		return reason, nil
 	}
-
-	if len(p.allowedImages) > 0 && (createReq.Rootfs != "" || len(createReq.ImageVolumes) > 0) {
-		return "libpod container create denied: rootfs and image volumes are not supported with allowed_images", nil
-	}
-	if len(p.allowedImages) > 0 {
-		for _, mount := range createReq.Mounts {
-			if strings.EqualFold(mount.Type, "image") {
-				return "libpod container create denied: image mounts are not supported with allowed_images", nil
-			}
-		}
-	}
-
-	if denyReason := p.denyImageSourceTrustReason(createReq); denyReason != "" {
-		return denyReason, nil
-	}
-
-	if !p.allowPrivileged && createReq.Privileged {
-		return "libpod container create denied: privileged containers are not allowed", nil
-	}
-	if denyReason := p.denyHostNamespaceReason(createReq); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyNamespaceSharingReason(createReq); denyReason != "" {
-		return denyReason, nil
-	}
-	if !p.allowTmpfsPrivilegedOptions && strings.EqualFold(strings.TrimSpace(createReq.ImageVolumeMode), "tmpfs") {
-		return "libpod container create denied: image_volume_mode \"tmpfs\" mounts the image's volumes as executable tmpfs; use \"bind\" or \"ignore\", or set request_body.libpod_container_create.allow_tmpfs_privileged_options", nil
-	}
-	if denyReason := p.denyBindMountReason(createReq.Mounts); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyHostPathReason(createReq); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyBindPropagationReason(r.Context(), createReq); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.logDrivers.denyMapReason("libpod container create", createReq.LogConfiguration.Driver, createReq.LogConfiguration.Options); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyDeviceReason(createReq.Devices); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyDeviceReason(createReq.HostDeviceList); denyReason != "" {
-		return strings.Replace(denyReason, "device ", "host_device_list entry ", 1), nil
-	}
-	if len(createReq.DevicesFrom) > 0 {
-		return "libpod container create denied: devices_from is not allowed", nil
-	}
-	if denyReason := p.denyDockerParityReason(createReq); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyNetworksEndpointReason(createReq.Networks); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := capabilityAddDenyReason(createReq.CapAdd, p.allowAllCapabilities, p.allowedCapabilities, "libpod container create"); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denySeccompInlineReason(createReq.SeccompProfile); denyReason != "" {
-		return denyReason, nil
-	}
-	// An inline profile that got past the gate above replaces the default an
-	// empty path would otherwise be read as, so the path gate has nothing to
-	// say about it.
-	inlineOnly := createReq.SeccompProfile != "" && strings.TrimSpace(createReq.SeccompProfilePath) == ""
-	if !inlineOnly {
-		if denyReason := p.denySeccompReason(createReq.SeccompProfilePath); denyReason != "" {
-			return denyReason, nil
-		}
-	}
-	if denyReason := p.denyAppArmorReason(createReq.ApparmorProfile); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denySelinuxReason(createReq.SelinuxOpts, createReq.LabelNested); denyReason != "" {
-		return denyReason, nil
-	}
-	if p.requireNoNewPrivileges && !createReq.NoNewPrivileges {
-		return "libpod container create denied: no-new-privileges is required (set no_new_privileges to true)", nil
-	}
-	if p.requireNonRootUser && !isNonRootUser(createReq.User) {
-		return "libpod container create denied: non-root user is required (set User to a non-zero UID or non-root username)", nil
-	}
-	if p.requireNonRootUser && p.requireNumericUser && !IsNumericUserSpec(createReq.User) {
-		return "libpod container create denied: User must be a numeric uid[:gid] when require_numeric_user is set", nil
-	}
-	if p.requireReadonlyRootfs && !createReq.ReadOnlyFilesystem {
-		return "libpod container create denied: read-only root filesystem is required (set read_only_filesystem to true)", nil
-	}
-	if p.requireDropAllCapabilities && !capDropContainsAll(createReq.CapDrop) {
-		return "libpod container create denied: cap_drop must include \"ALL\"", nil
-	}
-	if denyReason := p.denyResourceLimitReason(overlayLibpodCreateUnified(createReq.ResourceLimits, createReq.Unified)); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyRequiredLabelsReason(createReq.Labels); denyReason != "" {
-		return denyReason, nil
-	}
-	if !p.allowSysctls && len(createReq.Sysctl) > 0 {
-		return "libpod container create denied: setting sysctls is not allowed", nil
-	}
-	if denyReason := p.denySystemdModeReason(createReq.Systemd); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyIDMappingsReason(createReq.IDMapping); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyResidualFieldsReason(createReq); denyReason != "" {
-		return denyReason, nil
-	}
-
-	if p.imageTrustVerifier != nil {
-		imageRef := strings.TrimSpace(createReq.Image)
-		fields := imageTrustFields{
-			verifier: p.imageTrustVerifier,
-			fetcher:  p.imageFetcher,
-			cfg:      p.imageTrustCfg,
-			timeout:  p.imageTrustTimeout,
-			registry: p.imageTrustRegistry,
-		}
-		denyReason, verifiedDigest := verifyImageTrust(r.Context(), logger, fields, imageRef, "libpod container create")
-		if denyReason != "" {
-			return denyReason, nil
-		}
-		if verifiedDigest != "" {
-			pinned, perr := imagefetch.PinnedReference(imageRef, verifiedDigest)
-			if perr != nil {
-				return "", fmt.Errorf("pin verified image digest: %w", perr)
-			}
-			if pinned != imageRef {
-				rewritten, rerr := rewriteLibpodJSONImageField(body, pinned)
-				if rerr != nil {
-					return "", fmt.Errorf("pin verified image digest: %w", rerr)
-				}
-				r.Body = io.NopCloser(bytes.NewReader(rewritten))
-				r.ContentLength = int64(len(rewritten))
-			}
-		}
-	}
-
-	return "", nil
+	return pinVerifiedImage(logger, r, p.imageTrust(), "libpod container create", createReq.Image, body, rewriteLibpodJSONImageField)
 }
 
-// denyDockerParityReason holds the libpod spellings of the fields
-// container_create denies or gates to the same posture and, where Docker takes
-// an opt-in, the same opt-in. The reasons are Docker's with the libpod prefix.
-func (p libpodContainerCreatePolicy) denyDockerParityReason(req libpodContainerCreateRequest) string {
-	if len(req.VolumesFrom) > 0 {
-		return "libpod container create denied: VolumesFrom is not allowed"
+// decodeLibpodCreate decodes the body into dst and returns the deny reason for
+// one that doesn't parse, since letting it through would skip every gate.
+func decodeLibpodCreate(logger *slog.Logger, r *http.Request, body []byte, dst *libpodContainerCreateRequest) string {
+	err := json.Unmarshal(body, dst)
+	if err == nil {
+		return ""
 	}
-	if strings.TrimSpace(req.CgroupParent) != "" {
-		return "libpod container create denied: custom cgroup parent is not allowed"
+	if reason := libpodNamespaceKeyReason("libpod container create", err); reason != "" {
+		return reason
 	}
-	if len(req.Groups) > 0 {
-		if len(p.allowedGroupAdd) == 0 {
-			return "libpod container create denied: supplemental group IDs are not allowed"
-		}
-		if reason := denyListEntries("libpod container create", "groups entry", req.Groups, groupAddVerdict(p.allowedGroupAdd)); reason != "" {
-			return reason
-		}
-	}
-	if len(req.HostAdd) > 0 {
-		if len(p.allowedExtraHosts) == 0 {
-			return "libpod container create denied: ExtraHosts is not allowed"
-		}
-		if reason := denyListEntries("libpod container create", "hostadd entry", req.HostAdd, extraHostVerdict(p.allowedExtraHosts)); reason != "" {
-			return reason
-		}
-	}
-	if runtime := strings.TrimSpace(req.OCIRuntime); runtime != "" && !slices.Contains(p.allowedRuntimes, runtime) {
-		return fmt.Sprintf("libpod container create denied: runtime %q is not allowlisted", runtime)
-	}
-	if len(req.DeviceCgroupRule) > 0 {
-		rules := make([]string, 0, len(req.DeviceCgroupRule))
-		for _, rule := range req.DeviceCgroupRule {
-			rules = append(rules, rule.docker())
-		}
-		shared := containerCreatePolicy{
-			allowDeviceCgroupRules:   p.allowDeviceCgroupRules,
-			allowedDeviceCgroupRules: p.allowedDeviceCgroupRules,
-		}
-		if reason := shared.denyCgroupRulesReason(rules); reason != "" {
-			return "libpod " + reason
-		}
-	}
-	if len(req.ResourceLimits.Devices) > 0 {
-		rules := make([]string, 0, len(req.ResourceLimits.Devices))
-		for _, rule := range req.ResourceLimits.Devices {
-			if rule.Allow {
-				rules = append(rules, rule.docker())
-			}
-		}
-		shared := containerCreatePolicy{
-			allowDeviceCgroupRules:   p.allowDeviceCgroupRules,
-			allowedDeviceCgroupRules: p.allowedDeviceCgroupRules,
-		}
-		if len(rules) > 0 {
-			if reason := shared.denyCgroupRulesReason(rules); reason != "" {
-				return "libpod resource_limits.devices: " + reason
-			}
-		}
-	}
-	if len(req.GPUs) > 0 && !p.allowDeviceRequests {
-		if len(p.allowedGPUs) == 0 {
-			return "libpod container create denied: device requests are not allowed"
-		}
-		for _, gpu := range req.GPUs {
-			if !slices.Contains(p.allowedGPUs, gpu) {
-				return fmt.Sprintf("libpod container create denied: gpus entry %q is not allowlisted", gpu)
-			}
-		}
-	}
-	if p.denyUnconfinedSystemPaths && len(req.Unmask) > 0 {
-		return "libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed"
-	}
-	return ""
+	logRequestError(logger, r, slog.LevelDebug, "libpod container create request body is not valid JSON; denying", err)
+	return "libpod container create denied: malformed JSON request body"
 }
 
-// denyHostNamespaceReason holds netns, pidns, ipcns, userns, utsns and
-// cgroupns to their host gates. While a gate is off its namespace can't be
-// the host's, can't be joined by path, and can't use a mode this package
-// doesn't know (see libpod_namespace.go).
-func (p libpodContainerCreatePolicy) denyHostNamespaceReason(req libpodContainerCreateRequest) string {
-	gates := [...]struct {
-		allowed bool
-		kind    libpodNamespaceKind
-		ns      libpodNamespace
-	}{
-		{p.allowHostNetwork, libpodNetNS, req.NetNS},
-		{p.allowHostPID, libpodPidNS, req.PidNS},
-		{p.allowHostIPC, libpodIpcNS, req.IpcNS},
-		{p.allowHostUserNS, libpodUserNS, req.UserNS},
-		{p.allowHostUTS, libpodUtsNS, req.UtsNS},
-		{p.allowHostCgroupNS, libpodCgroupNS, req.CgroupNS},
-	}
-	for _, g := range gates {
-		if g.allowed {
-			continue
-		}
-		if denyReason := g.ns.hostGateDenyReason("libpod container create", g.kind); denyReason != "" {
-			return denyReason
-		}
-	}
-	return ""
+// screenUnknownFields reports the body's unknown fields, then refuses them
+// when deny_unknown_fields is on. The report comes first: a body that also
+// trips a gate is still evidence of a field no gate reads.
+func (p libpodContainerCreatePolicy) screenUnknownFields(logger *slog.Logger, r *http.Request, body []byte) error {
+	p.reportUnknownFields(logger, r, body)
+	return p.denyUnknownFields(body)
 }
 
-// denyNamespaceSharingReason enforces restrictNamespaceSharing against every
-// namespace field that can join another container's namespace via
-// {"nsmode":"container","value":"<ref>"}: netns, pidns, ipcns, userns, utsns
-// and cgroupns. Podman resolves all six with LookupContainer (Podman 5.8.6
-// pkg/specgen/generate/namespaces.go:146-310). Mirrors
-// containerCreatePolicy.denyNamespaceSharingReason's field coverage. A
-// namespace joined by path is refused on the same fields: the path can name
-// another container's namespace, and no list of container names can vouch for
-// it.
+// imageTrust is the image trust configuration the inspector verifies with.
+func (p libpodContainerCreatePolicy) imageTrust() imageTrustFields {
+	return imageTrustFields{
+		verifier: p.imageTrustVerifier,
+		fetcher:  p.imageFetcher,
+		cfg:      p.imageTrustCfg,
+		timeout:  p.imageTrustTimeout,
+		registry: p.imageTrustRegistry,
+	}
+}
+
+// scalarReason lowers the names a pod create shares with a container create
+// (volumes_from and cgroup_parent) and runs dims over them. The pod inspector
+// holds them to the same gates through it.
+func (p libpodContainerCreatePolicy) scalarReason(req *libpodContainerCreateRequest, dims []createDim) string {
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	it.Shape = createShapeLibpod
+	lowerLibpodNames(req, it)
+	policy := fromLibpodPolicy(&p)
+	reason, _ := evaluate(it, &policy, dims)
+	return reason
+}
+
+// denyNamespaceSharingReason runs restrict_namespace_sharing against the five
+// namespaces a pod create carries, which are copied onto the infra container.
+// The pod inspector calls it with a request holding only those fields.
 func (p libpodContainerCreatePolicy) denyNamespaceSharingReason(req libpodContainerCreateRequest) string {
-	if !p.restrictNamespaceSharing {
-		return ""
-	}
-	fields := [...]struct {
-		label string
-		ns    libpodNamespace
-	}{
-		{"network", req.NetNS},
-		{"PID", req.PidNS},
-		{"IPC", req.IpcNS},
-		{"user", req.UserNS},
-		{"UTS", req.UtsNS},
-		{"cgroup", req.CgroupNS},
-	}
-	for _, f := range fields {
-		if f.ns.isPath() {
-			return fmt.Sprintf("libpod container create denied: %s namespace joined by path is not allowed while namespace sharing is restricted", f.label)
-		}
-		ref, ok := f.ns.containerRef()
-		if !ok {
-			continue
-		}
-		if len(p.allowedNamespaceSharingContainers) == 0 {
-			return fmt.Sprintf("libpod container create denied: %s namespace sharing with another container is not allowed", f.label)
-		}
-		if !slices.Contains(p.allowedNamespaceSharingContainers, ref) {
-			return fmt.Sprintf("libpod container create denied: namespace-sharing target %q is not in the allowed list", ref)
-		}
-	}
-	return ""
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	lowerLibpodHostAccess(&req, it)
+	policy := fromLibpodPolicy(&p)
+	reason, _ := evaluate(it, &policy, libpodSharingDims)
+	return reason
 }
 
-// denyImageSourceTrustReason is the native twin of denyImageMountReason on the
-// Docker route. Image trust verifies and pins the one image in the create
-// body's "image" field, but image_volumes[] and mounts[] of type image each
-// mount the filesystem of a different image, which is never verified. In
-// enforce mode that content would reach the workload under a policy that
-// promises every image is signed, so the create is refused until each source
-// can be verified and pinned. warn mode and mode off don't claim that, and are
-// left alone.
-func (p libpodContainerCreatePolicy) denyImageSourceTrustReason(req libpodContainerCreateRequest) string {
-	if p.imageTrustCfg.Mode != imagetrust.ModeEnforce {
-		return ""
-	}
-	if len(req.ImageVolumes) > 0 {
-		return "libpod container create denied: image volumes are not covered by image trust verification"
-	}
-	for _, mount := range req.Mounts {
-		if strings.EqualFold(mount.Type, "image") {
-			return fmt.Sprintf("libpod container create denied: image mount source %q is not covered by image trust verification", mount.Source)
-		}
-	}
-	return ""
-}
-
-// denyBindMountReason enforces allowedBindMounts against every "bind"-typed
-// entry of the top-level "mounts" array. Named-volume mounts (the "volumes"
-// array) reference a volume by name, not a host filesystem path, so the
-// volume isn't checked here; the overlay directories its options can name are
-// (denyNamedVolumeOverlayReason).
-//
-// A bind source that isn't an absolute path is refused rather than skipped.
-// Podman 5.8.6 makes every bind source absolute with filepath.Abs before it
-// builds the container (pkg/specgen/generate/storage.go:203-208), which
-// resolves a relative source, and an empty one, against the daemon's own
-// working directory. "../../../../etc" is /etc from anywhere on the host, and
-// this proxy can't see where the daemon is standing, so no allowlist entry can
-// vouch for a relative path. The kernel also treats bind/rbind options on
-// other types as host binds. Unmodeled filesystem/device mounts are refused;
-// virtual filesystems without bind options do not read a host source.
+// denyBindMountReason runs the bind gate over mounts[] alone, for the tests
+// that exercise it without a whole body.
 func (p libpodContainerCreatePolicy) denyBindMountReason(mounts []libpodMount) string {
-	for _, mount := range mounts {
-		if reason := denyMountSourceMutationReason(mount.Options, mount.Type == "tmpfs", p.allowMountSourceMutation, "libpod container create"); reason != "" {
-			return reason
-		}
-		if strings.EqualFold(mount.Type, "tmpfs") && !p.allowTmpfsPrivilegedOptions {
-			posture := tmpfsPostureOfList(mount.Options...)
-			if posture.enablesPrivilege() {
-				return "libpod container create denied: tmpfs mount enables exec, dev, or suid (set " + tmpfsOptionKeyLibpod + ": true)"
-			}
-			// Podman mounts a tmpfs executable, and gives /dev no default
-			// options, so a tmpfs here is only safe when it says so itself.
-			if !posture.podmanSafe(mount.Destination) {
-				return "libpod container create denied: " + tmpfsPodmanRefusal(mount.Destination, "request_body.libpod_container_create.allow_tmpfs_privileged_options")
-			}
-		}
-		bind := strings.EqualFold(mount.Type, "bind") || slices.Contains(mount.Options, "bind") || slices.Contains(mount.Options, "rbind")
-		if !bind {
-			switch mount.Type {
-			case "tmpfs", "ramfs", "proc", "sysfs", "devpts", "mqueue", "cgroup", "cgroup2":
-			default:
-				return fmt.Sprintf("libpod container create denied: mount type %q is not supported; use a constrained bind or overlay_volumes mount", mount.Type)
-			}
-			continue
-		}
-		if _, ok := normalizeBindMount(mount.Source); !ok {
-			return fmt.Sprintf("libpod container create denied: bind mount source %q is not an absolute path", mount.Source)
-		}
-		if hostMountPathAllowed(mount.Source, p.allowedBindMounts) {
-			continue
-		}
-		return fmt.Sprintf("libpod container create denied: bind mount source %q is noncanonical or not allowlisted", mount.Source)
-	}
-	return ""
+	return p.mountReason(context.Background(), &libpodContainerCreateRequest{Mounts: mounts}, []createDim{dimBindMounts})
 }
 
-// denyDeviceReason enforces allowAllDevices/allowedDevices against every
-// entry of the top-level "devices" array.
-func (p libpodContainerCreatePolicy) denyDeviceReason(devices []libpodDevice) string {
-	if p.allowAllDevices {
-		return ""
-	}
-	for _, device := range devices {
-		// A fully qualified CDI name is matched whole: it can carry a colon
-		// of its own, which the host-path split below would cut in half.
-		if qualifiedCDIDevice.MatchString(device.Path) {
-			if !slices.Contains(p.allowedCDIDevices, device.Path) {
-				return fmt.Sprintf("libpod container create denied: CDI device %q is not allowlisted", device.Path)
-			}
-			continue
-		}
-		rawHostPath, ok := splitLibpodDevicePath(device.Path)
-		hostPath, normOK := normalizeContainerCreateDevicePath(rawHostPath)
-		if !ok || !normOK || !bindPathAllowed(hostPath, p.allowedDevices) {
-			return fmt.Sprintf("libpod container create denied: device %q is not allowlisted", device.Path)
-		}
-	}
-	return ""
-}
-
-// denySeccompReason gates seccomp_profile_path. An empty path is
-// SpecGenerator's "default profile" sentinel (see basic_create.json), mapped
-// onto the allowlist's "default" entry the same way container_create.go's
-// denySecurityOptReason treats an unset seccomp= SecurityOpt.
-func (p libpodContainerCreatePolicy) denySeccompReason(profilePath string) string {
-	profilePath = strings.TrimSpace(profilePath)
-	if p.denyUnconfinedSeccomp && strings.EqualFold(profilePath, "unconfined") {
-		return "libpod container create denied: unconfined seccomp profile is not allowed"
-	}
-	if len(p.allowedSeccompProfiles) == 0 {
-		return ""
-	}
-	effective := profilePath
-	if effective == "" {
-		effective = "default"
-	}
-	if !slices.Contains(p.allowedSeccompProfiles, effective) {
-		return fmt.Sprintf("libpod container create denied: seccomp profile %q is not in the allowed list", effective)
-	}
-	return ""
-}
-
-// denySeccompInlineReason gates seccomp_profile, the inline profile Podman 6.2
-// reads ahead of seccomp_profile_path. With the path omitted the allowlist
-// would otherwise see the default sentinel while Podman loads the inline
-// document, which can allow every syscall. Any non-empty value is refused
-// while deny_unconfined_seccomp is on, and while an allowlist is active unless
-// it lists that exact content. Podman 5.x reads the field as a file name.
-func (p libpodContainerCreatePolicy) denySeccompInlineReason(inline string) string {
-	if inline == "" {
-		return ""
-	}
-	if p.denyUnconfinedSeccomp {
-		return "libpod container create denied: an inline seccomp profile (seccomp_profile) is not allowed while deny_unconfined_seccomp is set"
-	}
-	if len(p.allowedSeccompProfiles) > 0 && !slices.Contains(p.allowedSeccompProfiles, strings.TrimSpace(inline)) {
-		return "libpod container create denied: an inline seccomp profile (seccomp_profile) is not in the allowed list"
-	}
-	return ""
-}
-
-// denyAppArmorReason gates apparmor_profile. An empty profile is
-// SpecGenerator's "container-default confinement" sentinel, mapped onto the
-// allowlist's "default" entry — mirrors container_create.go's
-// denySecurityOptReason treatment of the analogous Docker default synonyms.
-func (p libpodContainerCreatePolicy) denyAppArmorReason(profile string) string {
-	profile = strings.TrimSpace(profile)
-	if p.denyUnconfinedAppArmor && strings.EqualFold(profile, "unconfined") {
-		return "libpod container create denied: unconfined apparmor profile is not allowed"
-	}
-	if len(p.allowedAppArmorProfiles) == 0 {
-		return ""
-	}
-	effective := profile
-	if effective == "" {
-		effective = "default"
-	}
-	if !slices.Contains(p.allowedAppArmorProfiles, effective) {
-		return fmt.Sprintf("libpod container create denied: apparmor profile %q is not in the allowed list", effective)
-	}
-	return ""
-}
-
-// denySelinuxReason gates selinux_opts. "disable" turns SELinux confinement
-// off and is held by deny_selinux_disable. Any other entry (type:, level:,
-// user:, role:, and the like) customizes the context the container runs in
-// and is held by deny_selinux_label_override, the libpod spelling of
-// container_create's gate of the same name. The two are independent.
-// labelNested is the label_nested field, SELinux nested labeling, which is the
-// spelling of container_create's SecurityOpt label=nested and is held by
-// deny_selinux_label_override too.
-func (p libpodContainerCreatePolicy) denySelinuxReason(opts []string, labelNested bool) string {
-	if !p.denySelinuxDisable && !p.denySelinuxLabelOverride {
-		return ""
-	}
-	for _, raw := range opts {
-		entry := strings.TrimSpace(raw)
-		if strings.EqualFold(entry, "disable") {
-			if p.denySelinuxDisable {
-				return "libpod container create denied: selinux disable is not allowed"
-			}
-			continue
-		}
-		if entry != "" && p.denySelinuxLabelOverride {
-			return fmt.Sprintf("libpod container create denied: selinux label override %q is not allowed (set deny_selinux_label_override: false to permit)", entry)
-		}
-	}
-	if labelNested && p.denySelinuxLabelOverride {
-		return "libpod container create denied: selinux label override \"nested\" is not allowed (set deny_selinux_label_override: false to permit)"
-	}
-	return ""
-}
-
-// denyRequiredLabelsReason enforces required_labels against the labels map.
-// A key must be present with a value that isn't blank, as on container_create.
-func (p libpodContainerCreatePolicy) denyRequiredLabelsReason(labels map[string]string) string {
-	for _, key := range p.requiredLabels {
-		if value, ok := labels[key]; !ok || strings.TrimSpace(value) == "" {
-			return fmt.Sprintf("libpod container create denied: required label %q is missing or empty", key)
-		}
-	}
-	return ""
+// mountReason lowers req's mounts and host paths and runs dims over them. The
+// pod inspector holds the mounts a pod passes to its infra container to the
+// same gates through it.
+func (p libpodContainerCreatePolicy) mountReason(ctx context.Context, req *libpodContainerCreateRequest, dims []createDim) string {
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	lowerLibpodMountAccess(req, it)
+	policy := fromLibpodPolicy(&p)
+	reason, _, _ := evaluateCtx(ctx, it, &policy, dims)
+	return reason
 }
 
 // overlayLibpodCreateUnified applies the cgroup v2 files of a create's
@@ -977,60 +572,28 @@ func overlayLibpodCreateUnified(limits libpodResourceLimits, unified map[string]
 	return limits
 }
 
-// denyResourceLimitReason enforces requireMemoryLimit/requireCPULimit/
-// requireCPULimitHard/requirePidsLimit against resource_limits. Mirrors
-// container_create.go's resourceLimitDenyReason semantics: requireCPULimit
-// accepts any of quota/period/shares as evidence of intent; requireCPULimitHard
-// only accepts quota (a genuine CFS time cap — shares/period alone enforce
-// nothing on an uncontended host).
-func (p libpodContainerCreatePolicy) denyResourceLimitReason(limits libpodResourceLimits) string {
-	if p.requireMemoryLimit && limits.Memory.Limit <= 0 {
-		return "libpod container create denied: a memory limit is required (set resource_limits.memory.limit)"
-	}
-	if p.requireMemoryLimit && p.requireMemorySwapLimit && limits.Memory.Swap < 0 {
-		return "libpod container create denied: unlimited swap is not allowed when a memory limit is required (set resource_limits.memory.swap to 0 or a positive value, not -1)"
-	}
-	if p.requireCPULimit && limits.CPU.Quota <= 0 && limits.CPU.Period == 0 && limits.CPU.Shares == 0 {
-		return "libpod container create denied: a CPU limit is required (set resource_limits.cpu.quota, period, or shares)"
-	}
-	if p.requireCPULimitHard && limits.CPU.Quota <= 0 {
-		return "libpod container create denied: a hard CPU cap is required (set resource_limits.cpu.quota; shares is a relative priority weight, not a cap, and does not satisfy this check)"
-	}
-	if p.requirePidsLimit && limits.Pids.Limit <= 0 {
-		return "libpod container create denied: a PIDs limit is required (set resource_limits.pids.limit to a positive value)"
-	}
-	return ""
-}
-
-// denySystemdModeReason denies any "systemd" value other than the literal
-// "false" unless allowSystemdMode is set. SpecGenerator sends a non-empty
-// default ("true") even when --systemd was never passed on the CLI — see
-// basic_create.json — so this gate denies the common case by default; that
-// is the intended, deliberately strict posture for a libpod-only gate with
-// no Docker Engine API analog (see LibpodContainerCreateOptions.AllowSystemdMode).
-func (p libpodContainerCreatePolicy) denySystemdModeReason(systemd string) string {
-	if p.allowSystemdMode {
-		return ""
-	}
-	if strings.EqualFold(strings.TrimSpace(systemd), "false") {
-		return ""
-	}
-	return fmt.Sprintf("libpod container create denied: systemd mode %q is not allowed (set allow_systemd_mode: true, or use systemd=false)", systemd)
-}
-
-// denyIDMappingsReason is the "blunt gate" (design doc term) on
-// idmappings: any non-default UID/GID mapping or --userns=auto request is
-// denied unless allowCustomIDMappings is set. No range-overlap or
-// host-UID-collision analysis — see the design doc's "Deferred past v1.6"
-// list.
+// denyIDMappingsReason runs the idmappings gate over idm alone. The pod
+// inspector holds a pod's idmappings to the same gate through it.
 func (p libpodContainerCreatePolicy) denyIDMappingsReason(idm libpodIDMappings) string {
-	if p.allowCustomIDMappings {
-		return ""
-	}
-	if len(idm.UIDMap) > 0 || len(idm.GIDMap) > 0 || idm.AutoUserNs {
-		return "libpod container create denied: custom UID/GID mappings are not allowed (set allow_custom_id_mappings: true)"
-	}
-	return ""
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	it.Shape = createShapeLibpod
+	lowerLibpodIDMappings(&libpodContainerCreateRequest{IDMapping: idm}, it)
+	policy := fromLibpodPolicy(&p)
+	reason, _ := evaluate(it, &policy, []createDim{dimIDMappings})
+	return reason
+}
+
+// denyResourceLimitReason runs the require_*_limit gate over limits alone, for
+// the tests that exercise it without a whole body.
+func (p libpodContainerCreatePolicy) denyResourceLimitReason(limits libpodResourceLimits) string {
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	it.Shape = createShapeLibpod
+	lowerLibpodResources(&libpodContainerCreateRequest{ResourceLimits: limits}, it)
+	policy := fromLibpodPolicy(&p)
+	reason, _ := evaluate(it, &policy, []createDim{dimResources})
+	return reason
 }
 
 // foldedRawKeysLibpod returns every key in m that case-folds to canonical.

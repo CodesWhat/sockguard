@@ -200,7 +200,7 @@ type ContainerCreateOptions struct {
 	// "ns:" prefix (case-insensitive) even when AllowHostNetwork is true.
 	// With AllowHostNetwork false the value is already refused, as
 	// "ns:<path>" is on every namespace mode whose host gate is off (see
-	// denyNamespacePathReason). Scoped to NetworkMode only. Default false.
+	// dimNSPath). Scoped to NetworkMode only. Default false.
 	DenyNamespacePathMode bool
 	RequiredLabels        []string
 
@@ -1481,36 +1481,41 @@ func buildImageTrustRaw(opts ImageTrustOptions) imagetrust.RawConfig {
 	}
 }
 
+// The dimension groups the compat inspector runs, in order. The mounts and the
+// endpoint configs are lowered between them, so a body an earlier check denies
+// never pays for sorting a large Config.Volumes or EndpointsConfig.
+var (
+	compatHeadStages = [][]createDim{
+		launchImageDims, compatHostAccessDims, sysctlsDims, compatVolumesFromDims,
+		compatHostUTSDims, compatScalarHeadDims,
+	}
+	compatMountStages = [][]createDim{
+		compatScalarMountDims, compatDeviceDims, compatMountFieldDims,
+		compatAnnotationDims, compatMountDims,
+	}
+	compatLateStages = [][]createDim{compatNetworkDims, compatConfinementDims, compatResourceDims}
+)
+
 func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
 	if r == nil || r.Method != http.MethodPost || normalizedPath != "/containers/create" {
 		return "", nil
 	}
+	policy := fromCompatPolicy(&p)
 	if r.Body == nil {
-		if reason := p.launch.denyReason(nil, nil, nil, "container create"); reason != "" {
-			return reason, nil
-		}
-		return p.allowedImages.denyReason("", "container create"), nil
+		return evaluateEmptyCreate(&policy), nil
 	}
 	// Fail closed if the image trust policy failed to initialize: a
 	// misconfigured trust config must not silently allow all images through.
 	if p.imageTrustInitErr != nil {
 		return fmt.Sprintf("container create denied: image trust policy initialization error: %s", p.imageTrustInitErr.Error()), nil
 	}
-	body, err := readBoundedBody(r, maxContainerCreateBodyBytes)
+	body, err := readCreateBody(r, "container create")
 	if err != nil {
-		if isBodyTooLargeError(err) {
-			return "", newRequestRejectionError(http.StatusRequestEntityTooLarge, fmt.Sprintf("container create denied: request body exceeds %d byte limit", maxContainerCreateBodyBytes))
-		}
-		return "", fmt.Errorf("read body: %w", err)
+		return "", err
 	}
-
 	if len(body) == 0 {
-		if reason := p.launch.denyReason(nil, nil, nil, "container create"); reason != "" {
-			return reason, nil
-		}
-		return p.allowedImages.denyReason("", "container create"), nil
+		return evaluateEmptyCreate(&policy), nil
 	}
-
 	// Docker 24.x-26.x read HostConfig fields from the top level of the body
 	// when the nested HostConfig is absent, so the nested object this
 	// inspector reads is not the whole picture there. See
@@ -1518,219 +1523,134 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	if reason := denyLegacyRootHostConfigReason(body); reason != "" {
 		return reason, nil
 	}
-
 	createReq := acquireContainerCreateRequest()
 	defer releaseContainerCreateRequest(createReq)
-	if err := json.Unmarshal(body, createReq); err != nil {
-		// Deny malformed JSON bodies rather than passing them through. A valid
-		// create request must be parseable; letting an unparseable body reach
-		// Docker would silently skip all policy checks (fail-open).
-		logRequestError(logger, r, slog.LevelDebug, "container create request body is not valid JSON; denying", err)
-		return "container create denied: malformed JSON request body", nil
+	if reason := decodeCompatCreate(logger, r, body, createReq); reason != "" {
+		return reason, nil
 	}
-
-	// Reported ahead of the gates: a body that also trips one is still
-	// evidence of a field no gate reads. Nothing here decides the request.
-	p.reportUnknownFields(logger, r, body)
-	if err := p.denyUnknownFields(body); err != nil {
+	if err := p.screenUnknownFields(logger, r, body); err != nil {
 		return "", err
 	}
 
-	if reason := p.launch.denyReason(createReq.Cmd, createReq.Entrypoint, createReq.Env, "container create"); reason != "" {
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	lowerCompatWorkload(createReq, it)
+	lowerCompatHostAccess(createReq, it)
+	lowerCompatConfinement(createReq, it)
+	lowerCompatDevices(createReq, it)
+	lowerCompatScalars(createReq, it)
+	if reason, _ := evaluateStages(r.Context(), it, &policy, compatHeadStages); reason != "" {
 		return reason, nil
 	}
-
-	if createReq.Healthcheck != nil {
-		if reason := p.launch.healthcheckDenyReason(createReq.Healthcheck.Test, "container create", "Healthcheck"); reason != "" {
-			return reason, nil
-		}
-	}
-
-	if reason := p.allowedImages.denyReason(createReq.Image, "container create"); reason != "" {
-		return reason, nil
-	}
-
-	if !p.allowPrivileged && createReq.HostConfig.Privileged {
-		return "container create denied: privileged containers are not allowed", nil
-	}
-	if !p.allowHostNetwork && isHostNamespaceMode(createReq.HostConfig.NetworkMode) {
-		return "container create denied: host network mode is not allowed", nil
-	}
-	if !p.allowHostPID && isHostNamespaceMode(createReq.HostConfig.PidMode) {
-		return "container create denied: host PID mode is not allowed", nil
-	}
-	if !p.allowHostIPC && isHostNamespaceMode(createReq.HostConfig.IpcMode) {
-		return "container create denied: host IPC mode is not allowed", nil
-	}
-	if !p.allowHostUserNS && isHostNamespaceMode(createReq.HostConfig.UsernsMode) {
-		return "container create denied: host user namespace mode is not allowed", nil
-	}
-	// On a cgroup v1 daemon "host" is the default cgroup namespace mode and
-	// docker inspect reports it, so a recreate tool replaying it asks for
-	// nothing new. The opt-in therefore only opens while every upstream
-	// endpoint is confirmed cgroup v1; unknown stays denied.
-	if !p.allowHostCgroupNS && (!p.allowHostCgroupNSOnCgroupV1 || !p.isUpstreamCgroupV1()) && isHostNamespaceMode(createReq.HostConfig.CgroupnsMode) {
-		return "container create denied: host cgroup namespace mode is not allowed", nil
-	}
-	if denyReason := p.denyNamespacePathReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyNamespaceSharingReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if p.denyNamespacePathMode && isNamespacePathMode(createReq.HostConfig.NetworkMode) {
-		return "container create denied: ns: namespace path mode is not allowed", nil
-	}
-	if !p.allowSysctls && len(createReq.HostConfig.Sysctls) > 0 {
-		return "container create denied: setting sysctls is not allowed", nil
-	}
-	if len(createReq.HostConfig.VolumesFrom) > 0 {
-		return "container create denied: VolumesFrom is not allowed", nil
-	}
-	if isHostNamespaceMode(createReq.HostConfig.UTSMode) {
-		return "container create denied: host UTS mode is not allowed", nil
-	}
-	if strings.TrimSpace(createReq.HostConfig.CgroupParent) != "" {
-		return "container create denied: custom cgroup parent is not allowed", nil
-	}
-	if len(createReq.HostConfig.GroupAdd) > 0 {
-		if len(p.allowedGroupAdd) == 0 {
-			return "container create denied: supplemental group IDs are not allowed", nil
-		}
-		if reason := denyListEntries("container create", "GroupAdd entry", createReq.HostConfig.GroupAdd, groupAddVerdict(p.allowedGroupAdd)); reason != "" {
-			return reason, nil
-		}
-	}
-	if reason := p.denyOomScoreAdjReason(createReq.HostConfig.OomScoreAdj); reason != "" {
-		return reason, nil
-	}
-	if reason := p.denyStorageOptReason(createReq.HostConfig.StorageOpt); reason != "" {
-		return reason, nil
-	}
-	if reason := p.denyVolumeDriverReason(createReq.HostConfig); reason != "" {
-		return reason, nil
-	}
-	if len(createReq.HostConfig.ExtraHosts) > 0 {
-		if len(p.allowedExtraHosts) == 0 {
-			return "container create denied: ExtraHosts is not allowed", nil
-		}
-		if reason := denyListEntries("container create", "ExtraHosts entry", createReq.HostConfig.ExtraHosts, extraHostVerdict(p.allowedExtraHosts)); reason != "" {
-			return reason, nil
-		}
-	}
-	if len(createReq.HostConfig.Links) > 0 {
-		return "container create denied: legacy container links (HostConfig.Links) are not allowed", nil
-	}
-	if runtime := strings.TrimSpace(createReq.HostConfig.Runtime); runtime != "" && !slices.Contains(p.allowedRuntimes, runtime) {
-		return fmt.Sprintf("container create denied: runtime %q is not allowlisted", runtime), nil
-	}
-	if denyReason := p.denyDeviceReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if !p.dockerUpstream {
-		if denyReason := denyCompatMountFieldInjectionReason(createReq.HostConfig.Mounts, "container create"); denyReason != "" {
-			return denyReason, nil
-		}
-	}
-	// dockerd forwards HostConfig.Annotations into the OCI spec, where crun
-	// honors run.oci.* keys, so those are refused on every upstream. Only the
-	// Podman-specific io.podman.annotations.* keys are exempt on dockerd.
-	if denyReason := runtimeAnnotationsDenyReason(createReq.HostConfig.Annotations, p.allowRuntimeAnnotations, p.dockerUpstream, "container create"); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyBindMountReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyVolumeSpecReason(createReq.Volumes); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason, err := p.denyBindPropagationReason(r.Context(), createReq); err != nil {
+	lowerCompatMountAccess(createReq, it)
+	if reason, err := evaluateStages(r.Context(), it, &policy, compatMountStages); err != nil {
 		return "", bindPropagationLookupFailure(logger, r, "container create", err)
-	} else if denyReason != "" {
-		return denyReason, nil
+	} else if reason != "" {
+		return reason, nil
 	}
-	if denyReason := p.denyImageMountReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
+	lowerCompatEndpoints(createReq, it)
+	if reason, _ := evaluateStages(r.Context(), it, &policy, compatLateStages); reason != "" {
+		return reason, nil
 	}
-	if denyReason := denyUnknownMountTypeReason(createReq.HostConfig.Mounts, "container create"); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := denyMountSubpathReason(createReq.HostConfig.Mounts, "container create"); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyTmpfsOptionsReason(createReq.HostConfig.Mounts); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyLegacyTmpfsOptionsReason(createReq.HostConfig.Tmpfs); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyLogPathReason(createReq.HostConfig.LogConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.logDrivers.denyMapReason("container create", createReq.HostConfig.LogConfig.Type, createReq.HostConfig.LogConfig.Config); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyNetworkingConfigReason(createReq.NetworkingConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyRootMacAddressReason(createReq.MacAddress); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denySecurityOptReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denySystemPathsReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyCapabilityReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyHardeningReason(*createReq); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyResourceLimitReason(createReq.HostConfig); denyReason != "" {
-		return denyReason, nil
-	}
-	if denyReason := p.denyRequiredLabelsReason(*createReq); denyReason != "" {
-		return denyReason, nil
-	}
+	return pinVerifiedImage(logger, r, p.imageTrust(), "container create", createReq.Image, body, rewriteJSONImageField)
+}
 
-	if p.imageTrustVerifier != nil {
-		imageRef := strings.TrimSpace(createReq.Image)
-		fields := imageTrustFields{
-			verifier: p.imageTrustVerifier,
-			fetcher:  p.imageFetcher,
-			cfg:      p.imageTrustCfg,
-			timeout:  p.imageTrustTimeout,
-			registry: p.imageTrustRegistry,
-		}
-		denyReason, verifiedDigest := verifyImageTrust(r.Context(), logger, fields, imageRef, "container create")
-		if denyReason != "" {
-			return denyReason, nil
-		}
-		// Close the verify→pull TOCTOU: forward the digest-pinned reference that
-		// was actually verified, so a registry that swaps the tag after
-		// verification cannot make dockerd pull an unsigned image.
-		if verifiedDigest != "" {
-			pinned, perr := imagefetch.PinnedReference(imageRef, verifiedDigest)
-			if perr != nil {
-				// Verification succeeded but the verified reference cannot be
-				// digest-pinned. Forwarding the original tag would reopen the
-				// verify→pull TOCTOU this block exists to close, so deny rather
-				// than fall through and forward an unpinned reference.
-				return "", fmt.Errorf("pin verified image digest: %w", perr)
-			}
-			if pinned != imageRef {
-				rewritten, rerr := rewriteJSONImageField(body, pinned)
-				if rerr != nil {
-					return "", fmt.Errorf("pin verified image digest: %w", rerr)
-				}
-				r.Body = io.NopCloser(bytes.NewReader(rewritten))
-				r.ContentLength = int64(len(rewritten))
+// decodeCompatCreate decodes the body into dst and returns the deny reason for
+// one that doesn't parse. A valid create request must be parseable, and letting
+// an unparseable body reach Docker would silently skip all policy checks.
+func decodeCompatCreate(logger *slog.Logger, r *http.Request, body []byte, dst *containerCreateRequest) string {
+	err := json.Unmarshal(body, dst)
+	if err == nil {
+		for name, ep := range dst.NetworkingConfig.EndpointsConfig {
+			if ep != nil && ep.Undecodable {
+				err = fmt.Errorf("EndpointsConfig entry %q is not an object", name)
+				break
 			}
 		}
 	}
+	if err != nil {
+		logRequestError(logger, r, slog.LevelDebug, "container create request body is not valid JSON; denying", err)
+		return "container create denied: malformed JSON request body"
+	}
+	return ""
+}
 
+// screenUnknownFields reports the body's unknown fields, then refuses them
+// when deny_unknown_fields is on. The report comes first: a body that also
+// trips a gate is still evidence of a field no gate reads.
+func (p containerCreatePolicy) screenUnknownFields(logger *slog.Logger, r *http.Request, body []byte) error {
+	p.reportUnknownFields(logger, r, body)
+	return p.denyUnknownFields(body)
+}
+
+// imageTrust is the image trust configuration the inspector verifies with.
+func (p containerCreatePolicy) imageTrust() imageTrustFields {
+	return imageTrustFields{
+		verifier: p.imageTrustVerifier,
+		fetcher:  p.imageFetcher,
+		cfg:      p.imageTrustCfg,
+		timeout:  p.imageTrustTimeout,
+		registry: p.imageTrustRegistry,
+	}
+}
+
+// readCreateBody reads a create request body up to the size limit. subject
+// names the route in the refusal for an oversized one.
+func readCreateBody(r *http.Request, subject string) ([]byte, error) {
+	body, err := readBoundedBody(r, maxContainerCreateBodyBytes)
+	if err == nil {
+		return body, nil
+	}
+	if isBodyTooLargeError(err) {
+		return nil, newRequestRejectionError(http.StatusRequestEntityTooLarge, fmt.Sprintf("%s denied: request body exceeds %d byte limit", subject, maxContainerCreateBodyBytes))
+	}
+	return nil, fmt.Errorf("read body: %w", err)
+}
+
+// evaluateStages runs each dimension group in order and stops at the first
+// verdict or error.
+func evaluateStages(ctx context.Context, it *createIntent, p *createPolicy, stages [][]createDim) (string, error) {
+	for _, dims := range stages {
+		if reason, _, err := evaluateCtx(ctx, it, p, dims); err != nil || reason != "" {
+			return reason, err
+		}
+	}
+	return "", nil
+}
+
+// pinVerifiedImage verifies the create's image against the trust policy when
+// one is configured, and pins the forwarded body to the digest that was
+// verified. rewrite swaps the image field of the shape's body. It returns the
+// deny reason for an image that fails verification.
+func pinVerifiedImage(logger *slog.Logger, r *http.Request, f imageTrustFields, subject, image string, body []byte, rewrite func([]byte, string) ([]byte, error)) (string, error) {
+	if f.verifier == nil {
+		return "", nil
+	}
+	imageRef := strings.TrimSpace(image)
+	denyReason, verifiedDigest := verifyImageTrust(r.Context(), logger, f, imageRef, subject)
+	if denyReason != "" || verifiedDigest == "" {
+		return denyReason, nil
+	}
+	// Close the verify→pull TOCTOU: forward the digest-pinned reference that
+	// was actually verified, so a registry that swaps the tag after
+	// verification cannot make the daemon pull an unsigned image.
+	pinned, err := imagefetch.PinnedReference(imageRef, verifiedDigest)
+	if err != nil {
+		// Verification succeeded but the verified reference cannot be
+		// digest-pinned. Forwarding the original tag would reopen the
+		// verify→pull TOCTOU this exists to close, so fail rather than
+		// forward an unpinned reference.
+		return "", fmt.Errorf("pin verified image digest: %w", err)
+	}
+	if pinned == imageRef {
+		return "", nil
+	}
+	rewritten, err := rewrite(body, pinned)
+	if err != nil {
+		return "", fmt.Errorf("pin verified image digest: %w", err)
+	}
+	r.Body = io.NopCloser(bytes.NewReader(rewritten))
+	r.ContentLength = int64(len(rewritten))
 	return "", nil
 }
 
@@ -1762,161 +1682,18 @@ func ContainerNamespaceRef(mode string) (ref string, ok bool) {
 // isNamespacePathMode reports whether mode has a case-insensitive "ns:"
 // prefix — the syntax for joining the namespace at an arbitrary path on the
 // daemon host, a form that bypasses the "host" literal check entirely.
-// Podman reads it on every HostConfig namespace mode; see
-// denyNamespacePathReason.
+// Podman reads it on every HostConfig namespace mode; see dimNSPath.
 func isNamespacePathMode(mode string) bool {
 	trimmed := strings.TrimSpace(mode)
 	const prefix = "ns:"
 	return len(trimmed) >= len(prefix) && strings.EqualFold(trimmed[:len(prefix)], prefix)
 }
 
-// denyNamespacePathReason holds a HostConfig namespace mode of "ns:<path>"
-// to the same gate as "host" for that namespace. Podman's compat create
-// parses NetworkMode, PidMode, IpcMode, UTSMode, UsernsMode and CgroupnsMode
-// with the same parsers its own CLI flags use, and "ns:<path>" joins
-// whatever namespace the path names, the host's included (Podman 5.8.6
-// pkg/specgen/namespaces.go ParseNamespace and ParseNetworkFlag). dockerd
-// has no such mode. Host UTS has no gate to open, so a UTS path never passes.
-func (p containerCreatePolicy) denyNamespacePathReason(hostConfig containerCreateHostConfig) string {
-	gates := [...]struct {
-		allowed bool
-		label   string
-		mode    string
-	}{
-		{p.allowHostNetwork, "network", hostConfig.NetworkMode},
-		{p.allowHostPID, "PID", hostConfig.PidMode},
-		{p.allowHostIPC, "IPC", hostConfig.IpcMode},
-		{p.allowHostUserNS, "user", hostConfig.UsernsMode},
-		{p.allowHostCgroupNS, "cgroup", hostConfig.CgroupnsMode},
-		{false, "UTS", hostConfig.UTSMode},
-	}
-	for _, g := range gates {
-		if !g.allowed && isNamespacePathMode(g.mode) {
-			return fmt.Sprintf("container create denied: %s namespace joined by path is not allowed", g.label)
-		}
-	}
-	return ""
-}
-
-// denyNamespaceSharingReason enforces restrictNamespaceSharing against every
-// HostConfig field that can join another container's namespace via
-// "container:<ref>": NetworkMode, PidMode, IpcMode, UTSMode, and (defensively —
-// stock Docker's support for a container: form here is unconfirmed) UsernsMode.
-// UTSMode is included because Docker does honor a "container:<ref>" join for it
-// (moby's UTSMode has an IsContainer/Container form); the separate host-UTS mode
-// is denied unconditionally above and is a different attack surface.
-//
-// CgroupnsMode is included for a Podman upstream. dockerd refuses any value
-// but "private", "host" and "" (moby 28.5.1
-// api/types/container/hostconfig.go:42-44, daemon/daemon_unix.go:726-727).
-// Podman's compat create parses the field with specgen.ParseNamespace, where
-// "container:<ref>" joins that container's cgroup namespace (Podman 5.8.6
-// pkg/api/handlers/compat/containers_create.go:485,
-// pkg/specgenutil/specgen.go:218-223 and
-// pkg/specgen/generate/namespaces.go:299-310).
-func (p containerCreatePolicy) denyNamespaceSharingReason(hostConfig containerCreateHostConfig) string {
-	if !p.restrictNamespaceSharing {
-		return ""
-	}
-	fields := [...]struct {
-		label string
-		mode  string
-	}{
-		{"network", hostConfig.NetworkMode},
-		{"PID", hostConfig.PidMode},
-		{"IPC", hostConfig.IpcMode},
-		{"UTS", hostConfig.UTSMode},
-		{"user", hostConfig.UsernsMode},
-		{"cgroup", hostConfig.CgroupnsMode},
-	}
-	for _, f := range fields {
-		// A path can name another container's namespace, and no list of
-		// container names can vouch for it.
-		if isNamespacePathMode(f.mode) {
-			return fmt.Sprintf("container create denied: %s namespace joined by path is not allowed while namespace sharing is restricted", f.label)
-		}
-		ref, ok := ContainerNamespaceRef(f.mode)
-		if !ok {
-			continue
-		}
-		if len(p.allowedNamespaceSharingContainers) == 0 {
-			return fmt.Sprintf("container create denied: %s namespace sharing with another container is not allowed", f.label)
-		}
-		if !slices.Contains(p.allowedNamespaceSharingContainers, ref) {
-			return fmt.Sprintf("container create denied: namespace-sharing target %q is not in the allowed list", ref)
-		}
-	}
-	return ""
-}
-
-func (p containerCreatePolicy) denyDeviceReason(hostConfig containerCreateHostConfig) string {
-	if len(hostConfig.DeviceRequests) > 0 {
-		if denyReason := p.denyDeviceRequestsReason(hostConfig.DeviceRequests); denyReason != "" {
-			return denyReason
-		}
-	}
-	if len(hostConfig.DeviceCgroupRules) > 0 {
-		if denyReason := p.denyCgroupRulesReason(hostConfig.DeviceCgroupRules); denyReason != "" {
-			return denyReason
-		}
-	}
-	if p.allowAllDevices {
-		return ""
-	}
-	for _, device := range hostConfig.Devices {
-		rawPath := strings.TrimSpace(device.PathOnHost)
-		hostPath, ok := normalizeContainerCreateDevicePath(rawPath)
-		if !ok || !bindPathAllowed(hostPath, p.allowedDevices) {
-			return fmt.Sprintf("container create denied: device %q is not allowlisted", rawPath)
-		}
-	}
-	return ""
-}
-
-// denyDeviceRequestsReason checks each DeviceRequest against the policy.
-// CDI raw host paths always follow the host-device policy. Otherwise,
-// allowDeviceRequests skips driver/capability checks. If allowedDeviceRequests
-// is non-empty, every request must match an
-// entry by driver (exact, lowercase) and capabilities (each request capability
-// set must be a subset of at least one allowlisted set), and optionally by
-// count (max_count). Empty Driver in the request is rejected as malformed.
-// If neither flag nor allowlist is set, all requests are denied (default-deny).
+// denyDeviceRequestsReason runs the device request rules (evalDeviceRequests)
+// against reqs alone, for the tests that exercise them without a whole body.
 func (p containerCreatePolicy) denyDeviceRequestsReason(reqs []dockerDeviceRequest) string {
-	// Podman's compat API sends CDI DeviceIDs through its raw --device
-	// parser. The request-driver grant alone must not grant host devices.
-	if !p.allowAllDevices {
-		for _, req := range reqs {
-			if !strings.EqualFold(strings.TrimSpace(req.Driver), "cdi") {
-				continue
-			}
-			for _, id := range req.DeviceIDs {
-				if qualifiedCDIDevice.MatchString(id) {
-					continue
-				}
-				raw, ok := splitLibpodDevicePath(id)
-				host, normalized := normalizeContainerCreateDevicePath(raw)
-				if !ok || !normalized || !bindPathAllowed(host, p.allowedDevices) {
-					return fmt.Sprintf("container create denied: CDI device %q is not allowlisted", id)
-				}
-			}
-		}
-	}
-	if p.allowDeviceRequests {
-		return ""
-	}
-	if len(p.allowedDeviceRequests) == 0 {
-		return "container create denied: device requests are not allowed"
-	}
-	for i, req := range reqs {
-		driver := strings.ToLower(strings.TrimSpace(req.Driver))
-		if driver == "" {
-			return fmt.Sprintf("container create denied: device request %d has an empty Driver field", i)
-		}
-		if !deviceRequestAllowed(req, driver, p.allowedDeviceRequests) {
-			return fmt.Sprintf("container create denied: device request %d (driver %q) is not permitted by the allowlist", i, req.Driver)
-		}
-	}
-	return ""
+	policy := fromCompatPolicy(&p)
+	return evalDeviceRequests(&policy, reqs)
 }
 
 // deviceRequestAllowed reports whether a single DeviceRequest is permitted by
@@ -2099,30 +1876,6 @@ func canonicalDeviceCgroupAllowlist(rules []string) []string {
 	return out
 }
 
-// denyCgroupRulesReason checks each requested DeviceCgroupRule against the
-// policy. If allowDeviceCgroupRules is true, all rules are allowed without
-// inspection. If allowedDeviceCgroupRules is non-empty, each rule must
-// canonicalize successfully and match an entry in the allowlist. Otherwise all
-// rules are denied.
-func (p containerCreatePolicy) denyCgroupRulesReason(rules []string) string {
-	if p.allowDeviceCgroupRules {
-		return ""
-	}
-	if len(p.allowedDeviceCgroupRules) == 0 {
-		return "container create denied: device cgroup rules are not allowed"
-	}
-	for _, raw := range rules {
-		canonical, ok := canonicalizeDeviceCgroupRule(raw)
-		if !ok {
-			return fmt.Sprintf("container create denied: device cgroup rule %q is malformed", raw)
-		}
-		if !deviceCgroupRuleAllowed(canonical, p.allowedDeviceCgroupRules) {
-			return fmt.Sprintf("container create denied: device cgroup rule %q is not in the allowed list", raw)
-		}
-	}
-	return ""
-}
-
 // deviceCgroupRuleAllowed reports whether the canonicalized request rule is
 // permitted by at least one entry in the allowlist. Each allowlist entry is
 // already in canonical form. Wildcards in the allowlist match any numeric
@@ -2281,181 +2034,28 @@ func cgroupPermOrder(c byte) int {
 	}
 }
 
-// denyBindSpecReason holds one "source:destination[:options]" bind spec to
-// allowedBindMounts: its source when that's an absolute host path, and the
-// overlay directories its options name.
+// denyBindSpecReason runs bindSpecReason against one spec alone, for the
+// tests that exercise it without a whole body.
 func (p containerCreatePolicy) denyBindSpecReason(bind string) string {
-	if parts := strings.SplitN(bind, ":", 3); len(parts) == 3 {
-		options := strings.FieldsFunc(parts[2], func(r rune) bool { return r == ',' || r == ':' })
-		if reason := denyMountSourceMutationReason(options, false, p.allowMountSourceMutation, "container create"); reason != "" {
-			return reason
-		}
-		// Podman can turn options on a legacy named-volume record into
-		// local volume driver options when it creates the volume.
-		// Driver option values can hold ":" (an NFS device is ":/exports/data"),
-		// so this list splits on "," only.
-		driverOptions := strings.Split(parts[2], ",")
-		if reason := denyNamedVolumeDriverOptionsReason(driverOptions, p.allowedBindMounts, p.allowTmpfsPrivilegedOptions, "container create", tmpfsOptionKeyCompat); reason != "" {
-			return reason
-		}
-	}
-	// Podman reads a spec whose source starts with "/" or "." as a host path,
-	// and only a source that starts with neither as a named volume
-	// (specgen/volumes.go GenVolumeMounts). A "."-prefixed source is a relative
-	// host path Podman resolves against the daemon's working directory
-	// ("../../../../etc" is /etc from anywhere), which this proxy can't see, so
-	// no allowlist entry can vouch for it. It used to be skipped as a named
-	// volume; refuse it the way a relative mounts[] bind source is refused.
-	if rawSource, _, hasDest := strings.Cut(bind, ":"); hasDest && strings.HasPrefix(rawSource, ".") {
-		return fmt.Sprintf("container create denied: bind mount source %q is not an absolute path", rawSource)
-	}
-	// A Podman upstream reads the spec's third field as mount options and
-	// takes an overlay's upper and work directory from them, for a named
-	// volume as much as a host path. dockerd refuses those options itself.
-	// See overlay_mount_options.go.
-	if denyReason := denyBindOverlayReason(bind, p.allowedBindMounts, "container create"); denyReason != "" {
-		return denyReason
-	}
-	if source, hasDest := extractHostBindSource(bind); hasDest && !hostMountPathAllowed(source, p.allowedBindMounts) {
-		return fmt.Sprintf("container create denied: bind mount source %q is not allowlisted", source)
-	}
-	// On a Podman machine hosted on Windows (wsl, hyperv) Podman also re-joins
-	// a drive letter into a host path: "c:/:/h" binds /mnt/c, "c:/../../etc:/h"
-	// binds /etc, and a UNC-style "\\.\..\..\etc:/h" binds /etc. The source is
-	// the first ":" field, so a single ASCII letter there with a third field
-	// that starts with "/" (or a fourth field) is a drive-letter spec; "c:/h"
-	// and "c:/h:ro" are still a one-letter named volume. This runs after the
-	// overlay check so a drive-letter spec carrying overlay directories still
-	// names the directory.
-	if parts := strings.Split(bind, ":"); len(parts) > 1 {
-		if strings.HasPrefix(parts[0], `\`) {
-			return fmt.Sprintf("container create denied: bind mount source %q is a backslash path", parts[0])
-		}
-		if len(parts[0]) == 1 && isASCIILetter(parts[0][0]) && (len(parts) >= 4 || (len(parts) == 3 && strings.HasPrefix(parts[2], "/"))) {
-			return fmt.Sprintf("container create denied: bind mount source %q is a Windows drive letter path", parts[0])
-		}
-	}
-	return ""
+	policy := fromCompatPolicy(&p)
+	return bindSpecReason(&policy, bind)
 }
 
-// denyVolumeSpecReason checks the keys of Config.Volumes the way
-// HostConfig.Binds entries are checked. To dockerd a key is the container path
-// of an anonymous volume and nothing more (daemon/create_unix.go:45-73 in
-// moby 28.5.1). Podman 5.8.6 appends every key to the same "-v" list it
-// builds from Binds (pkg/api/handlers/compat/containers_create.go:536-541), so
-// {"Volumes":{"/etc:/h":{}}} is a bind mount of the host's /etc there, and
-// {"Volumes":{"myvol:/d:O,upperdir=/etc,workdir=/mnt":{}}} is the overlay a
-// Binds entry spelled the same way would be. Podman only mounts a key whose
-// destination is an absolute container path, and the destination always
-// follows a ":", so a key is checked only when it has ":/" in it. A container
-// path with a mode ("/data:z", "/data:ro,z", "/data:nocopy", as docker-py and
-// Ansible send) has no ":/" and passes. A whole "/abs:/abs" spec is checked on
-// any upstream, because on Podman it's a real bind. The checked keys are
-// sorted first, so a body with two bad keys always names the same one.
-func (p containerCreatePolicy) denyVolumeSpecReason(volumes map[string]struct{}) string {
-	var specs []string
-	for spec := range volumes {
-		if strings.Contains(spec, ":/") {
-			specs = append(specs, spec)
-		}
-	}
-	slices.Sort(specs)
-	for _, spec := range specs {
-		if denyReason := p.denyBindSpecReason(spec); denyReason != "" {
-			return denyReason
-		}
-	}
-	return ""
-}
-
-// denyCompatMountFieldInjectionReason refuses a HostConfig.Mounts entry whose
-// Type, Source, Target, Consistency, BindOptions.Propagation or
-// VolumeOptions.Subpath carries a comma. A Podman upstream rebuilds each Mount
-// into one comma-joined "--mount" string (compat containers_create.go's
-// addField writes those fields raw) and re-splits it on commas
-// (specgenutilexternal.FindMountType, specgenutil.parseMountOptions), so a
-// comma in any of them injects additional mount fields: a "source=" that binds
-// a host path past allowed_bind_mounts ({"Type":"bind","Target":"/h,source=/etc"}
-// binds host /etc), a "U" that recursively chowns the source, or "exec", "suid"
-// and "dev" that strip a tmpfs's safe defaults
-// ({"Type":"tmpfs","Target":"/scratch,exec,suid,dev"}). Sockguard reads the
-// fields as structured JSON and never re-splits them, so every injected field
-// is invisible to the other gates. dockerd reads the structured Mount and never
-// rebuilds this string, so a comma there is a literal character: a comma in a
-// destination or source path is legal on dockerd but vanishingly rare, and
-// refusing it is the price of closing the Podman injection (see podman.mdx).
-func denyCompatMountFieldInjectionReason(mounts []containerCreateMount, subject string) string {
-	for _, mount := range mounts {
-		fields := []struct{ label, value string }{
-			{"type", mount.Type},
-			{"source", mount.Source},
-			{"target", mount.Target},
-			{"consistency", mount.Consistency},
-		}
-		if mount.BindOptions != nil {
-			fields = append(fields, struct{ label, value string }{"bind propagation", mount.BindOptions.Propagation})
-		}
-		if mount.VolumeOptions != nil {
-			fields = append(fields, struct{ label, value string }{"subpath", mount.VolumeOptions.Subpath})
-		}
-		for _, f := range fields {
-			if strings.Contains(f.value, ",") {
-				return fmt.Sprintf("%s denied: mount %s %q contains a comma a Podman upstream reads as a mount field separator", subject, f.label, f.value)
-			}
-		}
-	}
-	return ""
-}
-
+// denyBindMountReason runs the bind gate over hostConfig's Binds and Mounts
+// alone, for the tests that exercise it without a whole body.
 func (p containerCreatePolicy) denyBindMountReason(hostConfig containerCreateHostConfig) string {
-	for _, bind := range hostConfig.Binds {
-		if denyReason := p.denyBindSpecReason(bind); denyReason != "" {
-			return denyReason
-		}
-	}
+	return p.mountReason(hostConfig, []createDim{dimBindMounts})
+}
 
-	for _, mount := range hostConfig.Mounts {
-		if mount.VolumeOptions != nil && mount.VolumeOptions.DriverConfig != nil {
-			driverConfig := mount.VolumeOptions.DriverConfig
-			if denyReason := denyLocalVolumeBindDeviceReason(driverConfig.Name, driverConfig.Options, p.allowedBindMounts, "container create"); denyReason != "" {
-				return denyReason
-			}
-			if denyReason := denyLocalVolumeTmpfsPrivilegeReason(driverConfig.Name, driverConfig.Options, p.allowTmpfsPrivilegedOptions, "container create", tmpfsOptionKeyCompat); denyReason != "" {
-				return denyReason
-			}
-		}
-
-		// Podman's compat handler calls os.MkdirAll on a volume-type Source
-		// before it parses the entry, so an absolute one creates a host
-		// directory. dockerd rejects an absolute path as a volume name, and a
-		// tmpfs mount takes no Source there at all. npipe sources are
-		// path-shaped by design and image sources are references, so those
-		// types are left alone.
-		if (strings.EqualFold(mount.Type, "volume") || strings.EqualFold(mount.Type, "tmpfs")) && strings.HasPrefix(mount.Source, "/") {
-			return fmt.Sprintf("container create denied: %s mount source %q is an absolute path", mount.Type, mount.Source)
-		}
-
-		if !strings.EqualFold(mount.Type, "bind") {
-			continue
-		}
-		if _, ok := normalizeBindMount(mount.Source); !ok {
-			// Podman sets an empty bind source to the destination
-			// ({"Type":"bind","Target":"/etc"} binds host /etc) and resolves a
-			// relative one against the daemon's working directory, both host
-			// paths this proxy can't see. The compat handler feeds the entry to
-			// the same -v/--mount parser the native create uses
-			// (specgenutil/volumes.go getBindMount), which is why this mirrors
-			// the native create's refusal of a non-absolute bind source rather
-			// than skipping it.
-			return fmt.Sprintf("container create denied: bind mount source %q is not an absolute path", mount.Source)
-		}
-		if hostMountPathAllowed(mount.Source, p.allowedBindMounts) {
-			continue
-		}
-		return fmt.Sprintf("container create denied: bind mount source %q is noncanonical or not allowlisted", mount.Source)
-	}
-
-	return ""
+// mountReason lowers hostConfig's mounts and runs dims over them.
+func (p containerCreatePolicy) mountReason(hostConfig containerCreateHostConfig, dims []createDim) string {
+	req := containerCreateRequest{HostConfig: hostConfig}
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	lowerCompatMountAccess(&req, it)
+	policy := fromCompatPolicy(&p)
+	reason, _ := evaluate(it, &policy, dims)
+	return reason
 }
 
 // denyImageMountReason denies any HostConfig.Mounts entry of Type "image"
@@ -2474,56 +2074,7 @@ func (p containerCreatePolicy) denyBindMountReason(hostConfig containerCreateHos
 // apply. An active image allowlist also refuses image mounts, whose content
 // is independent of the primary Image field checked at create time.
 func (p containerCreatePolicy) denyImageMountReason(hostConfig containerCreateHostConfig) string {
-	if len(p.allowedImages) > 0 {
-		for _, mount := range hostConfig.Mounts {
-			if strings.EqualFold(mount.Type, "image") {
-				return "container create denied: image mounts are not supported with allowed_images"
-			}
-		}
-	}
-	if p.imageTrustCfg.Mode != imagetrust.ModeEnforce {
-		return ""
-	}
-	for _, mount := range hostConfig.Mounts {
-		if strings.EqualFold(mount.Type, "image") {
-			return fmt.Sprintf("container create denied: image mount source %q is not covered by image trust verification", mount.Source)
-		}
-	}
-	return ""
-}
-
-// denyUnknownMountTypeReason denies any HostConfig.Mounts entry whose Type is
-// not one of the known set Sockguard's policy has an explicit posture for
-// (see knownContainerCreateMountTypes). Shared by the container-create
-// inspector (subject "container create") and reused nowhere else today, but
-// kept subject-parameterized to match the pattern of the other shared deny
-// helpers in this file (capabilityAddDenyReason, denyEndpointConfigReason).
-func denyUnknownMountTypeReason(mounts []containerCreateMount, subject string) string {
-	for _, mount := range mounts {
-		mountType := strings.ToLower(strings.TrimSpace(mount.Type))
-		if mountType == "" || !knownContainerCreateMountTypes[mountType] {
-			return fmt.Sprintf("%s denied: mount type %q is not allowed", subject, mount.Type)
-		}
-	}
-	return ""
-}
-
-// denyMountSubpathReason validates Mount.VolumeOptions.Subpath (Engine API
-// 1.45+) and Mount.ImageOptions.Subpath (Engine API 1.55+): each must be
-// empty or a clean relative path that does not escape the mount root via
-// "..". Docker resolves the subpath inside the volume/image filesystem, so an
-// unvalidated ".." component is a path-traversal escape from the intended
-// mount root into arbitrary sibling content.
-func denyMountSubpathReason(mounts []containerCreateMount, subject string) string {
-	for _, mount := range mounts {
-		if mount.VolumeOptions != nil && !validMountSubpath(mount.VolumeOptions.Subpath) {
-			return fmt.Sprintf("%s denied: mount volume subpath %q is invalid", subject, mount.VolumeOptions.Subpath)
-		}
-		if mount.ImageOptions != nil && !validMountSubpath(mount.ImageOptions.Subpath) {
-			return fmt.Sprintf("%s denied: mount image subpath %q is invalid", subject, mount.ImageOptions.Subpath)
-		}
-	}
-	return ""
+	return p.mountReason(hostConfig, []createDim{dimImageSources})
 }
 
 // validMountSubpath reports whether subpath is safe to pass through to
@@ -2541,119 +2092,11 @@ func validMountSubpath(subpath string) bool {
 	return cleaned != ".." && !strings.HasPrefix(cleaned, "../")
 }
 
-// denyTmpfsOptionsReason validates HostConfig.Mounts[].TmpfsOptions.Options
-// (Engine API 1.46+): each entry must be a well-formed 1-or-2-element token
-// list (malformed entries are rejected fail-closed rather than silently
-// ignored), and exec/dev/suid-enabling options are denied unless
-// allowTmpfsPrivilegedOptions is set.
-func (p containerCreatePolicy) denyTmpfsOptionsReason(mounts []containerCreateMount) string {
-	for _, mount := range mounts {
-		if mount.TmpfsOptions != nil {
-			switch verdict, option := checkStructuredTmpfsOptions(mount.TmpfsOptions.Options); verdict {
-			case tmpfsStructuredMalformed:
-				return "container create denied: malformed tmpfs mount option"
-			case tmpfsStructuredPrivileged:
-				if !p.allowTmpfsPrivilegedOptions {
-					return fmt.Sprintf("container create denied: tmpfs mount option %q is not allowed", option)
-				}
-			}
-		}
-		// Podman's compat handler forwards only tmpfs-size and tmpfs-mode of a
-		// Mounts tmpfs entry, so options listed here never reach the mount and
-		// it comes up executable whatever they say.
-		if p.podmanUpstream && !p.allowTmpfsPrivilegedOptions && strings.EqualFold(mount.Type, "tmpfs") {
-			return "container create denied: a Mounts tmpfs entry on a Podman upstream ignores TmpfsOptions.Options and mounts executable; use HostConfig.Tmpfs with noexec (for example /run:noexec) or set request_body.container_create.allow_tmpfs_privileged_options"
-		}
-	}
-	return ""
-}
-
-// denyLegacyTmpfsOptionsReason follows Docker's comma-separated, last-wins
-// handling of the legacy HostConfig.Tmpfs mount flags. dockerd reads the whole
-// value as the option string, while Podman splits "key" or "key:value" on every
-// colon and reads only the segment between the first and second colon, which
-// comes from the key when the key has a colon and from the value otherwise.
-// So the whole value, that key segment, and the value up to its first colon are
-// each judged on their own, and a privileged option in any of them denies.
-//
-// A Podman upstream reads one of those: the key segment when the key holds a
-// colon, the value head otherwise. That list must end with noexec, nosuid and
-// nodev, because Podman leaves a tmpfs executable and gives /dev no default
-// options at all.
-func (p containerCreatePolicy) denyLegacyTmpfsOptionsReason(mounts map[string]string) string {
-	if p.allowTmpfsPrivilegedOptions {
-		return ""
-	}
-	for dest, options := range mounts {
-		_, keyOptions, hasKeyColon := strings.Cut(dest, ":")
-		keyOptions, _, _ = strings.Cut(keyOptions, ":") // Podman drops everything after the second colon
-		valueHead, _, _ := strings.Cut(options, ":")    // Podman's option list when the key has no colon
-		if legacyTmpfsOptionsEnablePrivilege(keyOptions) || legacyTmpfsOptionsEnablePrivilege(options) || legacyTmpfsOptionsEnablePrivilege(valueHead) {
-			return "container create denied: legacy tmpfs mount enables exec, dev, or suid"
-		}
-		if p.podmanUpstream {
-			podmanOptions := valueHead
-			if hasKeyColon {
-				podmanOptions = keyOptions
-			}
-			podmanDest, _, _ := strings.Cut(dest, ":")
-			if !tmpfsPostureOfList(podmanOptions).podmanSafe(podmanDest) {
-				return "container create denied: " + tmpfsPodmanRefusal(podmanDest, "request_body.container_create.allow_tmpfs_privileged_options")
-			}
-		}
-	}
-	return ""
-}
-
 // legacyTmpfsOptionsEnablePrivilege reports whether a comma-separated tmpfs
 // option string ends with exec, dev, or suid enabled (last option wins). See
 // tmpfsPosture for how a token is read, "suid=1" included.
 func legacyTmpfsOptionsEnablePrivilege(options string) bool {
 	return tmpfsPostureOfList(options).enablesPrivilege()
-}
-
-// denyLogPathReason refuses a HostConfig.LogConfig.Config key that a Podman
-// upstream reads as the container's log path, unless allowLogPath is set.
-//
-// Podman's compat create has no log path field. It writes each Config entry
-// out as a "--log-opt" argument, key + "=" + value (stringMaptoArray,
-// pkg/api/handlers/compat/containers_create.go:144-150 in Podman 6.1.3), and
-// FillOutSpecGen cuts each argument at its first "=" and switches on the
-// lowered name (pkg/specgenutil/specgen.go:848-875). "path" becomes
-// LogConfiguration.Path, and from there libpod.WithLogPath
-// (pkg/specgen/generate/container_create.go:569-570), the file conmon writes
-// the container's output to as the daemon's user. Podman 5.8.6 reads it the
-// same way (specgen.go:855-875).
-//
-// Any driver is refused, and a create that names none. WithLogPath runs
-// whatever the driver is and makes a directory under the path when the path
-// is one (libpod/options.go:1016-1032), and a "driver" entry in the same map
-// replaces HostConfig.LogConfig.Type anyway.
-//
-// The key is what's refused, whatever its value. Config is a data map, so the
-// body key check doesn't refuse a key given twice there
-// (isCaseSensitiveDataMapField), and judging the value would mean agreeing
-// with the daemon's decoder about which of the two it keeps.
-//
-// dockerd picks the log file itself (daemon/container/container.go:462-481
-// in moby docker-v29.9.0). Each of its built-in drivers refuses an option it
-// doesn't know, "path" included, and the none driver ignores its options
-// (ValidateLogOpts, daemon/logger/factory.go:134-178). So this costs a Docker
-// upstream nothing, unless a logging plugin there takes a "path" option of
-// its own: a plugin's options aren't validated.
-//
-// allowed_bind_mounts isn't consulted. It lists host paths a container may
-// mount, and this is a path the daemon writes.
-func (p containerCreatePolicy) denyLogPathReason(logConfig containerCreateLogConfig) string {
-	if p.allowLogPath {
-		return ""
-	}
-	for key := range logConfig.Config {
-		if logOptionNamesLogPath(key) {
-			return "container create denied: setting a log path in HostConfig.LogConfig.Config is not allowed (set allow_log_path: true)"
-		}
-	}
-	return ""
 }
 
 // logOptionNamesLogPath reports whether a Podman upstream reads the
@@ -2677,73 +2120,17 @@ func logOptionNamesLogPath(key string) bool {
 // by putting it on the primary (or any) network at create time instead of a
 // follow-up connect. Map keys (network names) are iterated in sorted order
 // so a request with multiple networks produces a deterministic denial
-// message regardless of Go's randomized map iteration order.
+// message regardless of Go's randomized map iteration order. The inspector
+// runs the same gate through evaluate. This runs it over a NetworkingConfig
+// alone, for the tests that exercise it without a whole body.
 func (p containerCreatePolicy) denyNetworkingConfigReason(networkingConfig containerCreateNetworkingConfig) string {
-	if len(networkingConfig.EndpointsConfig) == 0 {
-		return ""
-	}
-	names := make([]string, 0, len(networkingConfig.EndpointsConfig))
-	for name := range networkingConfig.EndpointsConfig {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		endpoint := networkingConfig.EndpointsConfig[name]
-		if endpoint == nil {
-			continue
-		}
-		if reason := denyEndpointConfigReason(*endpoint, p.allowEndpointConfig, p.endpointConfig, "container create"); reason != "" {
-			return reason
-		}
-	}
-	return ""
-}
-
-// denyRootMacAddressReason gates the deprecated, top-level (pre-API-1.44)
-// MacAddress field POST /containers/create still accepts alongside
-// NetworkingConfig. The daemon applies it to the container's primary network
-// endpoint exactly the way a NetworkingConfig.EndpointsConfig[*].MacAddress
-// entry does, so it carries the identical MAC-pinning attack surface and
-// must be governed by the same allow_endpoint_config / endpoint_config
-// policy (#186: either the legacy whole-object allow, or the granular
-// AllowMACPinning gate) — otherwise a client denied on EndpointsConfig could
-// simply move the MAC address to this legacy field and sail through
-// unchecked.
-func (p containerCreatePolicy) denyRootMacAddressReason(macAddress string) string {
-	if p.allowEndpointConfig || p.endpointConfig.AllowMACPinning {
-		return ""
-	}
-	if strings.TrimSpace(macAddress) == "" {
-		return ""
-	}
-	return "container create denied: container MAC address is not allowed"
-}
-
-// denyHardeningReason enforces the simple boolean "rails": no-new-privileges,
-// non-root execution, and read-only root filesystem.
-func (p containerCreatePolicy) denyHardeningReason(req containerCreateRequest) string {
-	if p.requireNoNewPrivileges && !hasNoNewPrivileges(req.HostConfig.SecurityOpt) {
-		return "container create denied: no-new-privileges is required (set HostConfig.SecurityOpt to include \"no-new-privileges:true\")"
-	}
-	if p.requireNonRootUser && !isNonRootUser(req.User) {
-		return "container create denied: non-root user is required (set Config.User to a non-zero UID or non-root username)"
-	}
-	if p.requireNonRootUser && p.requireNumericUser && !IsNumericUserSpec(req.User) {
-		return "container create denied: Config.User must be a numeric uid[:gid] when require_numeric_user is set"
-	}
-	if p.requireReadonlyRootfs && !req.HostConfig.ReadonlyRootfs {
-		return "container create denied: read-only root filesystem is required (set HostConfig.ReadonlyRootfs to true)"
-	}
-	if p.requireDropAllCapabilities && !capDropContainsAll(req.HostConfig.CapDrop) {
-		return "container create denied: HostConfig.CapDrop must include \"ALL\""
-	}
-	return ""
-}
-
-// denyCapabilityReason enforces the CapAdd allowlist. RequireDropAll is
-// handled by denyHardeningReason.
-func (p containerCreatePolicy) denyCapabilityReason(hostConfig containerCreateHostConfig) string {
-	return capabilityAddDenyReason(hostConfig.CapAdd, p.allowAllCapabilities, p.allowedCapabilities, "container create")
+	req := containerCreateRequest{NetworkingConfig: networkingConfig}
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	lowerCompatEndpoints(&req, it)
+	policy := fromCompatPolicy(&p)
+	reason, _ := evaluate(it, &policy, []createDim{dimEndpointConfig})
+	return reason
 }
 
 // capabilityAddDenyReason enforces a CapAdd-style allowlist against the
@@ -2763,12 +2150,6 @@ func capabilityAddDenyReason(requested []string, allowAll bool, allowed []string
 		}
 	}
 	return ""
-}
-
-// denyResourceLimitReason enforces the resource limit requirements.
-func (p containerCreatePolicy) denyResourceLimitReason(hostConfig containerCreateHostConfig) string {
-	reason, _ := resourceLimitDenyReason(hostConfig, p.requireMemoryLimit, p.requireMemorySwapLimit, p.requireCPULimit, p.requireCPULimitHard, p.requirePidsLimit, "container create")
-	return reason
 }
 
 // resourceLimitDenyReason is the shared resource-limit predicate for both
@@ -2806,82 +2187,6 @@ func resourceLimitDenyReason(hostConfig containerCreateHostConfig, requireMemory
 	return "", ""
 }
 
-// denySecurityOptReason inspects each HostConfig.SecurityOpt entry for
-// seccomp= / apparmor= / label= directives and enforces allowlists.
-func (p containerCreatePolicy) denySecurityOptReason(hostConfig containerCreateHostConfig) string {
-	seenSeccomp := false
-	seenAppArmor := false
-	for _, raw := range hostConfig.SecurityOpt {
-		if reason := denyWritableCgroupsReason(raw); reason != "" {
-			return reason
-		}
-		kind, value, ok := parseSecurityOpt(raw)
-		if !ok {
-			continue
-		}
-		switch kind {
-		case "seccomp":
-			seenSeccomp = true
-			// The deny-unconfined flag wins independently of the allowlist: an
-			// admin who set deny_unconfined_seccomp must not be silently
-			// overridden by an allowlist that happens to include "unconfined".
-			if p.denyUnconfinedSeccomp && strings.EqualFold(value, "unconfined") {
-				return "container create denied: unconfined seccomp profile is not allowed"
-			}
-			// A value that is a JSON document is an inline profile, which
-			// dockerd (and Podman 6.2) load as given, so "{}" or an allow-all
-			// document disables seccomp without being spelled "unconfined".
-			if p.denyUnconfinedSeccomp && isInlineSeccompProfile(value) {
-				return "container create denied: an inline seccomp profile is not allowed while deny_unconfined_seccomp is set"
-			}
-			if len(p.allowedSeccompProfiles) > 0 && !slices.Contains(p.allowedSeccompProfiles, value) {
-				return fmt.Sprintf("container create denied: seccomp profile %q is not in the allowed list", value)
-			}
-		case "apparmor":
-			seenAppArmor = true
-			if p.denyUnconfinedAppArmor && strings.EqualFold(value, "unconfined") {
-				return "container create denied: unconfined apparmor profile is not allowed"
-			}
-			if len(p.allowedAppArmorProfiles) > 0 && !slices.Contains(p.allowedAppArmorProfiles, value) {
-				return fmt.Sprintf("container create denied: apparmor profile %q is not in the allowed list", value)
-			}
-		case "label":
-			labelValue := strings.ToLower(strings.TrimSpace(value))
-			if labelValue == "disable" {
-				if p.denySelinuxDisable {
-					return "container create denied: label=disable (SELinux disable) is not allowed"
-				}
-				// Otherwise pass through — existing behavior.
-			} else {
-				// Any other label= entry (user:, role:, type:, level:) is a
-				// SELinux context override.
-				if p.denySelinuxLabelOverride {
-					return fmt.Sprintf("container create denied: selinux label override %q is not allowed (set deny_selinux_label_override: false to permit)", value)
-				}
-			}
-		case "systempaths":
-			sysValue := strings.ToLower(strings.TrimSpace(value))
-			if sysValue == "unconfined" && p.denyUnconfinedSystemPaths {
-				return "container create denied: systempaths=unconfined is not allowed"
-			}
-		}
-	}
-
-	if len(p.allowedSeccompProfiles) > 0 && !seenSeccomp {
-		if !slices.Contains(p.allowedSeccompProfiles, "default") {
-			return "container create denied: a seccomp profile is required (set HostConfig.SecurityOpt to include seccomp=<profile>)"
-		}
-	}
-	if len(p.allowedAppArmorProfiles) > 0 && !seenAppArmor {
-		if !slices.Contains(p.allowedAppArmorProfiles, "default") &&
-			!slices.Contains(p.allowedAppArmorProfiles, "docker-default") &&
-			!slices.Contains(p.allowedAppArmorProfiles, "runtime/default") {
-			return "container create denied: an apparmor profile is required (set HostConfig.SecurityOpt to include apparmor=<profile>)"
-		}
-	}
-	return ""
-}
-
 // isInlineSeccompProfile reports whether a seccomp= SecurityOpt value is
 // profile content rather than a name or path: a JSON object or array, or the
 // JSON null.
@@ -2907,38 +2212,6 @@ func denyWritableCgroupsReason(raw string) string {
 		}
 	}
 	return "container create denied: writable-cgroups security option is not allowed"
-}
-
-// denySystemPathsReason rejects requests that supply MaskedPaths or
-// ReadonlyPaths at all. The Docker CLI translates
-// --security-opt systempaths=unconfined into HostConfig.MaskedPaths=[] and
-// HostConfig.ReadonlyPaths=[] client-side (using the =unconfined form only).
-// Direct API clients can achieve the same effect without the SecurityOpt
-// string, and a non-empty list replaces the daemon's default sets just as
-// well (a list naming only /x unmasks /proc/kcore and leaves /proc/sys
-// writable). nil means the field was absent or JSON null and daemon defaults
-// apply, so only an explicitly supplied list is refused.
-func (p containerCreatePolicy) denySystemPathsReason(hostConfig containerCreateHostConfig) string {
-	if !p.denyUnconfinedSystemPaths {
-		return ""
-	}
-	if hostConfig.MaskedPaths != nil {
-		return "container create denied: overriding MaskedPaths/ReadonlyPaths (systempaths=unconfined equivalent) is not allowed"
-	}
-	if hostConfig.ReadonlyPaths != nil {
-		return "container create denied: overriding MaskedPaths/ReadonlyPaths (systempaths=unconfined equivalent) is not allowed"
-	}
-	return ""
-}
-
-func (p containerCreatePolicy) denyRequiredLabelsReason(req containerCreateRequest) string {
-	for _, key := range p.requiredLabels {
-		value, ok := req.Labels[key]
-		if !ok || strings.TrimSpace(value) == "" {
-			return fmt.Sprintf("container create denied: required label %q is missing or empty", key)
-		}
-	}
-	return ""
 }
 
 func bindPathAllowed(source string, allowedPaths []string) bool {
@@ -3147,13 +2420,4 @@ func normalizeStringList(values []string) []string {
 
 func isASCIILetter(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-}
-
-// isUpstreamCgroupV1 reports the current cgroup v1 confirmation, preferring
-// the live func over the static snapshot.
-func (p containerCreatePolicy) isUpstreamCgroupV1() bool {
-	if p.upstreamCgroupV1Func != nil {
-		return p.upstreamCgroupV1Func()
-	}
-	return p.upstreamCgroupV1
 }

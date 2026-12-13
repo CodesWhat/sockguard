@@ -63,6 +63,15 @@ func FuzzClassifyPodmanAdditionalBuildContexts(f *testing.F) {
 }
 
 func FuzzContainerCreate(f *testing.F) {
+	// An endpoint that isn't an object, with a duplicate key on either side.
+	f.Add([]byte(`{"NetworkingConfig":{"EndpointsConfig":{"sandbox":[],"sandbox":{}}}}`))
+	f.Add([]byte(`{"NetworkingConfig":{"EndpointsConfig":{"sandbox":{},"sandbox":[]}}}`))
+	f.Add([]byte(`{"NetworkingConfig":{"EndpointsConfig":{"sandbox":5,"sandbox":{}}}}`))
+	f.Add([]byte(`{"NetworkingConfig":{"EndpointsConfig":{"sandbox":{},"sandbox":5}}}`))
+	f.Add([]byte(`{"NetworkingConfig":{"EndpointsConfig":{"sandbox":"x","sandbox":{}}}}`))
+	f.Add([]byte(`{"NetworkingConfig":{"EndpointsConfig":{"sandbox":{},"sandbox":"x"}}}`))
+	f.Add([]byte(`{"NetworkingConfig":{"EndpointsConfig":{"sandbox":true,"sandbox":{}}}}`))
+	f.Add([]byte(`{"NetworkingConfig":{"EndpointsConfig":{"sandbox":{},"sandbox":true}}}`))
 	f.Add([]byte(`{"Image":"busybox:1.37","HostConfig":{"Privileged":true}}`))
 	f.Add([]byte(`{"Image":"busybox:1.37","HostConfig":{"NetworkMode":"host"}}`))
 	f.Add([]byte(`{"Image":"busybox:1.37","HostConfig":{"Binds":["/srv/unsafe:/data:rw"],"Mounts":[{"Type":"bind","Source":"/srv/also-unsafe","Target":"/config"}]}}`))

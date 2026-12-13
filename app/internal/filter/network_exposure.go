@@ -277,181 +277,6 @@ func (g *resourceLimitGuard) denyUndecodable(w http.ResponseWriter, r *http.Requ
 }
 
 // ---------------------------------------------------------------------------
-// Docker container create
-// ---------------------------------------------------------------------------
-
-type exposureDockerCreate struct {
-	HostConfig struct {
-		NetworkMode     string                           `json:"NetworkMode"`
-		PublishAllPorts bool                             `json:"PublishAllPorts"`
-		PortBindings    map[string][]exposurePortBinding `json:"PortBindings"`
-	} `json:"HostConfig"`
-	NetworkingConfig struct {
-		EndpointsConfig map[string]json.RawMessage `json:"EndpointsConfig"`
-	} `json:"NetworkingConfig"`
-}
-
-func (req exposureDockerCreate) ports() (bool, []publishedBinding) {
-	var bindings []publishedBinding
-	for _, entry := range req.HostConfig.PortBindings {
-		for _, b := range entry {
-			bindings = append(bindings, publishedBinding{hostIP: b.HostIP})
-		}
-	}
-	if req.HostConfig.PublishAllPorts {
-		// The engine binds every exposed port on its default address.
-		bindings = append(bindings, publishedBinding{})
-	}
-	return len(bindings) > 0, bindings
-}
-
-// hostStackOptionsReason is the refusal for a NetworkMode that carries
-// options for Podman's pasta or slirp4netns, such as "pasta:-t,0.0.0.0/8080:80".
-// The options include port forwards that never appear in PortBindings, so the
-// port gates can't see them. The bare modes carry no options and publish only
-// through PortBindings, which are already read.
-func (req exposureDockerCreate) hostStackOptionsReason() string {
-	lower := strings.ToLower(strings.TrimSpace(req.HostConfig.NetworkMode))
-	if strings.HasPrefix(lower, "pasta:") || strings.HasPrefix(lower, "slirp4netns:") {
-		return fmt.Sprintf("network mode %q carries pasta or slirp4netns options that can publish ports the port gates can't read", req.HostConfig.NetworkMode)
-	}
-	return ""
-}
-
-func (req exposureDockerCreate) unknownPortKey() string {
-	for _, entry := range req.HostConfig.PortBindings {
-		for _, b := range entry {
-			if b.unknownKey != "" {
-				return b.unknownKey
-			}
-		}
-	}
-	return ""
-}
-
-func (req exposureDockerCreate) networks() networkRefs {
-	var refs networkRefs
-	dockerNetworkModeRefs(req.HostConfig.NetworkMode, &refs)
-	keys := make([]string, 0, len(req.NetworkingConfig.EndpointsConfig))
-	for key := range req.NetworkingConfig.EndpointsConfig {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	for _, key := range keys {
-		refs.add(key)
-		var endpoint struct {
-			NetworkID string `json:"NetworkID"`
-		}
-		if err := json.Unmarshal(req.NetworkingConfig.EndpointsConfig[key], &endpoint); err != nil {
-			if refs.refusal == "" {
-				refs.refusal = fmt.Sprintf("endpoint config for %q could not be decoded", key)
-			}
-			continue
-		}
-		refs.bind(key, endpoint.NetworkID)
-	}
-	return refs
-}
-
-// ---------------------------------------------------------------------------
-// Libpod container create
-// ---------------------------------------------------------------------------
-
-type exposureLibpodCreate struct {
-	NetNS             libpodNamespace            `json:"netns"`
-	Pod               string                     `json:"pod"`
-	PortMappings      []exposurePortMapping      `json:"portmappings"`
-	PublishImagePorts *bool                      `json:"publish_image_ports"`
-	Networks          map[string]json.RawMessage `json:"networks"`
-	CNINetworks       []string                   `json:"cni_networks"`
-	NetworkOptions    map[string]json.RawMessage `json:"network_options"`
-}
-
-// hostStackOptionsReason is the refusal for options handed to Podman's pasta
-// or slirp4netns, which can forward host ports (pasta -t 0.0.0.0/8080:80) that
-// portmappings never lists. It reads network_options for either key, in any
-// letter case, and a non-empty netns value for either mode. A bare pasta or
-// slirp4netns publishes only through portmappings, which are already read.
-func (req exposureLibpodCreate) hostStackOptionsReason() string {
-	for key, raw := range req.NetworkOptions {
-		if !isHostStackMode(key) {
-			continue
-		}
-		if trimmed := strings.TrimSpace(string(raw)); trimmed != "null" && trimmed != "[]" {
-			return fmt.Sprintf("network_options for %q can forward host ports the port gates can't read", key)
-		}
-	}
-	if isHostStackMode(req.NetNS.NSMode) && strings.TrimSpace(req.NetNS.Value) != "" {
-		return fmt.Sprintf("netns %q with a value can forward host ports the port gates can't read", req.NetNS.NSMode)
-	}
-	return ""
-}
-
-func (req exposureLibpodCreate) unknownPortKey() string {
-	for _, m := range req.PortMappings {
-		if m.unknownKey != "" {
-			return m.unknownKey
-		}
-	}
-	return ""
-}
-
-func isHostStackMode(mode string) bool {
-	lower := strings.ToLower(strings.TrimSpace(mode))
-	return lower == "pasta" || lower == "slirp4netns"
-}
-
-func (req exposureLibpodCreate) ports() (bool, []publishedBinding) {
-	var bindings []publishedBinding
-	for _, mapping := range req.PortMappings {
-		bindings = append(bindings, publishedBinding{hostIP: mapping.HostIP})
-	}
-	if req.PublishImagePorts != nil && *req.PublishImagePorts {
-		bindings = append(bindings, publishedBinding{})
-	}
-	return len(bindings) > 0, bindings
-}
-
-// networks reads the networks a libpod create joins. netns bridge (and the
-// empty, default and private spellings Podman maps to it) joins the keys of
-// networks and cni_networks, or Podman's default network when there are none.
-// A pod's network namespace is the pod's, which this create doesn't set.
-func (req exposureLibpodCreate) networks() networkRefs {
-	var refs networkRefs
-	mode := strings.ToLower(strings.TrimSpace(req.NetNS.NSMode))
-	switch mode {
-	case "none":
-		return refs
-	case "host":
-		refs.add("host")
-		return refs
-	case "", "default", "private", "bridge":
-	default:
-		refs.refusal = fmt.Sprintf("network mode %q joins a namespace allowed_networks can't verify", req.NetNS.NSMode)
-		return refs
-	}
-	if strings.TrimSpace(req.Pod) != "" {
-		refs.refusal = "joining a pod shares the pod's network namespace, which allowed_networks can't verify"
-		return refs
-	}
-	keys := make([]string, 0, len(req.Networks))
-	for key := range req.Networks {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	for _, key := range keys {
-		refs.add(key)
-	}
-	for _, name := range req.CNINetworks {
-		refs.add(name)
-	}
-	if len(refs.refs) == 0 {
-		refs.add("podman")
-	}
-	return refs
-}
-
-// ---------------------------------------------------------------------------
 // Services
 // ---------------------------------------------------------------------------
 
@@ -658,39 +483,80 @@ func (g *resourceLimitGuard) guardContainerCreateExposure(w http.ResponseWriter,
 		return false
 	}
 	if libpod {
-		var req exposureLibpodCreate
-		if err := json.Unmarshal(body, &req); err != nil {
-			return g.denyUndecodable(w, r, "libpod container create", err, policy.DenyResponseVerbosity)
-		}
-		if !g.denyUnknownPortKey(w, r, "libpod container create", opts, req.unknownPortKey(), policy.DenyResponseVerbosity) {
-			return false
-		}
-		if !g.denyHostStackOptions(w, r, "libpod container create", opts, req.hostStackOptionsReason(), policy.DenyResponseVerbosity) {
-			return false
-		}
-		published, bindings := req.ports()
-		return g.enforceExposure(w, r, "libpod container create", opts, published, bindings, req.networks(),
-			policy.LibpodContainerCreate.AllowHostNetwork, policy.DenyResponseVerbosity)
+		return g.guardLibpodContainerCreateExposure(w, r, body, opts, policy)
 	}
-	var req exposureDockerCreate
-	if err := json.Unmarshal(body, &req); err != nil {
+	req := acquireContainerCreateRequest()
+	defer releaseContainerCreateRequest(req)
+	if err := json.Unmarshal(body, req); err != nil {
 		return g.denyUndecodable(w, r, "container create", err, policy.DenyResponseVerbosity)
 	}
-	if !g.denyUnknownPortKey(w, r, "container create", opts, req.unknownPortKey(), policy.DenyResponseVerbosity) {
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	lowerCompatExposure(req, it)
+	if it.DecodeErr != nil {
+		return g.denyUndecodable(w, r, "container create", it.DecodeErr, policy.DenyResponseVerbosity)
+	}
+	if !g.denyUnknownPortKey(w, r, "container create", opts, it.unknownPortKey(), policy.DenyResponseVerbosity) {
 		return false
 	}
-	if !g.denyHostStackOptions(w, r, "container create", opts, req.hostStackOptionsReason(), policy.DenyResponseVerbosity) {
+	if !g.denyHostStackOptions(w, r, "container create", opts, it.HostStackReason, policy.DenyResponseVerbosity) {
 		return false
 	}
-	published, bindings := req.ports()
-	if !g.enforceExposure(w, r, "container create", opts, published, bindings, req.networks(),
+	published, bindings := it.exposureBindings()
+	if !g.enforceExposure(w, r, "container create", opts, published, bindings, compatNetworkRefs(it),
 		policy.ContainerCreate.AllowHostNetwork, policy.DenyResponseVerbosity) {
 		return false
 	}
 	if !requireInternal {
 		return true
 	}
-	return g.enforceInternalNetworks(w, r, "container create", req.internalNetworks(), policy.DenyResponseVerbosity)
+	return g.enforceInternalNetworks(w, r, "container create", compatInternalRefs(it), policy.DenyResponseVerbosity)
+}
+
+// guardLibpodContainerCreateExposure holds a libpod container create body to
+// the exposure gates. It returns false when a response was written.
+func (g *resourceLimitGuard) guardLibpodContainerCreateExposure(w http.ResponseWriter, r *http.Request, body []byte, opts NetworkExposureOptions, policy PolicyConfig) bool {
+	const subject = "libpod container create"
+	var req libpodContainerCreateRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		return g.denyUndecodable(w, r, subject, err, policy.DenyResponseVerbosity)
+	}
+	cni, err := decodeCNINetworks(body)
+	if err != nil {
+		return g.denyUndecodable(w, r, subject, err, policy.DenyResponseVerbosity)
+	}
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	it.Shape = createShapeLibpod
+	lowerLibpodExposure(&req, it)
+	it.NetCNI = cni
+	return g.holdLibpodExposure(w, r, subject, it, opts, policy.LibpodContainerCreate.AllowHostNetwork, policy.DenyResponseVerbosity)
+}
+
+// decodeCNINetworks reads cni_networks, which the typed libpod create request
+// doesn't carry: naming it there would make it a known root field.
+func decodeCNINetworks(body []byte) ([]string, error) {
+	var req struct {
+		CNINetworks []string `json:"cni_networks"`
+	}
+	err := json.Unmarshal(body, &req)
+	return req.CNINetworks, err
+}
+
+// holdLibpodExposure runs the exposure gates over a lowered libpod container or
+// pod create. It returns false when a response was written.
+func (g *resourceLimitGuard) holdLibpodExposure(w http.ResponseWriter, r *http.Request, subject string, it *createIntent, opts NetworkExposureOptions, allowHost bool, verbosity DenyResponseVerbosity) bool {
+	if it.DecodeErr != nil {
+		return g.denyUndecodable(w, r, subject, it.DecodeErr, verbosity)
+	}
+	if !g.denyUnknownPortKey(w, r, subject, opts, it.unknownPortKey(), verbosity) {
+		return false
+	}
+	if !g.denyHostStackOptions(w, r, subject, opts, it.HostStackReason, verbosity) {
+		return false
+	}
+	published, bindings := it.exposureBindings()
+	return g.enforceExposure(w, r, subject, opts, published, bindings, libpodNetworkRefs(it), allowHost, verbosity)
 }
 
 // networkConnectTarget extracts the network reference from a Docker-compat or
@@ -870,19 +736,19 @@ func (g *resourceLimitGuard) guardPodCreateExposure(w http.ResponseWriter, r *ht
 			"libpod pod create denied: request body could not be read", policy.DenyResponseVerbosity)
 		return false
 	}
-	var req exposureLibpodCreate
+	var req libpodPodCreateRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		return g.denyUndecodable(w, r, "libpod pod create", err, policy.DenyResponseVerbosity)
 	}
-	if !g.denyUnknownPortKey(w, r, "libpod pod create", opts, req.unknownPortKey(), policy.DenyResponseVerbosity) {
-		return false
+	cni, err := decodeCNINetworks(body)
+	if err != nil {
+		return g.denyUndecodable(w, r, "libpod pod create", err, policy.DenyResponseVerbosity)
 	}
-	if !g.denyHostStackOptions(w, r, "libpod pod create", opts, req.hostStackOptionsReason(), policy.DenyResponseVerbosity) {
-		return false
-	}
-	published, bindings := req.ports()
-	return g.enforceExposure(w, r, "libpod pod create", opts, published, bindings, req.networks(),
-		policy.LibpodPodCreate.AllowHostNetwork, policy.DenyResponseVerbosity)
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	lowerLibpodPodExposure(&req, it)
+	it.NetCNI = cni
+	return g.holdLibpodExposure(w, r, "libpod pod create", it, opts, policy.LibpodPodCreate.AllowHostNetwork, policy.DenyResponseVerbosity)
 }
 
 // guardPlayKubeExposure refuses POST /libpod/play/kube and its

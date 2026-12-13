@@ -30,25 +30,21 @@ import (
 // denyInheritedFieldsReason runs the container create gates over the pod's
 // inherited fields.
 func (p libpodPodCreatePolicy) denyInheritedFieldsReason(ctx context.Context, req libpodPodCreateRequest) string {
-	if reason := p.container.denyBindMountReason(req.Mounts); reason != "" {
+	if reason := p.container.mountReason(ctx, &libpodContainerCreateRequest{Mounts: req.Mounts}, []createDim{dimBindMounts}); reason != "" {
 		return podCreateReason(reason)
 	}
 	// allowed_bind_propagation over the pod's mounts[] and volumes[], which are
 	// copied onto the infra container the same way allowed_bind_mounts is
 	// checked above. Podman always defaults a bind to rprivate, so this needs
 	// no daemon root lookup; ctx only carries the request logger.
-	if reason := p.container.denyBindPropagationReason(ctx, libpodContainerCreateRequest{
+	if reason := p.container.mountReason(ctx, &libpodContainerCreateRequest{
 		Mounts:  req.Mounts,
 		Volumes: req.Volumes,
-	}); reason != "" {
+	}, []createDim{dimBindPropagation}); reason != "" {
 		return podCreateReason(reason)
 	}
 	if len(req.Devices) > 0 {
-		devices := make([]libpodDevice, 0, len(req.Devices))
-		for _, path := range req.Devices {
-			devices = append(devices, libpodDevice{Path: path})
-		}
-		if reason := p.container.denyDeviceReason(devices); reason != "" {
+		if reason := p.devicesReason(req.Devices); reason != "" {
 			return podCreateReason(reason)
 		}
 	}
@@ -84,10 +80,10 @@ func (p libpodPodCreatePolicy) denyInheritedFieldsReason(ctx context.Context, re
 // references in volumes, image_volumes and volumes_from are checked by the
 // ownership layer when isolation is on (libpodPodCreateReferences).
 func (p libpodPodCreatePolicy) denyInheritedVolumesReason(req libpodPodCreateRequest) string {
-	if reason := p.container.denyOverlayVolumeReason(req.OverlayVolumes); reason != "" {
-		return podCreateReason(reason)
-	}
-	if reason := p.container.denyNamedVolumeOverlayReason(req.Volumes); reason != "" {
+	if reason := p.container.mountReason(context.Background(), &libpodContainerCreateRequest{
+		OverlayVolumes: req.OverlayVolumes,
+		Volumes:        req.Volumes,
+	}, []createDim{dimOverlayVolumes, dimNamedVolumes}); reason != "" {
 		return podCreateReason(reason)
 	}
 	if len(p.container.allowedImages) > 0 {
@@ -100,11 +96,13 @@ func (p libpodPodCreatePolicy) denyInheritedVolumesReason(req libpodPodCreateReq
 			}
 		}
 	}
-	if reason := p.container.denyDockerParityReason(libpodContainerCreateRequest{
-		VolumesFrom:    req.VolumesFrom,
-		CgroupParent:   req.CgroupParent,
-		ResourceLimits: req.ResourceLimits,
-	}); reason != "" {
+	if reason := p.container.scalarReason(&libpodContainerCreateRequest{
+		VolumesFrom:  req.VolumesFrom,
+		CgroupParent: req.CgroupParent,
+	}, []createDim{dimVolumesFrom, dimCgroupParent}); reason != "" {
+		return podCreateReason(reason)
+	}
+	if reason := p.limitRulesReason(req.ResourceLimits); reason != "" {
 		return podCreateReason(reason)
 	}
 	// The require_*_limit options are not applied: a pod is an optional
@@ -131,16 +129,16 @@ func (p libpodPodCreatePolicy) denySecurityOptReason(opts []string, noInfra bool
 		switch key {
 		case "seccomp":
 			seccompSet = true
-			if reason := p.container.denySeccompReason(value); reason != "" {
+			if reason := p.seccompReason(value); reason != "" {
 				return reason
 			}
 		case "apparmor":
 			apparmorSet = true
-			if reason := p.container.denyAppArmorReason(value); reason != "" {
+			if reason := p.appArmorReason(value); reason != "" {
 				return reason
 			}
 		case "label":
-			if reason := p.container.denySelinuxReason([]string{value}, false); reason != "" {
+			if reason := p.selinuxReason(value); reason != "" {
 				return reason
 			}
 		case "systempaths":
@@ -156,24 +154,86 @@ func (p libpodPodCreatePolicy) denySecurityOptReason(opts []string, noInfra bool
 	}
 	// A pod that names no seccomp or AppArmor profile gives its infra
 	// container the daemon's default, which a container create evaluates as
-	// the "default" allowlist entry (denySeccompReason and denyAppArmorReason
-	// with an empty profile). The pod has to meet the same list, or an
+	// the "default" allowlist entry (seccompReason and appArmorReason with an
+	// empty profile). The pod has to meet the same list, or an
 	// allowlist that excludes the default is bypassed by leaving the option
 	// out. A no_infra pod has no infra container to carry either profile.
 	if noInfra {
 		return ""
 	}
 	if !seccompSet {
-		if reason := p.container.denySeccompReason(""); reason != "" {
+		if reason := p.seccompReason(""); reason != "" {
 			return reason
 		}
 	}
 	if !apparmorSet {
-		if reason := p.container.denyAppArmorReason(""); reason != "" {
+		if reason := p.appArmorReason(""); reason != "" {
 			return reason
 		}
 	}
 	return ""
+}
+
+// limitRulesReason holds the pod's resource_limits.devices allow rules to the
+// container create device cgroup rule list.
+func (p libpodPodCreatePolicy) limitRulesReason(limits libpodResourceLimits) string {
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	it.Shape = createShapeLibpod
+	lowerLibpodCgroupRules(&libpodContainerCreateRequest{ResourceLimits: limits}, it)
+	policy := fromLibpodPolicy(&p.container)
+	reason, _ := evaluate(it, &policy, []createDim{dimLimitRules})
+	return reason
+}
+
+// devicesReason holds the pod's devices to the container create device gate,
+// by lowering each path onto an intent the way a devices[] entry would be.
+func (p libpodPodCreatePolicy) devicesReason(paths []string) string {
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	it.Shape = createShapeLibpod
+	for _, path := range paths {
+		it.Devices = append(it.Devices, lowerLibpodDevice(libpodDevice{Path: path}, createOriginDevices))
+	}
+	policy := fromLibpodPolicy(&p.container)
+	reason, _ := evaluate(it, &policy, libpodDeviceDims)
+	return reason
+}
+
+// seccompReason, appArmorReason and selinuxReason hold one security_opt value
+// to the container create gate for its module, by lowering it onto an intent
+// the way a container create body's field would be. An empty profile is the
+// daemon default, which the gates read as the "default" allowlist entry.
+func (p libpodPodCreatePolicy) seccompReason(profile string) string {
+	return p.confinementReason(libpodSeccompDims, func(sec *secIntent) {
+		if profile = strings.TrimSpace(profile); profile != "" {
+			sec.Seccomp.Entries = append(sec.Seccomp.Entries, secProfile{Value: profile})
+		}
+	})
+}
+
+func (p libpodPodCreatePolicy) appArmorReason(profile string) string {
+	return p.confinementReason(libpodAppArmorDims, func(sec *secIntent) {
+		if profile = strings.TrimSpace(profile); profile != "" {
+			sec.AppArmor.Entries = append(sec.AppArmor.Entries, secProfile{Value: profile})
+		}
+	})
+}
+
+func (p libpodPodCreatePolicy) selinuxReason(opt string) string {
+	return p.confinementReason(libpodSELinuxDims, func(sec *secIntent) {
+		sec.SELinux = append(sec.SELinux, strings.TrimSpace(opt))
+	})
+}
+
+func (p libpodPodCreatePolicy) confinementReason(dims []createDim, fill func(sec *secIntent)) string {
+	it := acquireCreateIntent()
+	defer releaseCreateIntent(it)
+	it.Shape = createShapeLibpod
+	fill(&it.Sec)
+	policy := fromLibpodPolicy(&p.container)
+	reason, _ := evaluate(it, &policy, dims)
+	return reason
 }
 
 // splitSecurityOpt splits one security_opt entry at the first "=" or ":" and

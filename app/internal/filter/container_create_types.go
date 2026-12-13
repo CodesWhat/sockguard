@@ -99,7 +99,7 @@ type containerCreateRequest struct {
 	// MAC address field. The daemon still honors it, applying it to the
 	// container's primary network endpoint exactly like
 	// NetworkingConfig.EndpointsConfig[*].MacAddress does — see
-	// denyRootMacAddressReason in container_create.go for why it is gated
+	// evalRootMAC in create_policy_scalars.go for why it is gated
 	// identically to that field rather than left as an unchecked bypass.
 	MacAddress       string                          `json:"MacAddress"`
 	NetworkingConfig containerCreateNetworkingConfig `json:"NetworkingConfig"`
@@ -113,12 +113,17 @@ type containerCreateRequest struct {
 // the identical endpoint-config attack surface (static IP, MAC, links,
 // driver opts) — see denyNetworkingConfigReason.
 type containerCreateNetworkingConfig struct {
-	EndpointsConfig map[string]*networkEndpointConfig `json:"EndpointsConfig"`
+	EndpointsConfig endpointConfigMap `json:"EndpointsConfig"`
 }
 
 type containerCreateHostConfig struct {
-	Privileged        bool                    `json:"Privileged"`
-	NetworkMode       string                  `json:"NetworkMode"`
+	Privileged  bool   `json:"Privileged"`
+	NetworkMode string `json:"NetworkMode"`
+	// PortBindings and PublishAllPorts stay raw: only the network exposure gates
+	// read them, and they read them from the lowered intent, so a body that
+	// spells one oddly still decodes here.
+	PortBindings      json.RawMessage         `json:"PortBindings"`
+	PublishAllPorts   json.RawMessage         `json:"PublishAllPorts"`
 	PidMode           string                  `json:"PidMode"`
 	IpcMode           string                  `json:"IpcMode"`
 	UsernsMode        string                  `json:"UsernsMode"`
@@ -149,7 +154,7 @@ type containerCreateHostConfig struct {
 	ExtraHosts        []string                `json:"ExtraHosts"`
 	// OomScoreAdj, StorageOpt and VolumeDriver are held by the opt-in
 	// deny_negative_oom_score_adj, allow_storage_opts and
-	// allowed_volume_drivers gates. See container_create_field_gates.go.
+	// allowed_volume_drivers gates. See evalVolumeDrivers in create_policy_scalars.go.
 	OomScoreAdj  int               `json:"OomScoreAdj"`
 	StorageOpt   map[string]string `json:"StorageOpt"`
 	VolumeDriver string            `json:"VolumeDriver"`
@@ -342,7 +347,7 @@ func releaseContainerCreateRequest(req *containerCreateRequest) {
 //   - Maps are cleared and pointer fields are nil'd. A surviving PidsLimit
 //     would satisfy a required-limit check the new body never asked for, and
 //     a surviving MaskedPaths pointer reads as "explicitly set to empty",
-//     which is the exact signal denySystemPathsReason denies on.
+//     which is the exact signal dimSystemPaths denies on.
 func (r *containerCreateRequest) resetForReuse() {
 	clear(r.Cmd)
 	clear(r.Entrypoint)
@@ -361,6 +366,8 @@ func (r *containerCreateRequest) resetForReuse() {
 	h := &r.HostConfig
 	h.Privileged = false
 	h.NetworkMode = ""
+	h.PortBindings = h.PortBindings[:0]
+	h.PublishAllPorts = h.PublishAllPorts[:0]
 	h.PidMode = ""
 	h.IpcMode = ""
 	h.UsernsMode = ""
