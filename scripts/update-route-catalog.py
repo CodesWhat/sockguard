@@ -3,12 +3,12 @@
 
 The output is deterministic: routes are sorted and nothing is timestamped, so
 running this at the pinned revisions must reproduce
-app/internal/cmd/known_api_routes.json byte for byte. The offline parser tests
+app/internal/route/known_api_routes.json byte for byte. The offline parser tests
 (scripts/update-route-catalog.test.mjs) are the CI gate. Manual reproducibility
 check, which needs network access:
 
     python3 scripts/update-route-catalog.py
-    git diff --exit-code app/internal/cmd/known_api_routes.json
+    git diff --exit-code app/internal/route/known_api_routes.json
 
 The catalog lists HTTP routes only. Native gRPC on the Docker socket, such as
 the moby Jobs extension (org.mobyproject.extension.jobs.api.v0.Jobs), is not an
@@ -161,7 +161,7 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         sources = dict(zip((entry["name"] for entry in entries), pool.map(fetch, [entry["download_url"] for entry in entries])))
     routes = build_routes(engine, sources, ROOT)
-    output = ROOT / "app/internal/cmd/known_api_routes.json"
+    output = ROOT / "app/internal/route/known_api_routes.json"
     output.write_text(render(routes, engine_url))
     print(f"Wrote {len(routes)} routes to {output.relative_to(ROOT)}")
 

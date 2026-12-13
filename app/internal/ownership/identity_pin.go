@@ -81,7 +81,7 @@ func pinOwnedContainer(logger *slog.Logger, w http.ResponseWriter, r *http.Reque
 	r.URL.Path = pinned
 	r.URL.RawPath = ""
 	if meta != nil {
-		meta.NormPath = filter.NormalizePath(pinned)
+		meta.SetNormPath(r.Method, filter.NormalizePath(pinned))
 	}
 	return true
 }

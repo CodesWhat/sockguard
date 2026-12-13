@@ -324,12 +324,12 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 			if action == ActionDeny && activePolicy.isHoldRule(ruleIndex) {
 				reasonCode = reasonCodeMatchedHoldRule
 			}
-			stampDecisionOnMeta(meta, action, ruleIndex, reasonCode, reason, normPath)
+			stampDecisionOnMeta(meta, r.Method, action, ruleIndex, reasonCode, reason, normPath)
 			action, acknowledgmentReason, hardDeny := EnforceReadExfiltrationAcknowledgment(action, r.Method, normPath, opts.AllowReadExfiltration)
 			if acknowledgmentReason != "" {
 				reasonCode = reasonCodeReadExfiltrationAckRequired
 				reason = acknowledgmentReason
-				stampDecisionOnMeta(meta, action, ruleIndex, reasonCode, reason, normPath)
+				stampDecisionOnMeta(meta, r.Method, action, ruleIndex, reasonCode, reason, normPath)
 			}
 
 			// A request a hold rule matched is asked about instead of denied
@@ -508,7 +508,7 @@ func resolveNormalizedRoute(meta *logging.RequestMeta, r *http.Request) (normPat
 	return NormalizePath(r.URL.Path), "", false
 }
 
-func stampDecisionOnMeta(meta *logging.RequestMeta, action Action, ruleIndex int, reasonCode, reason, normPath string) {
+func stampDecisionOnMeta(meta *logging.RequestMeta, method string, action Action, ruleIndex int, reasonCode, reason, normPath string) {
 	if meta == nil {
 		return
 	}
@@ -516,7 +516,7 @@ func stampDecisionOnMeta(meta *logging.RequestMeta, action Action, ruleIndex int
 	meta.Rule = ruleIndex
 	meta.ReasonCode = reasonCode
 	meta.Reason = reason
-	meta.NormPath = normPath
+	meta.SetNormPath(method, normPath)
 }
 
 // runAllowedInspection runs the request-body inspectors under a slowloris read
@@ -1004,7 +1004,7 @@ func denyWithReasonCode(w http.ResponseWriter, r *http.Request, logger *slog.Log
 		meta.ReasonCode = reasonCode
 		meta.Reason = reason
 		if meta.NormPath == "" {
-			meta.NormPath = NormalizePath(r.URL.Path)
+			meta.SetNormPath(r.Method, NormalizePath(r.URL.Path))
 		}
 	}
 	if err := httpjson.Write(w, http.StatusForbidden, denyResponse(r, reasonCode, reason, verbosity)); err != nil {
