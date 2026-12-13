@@ -1481,13 +1481,16 @@ func buildImageTrustRaw(opts ImageTrustOptions) imagetrust.RawConfig {
 	}
 }
 
-// compatEarlyStages and compatLateStages are the dimension groups the compat
-// inspector runs, in order. The endpoint configs are lowered between them, so a
-// body an early check denies never pays for a large EndpointsConfig.
+// The dimension groups the compat inspector runs, in order. The mounts and the
+// endpoint configs are lowered between them, so a body an earlier check denies
+// never pays for sorting a large Config.Volumes or EndpointsConfig.
 var (
-	compatEarlyStages = [][]createDim{
+	compatHeadStages = [][]createDim{
 		launchImageDims, compatHostAccessDims, sysctlsDims, compatVolumesFromDims,
-		compatHostUTSDims, compatScalarDims, compatDeviceDims, compatMountFieldDims,
+		compatHostUTSDims, compatScalarHeadDims,
+	}
+	compatMountStages = [][]createDim{
+		compatScalarMountDims, compatDeviceDims, compatMountFieldDims,
 		compatAnnotationDims, compatMountDims,
 	}
 	compatLateStages = [][]createDim{compatNetworkDims, compatConfinementDims, compatResourceDims}
@@ -1535,9 +1538,12 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	lowerCompatHostAccess(createReq, it)
 	lowerCompatConfinement(createReq, it)
 	lowerCompatDevices(createReq, it)
-	lowerCompatMountAccess(createReq, it)
 	lowerCompatScalars(createReq, it)
-	if reason, err := evaluateStages(r.Context(), it, &policy, compatEarlyStages); err != nil {
+	if reason, _ := evaluateStages(r.Context(), it, &policy, compatHeadStages); reason != "" {
+		return reason, nil
+	}
+	lowerCompatMountAccess(createReq, it)
+	if reason, err := evaluateStages(r.Context(), it, &policy, compatMountStages); err != nil {
 		return "", bindPropagationLookupFailure(logger, r, "container create", err)
 	} else if reason != "" {
 		return reason, nil

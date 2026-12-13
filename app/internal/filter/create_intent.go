@@ -1492,12 +1492,25 @@ func lowerLibpodSecurity(req *libpodContainerCreateRequest, it *createIntent) {
 	sec.SystemPathsUnconfined = len(req.Unmask) > 0
 }
 
-// lowerLibpodNetworks lowers the Networks map and the namespace the networks
-// attach through. Endpoints and Nets are sorted by network name. The network
+// lowerLibpodNetworks lowers the network namespace, the pod join and the
+// Networks map. Endpoints and Nets are sorted by network name. The network
 // exposure guard adds the ports through lowerLibpodExposure.
 func lowerLibpodNetworks(req *libpodContainerCreateRequest, it *createIntent) {
+	lowerLibpodNetworkMode(req, it)
+	lowerLibpodEndpoints(req, it)
+}
+
+// lowerLibpodNetworkMode lowers the pod join and the namespace the networks
+// attach through, which checks ahead of the endpoints read.
+func lowerLibpodNetworkMode(req *libpodContainerCreateRequest, it *createIntent) {
 	it.PodJoin = req.Pod
 	it.NS[createNSNet] = lowerLibpodNS(libpodNetNS, req.NetNS)
+}
+
+// lowerLibpodEndpoints lowers the Networks map, the one field that grows with
+// the body. The inspector runs it just before the first check that reads the
+// endpoints, so a body an earlier check denies never pays for it.
+func lowerLibpodEndpoints(req *libpodContainerCreateRequest, it *createIntent) {
 	for name, opts := range req.Networks {
 		endpoint := endpointIntent{Network: name}
 		if opts != nil {

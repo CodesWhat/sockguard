@@ -405,14 +405,20 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 	return p
 }
 
-// libpodCreateStages is every dimension group the libpod inspector runs, in
-// the order it runs them.
-var libpodCreateStages = [][]createDim{
-	launchImageDims, libpodImageSourceDims, libpodHostAccessDims, libpodImageVolumeModeDims,
-	libpodMountDims, libpodLogDriverDims, libpodDeviceDims, libpodScalarDims,
-	libpodDeviceRuleDims, libpodEndpointDims, libpodConfinementDims, libpodResourceDims,
-	sysctlsDims, libpodSystemdDims, libpodUnifiedDims, libpodPodJoinDims, libpodResidualDims,
-}
+// The dimension groups the libpod inspector runs, in order. The endpoints are
+// lowered between them, so a body an earlier check denies never pays for a
+// large networks map.
+var (
+	libpodHeadStages = [][]createDim{
+		launchImageDims, libpodImageSourceDims, libpodHostAccessDims, libpodImageVolumeModeDims,
+		libpodMountDims, libpodLogDriverDims, libpodDeviceDims, libpodScalarDims,
+		libpodDeviceRuleDims,
+	}
+	libpodTailStages = [][]createDim{
+		libpodEndpointDims, libpodConfinementDims, libpodResourceDims,
+		sysctlsDims, libpodSystemdDims, libpodUnifiedDims, libpodPodJoinDims, libpodResidualDims,
+	}
+)
 
 func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
 	if r == nil || r.Method != http.MethodPost || !isLibpodContainerCreatePath(normalizedPath) {
@@ -448,9 +454,13 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	lowerLibpodDeviceAccess(&createReq, it)
 	lowerLibpodMountAccess(&createReq, it)
 	lowerLibpodScalars(&createReq, it)
-	lowerLibpodNetworks(&createReq, it)
+	lowerLibpodNetworkMode(&createReq, it)
 	// Libpod's mount rules read no daemon state, so only a verdict comes back.
-	if reason, _ := evaluateStages(r.Context(), it, &policy, libpodCreateStages); reason != "" {
+	if reason, _ := evaluateStages(r.Context(), it, &policy, libpodHeadStages); reason != "" {
+		return reason, nil
+	}
+	lowerLibpodEndpoints(&createReq, it)
+	if reason, _ := evaluateStages(r.Context(), it, &policy, libpodTailStages); reason != "" {
 		return reason, nil
 	}
 	return pinVerifiedImage(logger, r, p.imageTrust(), "libpod container create", createReq.Image, body, rewriteLibpodJSONImageField)

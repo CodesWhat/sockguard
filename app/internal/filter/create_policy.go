@@ -199,7 +199,11 @@ var (
 	// scalars after it. Annotations sit between the devices and the mounts, and
 	// the log driver and endpoint settings after them.
 	compatVolumesFromDims = []createDim{dimVolumesFrom}
-	compatScalarDims      = []createDim{dimCgroupParent, dimGroups, dimOOMScore, dimStorageOpts, dimVolumeDrivers, dimExtraHosts, dimLinks, dimRuntime}
+	// The scalars split where the first one that reads the mounts starts, so
+	// the inspector lowers the mounts just before it.
+	compatScalarDims      = slices.Concat(compatScalarHeadDims, compatScalarMountDims)
+	compatScalarHeadDims  = []createDim{dimCgroupParent, dimGroups, dimOOMScore, dimStorageOpts}
+	compatScalarMountDims = []createDim{dimVolumeDrivers, dimExtraHosts, dimLinks, dimRuntime}
 	compatAnnotationDims  = []createDim{dimAnnotations}
 	compatNetworkDims     = []createDim{dimLogDriver, dimEndpointConfig, dimRootMAC}
 	compatResourceDims    = []createDim{dimResources, dimRequiredLabels}
