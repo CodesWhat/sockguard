@@ -318,6 +318,84 @@ func BenchmarkInspectContainerCreate(b *testing.B) {
 	}
 }
 
+// BenchmarkInspectLibpodContainerCreate is the libpod twin of
+// BenchmarkInspectContainerCreate: the same two policies and bodies, spelled
+// the way SpecGenerator spells them, so the two can be read side by side. It is
+// the baseline the shared create evaluator is held to (design slice 11).
+func BenchmarkInspectLibpodContainerCreate(b *testing.B) {
+	permissive := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{
+		AllowPrivileged:        true,
+		AllowHostNetwork:       true,
+		AllowHostPID:           true,
+		AllowHostIPC:           true,
+		AllowHostUserNS:        true,
+		AllowedBindMounts:      []string{"/"},
+		AllowAllDevices:        true,
+		AllowDeviceRequests:    true,
+		AllowDeviceCgroupRules: true,
+		AllowAllCapabilities:   true,
+		AllowSysctls:           true,
+	})
+	strict := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{
+		AllowedBindMounts:          []string{"/srv/data"},
+		AllowedDevices:             []string{"/dev/null"},
+		AllowedCapabilities:        []string{"NET_BIND_SERVICE"},
+		RequireNoNewPrivileges:     true,
+		RequireDropAllCapabilities: true,
+		RequireMemoryLimit:         true,
+		RequireCPULimit:            true,
+		RequirePidsLimit:           true,
+		DenyUnconfinedSeccomp:      true,
+		DenyUnconfinedAppArmor:     true,
+	})
+
+	simpleBody := []byte(`{
+		"image":"alpine:3.19",
+		"command":["sh","-c","echo hi"],
+		"labels":{"app":"web"},
+		"netns":{"nsmode":"bridge"},
+		"systemd":"false"
+	}`)
+	strictBody := []byte(`{
+		"image":"alpine:3.19",
+		"command":["sh","-c","echo hi"],
+		"labels":{"app":"web"},
+		"netns":{"nsmode":"bridge"},
+		"systemd":"false",
+		"mounts":[{"type":"bind","source":"/srv/data","destination":"/data","options":["rbind","ro"]}],
+		"resource_limits":{
+			"memory":{"limit":67108864},
+			"cpu":{"quota":50000,"period":100000},
+			"pids":{"limit":256}
+		},
+		"cap_add":["NET_BIND_SERVICE"],
+		"cap_drop":["ALL"],
+		"seccomp_profile_path":"runtime/default",
+		"apparmor_profile":"docker-default",
+		"no_new_privileges":true,
+		"read_only_filesystem":true,
+		"user":"1000:1000"
+	}`)
+
+	cases := []struct {
+		name   string
+		body   []byte
+		policy libpodContainerCreatePolicy
+	}{
+		{"permissive_early_exit", simpleBody, permissive},
+		{"strict_full_walk", strictBody, strict},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			benchmarkInspectPolicy(b, func() *http.Request {
+				return newBenchmarkInspectorRequest(http.MethodPost, "/libpod/containers/create?name=web", tc.body)
+			}, func(req *http.Request, normalizedPath string) (string, error) {
+				return tc.policy.inspect(nil, req, normalizedPath)
+			})
+		})
+	}
+}
+
 // BenchmarkInspectBuild covers POST /build (query-only inspection in the
 // allow path).
 func BenchmarkInspectBuild(b *testing.B) {
