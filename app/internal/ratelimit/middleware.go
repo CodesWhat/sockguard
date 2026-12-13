@@ -14,6 +14,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/metrics"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // profileReleaser is a zero-alloc handle for releasing a per-profile
@@ -439,7 +440,7 @@ func (h *throttleHandler) serve(w http.ResponseWriter, r *http.Request, next htt
 // would burn budget on each command and, with a small burst, deny the ping
 // itself. Pings stay under the concurrency caps.
 func isPingPath(normPath string) bool {
-	return normPath == "/_ping" || normPath == "/libpod/_ping"
+	return route.IsPing(normPath)
 }
 
 // checkRateLimit applies the token-bucket gate. Returns true when the request
