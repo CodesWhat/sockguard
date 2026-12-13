@@ -385,7 +385,7 @@ func (h *throttleHandler) serve(w http.ResponseWriter, r *http.Request, next htt
 	} else {
 		normPath = apipath.NormalizePath(r.URL.Path)
 		if meta != nil {
-			meta.NormPath = normPath
+			meta.SetNormPath(r.Method, normPath)
 		}
 	}
 

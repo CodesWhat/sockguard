@@ -2,10 +2,8 @@ package ownership
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -13,11 +11,11 @@ import (
 	"testing"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // This file holds the ownership half of the write-route classification. The
-// catalog is the proxy's embedded known_api_routes.json, read from its source
-// file because cmd embeds it and this package cannot import cmd.
+// catalog is the route package's embedded known_api_routes.json.
 //
 // Every catalog write route whose path names an existing resource ({name},
 // {id}, ...) is sent through the real middleware as owner job-123 into a world
@@ -27,31 +25,20 @@ import (
 // fails here until ownership handles it or it is added to
 // ownerUnscopedWriteRoutes with a reason.
 
-const catalogPathForOwnershipTest = "../cmd/known_api_routes.json"
-
 var catalogRouteParameter = regexp.MustCompile(`\{[^{}]+\}`)
 
-type catalogWriteRoute struct {
-	Method string `json:"method"`
-	Path   string `json:"path"`
-}
+type catalogWriteRoute = route.CatalogRoute
 
 func loadCatalogWriteRoutes(t *testing.T) []catalogWriteRoute {
 	t.Helper()
-	raw, err := os.ReadFile(catalogPathForOwnershipTest)
+	routes, err := route.Catalog()
 	if err != nil {
-		t.Fatalf("read route catalog: %v", err)
-	}
-	var catalog struct {
-		Routes []catalogWriteRoute `json:"routes"`
-	}
-	if err := json.Unmarshal(raw, &catalog); err != nil {
-		t.Fatalf("decode route catalog: %v", err)
+		t.Fatalf("load route catalog: %v", err)
 	}
 	var writes []catalogWriteRoute
-	for _, route := range catalog.Routes {
-		if route.Method != http.MethodGet && route.Method != http.MethodHead {
-			writes = append(writes, route)
+	for _, r := range routes {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writes = append(writes, r)
 		}
 	}
 	if len(writes) == 0 {

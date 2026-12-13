@@ -58,7 +58,7 @@ func pinExecTarget(r *http.Request, containerPrefix, id string) {
 	r.URL.Path = version + containerPrefix + id + "/exec"
 	r.URL.RawPath = ""
 	if meta := logging.Meta(r.Context()); meta != nil {
-		meta.NormPath = NormalizePath(r.URL.Path)
+		meta.SetNormPath(r.Method, NormalizePath(r.URL.Path))
 	}
 }
 
