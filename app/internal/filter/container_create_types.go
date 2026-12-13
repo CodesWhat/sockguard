@@ -113,7 +113,7 @@ type containerCreateRequest struct {
 // the identical endpoint-config attack surface (static IP, MAC, links,
 // driver opts) — see denyNetworkingConfigReason.
 type containerCreateNetworkingConfig struct {
-	EndpointsConfig map[string]*networkEndpointConfig `json:"EndpointsConfig"`
+	EndpointsConfig endpointConfigMap `json:"EndpointsConfig"`
 }
 
 type containerCreateHostConfig struct {
