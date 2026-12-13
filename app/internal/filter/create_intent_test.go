@@ -1167,3 +1167,22 @@ func BenchmarkLowerCreateLibpod(b *testing.B) {
 		releaseCreateIntent(it)
 	}
 }
+
+// TestCreateIntentSortsConfigVolumeTiesOnOptions pins that two Volumes specs
+// sharing a source and destination come out in the same order every time,
+// whatever order the map is walked in.
+func TestCreateIntentSortsConfigVolumeTiesOnOptions(t *testing.T) {
+	compat := decodeCompatForIntent(t, "volume-ties", `{"Volumes":{"vol:/data:rw":{},"vol:/data:ro":{},"vol:/data:z":{},"vol:/data":{},"vol:/data:ro,z":{}}}`)
+	want := []string{"", "ro", "ro,z", "rw", "z"}
+	for i := range 200 {
+		it := new(createIntent)
+		lowerCompat(compat, it)
+		var got []string
+		for _, m := range it.Mounts {
+			got = append(got, strings.Join(m.Options, ","))
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("run %d: options order = %q, want %q", i, got, want)
+		}
+	}
+}
