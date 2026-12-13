@@ -720,3 +720,18 @@ func TestMatchClass(t *testing.T) {
 		t.Errorf("libpod logs stream = %d, want StreamQueryFollow", m.Class().Stream)
 	}
 }
+
+func TestEntryTail(t *testing.T) {
+	for pattern, want := range map[string]string{
+		"/containers/{name:.*}/json": "json",
+		"/networks/{id:.+}":          "",
+		"/libpod/networks/{name}":    "",
+		"/containers/json":           "json",
+		"/debug/pprof/":              "",
+		"/":                          "",
+	} {
+		if got := (Entry{Pattern: pattern}).Tail(); got != want {
+			t.Errorf("Tail(%q) = %q, want %q", pattern, got, want)
+		}
+	}
+}

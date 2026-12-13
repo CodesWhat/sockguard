@@ -59,4 +59,16 @@ func TestLegacy(t *testing.T) {
 	if got := Legacy(ConsumerProxy, ID(len(table))); got != OverrideNone {
 		t.Errorf("Legacy(proxy, past the table) = %d", got)
 	}
+	m, _ = Lookup("GET", "/libpod/containers/web/logs")
+	if got := Legacy(ConsumerVisibility, m.ID); got != OverrideGreedyName {
+		t.Errorf("Legacy(visibility, libpod logs) = %d, want OverrideGreedyName", got)
+	}
+	m, _ = Lookup("GET", "/libpod/images/web/resolve")
+	if got := Legacy(ConsumerVisibility, m.ID); got != OverrideUngated {
+		t.Errorf("Legacy(visibility, libpod image resolve) = %d, want OverrideUngated", got)
+	}
+	m, _ = Lookup("GET", "/volumes/web")
+	if got := Legacy(ConsumerResponseFilter, m.ID); got != OverrideSingleSegment {
+		t.Errorf("Legacy(responsefilter, volume inspect) = %d, want OverrideSingleSegment", got)
+	}
 }
