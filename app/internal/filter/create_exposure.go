@@ -22,9 +22,11 @@ func lowerCompatExposure(req *containerCreateRequest, it *createIntent) {
 }
 
 // lowerLibpodExposure lowers a libpod container create for the exposure gates:
-// the networks, then the ports and the options that can forward more.
+// the networks, then the ports and the options that can forward more. The
+// gates read only the network names, so it skips the endpoints.
 func lowerLibpodExposure(req *libpodContainerCreateRequest, it *createIntent) {
-	lowerLibpodNetworks(req, it)
+	lowerLibpodNetworkMode(req, it)
+	it.Nets = append(it.Nets, slices.Sorted(mapKeys(req.Networks))...)
 	lowerLibpodPorts(req.PortMappings, req.PublishImagePorts, it)
 	lowerLibpodHostStack(req.NetNS, req.NetworkOptions, it)
 }
