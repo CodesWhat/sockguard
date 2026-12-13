@@ -855,7 +855,7 @@ func lowerCompatMounts(req *containerCreateRequest, it *createIntent) {
 
 func sortMountsByDest(mounts []mountIntent) {
 	slices.SortFunc(mounts, func(a, b mountIntent) int {
-		return cmp.Or(strings.Compare(a.Dest, b.Dest), strings.Compare(a.Source, b.Source))
+		return cmp.Or(strings.Compare(a.Dest, b.Dest), strings.Compare(a.Source, b.Source), slices.Compare(a.Options, b.Options))
 	})
 }
 
