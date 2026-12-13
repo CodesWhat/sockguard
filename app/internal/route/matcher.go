@@ -223,7 +223,7 @@ type parsed struct {
 	lits    []string  // greedy templates
 	params  int
 	greedy  bool
-	nGreedy int // parameters written {name:.*} or {name:.+}
+	nGreedy int  // parameters written {name:.*} or {name:.+}
 	literal bool // no parameters
 }
 
