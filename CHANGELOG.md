@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.5] - 2026-12-14
+
+v3.5.5 promotes v3.5.5-rc.1 unchanged in behavior. It is a security release for Podman and ownership gaps. Podman builds now gate the SBOM scanner query parameters, the native Podman container create enforces the hardening checks the Docker-compatible create already had and refuses `cgroups_mode` and `seccomp_policy` values that skip a configured limit or profile, and owner isolation covers named volumes in a create's `Volumes` map, cluster volumes, volume labels and delete races. It adds `allowed_secrets` for the Podman create and `ownership.implicit_volumes: create`, fixes systemd watchdog parsing, and retires the 3.4.x, 3.3.x, 3.2.x and 3.0.x lines, so only 3.5.x gets security fixes. The per-candidate notes follow below.
+
 ## [3.5.5-rc.1] - 2026-12-14
 
 ### Security
