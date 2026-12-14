@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.6] - 2026-12-14
+
+v3.5.6 promotes v3.5.6-rc.1 unchanged in behavior. It is a security and hardening release. Owner isolation and visibility now read container, network, volume, image and exec names the way Docker and Podman route them, so names with slashes can't slip past a check, and the filter refuses paths with ASCII control characters. The native Podman container and pod creates check `mounts` volumes and honor `deny_namespace_path_mode`. The metrics `route` label and the proxy's stream and hijack classes now come from one route table, Podman container create reports the same first deny reason as the Docker-compatible create, and `require_internal_networks` holds the Podman create to the same rule. The `gitlab-runner` preset now runs under owner isolation, and `ownership.implicit_volume_names` limits which missing volumes get created. The per-candidate notes follow below.
+
 ## [3.5.6-rc.1] - 2026-12-14
 
 ### Security

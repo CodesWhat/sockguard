@@ -660,4 +660,16 @@ export const roadmap: Milestone[] = [
       "Retires the 3.4.x, 3.3.x, 3.2.x and 3.0.x lines, so only 3.5.x gets security fixes",
     ],
   },
+  {
+    version: "v3.5.6",
+    title: "Route Table and Ownership Hardening",
+    emoji: "🛡️",
+    status: "released",
+    items: [
+      "Reads container, network, volume, image and exec names the way Docker and Podman route them, so owner isolation and visibility check names with slashes whole, and refuses paths with ASCII control characters",
+      "Makes the native Podman create check mounts volumes and honor deny_namespace_path_mode, and gives both creates the same first deny reason and internal network rule",
+      "Serves the metrics route label, stream and hijack classes from one route table",
+      "Runs the gitlab-runner preset under owner isolation and adds ownership.implicit_volume_names",
+    ],
+  },
 ];
