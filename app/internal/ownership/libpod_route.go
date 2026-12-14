@@ -13,7 +13,8 @@ import (
 //
 // Podman registers its per-resource names as one segment, so the name is the
 // first segment after the family prefix. The one greedy container route
-// (healthcheck) keeps that reading through route.OverrideSingleSegment. A
+// (healthcheck) names the whole greedy name, so a slash-bearing name fails the
+// owner lookup and is refused instead of being checked as its first segment. A
 // request the table has no row for still names a resource, checked fail
 // closed, see unroutedLibpodResource.
 //
@@ -93,9 +94,6 @@ func libpodResourceAt(m route.Match, found bool, method, normPath, routePath str
 		return libpodTarget{}, false
 	}
 	name := m.Name(normPath)
-	if route.Legacy(route.ConsumerOwnership, m.ID) == route.OverrideSingleSegment {
-		name, _, _ = strings.Cut(name, "/")
-	}
 	if name == "" {
 		return libpodTarget{}, false
 	}
