@@ -31,6 +31,10 @@ type responseRoute struct {
 	// tail is the literal last segment of the row's pattern, or "" when the
 	// pattern ends in the name.
 	tail string
+	// list is true for a row that names no single resource: a collection read
+	// such as /containers/json, /networks or /info. ok stays false for it, so
+	// is never reads a list as an inspect.
+	list bool
 }
 
 // tails holds route.Entry.Tail for every row, indexed by route.ID, so a request
@@ -76,7 +80,7 @@ func classify(m route.Match, normPath string) responseRoute {
 	c := m.Class()
 	// A list or an action with no name is not an inspect.
 	if c.Name == route.NameNone {
-		return responseRoute{}
+		return responseRoute{kind: c.Kind, tail: tails[m.ID], list: true}
 	}
 	return responseRoute{ok: true, kind: c.Kind, tail: tails[m.ID]}
 }
@@ -84,6 +88,23 @@ func classify(m route.Match, normPath string) responseRoute {
 // is reports whether the route acts on kind and ends in tail.
 func (rt responseRoute) is(kind route.Kind, tail string) bool {
 	return rt.ok && rt.kind == kind && rt.tail == tail
+}
+
+// isList reports whether the route is a read that names no single resource,
+// acts on kind and ends in tail.
+func (rt responseRoute) isList(kind route.Kind, tail string) bool {
+	return rt.list && rt.kind == kind && rt.tail == tail
+}
+
+// isNetworkCreate reports whether normPath is POST /networks/create, the
+// compat route that answers with the new network's ID.
+func isNetworkCreate(normPath string) bool {
+	m, ok := route.Lookup(http.MethodPost, normPath)
+	if !ok {
+		return false
+	}
+	c := m.Class()
+	return c.Hook == route.HookNetwork && c.Flavor == route.FlavorCompat && tails[m.ID] == "create"
 }
 
 // inspectRoute names a route by the kind it acts on and its literal tail, for a
