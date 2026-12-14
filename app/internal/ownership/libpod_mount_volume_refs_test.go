@@ -127,3 +127,67 @@ func TestMiddlewareLibpodOverlayVolumesNameNoVolume(t *testing.T) {
 		})
 	}
 }
+
+// Podman decodes a mount with encoding/json, which matches a type value's
+// letter case through the runtime and a key in any letter case, so a mount that
+// only differs in spelling still names a volume and is held to the owner check.
+func TestMiddlewareLibpodVolumeMountSpellingVariants(t *testing.T) {
+	t.Parallel()
+	existing := map[string]map[string]string{
+		"theirs": {implicitTestLabelKey: "someone-else"},
+	}
+	tests := []struct {
+		name string
+		path string
+		body string
+	}{
+		{"mixed case type value", "/libpod/containers/create", `{"mounts":[{"type":"VOLUME","source":"theirs","destination":"/data"}]}`},
+		{"mixed case type value on a pod", "/libpod/pods/create", `{"mounts":[{"type":"Volume","source":"theirs","destination":"/data"}]}`},
+		{"capitalized keys", "/libpod/containers/create", `{"mounts":[{"Type":"volume","Source":"theirs","Destination":"/data"}]}`},
+		{"capitalized keys and mixed case value", "/libpod/containers/create", `{"mounts":[{"Type":"VOLUME","Source":"theirs","Destination":"/data"}]}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			store := newVolumeStore(existing)
+			var forwarded atomic.Int32
+			opts := Options{Owner: "job-123", LabelKey: implicitTestLabelKey, UpstreamFlavor: upstreamflavor.Podman}
+			h := middlewareWithDeps(testLogger(), opts, store.inspect, fakeInspector{}.inspectExec)(
+				http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					forwarded.Add(1)
+					w.WriteHeader(http.StatusNoContent)
+				}))
+			rec := post(h, tt.path, tt.body)
+			if rec.Code != http.StatusForbidden || forwarded.Load() != 0 {
+				t.Fatalf("status %d forwarded %d, want 403 not forwarded; body %s", rec.Code, forwarded.Load(), rec.Body.String())
+			}
+			if len(store.inspects) == 0 || store.inspects[0] != "theirs" {
+				t.Fatalf("inspects = %v, want a lookup of %q", store.inspects, "theirs")
+			}
+		})
+	}
+}
+
+// A pod created with no infra container attaches none of its mounts, so a
+// foreign volume named there is forwarded and never looked up. This is the
+// documented no_infra behavior in libpodPodCreateReferences.
+func TestMiddlewareLibpodNoInfraPodMountIsForwarded(t *testing.T) {
+	t.Parallel()
+	store := newVolumeStore(map[string]map[string]string{
+		"theirs": {implicitTestLabelKey: "someone-else"},
+	})
+	var forwarded atomic.Int32
+	opts := Options{Owner: "job-123", LabelKey: implicitTestLabelKey, UpstreamFlavor: upstreamflavor.Podman}
+	h := middlewareWithDeps(testLogger(), opts, store.inspect, fakeInspector{}.inspectExec)(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			forwarded.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		}))
+	rec := post(h, "/libpod/pods/create", `{"no_infra":true,"mounts":[{"type":"volume","source":"theirs","destination":"/data"}]}`)
+	if rec.Code != http.StatusNoContent || forwarded.Load() != 1 {
+		t.Fatalf("status %d forwarded %d, want 204 forwarded; body %s", rec.Code, forwarded.Load(), rec.Body.String())
+	}
+	if len(store.inspects) != 0 {
+		t.Fatalf("inspects = %v, want no volume lookup", store.inspects)
+	}
+}
