@@ -16,8 +16,6 @@ apparmor-unlisted-profile	apparmor-allowlist	compat	container create denied: app
 apparmor-unlisted-profile	apparmor-allowlist	libpod	libpod container create denied: apparmor profile "evil" is not in the allowed list
 apparmor-unset	apparmor-allowlist	compat	container create denied: an apparmor profile is required (set HostConfig.SecurityOpt to include apparmor=<profile>)
 apparmor-unset	apparmor-allowlist	libpod	libpod container create denied: apparmor profile "default" is not in the allowed list
-apparmor-unset	apparmor-docker-default	libpod	libpod container create denied: apparmor profile "default" is not in the allowed list
-apparmor-unset	apparmor-runtime-default	libpod	libpod container create denied: apparmor profile "default" is not in the allowed list
 bind-allowed	default	compat	container create denied: bind mount source "/srv/data" is not allowlisted
 bind-allowed	default	libpod	libpod container create denied: bind mount source "/srv/data" is noncanonical or not allowlisted
 bind-allowed	strict	compat	container create denied: bind mount source "/srv/data" is not allowlisted
@@ -220,10 +218,8 @@ networks-host	networks-proxy	compat	container create denied: host network mode i
 networks-host	networks-proxy	libpod	libpod container create denied: host network namespace is not allowed
 networks-host	strict	compat	container create denied: host network mode is not allowed
 networks-host	strict	libpod	libpod container create denied: host network namespace is not allowed
-networks-internal-listed	require-internal	libpod	libpod container create denied: require_internal_networks does not cover this route, so it is refused while the option is set
-networks-none-internal	require-internal	libpod	libpod container create denied: require_internal_networks does not cover this route, so it is refused while the option is set
 networks-not-internal	require-internal	compat	container create denied: network "backend" is not internal, and require_internal_networks is set
-networks-not-internal	require-internal	libpod	libpod container create denied: require_internal_networks does not cover this route, so it is refused while the option is set
+networks-not-internal	require-internal	libpod	libpod container create denied: network "backend" is not internal, and require_internal_networks is set
 networks-unlisted	networks-proxy	compat	container create denied: network "backend" is not in allowed_networks
 networks-unlisted	networks-proxy	libpod	libpod container create denied: network "backend" is not in allowed_networks
 nnp-missing	require-nnp	compat	container create denied: no-new-privileges is required (set HostConfig.SecurityOpt to include "no-new-privileges:true")
@@ -263,6 +259,7 @@ ns-host-uts	strict	libpod	libpod container create denied: host UTS namespace is 
 ns-path-net	default	compat	container create denied: network namespace joined by path is not allowed
 ns-path-net	default	libpod	libpod container create denied: network namespace joined by path is not allowed
 ns-path-net	deny-ns-path-mode	compat	container create denied: ns: namespace path mode is not allowed
+ns-path-net	deny-ns-path-mode	libpod	libpod container create denied: network namespace path mode is not allowed
 ns-path-net	strict	compat	container create denied: network namespace joined by path is not allowed
 ns-path-net	strict	libpod	libpod container create denied: network namespace joined by path is not allowed
 ns-path-pid	default	compat	container create denied: PID namespace joined by path is not allowed
@@ -321,15 +318,21 @@ oom-score-negative	strict	libpod	libpod container create denied: negative OOM sc
 order-device-then-log-driver	default	compat	container create denied: device "/dev/sda" is not allowlisted
 order-device-then-log-driver	default	libpod	libpod container create denied: device "/dev/sda" is not allowlisted
 order-device-then-log-driver	strict	compat	container create denied: device "/dev/sda" is not allowlisted
-order-device-then-log-driver	strict	libpod	libpod container create denied: log driver "syslog" is not allowed (see allowed_log_drivers)
+order-device-then-log-driver	strict	libpod	libpod container create denied: device "/dev/sda" is not allowlisted
+order-image-mount-then-bind	default	compat	container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+order-image-mount-then-bind	default	libpod	libpod container create denied: mount type "image" is not supported; use a constrained bind or overlay_volumes mount
+order-image-mount-then-bind	image-allowlist	compat	container create denied: image mounts are not supported with allowed_images
+order-image-mount-then-bind	image-allowlist	libpod	libpod container create denied: image mounts are not supported with allowed_images
+order-image-mount-then-bind	strict	compat	container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+order-image-mount-then-bind	strict	libpod	libpod container create denied: mount type "image" is not supported; use a constrained bind or overlay_volumes mount
 order-runtime-then-device	default	compat	container create denied: runtime "kata" is not allowlisted
-order-runtime-then-device	default	libpod	libpod container create denied: device "/dev/sda" is not allowlisted
+order-runtime-then-device	default	libpod	libpod container create denied: runtime "kata" is not allowlisted
 order-runtime-then-device	strict	compat	container create denied: runtime "kata" is not allowlisted
-order-runtime-then-device	strict	libpod	libpod container create denied: device "/dev/sda" is not allowlisted
+order-runtime-then-device	strict	libpod	libpod container create denied: runtime "kata" is not allowlisted
 order-sysctl-then-bind	default	compat	container create denied: setting sysctls is not allowed
-order-sysctl-then-bind	default	libpod	libpod container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+order-sysctl-then-bind	default	libpod	libpod container create denied: setting sysctls is not allowed
 order-sysctl-then-bind	strict	compat	container create denied: setting sysctls is not allowed
-order-sysctl-then-bind	strict	libpod	libpod container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+order-sysctl-then-bind	strict	libpod	libpod container create denied: setting sysctls is not allowed
 ports-loopback	deny-ports	compat	container create denied: published ports are not allowed
 ports-loopback	deny-ports	libpod	libpod container create denied: published ports are not allowed
 ports-loopback	strict	compat	container create denied: published ports are not allowed

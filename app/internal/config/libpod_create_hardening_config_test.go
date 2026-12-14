@@ -58,3 +58,28 @@ func TestLibpodCreateHardeningLoadsFromEnvironment(t *testing.T) {
 		t.Fatalf("env overrides not applied: %+v", lp)
 	}
 }
+
+func TestLibpodCreateDenyNamespacePathModeLoads(t *testing.T) {
+	loaded, err := Load("/nonexistent-so-defaults-only.yaml")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if loaded.RequestBody.ToFilterOptions().LibpodContainerCreate.DenyNamespacePathMode {
+		t.Fatal("deny_namespace_path_mode is on by default")
+	}
+	cfg, err := LoadBytes([]byte(`
+request_body:
+  libpod_container_create:
+    deny_namespace_path_mode: true
+`))
+	if err != nil {
+		t.Fatalf("LoadBytes() error = %v", err)
+	}
+	opts := cfg.RequestBody.ToFilterOptions()
+	if !opts.LibpodContainerCreate.DenyNamespacePathMode {
+		t.Fatal("libpod deny_namespace_path_mode dropped")
+	}
+	if opts.ContainerCreate.DenyNamespacePathMode {
+		t.Fatal("libpod key leaked into container_create")
+	}
+}

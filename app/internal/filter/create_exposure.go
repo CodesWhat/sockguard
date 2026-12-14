@@ -237,6 +237,50 @@ func compatInternalRefs(it *createIntent) networkRefs {
 	return refs
 }
 
+// libpodInternalRefs is libpodNetworkRefs for require_internal_networks. Only
+// netns "none" is exempt, and the modes that join the default network or a
+// namespace that already exists are refused, since neither can be shown to be
+// internal. The mode is matched as spelled, as Podman matches it, so another
+// spelling of bridge is refused rather than guessed at. cni_networks never
+// counts: Podman 6.x has no such field, so a create naming only it joins the
+// default network, and 5.x reads it only when Networks is empty. The Networks
+// key "default" is refused too, because Podman rewrites it to its configured
+// default network and the proxy can't tell which network that is.
+func libpodInternalRefs(it *createIntent) networkRefs {
+	var refs networkRefs
+	netns := it.NS[createNSNet].Raw
+	switch netns {
+	case "none":
+		return refs
+	case "", "default", "private", "bridge":
+	default:
+		refs.setRefusal(fmt.Sprintf("network mode %+q is not an internal network, or joins a namespace that require_internal_networks can't verify", echoRefusedKey(netns)))
+		return refs
+	}
+	if strings.TrimSpace(it.PodJoin) != "" {
+		refs.setRefusal("joining a pod shares the pod's network namespace, which require_internal_networks can't verify")
+		return refs
+	}
+	if len(it.NetCNI) > 0 {
+		refs.setRefusal("cni_networks is a legacy field whose meaning depends on the Podman version, so it can't be shown to be internal; name the networks in Networks instead")
+	}
+	for _, name := range it.Nets {
+		switch name {
+		case "":
+			refs.setRefusal("a network name is empty, so it can't be shown to be internal")
+			continue
+		case "default":
+			refs.setRefusal("the Networks key \"default\" is rewritten by Podman to its configured default network, which is not internal, so name the internal network by its real name")
+			continue
+		}
+		refs.add(name)
+	}
+	if len(refs.refs) == 0 && refs.refusal == "" {
+		refs.setRefusal("a create with no networks joins Podman's default network, which is not internal, so name an internal network in networks")
+	}
+	return refs
+}
+
 // libpodNetworkRefs reads the networks a libpod create joins. netns bridge
 // (and the empty, default and private spellings Podman maps to it) joins the
 // keys of networks and cni_networks, or Podman's default network when there

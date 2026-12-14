@@ -462,10 +462,7 @@ var libpodFieldCoverage = map[string]fieldCoverage{
 	// Network exposure, read from the forwarded body by the resource-limit guard.
 	"portmappings":        pairs("ports-published"),
 	"publish_image_ports": pairs("ports-publish-all"),
-	"Networks": {
-		Pairs: []string{"networks-unlisted", "endpoint-static-ip", "endpoint-static-mac", "endpoint-driver-options", "endpoint-alias"},
-		Gap:   "require_internal_networks is not enforced on this route: with it set the libpod create is refused outright and the check is not read from networks (knownDrift driftRequireInternal).",
-	},
+	"Networks":            pairs("networks-unlisted", "endpoint-static-ip", "endpoint-static-mac", "endpoint-driver-options", "endpoint-alias", "networks-not-internal"),
 
 	// Decoded and never read.
 	"name": decodedOnly("the container name. The create struct decodes it and no gate reads it."),

@@ -59,8 +59,8 @@ type parityPolicy struct {
 	AllowHostUTS bool
 	// AllowHostCgroupNSOnCgroupV1 is the cgroup v1 opt-in. Compat only.
 	AllowHostCgroupNSOnCgroupV1 bool
-	// DenyNamespacePathMode denies NetworkMode "ns:<path>" even with the host
-	// network gate open. Compat only.
+	// DenyNamespacePathMode denies NetworkMode "ns:<path>" (libpod netns path)
+	// even with the host network gate open.
 	DenyNamespacePathMode bool
 
 	RestrictNamespaceSharing          bool
@@ -242,13 +242,14 @@ func (p parityPolicy) libpodOptions() LibpodContainerCreateOptions {
 		AllowedEntrypoints: p.AllowedEntrypoints,
 		AllowedEnvVars:     p.AllowedEnvVars,
 
-		AllowPrivileged:   p.AllowPrivileged,
-		AllowHostNetwork:  p.AllowHostNetwork,
-		AllowHostPID:      p.AllowHostPID,
-		AllowHostIPC:      p.AllowHostIPC,
-		AllowHostUserNS:   p.AllowHostUserNS,
-		AllowHostUTS:      p.AllowHostUTS,
-		AllowHostCgroupNS: p.AllowHostCgroupNS,
+		AllowPrivileged:       p.AllowPrivileged,
+		AllowHostNetwork:      p.AllowHostNetwork,
+		AllowHostPID:          p.AllowHostPID,
+		AllowHostIPC:          p.AllowHostIPC,
+		AllowHostUserNS:       p.AllowHostUserNS,
+		AllowHostUTS:          p.AllowHostUTS,
+		AllowHostCgroupNS:     p.AllowHostCgroupNS,
+		DenyNamespacePathMode: p.DenyNamespacePathMode,
 
 		RestrictNamespaceSharing:          p.RestrictNamespaceSharing,
 		AllowedNamespaceSharingContainers: p.AllowedNamespaceSharingContainers,
@@ -439,6 +440,7 @@ var reasonDimensions = []struct{ contains, dim string }{
 	{"joining a pod", "namespace-sharing"},
 	{"namespace joined by path", "namespace-path"},
 	{"ns: namespace path mode", "namespace-path"},
+	{"network namespace path mode", "namespace-path"},
 	{"is not recognized", "namespace-unknown-mode"},
 	{"host UTS", "namespace-host-uts"},
 	{"host user namespace", "namespace-host-user"},
