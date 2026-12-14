@@ -2583,3 +2583,52 @@ func TestBindGrantConfigurationRequiresCanonicalPaths(t *testing.T) {
 		t.Fatalf("configuration returned %v, want a noncanonical path error", problems)
 	}
 }
+
+func TestValidateLibpodAllowedSecrets(t *testing.T) {
+	tests := []struct {
+		name    string
+		entries []string
+		wantErr string
+	}{
+		{"unset", nil, ""},
+		{"names and globs", []string{"db-password", "api-*", "A_b.9", "*"}, ""},
+		{"empty entry", []string{""}, `request_body.libpod_container_create.allowed_secrets entries must be secret names`},
+		{"padded entry", []string{" db"}, `" db"`},
+		{"path", []string{"a/b"}, `"a/b"`},
+		{"question mark", []string{"db-?"}, `"db-?"`},
+		{"comma", []string{"a,b"}, `"a,b"`},
+		{"too long", []string{strings.Repeat("a", 254)}, `allowed_secrets entries`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Defaults()
+			cfg.RequestBody.LibpodContainerCreate.AllowedSecrets = tt.entries
+			err := Validate(&cfg)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Validate() = %v, want error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+
+	cfg := Defaults()
+	cfg.Clients.Profiles = []ClientProfileConfig{{Name: "p"}}
+	cfg.Clients.Profiles[0].RequestBody.LibpodContainerCreate.AllowedSecrets = []string{"a b"}
+	if err := Validate(&cfg); err == nil || !strings.Contains(err.Error(), "allowed_secrets") {
+		t.Fatalf("a client profile entry must be validated too, got %v", err)
+	}
+}
+
+func TestLibpodAllowedSecretsReachesFilterOptions(t *testing.T) {
+	cfg := RequestBodyConfig{}
+	cfg.LibpodContainerCreate.AllowedSecrets = []string{"db-*"}
+	opts := cfg.LibpodContainerCreate.ToFilterOptions()
+	if len(opts.AllowedSecrets) != 1 || opts.AllowedSecrets[0] != "db-*" {
+		t.Fatalf("AllowedSecrets = %v", opts.AllowedSecrets)
+	}
+}
