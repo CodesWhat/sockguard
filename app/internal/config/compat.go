@@ -72,12 +72,17 @@ var linuxServerGuards = []struct {
 	{envKey: "ALLOW_PAUSE", paths: guardPaths("pause")},
 	// GET /libpod/containers/{name}/healthcheck runs the container's
 	// healthcheck command inside it, so it follows EXEC rather than the
-	// section read that would otherwise admit it.
-	{envKey: "EXEC", paths: []string{"/containers/*/exec", "/libpod/containers/*/exec", "/libpod/containers/*/healthcheck"}},
+	// section read that would otherwise admit it. Podman registers it as
+	// {name:.*}, so its deny uses ** to cover a slash-bearing or %2F-encoded
+	// name too.
+	{envKey: "EXEC", paths: []string{"/containers/**/exec", "/libpod/containers/*/exec", "/libpod/containers/**/healthcheck"}},
 }
 
+// guardPaths uses ** for the Docker-compat container path because dockerd
+// registers /containers/{name:.*}/<action>, so a name holding a slash still
+// routes; Podman's libpod container and pod names are single-segment.
 func guardPaths(sub string) []string {
-	return []string{"/containers/*/" + sub, "/libpod/containers/*/" + sub, "/libpod/pods/*/" + sub}
+	return []string{"/containers/**/" + sub, "/libpod/containers/*/" + sub, "/libpod/pods/*/" + sub}
 }
 
 // linuxServerGranularRules are the LinuxServer-flavor POST allows for

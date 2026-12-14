@@ -3,10 +3,14 @@ package config
 import (
 	"bytes"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 )
 
 // clearCompatEnv unsets every compat and recognized-but-unmapped variable the
@@ -167,12 +171,12 @@ func TestLinuxServerGuardDenies(t *testing.T) {
 	var wantGuards []string
 	for _, sub := range []string{"archive", "changes", "export", "logs", "top", "pause"} {
 		wantGuards = append(wantGuards,
-			"deny * /containers/*/"+sub,
+			"deny * /containers/**/"+sub,
 			"deny * /libpod/containers/*/"+sub,
 			"deny * /libpod/pods/*/"+sub,
 		)
 	}
-	wantGuards = append(wantGuards, "deny * /containers/*/exec", "deny * /libpod/containers/*/exec")
+	wantGuards = append(wantGuards, "deny * /containers/**/exec", "deny * /libpod/containers/*/exec", "deny * /libpod/containers/**/healthcheck")
 
 	got := ruleStrings(rules)
 	if len(got) < len(wantGuards) || !reflect.DeepEqual(got[:len(wantGuards)], wantGuards) {
@@ -197,13 +201,13 @@ func TestLinuxServerGuardsLiftedPerVariable(t *testing.T) {
 		paths   []string
 		enabled string
 	}{
-		{"ALLOW_ARCHIVE", []string{"/containers/*/archive", "/libpod/containers/*/archive", "/libpod/pods/*/archive"}, "1"},
-		{"ALLOW_CHANGES", []string{"/containers/*/changes", "/libpod/containers/*/changes", "/libpod/pods/*/changes"}, "true"},
-		{"ALLOW_EXPORT", []string{"/containers/*/export", "/libpod/containers/*/export", "/libpod/pods/*/export"}, "yes"},
-		{"ALLOW_LOGS", []string{"/containers/*/logs", "/libpod/containers/*/logs", "/libpod/pods/*/logs"}, "1"},
-		{"ALLOW_TOP", []string{"/containers/*/top", "/libpod/containers/*/top", "/libpod/pods/*/top"}, "1"},
-		{"ALLOW_PAUSE", []string{"/containers/*/pause", "/libpod/containers/*/pause", "/libpod/pods/*/pause"}, "1"},
-		{"EXEC", []string{"/containers/*/exec", "/libpod/containers/*/exec"}, "1"},
+		{"ALLOW_ARCHIVE", []string{"/containers/**/archive", "/libpod/containers/*/archive", "/libpod/pods/*/archive"}, "1"},
+		{"ALLOW_CHANGES", []string{"/containers/**/changes", "/libpod/containers/*/changes", "/libpod/pods/*/changes"}, "true"},
+		{"ALLOW_EXPORT", []string{"/containers/**/export", "/libpod/containers/*/export", "/libpod/pods/*/export"}, "yes"},
+		{"ALLOW_LOGS", []string{"/containers/**/logs", "/libpod/containers/*/logs", "/libpod/pods/*/logs"}, "1"},
+		{"ALLOW_TOP", []string{"/containers/**/top", "/libpod/containers/*/top", "/libpod/pods/*/top"}, "1"},
+		{"ALLOW_PAUSE", []string{"/containers/**/pause", "/libpod/containers/*/pause", "/libpod/pods/*/pause"}, "1"},
+		{"EXEC", []string{"/containers/**/exec", "/libpod/containers/*/exec"}, "1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.envKey, func(t *testing.T) {
@@ -220,7 +224,7 @@ func TestLinuxServerGuardsLiftedPerVariable(t *testing.T) {
 				}
 			}
 			// Every other guard stays.
-			if tt.envKey != "ALLOW_TOP" && !denied["/containers/*/top"] {
+			if tt.envKey != "ALLOW_TOP" && !denied["/containers/**/top"] {
 				t.Fatalf("top guard should remain when only %s is set", tt.envKey)
 			}
 		})
@@ -230,7 +234,7 @@ func TestLinuxServerGuardsLiftedPerVariable(t *testing.T) {
 func TestLinuxServerMalformedGuardValueFailsClosed(t *testing.T) {
 	rules := applyCompatEnv(t, map[string]string{"ALLOW_LOGS": "maybe"})
 	got := ruleStrings(rules)
-	if !containsString(got, "deny * /containers/*/logs") {
+	if !containsString(got, "deny * /containers/**/logs") {
 		t.Fatalf("unparseable ALLOW_LOGS must keep the guard, got %v", got)
 	}
 }
@@ -376,7 +380,7 @@ func TestLinuxServerRuleOrder(t *testing.T) {
 		t.Fatalf("rule %q missing from %v", rule, got)
 		return -1
 	}
-	guard := index("deny * /containers/*/top")
+	guard := index("deny * /containers/**/top")
 	granular := index("allow POST /containers/*/start")
 	section := index("allow GET,HEAD /containers/**")
 	libpodSection := index("allow GET,HEAD /libpod/pods/**")
@@ -565,5 +569,55 @@ func TestLinuxServerExecSectionDoesNotOpenContainerExec(t *testing.T) {
 	}
 	if !containsString(got, "allow * /exec/**") {
 		t.Fatalf("EXEC=1 should still allow /exec/**: %v", got)
+	}
+}
+
+// TestLinuxServerExecGuardCoversGreedyNames pins that the EXEC deny reaches a
+// slash-bearing or %2F-encoded container name. Podman registers healthcheck as
+// {name:.*} and dockerd registers every container route that way, so a
+// single-segment * would let "a/b" through.
+func TestLinuxServerExecGuardCoversGreedyNames(t *testing.T) {
+	rules := applyCompatEnv(t, map[string]string{"EXEC": "0", "LIBPOD_CONTAINERS": "1", "CONTAINERS": "1"})
+	compiled := make([]*filter.CompiledRule, 0, len(rules))
+	for i, rule := range rules {
+		cr, err := filter.CompileRule(filter.Rule{
+			Methods: strings.Split(rule.Match.Method, ","),
+			Pattern: rule.Match.Path,
+			Action:  filter.Action(rule.Action),
+			Reason:  rule.Reason,
+			Index:   i,
+		})
+		if err != nil {
+			t.Fatalf("compile rule %d: %v", i+1, err)
+		}
+		compiled = append(compiled, cr)
+	}
+	for _, path := range []string{
+		"/libpod/containers/a/healthcheck",
+		"/libpod/containers/a/b/healthcheck",
+		"/libpod/containers/a%2Fb/healthcheck",
+		"/libpod/containers/a%2fb/healthcheck",
+		"/v5.0.0/libpod/containers/a/healthcheck",
+		"/v5.0.0/libpod/containers/a/b/healthcheck",
+		"/v5.0.0/libpod/containers/a%2Fb/healthcheck",
+	} {
+		t.Run("GET "+path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			if action, _, reason := filter.Evaluate(compiled, req); action != filter.ActionDeny || !strings.Contains(reason, "EXEC is not enabled") {
+				t.Fatalf("GET %s = %v (%q), want EXEC deny", path, action, reason)
+			}
+		})
+	}
+	for _, path := range []string{
+		"/containers/a/b/exec",
+		"/containers/a%2Fb/exec",
+		"/v1.45/containers/a/b/exec",
+	} {
+		t.Run("POST "+path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, path, nil)
+			if action, _, reason := filter.Evaluate(compiled, req); action != filter.ActionDeny {
+				t.Fatalf("POST %s = %v (%q), want deny", path, action, reason)
+			}
+		})
 	}
 }
