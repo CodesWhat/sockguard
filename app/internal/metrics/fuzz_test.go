@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 )
 
 // oracleVersionSegment spells out the API version prefix form independently of
@@ -32,7 +34,7 @@ func FuzzRouteCategory(f *testing.F) {
 		"/images/create", "/volumes/prune", "/plugins/foo/bar/enable",
 		"/swarm/init", "/swarm/whatever", "/system/df", "/containers//json",
 		"/v5.8.1-dev/info", "/v1.45", "//containers//", "/nodes/n1/update",
-		"/exec/abc/start", "/secrets/create", "/unknown/thing", " /containers ", "/v0 ",
+		"/./v1.45/containers/json", "/exec/abc/start", "/secrets/create", "/unknown/thing", " /containers ", "/v0 ",
 	} {
 		f.Add(seed)
 	}
@@ -46,7 +48,7 @@ func FuzzRouteCategory(f *testing.F) {
 		// TrimSpace runs on the whole path first, so trailing whitespace on the
 		// last segment must not decide whether that segment looks like a
 		// version once a prefix is in front of it.
-		if strings.HasPrefix(path, "/") && strings.TrimSpace(path) == path &&
+		if strings.HasPrefix(path, "/") && strings.TrimSpace(path) == path && apipath.CanonicalizePath(path) == path &&
 			!oracleVersionSegment.MatchString(firstRouteSegment(path)) {
 			if prefixed := RouteCategory(http.MethodGet, "/v1.45"+path); prefixed != got {
 				t.Fatalf("version prefix changed the label: RouteCategory(%q) = %q, with /v1.45 = %q", path, got, prefixed)

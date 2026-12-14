@@ -55,14 +55,14 @@ MOBY_PATH_ARG = re.compile(r'\s*"([^"\\`]+)"\s*[,)]')
 VERSION_PREFIX = re.compile(r"^/v\{version:[^}]*\}")
 PREFIX_DECL = re.compile(r'(?m)^\s*(\w+)\s*:=\s*r\.PathPrefix\("([^"]+)"\)\.Subrouter\(\)')
 PREFIX_STUB = re.compile(r'(?m)^\s*r\.PathPrefix\("[^"]+"\)\.HandlerFunc\(noSwarm\)\s*$')
-REGISTRATION = re.compile(r'(?m)^\s*(\w+)\.Handle(?:Func)?\((?:VersionedPath\()?"([^"]+)"[^\n]*?\.Methods\(([^\n]*)\)')
-HANDLE_CALL = re.compile(r"\b\w+\.Handle(?:Func)?\(")
+REGISTRATION = re.compile(r'(?m)^\s*(\w+)\.Handle(?:Func)?\s*\((?:VersionedPath\()?"([^"]+)"[^\n]*?\.Methods\(([^\n]*)\)')
+HANDLE_CALL = re.compile(r"\b\w+\.Handle(?:Func)?\s*\(")
 
 
 MOBY_ROUTER_FILE = re.compile(r"daemon/server/router/.+\.go")
 # Any New<Word>Route( call, whatever the receiver (router., httprouter., an alias,
 # or none). An unknown or empty <Word> raises instead of being skipped.
-MOBY_ROUTE_CALL = re.compile(r"\bNew(\w*)Route\(")
+MOBY_ROUTE_CALL = re.compile(r"\bNew(\w*)Route\s*\(")
 # local.go defines the route constructors themselves (func NewGetRoute and the
 # NewRoute(http.MethodGet, ...) calls inside them), so it holds no routes.
 MOBY_FRAMEWORK_FILES = {"daemon/server/router/local.go"}
