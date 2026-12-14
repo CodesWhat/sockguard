@@ -39,8 +39,6 @@ var adHocAllowlist = map[string]struct {
 	"internal/ownership/image_tag.go":      {1, "pending: image tag suffix classifier; moves with R12b"},
 	"internal/ownership/unrouted_paths.go": {11, "fallback: the unrouted-path resolver for paths the table has no row for"},
 	"internal/responsefilter/filter.go":    {1, "nonroute: compares a bind-mount host path value (//), not a request path"},
-	"internal/visibility/identity_pin.go":  {4, "pending: image get and attach suffix classifiers"},
-	"internal/visibility/middleware.go":    {4, "pending: list endpoint and exists suffix comparisons"},
 }
 
 // ratchetSkipDirs are the directories the ratchet does not read. The route
