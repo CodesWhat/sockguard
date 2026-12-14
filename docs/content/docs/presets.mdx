@@ -39,7 +39,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `diun` | Unit-pinned | Read from the crazy-max/diun default branch with no version pinned, not yet tested against a live Diun |
 | `homepage` | Unit-pinned | Read from the gethomepage/homepage default branch with no version pinned, not yet tested against a live Homepage |
 | `portainer` | Policy-pinned | Only the inspect-output passthrough and the container-remove query controls are tested. There is no call-surface test and no live Portainer |
-| `github-actions-runner`, `gitlab-runner`, `cis-docker-benchmark` | Policy-pinned | Run through the integration suite against a real dockerd, not against a live runner or the benchmark scanner. The GitHub Actions preset also runs under `ownership.implicit_volumes: create`; unit tests pin that a missing named volume is created with the owner label and a volume held by another owner is refused, and no live runner has exercised it |
+| `github-actions-runner`, `gitlab-runner`, `cis-docker-benchmark` | Policy-pinned | Run through the integration suite against a real dockerd, not against a live runner or the benchmark scanner. The GitHub Actions and GitLab runner presets also run under `ownership.implicit_volumes: create`; unit tests pin that a missing named volume is created with the owner label and a volume held by another owner is refused, and no live runner has exercised either |
 | `podman-readonly` | Policy-pinned | Representative requests on both the Docker-compatible and native `/libpod` paths, with no live monitoring consumer |
 | `readonly` | Policy-pinned | Generic read-only policy with no named consumer. Tests cover the WebSocket attach refusal |
 | `autoheal` | Consumer-tested | The published Autoheal image, pinned by digest in `scripts/preset-conformance/`, restarted a labeled unhealthy container through Sockguard's Unix socket. The unhealthy control stayed running and a stop request returned HTTP 403. Verified against Sockguard 3.0.0 on Docker Engine 29.9.1 |
@@ -956,6 +956,18 @@ that require a privileged build container will fail through the proxy
 until the operator either removes the flag or moves the affected
 project to a different runner. This is the secure default; widening it
 is an audit-trail-bearing edit.
+
+The preset runs under `ownership.owner: gitlab-runner` and `ownership.implicit_volumes: create`. Every container (build, helper and service), the per-job network, and every volume the runner creates, including the `runner-*-cache-*` and builds volumes, carries an owner label, and later calls that name one must resolve to the same owner. A container, network or volume that another owner holds, or that has no label, is refused, and so is a `Links`, `VolumesFrom` or `container:` network reference to one. Lists show only this owner's resources. A job that mounts a named volume that doesn't exist yet gets it created by sockguard with the owner label before the container create is forwarded, and a mount that asks for a volume driver or driver options is refused instead.
+
+The runner's cache volume is reused across jobs: it sends a volume create for the same name every job, and that resolves to the same owner and succeeds. Runners that should share a cache need the same owner, and two proxies with different owners never share one. The limits:
+
+- Cache and builds volumes the runner created before ownership was turned on have no label and are refused. Docker can't relabel a volume, so remove them once and the next job recreates them stamped.
+- Service containers need `FF_NETWORK_PER_BUILD`. Without it the runner reaches services through `HostConfig.Links` or `ExtraHosts`, and the request body policy refuses both unless `allowed_extra_hosts` lists the hosts. That was already true before ownership.
+- The runner's cleanup force-disconnects each container from its networks before removing it. The preset refuses force disconnect, the runner only logs that, and the force-remove that follows still cleans up.
+- Anonymous volumes dockerd creates for an image's `VOLUME` line are not labeled and keep their prior behavior.
+- Builds are not available: ownership refuses `POST /build` even if a rule allows it.
+
+Change the owner if several proxies share one daemon.
 
 ## Jenkins Docker Plugin (`jenkins.yaml`)
 
