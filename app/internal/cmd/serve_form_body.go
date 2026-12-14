@@ -8,6 +8,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 const (
@@ -133,7 +134,7 @@ func formBodyRefusal(r *http.Request) string {
 			multipartForm = true
 		}
 	}
-	if multipartForm && !apipath.IsLibpodPath(apipath.NormalizePath(r.URL.Path)) {
+	if multipartForm && !route.IsLibpodPath(apipath.NormalizePath(r.URL.Path)) {
 		return multipartFormBodyDenyMessage
 	}
 	return ""

@@ -23,13 +23,13 @@ var libpodCollectionKinds = map[string]route.Kind{
 // libpodInspect is the libpod dispatch's reading of a /libpod/{kind}/{name}/json
 // route. The dispatch only runs on a /libpod path.
 func libpodInspect(normPath string, kind route.Kind) bool {
-	return isLibpodPath(normPath) && pathRoute(normPath).is(kind, libpodInspectSuffix)
+	return route.IsLibpodPath(normPath) && pathRoute(normPath).is(kind, libpodInspectSuffix)
 }
 
 // networkInspect is the libpod network dispatch's own reading of a route:
 // the /json spelling on any method, the bare spelling on GET only.
 func networkInspect(method, normPath string) bool {
-	if !isLibpodPath(normPath) {
+	if !route.IsLibpodPath(normPath) {
 		return false
 	}
 	rt := pathRoute(normPath)

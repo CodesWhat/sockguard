@@ -13,6 +13,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // libpod_coverage_test.go covers the libpod paths this package's own
@@ -580,9 +581,9 @@ func TestLibpodImageIdentifier(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, ok := libpodImageIdentifier(tt.method, tt.path)
+			got, ok := libpodIdentifierOf(route.KindImage, tt.method, tt.path)
 			if ok != tt.wantOK || got != tt.want {
-				t.Fatalf("libpodImageIdentifier(%q, %q) = %q, %v; want %q, %v", tt.method, tt.path, got, ok, tt.want, tt.wantOK)
+				t.Fatalf("libpodIdentifierOf(%q, %q) = %q, %v; want %q, %v", tt.method, tt.path, got, ok, tt.want, tt.wantOK)
 			}
 		})
 	}
@@ -716,7 +717,7 @@ func TestLibpodUnscopeableReadsAreRefusedUnderOwnerIsolation(t *testing.T) {
 // TestLibpodUnscopeableContainerReadsDenyBeforeInspect pins the ordering of
 // the refusal relative to ordinary per-container ownership checks. The two
 // collection paths happen to look like containers named "stats" and
-// "showmounted" to libpodContainerIdentifier. No daemon state for either
+// "showmounted" to libpodIdentifierOf. No daemon state for either
 // name may affect the refusal, and warn/audit rollout must not turn a foreign
 // container verdict into pass-through before the collection denial runs.
 func TestLibpodUnscopeableContainerReadsDenyBeforeInspect(t *testing.T) {
@@ -817,7 +818,7 @@ func TestLibpodUnscopeableReadsAreInertWithoutOwner(t *testing.T) {
 // The manifest reads likewise have no ownership identifier: manifest-list
 // responses carry no owner labels, and the image identifier only covers the
 // distinct /libpod/images route family. /libpod/secrets/json is the third
-// shape: libpodSecretIdentifier already reserves "json" as a GET/HEAD
+// shape: libpodIdentifierOf already reserves "json" as a GET/HEAD
 // collection word, so it was never classified either, and what forwarded it
 // was libpodNeedsOwnerFilter, which is exactly what the refusal replaces.
 func TestLibpodUnscopeableReadsWereNotCoveredByTheExistingIdentifiers(t *testing.T) {
@@ -828,21 +829,21 @@ func TestLibpodUnscopeableReadsWereNotCoveredByTheExistingIdentifiers(t *testing
 		wantIdentifier string
 		wantOK         bool
 	}{
-		{path: filter.LibpodGenerateSystemdPath, classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
-		{path: filter.LibpodGenerateKubePath, classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
-		{path: filter.LibpodKubeGeneratePath, classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
-		{path: "/libpod/quadlets/json", classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
-		{path: filter.LibpodQuadletFilePath, classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
-		{path: filter.LibpodQuadletExistsPath, classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
-		{path: "/libpod/artifacts/json", classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
-		{path: filter.LibpodArtifactJSONPath, classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
-		{path: filter.LibpodArtifactExtractPath, classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
-		{path: filter.LibpodShowMountedPath, classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
-		{path: filter.LibpodContainerStatsPath, classify: libpodContainerIdentifier, wantIdentifier: "", wantOK: false},
-		{path: filter.LibpodPodStatsPath, classify: libpodPodIdentifier, wantIdentifier: "", wantOK: false},
-		{path: filter.LibpodManifestExistsPath, classify: libpodImageIdentifier, wantIdentifier: "", wantOK: false},
-		{path: filter.LibpodManifestJSONPath, classify: libpodImageIdentifier, wantIdentifier: "", wantOK: false},
-		{path: filter.LibpodSecretListPath, classify: libpodSecretIdentifier, wantIdentifier: "", wantOK: false},
+		{path: filter.LibpodGenerateSystemdPath, classify: libpodID(route.KindContainer), wantIdentifier: "", wantOK: false},
+		{path: filter.LibpodGenerateKubePath, classify: libpodID(route.KindContainer), wantIdentifier: "", wantOK: false},
+		{path: filter.LibpodKubeGeneratePath, classify: libpodID(route.KindContainer), wantIdentifier: "", wantOK: false},
+		{path: "/libpod/quadlets/json", classify: libpodID(route.KindContainer), wantIdentifier: "", wantOK: false},
+		{path: filter.LibpodQuadletFilePath, classify: libpodID(route.KindContainer), wantIdentifier: "", wantOK: false},
+		{path: filter.LibpodQuadletExistsPath, classify: libpodID(route.KindContainer), wantIdentifier: "", wantOK: false},
+		{path: "/libpod/artifacts/json", classify: libpodID(route.KindContainer), wantIdentifier: "", wantOK: false},
+		{path: filter.LibpodArtifactJSONPath, classify: libpodID(route.KindContainer), wantIdentifier: "", wantOK: false},
+		{path: filter.LibpodArtifactExtractPath, classify: libpodID(route.KindContainer), wantIdentifier: "", wantOK: false},
+		{path: filter.LibpodShowMountedPath, classify: libpodID(route.KindContainer), wantIdentifier: "", wantOK: false},
+		{path: filter.LibpodContainerStatsPath, classify: libpodID(route.KindContainer), wantIdentifier: "", wantOK: false},
+		{path: filter.LibpodPodStatsPath, classify: libpodID(route.KindPod), wantIdentifier: "", wantOK: false},
+		{path: filter.LibpodManifestExistsPath, classify: libpodID(route.KindImage), wantIdentifier: "", wantOK: false},
+		{path: filter.LibpodManifestJSONPath, classify: libpodID(route.KindImage), wantIdentifier: "", wantOK: false},
+		{path: filter.LibpodSecretListPath, classify: libpodID(route.KindSecret), wantIdentifier: "", wantOK: false},
 	}
 	if len(tests) != len(filter.LibpodUnscopeableReads()) {
 		t.Fatalf("%d cases for %d unscopeable reads; a new one needs its own answer here", len(tests), len(filter.LibpodUnscopeableReads()))

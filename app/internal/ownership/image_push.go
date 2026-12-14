@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/imageselector"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 const (
@@ -21,16 +22,23 @@ const (
 	imagePushTagMaxLen = 128
 )
 
-// isImagePushRoutePath reports whether normPath is the Docker-compatible
-// per-image push route, the one both dockerd and Podman's compat handler
-// serve as POST /images/{name}/push. Podman's native POST
+// isImagePushRoutePath reports whether the route table sends the request to the
+// Docker-compatible per-image push route, the one both dockerd and Podman's
+// compat handler serve as POST /images/{name}/push. Podman's native POST
 // /libpod/images/{name}/push carries the full reference (tag included) in
 // the path itself, so it has no query tag to capture and stays out of scope
-// here.
+// here. The table decides, as the daemon's router does: a path that only ends
+// in "/push" without a name before it is not this route.
 func isImagePushRoutePath(method, normPath string) bool {
-	return method == http.MethodPost &&
-		strings.HasPrefix(normPath, "/images/") &&
-		strings.HasSuffix(normPath, "/push")
+	if method != http.MethodPost {
+		return false
+	}
+	m, ok := route.Lookup(method, normPath)
+	if !ok {
+		return false
+	}
+	c := m.Class()
+	return c.Kind == route.KindImage && c.Flavor == route.FlavorCompat && c.Hook == route.HookImagePush
 }
 
 // imagePushOwnershipReferences reads the push request and returns either the
@@ -153,8 +161,10 @@ func isImagePushTag(tag string) bool {
 // with a colon ("localhost:5000") is read as name:tag by the reference
 // parser, so it counts too.
 func imagePushNameIsQualified(normPath string) bool {
-	name := strings.TrimSuffix(strings.TrimPrefix(normPath, "/images/"), "/push")
-	if strings.Contains(name, "@") {
+	// The name is the push row's own capture, so an image whose name ends in a
+	// literal "/push" is read whole. A path with no push row fails closed.
+	name, ok := imageIdentifier(http.MethodPost, normPath)
+	if !ok || strings.Contains(name, "@") {
 		return true
 	}
 	return strings.Contains(name[strings.LastIndex(name, "/")+1:], ":")

@@ -3,6 +3,8 @@ package visibility
 import (
 	"strings"
 	"testing"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // FuzzLibpodPathIdentifiers fuzzes the libpod path-identifier helpers in
@@ -124,7 +126,7 @@ func FuzzLibpodPathIdentifiers(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, normPath string) {
-		underLibpod := isLibpodVisibilityPath(normPath)
+		underLibpod := route.IsLibpodPath(normPath)
 
 		// needsLibpodVisibilityLabelFilter must never panic, and must never
 		// fire for a path outside /libpod/.

@@ -81,6 +81,130 @@ class ParsePodmanRegister(unittest.TestCase):
             catalog.parse_podman_register(source, "x.go")
 
 
+MOBY = '''
+func (r *containerRouter) initRoutes() {
+	r.routes = []router.Route{
+		// router.NewGetRoute("/commented", h),
+		router.NewHeadRoute("/containers/{name:.*}/archive", c.headContainersArchive),
+		router.NewGetRoute("/containers/{name:.*}/json", c.getContainersByName),
+		router.NewDeleteRoute("/containers/{name}/checkpoints/{checkpoint}", c.del, router.Experimental),
+		router.NewGetRoute("/networks/{id:.+}", n.getNetwork),
+		router.NewPostRoute(
+			"/networks/prune", n.postNetworkPrune, router.WithMinimumAPIVersion("1.25")),
+		router.NewOptionsRoute("/{anyroute:.*}", optionsHandler),
+	}
+}
+'''
+
+
+class ParseMobyRouter(unittest.TestCase):
+    def test_grammar_is_kept_exactly_as_registered(self):
+        self.assertEqual(
+            catalog.parse_moby_router(MOBY, "container.go"),
+            {
+                ("HEAD", "/containers/{name:.*}/archive"),
+                ("GET", "/containers/{name:.*}/json"),
+                ("DELETE", "/containers/{name}/checkpoints/{checkpoint}"),
+                ("GET", "/networks/{id:.+}"),
+                ("POST", "/networks/prune"),
+                ("OPTIONS", "/{anyroute:.*}"),
+            },
+        )
+
+    def test_unparsed_route_constructor_fails(self):
+        source = '\trouter.NewGetRoute(pathConst, h)\n'
+        with self.assertRaisesRegex(ValueError, "registration format changed"):
+            catalog.parse_moby_router(source, "x.go")
+
+    def test_unknown_constructor_fails(self):
+        with self.assertRaises(ValueError):
+            catalog.parse_moby_router('\trouter.NewRoute("/x", h)\n', "x.go")
+
+    def test_router_paths_walk_nested_non_test_files(self):
+        tree = [
+            {"type": "blob", "path": "daemon/server/router/container/container.go"},
+            {"type": "blob", "path": "daemon/server/router/container/container_test.go"},
+            {"type": "blob", "path": "daemon/server/router/local.go"},
+            {"type": "blob", "path": "daemon/server/router/container/sub/x.go"},
+            {"type": "tree", "path": "daemon/server/router/image"},
+            {"type": "blob", "path": "api/server/router/image/image.go"},
+        ]
+        self.assertEqual(
+            catalog.moby_router_paths(tree),
+            ["daemon/server/router/container/container.go", "daemon/server/router/container/sub/x.go", "daemon/server/router/local.go"],
+        )
+
+    def test_patch_constructor(self):
+        self.assertEqual(catalog.parse_moby_router('\trouter.NewPatchRoute("/x/{id}", h),\n', "x.go"), {("PATCH", "/x/{id}")})
+
+    def test_aliased_and_missing_receivers(self):
+        source = '\thttprouter.NewPostRoute("/a", h),\n\trt.NewPutRoute("/b", h),\n\tNewGetRoute("/c", h),\n'
+        self.assertEqual(catalog.parse_moby_router(source, "x.go"), {("POST", "/a"), ("PUT", "/b"), ("GET", "/c")})
+
+    def test_unknown_method_word_fails(self):
+        with self.assertRaisesRegex(ValueError, "unknown route constructor NewTraceRoute at x.go:1"):
+            catalog.parse_moby_router('\trouter.NewTraceRoute("/x", h)\n', "x.go")
+
+    def test_concatenated_path_fails_with_location(self):
+        source = '\n\trouter.NewPostRoute("/containers/{name:.*}/"+action, h)\n'
+        with self.assertRaisesRegex(ValueError, "x.go:2"):
+            catalog.parse_moby_router(source, "x.go")
+
+    def test_non_literal_paths_fail(self):
+        for arg in ["`/raw`, h", 'fmt.Sprintf("/x/%s", a), h', "pathVar, h", '"/x" + suffix, h']:
+            with self.subTest(arg=arg), self.assertRaises(ValueError):
+                catalog.parse_moby_router(f"\trouter.NewGetRoute({arg})\n", "x.go")
+
+    def test_path_may_close_with_paren(self):
+        self.assertEqual(catalog.parse_moby_router('\trouter.NewGetRoute("/x")\n', "x.go"), {("GET", "/x")})
+
+    def test_comments_are_ignored(self):
+        source = (
+            '\t/* router.NewGetRoute(broken + path, h)\n\t   router.NewPostRoute("/gone", h) */\n'
+            '\trouter.NewGetRoute("/kept", h), // router.NewPostRoute(oops, h)\n'
+        )
+        self.assertEqual(catalog.parse_moby_router(source, "x.go"), {("GET", "/kept")})
+
+    def test_double_slash_inside_a_string_is_not_a_comment(self):
+        source = '\trouter.NewGetRoute("/x//y", h), // trailing\n\trouter.NewPostRoute("/z", h)\n'
+        self.assertEqual(catalog.parse_moby_router(source, "x.go"), {("GET", "/x//y"), ("POST", "/z")})
+
+    def test_framework_file_defining_constructors_is_skipped(self):
+        source = 'func NewGetRoute(path string) Route {\n\treturn NewRoute(http.MethodGet, path)\n}\n'
+        self.assertEqual(catalog.parse_moby_router(source, "daemon/server/router/local.go"), set())
+        with self.assertRaises(ValueError):
+            catalog.parse_moby_router(source, "daemon/server/router/other.go")
+
+
+class EngineGuard(unittest.TestCase):
+    ROUTES = {("POST", "/containers/create"), ("POST", "/build")}
+
+    def test_complete_extraction_passes(self):
+        catalog.check_engine_routes(self.ROUTES, {"container", "build"}, 2, {"container", "build"}, self.ROUTES)
+
+    def test_missing_package_fails(self):
+        with self.assertRaisesRegex(ValueError, "no routes: build"):
+            catalog.check_engine_routes(self.ROUTES, {"container"}, 2, {"container", "build"}, self.ROUTES)
+
+    def test_missing_sample_route_fails(self):
+        with self.assertRaisesRegex(ValueError, "missing core routes"):
+            catalog.check_engine_routes({("POST", "/build")}, {"build"}, 1, {"build"}, self.ROUTES)
+
+    def test_too_few_routes_fails(self):
+        with self.assertRaisesRegex(ValueError, "expected at least 3"):
+            catalog.check_engine_routes(self.ROUTES, {"container", "build"}, 3, set(), set())
+
+    def test_pinned_defaults_require_every_core_sample(self):
+        for needle in ["/containers/create", "/exec/{name:.*}/start", "/images/create", "/volumes/create", "/networks/create", "/build", "/swarm/init", "/plugins/pull", "/session", "/grpc"]:
+            self.assertIn(("POST", needle), catalog.MOBY_REQUIRED_ROUTES)
+        with self.assertRaises(ValueError):
+            catalog.check_engine_routes(set(), set())
+
+    def test_package_name_from_path(self):
+        self.assertEqual(catalog.moby_package("daemon/server/router/swarm/cluster.go"), "swarm")
+        self.assertEqual(catalog.moby_package("daemon/server/router/local.go"), "")
+
+
 class Render(unittest.TestCase):
     def test_output_is_sorted_and_stable(self):
         routes = {("POST", "/b"), ("GET", "/b"), ("GET", "/a")}

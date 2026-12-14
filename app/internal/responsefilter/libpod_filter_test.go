@@ -1434,8 +1434,8 @@ func TestLibpodPathPredicates(t *testing.T) {
 		"/system/df":              false,
 	}
 	for normPath, want := range libpodCases {
-		if got := isLibpodPath(normPath); got != want {
-			t.Errorf("isLibpodPath(%q) = %v, want %v", normPath, got, want)
+		if got := route.IsLibpodPath(normPath); got != want {
+			t.Errorf("route.IsLibpodPath(%q) = %v, want %v", normPath, got, want)
 		}
 	}
 }

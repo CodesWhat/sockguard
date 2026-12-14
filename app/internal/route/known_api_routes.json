@@ -1,6 +1,6 @@
 {
   "sources": {
-    "engine": "https://raw.githubusercontent.com/moby/moby/54cd494d0b39abfc7a958fcc876f706271f8b909/api/swagger.yaml",
+    "engine": "https://github.com/moby/moby/tree/54cd494d0b39abfc7a958fcc876f706271f8b909/daemon/server/router",
     "podman": "https://github.com/containers/podman/tree/3471162efb28760529d852706c493c29245def6d/pkg/api/server",
     "buildkit": "app/internal/buildkitproto/proto and app/internal/buildkitproxy/registry.go"
   },
@@ -11,11 +11,15 @@
     },
     {
       "method": "DELETE",
-      "path": "/containers/{id}"
+      "path": "/containers/{name:.*}"
     },
     {
       "method": "DELETE",
       "path": "/containers/{name}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/containers/{name}/checkpoints/{checkpoint}"
     },
     {
       "method": "DELETE",
@@ -79,7 +83,7 @@
     },
     {
       "method": "DELETE",
-      "path": "/networks/{id}"
+      "path": "/networks/{id:.*}"
     },
     {
       "method": "DELETE",
@@ -107,6 +111,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/volumes/{name:.*}"
+    },
+    {
+      "method": "DELETE",
       "path": "/volumes/{name}"
     },
     {
@@ -127,35 +135,39 @@
     },
     {
       "method": "GET",
-      "path": "/containers/{id}/archive"
+      "path": "/containers/{name:.*}/archive"
     },
     {
       "method": "GET",
-      "path": "/containers/{id}/attach/ws"
+      "path": "/containers/{name:.*}/attach/ws"
     },
     {
       "method": "GET",
-      "path": "/containers/{id}/changes"
+      "path": "/containers/{name:.*}/changes"
     },
     {
       "method": "GET",
-      "path": "/containers/{id}/export"
+      "path": "/containers/{name:.*}/checkpoints"
     },
     {
       "method": "GET",
-      "path": "/containers/{id}/json"
+      "path": "/containers/{name:.*}/export"
     },
     {
       "method": "GET",
-      "path": "/containers/{id}/logs"
+      "path": "/containers/{name:.*}/json"
     },
     {
       "method": "GET",
-      "path": "/containers/{id}/stats"
+      "path": "/containers/{name:.*}/logs"
     },
     {
       "method": "GET",
-      "path": "/containers/{id}/top"
+      "path": "/containers/{name:.*}/stats"
+    },
+    {
+      "method": "GET",
+      "path": "/containers/{name:.*}/top"
     },
     {
       "method": "GET",
@@ -220,6 +232,10 @@
     {
       "method": "GET",
       "path": "/events"
+    },
+    {
+      "method": "GET",
+      "path": "/exec/{id:.*}/json"
     },
     {
       "method": "GET",
@@ -487,7 +503,11 @@
     },
     {
       "method": "GET",
-      "path": "/networks/{id}"
+      "path": "/networks/"
+    },
+    {
+      "method": "GET",
+      "path": "/networks/{id:.+}"
     },
     {
       "method": "GET",
@@ -571,6 +591,10 @@
     },
     {
       "method": "GET",
+      "path": "/volumes/{name:.*}"
+    },
+    {
+      "method": "GET",
       "path": "/volumes/{name}"
     },
     {
@@ -579,7 +603,7 @@
     },
     {
       "method": "HEAD",
-      "path": "/containers/{id}/archive"
+      "path": "/containers/{name:.*}/archive"
     },
     {
       "method": "HEAD",
@@ -594,12 +618,20 @@
       "path": "/libpod/containers/{name}/archive"
     },
     {
+      "method": "OPTIONS",
+      "path": "/{anyroute:.*}"
+    },
+    {
       "method": "POST",
       "path": "/auth"
     },
     {
       "method": "POST",
       "path": "/build"
+    },
+    {
+      "method": "POST",
+      "path": "/build/cancel"
     },
     {
       "method": "POST",
@@ -663,51 +695,55 @@
     },
     {
       "method": "POST",
-      "path": "/containers/{id}/attach"
+      "path": "/containers/{name:.*}/attach"
     },
     {
       "method": "POST",
-      "path": "/containers/{id}/exec"
+      "path": "/containers/{name:.*}/checkpoints"
     },
     {
       "method": "POST",
-      "path": "/containers/{id}/kill"
+      "path": "/containers/{name:.*}/exec"
     },
     {
       "method": "POST",
-      "path": "/containers/{id}/pause"
+      "path": "/containers/{name:.*}/kill"
     },
     {
       "method": "POST",
-      "path": "/containers/{id}/rename"
+      "path": "/containers/{name:.*}/pause"
     },
     {
       "method": "POST",
-      "path": "/containers/{id}/resize"
+      "path": "/containers/{name:.*}/rename"
     },
     {
       "method": "POST",
-      "path": "/containers/{id}/restart"
+      "path": "/containers/{name:.*}/resize"
     },
     {
       "method": "POST",
-      "path": "/containers/{id}/start"
+      "path": "/containers/{name:.*}/restart"
     },
     {
       "method": "POST",
-      "path": "/containers/{id}/stop"
+      "path": "/containers/{name:.*}/start"
     },
     {
       "method": "POST",
-      "path": "/containers/{id}/unpause"
+      "path": "/containers/{name:.*}/stop"
     },
     {
       "method": "POST",
-      "path": "/containers/{id}/update"
+      "path": "/containers/{name:.*}/unpause"
     },
     {
       "method": "POST",
-      "path": "/containers/{id}/wait"
+      "path": "/containers/{name:.*}/update"
+    },
+    {
+      "method": "POST",
+      "path": "/containers/{name:.*}/wait"
     },
     {
       "method": "POST",
@@ -768,6 +804,14 @@
     {
       "method": "POST",
       "path": "/exec/{id}/start"
+    },
+    {
+      "method": "POST",
+      "path": "/exec/{name:.*}/resize"
+    },
+    {
+      "method": "POST",
+      "path": "/exec/{name:.*}/start"
     },
     {
       "method": "POST",
@@ -1247,11 +1291,11 @@
     },
     {
       "method": "POST",
-      "path": "/networks/{id}/connect"
+      "path": "/networks/{id:.*}/connect"
     },
     {
       "method": "POST",
-      "path": "/networks/{id}/disconnect"
+      "path": "/networks/{id:.*}/disconnect"
     },
     {
       "method": "POST",
@@ -1351,7 +1395,7 @@
     },
     {
       "method": "PUT",
-      "path": "/containers/{id}/archive"
+      "path": "/containers/{name:.*}/archive"
     },
     {
       "method": "PUT",
@@ -1367,7 +1411,7 @@
     },
     {
       "method": "PUT",
-      "path": "/volumes/{name}"
+      "path": "/volumes/{name:.*}"
     }
   ]
 }

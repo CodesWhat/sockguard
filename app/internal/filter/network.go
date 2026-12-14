@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 const maxNetworkBodyBytes = 1 << 20 // 1 MiB
@@ -330,7 +332,7 @@ func (p networkPolicy) inspect(logger *slog.Logger, r *http.Request, normalizedP
 	}
 
 	switch {
-	case normalizedPath == "/networks/create":
+	case isNetworkCreatePath(normalizedPath):
 		return p.inspectCreate(logger, r, body)
 	case isNetworkActionPath(normalizedPath, "connect"):
 		return p.inspectConnect(logger, r, body)
@@ -557,7 +559,7 @@ func endpointHasLinkLocalIPs(endpoint networkEndpointConfig) bool {
 }
 
 func isNetworkWritePath(normalizedPath string) bool {
-	return normalizedPath == "/networks/create" ||
+	return isNetworkCreatePath(normalizedPath) ||
 		isNetworkActionPath(normalizedPath, "connect") ||
 		isNetworkActionPath(normalizedPath, "disconnect")
 }
@@ -572,12 +574,8 @@ func isNetworkWritePath(normalizedPath string) bool {
 // routes its own spellings with a single-segment {name}; see
 // isNetworkActionPathUnder, which libpod keeps using.
 func isNetworkActionPath(normalizedPath string, action string) bool {
-	rest, ok := strings.CutPrefix(normalizedPath, "/networks/")
-	if !ok {
-		return false
-	}
-	networkID, ok := strings.CutSuffix(rest, "/"+action)
-	return ok && networkID != ""
+	_, e, ok := postRoute(normalizedPath)
+	return ok && e.Hook == route.HookNetwork && e.Effect == route.EffectMutate && e.Tail() == action
 }
 
 // isNetworkActionPathUnder matches <prefix>{id}/{action}: exactly one

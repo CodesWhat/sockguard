@@ -188,17 +188,6 @@ func libpodNamespaceContainerRef(ns map[string]any) (string, bool) {
 	return "", false
 }
 
-// isLibpodContainerRestorePath reports whether normPath is
-// POST /libpod/containers/{name}/restore.
-func isLibpodContainerRestorePath(normPath string) bool {
-	name, ok := strings.CutPrefix(normPath, libpodPrefix+"containers/")
-	if !ok {
-		return false
-	}
-	name, ok = strings.CutSuffix(name, "/restore")
-	return ok && name != "" && !strings.Contains(name, "/")
-}
-
 // libpodContainerRestoreOwnershipReferences returns the pod a restore would
 // put the container in. Restore takes `pod` from the query and hands it to
 // RestoreOptions.Pod, so the container joins that pod whoever owns it, the

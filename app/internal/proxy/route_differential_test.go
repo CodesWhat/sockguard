@@ -177,6 +177,19 @@ var acceptedPreRouteRules = []acceptedRule{
 	{"manifest named registry", func(method, p string) bool {
 		return method == http.MethodPost && strings.HasPrefix(p, "/libpod/manifests/registry/")
 	}},
+	// Podman registers its native routes only under /libpod. The old
+	// classifiers cut that prefix first, so a bare /images/pull or /pods/a/stop
+	// classified as the libpod route although no engine serves the bare path.
+	{"libpod route without the prefix", func(method, p string) bool {
+		if route.IsLibpodPath(p) {
+			return false
+		}
+		if _, ok := route.Lookup(method, p); ok {
+			return false
+		}
+		_, ok := route.Lookup(method, route.LibpodRoot+p)
+		return ok
+	}},
 }
 
 func acceptedPreRouteDifference(method, bare string) (string, bool) {

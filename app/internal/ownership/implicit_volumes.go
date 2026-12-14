@@ -20,6 +20,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/glob"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // ImplicitVolumesCreate is the Options.ImplicitVolumes value that has the
@@ -615,14 +616,14 @@ func (e *VolumeCreateExecutor) lockVolumeWrite(w http.ResponseWriter, r *http.Re
 	case r.Method == http.MethodDelete:
 		if id, ok := volumeIdentifier(r.Method, normPath); ok {
 			refs.addLockName(dockerresource.KindVolume, id)
-		} else if id, ok := libpodVolumeIdentifier(r.Method, normPath); ok {
+		} else if id, ok := libpodIdentifierOf(route.KindVolume, r.Method, normPath); ok {
 			refs.addLockName(dockerresource.KindVolume, id)
 		}
 	case r.Method == http.MethodPut:
 		if id, ok := volumeIdentifier(r.Method, normPath); ok {
 			refs.addLockName(dockerresource.KindVolume, id)
 		}
-	case r.Method == http.MethodPost && (normPath == "/volumes/prune" || normPath == libpodPrefix+"volumes/prune"):
+	case r.Method == http.MethodPost && filter.IsPodmanVolumePrunePath(normPath):
 		refs.addLockName(dockerresource.KindVolume, volumeWriteSentinel)
 	}
 	return acquireCreateLocks(w, r, Options{Locks: e.locks}, refs)

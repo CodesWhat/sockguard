@@ -90,7 +90,7 @@ func serveOwnershipAllowed(logger *slog.Logger, next http.Handler, w http.Respon
 			return
 		}
 	}
-	if r.Method == http.MethodPost && (normPath == "/volumes/create" || normPath == libpodVolumeCreatePath) {
+	if isVolumeCreateRequest(r, normPath) {
 		serveVolumeCreateOwned(logger, next, w, r, opts)
 		return
 	}
@@ -422,4 +422,14 @@ func systemDataUsageSectionKind(section responsefilter.SystemDataUsageSection) (
 	default:
 		return "", false
 	}
+}
+
+// isVolumeCreateRequest matches POST /volumes/create and POST
+// /libpod/volumes/create.
+func isVolumeCreateRequest(r *http.Request, normPath string) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	post := postRouteFor(r, normPath)
+	return post.volumeCreate() || post.libpodVolumeCreate()
 }

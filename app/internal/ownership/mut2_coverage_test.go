@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 func TestLibpodIdentifierClassifiersRejectOtherFamiliesAndEmptyIDs(t *testing.T) {
@@ -24,11 +25,11 @@ func TestLibpodIdentifierClassifiersRejectOtherFamiliesAndEmptyIDs(t *testing.T)
 		classify classifier
 		family   string
 	}{
-		{"container", libpodContainerIdentifier, "containers"},
-		{"pod", libpodPodIdentifier, "pods"},
-		{"network", libpodNetworkIdentifier, "networks"},
-		{"volume", libpodVolumeIdentifier, "volumes"},
-		{"secret", libpodSecretIdentifier, "secrets"},
+		{"container", libpodID(route.KindContainer), "containers"},
+		{"pod", libpodID(route.KindPod), "pods"},
+		{"network", libpodID(route.KindNetwork), "networks"},
+		{"volume", libpodID(route.KindVolume), "volumes"},
+		{"secret", libpodID(route.KindSecret), "secrets"},
 	}
 	for _, fam := range families {
 		t.Run(fam.name, func(t *testing.T) {
@@ -72,7 +73,7 @@ func TestLibpodExecIdentifier(t *testing.T) {
 		{"/exec/abc/start", "", false},
 	}
 	for _, tc := range cases {
-		got, ok := libpodExecIdentifier(tc.path)
+		got, ok := libpodIdentifierOf(route.KindExec, http.MethodGet, tc.path)
 		if got != tc.want || ok != tc.wantOK {
 			t.Errorf("libpodExecIdentifier(%q) = (%q, %v), want (%q, %v)", tc.path, got, ok, tc.want, tc.wantOK)
 		}

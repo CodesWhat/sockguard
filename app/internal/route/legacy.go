@@ -7,14 +7,17 @@ const (
 	// ConsumerProxy is internal/proxy: the upstream deadline, the stream cap
 	// class and the hijack check.
 	ConsumerProxy Consumer = iota + 1
-	// ConsumerFilter is internal/filter: the request-body inspector dispatch.
-	ConsumerFilter
 	// ConsumerResponseFilter is internal/responsefilter: which responses get
 	// redacted.
 	ConsumerResponseFilter
 	// ConsumerVisibility is internal/visibility: which reads need a visibility
 	// check, and on which identifier.
 	ConsumerVisibility
+	// ConsumerOwnership is internal/ownership: which resource a request names,
+	// for the owner check.
+	ConsumerOwnership
+	// ConsumerFilter is internal/filter: the request-body inspector dispatch.
+	ConsumerFilter
 
 	consumerEnd
 )
@@ -31,16 +34,14 @@ const (
 	// OverrideLibpodGrammar: the consumer applies this Docker row to /libpod
 	// paths too. A /libpod request that matches no row is looked up again with
 	// the prefix cut, and a hit on a row with this override counts, so a nested
-	// name such as /libpod/containers/a/b/logs is classified although Podman's
-	// single-segment name never routes it. Every Docker or compat row has it
-	// except the connection-upgrade rows, which the hijack layer has always
-	// matched on the full path.
+	// name such as /libpod/containers/a/b/logs is classified. This is real
+	// Podman behavior and stays: Podman's router matches the escaped path
+	// (UseEncodedPath), so /libpod/containers/a%2Fb/logs is one {name} to it,
+	// while the normalized path here has the name split into two segments. A
+	// literal nested path that Podman 404s is classified the same way, which is
+	// harmless. Every Docker or compat row has it except the connection-upgrade
+	// rows, which the hijack layer has always matched on the full path.
 	OverrideLibpodGrammar
-	// OverrideUnprefixedLibpod: the consumer also reads this /libpod row
-	// without the prefix. proxy cut /libpod before matching, so POST
-	// /images/pull classified like POST /libpod/images/pull although neither
-	// Docker nor Podman serves the bare path.
-	OverrideUnprefixedLibpod
 	// OverrideSingleSegment: the consumer reads the row's name as one segment
 	// although the route is greedy, so a name with a slash is no match.
 	OverrideSingleSegment
@@ -57,6 +58,11 @@ const (
 	// OverrideUngated: the consumer deliberately takes no action on the row
 	// although its kind and name say it should.
 	OverrideUngated
+	// OverrideAnyMethod: the consumer reads a POST row for every method. The
+	// libpod network connect and disconnect and the libpod commit have always
+	// been recognized from the path alone, so a GET or DELETE on them is read
+	// as the POST route, although Podman registers each for POST only.
+	OverrideAnyMethod
 )
 
 type legacyRow struct {
@@ -71,28 +77,20 @@ type legacyRow struct {
 // (TestLegacyRowsExist). OverrideLibpodGrammar and OverrideGreedyName are not
 // listed: they are derived for every row they apply to in init.
 var legacyRows = []legacyRow{
-	{ConsumerProxy, "POST", "/libpod/images/pull", OverrideUnprefixedLibpod},
-	{ConsumerProxy, "GET", "/libpod/images/export", OverrideUnprefixedLibpod},
-	{ConsumerProxy, "POST", "/libpod/play/kube", OverrideUnprefixedLibpod},
-	{ConsumerProxy, "POST", "/libpod/pods/prune", OverrideUnprefixedLibpod},
-	{ConsumerProxy, "POST", "/libpod/pods/{name}/stop", OverrideUnprefixedLibpod},
-	{ConsumerProxy, "POST", "/libpod/pods/{name}/restart", OverrideUnprefixedLibpod},
-	{ConsumerProxy, "POST", "/libpod/system/prune", OverrideUnprefixedLibpod},
-	{ConsumerProxy, "POST", "/exec/{name:.*}/start", OverrideSingleSegment},
 	{ConsumerProxy, "POST", "/libpod/manifests/{name}/push", OverrideLegacyAPIVersion},
-	// filter takes one segment for the exec start and resize inspectors, so POST
-	// /exec/a/b/start reaches the daemon uninspected.
-	{ConsumerFilter, "POST", "/exec/{name:.*}/start", OverrideSingleSegment},
-	{ConsumerFilter, "POST", "/exec/{name:.*}/resize", OverrideSingleSegment},
 
-	// responsefilter and visibility read the volume and exec names as one
-	// segment, although moby registers both greedy (design drift items 1 and 4).
-	{ConsumerResponseFilter, "GET", "/volumes/{name:.*}", OverrideSingleSegment},
-	{ConsumerVisibility, "GET", "/volumes/{name:.*}", OverrideSingleSegment},
-	{ConsumerVisibility, "GET", "/exec/{id:.*}/json", OverrideSingleSegment},
 	// resolve expands a short name against registries.conf and answers for
 	// names no local image has, so there is no stored image to check.
 	{ConsumerVisibility, "GET", "/libpod/images/{name:.*}/resolve", OverrideUngated},
+
+	{ConsumerOwnership, "POST", "/libpod/networks/{name}/connect", OverrideAnyMethod},
+	{ConsumerOwnership, "POST", "/libpod/networks/{name}/disconnect", OverrideAnyMethod},
+	{ConsumerOwnership, "POST", "/libpod/commit", OverrideAnyMethod},
+	// Swarm init, join and unlock create or rejoin a swarm instead of acting on
+	// an existing one; the swarm body inspector and the rules gate them.
+	{ConsumerOwnership, "POST", "/swarm/init", OverrideUngated},
+	{ConsumerOwnership, "POST", "/swarm/join", OverrideUngated},
+	{ConsumerOwnership, "POST", "/swarm/unlock", OverrideUngated},
 }
 
 // legacyByConsumer holds each consumer's overrides indexed by row ID.

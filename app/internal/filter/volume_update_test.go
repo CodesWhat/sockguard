@@ -233,15 +233,15 @@ func TestVolumeUpdatePathCoversTheWholeMobyRoute(t *testing.T) {
 		NormalizePath("/v1.53/volumes/csi-data"),
 	}
 	for _, path := range matching {
-		if !isVolumeUpdatePath(path) {
-			t.Errorf("isVolumeUpdatePath(%q) = false, want true", path)
+		if hookOf("PUT", path) != route.HookVolumeUpdate {
+			t.Errorf("hookOf(PUT, %q) is not HookVolumeUpdate, want it", path)
 		}
 	}
 
 	nonMatching := []string{"/volumes", "/volumes/", "/containers/abc/archive", "/libpod/volumes/create"}
 	for _, path := range nonMatching {
-		if isVolumeUpdatePath(path) {
-			t.Errorf("isVolumeUpdatePath(%q) = true, want false", path)
+		if hookOf("PUT", path) == route.HookVolumeUpdate {
+			t.Errorf("hookOf(PUT, %q) is HookVolumeUpdate, want not", path)
 		}
 	}
 }

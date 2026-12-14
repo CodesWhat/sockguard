@@ -321,6 +321,25 @@ func TestModifyVolumeInspect_RedactsMountpoint(t *testing.T) {
 	}
 }
 
+func TestModifyVolumeInspect_RedactsSlashBearingName(t *testing.T) {
+	t.Parallel()
+	f := New(Options{RedactMountPaths: true})
+	resp := newResponseForTest(t, http.MethodGet, "/volumes/team/data", `{
+		"Name":"team/data",
+		"Mountpoint":"/var/lib/docker/volumes/team/data/_data",
+		"Driver":"local"
+	}`)
+
+	if err := f.ModifyResponse(resp); err != nil {
+		t.Fatalf("ModifyResponse: %v", err)
+	}
+
+	got := decodeBodyForTest(t, resp)
+	if v, _ := got["Mountpoint"].(string); v != "<redacted>" {
+		t.Fatalf("Mountpoint = %q, want <redacted>", v)
+	}
+}
+
 func TestModifyVolumeInspect_RejectsMalformed(t *testing.T) {
 	t.Parallel()
 	f := New(Options{RedactMountPaths: true})
@@ -895,11 +914,11 @@ func TestIsVolumeInspectPath(t *testing.T) {
 		path string
 		want bool
 	}{
-		{"/volumes/", false},        // empty rest
-		{"/volumes/myvol", true},    // simple id
-		{"/volumes/myvol/", false},  // trailing slash makes it have "/"
-		{"/volumes/vol/sub", false}, // sub-path
-		{"/networks/foo", false},    // wrong prefix
+		{"/volumes/", false},       // empty rest
+		{"/volumes/myvol", true},   // simple id
+		{"/volumes/myvol/", true},  // greedy name keeps the trailing slash
+		{"/volumes/vol/sub", true}, // greedy name: a slash-bearing volume name
+		{"/networks/foo", false},   // wrong prefix
 	}
 	for _, tc := range tests {
 		t.Run(tc.path, func(t *testing.T) {
