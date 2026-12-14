@@ -474,7 +474,7 @@ var libpodFieldCoverage = map[string]fieldCoverage{
 	"label_nested":                   pairs("selinux-label-nested"),
 	"secrets":                        noTwin("Podman secrets mounted into the container by name. Each Source has to match allowed_secrets while it is set, and owner isolation reads it too. Compat has no secrets outside Swarm."),
 	"seccomp_policy":                 noTwin("image takes the seccomp profile from an image label, which allowed_seccomp_profiles and deny_unconfined_seccomp can't read, so it is refused while either is set. Compat has no equivalent."),
-	"cgroups_mode":                   noTwin("disabled and no-conmon leave the container outside the cgroup the limits are written to, so they are refused while any require_*_limit is set. Compat has no equivalent."),
+	"cgroups_mode":                   noTwin("disabled leaves the container outside the cgroup the limits are written to, so it is refused while any require_*_limit is set. Compat has no equivalent."),
 	"artifact_volumes":               ungated("mounts the content of a named Podman artifact. The source is the daemon's artifact store, not a host path, and nothing reads it."),
 	"mask":                           ungated("adds paths to mask inside the container. Podman keeps its default masked set, and removing it is unmask, which is gated."),
 	"hostusers":                      ungated("copies named host user accounts into the container's /etc/passwd. Reveals host account lines only."),
