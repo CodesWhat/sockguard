@@ -414,6 +414,15 @@ type scalarsIntent struct {
 	// reads either.
 	Unified         map[string]string
 	ImageVolumeMode string
+	// SecretSources is the source of each secrets[] entry and SecretEnvSources
+	// the secret each secret_env variable names, read strictly for
+	// allowed_secrets: an empty source stands for a null entry or a missing
+	// Source. SecretsMalformed and SecretEnvMalformed mark a field that isn't
+	// the shape Podman decodes. Both windows are in the scratch buffer.
+	SecretSources      []string
+	SecretEnvSources   []string
+	SecretsMalformed   bool
+	SecretEnvMalformed bool
 	// Systemd is libpod's raw systemd value, and CustomIDMappings whether its
 	// idmappings carry a UID or GID map or ask for an automatic user
 	// namespace.
@@ -1116,6 +1125,7 @@ func lowerLibpod(req *libpodContainerCreateRequest, it *createIntent) {
 	lowerLibpodScalars(req, it)
 	lowerLibpodNetworks(req, it)
 	lowerLibpodReferences(req, it)
+	lowerLibpodSecrets(req, it)
 }
 
 // lowerLibpodScalars lowers the resource limits and the one-value and

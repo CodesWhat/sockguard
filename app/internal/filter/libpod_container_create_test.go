@@ -1448,12 +1448,20 @@ func FuzzLibpodContainerCreate(f *testing.F) {
 	f.Add([]byte(`{"seccomp_policy":" IMAGE ","seccomp_profile_path":"/etc/seccomp/app.json"}`))
 	f.Add([]byte(`{"SECCOMP_POLICY":"default","seccomp_policy":"image"}`))
 	f.Add([]byte(`{"seccomp_policy":null,"cgroups_mode":null}`))
+	f.Add([]byte(`{"secrets":[{"Source":"db-password","Target":"/run/secrets/db","UID":0,"GID":0,"Mode":384}]}`))
+	f.Add([]byte(`{"secrets":[{"source":"db-*"},null,{"Source":3},"x",{}]}`))
+	f.Add([]byte(`{"secrets":"db","SECRETS":null}`))
+	f.Add([]byte(`{"secrets":[{"Source":"db","Source":null}]}`))
+	f.Add([]byte(`{"secret_env":{"DB_PASSWORD":"db-password","TOKEN":null,"N":7}}`))
+	f.Add([]byte(`{"secret_env":["db"],"secrets":{"Source":"db"}}`))
+	f.Add([]byte(`{"secrets":[{"Source":"cafe01"}],"secret_env":{"A":"deadbeef"}}`))
 
 	limitPolicy := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{
 		RequireMemoryLimit:     true,
 		RequirePidsLimit:       true,
 		DenyUnconfinedSeccomp:  true,
 		AllowedSeccompProfiles: []string{"default"},
+		AllowedSecrets:         []string{"db-*", "api-key", "cafe01"},
 	})
 	policy := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{
 		AllowedBindMounts: []string{"/tmp"},
