@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 func TestContainerIdentifierAuthorizesTheWholeSlashBearingName(t *testing.T) {
@@ -171,11 +172,11 @@ func TestMiddlewareAuthorizesLinkSourcesOnContainerCreate(t *testing.T) {
 // matches one segment.
 func TestPodmanContainerGrammarStaysSingleSegment(t *testing.T) {
 	t.Parallel()
-	got, ok := libpodContainerIdentifier(http.MethodPost, "/libpod/containers/web/stop")
+	got, ok := libpodIdentifierOf(route.KindContainer, http.MethodPost, "/libpod/containers/web/stop")
 	if !ok || got != "web" {
 		t.Fatalf("libpodContainerIdentifier = (%q, %v), want (web, true)", got, ok)
 	}
-	got, ok = libpodContainerIdentifier(http.MethodPost, "/libpod/containers/A/x/stop")
+	got, ok = libpodIdentifierOf(route.KindContainer, http.MethodPost, "/libpod/containers/A/x/stop")
 	if !ok || got != "A" {
 		t.Fatalf("libpodContainerIdentifier(slash name) = (%q, %v), want first segment A", got, ok)
 	}
@@ -192,9 +193,9 @@ func TestLibpodHealthcheckReadsTheWholeGreedyName(t *testing.T) {
 		"/libpod/containers/a/b/c/healthcheck":         "a/b/c",
 		"/libpod/containers/a/healthcheck/healthcheck": "a/healthcheck",
 	} {
-		got, ok := libpodContainerIdentifier(http.MethodGet, path)
+		got, ok := libpodIdentifierOf(route.KindContainer, http.MethodGet, path)
 		if !ok || got != want {
-			t.Fatalf("libpodContainerIdentifier(GET %s) = (%q, %v), want %q", path, got, ok, want)
+			t.Fatalf("libpodIdentifierOf(GET %s) = (%q, %v), want %q", path, got, ok, want)
 		}
 	}
 }

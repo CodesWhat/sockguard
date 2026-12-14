@@ -9,18 +9,19 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 const identityUnavailableMessage = "owner policy could not establish resource identity"
 
 // containerPinTarget returns the route prefix and container identifier of a
 // per-container route, the shapes allowPathOwnershipRequest authorizes through
-// containerIdentifier and libpodContainerIdentifier.
+// containerIdentifier and libpodIdentifierOf.
 func containerPinTarget(method, normPath string) (prefix, identifier string, ok bool) {
 	if identifier, ok := containerIdentifier(method, normPath); ok {
 		return "/containers/", identifier, true
 	}
-	if identifier, ok := libpodContainerIdentifier(method, normPath); ok {
+	if identifier, ok := libpodIdentifierOf(route.KindContainer, method, normPath); ok {
 		return libpodPrefix + "containers/", identifier, true
 	}
 	return "", "", false

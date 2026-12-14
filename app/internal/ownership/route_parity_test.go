@@ -169,7 +169,7 @@ func TestRouteParity(t *testing.T) {
 		if e.Kind == route.KindImage && e.Name == route.NameGreedy && !strings.HasPrefix(e.Pattern, "/libpod/images/scp/") {
 			extract := imageIdentifier
 			if e.Flavor == route.FlavorLibpod {
-				extract = libpodImageIdentifier
+				extract = libpodID(route.KindImage)
 			}
 			if id, ok := extract(s.Method, norm); !ok || id != name {
 				found.Add(s, "image-extractor", routetest.Detail(id, name))

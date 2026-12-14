@@ -70,6 +70,11 @@ const (
 	// single-segment container before it. The table has no checkpoint rows, so
 	// the greedy container delete would otherwise take the whole remainder.
 	OverrideCheckpointDelete
+	// OverrideAnyMethod: the consumer reads a POST row for every method. The
+	// libpod network connect and disconnect and the libpod commit have always
+	// been recognized from the path alone, so a GET or DELETE on them is read
+	// as the POST route, although Podman registers each for POST only.
+	OverrideAnyMethod
 )
 
 type legacyRow struct {
@@ -117,6 +122,9 @@ var legacyRows = []legacyRow{
 	{ConsumerOwnership, "GET", "/exec/{id:.*}/json", OverrideSingleSegment},
 	{ConsumerOwnership, "DELETE", "/images/{name:.*}", OverrideImageSuffixTrim},
 	{ConsumerOwnership, "DELETE", "/containers/{name:.*}", OverrideCheckpointDelete},
+	{ConsumerOwnership, "POST", "/libpod/networks/{name}/connect", OverrideAnyMethod},
+	{ConsumerOwnership, "POST", "/libpod/networks/{name}/disconnect", OverrideAnyMethod},
+	{ConsumerOwnership, "POST", "/libpod/commit", OverrideAnyMethod},
 	// Swarm init, join and unlock create or rejoin a swarm instead of acting on
 	// an existing one; the swarm body inspector and the rules gate them.
 	{ConsumerOwnership, "POST", "/swarm/init", OverrideUngated},

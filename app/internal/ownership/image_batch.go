@@ -44,7 +44,7 @@ type imageBatchBoolPossibilities struct {
 // image endpoints that name their subjects in the query string.
 //
 // HEAD is matched alongside GET on the two export routes, the way
-// imageIdentifier and libpodImageIdentifier already reserve "get" and "export"
+// imageIdentifier and libpodIdentifierOf already reserve "get" and "export"
 // for both methods. Moby and Podman register the exporters GET-only, so a HEAD
 // gets a 405 from the daemon rather than an archive, but that is the upstream
 // routing table rather than a property of the request. Gating on GET alone
