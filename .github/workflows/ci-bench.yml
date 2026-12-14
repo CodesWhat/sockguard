@@ -94,17 +94,18 @@ jobs:
             # $1 = checkout root, $2 = output dir, $3 = side (head|base)
             for pkg in ${BENCH_PACKAGES}; do
               name=$(echo "${pkg#./app/internal/}" | tr '/' '_')
+              # A package the merge base doesn't have yet is reported as
+              # one-sided. Any other build failure, on either side, would
+              # leave the gate without a measurement, so it fails the job.
+              if [ "$3" = base ] && [ ! -d "$1/${pkg#./}" ]; then
+                echo "::notice::${name} package is absent from the merge base"
+                continue
+              fi
               if (cd "$1" && go test -c -o "$2/${name}.test" "${pkg}"); then
                 continue
               fi
-              # The base may not have a package yet; the gate reports it as
-              # one-sided. A head that doesn't build would hide its own
-              # benchmarks from the gate, so that fails the job.
-              if [ "$3" = head ]; then
-                echo "::error::${name} benchmarks failed to build on the PR head"
-                exit 1
-              fi
-              echo "::warning::no ${name} test binary in the merge base"
+              echo "::error::${name} benchmarks failed to build on the $3 side"
+              exit 1
             done
           }
           build "${GITHUB_WORKSPACE}" "${RUNNER_TEMP}/bin/head" head
