@@ -55,9 +55,9 @@ func inspectHookFor(method, normPath string, m route.Match, found bool) route.Ho
 
 // wideHook is the Hook for the paths filter reads more widely than the route
 // table: the remove routes (DELETE of a libpod container or pod with a nested
-// name), the push routes (a manifest named with slashes), the plugin upgrade
-// and set routes (whose prefix and suffix tests also take /plugins/upgrade and
-// /plugins/set, which have no name) and any
+// name), the push routes (a manifest named with slashes), a bare /plugins/set
+// or /plugins/upgrade (no route in the table or the daemon; the plugin
+// inspector denies it) and any
 // moby.buildkit.v1.Control method, not just the ones the table lists. Once
 // request_body.buildkit is configured, a rule can admit a Control method the
 // table does not name, so the tunnel inspector has to deny it here.
@@ -71,7 +71,7 @@ func wideHook(method, normPath string) route.Hook {
 		if classifyPushRoutes(normPath) != 0 {
 			return route.HookImagePush
 		}
-		if isPluginUpgradePath(normPath) || isPluginSetPath(normPath) {
+		if pluginAction(normPath) == pluginActionUnrouted {
 			return route.HookPlugin
 		}
 		if strings.HasPrefix(normPath, "/moby.buildkit.v1.Control/") {

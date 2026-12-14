@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 const maxPluginBodyBytes = 512 << 20 // 512 MiB
@@ -124,15 +125,20 @@ func (p pluginPolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPa
 		return "", nil
 	}
 
-	switch {
-	case normalizedPath == "/plugins/pull":
+	switch pluginAction(normalizedPath) {
+	case "pull":
 		return p.inspectRemotePlugin(logger, r, "plugin pull")
-	case isPluginUpgradePath(normalizedPath):
+	case "upgrade":
 		return p.inspectRemotePlugin(logger, r, "plugin upgrade")
-	case isPluginSetPath(normalizedPath):
+	case "set":
 		return p.inspectPluginSet(logger, r)
-	case normalizedPath == "/plugins/create":
+	case "create":
 		return p.inspectPluginCreate(logger, r)
+	case pluginActionUnrouted:
+		// A bare /plugins/set or /plugins/upgrade has no plugin name, so the
+		// daemon's router has no route for it and answers 404. Deny it here
+		// rather than forward it: no inspector can say what it would do.
+		return "plugin request does not name a plugin", nil
 	default:
 		return "", nil
 	}
@@ -635,10 +641,34 @@ func normalizePluginCapability(value string) string {
 	return strings.ToUpper(strings.TrimSpace(value))
 }
 
-func isPluginUpgradePath(normalizedPath string) bool {
-	return strings.HasPrefix(normalizedPath, "/plugins/") && strings.HasSuffix(normalizedPath, "/upgrade")
-}
+// pluginActionUnrouted is what pluginAction returns for a POST path that ends
+// in a plugin action word but names no plugin.
+const pluginActionUnrouted = "unrouted"
 
-func isPluginSetPath(normalizedPath string) bool {
-	return strings.HasPrefix(normalizedPath, "/plugins/") && strings.HasSuffix(normalizedPath, "/set")
+// pluginAction returns which plugin-inspector route a POST request is: "pull",
+// "create", "upgrade" or "set", read from the route table's row, so a plugin
+// name is whatever the row's greedy capture holds. A name that contains
+// slashes or reads like an action word ("a/set", "set/upgrade") stays part of
+// the name, as in the daemon's router. It returns pluginActionUnrouted for a
+// path with an action tail and no name, which the table has no row for, and ""
+// for every other path.
+func pluginAction(normalizedPath string) string {
+	if m, ok := route.Lookup(http.MethodPost, normalizedPath); ok {
+		e := m.Entry()
+		if e.Kind == route.KindPlugin && e.Hook == route.HookPlugin {
+			return e.Tail()
+		}
+		return ""
+	}
+	// No row: the path is unrouted when it is the plugin collection plus a
+	// bare action word, which the table gives a row once a name sits between.
+	dir, tail := path.Split(normalizedPath)
+	if c, ok := route.Lookup(http.MethodGet, strings.TrimSuffix(dir, "/")); ok && c.Entry().Kind == route.KindPlugin && c.Entry().Name == route.NameNone {
+		if m, ok := route.Lookup(http.MethodPost, dir+"x/"+tail); ok {
+			if e := m.Entry(); e.Kind == route.KindPlugin && e.Hook == route.HookPlugin && e.Name == route.NameGreedy {
+				return pluginActionUnrouted
+			}
+		}
+	}
+	return ""
 }

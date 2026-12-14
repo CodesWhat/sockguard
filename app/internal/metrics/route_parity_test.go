@@ -291,7 +291,6 @@ var knownDrift = func() routetest.Drift {
 
 	const slashName = "a name with a slash reads as an action: routeWithID takes the last segment as the action, so /volumes/a/b is /volumes/{id}/{action}"
 	const staticTail = "staticTail ignores the method, so a resource named like a collection action (/configs/create) reads as that action"
-	const pluginName = "pluginRoute does not join a multi-segment plugin name, so /plugins/a/b/disable reads /plugins/{name}/{action}"
 	const noAction = "the family's action list lacks this suffix, so it reads {action}"
 	listed := routetest.Drift{}
 	for _, row := range []string{
@@ -306,12 +305,6 @@ var knownDrift = func() routetest.Drift {
 		"DELETE /services/{id}", "GET /services/{id}",
 	} {
 		listed[row+" | "+facet] = staticTail
-	}
-	for _, row := range []string{
-		"GET /plugins/{name:.*}/json", "POST /plugins/{name:.*}/disable", "POST /plugins/{name:.*}/enable",
-		"POST /plugins/{name:.*}/push", "POST /plugins/{name:.*}/set", "POST /plugins/{name:.*}/upgrade",
-	} {
-		listed[row+" | "+facet] = pluginName
 	}
 	for _, row := range []string{
 		"GET /containers/{name:.*}/attach/ws", "GET /images/{name:.*}/attestations", "POST /swarm/unlock",

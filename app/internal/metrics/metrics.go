@@ -1139,10 +1139,10 @@ func pluginRoute(segments []string) string {
 		}
 		return pluginsFamily.id
 	}
-	if len(segments) == 3 {
-		if label, ok := pluginsFamily.actions[segments[2]]; ok {
-			return label
-		}
+	// A plugin name is greedy ("vieux/sshfs:latest"), so the action is the
+	// last segment, however many the name takes.
+	if label, ok := pluginsFamily.actions[segments[len(segments)-1]]; ok {
+		return label
 	}
 	return pluginsFamily.anyAction
 }
