@@ -203,6 +203,7 @@ func (c LibpodContainerCreateRequestBodyConfig) ToFilterOptions() filter.LibpodC
 		AllowedDevices:                    c.AllowedDevices,
 		AllowedGroupAdd:                   c.AllowedGroupAdd,
 		AllowedExtraHosts:                 c.AllowedExtraHosts,
+		AllowedSecrets:                    c.AllowedSecrets,
 		RestrictNamespaceSharing:          c.RestrictNamespaceSharing,
 		AllowedNamespaceSharingContainers: c.AllowedNamespaceSharingContainers,
 		AllowAllCapabilities:              c.AllowAllCapabilities,
