@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestBaseImageRefs(t *testing.T) {
@@ -184,7 +185,7 @@ func chainedFailingArgs(n int) string {
 }
 
 func TestBaseImageRefsChainedFailuresStayBounded(t *testing.T) {
-	const lines = 3000
+	const lines = 1000
 	raw := []byte(chainedFailingArgs(lines))
 
 	var before, after runtime.MemStats
@@ -204,5 +205,107 @@ func TestBaseImageRefsChainedFailuresStayBounded(t *testing.T) {
 	}
 	if allocated > 64<<20 {
 		t.Fatalf("allocated %d bytes for %d chained ARGs, want under 64 MiB", allocated, lines)
+	}
+}
+
+// argFlood returns a 4000-byte ARG X and then lines ARG aN=$X, each of which
+// stores its own copy of X.
+func argFlood(lines, valueLen int) string {
+	var b strings.Builder
+	b.WriteString("ARG X=" + strings.Repeat("x", valueLen) + "\n")
+	for i := 0; i < lines; i++ {
+		fmt.Fprintf(&b, "ARG a%d=$X\n", i)
+	}
+	b.WriteString("FROM alpine\n")
+	return b.String()
+}
+
+// allocatedBy runs fn and returns how many bytes it allocated.
+func allocatedBy(fn func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	fn()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+func TestBaseImageRefsArgTotalsStayBounded(t *testing.T) {
+	var oneLine strings.Builder
+	oneLine.WriteString("ARG X=" + strings.Repeat("x", 4000) + "\nARG")
+	for i := 0; i < 5000; i++ {
+		fmt.Fprintf(&oneLine, " a%d=$X", i)
+	}
+	oneLine.WriteString("\nFROM alpine\n")
+
+	tests := []struct {
+		name        string
+		dockerfile  string
+		wantRefusal string
+	}{
+		{name: "87k lines of 4000-byte values", dockerfile: argFlood(87000, 4000), wantRefusal: argsTooLarge},
+		{name: "one line of thousands of words", dockerfile: oneLine.String(), wantRefusal: argsTooLarge},
+		{name: "1025 ARGs", dockerfile: manyArgs(1025), wantRefusal: argsTooMany},
+		{name: "1025 ARGs on one line", dockerfile: "ARG" + manyArgWords(1025) + "\nFROM alpine\n", wantRefusal: argsTooMany},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var refs []string
+			var refusal string
+			allocated := allocatedBy(func() { refs, refusal = BaseImageRefs([]byte(tt.dockerfile), nil) })
+			t.Logf("allocated %d bytes", allocated)
+			if refs != nil || refusal != tt.wantRefusal {
+				t.Fatalf("refs = %q, refusal = %q, want refusal %q", refs, refusal, tt.wantRefusal)
+			}
+			if allocated > 64<<20 {
+				t.Fatalf("allocated %d bytes, want under 64 MiB", allocated)
+			}
+		})
+	}
+}
+
+func manyArgWords(n int) string {
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, " a%d=v%d", i, i)
+	}
+	return b.String()
+}
+
+func manyArgs(n int) string {
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "ARG a%d=v%d\n", i, i)
+	}
+	b.WriteString("FROM alpine:$a0\n")
+	return b.String()
+}
+
+func TestBaseImageRefsRealisticArgCountPasses(t *testing.T) {
+	refs, refusal := BaseImageRefs([]byte(manyArgs(1024)), nil)
+	if refusal != "" || !slices.Equal(refs, []string{"alpine:v0"}) {
+		t.Fatalf("refs = %q, refusal = %q, want 1024 ARGs accepted", refs, refusal)
+	}
+	// 64 values of 4000 bytes sit under the 256 KiB total.
+	refs, refusal = BaseImageRefs([]byte(argFlood(60, 4000)), nil)
+	if refusal != "" || !slices.Equal(refs, []string{"alpine"}) {
+		t.Fatalf("refs = %q, refusal = %q, want 60 large ARGs accepted", refs, refusal)
+	}
+}
+
+func TestClipReasonKeepsRunesWhole(t *testing.T) {
+	short := "short reason"
+	if got := clipReason(short); got != short {
+		t.Fatalf("clipReason(%q) = %q, want it unchanged", short, got)
+	}
+	// "a" shifts every two-byte rune to an odd offset, so byte 256 is the
+	// second byte of one.
+	long := "a" + strings.Repeat("\u00e9", 200)
+	got := clipReason(long)
+	if !utf8.ValidString(got) {
+		t.Fatalf("clipReason cut a rune: %q", got)
+	}
+	if !strings.HasSuffix(got, "...") || len(got) > maxReasonLen+len("...") {
+		t.Fatalf("clipReason = %d bytes %q, want a clipped reason", len(got), got)
 	}
 }

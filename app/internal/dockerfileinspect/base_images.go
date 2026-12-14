@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // maxExpansionDepth bounds how deep a ${VAR:-${OTHER:-...}} default nests.
@@ -16,6 +17,18 @@ const maxExpansionDepth = 8
 const maxExpandedLen = 4096
 
 const expansionTooLong = "build arguments expand too long"
+
+// maxArgBytes and maxArgs bound what the global ARG lines of one reading can
+// hold in total. The cap on a single value isn't enough: every ARG that reads
+// another stores its own copy, so a long file of them adds up. 256 KiB is far
+// more than any real set of build arguments, and so is 1024 declarations.
+const (
+	maxArgBytes = 256 << 10
+	maxArgs     = 1024
+
+	argsTooLarge = "build arguments are too large"
+	argsTooMany  = "the Dockerfile declares too many build arguments"
+)
 
 // builderSetArgs are the build arguments BuildKit fills in itself (its
 // defaultArgs: the build and target platform and the target stage name). A FROM
@@ -60,7 +73,8 @@ var (
 // the build platform or target, an expansion form other than $VAR, ${VAR}, ${VAR:-w},
 // ${VAR-w}, ${VAR:+w} and ${VAR+w}, any variable in a COPY --from or
 // --mount from= (those see stage scope, which isn't tracked here), and a value
-// that grows past maxExpandedLen.
+// that grows past maxExpandedLen, and ARG lines that together pass maxArgs
+// declarations or maxArgBytes of stored values.
 //
 // A `# syntax=` frontend is refused because the frontend is itself an image
 // the build pulls. So is a heredoc on COPY or ADD that this scan can't follow,
@@ -106,10 +120,14 @@ func BaseImageRefs(raw []byte, buildArgs map[string]string) (refs []string, refu
 const maxReasonLen = 256
 
 func clipReason(s string) string {
-	if len(s) > maxReasonLen {
-		return s[:maxReasonLen] + "..."
+	if len(s) <= maxReasonLen {
+		return s
 	}
-	return s
+	end := maxReasonLen
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end] + "..."
 }
 
 // argState is what a global ARG resolved to. bad is set when the value can't
@@ -132,6 +150,8 @@ type baseImageScan struct {
 	// failVia and failRoot are set by expand when it fails on a variable that
 	// can't be resolved: the variable the cause started at, and the cause.
 	failVia, failRoot string
+	// argBytes and argCount total what the global ARG lines have stored so far.
+	argBytes, argCount int
 	// stages holds the lower-cased name of each stage seen so far; stageCount
 	// counts every FROM, named or not.
 	stages     map[string]struct{}
@@ -148,7 +168,7 @@ func (s *baseImageScan) line(logical string) ([]string, string) {
 	switch strings.ToUpper(keyword) {
 	case "ARG":
 		if s.stageCount == 0 {
-			s.declareArgs(rest)
+			return nil, s.declareArgs(rest)
 		}
 		return nil, ""
 	case "FROM":
@@ -294,18 +314,22 @@ func (s *baseImageScan) fromValue(value string, indexAllowed bool) (string, stri
 }
 
 // declareArgs records the names an ARG instruction before the first FROM
-// declares, with the value each one resolves to.
-func (s *baseImageScan) declareArgs(rest string) {
+// declares, with the value each one resolves to. The refusal is non-empty when
+// the ARG lines together pass maxArgs or maxArgBytes.
+func (s *baseImageScan) declareArgs(rest string) string {
 	words, ok := splitArgWords(rest)
 	if !ok {
 		s.tainted = true
-		return
+		return ""
 	}
 	for _, word := range words {
 		name, def, hasDefault := strings.Cut(word, "=")
 		if !argNamePattern.MatchString(name) {
 			s.tainted = true
-			return
+			return ""
+		}
+		if s.argCount++; s.argCount > maxArgs {
+			return argsTooMany
 		}
 		if _, builder := builderSetArgs[name]; builder {
 			s.args[name] = argState{bad: builderSetReason, via: name}
@@ -333,8 +357,12 @@ func (s *baseImageScan) declareArgs(rest string) {
 			}
 			continue
 		}
+		if s.argBytes += len(value); s.argBytes > maxArgBytes {
+			return argsTooLarge
+		}
 		s.args[name] = argState{value: value, set: true}
 	}
+	return ""
 }
 
 // splitArgWords splits the words of an ARG instruction, removing the quotes
