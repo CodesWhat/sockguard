@@ -363,7 +363,7 @@ not a published v3.1 release or a statement-coverage score.
 | Podman create gates | `POST /libpod/containers/create` now enforces `require_no_new_privileges`, `require_drop_all_capabilities`, `required_labels` and `deny_selinux_label_override`, denies `cgroups_mode` values that skip resource limits while a `require_*_limit` gate is on, denies `seccomp_policy: "image"` while a seccomp gate is set, and applies the endpoint config rules to the `Networks` map. |
 | Ownership | On a Podman upstream, a Docker-compatible create (`POST /containers/create`) checks the named volumes in the top-level `Volumes` map, and a native create (`POST /libpod/containers/create`) checks the named volumes in the `volumes` list and the `mounts` entries of type `image`. A cluster volume no longer satisfies a mount, and the owner label can't be set through `VolumeOptions.Labels`. |
 
-These are unreleased. See the `[Unreleased]` section of the CHANGELOG for the full list.
+These are in 3.5.5-rc.1, which isn't a stable release yet. See the `3.5.5-rc.1` section of the CHANGELOG for the full list.
 
 ## Twelve-month direction
 
