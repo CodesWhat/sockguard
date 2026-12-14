@@ -172,8 +172,6 @@ func boolText(b bool) string {
 // knownDrift is every current disagreement between visibility and the route
 // table, each with why it exists.
 var knownDrift = routetest.Drift{
-	"GET /volumes/{name:.*} | kind": "moby registers /volumes/{name:.*}, so a volume named a/b is addressable; the gate takes one segment and skips the check on a slash-bearing name (design drift item 1: filter treats it as greedy, ownership takes the first segment, visibility and responsefilter take one segment and skip)",
-
 	"GET /exec/{id:.*}/json | kind": "moby registers the exec inspect route as {id:.*}; the gate takes one segment and skips a slash-bearing id. Exec IDs are hex, so no real client sends one",
 
 	"GET /libpod/images/{name:.*}/resolve | kind": "deliberately ungated: resolve expands a short name against registries.conf and answers for names no local image has, so there is no stored image for a selector to match (see route.OverrideUngated)",

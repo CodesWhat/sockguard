@@ -125,9 +125,6 @@ var knownDrift = routetest.Merge(
 		"PUT /volumes/{name:.*} | redaction":    volumeAnyMethod + "; a cluster volume update that answers 200 with no body is rejected as undecodable JSON when redaction is on",
 		"POST /volumes/prune | redaction":       volumeAnyMethod + ", including the collection action names (prune answers with a deletion report, not a volume)",
 	},
-	routetest.Drift{
-		"GET /volumes/{name:.*} | redaction": "moby registers /volumes/{name:.*}, so a volume named a/b is addressable; isVolumeInspectPath takes one segment and leaves a slash-bearing name unredacted (design drift item 1: filter treats it as greedy, ownership takes the first segment, visibility and responsefilter take one segment and skip)",
-	},
 )
 
 const (

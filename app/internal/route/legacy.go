@@ -99,20 +99,15 @@ var legacyRows = []legacyRow{
 	{ConsumerProxy, "POST", "/exec/{name:.*}/start", OverrideSingleSegment},
 	{ConsumerProxy, "POST", "/libpod/manifests/{name}/push", OverrideLegacyAPIVersion},
 
-	// responsefilter and visibility read the volume and exec names as one
-	// segment, although moby registers both greedy (design drift items 1 and 4).
-	{ConsumerResponseFilter, "GET", "/volumes/{name:.*}", OverrideSingleSegment},
-	{ConsumerVisibility, "GET", "/volumes/{name:.*}", OverrideSingleSegment},
+	// visibility reads the exec name as one segment, although moby registers it
+	// greedy (design drift item 4).
 	{ConsumerVisibility, "GET", "/exec/{id:.*}/json", OverrideSingleSegment},
 	// resolve expands a short name against registries.conf and answers for
 	// names no local image has, so there is no stored image to check.
 	{ConsumerVisibility, "GET", "/libpod/images/{name:.*}/resolve", OverrideUngated},
 
-	// ownership reads the volume and exec names as the first segment, although
-	// moby registers all of them greedy (design drift items 1 and 4).
-	{ConsumerOwnership, "GET", "/volumes/{name:.*}", OverrideSingleSegment},
-	{ConsumerOwnership, "PUT", "/volumes/{name:.*}", OverrideSingleSegment},
-	{ConsumerOwnership, "DELETE", "/volumes/{name:.*}", OverrideSingleSegment},
+	// ownership reads the exec names as the first segment, although moby
+	// registers them greedy (design drift item 4).
 	{ConsumerOwnership, "POST", "/exec/{name:.*}/resize", OverrideSingleSegment},
 	{ConsumerOwnership, "POST", "/exec/{name:.*}/start", OverrideSingleSegment},
 	{ConsumerOwnership, "GET", "/exec/{id:.*}/json", OverrideSingleSegment},

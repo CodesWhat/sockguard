@@ -14,7 +14,7 @@ import (
 //
 // The table is read as it stands, with the per-consumer overrides that keep
 // ownership's old answers where the table records the upstream router instead:
-// route.OverrideSingleSegment for the volume and exec names,
+// route.OverrideSingleSegment for the exec names,
 // route.OverrideImageSuffixTrim for the image removal, and
 // route.OverrideCheckpointDelete for the container checkpoint delete. A request
 // the table has no row for still names a resource, checked fail closed, see

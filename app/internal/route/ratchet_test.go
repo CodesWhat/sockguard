@@ -34,7 +34,6 @@ var adHocAllowlist = map[string]struct {
 	"internal/filter/container_remove.go":  {1, "pending: container-prefix check; needs the R12e one-prefix fix to move"},
 	"internal/filter/middleware.go":        {2, "pending: secrets prefix and swarm unlockkey check in the response-capture gate"},
 	"internal/filter/plugin.go":            {6, "pending: plugin pull/create/upgrade/set classifiers; moves with R12c plugin upgrade identifier"},
-	"internal/filter/volume.go":            {1, "pending: volumes prefix classifier for the cluster-volume update; moves with R12a"},
 	"internal/ownership/image_push.go":     {2, "pending: image push classifier; moves with R12b"},
 	"internal/ownership/image_tag.go":      {1, "pending: image tag suffix classifier; moves with R12b"},
 	"internal/ownership/unrouted_paths.go": {11, "fallback: the unrouted-path resolver for paths the table has no row for"},

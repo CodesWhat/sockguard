@@ -2,7 +2,6 @@ package responsefilter
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/route"
@@ -71,12 +70,6 @@ func pathRoute(normPath string) responseRoute {
 }
 
 func classify(m route.Match, normPath string) responseRoute {
-	// Moby registers volume names greedy, and the filter takes one segment, so
-	// a volume named a/b is left unredacted (design drift item 1).
-	if route.Legacy(route.ConsumerResponseFilter, m.ID) == route.OverrideSingleSegment &&
-		strings.Contains(m.Name(normPath), "/") {
-		return responseRoute{}
-	}
 	c := m.Class()
 	// A list or an action with no name is not an inspect.
 	if c.Name == route.NameNone {

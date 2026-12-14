@@ -72,8 +72,8 @@ func TestLegacy(t *testing.T) {
 		t.Errorf("Legacy(visibility, libpod image resolve) = %d, want OverrideUngated", got)
 	}
 	m, _ = Lookup("GET", "/volumes/web")
-	if got := Legacy(ConsumerResponseFilter, m.ID); got != OverrideSingleSegment {
-		t.Errorf("Legacy(responsefilter, volume inspect) = %d, want OverrideSingleSegment", got)
+	if got := Legacy(ConsumerResponseFilter, m.ID); got != OverrideNone {
+		t.Errorf("Legacy(responsefilter, volume inspect) = %d, want OverrideNone", got)
 	}
 }
 
@@ -82,7 +82,7 @@ func TestLegacyOwnership(t *testing.T) {
 		method, path string
 		want         Override
 	}{
-		{"GET", "/volumes/web", OverrideSingleSegment},
+		{"GET", "/volumes/web", OverrideNone},
 		{"POST", "/exec/abc/start", OverrideSingleSegment},
 		{"DELETE", "/images/web", OverrideImageSuffixTrim},
 		{"DELETE", "/containers/web", OverrideCheckpointDelete},
