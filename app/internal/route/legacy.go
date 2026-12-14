@@ -83,10 +83,6 @@ var legacyRows = []legacyRow{
 	// names no local image has, so there is no stored image to check.
 	{ConsumerVisibility, "GET", "/libpod/images/{name:.*}/resolve", OverrideUngated},
 
-	// Podman registers healthcheck as {name:.*}; ownership has always read the
-	// libpod container name as the first segment, as for every other libpod
-	// container route.
-	{ConsumerOwnership, "GET", "/libpod/containers/{name:.*}/healthcheck", OverrideSingleSegment},
 	{ConsumerOwnership, "POST", "/libpod/networks/{name}/connect", OverrideAnyMethod},
 	{ConsumerOwnership, "POST", "/libpod/networks/{name}/disconnect", OverrideAnyMethod},
 	{ConsumerOwnership, "POST", "/libpod/commit", OverrideAnyMethod},

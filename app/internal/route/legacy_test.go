@@ -87,7 +87,7 @@ func TestLegacyOwnership(t *testing.T) {
 		{"DELETE", "/images/web", OverrideNone},
 		{"DELETE", "/containers/web", OverrideNone},
 		{"DELETE", "/containers/web/checkpoints/cp", OverrideNone},
-		{"GET", "/libpod/containers/web/healthcheck", OverrideSingleSegment},
+		{"GET", "/libpod/containers/web/healthcheck", OverrideNone},
 		{"POST", "/libpod/networks/web/connect", OverrideAnyMethod},
 		{"POST", "/libpod/networks/web/disconnect", OverrideAnyMethod},
 		{"POST", "/libpod/commit", OverrideAnyMethod},

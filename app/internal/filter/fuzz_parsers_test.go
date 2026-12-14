@@ -22,6 +22,8 @@ func FuzzBuild(f *testing.F) {
 	f.Add("", "application/gzip", mustBuildContextGzipTarSeed(f, "Dockerfile", "FROM busybox\nCOPY . /app\n"))
 	f.Add("remote=https%3A%2F%2Fgithub.com%2Facme%2Fapp.git", "", []byte("ignored"))
 	f.Add("networkmode=host", "application/x-tar", mustBuildContextTarSeed(f, "Dockerfile", "FROM busybox\nCOPY . /app\n"))
+	f.Add("sbom-scanner-command=id", "", []byte("ignored"))
+	f.Add("%C5%BFbom-output=%2Fx", "", []byte("ignored"))
 	f.Add("", "text/plain", []byte("FROM busybox\nCOPY . /app\n"))
 	f.Add("", "application/octet-stream", []byte("not-a-tar"))
 
