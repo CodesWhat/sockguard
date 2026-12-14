@@ -1530,7 +1530,9 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	lowerCompatConfinement(createReq, it)
 	lowerCompatDevices(createReq, it)
 	lowerCompatScalars(createReq, it)
-	if reason, _ := evaluateStages(r.Context(), it, &policy, compatStages[0:1]); reason != "" {
+	if reason, err := evaluateStages(r.Context(), it, &policy, compatStages[0:1]); err != nil {
+		return "", bindPropagationLookupFailure(logger, r, "container create", err)
+	} else if reason != "" {
 		return reason, nil
 	}
 	lowerCompatMountAccess(createReq, it)
@@ -1540,7 +1542,9 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 		return reason, nil
 	}
 	lowerCompatEndpoints(createReq, it)
-	if reason, _ := evaluateStages(r.Context(), it, &policy, compatStages[2:3]); reason != "" {
+	if reason, err := evaluateStages(r.Context(), it, &policy, compatStages[2:3]); err != nil {
+		return "", bindPropagationLookupFailure(logger, r, "container create", err)
+	} else if reason != "" {
 		return reason, nil
 	}
 	return pinVerifiedImage(logger, r, p.imageTrust(), "container create", createReq.Image, body, rewriteJSONImageField)
