@@ -41,6 +41,9 @@ var plainImageReferencePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@
 type baseImageChecks struct {
 	pull      imagePullPolicy
 	buildArgs map[string]string
+	// podman is set for a Podman upstream or a libpod route, where the
+	// builder is buildah and not BuildKit.
+	podman bool
 }
 
 // refDeny reports why ref, named by what, may not be pulled, or "".
@@ -79,7 +82,7 @@ func (b *baseImageChecks) dockerfileDenyReason(body []byte, name string) string 
 	if name != "" {
 		file = fmt.Sprintf("Dockerfile %q", echoRefusedKey(name))
 	}
-	refs, refusal := dockerfileinspect.BaseImageRefs(body, b.buildArgs)
+	refs, refusal := dockerfileinspect.BaseImageRefs(body, b.buildArgs, b.podman)
 	if refusal != "" {
 		return fmt.Sprintf("build denied: %s can't be held to request_body.image_pull: %s", file, refusal)
 	}
@@ -127,18 +130,32 @@ func (p buildPolicy) baseImageChecks(r *http.Request, normalizedPath string, que
 		}
 	}
 
-	buildArgs, denyReason := baseImageBuildArgs(query)
+	// A Podman upstream or the native libpod route resolves an unqualified
+	// name through registries.conf, which sockguard can't read, and builds
+	// with buildah, which reads a build argument and a stage name differently
+	// from BuildKit.
+	podman := p.podmanUpstream || isLibpodBuildPath(normalizedPath)
+
+	// Podman joins the files of a multi-file build into one instruction
+	// stream, where an ARG in one file is global to a FROM in the next. Each
+	// file is scanned alone here, so the build can't be held to the allowlist.
+	dockerfile, _, ok := queryparam.Scalar(query, "dockerfile")
+	if !ok {
+		return nil, ambiguousQueryReason("build", "dockerfile")
+	}
+	var dockerfiles []string
+	if json.Unmarshal([]byte(dockerfile), &dockerfiles) == nil && len(dockerfiles) > 1 {
+		return nil, "build denied: a build of several Dockerfiles is read as one by Podman, so it can't be checked file by file against " + option
+	}
+
+	buildArgs, denyReason := baseImageBuildArgs(query, podman)
 	if denyReason != "" {
 		return nil, denyReason
 	}
 
 	pull := newImagePullPolicy(p.imagePull)
-	// A Podman upstream or the native libpod route resolves an unqualified
-	// name through registries.conf, which sockguard can't read.
-	if p.podmanUpstream || isLibpodBuildPath(normalizedPath) {
-		pull.podman = true
-	}
-	checks := &baseImageChecks{pull: pull, buildArgs: buildArgs}
+	pull.podman = podman
+	checks := &baseImageChecks{pull: pull, buildArgs: buildArgs, podman: podman}
 
 	cacheFrom, ok := queryparam.List(query, "cachefrom")
 	if !ok {
@@ -207,8 +224,10 @@ func (b *baseImageChecks) podmanImageParams(query url.Values) string {
 // baseImageBuildArgs reads the buildargs query value. A BUILDKIT_SYNTAX
 // argument swaps the Dockerfile frontend for an image, so it is refused
 // whatever it holds. An argument with a null value is the same as an absent
-// one.
-func baseImageBuildArgs(query url.Values) (map[string]string, string) {
+// one for dockerd, which reads it as an unset pointer. Podman decodes the
+// value into a string, so a null there is an explicit empty value that
+// overrides the ARG default (Podman 5.8.6 compat/images_build.go).
+func baseImageBuildArgs(query url.Values, podman bool) (map[string]string, string) {
 	raw, _, ok := queryparam.Scalar(query, "buildargs")
 	if !ok {
 		return nil, ambiguousQueryReason("build", "buildargs")
@@ -225,8 +244,11 @@ func baseImageBuildArgs(query url.Values) (map[string]string, string) {
 		if name == "BUILDKIT_SYNTAX" {
 			return nil, "build denied: a BUILDKIT_SYNTAX frontend is itself an image, so it can't be held to request_body.image_pull"
 		}
-		if value != nil {
+		switch {
+		case value != nil:
 			args[name] = *value
+		case podman:
+			args[name] = ""
 		}
 	}
 	return args, ""

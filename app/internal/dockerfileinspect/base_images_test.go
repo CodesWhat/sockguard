@@ -15,6 +15,7 @@ func TestBaseImageRefs(t *testing.T) {
 		name        string
 		dockerfile  string
 		buildArgs   map[string]string
+		podman      bool
 		want        []string
 		wantRefusal string
 	}{
@@ -41,9 +42,34 @@ func TestBaseImageRefs(t *testing.T) {
 		{name: "RUN mount from image", dockerfile: "FROM alpine\nRUN --mount=type=bind,from=ghcr.io/acme/tool:1,target=/t true\n", want: []string{"alpine", "ghcr.io/acme/tool:1"}},
 		{name: "RUN mount from stage", dockerfile: "FROM alpine AS a\nRUN --network=none --mount=type=cache,target=/c --mount=from=a,target=/x true\n", want: []string{"alpine"}},
 		{name: "RUN mount without from", dockerfile: "FROM alpine\nRUN --mount=type=cache,target=/c true\n", want: []string{"alpine"}},
-		{name: "RUN mount quoted", dockerfile: "FROM alpine\nRUN --mount=\"type=bind,from=evil.io/x\" true\n", wantRefusal: "quoted"},
+		{name: "RUN mount quoted", dockerfile: "FROM alpine\nRUN --mount=\"type=bind,from=evil.io/x\" true\n", wantRefusal: "a quote"},
 		{name: "RUN mount with variable", dockerfile: "FROM alpine\nRUN --mount=from=$X,target=/x true\n", wantRefusal: "stage scope"},
-		{name: "ONBUILD is for a later build", dockerfile: "FROM alpine\nONBUILD COPY --from=evil.io/x /a /a\n", want: []string{"alpine"}},
+		{name: "ONBUILD COPY from image is read as if it ran", dockerfile: "FROM alpine\nONBUILD COPY --from=evil.io/x /a /a\n", want: []string{"alpine", "evil.io/x"}},
+		{name: "ONBUILD COPY from is inherited by the next stage", dockerfile: "FROM scratch AS base\nONBUILD COPY --from=evil.io/x /a /a\nFROM base\n", want: []string{"evil.io/x"}},
+		{name: "ONBUILD ADD from image", dockerfile: "FROM scratch\nONBUILD ADD --from=evil.io/x /a /a\n", want: []string{"evil.io/x"}},
+		{name: "ONBUILD RUN mount from image", dockerfile: "FROM scratch\nONBUILD RUN --mount=type=bind,from=evil.io/x,target=/x true\n", want: []string{"evil.io/x"}},
+		{name: "ONBUILD in lower case with flag words", dockerfile: "FROM scratch\nonbuild --x copy --from=evil.io/x /a /a\n", want: []string{"evil.io/x"}},
+		{name: "ONBUILD COPY from a stage", dockerfile: "FROM alpine AS a\nFROM scratch\nONBUILD COPY --from=a /a /a\n", want: []string{"alpine"}},
+		{name: "ONBUILD COPY from a variable", dockerfile: "ARG T=x\nFROM scratch\nONBUILD COPY --from=$T /a /a\n", wantRefusal: "stage scope"},
+		{name: "ONBUILD COPY with a quoted flag", dockerfile: "FROM scratch\nONBUILD COPY --fr\"om\"=evil.io/x /a /a\n", wantRefusal: "a quote"},
+		{name: "ONBUILD ONBUILD", dockerfile: "FROM scratch\nONBUILD ONBUILD COPY --from=evil.io/x /a /a\n", wantRefusal: "ONBUILD ONBUILD"},
+		{name: "ONBUILD FROM", dockerfile: "FROM scratch\nONBUILD FROM evil.io/x\n", wantRefusal: "ONBUILD FROM"},
+		{name: "ONBUILD ENV pulls nothing", dockerfile: "FROM alpine\nONBUILD ENV A=1\n", want: []string{"alpine"}},
+		{name: "quoted COPY flag name", dockerfile: "FROM scratch\nCOPY --fr\"om\"=evil.io/x /a /a\n", wantRefusal: "a quote"},
+		{name: "single-quoted COPY flag name", dockerfile: "FROM scratch\nCOPY --fr'om'=evil.io/x /a /a\n", wantRefusal: "a quote"},
+		{name: "quoted RUN mount flag name", dockerfile: "FROM scratch\nRUN --mo\"unt\"=from=evil.io/x,target=/t true\n", wantRefusal: "a quote"},
+		{name: "quoted whitespace in an earlier flag hides --from", dockerfile: "FROM scratch\nCOPY --exclude=\"a b\" --from=evil.io/x /a /a\n", wantRefusal: "a quote"},
+		{name: "escaped character in a flag", dockerfile: "FROM scratch\nCOPY --fr\\om=evil.io/x /a /a\n", wantRefusal: "an escape"},
+		{name: "backtick in a flag", dockerfile: "FROM scratch\nCOPY --fr`om=evil.io/x /a /a\n", wantRefusal: "an escape"},
+		{name: "0xA0 byte splits a flag in the builder", dockerfile: "FROM scratch\nCOPY --chown=a\xa0--from=evil.io/x /a /a\n", wantRefusal: "non-ASCII"},
+		{name: "non-ASCII flag value", dockerfile: "FROM scratch\nCOPY --chown=\u00e0 --from=evil.io/x /a /a\n", wantRefusal: "non-ASCII"},
+		{name: "quote in a FROM flag", dockerfile: "FROM --platform=\"linux/amd64\" alpine\n", wantRefusal: "a quote"},
+		{name: "quotes after the flags are not flags", dockerfile: "FROM alpine\nRUN echo \"--from=evil.io/x\"\nCOPY a \"b c\"\n", want: []string{"alpine"}},
+		{name: "stage name folds case for BuildKit", dockerfile: "FROM ghcr.io/base AS Alpine\nFROM alpine\n", want: []string{"ghcr.io/base"}},
+		{name: "stage name is exact on Podman", dockerfile: "FROM ghcr.io/base AS Alpine\nFROM alpine\n", podman: true, want: []string{"ghcr.io/base", "alpine"}},
+		{name: "Podman FROM stage with the same case", dockerfile: "FROM ghcr.io/base AS Alpine\nFROM Alpine\n", podman: true, want: []string{"ghcr.io/base"}},
+		{name: "Podman COPY from is exact", dockerfile: "FROM ghcr.io/base AS Alpine\nFROM scratch\nCOPY --from=alpine /a /a\nCOPY --from=Alpine /b /b\n", podman: true, want: []string{"ghcr.io/base", "alpine"}},
+		{name: "Podman RUN mount from is exact", dockerfile: "FROM ghcr.io/base AS Alpine\nRUN --mount=from=alpine,target=/x true\nRUN --mount=from=Alpine,target=/y true\n", podman: true, want: []string{"ghcr.io/base", "alpine"}},
 		{name: "mount flag only before the command", dockerfile: "FROM alpine\nRUN echo --mount=from=evil.io/x\n", want: []string{"alpine"}},
 		{name: "line continuation inside FROM", dockerfile: "FROM \\\n  --platform=linux/amd64 \\\n  alpine:3 \\\n  AS a\n", want: []string{"alpine:3"}},
 		{name: "continuation splits the keyword", dockerfile: "FR\\\nOM alpine\n", want: []string{"alpine"}},
@@ -123,7 +149,7 @@ func TestBaseImageRefs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, refusal := BaseImageRefs([]byte(tt.dockerfile), tt.buildArgs)
+			got, refusal := BaseImageRefs([]byte(tt.dockerfile), tt.buildArgs, tt.podman)
 			if tt.wantRefusal != "" {
 				if refusal == "" || !strings.Contains(refusal, tt.wantRefusal) {
 					t.Fatalf("refusal = %q (refs %q), want it to contain %q", refusal, got, tt.wantRefusal)
@@ -148,7 +174,7 @@ func TestBaseImageRefsAnyReadingRefuses(t *testing.T) {
 	// A trailing doubled backslash continues the line on one reading only, so
 	// the COPY --from below is swallowed on one and read on the other.
 	raw := "FROM alpine\nRUN true \\\\\nCOPY --from=evil.io/x /a /a\n"
-	refs, refusal := BaseImageRefs([]byte(raw), nil)
+	refs, refusal := BaseImageRefs([]byte(raw), nil, false)
 	if refusal != "" || !slices.Contains(refs, "evil.io/x") {
 		t.Fatalf("refs = %q, refusal = %q, want evil.io/x seen on the reading that splits the line", refs, refusal)
 	}
@@ -191,7 +217,7 @@ func TestBaseImageRefsChainedFailuresStayBounded(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	refs, refusal := BaseImageRefs(raw, nil)
+	refs, refusal := BaseImageRefs(raw, nil, false)
 	runtime.ReadMemStats(&after)
 	allocated := after.TotalAlloc - before.TotalAlloc
 	t.Logf("%d chained failing ARGs allocated %d bytes", lines, allocated)
@@ -252,7 +278,7 @@ func TestBaseImageRefsArgTotalsStayBounded(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var refs []string
 			var refusal string
-			allocated := allocatedBy(func() { refs, refusal = BaseImageRefs([]byte(tt.dockerfile), nil) })
+			allocated := allocatedBy(func() { refs, refusal = BaseImageRefs([]byte(tt.dockerfile), nil, false) })
 			t.Logf("allocated %d bytes", allocated)
 			if refs != nil || refusal != tt.wantRefusal {
 				t.Fatalf("refs = %q, refusal = %q, want refusal %q", refs, refusal, tt.wantRefusal)
@@ -282,12 +308,12 @@ func manyArgs(n int) string {
 }
 
 func TestBaseImageRefsRealisticArgCountPasses(t *testing.T) {
-	refs, refusal := BaseImageRefs([]byte(manyArgs(1024)), nil)
+	refs, refusal := BaseImageRefs([]byte(manyArgs(1024)), nil, false)
 	if refusal != "" || !slices.Equal(refs, []string{"alpine:v0"}) {
 		t.Fatalf("refs = %q, refusal = %q, want 1024 ARGs accepted", refs, refusal)
 	}
 	// 64 values of 4000 bytes sit under the 256 KiB total.
-	refs, refusal = BaseImageRefs([]byte(argFlood(60, 4000)), nil)
+	refs, refusal = BaseImageRefs([]byte(argFlood(60, 4000)), nil, false)
 	if refusal != "" || !slices.Equal(refs, []string{"alpine"}) {
 		t.Fatalf("refs = %q, refusal = %q, want 60 large ARGs accepted", refs, refusal)
 	}

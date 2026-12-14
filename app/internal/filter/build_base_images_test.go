@@ -32,6 +32,8 @@ func inspectBaseImageBuild(t *testing.T, opts BuildOptions, target, contentType 
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	// inspect swaps a spooled context into req.Body, so read it back at cleanup.
+	t.Cleanup(func() { _ = req.Body.Close() })
 	reason, err := newBuildPolicy(opts).inspect(testLogger(), req, NormalizePath(req.URL.Path))
 	if err != nil {
 		t.Fatalf("inspect(%s) error = %v", target, err)
@@ -64,9 +66,15 @@ func TestBuildRestrictBaseImagesDockerfileChecks(t *testing.T) {
 		{name: "platform flag allowed", dockerfile: "FROM --platform=$BUILDPLATFORM ghcr.io/acme/base AS a\n"},
 		{name: "COPY from denied image", dockerfile: "FROM ghcr.io/acme/base\nCOPY --from=evil.io/x /a /a\n", wantReason: `registry "evil.io"`},
 		{name: "COPY from numeric stage", dockerfile: "FROM ghcr.io/acme/base\nFROM scratch\nCOPY --from=0 /a /a\n"},
-		{name: "COPY from stage name", dockerfile: "FROM ghcr.io/acme/base AS a\nFROM scratch\nCOPY --from=A /a /a\n"},
+		{name: "COPY from stage name", dockerfile: "FROM ghcr.io/acme/base AS a\nFROM scratch\nCOPY --from=A /a /a\n", compatOnly: true},
+		{name: "COPY from stage name in the same case", dockerfile: "FROM ghcr.io/acme/base AS a\nFROM scratch\nCOPY --from=a /a /a\n"},
 		{name: "mount from denied image", dockerfile: "FROM ghcr.io/acme/base\nRUN --mount=type=bind,from=evil.io/x,target=/x true\n", wantReason: `registry "evil.io"`},
 		{name: "mount from allowed image", dockerfile: "FROM ghcr.io/acme/base\nRUN --mount=type=bind,from=ghcr.io/a/b,target=/x true\n"},
+		{name: "ONBUILD COPY from denied image in a stage another stage inherits", dockerfile: "FROM scratch AS base\nONBUILD COPY --from=evil.io/x /tool /tool\nFROM base\n", wantReason: `registry "evil.io"`},
+		{name: "ONBUILD COPY from allowed image", dockerfile: "FROM scratch AS base\nONBUILD COPY --from=ghcr.io/acme/tool /tool /tool\nFROM base\n"},
+		{name: "ONBUILD RUN mount from denied image", dockerfile: "FROM scratch\nONBUILD RUN --mount=from=evil.io/x,target=/x true\n", wantReason: `registry "evil.io"`},
+		{name: "quoted COPY flag name", dockerfile: "FROM scratch\nCOPY --fr\"om\"=evil.io/x /tool /tool\n", wantReason: "can't be held to request_body.image_pull"},
+		{name: "quoted RUN mount flag name", dockerfile: "FROM scratch\nRUN --mo\"unt\"=from=evil.io/x,target=/t true\n", wantReason: "can't be held to request_body.image_pull"},
 		{name: "line continuation", dockerfile: "FROM \\\n  evil.io/x\n", wantReason: `registry "evil.io"`},
 		{name: "heredoc body", dockerfile: "FROM ghcr.io/acme/base\nRUN <<EOF\nFROM evil.io/x\nEOF\n"},
 		{name: "arg default resolves to denied", dockerfile: "ARG IMG=evil.io/x\nFROM $IMG\n", wantReason: `registry "evil.io"`},
@@ -149,6 +157,121 @@ func TestBuildRestrictBaseImagesLibpodRefusesUnqualifiedNames(t *testing.T) {
 	reason = inspectBaseImageBuild(t, podman, "/build", "application/x-tar", mustBuildContextTar(t, "Dockerfile", "FROM alpine\n"))
 	if !strings.Contains(reason, "registries.conf") {
 		t.Fatalf("podman upstream reason = %q, want the registries.conf refusal", reason)
+	}
+}
+
+// TestBuildRestrictBaseImagesReadsTheBuilderTheWayItDoes holds the places
+// BuildKit and Podman's buildah read the same Dockerfile differently: a stage
+// name's letter case, and a null build argument.
+func TestBuildRestrictBaseImagesReadsTheBuilderTheWayItDoes(t *testing.T) {
+	t.Parallel()
+	const nullArg = "buildargs=%7B%22P%22%3Anull%7D"
+	tests := []struct {
+		name       string
+		dockerfile string
+		query      string
+		// dockerReason and podmanReason are fragments of the denial, or "" for allowed.
+		dockerReason string
+		podmanReason string
+	}{
+		{
+			name:         "stage name in another case",
+			dockerfile:   "FROM ghcr.io/acme/base AS Alpine\nFROM alpine\n",
+			podmanReason: "registries.conf",
+		},
+		{
+			name:         "COPY from a stage name in another case",
+			dockerfile:   "FROM ghcr.io/acme/base AS Tool\nFROM scratch\nCOPY --from=tool /a /a\n",
+			podmanReason: "registries.conf",
+		},
+		{
+			name:         "mount from a stage name in another case",
+			dockerfile:   "FROM ghcr.io/acme/base AS Tool\nRUN --mount=from=tool,target=/x true\n",
+			podmanReason: "registries.conf",
+		},
+		{
+			name:       "stage name in the same case",
+			dockerfile: "FROM ghcr.io/acme/base AS Alpine\nFROM Alpine\nCOPY --from=Alpine /a /a\n",
+		},
+		{
+			name:         "null build argument",
+			dockerfile:   "ARG P=ghcr.io/\nFROM ${P:-evil.io/}x\n",
+			query:        nullArg,
+			podmanReason: `registry "evil.io" is not allowlisted`,
+		},
+		{
+			name:       "null build argument with an allowed fallback",
+			dockerfile: "ARG P=ghcr.io/\nFROM ${P:-ghcr.io/}x\n",
+			query:      nullArg,
+		},
+		{
+			name:         "empty build argument is the same on both",
+			dockerfile:   "ARG P=ghcr.io/\nFROM ${P:-evil.io/}x\n",
+			query:        "buildargs=%7B%22P%22%3A%22%22%7D",
+			dockerReason: `registry "evil.io" is not allowlisted`,
+			podmanReason: `registry "evil.io" is not allowlisted`,
+		},
+	}
+	for _, tt := range tests {
+		for _, route := range []struct {
+			name     string
+			target   string
+			file     string
+			podman   bool
+			upstream bool
+		}{
+			{name: "docker", target: "/build", file: "Dockerfile"},
+			{name: "podman upstream", target: "/build", file: "Dockerfile", podman: true, upstream: true},
+			{name: "libpod", target: "/libpod/build", file: "Containerfile", podman: true},
+		} {
+			t.Run(tt.name+"/"+route.name, func(t *testing.T) {
+				t.Parallel()
+				opts := baseImageBuildOptions(true)
+				opts.PodmanUpstream = route.upstream
+				target := route.target
+				if tt.query != "" {
+					target += "?" + tt.query
+				}
+				want := tt.dockerReason
+				if route.podman {
+					want = tt.podmanReason
+				}
+				got := inspectBaseImageBuild(t, opts, target, "application/x-tar", mustBuildContextTar(t, route.file, tt.dockerfile))
+				assertBaseImageReason(t, got, want, route.name)
+			})
+		}
+	}
+}
+
+func TestBuildRestrictBaseImagesRefusesSeveralDockerfiles(t *testing.T) {
+	t.Parallel()
+	const (
+		two   = "dockerfile=%5B%22a%22%2C%22b%22%5D"
+		same  = "dockerfile=%5B%22a%22%2C%22a%22%5D"
+		one   = "dockerfile=%5B%22a%22%5D"
+		plain = "dockerfile=a"
+	)
+	body := func(t *testing.T) []byte {
+		t.Helper()
+		return mustBuildContextTar(t, "a", "FROM ghcr.io/acme/base\n")
+	}
+	for _, route := range []string{"/build", "/libpod/build"} {
+		for _, query := range []string{two, same} {
+			got := inspectBaseImageBuild(t, baseImageBuildOptions(true), route+"?"+query, "application/x-tar", body(t))
+			if !strings.Contains(got, "several Dockerfiles") {
+				t.Fatalf("%s?%s: reason = %q, want the several-Dockerfiles refusal", route, query, got)
+			}
+		}
+		for _, query := range []string{one, plain} {
+			if got := inspectBaseImageBuild(t, baseImageBuildOptions(true), route+"?"+query, "application/x-tar", body(t)); got != "" {
+				t.Fatalf("%s?%s: reason = %q, want allowed", route, query, got)
+			}
+		}
+	}
+	// Off, the option reads nothing, so a multi-file build is left to the other checks.
+	off := baseImageBuildOptions(false)
+	if got := inspectBaseImageBuild(t, off, "/libpod/build?"+two, "application/x-tar", body(t)); strings.Contains(got, "several Dockerfiles") {
+		t.Fatalf("option off: reason = %q, want no base image refusal", got)
 	}
 }
 

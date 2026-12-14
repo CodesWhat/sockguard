@@ -61,9 +61,11 @@ var (
 // BaseImageRefs returns every image a build of raw would pull, and a refusal
 // when it can't say which. The references come from FROM, from COPY --from=
 // and from the from= key of a RUN --mount flag. A reference that names an
-// earlier stage (by name, in any letter case, or by index) and `scratch` are
-// not images and are left out. The result is de-duplicated, in first-seen
-// order.
+// earlier stage (by name or by index) and `scratch` are not images and are
+// left out. BuildKit looks a stage name up in lower case, so with podman false
+// `AS Alpine` followed by `FROM alpine` is the stage. Podman's builder
+// (buildah) compares names exactly, so with podman true it is an image and
+// comes back as one. The result is de-duplicated, in first-seen order.
 //
 // Variables are resolved the way a FROM sees them: only ARG instructions
 // before the first FROM count, an ARG takes the build argument of the same
@@ -79,10 +81,19 @@ var (
 // A `# syntax=` frontend is refused because the frontend is itself an image
 // the build pulls. So is a heredoc on COPY or ADD that this scan can't follow,
 // because the instructions after it may be read differently by the builder.
-// ONBUILD instructions are skipped: they run in a later build, not this one.
+// The flags in front of a FROM, COPY, ADD or RUN are refused when a word holds
+// a quote, an escape character or a byte outside ASCII: the builder unquotes
+// and unescapes a flag name and splits on bytes this scan doesn't, so it could
+// read a flag this scan never sees.
+//
+// An ONBUILD instruction is read as if it ran. A later stage that starts FROM
+// a stage with ONBUILD COPY --from= runs that trigger in the same build, and
+// which stage does isn't tracked here. What an ONBUILD trigger stored inside
+// an image carries is not in the Dockerfile and is not checked: an allowed
+// image is trusted with its own triggers.
 //
 // The refusal is a clause for the caller to put after its own prefix.
-func BaseImageRefs(raw []byte, buildArgs map[string]string) (refs []string, refusal string) {
+func BaseImageRefs(raw []byte, buildArgs map[string]string, podman bool) (refs []string, refusal string) {
 	if frontend := SyntaxFrontend(raw); frontend != "" {
 		return nil, fmt.Sprintf("the BuildKit syntax frontend %q is itself an image", echoAddSource(frontend))
 	}
@@ -90,6 +101,7 @@ func BaseImageRefs(raw []byte, buildArgs map[string]string) (refs []string, refu
 	scanReadings(raw, func() func(string) bool {
 		scan := &baseImageScan{
 			buildArgs: buildArgs,
+			podman:    podman,
 			args:      make(map[string]argState),
 			stages:    make(map[string]struct{}),
 		}
@@ -143,7 +155,10 @@ type argState struct {
 
 type baseImageScan struct {
 	buildArgs map[string]string
-	args      map[string]argState
+	// podman reads stage names exactly, as buildah does. Otherwise they are
+	// lower-cased, as BuildKit does.
+	podman bool
+	args   map[string]argState
 	// tainted is set by a global ARG line this scan couldn't read, after which
 	// no variable is trusted.
 	tainted bool
@@ -152,8 +167,8 @@ type baseImageScan struct {
 	failVia, failRoot string
 	// argBytes and argCount total what the global ARG lines have stored so far.
 	argBytes, argCount int
-	// stages holds the lower-cased name of each stage seen so far; stageCount
-	// counts every FROM, named or not.
+	// stages holds the name of each stage seen so far, as stageKey spells it;
+	// stageCount counts every FROM, named or not.
 	stages     map[string]struct{}
 	stageCount int
 }
@@ -165,7 +180,11 @@ func (s *baseImageScan) line(logical string) ([]string, string) {
 		return nil, "the Dockerfile has a heredoc sockguard can't read, so the instructions after it can't be checked"
 	}
 	keyword, rest := nextWord(logical)
-	switch strings.ToUpper(keyword) {
+	keyword = strings.ToUpper(keyword)
+	if keyword == "ONBUILD" {
+		return s.onbuild(rest)
+	}
+	switch keyword {
 	case "ARG":
 		if s.stageCount == 0 {
 			return nil, s.declareArgs(rest)
@@ -181,18 +200,52 @@ func (s *baseImageScan) line(logical string) ([]string, string) {
 	return nil, ""
 }
 
-// leadingFlags splits the run of --flag words off the front of rest.
-func leadingFlags(rest string) (flags []string, tail string) {
+// onbuild reads the trigger of an ONBUILD instruction the way its own
+// instruction would be read. BuildKit runs the triggers of a stage in each
+// stage that starts FROM it, so a COPY --from= or RUN --mount from= in one
+// pulls an image in this build. ONBUILD ARG sets no global argument. ONBUILD
+// ONBUILD and ONBUILD FROM are errors in BuildKit and refused here, so a
+// builder that read them differently has nothing to run.
+func (s *baseImageScan) onbuild(rest string) ([]string, string) {
+	// The builders find the trigger only after skipping flag words.
+	for strings.HasPrefix(rest, "--") {
+		_, rest = nextWord(rest)
+	}
+	keyword, rest := nextWord(rest)
+	switch strings.ToUpper(keyword) {
+	case "ONBUILD", "FROM":
+		return nil, fmt.Sprintf("ONBUILD %s is not a trigger BuildKit accepts", echoAddSource(strings.ToUpper(keyword)))
+	case "COPY", "ADD":
+		return s.copyFrom(rest)
+	case "RUN":
+		return s.runMounts(rest)
+	}
+	return nil, ""
+}
+
+// leadingFlags splits the run of --flag words off the front of rest. A flag
+// word that holds a quote, an escape character or a byte outside ASCII is a
+// refusal. The builder strips quotes and escapes from a flag, so
+// `--fr"om"=x` is --from, and quoted whitespace joins words this scan would
+// split. It also treats the bytes 0x85 and 0xA0 as spaces wherever they fall,
+// including inside a UTF-8 sequence, where this scan sees one word.
+func leadingFlags(rest string) (flags []string, tail, refusal string) {
 	for strings.HasPrefix(rest, "--") {
 		var word string
 		word, rest = nextWord(rest)
+		if i := strings.IndexFunc(word, func(r rune) bool { return r >= utf8.RuneSelf || strings.ContainsRune("\"'\\`", r) }); i >= 0 {
+			return nil, "", fmt.Sprintf("the flag %q has a quote, an escape or a non-ASCII character, so it can't be read the way the builder reads it", echoAddSource(word))
+		}
 		flags = append(flags, word)
 	}
-	return flags, rest
+	return flags, rest, ""
 }
 
 func (s *baseImageScan) from(rest string) ([]string, string) {
-	flags, tail := leadingFlags(rest)
+	flags, tail, refusal := leadingFlags(rest)
+	if refusal != "" {
+		return nil, refusal
+	}
 	for _, flag := range flags {
 		if !strings.Contains(flag, "=") {
 			return nil, fmt.Sprintf("FROM flag %q has no value", echoAddSource(flag))
@@ -227,23 +280,35 @@ func (s *baseImageScan) from(rest string) ([]string, string) {
 	}
 	s.stageCount++
 	if name != "" {
-		s.stages[strings.ToLower(name)] = struct{}{}
+		s.stages[s.stageKey(name)] = struct{}{}
 	}
 	return refs, ""
 }
 
+// stageKey is how a stage name is compared: BuildKit lower-cases it, buildah
+// keeps it as written.
+func (s *baseImageScan) stageKey(name string) string {
+	if s.podman {
+		return name
+	}
+	return strings.ToLower(name)
+}
+
 // isStageOrScratch reports whether a FROM reference is the empty image or
-// names an earlier stage, which BuildKit looks up in lower case.
+// names an earlier stage.
 func (s *baseImageScan) isStageOrScratch(ref string) bool {
 	if ref == "scratch" {
 		return true
 	}
-	_, ok := s.stages[strings.ToLower(ref)]
+	_, ok := s.stages[s.stageKey(ref)]
 	return ok
 }
 
 func (s *baseImageScan) copyFrom(rest string) ([]string, string) {
-	flags, _ := leadingFlags(rest)
+	flags, _, refusal := leadingFlags(rest)
+	if refusal != "" {
+		return nil, refusal
+	}
 	var refs []string
 	for _, flag := range flags {
 		key, value, _ := strings.Cut(flag, "=")
@@ -262,15 +327,15 @@ func (s *baseImageScan) copyFrom(rest string) ([]string, string) {
 }
 
 func (s *baseImageScan) runMounts(rest string) ([]string, string) {
-	flags, _ := leadingFlags(rest)
+	flags, _, refusal := leadingFlags(rest)
+	if refusal != "" {
+		return nil, refusal
+	}
 	var refs []string
 	for _, flag := range flags {
 		key, value, _ := strings.Cut(flag, "=")
 		if !strings.EqualFold(key, "--mount") {
 			continue
-		}
-		if strings.ContainsAny(value, "\"'") {
-			return nil, fmt.Sprintf("the mount %q is quoted, so its from= can't be read", echoAddSource(value))
 		}
 		for _, field := range strings.Split(value, ",") {
 			k, v, ok := strings.Cut(field, "=")
@@ -307,7 +372,7 @@ func (s *baseImageScan) fromValue(value string, indexAllowed bool) (string, stri
 		}
 		return "", ""
 	}
-	if _, ok := s.stages[strings.ToLower(value)]; ok {
+	if _, ok := s.stages[s.stageKey(value)]; ok {
 		return "", ""
 	}
 	return value, ""

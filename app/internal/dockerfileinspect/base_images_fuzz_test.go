@@ -10,25 +10,29 @@ import (
 // never both. A ref that comes back must not be empty, hold whitespace or
 // name `scratch`.
 func FuzzBaseImageRefs(f *testing.F) {
-	f.Add([]byte("FROM alpine\n"), "")
-	f.Add([]byte("ARG V=1\nFROM alpine:${V}\nCOPY --from=0 /a /a\n"), "V=2")
-	f.Add([]byte("# syntax=evil.io/x\nFROM alpine\n"), "")
-	f.Add([]byte("FROM --platform=$BUILDPLATFORM golang AS b\nRUN --mount=from=b,target=/x true\n"), "")
-	f.Add([]byte("FROM alpine\nCOPY <<EOF /a\nFROM evil.io/x\nEOF\n"), "")
-	f.Add([]byte("ARG A=${A}\nFROM ${A:-${B:-x}}\n"), "A=y")
-	f.Add([]byte("FROM scratch AS S\nFROM s\n"), "")
-	f.Add([]byte("FR\\\nOM alpine \\\r\r\n"), "")
-	f.Add([]byte("# escape=`\nFROM alpine `\n AS a\n"), "")
-	f.Add([]byte("FROM ${TARGETSTAGE:+evil.io/}alpine\n"), "")
-	f.Add([]byte("ARG V=${BUILDOSVERSION:-1}\nFROM alpine:$V\n"), "")
-	f.Add([]byte("FROM alpine AS a\nRUN --mount=from=0,target=/x true\n"), "")
-	f.Add([]byte(doublingArgs(26)), "")
-	f.Add([]byte(chainedFailingArgs(200)), "")
-	f.Add([]byte(argFlood(2000, 4000)), "")
-	f.Add([]byte(manyArgs(1025)), "")
-	f.Add([]byte(""), "")
+	f.Add([]byte("FROM alpine\n"), "", false)
+	f.Add([]byte("ARG V=1\nFROM alpine:${V}\nCOPY --from=0 /a /a\n"), "V=2", false)
+	f.Add([]byte("# syntax=evil.io/x\nFROM alpine\n"), "", false)
+	f.Add([]byte("FROM --platform=$BUILDPLATFORM golang AS b\nRUN --mount=from=b,target=/x true\n"), "", false)
+	f.Add([]byte("FROM alpine\nCOPY <<EOF /a\nFROM evil.io/x\nEOF\n"), "", false)
+	f.Add([]byte("ARG A=${A}\nFROM ${A:-${B:-x}}\n"), "A=y", false)
+	f.Add([]byte("FROM scratch AS S\nFROM s\n"), "", false)
+	f.Add([]byte("FR\\\nOM alpine \\\r\r\n"), "", false)
+	f.Add([]byte("# escape=`\nFROM alpine `\n AS a\n"), "", false)
+	f.Add([]byte("FROM ${TARGETSTAGE:+evil.io/}alpine\n"), "", false)
+	f.Add([]byte("ARG V=${BUILDOSVERSION:-1}\nFROM alpine:$V\n"), "", false)
+	f.Add([]byte("FROM alpine AS a\nRUN --mount=from=0,target=/x true\n"), "", false)
+	f.Add([]byte(doublingArgs(26)), "", false)
+	f.Add([]byte(chainedFailingArgs(200)), "", false)
+	f.Add([]byte(argFlood(2000, 4000)), "", false)
+	f.Add([]byte(manyArgs(1025)), "", false)
+	f.Add([]byte("FROM scratch AS base\nONBUILD COPY --from=evil.io/x /a /a\nFROM base\n"), "", false)
+	f.Add([]byte("FROM scratch\nCOPY --fr\"om\"=evil.io/x /a /a\n"), "", false)
+	f.Add([]byte("FROM scratch\nCOPY --chown=a\xa0--from=evil.io/x /a /a\n"), "", false)
+	f.Add([]byte("FROM ghcr.io/base AS Alpine\nFROM alpine\n"), "", true)
+	f.Add([]byte(""), "", false)
 
-	f.Fuzz(func(t *testing.T, raw []byte, arg string) {
+	f.Fuzz(func(t *testing.T, raw []byte, arg string, podman bool) {
 		if len(raw) > 1<<20 {
 			t.Skip()
 		}
@@ -36,8 +40,8 @@ func FuzzBaseImageRefs(f *testing.F) {
 		if name, value, ok := splitOnce(arg); ok {
 			args[name] = value
 		}
-		refs, refusal := BaseImageRefs(raw, args)
-		again, againRefusal := BaseImageRefs(raw, args)
+		refs, refusal := BaseImageRefs(raw, args, podman)
+		again, againRefusal := BaseImageRefs(raw, args, podman)
 		if refusal != againRefusal || !slices.Equal(refs, again) {
 			t.Fatalf("not deterministic for %q", raw)
 		}
