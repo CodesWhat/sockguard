@@ -214,6 +214,7 @@ var configDrift = map[configDriftKey]string{
 	{sideLibpod, "allow_custom_id_mappings"}:      "gates idmappings and --userns=auto, which are SpecGenerator fields with no Docker-compat create equivalent.",
 	{sideLibpod, "allow_env_host"}:                "gates env_host, which copies the Podman daemon's environment into the container. The Docker-compat Env is only what the body lists.",
 	{sideLibpod, "allow_host_uts"}:                "permits utsns nsmode host and path. Compat always denies HostConfig.UTSMode host and ns:<path> and has no opt-in (parity corpus: ns-host-uts under allow-host-uts).",
+	{sideLibpod, "allowed_secrets"}:               "allowlists the Source of each secrets[] entry and each secret_env value. Docker's container create has no secret field outside Swarm services, which have their own surface, so there is nothing to pair.",
 	{sideLibpod, "allow_systemd_mode"}:            "gates the systemd field, which SpecGenerator sends as true by default. There is no Docker Engine API analog.",
 	{sideLibpod, "allow_unified_cgroup_settings"}: "gates the raw cgroup v2 unified map. The Docker-compat create has no analog.",
 	{sideLibpod, "allowed_cdi_devices"}:           "exact-match allowlist for fully qualified CDI names in devices[]. Compat carries CDI names as DeviceRequests with driver cdi, which allowed_device_requests holds (parity corpus: device-cdi-name).",

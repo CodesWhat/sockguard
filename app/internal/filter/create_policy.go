@@ -174,6 +174,8 @@ const (
 	// fields.
 	dimSystemdMode
 	dimIDMappings
+	// dimSecrets is libpod's allowed_secrets, over secrets[] and secret_env.
+	dimSecrets
 )
 
 // The dimension lists each inspector runs. Compat's host UTS and libpod's pod
@@ -214,7 +216,7 @@ var (
 	libpodScalarDims          = []createDim{dimVolumesFrom, dimCgroupParent, dimGroups, dimExtraHosts, dimRuntime}
 	libpodEndpointDims        = []createDim{dimEndpointConfig}
 	libpodResourceDims        = []createDim{dimResources, dimRequiredLabels}
-	libpodResidualDims        = []createDim{dimStorageOpts, dimOOMScore, dimAnnotations, dimEnvHost}
+	libpodResidualDims        = []createDim{dimStorageOpts, dimOOMScore, dimAnnotations, dimEnvHost, dimSecrets}
 	libpodUnifiedDims         = []createDim{dimUnified}
 	libpodSystemdDims         = []createDim{dimSystemdMode, dimIDMappings}
 	compatMountDims           = []createDim{dimBindMounts, dimBindPropagation, dimImageSources, dimMountTypes, dimMountSubpaths, dimTmpfsOptions, dimLegacyTmpfs, dimLogPath}
@@ -282,6 +284,7 @@ type createPolicy struct {
 
 	allowAllDevices          bool
 	allowedDevices           []string
+	allowedSecrets           []string
 	allowedCDIDevices        []string
 	allowDeviceRequests      bool
 	allowedDeviceRequests    []allowedDeviceRequestEntry
@@ -460,6 +463,7 @@ func fromLibpodPolicy(p *libpodContainerCreatePolicy) createPolicy {
 	cp.allowAllDevices = p.allowAllDevices
 	cp.allowedDevices = p.allowedDevices
 	cp.allowedCDIDevices = p.allowedCDIDevices
+	cp.allowedSecrets = p.allowedSecrets
 	cp.allowDeviceRequests = p.allowDeviceRequests
 	cp.allowedGPUs = p.allowedGPUs
 	cp.allowDeviceCgroupRules = p.allowDeviceCgroupRules
@@ -656,6 +660,8 @@ func evaluateCtx(ctx context.Context, it *createIntent, p *createPolicy, dims []
 			reason = evalSystemdMode(it, p)
 		case dimIDMappings:
 			reason = evalIDMappings(it, p)
+		case dimSecrets:
+			reason = evalSecrets(it, p)
 		}
 		if reason != "" {
 			return reason, dim, nil
