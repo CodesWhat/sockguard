@@ -63,7 +63,7 @@ func TestWarnsWhenARuleAdmitsOnlyOneBuildkitControlMethod(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.Rules = []config.RuleConfig{warnOnlyAllow(http.MethodPost, "/moby.buildkit.v1.Control/Prune")}
 	log := routeWarnLog(t, &cfg)
-	if !strings.Contains(log, "rules[0] allows POST /moby.buildkit.v1.Control/Prune, which is a BuildKit Control gRPC method") ||
+	if !strings.Contains(log, "rules[0] allows POST /moby.buildkit.v1.Control/Prune, which is a direct BuildKit Control gRPC route") ||
 		!strings.Contains(log, "make sure that's intended") {
 		t.Fatalf("missing BuildKit warning:\n%s", log)
 	}
