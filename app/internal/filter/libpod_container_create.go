@@ -77,6 +77,10 @@ type LibpodContainerCreateOptions struct {
 	// While true it also refuses nsmode "path" on the same fields.
 	RestrictNamespaceSharing          bool
 	AllowedNamespaceSharingContainers []string
+	// DenyNamespacePathMode denies netns {"nsmode":"path"} even when
+	// AllowHostNetwork is true, mirroring ContainerCreateOptions.
+	// DenyNamespacePathMode (NetworkMode "ns:<path>"). Default false.
+	DenyNamespacePathMode bool
 
 	AllowAllCapabilities   bool
 	AllowedCapabilities    []string
@@ -265,6 +269,7 @@ type libpodContainerCreatePolicy struct {
 
 	restrictNamespaceSharing          bool
 	allowedNamespaceSharingContainers []string
+	denyNamespacePathMode             bool
 
 	allowAllCapabilities   bool
 	allowedCapabilities    []string
@@ -354,6 +359,7 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		allowedSecrets:                    normalizeStringList(opts.AllowedSecrets),
 		restrictNamespaceSharing:          opts.RestrictNamespaceSharing,
 		allowedNamespaceSharingContainers: normalizeStringList(opts.AllowedNamespaceSharingContainers),
+		denyNamespacePathMode:             opts.DenyNamespacePathMode,
 		allowAllCapabilities:              opts.AllowAllCapabilities,
 		allowedCapabilities:               normalizeCapabilityList(opts.AllowedCapabilities),
 		allowedSeccompProfiles:            normalizeStringList(opts.AllowedSeccompProfiles),

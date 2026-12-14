@@ -206,6 +206,7 @@ func (c LibpodContainerCreateRequestBodyConfig) ToFilterOptions() filter.LibpodC
 		AllowedSecrets:                    c.AllowedSecrets,
 		RestrictNamespaceSharing:          c.RestrictNamespaceSharing,
 		AllowedNamespaceSharingContainers: c.AllowedNamespaceSharingContainers,
+		DenyNamespacePathMode:             c.DenyNamespacePathMode,
 		AllowAllCapabilities:              c.AllowAllCapabilities,
 		AllowedCapabilities:               c.AllowedCapabilities,
 		AllowedSeccompProfiles:            c.AllowedSeccompProfiles,

@@ -374,7 +374,6 @@ const (
 	driftAppArmorSynonyms = `With no profile set, compat accepts docker-default and runtime/default in allowed_apparmor_profiles as the unset default. Libpod maps an empty apparmor_profile only to default, so an allowlist of docker-default or runtime/default denies a plain libpod create (design 13d).`
 	driftHostUTS          = `Compat always denies host UTS mode and UTS ns:<path>, since it has no host-UTS opt-in. Libpod has allow_host_uts, which opens both nsmode host and nsmode path for utsns.`
 	driftCgroupV1         = `allow_host_cgroupns_on_cgroup_v1 and the startup cgroup version probe exist only on compat, where host is the default cgroup namespace on a cgroup v1 daemon. Libpod has no such opt-in, so the same replayed value is denied there.`
-	driftNsPathMode       = `deny_namespace_path_mode is compat only, scoped to NetworkMode ns:<path>. Libpod allows nsmode path on netns whenever allow_host_network is open (design 13e).`
 	driftUnknownNSMode    = `Compat passes a PidMode or IpcMode string it doesn't recognize to the daemon. Libpod denies any nsmode it doesn't know while the host gate is off. Verified for PidMode and IpcMode (the design had this as suspected).`
 	driftStorageOpts      = `Defaults differ on purpose. Compat allows HostConfig.StorageOpt unless allow_storage_opts is false (config default true), libpod denies storage_opts unless allow_storage_opts is true. The comment at libpod_container_create_residual.go:88 calling it uninspected on compat is stale (design 13h).`
 	driftGPUAllowlists    = `The structured and exact GPU allowlists don't cross over. allowed_device_requests (driver, capabilities, count) exists only on compat. allowed_gpus (exact strings) exists only on libpod.`
@@ -400,7 +399,6 @@ var knownDrift = map[driftKey]string{
 	{"networks-none-internal", "require-internal"}:   driftRequireInternal,
 	{"ns-host-cgroup", "cgroup-v1-optin"}:            driftCgroupV1,
 	{"ns-host-uts", "allow-host-uts"}:                driftHostUTS,
-	{"ns-path-net", "deny-ns-path-mode"}:             driftNsPathMode,
 	{"ns-path-uts", "allow-host-uts"}:                driftHostUTS,
 	{"ns-unknown-mode-ipc", "default"}:               driftUnknownNSMode,
 	{"ns-unknown-mode-ipc", "strict"}:                driftUnknownNSMode,

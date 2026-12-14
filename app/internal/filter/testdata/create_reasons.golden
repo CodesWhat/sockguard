@@ -263,6 +263,7 @@ ns-host-uts	strict	libpod	libpod container create denied: host UTS namespace is 
 ns-path-net	default	compat	container create denied: network namespace joined by path is not allowed
 ns-path-net	default	libpod	libpod container create denied: network namespace joined by path is not allowed
 ns-path-net	deny-ns-path-mode	compat	container create denied: ns: namespace path mode is not allowed
+ns-path-net	deny-ns-path-mode	libpod	libpod container create denied: network namespace path mode is not allowed
 ns-path-net	strict	compat	container create denied: network namespace joined by path is not allowed
 ns-path-net	strict	libpod	libpod container create denied: network namespace joined by path is not allowed
 ns-path-pid	default	compat	container create denied: PID namespace joined by path is not allowed

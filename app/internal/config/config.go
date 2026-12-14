@@ -927,6 +927,10 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// ContainerCreateRequestBodyConfig.RestrictNamespaceSharing.
 	RestrictNamespaceSharing          bool     `mapstructure:"restrict_namespace_sharing"`
 	AllowedNamespaceSharingContainers []string `mapstructure:"allowed_namespace_sharing_containers"`
+	// DenyNamespacePathMode denies a netns of {"nsmode":"path"} even when
+	// allow_host_network is true, like container_create.deny_namespace_path_mode
+	// does for NetworkMode "ns:<path>". Default false.
+	DenyNamespacePathMode bool `mapstructure:"deny_namespace_path_mode"`
 
 	AllowAllCapabilities   bool     `mapstructure:"allow_all_capabilities"`
 	AllowedCapabilities    []string `mapstructure:"allowed_capabilities"`

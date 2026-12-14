@@ -1819,6 +1819,10 @@
           },
           "type": ["array", "null"]
         },
+        "deny_namespace_path_mode": {
+          "description": "DenyNamespacePathMode denies a netns of {\"nsmode\":\"path\"} even when allow_host_network is true, like container_create.deny_namespace_path_mode does for NetworkMode \"ns:<path>\". Default false.",
+          "type": ["boolean", "null"]
+        },
         "deny_negative_oom_score_adj": {
           "description": "DenyNegativeOomScoreAdj denies a negative \"oom_score_adj\", mirroring container_create.deny_negative_oom_score_adj. Default false.",
           "type": ["boolean", "null"]

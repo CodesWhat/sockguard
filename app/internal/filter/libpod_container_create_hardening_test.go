@@ -124,3 +124,27 @@ func TestLibpodContainerCreateDenySelinuxLabelOverride(t *testing.T) {
 		})
 	}
 }
+
+func TestLibpodContainerCreateDenyNamespacePathMode(t *testing.T) {
+	const want = "libpod container create denied: network namespace path mode is not allowed"
+	tests := []struct {
+		name string
+		opts LibpodContainerCreateOptions
+		body string
+		want string
+	}{
+		{"path denied with host open", LibpodContainerCreateOptions{AllowHostNetwork: true, DenyNamespacePathMode: true}, `{"image":"alpine","netns":{"nsmode":"path","value":"/proc/1/ns/net"}}`, want},
+		{"host still passes", LibpodContainerCreateOptions{AllowHostNetwork: true, DenyNamespacePathMode: true}, `{"image":"alpine","netns":{"nsmode":"host"}}`, ""},
+		{"path passes without the knob", LibpodContainerCreateOptions{AllowHostNetwork: true}, `{"image":"alpine","netns":{"nsmode":"path","value":"/proc/1/ns/net"}}`, ""},
+		{"host gate keeps its own reason", LibpodContainerCreateOptions{DenyNamespacePathMode: true}, `{"image":"alpine","netns":{"nsmode":"path","value":"/proc/1/ns/net"}}`, "libpod container create denied: network namespace joined by path is not allowed"},
+		{"other namespaces are not covered", LibpodContainerCreateOptions{AllowHostPID: true, DenyNamespacePathMode: true}, `{"image":"alpine","pidns":{"nsmode":"path","value":"/proc/1/ns/pid"}}`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.opts.AllowSystemdMode = true
+			if got := inspectLibpod(t, newLibpodContainerCreatePolicy(tt.opts), []byte(tt.body)); got != tt.want {
+				t.Fatalf("reason = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

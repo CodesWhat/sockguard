@@ -55,7 +55,8 @@ const (
 	// but "private", "host" and "". Libpod resolves all six with
 	// LookupContainer (pkg/specgen/generate/namespaces.go:146-310).
 	dimNSSharing
-	// dimNSPathMode is deny_namespace_path_mode on NetworkMode. Compat only.
+	// dimNSPathMode is deny_namespace_path_mode: NetworkMode "ns:<path>" on
+	// compat, netns {"nsmode":"path"} on libpod.
 	dimNSPathMode
 	// dimHostUTS refuses host UTS. Compat only, where it runs after the
 	// sysctls and VolumesFrom checks. Libpod gates UTS in dimHostNS.
@@ -183,7 +184,7 @@ const (
 var (
 	compatHostAccessDims = []createDim{dimPrivileged, dimHostNS, dimNSPath, dimNSSharing, dimNSPathMode}
 	compatHostUTSDims    = []createDim{dimHostUTS}
-	libpodHostAccessDims = []createDim{dimPrivileged, dimHostNS, dimNSSharing}
+	libpodHostAccessDims = []createDim{dimPrivileged, dimHostNS, dimNSSharing, dimNSPathMode}
 	libpodPodJoinDims    = []createDim{dimPodJoin}
 	libpodSharingDims    = []createDim{dimNSSharing}
 	// Both shapes run launch, health checks and the image allowlist together,
@@ -422,13 +423,14 @@ func fromCompatPolicy(p *containerCreatePolicy) createPolicy {
 
 // fromLibpodPolicy compiles the libpod inspector's rules. Libpod has an
 // allow_host_uts switch, folds the path and unrecognized-mode checks into each
-// host gate, and has neither the cgroup v1 opt-in nor deny_namespace_path_mode.
+// host gate, and has no cgroup v1 opt-in.
 func fromLibpodPolicy(p *libpodContainerCreatePolicy) createPolicy {
 	cp := createPolicy{
 		shape:             createShapeLibpod,
 		allowPrivileged:   p.allowPrivileged,
 		restrictSharing:   p.restrictNamespaceSharing,
 		sharingAllowed:    p.allowedNamespaceSharingContainers,
+		denyNSPathMode:    p.denyNamespacePathMode,
 		launch:            &p.launch,
 		allowedImages:     p.allowedImages,
 		requireNonRoot:    p.requireNonRootUser,
@@ -1313,6 +1315,9 @@ func createReasonText(p *createPolicy, reason createReason, ns int, arg string) 
 	case reasonShareTarget:
 		return fmt.Sprintf("%s denied: namespace-sharing target %q is not in the allowed list", t.prefix, arg)
 	case reasonPathMode:
+		if p.shape == createShapeLibpod {
+			return t.prefix + " denied: network namespace path mode is not allowed"
+		}
 		return t.prefix + " denied: ns: namespace path mode is not allowed"
 	case reasonPodJoin:
 		return t.prefix + " denied: joining a pod is not allowed while namespace sharing is restricted"
