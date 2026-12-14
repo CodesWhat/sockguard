@@ -1193,6 +1193,15 @@ type BuildRequestBodyConfig struct {
 	AllowRemoteContext    bool     `mapstructure:"allow_remote_context"`
 	AllowHostNetwork      bool     `mapstructure:"allow_host_network"`
 	AllowRunInstructions  bool     `mapstructure:"allow_run_instructions"`
+	// RestrictBaseImagesToImagePull holds every image a build pulls (Dockerfile
+	// FROM, COPY --from, RUN --mount from=, and the cachefrom query parameter)
+	// to the registry allowlist request_body.image_pull applies to a pull, on
+	// POST /build and POST /libpod/build. It is off by default. When on, a
+	// build whose Dockerfile can't be read from the request body (a remote
+	// context, a BuildKit session or tunnel, a Dockerfile the context lacks),
+	// a `# syntax=` frontend, a BUILDKIT_SYNTAX argument, and a base image
+	// reference that can't be fully resolved are refused.
+	RestrictBaseImagesToImagePull bool `mapstructure:"restrict_base_images_to_image_pull"`
 }
 
 // ContainerUpdateRequestBodyConfig configures inspection for

@@ -2163,6 +2163,9 @@ func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
 			errs = append(errs, fmt.Sprintf("%s.request_body.build.allowed_podman_controls[%d] is not a supported control", prefix, i))
 		}
 	}
+	if cfg.Build.RestrictBaseImagesToImagePull && cfg.ImagePull.AllowAllRegistries {
+		errs = append(errs, prefix+".build.restrict_base_images_to_image_pull has no effect while "+prefix+".image_pull.allow_all_registries is true")
+	}
 	errs = append(errs, validateContainerArchiveConfig(prefix, cfg.ContainerArchive)...)
 	errs = append(errs, validateContainerCreateConfig(prefix, cfg.ContainerCreate)...)
 	errs = append(errs, validateLibpodContainerCreateConfig(prefix, cfg.LibpodContainerCreate)...)

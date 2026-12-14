@@ -39,6 +39,7 @@ func (p PolicyConfig) requireInternalNetworks() bool {
 func (p PolicyConfig) buildOptions() BuildOptions {
 	opts := p.Build
 	opts.requireInternalNetworks = p.requireInternalNetworks()
+	opts.imagePull = p.ImagePull
 	return opts
 }
 

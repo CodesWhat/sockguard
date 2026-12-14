@@ -46,6 +46,14 @@ type BuildOptions struct {
 	// AllowBlindWrites acknowledges Podman build controls that can expose
 	// host paths but do not have a narrower request_body.build policy.
 	AllowBlindWrites bool
+	// RestrictBaseImagesToImagePull holds every image the build pulls (FROM,
+	// COPY --from, RUN --mount from=, cachefrom) to request_body.image_pull's
+	// registry allowlist. Off by default.
+	RestrictBaseImagesToImagePull bool
+	// imagePull is the profile's image_pull policy, copied in by
+	// PolicyConfig.buildOptions. It is what RestrictBaseImagesToImagePull
+	// checks against.
+	imagePull ImagePullOptions
 	// requireInternalNetworks is require_internal_networks, copied in from the
 	// profile's PolicyConfig (see PolicyConfig.buildOptions). With it set the
 	// Dockerfile is inspected for a syntax frontend even when RUN instructions
@@ -61,6 +69,10 @@ type buildPolicy struct {
 	allowHostNetwork      bool
 	allowRunInstructions  bool
 	allowBlindWrites      bool
+	// restrictBaseImages is RestrictBaseImagesToImagePull; imagePull is the
+	// policy it checks against.
+	restrictBaseImages bool
+	imagePull          ImagePullOptions
 	// requireInternalNetworks makes the build refuse everything the daemon
 	// could hand to an external frontend, whatever allow_run_instructions says.
 	requireInternalNetworks bool
@@ -79,6 +91,8 @@ func newBuildPolicy(opts BuildOptions) buildPolicy {
 		allowHostNetwork:        opts.AllowHostNetwork,
 		allowRunInstructions:    opts.AllowRunInstructions,
 		allowBlindWrites:        opts.AllowBlindWrites,
+		restrictBaseImages:      opts.RestrictBaseImagesToImagePull,
+		imagePull:               opts.imagePull,
 		requireInternalNetworks: opts.requireInternalNetworks,
 		io:                      defaultIODeps(),
 	}
@@ -131,6 +145,13 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 	if denyReason := p.inspectPodmanBuildControls(r, normalizedPath, query); denyReason != "" {
 		return denyReason, nil
 	}
+	if p.restrictBaseImages {
+		baseImages, denyReason := p.baseImageChecks(r, normalizedPath, query)
+		if denyReason != "" {
+			return denyReason, nil
+		}
+		p.io.baseImages = baseImages
+	}
 	if !p.allowRunInstructions || p.requireInternalNetworks {
 		args, _, ok := queryparam.Scalar(query, "buildargs")
 		if !ok {
@@ -177,7 +198,10 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 			return "build denied: remote build context is not allowed", nil
 		}
 	}
-	if (p.allowRunInstructions && p.allowRemoteContext && !p.requireInternalNetworks) || r.Body == nil {
+	if p.restrictBaseImages && r.Body == nil {
+		return baseImageNoContextReason, nil
+	}
+	if (p.allowRunInstructions && p.allowRemoteContext && !p.requireInternalNetworks && !p.restrictBaseImages) || r.Body == nil {
 		return "", nil
 	}
 
@@ -207,6 +231,9 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 		return "", newRequestRejectionError(http.StatusRequestEntityTooLarge, fmt.Sprintf("build denied: request body exceeds %d byte limit", maxBuildContextBytes))
 	}
 	if size == 0 {
+		if p.restrictBaseImages {
+			return baseImageNoContextReason, nil
+		}
 		return "", nil
 	}
 
@@ -685,7 +712,7 @@ func (io_ ioDeps) inspectBuildContext(ctx context.Context, file *os.File, conten
 	if !looksLikeDockerfile(raw, contentType) {
 		return io_.uninspectableReason(files), nil
 	}
-	return buildInstructionsDenyReason(raw, "", io_.runAllowed, io_.requireInternalNetworks, io_.allowRemoteContext), nil
+	return io_.dockerfileDenyReason(raw, ""), nil
 }
 
 func (io_ ioDeps) inspectGzipBuildContext(ctx context.Context, file *os.File, files []string) (bool, string, error) {
@@ -922,7 +949,7 @@ func (io_ ioDeps) inspectBuildContextTar(tr *tar.Reader, files []string) (bool, 
 		if len(body) > maxBuildDockerfileBytes {
 			return true, "", fmt.Errorf("%w: %d bytes", errBuildDockerfileTooLarge, maxBuildDockerfileBytes)
 		}
-		if denyReason := buildInstructionsDenyReason(body, name, io_.runAllowed, io_.requireInternalNetworks, io_.allowRemoteContext); denyReason != "" {
+		if denyReason := io_.dockerfileDenyReason(body, name); denyReason != "" {
 			return true, denyReason, nil
 		}
 		found = true
@@ -1012,12 +1039,12 @@ func buildContextEntryReason(entry, why string) string {
 }
 
 // uninspectableReason is the denial for a context whose Dockerfile can't be
-// read. Only when RUN is allowed, no network rule is set and remote contexts
-// are allowed is nothing left to scan, so an undecodable context (bzip2, xz,
+// read. Only when RUN is allowed, no network rule is set, remote contexts
+// are allowed and base images are unrestricted is nothing left to scan, so an undecodable context (bzip2, xz,
 // zstd) passes. With allow_remote_context off the ADD <url> scan applies, and
 // a context sockguard can't read can't be held to it, so it is refused.
 func (io_ ioDeps) uninspectableReason(files []string) string {
-	if io_.runAllowed && !io_.requireInternalNetworks && io_.allowRemoteContext {
+	if io_.runAllowed && !io_.requireInternalNetworks && io_.allowRemoteContext && io_.baseImages == nil {
 		return ""
 	}
 	return uninspectableBuildFilesReason(files)

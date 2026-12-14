@@ -22,6 +22,10 @@ type BuildkitOptions struct {
 	// request_body.buildkit (top-level or on this client profile) — see
 	// config.BuildkitRequestBodyConfig and buildkitproxy.Policy.Configured.
 	TunnelConfigured bool
+	// RestrictBaseImages is request_body.build.restrict_base_images_to_image_pull.
+	// A BuildKit tunnel can carry the Dockerfile and its images where this
+	// package can't read them, so with it on the tunnel paths are refused.
+	RestrictBaseImages bool
 }
 
 // buildkitTunnelPaths are the three opaque, unversioned BuildKit endpoints
@@ -82,14 +86,22 @@ func IsBuildkitTunnelPath(normalizedPath string) bool {
 // falls through to whatever insecure_accept_opaque_buildkit_tunnels already
 // allowed, unchanged from pre-#185 behavior.
 type buildkitPolicy struct {
-	tunnelConfigured bool
+	tunnelConfigured   bool
+	restrictBaseImages bool
 }
 
 func newBuildkitPolicy(cfg BuildkitOptions) buildkitPolicy {
-	return buildkitPolicy{tunnelConfigured: cfg.TunnelConfigured}
+	return buildkitPolicy{tunnelConfigured: cfg.TunnelConfigured, restrictBaseImages: cfg.RestrictBaseImages}
 }
 
 func (p buildkitPolicy) inspect(_ *slog.Logger, r *http.Request, _ string) (string, error) {
+	// The Dockerfile and the images it names travel through the session and
+	// gRPC tunnels, where the base image check can't read them. Even a
+	// mediated tunnel is refused: with the option on, an image that isn't in
+	// the request body is an image nobody checked.
+	if p.restrictBaseImages {
+		return "build denied: the BuildKit session and gRPC tunnels carry the Dockerfile where its base images can't be checked against request_body.image_pull, which request_body.build.restrict_base_images_to_image_pull requires", nil
+	}
 	if !p.tunnelConfigured {
 		return "", nil
 	}
