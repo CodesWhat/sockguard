@@ -2,7 +2,8 @@ package ownership
 
 import (
 	"net/http"
-	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // libpod_paths.go is paths.go's counterpart for Podman's native /libpod/
@@ -11,7 +12,7 @@ import (
 // and vice versa, mirroring internal/filter/libpod_normalize.go's own
 // exact-prefix-guard convention for the same reason (see that file's doc
 // comment on isLibpodPath).
-const libpodPrefix = "/libpod/"
+const libpodPrefix = route.LibpodPathPrefix
 
 const (
 	libpodContainerCreatePath = libpodPrefix + "containers/create"
@@ -20,15 +21,6 @@ const (
 	libpodVolumeCreatePath    = libpodPrefix + "volumes/create"
 	libpodSecretCreatePath    = libpodPrefix + "secrets/create"
 )
-
-// isLibpodOwnershipPath reports whether normPath falls under the /libpod/
-// route family, for the sole purpose of deciding whether a denial reason
-// should carry the "libpod " prefix convention (#148 design doc, item 5) —
-// matching the human-readable-reason style internal/filter's libpod_*.go
-// inspectors already use ("libpod container create denied: ...").
-func isLibpodOwnershipPath(normPath string) bool {
-	return strings.HasPrefix(normPath, libpodPrefix)
-}
 
 // libpodNeedsOwnerFilter mirrors needsOwnerFilter for libpod's list and prune
 // endpoints, and takes the method for the same reason its Docker-compat

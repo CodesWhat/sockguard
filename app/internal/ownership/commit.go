@@ -13,6 +13,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/imageselector"
 	"github.com/codeswhat/sockguard/v3/app/internal/queryparam"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
 
@@ -156,7 +157,7 @@ func commitImageDestination(rawQuery, normPath string, flavor upstreamflavor.Fla
 		return nil, ""
 	}
 	naming := imageTagNamedEitherWay
-	if !isLibpodOwnershipPath(normPath) {
+	if !route.IsLibpodPath(normPath) {
 		naming = imageTagNamingFor(flavor)
 	}
 	dest, problem := imageDestinationFor(repo, tag, naming)

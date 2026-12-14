@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -162,4 +163,43 @@ func warnLibpodHealthcheckOnce(cfg *config.Config, rules []*filter.CompiledRule,
 			"exposed_endpoints", exposed,
 		)
 	})
+}
+
+// warnIfRulesAdmitDebugOrBuildkitControlRoutes warns, per rule, when a rule
+// admits a route the refusal lists do not probe: the literal pprof routes and
+// the BuildKit Control methods other than Solve. Refusing them would break
+// configs that start today, so this only warns. The rule named is the one that
+// wins first-match evaluation, so a deny ahead of the allow silences it. Only a
+// deny with no match.query or match.body does: static evaluation skips a
+// constrained deny, so the warning stays.
+func warnIfRulesAdmitDebugOrBuildkitControlRoutes(cfg *config.Config, logger *slog.Logger) {
+	warnings := derivedRouteWarnings()
+	warn := func(prefix string, rules []config.RuleConfig) {
+		if len(rules) == 0 {
+			return
+		}
+		compiled, err := compileConfiguredRules(rules)
+		if err != nil {
+			return
+		}
+		compiled = filter.ProjectHoldToAllow(compiled)
+		for _, w := range warnings {
+			req := &http.Request{Method: w.method, URL: &url.URL{Path: w.path}}
+			action, index, _ := filter.EvaluateStatic(compiled, req)
+			if action != filter.ActionAllow || index < 0 || index >= len(rules) {
+				continue
+			}
+			verb := "allows"
+			if rules[index].Action == config.RuleActionHold {
+				verb = "holds for approval"
+			}
+			position := fmt.Sprintf("%s[%d]", prefix, index)
+			logger.Warn(fmt.Sprintf("%s %s %s %s, which %s; make sure that's intended", position, verb, w.method, w.path, w.exposes),
+				"rule", position, "method", w.method, "path", w.path)
+		}
+	}
+	warn("rules", cfg.Rules)
+	for i, profile := range cfg.Clients.Profiles {
+		warn(fmt.Sprintf("clients.profiles[%d].rules", i), profile.Rules)
+	}
 }

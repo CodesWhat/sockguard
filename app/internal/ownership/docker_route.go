@@ -14,9 +14,8 @@ import (
 //
 // The table is read as it stands, with the per-consumer overrides that keep
 // ownership's old answers where the table records the upstream router instead:
-// route.OverrideSingleSegment for the volume and exec names,
-// route.OverrideImageSuffixTrim for the image removal, and
-// route.OverrideCheckpointDelete for the container checkpoint delete. A request
+// route.OverrideCheckpointDelete for the container checkpoint delete. An image
+// name is the row's own Name capture for its method. A request
 // the table has no row for still names a resource, checked fail closed, see
 // unroutedResource.
 
@@ -53,12 +52,7 @@ func dockerResourceAt(m route.Match, found bool, method, normPath string) (route
 		return route.KindNone, "", false
 	}
 	name := m.Name(normPath)
-	switch route.Legacy(route.ConsumerOwnership, m.ID) {
-	case route.OverrideSingleSegment:
-		name, _, _ = strings.Cut(name, "/")
-	case route.OverrideImageSuffixTrim:
-		name = trimImageSuffix(name)
-	case route.OverrideCheckpointDelete:
+	if route.Legacy(route.ConsumerOwnership, m.ID) == route.OverrideCheckpointDelete {
 		name = checkpointDeleteName(name)
 	}
 	if name == "" {
@@ -78,7 +72,9 @@ func dockerIdentifierOf(kind route.Kind, method, normPath string) (string, bool)
 }
 
 // imageActionSuffixes are the registered image actions whose name precedes
-// them, for the OverrideImageSuffixTrim reading.
+// them, for the unrouted-path reading only. A request the table routes takes the
+// row's name as it stands, so DELETE /images/foo/json names the image foo/json
+// and POST /images/foo/json/push pushes foo/json.
 //
 // "/get" exports a single image as a tarball (GET /images/{name}/get), a
 // data-exfiltration path that must be owner-checked against {name}. Without it

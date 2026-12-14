@@ -203,7 +203,7 @@ func (f *Filter) ModifyResponse(resp *http.Response) error {
 
 	// Bespoke handlers (non-uniform guard or body shape).
 	switch {
-	case isLibpodPath(normPath):
+	case route.IsLibpodPath(normPath):
 		// Podman's native API family is claimed whole, before any
 		// Docker-compat predicate gets a look. NormalizePath strips the API
 		// version prefix but not /libpod, so none of the predicates below

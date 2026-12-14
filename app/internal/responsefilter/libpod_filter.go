@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
@@ -31,7 +30,7 @@ import (
 // prepends to its native API routes. Every libpod path in this package is
 // built from it, so the prefix is stated once rather than re-spelled per
 // predicate.
-const LibpodPathPrefix = "/libpod"
+const LibpodPathPrefix = route.LibpodRoot
 
 // libpodInspectSuffix is the trailing segment every libpod inspect route
 // carries. Unlike Docker-compat, which spells network/volume/secret inspect
@@ -68,15 +67,6 @@ const (
 // They are the libpod counterpart of the Docker-compat IPAM.Config array
 // redactNetworkTopology empties, and they share none of its key names.
 var libpodNetworkTopologyArrayKeys = [...]string{"subnets", "routes", "network_dns_servers"}
-
-// isLibpodPath reports whether normPath belongs to Podman's native API
-// family. ModifyResponse routes on this before any Docker-compat predicate
-// runs, so a /libpod/ path can only ever be handled by the libpod dispatch
-// below — a Docker handler can never be reached by a near-miss match on a
-// path whose body shape it was never checked against.
-func isLibpodPath(normPath string) bool {
-	return apipath.IsLibpodPath(normPath)
-}
 
 // modifyLibpodResponse dispatches one normalized /libpod/ path to its
 // redaction handler, and returns nil for every libpod read this package

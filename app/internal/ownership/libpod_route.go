@@ -61,7 +61,7 @@ func libpodResource(method, normPath, routePath string) (libpodTarget, bool) {
 // for normPath up. found is false when the table has no row for the method and
 // normPath.
 func libpodResourceAt(m route.Match, found bool, method, normPath, routePath string) (libpodTarget, bool) {
-	if !strings.HasPrefix(normPath, libpodPrefix) {
+	if !route.IsLibpodPath(normPath) {
 		return libpodTarget{}, false
 	}
 	if method == http.MethodPost {

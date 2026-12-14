@@ -132,16 +132,8 @@ func postFromMatch(m route.Match, normPath string) visibilityTarget {
 }
 
 func readFromMatch(m route.Match, normPath string) visibilityTarget {
-	switch route.Legacy(route.ConsumerVisibility, m.ID) {
-	case route.OverrideUngated:
+	if route.Legacy(route.ConsumerVisibility, m.ID) == route.OverrideUngated {
 		return visibilityTarget{}
-	case route.OverrideSingleSegment:
-		// Moby registers these names greedy, and the gate takes one segment,
-		// so a name with a slash is checked as nothing (design drift items 1
-		// and 4).
-		if strings.Contains(m.Name(normPath), "/") {
-			return visibilityTarget{}
-		}
 	}
 	return targetFromMatch(m, normPath)
 }

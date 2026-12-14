@@ -748,7 +748,7 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 		// libpod-family requests, matching internal/filter's libpod_*.go
 		// inspectors' "libpod ... denied" convention.
 		reason := "visibility policy hid resource"
-		if isLibpodVisibilityPath(normPath) {
+		if route.IsLibpodPath(normPath) {
 			reason = "libpod " + reason
 		}
 		// In warn / audit rollout mode, surface a would_deny verdict and let

@@ -81,6 +81,7 @@ func runValidate(cmd *cobra.Command, args []string) error {
 	}
 	warnLogger := slog.New(slog.NewTextHandler(errOut, nil))
 	warnIfRulesMatchNoKnownRoute(cfg, warnLogger)
+	warnIfRulesAdmitDebugOrBuildkitControlRoutes(cfg, warnLogger)
 	warnIfCreateAllowedWithResponseRedaction(cfg, warnLogger)
 	warnIfProfileDisablesRedaction(cfg, warnLogger)
 	warnIfQueryDenyRules(cfg, warnLogger)

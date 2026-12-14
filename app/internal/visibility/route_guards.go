@@ -2,20 +2,17 @@ package visibility
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
-// endsIn reports whether the request path ends in the segment seg. A route
-// that ends in a literal names it in its tail; a route that ends in the name
-// ends in the last segment of the name.
+// endsIn reports whether the matched route ends in the literal segment seg.
+// It reads the route row's tail, never the request path: a route that ends in
+// the name has no tail, so a resource that happens to be named seg is not
+// mistaken for the route's literal segment.
 func (t visibilityTarget) endsIn(seg string) bool {
-	if t.tail != "" {
-		return t.tail == seg
-	}
-	return t.identifier == seg || strings.HasSuffix(t.identifier, "/"+seg)
+	return t.tail == seg
 }
 
 // patternListKind resolves normPath as one of the container or image list

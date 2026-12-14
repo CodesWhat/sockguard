@@ -22,7 +22,7 @@ func TestRouteParity(t *testing.T) {
 		}
 
 		// Namespace: only meaningful once the table has claimed the path.
-		if matched && IsLibpodPath(norm) != (e.Flavor == route.FlavorLibpod) {
+		if matched && route.IsLibpodPath(norm) != (e.Flavor == route.FlavorLibpod) {
 			found.Add(s, "libpod-namespace", norm)
 		}
 
@@ -85,13 +85,7 @@ func boolStr(b bool) string {
 // knownDrift is every current disagreement between apipath and the route
 // table, each with why it exists.
 //
-// The one disagreement is exec start. moby registers
-// POST /exec/{name:.*}/start (api/server/router/container/container.go), so an
-// exec ID with a slash in it routes to the handler. IsExecStartPath cuts one
-// segment and refuses it, which also means a hijack on that path is not
-// recognized here. Exec IDs are hex, so no real client sends one; slice 12d
-// settles the grammar after checking the daemon.
-var knownDrift = routetest.Drift{
-	"POST /exec/{name:.*}/start | exec-start": "IsExecStartPath takes exactly one segment after /exec/; moby registers {name:.*}",
-	"POST /exec/{name:.*}/start | hijack":     "IsHijackCandidatePath inherits IsExecStartPath's single-segment reading",
-}
+// There are none. moby registers POST /exec/{name:.*}/start
+// (daemon/server/router/container/container.go), so IsExecStartPath reads the
+// exec ID as everything between /exec/ and /start, as the table does.
+var knownDrift = routetest.Drift{}

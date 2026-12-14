@@ -180,7 +180,7 @@ func (p volumePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPa
 // owner's volume before this inspector's field gates matter. This function
 // is the body half of the same request.
 func (p volumePolicy) inspectUpdate(logger *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
-	if r == nil || r.Method != http.MethodPut || !isVolumeUpdatePath(normalizedPath) || r.Body == nil {
+	if r == nil || r.Method != http.MethodPut || hookOf(http.MethodPut, normalizedPath) != route.HookVolumeUpdate || r.Body == nil {
 		return "", nil
 	}
 
@@ -238,20 +238,4 @@ func (p volumePolicy) inspectUpdate(logger *slog.Logger, r *http.Request, normal
 func volumeClusterSpecFieldSet(raw json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(raw)
 	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
-}
-
-// isVolumeUpdatePath matches the whole route moby registers for the
-// cluster-volume update, `PUT /volumes/{name:.*}`. The identifier is a
-// slash-bearing path rather than one segment because that is how the route
-// is spelled upstream, so a rule constrained below one literal segment must
-// still land here.
-//
-// PUT /volumes/create and PUT /volumes/prune match too, and that is correct
-// rather than sloppy: there is no PUT route for either, so moby resolves
-// both into putVolumesUpdate with the name "create" or "prune". Excluding
-// them the way volumeIdentifier and HookVolume exclude the POST
-// spellings would leave two uninspected doors into the same handler.
-func isVolumeUpdatePath(normalizedPath string) bool {
-	return strings.HasPrefix(normalizedPath, "/volumes/") &&
-		strings.TrimPrefix(normalizedPath, "/volumes/") != ""
 }

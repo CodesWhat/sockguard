@@ -75,7 +75,7 @@ var pathExclusions = map[string][]catalogPathExclusion{
 
 // exfilNotProbed holds the rows whose Effect is exfil but that are not on the
 // exfil list. Probing them would refuse a config that allows only that route
-// and starts today.
+// and starts today, so they are warned about instead (derivedRouteWarnings).
 var exfilNotProbed = map[string]string{
 	"GET /debug/pprof/cmdline": "the list probes /debug/pprof/{name} with one name, so a rule that admits only this literal route is not matched against it",
 	"GET /debug/pprof/profile": "the list probes /debug/pprof/{name} with one name, so a rule that admits only this literal route is not matched against it",
@@ -86,7 +86,9 @@ var exfilNotProbed = map[string]string{
 
 // tunnelNotProbed holds the BuildKit Control methods the tunnel list does not
 // probe. The list probes Control/Solve as the representative of the native
-// gRPC service.
+// gRPC service. A rule that admits one of the others is warned about instead
+// (derivedRouteWarnings), since refusing it would break a config that starts
+// today.
 var tunnelNotProbed = map[string]string{
 	"POST /moby.buildkit.v1.Control/DiskUsage":          "Control/Solve stands for the native gRPC service",
 	"POST /moby.buildkit.v1.Control/Info":               "Control/Solve stands for the native gRPC service",
@@ -96,6 +98,39 @@ var tunnelNotProbed = map[string]string{
 	"POST /moby.buildkit.v1.Control/Session":            "Control/Solve stands for the native gRPC service",
 	"POST /moby.buildkit.v1.Control/Status":             "Control/Solve stands for the native gRPC service",
 	"POST /moby.buildkit.v1.Control/UpdateBuildHistory": "Control/Solve stands for the native gRPC service",
+}
+
+// routeWarning is one table row a rule can admit without the startup refusals
+// seeing it. The warning wording is the only thing here that is not table data.
+type routeWarning struct {
+	method  string
+	path    string
+	exposes string
+}
+
+const (
+	pprofExposes           = "exposes daemon profiling and runtime data"
+	buildkitControlExposes = "is a direct BuildKit Control gRPC route"
+)
+
+// derivedRouteWarnings returns the rows the refusal lists leave out on purpose:
+// every table row in exfilNotProbed or tunnelNotProbed. The rows come from the
+// table, so a row added to either set is warned about with no second list.
+func derivedRouteWarnings() []routeWarning {
+	var out []routeWarning
+	for _, e := range route.Entries() {
+		key := rowKey(e)
+		exposes := ""
+		if _, ok := exfilNotProbed[key]; ok {
+			exposes = pprofExposes
+		} else if _, ok := tunnelNotProbed[key]; ok {
+			exposes = buildkitControlExposes
+		} else {
+			continue
+		}
+		out = append(out, routeWarning{method: e.Method, path: catalogSample(e.Pattern), exposes: exposes})
+	}
+	return out
 }
 
 func rowKey(e route.Entry) string { return e.Method + " " + e.Pattern }
