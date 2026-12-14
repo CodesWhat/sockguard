@@ -40,18 +40,19 @@ func TestRouteGuardsMatchTable(t *testing.T) {
 	}
 }
 
-// TestEndsInReadsTheLastPathSegment pins the two spellings a route can end in:
-// its literal tail, or the name when the row ends in the name. A libpod network
-// named "exists" is GET /libpod/networks/{name}, and its path has always read
-// as the exists probe, so it skips the inspect filter.
-func TestEndsInReadsTheLastPathSegment(t *testing.T) {
+// TestEndsInReadsTheRouteTail pins that endsIn reads the matched route's
+// literal tail and never the name: a libpod network named "exists" is
+// GET /libpod/networks/{name}, which has no tail, so it is not the probe.
+func TestEndsInReadsTheRouteTail(t *testing.T) {
 	for _, tc := range []struct {
 		path string
 		seg  string
 		want bool
 	}{
 		{"/libpod/networks/net/exists", "exists", true},
-		{"/libpod/networks/exists", "exists", true},
+		{"/libpod/networks/exists", "exists", false},
+		{"/libpod/networks/exists/json", "exists", false},
+		{"/libpod/networks/exists/exists", "exists", true},
 		{"/libpod/networks/net/json", "exists", false},
 		{"/libpod/networks/net", "exists", false},
 		{"/libpod/containers/c/attach", "attach", true},
