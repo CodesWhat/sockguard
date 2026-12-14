@@ -138,6 +138,10 @@ jobs:
           - { name: FuzzWorkloadJoinsNetNS,           pkg: ./internal/filter/ }
           - { name: FuzzIsNonCanonicalMethodSpelling, pkg: ./internal/filter/ }
           - { name: FuzzIsLongLivedUpstreamRequest,   pkg: ./internal/proxy/ }
+          - { name: FuzzLookup,                         pkg: ./internal/route/ }
+          - { name: FuzzIsLibpodPath,                   pkg: ./internal/route/ }
+          - { name: FuzzPodmanNativeDecoder,            pkg: ./internal/route/ }
+          - { name: FuzzRouteLabel,                     pkg: ./internal/metrics/ }
           - { name: FuzzParseTraceparent,             pkg: ./internal/logging/ }
           - { name: FuzzParseRequestQuery,            pkg: ./internal/logging/ }
           - { name: FuzzImageselectorParse,           pkg: ./internal/imageselector/ }
