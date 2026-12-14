@@ -282,8 +282,15 @@ func (p buildPolicy) inspectPodmanBuildControls(r *http.Request, normalizedPath 
 		return "build denied: Podman multipart build context requires insecure_allow_body_blind_writes"
 	}
 
+	podman := p.podmanUpstream || isLibpodBuildPath(normalizedPath)
+	if podman {
+		if reason := p.inspectPodmanSBOMControls(query); reason != "" {
+			return reason
+		}
+	}
+
 	if p.allowRunInstructions {
-		if reason := p.inspectPodmanRunControls(query, p.podmanUpstream || isLibpodBuildPath(normalizedPath)); reason != "" {
+		if reason := p.inspectPodmanRunControls(query, podman); reason != "" {
 			return reason
 		}
 	}
