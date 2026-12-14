@@ -17,7 +17,7 @@ func baseImageBuildOptions(restrict bool) BuildOptions {
 		RestrictBaseImagesToImagePull: restrict,
 		imagePull: ImagePullOptions{
 			AllowOfficial:     true,
-			AllowedRegistries: []string{"ghcr.io", "registry.example.com:5000"},
+			AllowedRegistries: []string{"ghcr.io", "registry.example.com:5000", "[::1]:5000"},
 		},
 	}
 }
@@ -69,6 +69,17 @@ func TestBuildRestrictBaseImagesDockerfileChecks(t *testing.T) {
 		{name: "COPY from stage name", dockerfile: "FROM ghcr.io/acme/base AS a\nFROM scratch\nCOPY --from=A /a /a\n", compatOnly: true},
 		{name: "COPY from stage name in the same case", dockerfile: "FROM ghcr.io/acme/base AS a\nFROM scratch\nCOPY --from=a /a /a\n"},
 		{name: "mount from denied image", dockerfile: "FROM ghcr.io/acme/base\nRUN --mount=type=bind,from=evil.io/x,target=/x true\n", wantReason: `registry "evil.io"`},
+		{name: "empty mount from is the build context, not an image", dockerfile: "FROM ghcr.io/acme/base\nRUN --mount=type=bind,from=,target=/x true\n"},
+		{name: "empty cache mount from is scratch, not an image", dockerfile: "FROM ghcr.io/acme/base\nRUN --mount=type=cache,from=,target=/c true\n"},
+		{name: "empty COPY from is the build context", dockerfile: "FROM ghcr.io/acme/base\nCOPY --from= a /a\n"},
+		{name: "empty mount from beside a denied one", dockerfile: "FROM ghcr.io/acme/base\nRUN --mount=from=,target=/x --mount=from=evil.io/x,target=/y true\n", wantReason: `registry "evil.io"`},
+		{name: "allowlisted bracketed IPv6 registry", dockerfile: "FROM [::1]:5000/acme/app:1\n"},
+		{name: "allowlisted bracketed IPv6 registry in COPY from", dockerfile: "FROM ghcr.io/acme/base\nCOPY --from=[::1]:5000/acme/tool /t /t\n"},
+		{name: "bracketed IPv6 registry not allowlisted", dockerfile: "FROM [::2]:5000/acme/app\n", wantReason: `registry "[::2]:5000" is not allowlisted`},
+		{name: "bracketed IPv6 registry on another port", dockerfile: "FROM [::1]:6000/acme/app\n", wantReason: `registry "[::1]:6000" is not allowlisted`},
+		{name: "brackets outside the registry host", dockerfile: "FROM ghcr.io/acme/[app]\n", wantReason: "not a plain image reference"},
+		{name: "bracketed host without a path", dockerfile: "FROM [::1]:5000\n", wantReason: "not a plain image reference"},
+		{name: "bracketed host with a non-address", dockerfile: "FROM [evil.io]:5000/x\n", wantReason: "not a plain image reference"},
 		{name: "mount from allowed image", dockerfile: "FROM ghcr.io/acme/base\nRUN --mount=type=bind,from=ghcr.io/a/b,target=/x true\n"},
 		{name: "ONBUILD COPY from denied image in a stage another stage inherits", dockerfile: "FROM scratch AS base\nONBUILD COPY --from=evil.io/x /tool /tool\nFROM base\n", wantReason: `registry "evil.io"`},
 		{name: "ONBUILD COPY from allowed image", dockerfile: "FROM scratch AS base\nONBUILD COPY --from=ghcr.io/acme/tool /tool /tool\nFROM base\n"},

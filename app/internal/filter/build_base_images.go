@@ -12,8 +12,8 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/queryparam"
 )
 
-// request_body.build.restrict_base_images_to_image_pull holds every image a
-// build pulls to the same registry allowlist request_body.image_pull applies
+// request_body.build.restrict_base_images_to_image_pull holds every image the
+// Dockerfile and the request name to the same registry allowlist request_body.image_pull applies
 // to a pull. It reuses that policy instead of carrying a second list, for the
 // reason the BuildKit solve policy reuses allow_remote_context: two lists are
 // two places to widen one and forget the other.
@@ -34,8 +34,10 @@ const (
 
 // plainImageReferencePattern is the only spelling of an image reference the
 // base image check reads: no quotes, variables, whitespace or other
-// characters the builder could turn into a different reference.
-var plainImageReferencePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]*$`)
+// characters the builder could turn into a different reference. The one place
+// a bracket may appear is an IPv6 registry host in front of the first slash
+// (`[::1]:5000/img`), which parseImageReference reads as the registry.
+var plainImageReferencePattern = regexp.MustCompile(`^(\[[0-9A-Fa-f:.]+\](:[0-9]+)?/)?[A-Za-z0-9][A-Za-z0-9._:/@-]*$`)
 
 // baseImageChecks is the per-request state of the base image check.
 type baseImageChecks struct {

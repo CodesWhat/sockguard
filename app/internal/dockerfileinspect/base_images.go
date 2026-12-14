@@ -76,7 +76,8 @@ var (
 // ${VAR-w}, ${VAR:+w} and ${VAR+w}, any variable in a COPY --from or
 // --mount from= (those see stage scope, which isn't tracked here), and a value
 // that grows past maxExpandedLen, and ARG lines that together pass maxArgs
-// declarations or maxArgBytes of stored values.
+// declarations or maxArgBytes of stored values. A build argument the Dockerfile
+// declares counts toward maxArgBytes at the length the request gave it.
 //
 // A `# syntax=` frontend is refused because the frontend is itself an image
 // the build pulls. So is a heredoc on COPY or ADD that this scan can't follow,
@@ -363,7 +364,9 @@ func (s *baseImageScan) fromValue(value string, indexAllowed bool) (string, stri
 		return "", fmt.Sprintf("--from %q uses a variable or quoting, which can't be resolved in stage scope", echoAddSource(value))
 	}
 	if value == "" {
-		return "", "a --from names nothing"
+		// BuildKit reads an empty from as no from at all: the build context for
+		// COPY and for a bind mount, an empty directory for a cache mount.
+		return "", ""
 	}
 	if indexAllowed && digitsPattern.MatchString(value) {
 		index, err := strconv.Atoi(value)
@@ -401,6 +404,9 @@ func (s *baseImageScan) declareArgs(rest string) string {
 			continue
 		}
 		if value, ok := s.buildArgs[name]; ok {
+			if s.argBytes += len(value); s.argBytes > maxArgBytes {
+				return argsTooLarge
+			}
 			s.args[name] = argState{value: value, set: true}
 			continue
 		}
