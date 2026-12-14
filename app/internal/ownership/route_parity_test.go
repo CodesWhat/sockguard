@@ -204,7 +204,7 @@ var knownDrift = routetest.Merge(
 		"POST /exec/{name:.*}/start | identifier":                   execGreedy,
 		"GET /libpod/containers/{name:.*}/healthcheck | identifier": "Podman registers healthcheck as {name:.*} while every other libpod container route takes one segment; libpodContainerIdentifier cuts at the first slash, so a slash-bearing name is checked as its first segment",
 
-		"DELETE /images/{name:.*} | image-extractor": "imageIdentifier trims /json, /history, /push, /tag, /get and /attestations for every method, so DELETE /images/foo/json reads as image foo; moby's {name:.*} makes the whole path the name. Masked today because imageEffectDenial refuses every DELETE before the identifier is used (design drift item 2)",
+		"DELETE /images/{name:.*} | image-extractor": "ownership trims /json, /history, /push, /tag, /get and /attestations for every method, so DELETE /images/foo/json reads as image foo; moby's {name:.*} makes the whole path the name. Masked today because imageEffectDenial refuses every DELETE before the identifier is used (design drift item 2)",
 
 		"POST /libpod/images/scp/{name:.*} | identifier": "the route view keeps a trailing slash in the SCP name (gorilla's {name:.*} swallows it), so ownership checks sockguard-test/ where the table reads the normalized path and says sockguard-test",
 	},
@@ -222,7 +222,7 @@ var knownDrift = routetest.Merge(
 )
 
 const (
-	volumeGreedy = "moby registers /volumes/{name:.*}, so a volume named a/b is addressable; resourceIdentifier cuts at the first slash and checks volume a (design drift item 1: filter treats it as greedy, ownership takes the first segment, visibility and responsefilter take one segment and skip)"
-	execGreedy   = "moby registers exec routes as {name:.*}; execIdentifier cuts at the first slash. Exec IDs are hex, so no real client sends a slash"
+	volumeGreedy = "moby registers /volumes/{name:.*}, so a volume named a/b is addressable; ownership reads the name as its first segment (route.OverrideSingleSegment) and checks volume a (design drift item 1: filter treats it as greedy, ownership takes the first segment, visibility and responsefilter take one segment and skip)"
+	execGreedy   = "moby registers exec routes as {name:.*}; ownership reads the exec name as its first segment (route.OverrideSingleSegment). Exec IDs are hex, so no real client sends a slash"
 	swarmEntry   = "join and unlock act on this node's own swarm membership rather than an existing swarm resource; the swarm body inspector and the rules gate them"
 )
