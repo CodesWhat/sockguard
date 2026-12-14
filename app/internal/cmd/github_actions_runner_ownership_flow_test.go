@@ -121,8 +121,12 @@ func TestGitHubActionsRunnerOwnershipFirstUseVolume(t *testing.T) {
 // Foreign and unlabeled containers, networks and volumes are refused.
 func TestGitHubActionsRunnerOwnershipRefusesForeignAndUnlabeled(t *testing.T) {
 	d := newGLDaemon()
-	other := map[string]string{"com.sockguard.owner": "someone-else"}
-	none := map[string]string{}
+	// Every seeded item carries the label the list filter asks for, so the
+	// mock's own filter keeps it in a list and only sockguard's owner
+	// narrowing can drop it.
+	const marker = "foo"
+	other := map[string]string{"com.sockguard.owner": "someone-else", marker: "bar"}
+	none := map[string]string{marker: "bar"}
 	d.seed("container", "foreign-c", other)
 	d.seed("container", "bare-c", none)
 	d.seed("network", "foreign-n", other)
@@ -162,11 +166,33 @@ func TestGitHubActionsRunnerOwnershipRefusesForeignAndUnlabeled(t *testing.T) {
 	// Builds are refused under owner isolation.
 	refused("build", http.MethodPost, "/v1.45/build?t=x", "")
 
-	// Lists show only what this owner holds.
-	d.seed("container", "mine", map[string]string{"com.sockguard.owner": ghaOwner})
-	rec := glWant(t, h, "list", 200, http.MethodGet, "/v1.45/containers/json?all=1&filters="+url.QueryEscape(`{"label":["foo=bar"]}`), "")
-	if strings.Contains(rec.Body.String(), "foreign-c") || strings.Contains(rec.Body.String(), "bare-c") {
-		t.Errorf("container list leaked unowned containers: %s", rec.Body.String())
+	// Lists show only what this owner holds, with a client filter and with
+	// none.
+	d.seed("container", "mine-c", map[string]string{"com.sockguard.owner": ghaOwner, marker: "bar"})
+	d.seed("network", "mine-n", map[string]string{"com.sockguard.owner": ghaOwner, marker: "bar"})
+	d.seed("volume", "mine-v", map[string]string{"com.sockguard.owner": ghaOwner, marker: "bar"})
+	markerFilter := "&filters=" + url.QueryEscape(`{"label":["`+marker+`=bar"]}`)
+	lists := []struct {
+		name, path, mine string
+		leaked           []string
+	}{
+		{"container", "/v1.45/containers/json?all=1", "mine-c", []string{"foreign-c", "bare-c"}},
+		{"network", "/v1.45/networks?x=1", "mine-n", []string{"foreign-n", "bare-n"}},
+		{"volume", "/v1.45/volumes?x=1", "mine-v", []string{"foreign-v", "bare-v"}},
+	}
+	for _, l := range lists {
+		for mode, suffix := range map[string]string{"client filter": markerFilter, "no filter": ""} {
+			rec := glWant(t, h, l.name+" list ("+mode+")", 200, http.MethodGet, l.path+suffix, "")
+			body := rec.Body.String()
+			if !strings.Contains(body, l.mine) {
+				t.Errorf("%s list (%s) dropped the owned item %s: %s", l.name, mode, l.mine, body)
+			}
+			for _, gone := range l.leaked {
+				if strings.Contains(body, gone) {
+					t.Errorf("%s list (%s) leaked %s: %s", l.name, mode, gone, body)
+				}
+			}
+		}
 	}
 	for name := range d.containers {
 		if name == "x" {
