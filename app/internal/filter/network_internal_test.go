@@ -232,16 +232,15 @@ func TestRequireInternalNetworksConnect(t *testing.T) {
 	}
 }
 
-// TestRequireInternalNetworksRefusesLibpodRoutes pins the documented gap: the
-// option doesn't cover the libpod create and connect routes, so they are
-// refused while it is set instead of being left as a way around it.
+// TestRequireInternalNetworksRefusesUncoveredRoutes pins the documented gap:
+// the option doesn't cover the libpod connect, pod and kube routes, so they
+// are refused while it is set instead of being left as a way around it.
 func TestRequireInternalNetworksRefusesUncoveredRoutes(t *testing.T) {
 	routes := []struct {
 		name string
 		path string
 		body string
 	}{
-		{"libpod container create", "/libpod/containers/create", `{"image":"alpine","netns":{"nsmode":"none"}}`},
 		{"libpod network connect", "/libpod/networks/sandbox/connect", `{"container":"c"}`},
 		{"libpod pod create", "/libpod/pods/create", `{"name":"p","netns":{"nsmode":"none"}}`},
 		{"libpod play kube", "/libpod/play/kube", `apiVersion: v1`},
@@ -396,4 +395,89 @@ func TestNetworkInspectResultDecodesInternal(t *testing.T) {
 			t.Fatalf("Internal = %v for %s, want %v", got.Internal, tt.body, tt.want)
 		}
 	}
+}
+
+// TestRequireInternalNetworksLibpodCreate holds a libpod container create to
+// the same rule the Docker create has: every network it joins is resolved and
+// has to be internal.
+func TestRequireInternalNetworksLibpodCreate(t *testing.T) {
+	const p = "/libpod/containers/create"
+	tests := []struct {
+		name        string
+		body        string
+		wantStatus  int
+		wantLookups []string
+		wantReason  string
+	}{
+		{name: "none has no networking", body: `{"image":"alpine","netns":{"nsmode":"none"}}`, wantStatus: ok},
+		{name: "internal network", body: `{"image":"alpine","netns":{"nsmode":"bridge"},"Networks":{"sandbox":{}}}`, wantStatus: ok, wantLookups: []string{"sandbox"}},
+		{name: "internal network, no netns", body: `{"image":"alpine","Networks":{"sandbox":{}}}`, wantStatus: ok, wantLookups: []string{"sandbox"}},
+		{name: "two internal networks", body: `{"image":"alpine","Networks":{"sandbox":{},"sandbox2":{}}}`, wantStatus: ok, wantLookups: []string{"sandbox", "sandbox2"}},
+		{name: "cni_networks entry", body: `{"image":"alpine","cni_networks":["sandbox"]}`, wantStatus: ok, wantLookups: []string{"sandbox"}},
+		{name: "non-internal network", body: `{"image":"alpine","Networks":{"appnet":{}}}`, wantStatus: deny, wantLookups: []string{"appnet"}, wantReason: `network "appnet" is not internal`},
+		{name: "one of two is non-internal", body: `{"image":"alpine","Networks":{"sandbox":{},"appnet":{}}}`, wantStatus: deny, wantReason: `network "appnet" is not internal`},
+		{name: "non-internal cni_networks entry", body: `{"image":"alpine","Networks":{"sandbox":{}},"cni_networks":["appnet"]}`, wantStatus: deny, wantReason: `network "appnet" is not internal`},
+		{name: "unknown network", body: `{"image":"alpine","Networks":{"missing":{}}}`, wantStatus: deny, wantLookups: []string{"missing"}, wantReason: `network "missing" does not exist`},
+		{name: "lookup error fails closed", body: `{"image":"alpine","Networks":{"boom":{}}}`, wantStatus: bad, wantLookups: []string{"boom"}},
+		{name: "no networks joins the default network", body: `{"image":"alpine"}`, wantStatus: deny, wantReason: "default network"},
+		{name: "empty netns object joins the default network", body: `{"image":"alpine","netns":{}}`, wantStatus: deny, wantReason: "default network"},
+		{name: "empty network name", body: `{"image":"alpine","Networks":{"":{}}}`, wantStatus: deny, wantReason: "empty"},
+		{name: "host", body: `{"image":"alpine","netns":{"nsmode":"host"}}`, wantStatus: deny, wantReason: `network mode "host"`},
+		{name: "ns path", body: `{"image":"alpine","netns":{"nsmode":"path","value":"/proc/1/ns/net"}}`, wantStatus: deny, wantReason: "can't verify"},
+		{name: "container join", body: `{"image":"alpine","netns":{"nsmode":"container","value":"abc"}}`, wantStatus: deny, wantReason: "can't verify"},
+		{name: "pasta", body: `{"image":"alpine","netns":{"nsmode":"pasta"}}`, wantStatus: deny, wantReason: "can't verify"},
+		{name: "another spelling of none is refused", body: `{"image":"alpine","netns":{"nsmode":"None"}}`, wantStatus: deny, wantReason: "can't verify"},
+		{name: "pod join", body: `{"image":"alpine","pod":"p","Networks":{"sandbox":{}}}`, wantStatus: deny, wantReason: "pod's network namespace"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &internalNetworks{}
+			opts := ResourceLimitGuardOptions{InspectNetwork: fake.inspect}
+			applyDocker(&opts, requireInternal(), false)
+			out := runResourceGuardRequest(t, opts, http.MethodPost, p, tt.body, "")
+			if out.status != tt.wantStatus {
+				t.Fatalf("status = %d, want %d; body: %s", out.status, tt.wantStatus, out.body)
+			}
+			if tt.wantStatus == ok {
+				if out.forwarded != 1 || out.forwardedBody != tt.body {
+					t.Fatalf("forwarded = %d body %q, want one untouched forward", out.forwarded, out.forwardedBody)
+				}
+			} else if out.forwarded != 0 {
+				t.Fatalf("forwarded = %d, want 0", out.forwarded)
+			}
+			if tt.wantLookups != nil || tt.wantStatus == ok {
+				if !slices.Equal(fake.lookups, tt.wantLookups) {
+					t.Fatalf("lookups = %v, want %v", fake.lookups, tt.wantLookups)
+				}
+			}
+			if tt.wantStatus == deny {
+				if out.meta.ReasonCode != reasonCodeNetworkNotInternal {
+					t.Fatalf("reason code = %q, want %q", out.meta.ReasonCode, reasonCodeNetworkNotInternal)
+				}
+				if !strings.Contains(out.meta.Reason, tt.wantReason) {
+					t.Fatalf("reason = %q, want it to contain %q", out.meta.Reason, tt.wantReason)
+				}
+			}
+			if tt.wantStatus == bad && out.meta.ReasonCode != reasonCodeRequestBodyInspectionFailed {
+				t.Fatalf("reason code = %q, want %q", out.meta.ReasonCode, reasonCodeRequestBodyInspectionFailed)
+			}
+		})
+	}
+	t.Run("network option alone checks it too", func(t *testing.T) {
+		fake := &internalNetworks{}
+		opts := ResourceLimitGuardOptions{InspectNetwork: fake.inspect}
+		opts.Network.RequireInternalNetworks = true
+		out := runResourceGuardRequest(t, opts, http.MethodPost, p, `{"image":"alpine","Networks":{"appnet":{}}}`, "")
+		if out.status != deny || out.forwarded != 0 {
+			t.Fatalf("status = %d forwarded = %d, want 403 and no forward", out.status, out.forwarded)
+		}
+	})
+	t.Run("no inspector fails closed", func(t *testing.T) {
+		opts := ResourceLimitGuardOptions{}
+		applyDocker(&opts, requireInternal(), false)
+		out := runResourceGuardRequest(t, opts, http.MethodPost, p, `{"image":"alpine","Networks":{"sandbox":{}}}`, "")
+		if out.status != bad || out.forwarded != 0 {
+			t.Fatalf("status = %d forwarded = %d, want 502 and no forward", out.status, out.forwarded)
+		}
+	})
 }
