@@ -1,0 +1,142 @@
+name: "CI: Benchmark Gate"
+run-name: "CI: Benchmark Gate — PR #${{ github.event.pull_request.number }}"
+
+# Fails a pull request whose hot-path benchmarks got measurably slower or
+# started allocating more. The monthly quality-go-bench-monthly.yml only
+# reports; this is the per-PR gate.
+#
+# The merge base and the PR head are built as test binaries in one job and run
+# interleaved (base, head, base, head, ...). Runner speed drifts on shared
+# hardware, and interleaving makes that drift hit both sides equally.
+# scripts/ci/bench-gate.mjs compares the samples. It fails a benchmark only on
+# a big median shift that also has no sample overlap, so noise doesn't block a
+# PR. A maintainer can accept a known regression with the
+# `perf-regression-accepted` label, which turns the failure into a warning.
+#
+# Not a required check: the `paths` filter below means the workflow doesn't
+# run at all for docs-only PRs, which would leave a required context pending.
+
+on:
+  pull_request:
+    branches: ['dev/**']
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths:
+      - 'app/**/*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/ci-bench.yml'
+      - 'scripts/ci/bench-gate.mjs'
+      - 'scripts/ci/bench-gate.test.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-bench-${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  bench-gate:
+    name: "Benchmark Gate"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      # Packages on the request hot path that carry benchmarks. Sized so the
+      # measurement fits in roughly 8 minutes: 6 rounds x 2 binaries, each
+      # benchmark held to 200ms.
+      BENCH_PACKAGES: >-
+        ./app/internal/filter
+        ./app/internal/proxy
+        ./app/internal/route
+        ./app/internal/ownership
+        ./app/internal/visibility
+        ./app/internal/responsefilter
+        ./app/internal/apipath
+      BENCH_ROUNDS: "6"
+      BENCH_TIME: 200ms
+    steps:
+      # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - name: Checkout PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0  # the merge base can be anywhere behind the base branch
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Check out the merge base
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --quiet origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          base_sha=$(git merge-base HEAD "origin/${BASE_REF}")
+          echo "Merge base: ${base_sha}"
+          git worktree add --detach "${RUNNER_TEMP}/base" "${base_sha}"
+
+      - name: Build benchmark binaries
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/bin/base" "${RUNNER_TEMP}/bin/head"
+          build() {
+            # $1 = checkout root, $2 = output dir
+            for pkg in ${BENCH_PACKAGES}; do
+              name=$(echo "${pkg#./app/internal/}" | tr '/' '_')
+              # A package the base doesn't have yet (or one with no tests)
+              # simply has no binary on that side; the gate reports it as
+              # one-sided and never fails on it.
+              (cd "$1" && go test -c -o "$2/${name}.test" "${pkg}") || echo "::warning::no ${name} test binary in $1"
+            done
+          }
+          build "${GITHUB_WORKSPACE}" "${RUNNER_TEMP}/bin/head"
+          build "${RUNNER_TEMP}/base" "${RUNNER_TEMP}/bin/base"
+
+      - name: Run benchmarks interleaved
+        # shell: bash (not the default `bash -e {0}`) so pipefail is set.
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > "${RUNNER_TEMP}/base.txt"
+          : > "${RUNNER_TEMP}/head.txt"
+          run_side() {
+            # $1 = side (base|head), $2 = checkout root
+            for pkg in ${BENCH_PACKAGES}; do
+              name=$(echo "${pkg#./app/internal/}" | tr '/' '_')
+              bin="${RUNNER_TEMP}/bin/$1/${name}.test"
+              [ -x "${bin}" ] || continue
+              # A test binary reads testdata relative to its package dir.
+              (cd "$2/${pkg#./}" && "${bin}" -test.bench=. -test.benchmem -test.count=1 -test.run='^$' -test.benchtime="${BENCH_TIME}") >> "${RUNNER_TEMP}/$1.txt"
+            done
+          }
+          for round in $(seq 1 "${BENCH_ROUNDS}"); do
+            echo "round ${round} of ${BENCH_ROUNDS}"
+            run_side base "${RUNNER_TEMP}/base"
+            run_side head "${GITHUB_WORKSPACE}"
+          done
+
+      - name: Compare
+        # The accept label is read from the event payload file by the script,
+        # never interpolated into this shell.
+        run: node scripts/ci/bench-gate.mjs --base "${RUNNER_TEMP}/base.txt" --head "${RUNNER_TEMP}/head.txt"
+
+      - name: Upload benchmark samples
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: bench-gate-samples-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/base.txt
+            ${{ runner.temp }}/head.txt
+          retention-days: 14
