@@ -416,16 +416,28 @@ func TestGitLabRunnerOwnershipJobFlow(t *testing.T) {
 }
 
 // First use of a named volume the config.toml mounts: it doesn't exist, so
-// sockguard creates it with the owner label before the container create.
+// sockguard creates it with the owner label before the container create. The
+// preset's implicit_volume_names limits that to runner-* names.
 func TestGitLabRunnerOwnershipFirstUseVolume(t *testing.T) {
 	d := newGLDaemon()
 	h := glChain(t, d)
-	glWant(t, h, "create", 201, http.MethodPost, "/v1.45/containers/create?name=job", glJobContainer(`,"Binds":["data:/data"]`))
-	if got := d.volumes["data"]; got == nil || got.Labels["com.sockguard.owner"] != "gitlab-runner" {
-		t.Fatalf("data volume = %+v, want created with the owner label", got)
+	glWant(t, h, "create", 201, http.MethodPost, "/v1.45/containers/create?name=job", glJobContainer(`,"Binds":["runner-data:/data"]`))
+	if got := d.volumes["runner-data"]; got == nil || got.Labels["com.sockguard.owner"] != "gitlab-runner" {
+		t.Fatalf("runner-data volume = %+v, want created with the owner label", got)
 	}
 	if d.count("POST /volumes/create") != 1 {
 		t.Fatalf("calls = %v", d.calls)
+	}
+}
+
+// A missing name outside runner-* isn't created: the create gets the
+// missing-volume 404 and the daemon never sees a volume create.
+func TestGitLabRunnerOwnershipRefusesUnlistedFirstUseVolume(t *testing.T) {
+	d := newGLDaemon()
+	h := glChain(t, d)
+	glWant(t, h, "create", 404, http.MethodPost, "/v1.45/containers/create?name=job", glJobContainer(`,"Binds":["postgres-data:/data"]`))
+	if d.volumes["postgres-data"] != nil || d.count("POST /volumes/create") != 0 {
+		t.Fatalf("volume %+v calls %v, want nothing created", d.volumes["postgres-data"], d.calls)
 	}
 }
 

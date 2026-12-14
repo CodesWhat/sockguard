@@ -32,6 +32,9 @@ func TestGitLabRunnerPresetEnablesOwnership(t *testing.T) {
 			if eff.ImplicitVolumes != OwnershipImplicitVolumesCreate {
 				t.Errorf("implicit_volumes = %q, want create", eff.ImplicitVolumes)
 			}
+			if len(eff.ImplicitVolumeNames) != 1 || eff.ImplicitVolumeNames[0] != "runner-*" {
+				t.Errorf("implicit_volume_names = %v, want [runner-*]", eff.ImplicitVolumeNames)
+			}
 			if cfg.Ownership.LabelKey == "" {
 				t.Error("label_key is empty")
 			}

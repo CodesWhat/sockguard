@@ -102,10 +102,16 @@ health:
 #     that and goes on to force-remove the container, so cleanup still finishes.
 #   - Builds are not available: ownership refuses POST /build even if a rule
 #     allows it.
-#   - Volume-name squatting: with implicit_volumes: create, any caller that
-#     reaches this proxy's socket can claim an unused volume name (say
-#     postgres-data) by naming it in a bind or mount. The volume is then owned
-#     by this runner and refused to other owners.
+#   - Volume-name squatting: with implicit_volumes: create, a caller that
+#     reaches this proxy's socket can claim an unused volume name by naming it
+#     in a bind or mount, and the volume is then owned by this runner and
+#     refused to other owners. implicit_volume_names narrows that to names
+#     matching runner-*, the prefix the runner gives its own cache and builds
+#     volumes, so a caller can't claim postgres-data this way. The cost: a
+#     config.toml volume such as `data:/data` is no longer created on first
+#     use. Name it runner-data, create it first with docker volume create (the
+#     volume API isn't limited by the list), or widen the list. Any unused name
+#     that matches runner-* can still be claimed.
 #   - Image delete is refused. The DELETE /images/** rule below allows the
 #     request, but ownership refuses every Docker-compat image delete, so the
 #     runner's post-job image cleanup gets a 403 and images stay until pruned
@@ -113,6 +119,7 @@ health:
 ownership:
   owner: gitlab-runner
   implicit_volumes: create
+  implicit_volume_names: ["runner-*"]
 
 # Exec without pinned AllowedCommands requires insecure_allow_body_blind_writes;
 # log/attach streaming requires insecure_allow_read_exfiltration. Both flags

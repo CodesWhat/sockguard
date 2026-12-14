@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -239,6 +240,14 @@ type Options struct {
 	// stamped with Owner, before the create is forwarded. Any other value
 	// refuses such a create with a 404. See implicit_volumes.go.
 	ImplicitVolumes string
+	// ImplicitVolumeNames, when non-empty, limits ImplicitVolumes to missing
+	// names matching one of these globs. A missing name that matches none is
+	// not created and keeps the refusal it gets with implicit creation off.
+	// Empty means any name. See implicit_volumes.go.
+	ImplicitVolumeNames []string
+	// implicitVolumeNameMatchers are ImplicitVolumeNames compiled once in
+	// normalized.
+	implicitVolumeNameMatchers []*regexp.Regexp
 	// createVolume makes one volume with labels and returns the labels the
 	// upstream stored. Set from the upstream inspector; nil, as in a test
 	// that stubs only the inspects, keeps the default refusal.
@@ -599,6 +608,7 @@ func (o Options) normalized() Options {
 	if o.LabelKey == "" {
 		o.LabelKey = DefaultLabelKey
 	}
+	o.implicitVolumeNameMatchers = compileImplicitVolumeNames(o.ImplicitVolumeNames)
 	return o
 }
 

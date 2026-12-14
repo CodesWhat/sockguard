@@ -347,6 +347,7 @@ ownership:
   allow_unowned_images: true
   allow_cross_owner_namespace_sharing: false # default false (secure): deny container:<ref> namespace joins into a different owner's container
   implicit_volumes: deny          # default deny: a container create naming a volume nothing holds is a 404. "create" has sockguard create it, owner-labeled
+  # implicit_volume_names: []     # with implicit_volumes: create, glob allowlist of the missing names sockguard may create (e.g. ["runner-*"]); empty = any name
 
 health:
   enabled: true
@@ -1300,6 +1301,7 @@ Unlabeled nodes and swarm state are denied on reads once ownership is enabled. T
 
 With `create`, a missing volume is created through the upstream's volume create (`POST /volumes/create`, or `POST /libpod/volumes/create` for a libpod request) with the owner label in `Labels`. The call carries the API version prefix of the request that triggered it. Creation is the last step before the request is forwarded: it runs in the handler directly in front of the proxy, after every check on the container create, including the guards that sit between ownership and the proxy, so a request refused before the volume plan runs leaves no volume behind. Once the plan is running, a failure part way keeps the volumes already created (see below). A guard that returns early or panics leaves the plan unrun and forwards nothing. The plan runs once and its outcome is kept, so a plan that failed stays failed. A check at the proxy hand-off refuses a request with a 500 when its plan never ran or failed, whatever the chain in front of it looks like. The rest of the rules don't change:
 
+- `implicit_volume_names` limits which missing names get created. It is a list of globs matched against the whole name, where `*` matches any run of characters and nothing else is special, for example `["runner-*", "cache"]`. Unset or empty keeps the default of any valid name. With a list set, a missing name that matches no entry is not created and gets the same 404 `deny` gives, and so does the rest of that container create, with nothing created for it. This is what closes most of the name-squatting gap: without it any caller that reaches the socket can claim an unused name such as `postgres-data` by naming it in a bind or mount. The list applies on every path that creates implicitly: `Binds`, `Mounts`, the Podman top-level `Volumes` map, and libpod container and pod creates. Volumes that already exist skip the list and keep the owner checks, and `POST /volumes/create` isn't limited by it, so a name outside the list can still be created through the volume API. It can be set at the root and overridden per client profile; a profile's list replaces the root list, and an explicit empty list lifts the root restriction for that profile. Entries are volume-name globs (letters, digits, `.`, `-`, `_` and `*`), and a list is refused at startup when the effective `implicit_volumes` isn't `create`. `SOCKGUARD_OWNERSHIP_IMPLICIT_VOLUME_NAMES` sets the root list.
 - A volume that already exists is checked as before. One with another owner's label, or with no owner label, is still refused with a 403, and nothing is created.
 - Host path binds, bind mounts and anonymous volumes aren't named volumes and are untouched. A source that isn't a valid volume name, such as `./data`, keeps the 404. Names are taken byte for byte as the client sent them and are never trimmed, so a name with leading or trailing whitespace keeps the 404 too.
 - A bind whose mode includes `nocreate` (`cache:/cache:ro,nocreate`) is not created either and keeps the 404.
@@ -1340,7 +1342,7 @@ clients:
       rules: [...]
 ```
 
-- `owner`, `allow_unowned_images`, `allow_cross_owner_namespace_sharing` and `implicit_volumes` override the root values for the requests the profile serves. Anything left unset inherits the root value. `owner: ""` on a profile is refused; omit the key to inherit.
+- `owner`, `allow_unowned_images`, `allow_cross_owner_namespace_sharing`, `implicit_volumes` and `implicit_volume_names` override the root values for the requests the profile serves. Anything left unset inherits the root value. `owner: ""` on a profile is refused; omit the key to inherit.
 - `label_key` is not allowed on a profile. A per-profile key would let one profile stamp resources another profile's filter never reads.
 - The owner is fixed when the profile is resolved, before ownership runs. Create stamping, list filtering, inspect checks, the image pull check, `system/df` narrowing, the Podman secret and volume filters and the BuildKit image policy all use that request's owner. A reload rebuilds them, so a changed owner applies to the next request.
 - The same refusals apply to every owned profile: builds, the unscopeable libpod reads and writes, and the other endpoints the single-owner mode refuses. Body and path rules still apply per profile as usual.
@@ -2870,6 +2872,7 @@ multiple entries via the env var; e.g.
 | `SOCKGUARD_OWNERSHIP_ALLOW_UNOWNED_IMAGES`     | `ownership.allow_unowned_images`          | `true`                 | Allow operations on images that lack the ownership label.                              |
 | `SOCKGUARD_OWNERSHIP_ALLOW_CROSS_OWNER_NAMESPACE_SHARING` | `ownership.allow_cross_owner_namespace_sharing` | `false`     | Allow `container:<ref>` namespace-sharing targets owned by a different owner (default denies them). |
 | `SOCKGUARD_OWNERSHIP_IMPLICIT_VOLUMES`         | `ownership.implicit_volumes`              | `deny`                 | `create` has sockguard create a named volume a container create references and nothing holds, stamped with the owner label. `deny` returns a 404. |
+| `SOCKGUARD_OWNERSHIP_IMPLICIT_VOLUME_NAMES`    | `ownership.implicit_volume_names`         | *empty*                | Comma-separated globs. With `implicit_volumes: create`, only a missing name matching one is created; any other missing name gets the `deny` 404. Empty allows any name. |
 | `SOCKGUARD_OWNERSHIP_INSECURE_ALLOW_WEAK_OWNER_SELECTION` | `ownership.insecure_allow_weak_owner_selection` | `false` | Experimental. Allow a client profile with its own owner to be selected by `source_ip_profiles` or `default_profile`. Never admits `scope: all` there. |
 
 `response.deny_verbosity` controls how much metadata Sockguard includes in its own `403` JSON deny responses:
