@@ -68,8 +68,8 @@ users|Scope Isolation|YorvoGate documents per-scope in-flight request, connectio
       configured hold rules and single-use approvals on a dedicated Unix or mutual TLS admin
       listener, a signed notify-only webhook and header-credential client identity, plus
       approve-and-remember rule suggestions and Podman and Swarm coverage. The unknown-field and
-      internal-network rows describe Sockguard 3.5 (release candidate and dev line), not v3.4.0.
-      This comparison uses the projects&apos; documentation.{" "}
+      internal-network rows describe Sockguard 3.5.1 and later, not v3.4.0. This comparison uses the
+      projects&apos; documentation.{" "}
       <a href="https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.0">
         YorvoGate v0.5.0 release notes
       </a>
