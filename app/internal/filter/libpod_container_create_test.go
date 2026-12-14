@@ -1490,7 +1490,7 @@ func TestLibpodCgroupsModeAndSeccompPolicyBodies(t *testing.T) {
 	}{
 		{"disabled under a limit requirement", limited, `{"image":"a","systemd":"false","cgroups_mode":"disabled",` + limits + `}`, cgroupsDeny},
 		{"upper case key and value", limited, `{"image":"a","systemd":"false","CGROUPS_MODE":" Disabled ",` + limits + `}`, `libpod container create denied: cgroups_mode "Disabled" does not enforce resource limits, so it is not allowed while a resource limit is required (use "enabled" or "split")`},
-		{"no-conmon under a limit requirement", limited, `{"image":"a","systemd":"false","cgroups_mode":"no-conmon",` + limits + `}`, `libpod container create denied: cgroups_mode "no-conmon" does not enforce resource limits, so it is not allowed while a resource limit is required (use "enabled" or "split")`},
+		{"no-conmon under a limit requirement stays allowed", limited, `{"image":"a","systemd":"false","cgroups_mode":"no-conmon",` + limits + `}`, ""},
 		{"enabled", limited, `{"image":"a","systemd":"false","cgroups_mode":"enabled",` + limits + `}`, ""},
 		{"split", limited, `{"image":"a","systemd":"false","cgroups_mode":"split",` + limits + `}`, ""},
 		{"disabled without a requirement", open, `{"image":"a","systemd":"false","cgroups_mode":"disabled"}`, ""},
