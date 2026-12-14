@@ -18,10 +18,10 @@ Owner-scoped creates use bounded in-process create-name locks, including single-
 | Line | Availability | Upgrade guidance |
 | --- | --- | --- |
 | v3.5.4 | Current stable | Select the `3.5.4` image or Go tag. Review the TLS settings below if upgrading from v2. |
-| v3.4.0 | Supported | Receives security fixes on the 3.4.x line. |
-| v3.3.1 | Supported | Receives security fixes on the 3.3.x line. |
-| v3.2.0 | Supported | Receives security fixes on the 3.2.x line. |
-| v3.0.0 | Supported | Receives security fixes on the 3.0.x line. |
+| v3.4.1 | End of life | Upgrade to 3.5 for security fixes. |
+| v3.3.2 | End of life | Upgrade to 3.5 for security fixes. |
+| v3.2.0 | End of life | Upgrade to 3.5 for security fixes. |
+| v3.0.0 | End of life | Upgrade to 3.5 for security fixes. |
 | v2.4.10 | End of life | Upgrade to v3 for security fixes. |
 | v2.3.3 | End of life | The last v2.3 patch. Upgrade to v3 for security fixes. |
 | v2.2.11 | End of life | The last v2.2 patch. Upgrade to v3 for security fixes. |
@@ -78,7 +78,7 @@ identity remains a documented limit; use distinct UID/GID client profiles.
 
 [v3.0.0](https://github.com/CodesWhat/sockguard/releases/tag/v3.0.0) promotes
 v3.0.0-rc.11 unchanged in behavior. It combines the compatibility and hardening work, including v2.4.5 through v2.4.10 security fixes and Go 1.27.4, with the TLS removals below.
-For current security fixes, migrate to a supported v3 release.
+For current security fixes, migrate to 3.5.
 
 All v2 release lines retain their accepted settings.
 Before upgrading to v3:
