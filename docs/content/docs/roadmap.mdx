@@ -368,7 +368,7 @@ not a published v3.1 release or a statement-coverage score.
 
 | Track | What's landing |
 | --- | --- |
-| Route table | Stream and hijack classes, the approvals and ping routes, the request metrics `route` label and the plugin request inspector are read from one route table. Podman-only routes that Docker's router doesn't have are no longer treated as Docker routes. |
+| Route table | Stream and hijack classes, the approvals and ping routes, the request metrics `route` label and the plugin request inspector are read from one route table. Podman-only routes that Docker's router doesn't have are no longer treated as Docker routes. The route catalog is generated from moby's router source, so routes like `POST /build/cancel` have table rows. |
 | Owner isolation | Container names, libpod network and volume names, exec IDs and image names are read the way the daemon routes them, so a name with a slash is checked as the full name. A libpod network named `exists` gets the visibility inspect filter like any other. |
 | Request filter | A request whose decoded path holds an ASCII control character is refused. |
 | Validation | `sockguard validate` and startup warn when a rule admits a route the refusal checks don't probe. |

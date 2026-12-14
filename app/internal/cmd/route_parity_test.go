@@ -210,15 +210,9 @@ func effectName(e route.Effect) string {
 // the route table, each with why it exists.
 //
 // Most are places the lists probe less than the table knows: a route a rule
-// could admit that no entry stands for. Two are routes the table does not have.
-// The last group is the artifact push and the healthcheck, which other work
+// could admit that no entry stands for. The last group is the artifact push and the healthcheck, which other work
 // owns.
 var knownDrift = routetest.Merge(
-	routetest.Drift{
-		"GET /containers/sockguard-test/checkpoints | exfil-no-row":                   checkpoints,
-		"POST /containers/sockguard-test/checkpoints | write-no-row":                  checkpoints,
-		"DELETE /containers/sockguard-test/checkpoints/sockguard-test | write-no-row": checkpoints,
-	},
 	routetest.Drift{
 		"POST /exec/{name:.*}/start | write-shape": greedyListedAsSegment,
 	},
@@ -230,10 +224,6 @@ var knownDrift = routetest.Merge(
 	routetest.Drift{
 		"GET /libpod/containers/{name:.*}/healthcheck | read-method-write": "a GET that runs the container's healthcheck command and records the result. Nothing classifies it: the write walk skips reads, and it is on no exfil list. Another worker owns the fix",
 	},
-)
-
-const (
-	checkpoints = "the experimental checkpoint routes are on the list but not in the catalog or the table, which are built from the stable API; moby registers them only with --experimental"
 )
 
 var greedyListedAsSegment = legacySegmentShape["POST /exec/{name:.*}/start"]

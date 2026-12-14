@@ -52,16 +52,31 @@ var loadKnownAPIRoutes = sync.OnceValues(func() ([]knownAPIRoute, error) {
 			return nil, fmt.Errorf("route %s: %w", route.Path, err)
 		}
 		route.machine = catalogRuleMachine{program: program}
-		// For single-segment parameters the streaming classifier depends on
-		// the route shape, not the identifier. Leave slash-permissive routes
-		// unclassified because a sample would only cover one of their shapes.
-		if !strings.Contains(route.Path, ":.*}") {
-			sample := knownRouteParameter.ReplaceAllString(route.Path, "sockguard-test")
-			route.alwaysStreams = proxy.IsAlwaysStreamingPath(route.Method, sample)
+		// The streaming classifier depends on the route shape, not the
+		// identifier. A slash-permissive route is classified only when a
+		// one-segment and a slash-bearing sample agree, because one sample
+		// covers one of its shapes.
+		samples := []string{knownRouteParameter.ReplaceAllString(route.Path, "sockguard-test")}
+		if strings.Contains(route.Path, ":.*}") {
+			samples = append(samples, knownRouteParameter.ReplaceAllString(route.Path, "sockguard-test/sockguard-test"))
+		}
+		route.alwaysStreams = true
+		for _, sample := range samples {
+			if !proxy.IsAlwaysStreamingPath(route.Method, sample) {
+				route.alwaysStreams = false
+			}
 		}
 	}
 	return routes, nil
 })
+
+// corsCatchAllMethod and corsCatchAllPath name moby's CORS preflight row. It
+// answers OPTIONS for every path, so counting it would make every OPTIONS or
+// method-* rule look like a known route and hide typos.
+const (
+	corsCatchAllMethod = http.MethodOptions
+	corsCatchAllPath   = "/{anyroute:.*}"
+)
 
 func classifyKnownAPIRoutes(rule config.RuleConfig, routes []knownAPIRoute) (known, onlyUnholdable bool) {
 	target, err := compileCatalogRuleMachine(rule.Match.Path, "allow")
@@ -70,6 +85,9 @@ func classifyKnownAPIRoutes(rule config.RuleConfig, routes []knownAPIRoute) (kno
 	}
 	budget := catalogReachabilityBudget{}
 	for _, route := range routes {
+		if route.Method == corsCatchAllMethod && route.Path == corsCatchAllPath {
+			continue
+		}
 		if !configuredRuleMatchesMethod(rule.Match.Method, route.Method) {
 			continue
 		}
