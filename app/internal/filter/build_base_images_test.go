@@ -278,10 +278,6 @@ func TestBuildRestrictBaseImagesPodmanImageParams(t *testing.T) {
 		{name: "allowed sbom scanner image", query: "sbom-scanner-image=ghcr.io/anchore/syft&sbom-output=/o"},
 		{name: "denied sbom scanner image", query: "sbom-scanner-image=evil.io/scan", wantReason: `registry "evil.io" is not allowlisted`},
 		{name: "repeated sbom scanner image", query: "sbom-scanner-image=ghcr.io/a&sbom-scanner-image=evil.io/x", wantReason: "sbom-scanner-image"},
-		{name: "sbom output pulls the default scanner", query: "sbom-output=/o", wantReason: "default scanner image"},
-		{name: "sbom command pulls the default scanner", query: "sbom-scanner-command=%5B%22x%22%5D", wantReason: "default scanner image"},
-		{name: "sbom other spelling pulls the default scanner", query: "SBOM-Merge-Strategy=x", wantReason: "default scanner image"},
-		{name: "empty scanner image still pulls the default", query: "sbom-scanner-image=&sbom-image-output=/o", wantReason: "default scanner image"},
 		{name: "empty sbom values are inert", query: "sbom-output="},
 		{name: "sourcePolicy", query: "sourcePolicy=%7B%7D", wantReason: "sourcePolicy"},
 		{name: "empty sourcePolicy", query: "sourcePolicy=", wantReason: "sourcePolicy"},
@@ -300,17 +296,18 @@ func TestBuildRestrictBaseImagesPodmanImageParams(t *testing.T) {
 			{name: "libpod", target: "/libpod/build?"},
 			{name: "libpod with from granted", target: "/libpod/build?", grant: true},
 		} {
-			// Without the grant a RUN-enabled Podman build refuses `from` on its
-			// own, before the base image check is reached.
-			if !route.grant && strings.Contains(strings.ToLower(tt.query), "from=") {
+			// Without the grant a RUN-enabled Podman build refuses `from` and the
+			// scanner image on its own, before the base image check is reached.
+			if !route.grant && (strings.Contains(strings.ToLower(tt.query), "from=") || strings.Contains(tt.query, "sbom-scanner-image=ghcr") || strings.Contains(tt.query, "sbom-scanner-image=evil")) {
 				continue
 			}
 			t.Run(tt.name+"/"+route.name, func(t *testing.T) {
 				t.Parallel()
 				opts := baseImageBuildOptions(true)
 				opts.PodmanUpstream = route.podman
+				opts.AllowBlindWrites = true
 				if route.grant {
-					opts.AllowedPodmanControls = []string{"from"}
+					opts.AllowedPodmanControls = []string{"from", "sbom-scanner-image"}
 				}
 				body := mustBuildContextTar(t, "Dockerfile", dockerfile)
 				if strings.HasPrefix(route.target, "/libpod") {
@@ -337,7 +334,8 @@ func TestBuildRestrictBaseImagesOffIgnoresPodmanImageParams(t *testing.T) {
 		for _, target := range []string{"/build?", "/libpod/build?"} {
 			opts := baseImageBuildOptions(false)
 			opts.PodmanUpstream = true
-			opts.AllowedPodmanControls = []string{"from"}
+			opts.AllowedPodmanControls = []string{"from", "sbom-scanner-image"}
+			opts.AllowBlindWrites = true
 			body := mustBuildContextTar(t, "Dockerfile", "FROM ghcr.io/acme/app\n")
 			if got := inspectBaseImageBuild(t, opts, target+query, "application/x-tar", body); got != "" {
 				t.Fatalf("%s%s: reason = %q, want allowed", target, query, got)

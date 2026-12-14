@@ -22,6 +22,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerfileinspect"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/queryparam"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 const maxBuildContextBytes = 512 << 20           // 512 MiB (compressed/on-wire cap)
@@ -99,7 +100,7 @@ func newBuildPolicy(opts BuildOptions) buildPolicy {
 }
 
 func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
-	if r == nil || r.Method != http.MethodPost || !matchesBuildInspection(normalizedPath) {
+	if r == nil || r.Method != http.MethodPost || hookOf(http.MethodPost, normalizedPath) != route.HookBuild {
 		return "", nil
 	}
 	if p.io.CreateTempFile == nil {
@@ -308,8 +309,15 @@ func (p buildPolicy) inspectPodmanBuildControls(r *http.Request, normalizedPath 
 		return "build denied: Podman multipart build context requires insecure_allow_body_blind_writes"
 	}
 
+	podman := p.podmanUpstream || isLibpodBuildPath(normalizedPath)
+	if podman {
+		if reason := p.inspectPodmanSBOMControls(query); reason != "" {
+			return reason
+		}
+	}
+
 	if p.allowRunInstructions {
-		if reason := p.inspectPodmanRunControls(query, p.podmanUpstream || isLibpodBuildPath(normalizedPath)); reason != "" {
+		if reason := p.inspectPodmanRunControls(query, podman); reason != "" {
 			return reason
 		}
 	}

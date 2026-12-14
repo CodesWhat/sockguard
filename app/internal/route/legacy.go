@@ -7,6 +7,8 @@ const (
 	// ConsumerProxy is internal/proxy: the upstream deadline, the stream cap
 	// class and the hijack check.
 	ConsumerProxy Consumer = iota + 1
+	// ConsumerFilter is internal/filter: the request-body inspector dispatch.
+	ConsumerFilter
 	// ConsumerResponseFilter is internal/responsefilter: which responses get
 	// redacted.
 	ConsumerResponseFilter
@@ -78,6 +80,10 @@ var legacyRows = []legacyRow{
 	{ConsumerProxy, "POST", "/libpod/system/prune", OverrideUnprefixedLibpod},
 	{ConsumerProxy, "POST", "/exec/{name:.*}/start", OverrideSingleSegment},
 	{ConsumerProxy, "POST", "/libpod/manifests/{name}/push", OverrideLegacyAPIVersion},
+	// filter takes one segment for the exec start and resize inspectors, so POST
+	// /exec/a/b/start reaches the daemon uninspected.
+	{ConsumerFilter, "POST", "/exec/{name:.*}/start", OverrideSingleSegment},
+	{ConsumerFilter, "POST", "/exec/{name:.*}/resize", OverrideSingleSegment},
 
 	// responsefilter and visibility read the volume and exec names as one
 	// segment, although moby registers both greedy (design drift items 1 and 4).

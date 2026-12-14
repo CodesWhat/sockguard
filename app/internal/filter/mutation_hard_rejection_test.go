@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // TestMutationRefusalIsHardOnlyWithAnEnforceRule pins which mutation refusals
@@ -95,6 +97,7 @@ func TestMutationBodyReadErrorIsHardWithAnEnforceRule(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			policy := runtimePolicy{inspectPoliciesByMethod: map[string][]requestInspectPolicy{http.MethodPost: {{
 				method:            http.MethodPost,
+				hook:              route.HookContainerCreate,
 				severity:          inspectSeverityCritical,
 				inspect:           newContainerCreateMutationPolicy(newMutationEngine(MutationOptions{Rules: []MutationRuleOptions{{ID: "label", Mode: mode, Surfaces: []string{mutationSurfaceContainerCreate}, InjectLabels: &InjectLabelsMutationOptions{Labels: map[string]string{"a": "b"}}}}})).inspect,
 				errorLogMessage:   "x",

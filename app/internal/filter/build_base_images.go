@@ -168,10 +168,10 @@ func (p buildPolicy) baseImageChecks(r *http.Request, normalizedPath string, que
 // every build. Read from Podman 5.8.6 (pkg/api/handlers/compat/images_build.go):
 //
 //   - from replaces the image of the first FROM.
-//   - sbom-scanner-image names a scanner image the build pulls and runs. Any
-//     other sbom-* value with it unset makes buildah fall back to its default
-//     syft scanner image (ghcr.io/anchore/syft), which is not the caller's to
-//     choose, so those are refused rather than checked.
+//   - sbom-scanner-image names a scanner image the build pulls and runs. With
+//     it unset Podman passes an empty image, so buildah runs the scan in a
+//     scratch container and pulls nothing. inspectPodmanSBOMControls gates the
+//     scanner image and command behind RUN.
 //   - sourcePolicy holds BuildKit-style rules whose CONVERT action rewrites a
 //     base reference at pull time, so it is refused outright.
 //
@@ -200,16 +200,6 @@ func (b *baseImageChecks) podmanImageParams(query url.Values) string {
 			return reason
 		}
 		return ""
-	}
-	for key, values := range query {
-		if !strings.HasPrefix(strings.ToLower(key), "sbom-") {
-			continue
-		}
-		for _, value := range values {
-			if value != "" {
-				return fmt.Sprintf("build denied: %q without sbom-scanner-image makes Podman pull its default scanner image, so it can't be held to request_body.image_pull", echoRefusedKey(key))
-			}
-		}
 	}
 	return ""
 }
