@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -1125,7 +1126,7 @@ func TestInspectBuildContextWrapsTooLargeError(t *testing.T) {
 				t.Fatalf("Write: %v", err)
 			}
 
-			_, err = defaultIODeps().inspectBuildContext(file, tt.contentType, []string{"Dockerfile"})
+			_, err = defaultIODeps().inspectBuildContext(context.Background(), file, tt.contentType, []string{"Dockerfile"})
 			if err == nil {
 				t.Fatal("expected inspectBuildContext() to fail")
 			}
@@ -1165,7 +1166,7 @@ func TestInspectBuildContextAcceptsExactLimit(t *testing.T) {
 		t.Fatalf("Write: %v", err)
 	}
 
-	reason, err := defaultIODeps().inspectBuildContext(file, "text/plain", []string{"Dockerfile"})
+	reason, err := defaultIODeps().inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
 	if err != nil {
 		t.Fatalf("inspectBuildContext at exact limit: err = %v, want nil — mutant `>=` would reject this size", err)
 	}
@@ -1192,7 +1193,7 @@ func TestBuildPolicyInspectReadsRawDockerfileShorterThanAGzipHeader(t *testing.T
 			if _, err := file.WriteString(tt.body); err != nil {
 				t.Fatalf("Write: %v", err)
 			}
-			reason, err := defaultIODeps().inspectBuildContext(file, "text/plain", []string{"Dockerfile"})
+			reason, err := defaultIODeps().inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
 			if err != nil {
 				t.Fatalf("inspectBuildContext: %v", err)
 			}
@@ -1235,7 +1236,7 @@ func TestBuildPolicyInspectRefusesCompressedBodyThatIsNotAGzipTar(t *testing.T) 
 			if _, err := file.Write(tt.body); err != nil {
 				t.Fatalf("Write: %v", err)
 			}
-			reason, err := defaultIODeps().inspectBuildContext(file, "text/plain", []string{"Dockerfile"})
+			reason, err := defaultIODeps().inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
 			if err != nil {
 				t.Fatalf("inspectBuildContext: %v", err)
 			}
@@ -1283,7 +1284,7 @@ func TestBuildContextUndecodableArchiveRefusedUnlessNothingToScan(t *testing.T) 
 				io_.runAllowed = tt.runAllowed
 				io_.requireInternalNetworks = tt.requireInter
 				io_.allowRemoteContext = tt.allowRemote
-				reason, err := io_.inspectBuildContext(file, "text/plain", []string{"Dockerfile"})
+				reason, err := io_.inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
 				if err != nil {
 					t.Fatalf("inspectBuildContext: %v", err)
 				}
@@ -1731,7 +1732,7 @@ func TestInspectBuildContextReadsAShortRawDockerfile(t *testing.T) {
 		if _, err := file.WriteString(tt.body); err != nil {
 			t.Fatalf("Write: %v", err)
 		}
-		reason, err := defaultIODeps().inspectBuildContext(file, "text/plain", []string{"Dockerfile"})
+		reason, err := defaultIODeps().inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
 		if err != nil {
 			t.Fatalf("inspectBuildContext(%q) error = %v", tt.body, err)
 		}
@@ -1756,7 +1757,7 @@ func TestInspectBuildContextFromGzipTar(t *testing.T) {
 		t.Fatalf("Write: %v", err)
 	}
 
-	reason, err := defaultIODeps().inspectBuildContext(file, "application/gzip", []string{"Dockerfile"})
+	reason, err := defaultIODeps().inspectBuildContext(context.Background(), file, "application/gzip", []string{"Dockerfile"})
 	if err != nil {
 		t.Fatalf("inspectBuildContext() error = %v", err)
 	}
@@ -1781,7 +1782,7 @@ func TestInspectBuildContextFromTarWithoutTheDockerfile(t *testing.T) {
 		t.Fatalf("Write: %v", err)
 	}
 
-	reason, err := defaultIODeps().inspectBuildContext(file, "text/plain", []string{"Dockerfile"})
+	reason, err := defaultIODeps().inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
 	if err != nil {
 		t.Fatalf("inspectBuildContext() error = %v, want nil", err)
 	}
@@ -1801,7 +1802,7 @@ func TestInspectBuildContextInitialRewindError(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Remove(name) })
 
-	_, err = defaultIODeps().inspectBuildContext(file, "text/plain", []string{"Dockerfile"})
+	_, err = defaultIODeps().inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
 	if err == nil || !strings.Contains(err.Error(), "rewind build context reader") {
 		t.Fatalf("inspectBuildContext() error = %v, want rewind build context reader failure", err)
 	}
@@ -1832,7 +1833,7 @@ func TestInspectBuildContextRewindAfterGzipProbeError(t *testing.T) {
 		return realSeekToStart(file)
 	}
 
-	_, err = iod.inspectBuildContext(file, "application/x-tar", []string{"Dockerfile"})
+	_, err = iod.inspectBuildContext(context.Background(), file, "application/x-tar", []string{"Dockerfile"})
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("inspectBuildContext() error = %v, want %v", err, sentinel)
 	}
@@ -1863,7 +1864,7 @@ func TestInspectBuildContextRewindAfterTarProbeError(t *testing.T) {
 		return realSeekToStart(file)
 	}
 
-	_, err = iod.inspectBuildContext(file, "", []string{"Dockerfile"})
+	_, err = iod.inspectBuildContext(context.Background(), file, "", []string{"Dockerfile"})
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("inspectBuildContext() error = %v, want %v", err, sentinel)
 	}
@@ -1886,7 +1887,7 @@ func TestInspectBuildContextRawReadError(t *testing.T) {
 	iod := defaultIODeps()
 	iod.ReadAllLimited = func(io.Reader, int64) ([]byte, error) { return nil, sentinel }
 
-	_, err = iod.inspectBuildContext(file, "text/plain", []string{"Dockerfile"})
+	_, err = iod.inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("inspectBuildContext() error = %v, want %v", err, sentinel)
 	}
@@ -2209,7 +2210,7 @@ func TestInspectBuildContextRawDockerfile(t *testing.T) {
 		t.Fatalf("Write: %v", err)
 	}
 
-	reason, err := defaultIODeps().inspectBuildContext(file, "text/plain", []string{"Dockerfile"})
+	reason, err := defaultIODeps().inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
 	if err != nil {
 		t.Fatalf("inspectBuildContext() error = %v", err)
 	}
@@ -2238,7 +2239,7 @@ func TestInspectGzipBuildContextCloseError(t *testing.T) {
 	iod := defaultIODeps()
 	iod.CloseReadCloser = func(io.Closer) error { return sentinel }
 
-	_, _, err = iod.inspectGzipBuildContext(file, []string{"Dockerfile"})
+	_, _, err = iod.inspectGzipBuildContext(context.Background(), file, []string{"Dockerfile"})
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("inspectGzipBuildContext() error = %v, want %v", err, sentinel)
 	}

@@ -17,6 +17,7 @@ type ownerScopeKey struct {
 	owner              string
 	allowUnownedImages bool
 	allowCrossOwnerNS  bool
+	implicitVolumes    string
 	allOwners          bool
 }
 
@@ -25,6 +26,7 @@ func ownerScopeKeyOf(eff config.EffectiveOwnership) ownerScopeKey {
 		owner:              eff.Owner,
 		allowUnownedImages: eff.AllowUnownedImages,
 		allowCrossOwnerNS:  eff.AllowCrossOwnerNamespaceSharing,
+		implicitVolumes:    eff.ImplicitVolumes,
 		allOwners:          eff.AllOwners,
 	}
 }
@@ -78,6 +80,7 @@ func (k ownerScopeKey) options(cfg *config.Config, capabilities upstreamflavor.C
 		LabelKey:                        cfg.Ownership.LabelKey,
 		AllowUnownedImages:              k.allowUnownedImages,
 		AllowCrossOwnerNamespaceSharing: k.allowCrossOwnerNS,
+		ImplicitVolumes:                 k.implicitVolumes,
 		AllOwners:                       k.allOwners,
 		UpstreamFlavor:                  capabilities.Flavor,
 		UpstreamProbedDocker:            capabilities.ProbedDocker,
@@ -109,14 +112,22 @@ func logOwnerScopes(cfg *config.Config, scopes ownerScopes, logger *slog.Logger)
 // profile (clientacl.RequestProfile) picks which one runs, and a request with
 // no profile uses the root ownership. With no profile overriding the root this
 // is exactly the single root middleware.
-func withOwnership(cfg *config.Config, res http.RoundTripper, logger *slog.Logger, capabilities upstreamflavor.Capabilities, locks *ownership.KeyedLocks) func(http.Handler) http.Handler {
+func withOwnership(cfg *config.Config, res http.RoundTripper, logger *slog.Logger, capabilities upstreamflavor.Capabilities, locks *ownership.KeyedLocks, volumes *ownership.VolumeCreateExecutor) func(http.Handler) http.Handler {
 	scopes := newOwnerScopes(cfg)
 	if locks == nil {
 		locks = ownership.NewKeyedLocks(0, 0)
 	}
-	if len(scopes.byProfile) == 0 {
-		opts := scopes.root.options(cfg, capabilities)
+	// volumes is nil when the chain isn't built through
+	// buildServeHandlerChainWithRuntime, and then the ownership middleware
+	// creates implicit volumes itself instead of handing them to the terminal
+	// handler.
+	configure := func(opts ownership.Options) ownership.Options {
 		opts.Locks = locks
+		opts.VolumeExecutor = volumes
+		return opts
+	}
+	if len(scopes.byProfile) == 0 {
+		opts := configure(scopes.root.options(cfg, capabilities))
 		return ownership.MiddlewareWithRoundTripper(res, logger, opts)
 	}
 	logOwnerScopes(cfg, scopes, logger)
@@ -124,8 +135,7 @@ func withOwnership(cfg *config.Config, res http.RoundTripper, logger *slog.Logge
 	// Every generation shares the process lock set, including single-owner
 	// generations that overlap a reload changing the effective owners.
 	for _, key := range scopes.distinct() {
-		opts := key.options(cfg, capabilities)
-		opts.Locks = locks
+		opts := configure(key.options(cfg, capabilities))
 		middlewares[key] = ownership.MiddlewareWithRoundTripper(res, logger, opts)
 	}
 	return func(next http.Handler) http.Handler {

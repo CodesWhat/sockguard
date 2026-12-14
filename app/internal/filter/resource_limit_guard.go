@@ -53,6 +53,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 const (
@@ -166,7 +167,7 @@ func (g *resourceLimitGuard) serve(w http.ResponseWriter, r *http.Request, next 
 	}
 
 	switch {
-	case matchesContainerCreateInspection(normPath):
+	case hookOf(http.MethodPost, normPath) == route.HookContainerCreate:
 		if g.guardContainerCreateExposure(w, r, policy, false) {
 			next.ServeHTTP(w, r)
 		}
@@ -502,7 +503,7 @@ func pinContainerUpdateTarget(r *http.Request, normPath, identifier, id string) 
 	r.URL.Path = pinned
 	r.URL.RawPath = ""
 	if meta := logging.Meta(r.Context()); meta != nil {
-		meta.NormPath = NormalizePath(pinned)
+		meta.SetNormPath(r.Method, NormalizePath(pinned))
 	}
 	return true
 }

@@ -240,3 +240,30 @@ func TestOwnershipMissingContainerIsNotForwardedByName(t *testing.T) {
 		t.Fatalf("status = %d, want a local denial; body: %s", out.status, out.body)
 	}
 }
+
+// TestOwnershipPinRefreshesCachedRouteMatch checks that the route match cached
+// on the request metadata follows the pinned path. A stale match would slice
+// the new, longer path at the old name's offsets and return a truncated ID.
+func TestOwnershipPinRefreshesCachedRouteMatch(t *testing.T) {
+	t.Parallel()
+	daemon := &queueDaemon{queues: map[string][]string{"/containers/web/json": {ownedContainer(pinOwnedID, "job-123")}}}
+	meta := &logging.RequestMeta{}
+	req := httptest.NewRequest(http.MethodGet, "/containers/web/logs", nil)
+	req = req.WithContext(logging.WithMeta(req.Context(), meta))
+	meta.SetNormPath(req.Method, filter.NormalizePath(req.URL.Path))
+	var gotName string
+	var found bool
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		found = meta.RouteFound
+		gotName = meta.Route.Name(meta.NormPath)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rec := httptest.NewRecorder()
+	MiddlewareWithRoundTripper(daemon, testLogger(), Options{Owner: "job-123", LabelKey: "com.sockguard.owner"})(next).ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d; body: %s", rec.Code, rec.Body.String())
+	}
+	if !found || gotName != pinOwnedID {
+		t.Fatalf("route found = %v name = %q, want the full pinned ID %q", found, gotName, pinOwnedID)
+	}
+}

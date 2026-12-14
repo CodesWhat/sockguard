@@ -1,6 +1,9 @@
 package filter
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -28,7 +31,7 @@ type EndpointConfigOptions struct {
 	AllowLinkLocalIPs bool
 	// AllowMACPinning permits MacAddress — shared by network connect's
 	// EndpointConfig and container-create's deprecated top-level MacAddress
-	// field (see container_create.go's denyRootMacAddressReason). Default false.
+	// field (see evalRootMAC in create_policy_scalars.go). Default false.
 	AllowMACPinning bool
 	// AllowGwPriority permits GwPriority (Engine API 1.55+). Default false.
 	AllowGwPriority bool
@@ -129,7 +132,133 @@ type networkConnectRequest struct {
 	EndpointConfig *networkEndpointConfig `json:"EndpointConfig"`
 }
 
+// UnmarshalJSON reads an endpoint config. A value that isn't an object doesn't
+// fail the whole body: it is kept as an undecodable endpoint, so the network
+// exposure gates can refuse it by name. The inspectors that decode it treat it
+// as the malformed body it is.
+func (c *networkEndpointConfig) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] != '{' {
+		c.Undecodable = !bytes.Equal(trimmed, []byte("null"))
+		return nil
+	}
+	type plain networkEndpointConfig
+	return json.Unmarshal(data, (*plain)(c))
+}
+
+// endpointConfigMap is NetworkingConfig.EndpointsConfig. It decodes like the
+// plain map, with one difference: an entry that isn't an object stays marked
+// undecodable when a later entry of the same name replaces it. encoding/json
+// keeps the last duplicate, so without this a body could hide a value the typed
+// decoder rejected behind a valid twin.
+type endpointConfigMap map[string]*networkEndpointConfig
+
+func (m *endpointConfigMap) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		*m = nil
+		return nil
+	}
+	type plain map[string]*networkEndpointConfig
+	if *m == nil {
+		*m = make(endpointConfigMap)
+	}
+	if err := json.Unmarshal(data, (*plain)(m)); err != nil {
+		return err
+	}
+	// A body with no repeated name has nothing to hide. Counting the keys is a
+	// scan with no allocation, and only a body that repeats one pays for the
+	// token walk.
+	if countObjectKeys(data) == len(*m) {
+		return nil
+	}
+	return m.keepUndecodableDuplicates(data)
+}
+
+// keepUndecodableDuplicates re-reads an object that repeats a name and marks
+// the surviving entry undecodable when any entry of that name was.
+func (m *endpointConfigMap) keepUndecodableDuplicates(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if _, err := dec.Token(); err != nil { // the opening brace
+		return err
+	}
+	seen := make(map[string]bool)
+	for dec.More() {
+		keyToken, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key, _ := keyToken.(string)
+		var ep *networkEndpointConfig
+		if err := dec.Decode(&ep); err != nil {
+			return err
+		}
+		if ep != nil && ep.Undecodable {
+			seen[key] = true
+		}
+	}
+	for key := range seen {
+		ep := (*m)[key]
+		if ep == nil {
+			ep = new(networkEndpointConfig)
+			(*m)[key] = ep
+		}
+		ep.Undecodable = true
+	}
+	return nil
+}
+
+// countObjectKeys counts the members of the JSON object in data, which
+// encoding/json has already validated. Nested values and strings are skipped.
+func countObjectKeys(data []byte) int {
+	depth, keys := 0, 0
+	inString := false
+	for i := 0; i < len(data); i++ {
+		c := data[i]
+		if inString {
+			switch c {
+			case '\\':
+				i++
+			case '"':
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+		case ':':
+			if depth == 1 {
+				keys++
+			}
+		}
+	}
+	return keys
+}
+
+// endpointNetworkID decodes an endpoint's NetworkID. A value that isn't a
+// string (null aside) reads as empty with NotString set.
+type endpointNetworkID struct {
+	Value     string
+	NotString bool
+}
+
+func (n *endpointNetworkID) UnmarshalJSON(data []byte) error {
+	var value string
+	if json.Unmarshal(data, &value) == nil {
+		n.Value, n.NotString = value, false
+		return nil
+	}
+	n.Value, n.NotString = "", true
+	return nil
+}
+
 type networkEndpointConfig struct {
+	// Undecodable marks a value that wasn't an object. See UnmarshalJSON.
+	Undecodable         bool                       `json:"-"`
 	IPAMConfig          *networkEndpointIPAMConfig `json:"IPAMConfig"`
 	Links               []string                   `json:"Links"`
 	Aliases             []string                   `json:"Aliases"`
@@ -146,6 +275,11 @@ type networkEndpointConfig struct {
 	// Gated by the same allow_endpoint_config posture as the other
 	// endpoint-config fields — see denyEndpointConfigReason.
 	GwPriority int `json:"GwPriority"`
+	// NetworkID is the ID of the network the endpoint joins. Create reads it
+	// for the network it names. A value that isn't a string reads as empty and
+	// is flagged, so a body that carried one still decodes and the network
+	// exposure gates can refuse it.
+	NetworkID endpointNetworkID `json:"NetworkID"`
 }
 
 type networkEndpointIPAMConfig struct {
@@ -286,6 +420,10 @@ func (p networkPolicy) inspectConnect(logger *slog.Logger, r *http.Request, body
 
 	if req.EndpointConfig == nil {
 		return "", nil
+	}
+	if req.EndpointConfig.Undecodable {
+		logDeferredNetworkValidation(logger, r, errors.New("EndpointConfig is not an object"))
+		return "network connect denied: request body could not be inspected", nil
 	}
 	if reason := denyEndpointConfigReason(*req.EndpointConfig, p.allowEndpointConfig, p.endpointConfig, "network connect"); reason != "" {
 		return reason, nil

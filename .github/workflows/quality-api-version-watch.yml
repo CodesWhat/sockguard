@@ -41,7 +41,7 @@ run-name: >-
 # for a field that has not shipped yet.
 #
 # The third job re-derives the known-route catalog
-# (app/internal/cmd/known_api_routes.json, the route surface) with
+# (app/internal/route/known_api_routes.json, the route surface) with
 # scripts/update-route-catalog.py at the latest moby/moby and
 # containers/podman release tags, resolved at run time, and fails when the
 # routes differ from the committed catalog. A new route upstream lands as a
@@ -306,7 +306,7 @@ jobs:
           PODMAN_SHA: ${{ steps.tags.outputs.podman_sha }}
         run: |
           set -euo pipefail
-          CATALOG=app/internal/cmd/known_api_routes.json
+          CATALOG=app/internal/route/known_api_routes.json
           git show "HEAD:${CATALOG}" > "${RUNNER_TEMP}/committed.json"
           {
             echo "### Route catalog re-derivation"

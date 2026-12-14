@@ -915,6 +915,11 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// same grammar as the container_create fields. Default empty: denied.
 	AllowedGroupAdd   []string `mapstructure:"allowed_group_add"`
 	AllowedExtraHosts []string `mapstructure:"allowed_extra_hosts"`
+	// AllowedSecrets, when set, requires the source of every secrets[] entry
+	// and every secret_env value to match one of these names. An entry may use
+	// "*" as a glob. Empty (the default) puts no limit on them. Libpod only:
+	// the Docker-compatible create has no secret field.
+	AllowedSecrets []string `mapstructure:"allowed_secrets"`
 
 	// RestrictNamespaceSharing/AllowedNamespaceSharingContainers gate
 	// netns/pidns/ipcns/userns/utsns/cgroupns objects of the form
@@ -932,6 +937,19 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	DenyUnconfinedAppArmor  bool     `mapstructure:"deny_unconfined_apparmor"`
 
 	DenySelinuxDisable bool `mapstructure:"deny_selinux_disable"`
+	// DenySelinuxLabelOverride denies selinux_opts entries other than
+	// "disable" (type:, level:, user:, role:). Same name and meaning as
+	// container_create.deny_selinux_label_override. Default false.
+	DenySelinuxLabelOverride bool `mapstructure:"deny_selinux_label_override"`
+
+	// RequireNoNewPrivileges requires no_new_privileges: true, and
+	// RequireDropAllCapabilities requires cap_drop to include "ALL". Same
+	// names and meanings as the container_create keys. Default false.
+	RequireNoNewPrivileges     bool `mapstructure:"require_no_new_privileges"`
+	RequireDropAllCapabilities bool `mapstructure:"require_drop_all_capabilities"`
+	// RequiredLabels lists label keys the "labels" map must carry with a
+	// non-blank value, like container_create.required_labels. Default empty.
+	RequiredLabels []string `mapstructure:"required_labels"`
 
 	RequireNonRootUser     bool `mapstructure:"require_non_root_user"`
 	RequireNumericUser     bool `mapstructure:"require_numeric_user"`
@@ -2022,7 +2040,22 @@ type OwnershipConfig struct {
 	// validator refuses that combination. Setting this true accepts it for
 	// per-profile owners. It never admits scope: all on a weak selector.
 	InsecureAllowWeakOwnerSelection bool `mapstructure:"insecure_allow_weak_owner_selection"`
+	// ImplicitVolumes is what a container create does with a named volume it
+	// references that does not exist yet: "deny" (the default, also the empty
+	// string) refuses it with a 404, "create" has the proxy create the volume
+	// with the owner label before forwarding the container create, the way
+	// Docker would have created it implicitly. See OwnershipImplicitVolumesCreate.
+	ImplicitVolumes string `mapstructure:"implicit_volumes"`
 }
+
+const (
+	// OwnershipImplicitVolumesDeny refuses a container create that names a
+	// named volume nothing holds. It is the default.
+	OwnershipImplicitVolumesDeny = "deny"
+	// OwnershipImplicitVolumesCreate has the proxy create such a volume,
+	// stamped with the owner label, before the container create is forwarded.
+	OwnershipImplicitVolumesCreate = "create"
+)
 
 // ClientProfileOwnershipConfig is a client profile's ownership override.
 // Every field is optional and an unset field inherits the root ownership
@@ -2034,6 +2067,9 @@ type ClientProfileOwnershipConfig struct {
 	Owner                           *string `mapstructure:"owner"`
 	AllowUnownedImages              *bool   `mapstructure:"allow_unowned_images"`
 	AllowCrossOwnerNamespaceSharing *bool   `mapstructure:"allow_cross_owner_namespace_sharing"`
+	// ImplicitVolumes overrides ownership.implicit_volumes. A pointer so unset
+	// inherits the root value.
+	ImplicitVolumes *string `mapstructure:"implicit_volumes"`
 	// Scope is "" (the profile's own owner) or "all" (every owner's
 	// resources are visible and actionable; creates are still stamped with
 	// the effective owner).
@@ -2050,7 +2086,9 @@ type EffectiveOwnership struct {
 	Owner                           string
 	AllowUnownedImages              bool
 	AllowCrossOwnerNamespaceSharing bool
-	AllOwners                       bool
+	// ImplicitVolumes is "deny" or "create", never empty.
+	ImplicitVolumes string
+	AllOwners       bool
 }
 
 // EffectiveOwnership merges profile over the root ownership block. A nil
@@ -2060,6 +2098,7 @@ func (c *Config) EffectiveOwnership(profile *ClientProfileConfig) EffectiveOwner
 		Owner:                           c.Ownership.Owner,
 		AllowUnownedImages:              c.Ownership.AllowUnownedImages,
 		AllowCrossOwnerNamespaceSharing: c.Ownership.AllowCrossOwnerNamespaceSharing,
+		ImplicitVolumes:                 normalizeImplicitVolumes(c.Ownership.ImplicitVolumes),
 	}
 	if profile == nil {
 		return eff
@@ -2074,8 +2113,19 @@ func (c *Config) EffectiveOwnership(profile *ClientProfileConfig) EffectiveOwner
 	if o.AllowCrossOwnerNamespaceSharing != nil {
 		eff.AllowCrossOwnerNamespaceSharing = *o.AllowCrossOwnerNamespaceSharing
 	}
+	if o.ImplicitVolumes != nil {
+		eff.ImplicitVolumes = normalizeImplicitVolumes(*o.ImplicitVolumes)
+	}
 	eff.AllOwners = o.Scope == OwnershipScopeAll
 	return eff
+}
+
+// normalizeImplicitVolumes maps the unset value to the default.
+func normalizeImplicitVolumes(v string) string {
+	if v == "" {
+		return OwnershipImplicitVolumesDeny
+	}
+	return v
 }
 
 // OwnershipActive reports whether the root or any client profile has an

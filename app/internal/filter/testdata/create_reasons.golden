@@ -1,0 +1,433 @@
+# Deny reasons of the compat and libpod create inspectors over the parity corpus.
+# pair <TAB> policy <TAB> shape <TAB> reason. Regenerate: go test -run TestCreateReasonGolden ./internal/filter/ -update
+annotations-podman-acted	default	compat	container create denied: runtime annotation "io.podman.annotations.autoremove" is not allowed (set allow_runtime_annotations: true)
+annotations-podman-acted	default	libpod	libpod container create denied: runtime annotation "io.podman.annotations.autoremove" is not allowed (set allow_runtime_annotations: true)
+annotations-podman-acted	strict	compat	container create denied: runtime annotation "io.podman.annotations.autoremove" is not allowed (set allow_runtime_annotations: true)
+annotations-podman-acted	strict	libpod	libpod container create denied: runtime annotation "io.podman.annotations.autoremove" is not allowed (set allow_runtime_annotations: true)
+annotations-run-oci	default	compat	container create denied: runtime annotation "run.oci.keep_original_groups" is not allowed (set allow_runtime_annotations: true)
+annotations-run-oci	default	libpod	libpod container create denied: runtime annotation "run.oci.keep_original_groups" is not allowed (set allow_runtime_annotations: true)
+annotations-run-oci	strict	compat	container create denied: runtime annotation "run.oci.keep_original_groups" is not allowed (set allow_runtime_annotations: true)
+annotations-run-oci	strict	libpod	libpod container create denied: runtime annotation "run.oci.keep_original_groups" is not allowed (set allow_runtime_annotations: true)
+apparmor-unconfined	apparmor-deny-unconfined	compat	container create denied: unconfined apparmor profile is not allowed
+apparmor-unconfined	apparmor-deny-unconfined	libpod	libpod container create denied: unconfined apparmor profile is not allowed
+apparmor-unconfined	strict	compat	container create denied: unconfined apparmor profile is not allowed
+apparmor-unconfined	strict	libpod	libpod container create denied: unconfined apparmor profile is not allowed
+apparmor-unlisted-profile	apparmor-allowlist	compat	container create denied: apparmor profile "evil" is not in the allowed list
+apparmor-unlisted-profile	apparmor-allowlist	libpod	libpod container create denied: apparmor profile "evil" is not in the allowed list
+apparmor-unset	apparmor-allowlist	compat	container create denied: an apparmor profile is required (set HostConfig.SecurityOpt to include apparmor=<profile>)
+apparmor-unset	apparmor-allowlist	libpod	libpod container create denied: apparmor profile "default" is not in the allowed list
+apparmor-unset	apparmor-docker-default	libpod	libpod container create denied: apparmor profile "default" is not in the allowed list
+apparmor-unset	apparmor-runtime-default	libpod	libpod container create denied: apparmor profile "default" is not in the allowed list
+bind-allowed	default	compat	container create denied: bind mount source "/srv/data" is not allowlisted
+bind-allowed	default	libpod	libpod container create denied: bind mount source "/srv/data" is noncanonical or not allowlisted
+bind-allowed	strict	compat	container create denied: bind mount source "/srv/data" is not allowlisted
+bind-allowed	strict	libpod	libpod container create denied: bind mount source "/srv/data" is noncanonical or not allowlisted
+bind-host-etc	allow-bind-data	compat	container create denied: bind mount source "/etc" is not allowlisted
+bind-host-etc	allow-bind-data	libpod	libpod container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+bind-host-etc	default	compat	container create denied: bind mount source "/etc" is not allowlisted
+bind-host-etc	default	libpod	libpod container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+bind-host-etc	strict	compat	container create denied: bind mount source "/etc" is not allowlisted
+bind-host-etc	strict	libpod	libpod container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+bind-mounts-form	allow-bind-data	compat	container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+bind-mounts-form	allow-bind-data	libpod	libpod container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+bind-mounts-form	default	compat	container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+bind-mounts-form	default	libpod	libpod container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+bind-mounts-form	strict	compat	container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+bind-mounts-form	strict	libpod	libpod container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+bind-propagation-default	default	compat	container create denied: bind mount source "/srv/data" is not allowlisted
+bind-propagation-default	default	libpod	libpod container create denied: bind mount source "/srv/data" is noncanonical or not allowlisted
+bind-propagation-default	strict	compat	container create denied: bind mount source "/srv/data" is not allowlisted
+bind-propagation-default	strict	libpod	libpod container create denied: bind mount source "/srv/data" is noncanonical or not allowlisted
+bind-propagation-explicit	bind-propagation-rprivate	compat	container create denied: bind mount "/srv/data" propagation "rshared" is not allowed (see allowed_bind_propagation)
+bind-propagation-explicit	bind-propagation-rprivate	libpod	libpod container create denied: mount "/srv/data" propagation "rshared" is not allowed (see allowed_bind_propagation)
+bind-propagation-explicit	default	compat	container create denied: bind mount source "/srv/data" is not allowlisted
+bind-propagation-explicit	default	libpod	libpod container create denied: bind mount source "/srv/data" is noncanonical or not allowlisted
+bind-propagation-explicit	strict	compat	container create denied: bind mount source "/srv/data" is not allowlisted
+bind-propagation-explicit	strict	libpod	libpod container create denied: bind mount source "/srv/data" is noncanonical or not allowlisted
+bind-relative	allow-bind-data	compat	container create denied: bind mount source "./data" is not an absolute path
+bind-relative	allow-bind-data	libpod	libpod container create denied: bind mount source "./data" is not an absolute path
+bind-relative	default	compat	container create denied: bind mount source "./data" is not an absolute path
+bind-relative	default	libpod	libpod container create denied: bind mount source "./data" is not an absolute path
+bind-relative	strict	compat	container create denied: bind mount source "./data" is not an absolute path
+bind-relative	strict	libpod	libpod container create denied: bind mount source "./data" is not an absolute path
+bind-source-mutation	allow-bind-data	compat	container create denied: mount option "Z" mutates its source and requires allow_mount_source_mutation
+bind-source-mutation	allow-bind-data	libpod	libpod container create denied: mount option "Z" mutates its source and requires allow_mount_source_mutation
+bind-source-mutation	default	compat	container create denied: mount option "Z" mutates its source and requires allow_mount_source_mutation
+bind-source-mutation	default	libpod	libpod container create denied: mount option "Z" mutates its source and requires allow_mount_source_mutation
+bind-source-mutation	strict	compat	container create denied: mount option "Z" mutates its source and requires allow_mount_source_mutation
+bind-source-mutation	strict	libpod	libpod container create denied: mount option "Z" mutates its source and requires allow_mount_source_mutation
+bind-traversal	allow-bind-data	compat	container create denied: bind mount source "/srv/../etc" is not allowlisted
+bind-traversal	allow-bind-data	libpod	libpod container create denied: bind mount source "/srv/../etc" is noncanonical or not allowlisted
+bind-traversal	default	compat	container create denied: bind mount source "/srv/../etc" is not allowlisted
+bind-traversal	default	libpod	libpod container create denied: bind mount source "/srv/../etc" is noncanonical or not allowlisted
+bind-traversal	strict	compat	container create denied: bind mount source "/srv/../etc" is not allowlisted
+bind-traversal	strict	libpod	libpod container create denied: bind mount source "/srv/../etc" is noncanonical or not allowlisted
+cap-add-allowlisted	default	compat	container create denied: capability "NET_BIND_SERVICE" is not in the allowed list
+cap-add-allowlisted	default	libpod	libpod container create denied: capability "NET_BIND_SERVICE" is not in the allowed list
+cap-add-allowlisted	strict	compat	container create denied: capability "NET_BIND_SERVICE" is not in the allowed list
+cap-add-allowlisted	strict	libpod	libpod container create denied: capability "NET_BIND_SERVICE" is not in the allowed list
+cap-add-sys-admin	caps-net-bind	compat	container create denied: capability "SYS_ADMIN" is not in the allowed list
+cap-add-sys-admin	caps-net-bind	libpod	libpod container create denied: capability "SYS_ADMIN" is not in the allowed list
+cap-add-sys-admin	default	compat	container create denied: capability "SYS_ADMIN" is not in the allowed list
+cap-add-sys-admin	default	libpod	libpod container create denied: capability "SYS_ADMIN" is not in the allowed list
+cap-add-sys-admin	strict	compat	container create denied: capability "SYS_ADMIN" is not in the allowed list
+cap-add-sys-admin	strict	libpod	libpod container create denied: capability "SYS_ADMIN" is not in the allowed list
+cap-drop-missing	require-drop-all	compat	container create denied: HostConfig.CapDrop must include "ALL"
+cap-drop-missing	require-drop-all	libpod	libpod container create denied: cap_drop must include "ALL"
+cap-drop-missing	strict	compat	container create denied: HostConfig.CapDrop must include "ALL"
+cap-drop-missing	strict	libpod	libpod container create denied: cap_drop must include "ALL"
+cgroup-parent	default	compat	container create denied: custom cgroup parent is not allowed
+cgroup-parent	default	libpod	libpod container create denied: custom cgroup parent is not allowed
+cgroup-parent	strict	compat	container create denied: custom cgroup parent is not allowed
+cgroup-parent	strict	libpod	libpod container create denied: custom cgroup parent is not allowed
+device-allowlisted	default	compat	container create denied: device "/dev/fuse" is not allowlisted
+device-allowlisted	default	libpod	libpod container create denied: device "/dev/fuse" is not allowlisted
+device-allowlisted	strict	compat	container create denied: device "/dev/fuse" is not allowlisted
+device-allowlisted	strict	libpod	libpod container create denied: device "/dev/fuse" is not allowlisted
+device-cdi-name	allow-all-devices	compat	container create denied: device requests are not allowed
+device-cdi-name	allow-device-request	libpod	libpod container create denied: CDI device "vendor.com/gpu=0" is not allowlisted
+device-cdi-name	default	compat	container create denied: device requests are not allowed
+device-cdi-name	default	libpod	libpod container create denied: CDI device "vendor.com/gpu=0" is not allowlisted
+device-cdi-name	strict	compat	container create denied: device requests are not allowed
+device-cdi-name	strict	libpod	libpod container create denied: CDI device "vendor.com/gpu=0" is not allowlisted
+device-cgroup-rule	default	compat	container create denied: device cgroup rules are not allowed
+device-cgroup-rule	default	libpod	libpod container create denied: device cgroup rules are not allowed
+device-cgroup-rule	strict	compat	container create denied: device cgroup rules are not allowed
+device-cgroup-rule	strict	libpod	libpod container create denied: device cgroup rules are not allowed
+device-cgroup-rule-resource-limits	default	compat	container create denied: device cgroup rules are not allowed
+device-cgroup-rule-resource-limits	default	libpod	libpod resource_limits.devices: container create denied: device cgroup rules are not allowed
+device-cgroup-rule-resource-limits	strict	compat	container create denied: device cgroup rules are not allowed
+device-cgroup-rule-resource-limits	strict	libpod	libpod resource_limits.devices: container create denied: device cgroup rules are not allowed
+device-cgroup-rule-wildcard	allow-cgroup-rule-13	compat	container create denied: device cgroup rule "a *:* rwm" is not in the allowed list
+device-cgroup-rule-wildcard	allow-cgroup-rule-13	libpod	libpod container create denied: device cgroup rule "a *:* rwm" is not in the allowed list
+device-cgroup-rule-wildcard	default	compat	container create denied: device cgroup rules are not allowed
+device-cgroup-rule-wildcard	default	libpod	libpod container create denied: device cgroup rules are not allowed
+device-cgroup-rule-wildcard	strict	compat	container create denied: device cgroup rules are not allowed
+device-cgroup-rule-wildcard	strict	libpod	libpod container create denied: device cgroup rules are not allowed
+device-gpu-request	compat-gpu-allowlist	libpod	libpod container create denied: device requests are not allowed
+device-gpu-request	default	compat	container create denied: device requests are not allowed
+device-gpu-request	default	libpod	libpod container create denied: device requests are not allowed
+device-gpu-request	libpod-gpu-allowlist	compat	container create denied: device requests are not allowed
+device-gpu-request	strict	compat	container create denied: device requests are not allowed
+device-gpu-request	strict	libpod	libpod container create denied: device requests are not allowed
+device-host	allow-dev-fuse	compat	container create denied: device "/dev/sda" is not allowlisted
+device-host	allow-dev-fuse	libpod	libpod container create denied: device "/dev/sda" is not allowlisted
+device-host	default	compat	container create denied: device "/dev/sda" is not allowlisted
+device-host	default	libpod	libpod container create denied: device "/dev/sda" is not allowlisted
+device-host	strict	compat	container create denied: device "/dev/sda" is not allowlisted
+device-host	strict	libpod	libpod container create denied: device "/dev/sda" is not allowlisted
+device-relative	allow-dev-fuse	compat	container create denied: device "dev/fuse" is not allowlisted
+device-relative	allow-dev-fuse	libpod	libpod container create denied: device "dev/fuse" is not allowlisted
+device-relative	default	compat	container create denied: device "dev/fuse" is not allowlisted
+device-relative	default	libpod	libpod container create denied: device "dev/fuse" is not allowlisted
+device-relative	strict	compat	container create denied: device "dev/fuse" is not allowlisted
+device-relative	strict	libpod	libpod container create denied: device "dev/fuse" is not allowlisted
+endpoint-alias	endpoint-no-alias	compat	container create denied: endpoint aliases are not allowed
+endpoint-alias	endpoint-no-alias	libpod	libpod container create denied: endpoint aliases are not allowed
+endpoint-driver-options	default	compat	container create denied: endpoint driver options are not allowed
+endpoint-driver-options	default	libpod	libpod container create denied: endpoint driver options are not allowed
+endpoint-driver-options	strict	compat	container create denied: endpoint driver options are not allowed
+endpoint-driver-options	strict	libpod	libpod container create denied: endpoint driver options are not allowed
+endpoint-static-ip	default	compat	container create denied: endpoint static IP configuration is not allowed
+endpoint-static-ip	default	libpod	libpod container create denied: endpoint static IP configuration is not allowed
+endpoint-static-ip	strict	compat	container create denied: endpoint static IP configuration is not allowed
+endpoint-static-ip	strict	libpod	libpod container create denied: endpoint static IP configuration is not allowed
+endpoint-static-mac	default	compat	container create denied: endpoint MAC address is not allowed
+endpoint-static-mac	default	libpod	libpod container create denied: endpoint MAC address is not allowed
+endpoint-static-mac	strict	compat	container create denied: endpoint MAC address is not allowed
+endpoint-static-mac	strict	libpod	libpod container create denied: endpoint MAC address is not allowed
+extra-hosts	default	compat	container create denied: ExtraHosts is not allowed
+extra-hosts	default	libpod	libpod container create denied: ExtraHosts is not allowed
+extra-hosts	strict	compat	container create denied: ExtraHosts is not allowed
+extra-hosts	strict	libpod	libpod container create denied: ExtraHosts is not allowed
+extra-hosts-other	allow-extra-hosts	compat	container create denied: ExtraHosts entry "db:10.9.9.9" is not allowlisted
+extra-hosts-other	allow-extra-hosts	libpod	libpod container create denied: hostadd entry "db:10.9.9.9" is not allowlisted
+extra-hosts-other	default	compat	container create denied: ExtraHosts is not allowed
+extra-hosts-other	default	libpod	libpod container create denied: ExtraHosts is not allowed
+extra-hosts-other	strict	compat	container create denied: ExtraHosts is not allowed
+extra-hosts-other	strict	libpod	libpod container create denied: ExtraHosts is not allowed
+groups	default	compat	container create denied: supplemental group IDs are not allowed
+groups	default	libpod	libpod container create denied: supplemental group IDs are not allowed
+groups	strict	compat	container create denied: supplemental group IDs are not allowed
+groups	strict	libpod	libpod container create denied: supplemental group IDs are not allowed
+groups-other	allow-groups	compat	container create denied: GroupAdd entry "0" is not an allowlisted numeric gid
+groups-other	allow-groups	libpod	libpod container create denied: groups entry "0" is not an allowlisted numeric gid
+groups-other	default	compat	container create denied: supplemental group IDs are not allowed
+groups-other	default	libpod	libpod container create denied: supplemental group IDs are not allowed
+groups-other	strict	compat	container create denied: supplemental group IDs are not allowed
+groups-other	strict	libpod	libpod container create denied: supplemental group IDs are not allowed
+image-not-listed	image-allowlist	compat	container create denied: image "evil:latest" is not allowlisted
+image-not-listed	image-allowlist	libpod	libpod container create denied: image "evil:latest" is not allowlisted
+labels-empty-value	required-labels	compat	container create denied: required label "owner" is missing or empty
+labels-empty-value	required-labels	libpod	libpod container create denied: required label "owner" is missing or empty
+labels-empty-value	strict	compat	container create denied: required label "owner" is missing or empty
+labels-empty-value	strict	libpod	libpod container create denied: required label "owner" is missing or empty
+labels-missing	required-labels	compat	container create denied: required label "owner" is missing or empty
+labels-missing	required-labels	libpod	libpod container create denied: required label "owner" is missing or empty
+labels-missing	strict	compat	container create denied: required label "owner" is missing or empty
+labels-missing	strict	libpod	libpod container create denied: required label "owner" is missing or empty
+launch-cmd	cmd-allowlist	compat	container create denied: command must be explicitly allowlisted
+launch-cmd	cmd-allowlist	libpod	libpod container create denied: command must be explicitly allowlisted
+launch-entrypoint	entrypoint-allowlist	compat	container create denied: entrypoint must be explicitly allowlisted
+launch-entrypoint	entrypoint-allowlist	libpod	libpod container create denied: entrypoint must be explicitly allowlisted
+launch-env	env-allowlist	compat	container create denied: environment variable "SECRET" is not allowlisted
+launch-env	env-allowlist	libpod	libpod container create denied: environment variable "SECRET" is not allowlisted
+launch-healthcheck	cmd-allowlist	compat	container create denied: command must be explicitly allowlisted
+launch-healthcheck	cmd-allowlist	libpod	libpod container create denied: command must be explicitly allowlisted
+limit-cpu-missing	require-cpu	compat	container create denied: a CPU limit is required (set HostConfig.NanoCpus, CpuQuota, CpuPeriod, or CpuShares)
+limit-cpu-missing	require-cpu	libpod	libpod container create denied: a CPU limit is required (set resource_limits.cpu.quota, period, or shares)
+limit-cpu-missing	require-cpu-hard	compat	container create denied: a hard CPU cap is required (set HostConfig.NanoCpus or CpuQuota; CpuShares is a relative priority weight, not a cap, and does not satisfy this check)
+limit-cpu-missing	require-cpu-hard	libpod	libpod container create denied: a hard CPU cap is required (set resource_limits.cpu.quota; shares is a relative priority weight, not a cap, and does not satisfy this check)
+limit-cpu-missing	strict	compat	container create denied: a CPU limit is required (set HostConfig.NanoCpus, CpuQuota, CpuPeriod, or CpuShares)
+limit-cpu-missing	strict	libpod	libpod container create denied: a CPU limit is required (set resource_limits.cpu.quota, period, or shares)
+limit-cpu-nano-missing	require-cpu	compat	container create denied: a CPU limit is required (set HostConfig.NanoCpus, CpuQuota, CpuPeriod, or CpuShares)
+limit-cpu-nano-missing	require-cpu	libpod	libpod container create denied: a CPU limit is required (set resource_limits.cpu.quota, period, or shares)
+limit-cpu-nano-missing	require-cpu-hard	compat	container create denied: a hard CPU cap is required (set HostConfig.NanoCpus or CpuQuota; CpuShares is a relative priority weight, not a cap, and does not satisfy this check)
+limit-cpu-nano-missing	require-cpu-hard	libpod	libpod container create denied: a hard CPU cap is required (set resource_limits.cpu.quota; shares is a relative priority weight, not a cap, and does not satisfy this check)
+limit-cpu-nano-missing	strict	compat	container create denied: a CPU limit is required (set HostConfig.NanoCpus, CpuQuota, CpuPeriod, or CpuShares)
+limit-cpu-nano-missing	strict	libpod	libpod container create denied: a CPU limit is required (set resource_limits.cpu.quota, period, or shares)
+limit-cpu-shares-only	require-cpu-hard	compat	container create denied: a hard CPU cap is required (set HostConfig.NanoCpus or CpuQuota; CpuShares is a relative priority weight, not a cap, and does not satisfy this check)
+limit-cpu-shares-only	require-cpu-hard	libpod	libpod container create denied: a hard CPU cap is required (set resource_limits.cpu.quota; shares is a relative priority weight, not a cap, and does not satisfy this check)
+limit-cpu-shares-only	strict	compat	container create denied: a hard CPU cap is required (set HostConfig.NanoCpus or CpuQuota; CpuShares is a relative priority weight, not a cap, and does not satisfy this check)
+limit-cpu-shares-only	strict	libpod	libpod container create denied: a hard CPU cap is required (set resource_limits.cpu.quota; shares is a relative priority weight, not a cap, and does not satisfy this check)
+limit-memory-missing	require-memory	compat	container create denied: a memory limit is required (set HostConfig.Memory)
+limit-memory-missing	require-memory	libpod	libpod container create denied: a memory limit is required (set resource_limits.memory.limit)
+limit-memory-missing	strict	compat	container create denied: a memory limit is required (set HostConfig.Memory)
+limit-memory-missing	strict	libpod	libpod container create denied: a memory limit is required (set resource_limits.memory.limit)
+limit-pids-missing	require-pids	compat	container create denied: a PIDs limit is required (set HostConfig.PidsLimit to a positive value)
+limit-pids-missing	require-pids	libpod	libpod container create denied: a PIDs limit is required (set resource_limits.pids.limit to a positive value)
+limit-pids-missing	strict	compat	container create denied: a PIDs limit is required (set HostConfig.PidsLimit to a positive value)
+limit-pids-missing	strict	libpod	libpod container create denied: a PIDs limit is required (set resource_limits.pids.limit to a positive value)
+limit-swap-unlimited	require-swap	compat	container create denied: unlimited swap is not allowed when a memory limit is required (set HostConfig.MemorySwap to 0 or a positive value, not -1)
+limit-swap-unlimited	require-swap	libpod	libpod container create denied: unlimited swap is not allowed when a memory limit is required (set resource_limits.memory.swap to 0 or a positive value, not -1)
+limit-swap-unlimited	strict	compat	container create denied: unlimited swap is not allowed when a memory limit is required (set HostConfig.MemorySwap to 0 or a positive value, not -1)
+limit-swap-unlimited	strict	libpod	libpod container create denied: unlimited swap is not allowed when a memory limit is required (set resource_limits.memory.swap to 0 or a positive value, not -1)
+log-driver-syslog	log-drivers-json	compat	container create denied: log driver "syslog" is not allowed (see allowed_log_drivers)
+log-driver-syslog	log-drivers-json	libpod	libpod container create denied: log driver "syslog" is not allowed (see allowed_log_drivers)
+log-driver-syslog	strict	compat	container create denied: log driver "syslog" is not allowed (see allowed_log_drivers)
+log-driver-syslog	strict	libpod	libpod container create denied: log driver "syslog" is not allowed (see allowed_log_drivers)
+log-endpoint-option	log-drivers-syslog	compat	container create denied: log option "syslog-address" sets a log destination and is not allowed (see allowed_log_endpoint_options)
+log-endpoint-option	log-drivers-syslog	libpod	libpod container create denied: log option "syslog-address" sets a log destination and is not allowed (see allowed_log_endpoint_options)
+log-endpoint-option	strict	compat	container create denied: log driver "syslog" is not allowed (see allowed_log_drivers)
+log-endpoint-option	strict	libpod	libpod container create denied: log driver "syslog" is not allowed (see allowed_log_drivers)
+log-path	default	compat	container create denied: setting a log path in HostConfig.LogConfig.Config is not allowed (set allow_log_path: true)
+log-path	default	libpod	libpod container create denied: setting log_configuration.path is not allowed (set allow_log_path: true)
+log-path	strict	compat	container create denied: setting a log path in HostConfig.LogConfig.Config is not allowed (set allow_log_path: true)
+log-path	strict	libpod	libpod container create denied: setting log_configuration.path is not allowed (set allow_log_path: true)
+networks-host	default	compat	container create denied: host network mode is not allowed
+networks-host	default	libpod	libpod container create denied: host network namespace is not allowed
+networks-host	networks-proxy	compat	container create denied: host network mode is not allowed
+networks-host	networks-proxy	libpod	libpod container create denied: host network namespace is not allowed
+networks-host	strict	compat	container create denied: host network mode is not allowed
+networks-host	strict	libpod	libpod container create denied: host network namespace is not allowed
+networks-internal-listed	require-internal	libpod	libpod container create denied: require_internal_networks does not cover this route, so it is refused while the option is set
+networks-none-internal	require-internal	libpod	libpod container create denied: require_internal_networks does not cover this route, so it is refused while the option is set
+networks-not-internal	require-internal	compat	container create denied: network "backend" is not internal, and require_internal_networks is set
+networks-not-internal	require-internal	libpod	libpod container create denied: require_internal_networks does not cover this route, so it is refused while the option is set
+networks-unlisted	networks-proxy	compat	container create denied: network "backend" is not in allowed_networks
+networks-unlisted	networks-proxy	libpod	libpod container create denied: network "backend" is not in allowed_networks
+nnp-missing	require-nnp	compat	container create denied: no-new-privileges is required (set HostConfig.SecurityOpt to include "no-new-privileges:true")
+nnp-missing	require-nnp	libpod	libpod container create denied: no-new-privileges is required (set no_new_privileges to true)
+nnp-missing	strict	compat	container create denied: no-new-privileges is required (set HostConfig.SecurityOpt to include "no-new-privileges:true")
+nnp-missing	strict	libpod	libpod container create denied: no-new-privileges is required (set no_new_privileges to true)
+ns-host-case	default	compat	container create denied: host PID mode is not allowed
+ns-host-case	default	libpod	libpod container create denied: host PID namespace is not allowed
+ns-host-case	strict	compat	container create denied: host PID mode is not allowed
+ns-host-case	strict	libpod	libpod container create denied: host PID namespace is not allowed
+ns-host-cgroup	cgroup-v1-optin	libpod	libpod container create denied: host cgroup namespace is not allowed
+ns-host-cgroup	default	compat	container create denied: host cgroup namespace mode is not allowed
+ns-host-cgroup	default	libpod	libpod container create denied: host cgroup namespace is not allowed
+ns-host-cgroup	strict	compat	container create denied: host cgroup namespace mode is not allowed
+ns-host-cgroup	strict	libpod	libpod container create denied: host cgroup namespace is not allowed
+ns-host-ipc	default	compat	container create denied: host IPC mode is not allowed
+ns-host-ipc	default	libpod	libpod container create denied: host IPC namespace is not allowed
+ns-host-ipc	strict	compat	container create denied: host IPC mode is not allowed
+ns-host-ipc	strict	libpod	libpod container create denied: host IPC namespace is not allowed
+ns-host-net	default	compat	container create denied: host network mode is not allowed
+ns-host-net	default	libpod	libpod container create denied: host network namespace is not allowed
+ns-host-net	strict	compat	container create denied: host network mode is not allowed
+ns-host-net	strict	libpod	libpod container create denied: host network namespace is not allowed
+ns-host-pid	default	compat	container create denied: host PID mode is not allowed
+ns-host-pid	default	libpod	libpod container create denied: host PID namespace is not allowed
+ns-host-pid	strict	compat	container create denied: host PID mode is not allowed
+ns-host-pid	strict	libpod	libpod container create denied: host PID namespace is not allowed
+ns-host-user	default	compat	container create denied: host user namespace mode is not allowed
+ns-host-user	default	libpod	libpod container create denied: host user namespace is not allowed
+ns-host-user	strict	compat	container create denied: host user namespace mode is not allowed
+ns-host-user	strict	libpod	libpod container create denied: host user namespace is not allowed
+ns-host-uts	allow-host-uts	compat	container create denied: host UTS mode is not allowed
+ns-host-uts	default	compat	container create denied: host UTS mode is not allowed
+ns-host-uts	default	libpod	libpod container create denied: host UTS namespace is not allowed
+ns-host-uts	strict	compat	container create denied: host UTS mode is not allowed
+ns-host-uts	strict	libpod	libpod container create denied: host UTS namespace is not allowed
+ns-path-net	default	compat	container create denied: network namespace joined by path is not allowed
+ns-path-net	default	libpod	libpod container create denied: network namespace joined by path is not allowed
+ns-path-net	deny-ns-path-mode	compat	container create denied: ns: namespace path mode is not allowed
+ns-path-net	strict	compat	container create denied: network namespace joined by path is not allowed
+ns-path-net	strict	libpod	libpod container create denied: network namespace joined by path is not allowed
+ns-path-pid	default	compat	container create denied: PID namespace joined by path is not allowed
+ns-path-pid	default	libpod	libpod container create denied: PID namespace joined by path is not allowed
+ns-path-pid	strict	compat	container create denied: PID namespace joined by path is not allowed
+ns-path-pid	strict	libpod	libpod container create denied: PID namespace joined by path is not allowed
+ns-path-uts	allow-host-uts	compat	container create denied: UTS namespace joined by path is not allowed
+ns-path-uts	default	compat	container create denied: UTS namespace joined by path is not allowed
+ns-path-uts	default	libpod	libpod container create denied: UTS namespace joined by path is not allowed
+ns-path-uts	strict	compat	container create denied: UTS namespace joined by path is not allowed
+ns-path-uts	strict	libpod	libpod container create denied: UTS namespace joined by path is not allowed
+ns-share-cgroup	restrict-ns-sharing	compat	container create denied: cgroup namespace sharing with another container is not allowed
+ns-share-cgroup	restrict-ns-sharing	libpod	libpod container create denied: cgroup namespace sharing with another container is not allowed
+ns-share-cgroup	strict	compat	container create denied: cgroup namespace sharing with another container is not allowed
+ns-share-cgroup	strict	libpod	libpod container create denied: cgroup namespace sharing with another container is not allowed
+ns-share-ipc	restrict-ns-sharing	compat	container create denied: IPC namespace sharing with another container is not allowed
+ns-share-ipc	restrict-ns-sharing	libpod	libpod container create denied: IPC namespace sharing with another container is not allowed
+ns-share-ipc	strict	compat	container create denied: IPC namespace sharing with another container is not allowed
+ns-share-ipc	strict	libpod	libpod container create denied: IPC namespace sharing with another container is not allowed
+ns-share-net	restrict-ns-sharing	compat	container create denied: network namespace sharing with another container is not allowed
+ns-share-net	restrict-ns-sharing	libpod	libpod container create denied: network namespace sharing with another container is not allowed
+ns-share-net	strict	compat	container create denied: network namespace sharing with another container is not allowed
+ns-share-net	strict	libpod	libpod container create denied: network namespace sharing with another container is not allowed
+ns-share-other-target	restrict-ns-allow-x	compat	container create denied: namespace-sharing target "y" is not in the allowed list
+ns-share-other-target	restrict-ns-allow-x	libpod	libpod container create denied: namespace-sharing target "y" is not in the allowed list
+ns-share-other-target	strict	compat	container create denied: network namespace sharing with another container is not allowed
+ns-share-other-target	strict	libpod	libpod container create denied: network namespace sharing with another container is not allowed
+ns-share-path-restricted	default	compat	container create denied: IPC namespace joined by path is not allowed
+ns-share-path-restricted	default	libpod	libpod container create denied: IPC namespace joined by path is not allowed
+ns-share-path-restricted	restrict-ns-host-ipc	compat	container create denied: IPC namespace joined by path is not allowed while namespace sharing is restricted
+ns-share-path-restricted	restrict-ns-host-ipc	libpod	libpod container create denied: IPC namespace joined by path is not allowed while namespace sharing is restricted
+ns-share-path-restricted	restrict-ns-sharing	compat	container create denied: IPC namespace joined by path is not allowed
+ns-share-path-restricted	restrict-ns-sharing	libpod	libpod container create denied: IPC namespace joined by path is not allowed
+ns-share-path-restricted	strict	compat	container create denied: IPC namespace joined by path is not allowed
+ns-share-path-restricted	strict	libpod	libpod container create denied: IPC namespace joined by path is not allowed
+ns-share-pid	restrict-ns-sharing	compat	container create denied: PID namespace sharing with another container is not allowed
+ns-share-pid	restrict-ns-sharing	libpod	libpod container create denied: PID namespace sharing with another container is not allowed
+ns-share-pid	strict	compat	container create denied: PID namespace sharing with another container is not allowed
+ns-share-pid	strict	libpod	libpod container create denied: PID namespace sharing with another container is not allowed
+ns-share-user	restrict-ns-sharing	compat	container create denied: user namespace sharing with another container is not allowed
+ns-share-user	restrict-ns-sharing	libpod	libpod container create denied: user namespace sharing with another container is not allowed
+ns-share-user	strict	compat	container create denied: user namespace sharing with another container is not allowed
+ns-share-user	strict	libpod	libpod container create denied: user namespace sharing with another container is not allowed
+ns-share-uts	restrict-ns-sharing	compat	container create denied: UTS namespace sharing with another container is not allowed
+ns-share-uts	restrict-ns-sharing	libpod	libpod container create denied: UTS namespace sharing with another container is not allowed
+ns-share-uts	strict	compat	container create denied: UTS namespace sharing with another container is not allowed
+ns-share-uts	strict	libpod	libpod container create denied: UTS namespace sharing with another container is not allowed
+ns-unknown-mode-ipc	default	libpod	libpod container create denied: IPC namespace mode "bogus" is not recognized
+ns-unknown-mode-ipc	strict	libpod	libpod container create denied: IPC namespace mode "bogus" is not recognized
+ns-unknown-mode-pid	default	libpod	libpod container create denied: PID namespace mode "bogus" is not recognized
+ns-unknown-mode-pid	strict	libpod	libpod container create denied: PID namespace mode "bogus" is not recognized
+oom-score-negative	deny-neg-oom	compat	container create denied: negative OOM score adjustment is not allowed (OomScoreAdj -500)
+oom-score-negative	deny-neg-oom	libpod	libpod container create denied: negative OOM score adjustment is not allowed (OomScoreAdj -500)
+oom-score-negative	strict	compat	container create denied: negative OOM score adjustment is not allowed (OomScoreAdj -500)
+oom-score-negative	strict	libpod	libpod container create denied: negative OOM score adjustment is not allowed (OomScoreAdj -500)
+order-device-then-log-driver	default	compat	container create denied: device "/dev/sda" is not allowlisted
+order-device-then-log-driver	default	libpod	libpod container create denied: device "/dev/sda" is not allowlisted
+order-device-then-log-driver	strict	compat	container create denied: device "/dev/sda" is not allowlisted
+order-device-then-log-driver	strict	libpod	libpod container create denied: log driver "syslog" is not allowed (see allowed_log_drivers)
+order-runtime-then-device	default	compat	container create denied: runtime "kata" is not allowlisted
+order-runtime-then-device	default	libpod	libpod container create denied: device "/dev/sda" is not allowlisted
+order-runtime-then-device	strict	compat	container create denied: runtime "kata" is not allowlisted
+order-runtime-then-device	strict	libpod	libpod container create denied: device "/dev/sda" is not allowlisted
+order-sysctl-then-bind	default	compat	container create denied: setting sysctls is not allowed
+order-sysctl-then-bind	default	libpod	libpod container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+order-sysctl-then-bind	strict	compat	container create denied: setting sysctls is not allowed
+order-sysctl-then-bind	strict	libpod	libpod container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+ports-loopback	deny-ports	compat	container create denied: published ports are not allowed
+ports-loopback	deny-ports	libpod	libpod container create denied: published ports are not allowed
+ports-loopback	strict	compat	container create denied: published ports are not allowed
+ports-loopback	strict	libpod	libpod container create denied: published ports are not allowed
+ports-publish-all	deny-ports	compat	container create denied: published ports are not allowed
+ports-publish-all	deny-ports	libpod	libpod container create denied: published ports are not allowed
+ports-publish-all	ports-loopback	compat	container create denied: port binding host IP "0.0.0.0" is not in allowed_port_host_ips
+ports-publish-all	ports-loopback	libpod	libpod container create denied: port binding host IP "0.0.0.0" is not in allowed_port_host_ips
+ports-publish-all	strict	compat	container create denied: published ports are not allowed
+ports-publish-all	strict	libpod	libpod container create denied: published ports are not allowed
+ports-published	deny-ports	compat	container create denied: published ports are not allowed
+ports-published	deny-ports	libpod	libpod container create denied: published ports are not allowed
+ports-published	ports-loopback	compat	container create denied: port binding host IP "0.0.0.0" is not in allowed_port_host_ips
+ports-published	ports-loopback	libpod	libpod container create denied: port binding host IP "0.0.0.0" is not in allowed_port_host_ips
+ports-published	strict	compat	container create denied: published ports are not allowed
+ports-published	strict	libpod	libpod container create denied: published ports are not allowed
+privileged	default	compat	container create denied: privileged containers are not allowed
+privileged	default	libpod	libpod container create denied: privileged containers are not allowed
+privileged	strict	compat	container create denied: privileged containers are not allowed
+privileged	strict	libpod	libpod container create denied: privileged containers are not allowed
+rootfs-writable	require-readonly	compat	container create denied: read-only root filesystem is required (set HostConfig.ReadonlyRootfs to true)
+rootfs-writable	require-readonly	libpod	libpod container create denied: read-only root filesystem is required (set read_only_filesystem to true)
+rootfs-writable	strict	compat	container create denied: read-only root filesystem is required (set HostConfig.ReadonlyRootfs to true)
+rootfs-writable	strict	libpod	libpod container create denied: read-only root filesystem is required (set read_only_filesystem to true)
+runtime	default	compat	container create denied: runtime "runsc" is not allowlisted
+runtime	default	libpod	libpod container create denied: runtime "runsc" is not allowlisted
+runtime	strict	compat	container create denied: runtime "runsc" is not allowlisted
+runtime	strict	libpod	libpod container create denied: runtime "runsc" is not allowlisted
+runtime-other	allow-runtime	compat	container create denied: runtime "kata" is not allowlisted
+runtime-other	allow-runtime	libpod	libpod container create denied: runtime "kata" is not allowlisted
+runtime-other	default	compat	container create denied: runtime "kata" is not allowlisted
+runtime-other	default	libpod	libpod container create denied: runtime "kata" is not allowlisted
+runtime-other	strict	compat	container create denied: runtime "kata" is not allowlisted
+runtime-other	strict	libpod	libpod container create denied: runtime "kata" is not allowlisted
+seccomp-default-sentinel	seccomp-allowlist	compat	container create denied: a seccomp profile is required (set HostConfig.SecurityOpt to include seccomp=<profile>)
+seccomp-default-sentinel	seccomp-allowlist	libpod	libpod container create denied: seccomp profile "default" is not in the allowed list
+seccomp-inline-allow-all	seccomp-allowlist	compat	container create denied: seccomp profile "{\"defaultAction\":\"SCMP_ACT_ALLOW\"}" is not in the allowed list
+seccomp-inline-allow-all	seccomp-allowlist	libpod	libpod container create denied: an inline seccomp profile (seccomp_profile) is not in the allowed list
+seccomp-inline-allow-all	seccomp-deny-unconfined	compat	container create denied: an inline seccomp profile is not allowed while deny_unconfined_seccomp is set
+seccomp-inline-allow-all	seccomp-deny-unconfined	libpod	libpod container create denied: an inline seccomp profile (seccomp_profile) is not allowed while deny_unconfined_seccomp is set
+seccomp-inline-allow-all	strict	compat	container create denied: an inline seccomp profile is not allowed while deny_unconfined_seccomp is set
+seccomp-inline-allow-all	strict	libpod	libpod container create denied: an inline seccomp profile (seccomp_profile) is not allowed while deny_unconfined_seccomp is set
+seccomp-unconfined	seccomp-deny-unconfined	compat	container create denied: unconfined seccomp profile is not allowed
+seccomp-unconfined	seccomp-deny-unconfined	libpod	libpod container create denied: unconfined seccomp profile is not allowed
+seccomp-unconfined	strict	compat	container create denied: unconfined seccomp profile is not allowed
+seccomp-unconfined	strict	libpod	libpod container create denied: unconfined seccomp profile is not allowed
+seccomp-unlisted-profile	seccomp-allowlist	compat	container create denied: seccomp profile "/tmp/evil.json" is not in the allowed list
+seccomp-unlisted-profile	seccomp-allowlist	libpod	libpod container create denied: seccomp profile "/tmp/evil.json" is not in the allowed list
+selinux-disable	selinux-deny-disable	compat	container create denied: label=disable (SELinux disable) is not allowed
+selinux-disable	selinux-deny-disable	libpod	libpod container create denied: selinux disable is not allowed
+selinux-disable	strict	compat	container create denied: label=disable (SELinux disable) is not allowed
+selinux-disable	strict	libpod	libpod container create denied: selinux disable is not allowed
+selinux-label-nested	selinux-deny-override	compat	container create denied: selinux label override "nested" is not allowed (set deny_selinux_label_override: false to permit)
+selinux-label-nested	selinux-deny-override	libpod	libpod container create denied: selinux label override "nested" is not allowed (set deny_selinux_label_override: false to permit)
+selinux-label-nested	strict	compat	container create denied: selinux label override "nested" is not allowed (set deny_selinux_label_override: false to permit)
+selinux-label-nested	strict	libpod	libpod container create denied: selinux label override "nested" is not allowed (set deny_selinux_label_override: false to permit)
+selinux-label-override	selinux-deny-override	compat	container create denied: selinux label override "type:spc_t" is not allowed (set deny_selinux_label_override: false to permit)
+selinux-label-override	selinux-deny-override	libpod	libpod container create denied: selinux label override "type:spc_t" is not allowed (set deny_selinux_label_override: false to permit)
+selinux-label-override	strict	compat	container create denied: selinux label override "type:spc_t" is not allowed (set deny_selinux_label_override: false to permit)
+selinux-label-override	strict	libpod	libpod container create denied: selinux label override "type:spc_t" is not allowed (set deny_selinux_label_override: false to permit)
+storage-opts	default	libpod	libpod container create denied: storage_opts is not allowed (set allow_storage_opts: true)
+storage-opts	storage-opts-deny	compat	container create denied: StorageOpt is not allowed (set allow_storage_opts: true)
+storage-opts	storage-opts-deny	libpod	libpod container create denied: storage_opts is not allowed (set allow_storage_opts: true)
+storage-opts	strict	compat	container create denied: StorageOpt is not allowed (set allow_storage_opts: true)
+storage-opts	strict	libpod	libpod container create denied: storage_opts is not allowed (set allow_storage_opts: true)
+sysctls	default	compat	container create denied: setting sysctls is not allowed
+sysctls	default	libpod	libpod container create denied: setting sysctls is not allowed
+sysctls	strict	compat	container create denied: setting sysctls is not allowed
+sysctls	strict	libpod	libpod container create denied: setting sysctls is not allowed
+system-paths-masked-override	deny-unconfined-paths	compat	container create denied: overriding MaskedPaths/ReadonlyPaths (systempaths=unconfined equivalent) is not allowed
+system-paths-masked-override	deny-unconfined-paths	libpod	libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed
+system-paths-masked-override	strict	compat	container create denied: overriding MaskedPaths/ReadonlyPaths (systempaths=unconfined equivalent) is not allowed
+system-paths-masked-override	strict	libpod	libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed
+system-paths-unconfined	deny-unconfined-paths	compat	container create denied: systempaths=unconfined is not allowed
+system-paths-unconfined	deny-unconfined-paths	libpod	libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed
+system-paths-unconfined	strict	compat	container create denied: systempaths=unconfined is not allowed
+system-paths-unconfined	strict	libpod	libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed
+tmpfs-bare	default	compat	container create denied: a tmpfs on a Podman upstream must set noexec: use --tmpfs /scratch:noexec or set request_body.container_create.allow_tmpfs_privileged_options
+tmpfs-bare	default	libpod	libpod container create denied: a tmpfs on a Podman upstream must set noexec: use --tmpfs /scratch:noexec or set request_body.libpod_container_create.allow_tmpfs_privileged_options
+tmpfs-bare	strict	compat	container create denied: a tmpfs on a Podman upstream must set noexec: use --tmpfs /scratch:noexec or set request_body.container_create.allow_tmpfs_privileged_options
+tmpfs-bare	strict	libpod	libpod container create denied: a tmpfs on a Podman upstream must set noexec: use --tmpfs /scratch:noexec or set request_body.libpod_container_create.allow_tmpfs_privileged_options
+tmpfs-exec	default	compat	container create denied: legacy tmpfs mount enables exec, dev, or suid
+tmpfs-exec	default	libpod	libpod container create denied: tmpfs mount enables exec, dev, or suid (set request_body.libpod_container_create.allow_tmpfs_privileged_options: true)
+tmpfs-exec	strict	compat	container create denied: legacy tmpfs mount enables exec, dev, or suid
+tmpfs-exec	strict	libpod	libpod container create denied: tmpfs mount enables exec, dev, or suid (set request_body.libpod_container_create.allow_tmpfs_privileged_options: true)
+user-empty	require-nonroot	compat	container create denied: non-root user is required (set Config.User to a non-zero UID or non-root username)
+user-empty	require-nonroot	libpod	libpod container create denied: non-root user is required (set User to a non-zero UID or non-root username)
+user-empty	strict	compat	container create denied: non-root user is required (set Config.User to a non-zero UID or non-root username)
+user-empty	strict	libpod	libpod container create denied: non-root user is required (set User to a non-zero UID or non-root username)
+user-named	require-numeric	compat	container create denied: Config.User must be a numeric uid[:gid] when require_numeric_user is set
+user-named	require-numeric	libpod	libpod container create denied: User must be a numeric uid[:gid] when require_numeric_user is set
+user-named	strict	compat	container create denied: Config.User must be a numeric uid[:gid] when require_numeric_user is set
+user-named	strict	libpod	libpod container create denied: User must be a numeric uid[:gid] when require_numeric_user is set
+user-root	require-nonroot	compat	container create denied: non-root user is required (set Config.User to a non-zero UID or non-root username)
+user-root	require-nonroot	libpod	libpod container create denied: non-root user is required (set User to a non-zero UID or non-root username)
+user-root	strict	compat	container create denied: non-root user is required (set Config.User to a non-zero UID or non-root username)
+user-root	strict	libpod	libpod container create denied: non-root user is required (set User to a non-zero UID or non-root username)
+volumes-from	default	compat	container create denied: VolumesFrom is not allowed
+volumes-from	default	libpod	libpod container create denied: VolumesFrom is not allowed
+volumes-from	strict	compat	container create denied: VolumesFrom is not allowed
+volumes-from	strict	libpod	libpod container create denied: VolumesFrom is not allowed

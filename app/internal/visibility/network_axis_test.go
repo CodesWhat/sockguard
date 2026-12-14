@@ -408,15 +408,11 @@ func TestDecodeContainerInspectNetworks(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			meta, err := decodeResourceMeta(strings.NewReader(tt.body), dockerresource.KindContainer)
-			if err != nil {
-				t.Fatalf("decodeResourceMeta() error = %v", err)
-			}
 			details, err := decodeResourceDetails(strings.NewReader(tt.body), dockerresource.KindContainer)
 			if err != nil {
 				t.Fatalf("decodeResourceDetails() error = %v", err)
 			}
-			for label, got := range map[string][]string{"meta": meta.networks, "details": details.meta.networks} {
+			for label, got := range map[string][]string{"details": details.meta.networks} {
 				sorted := append([]string(nil), got...)
 				for i := range sorted {
 					for j := i + 1; j < len(sorted); j++ {

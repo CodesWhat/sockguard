@@ -34,6 +34,14 @@ rules:
     action: deny
     reason: "read-only mode — attach sends input to the container"
 
+  # Podman's GET /libpod/containers/{name}/healthcheck is a read by method
+  # only: it runs the container's configured healthcheck command inside the
+  # container. Podman accepts a slash-bearing name here, so match across
+  # segments.
+  - match: { method: GET, path: "/libpod/containers/**/healthcheck" }
+    action: deny
+    reason: "read-only mode — healthcheck runs a command inside the container"
+
   # Allow all read operations
   - match: { method: GET, path: "/**" }
     action: allow

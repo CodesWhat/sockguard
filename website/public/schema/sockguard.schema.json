@@ -617,6 +617,10 @@
         "allow_unowned_images": {
           "type": ["boolean", "null"]
         },
+        "implicit_volumes": {
+          "description": "ImplicitVolumes overrides ownership.implicit_volumes. A pointer so unset inherits the root value.",
+          "type": ["string", "null"]
+        },
         "owner": {
           "description": "Owner is a pointer so \"unset\" (inherit ownership.owner) and an explicit empty string (refused by validation) are distinguishable.",
           "type": ["string", "null"]
@@ -1795,6 +1799,13 @@
           },
           "type": ["array", "null"]
         },
+        "allowed_secrets": {
+          "description": "AllowedSecrets, when set, requires the source of every secrets[] entry and every secret_env value to match one of these names. An entry may use \"*\" as a glob. Empty (the default) puts no limit on them. Libpod only: the Docker-compatible create has no secret field.",
+          "items": {
+            "type": ["string", "null"]
+          },
+          "type": ["array", "null"]
+        },
         "allowed_unknown_fields": {
           "description": "AllowedUnknownFields lists dotted paths, in the form the unknown_fields walk reports (mystery, mounts[].name, healthconfig.name), that count as known: no warn line and no deny. Matching ignores letter case. Default empty.",
           "items": {
@@ -1819,6 +1830,10 @@
         "deny_selinux_disable": {
           "type": ["boolean", "null"]
         },
+        "deny_selinux_label_override": {
+          "description": "DenySelinuxLabelOverride denies selinux_opts entries other than \"disable\" (type:, level:, user:, role:). Same name and meaning as container_create.deny_selinux_label_override. Default false.",
+          "type": ["boolean", "null"]
+        },
         "deny_unconfined_apparmor": {
           "type": ["boolean", "null"]
         },
@@ -1837,10 +1852,17 @@
         "require_cpu_limit_hard": {
           "type": ["boolean", "null"]
         },
+        "require_drop_all_capabilities": {
+          "type": ["boolean", "null"]
+        },
         "require_memory_limit": {
           "type": ["boolean", "null"]
         },
         "require_memory_swap_limit": {
+          "type": ["boolean", "null"]
+        },
+        "require_no_new_privileges": {
+          "description": "RequireNoNewPrivileges requires no_new_privileges: true, and RequireDropAllCapabilities requires cap_drop to include \"ALL\". Same names and meanings as the container_create keys. Default false.",
           "type": ["boolean", "null"]
         },
         "require_non_root_user": {
@@ -1854,6 +1876,13 @@
         },
         "require_readonly_rootfs": {
           "type": ["boolean", "null"]
+        },
+        "required_labels": {
+          "description": "RequiredLabels lists label keys the \"labels\" map must carry with a non-blank value, like container_create.required_labels. Default empty.",
+          "items": {
+            "type": ["string", "null"]
+          },
+          "type": ["array", "null"]
         },
         "restrict_namespace_sharing": {
           "description": "RestrictNamespaceSharing/AllowedNamespaceSharingContainers gate netns/pidns/ipcns/userns/utsns/cgroupns objects of the form {\"nsmode\":\"container\",\"value\":\"<ref>\"}, mirroring ContainerCreateRequestBodyConfig.RestrictNamespaceSharing.",
@@ -2375,6 +2404,10 @@
         },
         "allow_unowned_images": {
           "type": ["boolean", "null"]
+        },
+        "implicit_volumes": {
+          "description": "ImplicitVolumes is what a container create does with a named volume it references that does not exist yet: \"deny\" (the default, also the empty string) refuses it with a 404, \"create\" has the proxy create the volume with the owner label before forwarding the container create, the way Docker would have created it implicitly. See OwnershipImplicitVolumesCreate.",
+          "type": ["string", "null"]
         },
         "insecure_allow_weak_owner_selection": {
           "description": "InsecureAllowWeakOwnerSelection acknowledges that a client profile carrying its own ownership.owner (or scope: all) may be selected by a weak selector: clients.source_ip_profiles or clients.default_profile. A source IP on a shared bridge is spoofable by any container on it, and default_profile is what every unmatched client gets, so by default the validator refuses that combination. Setting this true accepts it for per-profile owners. It never admits scope: all on a weak selector.",

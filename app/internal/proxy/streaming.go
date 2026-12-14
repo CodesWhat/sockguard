@@ -2,9 +2,8 @@ package proxy
 
 import (
 	"net/http"
-	"strings"
 
-	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // IsStreamingRequest reports whether r is an open-ended stream that holds a
@@ -40,48 +39,41 @@ func MayStreamForApproval(w http.ResponseWriter, r *http.Request, podmanUpstream
 // IsAlwaysStreamingPath reports whether the method and normalized path alone
 // require the streaming or upgrade path, regardless of query or engine flavor.
 func IsAlwaysStreamingPath(method, path string) bool {
-	if filter.IsHijackCandidatePath(method, path) {
-		return true
-	}
-	path = strings.TrimPrefix(path, "/libpod")
-	switch method {
-	case http.MethodGet:
-		return path == "/events" || strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/attach/ws")
-	case http.MethodPost:
-		return matchContainerAction(path, "wait")
-	default:
-		return false
-	}
+	return routeForPath(method, path).alwaysStreams()
 }
 
 func isStreamingRequest(w http.ResponseWriter, r *http.Request, podmanUpstream, forApproval bool) bool {
 	if r == nil {
 		return false
 	}
-	path := requestNormalizedPath(w, r)
-	if IsAlwaysStreamingPath(r.Method, path) {
+	rc := routeForRequest(w, r)
+	if rc.alwaysStreams() {
 		return true
 	}
-	if r.Method != http.MethodGet {
+	if !rc.ok || r.Method != http.MethodGet {
 		return false
 	}
-	path, nativeLibpod := strings.CutPrefix(path, "/libpod")
-	switch {
-	case nativeLibpod && (matchContainerAction(path, "top") || matchPodAction(path, "top")):
-		return podmanBoolValue(r, "stream")
-	case podmanUpstream && matchContainerAction(path, "top"):
-		return podmanCompatBoolValue(r, "stream")
-	case matchContainerAction(path, "logs"):
+	switch rc.stream {
+	case route.StreamQueryStream:
+		switch {
+		case rc.native:
+			return podmanBoolValue(r, "stream")
+		case podmanUpstream && rc.kind == route.KindContainer:
+			return podmanCompatBoolValue(r, "stream")
+		}
+	case route.StreamQueryFollow:
 		docker := dockerBoolValue(r, "follow")
+		if rc.kind == route.KindService || rc.kind == route.KindTask {
+			return docker
+		}
 		if podmanUpstream {
 			return podmanCompatStream(r, "follow", false, docker, forApproval)
 		}
 		return docker
-	case matchResourceAction(path, "services", "logs"), matchResourceAction(path, "tasks", "logs"):
-		return dockerBoolValue(r, "follow")
-	case nativeLibpod && (path == "/containers/stats" || (forApproval && matchContainerAction(path, "stats"))):
-		return podmanBoolValueOrDefault(r, "stream", true)
-	case matchContainerAction(path, "stats"):
+	case route.StreamQueryStreamDefTrue:
+		if rc.native && (rc.name == route.NameNone || forApproval) {
+			return podmanBoolValueOrDefault(r, "stream", true)
+		}
 		docker := dockerBoolValueOrDefault(r, "stream", true)
 		if podmanUpstream {
 			return podmanCompatStream(r, "stream", true, docker, forApproval)

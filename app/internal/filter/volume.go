@@ -247,7 +247,7 @@ func volumeClusterSpecFieldSet(raw json.RawMessage) bool {
 // PUT /volumes/create and PUT /volumes/prune match too, and that is correct
 // rather than sloppy: there is no PUT route for either, so moby resolves
 // both into putVolumesUpdate with the name "create" or "prune". Excluding
-// them the way volumeIdentifier and matchesVolumeInspection exclude the POST
+// them the way volumeIdentifier and HookVolume exclude the POST
 // spellings would leave two uninspected doors into the same handler.
 func isVolumeUpdatePath(normalizedPath string) bool {
 	return strings.HasPrefix(normalizedPath, "/volumes/") &&

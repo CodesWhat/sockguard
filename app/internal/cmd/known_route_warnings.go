@@ -1,20 +1,19 @@
 package cmd
 
 import (
-	_ "embed"
-	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/proxy"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
-
-//go:embed known_api_routes.json
-var knownAPIRoutesJSON []byte
 
 type knownAPIRoute struct {
 	Method        string `json:"method"`
@@ -26,14 +25,14 @@ type knownAPIRoute struct {
 var knownRouteParameter = regexp.MustCompile(`\{[^{}]+\}`)
 
 var loadKnownAPIRoutes = sync.OnceValues(func() ([]knownAPIRoute, error) {
-	var catalog struct {
-		Routes []knownAPIRoute `json:"routes"`
-	}
-	if err := json.Unmarshal(knownAPIRoutesJSON, &catalog); err != nil {
+	catalog, err := route.Catalog()
+	if err != nil {
 		return nil, err
 	}
-	for i := range catalog.Routes {
-		route := &catalog.Routes[i]
+	routes := make([]knownAPIRoute, len(catalog))
+	for i, entry := range catalog {
+		routes[i] = knownAPIRoute{Method: entry.Method, Path: entry.Path}
+		route := &routes[i]
 		var expression strings.Builder
 		position := 0
 		for _, bounds := range knownRouteParameter.FindAllStringIndex(route.Path, -1) {
@@ -60,7 +59,7 @@ var loadKnownAPIRoutes = sync.OnceValues(func() ([]knownAPIRoute, error) {
 			route.alwaysStreams = proxy.IsAlwaysStreamingPath(route.Method, sample)
 		}
 	}
-	return catalog.Routes, nil
+	return routes, nil
 })
 
 func classifyKnownAPIRoutes(rule config.RuleConfig, routes []knownAPIRoute) (known, onlyUnholdable bool) {
@@ -110,4 +109,57 @@ func warnIfRulesMatchNoKnownRoute(cfg *config.Config, logger *slog.Logger) {
 	for i, profile := range cfg.Clients.Profiles {
 		warn(fmt.Sprintf("clients.profiles[%d].rules", i), profile.Rules)
 	}
+}
+
+// libpodHealthcheckEndpoint is the one catalog route whose method is a read and
+// whose effect is a command execution: Podman runs the container's own
+// preconfigured healthcheck command inside the container. It is a warning, not
+// a refusal, because the command is not caller-chosen and a broad
+// GET /libpod/containers/** rule is a common, working config.
+var libpodHealthcheckEndpoint = bodySensitiveWriteEndpoint{
+	method:          http.MethodGet,
+	path:            "/libpod/containers/sockguard-test/healthcheck",
+	identifierShape: catalogIdentifierPath,
+}
+
+var libpodHealthcheckWarnOnce sync.Once
+
+// warnIfLibpodHealthcheckReachable logs once per process when the top-level
+// rules or a client profile allow GET /libpod/containers/{name}/healthcheck.
+func warnIfLibpodHealthcheckReachable(cfg *config.Config, rules []*filter.CompiledRule, clientProfiles map[string]filter.Policy, logger *slog.Logger) {
+	warnLibpodHealthcheckOnce(cfg, rules, clientProfiles, logger, &libpodHealthcheckWarnOnce)
+}
+
+func warnLibpodHealthcheckOnce(cfg *config.Config, rules []*filter.CompiledRule, clientProfiles map[string]filter.Policy, logger *slog.Logger, once *sync.Once) {
+	reach := func(configured []config.RuleConfig, compiled []*filter.CompiledRule) []string {
+		configured, compiled = holdProjectedRules(configured, compiled)
+		e := libpodHealthcheckEndpoint
+		return allowedCatalogPaths(e.method, e.path, e.identifierShape, e.exclusions, configured, compiled)
+	}
+	var exposed []string
+	for _, path := range reach(cfg.Rules, rules) {
+		exposed = append(exposed, "GET "+path)
+	}
+	configuredByName := make(map[string][]config.RuleConfig, len(cfg.Clients.Profiles))
+	for _, profile := range cfg.Clients.Profiles {
+		configuredByName[profile.Name] = profile.Rules
+	}
+	names := make([]string, 0, len(clientProfiles))
+	for name := range clientProfiles {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		for _, path := range reach(configuredByName[name], clientProfiles[name].Rules) {
+			exposed = append(exposed, name+": GET "+path)
+		}
+	}
+	if len(exposed) == 0 {
+		return
+	}
+	once.Do(func() {
+		logger.Warn("rules allow GET /libpod/containers/{name}/healthcheck, which runs the container's healthcheck command inside the container even though the method is a read; add a deny rule ahead of the allow if the client only needs to read",
+			"exposed_endpoints", exposed,
+		)
+	})
 }

@@ -22,6 +22,8 @@ func FuzzBuild(f *testing.F) {
 	f.Add("", "application/gzip", mustBuildContextGzipTarSeed(f, "Dockerfile", "FROM busybox\nCOPY . /app\n"))
 	f.Add("remote=https%3A%2F%2Fgithub.com%2Facme%2Fapp.git", "", []byte("ignored"))
 	f.Add("networkmode=host", "application/x-tar", mustBuildContextTarSeed(f, "Dockerfile", "FROM busybox\nCOPY . /app\n"))
+	f.Add("sbom-scanner-command=id", "", []byte("ignored"))
+	f.Add("%C5%BFbom-output=%2Fx", "", []byte("ignored"))
 	f.Add("", "text/plain", []byte("FROM busybox\nCOPY . /app\n"))
 	f.Add("", "application/octet-stream", []byte("not-a-tar"))
 
@@ -63,6 +65,15 @@ func FuzzClassifyPodmanAdditionalBuildContexts(f *testing.F) {
 }
 
 func FuzzContainerCreate(f *testing.F) {
+	// An endpoint that isn't an object, with a duplicate key on either side.
+	f.Add([]byte(`{"NetworkingConfig":{"EndpointsConfig":{"sandbox":[],"sandbox":{}}}}`))
+	f.Add([]byte(`{"NetworkingConfig":{"EndpointsConfig":{"sandbox":{},"sandbox":[]}}}`))
+	f.Add([]byte(`{"NetworkingConfig":{"EndpointsConfig":{"sandbox":5,"sandbox":{}}}}`))
+	f.Add([]byte(`{"NetworkingConfig":{"EndpointsConfig":{"sandbox":{},"sandbox":5}}}`))
+	f.Add([]byte(`{"NetworkingConfig":{"EndpointsConfig":{"sandbox":"x","sandbox":{}}}}`))
+	f.Add([]byte(`{"NetworkingConfig":{"EndpointsConfig":{"sandbox":{},"sandbox":"x"}}}`))
+	f.Add([]byte(`{"NetworkingConfig":{"EndpointsConfig":{"sandbox":true,"sandbox":{}}}}`))
+	f.Add([]byte(`{"NetworkingConfig":{"EndpointsConfig":{"sandbox":{},"sandbox":true}}}`))
 	f.Add([]byte(`{"Image":"busybox:1.37","HostConfig":{"Privileged":true}}`))
 	f.Add([]byte(`{"Image":"busybox:1.37","HostConfig":{"NetworkMode":"host"}}`))
 	f.Add([]byte(`{"Image":"busybox:1.37","HostConfig":{"Binds":["/srv/unsafe:/data:rw"],"Mounts":[{"Type":"bind","Source":"/srv/also-unsafe","Target":"/config"}]}}`))

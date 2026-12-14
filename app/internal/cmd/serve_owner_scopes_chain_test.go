@@ -520,7 +520,7 @@ func TestBuildkitSolveRefusedUnderProfileOwner(t *testing.T) {
 func TestWithOwnershipLogsPrivilegedProfiles(t *testing.T) {
 	cfg := ownerScopesConfig("unused")
 	collector := &testhelp.CollectingHandler{}
-	_ = withOwnership(&cfg, upstream.NewSingleSocket(cfg.Upstream.Socket), collector.Logger(), upstreamflavor.Capabilities{}, nil)
+	_ = withOwnership(&cfg, upstream.NewSingleSocket(cfg.Upstream.Socket), collector.Logger(), upstreamflavor.Capabilities{}, nil, nil)
 	seen := map[string]string{}
 	for _, rec := range collector.Records() {
 		if name, ok := rec.Attrs["profile"].(string); ok {

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // Risk flag codes.
@@ -59,21 +60,21 @@ func riskFlags(method, path string, tree any) []Flag {
 }
 
 // routeKind names the route a normalized path belongs to, ignoring an API
-// version prefix such as /v1.45. Exec create is classified the way the exec
-// inspector does: Docker's {name:.*} route lets the container name carry
-// slashes, and Podman has its own native exec route.
+// version prefix such as /v1.45. It reads the route table: Docker's container
+// create reads Docker's create body, so libpod's own create (a different body)
+// has none, and exec create has one body shape in both families. Only POST
+// routes have a renderer; the caller has already checked the method.
 func routeKind(path string) string {
-	norm := apipath.StripVersionPrefix(path)
-	if norm == "/containers/create" {
+	m, ok := route.Lookup(http.MethodPost, apipath.StripVersionPrefix(path))
+	if !ok {
+		return ""
+	}
+	e := m.Entry()
+	switch {
+	case e.Hook == route.HookContainerCreate:
 		return containerCreateRoute
-	}
-	if _, ok := apipath.DockerContainerAction(norm, "exec"); ok {
+	case e.Hook == route.HookExec && e.Effect == route.EffectCreate:
 		return execCreateRoute
-	}
-	if rest, ok := strings.CutPrefix(norm, "/libpod/containers/"); ok {
-		if _, tail, found := strings.Cut(rest, "/"); found && tail == "exec" {
-			return execCreateRoute
-		}
 	}
 	return ""
 }

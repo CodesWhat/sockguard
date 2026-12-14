@@ -36,7 +36,7 @@ func routeLabelSet() map[string]struct{} {
 }
 
 // oracleVersionSegment spells out the API version prefix form independently of
-// isDockerVersionSegment: "v" and a digit, then digits, letters, '.' and '-'
+// apipath.IsVersionSegment: "v" and a digit, then digits, letters, '.' and '-'
 // (Docker's "v1.45" and Podman's "v5.8.1-dev").
 var oracleVersionSegment = regexp.MustCompile(`^v[0-9][0-9A-Za-z.-]*$`)
 

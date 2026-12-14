@@ -301,49 +301,6 @@ func New(cfg Config) (Verifier, error) {
 	return &sigstoreVerifier{cfg: cfg}, nil
 }
 
-// VerifyWithMode wraps Verify and applies mode semantics:
-//   - ModeOff: returns Allowed=true without calling Verify
-//   - ModeWarn: calls Verify; if it fails, logs the failure, returns Allowed=true
-//   - ModeEnforce: calls Verify; if it fails, returns Allowed=false
-func VerifyWithMode(ctx context.Context, v Verifier, cfg Config, logger *slog.Logger, imageRef, digestHex string, entity verify.SignedEntity) VerifyOutcome {
-	start := time.Now()
-
-	if cfg.Mode == ModeOff {
-		return VerifyOutcome{Allowed: true, Verifier: "off", ElapsedMS: time.Since(start).Milliseconds()}
-	}
-
-	var err error
-	if contextErr := ctx.Err(); contextErr != nil {
-		err = fmt.Errorf("image trust verification canceled: %w", contextErr)
-	} else {
-		err = v.Verify(ctx, imageRef, digestHex, entity)
-		if contextErr := ctx.Err(); contextErr != nil {
-			err = fmt.Errorf("image trust verification canceled: %w", contextErr)
-		}
-	}
-	elapsed := time.Since(start).Milliseconds()
-
-	if err == nil {
-		return VerifyOutcome{Allowed: true, Verifier: "verified", ElapsedMS: elapsed}
-	}
-
-	failMsg := err.Error()
-	switch cfg.Mode {
-	case ModeWarn:
-		if logger != nil {
-			logger.WarnContext(ctx, "image trust verification failed (warn mode — request allowed)",
-				"image_ref", logging.SafeString(imageRef),
-				"digest", logging.SafeString(digestHex),
-				"error", logging.SafeString(failMsg),
-				"elapsed_ms", elapsed,
-			)
-		}
-		return VerifyOutcome{Allowed: true, Verifier: "warn-bypass", FailureMsg: failMsg, ElapsedMS: elapsed}
-	default: // ModeEnforce
-		return VerifyOutcome{Allowed: false, Verifier: "denied", FailureMsg: failMsg, ElapsedMS: elapsed}
-	}
-}
-
 // VerifyCandidatesWithMode applies mode semantics over the set of signatures
 // fetched for an image:
 //   - ModeOff: returns Allowed=true without checking anything.

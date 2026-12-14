@@ -117,7 +117,10 @@ func TestRunServeNotifiesSystemdReadyWatchdogAndStopping(t *testing.T) {
 
 	notes := newNotifyCollector(t, "sdn-up-n")
 	t.Setenv("WATCHDOG_USEC", "40000")
+	// An empty WATCHDOG_PID is invalid to systemd; unset it so only the period applies.
 	t.Setenv("WATCHDOG_PID", "")
+	t.Cleanup(func() { _ = os.Unsetenv("WATCHDOG_PID") })
+	_ = os.Unsetenv("WATCHDOG_PID")
 
 	sigCh, done := startServeForNotify(t, newWatchdogExitDeps(sock))
 
@@ -142,7 +145,10 @@ func TestRunServeNotifiesSystemdReadyWatchdogAndStopping(t *testing.T) {
 func TestRunServeStopsWatchdogPingsWhileUpstreamDown(t *testing.T) {
 	notes := newNotifyCollector(t, "sdn-down-n")
 	t.Setenv("WATCHDOG_USEC", "40000")
+	// An empty WATCHDOG_PID is invalid to systemd; unset it so only the period applies.
 	t.Setenv("WATCHDOG_PID", "")
+	t.Cleanup(func() { _ = os.Unsetenv("WATCHDOG_PID") })
+	_ = os.Unsetenv("WATCHDOG_PID")
 
 	sigCh, done := startServeForNotify(t, newWatchdogExitDeps(shortSocketPath(t, "sdn-down")))
 

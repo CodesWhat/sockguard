@@ -31,10 +31,6 @@ func TestVisibilityInspectBodyLimit(t *testing.T) {
 			_, found, err := ins.inspectResource(ctx, dockerresource.KindLibpodNetwork, "web")
 			return found, err
 		}},
-		{name: "metadata", body: container, lookup: func(ins upstreamInspector) (bool, error) {
-			_, found, err := ins.inspectResourceMeta(ctx, dockerresource.KindContainer, "web")
-			return found, err
-		}},
 		{name: "combined details", body: container, lookup: func(ins upstreamInspector) (bool, error) {
 			_, found, err := ins.inspectResourceDetails(ctx, dockerresource.KindContainer, "web")
 			return found, err

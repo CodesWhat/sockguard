@@ -70,7 +70,10 @@ var linuxServerGuards = []struct {
 	{envKey: "ALLOW_LOGS", paths: guardPaths("logs")},
 	{envKey: "ALLOW_TOP", paths: guardPaths("top")},
 	{envKey: "ALLOW_PAUSE", paths: guardPaths("pause")},
-	{envKey: "EXEC", paths: []string{"/containers/*/exec", "/libpod/containers/*/exec"}},
+	// GET /libpod/containers/{name}/healthcheck runs the container's
+	// healthcheck command inside it, so it follows EXEC rather than the
+	// section read that would otherwise admit it.
+	{envKey: "EXEC", paths: []string{"/containers/*/exec", "/libpod/containers/*/exec", "/libpod/containers/*/healthcheck"}},
 }
 
 func guardPaths(sub string) []string {

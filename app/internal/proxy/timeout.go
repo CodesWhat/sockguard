@@ -11,6 +11,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
 )
 
@@ -189,22 +190,21 @@ func upstreamExemptionForFlavor(w http.ResponseWriter, r *http.Request, podmanUp
 }
 
 func upstreamExemptionForSet(w http.ResponseWriter, r *http.Request, podmanUpstream, mixed bool) (upstreamExemption, time.Duration) {
-	if r != nil && r.Method == http.MethodPost {
-		path := requestNormalizedPath(w, r)
-		path = strings.TrimPrefix(path, "/libpod")
-		if matchContainerAction(path, "stop") || matchContainerAction(path, "restart") ||
-			matchPodAction(path, "stop") || matchPodAction(path, "restart") {
+	if r == nil {
+		return exemptNone, 0
+	}
+	rc := routeForRequest(w, r)
+	switch rc.stream {
+	case route.StreamGraceBound:
+		if rc.ok {
 			return exemptGraceBound, stopGraceFromQuery(r)
 		}
-	}
-	if r != nil && r.Method == http.MethodGet {
-		path := requestNormalizedPath(w, r)
-		path = strings.TrimPrefix(path, "/libpod")
-		if path == "/system/df" {
+	case route.StreamHeaderOnly:
+		if rc.ok {
 			return exemptHeaderOnly, 0
 		}
 	}
-	if longLivedClassificationSet(w, r, podmanUpstream, mixed) {
+	if longLivedForRoute(r, rc, podmanUpstream, mixed) {
 		return exemptFull, 0
 	}
 	return exemptNone, 0
@@ -221,160 +221,48 @@ func longLivedClassificationSet(w http.ResponseWriter, r *http.Request, podmanUp
 	if r == nil {
 		return false
 	}
-	path := requestNormalizedPath(w, r)
-	nativeLibpod := false
-	if nativePath, ok := strings.CutPrefix(path, "/libpod"); ok {
-		path = nativePath
-		nativeLibpod = true
+	return longLivedForRoute(r, routeForRequest(w, r), podmanUpstream, mixed)
+}
+
+// longLivedForRoute reads the route's stream class. Classes that depend on the
+// query (follow, stream) are decoded here, because Docker and Podman read the
+// same parameter differently.
+func longLivedForRoute(r *http.Request, rc routeClass, podmanUpstream, mixed bool) bool {
+	if !rc.ok {
+		return false
 	}
-	switch r.Method {
-	case http.MethodGet:
+	switch rc.stream {
+	case route.StreamAlways:
+		return true
+	case route.StreamLongFinite:
+		// The legacy manifest push route exists only below API v4; from v4 the
+		// same path is a manifest create and keeps the deadline.
+		if route.Legacy(route.ConsumerProxy, rc.id) == route.OverrideLegacyAPIVersion {
+			return legacyManifestAPIVersion(r)
+		}
+		return true
+	case route.StreamQueryFollow:
+		if rc.kind == route.KindService || rc.kind == route.KindTask {
+			// GET /services/{id}/logs and /tasks/{id}/logs tail a swarm
+			// service's or task's log stream the way container logs do.
+			return dockerBoolValue(r, "follow")
+		}
+		return decodersFor(r, rc.native, podmanUpstream, mixed).streams(r, "follow", false)
+	case route.StreamQueryStreamDefTrue:
+		// Stats streams by default; only an explicitly false stream makes it
+		// one-shot, mirroring the daemon's BoolValueOrDefault(stream, true).
+		return decodersFor(r, rc.native, podmanUpstream, mixed).streams(r, "stream", true)
+	case route.StreamQueryStream:
 		switch {
-		case path == "/events":
-			return true
-		case nativeLibpod && (matchContainerAction(path, "top") || matchPodAction(path, "top")):
+		case rc.native:
 			return decodersFor(r, true, podmanUpstream, mixed).streams(r, "stream", false)
-		case podmanUpstream && matchContainerAction(path, "top"):
+		case podmanUpstream && rc.kind == route.KindContainer:
 			// Docker's top never streams, so an endpoint of unknown engine in
 			// the set keeps the deadline.
 			return !mixed && decodersFor(r, false, podmanUpstream, mixed).streams(r, "stream", false)
-		case matchContainerAction(path, "logs"):
-			return decodersFor(r, nativeLibpod, podmanUpstream, mixed).streams(r, "follow", false)
-		case matchResourceAction(path, "services", "logs"):
-			// GET /services/{id}/logs?follow=1 tails a swarm service's
-			// aggregated log stream the same way container logs do.
-			return dockerBoolValue(r, "follow")
-		case matchResourceAction(path, "tasks", "logs"):
-			// GET /tasks/{id}/logs?follow=1 tails a single swarm task's log
-			// stream.
-			return dockerBoolValue(r, "follow")
-		case nativeLibpod && path == "/containers/stats":
-			// Podman's collection stats (GET /libpod/containers/stats) streams
-			// by default, like the per-container route below.
-			return decodersFor(r, true, podmanUpstream, mixed).streams(r, "stream", true)
-		case matchContainerAction(path, "stats"):
-			// Stats streams by default; only an explicitly false stream makes it
-			// one-shot, mirroring the daemon's BoolValueOrDefault(stream, true).
-			return decodersFor(r, nativeLibpod, podmanUpstream, mixed).streams(r, "stream", true)
-		case matchContainerAction(path, "export"):
-			return true
-		case matchContainerAction(path, "archive"):
-			// GET /containers/{id}/archive is docker cp FROM the container; a
-			// large filesystem tarball can legitimately take longer than the
-			// deadline to stream.
-			return true
-		case strings.HasPrefix(path, "/images/") && strings.HasSuffix(path, "/get"):
-			return true
-		case path == "/images/export":
-			// GET /images/export streams a tarball of multiple images (Podman's
-			// libpod multi-image export) like the single-image /images/{name}/get
-			// case above.
-			return true
-		case strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/attach/ws"):
-			return true
-		}
-	case http.MethodPut:
-		// PUT /containers/{id}/archive is docker cp INTO the container;
-		// exempt for the same large-transfer reason as the GET form.
-		return matchContainerAction(path, "archive")
-	case http.MethodPost:
-		switch {
-		case path == "/build" || path == "/images/create" || path == "/images/pull" || path == "/images/load" || path == "/plugins/create":
-			return true
-		case strings.HasPrefix(path, "/images/") && strings.HasSuffix(path, "/push"):
-			return true
-		case path == "/commit" || path == "/play/kube" || (nativeLibpod && path == "/kube/play"):
-			// POST /commit (Docker and libpod) snapshots a container and sends
-			// no headers until it finishes; POST /libpod/play/kube and its
-			// /libpod/kube/play alias pull images inline before they reply.
-			return true
-		case nativeLibpod && strings.HasPrefix(path, "/manifests/") &&
-			((isLegacyManifestPushPath(path) && legacyManifestAPIVersion(r)) || strings.Contains(path, "/registry/")):
-			// Podman manifest list pushes (legacy /push form and the v4+
-			// /registry/{destination} form) stream a registry transfer like
-			// image push. Manifest create and the other writes stay bounded.
-			return true
-		case path == "/plugins/pull":
-			// Plugin pull streams registry download progress like image create.
-			return true
-		case strings.HasPrefix(path, "/plugins/") &&
-			(strings.HasSuffix(path, "/push") || strings.HasSuffix(path, "/upgrade")):
-			// Plugin push/upgrade stream a registry transfer like image push/pull.
-			return true
-		case matchContainerAction(path, "wait"):
-			// /containers/{id}/wait blocks until the container exits.
-			return true
-		case isPrunePath(path):
-			// Prune walks and deletes arbitrarily many objects before it
-			// replies.
-			return true
-		case filter.IsBuildkitTunnelPath(path):
-			// POST /session and POST /grpc are BuildKit's long-lived tunnel.
-			// When request_body.buildkit is configured the mediator claims
-			// them upstream of this handler and they never arrive here, but
-			// with it unset withBuildkitMediator falls through to next — and
-			// next is this deadline. The Tecnativa compat layer reaches that
-			// state with no YAML at all: GRPC=1 or SESSION=1 auto-sets
-			// insecure_accept_opaque_buildkit_tunnels, so a plain drop-in
-			// migration would lose every build at the 60s default.
-			// Sharing filter's predicate keeps the two definitions from
-			// drifting the way the container-only log match already did.
-			return true
 		}
 	}
 	return false
-}
-
-// isPrunePath reports whether path is one of the Docker or libpod prune
-// endpoints (libpod prefix already stripped).
-func isPrunePath(path string) bool {
-	switch path {
-	case "/containers/prune", "/images/prune", "/volumes/prune", "/networks/prune",
-		"/build/prune", "/pods/prune", "/system/prune":
-		return true
-	}
-	return false
-}
-
-// matchContainerAction reports whether path is /containers/{name}/{action}.
-// dockerd registers the container routes as /containers/{name:.*}/{action}, so
-// a legacy link alias such as "a/b" is addressable and the name is everything
-// before the final action, not the first segment. Splitting on the first slash
-// classified GET /containers/a/b/logs?follow=1 as a finite request that kept an
-// ordinary concurrency slot and its deadline. Podman's native libpod routes
-// use a single-segment name; a nested name there never routes upstream, so
-// matching it too only classifies a request the daemon rejects.
-func matchContainerAction(path, action string) bool {
-	name, ok := apipath.DockerContainerAction(path, action)
-	return ok && name != ""
-}
-
-// matchResourceAction reports whether path is exactly /{resource}/{id}/{action},
-// e.g. matchResourceAction(path, "services", "logs") for
-// /services/{id}/logs.
-func matchResourceAction(path, resource, action string) bool {
-	rest, ok := strings.CutPrefix(path, "/"+resource+"/")
-	if !ok {
-		return false
-	}
-	id, act, ok := strings.Cut(rest, "/")
-	if !ok || id == "" {
-		return false
-	}
-	return act == action
-}
-
-// matchPodAction reports whether path is exactly /pods/{id}/{action}.
-func matchPodAction(path, action string) bool {
-	rest, ok := strings.CutPrefix(path, "/pods/")
-	if !ok {
-		return false
-	}
-	id, act, ok := strings.Cut(rest, "/")
-	if !ok || id == "" {
-		return false
-	}
-	return act == action
 }
 
 // queryDecoders is the set of query decoders that could read a follow or

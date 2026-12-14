@@ -1099,6 +1099,7 @@ func validateRequestBody(cfg *Config) []string {
 	if cfg.OwnershipActive() && cfg.Ownership.LabelKey == "" {
 		errs = append(errs, requiredWhenError("ownership.label_key", "ownership.owner or a client profile ownership.owner is set"))
 	}
+	errs = append(errs, validateImplicitVolumes("ownership.implicit_volumes", cfg.Ownership.ImplicitVolumes)...)
 	return errs
 }
 
@@ -1720,6 +1721,16 @@ func validateClientsConfig(cfg *Config) []string {
 	return errs
 }
 
+// validateImplicitVolumes accepts the two implicit_volumes values and the
+// unset default.
+func validateImplicitVolumes(field, value string) []string {
+	switch value {
+	case "", OwnershipImplicitVolumesDeny, OwnershipImplicitVolumesCreate:
+		return nil
+	}
+	return []string{fmt.Sprintf("%s must be %q or %q, got %q", field, OwnershipImplicitVolumesDeny, OwnershipImplicitVolumesCreate, value)}
+}
+
 // validateClientProfileOwnerships checks each profile's ownership override:
 // the owner may not be explicitly empty, scope must be "" or "all", scope all
 // needs an effective owner to stamp creates with, and a profile whose owner
@@ -1748,6 +1759,9 @@ func validateClientProfileOwnerships(cfg *Config) []string {
 		own := profile.Ownership
 		if own.Owner != nil && strings.TrimSpace(*own.Owner) == "" {
 			errs = append(errs, fmt.Sprintf("%s.owner must not be empty when set; omit it to inherit ownership.owner", prefix))
+		}
+		if own.ImplicitVolumes != nil {
+			errs = append(errs, validateImplicitVolumes(prefix+".implicit_volumes", *own.ImplicitVolumes)...)
 		}
 		scopeValid := true
 		switch own.Scope {
@@ -2458,6 +2472,19 @@ func validateExtraHostEntries(prefix, entries string, hosts []string) []string {
 	return errs
 }
 
+// validateSecretEntries flags allowed_secrets entries that aren't a secret name
+// or a glob over one: letters, digits, '.', '-', '_' and '*'. A padded or empty
+// entry would never match a name, so it is a typo.
+func validateSecretEntries(prefix, entries string, secrets []string) []string {
+	var errs []string
+	for _, entry := range secrets {
+		if !filter.ValidSecretNamePattern(entry) {
+			errs = append(errs, fmt.Sprintf("%s.%s entries must be secret names (letters, digits, '.', '-', '_', '*' glob) of at most 253 bytes, got %q", prefix, entries, entry))
+		}
+	}
+	return errs
+}
+
 // validateVolumeDriverEntries flags allowed_volume_drivers entries that are
 // empty or padded with whitespace. The daemon matches a driver by exact name,
 // and an empty name already passes the gate, so such an entry is a typo.
@@ -2539,6 +2566,7 @@ func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreat
 	errs = append(errs, validateHostPathEntries(prefix, "libpod_container_create.allowed_devices", cfg.AllowedDevices)...)
 	errs = append(errs, validateGroupAddEntries(prefix, "libpod_container_create.allowed_group_add", cfg.AllowedGroupAdd)...)
 	errs = append(errs, validateExtraHostEntries(prefix, "libpod_container_create.allowed_extra_hosts", cfg.AllowedExtraHosts)...)
+	errs = append(errs, validateSecretEntries(prefix, "libpod_container_create.allowed_secrets", cfg.AllowedSecrets)...)
 	errs = append(errs, validateExactDeviceIDs(prefix+".libpod_container_create.allowed_gpus", cfg.AllowedGPUs)...)
 	for i, name := range cfg.AllowedCDIDevices {
 		if !filter.IsQualifiedCDIDevice(name) {

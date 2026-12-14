@@ -416,7 +416,7 @@ func TestRouteCategoryCoversDockerRouteFamiliesAndPathEdges(t *testing.T) {
 		{name: "version prefix followed by empty segment", path: "/v1.45//containers/json", want: "/containers/json"},
 		{name: "version prefix root", path: "/v1.45", want: "/"},
 		// Regression (#148): metrics' own stripVersionPrefix splits on any
-		// digit/dot run (isDockerVersionSegment), so it already strips a
+		// digit/dot run (apipath.IsVersionSegment), so it already strips a
 		// three-part Podman semver prefix correctly — unlike the filter
 		// package's stripVersionPrefix, which needed a dedicated fix. Pinned
 		// here so a future refactor can't silently reintroduce the filter
@@ -978,25 +978,6 @@ func TestDecisionLabelStatusBoundary(t *testing.T) {
 	}
 	if got := decisionLabel(nil, http.StatusBadRequest-1); got != "allow" {
 		t.Fatalf("decisionLabel(nil, %d) = %q, want allow", http.StatusBadRequest-1, got)
-	}
-}
-
-// TestIsDockerVersionSegmentLengthAndDigitBoundaries pins two comparisons in
-// isDockerVersionSegment: `len(segment) < 2` at metrics.go:936 and
-// `r > '9'` at metrics.go:940. "v1" is exactly 2 characters — the shortest
-// string the function must still accept — which rules out
-// CONDITIONALS_BOUNDARY turning < into <= (that would reject length-2
-// segments). "v9" ends in the digit '9' — the largest still-valid digit —
-// which rules out CONDITIONALS_BOUNDARY turning > into >= (that would reject
-// '9' itself).
-func TestIsDockerVersionSegmentLengthAndDigitBoundaries(t *testing.T) {
-	t.Parallel()
-
-	if !isDockerVersionSegment("v1") {
-		t.Fatal(`isDockerVersionSegment("v1") = false, want true (2-char segment is the minimum valid length)`)
-	}
-	if !isDockerVersionSegment("v9") {
-		t.Fatal(`isDockerVersionSegment("v9") = false, want true ('9' is the largest valid digit)`)
 	}
 }
 

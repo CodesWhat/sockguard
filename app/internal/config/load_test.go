@@ -1300,3 +1300,32 @@ func TestLoadGroupAddAndExtraHostsFromEnv(t *testing.T) {
 		t.Errorf("libpod = %v / %v", lp.AllowedGroupAdd, lp.AllowedExtraHosts)
 	}
 }
+
+func TestLoadWithDataRequiredErrorsOnMissingFile(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone.yaml")
+
+	if cfg, data, err := LoadWithDataRequired(missing); err == nil || cfg != nil || data != nil {
+		t.Fatalf("LoadWithDataRequired(missing) = (%v, %v, %v), want an error", cfg, data, err)
+	}
+	if _, _, err := LoadWithDataRequired(""); err == nil {
+		t.Fatal("LoadWithDataRequired(\"\") returned nil error")
+	}
+}
+
+func TestLoadWithDataMissingFileStillUsesDefaults(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone.yaml")
+
+	cfg, data, err := LoadWithData(missing)
+	if err != nil {
+		t.Fatalf("LoadWithData(missing) error = %v, want defaults", err)
+	}
+	if data != nil {
+		t.Fatalf("LoadWithData(missing) data = %q, want nil", data)
+	}
+	if want := Defaults(); len(cfg.Rules) != len(want.Rules) || cfg.Listen.Socket != want.Listen.Socket {
+		t.Fatalf("LoadWithData(missing) did not return defaults: %+v", cfg)
+	}
+	if _, _, err := LoadWithData(""); err != nil {
+		t.Fatalf("LoadWithData(\"\") error = %v", err)
+	}
+}

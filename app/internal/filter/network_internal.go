@@ -1,7 +1,6 @@
 package filter
 
 import (
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -152,34 +151,6 @@ func (g *resourceLimitGuard) guardBuildInternalNetworks(w http.ResponseWriter, r
 		return true
 	}
 	return g.enforceInternalNetworks(w, r, "build", buildInternalNetworks(logging.RequestQuery(r)), policy.DenyResponseVerbosity)
-}
-
-// internalNetworks reads the networks a Docker container create joins: the
-// mode and every EndpointsConfig key, each with the NetworkID sent beside it.
-func (req exposureDockerCreate) internalNetworks() networkRefs {
-	var refs networkRefs
-	internalNetworkModeRefs(req.HostConfig.NetworkMode, &refs)
-	keys := make([]string, 0, len(req.NetworkingConfig.EndpointsConfig))
-	for key := range req.NetworkingConfig.EndpointsConfig {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	for _, key := range keys {
-		if key == "" {
-			refs.setRefusal("an endpoint config has an empty network name, so it can't be shown to be internal")
-			continue
-		}
-		refs.add(key)
-		var endpoint struct {
-			NetworkID string `json:"NetworkID"`
-		}
-		if err := json.Unmarshal(req.NetworkingConfig.EndpointsConfig[key], &endpoint); err != nil {
-			refs.setRefusal(fmt.Sprintf("endpoint config for %+q could not be decoded", echoRefusedKey(key)))
-			continue
-		}
-		refs.bind(key, endpoint.NetworkID)
-	}
-	return refs
 }
 
 // networkLookup is one resolved reference, kept for the rest of the request.
