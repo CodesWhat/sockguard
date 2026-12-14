@@ -197,7 +197,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Run Grype vulnerability scanner
-        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439  # v7.4.2
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
         id: grype
         with:
           grype-version: v0.121.0
@@ -209,7 +209,7 @@ jobs:
       - name: Upload Grype SARIF to code scanning
         # Code scanning uploads require GHAS, not available on free private repos.
         if: always() && github.event.repository.visibility == 'public'
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: ${{ steps.grype.outputs.sarif }}
           category: grype-image
@@ -250,7 +250,7 @@ jobs:
         # so a single pass covers both ecosystems. Grype matches the
         # lockfile-resolved versions (not the full module graph), so it does
         # not emit the phantom-dependency findings the manifest-graph scanners do.
-        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439  # v7.4.2
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
         id: grype-deps
         with:
           grype-version: v0.121.0
@@ -261,7 +261,7 @@ jobs:
 
       - name: Upload Grype dependency SARIF
         if: always() && github.event.repository.visibility == 'public'
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: ${{ steps.grype-deps.outputs.sarif }}
           category: grype-deps
@@ -343,7 +343,7 @@ jobs:
 
       - name: Upload Gosec SARIF
         if: always() && github.event.repository.visibility == 'public'
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: gosec-results.sarif
           category: gosec
@@ -527,7 +527,7 @@ jobs:
 
       - name: Run Grype vulnerability scanner
         # Same severity gate as grype-image above: fail on HIGH/CRITICAL.
-        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439  # v7.4.2
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
         id: grype
         with:
           grype-version: v0.121.0
@@ -538,7 +538,7 @@ jobs:
 
       - name: Upload Grype SARIF to code scanning
         if: always() && github.event.repository.visibility == 'public'
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: ${{ steps.grype.outputs.sarif }}
           category: grype-published-release-${{ matrix.slug }}
