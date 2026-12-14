@@ -38,12 +38,12 @@ func TestLegacy(t *testing.T) {
 		t.Errorf("Legacy(proxy, container attach) = %d, want OverrideNone (upgrade rows are matched on the full path)", got)
 	}
 	m, _ = Lookup("POST", "/exec/abc/start")
-	if got := Legacy(ConsumerProxy, m.ID); got != OverrideSingleSegment {
-		t.Errorf("Legacy(proxy, exec start) = %d, want OverrideSingleSegment", got)
+	if got := Legacy(ConsumerProxy, m.ID); got != OverrideNone {
+		t.Errorf("Legacy(proxy, exec start) = %d, want OverrideNone", got)
 	}
 	m, _ = Lookup("POST", "/exec/abc/resize")
-	if got := Legacy(ConsumerFilter, m.ID); got != OverrideSingleSegment {
-		t.Errorf("Legacy(filter, exec resize) = %d, want OverrideSingleSegment", got)
+	if got := Legacy(ConsumerFilter, m.ID); got != OverrideNone {
+		t.Errorf("Legacy(filter, exec resize) = %d, want OverrideNone", got)
 	}
 	m, _ = Lookup("POST", "/libpod/manifests/web/push")
 	if got := Legacy(ConsumerProxy, m.ID); got != OverrideLegacyAPIVersion {
@@ -83,7 +83,7 @@ func TestLegacyOwnership(t *testing.T) {
 		want         Override
 	}{
 		{"GET", "/volumes/web", OverrideNone},
-		{"POST", "/exec/abc/start", OverrideSingleSegment},
+		{"POST", "/exec/abc/start", OverrideNone},
 		{"DELETE", "/images/web", OverrideNone},
 		{"DELETE", "/containers/web", OverrideCheckpointDelete},
 		{"GET", "/libpod/containers/web/healthcheck", OverrideSingleSegment},

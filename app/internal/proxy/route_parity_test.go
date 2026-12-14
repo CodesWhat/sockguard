@@ -148,8 +148,5 @@ var knownDrift = routetest.Drift{
 	"POST /libpod/containers/{name}/wait | streaming":        libpodGreedyReason,
 	"PUT /libpod/containers/{name}/archive | exemption":      libpodGreedyReason,
 
-	"POST /exec/{name:.*}/start | always-streaming": "route.OverrideSingleSegment keeps the one-segment reading apipath.IsExecStartPath has; moby registers {name:.*}, so a hijack on /exec/a/b/start is not recognized",
-	"POST /exec/{name:.*}/start | streaming":        "same single-segment exec start reading as always-streaming",
-
 	"POST /libpod/manifests/{name}/push | exemption": "the legacy manifest push route exists only for API versions below 4 (legacyManifestAPIVersion), so under /v5.8.1-dev the same path is a manifest create and keeps the deadline; the table's Stream cannot depend on the version prefix",
 }

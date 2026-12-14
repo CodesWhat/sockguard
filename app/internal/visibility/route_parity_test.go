@@ -172,8 +172,6 @@ func boolText(b bool) string {
 // knownDrift is every current disagreement between visibility and the route
 // table, each with why it exists.
 var knownDrift = routetest.Drift{
-	"GET /exec/{id:.*}/json | kind": "moby registers the exec inspect route as {id:.*}; the gate takes one segment and skips a slash-bearing id. Exec IDs are hex, so no real client sends one",
-
 	"GET /libpod/images/{name:.*}/resolve | kind": "deliberately ungated: resolve expands a short name against registries.conf and answers for names no local image has, so there is no stored image for a selector to match (see route.OverrideUngated)",
 
 	"GET /libpod/secrets/json | list-filter": "refused as filter.LibpodSecretListPath instead of filtered: Podman's secret filter grammar rejects a label key, so injecting the selector broke the endpoint",

@@ -28,25 +28,17 @@ func hookOf(method, normPath string) route.Hook {
 // m and found are the route table lookup for the path when the caller already
 // has it.
 //
-// Two readings stay as filter has always had them, and the route parity test
-// records each as drift:
-//   - POST /exec/{name}/start and /resize take one segment here, though moby
-//     registers a greedy name, so a nested name runs no inspector. This is the
-//     route.OverrideSingleSegment override for route.ConsumerFilter.
-//   - Some routes read a longer path than the table has a row for, to inspect
-//     more rather than less: a nested name on the container, pod and manifest
-//     routes is one {name} to the daemon, and these gates apply to it. When the
-//     table gives no Hook, wideHook decides.
+// Some routes read a longer path than the table has a row for, to inspect
+// more rather than less: a nested name on the container, pod and manifest
+// routes is one {name} to the daemon, and these gates apply to it. When the
+// table gives no Hook, wideHook decides. The route parity test records it as
+// drift.
 func inspectHookFor(method, normPath string, m route.Match, found bool) route.Hook {
 	if !found {
 		m, found = route.Lookup(method, normPath)
 	}
 	if found {
 		if hook := m.Class().Hook; hook != route.HookNone {
-			if route.Legacy(route.ConsumerFilter, m.ID) == route.OverrideSingleSegment &&
-				strings.Contains(m.Name(normPath), "/") {
-				return route.HookNone
-			}
 			return hook
 		}
 	}

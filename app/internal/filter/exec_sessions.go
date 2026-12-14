@@ -266,17 +266,24 @@ func execSessionIdentifier(normalizedPath string) (string, bool) {
 	return "", false
 }
 
-// execActionIdentifier extracts the ID from /exec/{id}/{action} or
-// /libpod/exec/{id}/{action}.
+// execActionIdentifier extracts the ID from /exec/{id:.*}/{action} or
+// /libpod/exec/{id}/{action}. moby registers the Docker exec ID greedy, so a
+// nested /exec/a/b/start names the exec "a/b"; Podman's libpod {id} is one
+// segment.
 func execActionIdentifier(normalizedPath, action string) (string, bool) {
-	prefix := "/exec/"
-	if strings.HasPrefix(normalizedPath, libpodPathPrefix+"exec/") {
-		prefix = libpodPathPrefix + "exec/"
-	} else if !strings.HasPrefix(normalizedPath, prefix) {
+	if rest, ok := strings.CutPrefix(normalizedPath, libpodPathPrefix+"exec/"); ok {
+		id, tail, cut := strings.Cut(rest, "/")
+		if !cut || id == "" || tail != action {
+			return "", false
+		}
+		return id, true
+	}
+	rest, ok := strings.CutPrefix(normalizedPath, "/exec/")
+	if !ok {
 		return "", false
 	}
-	id, tail, cut := strings.Cut(strings.TrimPrefix(normalizedPath, prefix), "/")
-	if !cut || id == "" || tail != action {
+	id, ok := strings.CutSuffix(rest, "/"+action)
+	if !ok || id == "" {
 		return "", false
 	}
 	return id, true

@@ -189,14 +189,11 @@ func boolText(b bool) string {
 // knownDrift is every current disagreement between ownership and the route
 // table, each with why it exists.
 //
-// Three groups. Greedy names that ownership cuts at the first slash (exec and the
+// Three groups. Greedy names that ownership cuts at the first slash (the
 // healthcheck row), the SCP trailing slash, and routes ownership refuses or
 // leaves to another layer on purpose.
 var knownDrift = routetest.Merge(
 	routetest.Drift{
-		"GET /exec/{id:.*}/json | identifier":                       execGreedy,
-		"POST /exec/{name:.*}/resize | identifier":                  execGreedy,
-		"POST /exec/{name:.*}/start | identifier":                   execGreedy,
 		"GET /libpod/containers/{name:.*}/healthcheck | identifier": "Podman registers healthcheck as {name:.*} while every other libpod container route takes one segment; ownership cuts the name at the first slash (route.OverrideSingleSegment), so a slash-bearing name is checked as its first segment",
 
 		"POST /libpod/images/scp/{name:.*} | identifier": "the route view keeps a trailing slash in the SCP name (gorilla's {name:.*} swallows it), so ownership checks sockguard-test/ where the table reads the normalized path and says sockguard-test",
@@ -215,6 +212,5 @@ var knownDrift = routetest.Merge(
 )
 
 const (
-	execGreedy = "moby registers exec routes as {name:.*}; ownership reads the exec name as its first segment (route.OverrideSingleSegment). Exec IDs are hex, so no real client sends a slash"
 	swarmEntry = "join and unlock act on this node's own swarm membership rather than an existing swarm resource; the swarm body inspector and the rules gate them"
 )

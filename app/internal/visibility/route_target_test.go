@@ -83,9 +83,9 @@ func TestTargetKeepsTheGatesLegacyReadings(t *testing.T) {
 		// The experimental checkpoint listing has no catalog row.
 		{"/containers/a/b/checkpoints", "a/b", true},
 		{"/containers//checkpoints", "", false},
-		// Volume names are greedy, exec names are read as one segment.
+		// Volume names and exec IDs are greedy.
 		{"/volumes/a/b", "a/b", true},
-		{"/exec/a/b/json", "", false},
+		{"/exec/a/b/json", "a/b", true},
 		// resolve answers for names no local image has.
 		{"/libpod/images/web/resolve", "", false},
 	} {

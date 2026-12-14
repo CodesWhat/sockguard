@@ -91,21 +91,12 @@ var legacyRows = []legacyRow{
 	{ConsumerProxy, "POST", "/libpod/pods/{name}/stop", OverrideUnprefixedLibpod},
 	{ConsumerProxy, "POST", "/libpod/pods/{name}/restart", OverrideUnprefixedLibpod},
 	{ConsumerProxy, "POST", "/libpod/system/prune", OverrideUnprefixedLibpod},
-	{ConsumerProxy, "POST", "/exec/{name:.*}/start", OverrideSingleSegment},
 	{ConsumerProxy, "POST", "/libpod/manifests/{name}/push", OverrideLegacyAPIVersion},
 
-	// visibility reads the exec name as one segment, although moby registers it
-	// greedy (design drift item 4).
-	{ConsumerVisibility, "GET", "/exec/{id:.*}/json", OverrideSingleSegment},
 	// resolve expands a short name against registries.conf and answers for
 	// names no local image has, so there is no stored image to check.
 	{ConsumerVisibility, "GET", "/libpod/images/{name:.*}/resolve", OverrideUngated},
 
-	// ownership reads the exec names as the first segment, although moby
-	// registers them greedy (design drift item 4).
-	{ConsumerOwnership, "POST", "/exec/{name:.*}/resize", OverrideSingleSegment},
-	{ConsumerOwnership, "POST", "/exec/{name:.*}/start", OverrideSingleSegment},
-	{ConsumerOwnership, "GET", "/exec/{id:.*}/json", OverrideSingleSegment},
 	{ConsumerOwnership, "DELETE", "/containers/{name:.*}", OverrideCheckpointDelete},
 	// Podman registers healthcheck as {name:.*}; ownership has always read the
 	// libpod container name as the first segment, as for every other libpod
@@ -119,10 +110,6 @@ var legacyRows = []legacyRow{
 	{ConsumerOwnership, "POST", "/swarm/init", OverrideUngated},
 	{ConsumerOwnership, "POST", "/swarm/join", OverrideUngated},
 	{ConsumerOwnership, "POST", "/swarm/unlock", OverrideUngated},
-	// filter takes one segment for the exec start and resize inspectors, so POST
-	// /exec/a/b/start reaches the daemon uninspected.
-	{ConsumerFilter, "POST", "/exec/{name:.*}/start", OverrideSingleSegment},
-	{ConsumerFilter, "POST", "/exec/{name:.*}/resize", OverrideSingleSegment},
 }
 
 // legacyByConsumer holds each consumer's overrides indexed by row ID.

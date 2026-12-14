@@ -53,21 +53,18 @@ func routeForPath(method, path string) routeClass {
 //   - a few libpod-only rows (image pull and export, play kube, the pod and
 //     system prunes, pod stop and restart) also count without the /libpod
 //     prefix;
-//   - a Docker exec start row with a nested name is no match, because the
-//     hijack layer reads {id} as one segment.
 func resolveRoute(method, path string, m route.Match, found bool) routeClass {
 	stripped, native := strings.CutPrefix(path, "/libpod")
 	rc := routeClass{native: native}
 	if !found {
 		m, found = route.Lookup(method, path)
 	}
-	if found && acceptsRoute(m, path) {
+	if found {
 		return rc.with(m)
 	}
 	if native {
 		if m, found = route.Lookup(method, stripped); found &&
-			route.Legacy(route.ConsumerProxy, m.ID) == route.OverrideLibpodGrammar &&
-			acceptsRoute(m, stripped) {
+			route.Legacy(route.ConsumerProxy, m.ID) == route.OverrideLibpodGrammar {
 			return rc.with(m)
 		}
 	}
@@ -112,13 +109,6 @@ func unprefixedLibpodCandidate(path string) bool {
 		return false
 	}
 	return slices.Contains(unprefixedLibpodRoots, path[:i+1])
-}
-
-func acceptsRoute(m route.Match, path string) bool {
-	if route.Legacy(route.ConsumerProxy, m.ID) == route.OverrideSingleSegment {
-		return !strings.Contains(m.Name(path), "/")
-	}
-	return true
 }
 
 func (rc routeClass) with(m route.Match) routeClass {

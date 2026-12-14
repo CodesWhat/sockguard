@@ -14,7 +14,6 @@ import (
 //
 // The table is read as it stands, with the per-consumer overrides that keep
 // ownership's old answers where the table records the upstream router instead:
-// route.OverrideSingleSegment for the exec names,
 // route.OverrideCheckpointDelete for the container checkpoint delete. An image
 // name is the row's own Name capture for its method. A request
 // the table has no row for still names a resource, checked fail closed, see
@@ -53,10 +52,7 @@ func dockerResourceAt(m route.Match, found bool, method, normPath string) (route
 		return route.KindNone, "", false
 	}
 	name := m.Name(normPath)
-	switch route.Legacy(route.ConsumerOwnership, m.ID) {
-	case route.OverrideSingleSegment:
-		name, _, _ = strings.Cut(name, "/")
-	case route.OverrideCheckpointDelete:
+	if route.Legacy(route.ConsumerOwnership, m.ID) == route.OverrideCheckpointDelete {
 		name = checkpointDeleteName(name)
 	}
 	if name == "" {
