@@ -153,7 +153,7 @@ func (p buildPolicy) inspectPodmanSBOMControls(query url.Values) string {
 	}
 	for _, name := range podmanSBOMOutputParams {
 		if queryparam.Present(query, name) {
-			return "build denied: Podman SBOM output writes a daemon-host path and requires insecure_allow_body_blind_writes"
+			return "build denied: Podman SBOM output writes a daemon-host or in-image path and requires insecure_allow_body_blind_writes"
 		}
 	}
 	return ""
