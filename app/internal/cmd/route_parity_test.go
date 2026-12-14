@@ -159,15 +159,23 @@ func TestRouteParity(t *testing.T) {
 		}
 	}
 
+	// A row a refusal list leaves out on purpose is warned about by
+	// derivedRouteWarnings instead, so it is accounted for.
+	warned := map[string]bool{}
+	for _, w := range derivedRouteWarnings() {
+		warned[w.method+" "+w.path] = true
+	}
+
 	for i, e := range route.Entries() {
 		id := route.ID(i)
-		if e.Effect == route.EffectExfil && !exfilListedIDs[id] {
+		isWarned := warned[e.Method+" "+catalogSample(e.Pattern)]
+		if e.Effect == route.EffectExfil && !exfilListedIDs[id] && !isWarned {
 			add(e.Method, e.Pattern, "exfil-listed", "Effect is exfil but the route is not on sensitiveExfilEndpoints")
 		}
 		if writesBody(e) && !writeListedIDs[id] && !exfilListedIDs[id] {
 			add(e.Method, e.Pattern, "write-listed", "the row has a body inspector but is not on bodySensitiveWriteEndpoints")
 		}
-		if e.Hook == route.HookBuildkitTunnel && !tunnelIDs[id] {
+		if e.Hook == route.HookBuildkitTunnel && !tunnelIDs[id] && !isWarned {
 			add(e.Method, e.Pattern, "tunnel-listed", "the row has the tunnel hook but is not on buildkitTunnelEndpoints")
 		}
 		if (e.Method == http.MethodGet || e.Method == http.MethodHead) && isWriteEffect(e.Effect) &&
@@ -212,24 +220,7 @@ var knownDrift = routetest.Merge(
 		"DELETE /containers/sockguard-test/checkpoints/sockguard-test | write-no-row": checkpoints,
 	},
 	routetest.Drift{
-		"GET /debug/pprof/cmdline | exfil-listed": pprofLiteral,
-		"GET /debug/pprof/profile | exfil-listed": pprofLiteral,
-		"GET /debug/pprof/symbol | exfil-listed":  pprofLiteral,
-		"GET /debug/pprof/trace | exfil-listed":   pprofLiteral,
-		"POST /debug/pprof/symbol | exfil-listed": pprofLiteral + " (the POST form is also in reviewedWriteRoutes, which only says it is reviewed)",
-	},
-	routetest.Drift{
 		"POST /exec/{name:.*}/start | write-shape": greedyListedAsSegment,
-	},
-	routetest.Drift{
-		"POST /moby.buildkit.v1.Control/DiskUsage | tunnel-listed":          tunnelRepresentative,
-		"POST /moby.buildkit.v1.Control/Info | tunnel-listed":               tunnelRepresentative,
-		"POST /moby.buildkit.v1.Control/ListWorkers | tunnel-listed":        tunnelRepresentative,
-		"POST /moby.buildkit.v1.Control/ListenBuildHistory | tunnel-listed": tunnelRepresentative,
-		"POST /moby.buildkit.v1.Control/Prune | tunnel-listed":              tunnelRepresentative,
-		"POST /moby.buildkit.v1.Control/Session | tunnel-listed":            tunnelRepresentative,
-		"POST /moby.buildkit.v1.Control/Status | tunnel-listed":             tunnelRepresentative,
-		"POST /moby.buildkit.v1.Control/UpdateBuildHistory | tunnel-listed": tunnelRepresentative,
 	},
 	routetest.Drift{
 		"POST /containers/create | write-listed":       "the Docker-compat create inspector always runs with fail-closed defaults, so reviewedWriteRoutes covers it; its libpod twin is on the list, though it is inspected on the same terms",
@@ -242,9 +233,7 @@ var knownDrift = routetest.Merge(
 )
 
 const (
-	checkpoints          = "the experimental checkpoint routes are on the list but not in the catalog or the table, which are built from the stable API; moby registers them only with --experimental"
-	pprofLiteral         = "the list probes /debug/pprof/{name} with one name, so a rule that admits only this literal route is never matched against it; the validator does not see the route as reachable"
-	tunnelRepresentative = "the list probes only Control/Solve for the native gRPC service, since the h2c-less listener cannot carry one today; the other Control methods are held by the buildkitproxy registry"
+	checkpoints = "the experimental checkpoint routes are on the list but not in the catalog or the table, which are built from the stable API; moby registers them only with --experimental"
 )
 
 var greedyListedAsSegment = legacySegmentShape["POST /exec/{name:.*}/start"]
