@@ -60,11 +60,6 @@ const (
 	// OverrideUngated: the consumer deliberately takes no action on the row
 	// although its kind and name say it should.
 	OverrideUngated
-	// OverrideImageSuffixTrim: the consumer cuts a registered image action
-	// suffix (/json, /history, /push, /tag, /get, /attestations) off the name
-	// whatever the method, so DELETE /images/foo/json names image foo although
-	// moby's {name:.*} makes the whole path the name (design drift item 2).
-	OverrideImageSuffixTrim
 	// OverrideCheckpointDelete: the consumer reads DELETE
 	// /containers/{name}/checkpoints/{checkpoint} as a checkpoint delete on the
 	// single-segment container before it. The table has no checkpoint rows, so
@@ -111,7 +106,6 @@ var legacyRows = []legacyRow{
 	{ConsumerOwnership, "POST", "/exec/{name:.*}/resize", OverrideSingleSegment},
 	{ConsumerOwnership, "POST", "/exec/{name:.*}/start", OverrideSingleSegment},
 	{ConsumerOwnership, "GET", "/exec/{id:.*}/json", OverrideSingleSegment},
-	{ConsumerOwnership, "DELETE", "/images/{name:.*}", OverrideImageSuffixTrim},
 	{ConsumerOwnership, "DELETE", "/containers/{name:.*}", OverrideCheckpointDelete},
 	// Podman registers healthcheck as {name:.*}; ownership has always read the
 	// libpod container name as the first segment, as for every other libpod

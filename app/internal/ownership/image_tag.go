@@ -10,6 +10,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/imageselector"
 	"github.com/codeswhat/sockguard/v3/app/internal/queryparam"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
 
@@ -136,7 +137,8 @@ const (
 // reference.Domain reports for a name parsed without normalization.
 var imageTagRepoName = regexp.MustCompile(`^(?:(` + imageRefDomain + `)/)?` + imageRefPath + `$`)
 
-// isImageTagRoutePath reports whether normPath is a retag route: the
+// isImageTagRoutePath reports whether the route table sends the request to a
+// retag route: the
 // Docker-compatible POST /images/{name}/tag that dockerd and Podman's compat
 // layer both serve, or Podman's native POST /libpod/images/{name}/tag. Podman
 // registers the two on one handler (compat.TagImage), so they read their
@@ -152,12 +154,12 @@ func isImageTagRoutePath(method, normPath string) bool {
 	if method != http.MethodPost {
 		return false
 	}
-	for _, prefix := range []string{"/images/", libpodPrefix + "images/"} {
-		if rest, ok := strings.CutPrefix(normPath, prefix); ok {
-			return strings.HasSuffix(rest, "/tag") && len(rest) > len("/tag")
-		}
+	m, ok := route.Lookup(method, normPath)
+	if !ok {
+		return false
 	}
-	return false
+	e := m.Entry()
+	return e.Kind == route.KindImage && e.Tail() == "tag"
 }
 
 // imageTagOwnershipReferences reads the target of a retag for the

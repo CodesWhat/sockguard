@@ -190,17 +190,14 @@ func boolText(b bool) string {
 // table, each with why it exists.
 //
 // Three groups. Greedy names that ownership cuts at the first slash (exec and the
-// healthcheck row). The Docker
-// image extractor trimming an action suffix on a DELETE, which is item 2. And
-// routes ownership refuses or leaves to another layer on purpose.
+// healthcheck row), the SCP trailing slash, and routes ownership refuses or
+// leaves to another layer on purpose.
 var knownDrift = routetest.Merge(
 	routetest.Drift{
 		"GET /exec/{id:.*}/json | identifier":                       execGreedy,
 		"POST /exec/{name:.*}/resize | identifier":                  execGreedy,
 		"POST /exec/{name:.*}/start | identifier":                   execGreedy,
 		"GET /libpod/containers/{name:.*}/healthcheck | identifier": "Podman registers healthcheck as {name:.*} while every other libpod container route takes one segment; ownership cuts the name at the first slash (route.OverrideSingleSegment), so a slash-bearing name is checked as its first segment",
-
-		"DELETE /images/{name:.*} | image-extractor": "ownership trims /json, /history, /push, /tag, /get and /attestations for every method, so DELETE /images/foo/json reads as image foo; moby's {name:.*} makes the whole path the name. Masked today because imageEffectDenial refuses every DELETE before the identifier is used (design drift item 2)",
 
 		"POST /libpod/images/scp/{name:.*} | identifier": "the route view keeps a trailing slash in the SCP name (gorilla's {name:.*} swallows it), so ownership checks sockguard-test/ where the table reads the normalized path and says sockguard-test",
 	},
