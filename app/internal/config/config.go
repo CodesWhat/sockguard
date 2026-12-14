@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/bytesize"
@@ -2046,6 +2047,13 @@ type OwnershipConfig struct {
 	// with the owner label before forwarding the container create, the way
 	// Docker would have created it implicitly. See OwnershipImplicitVolumesCreate.
 	ImplicitVolumes string `mapstructure:"implicit_volumes"`
+	// ImplicitVolumeNames limits which missing volume names implicit_volumes:
+	// create will create. Each entry is a glob matched against the whole name,
+	// where `*` is any run of characters. Unset or empty keeps the default:
+	// any missing name is created. When set, a missing name that matches no
+	// entry is refused exactly as if implicit_volumes were deny. Existing
+	// volumes are unaffected. Requires implicit_volumes: create.
+	ImplicitVolumeNames []string `mapstructure:"implicit_volume_names"`
 }
 
 const (
@@ -2070,6 +2078,10 @@ type ClientProfileOwnershipConfig struct {
 	// ImplicitVolumes overrides ownership.implicit_volumes. A pointer so unset
 	// inherits the root value.
 	ImplicitVolumes *string `mapstructure:"implicit_volumes"`
+	// ImplicitVolumeNames overrides ownership.implicit_volume_names. Unset
+	// inherits the root list; an explicit empty list lifts the root
+	// restriction for this profile.
+	ImplicitVolumeNames []string `mapstructure:"implicit_volume_names"`
 	// Scope is "" (the profile's own owner) or "all" (every owner's
 	// resources are visible and actionable; creates are still stamped with
 	// the effective owner).
@@ -2088,7 +2100,10 @@ type EffectiveOwnership struct {
 	AllowCrossOwnerNamespaceSharing bool
 	// ImplicitVolumes is "deny" or "create", never empty.
 	ImplicitVolumes string
-	AllOwners       bool
+	// ImplicitVolumeNames is the glob allowlist for implicitly created
+	// volumes; empty means any name.
+	ImplicitVolumeNames []string
+	AllOwners           bool
 }
 
 // EffectiveOwnership merges profile over the root ownership block. A nil
@@ -2099,6 +2114,7 @@ func (c *Config) EffectiveOwnership(profile *ClientProfileConfig) EffectiveOwner
 		AllowUnownedImages:              c.Ownership.AllowUnownedImages,
 		AllowCrossOwnerNamespaceSharing: c.Ownership.AllowCrossOwnerNamespaceSharing,
 		ImplicitVolumes:                 normalizeImplicitVolumes(c.Ownership.ImplicitVolumes),
+		ImplicitVolumeNames:             slices.Clone(c.Ownership.ImplicitVolumeNames),
 	}
 	if profile == nil {
 		return eff
@@ -2115,6 +2131,9 @@ func (c *Config) EffectiveOwnership(profile *ClientProfileConfig) EffectiveOwner
 	}
 	if o.ImplicitVolumes != nil {
 		eff.ImplicitVolumes = normalizeImplicitVolumes(*o.ImplicitVolumes)
+	}
+	if o.ImplicitVolumeNames != nil {
+		eff.ImplicitVolumeNames = slices.Clone(o.ImplicitVolumeNames)
 	}
 	eff.AllOwners = o.Scope == OwnershipScopeAll
 	return eff

@@ -17,6 +17,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/glob"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/route"
@@ -304,6 +305,41 @@ func (refs *ownershipRequestReferences) implicitCandidates() (*implicitVolumeCan
 	return nil, false
 }
 
+// compileImplicitVolumeNames compiles the name globs, anchored to the whole
+// name, with the same glob semantics the other name lists use. An entry that
+// doesn't compile is dropped; config validation refuses one before it gets
+// here, so a dropped entry can only narrow what gets created.
+func compileImplicitVolumeNames(patterns []string) []*regexp.Regexp {
+	var out []*regexp.Regexp
+	for _, pattern := range patterns {
+		re, err := regexp.Compile("^" + glob.ToRegexString(pattern) + "$")
+		if err != nil {
+			continue
+		}
+		out = append(out, re)
+	}
+	return out
+}
+
+// implicitVolumeNameAllowed reports whether a missing volume name may be
+// created: always when no allowlist is set, otherwise only on a match. A list
+// whose entries all failed to compile allows nothing.
+func (o Options) implicitVolumeNameAllowed(name string) bool {
+	if len(o.ImplicitVolumeNames) == 0 {
+		return true
+	}
+	matchers := o.implicitVolumeNameMatchers
+	if matchers == nil {
+		matchers = compileImplicitVolumeNames(o.ImplicitVolumeNames)
+	}
+	for _, re := range matchers {
+		if re.MatchString(name) {
+			return true
+		}
+	}
+	return false
+}
+
 func (o Options) implicitVolumesOn() bool {
 	return o.ImplicitVolumes == ImplicitVolumesCreate && o.createVolume != nil && !o.AllOwners
 }
@@ -373,6 +409,12 @@ func planImplicitVolumes(
 			return nil, err
 		}
 		if found {
+			continue
+		}
+		if !opts.implicitVolumeNameAllowed(name) {
+			// Not on the allowlist: leave the name in the references so the
+			// authorization pass refuses it as the missing volume it is,
+			// the same answer implicit_volumes: deny gives. Nothing is created.
 			continue
 		}
 		if reason := cands.refusalFor(name); reason != "" {

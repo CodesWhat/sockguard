@@ -246,3 +246,33 @@ func TestUpstreamHandlerRefusesUnexecutedVolumePlans(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnerScopesCarryImplicitVolumeNames(t *testing.T) {
+	create := config.OwnershipImplicitVolumesCreate
+	cfg := config.Defaults()
+	cfg.Ownership.Owner = "root"
+	cfg.Ownership.ImplicitVolumes = create
+	cfg.Ownership.ImplicitVolumeNames = []string{"runner-*", "cache"}
+	cfg.Clients.Profiles = []config.ClientProfileConfig{
+		{Name: "own", Ownership: config.ClientProfileOwnershipConfig{ImplicitVolumeNames: []string{"data-*"}}},
+		{Name: "open", Ownership: config.ClientProfileOwnershipConfig{ImplicitVolumeNames: []string{}}},
+		{Name: "inherit"},
+	}
+
+	scopes := newOwnerScopes(&cfg)
+	opts := func(profile string, has bool) []string {
+		return scopes.keyFor(profile, has).options(&cfg, upstreamflavor.Capabilities{}).ImplicitVolumeNames
+	}
+	if got := opts("", false); strings.Join(got, ",") != "runner-*,cache" {
+		t.Errorf("root = %v", got)
+	}
+	if got := opts("inherit", true); strings.Join(got, ",") != "runner-*,cache" {
+		t.Errorf("inherit = %v", got)
+	}
+	if got := opts("own", true); strings.Join(got, ",") != "data-*" {
+		t.Errorf("own = %v", got)
+	}
+	if got := opts("open", true); len(got) != 0 {
+		t.Errorf("open = %v, want none", got)
+	}
+}

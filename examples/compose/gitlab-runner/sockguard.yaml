@@ -16,6 +16,65 @@ health:
   enabled: true
   path: /health
 
+# Owner isolation. Every container, network and volume the runner creates is
+# stamped with this owner label, and later calls that name one must resolve to
+# the same owner. That covers the build, helper and service containers, the
+# per-job network (FF_NETWORK_PER_BUILD), and the runner-*-cache-* and builds
+# volumes. A volume, network or container that exists with another owner's
+# label, or with no label, is refused. Change the owner if several proxies
+# share one daemon.
+#
+# implicit_volumes: create lets a job mount a named volume that doesn't exist
+# yet, for example `volumes = ["data:/data"]` in config.toml. Docker would
+# create it on the first container create, but ownership refuses a reference
+# it can't resolve. With the setting, sockguard creates the missing volume
+# itself, with the owner label, before forwarding the container create. A
+# mount that asks for a non-local volume driver or any driver options is
+# refused rather than created.
+#
+# Limits:
+#   - Volumes the runner made before ownership was turned on carry no label and
+#     are refused, including reusable cache volumes a job would otherwise
+#     reuse. Docker can't relabel a volume, so remove them once (docker volume
+#     rm) and the next job recreates them stamped. After that a cache volume is
+#     reused across jobs normally: the runner's volume create for an existing
+#     name resolves to this owner and succeeds.
+#   - Two proxies with different owners never share a cache volume. Give
+#     runners that should share caches the same owner.
+#   - Anonymous volumes dockerd creates for an image's VOLUME declaration are
+#     not labeled and keep their prior behavior. Cache and builds volumes the
+#     runner creates by name are stamped.
+#   - Service containers need FF_NETWORK_PER_BUILD. Without it the runner reaches
+#     services through HostConfig.Links or ExtraHosts, and the request body
+#     policy below refuses both. Links is refused outright, and only ExtraHosts
+#     can be allowed, by listing the hosts in allowed_extra_hosts. Ownership
+#     doesn't change that.
+#   - The runner's cleanup force-disconnects containers from networks before it
+#     removes them. The preset refuses force disconnect, the runner only logs
+#     that and goes on to force-remove the container, so cleanup still finishes.
+#   - Builds are not available: ownership refuses POST /build even if a rule
+#     allows it.
+#   - Volume-name squatting: with implicit_volumes: create, a caller that
+#     reaches this proxy's socket can claim an unused volume name by naming it
+#     in a bind or mount, and the volume is then owned by this runner and
+#     refused to other owners. implicit_volume_names narrows that to names
+#     matching runner-*, the prefix the runner gives its own cache and builds
+#     volumes, so a caller can't claim postgres-data this way. The cost: a
+#     config.toml volume such as `data:/data` is no longer created on first
+#     use. Name it runner-data. Create it first through sockguard, for example
+#     with DOCKER_HOST set to the sockguard socket, so sockguard adds the owner
+#     label. A volume the host daemon creates has no label, and jobs get 403 for
+#     it. Or widen the list. Any unused name that matches runner-* can still be
+#     claimed.
+#   - Image delete is refused. The DELETE /images/** rule below allows the
+#     request, but ownership refuses every Docker-compat image delete, so the
+#     runner's post-job image cleanup gets a 403 and images stay until pruned
+#     on the host.
+ownership:
+  owner: gitlab-runner
+  implicit_volumes: create
+  implicit_volume_names: ["runner-*"]
+
 # Exec without pinned AllowedCommands requires insecure_allow_body_blind_writes;
 # log/attach streaming requires insecure_allow_read_exfiltration. Mirrors
 # app/configs/gitlab-runner.yaml — keep both flags in sync with it.
@@ -195,7 +254,9 @@ rules:
   - match: { method: POST, path: "/images/create" }
     action: allow
 
-  # Image remove — runner prunes job images after each pipeline.
+  # Image remove — the runner would prune job images after each pipeline, but
+  # ownership refuses every Docker-compat image delete (see Limits above), so
+  # this rule is allowed and the request still gets a 403.
   - match: { method: DELETE, path: "/images/**" }
     action: allow
 
