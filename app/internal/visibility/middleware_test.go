@@ -871,42 +871,42 @@ func TestMatchesSelectorsKeyPresentNoValueConstraint(t *testing.T) {
 func TestImageReadIdentifierBranches(t *testing.T) {
 	t.Parallel()
 	// Wrong prefix
-	if _, ok := imageReadIdentifier("/containers/foo/json"); ok {
+	if _, ok := dockerImageRead("/containers/foo/json"); ok {
 		t.Fatal("wrong prefix should not match")
 	}
 	// No recognized read suffix
-	if _, ok := imageReadIdentifier("/images/foo/notjson"); ok {
+	if _, ok := dockerImageRead("/images/foo/notjson"); ok {
 		t.Fatal("/images/id/notjson should not match")
 	}
 	// No suffix at all
-	if _, ok := imageReadIdentifier("/images/justid"); ok {
+	if _, ok := dockerImageRead("/images/justid"); ok {
 		t.Fatal("/images/justid (no read suffix) should not match")
 	}
 	// Bare collection endpoints must not match
-	if _, ok := imageReadIdentifier("/images/get"); ok {
+	if _, ok := dockerImageRead("/images/get"); ok {
 		t.Fatal("bare /images/get (multi-export) should not match a single id")
 	}
-	if _, ok := imageReadIdentifier("/images/json"); ok {
+	if _, ok := dockerImageRead("/images/json"); ok {
 		t.Fatal("bare /images/json (list) should not match a single id")
 	}
 	// Happy path: inspect
-	if id, ok := imageReadIdentifier("/images/sha256:abc/json"); !ok || id != "sha256:abc" {
+	if id, ok := dockerImageRead("/images/sha256:abc/json"); !ok || id != "sha256:abc" {
 		t.Fatalf("expected match with sha256:abc, got id=%q ok=%v", id, ok)
 	}
 	// Read sub-resources: history + single-image export must gate too
-	if id, ok := imageReadIdentifier("/images/sha256:abc/history"); !ok || id != "sha256:abc" {
+	if id, ok := dockerImageRead("/images/sha256:abc/history"); !ok || id != "sha256:abc" {
 		t.Fatalf("history: expected sha256:abc, got id=%q ok=%v", id, ok)
 	}
-	if id, ok := imageReadIdentifier("/images/sha256:abc/get"); !ok || id != "sha256:abc" {
+	if id, ok := dockerImageRead("/images/sha256:abc/get"); !ok || id != "sha256:abc" {
 		t.Fatalf("get: expected sha256:abc, got id=%q ok=%v", id, ok)
 	}
 	// Namespaced image ref (contains "/") must be preserved, not truncated
-	if id, ok := imageReadIdentifier("/images/registry.io/team/app/json"); !ok || id != "registry.io/team/app" {
+	if id, ok := dockerImageRead("/images/registry.io/team/app/json"); !ok || id != "registry.io/team/app" {
 		t.Fatalf("namespaced: expected registry.io/team/app, got id=%q ok=%v", id, ok)
 	}
 	// Attestation listing (Engine API 1.55+) must gate too, so a hidden image's
 	// signer/predicate metadata isn't disclosed through this unrecognized path.
-	if id, ok := imageReadIdentifier("/images/sha256:abc/attestations"); !ok || id != "sha256:abc" {
+	if id, ok := dockerImageRead("/images/sha256:abc/attestations"); !ok || id != "sha256:abc" {
 		t.Fatalf("attestations: expected sha256:abc, got id=%q ok=%v", id, ok)
 	}
 }
@@ -928,16 +928,16 @@ func TestContainerReadIdentifierGatesSubresources(t *testing.T) {
 		{"/containers/abc/archive", "abc"},
 		{"/containers/abc/attach/ws", "abc"},
 	} {
-		id, ok := containerReadIdentifier(tc.path)
+		id, ok := dockerContainerRead(tc.path)
 		if !ok || id != tc.want {
-			t.Fatalf("containerReadIdentifier(%q) = (%q, %v), want (%q, true)", tc.path, id, ok, tc.want)
+			t.Fatalf("dockerContainerRead(%q) = (%q, %v), want (%q, true)", tc.path, id, ok, tc.want)
 		}
 	}
 	// The list endpoint and write-only paths must not match a single id.
-	if _, ok := containerReadIdentifier("/containers/json"); ok {
+	if _, ok := dockerContainerRead("/containers/json"); ok {
 		t.Fatal("bare /containers/json (list) should not match a single id")
 	}
-	if _, ok := containerReadIdentifier("/containers/create"); ok {
+	if _, ok := dockerContainerRead("/containers/create"); ok {
 		t.Fatal("/containers/create should not match a read sub-resource")
 	}
 }
@@ -945,25 +945,25 @@ func TestContainerReadIdentifierGatesSubresources(t *testing.T) {
 func TestNetworkInspectIdentifierBranches(t *testing.T) {
 	t.Parallel()
 	// Wrong prefix
-	if _, ok := networkInspectIdentifier("/containers/net"); ok {
+	if _, ok := networkInspectRead("/containers/net"); ok {
 		t.Fatal("wrong prefix should not match")
 	}
 	// Empty rest
-	if _, ok := networkInspectIdentifier("/networks/"); ok {
+	if _, ok := networkInspectRead("/networks/"); ok {
 		t.Fatal("empty rest should not match")
 	}
 	// dockerd routes /networks/{id:.*}, so a slash-bearing name is one identifier.
-	if id, ok := networkInspectIdentifier("/networks/team/net"); !ok || id != "team/net" {
+	if id, ok := networkInspectRead("/networks/team/net"); !ok || id != "team/net" {
 		t.Fatalf("slash-bearing network = (%q, %v), want (team/net, true)", id, ok)
 	}
-	if id, ok := networkInspectIdentifier("/networks/create"); !ok || id != "create" {
+	if id, ok := networkInspectRead("/networks/create"); !ok || id != "create" {
 		t.Fatalf("keyword-named resource = (%q, %v), want (create, true)", id, ok)
 	}
-	if id, ok := networkInspectIdentifier("/networks/prune"); !ok || id != "prune" {
+	if id, ok := networkInspectRead("/networks/prune"); !ok || id != "prune" {
 		t.Fatalf("keyword-named resource = (%q, %v), want (prune, true)", id, ok)
 	}
 	// Happy path
-	if id, ok := networkInspectIdentifier("/networks/net-abc"); !ok || id != "net-abc" {
+	if id, ok := networkInspectRead("/networks/net-abc"); !ok || id != "net-abc" {
 		t.Fatalf("expected match net-abc, got id=%q ok=%v", id, ok)
 	}
 }
@@ -971,25 +971,25 @@ func TestNetworkInspectIdentifierBranches(t *testing.T) {
 func TestVolumeInspectIdentifierBranches(t *testing.T) {
 	t.Parallel()
 	// Wrong prefix
-	if _, ok := volumeInspectIdentifier("/networks/vol"); ok {
+	if _, ok := dockerVolumeRead("/networks/vol"); ok {
 		t.Fatal("wrong prefix should not match")
 	}
 	// Empty rest
-	if _, ok := volumeInspectIdentifier("/volumes/"); ok {
+	if _, ok := dockerVolumeRead("/volumes/"); ok {
 		t.Fatal("empty rest should not match")
 	}
 	// Contains slash
-	if _, ok := volumeInspectIdentifier("/volumes/vol/sub"); ok {
+	if _, ok := dockerVolumeRead("/volumes/vol/sub"); ok {
 		t.Fatal("sub-path should not match")
 	}
-	if id, ok := volumeInspectIdentifier("/volumes/create"); !ok || id != "create" {
+	if id, ok := dockerVolumeRead("/volumes/create"); !ok || id != "create" {
 		t.Fatalf("keyword-named resource = (%q, %v), want (create, true)", id, ok)
 	}
-	if id, ok := volumeInspectIdentifier("/volumes/prune"); !ok || id != "prune" {
+	if id, ok := dockerVolumeRead("/volumes/prune"); !ok || id != "prune" {
 		t.Fatalf("keyword-named resource = (%q, %v), want (prune, true)", id, ok)
 	}
 	// Happy path
-	if id, ok := volumeInspectIdentifier("/volumes/vol-abc"); !ok || id != "vol-abc" {
+	if id, ok := dockerVolumeRead("/volumes/vol-abc"); !ok || id != "vol-abc" {
 		t.Fatalf("expected match vol-abc, got id=%q ok=%v", id, ok)
 	}
 }
@@ -997,69 +997,69 @@ func TestVolumeInspectIdentifierBranches(t *testing.T) {
 func TestExecInspectIdentifierBranches(t *testing.T) {
 	t.Parallel()
 	// Wrong prefix
-	if _, ok := execInspectIdentifier("/containers/exec"); ok {
+	if _, ok := dockerExecRead("/containers/exec"); ok {
 		t.Fatal("wrong prefix should not match")
 	}
 	// No trailing /json
-	if _, ok := execInspectIdentifier("/exec/abc/start"); ok {
+	if _, ok := dockerExecRead("/exec/abc/start"); ok {
 		t.Fatal("non-json tail should not match")
 	}
 	// Happy path
-	if id, ok := execInspectIdentifier("/exec/exec-99/json"); !ok || id != "exec-99" {
+	if id, ok := dockerExecRead("/exec/exec-99/json"); !ok || id != "exec-99" {
 		t.Fatalf("expected match exec-99, got id=%q ok=%v", id, ok)
 	}
 }
 
 func TestSecretInspectIdentifierBranches(t *testing.T) {
 	t.Parallel()
-	if _, ok := secretInspectIdentifier("/configs/sec"); ok {
+	if _, ok := dockerSecretRead("/configs/sec"); ok {
 		t.Fatal("wrong prefix should not match")
 	}
-	if _, ok := secretInspectIdentifier("/secrets/"); ok {
+	if _, ok := dockerSecretRead("/secrets/"); ok {
 		t.Fatal("empty rest should not match")
 	}
-	if _, ok := secretInspectIdentifier("/secrets/sec/sub"); ok {
+	if _, ok := dockerSecretRead("/secrets/sec/sub"); ok {
 		t.Fatal("sub-path should not match")
 	}
-	if id, ok := secretInspectIdentifier("/secrets/create"); !ok || id != "create" {
+	if id, ok := dockerSecretRead("/secrets/create"); !ok || id != "create" {
 		t.Fatalf("keyword-named resource = (%q, %v), want (create, true)", id, ok)
 	}
-	if id, ok := secretInspectIdentifier("/secrets/sec-1"); !ok || id != "sec-1" {
+	if id, ok := dockerSecretRead("/secrets/sec-1"); !ok || id != "sec-1" {
 		t.Fatalf("expected match sec-1, got id=%q ok=%v", id, ok)
 	}
 }
 
 func TestConfigInspectIdentifierBranches(t *testing.T) {
 	t.Parallel()
-	if _, ok := configInspectIdentifier("/secrets/cfg"); ok {
+	if _, ok := dockerConfigRead("/secrets/cfg"); ok {
 		t.Fatal("wrong prefix should not match")
 	}
-	if _, ok := configInspectIdentifier("/configs/"); ok {
+	if _, ok := dockerConfigRead("/configs/"); ok {
 		t.Fatal("empty rest should not match")
 	}
-	if _, ok := configInspectIdentifier("/configs/cfg/sub"); ok {
+	if _, ok := dockerConfigRead("/configs/cfg/sub"); ok {
 		t.Fatal("sub-path should not match")
 	}
-	if id, ok := configInspectIdentifier("/configs/create"); !ok || id != "create" {
+	if id, ok := dockerConfigRead("/configs/create"); !ok || id != "create" {
 		t.Fatalf("keyword-named resource = (%q, %v), want (create, true)", id, ok)
 	}
-	if id, ok := configInspectIdentifier("/configs/cfg-1"); !ok || id != "cfg-1" {
+	if id, ok := dockerConfigRead("/configs/cfg-1"); !ok || id != "cfg-1" {
 		t.Fatalf("expected match cfg-1, got id=%q ok=%v", id, ok)
 	}
 }
 
 func TestNodeInspectIdentifierBranches(t *testing.T) {
 	t.Parallel()
-	if _, ok := nodeInspectIdentifier("/swarm/node"); ok {
+	if _, ok := dockerNodeRead("/swarm/node"); ok {
 		t.Fatal("wrong prefix should not match")
 	}
-	if _, ok := nodeInspectIdentifier("/nodes/"); ok {
+	if _, ok := dockerNodeRead("/nodes/"); ok {
 		t.Fatal("empty rest should not match")
 	}
-	if _, ok := nodeInspectIdentifier("/nodes/n/sub"); ok {
+	if _, ok := dockerNodeRead("/nodes/n/sub"); ok {
 		t.Fatal("sub-path should not match")
 	}
-	if id, ok := nodeInspectIdentifier("/nodes/node-1"); !ok || id != "node-1" {
+	if id, ok := dockerNodeRead("/nodes/node-1"); !ok || id != "node-1" {
 		t.Fatalf("expected match node-1, got id=%q ok=%v", id, ok)
 	}
 }
@@ -1295,23 +1295,23 @@ func TestNormalizedPathForRequestUsesMetaNormPath(t *testing.T) {
 	}
 }
 
-// ---- serviceInspectIdentifier missing branches ----
+// ---- dockerServiceRead missing branches ----
 
 func TestServiceInspectIdentifierBranches(t *testing.T) {
 	t.Parallel()
-	if _, ok := serviceInspectIdentifier("/nodes/svc"); ok {
+	if _, ok := dockerServiceRead("/nodes/svc"); ok {
 		t.Fatal("wrong prefix should not match")
 	}
-	if _, ok := serviceInspectIdentifier("/services/"); ok {
+	if _, ok := dockerServiceRead("/services/"); ok {
 		t.Fatal("empty rest should not match")
 	}
-	if _, ok := serviceInspectIdentifier("/services/svc/sub"); ok {
+	if _, ok := dockerServiceRead("/services/svc/sub"); ok {
 		t.Fatal("sub-path should not match")
 	}
-	if id, ok := serviceInspectIdentifier("/services/create"); !ok || id != "create" {
+	if id, ok := dockerServiceRead("/services/create"); !ok || id != "create" {
 		t.Fatalf("keyword-named resource = (%q, %v), want (create, true)", id, ok)
 	}
-	if id, ok := serviceInspectIdentifier("/services/svc-1"); !ok || id != "svc-1" {
+	if id, ok := dockerServiceRead("/services/svc-1"); !ok || id != "svc-1" {
 		t.Fatalf("expected match svc-1, got id=%q ok=%v", id, ok)
 	}
 }
