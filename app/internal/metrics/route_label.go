@@ -83,6 +83,20 @@ func RouteCategory(method, rawPath string) string {
 	return routeLabelFor(route.Lookup(method, apipath.NormalizePath(rawPath)))
 }
 
+// SummaryRouteLabel is the route label of a completed request's summary. It
+// reads the row the filter stamped, or looks the already-normalized path up
+// without normalizing it again, so it agrees with the Prometheus series for the
+// same request. A summary with no normalized path reads "unknown".
+func SummaryRouteLabel(s logging.RequestSummary) string {
+	if s.RouteFound {
+		return routeLabelFor(s.Route, true)
+	}
+	if s.NormalizedPath == "" {
+		return unknownRouteLabel
+	}
+	return routeLabelFor(route.Lookup(s.Method, s.NormalizedPath))
+}
+
 // routeLabel labels one request. The access log middleware has already looked
 // the normalized path up and stamped the row on meta, so the common case reads
 // that stamp. A request without one (its NormPath was set directly, or it

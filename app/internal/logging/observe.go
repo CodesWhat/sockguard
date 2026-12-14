@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/inbound"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // RequestSummary is a value copy of the facts a completed request leaves in
@@ -14,10 +15,15 @@ import (
 type RequestSummary struct {
 	Method         string
 	NormalizedPath string
-	Decision       string
-	ReasonCode     string
-	Rule           int
-	Profile        string
+	// Route is the route table row the filter stamped for NormalizedPath,
+	// valid only when RouteFound is true. Labelers read it instead of
+	// normalizing NormalizedPath a second time.
+	Route      route.Match
+	RouteFound bool
+	Decision   string
+	ReasonCode string
+	Rule       int
+	Profile    string
 	// CredentialID is the id of the header credential that selected Profile,
 	// empty when none did. Public, never the secret.
 	CredentialID string
@@ -76,6 +82,8 @@ func ObserveRequestsMiddleware(observe func(RequestSummary)) func(http.Handler) 
 			summary := RequestSummary{
 				Method:         requestMethod(r),
 				NormalizedPath: meta.NormPath,
+				Route:          meta.Route,
+				RouteFound:     meta.RouteFound,
 				Decision:       meta.Decision,
 				ReasonCode:     meta.ReasonCode,
 				Rule:           meta.Rule,
