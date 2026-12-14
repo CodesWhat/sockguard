@@ -3,9 +3,9 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.5 is the current stable feature line, with v3.5.4 the latest release.
-This release is a fix and performance release for the systemd watchdog interval, metrics label encoding and proxy
-buffer reuse, on top of the v3.5.3 address normalization fixes. See the [migration guide](/migration) before upgrading. Only
+Sockguard v3.5 is the current stable feature line, with v3.5.5 the latest release.
+This release is a security release for Podman builds, the native Podman container create and owner isolation, on top of
+the v3.5.4 watchdog, metrics and buffer pooling fixes. See the [migration guide](/migration) before upgrading. Only
 the 3.5.x line gets security fixes. The 3.4.x, 3.3.x, 3.2.x and 3.0.x lines are retired, so upgrade to 3.5.
 
 The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
@@ -354,16 +354,26 @@ not a published v3.1 release or a statement-coverage score.
 | Metrics | Label values with invalid UTF-8 are emitted with U+FFFD in place of the bad bytes, so a scrape no longer fails to parse. |
 | Performance | The reverse proxy reuses its 32KB response copy buffers through a pool, cutting per-request allocation on a 4 MiB body from about 40.4 KB to about 7.7 KB. |
 
+## Shipped in v3.5.5
+
+| Track | What landed |
+| --- | --- |
+| Podman builds | The SBOM scanner query parameters (`sbom-*`) on `/build` and `/libpod/build` are gated. The scanner command and image need `allow_run_instructions` and an `allowed_podman_controls` grant, and the output parameters need `insecure_allow_body_blind_writes`. |
+| Podman create | The native container create enforces `require_no_new_privileges`, `require_drop_all_capabilities`, `required_labels` and `deny_selinux_label_override`, refuses `cgroups_mode` and `seccomp_policy` values that skip a configured limit or profile, applies the endpoint rules to the `Networks` map, and takes `allowed_secrets`. |
+| Ownership | Named volumes in a create's `Volumes` map, cluster volumes, volume labels and delete races are owner-checked. `ownership.implicit_volumes: create` lets a create name a volume that doesn't exist yet, and the `github-actions-runner` preset uses it. |
+| Support | Only the 3.5.x line gets security fixes. 3.4.x, 3.3.x, 3.2.x and 3.0.x are retired. |
+| Watchdog | The systemd watchdog settings are parsed the way `sd_watchdog_enabled()` does. |
+
 ## In progress for the next 3.5 release
 
 | Track | What's landing |
 | --- | --- |
-| Route table | The proxy reads stream and hijack classes, and the approvals and ping routes, from one route table, with one shared parser for the API version segment. |
-| Create intent | Docker container create, Podman container create and Podman pod create read their fields through one shared create intent and one evaluator. Policy decisions and deny reasons stay the same. |
-| Podman create gates | `POST /libpod/containers/create` now enforces `require_no_new_privileges`, `require_drop_all_capabilities`, `required_labels` and `deny_selinux_label_override`, denies `cgroups_mode` values that skip resource limits while a `require_*_limit` gate is on, denies `seccomp_policy: "image"` while a seccomp gate is set, and applies the endpoint config rules to the `Networks` map. |
-| Ownership | On a Podman upstream, a Docker-compatible create (`POST /containers/create`) checks the named volumes in the top-level `Volumes` map, and a native create (`POST /libpod/containers/create`) checks the named volumes in the `volumes` list and the `mounts` entries of type `image`. A cluster volume no longer satisfies a mount, and the owner label can't be set through `VolumeOptions.Labels`. |
+| Route table | Stream and hijack classes, the approvals and ping routes, the request metrics `route` label and the plugin request inspector are read from one route table. Podman-only routes that Docker's router doesn't have are no longer treated as Docker routes. The route catalog is generated from moby's router source, so routes like `POST /build/cancel` have table rows. |
+| Owner isolation | Container names, libpod network and volume names, exec IDs and image names are read the way the daemon routes them, so a name with a slash is checked as the full name. A libpod network named `exists` gets the visibility inspect filter like any other. |
+| Request filter | A request whose decoded path holds an ASCII control character is refused. |
+| Validation | `sockguard validate` and startup warn when a rule admits a route the refusal checks don't probe. |
 
-These are in 3.5.5-rc.1, which isn't a stable release yet. See the `3.5.5-rc.1` section of the CHANGELOG for the full list.
+See the Unreleased section of the CHANGELOG for the full list.
 
 ## Twelve-month direction
 
