@@ -4,10 +4,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // TestMatchesBuildkitTunnelInspectionDirectControlMethodPaths pins the fix
-// for CodeRabbit's phase-1 finding: matchesBuildkitTunnelInspection must
+// for CodeRabbit's phase-1 finding: HookBuildkitTunnel must
 // also catch direct moby.buildkit.v1.Control/<Method> paths (the third
 // shape cmd/rules.go's buildkitTunnelEndpoints probes at startup), not just
 // /session and /grpc — otherwise a rule admitted by
@@ -23,8 +25,8 @@ func TestMatchesBuildkitTunnelInspectionDirectControlMethodPaths(t *testing.T) {
 		"/moby.buildkit.v1.Control/ListWorkers",
 	}
 	for _, p := range matchPaths {
-		if !matchesBuildkitTunnelInspection(p) {
-			t.Errorf("matchesBuildkitTunnelInspection(%q) = false, want true", p)
+		if hookOf("POST", p) != route.HookBuildkitTunnel {
+			t.Errorf("HookBuildkitTunnel(%q) = false, want true", p)
 		}
 	}
 
@@ -37,8 +39,8 @@ func TestMatchesBuildkitTunnelInspectionDirectControlMethodPaths(t *testing.T) {
 		"/grpcs",
 	}
 	for _, p := range denyPaths {
-		if matchesBuildkitTunnelInspection(p) {
-			t.Errorf("matchesBuildkitTunnelInspection(%q) = true, want false", p)
+		if hookOf("POST", p) == route.HookBuildkitTunnel {
+			t.Errorf("HookBuildkitTunnel(%q) = true, want false", p)
 		}
 	}
 }
@@ -49,7 +51,7 @@ func TestMatchesBuildkitTunnelInspectionDirectControlMethodPaths(t *testing.T) {
 // denied once request_body.buildkit is configured, exactly like /session and
 // /grpc already are. This is the routing-level counterpart to the matcher
 // unit test above: it proves normalizePath's version-prefix stripping feeds
-// matchesBuildkitTunnelInspection the same "/moby.buildkit.v1.Control/..."
+// HookBuildkitTunnel the same "/moby.buildkit.v1.Control/..."
 // shape a bare request would.
 func TestInspectAllowedRequestDeniesBuildkitDirectControlMethodPathAfterVersionStrip(t *testing.T) {
 	allow, _ := CompileRule(Rule{Methods: []string{http.MethodPost}, Pattern: "/moby.buildkit.v1.Control/**", Action: ActionAllow, Index: 0})

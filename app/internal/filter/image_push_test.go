@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 func pushTestPolicy(podman bool) imagePushPolicy {
@@ -29,7 +31,7 @@ func inspectPush(t *testing.T, p imagePushPolicy, method, target string, headers
 		req.Header.Set(k, v)
 	}
 	normalized := NormalizePath(req.URL.Path)
-	if !matchesImagePushInspection(normalized) {
+	if hookOf("POST", normalized) != route.HookImagePush {
 		return "<not matched>"
 	}
 	reason, err := p.inspect(nil, req, normalized)
@@ -368,7 +370,7 @@ func TestImagePushRawPathIsNotCleaned(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/", nil)
 			req.URL = &url.URL{Path: tc.path}
 			normalized := NormalizePath(req.URL.Path)
-			if !matchesImagePushInspection(normalized) {
+			if hookOf("POST", normalized) != route.HookImagePush {
 				t.Fatalf("%q did not match", normalized)
 			}
 			reason, err := p.inspect(nil, req, normalized)

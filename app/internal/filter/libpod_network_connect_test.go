@@ -451,7 +451,7 @@ func TestDockerNetworkConnectUnchangedByLibpodSharing(t *testing.T) {
 
 // TestLibpodNetworkConnectIsWiredIntoTheMiddleware drives the real filter
 // chain rather than the policy method, so it fails if compileRuntimePolicy's
-// table or matchesLibpodNetworkInspection stops routing the libpod
+// table or HookLibpodNetwork stops routing the libpod
 // connect/disconnect paths at the inspector — the half of the gap that a
 // method-level test cannot see.
 func TestLibpodNetworkConnectIsWiredIntoTheMiddleware(t *testing.T) {

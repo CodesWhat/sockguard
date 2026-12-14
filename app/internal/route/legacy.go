@@ -16,6 +16,8 @@ const (
 	// ConsumerOwnership is internal/ownership: which resource a request names,
 	// for the owner check.
 	ConsumerOwnership
+	// ConsumerFilter is internal/filter: the request-body inspector dispatch.
+	ConsumerFilter
 
 	consumerEnd
 )
@@ -128,6 +130,10 @@ var legacyRows = []legacyRow{
 	{ConsumerOwnership, "POST", "/swarm/init", OverrideUngated},
 	{ConsumerOwnership, "POST", "/swarm/join", OverrideUngated},
 	{ConsumerOwnership, "POST", "/swarm/unlock", OverrideUngated},
+	// filter takes one segment for the exec start and resize inspectors, so POST
+	// /exec/a/b/start reaches the daemon uninspected.
+	{ConsumerFilter, "POST", "/exec/{name:.*}/start", OverrideSingleSegment},
+	{ConsumerFilter, "POST", "/exec/{name:.*}/resize", OverrideSingleSegment},
 }
 
 // legacyByConsumer holds each consumer's overrides indexed by row ID.
