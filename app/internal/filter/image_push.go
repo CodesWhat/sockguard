@@ -158,10 +158,6 @@ func classifyPushRoutes(normalizedPath string) pushRoutes {
 	return routes
 }
 
-func matchesImagePushInspection(normalizedPath string) bool {
-	return classifyPushRoutes(normalizedPath) != 0
-}
-
 func pushNameBetween(p, prefix, suffix string) string {
 	rest, ok := strings.CutPrefix(p, prefix)
 	if !ok {

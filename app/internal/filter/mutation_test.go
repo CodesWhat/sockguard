@@ -13,6 +13,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/imagetrust"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 func TestMutationChainInjectsRequiredLabelBeforeContainerPolicy(t *testing.T) {
@@ -195,8 +196,8 @@ func TestMutationChainImageTrustEvaluatesRemappedTarget(t *testing.T) {
 		},
 	}}})
 	policies := []requestInspectPolicy{
-		{method: http.MethodPost, matches: matchesContainerCreateInspection, severity: inspectSeverityCritical, inspect: newContainerCreateMutationPolicy(engine).inspect},
-		{method: http.MethodPost, matches: matchesContainerCreateInspection, severity: inspectSeverityCritical, inspect: trustPolicy.inspect},
+		{method: http.MethodPost, hook: route.HookContainerCreate, severity: inspectSeverityCritical, inspect: newContainerCreateMutationPolicy(engine).inspect},
+		{method: http.MethodPost, hook: route.HookContainerCreate, severity: inspectSeverityCritical, inspect: trustPolicy.inspect},
 	}
 	runtime := runtimePolicy{inspectPoliciesByMethod: groupInspectPoliciesByMethod(policies)}
 	req := httptest.NewRequest(http.MethodPost, "/containers/create", strings.NewReader(`{"Image":"signed.example/app:v1"}`))

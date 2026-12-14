@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // ARITHMETIC_BASE middleware.go:18:28
@@ -464,54 +466,54 @@ func TestSplitSecurityOptKVLeadingSeparator(t *testing.T) {
 // middleware.go mutants
 // ---------------------------------------------------------------------------
 
-// CONDITIONALS_NEGATION middleware.go — matchesImageLoadInspection path check.
+// CONDITIONALS_NEGATION middleware.go — HookImageLoad path check.
 // Method routing is now enforced structurally by inspectPoliciesByMethod;
 // the matches func checks path only.
 func TestMatchesImageLoadInspection_Guards(t *testing.T) {
-	if !matchesImageLoadInspection("/images/load") {
+	if hookOf("POST", "/images/load") != route.HookImageLoad {
 		t.Fatal("/images/load should match")
 	}
-	if matchesImageLoadInspection("/images/list") {
+	if hookOf("POST", "/images/list") == route.HookImageLoad {
 		t.Fatal("/images/list should not match image load inspection")
 	}
 }
 
-// CONDITIONALS_NEGATION middleware.go — matchesVolumeInspection path check.
+// CONDITIONALS_NEGATION middleware.go — HookVolume path check.
 func TestMatchesVolumeInspection_Guards(t *testing.T) {
-	if !matchesVolumeInspection("/volumes/create") {
+	if hookOf("POST", "/volumes/create") != route.HookVolume {
 		t.Fatal("/volumes/create should match")
 	}
 }
 
-// CONDITIONALS_NEGATION middleware.go — matchesVolumeInspection wrong path.
+// CONDITIONALS_NEGATION middleware.go — HookVolume wrong path.
 // mutant flips normalizedPath == "/volumes/create" to !=.
 func TestMatchesVolumeInspection_WrongPath(t *testing.T) {
-	if matchesVolumeInspection("/volumes/list") {
+	if hookOf("POST", "/volumes/list") == route.HookVolume {
 		t.Fatal("/volumes/list should not match volume inspection")
 	}
 }
 
-// CONDITIONALS_NEGATION middleware.go — matchesNetworkInspection path check.
+// CONDITIONALS_NEGATION middleware.go — HookNetwork path check.
 func TestMatchesNetworkInspection_Guards(t *testing.T) {
-	if !matchesNetworkInspection("/networks/create") {
+	if hookOf("POST", "/networks/create") != route.HookNetwork {
 		t.Fatal("/networks/create should match")
 	}
 }
 
-// CONDITIONALS_NEGATION middleware.go — matchesNetworkInspection wrong path.
+// CONDITIONALS_NEGATION middleware.go — HookNetwork wrong path.
 // isNetworkWritePath mutant flips to !isNetworkWritePath.
 func TestMatchesNetworkInspection_WrongPath(t *testing.T) {
-	if matchesNetworkInspection("/networks/list") {
+	if hookOf("POST", "/networks/list") == route.HookNetwork {
 		t.Fatal("/networks/list should not match network inspection")
 	}
 }
 
-// CONDITIONALS_NEGATION middleware.go — matchesPluginInspection path check.
+// CONDITIONALS_NEGATION middleware.go — HookPlugin path check.
 func TestMatchesPluginInspection_Guards(t *testing.T) {
-	if !matchesPluginInspection("/plugins/pull") {
+	if hookOf("POST", "/plugins/pull") != route.HookPlugin {
 		t.Fatal("/plugins/pull should match")
 	}
-	if matchesPluginInspection("/plugins/disable") {
+	if hookOf("POST", "/plugins/disable") == route.HookPlugin {
 		t.Fatal("/plugins/disable should not match plugin inspection")
 	}
 }
@@ -541,7 +543,7 @@ func TestInspectAllowedRequest_SeverityGating(t *testing.T) {
 }
 
 // CONDITIONALS_NEGATION middleware.go:447:57
-// inspectAllowedRequest second loop: `policy.matches != nil && !policy.matches(...)` — mutant flips inner `!`.
+// inspectAllowedRequest second loop: `policy.hook != hook` — mutant flips inner `!`.
 // If the negation flips, a policy that doesn't match the path would be applied instead of skipped.
 // Test: POST /images/load with a policy that only applies to /volumes/create — must not interfere.
 func TestInspectAllowedRequest_MatchesFilterSkipsWrongPath(t *testing.T) {
