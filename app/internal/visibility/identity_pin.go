@@ -28,41 +28,28 @@ type pinTarget struct {
 }
 
 // readPinTarget classifies the reads requestVisibleWithPolicy resolves through
-// an immutable-ID-bearing inspect: containers, images and secrets.
+// an immutable-ID-bearing inspect: containers, images and secrets. t is the
+// request's route target.
 //
 // Image save routes (GET /images/{name}/get and the libpod spelling) are left
 // out on purpose. An archive saved by ID carries no RepoTags, so pinning the
 // reference would make `docker save repo:tag` and `podman save` load untagged.
 // They keep the visibility inspect check and forward the reference as sent.
-func readPinTarget(normPath string) (pinTarget, bool) {
-	if isImageSavePath(normPath) {
+//
+// Of the data-disclosing POSTs only attach is pinned: the libpod checkpoint and
+// mount routes keep the check alone.
+func readPinTarget(t visibilityTarget, normPath string) (pinTarget, bool) {
+	if !t.ok || t.exec || isImageSavePath(normPath) {
 		return pinTarget{}, false
 	}
-	if identifier, ok := containerReadIdentifier(normPath); ok {
-		return pinTarget{dockerresource.KindContainer, "/containers/", identifier}, true
+	if t.post && t.libpod && !strings.HasSuffix(normPath, "/attach") {
+		return pinTarget{}, false
 	}
-	if identifier, ok := libpodContainerReadIdentifier(normPath); ok {
-		return pinTarget{dockerresource.KindContainer, libpodPrefix + "containers/", identifier}, true
+	prefix := t.pinPrefix()
+	if prefix == "" {
+		return pinTarget{}, false
 	}
-	if identifier, ok := containerAttachPostIdentifier(normPath); ok {
-		return pinTarget{dockerresource.KindContainer, "/containers/", identifier}, true
-	}
-	if identifier, ok := libpodContainerDataPostIdentifier(normPath); ok && strings.HasSuffix(normPath, "/attach") {
-		return pinTarget{dockerresource.KindContainer, libpodPrefix + "containers/", identifier}, true
-	}
-	if identifier, ok := imageReadIdentifier(normPath); ok {
-		return pinTarget{dockerresource.KindImage, "/images/", identifier}, true
-	}
-	if identifier, ok := libpodImageReadIdentifier(normPath); ok {
-		return pinTarget{dockerresource.KindImage, libpodPrefix + "images/", identifier}, true
-	}
-	if identifier, ok := secretInspectIdentifier(normPath); ok {
-		return pinTarget{dockerresource.KindSecret, "/secrets/", identifier}, true
-	}
-	if identifier, ok := libpodSecretInspectIdentifier(normPath); ok {
-		return pinTarget{dockerresource.KindSecret, libpodPrefix + "secrets/", identifier}, true
-	}
-	return pinTarget{}, false
+	return pinTarget{t.kind, prefix, t.identifier}, true
 }
 
 // isImageSavePath reports the single-image save routes, which forward the
@@ -84,7 +71,7 @@ func isImageSavePath(normPath string) bool {
 // A request whose policy ran no inspect (no axis applies to the kind) has
 // nothing to bind and passes unchanged.
 func pinVisibleRead(logger *slog.Logger, w http.ResponseWriter, r *http.Request, normPath string) bool {
-	target, ok := readPinTarget(normPath)
+	target, ok := readPinTarget(requestTarget(w, r, normPath), normPath)
 	if !ok {
 		return true
 	}

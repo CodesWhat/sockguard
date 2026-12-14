@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
@@ -39,13 +38,6 @@ import (
 // selectors for that, and get their containers map narrowed like the rest.
 
 const networkListPath = "/networks"
-
-// isNetworkInspectPath reports whether normPath is GET /networks/{id}. A
-// network name may itself carry slashes, so everything after the prefix counts.
-func isNetworkInspectPath(normPath string) bool {
-	rest, ok := strings.CutPrefix(normPath, networkListPath+"/")
-	return ok && rest != ""
-}
 
 // networkNameVisible reports whether a network is listed by exact,
 // case-sensitive name. Without visible_networks every name is.

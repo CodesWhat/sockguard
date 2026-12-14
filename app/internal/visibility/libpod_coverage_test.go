@@ -19,8 +19,8 @@ import (
 // auditing internal/visibility/libpod_paths.go against its Docker-compat
 // counterparts in middleware.go: the images route family was absent from both
 // the list-filter set and the inspect dispatch, GET /libpod/events was in
-// neither, and libpodContainerReadIdentifier's suffix list was shorter than
-// containerReadIdentifier's.
+// neither, and libpodContainerRead's suffix list was shorter than
+// dockerContainerRead's.
 //
 // Every test here carries a Docker-compat leg over the same fixture, so a
 // change that silently stopped the middleware from touching ANY request would
@@ -497,8 +497,8 @@ func TestLibpodImageCollectionRoutesAreNotImageIdentifiers(t *testing.T) {
 		"/libpod/images/export",
 		"/images/json",
 	} {
-		if identifier, ok := libpodImageReadIdentifier(path); ok {
-			t.Fatalf("libpodImageReadIdentifier(%q) = %q, want no match", path, identifier)
+		if identifier, ok := libpodImageRead(path); ok {
+			t.Fatalf("libpodImageRead(%q) = %q, want no match", path, identifier)
 		}
 	}
 }
@@ -696,8 +696,8 @@ func TestLibpodEventsWithPatternsOnlyPolicyIsForwarded(t *testing.T) {
 // --- gap 3: the per-resource read suffix lists ----------------------------
 
 // TestLibpodReadSubresourcesHideHiddenResource covers the third gap and the
-// siblings the audit turned up next to it: libpodContainerReadIdentifier's
-// suffix list was shorter than containerReadIdentifier's (no "archive"), and
+// siblings the audit turned up next to it: libpodContainerRead's
+// suffix list was shorter than dockerContainerRead's (no "archive"), and
 // the pod, network, volume and secret identifiers matched only ".../json"
 // while Podman also serves /exists, /top, /export and — for networks — the
 // bare /libpod/networks/{id} spelling from the same handlers.
@@ -873,19 +873,19 @@ func TestVisibilityLibpodContainerReadsApplyNamePatternPolicy(t *testing.T) {
 }
 
 // TestLibpodListRoutesAreNotSingleResourceIdentifiers guards the one hazard
-// the broadened network matcher introduces: singleSegmentIdentifier was
+// the broadened network matcher introduces: the Docker-compat inspect reader was
 // written for the Docker-compat API, where "json" is only ever a write-side
 // collection keyword, so the bare /libpod/networks/{id} spelling has to
 // exclude the list route by hand.
 func TestLibpodListRoutesAreNotSingleResourceIdentifiers(t *testing.T) {
 	t.Parallel()
 	matchers := map[string]func(string) (string, bool){
-		"libpodContainerReadIdentifier":  libpodContainerReadIdentifier,
-		"libpodImageReadIdentifier":      libpodImageReadIdentifier,
-		"libpodPodReadIdentifier":        libpodPodReadIdentifier,
-		"libpodNetworkInspectIdentifier": libpodNetworkInspectIdentifier,
-		"libpodVolumeInspectIdentifier":  libpodVolumeInspectIdentifier,
-		"libpodSecretInspectIdentifier":  libpodSecretInspectIdentifier,
+		"libpodContainerRead": libpodContainerRead,
+		"libpodImageRead":     libpodImageRead,
+		"libpodPodRead":       libpodPodRead,
+		"libpodNetworkRead":   libpodNetworkRead,
+		"libpodVolumeRead":    libpodVolumeRead,
+		"libpodSecretRead":    libpodSecretRead,
 	}
 	listRoutes := []string{
 		"/libpod/containers/json",
@@ -1145,12 +1145,12 @@ func TestLibpodUnscopeableReadsAreInertWithoutVisibilityPolicy(t *testing.T) {
 func TestLibpodUnscopeableReadsAreNotCoveredByAnyVisibilityIdentifier(t *testing.T) {
 	t.Parallel()
 	identifiers := map[string]func(string) (string, bool){
-		"libpodContainerReadIdentifier":  libpodContainerReadIdentifier,
-		"libpodImageReadIdentifier":      libpodImageReadIdentifier,
-		"libpodPodReadIdentifier":        libpodPodReadIdentifier,
-		"libpodNetworkInspectIdentifier": libpodNetworkInspectIdentifier,
-		"libpodVolumeInspectIdentifier":  libpodVolumeInspectIdentifier,
-		"libpodSecretInspectIdentifier":  libpodSecretInspectIdentifier,
+		"libpodContainerRead": libpodContainerRead,
+		"libpodImageRead":     libpodImageRead,
+		"libpodPodRead":       libpodPodRead,
+		"libpodNetworkRead":   libpodNetworkRead,
+		"libpodVolumeRead":    libpodVolumeRead,
+		"libpodSecretRead":    libpodSecretRead,
 	}
 	for _, read := range filter.LibpodUnscopeableReads() {
 		t.Run(read.Path, func(t *testing.T) {

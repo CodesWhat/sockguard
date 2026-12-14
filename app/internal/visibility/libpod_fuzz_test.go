@@ -114,13 +114,13 @@ func FuzzLibpodPathIdentifiers(f *testing.F) {
 		allowSlash bool
 	}
 	helpers := []identifierHelper{
-		{"libpodContainerReadIdentifier", libpodContainerReadIdentifier, true},
-		{"libpodImageReadIdentifier", libpodImageReadIdentifier, true},
-		{"libpodPodReadIdentifier", libpodPodReadIdentifier, false},
-		{"libpodNetworkInspectIdentifier", libpodNetworkInspectIdentifier, false},
-		{"libpodVolumeInspectIdentifier", libpodVolumeInspectIdentifier, false},
-		{"libpodSecretInspectIdentifier", libpodSecretInspectIdentifier, false},
-		{"libpodExecInspectIdentifier", libpodExecInspectIdentifier, false},
+		{"libpodContainerRead", libpodContainerRead, true},
+		{"libpodImageRead", libpodImageRead, true},
+		{"libpodPodRead", libpodPodRead, false},
+		{"libpodNetworkRead", libpodNetworkRead, false},
+		{"libpodVolumeRead", libpodVolumeRead, false},
+		{"libpodSecretRead", libpodSecretRead, false},
+		{"libpodExecRead", libpodExecRead, false},
 	}
 
 	f.Fuzz(func(t *testing.T, normPath string) {

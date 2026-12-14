@@ -197,6 +197,17 @@ type Entry struct {
 	Source string
 }
 
+// Tail is the literal last segment of the pattern ("json" for
+// /containers/{name:.*}/json), or "" when the pattern ends in a parameter or
+// has no segments.
+func (e Entry) Tail() string {
+	tail := e.Pattern[strings.LastIndexByte(e.Pattern, '/')+1:]
+	if strings.HasPrefix(tail, "{") {
+		return ""
+	}
+	return tail
+}
+
 // ID identifies an Entry by its position in the table.
 type ID uint16
 
