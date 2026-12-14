@@ -652,7 +652,7 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 			refs.addNameQueryLockNames(r, dockerresource.KindContainer)
 		}
 		return refs, err
-	case post.networkMembershipChange(normPath):
+	case r.Method == http.MethodPost && post.networkMembershipChange(normPath):
 		return extractNetworkMembershipOwnershipReferences(r)
 	case r.Method == http.MethodPost && normPath == "/secrets/create":
 		return mutateCompatSecretCreateOwnershipRequest(r, opts)
@@ -686,7 +686,7 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 		return mutateImageCreateOwnershipRequest(r, normPath, opts)
 	case isImageLoadRoutePath(r.Method, normPath):
 		return imageLoadOwnershipReferences(r, normPath, opts), nil
-	case post.commit(normPath):
+	case r.Method == http.MethodPost && post.commit(normPath):
 		return mutateCommitOwnershipRequest(r, normPath, opts)
 	case r.Method == http.MethodPost && (normPath == "/build" || normPath == libpodPrefix+"build"):
 		return mutateBuildOwnershipRequest(r, normPath, opts)
