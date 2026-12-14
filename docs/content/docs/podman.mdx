@@ -634,18 +634,17 @@ upstream is held to the same rule for an unqualified name.
   the route when a rule or client profile allows it. The `readonly.yaml`
   preset denies `GET /libpod/containers/**/healthcheck` ahead of its
   `GET /**` allow. The LinuxServer compatibility rules deny
-  `GET /libpod/containers/*/healthcheck` unless `EXEC` is enabled, and that
-  `*` matches one path segment. Podman registers this route with a greedy
-  `{name:.*}`, so a path like `/libpod/containers/a/b/healthcheck` isn't
-  caught by the compatibility deny and `LIBPOD_CONTAINERS=1` allows it.
-  Podman has no container it can resolve that to, because container names
-  match `[a-zA-Z0-9][a-zA-Z0-9_.-]*` and IDs are hex, so a name with a `/`
-  gets a `404` from Podman and no healthcheck runs. A hand-written deny
-  should still use `**`, as the preset does. For a path with one name
-  segment, owner isolation already refuses it for a container another owner
-  holds. Owner isolation reads the first segment after `/libpod/containers/`
-  as the container, so on a nested path like the one above it checks `a` while
-  Podman would look up `a/b`.
+  `GET /libpod/containers/**/healthcheck` unless `EXEC` is enabled. Podman
+  registers this route with a greedy `{name:.*}`, and the `**` covers a
+  slash-bearing or `%2F`-encoded name like `/libpod/containers/a/b/healthcheck`
+  too, so with `EXEC=0` it's denied even when `LIBPOD_CONTAINERS=1`. A
+  hand-written deny should use `**` the same way, as the preset does. Podman
+  has no container it can resolve a nested name to, because container names
+  match `[a-zA-Z0-9][a-zA-Z0-9_.-]*` and IDs are hex, so Podman answers it
+  with a `404` and no healthcheck runs. Owner isolation is a separate check
+  from that deny. It reads the whole greedy name after
+  `/libpod/containers/`, so on the nested path above it looks up `a/b`, which
+  no owner holds, and refuses it. It no longer checks only `a`.
 - `POST /libpod/containers/*/mount` — mounts the container's root filesystem
   on the daemon host and returns that path. It reads neither a query nor a
   body. The response does not carry file contents, so this is not an
