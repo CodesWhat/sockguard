@@ -305,7 +305,7 @@ func middlewareWithDeps(logger *slog.Logger, opts Options, deps visibilityDeps) 
 				// it sits beside. Every other write is scoped by ownership, not
 				// visibility.
 				if r.Method == http.MethodPost {
-					if normPath := normalizedPathForRequest(w, r); isLibpodContainerDataPost(normPath) || isContainerAttachPost(normPath) {
+					if normPath := normalizedPathForRequest(w, r); requestTarget(w, r, normPath).post {
 						handleVisibilityInspectRequest(logger, next, deps, w, r, normPath, &effectivePolicy)
 						return
 					}
@@ -720,7 +720,8 @@ func writeResourceNotFound(w http.ResponseWriter) error {
 // visibility check and either forwards the request or returns 404 when the
 // resource fails the policy.
 func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps visibilityDeps, w http.ResponseWriter, r *http.Request, normPath string, policy *compiledPolicy) {
-	visible, missing, err := requestVisibilityWithPolicy(r.Context(), normPath, policy, deps)
+	target := requestTarget(w, r, normPath)
+	visible, missing, err := requestVisibilityForTarget(r.Context(), target, policy, deps)
 	if err != nil {
 		logger.ErrorContext(r.Context(), "visibility policy lookup failed", "error", logging.SafeString(err.Error()), "method", logging.SafeString(r.Method), "path", logging.SafeString(r.URL.Path))
 		logging.SetDeniedWithCode(w, r, reasonCodeVisibilityPolicyLookupFailed, "visibility policy lookup failed", nil)
@@ -767,7 +768,7 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 	if handlePodRead(logger, next, deps, w, r, normPath, policy) {
 		return
 	}
-	if isNetworkInspectPath(normPath) {
+	if target.kind == dockerresource.KindNetwork && target.tail == "" {
 		if r.Method == http.MethodHead {
 			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
 			return
@@ -778,7 +779,7 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 		})
 		return
 	}
-	if _, native := libpodNetworkInspectIdentifier(normPath); native && !strings.HasSuffix(normPath, "/exists") {
+	if target.kind == dockerresource.KindLibpodNetwork && !strings.HasSuffix(normPath, "/exists") {
 		if r.Method == http.MethodHead {
 			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
 			return
@@ -1488,40 +1489,27 @@ func requestVisibleWithPolicy(ctx context.Context, normPath string, policy *comp
 // such resource: the caller answers that exactly as it answers a hidden one,
 // because a daemon's own not-found tells a client which names exist.
 func requestVisibilityWithPolicy(ctx context.Context, normPath string, policy *compiledPolicy, deps visibilityDeps) (visible, missing bool, err error) {
+	return requestVisibilityForTarget(ctx, pathTarget(normPath), policy, deps)
+}
+
+// requestVisibilityForTarget is requestVisibilityWithPolicy for a request whose
+// route target is already resolved.
+func requestVisibilityForTarget(ctx context.Context, target visibilityTarget, policy *compiledPolicy, deps visibilityDeps) (visible, missing bool, err error) {
 	hasSelectors := len(policy.selectors) > 0
 	hasPatterns := policy.hasPatternAxes()
 
 	if !hasSelectors && !hasPatterns {
 		return true, false, nil
 	}
-	if identifier, ok := containerReadIdentifier(normPath); ok {
-		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
-	}
-	if identifier, ok := libpodContainerReadIdentifier(normPath); ok {
-		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
-	}
-	if identifier, ok := libpodContainerDataPostIdentifier(normPath); ok {
-		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
-	}
-	if identifier, ok := containerAttachPostIdentifier(normPath); ok {
-		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindContainer, identifier, policy)
-	}
-	if identifier, ok := imageReadIdentifier(normPath); ok {
-		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindImage, identifier, policy)
-	}
-	if identifier, ok := libpodImageReadIdentifier(normPath); ok {
-		return resourceVisibilityWithPolicy(ctx, deps, dockerresource.KindImage, identifier, policy)
+	if !target.ok {
+		return true, false, nil
 	}
 	// Both exec-inspect spellings resolve through the same upstream inspector:
 	// Podman serves GET /exec/{id}/json and GET /libpod/exec/{id}/json from one
 	// handler over one exec-session store, so the Docker-compat inspect answers
 	// for a session created either way.
-	execID, isExecInspect := execInspectIdentifier(normPath)
-	if !isExecInspect {
-		execID, isExecInspect = libpodExecInspectIdentifier(normPath)
-	}
-	if isExecInspect {
-		containerID, found, err := deps.inspectExec(ctx, execID)
+	if target.exec {
+		containerID, found, err := deps.inspectExec(ctx, target.identifier)
 		if err != nil {
 			return false, false, err
 		}
@@ -1532,61 +1520,22 @@ func requestVisibilityWithPolicy(ctx context.Context, normPath string, policy *c
 	}
 	// Pattern axes only apply to containers and images. All other resource
 	// kinds use label-selector checks only.
+	if target.patterns {
+		return resourceVisibilityWithPolicy(ctx, deps, target.kind, target.identifier, policy)
+	}
 	if !hasSelectors {
 		// No label selectors and no applicable pattern axes → visible.
 		return true, false, nil
 	}
-	if identifier, ok := networkInspectIdentifier(normPath); ok {
-		return resourceVisibility(ctx, deps, dockerresource.KindNetwork, identifier, policy.selectors)
-	}
-	if identifier, ok := volumeInspectIdentifier(normPath); ok {
-		return resourceVisibility(ctx, deps, dockerresource.KindVolume, identifier, policy.selectors)
-	}
-	if identifier, ok := serviceInspectIdentifier(normPath); ok {
-		return resourceVisibility(ctx, deps, dockerresource.KindService, identifier, policy.selectors)
-	}
-	if identifier, ok := serviceLogsIdentifier(normPath); ok {
-		return resourceVisibility(ctx, deps, dockerresource.KindService, identifier, policy.selectors)
-	}
-	if identifier, ok := taskInspectIdentifier(normPath); ok {
-		return resourceVisibility(ctx, deps, dockerresource.KindTask, identifier, policy.selectors)
-	}
-	if identifier, ok := taskLogsIdentifier(normPath); ok {
-		return resourceVisibility(ctx, deps, dockerresource.KindTask, identifier, policy.selectors)
-	}
-	if identifier, ok := secretInspectIdentifier(normPath); ok {
-		return resourceVisibility(ctx, deps, dockerresource.KindSecret, identifier, policy.selectors)
-	}
-	if identifier, ok := configInspectIdentifier(normPath); ok {
-		return resourceVisibility(ctx, deps, dockerresource.KindConfig, identifier, policy.selectors)
-	}
-	if identifier, ok := nodeInspectIdentifier(normPath); ok {
-		return resourceVisibility(ctx, deps, dockerresource.KindNode, identifier, policy.selectors)
-	}
-	if isSwarmInspectPath(normPath) {
-		return resourceVisibility(ctx, deps, dockerresource.KindSwarm, "", policy.selectors)
-	}
-	// libpod route family (#148 PR5): containers, images, volumes and secrets
-	// are checked against their Docker-compat inspect path (Podman's compat
-	// API is a translation layer over the same underlying resource store for
-	// those kinds); networks and pods use their libpod-native inspect path via
-	// dockerresource.KindLibpodNetwork/KindLibpodPod — networks because
-	// GET /libpod/networks/{id}/json differs in label-key casing and (per
-	// design doc C6) may return a single-element array-wrapped response,
-	// pods because they have no Docker-compat equivalent at all.
-	if identifier, ok := libpodPodReadIdentifier(normPath); ok {
-		return resourceVisibility(ctx, deps, dockerresource.KindLibpodPod, identifier, policy.selectors)
-	}
-	if identifier, ok := libpodNetworkInspectIdentifier(normPath); ok {
-		return resourceVisibility(ctx, deps, dockerresource.KindLibpodNetwork, identifier, policy.selectors)
-	}
-	if identifier, ok := libpodVolumeInspectIdentifier(normPath); ok {
-		return resourceVisibility(ctx, deps, dockerresource.KindVolume, identifier, policy.selectors)
-	}
-	if identifier, ok := libpodSecretInspectIdentifier(normPath); ok {
-		return resourceVisibility(ctx, deps, dockerresource.KindSecret, identifier, policy.selectors)
-	}
-	return true, false, nil
+	// The libpod route family: containers, images, volumes and secrets are
+	// checked against their Docker-compat inspect path (Podman's compat API is a
+	// translation layer over the same underlying resource store for those
+	// kinds); networks and pods use their libpod-native inspect path via
+	// dockerresource.KindLibpodNetwork/KindLibpodPod, networks because
+	// GET /libpod/networks/{id}/json differs in label-key casing and may return
+	// a single-element array-wrapped response, pods because they have no
+	// Docker-compat equivalent at all.
+	return resourceVisibility(ctx, deps, target.kind, target.identifier, policy.selectors)
 }
 
 // resourceVisibleWithPolicy checks both label selectors and name/image pattern
@@ -1754,132 +1703,6 @@ func matchesSelectors(labels map[string]string, selectors []compiledSelector) bo
 		}
 	}
 	return true
-}
-
-// singleSegmentIdentifier strips prefix from normPath and returns the
-// remaining single segment as an identifier. It returns ok=false when the
-// remainder is empty or contains "/". This matcher is reached only for
-// GET/HEAD requests, so write-only collection keywords remain valid resource
-// names here.
-func singleSegmentIdentifier(normPath, prefix string) (string, bool) {
-	if !strings.HasPrefix(normPath, prefix) {
-		return "", false
-	}
-	rest := strings.TrimPrefix(normPath, prefix)
-	if rest == "" || strings.Contains(rest, "/") {
-		return "", false
-	}
-	return rest, true
-}
-
-// suffixedIdentifier strips prefix and splits the remainder once on "/",
-// returning the leading segment when the trailing segment matches suffix.
-// Used for endpoints shaped `/<kind>/<id>/<suffix>` like `.../json` or
-// `.../logs`.
-func suffixedIdentifier(normPath, prefix, suffix string) (string, bool) {
-	if !strings.HasPrefix(normPath, prefix) {
-		return "", false
-	}
-	rest := strings.TrimPrefix(normPath, prefix)
-	identifier, tail, ok := strings.Cut(rest, "/")
-	return identifier, ok && identifier != "" && tail == suffix
-}
-
-// readSubresourceIdentifier matches `/<prefix>/<id>/<suffix>` for any of the
-// given read-operation suffixes, trimming the suffix from the END so that
-// identifiers which themselves contain "/" (namespaced image refs such as
-// "registry.io/team/app") are preserved. The bare collection endpoints
-// (e.g. "/containers/json", "/images/get") never match because their remainder
-// lacks the leading "/<id>" segment.
-func readSubresourceIdentifier(normPath, prefix string, suffixes ...string) (string, bool) {
-	if !strings.HasPrefix(normPath, prefix) {
-		return "", false
-	}
-	rest := strings.TrimPrefix(normPath, prefix)
-	for _, suffix := range suffixes {
-		trimmed := strings.TrimSuffix(rest, "/"+suffix)
-		if trimmed != rest && trimmed != "" {
-			return trimmed, true
-		}
-	}
-	return "", false
-}
-
-// containerReadIdentifier matches every GET/HEAD container read endpoint that
-// discloses or exfiltrates container data — inspect (/json), logs, stats, top,
-// filesystem changes, export, archive (read), websocket attach, and the
-// experimental checkpoint listing — so the visibility gate hides all of them
-// for a hidden container, not just /json.
-// The visibility middleware only runs on GET/HEAD, so the write variants of
-// attach/archive never reach this matcher.
-func containerReadIdentifier(normPath string) (string, bool) {
-	return readSubresourceIdentifier(normPath, "/containers/",
-		"json", "logs", "stats", "top", "changes", "export", "archive", "attach/ws", "checkpoints")
-}
-
-// imageReadIdentifier matches every GET image read endpoint that discloses or
-// exfiltrates image data — inspect (/json), history, single-image export
-// (/get), and attestation listing (/attestations, Engine API 1.55+) — so a
-// hidden image is hidden across all of them.
-func imageReadIdentifier(normPath string) (string, bool) {
-	return readSubresourceIdentifier(normPath, "/images/", "json", "history", "get", "attestations")
-}
-
-// networkInspectIdentifier matches GET/HEAD /networks/{id}. dockerd registers
-// it as /networks/{id:.*}, so a network named "a/b" is addressable and the
-// identifier is the whole remainder. Taking only a single segment left such a
-// name outside the label check and the next handler treated it as visible.
-// Podman's native /libpod/networks routes keep a single-segment {name} and use
-// libpodNetworkInspectIdentifier.
-func networkInspectIdentifier(normPath string) (string, bool) {
-	rest, ok := strings.CutPrefix(normPath, "/networks/")
-	if !ok || rest == "" {
-		return "", false
-	}
-	return rest, true
-}
-
-func volumeInspectIdentifier(normPath string) (string, bool) {
-	return singleSegmentIdentifier(normPath, "/volumes/")
-}
-
-func execInspectIdentifier(normPath string) (string, bool) {
-	return suffixedIdentifier(normPath, "/exec/", "json")
-}
-
-func serviceInspectIdentifier(normPath string) (string, bool) {
-	return singleSegmentIdentifier(normPath, "/services/")
-}
-
-func serviceLogsIdentifier(normPath string) (string, bool) {
-	return suffixedIdentifier(normPath, "/services/", "logs")
-}
-
-func taskInspectIdentifier(normPath string) (string, bool) {
-	return singleSegmentIdentifier(normPath, "/tasks/")
-}
-
-func taskLogsIdentifier(normPath string) (string, bool) {
-	return suffixedIdentifier(normPath, "/tasks/", "logs")
-}
-
-func secretInspectIdentifier(normPath string) (string, bool) {
-	return singleSegmentIdentifier(normPath, "/secrets/")
-}
-
-func configInspectIdentifier(normPath string) (string, bool) {
-	return singleSegmentIdentifier(normPath, "/configs/")
-}
-
-func nodeInspectIdentifier(normPath string) (string, bool) {
-	return singleSegmentIdentifier(normPath, "/nodes/")
-}
-
-// isSwarmInspectPath matches the reads of Swarm-wide state. The unlock key is
-// the cluster's autolock credential, so it follows the same label scope as the
-// Swarm inspect it belongs to rather than depending on response redaction.
-func isSwarmInspectPath(normPath string) bool {
-	return normPath == "/swarm" || normPath == "/swarm/unlockkey"
 }
 
 func (i upstreamInspector) inspectResource(ctx context.Context, kind dockerresource.Kind, identifier string) (map[string]string, bool, error) {

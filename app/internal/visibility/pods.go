@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/lookupbudget"
 )
 
@@ -25,12 +26,6 @@ import (
 // daemon cannot find is dropped as well, and a failed lookup fails the response.
 
 const libpodPodListPath = libpodPrefix + "pods/json"
-
-// libpodPodInspectIdentifier matches GET /libpod/pods/{id}/json only. The
-// /exists and /top siblings carry no container references of their own.
-func libpodPodInspectIdentifier(normPath string) (string, bool) {
-	return suffixedIdentifier(normPath, libpodPrefix+"pods/", "json")
-}
 
 // narrowPodContainers rewrites one decoded pod object in place.
 func narrowPodContainers(ctx context.Context, deps visibilityDeps, policy *compiledPolicy, pod map[string]json.RawMessage, memo *networkMemo) error {
@@ -167,7 +162,8 @@ func (p *patternFilterWriter) flushPodList(ctx context.Context, deps visibilityD
 // handlePodRead reports whether it answered a pod list or inspect read, which
 // it does by filtering the response.
 func handlePodRead(logger *slog.Logger, next http.Handler, deps visibilityDeps, w http.ResponseWriter, r *http.Request, normPath string, policy *compiledPolicy) bool {
-	_, inspect := libpodPodInspectIdentifier(normPath)
+	target := requestTarget(w, r, normPath)
+	inspect := target.kind == dockerresource.KindLibpodPod && target.tail == "json"
 	if !inspect && normPath != libpodPodListPath {
 		return false
 	}

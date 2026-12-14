@@ -9,6 +9,12 @@ const (
 	ConsumerProxy Consumer = iota + 1
 	// ConsumerFilter is internal/filter: the request-body inspector dispatch.
 	ConsumerFilter
+	// ConsumerResponseFilter is internal/responsefilter: which responses get
+	// redacted.
+	ConsumerResponseFilter
+	// ConsumerVisibility is internal/visibility: which reads need a visibility
+	// check, and on which identifier.
+	ConsumerVisibility
 
 	consumerEnd
 )
@@ -42,6 +48,15 @@ const (
 	// for the API versions that register it. The legacy manifest push exists
 	// below API v4, and from v4 the same path is a manifest create.
 	OverrideLegacyAPIVersion
+	// OverrideGreedyName: the consumer reads a single-segment name as every
+	// segment up to the route's literal tail, so /libpod/containers/a/b/logs
+	// names a container "a/b" although Podman's {name} never routes it. A
+	// consumer that does this matches the row through the path with the name
+	// collapsed to one segment.
+	OverrideGreedyName
+	// OverrideUngated: the consumer deliberately takes no action on the row
+	// although its kind and name say it should.
+	OverrideUngated
 )
 
 type legacyRow struct {
@@ -53,8 +68,8 @@ type legacyRow struct {
 
 // legacyRows are the per-row overrides, keyed by method and pattern so a
 // reordered table cannot shift them. Every row named here must exist
-// (TestLegacyRowsExist). OverrideLibpodGrammar is not listed: it is derived for
-// every row it applies to in init.
+// (TestLegacyRowsExist). OverrideLibpodGrammar and OverrideGreedyName are not
+// listed: they are derived for every row they apply to in init.
 var legacyRows = []legacyRow{
 	{ConsumerProxy, "POST", "/libpod/images/pull", OverrideUnprefixedLibpod},
 	{ConsumerProxy, "GET", "/libpod/images/export", OverrideUnprefixedLibpod},
@@ -69,6 +84,15 @@ var legacyRows = []legacyRow{
 	// /exec/a/b/start reaches the daemon uninspected.
 	{ConsumerFilter, "POST", "/exec/{name:.*}/start", OverrideSingleSegment},
 	{ConsumerFilter, "POST", "/exec/{name:.*}/resize", OverrideSingleSegment},
+
+	// responsefilter and visibility read the volume and exec names as one
+	// segment, although moby registers both greedy (design drift items 1 and 4).
+	{ConsumerResponseFilter, "GET", "/volumes/{name:.*}", OverrideSingleSegment},
+	{ConsumerVisibility, "GET", "/volumes/{name:.*}", OverrideSingleSegment},
+	{ConsumerVisibility, "GET", "/exec/{id:.*}/json", OverrideSingleSegment},
+	// resolve expands a short name against registries.conf and answers for
+	// names no local image has, so there is no stored image to check.
+	{ConsumerVisibility, "GET", "/libpod/images/{name:.*}/resolve", OverrideUngated},
 }
 
 // legacyByConsumer holds each consumer's overrides indexed by row ID.
@@ -85,6 +109,14 @@ func init() {
 	for i, e := range table {
 		if e.Flavor != FlavorLibpod && e.Stream != StreamUpgrade {
 			legacyByConsumer[ConsumerProxy][i] = OverrideLibpodGrammar
+		}
+	}
+	for i, e := range table {
+		// visibility has always read Podman's container and image names as
+		// the whole run before the tail, on every read the table lists.
+		if e.Flavor == FlavorLibpod && (e.Kind == KindContainer || e.Kind == KindImage) &&
+			e.Name == NameSegment && (e.Method == "GET" || e.Method == "HEAD") {
+			legacyByConsumer[ConsumerVisibility][i] = OverrideGreedyName
 		}
 	}
 	for _, l := range legacyRows {
