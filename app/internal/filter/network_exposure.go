@@ -465,9 +465,9 @@ func (g *resourceLimitGuard) guardContainerCreateExposure(w http.ResponseWriter,
 	if libpod {
 		opts = policy.LibpodContainerCreate.NetworkExposure
 	}
-	// Either spelling of require_internal_networks checks a Docker create.
-	// The libpod create route is refused earlier, by refuseUncoveredInternalRoute.
-	requireInternal := !libpod && policy.requireInternalNetworks()
+	// Either spelling of require_internal_networks checks a Docker create and a
+	// libpod create.
+	requireInternal := policy.requireInternalNetworks()
 	if !opts.active() && !requireInternal {
 		return true
 	}
@@ -483,7 +483,7 @@ func (g *resourceLimitGuard) guardContainerCreateExposure(w http.ResponseWriter,
 		return false
 	}
 	if libpod {
-		return g.guardLibpodContainerCreateExposure(w, r, body, opts, policy)
+		return g.guardLibpodContainerCreateExposure(w, r, body, opts, requireInternal, policy)
 	}
 	req := acquireContainerCreateRequest()
 	defer releaseContainerCreateRequest(req)
@@ -515,7 +515,7 @@ func (g *resourceLimitGuard) guardContainerCreateExposure(w http.ResponseWriter,
 
 // guardLibpodContainerCreateExposure holds a libpod container create body to
 // the exposure gates. It returns false when a response was written.
-func (g *resourceLimitGuard) guardLibpodContainerCreateExposure(w http.ResponseWriter, r *http.Request, body []byte, opts NetworkExposureOptions, policy PolicyConfig) bool {
+func (g *resourceLimitGuard) guardLibpodContainerCreateExposure(w http.ResponseWriter, r *http.Request, body []byte, opts NetworkExposureOptions, requireInternal bool, policy PolicyConfig) bool {
 	const subject = "libpod container create"
 	var req libpodContainerCreateRequest
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -530,7 +530,13 @@ func (g *resourceLimitGuard) guardLibpodContainerCreateExposure(w http.ResponseW
 	it.Shape = createShapeLibpod
 	lowerLibpodExposure(&req, it)
 	it.NetCNI = cni
-	return g.holdLibpodExposure(w, r, subject, it, opts, policy.LibpodContainerCreate.AllowHostNetwork, policy.DenyResponseVerbosity)
+	if !g.holdLibpodExposure(w, r, subject, it, opts, policy.LibpodContainerCreate.AllowHostNetwork, policy.DenyResponseVerbosity) {
+		return false
+	}
+	if !requireInternal {
+		return true
+	}
+	return g.enforceInternalNetworks(w, r, subject, libpodInternalRefs(it), policy.DenyResponseVerbosity)
 }
 
 // decodeCNINetworks reads cni_networks, which the typed libpod create request

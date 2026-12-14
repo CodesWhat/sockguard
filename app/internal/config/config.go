@@ -861,9 +861,12 @@ type ContainerCreateRequestBodyConfig struct {
 	// request_body.network.require_internal_networks turns on the same two
 	// checks. POST /build must pass networkmode=none or name an internal
 	// network, and a BuildKit solve must run with no network (the
-	// network.host entitlement is refused). The routes it doesn't cover
-	// (libpod create, connect, pod create, play kube, restore, quadlet install
-	// and build, and service create and update) are refused while it is set.
+	// network.host entitlement is refused). POST /libpod/containers/create is
+	// held to it through its netns and Networks fields (cni_networks and the
+	// Networks key default are refused). The
+	// routes it doesn't cover (libpod connect, pod create, play kube, restore,
+	// quadlet install and build, and service create and update) are refused
+	// while it is set.
 	// Default false.
 	RequireInternalNetworks bool `mapstructure:"require_internal_networks"`
 }
@@ -928,6 +931,10 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// ContainerCreateRequestBodyConfig.RestrictNamespaceSharing.
 	RestrictNamespaceSharing          bool     `mapstructure:"restrict_namespace_sharing"`
 	AllowedNamespaceSharingContainers []string `mapstructure:"allowed_namespace_sharing_containers"`
+	// DenyNamespacePathMode denies a netns of {"nsmode":"path"} even when
+	// allow_host_network is true, like container_create.deny_namespace_path_mode
+	// does for NetworkMode "ns:<path>". Default false.
+	DenyNamespacePathMode bool `mapstructure:"deny_namespace_path_mode"`
 
 	AllowAllCapabilities   bool     `mapstructure:"allow_all_capabilities"`
 	AllowedCapabilities    []string `mapstructure:"allowed_capabilities"`

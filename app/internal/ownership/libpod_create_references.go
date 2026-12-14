@@ -372,7 +372,9 @@ func (r *libpodCreateReferenceReader) networkList(decoded map[string]any, field 
 // the default network before it resolves anything
 // (pkg/specgen/generate/namespaces.go:380-383), and that's the network a
 // create naming none joins, so the key reaches nothing a create couldn't
-// already reach. It's also the key podman-remote sends for `--network bridge`
+// already reach. That is an ownership claim only: require_internal_networks
+// (libpodInternalRefs in internal/filter) refuses the key, since an internal
+// network can't be assumed to be the one it becomes. It's also the key podman-remote sends for `--network bridge`
 // (pkg/specgen/namespaces.go:364-376), so looking it up would refuse that.
 //
 // The Docker-compatible create skips more names than that

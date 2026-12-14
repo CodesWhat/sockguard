@@ -258,6 +258,7 @@ var intentShapeDifferences = map[intentDiffKey]string{
 	{"log-path", "Scalars"}:                   diffLogPath,
 	{"networks-internal-listed", "Endpoints"}: diffNetworkMode,
 	{"networks-not-internal", "Endpoints"}:    diffNetworkMode,
+	{"order-image-mount-then-bind", "Mounts"}: diffBindOptions,
 	{"order-sysctl-then-bind", "Mounts"}:      diffBindOptions,
 }
 

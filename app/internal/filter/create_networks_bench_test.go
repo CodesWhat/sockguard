@@ -119,7 +119,7 @@ func manyVolumesBody(n int, privileged bool) string {
 // manyLibpodNetworksBody is manyEndpointsBody for the libpod shape.
 func manyLibpodNetworksBody(n int, privileged bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, `{"image":"alpine","privileged":%t,"Networks":{`, privileged)
+	fmt.Fprintf(&b, `{"image":"alpine","privileged":%t,"systemd":"false","Networks":{`, privileged)
 	for i := range n {
 		if i > 0 {
 			b.WriteByte(',')
