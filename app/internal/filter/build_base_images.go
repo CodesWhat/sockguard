@@ -155,7 +155,63 @@ func (p buildPolicy) baseImageChecks(r *http.Request, normalizedPath string, que
 			}
 		}
 	}
+	if reason := checks.podmanImageParams(query); reason != "" {
+		return nil, reason
+	}
 	return checks, ""
+}
+
+// podmanImageParams checks the Podman build query parameters that name or
+// rewrite an image the build pulls, which the Dockerfile inspection never
+// sees. Podman serves them on POST /build and POST /libpod/build alike, and
+// they are read whatever allowed_podman_controls grants, so the check runs on
+// every build. Read from Podman 5.8.6 (pkg/api/handlers/compat/images_build.go):
+//
+//   - from replaces the image of the first FROM.
+//   - sbom-scanner-image names a scanner image the build pulls and runs. Any
+//     other sbom-* value with it unset makes buildah fall back to its default
+//     syft scanner image (ghcr.io/anchore/syft), which is not the caller's to
+//     choose, so those are refused rather than checked.
+//   - sourcePolicy holds BuildKit-style rules whose CONVERT action rewrites a
+//     base reference at pull time, so it is refused outright.
+//
+// A parameter sent twice or under another spelling is refused as ambiguous.
+func (b *baseImageChecks) podmanImageParams(query url.Values) string {
+	if queryparam.Present(query, "sourcePolicy") {
+		return "build denied: a sourcePolicy can rewrite a base image at pull time, so it can't be held to request_body.image_pull"
+	}
+
+	from, _, ok := queryparam.Scalar(query, "from")
+	if !ok {
+		return ambiguousQueryReason("build", "from")
+	}
+	if from != "" {
+		if reason := b.refDeny(from, "from image"); reason != "" {
+			return reason
+		}
+	}
+
+	scanner, _, ok := queryparam.Scalar(query, "sbom-scanner-image")
+	if !ok {
+		return ambiguousQueryReason("build", "sbom-scanner-image")
+	}
+	if scanner != "" {
+		if reason := b.refDeny(scanner, "sbom-scanner-image"); reason != "" {
+			return reason
+		}
+		return ""
+	}
+	for key, values := range query {
+		if !strings.HasPrefix(strings.ToLower(key), "sbom-") {
+			continue
+		}
+		for _, value := range values {
+			if value != "" {
+				return fmt.Sprintf("build denied: %q without sbom-scanner-image makes Podman pull its default scanner image, so it can't be held to request_body.image_pull", echoRefusedKey(key))
+			}
+		}
+	}
+	return ""
 }
 
 // baseImageBuildArgs reads the buildargs query value. A BUILDKIT_SYNTAX
