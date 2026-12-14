@@ -29,8 +29,8 @@ health:
 # create it on the first container create, but ownership refuses a reference
 # it can't resolve. With the setting, sockguard creates the missing volume
 # itself, with the owner label, before forwarding the container create. A
-# mount that asks for a volume driver or driver options is refused rather than
-# created.
+# mount that asks for a non-local volume driver or any driver options is
+# refused rather than created.
 #
 # Limits:
 #   - Volumes the runner made before ownership was turned on carry no label and
@@ -61,9 +61,11 @@ health:
 #     matching runner-*, the prefix the runner gives its own cache and builds
 #     volumes, so a caller can't claim postgres-data this way. The cost: a
 #     config.toml volume such as `data:/data` is no longer created on first
-#     use. Name it runner-data, create it first with docker volume create (the
-#     volume API isn't limited by the list), or widen the list. Any unused name
-#     that matches runner-* can still be claimed.
+#     use. Name it runner-data. Create it first through sockguard, for example
+#     with DOCKER_HOST set to the sockguard socket, so sockguard adds the owner
+#     label. A volume the host daemon creates has no label, and jobs get 403 for
+#     it. Or widen the list. Any unused name that matches runner-* can still be
+#     claimed.
 #   - Image delete is refused. The DELETE /images/** rule below allows the
 #     request, but ownership refuses every Docker-compat image delete, so the
 #     runner's post-job image cleanup gets a 403 and images stay until pruned
