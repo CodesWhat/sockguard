@@ -101,20 +101,35 @@ function fetchRemoteTags(repo, tags) {
   }
   const wanted = tags.filter((tag) => remote.has(tag) && !localTagExists(repo, tag));
   for (const tag of wanted) {
-    git(repo, ["fetch", "--depth=1", "--filter=blob:none", "--no-tags", "origin", `+refs/tags/${tag}:refs/tags/${tag}`]);
+    git(repo, [
+      "fetch",
+      "--depth=1",
+      "--filter=blob:none",
+      "--no-tags",
+      "origin",
+      `+refs/tags/${tag}:refs/tags/${tag}`,
+    ]);
   }
 }
 
 /**
  * Returns a list of problems, empty when every checked section matches its tag.
  */
-export function checkReleasedSections({ repo, file = "CHANGELOG.md", limit = DEFAULT_LIMIT, fetch = false }) {
+export function checkReleasedSections({
+  repo,
+  file = "CHANGELOG.md",
+  limit = DEFAULT_LIMIT,
+  fetch = false,
+}) {
   const changelog = readFileSync(resolve(repo, file), "utf8");
   const sections = parseSections(changelog).filter((s) => VERSION_PATTERN.test(s.version));
 
   if (fetch) {
     const candidates = limit > 0 ? sections.slice(0, limit + 3) : sections;
-    fetchRemoteTags(repo, candidates.map((s) => `v${s.version}`));
+    fetchRemoteTags(
+      repo,
+      candidates.map((s) => `v${s.version}`),
+    );
   }
 
   const tagged = sections.filter((s) => localTagExists(repo, `v${s.version}`));
@@ -126,7 +141,9 @@ export function checkReleasedSections({ repo, file = "CHANGELOG.md", limit = DEF
     try {
       tagChangelog = git(repo, ["show", `${tag}:${file}`]);
     } catch {
-      problems.push(`${file} does not exist at ${tag}, so section [${section.version}] cannot be compared`);
+      problems.push(
+        `${file} does not exist at ${tag}, so section [${section.version}] cannot be compared`,
+      );
       continue;
     }
     const tagSection = parseSections(tagChangelog).find((s) => s.version === section.version);
@@ -189,7 +206,9 @@ function main() {
     );
     process.exit(1);
   }
-  console.log(`CHANGELOG released sections match their tags (${checked.length > 0 ? checked.join(", ") : "no tagged sections found"}).`);
+  console.log(
+    `CHANGELOG released sections match their tags (${checked.length > 0 ? checked.join(", ") : "no tagged sections found"}).`,
+  );
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

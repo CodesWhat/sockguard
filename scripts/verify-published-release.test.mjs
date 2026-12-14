@@ -179,7 +179,10 @@ if [ "$1" = "verify" ]; then
 fi
 `,
     );
-    writeExecutable(join(binDir, "sleep"), '#!/usr/bin/env bash\nprintf \'%s\\n\' "$1" >> "$FAKE_SLEEP_LOG"\n');
+    writeExecutable(
+      join(binDir, "sleep"),
+      '#!/usr/bin/env bash\nprintf \'%s\\n\' "$1" >> "$FAKE_SLEEP_LOG"\n',
+    );
     writeExecutable(join(binDir, "sha256sum"), "#!/usr/bin/env bash\nexit 0\n");
     writeExecutable(
       join(binDir, "gh"),
@@ -220,17 +223,23 @@ fi
   }
 
   it("keeps retrying past 3 attempts while the registry reports no signatures found", () => {
-    withRegistryFixture({ count: 6, error: "Error: no signatures found" }, ({ env, calls, sleeps }) => {
-      const result = runVerify(["--tag", "v2.0.0"], env);
+    withRegistryFixture(
+      { count: 6, error: "Error: no signatures found" },
+      ({ env, calls, sleeps }) => {
+        const result = runVerify(["--tag", "v2.0.0"], env);
 
-      assert.equal(result.status, 0, result.stderr);
-      const quayCalls = calls()
-        .split("\n")
-        .filter((line) => line === "cosign quay.io/codeswhat/sockguard:2.0.0");
-      assert.equal(quayCalls.length, 7);
-      assert.deepEqual(sleeps().trim().split("\n"), ["5", "15", "30", "60", "120", "180"]);
-      assert.match(result.stderr, /no signatures found for quay\.io\/codeswhat\/sockguard:2\.0\.0 yet/u);
-    });
+        assert.equal(result.status, 0, result.stderr);
+        const quayCalls = calls()
+          .split("\n")
+          .filter((line) => line === "cosign quay.io/codeswhat/sockguard:2.0.0");
+        assert.equal(quayCalls.length, 7);
+        assert.deepEqual(sleeps().trim().split("\n"), ["5", "15", "30", "60", "120", "180"]);
+        assert.match(
+          result.stderr,
+          /no signatures found for quay\.io\/codeswhat\/sockguard:2\.0\.0 yet/u,
+        );
+      },
+    );
   });
 
   it("gives up after the full backoff when signatures never appear", () => {
@@ -239,22 +248,31 @@ fi
 
       assert.notEqual(result.status, 0);
       assert.deepEqual(sleeps().trim().split("\n"), ["5", "15", "30", "60", "120", "180", "240"]);
-      assert.match(result.stderr, /FAIL: cosign verify quay\.io\/codeswhat\/sockguard:2\.0\.0 after 8 attempts/u);
+      assert.match(
+        result.stderr,
+        /FAIL: cosign verify quay\.io\/codeswhat\/sockguard:2\.0\.0 after 8 attempts/u,
+      );
     });
   });
 
   it("still fails other errors after 3 attempts", () => {
-    withRegistryFixture({ count: 999, error: "Error: TLS handshake timeout" }, ({ env, calls, sleeps }) => {
-      const result = runVerify(["--tag", "v2.0.0"], env);
+    withRegistryFixture(
+      { count: 999, error: "Error: TLS handshake timeout" },
+      ({ env, calls, sleeps }) => {
+        const result = runVerify(["--tag", "v2.0.0"], env);
 
-      assert.notEqual(result.status, 0);
-      const quayCalls = calls()
-        .split("\n")
-        .filter((line) => line === "cosign quay.io/codeswhat/sockguard:2.0.0");
-      assert.equal(quayCalls.length, 3);
-      assert.deepEqual(sleeps().trim().split("\n"), ["5", "5"]);
-      assert.match(result.stderr, /FAIL: cosign verify quay\.io\/codeswhat\/sockguard:2\.0\.0 after 3 attempts/u);
-    });
+        assert.notEqual(result.status, 0);
+        const quayCalls = calls()
+          .split("\n")
+          .filter((line) => line === "cosign quay.io/codeswhat/sockguard:2.0.0");
+        assert.equal(quayCalls.length, 3);
+        assert.deepEqual(sleeps().trim().split("\n"), ["5", "5"]);
+        assert.match(
+          result.stderr,
+          /FAIL: cosign verify quay\.io\/codeswhat\/sockguard:2\.0\.0 after 3 attempts/u,
+        );
+      },
+    );
   });
 
   it("skips images that already verified when the script is rerun", () => {
@@ -262,15 +280,24 @@ fi
       const first = runVerify(["--tag", "v2.0.0"], env);
       assert.notEqual(first.status, 0);
       const before = calls().split("\n");
-      assert.equal(before.filter((l) => l === "cosign ghcr.io/codeswhat/sockguard:2.0.0").length, 1);
+      assert.equal(
+        before.filter((l) => l === "cosign ghcr.io/codeswhat/sockguard:2.0.0").length,
+        1,
+      );
 
       const second = runVerify(["--tag", "v2.0.0"], env);
       assert.notEqual(second.status, 0);
       const after = calls().split("\n");
       assert.equal(after.filter((l) => l === "cosign ghcr.io/codeswhat/sockguard:2.0.0").length, 1);
-      assert.equal(after.filter((l) => l === "cosign docker.io/codeswhat/sockguard:2.0.0").length, 1);
+      assert.equal(
+        after.filter((l) => l === "cosign docker.io/codeswhat/sockguard:2.0.0").length,
+        1,
+      );
       assert.equal(after.filter((l) => l === "cosign quay.io/codeswhat/sockguard:2.0.0").length, 6);
-      assert.match(second.stdout, /ghcr\.io\/codeswhat\/sockguard:2\.0\.0 \(already verified in this run, skipping\)/u);
+      assert.match(
+        second.stdout,
+        /ghcr\.io\/codeswhat\/sockguard:2\.0\.0 \(already verified in this run, skipping\)/u,
+      );
     });
   });
 

@@ -11,7 +11,10 @@ import {
   parseSections,
 } from "./verify-changelog-released-sections.mjs";
 
-const scriptPath = resolve(dirname(fileURLToPath(import.meta.url)), "verify-changelog-released-sections.mjs");
+const scriptPath = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "verify-changelog-released-sections.mjs",
+);
 
 // A pre-push hook exports GIT_DIR; without scrubbing it these temp repos would
 // operate on the real one.
@@ -28,7 +31,19 @@ function cleanEnv() {
 function git(repo, ...args) {
   return execFileSync(
     "git",
-    ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args],
+    [
+      "-C",
+      repo,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@example.com",
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "tag.gpgsign=false",
+      ...args,
+    ],
     { encoding: "utf8", env: cleanEnv(), stdio: ["ignore", "pipe", "pipe"] },
   );
 }
@@ -71,7 +86,11 @@ describe("verify-changelog-released-sections", () => {
   it("reports the first differing line", () => {
     assert.deepEqual(firstDifference("a\nb\nc", "a\nx\nc"), { line: 2, tagged: "b", current: "x" });
     assert.equal(firstDifference("a\nb", "a\nb"), null);
-    assert.deepEqual(firstDifference("a", "a\nextra"), { line: 2, tagged: undefined, current: "extra" });
+    assert.deepEqual(firstDifference("a", "a\nextra"), {
+      line: 2,
+      tagged: undefined,
+      current: "extra",
+    });
   });
 
   it("passes when tagged sections are untouched and Unreleased changes", () => {
@@ -85,7 +104,10 @@ describe("verify-changelog-released-sections", () => {
 
   it("fails when an entry lands under a tagged rc section", () => {
     makeRepo((repo) => {
-      writeFileSync(join(repo, "CHANGELOG.md"), changelog([UNRELEASED, V2_RC + "\n- landed later", V1]));
+      writeFileSync(
+        join(repo, "CHANGELOG.md"),
+        changelog([UNRELEASED, V2_RC + "\n- landed later", V1]),
+      );
       const { problems } = checkReleasedSections({ repo });
       assert.equal(problems.length, 1);
       assert.match(problems[0], /\[1\.1\.0-rc\.1\] differs from v1\.1\.0-rc\.1/u);
@@ -106,7 +128,10 @@ describe("verify-changelog-released-sections", () => {
 
   it("only checks the newest sections up to the limit", () => {
     makeRepo((repo) => {
-      writeFileSync(join(repo, "CHANGELOG.md"), changelog([UNRELEASED, V2_RC, V1 + "\n- link fix"]));
+      writeFileSync(
+        join(repo, "CHANGELOG.md"),
+        changelog([UNRELEASED, V2_RC, V1 + "\n- link fix"]),
+      );
       assert.deepEqual(checkReleasedSections({ repo, limit: 1 }).problems, []);
       assert.equal(checkReleasedSections({ repo, limit: 2 }).problems.length, 1);
       assert.equal(checkReleasedSections({ repo, limit: 0 }).problems.length, 1);
@@ -115,8 +140,14 @@ describe("verify-changelog-released-sections", () => {
 
   it("exits non-zero with the Unreleased hint from the CLI", () => {
     makeRepo((repo) => {
-      writeFileSync(join(repo, "CHANGELOG.md"), changelog([UNRELEASED, V2_RC + "\n- landed later", V1]));
-      const result = spawnSync("node", [scriptPath, "--repo", repo], { encoding: "utf8", env: cleanEnv() });
+      writeFileSync(
+        join(repo, "CHANGELOG.md"),
+        changelog([UNRELEASED, V2_RC + "\n- landed later", V1]),
+      );
+      const result = spawnSync("node", [scriptPath, "--repo", repo], {
+        encoding: "utf8",
+        env: cleanEnv(),
+      });
       assert.equal(result.status, 1);
       assert.match(result.stderr, /Unreleased/u);
     });
@@ -126,7 +157,10 @@ describe("verify-changelog-released-sections", () => {
     makeRepo((origin) => {
       const clone = mkdtempSync(join(tmpdir(), "sockguard-changelog-guard-clone-"));
       try {
-        execFileSync("git", ["clone", "-q", "--no-tags", `file://${origin}`, clone], { env: cleanEnv(), stdio: "ignore" });
+        execFileSync("git", ["clone", "-q", "--no-tags", `file://${origin}`, clone], {
+          env: cleanEnv(),
+          stdio: "ignore",
+        });
         assert.deepEqual(checkReleasedSections({ repo: clone }).checked, []);
         const { problems, checked } = checkReleasedSections({ repo: clone, fetch: true });
         assert.deepEqual(problems, []);
