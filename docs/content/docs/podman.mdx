@@ -632,9 +632,20 @@ upstream is held to the same rule for an unqualified name.
   answer it, so a read-only rule reaches a command execution. It isn't in the
   exfiltration catalog and nothing is refused. Startup logs a warning naming
   the route when a rule or client profile allows it. The `readonly.yaml`
-  preset denies it ahead of its `GET /**` allow, and the LinuxServer
-  compatibility rules deny it unless `EXEC` is enabled. Owner isolation
-  already refuses it for a container another owner holds
+  preset denies `GET /libpod/containers/**/healthcheck` ahead of its
+  `GET /**` allow. The LinuxServer compatibility rules deny
+  `GET /libpod/containers/*/healthcheck` unless `EXEC` is enabled, and that
+  `*` matches one path segment. Podman registers this route with a greedy
+  `{name:.*}`, so a path like `/libpod/containers/a/b/healthcheck` isn't
+  caught by the compatibility deny and `LIBPOD_CONTAINERS=1` allows it.
+  Podman has no container it can resolve that to, because container names
+  match `[a-zA-Z0-9][a-zA-Z0-9_.-]*` and IDs are hex, so a name with a `/`
+  gets a `404` from Podman and no healthcheck runs. A hand-written deny
+  should still use `**`, as the preset does. For a path with one name
+  segment, owner isolation already refuses it for a container another owner
+  holds. Owner isolation reads the first segment after `/libpod/containers/`
+  as the container, so on a nested path like the one above it checks `a` while
+  Podman would look up `a/b`.
 - `POST /libpod/containers/*/mount` — mounts the container's root filesystem
   on the daemon host and returns that path. It reads neither a query nor a
   body. The response does not carry file contents, so this is not an
