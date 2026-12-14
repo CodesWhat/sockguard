@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // TestLogDriverPolicyOffByDefault pins that an empty allowlist enforces
@@ -282,13 +284,13 @@ func TestLibpodPlayKubePolicyLogDrivers(t *testing.T) {
 // both kube play spellings to the log driver inspector.
 func TestLibpodPlayKubeInspectionIsMatched(t *testing.T) {
 	for _, path := range []string{"/libpod/play/kube", "/libpod/kube/play"} {
-		if !matchesLibpodPlayKubeInspection(path) {
-			t.Errorf("matchesLibpodPlayKubeInspection(%q) = false", path)
+		if hookOf("POST", path) != route.HookLibpodPlayKube {
+			t.Errorf("HookLibpodPlayKube(%q) = false", path)
 		}
 	}
 	for _, path := range []string{"/libpod/play/kube/extra", "/play/kube", "/libpod/kube/apply"} {
-		if matchesLibpodPlayKubeInspection(path) {
-			t.Errorf("matchesLibpodPlayKubeInspection(%q) = true", path)
+		if hookOf("POST", path) == route.HookLibpodPlayKube {
+			t.Errorf("HookLibpodPlayKube(%q) = true", path)
 		}
 	}
 }

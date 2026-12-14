@@ -311,7 +311,9 @@ type secIntent struct {
 	SELinux               []string
 	NoNewPrivs            triState
 	SystemPathsUnconfined bool
-	WritableCgroups       bool
+	// SeccompPolicy is libpod's seccomp_policy. Compat has none.
+	SeccompPolicy   string
+	WritableCgroups bool
 	// PathsOverridden is compat's MaskedPaths or ReadonlyPaths being present,
 	// which replaces the daemon's default sets. It is part of
 	// SystemPathsUnconfined, kept apart because compat refuses it with its own
@@ -379,6 +381,8 @@ type resIntent struct {
 	CPUShares int64
 	NanoCPUs  int64
 	Pids      *int64
+	// CgroupsMode is libpod's cgroups_mode. Compat has none.
+	CgroupsMode string
 }
 
 // scalarsIntent is the remaining one-value and key-value fields. LogDriver and
@@ -410,6 +414,15 @@ type scalarsIntent struct {
 	// reads either.
 	Unified         map[string]string
 	ImageVolumeMode string
+	// SecretSources is the source of each secrets[] entry and SecretEnvSources
+	// the secret each secret_env variable names, read strictly for
+	// allowed_secrets: an empty source stands for a null entry or a missing
+	// Source. SecretsMalformed and SecretEnvMalformed mark a field that isn't
+	// the shape Podman decodes. Both windows are in the scratch buffer.
+	SecretSources      []string
+	SecretEnvSources   []string
+	SecretsMalformed   bool
+	SecretEnvMalformed bool
 	// Systemd is libpod's raw systemd value, and CustomIDMappings whether its
 	// idmappings carry a UID or GID map or ask for an automatic user
 	// namespace.
@@ -1112,6 +1125,7 @@ func lowerLibpod(req *libpodContainerCreateRequest, it *createIntent) {
 	lowerLibpodScalars(req, it)
 	lowerLibpodNetworks(req, it)
 	lowerLibpodReferences(req, it)
+	lowerLibpodSecrets(req, it)
 }
 
 // lowerLibpodScalars lowers the resource limits and the one-value and
@@ -1162,6 +1176,8 @@ func lowerLibpodResources(req *libpodContainerCreateRequest, it *createIntent) {
 		CPUPeriod: clampUint64(limits.CPU.Period),
 		CPUShares: clampUint64(limits.CPU.Shares),
 		Pids:      &it.pidsBuf,
+
+		CgroupsMode: req.CgroupsMode,
 	}
 }
 
@@ -1471,6 +1487,7 @@ func lowerLibpodConfinement(req *libpodContainerCreateRequest, it *createIntent)
 // is the systempaths=unconfined equivalent.
 func lowerLibpodSecurity(req *libpodContainerCreateRequest, it *createIntent) {
 	sec := &it.Sec
+	sec.SeccompPolicy = req.SeccompPolicy
 	if path := strings.TrimSpace(req.SeccompProfilePath); path != "" {
 		sec.Seccomp.Entries = append(sec.Seccomp.Entries, secProfile{Value: path})
 	}

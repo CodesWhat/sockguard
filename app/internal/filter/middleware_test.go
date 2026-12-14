@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 func testLogger() *slog.Logger {
@@ -598,7 +599,7 @@ func TestInspectAllowedRequestPrefersHighestSeverityMatch(t *testing.T) {
 			http.MethodPost: {
 				{
 					method:   http.MethodPost,
-					matches:  func(string) bool { return true },
+					hook:     route.HookContainerCreate,
 					severity: inspectSeverityMedium,
 					inspect: func(*slog.Logger, *http.Request, string) (string, error) {
 						called = append(called, "medium")
@@ -609,7 +610,7 @@ func TestInspectAllowedRequestPrefersHighestSeverityMatch(t *testing.T) {
 				},
 				{
 					method:   http.MethodPost,
-					matches:  func(string) bool { return true },
+					hook:     route.HookContainerCreate,
 					severity: inspectSeverityCritical,
 					inspect: func(*slog.Logger, *http.Request, string) (string, error) {
 						called = append(called, "critical")
@@ -662,7 +663,7 @@ func TestInspectAllowedRequestManyMatchesAllocatesNothing(t *testing.T) {
 	for i := range postPolicies {
 		postPolicies[i] = requestInspectPolicy{
 			method:   http.MethodPost,
-			matches:  func(string) bool { return true },
+			hook:     route.HookPlugin,
 			severity: inspectSeverityCritical,
 			inspect:  func(*slog.Logger, *http.Request, string) (string, error) { return "", nil },
 		}
@@ -1551,7 +1552,7 @@ func TestMiddlewareWrapperDenies(t *testing.T) {
 
 // TestMatchesSwarmInspectionAllPaths exercises all switch arms.
 // Method routing is enforced structurally by inspectPoliciesByMethod;
-// matchesSwarmInspection checks path only.
+// HookSwarm checks path only.
 func TestMatchesSwarmInspectionAllPaths(t *testing.T) {
 	tests := []struct {
 		path string
@@ -1564,9 +1565,9 @@ func TestMatchesSwarmInspectionAllPaths(t *testing.T) {
 		{"/containers/create", false},
 	}
 	for _, tt := range tests {
-		got := matchesSwarmInspection(tt.path)
+		got := (hookOf("POST", tt.path) == route.HookSwarm)
 		if got != tt.want {
-			t.Errorf("matchesSwarmInspection(%q) = %v, want %v", tt.path, got, tt.want)
+			t.Errorf("HookSwarm(%q) = %v, want %v", tt.path, got, tt.want)
 		}
 	}
 }
@@ -1708,7 +1709,7 @@ func TestInspectAllowedRequestReturnsRejectionStatusFromError(t *testing.T) {
 			http.MethodPost: {
 				{
 					method:   http.MethodPost,
-					matches:  func(string) bool { return true },
+					hook:     route.HookVolume,
 					severity: inspectSeverityMedium,
 					inspect: func(*slog.Logger, *http.Request, string) (string, error) {
 						return "", newRequestRejectionError(http.StatusRequestEntityTooLarge, "entity too large")
@@ -1878,7 +1879,7 @@ func TestInspectAllowedRequestSeverityOrderingIsTransitive(t *testing.T) {
 	makePolicy := func(name string, sev inspectSeverity, denyReason string, fired *[]string) requestInspectPolicy {
 		return requestInspectPolicy{
 			method:   http.MethodPost,
-			matches:  func(string) bool { return true },
+			hook:     route.HookContainerCreate,
 			severity: sev,
 			inspect: func(*slog.Logger, *http.Request, string) (string, error) {
 				*fired = append(*fired, name)
@@ -1939,7 +1940,7 @@ func TestInspectAllowedRequestSeverityOrderingIsTransitive(t *testing.T) {
 					http.MethodPost: tt.policies(&fired),
 				},
 			}
-			req := httptest.NewRequest(http.MethodPost, "/anything", nil)
+			req := httptest.NewRequest(http.MethodPost, "/containers/create", nil)
 			reason, _, _ := policy.inspectAllowedRequest(testLogger(), req, NormalizePath(req.URL.Path))
 			if reason != tt.wantReason {
 				t.Errorf("reason = %q, want %q", reason, tt.wantReason)
@@ -1952,7 +1953,7 @@ func TestInspectAllowedRequestSeverityOrderingIsTransitive(t *testing.T) {
 }
 
 // TestMatchesInspectionFunctionsRejectAdjacentPaths catches mutations that
-// would turn `==` into `!=` or `||` into `&&` in the matchesXInspection
+// would turn `==` into `!=` or `||` into `&&` in the HookX
 // helpers (middleware.go:312-374). Each entry asserts:
 //
 //   - the canonical path the helper should match
@@ -1960,8 +1961,8 @@ func TestInspectAllowedRequestSeverityOrderingIsTransitive(t *testing.T) {
 //     segment, or sibling endpoint).
 //
 // A flip from `==` to `!=` would make the canonical path fail and the
-// neighbor pass; a flip from `||` to `&&` in matchesExecInspection or
-// matchesSwarmInspection would make both sub-paths fail.
+// neighbor pass; a flip from `||` to `&&` in HookExec or
+// HookSwarm would make both sub-paths fail.
 func TestMatchesInspectionFunctionsRejectAdjacentPaths(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -1971,55 +1972,55 @@ func TestMatchesInspectionFunctionsRejectAdjacentPaths(t *testing.T) {
 	}{
 		{
 			name:       "container create",
-			matcher:    matchesContainerCreateInspection,
+			matcher:    hookIs("POST", route.HookContainerCreate),
 			matchPaths: []string{"/containers/create"},
 			denyPaths:  []string{"/containers/createstuff", "/containers/json", "/containers/create/exec"},
 		},
 		{
 			name:       "exec",
-			matcher:    matchesExecInspection,
+			matcher:    hookIs("POST", route.HookExec),
 			matchPaths: []string{"/containers/abc/exec", "/exec/def/start"},
 			denyPaths:  []string{"/containers/abc/json", "/exec/def/json"},
 		},
 		{
 			name:       "image pull",
-			matcher:    matchesImagePullInspection,
+			matcher:    hookIs("POST", route.HookImagePull),
 			matchPaths: []string{"/images/create"},
 			denyPaths:  []string{"/images/json", "/images/createstuff", "/images/abc/json"},
 		},
 		{
 			name:       "build",
-			matcher:    matchesBuildInspection,
+			matcher:    hookIs("POST", route.HookBuild),
 			matchPaths: []string{"/build"},
 			denyPaths:  []string{"/builds", "/buildkit", "/build/abc"},
 		},
 		{
 			name:       "volume",
-			matcher:    matchesVolumeInspection,
+			matcher:    hookIs("POST", route.HookVolume),
 			matchPaths: []string{"/volumes/create"},
 			denyPaths:  []string{"/volumes/json", "/volumes/abc"},
 		},
 		{
 			name:       "secret",
-			matcher:    matchesSecretInspection,
+			matcher:    hookIs("POST", route.HookSecret),
 			matchPaths: []string{"/secrets/create"},
 			denyPaths:  []string{"/secrets/json", "/secrets/abc"},
 		},
 		{
 			name:       "config",
-			matcher:    matchesConfigInspection,
+			matcher:    hookIs("POST", route.HookConfig),
 			matchPaths: []string{"/configs/create"},
 			denyPaths:  []string{"/configs/json", "/configs/abc"},
 		},
 		{
 			name:       "swarm",
-			matcher:    matchesSwarmInspection,
+			matcher:    hookIs("POST", route.HookSwarm),
 			matchPaths: []string{"/swarm/init", "/swarm/join", "/swarm/update", "/swarm/unlock"},
 			denyPaths:  []string{"/swarm", "/swarm/unlockkey", "/swarm/inspect"},
 		},
 		{
 			name:    "buildkit tunnel",
-			matcher: matchesBuildkitTunnelInspection,
+			matcher: hookIs("POST", route.HookBuildkitTunnel),
 			matchPaths: []string{
 				"/session", "/grpc",
 				"/moby.buildkit.v1.Control/Solve",
@@ -2067,7 +2068,7 @@ func TestGroupInspectPoliciesBucketOverflow(t *testing.T) {
 	makePolicy := func() requestInspectPolicy {
 		return requestInspectPolicy{
 			method:            http.MethodPost,
-			matches:           func(string) bool { return true },
+			hook:              route.HookContainerCreate,
 			severity:          inspectSeverityCritical,
 			inspect:           noopInspect,
 			errorLogMessage:   "test",
@@ -2128,7 +2129,7 @@ func TestInspectAllowedRequestOverflowDoesNotPanic(t *testing.T) {
 	for i := 0; i < inspectBucketCapacity+1; i++ {
 		policies = append(policies, requestInspectPolicy{
 			method:            http.MethodPost,
-			matches:           func(string) bool { return true },
+			hook:              route.HookContainerCreate,
 			severity:          inspectSeverityCritical,
 			inspect:           noopInspect,
 			errorLogMessage:   "test",
@@ -2368,14 +2369,14 @@ func TestRunAllowedInspectionLogsClearDeadlineErrorOnlyOnFailure(t *testing.T) {
 // path-equality check. A CONDITIONALS_NEGATION mutant (== -> !=) would
 // invert every case here.
 func TestMatchesLibpodVolumeInspection(t *testing.T) {
-	if !matchesLibpodVolumeInspection("/libpod/volumes/create") {
-		t.Error("matchesLibpodVolumeInspection(exact path) = false, want true")
+	if hookOf("POST", "/libpod/volumes/create") != route.HookLibpodVolume {
+		t.Error("HookLibpodVolume(exact path) = false, want true")
 	}
-	if matchesLibpodVolumeInspection("/libpod/volumes/create/extra") {
-		t.Error("matchesLibpodVolumeInspection(path with suffix) = true, want false")
+	if hookOf("POST", "/libpod/volumes/create/extra") == route.HookLibpodVolume {
+		t.Error("HookLibpodVolume(path with suffix) = true, want false")
 	}
-	if matchesLibpodVolumeInspection("/libpod/networks/create") {
-		t.Error("matchesLibpodVolumeInspection(different resource) = true, want false")
+	if hookOf("POST", "/libpod/networks/create") == route.HookLibpodVolume {
+		t.Error("HookLibpodVolume(different resource) = true, want false")
 	}
 }
 
@@ -2383,14 +2384,14 @@ func TestMatchesLibpodVolumeInspection(t *testing.T) {
 // path-equality check. A CONDITIONALS_NEGATION mutant (== -> !=) would
 // invert every case here.
 func TestMatchesLibpodSecretInspection(t *testing.T) {
-	if !matchesLibpodSecretInspection("/libpod/secrets/create") {
-		t.Error("matchesLibpodSecretInspection(exact path) = false, want true")
+	if hookOf("POST", "/libpod/secrets/create") != route.HookLibpodSecret {
+		t.Error("HookLibpodSecret(exact path) = false, want true")
 	}
-	if matchesLibpodSecretInspection("/libpod/secrets/create/extra") {
-		t.Error("matchesLibpodSecretInspection(path with suffix) = true, want false")
+	if hookOf("POST", "/libpod/secrets/create/extra") == route.HookLibpodSecret {
+		t.Error("HookLibpodSecret(path with suffix) = true, want false")
 	}
-	if matchesLibpodSecretInspection("/libpod/volumes/create") {
-		t.Error("matchesLibpodSecretInspection(different resource) = true, want false")
+	if hookOf("POST", "/libpod/volumes/create") == route.HookLibpodSecret {
+		t.Error("HookLibpodSecret(different resource) = true, want false")
 	}
 }
 

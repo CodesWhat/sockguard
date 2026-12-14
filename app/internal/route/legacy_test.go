@@ -41,6 +41,10 @@ func TestLegacy(t *testing.T) {
 	if got := Legacy(ConsumerProxy, m.ID); got != OverrideSingleSegment {
 		t.Errorf("Legacy(proxy, exec start) = %d, want OverrideSingleSegment", got)
 	}
+	m, _ = Lookup("POST", "/exec/abc/resize")
+	if got := Legacy(ConsumerFilter, m.ID); got != OverrideSingleSegment {
+		t.Errorf("Legacy(filter, exec resize) = %d, want OverrideSingleSegment", got)
+	}
 	m, _ = Lookup("POST", "/libpod/manifests/web/push")
 	if got := Legacy(ConsumerProxy, m.ID); got != OverrideLegacyAPIVersion {
 		t.Errorf("Legacy(proxy, manifest push) = %d, want OverrideLegacyAPIVersion", got)
