@@ -94,13 +94,22 @@ health:
 #     runner creates by name are stamped.
 #   - Service containers need FF_NETWORK_PER_BUILD. Without it the runner reaches
 #     services through HostConfig.Links or ExtraHosts, and the request body
-#     policy below refuses both (ExtraHosts unless allowed_extra_hosts lists
-#     them). Ownership doesn't change that.
+#     policy below refuses both. Links is refused outright, and only ExtraHosts
+#     can be allowed, by listing the hosts in allowed_extra_hosts. Ownership
+#     doesn't change that.
 #   - The runner's cleanup force-disconnects containers from networks before it
 #     removes them. The preset refuses force disconnect, the runner only logs
 #     that and goes on to force-remove the container, so cleanup still finishes.
 #   - Builds are not available: ownership refuses POST /build even if a rule
 #     allows it.
+#   - Volume-name squatting: with implicit_volumes: create, any caller that
+#     reaches this proxy's socket can claim an unused volume name (say
+#     postgres-data) by naming it in a bind or mount. The volume is then owned
+#     by this runner and refused to other owners.
+#   - Image delete is refused. The DELETE /images/** rule below allows the
+#     request, but ownership refuses every Docker-compat image delete, so the
+#     runner's post-job image cleanup gets a 403 and images stay until pruned
+#     on the host.
 ownership:
   owner: gitlab-runner
   implicit_volumes: create
@@ -306,8 +315,9 @@ rules:
   - match: { method: POST, path: "/images/create" }
     action: allow
 
-  # Image remove — the runner prunes job images after each pipeline when
-  # pull_policy = "always" or image cleanup is configured.
+  # Image remove — the runner would prune job images after each pipeline, but
+  # ownership refuses every Docker-compat image delete (see Limits above), so
+  # this rule is allowed and the request still gets a 403.
   - match: { method: DELETE, path: "/images/**" }
     action: allow
 

@@ -77,6 +77,11 @@ health:
 # missing named volume, a mount that asks for a non-local volume driver or any
 # driver options is refused rather than created. Existing volumes stay subject
 # to the ownership and request-body checks.
+#
+# Limit: with implicit_volumes: create, any caller that reaches this proxy's
+# socket can claim an unused volume name (say postgres-data) by naming it in a
+# bind or mount. The volume is then owned by this runner and refused to other
+# owners. Ownership isolates owners from each other, not names from claims.
 ownership:
   owner: github-actions-runner
   implicit_volumes: create

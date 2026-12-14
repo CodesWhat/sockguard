@@ -432,8 +432,12 @@ func TestGitLabRunnerOwnershipFirstUseVolume(t *testing.T) {
 // Foreign and unlabeled containers, networks and volumes are refused.
 func TestGitLabRunnerOwnershipRefusesForeignAndUnlabeled(t *testing.T) {
 	d := newGLDaemon()
-	other := map[string]string{"com.sockguard.owner": "someone-else"}
-	none := map[string]string{}
+	// Every seeded item carries the runner's managed label, so the mock's own
+	// label filter keeps them in a list and only sockguard's owner narrowing
+	// can drop them.
+	const managed = "com.gitlab.gitlab-runner.managed"
+	other := map[string]string{"com.sockguard.owner": "someone-else", managed: "true"}
+	none := map[string]string{managed: "true"}
 	d.seed("container", "foreign-c", other)
 	d.seed("container", "bare-c", none)
 	d.seed("network", "foreign-n", other)
@@ -459,6 +463,13 @@ func TestGitLabRunnerOwnershipRefusesForeignAndUnlabeled(t *testing.T) {
 		refused(c+" attach", http.MethodPost, "/v1.45/containers/"+c+"/attach?stream=1", "")
 		refused(c+" exec", http.MethodPost, "/v1.45/containers/"+c+"/exec", `{"Cmd":["sh"]}`)
 		refused(c+" kill", http.MethodPost, "/v1.45/containers/"+c+"/kill", "")
+		refused(c+" logs", http.MethodGet, "/v1.45/containers/"+c+"/logs?stdout=1", "")
+		refused(c+" stats", http.MethodGet, "/v1.45/containers/"+c+"/stats?stream=0", "")
+		refused(c+" top", http.MethodGet, "/v1.45/containers/"+c+"/top", "")
+		refused(c+" changes", http.MethodGet, "/v1.45/containers/"+c+"/changes", "")
+		refused(c+" wait", http.MethodPost, "/v1.45/containers/"+c+"/wait", "")
+		refused(c+" start", http.MethodPost, "/v1.45/containers/"+c+"/start", "")
+		refused(c+" stop", http.MethodPost, "/v1.45/containers/"+c+"/stop", "")
 		refused(c+" remove", http.MethodDelete, "/v1.45/containers/"+c+"?force=1", "")
 		refused(c+" link", http.MethodPost, "/v1.45/containers/create?name=x", glJobContainer(`,"Links":["`+c+`:db"]`))
 		refused(c+" volumes-from", http.MethodPost, "/v1.45/containers/create?name=x", glJobContainer(`,"VolumesFrom":["`+c+`"]`))
@@ -467,6 +478,7 @@ func TestGitLabRunnerOwnershipRefusesForeignAndUnlabeled(t *testing.T) {
 	for _, n := range []string{"foreign-n", "bare-n"} {
 		refused(n+" inspect", http.MethodGet, "/v1.45/networks/"+n, "")
 		refused(n+" connect", http.MethodPost, "/v1.45/networks/"+n+"/connect", `{"Container":"x"}`)
+		refused(n+" disconnect", http.MethodPost, "/v1.45/networks/"+n+"/disconnect", `{"Container":"owned-c"}`)
 		refused(n+" remove", http.MethodDelete, "/v1.45/networks/"+n, "")
 		refused(n+" create-on", http.MethodPost, "/v1.45/containers/create?name=x", glJobContainer(`,"NetworkMode":"`+n+`"`))
 	}
@@ -475,13 +487,44 @@ func TestGitLabRunnerOwnershipRefusesForeignAndUnlabeled(t *testing.T) {
 		refused(v+" remove", http.MethodDelete, "/v1.45/volumes/"+v, "")
 		refused(v+" create", http.MethodPost, "/v1.45/volumes/create", `{"Name":"`+v+`"}`)
 		refused(v+" mount", http.MethodPost, "/v1.45/containers/create?name=x", glJobContainer(`,"Binds":["`+v+`:/cache"]`))
+		refused(v+" Mounts entry", http.MethodPost, "/v1.45/containers/create?name=x", glJobContainer(`,"Mounts":[{"Type":"volume","Source":"`+v+`","Target":"/cache"}]`))
 	}
 
-	// Lists show only what this owner holds.
-	d.seed("container", "mine", map[string]string{"com.sockguard.owner": "gitlab-runner"})
-	rec := glWant(t, h, "list", 200, http.MethodGet, "/v1.45/containers/json?all=1&filters="+url.QueryEscape(`{"label":["com.gitlab.gitlab-runner.managed=true"]}`), "")
-	if strings.Contains(rec.Body.String(), "foreign-c") || strings.Contains(rec.Body.String(), "bare-c") {
-		t.Errorf("container list leaked unowned containers: %s", rec.Body.String())
+	// An owned network can't disconnect a foreign or unlabeled container.
+	d.seed("network", "owned-n", map[string]string{"com.sockguard.owner": "gitlab-runner"})
+	for _, c := range []string{"foreign-c", "bare-c"} {
+		refused("owned network disconnect of "+c, http.MethodPost, "/v1.45/networks/owned-n/disconnect", `{"Container":"`+c+`"}`)
+		refused("owned network connect of "+c, http.MethodPost, "/v1.45/networks/owned-n/connect", `{"Container":"`+c+`"}`)
+	}
+
+	// Lists show only what this owner holds, with the runner's filter and with
+	// none. The foreign and bare items match the managed label, so only the
+	// owner narrowing keeps them out.
+	d.seed("container", "mine-c", map[string]string{"com.sockguard.owner": "gitlab-runner", managed: "true"})
+	d.seed("network", "mine-n", map[string]string{"com.sockguard.owner": "gitlab-runner", managed: "true"})
+	d.seed("volume", "mine-v", map[string]string{"com.sockguard.owner": "gitlab-runner", managed: "true"})
+	managedFilter := "&filters=" + url.QueryEscape(`{"label":["`+managed+`=true"]}`)
+	lists := []struct {
+		name, path, mine string
+		leaked           []string
+	}{
+		{"container", "/v1.45/containers/json?all=1", "mine-c", []string{"foreign-c", "bare-c"}},
+		{"network", "/v1.45/networks?x=1", "mine-n", []string{"foreign-n", "bare-n"}},
+		{"volume", "/v1.45/volumes?x=1", "mine-v", []string{"foreign-v", "bare-v", glCacheVol}},
+	}
+	for _, l := range lists {
+		for mode, suffix := range map[string]string{"runner filter": managedFilter, "no filter": ""} {
+			rec := glWant(t, h, l.name+" list ("+mode+")", 200, http.MethodGet, l.path+suffix, "")
+			body := rec.Body.String()
+			if !strings.Contains(body, l.mine) {
+				t.Errorf("%s list (%s) dropped the owned item %s: %s", l.name, mode, l.mine, body)
+			}
+			for _, gone := range l.leaked {
+				if strings.Contains(body, gone) {
+					t.Errorf("%s list (%s) leaked %s: %s", l.name, mode, gone, body)
+				}
+			}
+		}
 	}
 	for name := range d.containers {
 		if name == "x" {
