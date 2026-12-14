@@ -649,4 +649,15 @@ export const roadmap: Milestone[] = [
       "Reuses response copy buffers in the reverse proxy through a pool",
     ],
   },
+  {
+    version: "v3.5.5",
+    title: "Podman and Ownership Hardening",
+    emoji: "🔐",
+    status: "released",
+    items: [
+      "Gates the Podman build SBOM scanner parameters and makes the native Podman container create enforce the same hardening checks as the Docker-compatible create",
+      "Extends owner isolation to named volumes in a create's Volumes map, cluster volumes, volume labels and delete races, and adds ownership.implicit_volumes: create",
+      "Retires the 3.4.x, 3.3.x, 3.2.x and 3.0.x lines, so only 3.5.x gets security fixes",
+    ],
+  },
 ];
