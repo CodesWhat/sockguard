@@ -52,12 +52,19 @@ var loadKnownAPIRoutes = sync.OnceValues(func() ([]knownAPIRoute, error) {
 			return nil, fmt.Errorf("route %s: %w", route.Path, err)
 		}
 		route.machine = catalogRuleMachine{program: program}
-		// For single-segment parameters the streaming classifier depends on
-		// the route shape, not the identifier. Leave slash-permissive routes
-		// unclassified because a sample would only cover one of their shapes.
-		if !strings.Contains(route.Path, ":.*}") {
-			sample := knownRouteParameter.ReplaceAllString(route.Path, "sockguard-test")
-			route.alwaysStreams = proxy.IsAlwaysStreamingPath(route.Method, sample)
+		// The streaming classifier depends on the route shape, not the
+		// identifier. A slash-permissive route is classified only when a
+		// one-segment and a slash-bearing sample agree, because one sample
+		// covers one of its shapes.
+		samples := []string{knownRouteParameter.ReplaceAllString(route.Path, "sockguard-test")}
+		if strings.Contains(route.Path, ":.*}") {
+			samples = append(samples, knownRouteParameter.ReplaceAllString(route.Path, "sockguard-test/sockguard-test"))
+		}
+		route.alwaysStreams = true
+		for _, sample := range samples {
+			if !proxy.IsAlwaysStreamingPath(route.Method, sample) {
+				route.alwaysStreams = false
+			}
 		}
 	}
 	return routes, nil

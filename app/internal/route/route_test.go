@@ -27,23 +27,47 @@ func loadCatalogKeys(t *testing.T) []routeKey {
 	return rows
 }
 
-// patternShape replaces each parameter with a placeholder, so two spellings of
-// one endpoint compare equal when their literal segments and parameter
-// positions agree and differ only in parameter names or in whether the table
-// spells the parameter greedy.
-func patternShape(pattern string) string {
-	segs := strings.Split(pattern, "/")
-	for i, s := range segs {
-		if strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}") {
-			segs[i] = "{}"
+// grammarPart is the parameter part of one template segment, or "" for a
+// literal segment.
+func grammarPart(seg string) string {
+	if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") {
+		return seg
+	}
+	return ""
+}
+
+// podmanSpelling reports whether catalog is Podman's spelling of the moby row
+// table: the same literal segments, and each parameter either identical, or a
+// single segment ({name}, {id}) where moby's is greedy, or renamed.
+func podmanSpelling(catalog, table string) bool {
+	cs, ts := strings.Split(catalog, "/"), strings.Split(table, "/")
+	if len(cs) != len(ts) {
+		return false
+	}
+	for i := range cs {
+		cp, tp := grammarPart(cs[i]), grammarPart(ts[i])
+		if (cp == "") != (tp == "") {
+			return false
+		}
+		if cp == "" {
+			if cs[i] != ts[i] {
+				return false
+			}
+			continue
+		}
+		if strings.Contains(cp, ":") {
+			return false // Podman's spelling is the bare one-segment form
 		}
 	}
-	return strings.Join(segs, "/")
+	return true
 }
 
 // TestTableMatchesCatalog is the guard that a catalog refresh cannot add a
-// route without a table row: the table's (method, pattern) set must equal the
-// catalog's set once the alias list is applied.
+// route without a table row. The catalog records each route's parameter
+// grammar as the upstream router registers it (moby's {name:.*} greedy, {id:.+}
+// greedy and non-empty, {id} one segment), and the table spells them the same
+// way, so the two sets compare exactly. The only differences allowed are the
+// Podman aliases and the catalogOnly rows, each of which the test checks.
 func TestTableMatchesCatalog(t *testing.T) {
 	catalog := loadCatalogKeys(t)
 	catalogSet := make(map[routeKey]struct{}, len(catalog))
@@ -72,16 +96,34 @@ func TestTableMatchesCatalog(t *testing.T) {
 		if _, ok := tableSet[to]; !ok {
 			t.Errorf("alias %s -> %s: the table has no row %s", from, to, to)
 		}
-		if patternShape(a.Catalog) != patternShape(a.Table) {
-			t.Errorf("alias %s -> %s: the endpoint shapes differ (%s vs %s)", from, to, patternShape(a.Catalog), patternShape(a.Table))
+		if _, ok := catalogSet[to]; !ok {
+			t.Errorf("alias %s -> %s: the target is not a catalog row, so the alias hides a grammar the catalog does not record", from, to)
+		}
+		if !podmanSpelling(a.Catalog, a.Table) {
+			t.Errorf("alias %s -> %s: not Podman's one-segment spelling of the table row", from, to)
 		}
 		if _, ok := tableSet[from]; ok {
 			t.Errorf("alias %s -> %s: the table already has a row with the catalog spelling", from, to)
 		}
 	}
 
+	only := make(map[routeKey]struct{}, len(catalogOnly))
+	for _, c := range catalogOnly {
+		k := routeKey{c.Method, c.Path}
+		only[k] = struct{}{}
+		if _, ok := catalogSet[k]; !ok {
+			t.Errorf("catalogOnly %s: the catalog has no such row", k)
+		}
+		if _, ok := tableSet[k]; ok {
+			t.Errorf("catalogOnly %s: the table has the row, so drop the entry", k)
+		}
+	}
+
 	mapped := make(map[routeKey]struct{}, len(catalog))
 	for _, k := range catalog {
+		if _, ok := only[k]; ok {
+			continue
+		}
 		if to, ok := aliases[k]; ok {
 			k = to
 		}
@@ -102,12 +144,12 @@ func TestTableMatchesCatalog(t *testing.T) {
 	sort.Strings(missing)
 	sort.Strings(extra)
 	if len(missing) > 0 {
-		t.Errorf("catalog routes with no table row (add one, or an alias):\n  %s", strings.Join(missing, "\n  "))
+		t.Errorf("catalog routes with no table row (add one, or an alias if it is Podman's spelling of a moby row):\n  %s", strings.Join(missing, "\n  "))
 	}
 	if len(extra) > 0 {
-		t.Errorf("table rows with no catalog route:\n  %s", strings.Join(extra, "\n  "))
+		t.Errorf("table rows with no catalog route (the grammar must match the catalog exactly):\n  %s", strings.Join(extra, "\n  "))
 	}
-	t.Logf("catalog rows %d, aliases %d, table rows %d", len(catalog), len(catalogAliases), len(table))
+	t.Logf("catalog rows %d, aliases %d, catalog-only %d, table rows %d", len(catalog), len(catalogAliases), len(catalogOnly), len(table))
 }
 
 // sample fills a template's parameters. The first parameter takes name; any

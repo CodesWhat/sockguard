@@ -10,6 +10,12 @@ check, which needs network access:
     python3 scripts/update-route-catalog.py
     git diff --exit-code app/internal/route/known_api_routes.json
 
+Docker routes come from moby's router files (daemon/server/router/*/*.go), so
+each row carries the parameter grammar moby registers with gorilla/mux: {name:.*}
+is greedy and may span slashes, {id:.+} is greedy and non-empty, and a bare {id}
+is one segment. Podman's compat routes keep Podman's own spelling, where {name}
+is one segment.
+
 The catalog lists HTTP routes only. Native gRPC on the Docker socket, such as
 the moby Jobs extension (org.mobyproject.extension.jobs.api.v0.Jobs), is not an
 HTTP route and never appears here. Sockguard refuses it because its listener
@@ -52,21 +58,33 @@ REGISTRATION = re.compile(r'(?m)^\s*(\w+)\.Handle(?:Func)?\((?:VersionedPath\()?
 HANDLE_CALL = re.compile(r"\b\w+\.Handle(?:Func)?\(")
 
 
-def parse_engine_swagger(text):
-    routes = set()
-    current = None
-    for line in text.split("\npaths:\n", 1)[1].splitlines():
-        path = re.fullmatch(r"  (/.*):", line)
-        if path:
-            current = path[1]
-        method = re.fullmatch(r"    (get|head|post|put|patch|delete|options):", line)
-        if current and method:
-            # Engine image/plugin/distribution names include registry slashes.
-            template = current
-            if template.startswith(("/images/", "/plugins/", "/distribution/")):
-                template = template.replace("{name}", "{name:.*}")
-            routes.add((method[1].upper(), template))
-    return routes
+MOBY_ROUTER_FILE = re.compile(r"daemon/server/router/[^/]+/[^/]+\.go")
+MOBY_ROUTE = re.compile(r'\brouter\.New(Get|Post|Put|Delete|Head|Options)Route\(\s*"([^"]+)"')
+MOBY_ROUTE_CALL = re.compile(r"\brouter\.New(?:Get|Post|Put|Delete|Head|Options)?Route\(")
+
+
+def moby_router_paths(tree):
+    """Return the daemon/server/router/<pkg>/*.go paths in a git tree listing."""
+    return sorted(
+        entry["path"]
+        for entry in tree
+        if entry.get("type") == "blob" and MOBY_ROUTER_FILE.fullmatch(entry["path"]) and not entry["path"].endswith("_test.go")
+    )
+
+
+def parse_moby_router(source, name):
+    """Extract (method, path) pairs from one moby daemon router file.
+
+    The path keeps the parameter grammar exactly as moby registers it with
+    gorilla/mux: {name:.*} is greedy and may span slashes, {name:.+} is greedy
+    and non-empty, and a bare {id} is one segment. Raises ValueError when a
+    route constructor call is left unparsed.
+    """
+    source = "\n".join(line for line in source.splitlines() if not line.lstrip().startswith("//"))
+    registrations = MOBY_ROUTE.findall(source)
+    if len(registrations) != len(MOBY_ROUTE_CALL.findall(source)):
+        raise ValueError(f"moby route registration format changed in {name}; update the extractor")
+    return {(METHODS[method], path) for method, path in registrations}
 
 
 def parse_podman_register(source, name):
@@ -108,25 +126,20 @@ def parse_podman_register(source, name):
     return routes
 
 
-def build_routes(engine_swagger, podman_sources, root):
-    """podman_sources maps register_*.go file name to its source text."""
-    routes = parse_engine_swagger(engine_swagger)
+def build_routes(engine_sources, podman_sources, root):
+    """engine_sources maps a moby daemon/server/router path to its source text.
+
+    podman_sources maps register_*.go file name to its source text.
+    """
+    routes = set()
+    for name in sorted(engine_sources):
+        routes |= parse_moby_router(engine_sources[name], name)
     for name in sorted(podman_sources):
         routes |= parse_podman_register(podman_sources[name], name)
-    # The Engine OpenAPI does not enumerate the daemon's debug router, which
-    # moby installs on every API listener (daemon/server/router/debug).
-    for method, path in [
-        ("GET", "/debug/vars"),
-        ("GET", "/debug/pprof/"),
-        ("GET", "/debug/pprof/cmdline"),
-        ("GET", "/debug/pprof/profile"),
-        ("GET", "/debug/pprof/symbol"),
-        ("POST", "/debug/pprof/symbol"),
-        ("GET", "/debug/pprof/trace"),
-        ("GET", "/debug/pprof/{name}"),
-    ]:
-        routes.add((method, path))
-    # The Engine OpenAPI does not enumerate BuildKit's hijacked/RPC paths.
+    # pprof.Symbol also answers POST, which moby's debug router does not
+    # register explicitly.
+    routes.add(("POST", "/debug/pprof/symbol"))
+    # moby's router files do not enumerate BuildKit's hijacked/RPC paths.
     for path in ["/session", "/grpc"]:
         routes.add(("POST", path))
     for source in sorted((root / "app/internal/buildkitproto/proto").rglob("*.proto")):
@@ -140,7 +153,7 @@ def build_routes(engine_swagger, podman_sources, root):
     registry = (root / "app/internal/buildkitproxy/registry.go").read_text()
     for service, method in re.findall(r'\{Endpoint(?:GRPC|Session),\s*"([^"]+)",\s*"([^"]+)"\}', registry):
         routes.add(("POST", f"/{service}/{method}"))
-    if len(routes) < 250 or not any(path.startswith("/libpod/") for _, path in routes):
+    if len(routes) < 250 or not any(path.startswith("/libpod/") for _, path in routes) or not any(path.startswith("/containers/") for _, path in routes):
         raise ValueError("upstream route extraction is incomplete")
     return routes
 
@@ -154,12 +167,19 @@ def render(routes, engine_url):
 
 
 def main():
-    engine_url = f"https://raw.githubusercontent.com/moby/moby/{ENGINE_REV}/api/swagger.yaml"
-    engine = fetch(engine_url)
+    engine_url = f"https://github.com/moby/moby/tree/{ENGINE_REV}/daemon/server/router"
+    listing = json.loads(fetch(f"https://api.github.com/repos/moby/moby/git/trees/{ENGINE_REV}?recursive=1"))
+    if listing.get("truncated"):
+        raise ValueError("moby tree listing is truncated; list the router directories instead")
+    engine_paths = moby_router_paths(listing["tree"])
+    if not engine_paths:
+        raise ValueError("no moby router files found; update the extractor")
     files = json.loads(fetch(f"https://api.github.com/repos/containers/podman/contents/pkg/api/server?ref={PODMAN_REV}"))
     entries = [entry for entry in files if entry["name"].startswith("register_")]
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         sources = dict(zip((entry["name"] for entry in entries), pool.map(fetch, [entry["download_url"] for entry in entries])))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        engine = dict(zip(engine_paths, pool.map(fetch, [f"https://raw.githubusercontent.com/moby/moby/{ENGINE_REV}/{path}" for path in engine_paths])))
     routes = build_routes(engine, sources, ROOT)
     output = ROOT / "app/internal/route/known_api_routes.json"
     output.write_text(render(routes, engine_url))

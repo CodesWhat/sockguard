@@ -81,6 +81,57 @@ class ParsePodmanRegister(unittest.TestCase):
             catalog.parse_podman_register(source, "x.go")
 
 
+MOBY = '''
+func (r *containerRouter) initRoutes() {
+	r.routes = []router.Route{
+		// router.NewGetRoute("/commented", h),
+		router.NewHeadRoute("/containers/{name:.*}/archive", c.headContainersArchive),
+		router.NewGetRoute("/containers/{name:.*}/json", c.getContainersByName),
+		router.NewDeleteRoute("/containers/{name}/checkpoints/{checkpoint}", c.del, router.Experimental),
+		router.NewGetRoute("/networks/{id:.+}", n.getNetwork),
+		router.NewPostRoute(
+			"/networks/prune", n.postNetworkPrune, router.WithMinimumAPIVersion("1.25")),
+		router.NewOptionsRoute("/{anyroute:.*}", optionsHandler),
+	}
+}
+'''
+
+
+class ParseMobyRouter(unittest.TestCase):
+    def test_grammar_is_kept_exactly_as_registered(self):
+        self.assertEqual(
+            catalog.parse_moby_router(MOBY, "container.go"),
+            {
+                ("HEAD", "/containers/{name:.*}/archive"),
+                ("GET", "/containers/{name:.*}/json"),
+                ("DELETE", "/containers/{name}/checkpoints/{checkpoint}"),
+                ("GET", "/networks/{id:.+}"),
+                ("POST", "/networks/prune"),
+                ("OPTIONS", "/{anyroute:.*}"),
+            },
+        )
+
+    def test_unparsed_route_constructor_fails(self):
+        source = '\trouter.NewGetRoute(pathConst, h)\n'
+        with self.assertRaisesRegex(ValueError, "registration format changed"):
+            catalog.parse_moby_router(source, "x.go")
+
+    def test_unknown_constructor_fails(self):
+        with self.assertRaises(ValueError):
+            catalog.parse_moby_router('\trouter.NewRoute("/x", h)\n', "x.go")
+
+    def test_router_paths_take_package_files_only(self):
+        tree = [
+            {"type": "blob", "path": "daemon/server/router/container/container.go"},
+            {"type": "blob", "path": "daemon/server/router/container/container_test.go"},
+            {"type": "blob", "path": "daemon/server/router/local.go"},
+            {"type": "blob", "path": "daemon/server/router/container/sub/x.go"},
+            {"type": "tree", "path": "daemon/server/router/image"},
+            {"type": "blob", "path": "api/server/router/image/image.go"},
+        ]
+        self.assertEqual(catalog.moby_router_paths(tree), ["daemon/server/router/container/container.go"])
+
+
 class Render(unittest.TestCase):
     def test_output_is_sorted_and_stable(self):
         routes = {("POST", "/b"), ("GET", "/b"), ("GET", "/a")}

@@ -98,6 +98,7 @@ func TestRouteCategoryKeepsDockerPathLabelsBounded(t *testing.T) {
 		{name: "container list static", method: http.MethodGet, path: "/containers/json", want: "/containers/json"},
 		{name: "exec start id", method: http.MethodPost, path: "/exec/abc/start", want: "/exec/{id}/start"},
 		{name: "network connect id", method: http.MethodPost, path: "/networks/frontend/connect", want: "/networks/{id}/connect"},
+		{name: "build cancel", method: http.MethodPost, path: "/build/cancel", want: "/build/cancel"},
 		{name: "plugin upgrade name", method: http.MethodPost, path: "/plugins/example/upgrade", want: "/plugins/{name}/upgrade"},
 	}
 

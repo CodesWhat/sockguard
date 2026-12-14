@@ -127,6 +127,7 @@ var table = []Entry{
 	// build
 	{Method: "POST", Pattern: "/build", BodySensitive: true, Flavor: FlavorCompat, Kind: KindImage, Name: NameQuery, Effect: EffectCreate, Stream: StreamLongFinite, Hook: HookBuild, Source: srcMobyBuild},
 	{Method: "POST", Pattern: "/build/prune", Effect: EffectDelete, Stream: StreamLongFinite, Source: srcMobyBuild}, // Kind none: the build cache is not an image and carries no owner label.
+	{Method: "POST", Pattern: "/build/cancel", Effect: EffectMutate, Source: srcMobyBuild},                          // Kind none, like /build/prune: a build is named by a query id, not a resource that carries an owner label.
 
 	// session
 	{Method: "POST", Pattern: "/session", Effect: EffectMutate, Stream: StreamLongFinite, Hook: HookBuildkitTunnel, Source: srcMobySession}, // LongFinite matches proxy/timeout.go (the parity test confirms it); the hijack layer upgrades the connection separately.
