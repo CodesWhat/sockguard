@@ -174,6 +174,8 @@ const (
 	// fields.
 	dimSystemdMode
 	dimIDMappings
+	// dimSecrets is libpod's allowed_secrets, over secrets[] and secret_env.
+	dimSecrets
 )
 
 // The dimension lists each inspector runs. Compat's host UTS and libpod's pod
@@ -214,7 +216,7 @@ var (
 	libpodScalarDims          = []createDim{dimVolumesFrom, dimCgroupParent, dimGroups, dimExtraHosts, dimRuntime}
 	libpodEndpointDims        = []createDim{dimEndpointConfig}
 	libpodResourceDims        = []createDim{dimResources, dimRequiredLabels}
-	libpodResidualDims        = []createDim{dimStorageOpts, dimOOMScore, dimAnnotations, dimEnvHost}
+	libpodResidualDims        = []createDim{dimStorageOpts, dimOOMScore, dimAnnotations, dimEnvHost, dimSecrets}
 	libpodUnifiedDims         = []createDim{dimUnified}
 	libpodSystemdDims         = []createDim{dimSystemdMode, dimIDMappings}
 	compatMountDims           = []createDim{dimBindMounts, dimBindPropagation, dimImageSources, dimMountTypes, dimMountSubpaths, dimTmpfsOptions, dimLegacyTmpfs, dimLogPath}
@@ -282,6 +284,7 @@ type createPolicy struct {
 
 	allowAllDevices          bool
 	allowedDevices           []string
+	allowedSecrets           []string
 	allowedCDIDevices        []string
 	allowDeviceRequests      bool
 	allowedDeviceRequests    []allowedDeviceRequestEntry
@@ -460,6 +463,7 @@ func fromLibpodPolicy(p *libpodContainerCreatePolicy) createPolicy {
 	cp.allowAllDevices = p.allowAllDevices
 	cp.allowedDevices = p.allowedDevices
 	cp.allowedCDIDevices = p.allowedCDIDevices
+	cp.allowedSecrets = p.allowedSecrets
 	cp.allowDeviceRequests = p.allowDeviceRequests
 	cp.allowedGPUs = p.allowedGPUs
 	cp.allowDeviceCgroupRules = p.allowDeviceCgroupRules
@@ -656,6 +660,8 @@ func evaluateCtx(ctx context.Context, it *createIntent, p *createPolicy, dims []
 			reason = evalSystemdMode(it, p)
 		case dimIDMappings:
 			reason = evalIDMappings(it, p)
+		case dimSecrets:
+			reason = evalSecrets(it, p)
 		}
 		if reason != "" {
 			return reason, dim, nil
@@ -873,7 +879,15 @@ func evalSecurityOpt(it *createIntent, p *createPolicy) string {
 // (see basic_create.json), mapped onto the allowlist's "default" entry. An
 // inline profile that got past its gate replaces the default an empty path
 // would otherwise be read as, so the path gate has nothing to say about it.
+//
+// seccomp_policy "image" makes Podman read the profile from an image label,
+// a source neither the allowlist nor deny_unconfined_seccomp can see, so it is
+// refused while either is configured. The value is compared trimmed and
+// case-folded. "default" and empty stay allowed.
 func evalLibpodSeccomp(it *createIntent, p *createPolicy) string {
+	if (p.denyUnconfinedSeccomp || len(p.allowedSeccomp) > 0) && strings.EqualFold(strings.TrimSpace(it.Sec.SeccompPolicy), "image") {
+		return createReasonText(p, reasonSeccompPolicyImage, 0, "")
+	}
 	var inline *secProfile
 	path := ""
 	for i := range it.Sec.Seccomp.Entries {
@@ -1230,6 +1244,7 @@ const (
 	reasonSeccompInline
 	reasonSeccompInlineList
 	reasonSeccompList
+	reasonSeccompPolicyImage
 	reasonSeccompRequired
 	reasonAppArmorUnconfined
 	reasonAppArmorList
@@ -1323,6 +1338,8 @@ func createReasonText(p *createPolicy, reason createReason, ns int, arg string) 
 		return t.prefix + " denied: " + t.seccompInlineList
 	case reasonSeccompList:
 		return fmt.Sprintf("%s denied: seccomp profile %q is not in the allowed list", t.prefix, arg)
+	case reasonSeccompPolicyImage:
+		return t.prefix + " denied: seccomp_policy \"image\" takes the seccomp profile from an image label, which the seccomp profile restrictions cannot check (use \"default\")"
 	case reasonSeccompRequired:
 		return t.prefix + " denied: a seccomp profile is required (set HostConfig.SecurityOpt to include seccomp=<profile>)"
 	case reasonAppArmorUnconfined:

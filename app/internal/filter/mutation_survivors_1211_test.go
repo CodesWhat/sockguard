@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 func debugCaptureLogger() (*slog.Logger, *bytes.Buffer) {
@@ -73,7 +74,7 @@ func TestMutationSurvivors1211RunRequiredMutationsDeadlineLogs(t *testing.T) {
 	}
 	enforce := newContainerCreateMutationPolicy(newMutationEngine(enforceLabelMutation()))
 	entry := requestInspectPolicy{
-		method: http.MethodPost, matches: func(string) bool { return true },
+		method: http.MethodPost, hook: route.HookContainerCreate,
 		inspect:         func(*slog.Logger, *http.Request, string) (string, error) { return "", nil },
 		errorLogMessage: "x", denyReasonOnError: "unable to apply mutations",
 	}

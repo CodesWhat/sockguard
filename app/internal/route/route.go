@@ -164,6 +164,17 @@ const (
 	hookEnd
 )
 
+// Hooks returns every Hook a row can carry, in enum order. HookNone is left
+// out: it stands for no inspector. A consumer that binds Hooks to its own
+// inspectors tests against this list, so a Hook added without a binding fails.
+func Hooks() []Hook {
+	out := make([]Hook, 0, int(hookEnd)-1)
+	for h := HookNone + 1; h < hookEnd; h++ {
+		out = append(out, h)
+	}
+	return out
+}
+
 // Entry is one method and path template.
 type Entry struct {
 	// Method is the HTTP method.
@@ -252,12 +263,13 @@ type Class struct {
 	Kind   Kind
 	Name   NameRule
 	Flavor Flavor
+	Hook   Hook
 }
 
 // Class returns the matched row's classifying fields without copying the row.
 func (m Match) Class() Class {
 	e := &table[m.ID]
-	return Class{Stream: e.Stream, Kind: e.Kind, Name: e.Name, Flavor: e.Flavor}
+	return Class{Stream: e.Stream, Kind: e.Kind, Name: e.Name, Flavor: e.Flavor, Hook: e.Hook}
 }
 
 // Name returns the resource name the route carries in the path: the first

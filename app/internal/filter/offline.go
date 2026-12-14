@@ -3,6 +3,8 @@ package filter
 import (
 	"log/slog"
 	"net/http"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // OfflineBodyResult is the outcome of running the request-body inspectors
@@ -45,9 +47,10 @@ func InspectBodyOffline(logger *slog.Logger, r *http.Request, cfg PolicyConfig, 
 	}
 
 	policy := compileRuntimePolicy(nil, cfg, newMutationEngine(mutation))
+	hook := hookOf(r.Method, normPath)
 	for i := range policy.inspectPoliciesByMethod[r.Method] {
 		p := &policy.inspectPoliciesByMethod[r.Method][i]
-		if p.matches == nil || p.matches(normPath) {
+		if p.hook == hook {
 			out.Inspected = true
 			break
 		}
@@ -55,15 +58,15 @@ func InspectBodyOffline(logger *slog.Logger, r *http.Request, cfg PolicyConfig, 
 	if !out.Inspected {
 		return out
 	}
-	if matchesExecInspection(normPath) {
+	if hook == route.HookExec {
 		out.NotEvaluated = append(out.NotEvaluated, "exec target protection label (the proxy reads it from the container on the daemon)")
 	}
 
-	if matchesContainerCreateInspection(normPath) || matchesBuildInspection(normPath) || matchesImagePushInspection(normPath) {
+	if hook == route.HookContainerCreate || hook == route.HookBuild || hook == route.HookImagePush {
 		out.NotEvaluated = append(out.NotEvaluated, "upstream engine checks (Docker or Podman flavor and cgroup version are unknown offline, so engine-specific gates ran with their defaults)")
 	}
 
-	reason, code, status, hard := policy.inspectAllowedRequestDetail(logger, r, normPath)
+	reason, code, status, hard := policy.inspectAllowedRequestMeta(logger, r, normPath, nil)
 	if removeSpooled := closeSpooledRequestBody(logger, r); removeSpooled != nil {
 		defer removeSpooled()
 	}

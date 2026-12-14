@@ -227,9 +227,18 @@ func evalRootMAC(it *createIntent, p *createPolicy) string {
 // the memory bound meaningless, and 0 means the daemon default, so only -1 is
 // refused. Libpod's limits are the ones Podman ends up with, after the unified
 // cgroup v2 overlay the lowering applied.
+//
+// Libpod's cgroups_mode "disabled" leaves the container outside the cgroup the
+// limits are written to, so while any limit is required only "enabled",
+// "no-conmon", "split" and the default (empty) pass. "no-conmon" only drops
+// conmon's own cgroup; the container's cgroup and its limits stay. The value is
+// compared trimmed and case-folded, and any other spelling is refused.
 func evalResources(it *createIntent, p *createPolicy) string {
 	t := createTemplates(p)
 	r := &it.Res
+	if (p.requireMemory || p.requireCPU || p.requireCPUHard || p.requirePids) && !cgroupsModeEnforcesLimits(r.CgroupsMode) {
+		return t.prefix + " denied: cgroups_mode \"" + strings.TrimSpace(r.CgroupsMode) + "\" does not enforce resource limits, so it is not allowed while a resource limit is required (use \"enabled\" or \"split\")"
+	}
 	if p.requireMemory && r.Mem <= 0 {
 		return t.prefix + " denied: " + t.memory
 	}
@@ -399,4 +408,16 @@ func evalIDMappings(it *createIntent, p *createPolicy) string {
 		return ""
 	}
 	return "libpod container create denied: custom UID/GID mappings are not allowed (set allow_custom_id_mappings: true)"
+}
+
+// cgroupsModeEnforcesLimits reports whether a libpod cgroups_mode applies the
+// resource limits: empty (Podman's default), "enabled", "no-conmon" or "split".
+// "no-conmon" only drops conmon's own cgroup, so the container's limits still
+// apply. "disabled" doesn't, and an unknown value is refused as well.
+func cgroupsModeEnforcesLimits(mode string) bool {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "enabled", "no-conmon", "split":
+		return true
+	}
+	return false
 }
