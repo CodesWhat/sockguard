@@ -49,3 +49,23 @@ func TestSummaryRouteLabelMatchesRequestLabel(t *testing.T) {
 		})
 	}
 }
+
+// TestUnstampedRequestIsUnknownForSpanAndMetric covers a request that answered
+// before the filter stamped a path, such as a health endpoint configured on a
+// path that is also a table row. The raw request path is not read, so the
+// Prometheus label and the span agree on "unknown".
+func TestUnstampedRequestIsUnknownForSpanAndMetric(t *testing.T) {
+	req, err := http.NewRequest(http.MethodGet, "/_ping", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := routeLabel(req, &logging.RequestMeta{}); got != "unknown" {
+		t.Fatalf("routeLabel = %q, want unknown", got)
+	}
+	if got := routeLabel(req, nil); got != "unknown" {
+		t.Fatalf("routeLabel without meta = %q, want unknown", got)
+	}
+	if got := SummaryRouteLabel(logging.RequestSummary{Method: http.MethodGet}); got != "unknown" {
+		t.Fatalf("SummaryRouteLabel = %q, want unknown", got)
+	}
+}

@@ -86,33 +86,39 @@ func RouteCategory(method, rawPath string) string {
 // SummaryRouteLabel is the route label of a completed request's summary. It
 // reads the row the filter stamped, or looks the already-normalized path up
 // without normalizing it again, so it agrees with the Prometheus series for the
-// same request. A summary with no normalized path reads "unknown".
+// same request. A summary with no normalized path reads "unknown": nothing
+// stamped the request, which is what happens when a health, readiness or
+// metrics path answers ahead of the filter.
 func SummaryRouteLabel(s logging.RequestSummary) string {
-	if s.RouteFound {
-		return routeLabelFor(s.Route, true)
+	return stampedRouteLabel(s.Method, s.NormalizedPath, s.Route, s.RouteFound)
+}
+
+// stampedRouteLabel is the one rule both the span and the Prometheus label
+// apply to a request the access log middleware has seen. The label comes from
+// the row the filter stamped, else from a lookup of the normalized path, and a
+// request with no normalized path is "unknown". The raw request path is never
+// read, so the label set stays the table's rows plus "unknown".
+func stampedRouteLabel(method, normPath string, m route.Match, found bool) string {
+	if found {
+		return routeLabelFor(m, true)
 	}
-	if s.NormalizedPath == "" {
+	if normPath == "" {
 		return unknownRouteLabel
 	}
-	return routeLabelFor(route.Lookup(s.Method, s.NormalizedPath))
+	return routeLabelFor(route.Lookup(method, normPath))
 }
 
 // routeLabel labels one request. The access log middleware has already looked
 // the normalized path up and stamped the row on meta, so the common case reads
-// that stamp. A request without one (its NormPath was set directly, or it
-// never passed the middleware) is looked up here.
+// that stamp. A request whose NormPath was set directly is looked up here. A
+// request with no NormPath is "unknown", as in SummaryRouteLabel.
 func routeLabel(req *http.Request, meta *logging.RequestMeta) string {
-	if meta != nil && meta.NormPath != "" {
-		if meta.RouteFound {
-			return routeLabelFor(meta.Route, true)
-		}
-		if req == nil {
-			return unknownRouteLabel
-		}
-		return routeLabelFor(route.Lookup(req.Method, meta.NormPath))
-	}
-	if req == nil || req.URL == nil {
+	if meta == nil {
 		return unknownRouteLabel
 	}
-	return RouteCategory(req.Method, req.URL.Path)
+	method := ""
+	if req != nil {
+		method = req.Method
+	}
+	return stampedRouteLabel(method, meta.NormPath, meta.Route, meta.RouteFound)
 }
