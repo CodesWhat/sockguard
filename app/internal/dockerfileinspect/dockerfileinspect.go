@@ -163,6 +163,13 @@ func ContainsRunInstruction(raw []byte) bool {
 // instead of being read as instructions. ContainsRunInstruction leaves it off,
 // because a RUN in a body is one a builder without heredoc support runs.
 func scanLogicalLines(raw []byte, match func(logical string) bool, skipHeredocs bool) bool {
+	return scanReadings(raw, func() func(string) bool { return match }, skipHeredocs)
+}
+
+// scanReadings is scanLogicalLines for a scan that carries state from one
+// line to the next. newMatch is called once per reading, so each reading
+// starts from a clean slate instead of inheriting what another reading left.
+func scanReadings(raw []byte, newMatch func() func(string) bool, skipHeredocs bool) bool {
 	raw = bytes.TrimPrefix(raw, utf8BOM)
 	lines := strings.Split(string(raw), "\n")
 
@@ -180,7 +187,7 @@ func scanLogicalLines(raw []byte, match func(logical string) bool, skipHeredocs 
 		}
 		for _, singleCR := range carriageReadings {
 			for _, doubledContinues := range doubledReadings {
-				if scanWithEscape(lines, escape, singleCR, doubledContinues, skipHeredocs, match) {
+				if scanWithEscape(lines, escape, singleCR, doubledContinues, skipHeredocs, newMatch()) {
 					return true
 				}
 			}
