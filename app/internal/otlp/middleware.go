@@ -96,7 +96,7 @@ func capString(s string) string {
 // this function reaches the wire: no query string, headers, bodies, free-text
 // reason or client-supplied request ID.
 func buildSpan(s logging.RequestSummary) Span {
-	return buildSpanWithRoute(s, metrics.RouteCategory(s.NormalizedPath))
+	return buildSpanWithRoute(s, metrics.RouteCategory(s.Method, s.NormalizedPath))
 }
 
 // buildSpanWithRoute is buildSpan with the route supplied by the caller,

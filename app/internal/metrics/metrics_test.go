@@ -88,84 +88,88 @@ func TestObserveThrottleEmitsModeLabel(t *testing.T) {
 func TestRouteCategoryKeepsDockerPathLabelsBounded(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name string
-		path string
-		want string
+		name   string
+		method string
+		path   string
+		want   string
 	}{
-		{name: "static ping", path: "/_ping", want: "/_ping"},
-		{name: "container update id", path: "/containers/web/update", want: "/containers/{id}/update"},
-		{name: "container list static", path: "/containers/json", want: "/containers/json"},
-		{name: "exec start id", path: "/exec/abc/start", want: "/exec/{id}/start"},
-		{name: "network connect id", path: "/networks/frontend/connect", want: "/networks/{id}/connect"},
-		{name: "plugin upgrade name", path: "/plugins/example/upgrade", want: "/plugins/{name}/upgrade"},
+		{name: "static ping", method: http.MethodGet, path: "/_ping", want: "/_ping"},
+		{name: "container update id", method: http.MethodPost, path: "/containers/web/update", want: "/containers/{id}/update"},
+		{name: "container list static", method: http.MethodGet, path: "/containers/json", want: "/containers/json"},
+		{name: "exec start id", method: http.MethodPost, path: "/exec/abc/start", want: "/exec/{id}/start"},
+		{name: "network connect id", method: http.MethodPost, path: "/networks/frontend/connect", want: "/networks/{id}/connect"},
+		{name: "plugin upgrade name", method: http.MethodPost, path: "/plugins/example/upgrade", want: "/plugins/{name}/upgrade"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := RouteCategory(tt.path); got != tt.want {
-				t.Fatalf("RouteCategory(%q) = %q, want %q", tt.path, got, tt.want)
+			if got := RouteCategory(tt.method, tt.path); got != tt.want {
+				t.Fatalf("RouteCategory(%s, %q) = %q, want %q", tt.method, tt.path, got, tt.want)
 			}
 		})
 	}
 }
 
-func TestRouteCategoryCollapsesUnrecognizedActionsToFiniteTemplates(t *testing.T) {
+// TestRouteCategoryStaysInTheFixedLabelSet pins the cardinality guarantee: a
+// hundred distinct made-up paths under every family land on labels from the
+// table's fixed set, and none of what the client sent reaches the label. Paths
+// no row matches share the one unknown label. A greedy name ("/volumes/a/b")
+// is a name, so it reads as the row's own label rather than unknown.
+func TestRouteCategoryStaysInTheFixedLabelSet(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		name   string
-		format string
-		want   string
-	}{
-		{name: "system", format: "/system/custom-%d", want: "/system/{action}"},
-		{name: "container", format: "/containers/web/custom-%d", want: "/containers/{id}/{action}"},
-		{name: "exec", format: "/exec/process/custom-%d", want: "/exec/{id}/{action}"},
-		{name: "image", format: "/images/alpine/custom-%d", want: "/images/{id}/{action}"},
-		{name: "volume", format: "/volumes/data/custom-%d", want: "/volumes/{id}/{action}"},
-		{name: "network", format: "/networks/frontend/custom-%d", want: "/networks/{id}/{action}"},
-		{name: "secret", format: "/secrets/password/custom-%d", want: "/secrets/{id}/{action}"},
-		{name: "config", format: "/configs/settings/custom-%d", want: "/configs/{id}/{action}"},
-		{name: "service", format: "/services/web/custom-%d", want: "/services/{id}/{action}"},
-		{name: "swarm", format: "/swarm/custom-%d", want: "/swarm/{action}"},
-		{name: "node", format: "/nodes/worker/custom-%d", want: "/nodes/{id}/{action}"},
-		{name: "plugin", format: "/plugins/example/custom-%d", want: "/plugins/{name}/{action}"},
+	set := allRouteLabels()
+	formats := []string{
+		"/system/custom-%d", "/containers/web/custom-%d", "/exec/process/custom-%d",
+		"/images/alpine/custom-%d", "/volumes/data/custom-%d", "/networks/frontend/custom-%d",
+		"/secrets/password/custom-%d", "/configs/settings/custom-%d", "/services/web/custom-%d",
+		"/swarm/custom-%d", "/nodes/worker/custom-%d", "/plugins/example/custom-%d",
+		"/libpod/containers/web/custom-%d", "/custom-%d",
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			for i := 0; i < 100; i++ {
-				path := fmt.Sprintf(tt.format, i)
-				if got := RouteCategory(path); got != tt.want {
-					t.Fatalf("RouteCategory(%q) = %q, want %q", path, got, tt.want)
+	for _, format := range formats {
+		for i := 0; i < 100; i++ {
+			path := fmt.Sprintf(format, i)
+			for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+				got := RouteCategory(method, path)
+				if _, ok := set[got]; !ok {
+					t.Fatalf("RouteCategory(%s, %q) = %q, outside the fixed label set", method, path, got)
 				}
 			}
-		})
+		}
+	}
+	for _, format := range []string{"/system/custom-%d", "/swarm/custom-%d", "/custom-%d"} {
+		path := fmt.Sprintf(format, 7)
+		if got := RouteCategory(http.MethodGet, path); got != "unknown" {
+			t.Fatalf("RouteCategory(GET, %q) = %q, want unknown", path, got)
+		}
 	}
 }
 
 func TestRouteCategoryPreservesKnownFiniteTemplates(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		path string
-		want string
+		method string
+		path   string
+		want   string
 	}{
-		{path: "/containers/web/logs", want: "/containers/{id}/logs"},
-		{path: "/exec/process/resize", want: "/exec/{id}/resize"},
-		{path: "/images/get", want: "/images/get"},
-		{path: "/images/alpine/push", want: "/images/{id}/push"},
-		{path: "/volumes/prune", want: "/volumes/prune"},
-		{path: "/networks/prune", want: "/networks/prune"},
-		{path: "/secrets/password/update", want: "/secrets/{id}/update"},
-		{path: "/configs/settings/update", want: "/configs/{id}/update"},
-		{path: "/services/web/logs", want: "/services/{id}/logs"},
-		{path: "/swarm/unlockkey", want: "/swarm/unlockkey"},
-		{path: "/nodes/worker/update", want: "/nodes/{id}/update"},
-		{path: "/plugins/example/set", want: "/plugins/{name}/set"},
+		{http.MethodGet, "/containers/web/logs", "/containers/{id}/logs"},
+		{http.MethodPost, "/exec/process/resize", "/exec/{id}/resize"},
+		{http.MethodGet, "/images/get", "/images/get"},
+		{http.MethodPost, "/images/alpine/push", "/images/{id}/push"},
+		{http.MethodPost, "/volumes/prune", "/volumes/prune"},
+		{http.MethodPost, "/networks/prune", "/networks/prune"},
+		{http.MethodPost, "/secrets/password/update", "/secrets/{id}/update"},
+		{http.MethodPost, "/configs/settings/update", "/configs/{id}/update"},
+		{http.MethodGet, "/services/web/logs", "/services/{id}/logs"},
+		{http.MethodGet, "/swarm/unlockkey", "/swarm/unlockkey"},
+		{http.MethodPost, "/nodes/worker/update", "/nodes/{id}/update"},
+		{http.MethodPost, "/plugins/example/set", "/plugins/{name}/set"},
+		{http.MethodDelete, "/plugins/vieux/sshfs:latest", "/plugins/{name}"},
+		{http.MethodPost, "/libpod/containers/web/start", "/libpod/containers/{id}/start"},
 	}
 
 	for _, tt := range tests {
-		if got := RouteCategory(tt.path); got != tt.want {
-			t.Errorf("RouteCategory(%q) = %q, want %q", tt.path, got, tt.want)
+		if got := RouteCategory(tt.method, tt.path); got != tt.want {
+			t.Errorf("RouteCategory(%s, %q) = %q, want %q", tt.method, tt.path, got, tt.want)
 		}
 	}
 }
@@ -389,8 +393,10 @@ func TestDefaultLabelsForMissingMetaRequestAndDenyDetails(t *testing.T) {
 
 	out := renderMetrics(t, registry)
 	assertContains(t, out, `sockguard_http_requests_total{decision="error",listener="default",method="UNKNOWN",profile="default",route="unknown",status="500"} 1`)
-	assertContains(t, out, `sockguard_http_requests_total{decision="deny",listener="default",method="UNKNOWN",profile="default",route="/containers/create",status="403"} 1`)
-	assertContains(t, out, `sockguard_http_denied_requests_total{listener="default",mode="enforce",profile="default",reason_code="unknown",route="/containers/create"} 1`)
+	// The request carries no method, and a method-less request matches no table
+	// row, so its route reads unknown whatever the path says.
+	assertContains(t, out, `sockguard_http_requests_total{decision="deny",listener="default",method="UNKNOWN",profile="default",route="unknown",status="403"} 1`)
+	assertContains(t, out, `sockguard_http_denied_requests_total{listener="default",mode="enforce",profile="default",reason_code="unknown",route="unknown"} 1`)
 
 	if got := routeLabel(&http.Request{}, nil); got != "unknown" {
 		t.Fatalf("routeLabel(request without URL) = %q, want unknown", got)
@@ -400,61 +406,48 @@ func TestDefaultLabelsForMissingMetaRequestAndDenyDetails(t *testing.T) {
 func TestRouteCategoryCoversDockerRouteFamiliesAndPathEdges(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name string
-		path string
-		want string
+		name   string
+		method string
+		path   string
+		want   string
 	}{
-		{name: "empty", path: " \t", want: "unknown"},
-		{name: "root", path: "/", want: "/"},
-		{name: "relative gets slash", path: "containers/json", want: "/containers/json"},
+		{name: "blank", path: " \t", want: "unknown"},
+		{name: "root", path: "/", want: "unknown"},
+		{name: "relative path has no row", path: "containers/json", want: "unknown"},
 		{name: "empty string", path: "", want: "unknown"},
 		{name: "trailing slash", path: "/containers/json/", want: "/containers/json"},
 		{name: "leading double slash", path: "//containers/json", want: "/containers/json"},
-		{name: "interior empty segment", path: "/containers//json", want: "/containers/{id}/json"},
+		{name: "interior empty segment", path: "/containers//json", want: "/containers/json"},
 		{name: "version prefix", path: "/v1.45/containers/json", want: "/containers/json"},
-		{name: "version prefix with trailing slash", path: "/v1.45/containers/", want: "/containers"},
+		{name: "version prefix with trailing slash", path: "/v1.45/containers/", want: "unknown"},
 		{name: "version prefix followed by empty segment", path: "/v1.45//containers/json", want: "/containers/json"},
-		{name: "version prefix root", path: "/v1.45", want: "/"},
-		// Regression (#148): metrics' own stripVersionPrefix splits on any
-		// digit/dot run (apipath.IsVersionSegment), so it already strips a
-		// three-part Podman semver prefix correctly — unlike the filter
-		// package's stripVersionPrefix, which needed a dedicated fix. Pinned
-		// here so a future refactor can't silently reintroduce the filter
-		// package's bug on this side.
+		{name: "version prefix root", path: "/v1.45", want: "unknown"},
 		{name: "three-part version prefix stripped", path: "/v5.0.0/containers/json", want: "/containers/json"},
-		// Podman prerelease/dev builds (this fix): the version segment class
-		// is [0-9][0-9A-Za-z.-]*, so a trailing letter run like "1x" strips
-		// just like a digit-only segment.
 		{name: "letter suffix in version segment stripped", path: "/v1x/containers/json", want: "/containers/json"},
 		{name: "no digit after v is not a version segment", path: "/vx/containers/json", want: "unknown"},
-		{name: "container collection", path: "/containers", want: "/containers"},
-		{name: "system known tail", path: "/system/df", want: "/system/df"},
-		{name: "system unknown path", path: "/system/foo/bar", want: "/system/{action}"},
-		{name: "exec collection", path: "/exec", want: "/exec"},
-		{name: "exec id", path: "/exec/abc", want: "/exec/{id}"},
-		{name: "image collection", path: "/images", want: "/images"},
+		{name: "system df", path: "/system/df", want: "/system/df"},
+		{name: "system unknown path", path: "/system/foo/bar", want: "unknown"},
+		{name: "exec id", method: http.MethodGet, path: "/exec/abc/json", want: "/exec/{id}/json"},
 		{name: "image static", path: "/images/search", want: "/images/search"},
 		{name: "image id", path: "/images/alpine/json", want: "/images/{id}/json"},
 		{name: "image namespaced id", path: "/images/linuxserver/qbittorrent:latest/json", want: "/images/{id}/json"},
 		{name: "image registry-namespaced id", path: "/images/ghcr.io/seerr-team/seerr:latest/json", want: "/images/{id}/json"},
 		{name: "image namespaced history", path: "/images/codeswhat/drydock:1.5.0-rc.9/history", want: "/images/{id}/history"},
-		{name: "volume collection", path: "/volumes", want: "/volumes"},
-		{name: "secret static", path: "/secrets/create", want: "/secrets/create"},
-		{name: "config static", path: "/configs/create", want: "/configs/create"},
-		{name: "service static", path: "/services/create", want: "/services/create"},
-		{name: "plugin collection", path: "/plugins", want: "/plugins"},
-		{name: "plugin static", path: "/plugins/privileges", want: "/plugins/privileges"},
-		{name: "plugin name", path: "/plugins/example", want: "/plugins/{name}"},
-		{name: "swarm collection", path: "/swarm", want: "/swarm"},
-		{name: "swarm known prefix", path: "/swarm/update", want: "/swarm/update"},
-		{name: "nodes id", path: "/nodes/node-1/update", want: "/nodes/{id}/update"},
-		{name: "unknown prefix", path: "/distribution/alpine/json", want: "unknown"},
+		{name: "plugin name", path: "/plugins/example/json", want: "/plugins/{name}/json"},
+		{name: "swarm known prefix", method: http.MethodPost, path: "/swarm/update", want: "/swarm/update"},
+		{name: "distribution", path: "/distribution/alpine/json", want: "/distribution/{id}/json"},
+		{name: "method with no row", method: http.MethodPatch, path: "/containers/json", want: "unknown"},
+		{name: "unknown prefix", path: "/nonexistent/alpine/json", want: "unknown"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := RouteCategory(tt.path); got != tt.want {
-				t.Fatalf("RouteCategory(%q) = %q, want %q", tt.path, got, tt.want)
+			method := tt.method
+			if method == "" {
+				method = http.MethodGet
+			}
+			if got := RouteCategory(method, tt.path); got != tt.want {
+				t.Fatalf("RouteCategory(%s, %q) = %q, want %q", method, tt.path, got, tt.want)
 			}
 		})
 	}
@@ -978,18 +971,6 @@ func TestDecisionLabelStatusBoundary(t *testing.T) {
 	}
 	if got := decisionLabel(nil, http.StatusBadRequest-1); got != "allow" {
 		t.Fatalf("decisionLabel(nil, %d) = %q, want allow", http.StatusBadRequest-1, got)
-	}
-}
-
-// TestContainerRoutePruneTail pins the `segments[1] == "prune"` comparison at
-// metrics.go:951. Rules out CONDITIONALS_NEGATION turning == into != there,
-// which would route "/containers/prune" through routeWithID's {id} template
-// instead of the finite "/containers/prune" tail.
-func TestContainerRoutePruneTail(t *testing.T) {
-	t.Parallel()
-
-	if got := containerRoute([]string{"containers", "prune"}); got != "/containers/prune" {
-		t.Fatalf(`containerRoute(["containers","prune"]) = %q, want "/containers/prune"`, got)
 	}
 }
 
