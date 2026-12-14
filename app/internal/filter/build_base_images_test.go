@@ -87,7 +87,7 @@ func TestBuildRestrictBaseImagesDockerfileChecks(t *testing.T) {
 		{name: "cachefrom non-reference", dockerfile: "FROM ghcr.io/acme/base\n", query: "cachefrom=type%3Dlocal%2Csrc%3D%2Ftmp", wantReason: "not a plain image reference"},
 		{name: "remote context", dockerfile: "FROM ghcr.io/acme/base\n", query: "remote=https%3A%2F%2Fexample.com%2Fa.git", wantReason: "remote build context"},
 		{name: "BuildKit session", dockerfile: "FROM ghcr.io/acme/base\n", query: "version=2&session=abc", wantReason: "BuildKit session"},
-		{name: "ambiguous session", dockerfile: "FROM ghcr.io/acme/base\n", query: "session=a&session=b", wantReason: "session"},
+		{name: "ambiguous session", dockerfile: "FROM ghcr.io/acme/base\n", query: "session=a&session=b", wantReason: "build denied: ambiguous session query parameter (repeated, or not spelled \"session\")"},
 		{name: "additional build context", dockerfile: "FROM ghcr.io/acme/base\n", query: "additionalbuildcontexts=ghcr.io/acme/base%3Dimage%3A%2F%2Fevil.io%2Fx", wantReason: "additional build context"},
 		{name: "custom dockerfile path", dockerfile: "FROM evil.io/x\n", query: "dockerfile=Dockerfile", wantReason: `registry "evil.io"`},
 	}
@@ -118,9 +118,19 @@ func assertBaseImageReason(t *testing.T, got, want, path string) {
 		}
 		return
 	}
-	if !strings.Contains(got, want) {
-		t.Fatalf("%s: reason = %q, want substring %q", path, got, want)
+	if !reasonMatches(got, want) {
+		t.Fatalf("%s: reason = %q, want %q", path, got, want)
 	}
+}
+
+// reasonMatches compares a denial reason to the expected text. A full denial
+// message (it starts with "build denied:") has to match exactly. Anything
+// shorter is a fragment of a longer message and has to be contained in it.
+func reasonMatches(got, want string) bool {
+	if strings.HasPrefix(want, "build denied:") {
+		return got == want
+	}
+	return strings.Contains(got, want)
 }
 
 func TestBuildRestrictBaseImagesLibpodRefusesUnqualifiedNames(t *testing.T) {
@@ -273,11 +283,11 @@ func TestBuildRestrictBaseImagesPodmanImageParams(t *testing.T) {
 		{name: "denied from", query: "from=evil.io/x", wantReason: `registry "evil.io" is not allowlisted`},
 		{name: "unqualified from", query: "from=alpine", wantReason: "registries.conf"},
 		{name: "not a plain from", query: "from=ghcr.io/a%20b", wantReason: "not a plain image reference"},
-		{name: "repeated from", query: "from=ghcr.io/a&from=evil.io/x", wantReason: "from"},
-		{name: "other spelling of from", query: "From=evil.io/x", wantReason: "from"},
+		{name: "repeated from", query: "from=ghcr.io/a&from=evil.io/x", wantReason: "build denied: ambiguous from query parameter (repeated, or not spelled \"from\")"},
+		{name: "other spelling of from", query: "From=evil.io/x", wantReason: "build denied: ambiguous from query parameter (repeated, or not spelled \"from\")"},
 		{name: "allowed sbom scanner image", query: "sbom-scanner-image=ghcr.io/anchore/syft&sbom-output=/o"},
 		{name: "denied sbom scanner image", query: "sbom-scanner-image=evil.io/scan", wantReason: `registry "evil.io" is not allowlisted`},
-		{name: "repeated sbom scanner image", query: "sbom-scanner-image=ghcr.io/a&sbom-scanner-image=evil.io/x", wantReason: "sbom-scanner-image"},
+		{name: "repeated sbom scanner image", query: "sbom-scanner-image=ghcr.io/a&sbom-scanner-image=evil.io/x", wantReason: "build denied: ambiguous sbom-scanner-image query parameter (repeated, or not spelled \"sbom-scanner-image\")"},
 		{name: "empty sbom values are inert", query: "sbom-output="},
 		{name: "sourcePolicy", query: "sourcePolicy=%7B%7D", wantReason: "sourcePolicy"},
 		{name: "empty sourcePolicy", query: "sourcePolicy=", wantReason: "sourcePolicy"},
@@ -320,8 +330,8 @@ func TestBuildRestrictBaseImagesPodmanImageParams(t *testing.T) {
 					}
 					return
 				}
-				if !strings.Contains(got, tt.wantReason) {
-					t.Fatalf("reason = %q, want substring %q", got, tt.wantReason)
+				if !reasonMatches(got, tt.wantReason) {
+					t.Fatalf("reason = %q, want %q", got, tt.wantReason)
 				}
 			})
 		}
