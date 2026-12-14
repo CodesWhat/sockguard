@@ -96,9 +96,7 @@ func TestNoAdHocPathClassifiers(t *testing.T) {
 		}
 		rel := filepath.ToSlash(path)
 		rel = strings.TrimPrefix(rel, "../../")
-		for _, hit := range adHocHits(fset, file) {
-			got[rel] = append(got[rel], hit)
-		}
+		got[rel] = append(got[rel], adHocHits(fset, file)...)
 		return nil
 	})
 	if err != nil {
