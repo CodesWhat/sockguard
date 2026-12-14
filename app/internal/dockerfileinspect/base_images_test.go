@@ -2,6 +2,7 @@ package dockerfileinspect
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -167,4 +168,41 @@ func doublingArgsFrom(from, to int, template string) string {
 	}
 	fmt.Fprintf(&b, "FROM $A%d\n", to)
 	return b.String()
+}
+
+// chainedFailingArgs returns n ARG lines that each take the one before, the
+// first from a builder-set variable that can't be resolved, then a FROM of the
+// last. Each failure used to wrap the reason of the one before it.
+func chainedFailingArgs(n int) string {
+	var b strings.Builder
+	b.WriteString("ARG A0=${TARGETOS}\n")
+	for i := 1; i < n; i++ {
+		fmt.Fprintf(&b, "ARG A%d=${A%d}\n", i, i-1)
+	}
+	fmt.Fprintf(&b, "FROM $A%d\n", n-1)
+	return b.String()
+}
+
+func TestBaseImageRefsChainedFailuresStayBounded(t *testing.T) {
+	const lines = 3000
+	raw := []byte(chainedFailingArgs(lines))
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	refs, refusal := BaseImageRefs(raw, nil)
+	runtime.ReadMemStats(&after)
+	allocated := after.TotalAlloc - before.TotalAlloc
+	t.Logf("%d chained failing ARGs allocated %d bytes", lines, allocated)
+
+	want := fmt.Sprintf("variable A%d can't be resolved (via TARGETOS: ", lines-1)
+	if refs != nil || !strings.Contains(refusal, want) || !strings.Contains(refusal, "build platform or target") {
+		t.Fatalf("refs = %q, refusal = %q, want a refusal naming the last variable and the root cause", refs, refusal)
+	}
+	if len(refusal) > 1024 {
+		t.Fatalf("refusal is %d bytes, want it bounded", len(refusal))
+	}
+	if allocated > 64<<20 {
+		t.Fatalf("allocated %d bytes for %d chained ARGs, want under 64 MiB", allocated, lines)
+	}
 }

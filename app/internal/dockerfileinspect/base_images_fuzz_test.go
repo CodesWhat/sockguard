@@ -23,6 +23,7 @@ func FuzzBaseImageRefs(f *testing.F) {
 	f.Add([]byte("ARG V=${BUILDOSVERSION:-1}\nFROM alpine:$V\n"), "")
 	f.Add([]byte("FROM alpine AS a\nRUN --mount=from=0,target=/x true\n"), "")
 	f.Add([]byte(doublingArgs(26)), "")
+	f.Add([]byte(chainedFailingArgs(200)), "")
 	f.Add([]byte(""), "")
 
 	f.Fuzz(func(t *testing.T, raw []byte, arg string) {

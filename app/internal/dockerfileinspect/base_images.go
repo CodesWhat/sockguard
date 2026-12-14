@@ -100,12 +100,27 @@ func BaseImageRefs(raw []byte, buildArgs map[string]string) (refs []string, refu
 	return refs, ""
 }
 
+// maxReasonLen caps a stored refusal reason. A reason is built once, from the
+// root cause, and never wraps another variable's reason, so a chain of ARG lines
+// that each depend on the one before can't grow what the scan holds.
+const maxReasonLen = 256
+
+func clipReason(s string) string {
+	if len(s) > maxReasonLen {
+		return s[:maxReasonLen] + "..."
+	}
+	return s
+}
+
 // argState is what a global ARG resolved to. bad is set when the value can't
-// be known here.
+// be known here. It holds the root cause only, and via names the variable the
+// cause started at, so that a variable which depends on a failed one reports
+// the same root instead of nesting the reason it was given.
 type argState struct {
 	value string
 	set   bool
 	bad   string
+	via   string
 }
 
 type baseImageScan struct {
@@ -114,6 +129,9 @@ type baseImageScan struct {
 	// tainted is set by a global ARG line this scan couldn't read, after which
 	// no variable is trusted.
 	tainted bool
+	// failVia and failRoot are set by expand when it fails on a variable that
+	// can't be resolved: the variable the cause started at, and the cause.
+	failVia, failRoot string
 	// stages holds the lower-cased name of each stage seen so far; stageCount
 	// counts every FROM, named or not.
 	stages     map[string]struct{}
@@ -290,7 +308,7 @@ func (s *baseImageScan) declareArgs(rest string) {
 			return
 		}
 		if _, builder := builderSetArgs[name]; builder {
-			s.args[name] = argState{bad: builderSetReason}
+			s.args[name] = argState{bad: builderSetReason, via: name}
 			continue
 		}
 		if value, ok := s.buildArgs[name]; ok {
@@ -299,15 +317,20 @@ func (s *baseImageScan) declareArgs(rest string) {
 		}
 		if !hasDefault {
 			if _, declared := s.args[name]; declared {
-				s.args[name] = argState{bad: "it is declared again with no default"}
+				s.args[name] = argState{bad: "it is declared again with no default", via: name}
 			} else {
 				s.args[name] = argState{}
 			}
 			continue
 		}
+		s.failVia, s.failRoot = "", ""
 		value, reason := s.expand(def, 0)
 		if reason != "" {
-			s.args[name] = argState{bad: "its default can't be resolved: " + reason}
+			if s.failVia != "" {
+				s.args[name] = argState{bad: s.failRoot, via: s.failVia}
+			} else {
+				s.args[name] = argState{bad: clipReason("its default can't be resolved: " + reason), via: name}
+			}
 			continue
 		}
 		s.args[name] = argState{value: value, set: true}
@@ -434,11 +457,15 @@ func (s *baseImageScan) expand(word string, depth int) (string, string) {
 
 		state, declared := s.args[name]
 		if builderSet(name, declared) {
-			state = argState{bad: builderSetReason}
+			state = argState{bad: builderSetReason, via: name}
 			declared = true
 		}
 		if declared && state.bad != "" {
-			return "", fmt.Sprintf("variable %s can't be resolved: %s", name, state.bad)
+			s.failVia, s.failRoot = state.via, state.bad
+			if state.via == name {
+				return "", fmt.Sprintf("variable %s can't be resolved: %s", name, state.bad)
+			}
+			return "", fmt.Sprintf("variable %s can't be resolved (via %s: %s)", name, state.via, state.bad)
 		}
 		isSet := declared && state.set
 		switch modifier {
