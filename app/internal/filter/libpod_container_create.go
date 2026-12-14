@@ -417,20 +417,11 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 	return p
 }
 
-// The dimension groups the libpod inspector runs, in order. The endpoints are
-// lowered between them, so a body an earlier check denies never pays for a
-// large networks map.
-var (
-	libpodHeadStages = [][]createDim{
-		launchImageDims, libpodImageSourceDims, libpodHostAccessDims, libpodImageVolumeModeDims,
-		libpodMountDims, libpodLogDriverDims, libpodDeviceDims, libpodScalarDims,
-		libpodDeviceRuleDims,
-	}
-	libpodTailStages = [][]createDim{
-		libpodEndpointDims, libpodConfinementDims, libpodResourceDims,
-		sysctlsDims, libpodSystemdDims, libpodUnifiedDims, libpodPodJoinDims, libpodResidualDims,
-	}
-)
+// The libpod inspector's dimensions, in createDimOrder. The endpoints are
+// lowered between the two stages, so a body an earlier check denies never pays
+// for a large networks map. Libpod reads no mounts lazily, so the first two
+// segments run together.
+var libpodStages = shapeDimStages(createShapeLibpod)
 
 func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
 	if r == nil || r.Method != http.MethodPost || !isLibpodContainerCreatePath(normalizedPath) {
@@ -469,11 +460,11 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	lowerLibpodNetworkMode(&createReq, it)
 	lowerLibpodSecrets(&createReq, it)
 	// Libpod's mount rules read no daemon state, so only a verdict comes back.
-	if reason, _ := evaluateStages(r.Context(), it, &policy, libpodHeadStages); reason != "" {
+	if reason, _ := evaluateStages(r.Context(), it, &policy, libpodStages[0:2]); reason != "" {
 		return reason, nil
 	}
 	lowerLibpodEndpoints(&createReq, it)
-	if reason, _ := evaluateStages(r.Context(), it, &policy, libpodTailStages); reason != "" {
+	if reason, _ := evaluateStages(r.Context(), it, &policy, libpodStages[2:3]); reason != "" {
 		return reason, nil
 	}
 	return pinVerifiedImage(logger, r, p.imageTrust(), "libpod container create", createReq.Image, body, rewriteLibpodJSONImageField)

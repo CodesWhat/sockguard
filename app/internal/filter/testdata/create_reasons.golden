@@ -318,15 +318,15 @@ oom-score-negative	strict	libpod	libpod container create denied: negative OOM sc
 order-device-then-log-driver	default	compat	container create denied: device "/dev/sda" is not allowlisted
 order-device-then-log-driver	default	libpod	libpod container create denied: device "/dev/sda" is not allowlisted
 order-device-then-log-driver	strict	compat	container create denied: device "/dev/sda" is not allowlisted
-order-device-then-log-driver	strict	libpod	libpod container create denied: log driver "syslog" is not allowed (see allowed_log_drivers)
+order-device-then-log-driver	strict	libpod	libpod container create denied: device "/dev/sda" is not allowlisted
 order-runtime-then-device	default	compat	container create denied: runtime "kata" is not allowlisted
-order-runtime-then-device	default	libpod	libpod container create denied: device "/dev/sda" is not allowlisted
+order-runtime-then-device	default	libpod	libpod container create denied: runtime "kata" is not allowlisted
 order-runtime-then-device	strict	compat	container create denied: runtime "kata" is not allowlisted
-order-runtime-then-device	strict	libpod	libpod container create denied: device "/dev/sda" is not allowlisted
+order-runtime-then-device	strict	libpod	libpod container create denied: runtime "kata" is not allowlisted
 order-sysctl-then-bind	default	compat	container create denied: setting sysctls is not allowed
-order-sysctl-then-bind	default	libpod	libpod container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+order-sysctl-then-bind	default	libpod	libpod container create denied: setting sysctls is not allowed
 order-sysctl-then-bind	strict	compat	container create denied: setting sysctls is not allowed
-order-sysctl-then-bind	strict	libpod	libpod container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+order-sysctl-then-bind	strict	libpod	libpod container create denied: setting sysctls is not allowed
 ports-loopback	deny-ports	compat	container create denied: published ports are not allowed
 ports-loopback	deny-ports	libpod	libpod container create denied: published ports are not allowed
 ports-loopback	strict	compat	container create denied: published ports are not allowed

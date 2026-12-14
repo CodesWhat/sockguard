@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Container create, Podman container create and Podman pod create now read their fields through one shared create intent and one evaluator, instead of separate per-shape code paths. Policy decisions and deny reasons are unchanged. The network exposure checks (`allowed_networks`, published ports, host networking, `require_internal_networks`) read the same intent, so they decide on the body that is actually forwarded.
 - The network exposure guard now refuses a create body the typed decoder can't read, where it used to read the body a second way. The inspector already refused those bodies upstream, so the only visible change is the deny reason on a body that was never going to be forwarded. An endpoint `NetworkID` that isn't a string, and an endpoint config that isn't an object, are still refused by name.
+- Podman container create (`POST /libpod/containers/create`) now reports the same first deny reason as the Docker-compatible create when a body breaks several rules. The two routes checked their rules in different orders, so a body with, say, a sysctl and a bind mount that wasn't allowlisted got the sysctl reason on one and the bind reason on the other. Both now check in the order the Docker-compatible create always has. What gets denied is unchanged, and so is the reason for a body that breaks only one rule.
 
 ### Fixed
 

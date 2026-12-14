@@ -377,7 +377,6 @@ const (
 	driftStorageOpts   = `Defaults differ on purpose. Compat allows HostConfig.StorageOpt unless allow_storage_opts is false (config default true), libpod denies storage_opts unless allow_storage_opts is true. The comment at libpod_container_create_residual.go:88 calling it uninspected on compat is stale (design 13h).`
 	driftGPUAllowlists = `The structured and exact GPU allowlists don't cross over. allowed_device_requests (driver, capabilities, count) exists only on compat. allowed_gpus (exact strings) exists only on libpod.`
 	driftCDI           = `CDI names arrive as DeviceRequests with driver cdi on compat and as devices[] paths on libpod, and the two are gated by different knobs. Compat fails closed on a CDI name: allow_all_devices does not open it, and it needs allow_device_requests or an allowed_device_requests entry. Libpod opens it with allow_all_devices or allowed_cdi_devices, and allow_device_requests does not.`
-	driftCheckOrder    = `The two inspectors run their checks in different orders, so a body that breaks two rules gets a different first deny. Compat checks sysctls before binds and the runtime before devices. Libpod checks binds before sysctls, and devices before the runtime and before log drivers (design 13g).`
 )
 
 // knownDrift records every verified disagreement between the two inspectors,
@@ -398,10 +397,5 @@ var knownDrift = map[driftKey]string{
 	{"ns-unknown-mode-ipc", "strict"}:              driftUnknownNSMode,
 	{"ns-unknown-mode-pid", "default"}:             driftUnknownNSMode,
 	{"ns-unknown-mode-pid", "strict"}:              driftUnknownNSMode,
-	{"order-device-then-log-driver", "strict"}:     driftCheckOrder,
-	{"order-runtime-then-device", "default"}:       driftCheckOrder,
-	{"order-runtime-then-device", "strict"}:        driftCheckOrder,
-	{"order-sysctl-then-bind", "default"}:          driftCheckOrder,
-	{"order-sysctl-then-bind", "strict"}:           driftCheckOrder,
 	{"storage-opts", "default"}:                    driftStorageOpts,
 }

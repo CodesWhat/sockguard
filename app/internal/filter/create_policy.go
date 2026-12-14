@@ -177,10 +177,14 @@ const (
 	dimIDMappings
 	// dimSecrets is libpod's allowed_secrets, over secrets[] and secret_env.
 	dimSecrets
+
+	// createDimCount is the number of dimensions, not a dimension.
+	createDimCount
 )
 
-// The dimension lists each inspector runs. Compat's host UTS and libpod's pod
-// join sit apart from the rest because other checks run between them today.
+// The dimension groups below are what the pod inspector and the unit tests run
+// on their own. The order the two container create inspectors walk them in is
+// createDimOrder, not the order these lists were written in.
 var (
 	compatHostAccessDims = []createDim{dimPrivileged, dimHostNS, dimNSPath, dimNSSharing, dimNSPathMode}
 	compatHostUTSDims    = []createDim{dimHostUTS}
@@ -242,6 +246,85 @@ var (
 	libpodAppArmorDims   = []createDim{dimAppArmor}
 	libpodSELinuxDims    = []createDim{dimSELinux}
 )
+
+// createDimOrder is the one order both inspectors walk the dimensions in, so a
+// body that breaks several rules gets the same first deny whichever shape it
+// arrived in. It is compat's historical order, with libpod's own dimensions
+// slotted next to the compat dimension they sit beside. Compat's order is the
+// one most configs already see: every Docker client, and the Compose and
+// Traefik-style tooling in front of this proxy, speaks the compat shape, so
+// keeping it means no compat reason changes. A shape skips the dimensions it
+// has no field for (createDimShapes), so each shape's own order is this list
+// with those removed.
+//
+// One compat dimension moved: image mounts and volumes are checked ahead of
+// the bind gate. Libpod's bind gate refuses a mounts[] entry of type "image"
+// as an unsupported type, which would hide the image allowlist or image trust
+// reason that names the policy actually refusing it, so the image sources go
+// first. Compat's bind gate never looks at an image mount, so a compat body
+// only sees a different first reason when it also breaks the bind gate.
+//
+// The three segments are the points where an inspector lowers more of the body
+// (the mounts, then the endpoint configs) so that a body an earlier segment
+// denies never pays for sorting a large Config.Volumes or EndpointsConfig.
+// Segment 0 reads nothing the mount lowering builds, segment 1 reads the
+// mounts, and segment 2 reads the endpoints.
+var createDimOrder = [createStageCount][]createDim{
+	{
+		dimLaunch, dimHealthcheck, dimImageAllowlist,
+		dimPrivileged, dimHostNS, dimNSPath, dimNSSharing, dimNSPathMode,
+		dimSysctls, dimVolumesFrom, dimHostUTS, dimPodJoin, dimImageVolumeMode,
+		dimCgroupParent, dimGroups, dimOOMScore, dimStorageOpts, dimUnified,
+		dimSystemdMode, dimIDMappings, dimEnvHost, dimSecrets,
+	},
+	{
+		dimVolumeDrivers, dimExtraHosts, dimLinks, dimRuntime,
+		dimDeviceRequests, dimCgroupRules, dimDevices, dimLimitRules, dimGPUs,
+		dimMountFields, dimAnnotations,
+		dimImageSources, dimBindMounts, dimRootfs, dimOverlayVolumes, dimNamedVolumes, dimInitPath, dimHostFiles,
+		dimBindPropagation, dimMountTypes, dimMountSubpaths,
+		dimTmpfsOptions, dimLegacyTmpfs, dimLogPath,
+	},
+	{
+		dimLogDriver, dimEndpointConfig, dimRootMAC,
+		dimSecurityOpt, dimSeccomp, dimAppArmor, dimSELinux,
+		dimSystemPaths, dimCapAdd, dimNoNewPrivs, dimUser, dimReadonlyRoot, dimDropAll,
+		dimResources, dimRequiredLabels,
+	},
+}
+
+// createStageCount is the number of segments in createDimOrder.
+const createStageCount = 3
+
+// createDimShapes lists the dimensions only one shape has a field for. Every
+// other dimension runs for both.
+var createDimShapes = map[createDim]createShape{
+	dimNSPath: createShapeCompat, dimHostUTS: createShapeCompat, dimVolumeDrivers: createShapeCompat,
+	dimLinks: createShapeCompat, dimDeviceRequests: createShapeCompat, dimMountFields: createShapeCompat,
+	dimMountTypes: createShapeCompat, dimMountSubpaths: createShapeCompat, dimTmpfsOptions: createShapeCompat,
+	dimLegacyTmpfs: createShapeCompat, dimRootMAC: createShapeCompat, dimSecurityOpt: createShapeCompat,
+
+	dimPodJoin: createShapeLibpod, dimImageVolumeMode: createShapeLibpod, dimUnified: createShapeLibpod,
+	dimSystemdMode: createShapeLibpod, dimIDMappings: createShapeLibpod, dimEnvHost: createShapeLibpod,
+	dimSecrets: createShapeLibpod, dimLimitRules: createShapeLibpod, dimGPUs: createShapeLibpod,
+	dimRootfs: createShapeLibpod, dimOverlayVolumes: createShapeLibpod, dimNamedVolumes: createShapeLibpod,
+	dimInitPath: createShapeLibpod, dimHostFiles: createShapeLibpod, dimSeccomp: createShapeLibpod,
+	dimAppArmor: createShapeLibpod, dimSELinux: createShapeLibpod,
+}
+
+// shapeDimStages is createDimOrder with the dimensions the other shape owns
+// removed, one stage per segment. The inspectors build theirs once.
+func shapeDimStages(shape createShape) [][]createDim {
+	stages := make([][]createDim, createStageCount)
+	for i, segment := range createDimOrder {
+		for _, dim := range segment {
+			if owner, only := createDimShapes[dim]; !only || owner == shape {
+				stages[i] = append(stages[i], dim)
+			}
+		}
+	}
+	return stages
+}
 
 // The order each shape walks the six namespaces in. The first deny wins, so
 // the order is part of the reason a body gets.
