@@ -70,6 +70,9 @@ class ParsePodmanRegister(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "registration format changed"):
             catalog.parse_podman_register(source, "x.go")
 
+    def test_spaced_handle_call_is_parsed(self):
+        self.assertEqual(catalog.parse_podman_register('\tr.Handle ("/x", h).Methods(http.MethodGet)\n', "x.go"), {("GET", "/x")})
+
     def test_unparsed_subrouter_declaration_fails(self):
         source = '\tv5 := r.PathPrefix("/libpod/x").Methods(http.MethodGet).Subrouter()\n'
         with self.assertRaisesRegex(ValueError, "subrouter format changed"):
@@ -115,6 +118,12 @@ class ParseMobyRouter(unittest.TestCase):
         source = '\trouter.NewGetRoute(pathConst, h)\n'
         with self.assertRaisesRegex(ValueError, "registration format changed"):
             catalog.parse_moby_router(source, "x.go")
+
+    def test_spaced_route_constructor_is_not_skipped(self):
+        for source in ['\trouter.NewGetRoute (pathConst, h)\n', '\trouter.NewGetRoute\n\t(pathConst, h)\n']:
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, "registration format changed"):
+                catalog.parse_moby_router(source, "x.go")
+        self.assertEqual(catalog.parse_moby_router('\trouter.NewGetRoute ("/x", h)\n', "x.go"), {("GET", "/x")})
 
     def test_unknown_constructor_fails(self):
         with self.assertRaises(ValueError):

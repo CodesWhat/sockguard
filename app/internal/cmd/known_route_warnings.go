@@ -187,7 +187,9 @@ func warnLibpodHealthcheckOnce(cfg *config.Config, rules []*filter.CompiledRule,
 // admits a route the refusal lists do not probe: the literal pprof routes and
 // the BuildKit Control methods other than Solve. Refusing them would break
 // configs that start today, so this only warns. The rule named is the one that
-// wins first-match evaluation, so a deny ahead of the allow silences it.
+// wins first-match evaluation, so a deny ahead of the allow silences it. Only a
+// deny with no match.query or match.body does: static evaluation skips a
+// constrained deny, so the warning stays.
 func warnIfRulesAdmitDebugOrBuildkitControlRoutes(cfg *config.Config, logger *slog.Logger) {
 	warnings := derivedRouteWarnings()
 	warn := func(prefix string, rules []config.RuleConfig) {
