@@ -321,12 +321,11 @@ test("release docs keep Helm metadata lockstep and use a two-stage digest flow",
     releasing,
     /`release-from-tag\.yml` `pin-chart-digest` job runs on every stable tag/u,
   );
-  assert.match(releasing, /Development-line pins commit to the active development branch/u);
   assert.match(
     releasing,
-    /Maintenance pins use `chore\/chart-pin-<version>` and a reviewed PR targeting the matching `maintenance\/X\.Y\.x` branch/u,
+    /Every pin uses `chore\/chart-pin-<version>` and a PR[^.]*development-line pins target the active development branch and maintenance pins target the matching `maintenance\/X\.Y\.x` branch/u,
   );
-  assert.match(releasing, /Neither path commits to `main`/u);
+  assert.match(releasing, /Neither path pushes straight to a protected branch or touches `main`/u);
   assert.match(releasing, /the job logs version skew, writes nothing, and stays green/u);
   assert.match(
     releasing,

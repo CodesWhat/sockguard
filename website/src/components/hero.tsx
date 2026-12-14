@@ -39,7 +39,7 @@ const BADGES: { href: string; src: string; alt: string }[] = [
   },
   {
     href: `${GITHUB_URL}/actions/workflows/quality-mutation-monthly.yml`,
-    src: `https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/${REPO_SLUG}/main/.github/badges/mutation-score.json`,
+    src: `https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/${REPO_SLUG}/badges/mutation-score.json`,
     alt: "Mutation score",
   },
 ];

@@ -182,47 +182,62 @@ describe("quality mutation workflow", () => {
     );
   });
 
-  it("commits the badge to the active development branch, never to the default branch", () => {
+  it("publishes the badge to a dedicated badges branch, never to main or a dev branch", () => {
     const source = readFileSync(resolve(repoRoot, workflowPath), "utf8");
     const badgeStart = source.indexOf("  update-badge:\n");
     assert.notEqual(badgeStart, -1, "update-badge job not found");
     const badge = source.slice(badgeStart);
 
-    // The default branch is where this job *runs* (the gate above) and the
-    // development branch is where it *writes*. Pushing to main failed
-    // outright -- the ruleset answers "Changes must be made through a pull
-    // request" (run 34041041301) -- and a monthly badge commit on main would
-    // move a committed artifact underneath the GA tag main carries.
+    // The default branch is where this job *runs* (the gate above). Pushing
+    // to main failed outright -- the ruleset answers "Changes must be made
+    // through a pull request" (run 34041041301) -- and a direct push to the
+    // development branch would land a commit no required status check ever
+    // ran on, which the dev/* ruleset can't allow once it requires them.
     assert.match(
       badge,
-      /bash scripts\/ci\/active-dev-branch\.sh renovate\.json/u,
-      "update-badge does not resolve its target with scripts/ci/active-dev-branch.sh",
-    );
-    assert.match(
-      badge,
-      /^\s+TARGET_REF: \$\{\{ steps\.target\.outputs\.branch \}\}$/mu,
-      "the badge commit does not take its target from the resolve step",
-    );
-    assert.match(
-      badge,
-      /git push origin "HEAD:refs\/heads\/\$\{TARGET_REF\}"/u,
-      "the badge commit does not push a fully qualified branch ref",
+      /git push origin "HEAD:refs\/heads\/badges"/u,
+      "the badge commit does not push the fully qualified badges ref",
     );
     assert.doesNotMatch(
       badge,
-      /TARGET_REF: \$\{\{ github\.ref_name \}\}/u,
-      "the badge commit still targets the branch the run is on",
+      /git push origin "HEAD:refs\/heads\/\$\{/u,
+      "the badge job pushes to a computed branch",
     );
+    assert.doesNotMatch(
+      badge,
+      /active-dev-branch\.sh/u,
+      "the badge job still resolves the development branch",
+    );
+    assert.match(
+      badge,
+      /git ls-remote --heads origin refs\/heads\/badges/u,
+      "the badges branch is not looked up with a fully qualified ls-remote",
+    );
+    assert.match(
+      badge,
+      /git fetch --depth=1 origin "\+refs\/heads\/badges:refs\/remotes\/origin\/badges"/u,
+    );
+    assert.match(
+      badge,
+      /git checkout --orphan badges\n\s+git rm -rf --quiet \./u,
+      "a missing badges branch is not created as an empty orphan",
+    );
+    assert.match(
+      badge,
+      /git status --porcelain -- mutation-score\.json/u,
+      "the badge commit is not skipped when the content is unchanged",
+    );
+    assert.doesNotMatch(badge, /\.github\/badges\//u, "the badge job still touches .github/badges");
 
-    // The resolve step reads the checked-out default branch, so switching
-    // branches may only happen after it.
-    const resolveIndex = badge.indexOf("      - name: Resolve the active development branch\n");
-    const checkoutIndex = badge.indexOf("      - name: Check out the active development branch\n");
+    // The JSON is written outside the work tree, before the checkout swaps
+    // the tree for the badges branch, then copied in and committed.
     const writeIndex = badge.indexOf("      - name: Write badge JSON\n");
-    assert.ok(resolveIndex !== -1, "resolve step not found");
+    const checkoutIndex = badge.indexOf("      - name: Check out the badges branch\n");
+    const commitIndex = badge.indexOf("      - name: Commit badge JSON\n");
+    assert.ok(writeIndex !== -1, "write step not found");
     assert.ok(
-      resolveIndex < checkoutIndex && checkoutIndex < writeIndex,
-      "the badge is written before the development branch is checked out",
+      writeIndex < checkoutIndex && checkoutIndex < commitIndex,
+      "the badge steps are out of order",
     );
   });
 

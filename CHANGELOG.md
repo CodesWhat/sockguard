@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The release workflow's chart image pin now opens a `chore/chart-pin-<version>` PR against the active development branch, the way it already did for maintenance branches, instead of pushing the commit straight to it. CI runs on the pin, and the `dev/*` ruleset can require status checks without rejecting the bot's push. Merge the PR after the GA. RELEASING.md has the new steps.
+- The monthly mutation workflow now publishes `mutation-score.json` to a dedicated `badges` branch (an orphan that holds only that file) instead of committing it to the development branch, and the README and website mutation badges read it from there. `.github/badges/mutation-score.json` stays on the development branch until the badge URL change ships, so links to the old path keep working.
+
 ## [3.5.6-rc.1] - 2026-12-14
 
 ### Security
