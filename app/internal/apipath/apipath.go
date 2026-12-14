@@ -20,27 +20,23 @@
 // The functions fall into two groups and the split matters. NormalizePath,
 // CanonicalizePath, StripVersionPrefix and NormalizePodmanRoutePath produce
 // the canonical view and are the only ones that accept a raw request path.
-// Every predicate — IsLibpodPath, IsNodeUpdatePath, the hijack-candidate set
-// — consumes that view and does no cleaning of its own, so a caller must
-// never hand one a path straight from the wire: a literal
-// "/libpod/../containers/create" would falsely satisfy IsLibpodPath, where
-// NormalizePath collapses it to "/containers/create" before any predicate
-// sees it.
+// Every predicate — IsNodeUpdatePath, the hijack-candidate set — consumes that
+// view and does no cleaning of its own, so a caller must never hand one a path
+// straight from the wire: a literal "/libpod/../containers/create" would
+// falsely satisfy route.IsLibpodPath, where NormalizePath collapses it to
+// "/containers/create" before any predicate sees it.
 package apipath
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
+)
 
 // libpodPathPrefix is the namespace prefix for Podman's native libpod API,
-// distinct from the Docker-compatibility surface. It intentionally includes
-// the trailing slash so a bare "/libpod" (no trailing segment) never
-// matches.
-const libpodPathPrefix = "/libpod/"
-
-// IsLibpodPath reports whether normPath falls under Podman's native libpod
-// API namespace.
-func IsLibpodPath(normPath string) bool {
-	return strings.HasPrefix(normPath, libpodPathPrefix)
-}
+// distinct from the Docker-compatibility surface. route owns it, with the one
+// prefix check route.IsLibpodPath.
+const libpodPathPrefix = route.LibpodPathPrefix
 
 // IsNodeUpdatePath reports whether normPath is /nodes/{id}/update.
 func IsNodeUpdatePath(normPath string) bool {

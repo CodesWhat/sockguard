@@ -139,6 +139,10 @@ func TestIsContainerRemovePathNeedsAnIdentifier(t *testing.T) {
 		{name: "single character identifier", path: "/containers/a", want: true},
 		{name: "full identifier", path: "/containers/abc123", want: true},
 		{name: "unrelated path", path: "/images/abc123", want: false},
+		// The experimental checkpoint delete has its own table row. It keeps
+		// the remove gates the greedy container delete gave it before.
+		{name: "checkpoint delete", path: "/containers/abc/checkpoints/cp1", want: true},
+		{name: "checkpoint delete on a slash-bearing name", path: "/containers/a/b/checkpoints/cp1", want: true},
 	}
 
 	for _, tt := range tests {

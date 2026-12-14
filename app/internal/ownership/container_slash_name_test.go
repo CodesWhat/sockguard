@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 func TestContainerIdentifierAuthorizesTheWholeSlashBearingName(t *testing.T) {
@@ -33,6 +34,9 @@ func TestContainerIdentifierAuthorizesTheWholeSlashBearingName(t *testing.T) {
 		{http.MethodDelete, "/containers/web", "web", true},
 		{http.MethodDelete, "/containers/web/checkpoints/cp", "web", true},
 		{http.MethodDelete, "/containers/A/x/checkpoints/cp", "A/x/checkpoints/cp", true},
+		{http.MethodGet, "/containers/A/x/checkpoints", "A/x", true},
+		{http.MethodPost, "/containers/A/x/checkpoints", "A/x", true},
+		{http.MethodDelete, "/containers/web/checkpoints/cp/extra", "web/checkpoints/cp/extra", true},
 		{http.MethodPost, "/containers/create/start", "create", true},
 		{http.MethodGet, "/containers/json/json", "json", true},
 		{http.MethodPost, "/containers/create", "", false},
@@ -171,12 +175,65 @@ func TestMiddlewareAuthorizesLinkSourcesOnContainerCreate(t *testing.T) {
 // matches one segment.
 func TestPodmanContainerGrammarStaysSingleSegment(t *testing.T) {
 	t.Parallel()
-	got, ok := libpodContainerIdentifier(http.MethodPost, "/libpod/containers/web/stop")
+	got, ok := libpodIdentifierOf(route.KindContainer, http.MethodPost, "/libpod/containers/web/stop")
 	if !ok || got != "web" {
 		t.Fatalf("libpodContainerIdentifier = (%q, %v), want (web, true)", got, ok)
 	}
-	got, ok = libpodContainerIdentifier(http.MethodPost, "/libpod/containers/A/x/stop")
+	got, ok = libpodIdentifierOf(route.KindContainer, http.MethodPost, "/libpod/containers/A/x/stop")
 	if !ok || got != "A" {
 		t.Fatalf("libpodContainerIdentifier(slash name) = (%q, %v), want first segment A", got, ok)
+	}
+}
+
+// TestLibpodHealthcheckReadsTheWholeGreedyName pins that the one libpod
+// container route Podman registers as {name:.*} (healthcheck) is authorized
+// against the whole name, so "a/b" is never checked as "a".
+func TestLibpodHealthcheckReadsTheWholeGreedyName(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]string{
+		"/libpod/containers/web/healthcheck":           "web",
+		"/libpod/containers/a/b/healthcheck":           "a/b",
+		"/libpod/containers/a/b/c/healthcheck":         "a/b/c",
+		"/libpod/containers/a/healthcheck/healthcheck": "a/healthcheck",
+	} {
+		got, ok := libpodIdentifierOf(route.KindContainer, http.MethodGet, path)
+		if !ok || got != want {
+			t.Fatalf("libpodIdentifierOf(GET %s) = (%q, %v), want %q", path, got, ok, want)
+		}
+	}
+}
+
+// TestLibpodNestedContainerIdentifierIsNotForwarded drives the middleware with
+// a client that owns "a": the nested forms must not ride on that ownership,
+// while a plain owned name still passes.
+func TestLibpodNestedContainerIdentifierIsNotForwarded(t *testing.T) {
+	t.Parallel()
+	opts := Options{Owner: "job-123"}
+	resources := map[string]map[string]inspectResult{
+		string(dockerresource.KindContainer): {"a": ownerLabel("job-123")},
+	}
+	tests := []struct {
+		name          string
+		path          string
+		wantForwarded bool
+	}{
+		{name: "owned single segment", path: "/libpod/containers/a/healthcheck", wantForwarded: true},
+		{name: "versioned owned single segment", path: "/v5.0.0/libpod/containers/a/healthcheck", wantForwarded: true},
+		{name: "nested", path: "/libpod/containers/a/b/healthcheck"},
+		{name: "encoded", path: "/libpod/containers/a%2Fb/healthcheck"},
+		{name: "versioned nested", path: "/v5.0.0/libpod/containers/a/b/healthcheck"},
+		{name: "versioned encoded", path: "/v5.0.0/libpod/containers/a%2Fb/healthcheck"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			code, forwarded, _ := embeddedTestRun(t, opts, resources, http.MethodGet, tt.path, "")
+			if forwarded != tt.wantForwarded {
+				t.Fatalf("GET %s forwarded = %v (status %d), want %v", tt.path, forwarded, code, tt.wantForwarded)
+			}
+			if !tt.wantForwarded && code < 400 {
+				t.Fatalf("GET %s status = %d, want a refusal", tt.path, code)
+			}
+		})
 	}
 }

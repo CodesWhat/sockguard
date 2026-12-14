@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // TestVolumeUpdateInspect pins the ClusterVolumeSpec gates on Docker's
@@ -231,21 +233,21 @@ func TestVolumeUpdatePathCoversTheWholeMobyRoute(t *testing.T) {
 		NormalizePath("/v1.53/volumes/csi-data"),
 	}
 	for _, path := range matching {
-		if !isVolumeUpdatePath(path) {
-			t.Errorf("isVolumeUpdatePath(%q) = false, want true", path)
+		if hookOf("PUT", path) != route.HookVolumeUpdate {
+			t.Errorf("hookOf(PUT, %q) is not HookVolumeUpdate, want it", path)
 		}
 	}
 
 	nonMatching := []string{"/volumes", "/volumes/", "/containers/abc/archive", "/libpod/volumes/create"}
 	for _, path := range nonMatching {
-		if isVolumeUpdatePath(path) {
-			t.Errorf("isVolumeUpdatePath(%q) = true, want false", path)
+		if hookOf("PUT", path) == route.HookVolumeUpdate {
+			t.Errorf("hookOf(PUT, %q) is HookVolumeUpdate, want not", path)
 		}
 	}
 }
 
 // TestVolumeUpdateIsWiredIntoTheMiddleware drives the real filter chain, so it
-// fails if compileRuntimePolicy's table or matchesVolumeUpdateInspection stops
+// fails if compileRuntimePolicy's table or HookVolumeUpdate stops
 // routing PUT /volumes/{name} at the inspector — the half a method-level test
 // cannot see. It also pins that the update path reads the SAME
 // request_body.volume config the create path does.
@@ -337,10 +339,10 @@ func TestVolumeUpdateIsWiredIntoTheMiddleware(t *testing.T) {
 // (High beats Medium) but the volume body would go unread, so pin that
 // neither matcher claims the other's route.
 func TestVolumeUpdateDoesNotDisturbContainerArchive(t *testing.T) {
-	if matchesVolumeUpdateInspection("/containers/abc/archive") {
-		t.Error("matchesVolumeUpdateInspection claimed the container archive path")
+	if hookOf("PUT", "/containers/abc/archive") == route.HookVolumeUpdate {
+		t.Error("HookVolumeUpdate claimed the container archive path")
 	}
-	if matchesContainerArchiveInspection("/volumes/csi-data") {
-		t.Error("matchesContainerArchiveInspection claimed the volume update path")
+	if hookOf("PUT", "/volumes/csi-data") == route.HookContainerArchive {
+		t.Error("HookContainerArchive claimed the volume update path")
 	}
 }

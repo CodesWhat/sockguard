@@ -11,6 +11,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // bodyReadTimeout is the per-request deadline applied when reading the
@@ -58,6 +59,7 @@ const (
 	reasonCodeRequestBodyAmbiguous          = "request_body_ambiguous"
 	reasonCodeReadExfiltrationAckRequired   = "read_exfiltration_acknowledgment_required"
 	reasonCodeNonCanonicalMethod            = "non_canonical_method"
+	reasonCodePathControlCharacter          = "path_control_character"
 )
 
 // PolicyConfig configures deny-response behavior plus request-body inspection
@@ -260,8 +262,10 @@ func logRequestError(logger *slog.Logger, r *http.Request, level slog.Level, mes
 }
 
 type requestInspectPolicy struct {
-	method            string
-	matches           func(string) bool
+	method string
+	// hook is the route table Hook the policy runs for. Several policies can
+	// share one (the admission-mutation entries run with their inspector).
+	hook              route.Hook
 	severity          inspectSeverity
 	inspect           inspectorFunc
 	errorLogMessage   string
@@ -314,6 +318,17 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 			// rollout mode.
 			if isNonCanonicalMethodSpelling(r.Method) {
 				denyWithReasonCode(w, r, logger, reasonCodeNonCanonicalMethod, "request method must use its canonical upper-case spelling", activePolicy.denyResponseVerbosity)
+				return
+			}
+
+			// No Docker or Podman object name holds an ASCII control character,
+			// but the route table's greedy and single-segment names would
+			// accept one in places (moby's name regex rejects a line feed
+			// while Podman's accepts it), and a request the table cannot
+			// match skips the body inspectors hooked to its row. Refuse them
+			// before any matching, in every rollout mode.
+			if r.URL != nil && pathHasControlCharacter(r.URL.Path) {
+				denyWithReasonCode(w, r, logger, reasonCodePathControlCharacter, "request path must not contain control characters", activePolicy.denyResponseVerbosity)
 				return
 			}
 
@@ -406,6 +421,17 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// pathHasControlCharacter reports whether the decoded request path holds an
+// ASCII control character (0x00-0x1F or 0x7F).
+func pathHasControlCharacter(p string) bool {
+	for i := 0; i < len(p); i++ {
+		if c := p[i]; c < 0x20 || c == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // isNonCanonicalMethodSpelling reports whether method is a case variant of a
@@ -539,7 +565,7 @@ func runAllowedInspectionDetail(activePolicy runtimePolicy, logger *slog.Logger,
 	if err := rc.SetReadDeadline(time.Now().Add(bodyReadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		logger.Debug("filter: slowloris read deadline not applied", "error", err)
 	}
-	denyReason, denyReasonCode, status, hard := activePolicy.inspectAllowedRequestDetail(logger, r, normPath)
+	denyReason, denyReasonCode, status, hard := activePolicy.inspectAllowedRequestMeta(logger, r, normPath, logging.MetaForRequest(w, r))
 	if err := rc.SetReadDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		logger.Error("filter: failed to clear slowloris read deadline", "error", err)
 	}
@@ -572,13 +598,13 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 	containerCreateMutation := newContainerCreateMutationPolicy(mutationEng)
 	libpodContainerCreateMutation := newLibpodContainerCreateMutationPolicy(mutationEng)
 	serviceMutation := newServiceMutationPolicy(mutationEng)
-	containerCreateMutationEntry := requestInspectPolicy{http.MethodPost, matchesContainerCreateInspection, inspectSeverityCritical, containerCreateMutation.inspect, "failed to apply container create admission mutations", "unable to apply container create admission mutations"}
-	libpodContainerCreateMutationEntry := requestInspectPolicy{http.MethodPost, matchesLibpodContainerCreateInspection, inspectSeverityCritical, libpodContainerCreateMutation.inspect, "failed to apply libpod container create admission mutations", "unable to apply libpod container create admission mutations"}
-	serviceMutationEntry := requestInspectPolicy{http.MethodPost, matchesServiceInspection, inspectSeverityCritical, serviceMutation.inspect, "failed to apply service admission mutations", "unable to apply service admission mutations"}
+	containerCreateMutationEntry := requestInspectPolicy{http.MethodPost, route.HookContainerCreate, inspectSeverityCritical, containerCreateMutation.inspect, "failed to apply container create admission mutations", "unable to apply container create admission mutations"}
+	libpodContainerCreateMutationEntry := requestInspectPolicy{http.MethodPost, route.HookLibpodContainerCreate, inspectSeverityCritical, libpodContainerCreateMutation.inspect, "failed to apply libpod container create admission mutations", "unable to apply libpod container create admission mutations"}
+	serviceMutationEntry := requestInspectPolicy{http.MethodPost, route.HookService, inspectSeverityCritical, serviceMutation.inspect, "failed to apply service admission mutations", "unable to apply service admission mutations"}
 	all := []requestInspectPolicy{
 		// The two admission-mutation entries are registered BEFORE
 		// container_create/service in this same slice, at the same
-		// (method, matches, severity) tuple. inspectAllowedRequest buckets
+		// (method, hook, severity) tuple. inspectAllowedRequest buckets
 		// matches by severity and runs every policy in the single matched
 		// bucket in slice order (see its doc comment and middleware.go's
 		// package doc comment) — so mutation always applies/canonicalizes
@@ -587,41 +613,41 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 		// in r.Body. Neither entry needs to know the other exists.
 		containerCreateMutationEntry,
 		libpodContainerCreateMutationEntry,
-		{http.MethodPost, matchesContainerCreateInspection, inspectSeverityCritical, newContainerCreatePolicy(cfg.ContainerCreate).inspect, "failed to inspect container create request body", "unable to inspect container create request body"},
+		{http.MethodPost, route.HookContainerCreate, inspectSeverityCritical, newContainerCreatePolicy(cfg.ContainerCreate).inspect, "failed to inspect container create request body", "unable to inspect container create request body"},
 		// libpod container-create is path-exclusive with the Docker-compat
 		// entry above (isLibpodContainerCreatePath vs
-		// matchesContainerCreateInspection never both match the same
+		// HookContainerCreate never both resolve the same
 		// normalized path — see TestInspectorRoutingIsPathExclusive), so a
 		// crafted body can never reach the wrong family's gates regardless
 		// of which shape it carries.
-		{http.MethodPost, matchesLibpodContainerCreateInspection, inspectSeverityCritical, newLibpodContainerCreatePolicy(cfg.LibpodContainerCreate).inspect, "failed to inspect libpod container create request body", "unable to inspect libpod container create request body"},
+		{http.MethodPost, route.HookLibpodContainerCreate, inspectSeverityCritical, newLibpodContainerCreatePolicy(cfg.LibpodContainerCreate).inspect, "failed to inspect libpod container create request body", "unable to inspect libpod container create request body"},
 		// Docker 24 applies a HostConfig sent as the start body below API 1.24,
 		// after every create check has passed, so a start body is refused
 		// outright. It is not a create inspector and shares no config.
-		{http.MethodPost, matchesContainerStartInspection, inspectSeverityCritical, newContainerStartPolicy().inspect, "failed to inspect container start request body", "unable to inspect container start request body"},
-		{http.MethodPost, matchesExecInspection, inspectSeverityHigh, newExecPolicy(cfg.Exec).inspect, "failed to inspect exec request body", "unable to inspect exec request body"},
-		{http.MethodPost, matchesImagePullInspection, inspectSeverityHigh, newImagePullPolicy(cfg.ImagePull).inspect, "failed to inspect image pull request", "unable to inspect image pull request"},
+		{http.MethodPost, route.HookContainerStart, inspectSeverityCritical, newContainerStartPolicy().inspect, "failed to inspect container start request body", "unable to inspect container start request body"},
+		{http.MethodPost, route.HookExec, inspectSeverityHigh, newExecPolicy(cfg.Exec).inspect, "failed to inspect exec request body", "unable to inspect exec request body"},
+		{http.MethodPost, route.HookImagePull, inspectSeverityHigh, newImagePullPolicy(cfg.ImagePull).inspect, "failed to inspect image pull request", "unable to inspect image pull request"},
 		// GET /distribution/{name}/json makes the daemon contact the registry
 		// the reference names, so it reuses request_body.image_pull's registry
 		// allowlist (imagePullPolicy.inspectDistribution). It is the only GET
 		// inspector; when no allowlist is configured the inspector is a no-op,
 		// so an unrestricted deployment pays only a path prefix/suffix check.
-		{http.MethodGet, matchesDistributionInspection, inspectSeverityHigh, newImagePullPolicy(cfg.ImagePull).inspectDistribution, "failed to inspect distribution request", "unable to inspect distribution request"},
+		{http.MethodGet, route.HookDistribution, inspectSeverityHigh, newImagePullPolicy(cfg.ImagePull).inspectDistribution, "failed to inspect distribution request", "unable to inspect distribution request"},
 		// Pushes send a local image, plugin or manifest to a registry the caller
 		// names. Critical so no other matched entry can shadow it; the inspector
 		// is a no-op unless request_body.image_push has an allowlist.
-		{http.MethodPost, matchesImagePushInspection, inspectSeverityCritical, newImagePushPolicy(cfg.ImagePush).inspect, "failed to inspect image push request", "unable to inspect image push request"},
-		{http.MethodPost, matchesBuildInspection, inspectSeverityCritical, newBuildPolicy(cfg.buildOptions()).inspect, "failed to inspect build request", "unable to inspect build request"},
-		{http.MethodPost, matchesContainerUpdateInspection, inspectSeverityHigh, newContainerUpdatePolicy(cfg.ContainerUpdate).inspect, "failed to inspect container update request body", "unable to inspect container update request body"},
-		{http.MethodDelete, matchesContainerRemoveInspection, inspectSeverityMedium, newContainerRemovePolicy(cfg.ContainerRemove).inspect, "failed to inspect container remove query", "unable to inspect container remove query"},
-		{http.MethodPost, matchesLibpodPodPruneInspection, inspectSeverityMedium, newContainerRemovePolicy(cfg.ContainerRemove).inspectPodPrune, "failed to inspect libpod pod prune request", "unable to inspect libpod pod prune request"},
-		// matchesContainerArchiveInspection covers the Docker-compat AND the
-		// libpod spelling from one predicate. Podman registers both on the
+		{http.MethodPost, route.HookImagePush, inspectSeverityCritical, newImagePushPolicy(cfg.ImagePush).inspect, "failed to inspect image push request", "unable to inspect image push request"},
+		{http.MethodPost, route.HookBuild, inspectSeverityCritical, newBuildPolicy(cfg.buildOptions()).inspect, "failed to inspect build request", "unable to inspect build request"},
+		{http.MethodPost, route.HookContainerUpdate, inspectSeverityHigh, newContainerUpdatePolicy(cfg.ContainerUpdate).inspect, "failed to inspect container update request body", "unable to inspect container update request body"},
+		{http.MethodDelete, route.HookContainerRemove, inspectSeverityMedium, newContainerRemovePolicy(cfg.ContainerRemove).inspect, "failed to inspect container remove query", "unable to inspect container remove query"},
+		{http.MethodPost, route.HookLibpodPodPrune, inspectSeverityMedium, newContainerRemovePolicy(cfg.ContainerRemove).inspectPodPrune, "failed to inspect libpod pod prune request", "unable to inspect libpod pod prune request"},
+		// HookContainerArchive covers the Docker-compat AND the
+		// libpod spelling from one hook. Podman registers both on the
 		// identical compat.Archive handler, so one policy over one wire
 		// format is the whole story here — see isContainerArchivePath.
-		{http.MethodPut, matchesContainerArchiveInspection, inspectSeverityHigh, newContainerArchivePolicy(cfg.ContainerArchive).inspect, "failed to inspect container archive request body", "unable to inspect container archive request body"},
-		{http.MethodPost, matchesImageLoadInspection, inspectSeverityHigh, newImageLoadPolicy(cfg.ImageLoad).inspect, "failed to inspect image load request body", "unable to inspect image load request body"},
-		{http.MethodPost, matchesVolumeInspection, inspectSeverityMedium, newVolumePolicy(cfg.Volume).inspect, "failed to inspect volume create request body", "unable to inspect volume create request body"},
+		{http.MethodPut, route.HookContainerArchive, inspectSeverityHigh, newContainerArchivePolicy(cfg.ContainerArchive).inspect, "failed to inspect container archive request body", "unable to inspect container archive request body"},
+		{http.MethodPost, route.HookImageLoad, inspectSeverityHigh, newImageLoadPolicy(cfg.ImageLoad).inspect, "failed to inspect image load request body", "unable to inspect image load request body"},
+		{http.MethodPost, route.HookVolume, inspectSeverityMedium, newVolumePolicy(cfg.Volume).inspect, "failed to inspect volume create request body", "unable to inspect volume create request body"},
 		// PUT /volumes/{name} is the Swarm cluster-volume update. It shares
 		// cfg.Volume with the create entry above — one config block governs
 		// the whole Docker-compat volume write surface — but needs its own
@@ -629,51 +655,51 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 		// (volume.UpdateOptions, not volume.CreateOptions). Path-exclusive
 		// with the PUT container-archive entry above, so the severity-bucket
 		// walk can never hand one body to the other inspector.
-		{http.MethodPut, matchesVolumeUpdateInspection, inspectSeverityMedium, newVolumePolicy(cfg.Volume).inspectUpdate, "failed to inspect volume update request body", "unable to inspect volume update request body"},
-		{http.MethodPost, matchesNetworkInspection, inspectSeverityHigh, newNetworkPolicy(cfg.Network).inspect, "failed to inspect network request body", "unable to inspect network request body"},
-		{http.MethodPost, matchesSecretInspection, inspectSeverityMedium, newSecretPolicy(cfg.Secret).inspect, "failed to inspect secret create request body", "unable to inspect secret create request body"},
-		{http.MethodPost, matchesConfigInspection, inspectSeverityMedium, newConfigPolicy(cfg.Config).inspect, "failed to inspect config create request body", "unable to inspect config create request body"},
+		{http.MethodPut, route.HookVolumeUpdate, inspectSeverityMedium, newVolumePolicy(cfg.Volume).inspectUpdate, "failed to inspect volume update request body", "unable to inspect volume update request body"},
+		{http.MethodPost, route.HookNetwork, inspectSeverityHigh, newNetworkPolicy(cfg.Network).inspect, "failed to inspect network request body", "unable to inspect network request body"},
+		{http.MethodPost, route.HookSecret, inspectSeverityMedium, newSecretPolicy(cfg.Secret).inspect, "failed to inspect secret create request body", "unable to inspect secret create request body"},
+		{http.MethodPost, route.HookConfig, inspectSeverityMedium, newConfigPolicy(cfg.Config).inspect, "failed to inspect config create request body", "unable to inspect config create request body"},
 		serviceMutationEntry,
-		{http.MethodPost, matchesServiceInspection, inspectSeverityCritical, newServicePolicy(cfg.Service).inspect, "failed to inspect service request body", "unable to inspect service request body"},
-		{http.MethodPost, matchesSwarmInspection, inspectSeverityCritical, newSwarmPolicy(cfg.Swarm).inspect, "failed to inspect swarm request body", "unable to inspect swarm request body"},
-		{http.MethodPost, matchesNodeInspection, inspectSeverityHigh, newNodePolicy(cfg.Node).inspect, "failed to inspect node update request body", "unable to inspect node update request body"},
-		{http.MethodPost, matchesPluginInspection, inspectSeverityCritical, newPluginPolicy(cfg.Plugin).inspect, "failed to inspect plugin request body", "unable to inspect plugin request body"},
+		{http.MethodPost, route.HookService, inspectSeverityCritical, newServicePolicy(cfg.Service).inspect, "failed to inspect service request body", "unable to inspect service request body"},
+		{http.MethodPost, route.HookSwarm, inspectSeverityCritical, newSwarmPolicy(cfg.Swarm).inspect, "failed to inspect swarm request body", "unable to inspect swarm request body"},
+		{http.MethodPost, route.HookNode, inspectSeverityHigh, newNodePolicy(cfg.Node).inspect, "failed to inspect node update request body", "unable to inspect node update request body"},
+		{http.MethodPost, route.HookPlugin, inspectSeverityCritical, newPluginPolicy(cfg.Plugin).inspect, "failed to inspect plugin request body", "unable to inspect plugin request body"},
 		// libpod-native inspectors (#148). Exec is deliberately NOT listed
-		// again here: matchesExecInspection above already covers both the
+		// again here: HookExec above already covers both the
 		// Docker-compat and libpod exec paths against the single shared
 		// execPolicy entry (design doc decision C3).
-		{http.MethodPost, matchesLibpodPlayKubeInspection, inspectSeverityHigh, newLibpodPlayKubePolicy(cfg.LibpodPlayKube).inspect, "failed to inspect libpod kube play query", "unable to inspect libpod kube play query"},
-		{http.MethodPost, matchesLibpodPodCreateInspection, inspectSeverityCritical, newLibpodPodCreatePolicy(libpodPodCreateOptionsWithContainer(cfg)).inspect, "failed to inspect libpod pod create request body", "unable to inspect libpod pod create request body"},
-		{http.MethodPost, matchesLibpodVolumeInspection, inspectSeverityMedium, newVolumePolicy(cfg.LibpodVolume).inspectLibpod, "failed to inspect libpod volume create request body", "unable to inspect libpod volume create request body"},
-		{http.MethodPost, matchesLibpodNetworkInspection, inspectSeverityHigh, newNetworkPolicy(cfg.LibpodNetwork).inspectLibpod, "failed to inspect libpod network request body", "unable to inspect libpod network request body"},
-		{http.MethodPost, matchesLibpodSecretInspection, inspectSeverityMedium, newLibpodSecretPolicy(cfg.LibpodSecret).inspect, "failed to inspect libpod secret create request", "unable to inspect libpod secret create request"},
+		{http.MethodPost, route.HookLibpodPlayKube, inspectSeverityHigh, newLibpodPlayKubePolicy(cfg.LibpodPlayKube).inspect, "failed to inspect libpod kube play query", "unable to inspect libpod kube play query"},
+		{http.MethodPost, route.HookLibpodPodCreate, inspectSeverityCritical, newLibpodPodCreatePolicy(libpodPodCreateOptionsWithContainer(cfg)).inspect, "failed to inspect libpod pod create request body", "unable to inspect libpod pod create request body"},
+		{http.MethodPost, route.HookLibpodVolume, inspectSeverityMedium, newVolumePolicy(cfg.LibpodVolume).inspectLibpod, "failed to inspect libpod volume create request body", "unable to inspect libpod volume create request body"},
+		{http.MethodPost, route.HookLibpodNetwork, inspectSeverityHigh, newNetworkPolicy(cfg.LibpodNetwork).inspectLibpod, "failed to inspect libpod network request body", "unable to inspect libpod network request body"},
+		{http.MethodPost, route.HookLibpodSecret, inspectSeverityMedium, newLibpodSecretPolicy(cfg.LibpodSecret).inspect, "failed to inspect libpod secret create request", "unable to inspect libpod secret create request"},
 		// libpod image pull shares cfg.ImagePull with the Docker-compat
 		// entry above — one registry allowlist governs both surfaces, so an
 		// operator cannot configure one and silently leave the other open.
 		// It is a separate entry because libpod's query shape differs
 		// (`reference`, case-folded and repeatable, no `fromSrc`); see
 		// imagePullPolicy.inspectLibpod.
-		{http.MethodPost, matchesLibpodImagePullInspection, inspectSeverityHigh, newImagePullPolicy(cfg.ImagePull).inspectLibpod, "failed to inspect libpod image pull request", "unable to inspect libpod image pull request"},
+		{http.MethodPost, route.HookLibpodImagePull, inspectSeverityHigh, newImagePullPolicy(cfg.ImagePull).inspectLibpod, "failed to inspect libpod image pull request", "unable to inspect libpod image pull request"},
 		// libpod image import is the counterpart of the Docker-compat
 		// fromSrc import that the entry above already gates, so it reads the
 		// same request_body.image_pull.allow_imports flag rather than a
 		// second one. Separate entry because the two live on different
 		// paths in Podman's route table — see
 		// imagePullPolicy.inspectLibpodImport.
-		{http.MethodPost, matchesLibpodImageImportInspection, inspectSeverityHigh, newImagePullPolicy(cfg.ImagePull).inspectLibpodImport, "failed to inspect libpod image import request", "unable to inspect libpod image import request"},
+		{http.MethodPost, route.HookLibpodImageImport, inspectSeverityHigh, newImagePullPolicy(cfg.ImagePull).inspectLibpodImport, "failed to inspect libpod image import request", "unable to inspect libpod image import request"},
 		// libpod container update shares cfg.ContainerUpdate with the
 		// Docker-compat entry above — one set of allow_* gates governs both
 		// surfaces. It is a separate entry because libpod's body is
 		// handlers.UpdateEntities (flattened OCI resources plus healthcheck
 		// blocks) and its restart policy lives in the query string, not the
 		// body; see containerUpdatePolicy.inspectLibpod.
-		{http.MethodPost, matchesLibpodContainerUpdateInspection, inspectSeverityHigh, newContainerUpdatePolicy(cfg.ContainerUpdate).inspectLibpod, "failed to inspect libpod container update request body", "unable to inspect libpod container update request body"},
+		{http.MethodPost, route.HookLibpodContainerUpdate, inspectSeverityHigh, newContainerUpdatePolicy(cfg.ContainerUpdate).inspectLibpod, "failed to inspect libpod container update request body", "unable to inspect libpod container update request body"},
 		// #185 phase 1: deny-only guard for the opaque BuildKit tunnel
 		// endpoints when request_body.buildkit is configured — see
 		// buildkit.go's buildkitPolicy.inspect doc comment. Never reads the
 		// request body, so it costs nothing when TunnelConfigured is false
 		// (the default).
-		{http.MethodPost, matchesBuildkitTunnelInspection, inspectSeverityCritical, newBuildkitPolicy(cfg.Buildkit).inspect, "failed to inspect buildkit tunnel request", "unable to inspect buildkit tunnel request"},
+		{http.MethodPost, route.HookBuildkitTunnel, inspectSeverityCritical, newBuildkitPolicy(cfg.Buildkit).inspect, "failed to inspect buildkit tunnel request", "unable to inspect buildkit tunnel request"},
 	}
 	byMethod := groupInspectPoliciesByMethod(all)
 	return runtimePolicy{
@@ -731,8 +757,16 @@ func (p runtimePolicy) isHoldRule(ruleIndex int) bool {
 // touched; a rewrite that fails is reported hard, so the request is refused
 // instead of forwarded unmodified.
 func runRequiredMutations(activePolicy runtimePolicy, logger *slog.Logger, w http.ResponseWriter, r *http.Request, normPath string) (reason, reasonCode string, status int, failed bool) {
+	hook := route.HookNone
+	hookKnown := false
 	for _, required := range activePolicy.requiredMutations {
-		if r.Method != required.policy.method || !required.policy.matches(normPath) || !required.mutation.hasEnforceRules(normPath) {
+		if r.Method != required.policy.method {
+			continue
+		}
+		if !hookKnown {
+			hook, hookKnown = requestHook(logging.MetaForRequest(w, r), r.Method, normPath), true
+		}
+		if required.policy.hook != hook || !required.mutation.hasEnforceRules(normPath) {
 			continue
 		}
 		rc := http.NewResponseController(w)
@@ -759,149 +793,6 @@ func runRequiredMutations(activePolicy runtimePolicy, logger *slog.Logger, w htt
 		}
 	}
 	return "", "", 0, false
-}
-
-func matchesContainerCreateInspection(normalizedPath string) bool {
-	return normalizedPath == "/containers/create"
-}
-
-func matchesLibpodContainerCreateInspection(normalizedPath string) bool {
-	return isLibpodContainerCreatePath(normalizedPath)
-}
-
-func matchesExecInspection(normalizedPath string) bool {
-	// Covers both the Docker-compat and libpod exec families — see the
-	// shared execPolicy/ExecOptions doc comments (#148 design doc C3).
-	return isExecCreatePath(normalizedPath) || isExecStartPath(normalizedPath) ||
-		isLibpodExecCreatePath(normalizedPath) || isLibpodExecStartPath(normalizedPath) ||
-		isExecResizePath(normalizedPath)
-}
-
-func matchesImagePullInspection(normalizedPath string) bool {
-	return normalizedPath == "/images/create"
-}
-
-func matchesDistributionInspection(normalizedPath string) bool {
-	return isDistributionInspectPath(normalizedPath)
-}
-
-func matchesBuildInspection(normalizedPath string) bool {
-	// isLibpodBuildPath covers POST /libpod/local/build alongside
-	// POST /libpod/build. The local spelling cannot actually be inspected —
-	// its context is a daemon-host path, not a body — so buildPolicy denies
-	// it outright unless the blind-write acknowledgment is set. It is routed
-	// here anyway so that denial happens in the one place that already owns
-	// the build surface, instead of the endpoint sitting outside every
-	// matcher and being forwarded unexamined.
-	return normalizedPath == "/build" || isLibpodBuildPath(normalizedPath)
-}
-
-func matchesContainerUpdateInspection(normalizedPath string) bool {
-	return isContainerUpdatePath(normalizedPath)
-}
-
-// matchesContainerRemoveInspection covers the Docker-compat and the libpod
-// container remove spelling, which Podman serves from one
-// compat.RemoveContainer, plus Podman's pod remove and kube down, which
-// remove containers and their volumes too. containerRemovePolicy picks what
-// each route needs by path.
-func matchesContainerRemoveInspection(normalizedPath string) bool {
-	_, ok := containerRemoveRouteFor(normalizedPath)
-	return ok
-}
-
-func matchesLibpodPodPruneInspection(normalizedPath string) bool {
-	return normalizedPath == LibpodPodPrunePath
-}
-
-func matchesContainerArchiveInspection(normalizedPath string) bool {
-	return isContainerArchivePath(normalizedPath)
-}
-
-func matchesImageLoadInspection(normalizedPath string) bool {
-	// POST /libpod/images/load takes the identical archive body with no
-	// query parameters, so the same policy reads the same manifest.json off
-	// it. POST /libpod/local/images/load is here for the same reason
-	// /libpod/local/build is in matchesBuildInspection: it has no body to
-	// read, so it is denied rather than inspected.
-	return normalizedPath == "/images/load" || isLibpodImageLoadPath(normalizedPath) || isLibpodLocalImageLoadPath(normalizedPath)
-}
-
-func matchesVolumeInspection(normalizedPath string) bool {
-	return normalizedPath == "/volumes/create"
-}
-
-func matchesVolumeUpdateInspection(normalizedPath string) bool {
-	return isVolumeUpdatePath(normalizedPath)
-}
-
-func matchesNetworkInspection(normalizedPath string) bool {
-	return isNetworkWritePath(normalizedPath)
-}
-
-func matchesSecretInspection(normalizedPath string) bool {
-	return normalizedPath == "/secrets/create"
-}
-
-func matchesConfigInspection(normalizedPath string) bool {
-	return normalizedPath == "/configs/create"
-}
-
-func matchesServiceInspection(normalizedPath string) bool {
-	return isServiceWritePath(normalizedPath)
-}
-
-func matchesSwarmInspection(normalizedPath string) bool {
-	switch normalizedPath {
-	case "/swarm/init", "/swarm/join", "/swarm/update", "/swarm/unlock":
-		return true
-	default:
-		return false
-	}
-}
-
-func matchesNodeInspection(normalizedPath string) bool {
-	return isNodeUpdatePath(normalizedPath)
-}
-
-func matchesPluginInspection(normalizedPath string) bool {
-	return normalizedPath == "/plugins/pull" || normalizedPath == "/plugins/create" || isPluginUpgradePath(normalizedPath) || isPluginSetPath(normalizedPath)
-}
-
-func matchesLibpodPodCreateInspection(normalizedPath string) bool {
-	return isLibpodPodCreatePath(normalizedPath)
-}
-
-func matchesLibpodPlayKubeInspection(normalizedPath string) bool {
-	return isLibpodPlayKubeCreatePath(normalizedPath)
-}
-
-func matchesLibpodVolumeInspection(normalizedPath string) bool {
-	return normalizedPath == libpodPathPrefix+"volumes/create"
-}
-
-// matchesLibpodNetworkInspection covers the whole libpod network write
-// surface from the same predicate networkPolicy.inspectLibpod dispatches on,
-// so the middleware table cannot admit a narrower set of paths than the
-// inspector handles.
-func matchesLibpodNetworkInspection(normalizedPath string) bool {
-	return isLibpodNetworkWritePath(normalizedPath)
-}
-
-func matchesLibpodSecretInspection(normalizedPath string) bool {
-	return normalizedPath == libpodPathPrefix+"secrets/create"
-}
-
-func matchesLibpodImagePullInspection(normalizedPath string) bool {
-	return isLibpodImagePullPath(normalizedPath)
-}
-
-func matchesLibpodImageImportInspection(normalizedPath string) bool {
-	return isLibpodImageImportPath(normalizedPath)
-}
-
-func matchesLibpodContainerUpdateInspection(normalizedPath string) bool {
-	return isLibpodContainerUpdatePath(normalizedPath)
 }
 
 // inspectBucketCapacity bounds how many policies of a single severity may
@@ -955,12 +846,26 @@ func (p runtimePolicy) inspectAllowedRequest(logger *slog.Logger, r *http.Reques
 // inspectAllowedRequestDetail is inspectAllowedRequest plus whether the
 // refusal is hard, one warn and audit rollout must not pass through.
 func (p runtimePolicy) inspectAllowedRequestDetail(logger *slog.Logger, r *http.Request, normalizedPath string) (string, string, int, bool) {
+	return p.inspectAllowedRequestMeta(logger, r, normalizedPath, nil)
+}
+
+// inspectAllowedRequestMeta is inspectAllowedRequestDetail with the request's
+// metadata, so the route the filter already looked up is not looked up again.
+func (p runtimePolicy) inspectAllowedRequestMeta(logger *slog.Logger, r *http.Request, normalizedPath string, meta *logging.RequestMeta) (string, string, int, bool) {
 	var buckets inspectBuckets
 	var counts [3]int
 
-	for i := range p.inspectPoliciesByMethod[r.Method] {
-		policy := &p.inspectPoliciesByMethod[r.Method][i]
-		if policy.matches != nil && !policy.matches(normalizedPath) {
+	policies := p.inspectPoliciesByMethod[r.Method]
+	if len(policies) == 0 {
+		return "", "", 0, false
+	}
+	hook := requestHook(meta, r.Method, normalizedPath)
+	if hook == route.HookNone {
+		return "", "", 0, false
+	}
+	for i := range policies {
+		policy := &policies[i]
+		if policy.hook != hook {
 			continue
 		}
 		sev := int(policy.severity)

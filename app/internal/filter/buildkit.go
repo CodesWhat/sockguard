@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproxy"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // BuildkitOptions carries the ONE signal Phase 1 of issue #185 (BuildKit
@@ -24,33 +24,19 @@ type BuildkitOptions struct {
 	TunnelConfigured bool
 }
 
-// buildkitTunnelPaths are the three opaque, unversioned BuildKit endpoints
-// (see cmd/rules.go's buildkitTunnelEndpoints doc comment for the full
-// rationale): POST /session, the frontend/session bridge; POST /grpc, the
-// moby.buildkit.v1.Control service tunneled over an HTTP/1.1 hijack; and any
-// direct moby.buildkit.v1.Control/<Method> path (e.g.
-// /moby.buildkit.v1.Control/Solve, /moby.buildkit.v1.Control/Status) —
-// cmd/rules.go's buildkitTunnelEndpoints probes these too, and once
-// request_body.buildkit is configured, startup validation admits rules that
-// match them, so this inspector must deny them here or they would reach the
-// Docker socket completely unmediated. Matched against the ALREADY
-// version-stripped normalized path, exactly like every other
-// matches*Inspection function in this package.
-func matchesBuildkitTunnelInspection(normalizedPath string) bool {
-	return normalizedPath == "/session" || normalizedPath == "/grpc" ||
-		strings.HasPrefix(normalizedPath, "/moby.buildkit.v1.Control/")
-}
-
 // IsBuildkitTunnelPath reports whether normalizedPath is one of the two
 // REAL h2c-upgrade-bearing BuildKit tunnel endpoints — POST /session or
 // POST /grpc, the only two paths sockguard ever hijacks (see
 // internal/buildkitproxy.Mediator and cmd/serve.go's withBuildkitMediator).
-// Deliberately narrower than matchesBuildkitTunnelInspection above, which
+// Deliberately narrower than the HookBuildkitTunnel dispatch, which
 // also matches the literal /moby.buildkit.v1.Control/* probe path: that path
 // carries no upgrade at all (see buildkit.go's inspect doc comment below)
 // and is never handed to the mediator, so it must not be reported here.
 func IsBuildkitTunnelPath(normalizedPath string) bool {
-	return normalizedPath == "/session" || normalizedPath == "/grpc"
+	_, e, ok := postRoute(normalizedPath)
+	// Only the two tunnel rows hold the connection open for the whole build.
+	// The Control/* rows share the Hook but are ordinary bounded requests.
+	return ok && e.Hook == route.HookBuildkitTunnel && e.Stream == route.StreamLongFinite
 }
 
 // buildkitPolicy is the request-time inspector for the BuildKit tunnel

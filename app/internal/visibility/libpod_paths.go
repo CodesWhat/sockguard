@@ -1,12 +1,14 @@
 package visibility
 
-import "strings"
+import (
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
+)
 
 // libpod_paths.go is patterns.go/middleware.go's counterpart for Podman's
 // native /libpod/ API family (#148 PR5). The routes it gates come from the
 // route table (route_target.go); what stays here is the list-filter set and the
 // deny-reason prefix.
-const libpodPrefix = "/libpod/"
+const libpodPrefix = route.LibpodPathPrefix
 
 // needsLibpodVisibilityLabelFilter mirrors needsVisibilityLabelFilter for
 // libpod's list endpoints. Podman consistently suffixes every /libpod/ list
@@ -37,11 +39,4 @@ func needsLibpodVisibilityLabelFilter(normPath string) bool {
 	default:
 		return false
 	}
-}
-
-// isLibpodVisibilityPath reports whether normPath falls under the /libpod/
-// route family, for the sole purpose of applying the "libpod " deny-reason
-// prefix convention (#148 design doc item 5) to the hidden-resource 404.
-func isLibpodVisibilityPath(normPath string) bool {
-	return strings.HasPrefix(normPath, libpodPrefix)
 }

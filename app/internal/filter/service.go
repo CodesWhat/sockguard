@@ -12,6 +12,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/imagefetch"
 	"github.com/codeswhat/sockguard/v3/app/internal/imagetrust"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 const maxServiceBodyBytes = 1 << 20 // 1 MiB
@@ -760,13 +761,6 @@ func rewriteServiceImage(body []byte, pinned string) ([]byte, error) {
 }
 
 func isServiceWritePath(normalizedPath string) bool {
-	switch {
-	case normalizedPath == "/services/create":
-		return true
-	case strings.HasPrefix(normalizedPath, "/services/"):
-		_, tail, ok := strings.Cut(strings.TrimPrefix(normalizedPath, "/services/"), "/")
-		return ok && tail == "update"
-	default:
-		return false
-	}
+	_, e, ok := postRoute(normalizedPath)
+	return ok && e.Hook == route.HookService
 }

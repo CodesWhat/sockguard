@@ -169,7 +169,7 @@ func TestRouteParity(t *testing.T) {
 		if e.Kind == route.KindImage && e.Name == route.NameGreedy && !strings.HasPrefix(e.Pattern, "/libpod/images/scp/") {
 			extract := imageIdentifier
 			if e.Flavor == route.FlavorLibpod {
-				extract = libpodImageIdentifier
+				extract = libpodID(route.KindImage)
 			}
 			if id, ok := extract(s.Method, norm); !ok || id != name {
 				found.Add(s, "image-extractor", routetest.Detail(id, name))
@@ -189,23 +189,10 @@ func boolText(b bool) string {
 // knownDrift is every current disagreement between ownership and the route
 // table, each with why it exists.
 //
-// Three groups. Greedy names that ownership cuts at the first slash (volume and
-// exec, the healthcheck row), which is the design's drift item 1. The Docker
-// image extractor trimming an action suffix on a DELETE, which is item 2. And
-// routes ownership refuses or leaves to another layer on purpose.
+// Two groups. The SCP trailing slash, and routes ownership refuses or leaves
+// to another layer on purpose.
 var knownDrift = routetest.Merge(
 	routetest.Drift{
-		"DELETE /volumes/{name:.*} | identifier": volumeGreedy,
-		"GET /volumes/{name:.*} | identifier":    volumeGreedy,
-		"PUT /volumes/{name:.*} | identifier":    volumeGreedy,
-
-		"GET /exec/{id:.*}/json | identifier":                       execGreedy,
-		"POST /exec/{name:.*}/resize | identifier":                  execGreedy,
-		"POST /exec/{name:.*}/start | identifier":                   execGreedy,
-		"GET /libpod/containers/{name:.*}/healthcheck | identifier": "Podman registers healthcheck as {name:.*} while every other libpod container route takes one segment; libpodContainerIdentifier cuts at the first slash, so a slash-bearing name is checked as its first segment",
-
-		"DELETE /images/{name:.*} | image-extractor": "imageIdentifier trims /json, /history, /push, /tag, /get and /attestations for every method, so DELETE /images/foo/json reads as image foo; moby's {name:.*} makes the whole path the name. Masked today because imageEffectDenial refuses every DELETE before the identifier is used (design drift item 2)",
-
 		"POST /libpod/images/scp/{name:.*} | identifier": "the route view keeps a trailing slash in the SCP name (gorilla's {name:.*} swallows it), so ownership checks sockguard-test/ where the table reads the normalized path and says sockguard-test",
 	},
 	routetest.Drift{
@@ -222,7 +209,5 @@ var knownDrift = routetest.Merge(
 )
 
 const (
-	volumeGreedy = "moby registers /volumes/{name:.*}, so a volume named a/b is addressable; resourceIdentifier cuts at the first slash and checks volume a (design drift item 1: filter treats it as greedy, ownership takes the first segment, visibility and responsefilter take one segment and skip)"
-	execGreedy   = "moby registers exec routes as {name:.*}; execIdentifier cuts at the first slash. Exec IDs are hex, so no real client sends a slash"
-	swarmEntry   = "join and unlock act on this node's own swarm membership rather than an existing swarm resource; the swarm body inspector and the rules gate them"
+	swarmEntry = "join and unlock act on this node's own swarm membership rather than an existing swarm resource; the swarm body inspector and the rules gate them"
 )

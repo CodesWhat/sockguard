@@ -53,6 +53,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 const (
@@ -166,7 +167,7 @@ func (g *resourceLimitGuard) serve(w http.ResponseWriter, r *http.Request, next 
 	}
 
 	switch {
-	case matchesContainerCreateInspection(normPath):
+	case hookOf(http.MethodPost, normPath) == route.HookContainerCreate:
 		if g.guardContainerCreateExposure(w, r, policy, false) {
 			next.ServeHTTP(w, r)
 		}
@@ -194,7 +195,7 @@ func (g *resourceLimitGuard) serve(w http.ResponseWriter, r *http.Request, next 
 		if g.guardNetworkConnectExposure(w, r, normPath, policy) {
 			next.ServeHTTP(w, r)
 		}
-	case normPath == "/build":
+	case isCompatBuildPath(normPath):
 		if g.guardBuildNetworkMode(w, r, policy) && g.guardBuildInternalNetworks(w, r, policy) {
 			next.ServeHTTP(w, r)
 		}
@@ -808,14 +809,11 @@ func (req serviceResourceGuardRequest) failureActionIsRollback() bool {
 // serviceUpdateIdentifier extracts the {id} path segment from a normalized
 // POST /services/{id}/update path.
 func serviceUpdateIdentifier(normalizedPath string) (string, bool) {
-	if !strings.HasPrefix(normalizedPath, "/services/") {
+	m, e, ok := postRoute(normalizedPath)
+	if !ok || e.Hook != route.HookService || e.Effect != route.EffectMutate {
 		return "", false
 	}
-	id, tail, ok := strings.Cut(strings.TrimPrefix(normalizedPath, "/services/"), "/")
-	if !ok || id == "" || tail != "update" {
-		return "", false
-	}
-	return id, true
+	return m.Name(normalizedPath), true
 }
 
 // serviceVersionQuery parses the exactly-one-value, strictly-numeric
@@ -879,7 +877,7 @@ func (g *resourceLimitGuard) guardServiceWrite(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	isCreate := normPath == "/services/create"
+	isCreate := isServiceCreatePath(normPath)
 	updateID, isUpdate := serviceUpdateIdentifier(normPath)
 
 	rp := logging.GetResourcePolicyMeta()

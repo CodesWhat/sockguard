@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // OpaqueWorkload identifies an operation whose created containers' labels
@@ -109,9 +111,9 @@ func SubmittedWorkloadSpec(w http.ResponseWriter, r *http.Request) (spec Submitt
 	var decode func(body []byte) (SubmittedWorkload, error)
 	service := false
 	switch {
-	case matchesContainerCreateInspection(path):
+	case hookOf(http.MethodPost, path) == route.HookContainerCreate:
 		decode = decodeDockerCreateWorkload
-	case matchesLibpodContainerCreateInspection(path):
+	case hookOf(http.MethodPost, path) == route.HookLibpodContainerCreate:
 		decode = decodeLibpodCreateWorkload
 	case isLibpodPodCreatePath(path):
 		decode = decodeLibpodPodCreateWorkload
@@ -147,9 +149,9 @@ func StampWorkloadCreateLabel(w http.ResponseWriter, r *http.Request, key, value
 	path := NormalizePath(r.URL.Path)
 	var field string
 	switch {
-	case matchesContainerCreateInspection(path):
+	case hookOf(http.MethodPost, path) == route.HookContainerCreate:
 		field = "Labels"
-	case matchesLibpodContainerCreateInspection(path), isLibpodPodCreatePath(path):
+	case hookOf(http.MethodPost, path) == route.HookLibpodContainerCreate, isLibpodPodCreatePath(path):
 		field = "labels"
 	default:
 		return fmt.Errorf("route does not accept workload create labels")

@@ -15,6 +15,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 const (
@@ -113,7 +114,7 @@ func handleVisibilityCreatePreflight(logger *slog.Logger, next http.Handler, w h
 			continue
 		}
 		reason := "visibility policy hid resource"
-		if isLibpodVisibilityPath(normPath) {
+		if route.IsLibpodPath(normPath) {
 			reason = "libpod " + reason
 		}
 		if meta := logging.MetaForRequest(w, r); meta.AllowsPassThrough() {

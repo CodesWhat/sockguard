@@ -44,7 +44,7 @@ type imageBatchBoolPossibilities struct {
 // image endpoints that name their subjects in the query string.
 //
 // HEAD is matched alongside GET on the two export routes, the way
-// imageIdentifier and libpodImageIdentifier already reserve "get" and "export"
+// imageIdentifier and libpodIdentifierOf already reserve "get" and "export"
 // for both methods. Moby and Podman register the exporters GET-only, so a HEAD
 // gets a 405 from the daemon rather than an archive, but that is the upstream
 // routing table rather than a property of the request. Gating on GET alone
@@ -53,7 +53,7 @@ type imageBatchBoolPossibilities struct {
 // the only method its route accepts and no read spelling of it exists.
 func isImageBatchOwnershipPath(method, normPath string) bool {
 	if method == http.MethodGet || method == http.MethodHead {
-		return normPath == "/images/get" || normPath == libpodPrefix+"images/export"
+		return isImageBatchExportPath(normPath)
 	}
 	return method == http.MethodDelete && normPath == libpodPrefix+"images/remove"
 }
@@ -114,7 +114,7 @@ func parseImageBatchOwnershipReferences(r *http.Request, normPath string) (*imag
 	if denialReason != "" {
 		return &imageBatchOwnershipReferences{denialReason: denialReason}, nil
 	}
-	if normPath == "/images/get" && len(identifiers) > 0 {
+	if isCompatImageBatchExportPath(normPath) && len(identifiers) > 0 {
 		return &imageBatchOwnershipReferences{denialReason: "owner policy cannot safely authorize Docker-compatible multi-platform image export"}, nil
 	}
 

@@ -73,7 +73,7 @@ func isNetworkAttachmentRead(method, normPath string) bool {
 	if method != http.MethodGet {
 		return false
 	}
-	if normPath == "/networks" || normPath == libpodPrefix+"networks/json" {
+	if isNetworkListPath(normPath) {
 		return true
 	}
 	if rest, ok := strings.CutPrefix(normPath, "/networks/"); ok {

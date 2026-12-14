@@ -81,3 +81,53 @@ func TestPodmanRunBuildIsolationModes(t *testing.T) {
 		}
 	}
 }
+
+func TestPodmanSBOMBuildControls(t *testing.T) {
+	private := url.QueryEscape(`[{"Name":"network"}]`)
+	run := BuildOptions{AllowRunInstructions: true, PodmanUpstream: true,
+		AllowedPodmanControls: []string{"sbom-scanner-command", "sbom-scanner-image"}}
+	noRun := BuildOptions{PodmanUpstream: true}
+	hostWrite := BuildOptions{PodmanUpstream: true, AllowBlindWrites: true}
+	cases := []struct {
+		name   string
+		opts   BuildOptions
+		path   string
+		query  string
+		denied bool
+	}{
+		{"command RUN off", noRun, "/build", "sbom-scanner-command=id", true},
+		{"command RUN off libpod", noRun, "/libpod/build", "sbom-scanner-command=id", true},
+		{"command RUN on no grant", BuildOptions{AllowRunInstructions: true, PodmanUpstream: true}, "/libpod/build", "nsoptions=" + private + "&sbom-scanner-command=id", true},
+		{"scanner image RUN off", noRun, "/libpod/build", "sbom-scanner-image=alpine", true},
+		{"scanner image RUN off compat", noRun, "/build", "sbom-scanner-image=alpine", true},
+		{"output no host-write", noRun, "/libpod/build", "sbom-output=/etc/cron.d/x", true},
+		{"purl output no host-write", noRun, "/build", "sbom-purl-output=/x", true},
+		{"image output no host-write", noRun, "/libpod/build", "sbom-image-output=/x", true},
+		{"image purl output no host-write", noRun, "/libpod/build", "sbom-image-purl-output=/x", true},
+		{"output with host-write", hostWrite, "/libpod/build", "sbom-output=/x", false},
+		{"long s spelling", noRun, "/libpod/build", "ſbom-scanner-command=id", true},
+		{"long s output", noRun, "/libpod/build", "ſbom-output=/x", true},
+		{"upper case", noRun, "/libpod/build", "SBOM-Scanner-Command=id", true},
+		{"upper case output", noRun, "/build", "SBOM-OUTPUT=/x", true},
+		{"unknown sbom key", hostWrite, "/libpod/build", "sbom-x=1", true},
+		{"unknown long s sbom key", hostWrite, "/libpod/build", "ſbom-x=1", true},
+		{"merge strategy alone", noRun, "/libpod/build", "sbom-merge-strategy=merge", false},
+		{"allowed combination", run, "/libpod/build", "nsoptions=" + private + "&sbom-scanner-image=alpine&sbom-scanner-command=id", false},
+		{"allowed combination compat", run, "/build", "nsoptions=" + private + "&sbom-scanner-image=alpine&sbom-scanner-command=id", false},
+		{"allowed other case still refused", run, "/libpod/build", "nsoptions=" + private + "&SBOM-Scanner-Command=id", true},
+		{"docker upstream ignores sbom", BuildOptions{}, "/build", "sbom-scanner-command=id&sbom-output=/x&sbom-x=1", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newBuildPolicy(tc.opts)
+			req := httptest.NewRequest("POST", tc.path+"?"+tc.query, strings.NewReader("build context"))
+			reason, err := p.inspect(testLogger(), req, tc.path)
+			// The stub body isn't a tar, so an admitted request still ends in the
+			// context inspector's refusal. That one isn't a SBOM verdict.
+			denied := reason != "" && !strings.Contains(reason, "unable to inspect")
+			if err != nil || denied != tc.denied {
+				t.Fatalf("reason %q, error %v, denied=%v", reason, err, tc.denied)
+			}
+		})
+	}
+}
