@@ -77,6 +77,20 @@ health:
 # missing named volume, a mount that asks for a non-local volume driver or any
 # driver options is refused rather than created. Existing volumes stay subject
 # to the ownership and request-body checks.
+#
+# Limit: with implicit_volumes: create, any caller that reaches this proxy's
+# socket can claim an unused volume name (say postgres-data) by naming it in a
+# bind or mount. The volume is then owned by this runner and refused to other
+# owners. Ownership isolates owners from each other, not names from claims.
+#
+# ownership.implicit_volume_names would narrow that to a list of name globs,
+# but this preset leaves it unset. The names that need creating here come from
+# workflow files: a job or service container's `volumes:` entry can name
+# anything, so there's no prefix to match that wouldn't also break real
+# workflows. If your workflows use a known naming scheme, add for example
+# implicit_volume_names: ["gha-*"] under ownership below. A missing name that
+# matches nothing is then refused like implicit_volumes: deny, and nothing is
+# created.
 ownership:
   owner: github-actions-runner
   implicit_volumes: create
