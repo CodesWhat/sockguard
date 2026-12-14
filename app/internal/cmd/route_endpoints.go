@@ -110,7 +110,7 @@ type routeWarning struct {
 
 const (
 	pprofExposes           = "exposes daemon profiling and runtime data"
-	buildkitControlExposes = "is a BuildKit Control gRPC method that rides the opaque BuildKit tunnel, which sockguard cannot inspect once opened"
+	buildkitControlExposes = "is a direct BuildKit Control gRPC route"
 )
 
 // derivedRouteWarnings returns the rows the refusal lists leave out on purpose:
