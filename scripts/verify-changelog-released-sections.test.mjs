@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -167,6 +167,89 @@ describe("verify-changelog-released-sections", () => {
         assert.deepEqual(checked, ["1.1.0-rc.1", "1.0.0"]);
       } finally {
         rmSync(clone, { force: true, recursive: true });
+      }
+    });
+  });
+
+  it("fails when a tag's CHANGELOG lacks the section", () => {
+    makeRepo((repo) => {
+      writeFileSync(join(repo, "CHANGELOG.md"), changelog([UNRELEASED, V1]));
+      git(repo, "commit", "-q", "-am", "drop rc section");
+      git(repo, "tag", "v1.2.0");
+      writeFileSync(join(repo, "CHANGELOG.md"), changelog([UNRELEASED, "## [1.2.0]\n\n- x", V1]));
+      const { problems } = checkReleasedSections({ repo, limit: 1 });
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /v1\.2\.0:CHANGELOG\.md has no \[1\.2\.0\] section/u);
+    });
+  });
+
+  it("fails when a tag has no CHANGELOG at all", () => {
+    makeRepo((repo) => {
+      writeFileSync(join(repo, "README.md"), "x\n");
+      git(repo, "add", "README.md");
+      git(repo, "rm", "-q", "CHANGELOG.md");
+      git(repo, "commit", "-q", "-m", "remove changelog");
+      git(repo, "tag", "v1.2.0");
+      writeFileSync(join(repo, "CHANGELOG.md"), changelog([UNRELEASED, "## [1.2.0]\n\n- x", V1]));
+      const { problems } = checkReleasedSections({ repo, limit: 1 });
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /CHANGELOG\.md does not exist at v1\.2\.0/u);
+    });
+  });
+
+  it("exits 1 when ls-remote or fetch fails", () => {
+    makeRepo((repo) => {
+      // No origin remote, so ls-remote fails.
+      const result = spawnSync("node", [scriptPath, "--repo", repo, "--fetch"], {
+        encoding: "utf8",
+        env: cleanEnv(),
+      });
+      assert.equal(result.status, 1);
+      assert.notEqual(result.stderr, "");
+    });
+  });
+
+  it("fails with --fetch when versioned sections exist but none could be checked", () => {
+    makeRepo((origin) => {
+      const clone = mkdtempSync(join(tmpdir(), "sockguard-changelog-guard-empty-"));
+      try {
+        execFileSync("git", ["clone", "-q", "--no-tags", `file://${origin}`, clone], {
+          env: cleanEnv(),
+          stdio: "ignore",
+        });
+        // Origin loses its tags, so nothing is fetchable.
+        git(origin, "tag", "-d", "v1.0.0");
+        git(origin, "tag", "-d", "v1.1.0-rc.1");
+        const { problems, checked } = checkReleasedSections({ repo: clone, fetch: true });
+        assert.deepEqual(checked, []);
+        assert.equal(problems.length, 1);
+        assert.match(problems[0], /none has a tag to check/u);
+        const result = spawnSync("node", [scriptPath, "--repo", clone, "--fetch"], {
+          encoding: "utf8",
+          env: cleanEnv(),
+        });
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /none has a tag to check/u);
+      } finally {
+        rmSync(clone, { force: true, recursive: true });
+      }
+    });
+  });
+
+  it("runs the CLI main guard from a path containing a space", () => {
+    makeRepo((repo) => {
+      const spaced = realpathSync(mkdtempSync(join(tmpdir(), "sockguard changelog spaced-")));
+      try {
+        const copy = join(spaced, "verify-changelog-released-sections.mjs");
+        writeFileSync(copy, readFileSync(scriptPath, "utf8"));
+        writeFileSync(join(repo, "CHANGELOG.md"), changelog([UNRELEASED, V2_RC + "\n- late", V1]));
+        const result = spawnSync("node", [copy, "--repo", repo], {
+          encoding: "utf8",
+          env: cleanEnv(),
+        });
+        assert.equal(result.status, 1);
+      } finally {
+        rmSync(spaced, { force: true, recursive: true });
       }
     });
   });

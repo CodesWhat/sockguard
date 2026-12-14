@@ -197,8 +197,19 @@ fi
 SIGNATURE_LAG_BACKOFF=(5 15 30 60 120 180 240)
 # Any other failure keeps the short retry, which cushions a one-off network error.
 OTHER_FAILURE_ATTEMPTS=3
-# SOCKGUARD_VERIFY_SLEEP names the sleep command so tests don't really wait.
-VERIFY_SLEEP="${SOCKGUARD_VERIFY_SLEEP:-sleep}"
+# Exit code once "no signatures found" outlasts the backoff or the deadline.
+# The workflow's outer retry loops stop on it instead of multiplying the wait.
+EXIT_SIGNATURE_MISSING=75
+# Caps the total no-signatures backoff of one script run, measured from script
+# start. A wait that would pass it ends the run with EXIT_SIGNATURE_MISSING.
+VERIFY_DEADLINE_SECONDS="${SOCKGUARD_VERIFY_DEADLINE_SECONDS:-1200}"
+case "${VERIFY_DEADLINE_SECONDS}" in
+  '' | *[!0-9]*)
+    echo "verify-published-release.sh: SOCKGUARD_VERIFY_DEADLINE_SECONDS must be a non-negative integer" >&2
+    exit 2
+    ;;
+esac
+VERIFY_STARTED_AT="${SECONDS}"
 
 verify_image() {
   local image="$1"
@@ -211,7 +222,7 @@ verify_image() {
     fi
   fi
   echo "==> cosign verify ${image}"
-  local attempt=0 err_file err wait
+  local attempt=0 err_file err wait exhausted=0
   err_file="$(mktemp)"
   while :; do
     attempt=$((attempt + 1))
@@ -228,9 +239,14 @@ verify_image() {
     err="$(cat "${err_file}")"
     if grep -qi 'no signatures found' <<<"${err}"; then
       if [ "${attempt}" -gt "${#SIGNATURE_LAG_BACKOFF[@]}" ]; then
+        exhausted=1
         break
       fi
       wait="${SIGNATURE_LAG_BACKOFF[$((attempt - 1))]}"
+      if [ $((SECONDS - VERIFY_STARTED_AT + wait)) -gt "${VERIFY_DEADLINE_SECONDS}" ]; then
+        exhausted=1
+        break
+      fi
       echo "==> no signatures found for ${image} yet (attempt ${attempt}); waiting ${wait}s for the registry" >&2
     else
       if [ "${attempt}" -ge "${OTHER_FAILURE_ATTEMPTS}" ]; then
@@ -238,11 +254,14 @@ verify_image() {
       fi
       wait=5
     fi
-    ${VERIFY_SLEEP} "${wait}"
+    sleep "${wait}"
   done
   printf '%s\n' "${err}" >&2
   rm -f "${err_file}"
   echo "==> FAIL: cosign verify ${image} after ${attempt} attempts" >&2
+  if [ "${exhausted}" -eq 1 ]; then
+    return "${EXIT_SIGNATURE_MISSING}"
+  fi
   return 1
 }
 

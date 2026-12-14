@@ -24,6 +24,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 export const DEFAULT_LIMIT = 3;
 
@@ -135,6 +136,11 @@ export function checkReleasedSections({
   const tagged = sections.filter((s) => localTagExists(repo, `v${s.version}`));
   const checked = limit > 0 ? tagged.slice(0, limit) : tagged;
   const problems = [];
+  if (fetch && sections.length > 0 && checked.length === 0) {
+    problems.push(
+      `${file} has ${sections.length} versioned section(s) but none has a tag to check after fetching from origin. The tag fetch likely failed or origin has no matching tags.`,
+    );
+  }
   for (const section of checked) {
     const tag = `v${section.version}`;
     let tagChangelog;
@@ -211,7 +217,7 @@ function main() {
   );
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try {
     main();
   } catch (error) {

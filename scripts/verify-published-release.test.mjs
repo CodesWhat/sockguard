@@ -246,13 +246,35 @@ fi
     withRegistryFixture({ count: 999, error: "Error: no signatures found" }, ({ env, sleeps }) => {
       const result = runVerify(["--tag", "v2.0.0"], env);
 
-      assert.notEqual(result.status, 0);
+      assert.equal(result.status, 75);
       assert.deepEqual(sleeps().trim().split("\n"), ["5", "15", "30", "60", "120", "180", "240"]);
       assert.match(
         result.stderr,
         /FAIL: cosign verify quay\.io\/codeswhat\/sockguard:2\.0\.0 after 8 attempts/u,
       );
     });
+  });
+
+  it("stops waiting at the deadline and exits 75", () => {
+    withRegistryFixture({ count: 999, error: "Error: no signatures found" }, ({ env, sleeps }) => {
+      const result = runVerify(["--tag", "v2.0.0"], {
+        ...env,
+        SOCKGUARD_VERIFY_DEADLINE_SECONDS: "0",
+      });
+
+      assert.equal(result.status, 75);
+      assert.equal(sleeps(), "");
+      assert.match(
+        result.stderr,
+        /FAIL: cosign verify quay\.io\/codeswhat\/sockguard:2\.0\.0 after 1 attempts/u,
+      );
+    });
+  });
+
+  it("rejects a non-numeric deadline", () => {
+    const result = runVerify(["--tag", "v2.0.0"], { SOCKGUARD_VERIFY_DEADLINE_SECONDS: "soon" });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /SOCKGUARD_VERIFY_DEADLINE_SECONDS/u);
   });
 
   it("still fails other errors after 3 attempts", () => {

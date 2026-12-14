@@ -1486,7 +1486,11 @@ jobs:
     # publish-chart makes this a skip too.
     name: "Release: Verify Published Helm Chart"
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Timeout arithmetic: one script run caps its signature backoff at 1200s
+    # (SOCKGUARD_VERIFY_DEADLINE_SECONDS), so 20 min + about 5 min of checkout,
+    # cosign install and short non-signature retries = 25. A missing signature
+    # exits 75 and is not retried, so reruns never multiply the backoff.
+    timeout-minutes: 25
     needs: [publish-chart]
     if: ${{ !cancelled() && needs.publish-chart.result == 'success' }}
     permissions:
@@ -1557,11 +1561,15 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in 1 2 3 4 5; do
-            if scripts/verify-published-release.sh --chart-only --tag "${RELEASE_TAG}"; then
+            rc=0
+            scripts/verify-published-release.sh --chart-only --tag "${RELEASE_TAG}" || rc=$?
+            if [ "${rc}" -eq 0 ]; then
               exit 0
             fi
-            if [ "${attempt}" -eq 5 ]; then
-              exit 1
+            # 75: the signature never appeared within the deadline. Retrying
+            # would only wait out the same backoff again.
+            if [ "${rc}" -eq 75 ] || [ "${attempt}" -eq 5 ]; then
+              exit "${rc}"
             fi
             sleep 5
           done
@@ -1577,6 +1585,11 @@ jobs:
     # so a documentation drift between docs and pipeline fails the tag.
     name: "Release: Verify Published Artifacts (QA-6)"
     runs-on: ubuntu-24.04
+    # Timeout arithmetic: one script run caps its signature backoff at 1200s
+    # (SOCKGUARD_VERIFY_DEADLINE_SECONDS), then the tarball, blob and
+    # attestation steps take a few minutes, and checkout plus cosign install
+    # add a couple more. 20 + about 15 = 35. A missing signature exits 75 and
+    # is not retried, so the outer loop never multiplies the backoff.
     timeout-minutes: 35
     needs: [release]
     permissions:
@@ -1668,13 +1681,16 @@ jobs:
         run: |
           set -euo pipefail
           retry_network() {
-            local attempt
+            local attempt rc
             for attempt in 1 2 3 4 5; do
-              if "$@"; then
+              rc=0
+              "$@" || rc=$?
+              if [ "${rc}" -eq 0 ]; then
                 return 0
               fi
-              if [ "${attempt}" -eq 5 ]; then
-                return 1
+              # 75: the signature never appeared within the deadline.
+              if [ "${rc}" -eq 75 ] || [ "${attempt}" -eq 5 ]; then
+                return "${rc}"
               fi
               sleep 5
             done
