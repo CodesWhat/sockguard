@@ -184,3 +184,56 @@ func TestPodmanContainerGrammarStaysSingleSegment(t *testing.T) {
 		t.Fatalf("libpodContainerIdentifier(slash name) = (%q, %v), want first segment A", got, ok)
 	}
 }
+
+// TestLibpodHealthcheckReadsTheWholeGreedyName pins that the one libpod
+// container route Podman registers as {name:.*} (healthcheck) is authorized
+// against the whole name, so "a/b" is never checked as "a".
+func TestLibpodHealthcheckReadsTheWholeGreedyName(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]string{
+		"/libpod/containers/web/healthcheck":           "web",
+		"/libpod/containers/a/b/healthcheck":           "a/b",
+		"/libpod/containers/a/b/c/healthcheck":         "a/b/c",
+		"/libpod/containers/a/healthcheck/healthcheck": "a/healthcheck",
+	} {
+		got, ok := libpodIdentifierOf(route.KindContainer, http.MethodGet, path)
+		if !ok || got != want {
+			t.Fatalf("libpodIdentifierOf(GET %s) = (%q, %v), want %q", path, got, ok, want)
+		}
+	}
+}
+
+// TestLibpodNestedContainerIdentifierIsNotForwarded drives the middleware with
+// a client that owns "a": the nested forms must not ride on that ownership,
+// while a plain owned name still passes.
+func TestLibpodNestedContainerIdentifierIsNotForwarded(t *testing.T) {
+	t.Parallel()
+	opts := Options{Owner: "job-123"}
+	resources := map[string]map[string]inspectResult{
+		string(dockerresource.KindContainer): {"a": ownerLabel("job-123")},
+	}
+	tests := []struct {
+		name          string
+		path          string
+		wantForwarded bool
+	}{
+		{name: "owned single segment", path: "/libpod/containers/a/healthcheck", wantForwarded: true},
+		{name: "versioned owned single segment", path: "/v5.0.0/libpod/containers/a/healthcheck", wantForwarded: true},
+		{name: "nested", path: "/libpod/containers/a/b/healthcheck"},
+		{name: "encoded", path: "/libpod/containers/a%2Fb/healthcheck"},
+		{name: "versioned nested", path: "/v5.0.0/libpod/containers/a/b/healthcheck"},
+		{name: "versioned encoded", path: "/v5.0.0/libpod/containers/a%2Fb/healthcheck"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			code, forwarded, _ := embeddedTestRun(t, opts, resources, http.MethodGet, tt.path, "")
+			if forwarded != tt.wantForwarded {
+				t.Fatalf("GET %s forwarded = %v (status %d), want %v", tt.path, forwarded, code, tt.wantForwarded)
+			}
+			if !tt.wantForwarded && code < 400 {
+				t.Fatalf("GET %s status = %d, want a refusal", tt.path, code)
+			}
+		})
+	}
+}

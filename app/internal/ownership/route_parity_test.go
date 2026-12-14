@@ -189,13 +189,10 @@ func boolText(b bool) string {
 // knownDrift is every current disagreement between ownership and the route
 // table, each with why it exists.
 //
-// Three groups. Greedy names that ownership cuts at the first slash (the
-// healthcheck row), the SCP trailing slash, and routes ownership refuses or
-// leaves to another layer on purpose.
+// Two groups. The SCP trailing slash, and routes ownership refuses or leaves
+// to another layer on purpose.
 var knownDrift = routetest.Merge(
 	routetest.Drift{
-		"GET /libpod/containers/{name:.*}/healthcheck | identifier": "Podman registers healthcheck as {name:.*} while every other libpod container route takes one segment; ownership cuts the name at the first slash (route.OverrideSingleSegment), so a slash-bearing name is checked as its first segment",
-
 		"POST /libpod/images/scp/{name:.*} | identifier": "the route view keeps a trailing slash in the SCP name (gorilla's {name:.*} swallows it), so ownership checks sockguard-test/ where the table reads the normalized path and says sockguard-test",
 	},
 	routetest.Drift{
