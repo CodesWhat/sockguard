@@ -576,8 +576,8 @@ func TestLinuxServerExecSectionDoesNotOpenContainerExec(t *testing.T) {
 // slash-bearing or %2F-encoded container name. Podman registers healthcheck as
 // {name:.*} and dockerd registers every container route that way, so a
 // single-segment * would let "a/b" through.
-func TestLinuxServerExecGuardCoversGreedyNames(t *testing.T) {
-	rules := applyCompatEnv(t, map[string]string{"EXEC": "0", "LIBPOD_CONTAINERS": "1", "CONTAINERS": "1"})
+func compileCompatTestRules(t *testing.T, rules []RuleConfig) []*filter.CompiledRule {
+	t.Helper()
 	compiled := make([]*filter.CompiledRule, 0, len(rules))
 	for i, rule := range rules {
 		cr, err := filter.CompileRule(filter.Rule{
@@ -592,6 +592,11 @@ func TestLinuxServerExecGuardCoversGreedyNames(t *testing.T) {
 		}
 		compiled = append(compiled, cr)
 	}
+	return compiled
+}
+
+func TestLinuxServerExecGuardCoversGreedyNames(t *testing.T) {
+	compiled := compileCompatTestRules(t, applyCompatEnv(t, map[string]string{"EXEC": "0", "LIBPOD_CONTAINERS": "1", "CONTAINERS": "1"}))
 	for _, path := range []string{
 		"/libpod/containers/a/healthcheck",
 		"/libpod/containers/a/b/healthcheck",
@@ -608,16 +613,60 @@ func TestLinuxServerExecGuardCoversGreedyNames(t *testing.T) {
 			}
 		})
 	}
+
+	// POST allowed, containers allowed, ALLOW_EXEC on (ALLOW_LOGS=1 selects the
+	// LinuxServer flavor without adding a guard): only the EXEC guard
+	// stands between these paths and an allow, so default-deny cannot mask a
+	// missing guard match.
+	postCompiled := compileCompatTestRules(t, applyCompatEnv(t, map[string]string{"EXEC": "0", "CONTAINERS": "1", "POST": "1", "ALLOW_EXEC": "1", "ALLOW_LOGS": "1"}))
 	for _, path := range []string{
+		"/containers/a/exec",
 		"/containers/a/b/exec",
 		"/containers/a%2Fb/exec",
 		"/v1.45/containers/a/b/exec",
 	} {
 		t.Run("POST "+path, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, path, nil)
-			if action, _, reason := filter.Evaluate(compiled, req); action != filter.ActionDeny {
-				t.Fatalf("POST %s = %v (%q), want deny", path, action, reason)
+			if action, _, reason := filter.Evaluate(postCompiled, req); action != filter.ActionDeny || !strings.Contains(reason, "EXEC is not enabled") {
+				t.Fatalf("POST %s = %v (%q), want EXEC deny", path, action, reason)
 			}
 		})
+	}
+}
+
+// TestLinuxServerGuardsCoverGreedyContainerNames pins that every Docker-compat
+// container guard denies a slash-bearing or %2F-encoded name by its own reason,
+// with the container reads (or POST) otherwise allowed. ALLOW_LOGS=1 selects the
+// LinuxServer flavor without adding a guard.
+func TestLinuxServerGuardsCoverGreedyContainerNames(t *testing.T) {
+	cases := []struct {
+		method string
+		sub    string
+		envKey string
+	}{
+		{http.MethodGet, "logs", "ALLOW_LOGS"},
+		{http.MethodGet, "top", "ALLOW_TOP"},
+		{http.MethodGet, "changes", "ALLOW_CHANGES"},
+		{http.MethodGet, "export", "ALLOW_EXPORT"},
+		{http.MethodGet, "archive", "ALLOW_ARCHIVE"},
+		{http.MethodHead, "archive", "ALLOW_ARCHIVE"},
+		{http.MethodPut, "archive", "ALLOW_ARCHIVE"},
+		{http.MethodPost, "pause", "ALLOW_PAUSE"},
+	}
+	for _, tc := range cases {
+		env := map[string]string{"CONTAINERS": "1", "POST": "1", "ALLOW_LOGS": "1", "ALLOW_PAUSE": "1", tc.envKey: "0"}
+		compiled := compileCompatTestRules(t, applyCompatEnv(t, env))
+		for _, name := range []string{"a", "a/b", "a%2Fb", "a%2fb"} {
+			for _, prefix := range []string{"", "/v1.45"} {
+				path := prefix + "/containers/" + name + "/" + tc.sub
+				t.Run(tc.method+" "+path+" "+tc.envKey+"=0", func(t *testing.T) {
+					req := httptest.NewRequest(tc.method, path, nil)
+					action, _, reason := filter.Evaluate(compiled, req)
+					if action != filter.ActionDeny || !strings.Contains(reason, tc.envKey+" is not enabled") {
+						t.Fatalf("%s %s = %v (%q), want %s deny", tc.method, path, action, reason, tc.envKey)
+					}
+				})
+			}
+		}
 	}
 }
