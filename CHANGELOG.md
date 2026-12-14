@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Container create, Podman container create and Podman pod create now read their fields through one shared create intent and one evaluator, instead of separate per-shape code paths. Policy decisions and deny reasons are unchanged. The network exposure checks (`allowed_networks`, published ports, host networking, `require_internal_networks`) read the same intent, so they decide on the body that is actually forwarded.
+- The proxy now reads stream and hijack classes, and the approvals and ping routes, from one route table, and the route table and the path matchers share one parser for the API version segment. Request handling is unchanged.
 - The network exposure guard now refuses a create body the typed decoder can't read, where it used to read the body a second way. The inspector already refused those bodies upstream, so the only visible change is the deny reason on a body that was never going to be forwarded. An endpoint `NetworkID` that isn't a string, and an endpoint config that isn't an object, are still refused by name.
 
 ### Fixed
