@@ -21,6 +21,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/imagefetch"
 	"github.com/codeswhat/sockguard/v3/app/internal/imagetrust"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/sigstore/sigstore-go/pkg/verify"
 )
@@ -1497,7 +1498,7 @@ var (
 )
 
 func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
-	if r == nil || r.Method != http.MethodPost || normalizedPath != "/containers/create" {
+	if r == nil || r.Method != http.MethodPost || hookOf(http.MethodPost, normalizedPath) != route.HookContainerCreate {
 		return "", nil
 	}
 	policy := fromCompatPolicy(&p)
