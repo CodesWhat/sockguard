@@ -176,24 +176,74 @@ for tool in "${REQUIRED_TOOLS[@]}"; do
   fi
 done
 
-# Cosign verify retries cushion the registry pull + Rekor lookup against
-# transient network errors; QA-6 should not flake the release on a one-off.
+# Images that already verified are recorded here so the workflow's outer
+# retry of this whole script skips them instead of re-verifying (and
+# re-waiting on) work that passed. Only active on a CI runner (RUNNER_TEMP) or
+# when SOCKGUARD_VERIFY_STATE_DIR is set, so a local rerun never trusts a
+# stale marker.
+VERIFY_STATE_DIR=""
+if [ -n "${SOCKGUARD_VERIFY_STATE_DIR:-}" ]; then
+  VERIFY_STATE_DIR="${SOCKGUARD_VERIFY_STATE_DIR}"
+elif [ -n "${RUNNER_TEMP:-}" ]; then
+  VERIFY_STATE_DIR="${RUNNER_TEMP}/sockguard-verify-${RELEASE_TAG}"
+fi
+if [ -n "${VERIFY_STATE_DIR}" ]; then
+  mkdir -p "${VERIFY_STATE_DIR}"
+fi
+
+# Waits (seconds) between attempts while a registry has not surfaced the
+# signature yet: about 11 minutes in all. quay.io is eventually consistent on
+# the signature tag; v3.5.5 saw "no signatures found" for over 13 minutes.
+SIGNATURE_LAG_BACKOFF=(5 15 30 60 120 180 240)
+# Any other failure keeps the short retry, which cushions a one-off network error.
+OTHER_FAILURE_ATTEMPTS=3
+# SOCKGUARD_VERIFY_SLEEP names the sleep command so tests don't really wait.
+VERIFY_SLEEP="${SOCKGUARD_VERIFY_SLEEP:-sleep}"
+
 verify_image() {
   local image="$1"
+  local marker=""
+  if [ -n "${VERIFY_STATE_DIR}" ]; then
+    marker="${VERIFY_STATE_DIR}/$(printf '%s' "${image}" | tr -c 'A-Za-z0-9._-' '_')"
+    if [ -e "${marker}" ]; then
+      echo "==> cosign verify ${image} (already verified in this run, skipping)"
+      return 0
+    fi
+  fi
   echo "==> cosign verify ${image}"
-  for attempt in 1 2 3; do
+  local attempt=0 err_file err wait
+  err_file="$(mktemp)"
+  while :; do
+    attempt=$((attempt + 1))
     if cosign verify \
       --certificate-identity-regexp "${IDENTITY_REGEX}" \
       --certificate-oidc-issuer "${ISSUER}" \
-      "${image}" >/dev/null; then
+      "${image}" >/dev/null 2>"${err_file}"; then
+      rm -f "${err_file}"
+      if [ -n "${marker}" ]; then
+        : >"${marker}"
+      fi
       return 0
     fi
-    if [ "${attempt}" -eq 3 ]; then
-      echo "==> FAIL: cosign verify ${image} after 3 attempts" >&2
-      return 1
+    err="$(cat "${err_file}")"
+    if grep -qi 'no signatures found' <<<"${err}"; then
+      if [ "${attempt}" -gt "${#SIGNATURE_LAG_BACKOFF[@]}" ]; then
+        break
+      fi
+      wait="${SIGNATURE_LAG_BACKOFF[$((attempt - 1))]}"
+      echo "==> no signatures found for ${image} yet (attempt ${attempt}); waiting ${wait}s for the registry" >&2
+    else
+      if [ "${attempt}" -ge "${OTHER_FAILURE_ATTEMPTS}" ]; then
+        break
+      fi
+      wait=5
     fi
-    sleep 5
+    ${VERIFY_SLEEP} "${wait}"
   done
+  printf '%s\n' "${err}" >&2
+  rm -f "${err_file}"
+  echo "==> FAIL: cosign verify ${image} after ${attempt} attempts" >&2
+  return 1
 }
 
 if [ "${CHART_ONLY}" -eq 0 ]; then
