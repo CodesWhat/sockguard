@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"net/http"
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/route"
@@ -154,17 +153,11 @@ func derivedBodySensitiveWriteEndpoints() []bodySensitiveWriteEndpoint {
 			exclusions:      pathExclusions[rowKey(e)],
 		})
 	}
-	// Moby's experimental checkpoint routes. The catalog and the table are
-	// built from the stable API, so neither has them, but a daemon started
-	// with --experimental serves them and they write checkpoint state.
-	return append(out,
-		bodySensitiveWriteEndpoint{method: http.MethodPost, path: "/containers/sockguard-test/checkpoints", identifierShape: catalogIdentifierPath},
-		bodySensitiveWriteEndpoint{method: http.MethodDelete, path: "/containers/sockguard-test/checkpoints/sockguard-test"},
-	)
+	return out
 }
 
 // derivedSensitiveExfilEndpoints returns the exfil list: the table rows whose
-// Effect is exfil, then the routes the table cannot hold.
+// Effect is exfil, less exfilNotProbed.
 func derivedSensitiveExfilEndpoints() []sensitiveExfilEndpoint {
 	var out []sensitiveExfilEndpoint
 	for _, e := range route.Entries() {
@@ -181,10 +174,7 @@ func derivedSensitiveExfilEndpoints() []sensitiveExfilEndpoint {
 			exclusions:      pathExclusions[rowKey(e)],
 		})
 	}
-	// GET /containers/{name}/checkpoints?dir=<host path> lists the entries of a
-	// caller-selected directory on the daemon host (experimental only), so it is
-	// a host-directory enumeration primitive. Not in the stable catalog.
-	return append(out, sensitiveExfilEndpoint{method: http.MethodGet, path: "/containers/sockguard-test/checkpoints", identifierShape: catalogIdentifierPath})
+	return out
 }
 
 // derivedBuildkitTunnelEndpoints returns the tunnel list: the table rows that

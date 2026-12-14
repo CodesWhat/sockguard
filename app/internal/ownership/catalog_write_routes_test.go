@@ -57,6 +57,7 @@ var ownerUnscopedWriteRoutes = map[string]string{
 	"POST /plugins/{name:.*}/push":    "plugins are daemon-global and carry no owner label; plugin rules and the read-exfiltration acknowledgment gate the endpoint",
 	"POST /plugins/{name:.*}/set":     "plugins are daemon-global and carry no owner label; request_body.plugin gates the endpoint",
 	"POST /plugins/{name:.*}/upgrade": "plugins are daemon-global and carry no owner label; request_body.plugin gates the endpoint",
+	"OPTIONS /{anyroute:.*}":          "CORS preflight; moby answers with headers only and the path names no resource",
 	"DELETE /plugins/{name:.*}":       "plugins are daemon-global and carry no owner label; plugin rules gate the endpoint",
 }
 

@@ -79,6 +79,8 @@ func TestKnownRouteWarningsMatchRouteLanguages(t *testing.T) {
 		{"*", "/**", true},
 		{"GET", "/containers/**/json", true},
 		{"PATCH", "/containers/create", false},
+		{"*", "/typo-prefix/**", false},
+		{"OPTIONS", "/typo-prefix/x", false},
 		{"GET", "/typo/containers/json", false},
 		{"GET", "/containers/json/typo", false},
 		{"GET", "/typo/_ping", false},
