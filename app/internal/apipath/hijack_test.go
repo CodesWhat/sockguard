@@ -115,8 +115,12 @@ func TestIsExecStartPathRequiresTail(t *testing.T) {
 	}{
 		{name: "valid", path: "/exec/abc/start", want: true},
 		{name: "empty id", path: "/exec//start", want: true},
+		{name: "nested id is greedy", path: "/exec/a/b/start", want: true},
+		{name: "nested id three deep", path: "/exec/a/b/c/start", want: true},
 		{name: "wrong tail", path: "/exec/abc/resize", want: false},
+		{name: "start is not the tail", path: "/exec/abc/start/extra", want: false},
 		{name: "no tail at all", path: "/exec/abc", want: false},
+		{name: "bare start", path: "/exec/start", want: false},
 		{name: "collection route", path: "/exec", want: false},
 	}
 	for _, tt := range tests {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproxy"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // BuildkitOptions carries the ONE signal Phase 1 of issue #185 (BuildKit
@@ -36,7 +37,10 @@ type BuildkitOptions struct {
 // carries no upgrade at all (see buildkit.go's inspect doc comment below)
 // and is never handed to the mediator, so it must not be reported here.
 func IsBuildkitTunnelPath(normalizedPath string) bool {
-	return normalizedPath == "/session" || normalizedPath == "/grpc"
+	_, e, ok := postRoute(normalizedPath)
+	// Only the two tunnel rows hold the connection open for the whole build.
+	// The Control/* rows share the Hook but are ordinary bounded requests.
+	return ok && e.Hook == route.HookBuildkitTunnel && e.Stream == route.StreamLongFinite
 }
 
 // buildkitPolicy is the request-time inspector for the BuildKit tunnel

@@ -20,9 +20,9 @@ func TestInspectHookFor(t *testing.T) {
 		{"POST", "/containers/create", route.HookContainerCreate},
 		{"POST", "/exec/abc/start", route.HookExec},
 		{"POST", "/exec/abc/resize", route.HookExec},
-		// Legacy: filter reads the exec name as one segment.
-		{"POST", "/exec/a/b/start", route.HookNone},
-		{"POST", "/exec/a/b/resize", route.HookNone},
+		// moby registers the exec ID greedy, so a nested ID is inspected.
+		{"POST", "/exec/a/b/start", route.HookExec},
+		{"POST", "/exec/a/b/resize", route.HookExec},
 		// Wider than the table, on purpose.
 		{"DELETE", "/libpod/containers/a/b", route.HookContainerRemove},
 		{"DELETE", "/libpod/pods/a/b", route.HookContainerRemove},

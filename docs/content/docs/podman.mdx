@@ -593,8 +593,14 @@ every Docker-compat exfiltration surface, plus the libpod-only entries below:
   `POST /libpod/manifests/*/push` — writes at the API layer, but they push
   local manifest content to a caller-selected registry, the same
   exfiltration shape as an image push
+- `POST /libpod/artifacts/*/push` — sends a local artifact's content to a
+  registry the caller picks, the same shape as the image and manifest
+  pushes. A rule that allows it needs the acknowledgment; validation refuses
+  the rule without it, and the startup warning names the route once it's
+  acknowledged. `request_body.image_push` doesn't inspect it, so its registry
+  allowlist doesn't narrow this one
 
-`request_body.image_push.allowed_registries` narrows all of these pushes to an
+`request_body.image_push.allowed_registries` narrows the image and manifest pushes to an
 allowlisted registry set without removing the acknowledgment. Podman's native
 routes take the destination from the `destination` query parameter (the image
 name when it is absent) or, for `.../registry/{destination}`, from a URL-escaped
@@ -621,6 +627,24 @@ upstream is held to the same rule for an unqualified name.
   container held in memory. Its handler reads only the query string and
   never a request body, so there is nothing for a request-body inspector to
   check and it is gated here instead.
+- `GET /libpod/containers/*/healthcheck` — a `GET`, but Podman runs the
+  container's own configured healthcheck command inside the container to
+  answer it, so a read-only rule reaches a command execution. It isn't in the
+  exfiltration catalog and nothing is refused. Startup logs a warning naming
+  the route when a rule or client profile allows it. The `readonly.yaml`
+  preset denies `GET /libpod/containers/**/healthcheck` ahead of its
+  `GET /**` allow. The LinuxServer compatibility rules deny
+  `GET /libpod/containers/**/healthcheck` unless `EXEC` is enabled. Podman
+  registers this route with a greedy `{name:.*}`, and the `**` covers a
+  slash-bearing or `%2F`-encoded name like `/libpod/containers/a/b/healthcheck`
+  too, so with `EXEC=0` it's denied even when `LIBPOD_CONTAINERS=1`. A
+  hand-written deny should use `**` the same way, as the preset does. Podman
+  has no container it can resolve a nested name to, because container names
+  match `[a-zA-Z0-9][a-zA-Z0-9_.-]*` and IDs are hex, so Podman answers it
+  with a `404` and no healthcheck runs. Owner isolation is a separate check
+  from that deny. It reads the whole greedy name after
+  `/libpod/containers/`, so on the nested path above it looks up `a/b`, which
+  no owner holds, and refuses it. It no longer checks only `a`.
 - `POST /libpod/containers/*/mount` — mounts the container's root filesystem
   on the daemon host and returns that path. It reads neither a query nor a
   body. The response does not carry file contents, so this is not an
@@ -706,7 +730,8 @@ same way they cover Docker-compat:
   not only its image and pod. On `POST /libpod/containers/create` that's each
   namespace target (`cgroupns` included), each `volumes_from` and
   `dependencyContainers` container, each named volume in `volumes`, each
-  image in `image_volumes`, and each network in `Networks` and `cni_networks`.
+  image in `image_volumes`, each `mounts` entry of type `image`, and each
+  network in `Networks` and `cni_networks`.
   `POST /libpod/pods/create` gets the same volume, network and `volumes_from`
   checks, plus `serviceContainerID`. A pod created with `no_infra: true` skips
   the volume, network and `volumes_from` checks, because Podman only uses

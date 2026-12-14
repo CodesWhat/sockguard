@@ -428,3 +428,39 @@ func TestLibpodPodPruneAppliesTheVolumesGate(t *testing.T) {
 		})
 	}
 }
+
+// TestContainerRemoveGatesRunOnALineFeedName pins that the remove gates don't
+// depend on the route table accepting the name. The table's greedy name
+// refuses a line feed, as moby's `.*` does, but Podman's compat route takes one
+// as a container name, so a miss must still run the gates. The control-character
+// guard in front of the matcher now refuses every such path, so the gates are a
+// second line behind it.
+func TestContainerRemoveGatesRunOnALineFeedName(t *testing.T) {
+	tests := []struct {
+		name     string
+		path     string
+		rawQuery string
+		wantCode int
+	}{
+		{name: "force denied", path: "/containers/%0Aabc", rawQuery: "force=true", wantCode: http.StatusForbidden},
+		{name: "force and volumes denied", path: "/containers/%0Aabc", rawQuery: "force=true&v=true", wantCode: http.StatusForbidden},
+		{name: "version prefixed force denied", path: "/v1.45/containers/%0Aabc", rawQuery: "force=true", wantCode: http.StatusForbidden},
+		{name: "trailing line feed force denied", path: "/containers/abc%0A", rawQuery: "force=true", wantCode: http.StatusForbidden},
+		{name: "plain remove is refused too", path: "/containers/%0Aabc", wantCode: http.StatusForbidden},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := containerRemoveTestHandler(t, PolicyConfig{})
+			req := httptest.NewRequest(http.MethodDelete, tt.path, nil)
+			req.URL.RawQuery = tt.rawQuery
+			rec := httptest.NewRecorder()
+
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != tt.wantCode {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tt.wantCode, rec.Body.String())
+			}
+		})
+	}
+}

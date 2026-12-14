@@ -7,6 +7,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/queryparam"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // ContainerRemoveOptions configures query inspection for container removal,
@@ -259,8 +260,22 @@ func (p containerRemovePolicy) inspectPodPrune(_ *slog.Logger, r *http.Request, 
 	return "", nil
 }
 
+// isContainerRemovePath matches DELETE /containers/{name:.*}, the Docker-compat
+// remove, from the route table. The name is greedy, so a name with a slash (the
+// legacy link-removal spelling) is the whole remainder.
+//
+// The table's greedy name refuses a line feed, as moby's `.*` does, but
+// Podman's compat route accepts one. A miss therefore falls back to the plain
+// prefix reading, so the remove gates still run (fail closed) on a name the
+// table has no row for.
 func isContainerRemovePath(normalizedPath string) bool {
-	return strings.HasPrefix(normalizedPath, "/containers/") && len(normalizedPath) > len("/containers/")
+	m, ok := route.Lookup(http.MethodDelete, normalizedPath)
+	if !ok {
+		const prefix = "/containers/"
+		return strings.HasPrefix(normalizedPath, prefix) && len(normalizedPath) > len(prefix)
+	}
+	c := m.Class()
+	return c.Hook == route.HookContainerRemove && c.Flavor != route.FlavorLibpod
 }
 
 // DockerBoolQueryValue mirrors Moby's httputils.BoolValue. Docker treats only

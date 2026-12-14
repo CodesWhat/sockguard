@@ -219,7 +219,7 @@ func newServiceMutationPolicy(engine *mutationEngine) mutationPolicy {
 	return mutationPolicy{
 		engine: engine,
 		surface: func(normalizedPath string) string {
-			if normalizedPath == "/services/create" {
+			if isServiceCreatePath(normalizedPath) {
 				return mutationSurfaceServiceCreate
 			}
 			return mutationSurfaceServiceUpdate

@@ -41,15 +41,12 @@ func IsContainerAttachPath(normPath string) bool {
 	return ok
 }
 
-// IsExecStartPath matches POST /exec/{id}/start, the Docker counterpart of
-// IsLibpodExecStartPath.
+// IsExecStartPath matches POST /exec/{name:.*}/start, the Docker counterpart of
+// IsLibpodExecStartPath. moby registers the exec ID greedy, so it is everything
+// between /exec/ and the final /start, and /exec/a/b/start names the exec "a/b".
 func IsExecStartPath(normPath string) bool {
-	if !strings.HasPrefix(normPath, "/exec/") {
-		return false
-	}
-	rest := strings.TrimPrefix(normPath, "/exec/")
-	_, tail, ok := strings.Cut(rest, "/")
-	return ok && tail == "start"
+	rest, ok := strings.CutPrefix(normPath, "/exec/")
+	return ok && strings.HasSuffix(rest, "/start")
 }
 
 // IsLibpodContainerAttachPath matches POST /libpod/containers/{id}/attach,

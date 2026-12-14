@@ -10,13 +10,12 @@ import (
 
 // docker_route.go resolves which Docker-compat resource a request names from
 // the route table. Podman's native /libpod families and the image SCP route
-// are resolved elsewhere (libpod_paths.go).
+// are resolved in libpod_route.go.
 //
 // The table is read as it stands, with the per-consumer overrides that keep
 // ownership's old answers where the table records the upstream router instead:
-// route.OverrideSingleSegment for the volume and exec names,
-// route.OverrideImageSuffixTrim for the image removal, and
-// route.OverrideCheckpointDelete for the container checkpoint delete. A request
+// route.OverrideCheckpointDelete for the container checkpoint delete. An image
+// name is the row's own Name capture for its method. A request
 // the table has no row for still names a resource, checked fail closed, see
 // unroutedResource.
 
@@ -53,14 +52,6 @@ func dockerResourceAt(m route.Match, found bool, method, normPath string) (route
 		return route.KindNone, "", false
 	}
 	name := m.Name(normPath)
-	switch route.Legacy(route.ConsumerOwnership, m.ID) {
-	case route.OverrideSingleSegment:
-		name, _, _ = strings.Cut(name, "/")
-	case route.OverrideImageSuffixTrim:
-		name = trimImageSuffix(name)
-	case route.OverrideCheckpointDelete:
-		name = checkpointDeleteName(name)
-	}
 	if name == "" {
 		return route.KindNone, "", false
 	}
@@ -78,7 +69,9 @@ func dockerIdentifierOf(kind route.Kind, method, normPath string) (string, bool)
 }
 
 // imageActionSuffixes are the registered image actions whose name precedes
-// them, for the OverrideImageSuffixTrim reading.
+// them, for the unrouted-path reading only. A request the table routes takes the
+// row's name as it stands, so DELETE /images/foo/json names the image foo/json
+// and POST /images/foo/json/push pushes foo/json.
 //
 // "/get" exports a single image as a tarball (GET /images/{name}/get), a
 // data-exfiltration path that must be owner-checked against {name}. Without it
@@ -95,19 +88,6 @@ func trimImageSuffix(rest string) string {
 	for _, suffix := range imageActionSuffixes {
 		if name, ok := strings.CutSuffix(rest, suffix); ok {
 			return name
-		}
-	}
-	return rest
-}
-
-// checkpointDeleteName is the container name in a path remainder that may be
-// "{name}/checkpoints/{checkpoint}". dockerd registers that delete with a
-// single-segment name, so a slash-bearing name before /checkpoints/ never
-// matches it and the whole remainder is the name.
-func checkpointDeleteName(rest string) string {
-	if i := strings.LastIndex(rest, "/checkpoints/"); i > 0 && !strings.Contains(rest[:i], "/") {
-		if cp := rest[i+len("/checkpoints/"):]; cp != "" && !strings.Contains(cp, "/") {
-			return rest[:i]
 		}
 	}
 	return rest
@@ -196,20 +176,31 @@ func isSwarmUpdatePath(normPath string) bool {
 	return ok && m.Entry().Tail() == "update"
 }
 
-// postRoute is the Docker-compat row a POST resolves to, read once per request
-// by the predicates that pick the body mutation. The zero value is a request
-// that is not a POST or that no non-libpod row owns.
+// postRoute is the row a POST resolves to, read once per request by the
+// predicates that pick the body mutation. The zero value is a request that is
+// not a POST or that no row owns.
 type postRoute struct {
-	kind route.Kind
-	tail string
-	name route.NameRule
+	flavor route.Flavor
+	kind   route.Kind
+	tail   string
+	name   route.NameRule
+	hook   route.Hook
+	effect route.Effect
 }
 
 // postRouteFor resolves the row for r, which must be a POST, from the route the
 // filter middleware stamped on the request metadata for normPath, or the table
 // otherwise.
+//
+// Any other method resolves only the rows route.OverrideAnyMethod names: the
+// libpod network connect and disconnect and the libpod commit have always been
+// recognized from the path alone, whatever the method.
 func postRouteFor(r *http.Request, normPath string) postRoute {
 	if r.Method != http.MethodPost {
+		m, found := route.Lookup(http.MethodPost, normPath)
+		if found && route.Legacy(route.ConsumerOwnership, m.ID) == route.OverrideAnyMethod {
+			return postRouteOf(m, true)
+		}
 		return postRoute{}
 	}
 	if meta := logging.Meta(r.Context()); meta != nil && meta.RouteFound && meta.NormPath == normPath {
@@ -219,11 +210,11 @@ func postRouteFor(r *http.Request, normPath string) postRoute {
 }
 
 func postRouteOf(m route.Match, found bool) postRoute {
-	if !found || m.Class().Flavor == route.FlavorLibpod {
+	if !found {
 		return postRoute{}
 	}
 	e := m.Entry()
-	return postRoute{kind: e.Kind, tail: e.Tail(), name: e.Name}
+	return postRoute{flavor: e.Flavor, kind: e.Kind, tail: e.Tail(), name: e.Name, hook: e.Hook, effect: e.Effect}
 }
 
 func postRouteOfPath(normPath string) postRoute {
@@ -231,26 +222,61 @@ func postRouteOfPath(normPath string) postRoute {
 }
 
 // networkMembershipChange matches POST connect and disconnect on both
-// spellings. The libpod half stays a path test until the libpod families move.
-func (p postRoute) networkMembershipChange(normPath string) bool {
-	if p.kind == route.KindNetwork && (p.tail == "connect" || p.tail == "disconnect") {
-		return true
-	}
-	if rest, ok := strings.CutPrefix(normPath, libpodPrefix+"networks/"); ok {
-		identifier, action, ok := strings.Cut(rest, "/")
-		return ok && identifier != "" && (action == "connect" || action == "disconnect")
-	}
-	return false
+// spellings.
+func (p postRoute) networkMembershipChange() bool {
+	return p.kind == route.KindNetwork && (p.tail == "connect" || p.tail == "disconnect")
 }
 
 // commit matches both spellings of the container-commit endpoint, see
-// isCommitPath. The libpod half stays a path test until the libpod families
-// move.
-func (p postRoute) commit(normPath string) bool {
-	if p.kind == route.KindContainer && p.name == route.NameQuery && p.tail == "commit" {
-		return true
-	}
-	return normPath == libpodPrefix+"commit"
+// isCommitPath.
+func (p postRoute) commit() bool {
+	return p.kind == route.KindContainer && p.name == route.NameQuery && p.tail == "commit"
+}
+
+// libpodRestore matches POST /libpod/containers/{name}/restore.
+func (p postRoute) libpodRestore() bool {
+	return p.flavor == route.FlavorLibpod && p.kind == route.KindContainer && p.tail == "restore"
+}
+
+// containerCreate matches POST /containers/create.
+func (p postRoute) containerCreate() bool {
+	return p.hook == route.HookContainerCreate && p.effect == route.EffectCreate
+}
+
+// secretCreate matches POST /secrets/create.
+func (p postRoute) secretCreate() bool {
+	return p.hook == route.HookSecret && p.effect == route.EffectCreate
+}
+
+// volumeCreate matches POST /volumes/create.
+func (p postRoute) volumeCreate() bool {
+	return p.hook == route.HookVolume && p.effect == route.EffectCreate
+}
+
+// libpodVolumeCreate matches POST /libpod/volumes/create.
+func (p postRoute) libpodVolumeCreate() bool {
+	return p.hook == route.HookLibpodVolume && p.effect == route.EffectCreate
+}
+
+// networkCreate matches POST /networks/create.
+func (p postRoute) networkCreate() bool {
+	return p.hook == route.HookNetwork && p.effect == route.EffectCreate
+}
+
+// configCreate matches POST /configs/create.
+func (p postRoute) configCreate() bool {
+	return p.hook == route.HookConfig && p.effect == route.EffectCreate
+}
+
+// serviceCreate matches POST /services/create.
+func (p postRoute) serviceCreate() bool {
+	return p.hook == route.HookService && p.effect == route.EffectCreate
+}
+
+// compatBuild matches Docker's POST /build. The libpod build rows carry the
+// same hook but are their own routes, read by their own comparisons.
+func (p postRoute) compatBuild() bool {
+	return p.hook == route.HookBuild && p.flavor == route.FlavorCompat
 }
 
 func (p postRoute) serviceUpdate() bool { return p.kind == route.KindService && p.tail == "update" }
@@ -267,7 +293,7 @@ func (p postRoute) secretOrConfigUpdate() bool {
 }
 
 func isNetworkMembershipChangePath(normPath string) bool {
-	return postRouteOfPath(normPath).networkMembershipChange(normPath)
+	return postRouteOfPath(normPath).networkMembershipChange()
 }
 
 // isCommitPath matches both spellings of the container-commit endpoint.
@@ -280,7 +306,7 @@ func isNetworkMembershipChangePath(normPath string) bool {
 // classified from the query rather than from a path identifier, see
 // commitOwnershipReferences.
 func isCommitPath(normPath string) bool {
-	return postRouteOfPath(normPath).commit(normPath)
+	return postRouteOfPath(normPath).commit()
 }
 
 func isNodeUpdatePath(normPath string) bool { return postRouteOfPath(normPath).nodeUpdate() }

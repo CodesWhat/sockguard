@@ -26,6 +26,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/lookupbudget"
 	"github.com/codeswhat/sockguard/v3/app/internal/responsefilter"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
 
@@ -747,7 +748,7 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 		// libpod-family requests, matching internal/filter's libpod_*.go
 		// inspectors' "libpod ... denied" convention.
 		reason := "visibility policy hid resource"
-		if isLibpodVisibilityPath(normPath) {
+		if route.IsLibpodPath(normPath) {
 			reason = "libpod " + reason
 		}
 		// In warn / audit rollout mode, surface a would_deny verdict and let
@@ -779,7 +780,7 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 		})
 		return
 	}
-	if target.kind == dockerresource.KindLibpodNetwork && !strings.HasSuffix(normPath, "/exists") {
+	if target.kind == dockerresource.KindLibpodNetwork && !target.endsIn("exists") {
 		if r.Method == http.MethodHead {
 			forwardHeadWithoutUpstreamRepresentation(logger, next, w, r)
 			return
@@ -806,18 +807,18 @@ func handleVisibilityInspectRequest(logger *slog.Logger, next http.Handler, deps
 // needsPatternResponseFilter reports whether the given normalized path is a
 // list endpoint for which we support response-body pattern filtering.
 func needsPatternResponseFilter(normPath string) bool {
-	return normPath == "/containers/json" || normPath == libpodPrefix+"containers/json" ||
-		normPath == "/images/json" || normPath == libpodPrefix+"images/json"
+	_, ok := patternListKind(normPath)
+	return ok
 }
 
 // patternFilterApplies reports whether the policy has an axis that the list
 // response filter can act on for normPath. A networks-only policy has nothing
 // to say about image lists, so they are forwarded without being buffered.
 func (p *compiledPolicy) patternFilterApplies(normPath string) bool {
-	switch normPath {
-	case "/containers/json", libpodPrefix + "containers/json":
+	switch kind, _ := patternListKind(normPath); kind {
+	case route.KindContainer:
 		return p.hasPatternAxes()
-	case "/images/json", libpodPrefix + "images/json":
+	case route.KindImage:
 		return p.hasNameOrImagePatterns()
 	}
 	return false
@@ -1470,7 +1471,7 @@ func appendFiltersParameter(rawQuery, encoded string) string {
 }
 
 func visibilityLabelFilterKey(normPath string) string {
-	if normPath == "/nodes" {
+	if isNodeListPath(normPath) {
 		return "node.label"
 	}
 	return "label"

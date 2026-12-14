@@ -80,12 +80,12 @@ func TestTargetKeepsTheGatesLegacyReadings(t *testing.T) {
 		// A single-segment route stays single.
 		{"/libpod/pods/a/b/json", "", false},
 		{"/libpod/volumes/a/b/json", "", false},
-		// The experimental checkpoint listing has no catalog row.
+		// The experimental checkpoint listing is a table row.
 		{"/containers/a/b/checkpoints", "a/b", true},
 		{"/containers//checkpoints", "", false},
-		// Volume and exec names are read as one segment.
-		{"/volumes/a/b", "", false},
-		{"/exec/a/b/json", "", false},
+		// Volume names and exec IDs are greedy.
+		{"/volumes/a/b", "a/b", true},
+		{"/exec/a/b/json", "a/b", true},
 		// resolve answers for names no local image has.
 		{"/libpod/images/web/resolve", "", false},
 	} {

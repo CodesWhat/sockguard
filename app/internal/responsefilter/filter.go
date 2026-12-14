@@ -203,7 +203,7 @@ func (f *Filter) ModifyResponse(resp *http.Response) error {
 
 	// Bespoke handlers (non-uniform guard or body shape).
 	switch {
-	case isLibpodPath(normPath):
+	case route.IsLibpodPath(normPath):
 		// Podman's native API family is claimed whole, before any
 		// Docker-compat predicate gets a look. NormalizePath strips the API
 		// version prefix but not /libpod, so none of the predicates below
@@ -224,20 +224,20 @@ func (f *Filter) ModifyResponse(resp *http.Response) error {
 		return f.modifyImageInspect(resp)
 	case rt.is(route.KindImage, "history"):
 		return f.modifyImageHistory(resp)
-	case normPath == "/containers/json":
+	case rt.isList(route.KindContainer, "json"):
 		return f.modifyContainerList(resp)
-	case normPath == "/networks":
+	case rt.isList(route.KindNetwork, "networks"):
 		return f.modifyNetworkList(resp)
 	case method == http.MethodGet && rt.is(route.KindNetwork, ""),
-		method == http.MethodPost && normPath == "/networks/create":
+		method == http.MethodPost && isNetworkCreate(normPath):
 		return f.modifyNetworkInspect(resp)
-	case normPath == "/volumes":
+	case rt.isList(route.KindVolume, "volumes"):
 		return f.modifyVolumeList(resp)
 	case rt.is(route.KindVolume, ""):
 		return f.modifyVolumeInspect(resp)
-	case normPath == "/swarm/unlockkey":
+	case rt.isList(route.KindSwarm, "unlockkey"):
 		return f.modifySwarmUnlockKey(resp)
-	case normPath == "/info":
+	case rt.isList(route.KindNone, "info"):
 		return f.modifyInfo(resp)
 	case normPath == SystemDataUsagePath:
 		// LibpodSystemDataUsagePath reaches the libpod case above and falls
@@ -843,19 +843,9 @@ func (f *Filter) modifyInfo(resp *http.Response) error {
 
 // isImageAttestationsPath reports whether normPath is
 // /images/{name}/attestations. The image name segment itself may contain
-// slashes (registry/owner/repo), so the match is anchored on the last path
-// segment being "attestations" with a non-empty identifier before it, mirroring
-// the container inspect route's approach for a similarly-shaped path.
+// slashes (registry/owner/repo), so the table's greedy name row decides it.
 func isImageAttestationsPath(normPath string) bool {
-	if !strings.HasPrefix(normPath, "/images/") {
-		return false
-	}
-	rest := strings.TrimPrefix(normPath, "/images/")
-	idx := strings.LastIndex(rest, "/")
-	if idx <= 0 {
-		return false
-	}
-	return rest[idx+1:] == "attestations"
+	return pathRoute(normPath).is(route.KindImage, "attestations")
 }
 
 // denyAttestationStatement reports whether resp is a

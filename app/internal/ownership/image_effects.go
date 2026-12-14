@@ -3,6 +3,8 @@ package ownership
 import (
 	"net/http"
 	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // imageEffectDenial reports the routes whose full effect an ordinary image
@@ -27,7 +29,7 @@ func imageEffectDenial(method, normPath string) (string, bool) {
 	if _, ok := imageIdentifier(method, normPath); ok {
 		return "owner policy cannot safely authorize Docker-compatible image removal effects", true
 	}
-	if _, ok := libpodImageIdentifier(method, normPath); ok {
+	if _, ok := libpodIdentifierOf(route.KindImage, method, normPath); ok {
 		return "owner policy denied access to image because recursive removal effects cannot be safely authorized", true
 	}
 	return "", false

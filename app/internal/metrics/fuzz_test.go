@@ -1,39 +1,14 @@
 package metrics
 
 import (
+	"net/http"
 	"regexp"
 	"strings"
 	"testing"
 	"unicode/utf8"
-)
 
-// routeLabelSet is every label RouteCategory is allowed to emit. It is built
-// from the route families, so a new family or action is picked up without
-// touching the fuzz target.
-func routeLabelSet() map[string]struct{} {
-	set := map[string]struct{}{
-		"unknown": {}, "/": {}, "/_ping": {}, "/version": {}, "/events": {},
-		"/info": {}, "/build": {},
-	}
-	for _, f := range []*routeFamily{
-		containersFamily, execFamily, imagesFamily, volumesFamily, networksFamily,
-		secretsFamily, configsFamily, servicesFamily, nodesFamily, pluginsFamily,
-		swarmFamily, systemFamily,
-	} {
-		for _, label := range []string{f.base, f.id, f.anyAction} {
-			if label != "" {
-				set[label] = struct{}{}
-			}
-		}
-		for _, label := range f.staticTail {
-			set[label] = struct{}{}
-		}
-		for _, label := range f.actions {
-			set[label] = struct{}{}
-		}
-	}
-	return set
-}
+	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
+)
 
 // oracleVersionSegment spells out the API version prefix form independently of
 // apipath.IsVersionSegment: "v" and a digit, then digits, letters, '.' and '-'
@@ -48,10 +23,10 @@ func firstRouteSegment(path string) string {
 	return trimmed
 }
 
-// FuzzRouteCategory pins the cardinality guarantee that makes RouteCategory
-// safe to use as a Prometheus label: whatever the request path says, the label
-// comes from a finite set, and neither a Docker version prefix nor trailing
-// slashes change it.
+// FuzzRouteCategory pins the cardinality guarantee that makes the route label
+// safe to use as a Prometheus label: whatever the request method and path say,
+// the label comes from the finite set the route table defines, and neither a
+// Docker version prefix nor trailing slashes change it.
 func FuzzRouteCategory(f *testing.F) {
 	for _, seed := range []string{
 		"", "/", "/_ping", "/v1.45/containers/json", "/containers/abc123/stop",
@@ -59,13 +34,13 @@ func FuzzRouteCategory(f *testing.F) {
 		"/images/create", "/volumes/prune", "/plugins/foo/bar/enable",
 		"/swarm/init", "/swarm/whatever", "/system/df", "/containers//json",
 		"/v5.8.1-dev/info", "/v1.45", "//containers//", "/nodes/n1/update",
-		"/exec/abc/start", "/secrets/create", "/unknown/thing", " /containers ", "/v0 ",
+		"/./v1.45/containers/json", "/exec/abc/start", "/secrets/create", "/unknown/thing", " /containers ", "/v0 ",
 	} {
 		f.Add(seed)
 	}
-	allowed := routeLabelSet()
+	allowed := allRouteLabels()
 	f.Fuzz(func(t *testing.T, path string) {
-		got := RouteCategory(path)
+		got := RouteCategory(http.MethodGet, path)
 		if _, ok := allowed[got]; !ok {
 			t.Fatalf("RouteCategory(%q) = %q, outside the finite label set", path, got)
 		}
@@ -73,14 +48,14 @@ func FuzzRouteCategory(f *testing.F) {
 		// TrimSpace runs on the whole path first, so trailing whitespace on the
 		// last segment must not decide whether that segment looks like a
 		// version once a prefix is in front of it.
-		if strings.HasPrefix(path, "/") && strings.TrimSpace(path) == path &&
+		if strings.HasPrefix(path, "/") && strings.TrimSpace(path) == path && apipath.CanonicalizePath(path) == path &&
 			!oracleVersionSegment.MatchString(firstRouteSegment(path)) {
-			if prefixed := RouteCategory("/v1.45" + path); prefixed != got {
+			if prefixed := RouteCategory(http.MethodGet, "/v1.45"+path); prefixed != got {
 				t.Fatalf("version prefix changed the label: RouteCategory(%q) = %q, with /v1.45 = %q", path, got, prefixed)
 			}
 		}
 		if trimmed := strings.TrimSpace(path); trimmed != "" && trimmed == path {
-			if slashed := RouteCategory(path + "/"); slashed != got {
+			if slashed := RouteCategory(http.MethodGet, path+"/"); slashed != got {
 				t.Fatalf("trailing slash changed the label: RouteCategory(%q) = %q, with slash = %q", path, got, slashed)
 			}
 		}

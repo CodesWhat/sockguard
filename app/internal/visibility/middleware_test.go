@@ -978,9 +978,9 @@ func TestVolumeInspectIdentifierBranches(t *testing.T) {
 	if _, ok := dockerVolumeRead("/volumes/"); ok {
 		t.Fatal("empty rest should not match")
 	}
-	// Contains slash
-	if _, ok := dockerVolumeRead("/volumes/vol/sub"); ok {
-		t.Fatal("sub-path should not match")
+	// Contains slash: moby registers the name greedy, so the whole rest is the name.
+	if id, ok := dockerVolumeRead("/volumes/vol/sub"); !ok || id != "vol/sub" {
+		t.Fatalf("slash-bearing volume = (%q, %v), want (vol/sub, true)", id, ok)
 	}
 	if id, ok := dockerVolumeRead("/volumes/create"); !ok || id != "create" {
 		t.Fatalf("keyword-named resource = (%q, %v), want (create, true)", id, ok)

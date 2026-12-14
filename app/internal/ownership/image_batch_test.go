@@ -588,7 +588,7 @@ func TestImageBatchOwnershipForwardsOmittedNoEffectExportLists(t *testing.T) {
 }
 
 // TestImageBatchOwnershipCoversHeadOnExportRoutes pins HEAD to the same gate
-// GET gets on the two export routes. imageIdentifier and libpodImageIdentifier
+// GET gets on the two export routes. imageIdentifier and libpodIdentifierOf
 // both reserve the collection words "get" and "export" for GET and HEAD
 // alike, so a HEAD that skipped the batch gate would reach the daemon with no
 // owner check at all rather than falling back to a per-image one.
