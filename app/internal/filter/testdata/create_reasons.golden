@@ -319,6 +319,12 @@ order-device-then-log-driver	default	compat	container create denied: device "/de
 order-device-then-log-driver	default	libpod	libpod container create denied: device "/dev/sda" is not allowlisted
 order-device-then-log-driver	strict	compat	container create denied: device "/dev/sda" is not allowlisted
 order-device-then-log-driver	strict	libpod	libpod container create denied: device "/dev/sda" is not allowlisted
+order-image-mount-then-bind	default	compat	container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+order-image-mount-then-bind	default	libpod	libpod container create denied: mount type "image" is not supported; use a constrained bind or overlay_volumes mount
+order-image-mount-then-bind	image-allowlist	compat	container create denied: image mounts are not supported with allowed_images
+order-image-mount-then-bind	image-allowlist	libpod	libpod container create denied: image mounts are not supported with allowed_images
+order-image-mount-then-bind	strict	compat	container create denied: bind mount source "/etc" is noncanonical or not allowlisted
+order-image-mount-then-bind	strict	libpod	libpod container create denied: mount type "image" is not supported; use a constrained bind or overlay_volumes mount
 order-runtime-then-device	default	compat	container create denied: runtime "kata" is not allowlisted
 order-runtime-then-device	default	libpod	libpod container create denied: runtime "kata" is not allowlisted
 order-runtime-then-device	strict	compat	container create denied: runtime "kata" is not allowlisted

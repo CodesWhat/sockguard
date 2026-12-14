@@ -130,6 +130,24 @@ func oracleFuzzSeeds(t *testing.T, dir string) []string {
 	return bodies
 }
 
+// oracleKnobPolicy builds the policy that applies the named knobs, on top of
+// the strict policy when strict is set.
+func oracleKnobPolicy(t *testing.T, knobs []string, strict bool) parityPolicy {
+	t.Helper()
+	var pol parityPolicy
+	if strict {
+		pol = parityStrictPolicy()
+	}
+	for _, name := range knobs {
+		apply, ok := parityKnobs[name]
+		if !ok {
+			t.Fatalf("unknown policy knob %q", name)
+		}
+		apply(&pol)
+	}
+	return pol
+}
+
 func oracleCorpus(t *testing.T, shape parityShape) []oracleBody {
 	t.Helper()
 	policies := map[string]parityPolicy{
@@ -154,10 +172,22 @@ func oracleCorpus(t *testing.T, shape parityShape) []oracleBody {
 			out = append(out, oracleBody{name: name + " @ " + policy, body: body, policy: policies[policy]})
 		}
 	}
+	addUnder := func(name, body, label string, pol parityPolicy) {
+		out = append(out, oracleBody{name: name + " @ " + label, body: body, policy: pol})
+	}
 
 	// The single-violation corpus, and the committed fuzz seeds.
 	for _, pair := range parityCorpus {
-		add(pair.name, mergeParityJSON(t, base, fragment(pair)))
+		body := mergeParityJSON(t, base, fragment(pair))
+		add(pair.name, body)
+		// The knobs the pair names, which is where the dimensions that need one
+		// (propagation, allowlists, runtimes, groups, hosts, log drivers,
+		// endpoint settings, ports) get denied at all.
+		for _, knob := range pair.knobs {
+			addUnder(pair.name, body, knob, parityPolicyByName(t, knob))
+		}
+		addUnder(pair.name, body, "all-pair-knobs", oracleKnobPolicy(t, pair.knobs, false))
+		addUnder(pair.name, body, "strict+all-pair-knobs", oracleKnobPolicy(t, pair.knobs, true))
 	}
 	if shape == shapeLibpod {
 		matches, err := filepath.Glob(filepath.Join("testdata", "libpod", "*.json"))
@@ -177,27 +207,116 @@ func oracleCorpus(t *testing.T, shape parityShape) []oracleBody {
 		}
 	}
 
-	// Every pair of corpus rows merged into one body, so each body breaks two
-	// rules, and a deterministic sample of triples.
-	for i := range parityCorpus {
-		first := mergeParityJSON(t, base, fragment(parityCorpus[i]))
-		for j := i + 1; j < len(parityCorpus); j++ {
-			add(parityCorpus[i].name+"+"+parityCorpus[j].name, mergeParityJSON(t, first, fragment(parityCorpus[j])))
-		}
-	}
+	// A seeded stream drives every sample below, so a run is reproducible.
 	state := uint64(0x9e3779b97f4a7c15)
 	next := func() int {
 		state = state*6364136223846793005 + 1442695040888963407
 		return int(state >> 33)
 	}
-	for range 2500 {
-		a, b, c := next()%len(parityCorpus), next()%len(parityCorpus), next()%len(parityCorpus)
-		body := mergeParityJSON(t, base, fragment(parityCorpus[a]))
-		body = mergeParityJSON(t, body, fragment(parityCorpus[b]))
-		body = mergeParityJSON(t, body, fragment(parityCorpus[c]))
-		add(parityCorpus[a].name+"+"+parityCorpus[b].name+"+"+parityCorpus[c].name, body)
+	knobNames := make([]string, 0, len(parityKnobs))
+	for name := range parityKnobs {
+		knobNames = append(knobNames, name)
+	}
+	slices.Sort(knobNames)
+	// randomKnobs is a policy of 0 to 5 knobs, half of them on top of strict.
+	randomKnobs := func(t *testing.T) (string, parityPolicy) {
+		picked := make([]string, next()%6)
+		for i := range picked {
+			picked[i] = knobNames[next()%len(knobNames)]
+		}
+		strict := next()%2 == 0
+		label := "knobs[" + strings.Join(picked, ",") + "]"
+		if strict {
+			label = "strict+" + label
+		}
+		return label, oracleKnobPolicy(t, picked, strict)
+	}
+	// The knobs of the pairs a body merges, so a fragment's own dimension is
+	// switched on more often than a random knob would switch it on.
+	pairKnobs := func(t *testing.T, pairs ...parityPair) (string, parityPolicy) {
+		var picked []string
+		for _, pair := range pairs {
+			picked = append(picked, pair.knobs...)
+		}
+		return "merged-knobs", oracleKnobPolicy(t, picked, next()%2 == 0)
+	}
+
+	scale := 1
+	if testing.Short() {
+		scale = 10
+	}
+
+	// Every pair of corpus rows merged into one body, so each body breaks two
+	// rules, under the usual policies, the pairs' own knobs and a random one.
+	for i := range parityCorpus {
+		first := mergeParityJSON(t, base, fragment(parityCorpus[i]))
+		for j := i + 1; j < len(parityCorpus); j++ {
+			if (i+j)%scale != 0 {
+				continue
+			}
+			name := parityCorpus[i].name + "+" + parityCorpus[j].name
+			body := mergeParityJSON(t, first, fragment(parityCorpus[j]))
+			add(name, body)
+			label, pol := pairKnobs(t, parityCorpus[i], parityCorpus[j])
+			addUnder(name, body, label, pol)
+			label, pol = randomKnobs(t)
+			addUnder(name, body, label, pol)
+		}
+	}
+
+	// A deterministic sample of one to five fragments merged, each under a
+	// random knob policy, a merged-knob policy and the usual ones.
+	for range 12000 / scale {
+		count := 1 + next()%5
+		picked := make([]parityPair, count)
+		body := base
+		names := make([]string, count)
+		for i := range picked {
+			picked[i] = parityCorpus[next()%len(parityCorpus)]
+			names[i] = picked[i].name
+			body = mergeParityJSON(t, body, fragment(picked[i]))
+		}
+		name := strings.Join(names, "+")
+		label, pol := randomKnobs(t)
+		addUnder(name, body, label, pol)
+		label, pol = pairKnobs(t, picked...)
+		addUnder(name, body, label, pol)
+		label, pol = randomKnobs(t)
+		addUnder(name, body, label, pol)
 	}
 	return out
+}
+
+// TestCompatImageSourceRunsAheadOfBindGate pins the one deliberate compat
+// reorder. A compat create that breaks both the image sources and the bind gate
+// is denied under either order, and only the first reason differs.
+func TestCompatImageSourceRunsAheadOfBindGate(t *testing.T) {
+	savedCompat, savedLibpod := compatStages, libpodStages
+	defer func() { compatStages, libpodStages = savedCompat, savedLibpod }()
+
+	pol := parityPolicyByName(t, "image-allowlist")
+	body := `{"Image":"registry.example/app:1","HostConfig":{"Mounts":[` +
+		`{"Type":"image","Source":"registry.example/app:1","Target":"/img"},` +
+		`{"Type":"bind","Source":"/etc","Target":"/host-etc"}]}}`
+
+	const (
+		imageReason = "container create denied: image mounts are not supported with allowed_images"
+		bindReason  = `container create denied: bind mount source "/etc" is noncanonical or not allowlisted`
+	)
+	compatStages, libpodStages = legacyCompatStages(), legacyLibpodStages()
+	before := oracleInspect(shapeCompat, pol, body)
+	compatStages, libpodStages = savedCompat, savedLibpod
+	now := oracleInspect(shapeCompat, pol, body)
+
+	if !before.denied || !now.denied {
+		t.Fatalf("a body that breaks two rules must be denied under both orders: before %+v, now %+v", before, now)
+	}
+	if before.reason != bindReason {
+		t.Errorf("legacy order first reason = %q, want %q", before.reason, bindReason)
+	}
+	if now.reason != imageReason {
+		t.Errorf("shared order first reason = %q, want %q", now.reason, imageReason)
+	}
 }
 
 // TestCreateOrderChangesNoVerdict runs the inspectors over the parity corpus,

@@ -354,6 +354,7 @@ var parityCorpus = []parityPair{
 
 	// --- first-deny order: a body that breaks two rules, one each side checks first ---
 	{name: "order-sysctl-then-bind", compat: `{"HostConfig":{"Sysctls":{"net.ipv4.ip_forward":"1"},"Binds":["/etc:/host-etc"]}}`, libpod: `{"sysctl":{"net.ipv4.ip_forward":"1"},"mounts":[{"type":"bind","source":"/etc","destination":"/host-etc","options":["rbind"]}]}`},
+	{name: "order-image-mount-then-bind", compat: `{"Image":"registry.example/app:1","HostConfig":{"Mounts":[{"Type":"image","Source":"registry.example/app:1","Target":"/img"},{"Type":"bind","Source":"/etc","Target":"/host-etc"}]}}`, libpod: `{"image":"registry.example/app:1","mounts":[{"type":"image","source":"registry.example/app:1","destination":"/img"},{"type":"bind","source":"/etc","destination":"/host-etc","options":["rbind"]}]}`, knobs: []string{"image-allowlist"}},
 	{name: "order-runtime-then-device", compat: `{"HostConfig":{"Runtime":"kata","Devices":[{"PathOnHost":"/dev/sda","PathInContainer":"/dev/sda","CgroupPermissions":"rwm"}]}}`, libpod: `{"oci_runtime":"kata","devices":[{"path":"/dev/sda"}]}`},
 	{name: "order-device-then-log-driver", compat: `{"HostConfig":{"Devices":[{"PathOnHost":"/dev/sda","PathInContainer":"/dev/sda","CgroupPermissions":"rwm"}],"LogConfig":{"Type":"syslog"}}}`, libpod: `{"devices":[{"path":"/dev/sda"}],"log_configuration":{"driver":"syslog"}}`},
 
