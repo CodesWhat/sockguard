@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Owner isolation now reads the whole container name on `GET /libpod/containers/{name}/healthcheck`, the one libpod container route Podman registers as `{name:.*}`, instead of checking only the segment before the first slash. A name like `a/b` (or `a%2Fb`) is looked up as `a/b`, which no owner holds, so it is refused rather than riding on ownership of `a`. Podman can't create such a container name today, so this isn't reachable on Podman 5.8.1, but the check no longer depends on that. The LinuxServer-style compatibility denies for `EXEC`, `ALLOW_ARCHIVE`, `ALLOW_CHANGES`, `ALLOW_EXPORT`, `ALLOW_LOGS`, `ALLOW_TOP` and `ALLOW_PAUSE` now match a slash-bearing or `%2F`-encoded container name on the Docker-compatible `/containers/` routes (dockerd registers them as `{name:.*}`) and on the libpod healthcheck route, where the single-segment `*` let `/libpod/containers/a/b/healthcheck` through.
+
 ## [3.5.5-rc.1] - 2026-12-14
 
 ### Security

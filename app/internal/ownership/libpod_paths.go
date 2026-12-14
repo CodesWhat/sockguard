@@ -132,7 +132,17 @@ func libpodContainerIdentifier(method, normPath string) (string, bool) {
 	if !strings.HasPrefix(normPath, libpodPrefix+"containers/") {
 		return "", false
 	}
-	identifier, _, hasTail := strings.Cut(strings.TrimPrefix(normPath, libpodPrefix+"containers/"), "/")
+	rest := strings.TrimPrefix(normPath, libpodPrefix+"containers/")
+	identifier, _, hasTail := strings.Cut(rest, "/")
+	// Podman registers healthcheck as {name:.*} (register_containers.go at
+	// v5.8.1), the only libpod container route with a greedy name, so the whole
+	// name before the suffix is the identifier. A slash-bearing name fails the
+	// owner lookup and is refused instead of being checked as its first segment.
+	if method == http.MethodGet {
+		if name, ok := strings.CutSuffix(rest, "/healthcheck"); ok && name != "" {
+			identifier, hasTail = name, true
+		}
+	}
 	if identifier == "" {
 		return "", false
 	}
