@@ -873,7 +873,15 @@ func evalSecurityOpt(it *createIntent, p *createPolicy) string {
 // (see basic_create.json), mapped onto the allowlist's "default" entry. An
 // inline profile that got past its gate replaces the default an empty path
 // would otherwise be read as, so the path gate has nothing to say about it.
+//
+// seccomp_policy "image" makes Podman read the profile from an image label,
+// a source neither the allowlist nor deny_unconfined_seccomp can see, so it is
+// refused while either is configured. The value is compared trimmed and
+// case-folded. "default" and empty stay allowed.
 func evalLibpodSeccomp(it *createIntent, p *createPolicy) string {
+	if (p.denyUnconfinedSeccomp || len(p.allowedSeccomp) > 0) && strings.EqualFold(strings.TrimSpace(it.Sec.SeccompPolicy), "image") {
+		return createReasonText(p, reasonSeccompPolicyImage, 0, "")
+	}
 	var inline *secProfile
 	path := ""
 	for i := range it.Sec.Seccomp.Entries {
@@ -1230,6 +1238,7 @@ const (
 	reasonSeccompInline
 	reasonSeccompInlineList
 	reasonSeccompList
+	reasonSeccompPolicyImage
 	reasonSeccompRequired
 	reasonAppArmorUnconfined
 	reasonAppArmorList
@@ -1323,6 +1332,8 @@ func createReasonText(p *createPolicy, reason createReason, ns int, arg string) 
 		return t.prefix + " denied: " + t.seccompInlineList
 	case reasonSeccompList:
 		return fmt.Sprintf("%s denied: seccomp profile %q is not in the allowed list", t.prefix, arg)
+	case reasonSeccompPolicyImage:
+		return t.prefix + " denied: seccomp_policy \"image\" takes the seccomp profile from an image label, which the seccomp profile restrictions cannot check (use \"default\")"
 	case reasonSeccompRequired:
 		return t.prefix + " denied: a seccomp profile is required (set HostConfig.SecurityOpt to include seccomp=<profile>)"
 	case reasonAppArmorUnconfined:

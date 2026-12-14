@@ -311,7 +311,9 @@ type secIntent struct {
 	SELinux               []string
 	NoNewPrivs            triState
 	SystemPathsUnconfined bool
-	WritableCgroups       bool
+	// SeccompPolicy is libpod's seccomp_policy. Compat has none.
+	SeccompPolicy   string
+	WritableCgroups bool
 	// PathsOverridden is compat's MaskedPaths or ReadonlyPaths being present,
 	// which replaces the daemon's default sets. It is part of
 	// SystemPathsUnconfined, kept apart because compat refuses it with its own
@@ -379,6 +381,8 @@ type resIntent struct {
 	CPUShares int64
 	NanoCPUs  int64
 	Pids      *int64
+	// CgroupsMode is libpod's cgroups_mode. Compat has none.
+	CgroupsMode string
 }
 
 // scalarsIntent is the remaining one-value and key-value fields. LogDriver and
@@ -1162,6 +1166,8 @@ func lowerLibpodResources(req *libpodContainerCreateRequest, it *createIntent) {
 		CPUPeriod: clampUint64(limits.CPU.Period),
 		CPUShares: clampUint64(limits.CPU.Shares),
 		Pids:      &it.pidsBuf,
+
+		CgroupsMode: req.CgroupsMode,
 	}
 }
 
@@ -1471,6 +1477,7 @@ func lowerLibpodConfinement(req *libpodContainerCreateRequest, it *createIntent)
 // is the systempaths=unconfined equivalent.
 func lowerLibpodSecurity(req *libpodContainerCreateRequest, it *createIntent) {
 	sec := &it.Sec
+	sec.SeccompPolicy = req.SeccompPolicy
 	if path := strings.TrimSpace(req.SeccompProfilePath); path != "" {
 		sec.Seccomp.Entries = append(sec.Seccomp.Entries, secProfile{Value: path})
 	}
