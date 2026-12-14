@@ -143,6 +143,7 @@ refactor(proxy): simplify middleware chain
 - **`httptest`** for HTTP handler and middleware tests
 - **Fuzz tests** for filter/config parsing
 - Coverage floor: 96%+ of production code (enforced by the CI coverage gate in `ci-verify.yml`; test harnesses/helpers excluded; ratchet up as coverage climbs)
+- **Benchmark gate:** a PR to a `dev/*` branch that touches Go code runs `ci-bench.yml`, which builds the hot-path benchmark packages (`filter`, `proxy`, `route`, `ownership`, `visibility`, `responsefilter`, `apipath`) at the merge base and at your head, runs them interleaved six times and compares medians with `scripts/ci/bench-gate.mjs`. It fails on a sec/op median more than 25% slower with no sample overlap, allocs/op up more than 10% and by at least 1, or B/op up more than 25% and by at least 64 bytes. Benchmarks that exist on only one side never fail. If the slowdown is intended, a maintainer adds the `perf-regression-accepted` label and the failure becomes a warning
 
 ### TypeScript
 
