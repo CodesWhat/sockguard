@@ -412,7 +412,7 @@ func middlewareWithPullCheck(
 			// Buildah can import a FROM archive outside the registry pull-policy
 			// path, so even pullpolicy=never cannot constrain its naming effects.
 			// Refuse before mutation or inspection, including warn/audit rollouts.
-			if r.Method == http.MethodPost && (normPath == libpodPrefix+"build" || normPath == libpodPrefix+"local/build" || (podmanUpstream && normPath == "/build")) {
+			if r.Method == http.MethodPost && (normPath == libpodPrefix+"build" || normPath == libpodPrefix+"local/build" || (podmanUpstream && postRouteFor(r, normPath).compatBuild())) {
 				logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyDeniedAccess, buildDenyPodman, nil)
 				_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: buildDenyPodman, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 				return
@@ -423,7 +423,7 @@ func middlewareWithPullCheck(
 			// the Dockerfile's sources, so a build under ownership is refused
 			// until they can be authorized. An upstream not identified as
 			// Podman is treated as Docker, which fails closed.
-			if r.Method == http.MethodPost && normPath == "/build" && !opts.buildSourcesAuthorized {
+			if r.Method == http.MethodPost && postRouteFor(r, normPath).compatBuild() && !opts.buildSourcesAuthorized {
 				logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyDeniedAccess, buildDenyOwned, nil)
 				_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: buildDenyOwned, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 				return
@@ -443,7 +443,7 @@ func middlewareWithPullCheck(
 				reason := ""
 				if adminRefs != nil {
 					imageWrite := isImageCreateRoutePath(r.Method, normPath) || isImageLoadRoutePath(r.Method, normPath) ||
-						(r.Method == http.MethodPost && (isCommitPath(normPath) || normPath == "/build" || normPath == libpodPrefix+"build"))
+						(r.Method == http.MethodPost && (isCommitPath(normPath) || postRouteFor(r, normPath).compatBuild() || normPath == libpodPrefix+"build"))
 					if imageWrite {
 						reason = adminRefs.denyReason
 					}
@@ -646,7 +646,7 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 			return nil, err
 		}
 		return &ownershipRequestReferences{imageBatch: batch}, nil
-	case r.Method == http.MethodPost && normPath == "/containers/create":
+	case r.Method == http.MethodPost && post.containerCreate():
 		refs, err := mutateContainerCreateOwnershipBodyWith(r, opts.LabelKey, opts.Owner, opts.UpstreamFlavor, opts.implicitVolumesOn())
 		if refs != nil {
 			refs.addNameQueryLockNames(r, dockerresource.KindContainer)
@@ -654,15 +654,15 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 		return refs, err
 	case post.networkMembershipChange():
 		return extractNetworkMembershipOwnershipReferences(r)
-	case r.Method == http.MethodPost && normPath == "/secrets/create":
+	case r.Method == http.MethodPost && post.secretCreate():
 		return mutateCompatSecretCreateOwnershipRequest(r, opts)
-	case r.Method == http.MethodPost && normPath == "/volumes/create":
+	case r.Method == http.MethodPost && post.volumeCreate():
 		return mutateVolumeCreateOwnershipBody(r, opts.LabelKey, opts.Owner, "Labels")
-	case r.Method == http.MethodPost && normPath == "/networks/create":
+	case r.Method == http.MethodPost && post.networkCreate():
 		return mutateNamedCreateBody(r, opts.LabelKey, opts.Owner, dockerresource.KindNetwork)
-	case r.Method == http.MethodPost && normPath == "/configs/create":
+	case r.Method == http.MethodPost && post.configCreate():
 		return mutateNamedCreateBody(r, opts.LabelKey, opts.Owner, dockerresource.KindConfig)
-	case r.Method == http.MethodPost && (normPath == "/services/create" || post.serviceUpdate()):
+	case r.Method == http.MethodPost && (post.serviceCreate() || post.serviceUpdate()):
 		return mutateServiceOwnershipBody(r, opts.LabelKey, opts.Owner)
 	case post.nodeUpdate() || post.swarmUpdate():
 		return nil, addOwnerLabelToBody(r, opts.LabelKey, opts.Owner)
@@ -688,7 +688,7 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 		return imageLoadOwnershipReferences(r, normPath, opts), nil
 	case post.commit():
 		return mutateCommitOwnershipRequest(r, normPath, opts)
-	case r.Method == http.MethodPost && (normPath == "/build" || normPath == libpodPrefix+"build"):
+	case r.Method == http.MethodPost && (post.compatBuild() || normPath == libpodPrefix+"build"):
 		return mutateBuildOwnershipRequest(r, normPath, opts)
 	case r.Method == http.MethodPost && normPath == libpodContainerCreatePath:
 		return mutateLibpodContainerCreateOwnershipBodyWith(r, opts.LabelKey, opts.Owner, opts.implicitVolumesOn())
@@ -2029,7 +2029,7 @@ func addOwnerLabelFilter(r *http.Request, normPath, labelKey, owner string, podm
 		for _, selector := range injected {
 			enforced[selectorLabelKey(selector)] = struct{}{}
 		}
-		podmanImageList := podmanUpstream && (normPath == "/images/json" || normPath == libpodPrefix+"images/json")
+		podmanImageList := podmanUpstream && isImageListPath(normPath)
 		for _, clientValue := range filters[filterKey] {
 			if clientValue == "" {
 				continue

@@ -204,6 +204,8 @@ type postRoute struct {
 	kind   route.Kind
 	tail   string
 	name   route.NameRule
+	hook   route.Hook
+	effect route.Effect
 }
 
 // postRouteFor resolves the row for r, which must be a POST, from the route the
@@ -232,7 +234,7 @@ func postRouteOf(m route.Match, found bool) postRoute {
 		return postRoute{}
 	}
 	e := m.Entry()
-	return postRoute{flavor: e.Flavor, kind: e.Kind, tail: e.Tail(), name: e.Name}
+	return postRoute{flavor: e.Flavor, kind: e.Kind, tail: e.Tail(), name: e.Name, hook: e.Hook, effect: e.Effect}
 }
 
 func postRouteOfPath(normPath string) postRoute {
@@ -254,6 +256,47 @@ func (p postRoute) commit() bool {
 // libpodRestore matches POST /libpod/containers/{name}/restore.
 func (p postRoute) libpodRestore() bool {
 	return p.flavor == route.FlavorLibpod && p.kind == route.KindContainer && p.tail == "restore"
+}
+
+// containerCreate matches POST /containers/create.
+func (p postRoute) containerCreate() bool {
+	return p.hook == route.HookContainerCreate && p.effect == route.EffectCreate
+}
+
+// secretCreate matches POST /secrets/create.
+func (p postRoute) secretCreate() bool {
+	return p.hook == route.HookSecret && p.effect == route.EffectCreate
+}
+
+// volumeCreate matches POST /volumes/create.
+func (p postRoute) volumeCreate() bool {
+	return p.hook == route.HookVolume && p.effect == route.EffectCreate
+}
+
+// libpodVolumeCreate matches POST /libpod/volumes/create.
+func (p postRoute) libpodVolumeCreate() bool {
+	return p.hook == route.HookLibpodVolume && p.effect == route.EffectCreate
+}
+
+// networkCreate matches POST /networks/create.
+func (p postRoute) networkCreate() bool {
+	return p.hook == route.HookNetwork && p.effect == route.EffectCreate
+}
+
+// configCreate matches POST /configs/create.
+func (p postRoute) configCreate() bool {
+	return p.hook == route.HookConfig && p.effect == route.EffectCreate
+}
+
+// serviceCreate matches POST /services/create.
+func (p postRoute) serviceCreate() bool {
+	return p.hook == route.HookService && p.effect == route.EffectCreate
+}
+
+// compatBuild matches Docker's POST /build. The libpod build rows carry the
+// same hook but are their own routes, read by their own comparisons.
+func (p postRoute) compatBuild() bool {
+	return p.hook == route.HookBuild && p.flavor == route.FlavorCompat
 }
 
 func (p postRoute) serviceUpdate() bool { return p.kind == route.KindService && p.tail == "update" }

@@ -25,7 +25,7 @@ func needsOwnerFilter(method, normPath string) bool {
 }
 
 func ownerFilterKey(normPath string) string {
-	if normPath == "/nodes" {
+	if isNodeListPath(normPath) {
 		return "node.label"
 	}
 	return "label"

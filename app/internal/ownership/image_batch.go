@@ -53,7 +53,7 @@ type imageBatchBoolPossibilities struct {
 // the only method its route accepts and no read spelling of it exists.
 func isImageBatchOwnershipPath(method, normPath string) bool {
 	if method == http.MethodGet || method == http.MethodHead {
-		return normPath == "/images/get" || normPath == libpodPrefix+"images/export"
+		return isImageBatchExportPath(normPath)
 	}
 	return method == http.MethodDelete && normPath == libpodPrefix+"images/remove"
 }
@@ -114,7 +114,7 @@ func parseImageBatchOwnershipReferences(r *http.Request, normPath string) (*imag
 	if denialReason != "" {
 		return &imageBatchOwnershipReferences{denialReason: denialReason}, nil
 	}
-	if normPath == "/images/get" && len(identifiers) > 0 {
+	if isCompatImageBatchExportPath(normPath) && len(identifiers) > 0 {
 		return &imageBatchOwnershipReferences{denialReason: "owner policy cannot safely authorize Docker-compatible multi-platform image export"}, nil
 	}
 
