@@ -184,7 +184,9 @@ const (
 
 // The dimension groups below are what the pod inspector and the unit tests run
 // on their own. The order the two container create inspectors walk them in is
-// createDimOrder, not the order these lists were written in.
+// createDimOrder, not the order these lists were written in. The comments on
+// each group describe the order its shape ran before the shared one, which the
+// pod inspector and the legacy order in create_order_oracle_test.go still use.
 var (
 	compatHostAccessDims = []createDim{dimPrivileged, dimHostNS, dimNSPath, dimNSSharing, dimNSPathMode}
 	compatHostUTSDims    = []createDim{dimHostUTS}
@@ -195,16 +197,19 @@ var (
 	// first after the body decodes. A body that decodes to nothing runs them
 	// against an empty intent.
 	launchImageDims = []createDim{dimLaunch, dimHealthcheck, dimImageAllowlist}
-	// The image sources sit right after them. Libpod checks them ahead of the
-	// rest of its create rules and compat after the mounts.
+	// The image sources sit right after them. Before the shared order libpod
+	// checked them ahead of the rest of its create rules and compat after the
+	// mounts. Both now check them ahead of the bind gate.
 	libpodImageSourceDims = []createDim{dimImageSources}
-	// Compat checks the mount field injection, then the annotations, and then
-	// its mounts, propagation, image mounts, types, subpaths, tmpfs options and
-	// log path. Libpod checks mounts[], then its host paths, then propagation.
+	// In compat's old order, the mount field injection came first, then the
+	// annotations, and then its mounts, propagation, image mounts, types,
+	// subpaths, tmpfs options and log path. Libpod's old order was mounts[],
+	// then its host paths, then propagation. createDimOrder replaces both.
 	compatMountFieldDims = []createDim{dimMountFields}
-	// Compat runs VolumesFrom ahead of the UTS gate, and the rest of its
-	// scalars after it. Annotations sit between the devices and the mounts, and
-	// the log driver and endpoint settings after them.
+	// Compat's old order ran VolumesFrom ahead of the UTS gate, and the rest of
+	// its scalars after it, with annotations between the devices and the
+	// mounts, and the log driver and endpoint settings after them. Only the
+	// legacy order in the test still walks these groups that way.
 	compatVolumesFromDims = []createDim{dimVolumesFrom}
 	// The scalars split where the first one that reads the mounts starts, so
 	// the inspector lowers the mounts just before it.
@@ -214,9 +219,12 @@ var (
 	compatAnnotationDims  = []createDim{dimAnnotations}
 	compatNetworkDims     = []createDim{dimLogDriver, dimEndpointConfig, dimRootMAC}
 	compatResourceDims    = []createDim{dimResources, dimRequiredLabels}
-	// Libpod checks the log driver right after its mounts, the fields it shares
-	// with compat after its devices, and its endpoints, resources and labels
-	// around the confinement. Its residual gates close the list.
+	// Libpod's old order checked the log driver right after its mounts, the
+	// fields it shares with compat after its devices, and its endpoints,
+	// resources and labels around the confinement, with its residual gates
+	// closing the list. These groups survive for the pod inspector and the
+	// test's legacy order; createDimOrder is what the container create
+	// inspectors walk.
 	libpodLogDriverDims       = []createDim{dimLogDriver}
 	libpodScalarDims          = []createDim{dimVolumesFrom, dimCgroupParent, dimGroups, dimExtraHosts, dimRuntime}
 	libpodEndpointDims        = []createDim{dimEndpointConfig}
