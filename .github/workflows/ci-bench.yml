@@ -91,17 +91,24 @@ jobs:
           set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/bin/base" "${RUNNER_TEMP}/bin/head"
           build() {
-            # $1 = checkout root, $2 = output dir
+            # $1 = checkout root, $2 = output dir, $3 = side (head|base)
             for pkg in ${BENCH_PACKAGES}; do
               name=$(echo "${pkg#./app/internal/}" | tr '/' '_')
-              # A package the base doesn't have yet (or one with no tests)
-              # simply has no binary on that side; the gate reports it as
-              # one-sided and never fails on it.
-              (cd "$1" && go test -c -o "$2/${name}.test" "${pkg}") || echo "::warning::no ${name} test binary in $1"
+              if (cd "$1" && go test -c -o "$2/${name}.test" "${pkg}"); then
+                continue
+              fi
+              # The base may not have a package yet; the gate reports it as
+              # one-sided. A head that doesn't build would hide its own
+              # benchmarks from the gate, so that fails the job.
+              if [ "$3" = head ]; then
+                echo "::error::${name} benchmarks failed to build on the PR head"
+                exit 1
+              fi
+              echo "::warning::no ${name} test binary in the merge base"
             done
           }
-          build "${GITHUB_WORKSPACE}" "${RUNNER_TEMP}/bin/head"
-          build "${RUNNER_TEMP}/base" "${RUNNER_TEMP}/bin/base"
+          build "${GITHUB_WORKSPACE}" "${RUNNER_TEMP}/bin/head" head
+          build "${RUNNER_TEMP}/base" "${RUNNER_TEMP}/bin/base" base
 
       - name: Run benchmarks interleaved
         # shell: bash (not the default `bash -e {0}`) so pipefail is set.
