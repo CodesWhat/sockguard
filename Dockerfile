@@ -26,7 +26,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -o /sockguard ./app/cmd/sockguard/
 RUN install -d -m 0700 /runtime/sockguard && touch /runtime/sockguard/.volume-init
 
-FROM cgr.dev/chainguard/static:latest@sha256:fc42af33e643f20d08baf03cddcc1c02ba57052dfb02edb0d79f3fc47bcea8d9
+FROM cgr.dev/chainguard/static:latest@sha256:9616212efb30553fb3426d2ce6dc82ff0c0199b209052683a76401331b654b80
 
 LABEL maintainer="CodesWhat"
 LABEL org.opencontainers.image.title="sockguard"

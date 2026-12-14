@@ -3,6 +3,8 @@ package ownership
 import (
 	"net/http"
 	"testing"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 type identifierClassifier func(method, path string) (string, bool)
@@ -154,7 +156,7 @@ func TestLibpodCollectionRoutesAreNotResourceIdentifiers(t *testing.T) {
 	}{
 		{
 			name:     "containers",
-			classify: libpodContainerIdentifier,
+			classify: libpodID(route.KindContainer),
 			routes: []identifierCollectionRoute{
 				{name: "get list", method: http.MethodGet, path: "/libpod/containers/json", resourceMethod: http.MethodDelete, resourcePath: "/libpod/containers/json", resourceIdentifier: "json"},
 				{name: "head list", method: http.MethodHead, path: "/libpod/containers/json", resourceMethod: http.MethodDelete, resourcePath: "/libpod/containers/json", resourceIdentifier: "json"},
@@ -168,7 +170,7 @@ func TestLibpodCollectionRoutesAreNotResourceIdentifiers(t *testing.T) {
 		},
 		{
 			name:     "images",
-			classify: libpodImageIdentifier,
+			classify: libpodID(route.KindImage),
 			routes: []identifierCollectionRoute{
 				{name: "get list", method: http.MethodGet, path: "/libpod/images/json", resourceMethod: http.MethodDelete, resourcePath: "/libpod/images/json", resourceIdentifier: "json"},
 				{name: "head list", method: http.MethodHead, path: "/libpod/images/json", resourceMethod: http.MethodDelete, resourcePath: "/libpod/images/json", resourceIdentifier: "json"},
@@ -185,7 +187,7 @@ func TestLibpodCollectionRoutesAreNotResourceIdentifiers(t *testing.T) {
 		},
 		{
 			name:     "pods",
-			classify: libpodPodIdentifier,
+			classify: libpodID(route.KindPod),
 			routes: []identifierCollectionRoute{
 				{name: "get list", method: http.MethodGet, path: "/libpod/pods/json", resourceMethod: http.MethodDelete, resourcePath: "/libpod/pods/json", resourceIdentifier: "json"},
 				{name: "head list", method: http.MethodHead, path: "/libpod/pods/json", resourceMethod: http.MethodDelete, resourcePath: "/libpod/pods/json", resourceIdentifier: "json"},
@@ -197,7 +199,7 @@ func TestLibpodCollectionRoutesAreNotResourceIdentifiers(t *testing.T) {
 		},
 		{
 			name:     "networks",
-			classify: libpodNetworkIdentifier,
+			classify: libpodID(route.KindNetwork),
 			routes: []identifierCollectionRoute{
 				{name: "get list", method: http.MethodGet, path: "/libpod/networks/json", resourceMethod: http.MethodDelete, resourcePath: "/libpod/networks/json", resourceIdentifier: "json"},
 				{name: "head list", method: http.MethodHead, path: "/libpod/networks/json", resourceMethod: http.MethodDelete, resourcePath: "/libpod/networks/json", resourceIdentifier: "json"},
@@ -207,7 +209,7 @@ func TestLibpodCollectionRoutesAreNotResourceIdentifiers(t *testing.T) {
 		},
 		{
 			name:     "volumes",
-			classify: libpodVolumeIdentifier,
+			classify: libpodID(route.KindVolume),
 			routes: []identifierCollectionRoute{
 				{name: "get list", method: http.MethodGet, path: "/libpod/volumes/json", resourceMethod: http.MethodDelete, resourcePath: "/libpod/volumes/json", resourceIdentifier: "json"},
 				{name: "head list", method: http.MethodHead, path: "/libpod/volumes/json", resourceMethod: http.MethodDelete, resourcePath: "/libpod/volumes/json", resourceIdentifier: "json"},
@@ -217,7 +219,7 @@ func TestLibpodCollectionRoutesAreNotResourceIdentifiers(t *testing.T) {
 		},
 		{
 			name:     "secrets",
-			classify: libpodSecretIdentifier,
+			classify: libpodID(route.KindSecret),
 			routes: []identifierCollectionRoute{
 				{name: "get list", method: http.MethodGet, path: "/libpod/secrets/json", resourceMethod: http.MethodDelete, resourcePath: "/libpod/secrets/json", resourceIdentifier: "json"},
 				{name: "head list", method: http.MethodHead, path: "/libpod/secrets/json", resourceMethod: http.MethodDelete, resourcePath: "/libpod/secrets/json", resourceIdentifier: "json"},

@@ -9,6 +9,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/queryparam"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 	"github.com/google/go-containerregistry/pkg/name"
 )
 
@@ -80,7 +81,7 @@ func newImagePullPolicy(opts ImagePullOptions) imagePullPolicy {
 // Returning as soon as an import was allowed is what let
 // `?fromSrc=-&fromImage=<any registry>` pull from outside the allowlist.
 func (p imagePullPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
-	if r == nil || r.Method != http.MethodPost || normalizedPath != "/images/create" {
+	if r == nil || r.Method != http.MethodPost || hookOf(http.MethodPost, normalizedPath) != route.HookImagePull {
 		return "", nil
 	}
 

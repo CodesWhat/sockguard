@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
@@ -21,8 +20,8 @@ type routeClass struct {
 	kind   route.Kind
 	name   route.NameRule
 	flavor route.Flavor
-	// native is true when the normalized path starts with /libpod. It selects
-	// Podman's native query decoder whatever row the path resolved to.
+	// native is true for a libpod row, or a Docker row read under the libpod
+	// grammar. It selects Podman's native query decoder.
 	native bool
 }
 
@@ -44,54 +43,29 @@ func routeForPath(method, path string) routeClass {
 // resolveRoute looks path up in the route table unless the caller already did
 // (found is true and m is that lookup's result).
 //
-// Two readings stay as the proxy has always had them, through route.Legacy
-// overrides, and the route parity test records each as drift:
-//   - a /libpod path that no libpod row owns is looked up again with the prefix
-//     cut and read under the Docker row's grammar, so GET
-//     /libpod/containers/a/b/logs streams here although Podman 404s it;
-//   - a few libpod-only rows (image pull and export, play kube, the pod and
-//     system prunes, pod stop and restart) also count without the /libpod
-//     prefix;
-//   - a Docker exec start row with a nested name is no match, because the
-//     hijack layer reads {id} as one segment.
+// One reading stays as the proxy has always had it, through a route.Legacy
+// override: a /libpod path that no libpod row owns is looked up again with the
+// prefix cut and read under the Docker row's grammar (route.OverrideLibpodGrammar),
+// so GET /libpod/containers/a/b/logs streams. Podman matches the escaped path,
+// where a%2Fb is one name, and the normalized path here has it split. The route
+// parity test records it as drift.
 func resolveRoute(method, path string, m route.Match, found bool) routeClass {
-	stripped, native := strings.CutPrefix(path, "/libpod")
-	rc := routeClass{native: native}
 	if !found {
 		m, found = route.Lookup(method, path)
 	}
-	if found && acceptsRoute(m, path) {
-		return rc.with(m)
+	if found {
+		return routeClass{}.with(m)
 	}
-	if native {
+	if route.IsLibpodPath(path) {
+		stripped := path[len(route.LibpodRoot):]
 		if m, found = route.Lookup(method, stripped); found &&
-			route.Legacy(route.ConsumerProxy, m.ID) == route.OverrideLibpodGrammar &&
-			acceptsRoute(m, stripped) {
-			return rc.with(m)
+			route.Legacy(route.ConsumerProxy, m.ID) == route.OverrideLibpodGrammar {
+			rc := routeClass{}.with(m)
+			rc.native = true
+			return rc
 		}
 	}
-	if !native && !found && unprefixedLibpodCandidate(path) {
-		if m, found = route.Lookup(method, "/libpod"+path); found &&
-			route.Legacy(route.ConsumerProxy, m.ID) == route.OverrideUnprefixedLibpod {
-			return rc.with(m)
-		}
-	}
-	return rc
-}
-
-// unprefixedLibpodCandidate reports whether path starts the way one of the
-// rows with route.OverrideUnprefixedLibpod does, so the second lookup (which
-// builds a string) runs only for them.
-func unprefixedLibpodCandidate(path string) bool {
-	return strings.HasPrefix(path, "/images/") || strings.HasPrefix(path, "/play/") ||
-		strings.HasPrefix(path, "/pods/") || strings.HasPrefix(path, "/system/")
-}
-
-func acceptsRoute(m route.Match, path string) bool {
-	if route.Legacy(route.ConsumerProxy, m.ID) == route.OverrideSingleSegment {
-		return !strings.Contains(m.Name(path), "/")
-	}
-	return true
+	return routeClass{}
 }
 
 func (rc routeClass) with(m route.Match) routeClass {
@@ -102,6 +76,7 @@ func (rc routeClass) with(m route.Match) routeClass {
 	rc.kind = c.Kind
 	rc.name = c.Name
 	rc.flavor = c.Flavor
+	rc.native = c.Flavor == route.FlavorLibpod
 	return rc
 }
 

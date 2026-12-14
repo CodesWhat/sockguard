@@ -412,7 +412,7 @@ func middlewareWithPullCheck(
 			// Buildah can import a FROM archive outside the registry pull-policy
 			// path, so even pullpolicy=never cannot constrain its naming effects.
 			// Refuse before mutation or inspection, including warn/audit rollouts.
-			if r.Method == http.MethodPost && (normPath == libpodPrefix+"build" || normPath == libpodPrefix+"local/build" || (podmanUpstream && normPath == "/build")) {
+			if r.Method == http.MethodPost && (normPath == libpodPrefix+"build" || normPath == libpodPrefix+"local/build" || (podmanUpstream && postRouteFor(r, normPath).compatBuild())) {
 				logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyDeniedAccess, buildDenyPodman, nil)
 				_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: buildDenyPodman, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 				return
@@ -423,7 +423,7 @@ func middlewareWithPullCheck(
 			// the Dockerfile's sources, so a build under ownership is refused
 			// until they can be authorized. An upstream not identified as
 			// Podman is treated as Docker, which fails closed.
-			if r.Method == http.MethodPost && normPath == "/build" && !opts.buildSourcesAuthorized {
+			if r.Method == http.MethodPost && postRouteFor(r, normPath).compatBuild() && !opts.buildSourcesAuthorized {
 				logging.SetDeniedWithCode(w, r, reasonCodeOwnerPolicyDeniedAccess, buildDenyOwned, nil)
 				_ = httpjson.Write(w, http.StatusForbidden, httpjson.ErrorResponse{Message: buildDenyOwned, ReasonCode: logging.ReasonCodeForRequest(w, r)})
 				return
@@ -443,7 +443,7 @@ func middlewareWithPullCheck(
 				reason := ""
 				if adminRefs != nil {
 					imageWrite := isImageCreateRoutePath(r.Method, normPath) || isImageLoadRoutePath(r.Method, normPath) ||
-						(r.Method == http.MethodPost && (isCommitPath(normPath) || normPath == "/build" || normPath == libpodPrefix+"build"))
+						(r.Method == http.MethodPost && (isCommitPath(normPath) || postRouteFor(r, normPath).compatBuild() || normPath == libpodPrefix+"build"))
 					if imageWrite {
 						reason = adminRefs.denyReason
 					}
@@ -646,23 +646,23 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 			return nil, err
 		}
 		return &ownershipRequestReferences{imageBatch: batch}, nil
-	case r.Method == http.MethodPost && normPath == "/containers/create":
+	case r.Method == http.MethodPost && post.containerCreate():
 		refs, err := mutateContainerCreateOwnershipBodyWith(r, opts.LabelKey, opts.Owner, opts.UpstreamFlavor, opts.implicitVolumesOn())
 		if refs != nil {
 			refs.addNameQueryLockNames(r, dockerresource.KindContainer)
 		}
 		return refs, err
-	case r.Method == http.MethodPost && post.networkMembershipChange(normPath):
+	case r.Method == http.MethodPost && post.networkMembershipChange():
 		return extractNetworkMembershipOwnershipReferences(r)
-	case r.Method == http.MethodPost && normPath == "/secrets/create":
+	case r.Method == http.MethodPost && post.secretCreate():
 		return mutateCompatSecretCreateOwnershipRequest(r, opts)
-	case r.Method == http.MethodPost && normPath == "/volumes/create":
+	case r.Method == http.MethodPost && post.volumeCreate():
 		return mutateVolumeCreateOwnershipBody(r, opts.LabelKey, opts.Owner, "Labels")
-	case r.Method == http.MethodPost && normPath == "/networks/create":
+	case r.Method == http.MethodPost && post.networkCreate():
 		return mutateNamedCreateBody(r, opts.LabelKey, opts.Owner, dockerresource.KindNetwork)
-	case r.Method == http.MethodPost && normPath == "/configs/create":
+	case r.Method == http.MethodPost && post.configCreate():
 		return mutateNamedCreateBody(r, opts.LabelKey, opts.Owner, dockerresource.KindConfig)
-	case r.Method == http.MethodPost && (normPath == "/services/create" || post.serviceUpdate()):
+	case r.Method == http.MethodPost && (post.serviceCreate() || post.serviceUpdate()):
 		return mutateServiceOwnershipBody(r, opts.LabelKey, opts.Owner)
 	case post.nodeUpdate() || post.swarmUpdate():
 		return nil, addOwnerLabelToBody(r, opts.LabelKey, opts.Owner)
@@ -686,13 +686,13 @@ func mutateOwnershipRequest(r *http.Request, normPath string, opts Options) (*ow
 		return mutateImageCreateOwnershipRequest(r, normPath, opts)
 	case isImageLoadRoutePath(r.Method, normPath):
 		return imageLoadOwnershipReferences(r, normPath, opts), nil
-	case r.Method == http.MethodPost && post.commit(normPath):
+	case r.Method == http.MethodPost && post.commit():
 		return mutateCommitOwnershipRequest(r, normPath, opts)
-	case r.Method == http.MethodPost && (normPath == "/build" || normPath == libpodPrefix+"build"):
+	case r.Method == http.MethodPost && (post.compatBuild() || normPath == libpodPrefix+"build"):
 		return mutateBuildOwnershipRequest(r, normPath, opts)
 	case r.Method == http.MethodPost && normPath == libpodContainerCreatePath:
 		return mutateLibpodContainerCreateOwnershipBodyWith(r, opts.LabelKey, opts.Owner, opts.implicitVolumesOn())
-	case r.Method == http.MethodPost && isLibpodContainerRestorePath(normPath):
+	case r.Method == http.MethodPost && post.libpodRestore():
 		return libpodContainerRestoreOwnershipReferences(r.URL.Query()), nil
 	case r.Method == http.MethodPost && normPath == libpodPodCreatePath:
 		return mutateLibpodPodCreateOwnershipBodyWith(r, opts.LabelKey, opts.Owner, opts.implicitVolumesOn())
@@ -775,7 +775,7 @@ func allowOwnershipRequestWithRoutePath(
 	refs *ownershipRequestReferences,
 ) (ownershipVerdict, string, error) {
 	verdict, reason, err := allowOwnershipRequestUnprefixed(ctx, method, normPath, routePath, opts, inspectResource, inspectExec, refs)
-	if verdict.denied() && isLibpodOwnershipPath(normPath) {
+	if verdict.denied() && route.IsLibpodPath(normPath) {
 		reason = "libpod " + reason
 	}
 	return verdict, reason, err
@@ -881,7 +881,8 @@ func allowPathOwnershipRequest(
 	if reason, deny := imageEffectDenial(method, normPath); deny {
 		return verdictDeny, reason, nil
 	}
-	if kind, identifier, ok := dockerResource(method, normPath); ok {
+	m, found := route.Lookup(method, normPath)
+	if kind, identifier, ok := dockerResourceAt(m, found, method, normPath); ok {
 		switch kind {
 		case route.KindContainer:
 			return checkOwnedResource(ctx, inspectResource, dockerresource.KindContainer, identifier, opts, false)
@@ -937,53 +938,52 @@ func allowPathOwnershipRequest(
 	// translation layer over the same underlying resource store for those
 	// kinds; pods have no Docker-compat equivalent and use
 	// dockerresource.KindLibpodPod.
-	if identifier, ok := libpodContainerIdentifier(method, normPath); ok {
-		return checkOwnedResource(ctx, inspectResource, dockerresource.KindContainer, identifier, opts, false)
-	}
-	if execID, ok := libpodExecIdentifier(normPath); ok {
-		containerID, found, err := inspectExec(ctx, execID)
-		if err != nil {
-			return verdictPassThrough, "", err
+	if target, ok := libpodResourceAt(m, found, method, normPath, routePath); ok {
+		identifier := target.id
+		switch target.kind {
+		case route.KindContainer:
+			return checkOwnedResource(ctx, inspectResource, dockerresource.KindContainer, identifier, opts, false)
+		case route.KindExec:
+			// Podman's exec-session store is shared between the Docker-compat
+			// and libpod route families, so the Docker-compat exec inspect
+			// resolves a libpod-created session's owning container too.
+			containerID, exists, err := inspectExec(ctx, identifier)
+			if err != nil {
+				return verdictPassThrough, "", err
+			}
+			if !exists {
+				return verdictDenyMissing, "owner policy could not resolve exec session", nil
+			}
+			return checkOwnedResource(ctx, inspectResource, dockerresource.KindContainer, containerID, opts, false)
+		case route.KindPod:
+			return checkOwnedResource(ctx, inspectResource, dockerresource.KindLibpodPod, identifier, opts, false)
+		case route.KindNetwork:
+			if method == http.MethodDelete {
+				ctx = withNetworkDeleteName(ctx)
+			}
+			return checkOwnedResource(ctx, inspectResource, dockerresource.KindNetwork, identifier, opts, false)
+		case route.KindVolume:
+			return checkOwnedResource(ctx, inspectResource, dockerresource.KindVolume, identifier, opts, false)
+		case route.KindImage:
+			switch target.scp {
+			case scpRemote:
+				return verdictDeny, "owner policy denied access to remote image source", nil
+			case scpMalformed:
+				// 403, not the 404 an unresolvable target gets: nothing was
+				// looked up. The source is malformed, so there is no image name
+				// to ask the daemon about, and "could not resolve" is reserved
+				// for a lookup that ran and came back empty.
+				return verdictDeny, "owner policy denied access to malformed local image source", nil
+			case scpLocal:
+				return checkOwnedResource(ctx, inspectResource, dockerresource.KindImage, identifier, opts, opts.AllowUnownedImages)
+			}
+			return checkOwnedImageRoute(ctx, inspectResource, identifier, opts, refs, method, normPath)
+		case route.KindSecret:
+			if reason := refuseShadowableSecretName(identifier, opts); reason != "" {
+				return verdictDeny, reason, nil
+			}
+			return checkOwnedResource(ctx, inspectResource, dockerresource.KindSecret, identifier, opts, false)
 		}
-		if !found {
-			return verdictDenyMissing, "owner policy could not resolve exec session", nil
-		}
-		return checkOwnedResource(ctx, inspectResource, dockerresource.KindContainer, containerID, opts, false)
-	}
-	if identifier, ok := libpodPodIdentifier(method, normPath); ok {
-		return checkOwnedResource(ctx, inspectResource, dockerresource.KindLibpodPod, identifier, opts, false)
-	}
-	if identifier, ok := libpodNetworkIdentifier(method, normPath); ok {
-		if method == http.MethodDelete {
-			ctx = withNetworkDeleteName(ctx)
-		}
-		return checkOwnedResource(ctx, inspectResource, dockerresource.KindNetwork, identifier, opts, false)
-	}
-	if identifier, ok := libpodVolumeIdentifier(method, normPath); ok {
-		return checkOwnedResource(ctx, inspectResource, dockerresource.KindVolume, identifier, opts, false)
-	}
-	if identifier, remote, ok := libpodImageScpSource(method, routePath); ok {
-		switch {
-		case remote:
-			return verdictDeny, "owner policy denied access to remote image source", nil
-		case identifier == "":
-			// 403, not the 404 an unresolvable target gets: nothing was
-			// looked up. The source is malformed, so there is no image name
-			// to ask the daemon about, and "could not resolve" is reserved
-			// for a lookup that ran and came back empty.
-			return verdictDeny, "owner policy denied access to malformed local image source", nil
-		default:
-			return checkOwnedResource(ctx, inspectResource, dockerresource.KindImage, identifier, opts, opts.AllowUnownedImages)
-		}
-	}
-	if identifier, ok := libpodImageIdentifierForRoute(method, normPath, routePath); ok {
-		return checkOwnedImageRoute(ctx, inspectResource, identifier, opts, refs, method, normPath)
-	}
-	if identifier, ok := libpodSecretIdentifier(method, normPath); ok {
-		if reason := refuseShadowableSecretName(identifier, opts); reason != "" {
-			return verdictDeny, reason, nil
-		}
-		return checkOwnedResource(ctx, inspectResource, dockerresource.KindSecret, identifier, opts, false)
 	}
 	return verdictPassThrough, "", nil
 }
@@ -2029,7 +2029,7 @@ func addOwnerLabelFilter(r *http.Request, normPath, labelKey, owner string, podm
 		for _, selector := range injected {
 			enforced[selectorLabelKey(selector)] = struct{}{}
 		}
-		podmanImageList := podmanUpstream && (normPath == "/images/json" || normPath == libpodPrefix+"images/json")
+		podmanImageList := podmanUpstream && isImageListPath(normPath)
 		for _, clientValue := range filters[filterKey] {
 			if clientValue == "" {
 				continue

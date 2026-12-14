@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
 
@@ -151,11 +152,11 @@ func imageLoadDestinations(record *logging.ImageLoadRecord, normPath string, fla
 		return nil, imageLoadDenyUninspected
 	case record.Unreadable:
 		return nil, imageLoadDenyUnreadable
-	case record.LegacyNames && !isLibpodOwnershipPath(normPath):
+	case record.LegacyNames && !route.IsLibpodPath(normPath):
 		return nil, imageLoadDenyLegacyNames
 	}
 	naming := imageTagNamedAsStored
-	if !isLibpodOwnershipPath(normPath) {
+	if !route.IsLibpodPath(normPath) {
 		naming = imageTagNamingFor(flavor)
 	}
 

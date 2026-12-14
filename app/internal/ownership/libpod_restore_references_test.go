@@ -19,7 +19,7 @@ func TestIsLibpodContainerRestorePath(t *testing.T) {
 		"/libpod/containers/create/restore": true,
 	}
 	for path, want := range tests {
-		if got := isLibpodContainerRestorePath(path); got != want {
+		if got := postRouteOfPath(path).libpodRestore(); got != want {
 			t.Errorf("isLibpodContainerRestorePath(%q) = %v, want %v", path, got, want)
 		}
 	}

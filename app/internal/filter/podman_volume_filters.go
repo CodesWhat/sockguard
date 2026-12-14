@@ -3,6 +3,8 @@ package filter
 import (
 	"slices"
 	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // PodmanVolumeListPath and PodmanVolumeLibpodListPath are the normalized
@@ -19,7 +21,8 @@ func IsPodmanVolumeListPath(normPath string) bool {
 
 // IsPodmanVolumePrunePath reports whether normPath is a volume prune route.
 func IsPodmanVolumePrunePath(normPath string) bool {
-	return normPath == "/volumes/prune" || normPath == libpodPathPrefix+"volumes/prune"
+	_, e, ok := postRoute(normPath)
+	return ok && e.Kind == route.KindVolume && e.Effect == route.EffectDelete && e.Name == route.NameNone
 }
 
 // PodmanVolumeFilterDenyReason reports whether a decoded volume filter set

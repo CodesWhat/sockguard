@@ -211,6 +211,7 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 	}
 	warnIfDefaultProfileExcluded(cfg, logger)
 	warnIfRulesMatchNoKnownRoute(cfg, logger)
+	warnIfRulesAdmitDebugOrBuildkitControlRoutes(cfg, logger)
 	warnIfCreateAllowedWithResponseRedaction(cfg, logger)
 	warnIfProfileDisablesRedaction(cfg, logger)
 	warnIfQueryDenyRules(cfg, logger)

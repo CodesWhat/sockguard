@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // libpodPathPrefix is the literal namespace prefix for Podman's native
@@ -14,18 +15,7 @@ import (
 // constant so a crafted Docker-shaped path (e.g. "/containers/create") can
 // never satisfy a libpod predicate, and vice versa — see
 // TestLibpodMatchersNeverMatchDockerPathsAndViceVersa.
-const libpodPathPrefix = "/libpod/"
-
-// isLibpodPath reports whether normalizedPath falls under Podman's native
-// libpod API namespace. normalizedPath must already have gone through
-// NormalizePath (version prefix stripped, path cleaned) — this function does
-// no cleaning of its own, so callers must never pass a raw request path
-// straight from the wire (a literal "/libpod/../containers/create" would
-// otherwise falsely match; NormalizePath collapses it to "/containers/create"
-// before any matcher in this file ever sees it).
-func isLibpodPath(normalizedPath string) bool {
-	return apipath.IsLibpodPath(normalizedPath)
-}
+const libpodPathPrefix = route.LibpodPathPrefix
 
 // isLibpodContainerCreatePath matches POST /libpod/containers/create, the
 // libpod equivalent of Docker's POST /containers/create.
@@ -180,7 +170,7 @@ func isLibpodPlayKubePath(normalizedPath string) bool {
 // out of inspection, not into it.
 //
 // normalizedPath must already have gone through NormalizePath, for the reason
-// isLibpodPath's doc comment gives.
+// apipath's package doc gives.
 func containerSubresourcePath(normalizedPath string, subresource string) (libpod bool, ok bool) {
 	rest, found := strings.CutPrefix(normalizedPath, libpodPathPrefix+"containers/")
 	if found {
