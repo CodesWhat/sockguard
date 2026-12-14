@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The monthly mutation workflow now prints the weighted mutation score (percent, killed, lived and package reports counted) as a line in the run log and the job summary, on every ref. It used to reach only the step outputs, so the run page showed the per-package table with no total.
+- The nightly deep fuzz matrix now runs `FuzzOwnershipMutateServiceBody`, which only the monthly tier covered.
+
 ## [3.5.6-rc.1] - 2026-12-14
 
 ### Security
