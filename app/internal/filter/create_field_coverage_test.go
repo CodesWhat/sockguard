@@ -396,7 +396,7 @@ var libpodFieldCoverage = map[string]fieldCoverage{
 	"startupHealthConfig":  noTwin("Podman's second health check, held to the command policy like healthconfig. Compat has Healthcheck only."),
 	"env_host":             noTwin("copies the Podman daemon's environment into the container (allow_env_host). Compat Env is only what the body lists."),
 	"httpproxy":            noTwin("makes Podman inject the daemon's proxy variables. Refused while an environment restriction is configured. Compat has no equivalent."),
-	"secret_env":           noTwin("names Podman secrets to expose as variables. The launch policy refuses it while an environment restriction is configured, and owner isolation refuses a non-empty value. Compat has no equivalent."),
+	"secret_env":           noTwin("names Podman secrets to expose as variables. Each value has to match allowed_secrets while it is set, the launch policy refuses it while an environment restriction is configured, and owner isolation refuses a non-empty value. Compat has no equivalent."),
 	"envmerge":             noTwin("env files merged by Podman. Refused while an environment restriction is configured. Compat has no equivalent."),
 	"image":                pairs("image-not-listed"),
 	"image_volumes":        noTwin("mounts the image's volumes, refused under allowed_images and image trust enforce. Compat's image volumes are the Volumes keys."),
@@ -472,9 +472,9 @@ var libpodFieldCoverage = map[string]fieldCoverage{
 
 	// Not read by anything in the inspector.
 	"label_nested":                   pairs("selinux-label-nested"),
-	"secrets":                        decodedOnly("Podman secrets mounted into the container by name. No inspector gate and no allowlist. Only owner isolation reads it, and only when enabled. Compat has no secrets outside Swarm."),
-	"seccomp_policy":                 ungated("default or image. With image, Podman takes the seccomp profile from the image's label, while the inspector reads an unset seccomp_profile_path as the default profile for allowed_seccomp_profiles. The image is the only input, so allowed_images and image trust bound it."),
-	"cgroups_mode":                   ungated("enabled, disabled, no-conmon or split. Disabled and no-conmon change where the cgroup, and so the resource_limits that require_*_limit read, are applied. Not read."),
+	"secrets":                        noTwin("Podman secrets mounted into the container by name. Each Source has to match allowed_secrets while it is set, and owner isolation reads it too. Compat has no secrets outside Swarm."),
+	"seccomp_policy":                 noTwin("image takes the seccomp profile from an image label, which allowed_seccomp_profiles and deny_unconfined_seccomp can't read, so it is refused while either is set. Compat has no equivalent."),
+	"cgroups_mode":                   noTwin("disabled leaves the container outside the cgroup the limits are written to, so it is refused while any require_*_limit is set. Compat has no equivalent."),
 	"artifact_volumes":               ungated("mounts the content of a named Podman artifact. The source is the daemon's artifact store, not a host path, and nothing reads it."),
 	"mask":                           ungated("adds paths to mask inside the container. Podman keeps its default masked set, and removing it is unmask, which is gated."),
 	"hostusers":                      ungated("copies named host user accounts into the container's /etc/passwd. Reveals host account lines only."),

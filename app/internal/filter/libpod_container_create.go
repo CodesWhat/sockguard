@@ -64,6 +64,10 @@ type LibpodContainerCreateOptions struct {
 	// grammar as container_create's. Empty denies the field outright.
 	AllowedGroupAdd   []string
 	AllowedExtraHosts []string
+	// AllowedSecrets, when non-empty, requires the source of every secrets[]
+	// entry and every secret_env value to match an entry, which may use "*" as
+	// a glob. Empty puts no limit on them. See evalSecrets.
+	AllowedSecrets []string
 
 	// RestrictNamespaceSharing gates netns/pidns/ipcns/userns/utsns/cgroupns
 	// objects of the form {"nsmode":"container","value":"<ref>"} (join another
@@ -255,6 +259,7 @@ type libpodContainerCreatePolicy struct {
 	allowedDevices           []string
 	allowedGroupAdd          map[string]struct{}
 	allowedExtraHosts        []extraHostEntry
+	allowedSecrets           []string
 
 	allowTmpfsPrivilegedOptions bool
 
@@ -346,6 +351,7 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		allowedDevices:                    allowedDevices,
 		allowedGroupAdd:                   canonicalGIDAllowlist(opts.AllowedGroupAdd),
 		allowedExtraHosts:                 extraHostAllowlist(opts.AllowedExtraHosts),
+		allowedSecrets:                    normalizeStringList(opts.AllowedSecrets),
 		restrictNamespaceSharing:          opts.RestrictNamespaceSharing,
 		allowedNamespaceSharingContainers: normalizeStringList(opts.AllowedNamespaceSharingContainers),
 		allowAllCapabilities:              opts.AllowAllCapabilities,
@@ -455,6 +461,7 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	lowerLibpodMountAccess(&createReq, it)
 	lowerLibpodScalars(&createReq, it)
 	lowerLibpodNetworkMode(&createReq, it)
+	lowerLibpodSecrets(&createReq, it)
 	// Libpod's mount rules read no daemon state, so only a verdict comes back.
 	if reason, _ := evaluateStages(r.Context(), it, &policy, libpodHeadStages); reason != "" {
 		return reason, nil
