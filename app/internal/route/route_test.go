@@ -359,6 +359,13 @@ func TestLookupCollisionGroups(t *testing.T) {
 		pattern      string
 		name         string
 	}{
+		// the experimental checkpoint delete takes one segment before and after
+		// /checkpoints/; any other depth is the greedy container delete.
+		{"DELETE", "/containers/x/checkpoints/y", "/containers/{name}/checkpoints/{checkpoint}", "x"},
+		{"DELETE", "/containers/a/b/checkpoints/y", "/containers/{name:.*}", "a/b/checkpoints/y"},
+		{"DELETE", "/containers/x/checkpoints/y/z", "/containers/{name:.*}", "x/checkpoints/y/z"},
+		{"GET", "/containers/a/b/checkpoints", "/containers/{name:.*}/checkpoints", "a/b"},
+		{"POST", "/containers/a/b/checkpoints", "/containers/{name:.*}/checkpoints", "a/b"},
 		// libpod image push, tag and untag are registered ahead of the SCP
 		// catch-all, so a nested push path is a push of "scp/x".
 		{"POST", "/libpod/images/scp/x/push", "/libpod/images/{name:.*}/push", "scp/x"},
@@ -576,6 +583,7 @@ func TestLookupAgainstOracle(t *testing.T) {
 // and one-segment pairs: those win because Lookup checks literals and fixed
 // templates before greedy ones.
 var knownOverlaps = []string{
+	"DELETE /containers/{name}/checkpoints/{checkpoint} beats /containers/{name:.*}",
 	"DELETE /libpod/artifacts/remove beats /libpod/artifacts/{name:.*}",
 	"DELETE /libpod/images/remove beats /libpod/images/{name:.*}",
 	"GET /debug/pprof/cmdline beats /debug/pprof/{name}",

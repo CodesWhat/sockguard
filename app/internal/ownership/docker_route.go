@@ -52,9 +52,6 @@ func dockerResourceAt(m route.Match, found bool, method, normPath string) (route
 		return route.KindNone, "", false
 	}
 	name := m.Name(normPath)
-	if route.Legacy(route.ConsumerOwnership, m.ID) == route.OverrideCheckpointDelete {
-		name = checkpointDeleteName(name)
-	}
 	if name == "" {
 		return route.KindNone, "", false
 	}
@@ -91,19 +88,6 @@ func trimImageSuffix(rest string) string {
 	for _, suffix := range imageActionSuffixes {
 		if name, ok := strings.CutSuffix(rest, suffix); ok {
 			return name
-		}
-	}
-	return rest
-}
-
-// checkpointDeleteName is the container name in a path remainder that may be
-// "{name}/checkpoints/{checkpoint}". dockerd registers that delete with a
-// single-segment name, so a slash-bearing name before /checkpoints/ never
-// matches it and the whole remainder is the name.
-func checkpointDeleteName(rest string) string {
-	if i := strings.LastIndex(rest, "/checkpoints/"); i > 0 && !strings.Contains(rest[:i], "/") {
-		if cp := rest[i+len("/checkpoints/"):]; cp != "" && !strings.Contains(cp, "/") {
-			return rest[:i]
 		}
 	}
 	return rest

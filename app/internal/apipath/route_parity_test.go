@@ -61,7 +61,12 @@ func TestRouteParity(t *testing.T) {
 			name, action, ok := DockerContainerRoute(s.Method, norm)
 			wantAction := ""
 			if _, tail, found := strings.Cut(e.Pattern, "}/"); found {
+				// The action is the literal suffix after the name. A second
+				// parameter (the checkpoint delete's {checkpoint}) ends it.
 				wantAction = tail
+				if i := strings.Index(tail, "/{"); i >= 0 {
+					wantAction = tail[:i]
+				}
 			}
 			if !ok || name != m.Name(norm) || action != wantAction {
 				found.Add(s, "container-route", norm+": got ("+name+", "+action+", "+boolStr(ok)+"), want ("+m.Name(norm)+", "+wantAction+", true)")

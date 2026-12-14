@@ -56,8 +56,5 @@ var catalogAliases = []struct{ Method, Catalog, Table string }{
 // and to have no table row, so an entry goes when the table grows the route.
 var catalogOnly = []struct{ Method, Path, Reason string }{
 	{"GET", "/networks/", "the trailing-slash twin of GET /networks; the normalized path Lookup receives has no trailing slash"},
-	{"DELETE", "/containers/{name}/checkpoints/{checkpoint}", "experimental: a daemon started with --experimental registers it ahead of the container router; ownership reads it through OverrideCheckpointDelete and the cmd refusal lists carry it by hand, so the table holds no row"},
-	{"GET", "/containers/{name:.*}/checkpoints", "experimental, as above; it lists a caller-chosen daemon-host directory and sits on cmd's sensitive-exfil list by hand"},
-	{"POST", "/containers/{name:.*}/checkpoints", "experimental, as above; sits on cmd's body-sensitive write list by hand"},
 	{"OPTIONS", "/{anyroute:.*}", "moby's CORS preflight handler answers any path; the table models no OPTIONS method"},
 }

@@ -91,26 +91,7 @@ func readTarget(normPath string) visibilityTarget {
 	if m, ok := route.Lookup(http.MethodGet, normPath); ok {
 		return readFromMatch(m, normPath)
 	}
-	if t := checkpointListing(normPath); t.ok {
-		return t
-	}
 	return greedyLibpodRead(normPath)
-}
-
-// checkpointListing resolves GET /containers/{name:.*}/checkpoints, the
-// experimental checkpoint listing. Moby registers it only on an experimental
-// daemon, so the route catalog and the table have no row for it, but the gate
-// has always checked it like any other read of the container.
-func checkpointListing(normPath string) visibilityTarget {
-	rest, ok := strings.CutPrefix(normPath, "/containers/")
-	if !ok {
-		return visibilityTarget{}
-	}
-	name, ok := strings.CutSuffix(rest, "/checkpoints")
-	if !ok || name == "" {
-		return visibilityTarget{}
-	}
-	return visibilityTarget{ok: true, kind: dockerresource.KindContainer, patterns: true, identifier: name, tail: "checkpoints"}
 }
 
 // postTarget resolves a path as a data-disclosing POST.

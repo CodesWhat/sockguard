@@ -5,6 +5,7 @@ package route
 const (
 	srcBuildkitRegistry = "app/internal/buildkitproxy/registry.go"
 	srcMobyBuild        = "moby api/server/router/build/build.go"
+	srcMobyCheckpoint   = "moby api/server/router/checkpoint/checkpoint.go"
 	srcMobyContainer    = "moby api/server/router/container/container.go"
 	srcMobyDebug        = "moby api/server/router/debug/debug.go"
 	srcMobyDistribution = "moby api/server/router/distribution/distribution.go"
@@ -96,6 +97,10 @@ var table = []Entry{
 	{Method: "POST", Pattern: "/containers/{name:.*}/stop", Flavor: FlavorCompat, Kind: KindContainer, Name: NameGreedy, Effect: EffectMutate, Stream: StreamGraceBound, Source: srcMobyContainer},
 	{Method: "POST", Pattern: "/containers/{name:.*}/wait", Flavor: FlavorCompat, Kind: KindContainer, Name: NameGreedy, Effect: EffectMutate, Stream: StreamAlways, Source: srcMobyContainer},
 	{Method: "GET", Pattern: "/containers/{name:.*}/top", Flavor: FlavorCompat, Kind: KindContainer, Name: NameGreedy, Effect: EffectExfil, Stream: StreamQueryStream, Source: srcMobyContainer}, // Streams only on a Podman upstream; Docker ignores ?stream. proxy's parity test confirms it.
+	// Experimental: a daemon started with --experimental registers the checkpoint router ahead of the container router.
+	{Method: "DELETE", Pattern: "/containers/{name}/checkpoints/{checkpoint}", BodySensitive: true, Kind: KindContainer, Name: NameSegment, Effect: EffectDelete, Hook: HookContainerRemove, Source: srcMobyCheckpoint}, // Hook and BodySensitive although it reads no remove query: the filter has always run the remove gates on it (the greedy container delete took it) and the startup refusal has always probed it with the checkpoint writes. Both stay.
+	{Method: "GET", Pattern: "/containers/{name:.*}/checkpoints", Kind: KindContainer, Name: NameGreedy, Effect: EffectExfil, Source: srcMobyCheckpoint},                                                                // Lists the entries of a caller-chosen directory on the daemon host (?dir=).
+	{Method: "POST", Pattern: "/containers/{name:.*}/checkpoints", BodySensitive: true, Kind: KindContainer, Name: NameGreedy, Effect: EffectCreate, Source: srcMobyCheckpoint},
 	{Method: "DELETE", Pattern: "/containers/{name:.*}", Flavor: FlavorCompat, Kind: KindContainer, Name: NameGreedy, Effect: EffectDelete, Hook: HookContainerRemove, Source: srcMobyContainer},
 
 	// commit

@@ -58,11 +58,6 @@ const (
 	// OverrideUngated: the consumer deliberately takes no action on the row
 	// although its kind and name say it should.
 	OverrideUngated
-	// OverrideCheckpointDelete: the consumer reads DELETE
-	// /containers/{name}/checkpoints/{checkpoint} as a checkpoint delete on the
-	// single-segment container before it. The table has no checkpoint rows, so
-	// the greedy container delete would otherwise take the whole remainder.
-	OverrideCheckpointDelete
 	// OverrideAnyMethod: the consumer reads a POST row for every method. The
 	// libpod network connect and disconnect and the libpod commit have always
 	// been recognized from the path alone, so a GET or DELETE on them is read
@@ -88,7 +83,6 @@ var legacyRows = []legacyRow{
 	// names no local image has, so there is no stored image to check.
 	{ConsumerVisibility, "GET", "/libpod/images/{name:.*}/resolve", OverrideUngated},
 
-	{ConsumerOwnership, "DELETE", "/containers/{name:.*}", OverrideCheckpointDelete},
 	// Podman registers healthcheck as {name:.*}; ownership has always read the
 	// libpod container name as the first segment, as for every other libpod
 	// container route.
