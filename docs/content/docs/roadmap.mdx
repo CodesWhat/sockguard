@@ -354,6 +354,17 @@ not a published v3.1 release or a statement-coverage score.
 | Metrics | Label values with invalid UTF-8 are emitted with U+FFFD in place of the bad bytes, so a scrape no longer fails to parse. |
 | Performance | The reverse proxy reuses its 32KB response copy buffers through a pool, cutting per-request allocation on a 4 MiB body from about 40.4 KB to about 7.7 KB. |
 
+## In progress for the next 3.5 release
+
+| Track | What's landing |
+| --- | --- |
+| Route table | The proxy reads stream and hijack classes, and the approvals and ping routes, from one route table, with one shared parser for the API version segment. |
+| Create intent | Docker container create, Podman container create and Podman pod create read their fields through one shared create intent and one evaluator. Policy decisions and deny reasons stay the same. |
+| Podman create gates | `POST /libpod/containers/create` now enforces `require_no_new_privileges`, `require_drop_all_capabilities`, `required_labels` and `deny_selinux_label_override`, denies `cgroups_mode` values that skip resource limits while a `require_*_limit` gate is on, denies `seccomp_policy: "image"` while a seccomp gate is set, and applies the endpoint config rules to the `Networks` map. |
+| Ownership | On a Podman upstream, a Docker-compatible create (`POST /containers/create`) checks the named volumes in the top-level `Volumes` map, and a native create (`POST /libpod/containers/create`) checks the named volumes in the `volumes` list and the `mounts` entries of type `image`. A cluster volume no longer satisfies a mount, and the owner label can't be set through `VolumeOptions.Labels`. |
+
+These are unreleased. See the `[Unreleased]` section of the CHANGELOG for the full list.
+
 ## Twelve-month direction
 
 Future work depends on risk and demand:
