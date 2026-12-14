@@ -165,6 +165,18 @@ EOF
   exit 0
 fi
 
+# Caps the total no-signatures backoff of one script run, measured from
+# VERIFY_STARTED_AT below. Validated before the tool checks so a bad value is
+# a usage error (2) wherever the script runs. A wait that would pass it ends
+# the run with EXIT_SIGNATURE_MISSING.
+VERIFY_DEADLINE_SECONDS="${SOCKGUARD_VERIFY_DEADLINE_SECONDS:-1200}"
+case "${VERIFY_DEADLINE_SECONDS}" in
+  '' | *[!0-9]*)
+    echo "verify-published-release.sh: SOCKGUARD_VERIFY_DEADLINE_SECONDS must be a non-negative integer" >&2
+    exit 2
+    ;;
+esac
+
 REQUIRED_TOOLS=(cosign gh sha256sum)
 if [ "${CHART_ONLY}" -eq 1 ]; then
   REQUIRED_TOOLS=(cosign)
@@ -200,15 +212,6 @@ OTHER_FAILURE_ATTEMPTS=3
 # Exit code once "no signatures found" outlasts the backoff or the deadline.
 # The workflow's outer retry loops stop on it instead of multiplying the wait.
 EXIT_SIGNATURE_MISSING=75
-# Caps the total no-signatures backoff of one script run, measured from script
-# start. A wait that would pass it ends the run with EXIT_SIGNATURE_MISSING.
-VERIFY_DEADLINE_SECONDS="${SOCKGUARD_VERIFY_DEADLINE_SECONDS:-1200}"
-case "${VERIFY_DEADLINE_SECONDS}" in
-  '' | *[!0-9]*)
-    echo "verify-published-release.sh: SOCKGUARD_VERIFY_DEADLINE_SECONDS must be a non-negative integer" >&2
-    exit 2
-    ;;
-esac
 VERIFY_STARTED_AT="${SECONDS}"
 
 verify_image() {
