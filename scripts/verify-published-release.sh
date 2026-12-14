@@ -165,6 +165,18 @@ EOF
   exit 0
 fi
 
+# Caps the total no-signatures backoff of one script run, measured from
+# VERIFY_STARTED_AT below. Validated before the tool checks so a bad value is
+# a usage error (2) wherever the script runs. A wait that would pass it ends
+# the run with EXIT_SIGNATURE_MISSING.
+VERIFY_DEADLINE_SECONDS="${SOCKGUARD_VERIFY_DEADLINE_SECONDS:-1200}"
+case "${VERIFY_DEADLINE_SECONDS}" in
+  '' | *[!0-9]*)
+    echo "verify-published-release.sh: SOCKGUARD_VERIFY_DEADLINE_SECONDS must be a non-negative integer" >&2
+    exit 2
+    ;;
+esac
+
 REQUIRED_TOOLS=(cosign gh sha256sum)
 if [ "${CHART_ONLY}" -eq 1 ]; then
   REQUIRED_TOOLS=(cosign)
@@ -176,24 +188,84 @@ for tool in "${REQUIRED_TOOLS[@]}"; do
   fi
 done
 
-# Cosign verify retries cushion the registry pull + Rekor lookup against
-# transient network errors; QA-6 should not flake the release on a one-off.
+# Images that already verified are recorded here so the workflow's outer
+# retry of this whole script skips them instead of re-verifying (and
+# re-waiting on) work that passed. Only active on a CI runner (RUNNER_TEMP) or
+# when SOCKGUARD_VERIFY_STATE_DIR is set, so a local rerun never trusts a
+# stale marker.
+VERIFY_STATE_DIR=""
+if [ -n "${SOCKGUARD_VERIFY_STATE_DIR:-}" ]; then
+  VERIFY_STATE_DIR="${SOCKGUARD_VERIFY_STATE_DIR}"
+elif [ -n "${RUNNER_TEMP:-}" ]; then
+  VERIFY_STATE_DIR="${RUNNER_TEMP}/sockguard-verify-${RELEASE_TAG}"
+fi
+if [ -n "${VERIFY_STATE_DIR}" ]; then
+  mkdir -p "${VERIFY_STATE_DIR}"
+fi
+
+# Waits (seconds) between attempts while a registry has not surfaced the
+# signature yet: about 11 minutes in all. quay.io is eventually consistent on
+# the signature tag; v3.5.5 saw "no signatures found" for over 13 minutes.
+SIGNATURE_LAG_BACKOFF=(5 15 30 60 120 180 240)
+# Any other failure keeps the short retry, which cushions a one-off network error.
+OTHER_FAILURE_ATTEMPTS=3
+# Exit code once "no signatures found" outlasts the backoff or the deadline.
+# The workflow's outer retry loops stop on it instead of multiplying the wait.
+EXIT_SIGNATURE_MISSING=75
+VERIFY_STARTED_AT="${SECONDS}"
+
 verify_image() {
   local image="$1"
+  local marker=""
+  if [ -n "${VERIFY_STATE_DIR}" ]; then
+    marker="${VERIFY_STATE_DIR}/$(printf '%s' "${image}" | tr -c 'A-Za-z0-9._-' '_')"
+    if [ -e "${marker}" ]; then
+      echo "==> cosign verify ${image} (already verified in this run, skipping)"
+      return 0
+    fi
+  fi
   echo "==> cosign verify ${image}"
-  for attempt in 1 2 3; do
+  local attempt=0 err_file err wait exhausted=0
+  err_file="$(mktemp)"
+  while :; do
+    attempt=$((attempt + 1))
     if cosign verify \
       --certificate-identity-regexp "${IDENTITY_REGEX}" \
       --certificate-oidc-issuer "${ISSUER}" \
-      "${image}" >/dev/null; then
+      "${image}" >/dev/null 2>"${err_file}"; then
+      rm -f "${err_file}"
+      if [ -n "${marker}" ]; then
+        : >"${marker}"
+      fi
       return 0
     fi
-    if [ "${attempt}" -eq 3 ]; then
-      echo "==> FAIL: cosign verify ${image} after 3 attempts" >&2
-      return 1
+    err="$(cat "${err_file}")"
+    if grep -qi 'no signatures found' <<<"${err}"; then
+      if [ "${attempt}" -gt "${#SIGNATURE_LAG_BACKOFF[@]}" ]; then
+        exhausted=1
+        break
+      fi
+      wait="${SIGNATURE_LAG_BACKOFF[$((attempt - 1))]}"
+      if [ $((SECONDS - VERIFY_STARTED_AT + wait)) -gt "${VERIFY_DEADLINE_SECONDS}" ]; then
+        exhausted=1
+        break
+      fi
+      echo "==> no signatures found for ${image} yet (attempt ${attempt}); waiting ${wait}s for the registry" >&2
+    else
+      if [ "${attempt}" -ge "${OTHER_FAILURE_ATTEMPTS}" ]; then
+        break
+      fi
+      wait=5
     fi
-    sleep 5
+    sleep "${wait}"
   done
+  printf '%s\n' "${err}" >&2
+  rm -f "${err_file}"
+  echo "==> FAIL: cosign verify ${image} after ${attempt} attempts" >&2
+  if [ "${exhausted}" -eq 1 ]; then
+    return "${EXIT_SIGNATURE_MISSING}"
+  fi
+  return 1
 }
 
 if [ "${CHART_ONLY}" -eq 0 ]; then

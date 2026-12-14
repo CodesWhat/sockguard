@@ -13,8 +13,8 @@ import (
 )
 
 // network_internal.go holds require_internal_networks, the opt-in gate for
-// sandboxing a client: every network a Docker container create or network
-// connect puts a container on has to be one created with internal: true, which
+// sandboxing a client: every network a Docker or libpod container create, or a
+// network connect, puts a container on has to be one created with internal: true, which
 // has no external egress. A Docker build is held to the same rule through its
 // networkmode query parameter, and the BuildKit tunnel through
 // buildkitproxy.SolvePolicy.RequireInternalNetworks.
@@ -48,8 +48,6 @@ func (p PolicyConfig) buildOptions() BuildOptions {
 // other route. With the option on these are refused outright.
 func uncoveredInternalRouteSubject(normalizedPath string) string {
 	switch {
-	case isLibpodContainerCreatePath(normalizedPath):
-		return "libpod container create"
 	case isLibpodNetworkConnectPath(normalizedPath):
 		return "libpod network connect"
 	case isLibpodPodCreatePath(normalizedPath):

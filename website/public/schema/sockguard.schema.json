@@ -1101,7 +1101,7 @@
           "type": ["boolean", "null"]
         },
         "require_internal_networks": {
-          "description": "RequireInternalNetworks requires every network the container joins to resolve, through the daemon, to a network created with internal: true (no external egress). \"none\" passes. \"host\", \"bridge\", \"default\", an empty NetworkMode (even with EndpointsConfig entries) and a mode that joins an existing namespace (container:<id>, ns:<path>, slirp4netns, pasta) are refused. POST /networks/{id}/connect is held to it too, and request_body.network.require_internal_networks turns on the same two checks. POST /build must pass networkmode=none or name an internal network, and a BuildKit solve must run with no network (the network.host entitlement is refused). The routes it doesn't cover (libpod create, connect, pod create, play kube, restore, quadlet install and build, and service create and update) are refused while it is set. Default false.",
+          "description": "RequireInternalNetworks requires every network the container joins to resolve, through the daemon, to a network created with internal: true (no external egress). \"none\" passes. \"host\", \"bridge\", \"default\", an empty NetworkMode (even with EndpointsConfig entries) and a mode that joins an existing namespace (container:<id>, ns:<path>, slirp4netns, pasta) are refused. POST /networks/{id}/connect is held to it too, and request_body.network.require_internal_networks turns on the same two checks. POST /build must pass networkmode=none or name an internal network, and a BuildKit solve must run with no network (the network.host entitlement is refused). POST /libpod/containers/create is held to it through its netns and Networks fields (cni_networks and the Networks key default are refused). The routes it doesn't cover (libpod connect, pod create, play kube, restore, quadlet install and build, and service create and update) are refused while it is set. Default false.",
           "type": ["boolean", "null"]
         },
         "require_memory_limit": {
@@ -1829,6 +1829,10 @@
             "type": ["string", "null"]
           },
           "type": ["array", "null"]
+        },
+        "deny_namespace_path_mode": {
+          "description": "DenyNamespacePathMode denies a netns of {\"nsmode\":\"path\"} even when allow_host_network is true, like container_create.deny_namespace_path_mode does for NetworkMode \"ns:<path>\". Default false.",
+          "type": ["boolean", "null"]
         },
         "deny_negative_oom_score_adj": {
           "description": "DenyNegativeOomScoreAdj denies a negative \"oom_score_adj\", mirroring container_create.deny_negative_oom_score_adj. Default false.",

@@ -1482,20 +1482,10 @@ func buildImageTrustRaw(opts ImageTrustOptions) imagetrust.RawConfig {
 	}
 }
 
-// The dimension groups the compat inspector runs, in order. The mounts and the
-// endpoint configs are lowered between them, so a body an earlier check denies
-// never pays for sorting a large Config.Volumes or EndpointsConfig.
-var (
-	compatHeadStages = [][]createDim{
-		launchImageDims, compatHostAccessDims, sysctlsDims, compatVolumesFromDims,
-		compatHostUTSDims, compatScalarHeadDims,
-	}
-	compatMountStages = [][]createDim{
-		compatScalarMountDims, compatDeviceDims, compatMountFieldDims,
-		compatAnnotationDims, compatMountDims,
-	}
-	compatLateStages = [][]createDim{compatNetworkDims, compatConfinementDims, compatResourceDims}
-)
+// The compat inspector's dimensions, in createDimOrder. The mounts and the
+// endpoint configs are lowered between the three stages, so a body an earlier
+// check denies never pays for sorting a large Config.Volumes or EndpointsConfig.
+var compatStages = shapeDimStages(createShapeCompat)
 
 func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
 	if r == nil || r.Method != http.MethodPost || hookOf(http.MethodPost, normalizedPath) != route.HookContainerCreate {
@@ -1540,17 +1530,21 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	lowerCompatConfinement(createReq, it)
 	lowerCompatDevices(createReq, it)
 	lowerCompatScalars(createReq, it)
-	if reason, _ := evaluateStages(r.Context(), it, &policy, compatHeadStages); reason != "" {
+	if reason, err := evaluateStages(r.Context(), it, &policy, compatStages[0:1]); err != nil {
+		return "", bindPropagationLookupFailure(logger, r, "container create", err)
+	} else if reason != "" {
 		return reason, nil
 	}
 	lowerCompatMountAccess(createReq, it)
-	if reason, err := evaluateStages(r.Context(), it, &policy, compatMountStages); err != nil {
+	if reason, err := evaluateStages(r.Context(), it, &policy, compatStages[1:2]); err != nil {
 		return "", bindPropagationLookupFailure(logger, r, "container create", err)
 	} else if reason != "" {
 		return reason, nil
 	}
 	lowerCompatEndpoints(createReq, it)
-	if reason, _ := evaluateStages(r.Context(), it, &policy, compatLateStages); reason != "" {
+	if reason, err := evaluateStages(r.Context(), it, &policy, compatStages[2:3]); err != nil {
+		return "", bindPropagationLookupFailure(logger, r, "container create", err)
+	} else if reason != "" {
 		return reason, nil
 	}
 	return pinVerifiedImage(logger, r, p.imageTrust(), "container create", createReq.Image, body, rewriteJSONImageField)
