@@ -59,6 +59,7 @@ const (
 	reasonCodeRequestBodyAmbiguous          = "request_body_ambiguous"
 	reasonCodeReadExfiltrationAckRequired   = "read_exfiltration_acknowledgment_required"
 	reasonCodeNonCanonicalMethod            = "non_canonical_method"
+	reasonCodePathControlCharacter          = "path_control_character"
 )
 
 // PolicyConfig configures deny-response behavior plus request-body inspection
@@ -320,6 +321,17 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 				return
 			}
 
+			// No Docker or Podman object name holds an ASCII control character,
+			// but the route table's greedy and single-segment names would
+			// accept one in places (moby's name regex rejects a line feed
+			// while Podman's accepts it), and a request the table cannot
+			// match skips the body inspectors hooked to its row. Refuse them
+			// before any matching, in every rollout mode.
+			if r.URL != nil && pathHasControlCharacter(r.URL.Path) {
+				denyWithReasonCode(w, r, logger, reasonCodePathControlCharacter, "request path must not contain control characters", activePolicy.denyResponseVerbosity)
+				return
+			}
+
 			normPath, scpRoutePath, encodedScp := resolveNormalizedRoute(meta, r)
 			action, ruleIndex, reason, normPath := evaluateRequestPolicyBounded(logger, w, r, activePolicy.rules, normPath, scpRoutePath, encodedScp)
 			denyStatus := http.StatusForbidden
@@ -409,6 +421,17 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// pathHasControlCharacter reports whether the decoded request path holds an
+// ASCII control character (0x00-0x1F or 0x7F).
+func pathHasControlCharacter(p string) bool {
+	for i := 0; i < len(p); i++ {
+		if c := p[i]; c < 0x20 || c == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // isNonCanonicalMethodSpelling reports whether method is a case variant of a
