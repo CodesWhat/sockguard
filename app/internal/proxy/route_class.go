@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
@@ -79,12 +80,38 @@ func resolveRoute(method, path string, m route.Match, found bool) routeClass {
 	return rc
 }
 
+// unprefixedLibpodRoots holds the first path segment of every libpod row that
+// carries route.OverrideUnprefixedLibpod ("/images", "/play", "/pods",
+// "/system"), cut of its /libpod prefix.
+var unprefixedLibpodRoots = func() []string {
+	var roots []string
+	for i, e := range route.Entries() {
+		if route.Legacy(route.ConsumerProxy, route.ID(i)) != route.OverrideUnprefixedLibpod {
+			continue
+		}
+		rest := strings.TrimPrefix(e.Pattern, "/libpod")
+		if j := strings.IndexByte(rest[1:], '/'); j >= 0 {
+			rest = rest[:j+1]
+		}
+		if !slices.Contains(roots, rest) {
+			roots = append(roots, rest)
+		}
+	}
+	return roots
+}()
+
 // unprefixedLibpodCandidate reports whether path starts the way one of the
 // rows with route.OverrideUnprefixedLibpod does, so the second lookup (which
 // builds a string) runs only for them.
 func unprefixedLibpodCandidate(path string) bool {
-	return strings.HasPrefix(path, "/images/") || strings.HasPrefix(path, "/play/") ||
-		strings.HasPrefix(path, "/pods/") || strings.HasPrefix(path, "/system/")
+	if len(path) < 2 || path[0] != '/' {
+		return false
+	}
+	i := strings.IndexByte(path[1:], '/')
+	if i < 0 {
+		return false
+	}
+	return slices.Contains(unprefixedLibpodRoots, path[:i+1])
 }
 
 func acceptsRoute(m route.Match, path string) bool {

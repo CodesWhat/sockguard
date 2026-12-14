@@ -38,7 +38,6 @@ var adHocAllowlist = map[string]struct {
 	"internal/ownership/image_push.go":            {2, "pending: image push classifier; moves with R12b"},
 	"internal/ownership/image_tag.go":             {1, "pending: image tag suffix classifier; moves with R12b"},
 	"internal/ownership/unrouted_paths.go":        {11, "fallback: the unrouted-path resolver for paths the table has no row for"},
-	"internal/proxy/route_class.go":               {4, "pending: libpod prefix classes (images, play, pods, system) in the upstream-deadline class"},
 	"internal/responsefilter/filter.go":           {8, "pending: which responses get redacted; list endpoints still compared by path"},
 	"internal/responsefilter/scoped_summaries.go": {1, "pending: images/json comparison"},
 	"internal/visibility/identity_pin.go":         {4, "pending: image get and attach suffix classifiers"},
