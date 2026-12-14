@@ -133,6 +133,7 @@ jobs:
           - { name: FuzzDockerfileInspect,            pkg: ./internal/dockerfileinspect/ }
           - { name: FuzzSyntaxFrontendMatchesBuildkit, pkg: ./internal/dockerfileinspect/ }
           - { name: FuzzAddSourceRefusal,             pkg: ./internal/dockerfileinspect/ }
+          - { name: FuzzBaseImageRefs,                pkg: ./internal/dockerfileinspect/ }
           - { name: FuzzVersionPrefixMajorMinor,      pkg: ./internal/apipath/ }
           - { name: FuzzIsRemoteContextRef,           pkg: ./internal/buildkitproxy/ }
           - { name: FuzzWorkloadJoinsNetNS,           pkg: ./internal/filter/ }
@@ -174,6 +175,7 @@ jobs:
           - { name: FuzzDecode,                              pkg: ./internal/dockerfilters/ }
           - { name: FuzzPullStreamScan,                     pkg: ./internal/ownership/ }
           - { name: FuzzOwnershipMutateBody,                pkg: ./internal/ownership/ }
+          - { name: FuzzOwnershipMutateServiceBody,         pkg: ./internal/ownership/ }
           - { name: FuzzImagePushTag,                       pkg: ./internal/ownership/ }
           - { name: FuzzQuotesBalanced,                     pkg: ./internal/ownership/ }
           - { name: FuzzImageImportChangeRefusal,           pkg: ./internal/ownership/ }

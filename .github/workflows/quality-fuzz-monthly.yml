@@ -135,6 +135,7 @@ jobs:
           - { name: FuzzDockerfileInspect,            pkg: ./internal/dockerfileinspect/ }
           - { name: FuzzSyntaxFrontendMatchesBuildkit, pkg: ./internal/dockerfileinspect/ }
           - { name: FuzzAddSourceRefusal,             pkg: ./internal/dockerfileinspect/ }
+          - { name: FuzzBaseImageRefs,                pkg: ./internal/dockerfileinspect/ }
           - { name: FuzzVersionPrefixMajorMinor,      pkg: ./internal/apipath/ }
           - { name: FuzzIsRemoteContextRef,           pkg: ./internal/buildkitproxy/ }
           - { name: FuzzWorkloadJoinsNetNS,           pkg: ./internal/filter/ }

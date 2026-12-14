@@ -75,7 +75,10 @@ func (c RequestBodyConfig) ToFilterOptions() filter.PolicyConfig {
 		// filter.BuildkitOptions's doc comment for why the richer
 		// buildkitproxy.Policy translation (c.Buildkit.ToPolicy(c.Build))
 		// isn't threaded through here yet.
-		Buildkit: filter.BuildkitOptions{TunnelConfigured: c.Buildkit.ToPolicy(c.Build).Configured()},
+		Buildkit: filter.BuildkitOptions{
+			TunnelConfigured:   c.Buildkit.ToPolicy(c.Build).Configured(),
+			RestrictBaseImages: c.Build.RestrictBaseImagesToImagePull,
+		},
 	}
 }
 
@@ -327,6 +330,8 @@ func (c BuildRequestBodyConfig) ToFilterOptions() filter.BuildOptions {
 		AllowRemoteContext:    c.AllowRemoteContext,
 		AllowHostNetwork:      c.AllowHostNetwork,
 		AllowRunInstructions:  c.AllowRunInstructions,
+
+		RestrictBaseImagesToImagePull: c.RestrictBaseImagesToImagePull,
 	}
 }
 

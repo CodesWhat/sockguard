@@ -366,6 +366,13 @@ jobs:
             else print "red";
           }')
 
+          # The weighted total otherwise only reaches $GITHUB_OUTPUT, so the
+          # run page showed the per-package rows but not the number the badge
+          # is built from. Print it in the log and the summary, on every ref.
+          total_line="Weighted mutation score: ${pct}% (killed ${total_killed}, lived ${total_lived}, ${reports_found} of ${expected_reports} package reports)"
+          echo "${total_line}"
+          echo "**${total_line}**" >> "${GITHUB_STEP_SUMMARY}"
+
           {
             echo "reports_found=${reports_found}"
             echo "killed=${total_killed}"
