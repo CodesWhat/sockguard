@@ -1,6 +1,7 @@
 package dockerfileinspect
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -81,6 +82,31 @@ func TestBaseImageRefs(t *testing.T) {
 		{name: "builder platform variable", dockerfile: "FROM alpine-${TARGETARCH}\n", wantRefusal: "build platform"},
 		{name: "builder platform variable with default", dockerfile: "FROM alpine-${TARGETARCH:-amd64}\n", wantRefusal: "build platform"},
 		{name: "builder platform variable declared", dockerfile: "ARG TARGETARCH=amd64\nFROM alpine-${TARGETARCH}\n", wantRefusal: "build platform"},
+		{name: "BUILDOSVERSION in FROM", dockerfile: "FROM alpine-${BUILDOSVERSION}\n", wantRefusal: "build platform or target"},
+		{name: "BUILDOSVERSION in FROM plus form", dockerfile: "FROM ${BUILDOSVERSION:+evil.io/}alpine\n", wantRefusal: "build platform or target"},
+		{name: "BUILDOSVERSION in FROM default form", dockerfile: "FROM ${BUILDOSVERSION:-alpine}\n", wantRefusal: "build platform or target"},
+		{name: "BUILDOSVERSION in an ARG default", dockerfile: "ARG V=${BUILDOSVERSION}\nFROM alpine:$V\n", wantRefusal: "build platform or target"},
+		{name: "TARGETOSVERSION in FROM", dockerfile: "FROM alpine-${TARGETOSVERSION}\n", wantRefusal: "build platform or target"},
+		{name: "TARGETOSVERSION in FROM plus form", dockerfile: "FROM ${TARGETOSVERSION:+evil.io/}alpine\n", wantRefusal: "build platform or target"},
+		{name: "TARGETOSVERSION in FROM default form", dockerfile: "FROM ${TARGETOSVERSION-alpine}\n", wantRefusal: "build platform or target"},
+		{name: "TARGETOSVERSION in an ARG default", dockerfile: "ARG V=${TARGETOSVERSION:-1}\nFROM alpine:$V\n", wantRefusal: "build platform or target"},
+		{name: "TARGETSTAGE in FROM", dockerfile: "FROM alpine-${TARGETSTAGE}\n", wantRefusal: "build platform or target"},
+		{name: "TARGETSTAGE in FROM plus form", dockerfile: "FROM ${TARGETSTAGE:+evil.io/}alpine\n", wantRefusal: "build platform or target"},
+		{name: "TARGETSTAGE in FROM unset plus form", dockerfile: "FROM ${TARGETSTAGE+evil.io/}alpine\n", wantRefusal: "build platform or target"},
+		{name: "TARGETSTAGE in an ARG default", dockerfile: "ARG P=${TARGETSTAGE:+evil.io/}\nFROM ${P}alpine\n", wantRefusal: "build platform or target"},
+		{name: "TARGETSTAGE declared", dockerfile: "ARG TARGETSTAGE=x\nFROM ${TARGETSTAGE:+evil.io/}alpine\n", wantRefusal: "build platform or target"},
+		{name: "undeclared BUILD name is builder-set", dockerfile: "FROM ${BUILDNEWTHING:+evil.io/}alpine\n", wantRefusal: "build platform or target"},
+		{name: "undeclared TARGET name is builder-set", dockerfile: "FROM ${TARGETNEWTHING:-alpine}\n", wantRefusal: "build platform or target"},
+		{name: "declared BUILD_TAG is an ordinary ARG", dockerfile: "ARG BUILD_TAG=1\nFROM alpine:${BUILD_TAG}\n", want: []string{"alpine:1"}},
+		{name: "declared TARGET_DIR is an ordinary ARG", dockerfile: "ARG TARGET_DIR=x\nFROM alpine-${TARGET_DIR:+y}\n", want: []string{"alpine-y"}},
+		{name: "RUN mount from digits is an image name", dockerfile: "FROM alpine AS a\nFROM scratch\nRUN --mount=from=0,target=/x true\n", want: []string{"alpine", "0"}},
+		{name: "COPY from digits is a stage index", dockerfile: "FROM alpine AS a\nFROM scratch\nCOPY --from=0 /a /a\n", want: []string{"alpine"}},
+		{name: "RUN mount from stage name", dockerfile: "FROM alpine AS a\nFROM scratch\nRUN --mount=from=a,target=/x true\n", want: []string{"alpine"}},
+		{name: "doubling ARGs", dockerfile: doublingArgs(26), wantRefusal: "build arguments expand too long"},
+		{name: "doubling ARGs with default forms", dockerfile: "ARG A0=" + strings.Repeat("x", 100) + "\n" + doublingArgsFrom(1, 12, "${%s:-${%[1]s}}${%[1]s}"), wantRefusal: "build arguments expand too long"},
+		{name: "long build arg repeated", dockerfile: "ARG A\nFROM $A$A\n", buildArgs: map[string]string{"A": strings.Repeat("a", 3000)}, wantRefusal: "build arguments expand too long"},
+		{name: "long literal FROM", dockerfile: "FROM " + strings.Repeat("a", 5000) + "$X\n", wantRefusal: "build arguments expand too long"},
+		{name: "value under the cap is fine", dockerfile: "ARG A=" + strings.Repeat("a", 2000) + "\nFROM $A$A\n", want: []string{strings.Repeat("a", 4000)}},
 		{name: "unsupported expansion", dockerfile: "ARG V=1\nFROM alpine${V#1}\n", wantRefusal: "not supported"},
 		{name: "unterminated brace", dockerfile: "ARG V=1\nFROM alpine${V\n", wantRefusal: "never closed"},
 		{name: "resolves to nothing", dockerfile: "ARG E=\nFROM $E\n", wantRefusal: "resolves to nothing"},
@@ -124,4 +150,21 @@ func TestBaseImageRefsAnyReadingRefuses(t *testing.T) {
 	if refusal != "" || !slices.Contains(refs, "evil.io/x") {
 		t.Fatalf("refs = %q, refusal = %q, want evil.io/x seen on the reading that splits the line", refs, refusal)
 	}
+}
+
+// doublingArgs returns n ARG lines that each repeat the one before, then a FROM
+// that uses the last. Unbounded, the value is 2^n bytes.
+func doublingArgs(n int) string {
+	return "ARG A0=aaaaaaaaaaaaaaaa\n" + doublingArgsFrom(1, n, "$%s$%[1]s")
+}
+
+// doublingArgsFrom writes ARG A<from> through A<to>, each built from the
+// previous one by template, and a FROM of the last. It assumes A<from-1> exists.
+func doublingArgsFrom(from, to int, template string) string {
+	var b strings.Builder
+	for i := from; i <= to; i++ {
+		fmt.Fprintf(&b, "ARG A%d=%s\n", i, fmt.Sprintf(template, fmt.Sprintf("A%d", i-1)))
+	}
+	fmt.Fprintf(&b, "FROM $A%d\n", to)
+	return b.String()
 }

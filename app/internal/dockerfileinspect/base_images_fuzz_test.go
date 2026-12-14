@@ -19,6 +19,10 @@ func FuzzBaseImageRefs(f *testing.F) {
 	f.Add([]byte("FROM scratch AS S\nFROM s\n"), "")
 	f.Add([]byte("FR\\\nOM alpine \\\r\r\n"), "")
 	f.Add([]byte("# escape=`\nFROM alpine `\n AS a\n"), "")
+	f.Add([]byte("FROM ${TARGETSTAGE:+evil.io/}alpine\n"), "")
+	f.Add([]byte("ARG V=${BUILDOSVERSION:-1}\nFROM alpine:$V\n"), "")
+	f.Add([]byte("FROM alpine AS a\nRUN --mount=from=0,target=/x true\n"), "")
+	f.Add([]byte(doublingArgs(26)), "")
 	f.Add([]byte(""), "")
 
 	f.Fuzz(func(t *testing.T, raw []byte, arg string) {

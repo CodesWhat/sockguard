@@ -10,12 +10,33 @@ import (
 // maxExpansionDepth bounds how deep a ${VAR:-${OTHER:-...}} default nests.
 const maxExpansionDepth = 8
 
-// builderSetArgs are the build arguments BuildKit fills in from the build
-// platform. A FROM may use them without declaring them, and their value isn't
-// in the request, so a reference built from one can't be resolved here.
+// maxExpandedLen caps every expanded value. An image reference can't be longer,
+// and an ARG value only matters as far as it feeds a reference. Without it a
+// chain of ARG lines that each repeat the one before doubles in size per line.
+const maxExpandedLen = 4096
+
+const expansionTooLong = "build arguments expand too long"
+
+// builderSetArgs are the build arguments BuildKit fills in itself (its
+// defaultArgs: the build and target platform and the target stage name). A FROM
+// may use them without declaring them, and their value isn't in the request, so
+// a reference built from one can't be resolved here.
 var builderSetArgs = map[string]struct{}{
-	"BUILDPLATFORM": {}, "BUILDOS": {}, "BUILDARCH": {}, "BUILDVARIANT": {},
-	"TARGETPLATFORM": {}, "TARGETOS": {}, "TARGETARCH": {}, "TARGETVARIANT": {},
+	"BUILDPLATFORM": {}, "BUILDOS": {}, "BUILDOSVERSION": {}, "BUILDARCH": {}, "BUILDVARIANT": {},
+	"TARGETPLATFORM": {}, "TARGETOS": {}, "TARGETOSVERSION": {}, "TARGETARCH": {}, "TARGETVARIANT": {},
+	"TARGETSTAGE": {},
+}
+
+const builderSetReason = "the builder sets it from the build platform or target, so its value isn't known here"
+
+// builderSet reports whether name is one BuildKit sets. A name BuildKit sets
+// today is listed; an undeclared BUILD* or TARGET* name is treated the same, in
+// case a later BuildKit adds one. A declared one is an ordinary ARG.
+func builderSet(name string, declared bool) bool {
+	if _, ok := builderSetArgs[name]; ok {
+		return true
+	}
+	return !declared && (strings.HasPrefix(name, "BUILD") || strings.HasPrefix(name, "TARGET"))
 }
 
 var (
@@ -36,9 +57,10 @@ var (
 // name from buildArgs before its own default, and a build argument that no
 // ARG declares is ignored. A reference that can't be fully resolved is a
 // refusal, not a guess: a variable with no value, one the builder sets from
-// the build platform, an expansion form other than $VAR, ${VAR}, ${VAR:-w},
-// ${VAR-w}, ${VAR:+w} and ${VAR+w}, and any variable in a COPY --from or
-// --mount from= (those see stage scope, which isn't tracked here).
+// the build platform or target, an expansion form other than $VAR, ${VAR}, ${VAR:-w},
+// ${VAR-w}, ${VAR:+w} and ${VAR+w}, any variable in a COPY --from or
+// --mount from= (those see stage scope, which isn't tracked here), and a value
+// that grows past maxExpandedLen.
 //
 // A `# syntax=` frontend is refused because the frontend is itself an image
 // the build pulls. So is a heredoc on COPY or ADD that this scan can't follow,
@@ -190,7 +212,7 @@ func (s *baseImageScan) copyFrom(rest string) ([]string, string) {
 		if !strings.EqualFold(key, "--from") {
 			continue
 		}
-		ref, reason := s.fromValue(value)
+		ref, reason := s.fromValue(value, true)
 		if reason != "" {
 			return nil, reason
 		}
@@ -217,7 +239,7 @@ func (s *baseImageScan) runMounts(rest string) ([]string, string) {
 			if !ok || !strings.EqualFold(strings.TrimSpace(k), "from") {
 				continue
 			}
-			ref, reason := s.fromValue(strings.TrimSpace(v))
+			ref, reason := s.fromValue(strings.TrimSpace(v), false)
 			if reason != "" {
 				return nil, reason
 			}
@@ -231,14 +253,16 @@ func (s *baseImageScan) runMounts(rest string) ([]string, string) {
 
 // fromValue classifies the value of a COPY --from or --mount from=: it
 // returns the image reference, or "" when the value names an earlier stage.
-func (s *baseImageScan) fromValue(value string) (string, string) {
+// Digits are a stage index only for COPY --from. BuildKit resolves a RUN
+// --mount from= by name alone, so there digits are an image name.
+func (s *baseImageScan) fromValue(value string, indexAllowed bool) (string, string) {
 	if strings.ContainsAny(value, "$\"'\\`") {
 		return "", fmt.Sprintf("--from %q uses a variable or quoting, which can't be resolved in stage scope", echoAddSource(value))
 	}
 	if value == "" {
 		return "", "a --from names nothing"
 	}
-	if digitsPattern.MatchString(value) {
+	if indexAllowed && digitsPattern.MatchString(value) {
 		index, err := strconv.Atoi(value)
 		if err != nil || index >= s.stageCount-1 {
 			return "", fmt.Sprintf("--from %q is not the index of an earlier stage", echoAddSource(value))
@@ -266,7 +290,7 @@ func (s *baseImageScan) declareArgs(rest string) {
 			return
 		}
 		if _, builder := builderSetArgs[name]; builder {
-			s.args[name] = argState{bad: "the builder sets it from the build platform"}
+			s.args[name] = argState{bad: builderSetReason}
 			continue
 		}
 		if value, ok := s.buildArgs[name]; ok {
@@ -348,6 +372,9 @@ func (s *baseImageScan) expand(word string, depth int) (string, string) {
 	if depth > maxExpansionDepth {
 		return "", "its variables nest too deeply"
 	}
+	if len(word) > maxExpandedLen {
+		return "", expansionTooLong
+	}
 	if !strings.Contains(word, "$") {
 		return word, ""
 	}
@@ -358,6 +385,9 @@ func (s *baseImageScan) expand(word string, depth int) (string, string) {
 	for i := 0; i < len(word); {
 		c := word[i]
 		if c != '$' {
+			if out.Len() >= maxExpandedLen {
+				return "", expansionTooLong
+			}
 			out.WriteByte(c)
 			i++
 			continue
@@ -403,8 +433,8 @@ func (s *baseImageScan) expand(word string, depth int) (string, string) {
 		}
 
 		state, declared := s.args[name]
-		if _, builder := builderSetArgs[name]; builder {
-			state = argState{bad: "the builder sets it from the build platform"}
+		if builderSet(name, declared) {
+			state = argState{bad: builderSetReason}
 			declared = true
 		}
 		if declared && state.bad != "" {
@@ -416,15 +446,24 @@ func (s *baseImageScan) expand(word string, depth int) (string, string) {
 			if !isSet {
 				return "", fmt.Sprintf("variable %s has no value", name)
 			}
+			if out.Len()+len(state.value) > maxExpandedLen {
+				return "", expansionTooLong
+			}
 			out.WriteString(state.value)
 		case ":-", "-":
 			if isSet && (modifier == "-" || state.value != "") {
+				if out.Len()+len(state.value) > maxExpandedLen {
+					return "", expansionTooLong
+				}
 				out.WriteString(state.value)
 				break
 			}
 			value, reason := s.expand(operand, depth+1)
 			if reason != "" {
 				return "", reason
+			}
+			if out.Len()+len(value) > maxExpandedLen {
+				return "", expansionTooLong
 			}
 			out.WriteString(value)
 		case ":+", "+":
@@ -434,6 +473,9 @@ func (s *baseImageScan) expand(word string, depth int) (string, string) {
 			value, reason := s.expand(operand, depth+1)
 			if reason != "" {
 				return "", reason
+			}
+			if out.Len()+len(value) > maxExpandedLen {
+				return "", expansionTooLong
 			}
 			out.WriteString(value)
 		}
