@@ -32,6 +32,9 @@ func TestGitHubActionsRunnerPresetEnablesImplicitVolumes(t *testing.T) {
 			if eff.ImplicitVolumes != OwnershipImplicitVolumesCreate {
 				t.Errorf("implicit_volumes = %q, want create", eff.ImplicitVolumes)
 			}
+			if len(eff.ImplicitVolumeNames) != 0 {
+				t.Errorf("implicit_volume_names = %v, want unset: workflow volume names can't be predicted", eff.ImplicitVolumeNames)
+			}
 			if cfg.Ownership.LabelKey == "" {
 				t.Error("label_key is empty")
 			}

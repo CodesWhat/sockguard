@@ -3,6 +3,7 @@ package cmd
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/clientacl"
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
@@ -18,17 +19,29 @@ type ownerScopeKey struct {
 	allowUnownedImages bool
 	allowCrossOwnerNS  bool
 	implicitVolumes    string
-	allOwners          bool
+	// implicitVolumeNames is the allowlist joined with a NUL so the key stays
+	// comparable (it is a map key) while two profiles with the same list share
+	// one ownership.Options. Volume-name globs can't contain a NUL.
+	implicitVolumeNames string
+	allOwners           bool
 }
 
 func ownerScopeKeyOf(eff config.EffectiveOwnership) ownerScopeKey {
 	return ownerScopeKey{
-		owner:              eff.Owner,
-		allowUnownedImages: eff.AllowUnownedImages,
-		allowCrossOwnerNS:  eff.AllowCrossOwnerNamespaceSharing,
-		implicitVolumes:    eff.ImplicitVolumes,
-		allOwners:          eff.AllOwners,
+		owner:               eff.Owner,
+		allowUnownedImages:  eff.AllowUnownedImages,
+		allowCrossOwnerNS:   eff.AllowCrossOwnerNamespaceSharing,
+		implicitVolumes:     eff.ImplicitVolumes,
+		implicitVolumeNames: strings.Join(eff.ImplicitVolumeNames, "\x00"),
+		allOwners:           eff.AllOwners,
 	}
+}
+
+func splitImplicitVolumeNames(joined string) []string {
+	if joined == "" {
+		return nil
+	}
+	return strings.Split(joined, "\x00")
 }
 
 // ownerScopes is the per-request ownership selector built at chain-build time.
@@ -81,6 +94,7 @@ func (k ownerScopeKey) options(cfg *config.Config, capabilities upstreamflavor.C
 		AllowUnownedImages:              k.allowUnownedImages,
 		AllowCrossOwnerNamespaceSharing: k.allowCrossOwnerNS,
 		ImplicitVolumes:                 k.implicitVolumes,
+		ImplicitVolumeNames:             splitImplicitVolumeNames(k.implicitVolumeNames),
 		AllOwners:                       k.allOwners,
 		UpstreamFlavor:                  capabilities.Flavor,
 		UpstreamProbedDocker:            capabilities.ProbedDocker,
