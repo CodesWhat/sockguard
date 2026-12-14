@@ -70,6 +70,14 @@ var loadKnownAPIRoutes = sync.OnceValues(func() ([]knownAPIRoute, error) {
 	return routes, nil
 })
 
+// corsCatchAllMethod and corsCatchAllPath name moby's CORS preflight row. It
+// answers OPTIONS for every path, so counting it would make every OPTIONS or
+// method-* rule look like a known route and hide typos.
+const (
+	corsCatchAllMethod = http.MethodOptions
+	corsCatchAllPath   = "/{anyroute:.*}"
+)
+
 func classifyKnownAPIRoutes(rule config.RuleConfig, routes []knownAPIRoute) (known, onlyUnholdable bool) {
 	target, err := compileCatalogRuleMachine(rule.Match.Path, "allow")
 	if err != nil || len(target.program.Inst) > maxCatalogReachabilityInstructions {
@@ -77,6 +85,9 @@ func classifyKnownAPIRoutes(rule config.RuleConfig, routes []knownAPIRoute) (kno
 	}
 	budget := catalogReachabilityBudget{}
 	for _, route := range routes {
+		if route.Method == corsCatchAllMethod && route.Path == corsCatchAllPath {
+			continue
+		}
 		if !configuredRuleMatchesMethod(rule.Match.Method, route.Method) {
 			continue
 		}
