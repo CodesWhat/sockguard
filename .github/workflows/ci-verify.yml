@@ -509,6 +509,32 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # A tagged release's CHANGELOG section is frozen. After the v3.5.5-rc.1 cut,
+  # later entries kept landing under its heading through branch merges. The
+  # checkout is shallow with no tags; --fetch pulls just the newest tagged
+  # sections' tags (depth 1, no blobs) so no extra history is cloned.
+  changelog-released-sections:
+    name: "CHANGELOG Released Sections"
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo-and-containers: true
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare released sections to their tags
+        run: node scripts/verify-changelog-released-sections.mjs --fetch
+
   shellcheck:
     name: "Shellcheck"
     if: github.event_name != 'schedule'
