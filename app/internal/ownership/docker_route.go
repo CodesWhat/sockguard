@@ -10,7 +10,7 @@ import (
 
 // docker_route.go resolves which Docker-compat resource a request names from
 // the route table. Podman's native /libpod families and the image SCP route
-// are resolved elsewhere (libpod_paths.go).
+// are resolved in libpod_route.go.
 //
 // The table is read as it stands, with the per-consumer overrides that keep
 // ownership's old answers where the table records the upstream router instead:
@@ -196,20 +196,29 @@ func isSwarmUpdatePath(normPath string) bool {
 	return ok && m.Entry().Tail() == "update"
 }
 
-// postRoute is the Docker-compat row a POST resolves to, read once per request
-// by the predicates that pick the body mutation. The zero value is a request
-// that is not a POST or that no non-libpod row owns.
+// postRoute is the row a POST resolves to, read once per request by the
+// predicates that pick the body mutation. The zero value is a request that is
+// not a POST or that no row owns.
 type postRoute struct {
-	kind route.Kind
-	tail string
-	name route.NameRule
+	flavor route.Flavor
+	kind   route.Kind
+	tail   string
+	name   route.NameRule
 }
 
 // postRouteFor resolves the row for r, which must be a POST, from the route the
 // filter middleware stamped on the request metadata for normPath, or the table
 // otherwise.
+//
+// Any other method resolves only the rows route.OverrideAnyMethod names: the
+// libpod network connect and disconnect and the libpod commit have always been
+// recognized from the path alone, whatever the method.
 func postRouteFor(r *http.Request, normPath string) postRoute {
 	if r.Method != http.MethodPost {
+		m, found := route.Lookup(http.MethodPost, normPath)
+		if found && route.Legacy(route.ConsumerOwnership, m.ID) == route.OverrideAnyMethod {
+			return postRouteOf(m, true)
+		}
 		return postRoute{}
 	}
 	if meta := logging.Meta(r.Context()); meta != nil && meta.RouteFound && meta.NormPath == normPath {
@@ -219,11 +228,11 @@ func postRouteFor(r *http.Request, normPath string) postRoute {
 }
 
 func postRouteOf(m route.Match, found bool) postRoute {
-	if !found || m.Class().Flavor == route.FlavorLibpod {
+	if !found {
 		return postRoute{}
 	}
 	e := m.Entry()
-	return postRoute{kind: e.Kind, tail: e.Tail(), name: e.Name}
+	return postRoute{flavor: e.Flavor, kind: e.Kind, tail: e.Tail(), name: e.Name}
 }
 
 func postRouteOfPath(normPath string) postRoute {
@@ -231,26 +240,20 @@ func postRouteOfPath(normPath string) postRoute {
 }
 
 // networkMembershipChange matches POST connect and disconnect on both
-// spellings. The libpod half stays a path test until the libpod families move.
-func (p postRoute) networkMembershipChange(normPath string) bool {
-	if p.kind == route.KindNetwork && (p.tail == "connect" || p.tail == "disconnect") {
-		return true
-	}
-	if rest, ok := strings.CutPrefix(normPath, libpodPrefix+"networks/"); ok {
-		identifier, action, ok := strings.Cut(rest, "/")
-		return ok && identifier != "" && (action == "connect" || action == "disconnect")
-	}
-	return false
+// spellings.
+func (p postRoute) networkMembershipChange() bool {
+	return p.kind == route.KindNetwork && (p.tail == "connect" || p.tail == "disconnect")
 }
 
 // commit matches both spellings of the container-commit endpoint, see
-// isCommitPath. The libpod half stays a path test until the libpod families
-// move.
-func (p postRoute) commit(normPath string) bool {
-	if p.kind == route.KindContainer && p.name == route.NameQuery && p.tail == "commit" {
-		return true
-	}
-	return normPath == libpodPrefix+"commit"
+// isCommitPath.
+func (p postRoute) commit() bool {
+	return p.kind == route.KindContainer && p.name == route.NameQuery && p.tail == "commit"
+}
+
+// libpodRestore matches POST /libpod/containers/{name}/restore.
+func (p postRoute) libpodRestore() bool {
+	return p.flavor == route.FlavorLibpod && p.kind == route.KindContainer && p.tail == "restore"
 }
 
 func (p postRoute) serviceUpdate() bool { return p.kind == route.KindService && p.tail == "update" }
@@ -267,7 +270,7 @@ func (p postRoute) secretOrConfigUpdate() bool {
 }
 
 func isNetworkMembershipChangePath(normPath string) bool {
-	return postRouteOfPath(normPath).networkMembershipChange(normPath)
+	return postRouteOfPath(normPath).networkMembershipChange()
 }
 
 // isCommitPath matches both spellings of the container-commit endpoint.
@@ -280,7 +283,7 @@ func isNetworkMembershipChangePath(normPath string) bool {
 // classified from the query rather than from a path identifier, see
 // commitOwnershipReferences.
 func isCommitPath(normPath string) bool {
-	return postRouteOfPath(normPath).commit(normPath)
+	return postRouteOfPath(normPath).commit()
 }
 
 func isNodeUpdatePath(normPath string) bool { return postRouteOfPath(normPath).nodeUpdate() }

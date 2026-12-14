@@ -169,7 +169,7 @@ func TestRouteParity(t *testing.T) {
 		if e.Kind == route.KindImage && e.Name == route.NameGreedy && !strings.HasPrefix(e.Pattern, "/libpod/images/scp/") {
 			extract := imageIdentifier
 			if e.Flavor == route.FlavorLibpod {
-				extract = libpodImageIdentifier
+				extract = libpodID(route.KindImage)
 			}
 			if id, ok := extract(s.Method, norm); !ok || id != name {
 				found.Add(s, "image-extractor", routetest.Detail(id, name))
@@ -202,7 +202,7 @@ var knownDrift = routetest.Merge(
 		"GET /exec/{id:.*}/json | identifier":                       execGreedy,
 		"POST /exec/{name:.*}/resize | identifier":                  execGreedy,
 		"POST /exec/{name:.*}/start | identifier":                   execGreedy,
-		"GET /libpod/containers/{name:.*}/healthcheck | identifier": "Podman registers healthcheck as {name:.*} while every other libpod container route takes one segment; libpodContainerIdentifier cuts at the first slash, so a slash-bearing name is checked as its first segment",
+		"GET /libpod/containers/{name:.*}/healthcheck | identifier": "Podman registers healthcheck as {name:.*} while every other libpod container route takes one segment; ownership cuts the name at the first slash (route.OverrideSingleSegment), so a slash-bearing name is checked as its first segment",
 
 		"DELETE /images/{name:.*} | image-extractor": "ownership trims /json, /history, /push, /tag, /get and /attestations for every method, so DELETE /images/foo/json reads as image foo; moby's {name:.*} makes the whole path the name. Masked today because imageEffectDenial refuses every DELETE before the identifier is used (design drift item 2)",
 

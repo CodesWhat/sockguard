@@ -6,6 +6,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // The ownership middleware authorizes a volume delete or update from an
@@ -56,7 +57,7 @@ func isOwnerCheckedVolumeWrite(method, normPath string) bool {
 		return true
 	}
 	if method == http.MethodDelete {
-		_, ok := libpodVolumeIdentifier(method, normPath)
+		_, ok := libpodIdentifierOf(route.KindVolume, method, normPath)
 		return ok
 	}
 	return false

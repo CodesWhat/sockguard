@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // TestMiddlewareStampsOwnerLabelOnLibpodCreateEndpoints covers #148 PR5 item
@@ -467,8 +468,8 @@ func TestMiddlewareLibpodReadPathOwnershipDispatch(t *testing.T) {
 }
 
 func TestLibpodContainerIdentifierReservesShowMountedCollection(t *testing.T) {
-	if identifier, ok := libpodContainerIdentifier(http.MethodGet, "/libpod/containers/showmounted"); ok {
-		t.Fatalf("libpodContainerIdentifier(showmounted) = %q, true; want collection route, false", identifier)
+	if identifier, ok := libpodIdentifierOf(route.KindContainer, http.MethodGet, "/libpod/containers/showmounted"); ok {
+		t.Fatalf("libpodIdentifierOf(showmounted) = %q, true; want collection route, false", identifier)
 	}
 }
 
@@ -660,12 +661,12 @@ func TestLibpodContainerIdentifierCollectionKeywordBoundaries(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.method+"_"+tt.identifier, func(t *testing.T) {
 			t.Parallel()
-			got, ok := libpodContainerIdentifier(tt.method, "/libpod/containers/"+tt.identifier)
+			got, ok := libpodIdentifierOf(route.KindContainer, tt.method, "/libpod/containers/"+tt.identifier)
 			if ok != tt.wantOK {
-				t.Fatalf("libpodContainerIdentifier(%s, .../%s) ok = %v, want %v", tt.method, tt.identifier, ok, tt.wantOK)
+				t.Fatalf("libpodIdentifierOf(%s, .../%s) ok = %v, want %v", tt.method, tt.identifier, ok, tt.wantOK)
 			}
 			if ok && got != tt.identifier {
-				t.Fatalf("libpodContainerIdentifier(%s, .../%s) = %q, want %q", tt.method, tt.identifier, got, tt.identifier)
+				t.Fatalf("libpodIdentifierOf(%s, .../%s) = %q, want %q", tt.method, tt.identifier, got, tt.identifier)
 			}
 		})
 	}
@@ -697,12 +698,12 @@ func TestLibpodPodIdentifierCollectionKeywordBoundaries(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.method+"_"+tt.identifier, func(t *testing.T) {
 			t.Parallel()
-			got, ok := libpodPodIdentifier(tt.method, "/libpod/pods/"+tt.identifier)
+			got, ok := libpodIdentifierOf(route.KindPod, tt.method, "/libpod/pods/"+tt.identifier)
 			if ok != tt.wantOK {
-				t.Fatalf("libpodPodIdentifier(%s, .../%s) ok = %v, want %v", tt.method, tt.identifier, ok, tt.wantOK)
+				t.Fatalf("libpodIdentifierOf(%s, .../%s) ok = %v, want %v", tt.method, tt.identifier, ok, tt.wantOK)
 			}
 			if ok && got != tt.identifier {
-				t.Fatalf("libpodPodIdentifier(%s, .../%s) = %q, want %q", tt.method, tt.identifier, got, tt.identifier)
+				t.Fatalf("libpodIdentifierOf(%s, .../%s) = %q, want %q", tt.method, tt.identifier, got, tt.identifier)
 			}
 		})
 	}
@@ -730,12 +731,12 @@ func TestLibpodNetworkIdentifierCollectionKeywordBoundaries(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.method+"_"+tt.identifier, func(t *testing.T) {
 			t.Parallel()
-			got, ok := libpodNetworkIdentifier(tt.method, "/libpod/networks/"+tt.identifier)
+			got, ok := libpodIdentifierOf(route.KindNetwork, tt.method, "/libpod/networks/"+tt.identifier)
 			if ok != tt.wantOK {
-				t.Fatalf("libpodNetworkIdentifier(%s, .../%s) ok = %v, want %v", tt.method, tt.identifier, ok, tt.wantOK)
+				t.Fatalf("libpodIdentifierOf(%s, .../%s) ok = %v, want %v", tt.method, tt.identifier, ok, tt.wantOK)
 			}
 			if ok && got != tt.identifier {
-				t.Fatalf("libpodNetworkIdentifier(%s, .../%s) = %q, want %q", tt.method, tt.identifier, got, tt.identifier)
+				t.Fatalf("libpodIdentifierOf(%s, .../%s) = %q, want %q", tt.method, tt.identifier, got, tt.identifier)
 			}
 		})
 	}
@@ -763,12 +764,12 @@ func TestLibpodVolumeIdentifierCollectionKeywordBoundaries(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.method+"_"+tt.identifier, func(t *testing.T) {
 			t.Parallel()
-			got, ok := libpodVolumeIdentifier(tt.method, "/libpod/volumes/"+tt.identifier)
+			got, ok := libpodIdentifierOf(route.KindVolume, tt.method, "/libpod/volumes/"+tt.identifier)
 			if ok != tt.wantOK {
-				t.Fatalf("libpodVolumeIdentifier(%s, .../%s) ok = %v, want %v", tt.method, tt.identifier, ok, tt.wantOK)
+				t.Fatalf("libpodIdentifierOf(%s, .../%s) ok = %v, want %v", tt.method, tt.identifier, ok, tt.wantOK)
 			}
 			if ok && got != tt.identifier {
-				t.Fatalf("libpodVolumeIdentifier(%s, .../%s) = %q, want %q", tt.method, tt.identifier, got, tt.identifier)
+				t.Fatalf("libpodIdentifierOf(%s, .../%s) = %q, want %q", tt.method, tt.identifier, got, tt.identifier)
 			}
 		})
 	}
@@ -797,12 +798,12 @@ func TestLibpodSecretIdentifierCollectionKeywordBoundaries(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.method+"_"+tt.identifier, func(t *testing.T) {
 			t.Parallel()
-			got, ok := libpodSecretIdentifier(tt.method, "/libpod/secrets/"+tt.identifier)
+			got, ok := libpodIdentifierOf(route.KindSecret, tt.method, "/libpod/secrets/"+tt.identifier)
 			if ok != tt.wantOK {
-				t.Fatalf("libpodSecretIdentifier(%s, .../%s) ok = %v, want %v", tt.method, tt.identifier, ok, tt.wantOK)
+				t.Fatalf("libpodIdentifierOf(%s, .../%s) ok = %v, want %v", tt.method, tt.identifier, ok, tt.wantOK)
 			}
 			if ok && got != tt.identifier {
-				t.Fatalf("libpodSecretIdentifier(%s, .../%s) = %q, want %q", tt.method, tt.identifier, got, tt.identifier)
+				t.Fatalf("libpodIdentifierOf(%s, .../%s) = %q, want %q", tt.method, tt.identifier, got, tt.identifier)
 			}
 		})
 	}

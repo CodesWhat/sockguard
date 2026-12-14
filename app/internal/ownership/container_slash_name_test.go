@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 func TestContainerIdentifierAuthorizesTheWholeSlashBearingName(t *testing.T) {
@@ -171,11 +172,11 @@ func TestMiddlewareAuthorizesLinkSourcesOnContainerCreate(t *testing.T) {
 // matches one segment.
 func TestPodmanContainerGrammarStaysSingleSegment(t *testing.T) {
 	t.Parallel()
-	got, ok := libpodContainerIdentifier(http.MethodPost, "/libpod/containers/web/stop")
+	got, ok := libpodIdentifierOf(route.KindContainer, http.MethodPost, "/libpod/containers/web/stop")
 	if !ok || got != "web" {
 		t.Fatalf("libpodContainerIdentifier = (%q, %v), want (web, true)", got, ok)
 	}
-	got, ok = libpodContainerIdentifier(http.MethodPost, "/libpod/containers/A/x/stop")
+	got, ok = libpodIdentifierOf(route.KindContainer, http.MethodPost, "/libpod/containers/A/x/stop")
 	if !ok || got != "A" {
 		t.Fatalf("libpodContainerIdentifier(slash name) = (%q, %v), want first segment A", got, ok)
 	}
