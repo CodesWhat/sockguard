@@ -6,17 +6,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // libpod_filter.go is filter.go's counterpart for Podman's native /libpod/
 // API family. It exists because requestfilter.NormalizePath strips the Docker
 // API version prefix but NOT the /libpod segment, so every Docker-compat
-// predicate in filter.go (isContainerInspectPath, isVolumeInspectPath,
-// isNetworkInspectPath, isSecretInspectPath and the exact-match list paths)
-// fails to match the Podman spelling of the same read. Before this file the
+// predicate in filter.go (the Docker inspect routes and the exact-match list
+// paths) fails to match the Podman spelling of the same read. Before this file the
 // whole package was a no-op on /libpod/..., and a client that switched from
 // the compat path to the native one received an unredacted body.
 //
@@ -79,81 +78,6 @@ func isLibpodPath(normPath string) bool {
 	return apipath.IsLibpodPath(normPath)
 }
 
-// isLibpodInspectPath reports whether normPath is
-// /libpod/{collection}/{identifier}/json.
-func isLibpodInspectPath(normPath, collection string) bool {
-	prefix := LibpodPathPrefix + "/" + collection + "/"
-	if !strings.HasPrefix(normPath, prefix) {
-		return false
-	}
-	identifier, tail, ok := strings.Cut(strings.TrimPrefix(normPath, prefix), "/")
-	return ok && identifier != "" && tail == libpodInspectSuffix
-}
-
-// isLibpodImageInspectPath reports whether normPath is
-// /libpod/images/{name}/json. This cannot reuse isLibpodInspectPath: that
-// helper Cuts on the first "/" after the collection prefix, which is correct
-// for containers/volumes/secrets identifiers (never contain a slash) but
-// wrong for an image reference, which routinely does
-// (registry.example.com/team/app). register_images.go at v5.8.1 registers
-// {name:.*}/json for both /images/{name}/json and /libpod/images/{name}/json,
-// so the identifier is intentionally slash-permissive on the wire. This
-// follows isImageInspectPath's Docker-compat approach instead: anchor on the
-// last path segment being "json" with a non-empty identifier before it.
-func isLibpodImageInspectPath(normPath string) bool {
-	prefix := LibpodPathPrefix + "/images/"
-	if !strings.HasPrefix(normPath, prefix) {
-		return false
-	}
-	rest := strings.TrimPrefix(normPath, prefix)
-	idx := strings.LastIndex(rest, "/")
-	if idx <= 0 {
-		return false
-	}
-	return rest[idx+1:] == libpodInspectSuffix
-}
-
-// isLibpodNetworkInspectPath reports whether normPath is one of the TWO routes
-// Podman serves libpod.InspectNetwork on. register_networks.go at v5.8.1
-// registers both spellings against that one handler on consecutive lines:
-//
-//	GET /libpod/networks/{name}/json
-//	GET /libpod/networks/{name}
-//
-// and only the first carries a swagger:operation block, so the bare one is
-// easy to miss by reading the API document. Networks are the only libpod
-// collection with the alias — containers, volumes and secrets register their
-// bare /{name} path for DELETE alone — which is why this is the only
-// collection that needs a predicate of its own rather than isLibpodInspectPath.
-// Matching the suffixed spelling only would have left the bare one returning
-// subnets, routes, the host bridge interface and the cross-owner containers
-// map verbatim under any rule broad enough to admit it.
-//
-// The bare form is restricted to GET because DELETE /libpod/networks/{name} is
-// a different handler with a different body, and there is nothing to redact in
-// a removal report.
-func isLibpodNetworkInspectPath(method, normPath string) bool {
-	if isLibpodInspectPath(normPath, "networks") {
-		return true
-	}
-	if method != http.MethodGet {
-		return false
-	}
-	prefix := LibpodPathPrefix + "/networks/"
-	if !strings.HasPrefix(normPath, prefix) {
-		return false
-	}
-	segment := strings.TrimPrefix(normPath, prefix)
-	if segment == "" || strings.Contains(segment, "/") {
-		return false
-	}
-	// Only json is a GET collection route. create and prune are collection
-	// actions on POST, but on GET those same segments are valid network names
-	// handled by InspectNetwork. The method guard above already keeps the POST
-	// actions out of this response path.
-	return segment != libpodInspectSuffix
-}
-
 // modifyLibpodResponse dispatches one normalized /libpod/ path to its
 // redaction handler, and returns nil for every libpod read this package
 // deliberately does not rewrite.
@@ -190,19 +114,19 @@ func isLibpodNetworkInspectPath(method, normPath string) bool {
 //     /libpod/system/df and the same kind of answer — a refusal decided by the
 //     ownership and visibility middlewares, not a rewrite here. The Podman
 //     guide lists it as a known limitation.
-func (f *Filter) modifyLibpodResponse(method, normPath string, resp *http.Response) error {
+func (f *Filter) modifyLibpodResponse(method, normPath string, rt responseRoute, resp *http.Response) error {
 	switch {
-	case isLibpodInspectPath(normPath, "containers"):
+	case rt.is(route.KindContainer, libpodInspectSuffix):
 		return f.modifyContainerInspect(resp)
-	case isLibpodInspectPath(normPath, "volumes"):
+	case rt.is(route.KindVolume, libpodInspectSuffix):
 		return f.modifyVolumeInspect(resp)
 	case method == http.MethodPost && normPath == LibpodPathPrefix+"/volumes/create":
 		// Create answers with the volume, including the existing one when the
 		// name is taken, in the same shape as an inspect.
 		return f.modifyVolumeInspect(resp)
-	case isLibpodInspectPath(normPath, "pods"):
+	case rt.is(route.KindPod, libpodInspectSuffix):
 		return f.modifyLibpodPodInspect(resp)
-	case isLibpodImageInspectPath(normPath):
+	case rt.is(route.KindImage, libpodInspectSuffix):
 		// libpod.GetImage (pkg/api/handlers/libpod/images.go at v5.8.1)
 		// writes *libimage.ImageData (containers/common libimage/inspect.go),
 		// whose Config field is *ociv1.ImageConfig — json:"Env,omitempty" on
@@ -212,18 +136,18 @@ func (f *Filter) modifyLibpodResponse(method, normPath string, resp *http.Respon
 		// Checked against both source files rather than assumed; reusing
 		// modifyImageInspect is a verified decision, not the default.
 		return f.modifyImageInspect(resp)
-	case hasImageNameSuffix(normPath, LibpodPathPrefix+"/images/", "history"):
+	case rt.is(route.KindImage, "history"):
 		return f.modifyImageHistory(resp)
 	case normPath == libpodVolumeListPath:
 		return f.modifyLibpodVolumeList(resp)
 	case normPath == libpodNetworkListPath:
 		return f.modifyLibpodNetworkList(resp)
-	case isLibpodNetworkInspectPath(method, normPath),
+	case rt.is(route.KindNetwork, libpodInspectSuffix), method == http.MethodGet && rt.is(route.KindNetwork, ""),
 		method == http.MethodPost && normPath == LibpodPathPrefix+"/networks/create":
 		// Create answers with the network, the existing one when
 		// ignoreIfExists names a taken name, in the same shape as an inspect.
 		return f.modifyLibpodNetworkInspect(resp)
-	case isLibpodInspectPath(normPath, "secrets"):
+	case rt.is(route.KindSecret, libpodInspectSuffix):
 		return f.modifyLibpodSecretInspect(resp)
 	case normPath == libpodSecretListPath:
 		return f.modifyLibpodSecretList(resp)
