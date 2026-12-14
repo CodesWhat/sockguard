@@ -27,6 +27,9 @@ type ioDeps struct {
 	// allowRemoteContext is allow_remote_context. Off, the Dockerfile is
 	// scanned for ADD sources the daemon would fetch from the network.
 	allowRemoteContext bool
+	// baseImages, when set, holds every image a Dockerfile pulls to the image
+	// pull allowlist (restrict_base_images_to_image_pull). Nil is off.
+	baseImages *baseImageChecks
 }
 
 // defaultIODeps returns the production wiring backed by the os and io
