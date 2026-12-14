@@ -459,12 +459,17 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	lowerLibpodScalars(&createReq, it)
 	lowerLibpodNetworkMode(&createReq, it)
 	lowerLibpodSecrets(&createReq, it)
-	// Libpod's mount rules read no daemon state, so only a verdict comes back.
-	if reason, _ := evaluateStages(r.Context(), it, &policy, libpodStages[0:2]); reason != "" {
+	// Libpod's mount rules read no daemon state today, so an error here is a
+	// dimension that started to. Fail closed on it, as the compat inspector does.
+	if reason, err := evaluateStages(r.Context(), it, &policy, libpodStages[0:2]); err != nil {
+		return "", bindPropagationLookupFailure(logger, r, "libpod container create", err)
+	} else if reason != "" {
 		return reason, nil
 	}
 	lowerLibpodEndpoints(&createReq, it)
-	if reason, _ := evaluateStages(r.Context(), it, &policy, libpodStages[2:3]); reason != "" {
+	if reason, err := evaluateStages(r.Context(), it, &policy, libpodStages[2:3]); err != nil {
+		return "", bindPropagationLookupFailure(logger, r, "libpod container create", err)
+	} else if reason != "" {
 		return reason, nil
 	}
 	return pinVerifiedImage(logger, r, p.imageTrust(), "libpod container create", createReq.Image, body, rewriteLibpodJSONImageField)
