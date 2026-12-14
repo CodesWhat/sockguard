@@ -2121,8 +2121,9 @@ container and run commands in it, so they are refused unless
 `allow_run_instructions` is true and the matching control is granted above. The
 `sbom-output` and `sbom-purl-output` write to daemon-host paths, and
 `sbom-image-output` and `sbom-image-purl-output` write a file into the built
-image. All four require `insecure_allow_body_blind_writes`. Keys are matched in any letter case, and any
-other `sbom-` key is refused. Docker upstreams ignore these parameters.
+image. All four require `insecure_allow_body_blind_writes`. `sbom-merge-strategy` only picks
+how SBOM documents are merged and needs neither permission. Keys are matched in any letter
+case, and any other `sbom-` key is refused. Docker upstreams ignore these parameters.
 
 Podman's default RUN network is the host network. With `allow_host_network:
 false`, a Podman build must include a private network namespace, for example
