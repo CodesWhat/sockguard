@@ -1100,6 +1100,7 @@ func validateRequestBody(cfg *Config) []string {
 		errs = append(errs, requiredWhenError("ownership.label_key", "ownership.owner or a client profile ownership.owner is set"))
 	}
 	errs = append(errs, validateImplicitVolumes("ownership.implicit_volumes", cfg.Ownership.ImplicitVolumes)...)
+	errs = append(errs, validateImplicitVolumeNames("ownership.implicit_volume_names", cfg.Ownership.ImplicitVolumeNames, normalizeImplicitVolumes(cfg.Ownership.ImplicitVolumes))...)
 	return errs
 }
 
@@ -1731,6 +1732,34 @@ func validateImplicitVolumes(field, value string) []string {
 	return []string{fmt.Sprintf("%s must be %q or %q, got %q", field, OwnershipImplicitVolumesDeny, OwnershipImplicitVolumesCreate, value)}
 }
 
+// validateImplicitVolumeNames checks an implicit_volume_names allowlist: every
+// entry must be a non-empty volume-name glob (letters, digits, '.', '-', '_'
+// and '*', which compiles), and a list is only meaningful when the effective
+// implicit_volumes is create, so setting one beside deny is refused rather
+// than left to read as a restriction that never applies.
+func validateImplicitVolumeNames(field string, names []string, effective string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	var errs []string
+	if effective != OwnershipImplicitVolumesCreate {
+		errs = append(errs, fmt.Sprintf("%s requires the effective implicit_volumes to be %q, got %q", field, OwnershipImplicitVolumesCreate, effective))
+	}
+	for i, name := range names {
+		if !implicitVolumeNameGlobPattern.MatchString(name) {
+			errs = append(errs, fmt.Sprintf("%s[%d] must be a volume name glob (letters, digits, '.', '-', '_' and '*', starting with a letter, digit or '*'), got %q", field, i, name))
+			continue
+		}
+		if _, err := regexp.Compile("^" + glob.ToRegexString(name) + "$"); err != nil {
+			errs = append(errs, fmt.Sprintf("%s[%d] %q is not a valid glob: %v", field, i, name, err))
+		}
+	}
+	return errs
+}
+
+// implicitVolumeNameGlobPattern is the volume-name grammar with '*' allowed.
+var implicitVolumeNameGlobPattern = regexp.MustCompile(`^[a-zA-Z0-9*][a-zA-Z0-9_.*-]*$`)
+
 // validateClientProfileOwnerships checks each profile's ownership override:
 // the owner may not be explicitly empty, scope must be "" or "all", scope all
 // needs an effective owner to stamp creates with, and a profile whose owner
@@ -1762,6 +1791,9 @@ func validateClientProfileOwnerships(cfg *Config) []string {
 		}
 		if own.ImplicitVolumes != nil {
 			errs = append(errs, validateImplicitVolumes(prefix+".implicit_volumes", *own.ImplicitVolumes)...)
+		}
+		if len(own.ImplicitVolumeNames) > 0 {
+			errs = append(errs, validateImplicitVolumeNames(prefix+".implicit_volume_names", own.ImplicitVolumeNames, cfg.EffectiveOwnership(profile).ImplicitVolumes)...)
 		}
 		scopeValid := true
 		switch own.Scope {

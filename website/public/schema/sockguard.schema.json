@@ -617,6 +617,13 @@
         "allow_unowned_images": {
           "type": ["boolean", "null"]
         },
+        "implicit_volume_names": {
+          "description": "ImplicitVolumeNames overrides ownership.implicit_volume_names. Unset inherits the root list; an explicit empty list lifts the root restriction for this profile.",
+          "items": {
+            "type": ["string", "null"]
+          },
+          "type": ["array", "null"]
+        },
         "implicit_volumes": {
           "description": "ImplicitVolumes overrides ownership.implicit_volumes. A pointer so unset inherits the root value.",
           "type": ["string", "null"]
@@ -2408,6 +2415,13 @@
         },
         "allow_unowned_images": {
           "type": ["boolean", "null"]
+        },
+        "implicit_volume_names": {
+          "description": "ImplicitVolumeNames limits which missing volume names implicit_volumes: create will create. Each entry is a glob matched against the whole name, where `*` is any run of characters. Unset or empty keeps the default: any missing name is created. When set, a missing name that matches no entry is refused exactly as if implicit_volumes were deny. Existing volumes are unaffected. Requires implicit_volumes: create.",
+          "items": {
+            "type": ["string", "null"]
+          },
+          "type": ["array", "null"]
         },
         "implicit_volumes": {
           "description": "ImplicitVolumes is what a container create does with a named volume it references that does not exist yet: \"deny\" (the default, also the empty string) refuses it with a 404, \"create\" has the proxy create the volume with the owner label before forwarding the container create, the way Docker would have created it implicitly. See OwnershipImplicitVolumesCreate.",
