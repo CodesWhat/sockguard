@@ -581,7 +581,7 @@ func (e *VolumeCreateExecutor) lockVolumeWrite(w http.ResponseWriter, r *http.Re
 		if id, ok := volumeIdentifier(r.Method, normPath); ok {
 			refs.addLockName(dockerresource.KindVolume, id)
 		}
-	case r.Method == http.MethodPost && (normPath == "/volumes/prune" || normPath == libpodPrefix+"volumes/prune"):
+	case r.Method == http.MethodPost && filter.IsPodmanVolumePrunePath(normPath):
 		refs.addLockName(dockerresource.KindVolume, volumeWriteSentinel)
 	}
 	return acquireCreateLocks(w, r, Options{Locks: e.locks}, refs)

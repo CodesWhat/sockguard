@@ -7,8 +7,6 @@ const (
 	// ConsumerProxy is internal/proxy: the upstream deadline, the stream cap
 	// class and the hijack check.
 	ConsumerProxy Consumer = iota + 1
-	// ConsumerFilter is internal/filter: the request-body inspector dispatch.
-	ConsumerFilter
 	// ConsumerResponseFilter is internal/responsefilter: which responses get
 	// redacted.
 	ConsumerResponseFilter
@@ -18,6 +16,8 @@ const (
 	// ConsumerOwnership is internal/ownership: which resource a request names,
 	// for the owner check.
 	ConsumerOwnership
+	// ConsumerFilter is internal/filter: the request-body inspector dispatch.
+	ConsumerFilter
 
 	consumerEnd
 )
@@ -98,10 +98,6 @@ var legacyRows = []legacyRow{
 	{ConsumerProxy, "POST", "/libpod/system/prune", OverrideUnprefixedLibpod},
 	{ConsumerProxy, "POST", "/exec/{name:.*}/start", OverrideSingleSegment},
 	{ConsumerProxy, "POST", "/libpod/manifests/{name}/push", OverrideLegacyAPIVersion},
-	// filter takes one segment for the exec start and resize inspectors, so POST
-	// /exec/a/b/start reaches the daemon uninspected.
-	{ConsumerFilter, "POST", "/exec/{name:.*}/start", OverrideSingleSegment},
-	{ConsumerFilter, "POST", "/exec/{name:.*}/resize", OverrideSingleSegment},
 
 	// responsefilter and visibility read the volume and exec names as one
 	// segment, although moby registers both greedy (design drift items 1 and 4).
@@ -130,6 +126,10 @@ var legacyRows = []legacyRow{
 	{ConsumerOwnership, "POST", "/swarm/init", OverrideUngated},
 	{ConsumerOwnership, "POST", "/swarm/join", OverrideUngated},
 	{ConsumerOwnership, "POST", "/swarm/unlock", OverrideUngated},
+	// filter takes one segment for the exec start and resize inspectors, so POST
+	// /exec/a/b/start reaches the daemon uninspected.
+	{ConsumerFilter, "POST", "/exec/{name:.*}/start", OverrideSingleSegment},
+	{ConsumerFilter, "POST", "/exec/{name:.*}/resize", OverrideSingleSegment},
 }
 
 // legacyByConsumer holds each consumer's overrides indexed by row ID.

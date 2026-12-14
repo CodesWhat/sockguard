@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 const maxVolumeBodyBytes = 1 << 20 // 1 MiB
@@ -113,7 +115,7 @@ func newVolumePolicy(opts VolumeOptions) volumePolicy {
 }
 
 func (p volumePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
-	if r == nil || r.Method != http.MethodPost || normalizedPath != "/volumes/create" || r.Body == nil {
+	if r == nil || r.Method != http.MethodPost || hookOf(http.MethodPost, normalizedPath) != route.HookVolume || r.Body == nil {
 		return "", nil
 	}
 
