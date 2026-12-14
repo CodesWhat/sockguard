@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.5-rc.1] - 2026-12-14
+
 ### Security
 
 - Podman builds now gate the SBOM scanner query parameters (`sbom-*`) on `/build`, `/libpod/build` and their versioned forms. The scanner command and scanner image run code in a container, so they are refused unless `allow_run_instructions` is on and `allowed_podman_controls` grants `sbom-scanner-command` or `sbom-scanner-image`. `sbom-output` and `sbom-purl-output` write to the daemon host and `sbom-image-output` and `sbom-image-purl-output` write into the built image, and all four need `insecure_allow_body_blind_writes`, the same acknowledgment as `rusagelogfile`. Keys are matched the way Podman matches them, in any letter case and with the long s folded, and any other `sbom-` key is refused. Docker upstreams are unaffected.
