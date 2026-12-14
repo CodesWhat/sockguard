@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 func TestIsContainerStartPath(t *testing.T) {
@@ -115,7 +117,7 @@ func TestContainerStartBodyFraming(t *testing.T) {
 // stays routed on its own path and a body on exec start is still its own
 // policy's concern.
 func TestContainerStartDoesNotTouchExecStart(t *testing.T) {
-	if matchesContainerStartInspection("/exec/abc/start") || matchesContainerStartInspection("/libpod/exec/abc/start") {
+	if (hookOf("POST", "/exec/abc/start") == route.HookContainerStart) || (hookOf("POST", "/libpod/exec/abc/start") == route.HookContainerStart) {
 		t.Fatal("container start inspector matched an exec start path")
 	}
 	reason, err := newContainerStartPolicy().inspect(nil, httptest.NewRequest(http.MethodPost, "/exec/abc/start", strings.NewReader(`{"Detach":true}`)), "/exec/abc/start")

@@ -55,7 +55,7 @@ func isLibpodImagePullPath(normalizedPath string) bool {
 // parameters at all, and its body is the same docker-archive/oci-archive
 // stream Docker's POST /images/load carries. Same input in the same place,
 // so the Docker-compat inspector applies to it unchanged rather than needing
-// a libpod-specific one — see matchesImageLoadInspection.
+// a libpod-specific one — see HookImageLoad.
 func isLibpodImageLoadPath(normalizedPath string) bool {
 	return normalizedPath == libpodPathPrefix+"images/load"
 }
