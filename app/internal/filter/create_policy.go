@@ -863,9 +863,7 @@ func evalSecurityOpt(it *createIntent, p *createPolicy) string {
 		return createReasonText(p, reasonSeccompRequired, 0, "")
 	}
 	if len(p.allowedAppArmor) > 0 && len(sec.AppArmor.Entries) == 0 &&
-		!slices.Contains(p.allowedAppArmor, "default") &&
-		!slices.Contains(p.allowedAppArmor, "docker-default") &&
-		!slices.Contains(p.allowedAppArmor, "runtime/default") {
+		!appArmorDefaultListed(p.allowedAppArmor) {
 		return createReasonText(p, reasonAppArmorRequired, 0, "")
 	}
 	return ""
@@ -926,9 +924,18 @@ func evalLibpodSeccomp(it *createIntent, p *createPolicy) string {
 	return ""
 }
 
+// appArmorDefaultListed reports whether an allowlist names the engine's
+// default profile under any of its spellings. A body that sets no profile gets
+// that default, on both shapes, so listing any spelling of it admits the body.
+func appArmorDefaultListed(allowed []string) bool {
+	return slices.Contains(allowed, "default") ||
+		slices.Contains(allowed, "docker-default") ||
+		slices.Contains(allowed, "runtime/default")
+}
+
 // evalLibpodAppArmor gates apparmor_profile. An empty profile is
-// SpecGenerator's "container-default confinement" sentinel, mapped onto the
-// allowlist's "default" entry.
+// SpecGenerator's "container-default confinement" sentinel, matched against
+// the same default spellings compat accepts for an unset profile.
 func evalLibpodAppArmor(it *createIntent, p *createPolicy) string {
 	profile := ""
 	if len(it.Sec.AppArmor.Entries) > 0 {
@@ -941,6 +948,9 @@ func evalLibpodAppArmor(it *createIntent, p *createPolicy) string {
 		return ""
 	}
 	if profile == "" {
+		if appArmorDefaultListed(p.allowedAppArmor) {
+			return ""
+		}
 		profile = "default"
 	}
 	if !slices.Contains(p.allowedAppArmor, profile) {

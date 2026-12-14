@@ -16,8 +16,6 @@ apparmor-unlisted-profile	apparmor-allowlist	compat	container create denied: app
 apparmor-unlisted-profile	apparmor-allowlist	libpod	libpod container create denied: apparmor profile "evil" is not in the allowed list
 apparmor-unset	apparmor-allowlist	compat	container create denied: an apparmor profile is required (set HostConfig.SecurityOpt to include apparmor=<profile>)
 apparmor-unset	apparmor-allowlist	libpod	libpod container create denied: apparmor profile "default" is not in the allowed list
-apparmor-unset	apparmor-docker-default	libpod	libpod container create denied: apparmor profile "default" is not in the allowed list
-apparmor-unset	apparmor-runtime-default	libpod	libpod container create denied: apparmor profile "default" is not in the allowed list
 bind-allowed	default	compat	container create denied: bind mount source "/srv/data" is not allowlisted
 bind-allowed	default	libpod	libpod container create denied: bind mount source "/srv/data" is noncanonical or not allowlisted
 bind-allowed	strict	compat	container create denied: bind mount source "/srv/data" is not allowlisted

@@ -148,3 +148,27 @@ func TestLibpodContainerCreateDenyNamespacePathMode(t *testing.T) {
 		})
 	}
 }
+
+func TestLibpodContainerCreateAppArmorDefaultSynonyms(t *testing.T) {
+	const notListed = `libpod container create denied: apparmor profile "default" is not in the allowed list`
+	tests := []struct {
+		name    string
+		allowed []string
+		body    string
+		want    string
+	}{
+		{"unset, docker-default listed", []string{"docker-default"}, `{"image":"alpine"}`, ""},
+		{"unset, runtime/default listed", []string{"runtime/default"}, `{"image":"alpine"}`, ""},
+		{"unset, default listed", []string{"default"}, `{"image":"alpine"}`, ""},
+		{"unset, other profile listed", []string{"my-profile"}, `{"image":"alpine"}`, notListed},
+		{"explicit docker-default still has to be listed", []string{"runtime/default"}, `{"image":"alpine","apparmor_profile":"docker-default"}`, `libpod container create denied: apparmor profile "docker-default" is not in the allowed list`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			policy := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowedAppArmorProfiles: tt.allowed, AllowSystemdMode: true})
+			if got := inspectLibpod(t, policy, []byte(tt.body)); got != tt.want {
+				t.Fatalf("reason = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
