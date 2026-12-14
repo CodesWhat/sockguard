@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // The Engine API reports how many containers use an image or volume across the
@@ -129,14 +130,7 @@ func IsImageListPath(normPath string) bool {
 // either spelling. An image reference may itself contain slashes, so
 // everything between the prefix and the final /json counts as the name.
 func IsImageInspectPath(normPath string) bool {
-	for _, prefix := range [...]string{"/images/", LibpodPathPrefix + "/images/"} {
-		if rest, ok := strings.CutPrefix(normPath, prefix); ok {
-			if name, ok := strings.CutSuffix(rest, "/json"); ok && name != "" {
-				return true
-			}
-		}
-	}
-	return false
+	return pathRoute(normPath).is(route.KindImage, "json")
 }
 
 // ScopeImageList applies ScopeImageSummary to every item of a JSON array body.
