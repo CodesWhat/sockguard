@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/imageselector"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
 
@@ -117,7 +118,7 @@ func buildImageDestinations(rawQuery, normPath string, flavor upstreamflavor.Fla
 		return nil, buildDenyUnreadableQuery
 	}
 	naming := imageTagNamedAsStored
-	if !isLibpodOwnershipPath(normPath) {
+	if !route.IsLibpodPath(normPath) {
 		naming = imageTagNamingFor(flavor)
 	}
 

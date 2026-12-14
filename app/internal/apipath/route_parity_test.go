@@ -22,7 +22,7 @@ func TestRouteParity(t *testing.T) {
 		}
 
 		// Namespace: only meaningful once the table has claimed the path.
-		if matched && IsLibpodPath(norm) != (e.Flavor == route.FlavorLibpod) {
+		if matched && route.IsLibpodPath(norm) != (e.Flavor == route.FlavorLibpod) {
 			found.Add(s, "libpod-namespace", norm)
 		}
 

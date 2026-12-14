@@ -190,7 +190,7 @@ func isImageTagRoutePath(method, normPath string) bool {
 // imageTagNamingFor.
 func imageTagOwnershipReferences(r *http.Request, normPath string, flavor upstreamflavor.Flavor) *ownershipRequestReferences {
 	naming := imageTagNamedAsStored
-	if !isLibpodOwnershipPath(normPath) {
+	if !route.IsLibpodPath(normPath) {
 		if compatPathReadAsLibpod(r.URL) {
 			return &ownershipRequestReferences{imageTag: &imageTagOwnershipReference{denyReason: imageTagDenyLibpodSegment}}
 		}
@@ -233,8 +233,7 @@ func imageTagOwnershipReferences(r *http.Request, normPath string, flavor upstre
 // query, which cannot matter here: a path its router sends to the tag handler
 // always has the third piece.
 func compatPathReadAsLibpod(u *url.URL) bool {
-	pieces := strings.SplitN(u.EscapedPath(), "/", 4)
-	return len(pieces) >= 3 && pieces[2] == "libpod"
+	return route.PodmanNativeDecoder(u.EscapedPath())
 }
 
 // imageTagRoute words a retag's refusals. See imageDestinationRoute.

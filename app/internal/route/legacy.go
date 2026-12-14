@@ -34,16 +34,14 @@ const (
 	// OverrideLibpodGrammar: the consumer applies this Docker row to /libpod
 	// paths too. A /libpod request that matches no row is looked up again with
 	// the prefix cut, and a hit on a row with this override counts, so a nested
-	// name such as /libpod/containers/a/b/logs is classified although Podman's
-	// single-segment name never routes it. Every Docker or compat row has it
-	// except the connection-upgrade rows, which the hijack layer has always
-	// matched on the full path.
+	// name such as /libpod/containers/a/b/logs is classified. This is real
+	// Podman behavior and stays: Podman's router matches the escaped path
+	// (UseEncodedPath), so /libpod/containers/a%2Fb/logs is one {name} to it,
+	// while the normalized path here has the name split into two segments. A
+	// literal nested path that Podman 404s is classified the same way, which is
+	// harmless. Every Docker or compat row has it except the connection-upgrade
+	// rows, which the hijack layer has always matched on the full path.
 	OverrideLibpodGrammar
-	// OverrideUnprefixedLibpod: the consumer also reads this /libpod row
-	// without the prefix. proxy cut /libpod before matching, so POST
-	// /images/pull classified like POST /libpod/images/pull although neither
-	// Docker nor Podman serves the bare path.
-	OverrideUnprefixedLibpod
 	// OverrideSingleSegment: the consumer reads the row's name as one segment
 	// although the route is greedy, so a name with a slash is no match.
 	OverrideSingleSegment
@@ -84,13 +82,6 @@ type legacyRow struct {
 // (TestLegacyRowsExist). OverrideLibpodGrammar and OverrideGreedyName are not
 // listed: they are derived for every row they apply to in init.
 var legacyRows = []legacyRow{
-	{ConsumerProxy, "POST", "/libpod/images/pull", OverrideUnprefixedLibpod},
-	{ConsumerProxy, "GET", "/libpod/images/export", OverrideUnprefixedLibpod},
-	{ConsumerProxy, "POST", "/libpod/play/kube", OverrideUnprefixedLibpod},
-	{ConsumerProxy, "POST", "/libpod/pods/prune", OverrideUnprefixedLibpod},
-	{ConsumerProxy, "POST", "/libpod/pods/{name}/stop", OverrideUnprefixedLibpod},
-	{ConsumerProxy, "POST", "/libpod/pods/{name}/restart", OverrideUnprefixedLibpod},
-	{ConsumerProxy, "POST", "/libpod/system/prune", OverrideUnprefixedLibpod},
 	{ConsumerProxy, "POST", "/libpod/manifests/{name}/push", OverrideLegacyAPIVersion},
 
 	// resolve expands a short name against registries.conf and answers for

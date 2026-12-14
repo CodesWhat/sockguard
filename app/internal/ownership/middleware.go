@@ -775,7 +775,7 @@ func allowOwnershipRequestWithRoutePath(
 	refs *ownershipRequestReferences,
 ) (ownershipVerdict, string, error) {
 	verdict, reason, err := allowOwnershipRequestUnprefixed(ctx, method, normPath, routePath, opts, inspectResource, inspectExec, refs)
-	if verdict.denied() && isLibpodOwnershipPath(normPath) {
+	if verdict.denied() && route.IsLibpodPath(normPath) {
 		reason = "libpod " + reason
 	}
 	return verdict, reason, err

@@ -13,6 +13,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // formBodyProbeField is the parameter the differential helpers plant in a
@@ -224,7 +225,7 @@ func formBodyGuardCoversNetHTTP(contentTypes []string) string {
 //   - a multipart body under /libpod/ is an upload format there. A
 //     form-encoded body is refused on every path.
 func formBodyGuardCoversNetHTTPAt(path string, contentLength int64, contentTypes []string) string {
-	libpod := apipath.IsLibpodPath(apipath.NormalizePath(path))
+	libpod := route.IsLibpodPath(apipath.NormalizePath(path))
 	label := path + " length " + strconv.FormatInt(contentLength, 10) + " Content-Type " + strings.Join(contentTypes, " | ")
 
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodGet, http.MethodDelete} {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/queryparam"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // ContainerRemoveOptions configures query inspection for container removal,
@@ -259,8 +260,16 @@ func (p containerRemovePolicy) inspectPodPrune(_ *slog.Logger, r *http.Request, 
 	return "", nil
 }
 
+// isContainerRemovePath matches DELETE /containers/{name:.*}, the Docker-compat
+// remove, from the route table. The name is greedy, so a name with a slash (the
+// legacy link-removal spelling) is the whole remainder.
 func isContainerRemovePath(normalizedPath string) bool {
-	return strings.HasPrefix(normalizedPath, "/containers/") && len(normalizedPath) > len("/containers/")
+	m, ok := route.Lookup(http.MethodDelete, normalizedPath)
+	if !ok {
+		return false
+	}
+	c := m.Class()
+	return c.Hook == route.HookContainerRemove && c.Flavor != route.FlavorLibpod
 }
 
 // DockerBoolQueryValue mirrors Moby's httputils.BoolValue. Docker treats only

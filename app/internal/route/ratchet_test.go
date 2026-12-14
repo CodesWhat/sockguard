@@ -31,7 +31,6 @@ var adHocAllowlist = map[string]struct {
 	"internal/filter/tmpfs_options.go":     {2, "nonroute: compares a container tmpfs destination (/dev), not a request path"},
 	"internal/apipath/apipath.go":          {1, "fallback: apipath owns the pre-table node-update predicate; route parity test pins it to the table"},
 	"internal/apipath/hijack.go":           {1, "fallback: apipath owns the pre-table exec-start predicate; route parity test pins it to the table"},
-	"internal/filter/container_remove.go":  {1, "pending: container-prefix check; needs the R12e one-prefix fix to move"},
 	"internal/filter/middleware.go":        {2, "pending: secrets prefix and swarm unlockkey check in the response-capture gate"},
 	"internal/ownership/unrouted_paths.go": {11, "fallback: the unrouted-path resolver for paths the table has no row for"},
 	"internal/responsefilter/filter.go":    {1, "nonroute: compares a bind-mount host path value (//), not a request path"},
