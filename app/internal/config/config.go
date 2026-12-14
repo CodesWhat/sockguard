@@ -915,6 +915,11 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// same grammar as the container_create fields. Default empty: denied.
 	AllowedGroupAdd   []string `mapstructure:"allowed_group_add"`
 	AllowedExtraHosts []string `mapstructure:"allowed_extra_hosts"`
+	// AllowedSecrets, when set, requires the source of every secrets[] entry
+	// and every secret_env value to match one of these names. An entry may use
+	// "*" as a glob. Empty (the default) puts no limit on them. Libpod only:
+	// the Docker-compatible create has no secret field.
+	AllowedSecrets []string `mapstructure:"allowed_secrets"`
 
 	// RestrictNamespaceSharing/AllowedNamespaceSharingContainers gate
 	// netns/pidns/ipcns/userns/utsns/cgroupns objects of the form

@@ -1799,6 +1799,13 @@
           },
           "type": ["array", "null"]
         },
+        "allowed_secrets": {
+          "description": "AllowedSecrets, when set, requires the source of every secrets[] entry and every secret_env value to match one of these names. An entry may use \"*\" as a glob. Empty (the default) puts no limit on them. Libpod only: the Docker-compatible create has no secret field.",
+          "items": {
+            "type": ["string", "null"]
+          },
+          "type": ["array", "null"]
+        },
         "allowed_unknown_fields": {
           "description": "AllowedUnknownFields lists dotted paths, in the form the unknown_fields walk reports (mystery, mounts[].name, healthconfig.name), that count as known: no warn line and no deny. Matching ignores letter case. Default empty.",
           "items": {
