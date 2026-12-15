@@ -61,6 +61,9 @@ func scopesOf(cfg *config.Config) []scope {
 	return out
 }
 
+// verdict returns a pointer to b for Evidence.Met.
+func verdict(b bool) *bool { return &b }
+
 func boolStr(b bool) string { return fmt.Sprintf("%t", b) }
 
 func entries(n int) string { return fmt.Sprintf("%d entries", n) }
@@ -145,7 +148,7 @@ func bodyControl(extraNotes []string, checks ...check) func(*config.Config) Cont
 			body := s.body
 			for _, c := range checks {
 				pass, observed := c.eval(&body)
-				res.Evidence = append(res.Evidence, Evidence{Path: s.bodyPath + "." + c.path, Expected: c.expected, Observed: observed})
+				res.Evidence = append(res.Evidence, Evidence{Path: s.bodyPath + "." + c.path, Expected: c.expected, Observed: observed, Met: verdict(pass), Informational: c.informational})
 				if !c.informational && !pass {
 					ok = false
 				}
@@ -252,6 +255,7 @@ func dockerSocketControl(cfg *config.Config) ControlResult {
 			Path:     s.bodyPath + ".container_create.allowed_bind_mounts",
 			Expected: "false (no entry covers a Docker or Podman socket path)",
 			Observed: boolStr(c),
+			Met:      verdict(!c),
 		})
 	}
 	if covered {
@@ -270,7 +274,7 @@ func execBlindWritesNote(inner func(*config.Config) ControlResult) func(*config.
 	return func(cfg *config.Config) ControlResult {
 		res := inner(cfg)
 		if cfg.InsecureAllowBodyBlindWrites {
-			res.Evidence = append(res.Evidence, Evidence{Path: "insecure_allow_body_blind_writes", Expected: "false", Observed: "true"})
+			res.Evidence = append(res.Evidence, Evidence{Path: "insecure_allow_body_blind_writes", Expected: "false", Observed: "true", Met: verdict(false)})
 			res.Notes = append(res.Notes, "insecure_allow_body_blind_writes is true, so exec runs without a command allowlist. The privileged and root-user checks still apply.")
 		}
 		return res
@@ -298,7 +302,7 @@ func tlsListenersControl(cfg *config.Config) ControlResult {
 			withCA++
 			observed = "set"
 		}
-		res.Evidence = append(res.Evidence, Evidence{Path: path, Expected: "set", Observed: observed})
+		res.Evidence = append(res.Evidence, Evidence{Path: path, Expected: "set", Observed: observed, Met: verdict(observed == "set")})
 	}
 	if tcp == 0 {
 		res.Status = StatusConfigured
@@ -363,6 +367,7 @@ func swarmControl(cfg *config.Config) ControlResult {
 				Path:     s.rulePath,
 				Expected: fmt.Sprintf("0 of %d GET/POST probes allowed for %s", total, p.prefix),
 				Observed: fmt.Sprintf("%d of %d probes allowed", allowed, total),
+				Met:      verdict(allowed == 0),
 			})
 		}
 		if ok {
