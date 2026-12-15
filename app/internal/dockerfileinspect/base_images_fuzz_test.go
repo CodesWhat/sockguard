@@ -30,6 +30,11 @@ func FuzzBaseImageRefs(f *testing.F) {
 	f.Add([]byte("FROM scratch\nCOPY --fr\"om\"=evil.io/x /a /a\n"), "", false)
 	f.Add([]byte("FROM scratch\nCOPY --chown=a\xa0--from=evil.io/x /a /a\n"), "", false)
 	f.Add([]byte("FROM ghcr.io/base AS Alpine\nFROM alpine\n"), "", true)
+	f.Add([]byte("# syntax=docker/dockerfile:1\nFROM alpine\n"), "", false)
+	f.Add([]byte("# syntax=docker.io/docker/dockerfile:1.7-labs\nFROM alpine\n"), "BUILDKIT_SYNTAX=docker/dockerfile:1", false)
+	f.Add([]byte("// SYNTAX = index.docker.io/docker/dockerfile@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \nFROM alpine\n"), "", true)
+	f.Add([]byte("# syntax=docker/dockerfile:1 --x\nFROM alpine\n"), "BUILDKIT_SYNTAX=evil.io/f", false)
+	f.Add([]byte("# syntax=docker/dockerfile:1\n\n// SYNTAX = evil.io/f\nFROM alpine\n"), "", false)
 	f.Add([]byte(""), "", false)
 
 	f.Fuzz(func(t *testing.T, raw []byte, arg string, podman bool) {
@@ -47,6 +52,11 @@ func FuzzBaseImageRefs(f *testing.F) {
 		}
 		if refusal != "" && refs != nil {
 			t.Fatalf("refs %q returned with refusal %q", refs, refusal)
+		}
+		if scan, scanRefusal := ScanBaseImages(raw, args, podman); scanRefusal == "" && scan.Frontend != "" {
+			if reason := officialFrontendReason(scan.Frontend, "fuzz"); reason != "" {
+				t.Fatalf("frontend %q accepted but refused on its own: %s", scan.Frontend, reason)
+			}
 		}
 		for _, ref := range refs {
 			if ref == "" || ref == "scratch" {
