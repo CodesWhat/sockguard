@@ -49,6 +49,16 @@ describe("quality fuzz workflows", () => {
     });
   }
 
+  it("keeps the nightly per-leg default budget at 8 minutes and lets dispatch ask for more", () => {
+    const source = readFileSync(
+      resolve(repoRoot, ".github/workflows/quality-fuzz-nightly.yml"),
+      "utf8",
+    );
+    assert.match(source, /^ {8}default: "8m"$/m, "dispatch fuzztime input must default to 8m");
+    assert.match(source, /INPUT_FUZZTIME:-8m\}/, "resolve step must fall back to 8m");
+    assert.match(source, /description: "Per-fuzzer coverage budget/, "fuzztime input must stay");
+  });
+
   it("caps the nightly matrix so it fits the Free plan's concurrent-job ceiling", () => {
     // 20 concurrent jobs org-wide, and portwing's Deep Fuzz shares this
     // workflow's `30 9 * * *` minute with 7 jobs of its own. Anything admitted
@@ -63,8 +73,8 @@ describe("quality fuzz workflows", () => {
     const cap = source.match(/^ {6}max-parallel: (\d+)$/m);
     assert.ok(cap, "quality-fuzz-nightly.yml must set max-parallel on the fuzz matrix");
     assert.ok(
-      Number(cap[1]) <= 13,
-      `max-parallel must leave room for portwing's 7 jobs under the 20-job ceiling, got ${cap[1]}`,
+      Number(cap[1]) <= 8,
+      `max-parallel must leave the pool to release PRs and portwing's 7 jobs, got ${cap[1]}`,
     );
 
     const targets = JSON.parse(

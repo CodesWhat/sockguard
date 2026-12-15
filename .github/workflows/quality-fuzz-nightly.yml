@@ -17,7 +17,7 @@ run-name: >-
 # the startup validator's bounded route search rather than in a 60-second
 # regression smoke. This workflow is
 # where the deep coverage work
-# happens: 15 minutes per fuzzer by default (overridable via
+# happens: 8 minutes per fuzzer by default (overridable via
 # `workflow_dispatch` input up to the job `timeout-minutes` cap), matrix-
 # parallelized across runners. The list lives in
 # `.github/ci-fuzzers-nightly.json`. A scheduled night runs half of it: the
@@ -27,8 +27,10 @@ run-name: >-
 # ~16 minutes each, which is ~33 hours of runner time through a pool shared by
 # every CodesWhat repo; run 49189829081 (2026-12-14) was still queued behind it
 # after 6h20m and was cancelled by hand. A manual dispatch runs every fuzzer
-# unless `half` says otherwise. Lower-risk targets run in the monthly tier so
-# daily runner cost stays bounded.
+# unless `half` says otherwise. At 8 minutes a leg (about 9.2 with setup) a
+# night is about 64 legs, roughly 10 runner-hours, and about 75 minutes of wall
+# time on a free pool at `max-parallel: 8`. Long coverage-guided runs belong to
+# the monthly tier, so daily runner cost stays bounded.
 #
 # Crashes are uploaded as artifacts with 90-day retention so the failing
 # input is recoverable. The triage workflow is: download the artifact,
@@ -45,9 +47,9 @@ on:
   workflow_dispatch:
     inputs:
       fuzztime:
-        description: "Per-fuzzer coverage budget (Go duration, e.g. 15m, 1h). Max ≈55m before the job timeout trims it."
+        description: "Per-fuzzer coverage budget (Go duration, e.g. 8m, 1h). Max ≈55m before the job timeout trims it."
         required: false
-        default: "15m"
+        default: "8m"
       half:
         description: "Which half of the fuzzer list to run: all, a (even indexes) or b (odd indexes). Scheduled runs alternate a and b by UTC day."
         required: false
@@ -111,13 +113,15 @@ jobs:
     runs-on: ubuntu-24.04
     # Job-level cap is the hard ceiling regardless of what -fuzztime asks
     # for. Keep it comfortably above the default budget run twice (the Fuzz
-    # step retries the known boundary flake once → ~2×15m + setup) and above
+    # step retries the known boundary flake once → ~2×8m + setup) and above
     # the longest documented manual budget plus the fuzz watchdog cushion.
     timeout-minutes: 75
 
     strategy:
       fail-fast: false
-      # Keep this shared-org matrix at 12 concurrent legs. The fuzzer
+      # Keep this shared-org matrix at 8 concurrent legs, so the nightly never
+      # holds more than 8 of the 20 pool slots and leaves the rest for release
+      # PRs and peer repos. The fuzzer
       # inventory grows independently of peer workflows, so static totals
       # become stale. Recheck the current organization runner limit and
       # peer schedules before raising this cap; leave capacity for them.
@@ -129,7 +133,7 @@ jobs:
       # before/after. Contention delays a leg's start; it does not kill one
       # that is already running, and the killed legs are at full exec rate
       # in their last tick. The cap stays for the reason above.
-      max-parallel: 12
+      max-parallel: 8
       matrix:
         fuzzer: ${{ fromJSON(needs.plan.outputs.fuzzers) }}
 
@@ -204,7 +208,7 @@ jobs:
         env:
           INPUT_FUZZTIME: ${{ github.event.inputs.fuzztime }}
         run: |
-          FUZZTIME="${INPUT_FUZZTIME:-15m}"
+          FUZZTIME="${INPUT_FUZZTIME:-8m}"
           source scripts/fuzz-duration.sh
           TEST_TIMEOUT="$(fuzz_timeout_for_budget "${FUZZTIME}" 600)" || exit 1
           echo "fuzztime=${FUZZTIME}" >> "$GITHUB_OUTPUT"
