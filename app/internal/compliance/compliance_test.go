@@ -729,3 +729,142 @@ func TestControlTableMatchesDocs(t *testing.T) {
 		}
 	}
 }
+
+func metOf(t *testing.T, c ControlResult, suffix string) Evidence {
+	t.Helper()
+	for _, e := range c.Evidence {
+		if strings.HasSuffix(e.Path, suffix) {
+			return e
+		}
+	}
+	t.Fatalf("%s has no evidence ending %q: %+v", c.ID, suffix, c.Evidence)
+	return Evidence{}
+}
+
+func TestEvidenceMetAndInformational(t *testing.T) {
+	configured := func() *config.Config {
+		cfg := config.Defaults()
+		rb := &cfg.RequestBody
+		rb.ContainerCreate.AllowedPortHostIPs = []string{"127.0.0.1"}
+		rb.LibpodContainerCreate.AllowedPortHostIPs = []string{"127.0.0.1"}
+		rb.Service.AllowedPortHostIPs = []string{"127.0.0.1"}
+		rb.ContainerCreate.AllowedNetworks = []string{"app"}
+		rb.LibpodContainerCreate.AllowedNetworks = []string{"app"}
+		return &cfg
+	}
+	// informational scopes unmet while the counted scope is met.
+	mixed := configured()
+	mixed.RequestBody.LibpodContainerCreate.AllowedPortHostIPs = nil
+	mixed.RequestBody.Service.AllowedPortHostIPs = []string{"0.0.0.0"}
+	mixed.RequestBody.LibpodContainerCreate.AllowedNetworks = nil
+	defaults := config.Defaults()
+
+	tests := []struct {
+		name   string
+		cfg    *config.Config
+		id     string
+		suffix string
+		info   bool
+		met    bool
+	}{
+		{"5.13 unconfigured counted", &defaults, "5.13", ".container_create.allowed_port_host_ips", false, false},
+		{"5.13 unconfigured libpod", &defaults, "5.13", ".libpod_container_create.allowed_port_host_ips", true, false},
+		{"5.13 unconfigured service", &defaults, "5.13", ".service.allowed_port_host_ips", true, false},
+		{"5.13 configured counted", configured(), "5.13", ".container_create.allowed_port_host_ips", false, true},
+		{"5.13 configured libpod", configured(), "5.13", ".libpod_container_create.allowed_port_host_ips", true, true},
+		{"5.13 configured service", configured(), "5.13", ".service.allowed_port_host_ips", true, true},
+		{"5.13 informational unmet libpod", mixed, "5.13", ".libpod_container_create.allowed_port_host_ips", true, false},
+		{"5.13 informational unmet service", mixed, "5.13", ".service.allowed_port_host_ips", true, false},
+		{"5.13 counted still met", mixed, "5.13", ".container_create.allowed_port_host_ips", false, true},
+		{"5.29 unconfigured counted", &defaults, "5.29", ".container_create.allowed_networks", false, false},
+		{"5.29 unconfigured libpod", &defaults, "5.29", ".libpod_container_create.allowed_networks", true, false},
+		{"5.29 configured counted", configured(), "5.29", ".container_create.allowed_networks", false, true},
+		{"5.29 configured libpod", configured(), "5.29", ".libpod_container_create.allowed_networks", true, true},
+		{"5.29 informational unmet libpod", mixed, "5.29", ".libpod_container_create.allowed_networks", true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := metOf(t, control(t, Generate(tt.cfg, nil), tt.id), tt.suffix)
+			if e.Met == nil || *e.Met != tt.met {
+				t.Errorf("Met = %v, want %v", e.Met, tt.met)
+			}
+			if e.Informational != tt.info {
+				t.Errorf("Informational = %v, want %v", e.Informational, tt.info)
+			}
+		})
+	}
+
+	// an unmet informational line leaves the status alone.
+	if got := control(t, Generate(mixed, nil), "5.13").Status; got != StatusConfigured {
+		t.Errorf("5.13 status = %s, want configured despite unmet informational lines", got)
+	}
+}
+
+func TestRelaxedModeEvidenceIsNotMet(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Clients.Profiles = []config.ClientProfileConfig{{Name: "p", Mode: "warn", RequestBody: cfg.RequestBody}}
+	c := control(t, Generate(&cfg, nil), "5.12")
+	var sawMode bool
+	for _, e := range c.Evidence {
+		if e.Expected == "enforce" {
+			sawMode = true
+			if e.Met == nil || *e.Met {
+				t.Errorf("mode line %s has Met = %v, want false", e.Path, e.Met)
+			}
+		}
+	}
+	if !sawMode {
+		t.Fatalf("no mode line in %+v", c.Evidence)
+	}
+}
+
+func TestRenderersShowMet(t *testing.T) {
+	cfg := config.Defaults()
+	r := Generate(&cfg, nil)
+	out := renderAll(t, r)
+	if !strings.Contains(out["text"], "libpod_container_create.allowed_networks expected=at least 1 entry observed=0 entries not met (informational)") {
+		t.Errorf("text missing informational not-met line:\n%s", out["text"])
+	}
+	if !strings.Contains(out["text"], "request_body.container_create.allowed_networks") || !strings.Contains(out["text"], "observed=0 entries not met\n") {
+		t.Errorf("text missing counted not-met line")
+	}
+	if !strings.Contains(out["markdown"], "| Config path | Expected | Observed | Met |") ||
+		!strings.Contains(out["markdown"], "| 0 entries | not met (informational) |") {
+		t.Errorf("markdown missing Met column:\n%s", out["markdown"])
+	}
+	var back Report
+	if err := json.Unmarshal([]byte(out["json"]), &back); err != nil {
+		t.Fatal(err)
+	}
+	e := metOf(t, control(t, back, "5.29"), ".libpod_container_create.allowed_networks")
+	if e.Met == nil || *e.Met || !e.Informational {
+		t.Errorf("json round trip = %+v", e)
+	}
+	if !strings.Contains(out["json"], `"informational": true`) || !strings.Contains(out["json"], `"met": false`) {
+		t.Errorf("json missing met/informational keys")
+	}
+	if strings.Contains(out["json"], `"met": null`) {
+		t.Errorf("nil Met should be omitted")
+	}
+}
+
+func TestOtherEvaluatorsSetMet(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.InsecureAllowBodyBlindWrites = true
+	cfg.RequestBody.ContainerCreate.AllowedBindMounts = []string{"/var/run/docker.sock"}
+	cfg.Listen = config.ListenConfig{Address: "0.0.0.0:2376"}
+	r := Generate(&cfg, nil)
+	check := func(id, suffix string, want bool) {
+		t.Helper()
+		e := metOf(t, control(t, r, id), suffix)
+		if e.Met == nil || *e.Met != want {
+			t.Errorf("%s %s Met = %v, want %v", id, suffix, e.Met, want)
+		}
+		if e.Informational {
+			t.Errorf("%s %s should not be informational", id, suffix)
+		}
+	}
+	check("5.31", ".container_create.allowed_bind_mounts", false)
+	check("2.6", ".tls.client_ca_file", false)
+	check("5.22", "insecure_allow_body_blind_writes", false)
+}

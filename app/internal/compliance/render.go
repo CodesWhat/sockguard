@@ -47,9 +47,9 @@ func WriteMarkdown(w io.Writer, r Report) error {
 		}
 		fmt.Fprintf(&b, "\n### %s %s (%s)\n\n", mdCell(c.ID), mdCell(c.Title), c.Status)
 		if len(c.Evidence) > 0 {
-			b.WriteString("| Config path | Expected | Observed |\n|---|---|---|\n")
+			b.WriteString("| Config path | Expected | Observed | Met |\n|---|---|---|---|\n")
 			for _, e := range c.Evidence {
-				fmt.Fprintf(&b, "| `%s` | %s | %s |\n", mdCell(e.Path), mdCell(e.Expected), mdCell(e.Observed))
+				fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", mdCell(e.Path), mdCell(e.Expected), mdCell(e.Observed), metLabel(e))
 			}
 			b.WriteString("\n")
 		}
@@ -66,6 +66,25 @@ func WriteMarkdown(w io.Writer, r Report) error {
 	fmt.Fprintf(&b, "\n## Disclaimer\n\n%s\n", r.Disclaimer)
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// metLabel renders an evidence line's verdict: "met" or "not met", with
+// "(informational)" appended when the line doesn't count toward the status.
+// It is empty when the line has no verdict.
+func metLabel(e Evidence) string {
+	var label string
+	switch {
+	case e.Met == nil:
+		return ""
+	case *e.Met:
+		label = "met"
+	default:
+		label = "not met"
+	}
+	if e.Informational {
+		label += " (informational)"
+	}
+	return label
 }
 
 type summaryRow struct {
@@ -112,7 +131,11 @@ func WriteText(w io.Writer, r Report) error {
 	for _, c := range r.Controls {
 		fmt.Fprintf(&b, "%-10s %s %s\n", c.ID, color(c.Status), c.Title)
 		for _, e := range c.Evidence {
-			fmt.Fprintf(&b, "    %s expected=%s observed=%s\n", e.Path, e.Expected, e.Observed)
+			line := fmt.Sprintf("    %s expected=%s observed=%s", e.Path, e.Expected, e.Observed)
+			if m := metLabel(e); m != "" {
+				line += " " + m
+			}
+			b.WriteString(line + "\n")
 		}
 		for _, n := range c.Notes {
 			fmt.Fprintf(&b, "    note: %s\n", n)

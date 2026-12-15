@@ -107,6 +107,20 @@ Each control lists the config paths it looked at, what it expected and what it
 observed. Paths are dotted config paths, and client profiles are addressed by
 index, for example `clients.profiles[1].request_body.container_create.allow_privileged`.
 
+Each evidence line also carries a verdict. In JSON it is `met` (`true` or
+`false`), and the text and markdown reports print `met` or `not met` after the
+observed value. A rollout mode line, which only appears when a client profile
+isn't enforcing, always reads `not met`. A line has no `met` when it has no
+verdict, such as a rule set that failed to compile.
+
+Some lines are informational: JSON sets `informational: true` and the text and
+markdown reports append `(informational)`. They show whether an extra scope is
+covered, for example `libpod_container_create.allowed_port_host_ips` on 5.13 or
+`libpod_container_create.allowed_networks` on 5.29, but they never change the
+control's status. A control can be `configured` while an informational line
+reads `not met`. Both fields are additive, so a consumer that ignores them
+keeps working, and `informational` is left out when it is false.
+
 Observed values are limited to booleans, enum modes (`enforce`, `warn`, `off`)
 and list lengths such as `0 entries` or `3 entries`. The report never includes
 list contents, file paths, keys, certificate names, profile names, label values
