@@ -271,6 +271,50 @@ fi
     });
   });
 
+  it("measures the deadline from a start recorded by an earlier run in the same state dir", () => {
+    withRegistryFixture({ count: 999, error: "Error: no signatures found" }, ({ env, sleeps }) => {
+      mkdirSync(env.SOCKGUARD_VERIFY_STATE_DIR, { recursive: true });
+      const startedFile = join(env.SOCKGUARD_VERIFY_STATE_DIR, ".verify-started-at");
+      writeFileSync(startedFile, `${Math.floor(Date.now() / 1000) - 5000}\n`);
+      const result = runVerify(["--tag", "v2.0.0"], env);
+
+      assert.equal(result.status, 75);
+      assert.equal(sleeps(), "");
+      assert.match(
+        result.stderr,
+        /FAIL: cosign verify quay\.io\/codeswhat\/sockguard:2\.0\.0 after 1 attempts/u,
+      );
+    });
+  });
+
+  it("replaces a garbage or future start file with now", () => {
+    for (const garbage of ["not-a-number\n", `${Math.floor(Date.now() / 1000) + 100000}\n`]) {
+      withRegistryFixture({ count: 1, error: "Error: no signatures found" }, ({ env, sleeps }) => {
+        mkdirSync(env.SOCKGUARD_VERIFY_STATE_DIR, { recursive: true });
+        const startedFile = join(env.SOCKGUARD_VERIFY_STATE_DIR, ".verify-started-at");
+        writeFileSync(startedFile, garbage);
+        const before = Math.floor(Date.now() / 1000);
+        const result = runVerify(["--tag", "v2.0.0"], env);
+
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(sleeps().trim().split("\n"), ["5"]);
+        const rewritten = readFileSync(startedFile, "utf8").trim();
+        assert.match(rewritten, /^[0-9]+$/u);
+        assert.ok(Number(rewritten) >= before - 1 && Number(rewritten) <= before + 60);
+      });
+    }
+  });
+
+  it("keeps the deadline per run when no state dir is set", () => {
+    withRegistryFixture({ count: 1, error: "Error: no signatures found" }, ({ env, sleeps }) => {
+      const { SOCKGUARD_VERIFY_STATE_DIR: _stateDir, ...rest } = env;
+      const result = runVerify(["--tag", "v2.0.0"], { ...rest, RUNNER_TEMP: "" });
+
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(sleeps().trim().split("\n"), ["5"]);
+    });
+  });
+
   it("rejects a non-numeric deadline", () => {
     const result = runVerify(["--tag", "v2.0.0"], { SOCKGUARD_VERIFY_DEADLINE_SECONDS: "soon" });
     assert.equal(result.status, 2);
