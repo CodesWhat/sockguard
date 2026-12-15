@@ -15,6 +15,14 @@ run-name: >-
 # badge counts reports from the same matrix.
 on:
   workflow_dispatch:
+    inputs:
+      packages:
+        description: >-
+          Comma-separated matrix leg names to run (for example route,metrics).
+          Empty runs every leg. A filtered run never publishes the badge.
+        required: false
+        default: ''
+        type: string
   schedule:
     - cron: '30 6 1 * *'  # Monthly on day 1 at 06:30 UTC
   # workflow_dispatch still requires a manual click per run, so exercising
@@ -60,6 +68,8 @@ jobs:
 
       - name: Compute matrix
         id: matrix
+        env:
+          MUTATION_ONLY: ${{ inputs.packages }}
         run: |
           set -euo pipefail
           matrix=$(bash scripts/ci/mutation-matrix.sh)
@@ -423,7 +433,7 @@ jobs:
   update-badge:
     name: "Update mutation score badge"
     needs: score
-    if: needs.score.outputs.skip != 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: needs.score.outputs.skip != 'true' && inputs.packages == '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

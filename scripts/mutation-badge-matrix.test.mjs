@@ -308,4 +308,57 @@ describe("quality mutation workflow", () => {
       "summary does not print the discovery failure reason on the reason-bearing skip path",
     );
   });
+
+  it("filters the matrix to the named legs and rejects unknown names", () => {
+    const script = resolve(repoRoot, "scripts/ci/mutation-matrix.sh");
+    const run = (only) =>
+      execFileSync("bash", [script], {
+        encoding: "utf8",
+        env: { ...process.env, MUTATION_ONLY: only },
+      });
+
+    const all = JSON.parse(run("")).include.map((entry) => entry.name);
+    assert.ok(all.includes("route") && all.includes("metrics"));
+
+    const picked = JSON.parse(run("route, metrics"));
+    assert.deepEqual(Object.keys(picked), ["include"]);
+    assert.deepEqual(picked.include.map((entry) => entry.name).sort(), ["metrics", "route"]);
+
+    // A filter leg keeps its exclude_files so the shard still mutates only its files.
+    const shard = JSON.parse(run("filter-a-f")).include;
+    assert.equal(shard.length, 1);
+    assert.ok(shard[0].exclude_files);
+
+    assert.throws(
+      () =>
+        execFileSync("bash", [script], {
+          encoding: "utf8",
+          stdio: "pipe",
+          env: { ...process.env, MUTATION_ONLY: "route,nope" },
+        }),
+      /unknown mutation leg\(s\): nope/u,
+    );
+  });
+
+  it("takes the leg filter through env and never publishes a filtered badge", () => {
+    const source = readFileSync(resolve(repoRoot, workflowPath), "utf8");
+    assert.match(source, /^\s+packages:$/mu, "workflow_dispatch has no packages input");
+    assert.match(
+      source,
+      /^\s+MUTATION_ONLY: \$\{\{ inputs\.packages \}\}$/mu,
+      "discover step does not pass the filter through env",
+    );
+    const discover = source.slice(source.indexOf("  discover:\n"), source.indexOf("  gremlins:\n"));
+    const run = discover.slice(discover.indexOf("        run: |"));
+    assert.doesNotMatch(run, /\$\{\{/u, "discover script interpolates an expression");
+
+    const badge = source.slice(source.indexOf("  update-badge:\n"));
+    const jobIf = badge.match(/^\s{4}if: (.+)$/mu);
+    assert.ok(jobIf, "update-badge has no job-level if");
+    assert.match(
+      jobIf[1],
+      /inputs\.packages == ''/u,
+      "update-badge is not gated on an empty filter",
+    );
+  });
 });
