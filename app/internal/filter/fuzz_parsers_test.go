@@ -33,7 +33,7 @@ func FuzzBuild(f *testing.F) {
 		body = truncateParserFuzzBytes(body, maxParserFuzzBytes)
 
 		fuzzVerdictOracle(t, "build", body, func(b []byte) (string, error) {
-			req := boundedRequest(t, http.MethodPost, "/build", bytes.NewReader(b))
+			req := fuzzBoundedRequest(t, http.MethodPost, "/build", bytes.NewReader(b))
 			req.URL = &url.URL{Path: "/build", RawQuery: rawQuery}
 			if contentType != "" {
 				req.Header.Set("Content-Type", contentType)

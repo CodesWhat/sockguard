@@ -55,3 +55,20 @@ func boundedRequest(t testing.TB, method, target string, body io.Reader) *http.R
 	t.Helper()
 	return httptest.NewRequest(method, target, body).WithContext(boundedCtx(t))
 }
+
+// fuzzBoundedRequest is boundedRequest for fuzz targets. Go reuses a fuzz
+// worker across inputs without resetting package globals, so it must not read
+// or set boundedCtxStalled: each input gets its own deadline and is judged on
+// its own, and a replay in a fresh process behaves the same.
+func fuzzBoundedRequest(t testing.TB, method, target string, body io.Reader) *http.Request {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), boundedCtxDeadline)
+	t.Cleanup(func() {
+		expired := errors.Is(ctx.Err(), context.DeadlineExceeded)
+		cancel()
+		if expired {
+			t.Errorf("a build body read did not finish within %s, a reader is not making progress", boundedCtxDeadline)
+		}
+	})
+	return httptest.NewRequest(method, target, body).WithContext(ctx)
+}
