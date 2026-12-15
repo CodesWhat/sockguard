@@ -224,3 +224,47 @@ func TestVisibilityGreedyNameOverrideScope(t *testing.T) {
 		t.Fatalf("table no longer exercises every case: greedy=%d wrongKind=%d wrongMethod=%d", greedy, wrongKind, wrongMethod)
 	}
 }
+
+func TestHooksListsEveryHookOnceWithExactCapacity(t *testing.T) {
+	got := Hooks()
+	if len(got) != int(hookEnd)-1 {
+		t.Fatalf("len(Hooks()) = %d, want %d", len(got), int(hookEnd)-1)
+	}
+	// The slice is sized for exactly the Hooks it holds.
+	if cap(got) != len(got) {
+		t.Errorf("cap(Hooks()) = %d, want %d", cap(got), len(got))
+	}
+	if got[0] != HookNone+1 {
+		t.Errorf("first Hook = %d, want %d", got[0], HookNone+1)
+	}
+	if last := got[len(got)-1]; last != hookEnd-1 {
+		t.Errorf("last Hook = %d, want %d", last, hookEnd-1)
+	}
+	for i, h := range got {
+		if h != HookNone+1+Hook(i) {
+			t.Errorf("Hooks()[%d] = %d, want %d", i, h, HookNone+1+Hook(i))
+		}
+	}
+}
+
+func TestParsePatternParameterExpressions(t *testing.T) {
+	for _, expr := range []string{".*", ".+"} {
+		p, err := parsePattern("/x/{a:" + expr + "}/json")
+		if err != nil {
+			t.Errorf("expr %q: unexpected error %v", expr, err)
+			continue
+		}
+		if !p.greedy || p.nGreedy != 1 || p.params != 1 {
+			t.Errorf("expr %q: greedy=%v nGreedy=%d params=%d, want true 1 1", expr, p.greedy, p.nGreedy, p.params)
+		}
+	}
+	for _, expr := range []string{".", "*", ".?", "[a-z]+", ".*x", "+."} {
+		if _, err := parsePattern("/x/{a:" + expr + "}/json"); err == nil {
+			t.Errorf("expr %q: accepted an unsupported parameter expression", expr)
+		}
+	}
+	p, err := parsePattern("/x/{a}/json")
+	if err != nil || p.greedy || p.nGreedy != 0 {
+		t.Errorf("plain parameter: greedy=%v nGreedy=%d err=%v, want false 0 nil", p.greedy, p.nGreedy, err)
+	}
+}
