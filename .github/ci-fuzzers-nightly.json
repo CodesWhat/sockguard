@@ -125,5 +125,10 @@
   { "name": "FuzzNormalizeServerNames", "pkg": "./internal/tlsbootstrap/" },
   { "name": "FuzzNormalizeClients", "pkg": "./internal/tlsbootstrap/" },
   { "name": "FuzzReadFile", "pkg": "./internal/boundedio/" },
-  { "name": "FuzzServeWire", "pkg": "./internal/h2conn/" }
+  { "name": "FuzzServeWire", "pkg": "./internal/h2conn/" },
+  { "name": "FuzzReadCreateNames", "pkg": "./internal/visibility/" },
+  { "name": "FuzzAddVisibilityLabelFilters", "pkg": "./internal/visibility/" },
+  { "name": "FuzzReadTarget", "pkg": "./internal/visibility/" },
+  { "name": "FuzzImageBatchReferences", "pkg": "./internal/ownership/" },
+  { "name": "FuzzNetworkMembershipReferences", "pkg": "./internal/ownership/" }
 ]
