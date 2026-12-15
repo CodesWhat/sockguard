@@ -376,7 +376,7 @@ fi
     withRegistryFixture({ count: 1, error: "Error: no signatures found" }, ({ env, sleeps }) => {
       mkdirSync(env.SOCKGUARD_VERIFY_STATE_DIR, { recursive: true });
       const { RUNNER_TEMP: _runnerTemp, ...rest } = { ...env, SOCKGUARD_VERIFY_STATE_DIR: "" };
-      const result = runVerify(["--tag", "v2.0.0"], rest);
+      const result = runVerify(["--tag", "v2.0.0"], { ...rest, RUNNER_TEMP: "" });
 
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual(sleeps().trim().split("\n"), ["5"]);
