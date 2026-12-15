@@ -3,6 +3,7 @@ package otlp
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"net/http"
@@ -417,5 +418,94 @@ func TestBuildSpanErrorStatusThreshold(t *testing.T) {
 		if s.Error != tt.want {
 			t.Errorf("status %d: Error = %v, want %v", tt.status, s.Error, tt.want)
 		}
+	}
+}
+
+func TestWarnBoundaryAtExactlyOneInterval(t *testing.T) {
+	base := time.Unix(1_700_000_000, 0)
+	tests := []struct {
+		name string
+		age  time.Duration
+		want bool
+	}{
+		{"one nanosecond inside the interval", warnInterval - 1, false},
+		{"exactly one interval", warnInterval, true},
+		{"one nanosecond past the interval", warnInterval + 1, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := &Exporter{warnCh: make(chan logEvent, 1), now: func() time.Time { return base }}
+			e.lastWarn.Store(base.Add(-tt.age).UnixNano())
+			e.warn("otlp spans dropped", "reason", "queue full")
+			if got := len(e.warnCh) == 1; got != tt.want {
+				t.Errorf("warning queued = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCAFileExtendsSystemRoots(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(caFile, certPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sys, err := x509.SystemCertPool()
+	if err != nil || sys == nil {
+		t.Skip("system cert pool unavailable")
+	}
+	want := sys.Clone()
+	if !want.AppendCertsFromPEM(certPEM) {
+		t.Fatal("append to reference pool failed")
+	}
+
+	o := testOptions(srv.URL)
+	o.CAFile = caFile
+	e := newTestExporter(t, o)
+	got := e.client.Transport.(*http.Transport).TLSClientConfig.RootCAs
+	if got == nil || !got.Equal(want) {
+		t.Error("RootCAs is not the system pool plus the CA bundle")
+	}
+}
+
+func TestStatusCodeSuccessRangeIsHalfOpen(t *testing.T) {
+	tests := []struct {
+		status      int
+		wantOK      bool
+		wantRetries bool
+	}{
+		{200, true, false},
+		{299, true, false},
+		{300, false, false},
+		{429, false, true},
+		{502, false, true},
+		{503, false, true},
+		{504, false, true},
+		{500, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(http.StatusText(tt.status), func(t *testing.T) {
+			c := newCollector(t, func(w http.ResponseWriter, _ *http.Request, _ int) { w.WriteHeader(tt.status) })
+			e := newTestExporter(t, testOptions(c.srv.URL))
+			retryable, _, ok, _, _ := e.post([]byte(`{}`))
+			if ok != tt.wantOK || retryable != tt.wantRetries {
+				t.Errorf("status %d: ok=%v retryable=%v, want ok=%v retryable=%v", tt.status, ok, retryable, tt.wantOK, tt.wantRetries)
+			}
+		})
+	}
+}
+
+func TestToJSONSpanOmitsEmptyAttributeSlice(t *testing.T) {
+	if got := toJSONSpan(mutSpan("a")).Attributes; got != nil {
+		t.Errorf("Attributes = %#v, want nil for a span without attributes", got)
+	}
+	s := mutSpan("b")
+	s.Attrs = []Attr{StringAttr("k", "v")}
+	if got := toJSONSpan(s).Attributes; len(got) != 1 {
+		t.Errorf("Attributes len = %d, want 1", len(got))
 	}
 }

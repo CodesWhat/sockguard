@@ -53,8 +53,11 @@ type AuditLogger struct {
 	// it holds an unterminated JSON prefix. The next write terminates it with
 	// a newline first, or the next event would be glued onto the fragment and
 	// neither line would parse. Only the run/drain goroutine touches it.
-	partial  bool
-	now      func() string
+	partial bool
+	now     func() string
+	// clock reports the time for the drop and loss warning rate limits. Nil
+	// means time.Now; replaced in tests.
+	clock    func() time.Time
 	dropped  atomic.Uint64
 	lastWarn atomic.Int64
 	// lost counts events that were dequeued but never reached the sink:
@@ -413,9 +416,16 @@ func (l *AuditLogger) enqueue(event auditEvent) bool {
 	}
 }
 
+func (l *AuditLogger) unixNano() int64 {
+	if l.clock != nil {
+		return l.clock().UnixNano()
+	}
+	return time.Now().UnixNano()
+}
+
 func (l *AuditLogger) recordDrop() {
 	total := l.dropped.Add(1)
-	now := time.Now().UnixNano()
+	now := l.unixNano()
 	last := l.lastWarn.Load()
 	if now-last < auditDropWarningInterval.Nanoseconds() || !l.lastWarn.CompareAndSwap(last, now) {
 		return
@@ -513,7 +523,7 @@ func (l *AuditLogger) writeAndAck(event auditEvent) {
 
 func (l *AuditLogger) recordLoss(err error) {
 	total := l.lost.Add(1)
-	now := time.Now().UnixNano()
+	now := l.unixNano()
 	last := l.lastLostWarn.Load()
 	if last != 0 && now-last < auditDropWarningInterval.Nanoseconds() {
 		return

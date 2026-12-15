@@ -87,6 +87,10 @@ type Exporter struct {
 	// sleep waits d or until ctx is done. Replaced in tests.
 	sleep func(ctx context.Context, d time.Duration) bool
 
+	// now reports the current time for the warn rate limit. Nil means
+	// time.Now; replaced in tests.
+	now func() time.Time
+
 	exported            atomic.Uint64
 	droppedQueueFull    atomic.Uint64
 	droppedExportFailed atomic.Uint64
@@ -201,7 +205,11 @@ func (e *Exporter) admit(s Span) string {
 // never blocks: if the reporter is still busy the event is skipped.
 // Attributes must never carry the endpoint, headers or raw transport errors.
 func (e *Exporter) warn(msg string, args ...any) {
-	now := time.Now().UnixNano()
+	clock := time.Now
+	if e.now != nil {
+		clock = e.now
+	}
+	now := clock().UnixNano()
 	last := e.lastWarn.Load()
 	if now-last < warnInterval.Nanoseconds() || !e.lastWarn.CompareAndSwap(last, now) {
 		return
