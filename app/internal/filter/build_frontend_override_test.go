@@ -31,7 +31,7 @@ func TestBuildFrontendOverrideCannotBypassRunInspection(t *testing.T) {
 				handler := MiddlewareWithOptions([]*CompiledRule{rule}, testLogger(), Options{PolicyConfig: PolicyConfig{Build: BuildOptions{AllowRunInstructions: tc.allowRun, AllowHostNetwork: true}}})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 				body := mustBuildContextTar(t, "Dockerfile", "FROM scratch\n")
 				rec := httptest.NewRecorder()
-				handler.ServeHTTP(rec, httptest.NewRequest("POST", path+"?"+tc.query, bytes.NewReader(body)))
+				handler.ServeHTTP(rec, boundedRequest(t, "POST", path+"?"+tc.query, bytes.NewReader(body)))
 				want := http.StatusNoContent
 				if tc.denied {
 					want = http.StatusForbidden

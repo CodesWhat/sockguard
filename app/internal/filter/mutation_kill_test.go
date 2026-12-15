@@ -193,7 +193,7 @@ func TestDockerfileContainsRunInstruction_Boundaries(t *testing.T) {
 func TestBuildPolicy_HostNetworkNegation(t *testing.T) {
 	body := mustBuildContextTar(t, "Dockerfile", "FROM busybox\n")
 	req := func() *http.Request {
-		r := httptest.NewRequest(http.MethodPost, "/build?networkmode=host", bytes.NewReader(body))
+		r := boundedRequest(t, http.MethodPost, "/build?networkmode=host", bytes.NewReader(body))
 		return r
 	}
 

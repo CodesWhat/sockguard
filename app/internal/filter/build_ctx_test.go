@@ -176,7 +176,7 @@ func TestInspectBuildContextTarSeeksPastLargeEntries(t *testing.T) {
 	_ = tw.Close()
 
 	counter := &countingReadSeeker{rs: bytes.NewReader(buf.Bytes())}
-	isTar, reason, err := defaultIODeps().inspectBuildContextTar(tar.NewReader(&ctxReadSeeker{ctx: context.Background(), rs: counter}), []string{"Dockerfile"})
+	isTar, reason, err := defaultIODeps().inspectBuildContextTar(tar.NewReader(&ctxReadSeeker{ctx: boundedCtx(t), rs: counter}), []string{"Dockerfile"})
 	if err != nil || !isTar || reason != "" {
 		t.Fatalf("inspectBuildContextTar() = (%v, %q, %v), want a clean tar", isTar, reason, err)
 	}

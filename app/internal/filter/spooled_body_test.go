@@ -139,7 +139,7 @@ func TestMiddlewareRemovesTheBodyItSpooled(t *testing.T) {
 					read = next.serve(w, r)
 				}))
 
-				req := httptest.NewRequest(route.method, route.target, bytes.NewReader(route.body))
+				req := boundedRequest(t, route.method, route.target, bytes.NewReader(route.body))
 				rec := httptest.NewRecorder()
 				func() {
 					defer func() {
