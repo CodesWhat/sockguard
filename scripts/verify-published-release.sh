@@ -216,8 +216,9 @@ OTHER_FAILURE_ATTEMPTS=3
 # The workflow's outer retry loops stop on it instead of multiplying the wait.
 EXIT_SIGNATURE_MISSING=75
 # Epoch seconds when verification began. With a state dir, the first run
-# records it and later runs reuse it. A missing, non-numeric or future value
-# (clock skew, a corrupt file) falls back to now and is rewritten.
+# records it and later runs reuse it. A missing, non-numeric, oversized (over 11
+# digits, which would overflow the integer test) or future value (clock skew, a
+# corrupt file) falls back to now and is rewritten.
 VERIFY_STARTED_AT="$(date +%s)"
 if [ -n "${VERIFY_STATE_DIR}" ]; then
   started_file="${VERIFY_STATE_DIR}/.verify-started-at"
@@ -226,7 +227,7 @@ if [ -n "${VERIFY_STATE_DIR}" ]; then
     recorded="$(head -n 1 "${started_file}" 2>/dev/null || true)"
   fi
   case "${recorded}" in
-    '' | *[!0-9]*) printf '%s\n' "${VERIFY_STARTED_AT}" >"${started_file}" ;;
+    '' | *[!0-9]* | [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*) printf '%s\n' "${VERIFY_STARTED_AT}" >"${started_file}" ;;
     *)
       if [ "${recorded}" -gt "${VERIFY_STARTED_AT}" ]; then
         printf '%s\n' "${VERIFY_STARTED_AT}" >"${started_file}"
