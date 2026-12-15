@@ -88,6 +88,31 @@ test("the chart image pin lands on the development branch and never on main", ()
   assert.match(pin, /nothing to commit/);
 });
 
+test("a skipped chart pin fails the pin job instead of reporting already pinned", () => {
+  const workflow = read(".github/workflows/release-from-tag.yml");
+  const pin = workflowJob(workflow, "pin-chart-digest");
+  const releasing = read("RELEASING.md");
+
+  // The pin step's id is what the later steps read `skipped` from.
+  assert.match(pin, /- name: Pin the chart image digest\n {8}id: pin\n/);
+  // The commit step must not run (and so must not print "already pinned")
+  // when the script skipped.
+  assert.match(
+    pin,
+    /- name: Commit the pin\n {8}id: pin_commit\n {8}if: steps\.pin\.outputs\.skipped != 'true'/,
+  );
+  assert.match(
+    pin,
+    /- name: Fail when the pin was skipped\n {8}if: steps\.pin\.outputs\.skipped == 'true'/,
+  );
+  assert.match(pin, /::error::The chart image pin for \$\{RELEASE_VERSION\} was NOT written/);
+  assert.match(pin, /Sync main into \$\{TARGET_BRANCH\}, then rerun this job/);
+  assert.match(pin, /PIN NOT WRITTEN/);
+  // Nothing may depend on this job, or failing it would cascade.
+  assert.doesNotMatch(workflow, /needs:.*pin-chart-digest/);
+  assert.match(releasing, /sync `main` into the development branch/);
+});
+
 test("older supported maintenance releases cannot move global latest channels", () => {
   const workflow = read(".github/workflows/release-from-tag.yml");
   const release = workflowJob(workflow, "release");

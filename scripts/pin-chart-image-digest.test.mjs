@@ -187,9 +187,33 @@ describe("chart image digest pin", () => {
     const skew = runPin(dir, ["--version", "2.3.0", "--digest", DIGEST]);
     assert.equal(skew.status, 0, skew.stderr);
     assert.match(skew.stdout, /^::warning::release 2\.3\.0 but .*declares appVersion "2\.2\.0"/mu);
+    assert.match(skew.stdout, /sync main into the dev branch and rerun the pin job/u);
     assert.match(skew.stdout, /RELEASING\.md/u);
     assert.equal(skew.stderr, "");
 
     assert.equal(readFileSync(valuesPath, "utf8"), VALUES);
+  });
+
+  it("reports skipped=true to GITHUB_OUTPUT on version skew and skipped=false otherwise", () => {
+    const dir = chartFixture("cli-output");
+    const outputPath = resolve(dir, "github-output");
+    const env = { ...process.env, GITHUB_OUTPUT: outputPath };
+    const run = (version) =>
+      spawnSync("node", [pinScript, "--version", version, "--digest", DIGEST], {
+        cwd: dir,
+        encoding: "utf8",
+        env,
+      });
+
+    assert.equal(run("2.3.0").status, 0);
+    assert.equal(readFileSync(outputPath, "utf8"), "skipped=true\n");
+
+    rmSync(outputPath);
+    assert.equal(run("2.2.0").status, 0);
+    assert.equal(readFileSync(outputPath, "utf8"), "skipped=false\n");
+
+    rmSync(outputPath);
+    assert.equal(run("2.2.0").status, 0);
+    assert.equal(readFileSync(outputPath, "utf8"), "skipped=false\n");
   });
 });

@@ -15,8 +15,13 @@
 // version that disagrees with Chart.yaml's appVersion is not a hard error:
 // dev can move past the tagged version before this runs, so that case is
 // skipped with a `::warning::` and exit 0 rather than failing the release.
+// A stable GA's appVersion only reaches the dev branch through the
+// main-to-dev sync after the cut, so the skip is the normal state until that
+// sync lands. The CLI therefore writes `skipped=true|false` to
+// $GITHUB_OUTPUT, and the workflow fails the job on a skip instead of
+// reporting a pin that never landed as "already pinned".
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { extractChartImageConfig } from "./chart-image-tag.mjs";
 
 const DIGEST_PATTERN = /^(?:sha256:)?(?<hex>[0-9a-f]{64})$/u;
@@ -110,7 +115,7 @@ export function pinChartImageTag({ values, appVersion, version, digest }) {
       values,
       changed: false,
       skipped: true,
-      reason: `release ${releaseVersion} but chart/sockguard/Chart.yaml declares appVersion ${JSON.stringify(appVersion)} -- skipping the chart digest pin; pin by hand per RELEASING.md`,
+      reason: `release ${releaseVersion} but chart/sockguard/Chart.yaml declares appVersion ${JSON.stringify(appVersion)} -- skipping the chart digest pin; sync main into the dev branch and rerun the pin job, or pin by hand per RELEASING.md`,
     };
   }
 
@@ -162,6 +167,12 @@ function parseArgs(argv) {
   return args;
 }
 
+function setOutput(name, value) {
+  if (process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
+  }
+}
+
 function main() {
   const args = parseArgs(process.argv.slice(2));
   const valuesPath = args.values ?? "chart/sockguard/values.yaml";
@@ -183,9 +194,12 @@ function main() {
   });
 
   if (result.skipped) {
+    setOutput("skipped", "true");
     console.log(`::warning::${result.reason}`);
     return;
   }
+
+  setOutput("skipped", "false");
 
   if (!result.changed) {
     console.log(`${valuesPath}: image.tag is already ${result.tag} -- nothing to write`);
