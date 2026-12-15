@@ -47,10 +47,13 @@ var syntaxLikePattern = regexp.MustCompile(`(?i)^syntax\s*=`)
 // leading run of blank and comment lines (`#` or `//`), past where BuildKit
 // v0.32 stops reading directives at an unknown or duplicate key. Older daemon
 // BuildKit may not stop there, so a second such line could select a frontend
-// other than the one the first names.
+// other than the one the first names. The scanner's buffer is sized to the
+// input so a long comment can't stop the scan early, and a scan error reports
+// as more than one line, so the caller refuses.
 func syntaxLineCount(raw []byte) int {
 	raw = bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	scanner.Buffer(make([]byte, 0, 4096), len(raw)+1)
 	count := 0
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
@@ -67,6 +70,9 @@ func syntaxLineCount(raw []byte) int {
 		if syntaxLikePattern.Match(bytes.TrimSpace(body)) {
 			count++
 		}
+	}
+	if scanner.Err() != nil {
+		return 2
 	}
 	return count
 }

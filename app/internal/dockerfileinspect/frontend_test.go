@@ -64,6 +64,8 @@ func TestScanBaseImagesSyntaxFrontend(t *testing.T) {
 		{name: "second syntax line after an ordinary comment", dockerfile: "# syntax=docker/dockerfile:1\n# hello\n// SYNTAX = evil.io/f\nFROM alpine\n", wantRefusal: "more than one syntax directive"},
 		{name: "second syntax line with leading whitespace", dockerfile: "# syntax=docker/dockerfile:1\n   #   Syntax =evil.io/f\nFROM alpine\n", wantRefusal: "more than one syntax directive"},
 		{name: "two syntax lines and a build arg", dockerfile: "# syntax=evil.io/f\n# syntax=evil.io/g\nFROM alpine\n", buildArgs: map[string]string{"BUILDKIT_SYNTAX": "docker/dockerfile:1"}, wantRefusal: "more than one syntax directive"},
+		{name: "second syntax line past a 70000-byte comment", dockerfile: "# syntax=docker/dockerfile:1\n# " + strings.Repeat("x", 70000) + "\n# syntax=evil.io/f\nFROM alpine\n", wantRefusal: "more than one syntax directive"},
+		{name: "second syntax line past a 70000-byte slash comment", dockerfile: "# syntax=docker/dockerfile:1\n//" + strings.Repeat(" ", 70000) + "\n# syntax=evil.io/f\nFROM alpine\n", wantRefusal: "more than one syntax directive"},
 		{name: "second syntax line after an instruction is a comment", dockerfile: "# syntax=docker/dockerfile:1\nFROM alpine\n# syntax=evil.io/f\n", wantFrontend: "docker/dockerfile:1", wantRefs: []string{"alpine"}},
 		{name: "unknown directive before syntax ends the block", dockerfile: "# foo=bar\n# syntax=evil.io/f\nFROM alpine\n", wantRefs: []string{"alpine"}},
 		{name: "blank line before syntax ends the block", dockerfile: "\n# syntax=evil.io/f\nFROM alpine\n", wantRefs: []string{"alpine"}},
