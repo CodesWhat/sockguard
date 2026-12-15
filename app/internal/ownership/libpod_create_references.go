@@ -67,18 +67,25 @@ func (refs *libpodCreateReferences) count() int {
 //     the list Podman reads when that map is empty (namespaces.go:363-372).
 //   - `volumes` lists named volumes. See namedVolumes.
 //   - `image_volumes` lists images to mount. See imageVolumes.
-//   - `mounts` entries of type "image" name an image in `source`. See
-//     imageMounts.
+//   - `mounts` entries of type "image" name an image in `source`, and entries
+//     of type "volume" name a volume. See mountReferences.
 //   - `artifact_volumes` lists artifacts to mount. See artifactVolumes.
 //
 // The rest of the SpecGenerator isn't read here:
 //
-//   - `rootfs`, `overlay_volumes`, the other types of `mounts`, `devices`,
+//   - `rootfs`, the other types of `mounts`, `devices`,
 //     `init_path`, `base_hosts_file`, `seccomp_profile_path`,
 //     `conmon_pid_file`, `cgroup_parent`, `oci_runtime` and a namespace with
 //     nsmode "path" all name something on the daemon host. That has no owner label to check,
 //     so it's a question for the request-body inspector (internal/filter),
 //     not for owner isolation.
+//   - `overlay_volumes` is the same. An entry's `source` is the overlay's
+//     lowerdir, a host path: the container's overlay mount hands it to
+//     overlay.MountWithOptions as is (libpod/container_internal_common.go),
+//     never to a volume lookup, and nothing creates a volume for it. Podman
+//     5.8.1 pkg/specgen/volumes.go OverlayVolume has Destination, Source and
+//     Options only. TestMiddlewareLibpodOverlayVolumesNameNoVolume pins that
+//     no volume lookup or implicit create happens for one.
 //   - `network_options` is keyed by network mode ("slirp4netns", "pasta"),
 //     not by network. `init_container_type` is "always" or "once", and acts
 //     on the pod `pod` names, which is checked.
@@ -227,7 +234,7 @@ func (r *libpodCreateReferenceReader) shared(decoded map[string]any) {
 	r.networkList(decoded, "cni_networks")
 	r.namedVolumes(decoded, "volumes")
 	r.imageVolumes(decoded, "image_volumes")
-	r.imageMounts(decoded, "mounts")
+	r.mountReferences(decoded, "mounts")
 }
 
 // unreadable refuses the create for a field whose value isn't the shape
@@ -365,7 +372,9 @@ func (r *libpodCreateReferenceReader) networkList(decoded map[string]any, field 
 // the default network before it resolves anything
 // (pkg/specgen/generate/namespaces.go:380-383), and that's the network a
 // create naming none joins, so the key reaches nothing a create couldn't
-// already reach. It's also the key podman-remote sends for `--network bridge`
+// already reach. That is an ownership claim only: require_internal_networks
+// (libpodInternalRefs in internal/filter) refuses the key, since an internal
+// network can't be assumed to be the one it becomes. It's also the key podman-remote sends for `--network bridge`
 // (pkg/specgen/namespaces.go:364-376), so looking it up would refuse that.
 //
 // The Docker-compatible create skips more names than that
@@ -494,8 +503,16 @@ func (r *libpodCreateReferenceReader) imageVolumes(decoded map[string]any, field
 	}
 }
 
-// imageMounts reads `mounts`, a list of OCI runtime mounts, for entries of
-// type "image", whose `source` names an image.
+// mountReferences reads `mounts`, a list of OCI runtime mounts, for entries of
+// type "volume", whose `source` names a volume, and of type "image", whose
+// `source` names an image.
+//
+// A type "volume" entry is held to the same rules as a `volumes` entry: the
+// name goes to the volume owner check, and to implicit creation when that is
+// on, so a foreign or unlabeled volume is refused whatever the create filter
+// allows. Podman 5.8.1's API doesn't turn the entry into a named volume (the
+// CLI does that client side), but the check doesn't rely on that or on the
+// filter denying the type. An entry with an empty source names nothing.
 //
 // Podman 6.2.1's specgen doesn't give such an entry a meaning. `mounts` is a
 // []spec.Mount that finalizeMounts copies through to the OCI spec as it came
@@ -512,7 +529,7 @@ func (r *libpodCreateReferenceReader) imageVolumes(decoded map[string]any, field
 // volume is held to: Podman would look up a name again at every start, so the
 // source has to be a full image ID, and that ID has to resolve to an image
 // carrying the caller's owner label.
-func (r *libpodCreateReferenceReader) imageMounts(decoded map[string]any, field string) {
+func (r *libpodCreateReferenceReader) mountReferences(decoded map[string]any, field string) {
 	value, ok := libpodCreateField(decoded, field)
 	if !ok {
 		r.unreadable(field)
@@ -540,13 +557,26 @@ func (r *libpodCreateReferenceReader) imageMounts(decoded map[string]any, field 
 			r.unreadable(field)
 			return
 		}
-		if !strings.EqualFold(mountType, "image") {
+		isVolume := strings.EqualFold(mountType, "volume")
+		if !isVolume && !strings.EqualFold(mountType, "image") {
 			continue
 		}
 		source, ok := libpodCreateStringField(mount, "source")
 		if !ok {
 			r.unreadable(field)
 			return
+		}
+		if isVolume {
+			if source == "" {
+				continue
+			}
+			if !r.add(dockerresource.KindVolume, source, field) {
+				return
+			}
+			if r.implicit {
+				r.collectImplicitVolume(map[string]any{}, source)
+			}
+			continue
 		}
 		if !r.imageSource(source, field) {
 			return

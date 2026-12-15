@@ -354,6 +354,7 @@ var parityCorpus = []parityPair{
 
 	// --- first-deny order: a body that breaks two rules, one each side checks first ---
 	{name: "order-sysctl-then-bind", compat: `{"HostConfig":{"Sysctls":{"net.ipv4.ip_forward":"1"},"Binds":["/etc:/host-etc"]}}`, libpod: `{"sysctl":{"net.ipv4.ip_forward":"1"},"mounts":[{"type":"bind","source":"/etc","destination":"/host-etc","options":["rbind"]}]}`},
+	{name: "order-image-mount-then-bind", compat: `{"Image":"registry.example/app:1","HostConfig":{"Mounts":[{"Type":"image","Source":"registry.example/app:1","Target":"/img"},{"Type":"bind","Source":"/etc","Target":"/host-etc"}]}}`, libpod: `{"image":"registry.example/app:1","mounts":[{"type":"image","source":"registry.example/app:1","destination":"/img"},{"type":"bind","source":"/etc","destination":"/host-etc","options":["rbind"]}]}`, knobs: []string{"image-allowlist"}},
 	{name: "order-runtime-then-device", compat: `{"HostConfig":{"Runtime":"kata","Devices":[{"PathOnHost":"/dev/sda","PathInContainer":"/dev/sda","CgroupPermissions":"rwm"}]}}`, libpod: `{"oci_runtime":"kata","devices":[{"path":"/dev/sda"}]}`},
 	{name: "order-device-then-log-driver", compat: `{"HostConfig":{"Devices":[{"PathOnHost":"/dev/sda","PathInContainer":"/dev/sda","CgroupPermissions":"rwm"}],"LogConfig":{"Type":"syslog"}}}`, libpod: `{"devices":[{"path":"/dev/sda"}],"log_configuration":{"driver":"syslog"}}`},
 
@@ -371,16 +372,12 @@ var parityCorpus = []parityPair{
 
 // Each reason below is shared by every row that cites it.
 const (
-	driftAppArmorSynonyms = `With no profile set, compat accepts docker-default and runtime/default in allowed_apparmor_profiles as the unset default. Libpod maps an empty apparmor_profile only to default, so an allowlist of docker-default or runtime/default denies a plain libpod create (design 13d).`
-	driftHostUTS          = `Compat always denies host UTS mode and UTS ns:<path>, since it has no host-UTS opt-in. Libpod has allow_host_uts, which opens both nsmode host and nsmode path for utsns.`
-	driftCgroupV1         = `allow_host_cgroupns_on_cgroup_v1 and the startup cgroup version probe exist only on compat, where host is the default cgroup namespace on a cgroup v1 daemon. Libpod has no such opt-in, so the same replayed value is denied there.`
-	driftNsPathMode       = `deny_namespace_path_mode is compat only, scoped to NetworkMode ns:<path>. Libpod allows nsmode path on netns whenever allow_host_network is open (design 13e).`
-	driftUnknownNSMode    = `Compat passes a PidMode or IpcMode string it doesn't recognize to the daemon. Libpod denies any nsmode it doesn't know while the host gate is off. Verified for PidMode and IpcMode (the design had this as suspected).`
-	driftStorageOpts      = `Defaults differ on purpose. Compat allows HostConfig.StorageOpt unless allow_storage_opts is false (config default true), libpod denies storage_opts unless allow_storage_opts is true. The comment at libpod_container_create_residual.go:88 calling it uninspected on compat is stale (design 13h).`
-	driftGPUAllowlists    = `The structured and exact GPU allowlists don't cross over. allowed_device_requests (driver, capabilities, count) exists only on compat. allowed_gpus (exact strings) exists only on libpod.`
-	driftCDI              = `CDI names arrive as DeviceRequests with driver cdi on compat and as devices[] paths on libpod, and the two are gated by different knobs. Compat fails closed on a CDI name: allow_all_devices does not open it, and it needs allow_device_requests or an allowed_device_requests entry. Libpod opens it with allow_all_devices or allowed_cdi_devices, and allow_device_requests does not.`
-	driftRequireInternal  = `require_internal_networks is a compat-section key (and network.require_internal_networks). With it set the libpod create route is refused outright, even for a create that joins no network or an internal one, because libpod has no internal-network check (design 13f).`
-	driftCheckOrder       = `The two inspectors run their checks in different orders, so a body that breaks two rules gets a different first deny. Compat checks sysctls before binds and the runtime before devices. Libpod checks binds before sysctls, and devices before the runtime and before log drivers (design 13g).`
+	driftHostUTS       = `Compat always denies host UTS mode and UTS ns:<path>, since it has no host-UTS opt-in. Libpod has allow_host_uts, which opens both nsmode host and nsmode path for utsns.`
+	driftCgroupV1      = `allow_host_cgroupns_on_cgroup_v1 and the startup cgroup version probe exist only on compat, where host is the default cgroup namespace on a cgroup v1 daemon. Libpod has no such opt-in, so the same replayed value is denied there.`
+	driftUnknownNSMode = `Compat passes a PidMode or IpcMode string it doesn't recognize to the daemon. Libpod denies any nsmode it doesn't know while the host gate is off. Verified for PidMode and IpcMode (the design had this as suspected).`
+	driftStorageOpts   = `Defaults differ on purpose. Compat allows HostConfig.StorageOpt unless allow_storage_opts is false (config default true), libpod denies storage_opts unless allow_storage_opts is true. The comment at libpod_container_create_residual.go:88 calling it uninspected on compat is stale (design 13h).`
+	driftGPUAllowlists = `The structured and exact GPU allowlists don't cross over. allowed_device_requests (driver, capabilities, count) exists only on compat. allowed_gpus (exact strings) exists only on libpod.`
+	driftCDI           = `CDI names arrive as DeviceRequests with driver cdi on compat and as devices[] paths on libpod, and the two are gated by different knobs. Compat fails closed on a CDI name: allow_all_devices does not open it, and it needs allow_device_requests or an allowed_device_requests entry. Libpod opens it with allow_all_devices or allowed_cdi_devices, and allow_device_requests does not.`
 )
 
 // knownDrift records every verified disagreement between the two inspectors,
@@ -388,28 +385,18 @@ const (
 // disagreement that has no row, on a row that no longer disagrees, and on a
 // row with no reason. A row leaves when the drift is fixed (design slice 13).
 var knownDrift = map[driftKey]string{
-	{"apparmor-unset", "apparmor-docker-default"}:    driftAppArmorSynonyms,
-	{"apparmor-unset", "apparmor-runtime-default"}:   driftAppArmorSynonyms,
-	{"device-cdi-name", "allow-all-devices"}:         driftCDI,
-	{"device-cdi-name", "allow-device-request"}:      driftCDI,
-	{"device-cdi-name", "default"}:                   driftCDI,
-	{"device-cdi-name", "strict"}:                    driftCDI,
-	{"device-gpu-request", "compat-gpu-allowlist"}:   driftGPUAllowlists,
-	{"device-gpu-request", "libpod-gpu-allowlist"}:   driftGPUAllowlists,
-	{"networks-internal-listed", "require-internal"}: driftRequireInternal,
-	{"networks-none-internal", "require-internal"}:   driftRequireInternal,
-	{"ns-host-cgroup", "cgroup-v1-optin"}:            driftCgroupV1,
-	{"ns-host-uts", "allow-host-uts"}:                driftHostUTS,
-	{"ns-path-net", "deny-ns-path-mode"}:             driftNsPathMode,
-	{"ns-path-uts", "allow-host-uts"}:                driftHostUTS,
-	{"ns-unknown-mode-ipc", "default"}:               driftUnknownNSMode,
-	{"ns-unknown-mode-ipc", "strict"}:                driftUnknownNSMode,
-	{"ns-unknown-mode-pid", "default"}:               driftUnknownNSMode,
-	{"ns-unknown-mode-pid", "strict"}:                driftUnknownNSMode,
-	{"order-device-then-log-driver", "strict"}:       driftCheckOrder,
-	{"order-runtime-then-device", "default"}:         driftCheckOrder,
-	{"order-runtime-then-device", "strict"}:          driftCheckOrder,
-	{"order-sysctl-then-bind", "default"}:            driftCheckOrder,
-	{"order-sysctl-then-bind", "strict"}:             driftCheckOrder,
-	{"storage-opts", "default"}:                      driftStorageOpts,
+	{"device-cdi-name", "allow-all-devices"}:       driftCDI,
+	{"device-cdi-name", "allow-device-request"}:    driftCDI,
+	{"device-cdi-name", "default"}:                 driftCDI,
+	{"device-cdi-name", "strict"}:                  driftCDI,
+	{"device-gpu-request", "compat-gpu-allowlist"}: driftGPUAllowlists,
+	{"device-gpu-request", "libpod-gpu-allowlist"}: driftGPUAllowlists,
+	{"ns-host-cgroup", "cgroup-v1-optin"}:          driftCgroupV1,
+	{"ns-host-uts", "allow-host-uts"}:              driftHostUTS,
+	{"ns-path-uts", "allow-host-uts"}:              driftHostUTS,
+	{"ns-unknown-mode-ipc", "default"}:             driftUnknownNSMode,
+	{"ns-unknown-mode-ipc", "strict"}:              driftUnknownNSMode,
+	{"ns-unknown-mode-pid", "default"}:             driftUnknownNSMode,
+	{"ns-unknown-mode-pid", "strict"}:              driftUnknownNSMode,
+	{"storage-opts", "default"}:                    driftStorageOpts,
 }

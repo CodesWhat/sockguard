@@ -39,7 +39,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `diun` | Unit-pinned | Read from the crazy-max/diun default branch with no version pinned, not yet tested against a live Diun |
 | `homepage` | Unit-pinned | Read from the gethomepage/homepage default branch with no version pinned, not yet tested against a live Homepage |
 | `portainer` | Policy-pinned | Only the inspect-output passthrough and the container-remove query controls are tested. There is no call-surface test and no live Portainer |
-| `github-actions-runner`, `gitlab-runner`, `cis-docker-benchmark` | Policy-pinned | Run through the integration suite against a real dockerd, not against a live runner or the benchmark scanner. The GitHub Actions preset also runs under `ownership.implicit_volumes: create`; unit tests pin that a missing named volume is created with the owner label and a volume held by another owner is refused, and no live runner has exercised it |
+| `github-actions-runner`, `gitlab-runner`, `cis-docker-benchmark` | Policy-pinned | Run through the integration suite against a real dockerd, not against a live runner or the benchmark scanner. The GitHub Actions and GitLab runner presets also run under `ownership.implicit_volumes: create`; unit tests pin that a missing named volume is created with the owner label and a volume held by another owner is refused, and no live runner has exercised either |
 | `podman-readonly` | Policy-pinned | Representative requests on both the Docker-compatible and native `/libpod` paths, with no live monitoring consumer |
 | `readonly` | Policy-pinned | Generic read-only policy with no named consumer. Tests cover the WebSocket attach refusal |
 | `autoheal` | Consumer-tested | The published Autoheal image, pinned by digest in `scripts/preset-conformance/`, restarted a labeled unhealthy container through Sockguard's Unix socket. The unhealthy control stayed running and a stop request returned HTTP 403. Verified against Sockguard 3.0.0 on Docker Engine 29.9.1 |
@@ -918,6 +918,8 @@ and legacy-link deletion stay denied.
 
 The preset runs under `ownership.owner: github-actions-runner`, so every container and network the runner creates, every volume it creates through the volume API, and every named volume sockguard creates for it carries an owner label, and later calls on them must resolve to the same owner. Anonymous volumes are not labeled and keep their prior behavior. It sets `ownership.implicit_volumes: create`. A job or service container can mount a named volume that doesn't exist yet and Docker creates it on the spot, but ownership refuses a reference it can't resolve. With the setting, sockguard creates the missing volume itself with the owner label before forwarding the container create. A volume that exists under another owner or with no label is still refused. When sockguard has to create a missing named volume, a mount that asks for a non-local volume driver or any driver options is refused instead; existing volumes stay subject to the ownership and request-body checks. Builds are not available under this preset: ownership refuses `POST /build` even if a rule allows it, so workflows that build images need a separate instance without `ownership.owner`. Change the owner if several proxies share one daemon.
 
+One limit comes with `implicit_volumes: create`. Any caller that reaches the runner's socket can claim an unused volume name, such as `postgres-data`, by naming it in a bind or mount. The volume is then owned by this runner and refused to other owners. Ownership separates owners from each other, it doesn't reserve names. `ownership.implicit_volume_names` takes a list of name globs that narrows it, so only a missing name matching one is created and any other gets the usual missing-volume 404. This preset leaves it unset, because the volume names come from the workflow files (a job or service container's `volumes:` entry can name anything), so there is no prefix to match that wouldn't also break real workflows. If your workflows follow a naming scheme, set it, for example `implicit_volume_names: ["gha-*"]`.
+
 ## GitLab Runner (Docker Executor) (`gitlab-runner.yaml`)
 
 For `gitlab-runner` with `executor = "docker"` in `config.toml`. Spawns
@@ -956,6 +958,20 @@ that require a privileged build container will fail through the proxy
 until the operator either removes the flag or moves the affected
 project to a different runner. This is the secure default; widening it
 is an audit-trail-bearing edit.
+
+The preset runs under `ownership.owner: gitlab-runner` and `ownership.implicit_volumes: create`. Every container (build, helper and service), the per-job network, and every volume the runner creates, including the `runner-*-cache-*` and builds volumes, carries an owner label, and later calls that name one must resolve to the same owner. A container, network or volume that another owner holds, or that has no label, is refused, and so is a `Links`, `VolumesFrom` or `container:` network reference to one. Lists show only this owner's resources. A job that mounts a named volume that doesn't exist yet gets it created by sockguard with the owner label before the container create is forwarded, and a mount that asks for a non-local volume driver or any driver options is refused instead. An explicit `local` driver with no options is allowed.
+
+The runner's cache volume is reused across jobs: it sends a volume create for the same name every job, and that resolves to the same owner and succeeds. Runners that should share a cache need the same owner, and two proxies with different owners never share one. The limits:
+
+- Cache and builds volumes the runner created before ownership was turned on have no label and are refused. Docker can't relabel a volume, so remove them once and the next job recreates them stamped.
+- Service containers need `FF_NETWORK_PER_BUILD`. Without it the runner reaches services through `HostConfig.Links` or `ExtraHosts`, and the request body policy refuses both. `allowed_extra_hosts` only covers `ExtraHosts`, since `Links` is refused outright. That was already true before ownership.
+- The runner's cleanup force-disconnects each container from its networks before removing it. The preset refuses force disconnect, the runner only logs that, and the force-remove that follows still cleans up.
+- Anonymous volumes dockerd creates for an image's `VOLUME` line are not labeled and keep their prior behavior.
+- Builds are not available: ownership refuses `POST /build` even if a rule allows it.
+- Image delete is refused. The preset allows `DELETE /images/**`, but ownership refuses every Docker-compat image delete, so the runner's post-job image cleanup gets a 403 and the images stay until they are pruned on the host.
+- Volume-name squatting: with `implicit_volumes: create`, a caller that reaches the runner's socket can claim an unused volume name by naming it in a bind or mount, and the volume is then owned by this runner and refused to other owners. The preset sets `implicit_volume_names: ["runner-*"]`, the prefix the runner gives its own cache and builds volumes, so a caller can't claim `postgres-data` this way: that name gets the missing-volume 404 and nothing is created. Any unused name that matches `runner-*` can still be claimed. The cost is that a `config.toml` volume such as `data:/data` is no longer created on first use. Name it `runner-data`. Create it first through sockguard, for example with `DOCKER_HOST` set to the sockguard socket, so sockguard adds the owner label. A volume the host daemon creates has no label, and jobs get 403 for it. Or widen the list.
+
+Change the owner if several proxies share one daemon.
 
 ## Jenkins Docker Plugin (`jenkins.yaml`)
 

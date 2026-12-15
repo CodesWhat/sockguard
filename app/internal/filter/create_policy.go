@@ -55,7 +55,8 @@ const (
 	// but "private", "host" and "". Libpod resolves all six with
 	// LookupContainer (pkg/specgen/generate/namespaces.go:146-310).
 	dimNSSharing
-	// dimNSPathMode is deny_namespace_path_mode on NetworkMode. Compat only.
+	// dimNSPathMode is deny_namespace_path_mode: NetworkMode "ns:<path>" on
+	// compat, netns {"nsmode":"path"} on libpod.
 	dimNSPathMode
 	// dimHostUTS refuses host UTS. Compat only, where it runs after the
 	// sysctls and VolumesFrom checks. Libpod gates UTS in dimHostNS.
@@ -176,30 +177,39 @@ const (
 	dimIDMappings
 	// dimSecrets is libpod's allowed_secrets, over secrets[] and secret_env.
 	dimSecrets
+
+	// createDimCount is the number of dimensions, not a dimension.
+	createDimCount
 )
 
-// The dimension lists each inspector runs. Compat's host UTS and libpod's pod
-// join sit apart from the rest because other checks run between them today.
+// The dimension groups below are what the pod inspector and the unit tests run
+// on their own. The order the two container create inspectors walk them in is
+// createDimOrder, not the order these lists were written in. The comments on
+// each group describe the order its shape ran before the shared one, which the
+// pod inspector and the legacy order in create_order_oracle_test.go still use.
 var (
 	compatHostAccessDims = []createDim{dimPrivileged, dimHostNS, dimNSPath, dimNSSharing, dimNSPathMode}
 	compatHostUTSDims    = []createDim{dimHostUTS}
-	libpodHostAccessDims = []createDim{dimPrivileged, dimHostNS, dimNSSharing}
+	libpodHostAccessDims = []createDim{dimPrivileged, dimHostNS, dimNSSharing, dimNSPathMode}
 	libpodPodJoinDims    = []createDim{dimPodJoin}
 	libpodSharingDims    = []createDim{dimNSSharing}
 	// Both shapes run launch, health checks and the image allowlist together,
 	// first after the body decodes. A body that decodes to nothing runs them
 	// against an empty intent.
 	launchImageDims = []createDim{dimLaunch, dimHealthcheck, dimImageAllowlist}
-	// The image sources sit right after them. Libpod checks them ahead of the
-	// rest of its create rules and compat after the mounts.
+	// The image sources sit right after them. Before the shared order libpod
+	// checked them ahead of the rest of its create rules and compat after the
+	// mounts. Both now check them ahead of the bind gate.
 	libpodImageSourceDims = []createDim{dimImageSources}
-	// Compat checks the mount field injection, then the annotations, and then
-	// its mounts, propagation, image mounts, types, subpaths, tmpfs options and
-	// log path. Libpod checks mounts[], then its host paths, then propagation.
+	// In compat's old order, the mount field injection came first, then the
+	// annotations, and then its mounts, propagation, image mounts, types,
+	// subpaths, tmpfs options and log path. Libpod's old order was mounts[],
+	// then its host paths, then propagation. createDimOrder replaces both.
 	compatMountFieldDims = []createDim{dimMountFields}
-	// Compat runs VolumesFrom ahead of the UTS gate, and the rest of its
-	// scalars after it. Annotations sit between the devices and the mounts, and
-	// the log driver and endpoint settings after them.
+	// Compat's old order ran VolumesFrom ahead of the UTS gate, and the rest of
+	// its scalars after it, with annotations between the devices and the
+	// mounts, and the log driver and endpoint settings after them. Only the
+	// legacy order in the test still walks these groups that way.
 	compatVolumesFromDims = []createDim{dimVolumesFrom}
 	// The scalars split where the first one that reads the mounts starts, so
 	// the inspector lowers the mounts just before it.
@@ -209,9 +219,12 @@ var (
 	compatAnnotationDims  = []createDim{dimAnnotations}
 	compatNetworkDims     = []createDim{dimLogDriver, dimEndpointConfig, dimRootMAC}
 	compatResourceDims    = []createDim{dimResources, dimRequiredLabels}
-	// Libpod checks the log driver right after its mounts, the fields it shares
-	// with compat after its devices, and its endpoints, resources and labels
-	// around the confinement. Its residual gates close the list.
+	// Libpod's old order checked the log driver right after its mounts, the
+	// fields it shares with compat after its devices, and its endpoints,
+	// resources and labels around the confinement, with its residual gates
+	// closing the list. These groups survive for the pod inspector and the
+	// test's legacy order; createDimOrder is what the container create
+	// inspectors walk.
 	libpodLogDriverDims       = []createDim{dimLogDriver}
 	libpodScalarDims          = []createDim{dimVolumesFrom, dimCgroupParent, dimGroups, dimExtraHosts, dimRuntime}
 	libpodEndpointDims        = []createDim{dimEndpointConfig}
@@ -241,6 +254,85 @@ var (
 	libpodAppArmorDims   = []createDim{dimAppArmor}
 	libpodSELinuxDims    = []createDim{dimSELinux}
 )
+
+// createDimOrder is the one order both inspectors walk the dimensions in, so a
+// body that breaks several rules gets the same first deny whichever shape it
+// arrived in. It is compat's historical order, with libpod's own dimensions
+// slotted next to the compat dimension they sit beside. Compat's order is the
+// one most configs already see: every Docker client, and the Compose and
+// Traefik-style tooling in front of this proxy, speaks the compat shape, so
+// keeping it means no compat reason changes. A shape skips the dimensions it
+// has no field for (createDimShapes), so each shape's own order is this list
+// with those removed.
+//
+// One compat dimension moved: image mounts and volumes are checked ahead of
+// the bind gate. Libpod's bind gate refuses a mounts[] entry of type "image"
+// as an unsupported type, which would hide the image allowlist or image trust
+// reason that names the policy actually refusing it, so the image sources go
+// first. Compat's bind gate never looks at an image mount, so a compat body
+// only sees a different first reason when it also breaks the bind gate.
+//
+// The three segments are the points where an inspector lowers more of the body
+// (the mounts, then the endpoint configs) so that a body an earlier segment
+// denies never pays for sorting a large Config.Volumes or EndpointsConfig.
+// Segment 0 reads nothing the mount lowering builds, segment 1 reads the
+// mounts, and segment 2 reads the endpoints.
+var createDimOrder = [createStageCount][]createDim{
+	{
+		dimLaunch, dimHealthcheck, dimImageAllowlist,
+		dimPrivileged, dimHostNS, dimNSPath, dimNSSharing, dimNSPathMode,
+		dimSysctls, dimVolumesFrom, dimHostUTS, dimPodJoin, dimImageVolumeMode,
+		dimCgroupParent, dimGroups, dimOOMScore, dimStorageOpts, dimUnified,
+		dimSystemdMode, dimIDMappings, dimEnvHost, dimSecrets,
+	},
+	{
+		dimVolumeDrivers, dimExtraHosts, dimLinks, dimRuntime,
+		dimDeviceRequests, dimCgroupRules, dimDevices, dimLimitRules, dimGPUs,
+		dimMountFields, dimAnnotations,
+		dimImageSources, dimBindMounts, dimRootfs, dimOverlayVolumes, dimNamedVolumes, dimInitPath, dimHostFiles,
+		dimBindPropagation, dimMountTypes, dimMountSubpaths,
+		dimTmpfsOptions, dimLegacyTmpfs, dimLogPath,
+	},
+	{
+		dimLogDriver, dimEndpointConfig, dimRootMAC,
+		dimSecurityOpt, dimSeccomp, dimAppArmor, dimSELinux,
+		dimSystemPaths, dimCapAdd, dimNoNewPrivs, dimUser, dimReadonlyRoot, dimDropAll,
+		dimResources, dimRequiredLabels,
+	},
+}
+
+// createStageCount is the number of segments in createDimOrder.
+const createStageCount = 3
+
+// createDimShapes lists the dimensions only one shape has a field for. Every
+// other dimension runs for both.
+var createDimShapes = map[createDim]createShape{
+	dimNSPath: createShapeCompat, dimHostUTS: createShapeCompat, dimVolumeDrivers: createShapeCompat,
+	dimLinks: createShapeCompat, dimDeviceRequests: createShapeCompat, dimMountFields: createShapeCompat,
+	dimMountTypes: createShapeCompat, dimMountSubpaths: createShapeCompat, dimTmpfsOptions: createShapeCompat,
+	dimLegacyTmpfs: createShapeCompat, dimRootMAC: createShapeCompat, dimSecurityOpt: createShapeCompat,
+
+	dimPodJoin: createShapeLibpod, dimImageVolumeMode: createShapeLibpod, dimUnified: createShapeLibpod,
+	dimSystemdMode: createShapeLibpod, dimIDMappings: createShapeLibpod, dimEnvHost: createShapeLibpod,
+	dimSecrets: createShapeLibpod, dimLimitRules: createShapeLibpod, dimGPUs: createShapeLibpod,
+	dimRootfs: createShapeLibpod, dimOverlayVolumes: createShapeLibpod, dimNamedVolumes: createShapeLibpod,
+	dimInitPath: createShapeLibpod, dimHostFiles: createShapeLibpod, dimSeccomp: createShapeLibpod,
+	dimAppArmor: createShapeLibpod, dimSELinux: createShapeLibpod,
+}
+
+// shapeDimStages is createDimOrder with the dimensions the other shape owns
+// removed, one stage per segment. The inspectors build theirs once.
+func shapeDimStages(shape createShape) [][]createDim {
+	stages := make([][]createDim, createStageCount)
+	for i, segment := range createDimOrder {
+		for _, dim := range segment {
+			if owner, only := createDimShapes[dim]; !only || owner == shape {
+				stages[i] = append(stages[i], dim)
+			}
+		}
+	}
+	return stages
+}
 
 // The order each shape walks the six namespaces in. The first deny wins, so
 // the order is part of the reason a body gets.
@@ -422,13 +514,14 @@ func fromCompatPolicy(p *containerCreatePolicy) createPolicy {
 
 // fromLibpodPolicy compiles the libpod inspector's rules. Libpod has an
 // allow_host_uts switch, folds the path and unrecognized-mode checks into each
-// host gate, and has neither the cgroup v1 opt-in nor deny_namespace_path_mode.
+// host gate, and has no cgroup v1 opt-in.
 func fromLibpodPolicy(p *libpodContainerCreatePolicy) createPolicy {
 	cp := createPolicy{
 		shape:             createShapeLibpod,
 		allowPrivileged:   p.allowPrivileged,
 		restrictSharing:   p.restrictNamespaceSharing,
 		sharingAllowed:    p.allowedNamespaceSharingContainers,
+		denyNSPathMode:    p.denyNamespacePathMode,
 		launch:            &p.launch,
 		allowedImages:     p.allowedImages,
 		requireNonRoot:    p.requireNonRootUser,
@@ -861,9 +954,7 @@ func evalSecurityOpt(it *createIntent, p *createPolicy) string {
 		return createReasonText(p, reasonSeccompRequired, 0, "")
 	}
 	if len(p.allowedAppArmor) > 0 && len(sec.AppArmor.Entries) == 0 &&
-		!slices.Contains(p.allowedAppArmor, "default") &&
-		!slices.Contains(p.allowedAppArmor, "docker-default") &&
-		!slices.Contains(p.allowedAppArmor, "runtime/default") {
+		!appArmorDefaultListed(p.allowedAppArmor) {
 		return createReasonText(p, reasonAppArmorRequired, 0, "")
 	}
 	return ""
@@ -924,9 +1015,18 @@ func evalLibpodSeccomp(it *createIntent, p *createPolicy) string {
 	return ""
 }
 
+// appArmorDefaultListed reports whether an allowlist names the engine's
+// default profile under any of its spellings. A body that sets no profile gets
+// that default, on both shapes, so listing any spelling of it admits the body.
+func appArmorDefaultListed(allowed []string) bool {
+	return slices.Contains(allowed, "default") ||
+		slices.Contains(allowed, "docker-default") ||
+		slices.Contains(allowed, "runtime/default")
+}
+
 // evalLibpodAppArmor gates apparmor_profile. An empty profile is
-// SpecGenerator's "container-default confinement" sentinel, mapped onto the
-// allowlist's "default" entry.
+// SpecGenerator's "container-default confinement" sentinel, matched against
+// the same default spellings compat accepts for an unset profile.
 func evalLibpodAppArmor(it *createIntent, p *createPolicy) string {
 	profile := ""
 	if len(it.Sec.AppArmor.Entries) > 0 {
@@ -939,6 +1039,9 @@ func evalLibpodAppArmor(it *createIntent, p *createPolicy) string {
 		return ""
 	}
 	if profile == "" {
+		if appArmorDefaultListed(p.allowedAppArmor) {
+			return ""
+		}
 		profile = "default"
 	}
 	if !slices.Contains(p.allowedAppArmor, profile) {
@@ -1313,6 +1416,9 @@ func createReasonText(p *createPolicy, reason createReason, ns int, arg string) 
 	case reasonShareTarget:
 		return fmt.Sprintf("%s denied: namespace-sharing target %q is not in the allowed list", t.prefix, arg)
 	case reasonPathMode:
+		if p.shape == createShapeLibpod {
+			return t.prefix + " denied: network namespace path mode is not allowed"
+		}
 		return t.prefix + " denied: ns: namespace path mode is not allowed"
 	case reasonPodJoin:
 		return t.prefix + " denied: joining a pod is not allowed while namespace sharing is restricted"

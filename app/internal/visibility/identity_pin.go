@@ -3,7 +3,6 @@ package visibility
 import (
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
@@ -38,11 +37,11 @@ type pinTarget struct {
 //
 // Of the data-disclosing POSTs only attach is pinned: the libpod checkpoint and
 // mount routes keep the check alone.
-func readPinTarget(t visibilityTarget, normPath string) (pinTarget, bool) {
-	if !t.ok || t.exec || isImageSavePath(normPath) {
+func readPinTarget(t visibilityTarget) (pinTarget, bool) {
+	if !t.ok || t.exec || t.isImageSave() {
 		return pinTarget{}, false
 	}
-	if t.post && t.libpod && !strings.HasSuffix(normPath, "/attach") {
+	if t.post && t.libpod && !t.endsIn("attach") {
 		return pinTarget{}, false
 	}
 	prefix := t.pinPrefix()
@@ -50,13 +49,6 @@ func readPinTarget(t visibilityTarget, normPath string) (pinTarget, bool) {
 		return pinTarget{}, false
 	}
 	return pinTarget{t.kind, prefix, t.identifier}, true
-}
-
-// isImageSavePath reports the single-image save routes, which forward the
-// reference as submitted rather than the inspected image ID.
-func isImageSavePath(normPath string) bool {
-	return strings.HasPrefix(normPath, "/images/") && strings.HasSuffix(normPath, "/get") ||
-		strings.HasPrefix(normPath, libpodPrefix+"images/") && strings.HasSuffix(normPath, "/get")
 }
 
 // pinVisibleRead binds a read the policy just approved to the resource the
@@ -71,7 +63,7 @@ func isImageSavePath(normPath string) bool {
 // A request whose policy ran no inspect (no axis applies to the kind) has
 // nothing to bind and passes unchanged.
 func pinVisibleRead(logger *slog.Logger, w http.ResponseWriter, r *http.Request, normPath string) bool {
-	target, ok := readPinTarget(requestTarget(w, r, normPath), normPath)
+	target, ok := readPinTarget(requestTarget(w, r, normPath))
 	if !ok {
 		return true
 	}

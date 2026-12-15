@@ -77,6 +77,10 @@ type LibpodContainerCreateOptions struct {
 	// While true it also refuses nsmode "path" on the same fields.
 	RestrictNamespaceSharing          bool
 	AllowedNamespaceSharingContainers []string
+	// DenyNamespacePathMode denies netns {"nsmode":"path"} even when
+	// AllowHostNetwork is true, mirroring ContainerCreateOptions.
+	// DenyNamespacePathMode (NetworkMode "ns:<path>"). Default false.
+	DenyNamespacePathMode bool
 
 	AllowAllCapabilities   bool
 	AllowedCapabilities    []string
@@ -265,6 +269,7 @@ type libpodContainerCreatePolicy struct {
 
 	restrictNamespaceSharing          bool
 	allowedNamespaceSharingContainers []string
+	denyNamespacePathMode             bool
 
 	allowAllCapabilities   bool
 	allowedCapabilities    []string
@@ -354,6 +359,7 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 		allowedSecrets:                    normalizeStringList(opts.AllowedSecrets),
 		restrictNamespaceSharing:          opts.RestrictNamespaceSharing,
 		allowedNamespaceSharingContainers: normalizeStringList(opts.AllowedNamespaceSharingContainers),
+		denyNamespacePathMode:             opts.DenyNamespacePathMode,
 		allowAllCapabilities:              opts.AllowAllCapabilities,
 		allowedCapabilities:               normalizeCapabilityList(opts.AllowedCapabilities),
 		allowedSeccompProfiles:            normalizeStringList(opts.AllowedSeccompProfiles),
@@ -411,20 +417,11 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 	return p
 }
 
-// The dimension groups the libpod inspector runs, in order. The endpoints are
-// lowered between them, so a body an earlier check denies never pays for a
-// large networks map.
-var (
-	libpodHeadStages = [][]createDim{
-		launchImageDims, libpodImageSourceDims, libpodHostAccessDims, libpodImageVolumeModeDims,
-		libpodMountDims, libpodLogDriverDims, libpodDeviceDims, libpodScalarDims,
-		libpodDeviceRuleDims,
-	}
-	libpodTailStages = [][]createDim{
-		libpodEndpointDims, libpodConfinementDims, libpodResourceDims,
-		sysctlsDims, libpodSystemdDims, libpodUnifiedDims, libpodPodJoinDims, libpodResidualDims,
-	}
-)
+// The libpod inspector's dimensions, in createDimOrder. The endpoints are
+// lowered between the two stages, so a body an earlier check denies never pays
+// for a large networks map. Libpod reads no mounts lazily, so the first two
+// segments run together.
+var libpodStages = shapeDimStages(createShapeLibpod)
 
 func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
 	if r == nil || r.Method != http.MethodPost || !isLibpodContainerCreatePath(normalizedPath) {
@@ -462,12 +459,17 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	lowerLibpodScalars(&createReq, it)
 	lowerLibpodNetworkMode(&createReq, it)
 	lowerLibpodSecrets(&createReq, it)
-	// Libpod's mount rules read no daemon state, so only a verdict comes back.
-	if reason, _ := evaluateStages(r.Context(), it, &policy, libpodHeadStages); reason != "" {
+	// Libpod's mount rules read no daemon state today, so an error here is a
+	// dimension that started to. Fail closed on it, as the compat inspector does.
+	if reason, err := evaluateStages(r.Context(), it, &policy, libpodStages[0:2]); err != nil {
+		return "", bindPropagationLookupFailure(logger, r, "libpod container create", err)
+	} else if reason != "" {
 		return reason, nil
 	}
 	lowerLibpodEndpoints(&createReq, it)
-	if reason, _ := evaluateStages(r.Context(), it, &policy, libpodTailStages); reason != "" {
+	if reason, err := evaluateStages(r.Context(), it, &policy, libpodStages[2:3]); err != nil {
+		return "", bindPropagationLookupFailure(logger, r, "libpod container create", err)
+	} else if reason != "" {
 		return reason, nil
 	}
 	return pinVerifiedImage(logger, r, p.imageTrust(), "libpod container create", createReq.Image, body, rewriteLibpodJSONImageField)

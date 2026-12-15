@@ -116,11 +116,15 @@ all default to `false`, so existing deployments stay quiet until you opt in.
 methods use `UNKNOWN`; every non-empty nonstandard method collapses to `OTHER`.
 An arbitrary method never becomes a new series.
 
-`route` is templated to bound cardinality: container/image IDs collapse to
-`{id}`, and namespaced image references like
-`/images/linuxserver/qbittorrent:latest/json` collapse to
-`/images/{id}/json`. Every unrecognized first path segment collapses to the
-single `unknown` route instead of retaining caller-controlled text. Profile
+`route` is the template of the route table row the request matched: the
+resource name collapses to `{id}` (`{name}` for plugins), and namespaced image
+references like `/images/linuxserver/qbittorrent:latest/json` collapse to
+`/images/{id}/json`. There is one label per template, shared by every method,
+and the whole set is fixed: about 290 values for the Docker and Podman routes
+sockguard knows. A request that matches no row, whether the path is unknown or
+the method has no route on that path, reads as the single `unknown` route
+instead of retaining caller-controlled text. Podman's native `/libpod` routes
+get their own templates, such as `/libpod/containers/{id}/start`. Profile
 names come from configured profile assignments; if none matches,
 `sockguard_http_requests_total`, `sockguard_http_request_duration_seconds` and
 `sockguard_http_denied_requests_total` tag the request `profile="default"`.

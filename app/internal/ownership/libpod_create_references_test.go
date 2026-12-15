@@ -59,6 +59,7 @@ func TestLibpodContainerCreateReferencesReadsEveryReferenceField(t *testing.T) {
 				"Networks":{"b-net":{},"a-net":{"aliases":["x"]}},
 				"cni_networks":["c-net"],
 				"volumes":[{"Name":"data","Dest":"/data"}],
+				"mounts":[{"type":"volume","source":"mounted","destination":"/m"}],
 				"image_volumes":[{"Source":"` + testImageID + `","Destination":"/tools"},{"Source":"sha256:` + testOtherImageID + `"}]
 			}`,
 			want: []string{
@@ -71,6 +72,7 @@ func TestLibpodContainerCreateReferencesReadsEveryReferenceField(t *testing.T) {
 				"volumes data <- container create volumes",
 				"images " + testImageID + " <- container create image_volumes",
 				"images sha256:" + testOtherImageID + " <- container create image_volumes",
+				"volumes mounted <- container create mounts",
 			},
 		},
 		{

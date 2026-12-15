@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // TestLibpodPerResourceMatchers table-tests every per-resource libpod
@@ -120,7 +121,7 @@ func TestLibpodMatchersNeverMatchDockerPathsAndViceVersa(t *testing.T) {
 		name    string
 		matcher func(string) bool
 	}{
-		{"isLibpodPath", isLibpodPath},
+		{"IsLibpodPath", route.IsLibpodPath},
 		{"isLibpodContainerCreatePath", isLibpodContainerCreatePath},
 		{"isLibpodPodCreatePath", isLibpodPodCreatePath},
 		{"isLibpodExecCreatePath", isLibpodExecCreatePath},
@@ -193,7 +194,7 @@ func TestLibpodMatchersNeverMatchDockerPathsAndViceVersa(t *testing.T) {
 // #148 design doc: traversal, doubled/trailing slashes, and case variance.
 // Every case is routed through NormalizePath first, exactly as the real
 // request pipeline does — a libpod matcher must never be called with a raw,
-// uncleaned path (see isLibpodPath's doc comment).
+// uncleaned path (see route.IsLibpodPath's doc comment).
 func TestLibpodPathAdversarial(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -257,8 +258,8 @@ func TestLibpodPathAdversarial(t *testing.T) {
 			if normalized != tt.wantNormalized {
 				t.Fatalf("NormalizePath(%q) = %q, want %q", tt.rawPath, normalized, tt.wantNormalized)
 			}
-			if got := isLibpodPath(normalized); got != tt.wantLibpod {
-				t.Errorf("isLibpodPath(%q) = %v, want %v", normalized, got, tt.wantLibpod)
+			if got := route.IsLibpodPath(normalized); got != tt.wantLibpod {
+				t.Errorf("IsLibpodPath(%q) = %v, want %v", normalized, got, tt.wantLibpod)
 			}
 		})
 	}

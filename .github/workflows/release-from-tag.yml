@@ -496,15 +496,15 @@ jobs:
           name: release-notes
 
       - name: Install syft
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c  # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
 
       # Required by .goreleaser.yaml's bundle-signing blocks, which shell out to
       # cosign during `goreleaser release`. Keep the binary pinned to the exact
       # version used to validate the bundle-signing flags.
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.4"
+          cosign-release: "v3.1.6"
 
       # GoReleaser signs every artifact with its own parallel cosign run, and
       # on v2.3.3's first attempt two of them raced to write the shared TUF
@@ -871,9 +871,9 @@ jobs:
 
       - name: Install cosign
         if: steps.build.outcome == 'success' || steps.manifest-retry.outcome == 'success'
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.4"  # keep in lockstep with the goreleaser job's pin above
+          cosign-release: "v3.1.6"  # keep in lockstep with the goreleaser job's pin above
 
       - name: Sign container images
         if: always() && steps.digest.outputs.value
@@ -1234,9 +1234,9 @@ jobs:
           "${bin_dir}/helm" version --short
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.4"  # keep in lockstep with the goreleaser job's pin above
+          cosign-release: "v3.1.6"  # keep in lockstep with the goreleaser job's pin above
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
@@ -1486,7 +1486,11 @@ jobs:
     # publish-chart makes this a skip too.
     name: "Release: Verify Published Helm Chart"
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Timeout arithmetic: one script run caps its signature backoff at 1200s
+    # (SOCKGUARD_VERIFY_DEADLINE_SECONDS), so 20 min + about 5 min of checkout,
+    # cosign install and short non-signature retries = 25. A missing signature
+    # exits 75 and is not retried, so reruns never multiply the backoff.
+    timeout-minutes: 25
     needs: [publish-chart]
     if: ${{ !cancelled() && needs.publish-chart.result == 'success' }}
     permissions:
@@ -1546,9 +1550,9 @@ jobs:
           persist-credentials: false
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.4"  # keep in lockstep with the goreleaser job's pin above
+          cosign-release: "v3.1.6"  # keep in lockstep with the goreleaser job's pin above
 
       - name: Verify the published chart signature
         env:
@@ -1557,11 +1561,15 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in 1 2 3 4 5; do
-            if scripts/verify-published-release.sh --chart-only --tag "${RELEASE_TAG}"; then
+            rc=0
+            scripts/verify-published-release.sh --chart-only --tag "${RELEASE_TAG}" || rc=$?
+            if [ "${rc}" -eq 0 ]; then
               exit 0
             fi
-            if [ "${attempt}" -eq 5 ]; then
-              exit 1
+            # 75: the signature never appeared within the deadline. Retrying
+            # would only wait out the same backoff again.
+            if [ "${rc}" -eq 75 ] || [ "${attempt}" -eq 5 ]; then
+              exit "${rc}"
             fi
             sleep 5
           done
@@ -1577,7 +1585,12 @@ jobs:
     # so a documentation drift between docs and pipeline fails the tag.
     name: "Release: Verify Published Artifacts (QA-6)"
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Timeout arithmetic: one script run caps its signature backoff at 1200s
+    # (SOCKGUARD_VERIFY_DEADLINE_SECONDS), then the tarball, blob and
+    # attestation steps take a few minutes, and checkout plus cosign install
+    # add a couple more. 20 + about 15 = 35. A missing signature exits 75 and
+    # is not retried, so the outer loop never multiplies the backoff.
+    timeout-minutes: 35
     needs: [release]
     permissions:
       contents: read   # gh release download
@@ -1656,9 +1669,9 @@ jobs:
           persist-credentials: false
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.4"  # keep in lockstep with the goreleaser job's pin above
+          cosign-release: "v3.1.6"  # keep in lockstep with the goreleaser job's pin above
 
       - name: Verify published image + tarball signatures
         env:
@@ -1668,13 +1681,16 @@ jobs:
         run: |
           set -euo pipefail
           retry_network() {
-            local attempt
+            local attempt rc
             for attempt in 1 2 3 4 5; do
-              if "$@"; then
+              rc=0
+              "$@" || rc=$?
+              if [ "${rc}" -eq 0 ]; then
                 return 0
               fi
-              if [ "${attempt}" -eq 5 ]; then
-                return 1
+              # 75: the signature never appeared within the deadline.
+              if [ "${rc}" -eq 75 ] || [ "${attempt}" -eq 5 ]; then
+                return "${rc}"
               fi
               sleep 5
             done
@@ -1825,7 +1841,7 @@ jobs:
         # Same severity gate as security-grype.yml's grype-image job: fail on
         # HIGH/CRITICAL. This is the one gate that scans what got published,
         # not what CI built from source.
-        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439  # v7.4.2
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
         id: grype
         with:
           grype-version: v0.121.0
@@ -1836,7 +1852,7 @@ jobs:
 
       - name: Upload Grype SARIF to code scanning
         if: always() && github.event.repository.visibility == 'public'
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: ${{ steps.grype.outputs.sarif }}
           category: grype-release-${{ matrix.slug }}

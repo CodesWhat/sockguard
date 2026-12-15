@@ -297,3 +297,49 @@ func TestMiddlewareLibpodDoesNotAffectDockerCompatVisibilityPaths(t *testing.T) 
 		})
 	}
 }
+
+// TestLibpodNetworkNamedExistsGetsInspectFilter holds that the exists probe is
+// decided from the matched route, not the path tail: a network literally named
+// "exists" is an inspect and has its hidden members filtered, while the probe
+// routes skip the filter.
+func TestLibpodNetworkNamedExistsGetsInspectFilter(t *testing.T) {
+	t.Parallel()
+	deps := visibilityDeps{
+		inspectResource: func(_ context.Context, kind dockerresource.Kind, id string) (map[string]string, bool, error) {
+			if kind == dockerresource.KindContainer && id == "hidden-ctr" {
+				return map[string]string{"v": "0"}, true, nil
+			}
+			return map[string]string{"v": "1"}, true, nil
+		},
+	}
+	body := `{"name":"exists","containers":{"hidden-ctr":{"name":"secret"},"shown-ctr":{"name":"web"}}}`
+	tests := []struct {
+		path     string
+		filtered bool
+	}{
+		{"/libpod/networks/exists", true},
+		{"/libpod/networks/exists/json", true},
+		{"/libpod/networks/foo", true},
+		{"/libpod/networks/foo/exists", false},
+		{"/libpod/networks/exists/exists", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			t.Parallel()
+			rec := serveNetworkRead(t, Options{VisibleResourceLabels: []string{"v=1"}}, deps, http.StatusOK, body, http.MethodGet, tt.path, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body %s", rec.Code, rec.Body.String())
+			}
+			got := strings.Contains(rec.Body.String(), "hidden-ctr")
+			if tt.filtered && got {
+				t.Fatalf("hidden container leaked through the inspect response: %s", rec.Body.String())
+			}
+			if !tt.filtered && !got {
+				t.Fatalf("probe route was filtered, want the body untouched: %s", rec.Body.String())
+			}
+			if tt.filtered && !strings.Contains(rec.Body.String(), "shown-ctr") {
+				t.Fatalf("visible container dropped: %s", rec.Body.String())
+			}
+		})
+	}
+}

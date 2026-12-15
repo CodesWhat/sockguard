@@ -123,7 +123,7 @@ func ScopeVolumeSummary(raw json.RawMessage) (json.RawMessage, error) {
 // IsImageListPath reports whether normPath is the Docker-compat or native
 // Podman image list, whose items are ImageSummary objects.
 func IsImageListPath(normPath string) bool {
-	return normPath == "/images/json" || normPath == LibpodPathPrefix+"/images/json"
+	return pathRoute(normPath).isList(route.KindImage, "json")
 }
 
 // IsImageInspectPath reports whether normPath is GET /images/{name}/json on

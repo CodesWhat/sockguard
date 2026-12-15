@@ -1,43 +1,20 @@
 package route
 
-// catalogAliases lists every catalog row whose spelling differs from the table
-// row that stands for it. Each is one of two cases:
+// catalogAliases lists the catalog rows that carry Podman's spelling of a
+// Docker route the table keeps once, in moby's grammar. Podman's compat layer
+// registers {name} (or {id}) as one segment where moby registers the greedy
+// {name:.*}, and calls the secret identifier {name} where moby calls it {id}.
+// FlavorCompat rows use dockerd's grammar, the wider of the two, so one table
+// row stands for both engines.
 //
-//   - the catalog took a parameter spelling from swagger ({id}) or Podman's
-//     compat layer ({name}, one segment) where moby registers a greedy
-//     {name:.*} or {id:.*}, so the table keeps moby's grammar;
-//   - the catalog lists a Docker route twice, once as {id} and once as {name},
-//     and the table keeps one row for the pair, since Lookup cannot tell the
-//     two engines apart.
-//
-// TestTableMatchesCatalog requires every row here to name a real catalog row
-// and a real table row, so an alias outlives neither a catalog refresh nor a
-// table edit. Slice 13 (generate the catalog from moby's router files)
-// shrinks this list.
+// The Docker rows are not aliased: the generator takes them from moby's router
+// files with their parameter grammar intact, and TestTableMatchesCatalog
+// compares them exactly. TestTableMatchesCatalog requires each alias to name a
+// real catalog row, to target a table row that is also a catalog row in moby's
+// own spelling, and to differ from that row only by a single-segment parameter
+// where the target has a greedy one, or by a parameter name. An alias outlives
+// neither a catalog refresh nor a table edit.
 var catalogAliases = []struct{ Method, Catalog, Table string }{
-	{"DELETE", "/containers/{id}", "/containers/{name:.*}"},
-	{"GET", "/containers/{id}/archive", "/containers/{name:.*}/archive"},
-	{"HEAD", "/containers/{id}/archive", "/containers/{name:.*}/archive"},
-	{"PUT", "/containers/{id}/archive", "/containers/{name:.*}/archive"},
-	{"POST", "/containers/{id}/attach", "/containers/{name:.*}/attach"},
-	{"GET", "/containers/{id}/attach/ws", "/containers/{name:.*}/attach/ws"},
-	{"GET", "/containers/{id}/changes", "/containers/{name:.*}/changes"},
-	{"POST", "/containers/{id}/exec", "/containers/{name:.*}/exec"},
-	{"GET", "/containers/{id}/export", "/containers/{name:.*}/export"},
-	{"GET", "/containers/{id}/json", "/containers/{name:.*}/json"},
-	{"POST", "/containers/{id}/kill", "/containers/{name:.*}/kill"},
-	{"GET", "/containers/{id}/logs", "/containers/{name:.*}/logs"},
-	{"POST", "/containers/{id}/pause", "/containers/{name:.*}/pause"},
-	{"POST", "/containers/{id}/rename", "/containers/{name:.*}/rename"},
-	{"POST", "/containers/{id}/resize", "/containers/{name:.*}/resize"},
-	{"POST", "/containers/{id}/restart", "/containers/{name:.*}/restart"},
-	{"POST", "/containers/{id}/start", "/containers/{name:.*}/start"},
-	{"GET", "/containers/{id}/stats", "/containers/{name:.*}/stats"},
-	{"POST", "/containers/{id}/stop", "/containers/{name:.*}/stop"},
-	{"GET", "/containers/{id}/top", "/containers/{name:.*}/top"},
-	{"POST", "/containers/{id}/unpause", "/containers/{name:.*}/unpause"},
-	{"POST", "/containers/{id}/update", "/containers/{name:.*}/update"},
-	{"POST", "/containers/{id}/wait", "/containers/{name:.*}/wait"},
 	{"DELETE", "/containers/{name}", "/containers/{name:.*}"},
 	{"GET", "/containers/{name}/archive", "/containers/{name:.*}/archive"},
 	{"HEAD", "/containers/{name}/archive", "/containers/{name:.*}/archive"},
@@ -63,10 +40,6 @@ var catalogAliases = []struct{ Method, Catalog, Table string }{
 	{"GET", "/exec/{id}/json", "/exec/{id:.*}/json"},
 	{"POST", "/exec/{id}/resize", "/exec/{name:.*}/resize"},
 	{"POST", "/exec/{id}/start", "/exec/{name:.*}/start"},
-	{"DELETE", "/networks/{id}", "/networks/{id:.*}"},
-	{"GET", "/networks/{id}", "/networks/{id:.+}"},
-	{"POST", "/networks/{id}/connect", "/networks/{id:.*}/connect"},
-	{"POST", "/networks/{id}/disconnect", "/networks/{id:.*}/disconnect"},
 	{"DELETE", "/networks/{name}", "/networks/{id:.*}"},
 	{"GET", "/networks/{name}", "/networks/{id:.+}"},
 	{"POST", "/networks/{name}/connect", "/networks/{id:.*}/connect"},
@@ -76,5 +49,12 @@ var catalogAliases = []struct{ Method, Catalog, Table string }{
 	{"POST", "/secrets/{name}/update", "/secrets/{id}/update"},
 	{"DELETE", "/volumes/{name}", "/volumes/{name:.*}"},
 	{"GET", "/volumes/{name}", "/volumes/{name:.*}"},
-	{"PUT", "/volumes/{name}", "/volumes/{name:.*}"},
+}
+
+// catalogOnly lists the catalog rows the table holds no row for, each with the
+// reason. TestTableMatchesCatalog requires every entry to be a real catalog row
+// and to have no table row, so an entry goes when the table grows the route.
+var catalogOnly = []struct{ Method, Path, Reason string }{
+	{"GET", "/networks/", "the trailing-slash twin of GET /networks; the normalized path Lookup receives has no trailing slash"},
+	{"OPTIONS", "/{anyroute:.*}", "moby's CORS preflight handler answers any path; the table models no OPTIONS method"},
 }

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/bytesize"
@@ -860,9 +861,12 @@ type ContainerCreateRequestBodyConfig struct {
 	// request_body.network.require_internal_networks turns on the same two
 	// checks. POST /build must pass networkmode=none or name an internal
 	// network, and a BuildKit solve must run with no network (the
-	// network.host entitlement is refused). The routes it doesn't cover
-	// (libpod create, connect, pod create, play kube, restore, quadlet install
-	// and build, and service create and update) are refused while it is set.
+	// network.host entitlement is refused). POST /libpod/containers/create is
+	// held to it through its netns and Networks fields (cni_networks and the
+	// Networks key default are refused). The
+	// routes it doesn't cover (libpod connect, pod create, play kube, restore,
+	// quadlet install and build, and service create and update) are refused
+	// while it is set.
 	// Default false.
 	RequireInternalNetworks bool `mapstructure:"require_internal_networks"`
 }
@@ -927,6 +931,10 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// ContainerCreateRequestBodyConfig.RestrictNamespaceSharing.
 	RestrictNamespaceSharing          bool     `mapstructure:"restrict_namespace_sharing"`
 	AllowedNamespaceSharingContainers []string `mapstructure:"allowed_namespace_sharing_containers"`
+	// DenyNamespacePathMode denies a netns of {"nsmode":"path"} even when
+	// allow_host_network is true, like container_create.deny_namespace_path_mode
+	// does for NetworkMode "ns:<path>". Default false.
+	DenyNamespacePathMode bool `mapstructure:"deny_namespace_path_mode"`
 
 	AllowAllCapabilities   bool     `mapstructure:"allow_all_capabilities"`
 	AllowedCapabilities    []string `mapstructure:"allowed_capabilities"`
@@ -2046,6 +2054,13 @@ type OwnershipConfig struct {
 	// with the owner label before forwarding the container create, the way
 	// Docker would have created it implicitly. See OwnershipImplicitVolumesCreate.
 	ImplicitVolumes string `mapstructure:"implicit_volumes"`
+	// ImplicitVolumeNames limits which missing volume names implicit_volumes:
+	// create will create. Each entry is a glob matched against the whole name,
+	// where `*` is any run of characters. Unset or empty keeps the default:
+	// any missing name is created. When set, a missing name that matches no
+	// entry is refused exactly as if implicit_volumes were deny. Existing
+	// volumes are unaffected. Requires implicit_volumes: create.
+	ImplicitVolumeNames []string `mapstructure:"implicit_volume_names"`
 }
 
 const (
@@ -2070,6 +2085,10 @@ type ClientProfileOwnershipConfig struct {
 	// ImplicitVolumes overrides ownership.implicit_volumes. A pointer so unset
 	// inherits the root value.
 	ImplicitVolumes *string `mapstructure:"implicit_volumes"`
+	// ImplicitVolumeNames overrides ownership.implicit_volume_names. Unset
+	// inherits the root list; an explicit empty list lifts the root
+	// restriction for this profile.
+	ImplicitVolumeNames []string `mapstructure:"implicit_volume_names"`
 	// Scope is "" (the profile's own owner) or "all" (every owner's
 	// resources are visible and actionable; creates are still stamped with
 	// the effective owner).
@@ -2088,7 +2107,10 @@ type EffectiveOwnership struct {
 	AllowCrossOwnerNamespaceSharing bool
 	// ImplicitVolumes is "deny" or "create", never empty.
 	ImplicitVolumes string
-	AllOwners       bool
+	// ImplicitVolumeNames is the glob allowlist for implicitly created
+	// volumes; empty means any name.
+	ImplicitVolumeNames []string
+	AllOwners           bool
 }
 
 // EffectiveOwnership merges profile over the root ownership block. A nil
@@ -2099,6 +2121,7 @@ func (c *Config) EffectiveOwnership(profile *ClientProfileConfig) EffectiveOwner
 		AllowUnownedImages:              c.Ownership.AllowUnownedImages,
 		AllowCrossOwnerNamespaceSharing: c.Ownership.AllowCrossOwnerNamespaceSharing,
 		ImplicitVolumes:                 normalizeImplicitVolumes(c.Ownership.ImplicitVolumes),
+		ImplicitVolumeNames:             slices.Clone(c.Ownership.ImplicitVolumeNames),
 	}
 	if profile == nil {
 		return eff
@@ -2115,6 +2138,9 @@ func (c *Config) EffectiveOwnership(profile *ClientProfileConfig) EffectiveOwner
 	}
 	if o.ImplicitVolumes != nil {
 		eff.ImplicitVolumes = normalizeImplicitVolumes(*o.ImplicitVolumes)
+	}
+	if o.ImplicitVolumeNames != nil {
+		eff.ImplicitVolumeNames = slices.Clone(o.ImplicitVolumeNames)
 	}
 	eff.AllOwners = o.Scope == OwnershipScopeAll
 	return eff

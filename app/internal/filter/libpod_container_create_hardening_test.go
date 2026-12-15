@@ -124,3 +124,51 @@ func TestLibpodContainerCreateDenySelinuxLabelOverride(t *testing.T) {
 		})
 	}
 }
+
+func TestLibpodContainerCreateDenyNamespacePathMode(t *testing.T) {
+	const want = "libpod container create denied: network namespace path mode is not allowed"
+	tests := []struct {
+		name string
+		opts LibpodContainerCreateOptions
+		body string
+		want string
+	}{
+		{"path denied with host open", LibpodContainerCreateOptions{AllowHostNetwork: true, DenyNamespacePathMode: true}, `{"image":"alpine","netns":{"nsmode":"path","value":"/proc/1/ns/net"}}`, want},
+		{"host still passes", LibpodContainerCreateOptions{AllowHostNetwork: true, DenyNamespacePathMode: true}, `{"image":"alpine","netns":{"nsmode":"host"}}`, ""},
+		{"path passes without the knob", LibpodContainerCreateOptions{AllowHostNetwork: true}, `{"image":"alpine","netns":{"nsmode":"path","value":"/proc/1/ns/net"}}`, ""},
+		{"host gate keeps its own reason", LibpodContainerCreateOptions{DenyNamespacePathMode: true}, `{"image":"alpine","netns":{"nsmode":"path","value":"/proc/1/ns/net"}}`, "libpod container create denied: network namespace joined by path is not allowed"},
+		{"other namespaces are not covered", LibpodContainerCreateOptions{AllowHostPID: true, DenyNamespacePathMode: true}, `{"image":"alpine","pidns":{"nsmode":"path","value":"/proc/1/ns/pid"}}`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.opts.AllowSystemdMode = true
+			if got := inspectLibpod(t, newLibpodContainerCreatePolicy(tt.opts), []byte(tt.body)); got != tt.want {
+				t.Fatalf("reason = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLibpodContainerCreateAppArmorDefaultSynonyms(t *testing.T) {
+	const notListed = `libpod container create denied: apparmor profile "default" is not in the allowed list`
+	tests := []struct {
+		name    string
+		allowed []string
+		body    string
+		want    string
+	}{
+		{"unset, docker-default listed", []string{"docker-default"}, `{"image":"alpine"}`, ""},
+		{"unset, runtime/default listed", []string{"runtime/default"}, `{"image":"alpine"}`, ""},
+		{"unset, default listed", []string{"default"}, `{"image":"alpine"}`, ""},
+		{"unset, other profile listed", []string{"my-profile"}, `{"image":"alpine"}`, notListed},
+		{"explicit docker-default still has to be listed", []string{"runtime/default"}, `{"image":"alpine","apparmor_profile":"docker-default"}`, `libpod container create denied: apparmor profile "docker-default" is not in the allowed list`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			policy := newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowedAppArmorProfiles: tt.allowed, AllowSystemdMode: true})
+			if got := inspectLibpod(t, policy, []byte(tt.body)); got != tt.want {
+				t.Fatalf("reason = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

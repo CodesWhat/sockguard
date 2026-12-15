@@ -617,6 +617,13 @@
         "allow_unowned_images": {
           "type": ["boolean", "null"]
         },
+        "implicit_volume_names": {
+          "description": "ImplicitVolumeNames overrides ownership.implicit_volume_names. Unset inherits the root list; an explicit empty list lifts the root restriction for this profile.",
+          "items": {
+            "type": ["string", "null"]
+          },
+          "type": ["array", "null"]
+        },
         "implicit_volumes": {
           "description": "ImplicitVolumes overrides ownership.implicit_volumes. A pointer so unset inherits the root value.",
           "type": ["string", "null"]
@@ -1090,7 +1097,7 @@
           "type": ["boolean", "null"]
         },
         "require_internal_networks": {
-          "description": "RequireInternalNetworks requires every network the container joins to resolve, through the daemon, to a network created with internal: true (no external egress). \"none\" passes. \"host\", \"bridge\", \"default\", an empty NetworkMode (even with EndpointsConfig entries) and a mode that joins an existing namespace (container:<id>, ns:<path>, slirp4netns, pasta) are refused. POST /networks/{id}/connect is held to it too, and request_body.network.require_internal_networks turns on the same two checks. POST /build must pass networkmode=none or name an internal network, and a BuildKit solve must run with no network (the network.host entitlement is refused). The routes it doesn't cover (libpod create, connect, pod create, play kube, restore, quadlet install and build, and service create and update) are refused while it is set. Default false.",
+          "description": "RequireInternalNetworks requires every network the container joins to resolve, through the daemon, to a network created with internal: true (no external egress). \"none\" passes. \"host\", \"bridge\", \"default\", an empty NetworkMode (even with EndpointsConfig entries) and a mode that joins an existing namespace (container:<id>, ns:<path>, slirp4netns, pasta) are refused. POST /networks/{id}/connect is held to it too, and request_body.network.require_internal_networks turns on the same two checks. POST /build must pass networkmode=none or name an internal network, and a BuildKit solve must run with no network (the network.host entitlement is refused). POST /libpod/containers/create is held to it through its netns and Networks fields (cni_networks and the Networks key default are refused). The routes it doesn't cover (libpod connect, pod create, play kube, restore, quadlet install and build, and service create and update) are refused while it is set. Default false.",
           "type": ["boolean", "null"]
         },
         "require_memory_limit": {
@@ -1819,6 +1826,10 @@
           },
           "type": ["array", "null"]
         },
+        "deny_namespace_path_mode": {
+          "description": "DenyNamespacePathMode denies a netns of {\"nsmode\":\"path\"} even when allow_host_network is true, like container_create.deny_namespace_path_mode does for NetworkMode \"ns:<path>\". Default false.",
+          "type": ["boolean", "null"]
+        },
         "deny_negative_oom_score_adj": {
           "description": "DenyNegativeOomScoreAdj denies a negative \"oom_score_adj\", mirroring container_create.deny_negative_oom_score_adj. Default false.",
           "type": ["boolean", "null"]
@@ -2404,6 +2415,13 @@
         },
         "allow_unowned_images": {
           "type": ["boolean", "null"]
+        },
+        "implicit_volume_names": {
+          "description": "ImplicitVolumeNames limits which missing volume names implicit_volumes: create will create. Each entry is a glob matched against the whole name, where `*` is any run of characters. Unset or empty keeps the default: any missing name is created. When set, a missing name that matches no entry is refused exactly as if implicit_volumes were deny. Existing volumes are unaffected. Requires implicit_volumes: create.",
+          "items": {
+            "type": ["string", "null"]
+          },
+          "type": ["array", "null"]
         },
         "implicit_volumes": {
           "description": "ImplicitVolumes is what a container create does with a named volume it references that does not exist yet: \"deny\" (the default, also the empty string) refuses it with a 404, \"create\" has the proxy create the volume with the owner label before forwarding the container create, the way Docker would have created it implicitly. See OwnershipImplicitVolumesCreate.",
