@@ -111,6 +111,15 @@ describe("select-nightly-half.sh", () => {
       );
     });
 
+    it("splits on newlines as well as commas", () => {
+      const result = only(`${first},${second}\n${third}\r\n`);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(
+        JSON.parse(result.stdout).map((entry) => entry.name),
+        [first, second, third],
+      );
+    });
+
     it("fails on an unknown name and names it", () => {
       const result = only(`${first},FuzzDoesNotExist`);
       assert.notEqual(result.status, 0);

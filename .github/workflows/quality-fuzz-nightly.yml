@@ -75,7 +75,7 @@ permissions:
 concurrency:
   # Don't cancel an in-flight nightly when a manual dispatch kicks off — the
   # two runs answer different questions and either can confirm health.
-  group: quality-fuzz-${{ github.workflow }}-${{ github.event.inputs.fuzztime || 'scheduled' }}
+  group: quality-fuzz-${{ github.workflow }}-${{ github.event.inputs.fuzztime || 'scheduled' }}-${{ github.event.inputs.half || 'all' }}-${{ github.event.inputs.fuzzers || 'all' }}
   cancel-in-progress: false
 
 jobs:
@@ -118,11 +118,7 @@ jobs:
           export FUZZERS_ONLY
           FUZZERS="$(bash scripts/ci/select-nightly-half.sh .github/ci-fuzzers-nightly.json "${HALF}")" || exit 1
           echo "fuzzers=${FUZZERS}" >> "$GITHUB_OUTPUT"
-          if [ -n "${FUZZERS_ONLY}" ]; then
-            echo "Named fuzzers: $(jq 'length' <<<"${FUZZERS}") of $(jq 'length' .github/ci-fuzzers-nightly.json) fuzzers" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          echo "Half ${HALF}: $(jq 'length' <<<"${FUZZERS}") of $(jq 'length' .github/ci-fuzzers-nightly.json) fuzzers" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Selected $(jq 'length' <<<"${FUZZERS}") of $(jq 'length' .github/ci-fuzzers-nightly.json) fuzzers (half ${HALF}, ignored when named fuzzers are set)" | tee -a "$GITHUB_STEP_SUMMARY"
 
   deep-fuzz:
     name: "Fuzz ${{ matrix.fuzzer.name }}"

@@ -11,7 +11,7 @@ set -euo pipefail
 # every target runs at least every other night. Day-of-month parity would not:
 # the 31st and the 1st are both odd.
 #
-# FUZZERS_ONLY (environment) is an optional comma-separated list of fuzz
+# FUZZERS_ONLY (environment) is an optional comma- or newline-separated list of fuzz
 # function names. When non-empty it selects exactly those entries from the
 # full list, in list order, and the half is ignored. Names are trimmed and
 # de-duplicated; a name that fails ^Fuzz[A-Za-z0-9_]+$ or is not in the list is
@@ -34,6 +34,8 @@ case "${now}" in
 esac
 
 only="${FUZZERS_ONLY:-}"
+only="${only//$'\r'/}"
+only="${only//$'\n'/,}"
 if [ -n "${only//[[:space:],]/}" ]; then
   wanted="[]"
   IFS=',' read -r -a raw_names <<<"${only}"
