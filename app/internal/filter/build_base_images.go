@@ -21,7 +21,8 @@ import (
 // A build reaches an image through FROM, COPY --from, RUN --mount from=, a
 // `# syntax=` frontend, a BUILDKIT_SYNTAX build argument, a Podman additional
 // build context and the cachefrom query parameter. Each is either checked
-// here or refused. So is anything that hides the Dockerfile from this
+// here or refused. A frontend is checked only when it is the official
+// docker/dockerfile one; any other is refused. So is anything that hides the Dockerfile from this
 // inspector: a remote context, a BuildKit session that supplies the
 // Dockerfile, a context sockguard can't unpack, and a Dockerfile the context
 // doesn't carry. With the option on a build sockguard can't read is refused,
@@ -84,10 +85,18 @@ func (b *baseImageChecks) dockerfileDenyReason(body []byte, name string) string 
 	if name != "" {
 		file = fmt.Sprintf("Dockerfile %q", echoRefusedKey(name))
 	}
-	refs, refusal := dockerfileinspect.BaseImageRefs(body, b.buildArgs, b.podman)
+	scan, refusal := dockerfileinspect.ScanBaseImages(body, b.buildArgs, b.podman)
 	if refusal != "" {
 		return fmt.Sprintf("build denied: %s can't be held to request_body.image_pull: %s", file, refusal)
 	}
+	// The daemon pulls the frontend like any other image, so it is held to the
+	// same allowlist.
+	if scan.Frontend != "" {
+		if reason := b.refDeny(scan.Frontend, "syntax frontend"); reason != "" {
+			return reason
+		}
+	}
+	refs := scan.Refs
 	for _, ref := range refs {
 		if reason := b.refDeny(ref, "base image"); reason != "" {
 			return reason
@@ -224,8 +233,9 @@ func (b *baseImageChecks) podmanImageParams(query url.Values) string {
 }
 
 // baseImageBuildArgs reads the buildargs query value. A BUILDKIT_SYNTAX
-// argument swaps the Dockerfile frontend for an image, so it is refused
-// whatever it holds. An argument with a null value is the same as an absent
+// argument swaps the Dockerfile frontend for an image, so it stays in the
+// result for dockerfileinspect.ScanBaseImages, which accepts only the official
+// frontend and refuses the rest. An argument with a null value is the same as an absent
 // one for dockerd, which reads it as an unset pointer. Podman decodes the
 // value into a string, so a null there is an explicit empty value that
 // overrides the ARG default (Podman 5.8.6 compat/images_build.go).
@@ -243,9 +253,6 @@ func baseImageBuildArgs(query url.Values, podman bool) (map[string]string, strin
 	}
 	args := make(map[string]string, len(values))
 	for name, value := range values {
-		if name == "BUILDKIT_SYNTAX" {
-			return nil, "build denied: a BUILDKIT_SYNTAX frontend is itself an image, so it can't be held to request_body.image_pull"
-		}
 		switch {
 		case value != nil:
 			args[name] = *value

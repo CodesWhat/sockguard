@@ -83,7 +83,7 @@ func TestBaseImageRefs(t *testing.T) {
 		{name: "duplicates collapse", dockerfile: "FROM alpine\nFROM alpine\n", want: []string{"alpine"}},
 		{name: "BOM and CRLF", dockerfile: "\xef\xbb\xbfFROM alpine\r\nFROM scratch\r\n", want: []string{"alpine"}},
 
-		{name: "syntax directive", dockerfile: "# syntax=docker/dockerfile:1\nFROM alpine\n", wantRefusal: "syntax frontend"},
+		{name: "syntax directive", dockerfile: "# syntax=docker/dockerfile:1\nFROM alpine\n", want: []string{"docker/dockerfile:1", "alpine"}},
 		{name: "syntax directive custom frontend", dockerfile: "# syntax=evil.io/frontend:1\nFROM alpine\n", wantRefusal: "syntax frontend"},
 		{name: "syntax directive slash form", dockerfile: "// syntax=evil.io/frontend\nFROM alpine\n", wantRefusal: "syntax frontend"},
 		{name: "syntax JSON form", dockerfile: "{\"syntax\":\"evil.io/frontend\"}", wantRefusal: "syntax frontend"},

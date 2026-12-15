@@ -79,8 +79,14 @@ var (
 // declarations or maxArgBytes of stored values. A build argument the Dockerfile
 // declares counts toward maxArgBytes at the length the request gave it.
 //
-// A `# syntax=` frontend is refused because the frontend is itself an image
-// the build pulls. So is a heredoc on COPY or ADD that this scan can't follow,
+// A syntax frontend is itself an image the build pulls, and it parses the
+// Dockerfile in place of this scan, so it is refused unless it is the official
+// docker/dockerfile frontend at a stable tag or by digest (see
+// officialFrontendReason). That one is returned with the images, for the
+// caller to hold to its allowlist. The BUILDKIT_SYNTAX build argument wins over
+// a directive, as it does in BuildKit, and then the directive is never read.
+// A directive in JSON form is refused, since BuildKit versions match its key
+// differently. A heredoc on COPY or ADD that this scan can't follow,
 // because the instructions after it may be read differently by the builder.
 // The flags in front of a FROM, COPY, ADD or RUN are refused when a word holds
 // a quote, an escape character or a byte outside ASCII: the builder unquotes
@@ -95,9 +101,33 @@ var (
 //
 // The refusal is a clause for the caller to put after its own prefix.
 func BaseImageRefs(raw []byte, buildArgs map[string]string, podman bool) (refs []string, refusal string) {
-	if frontend := SyntaxFrontend(raw); frontend != "" {
-		return nil, fmt.Sprintf("the BuildKit syntax frontend %q is itself an image", echoAddSource(frontend))
+	scan, refusal := ScanBaseImages(raw, buildArgs, podman)
+	if refusal != "" {
+		return nil, refusal
 	}
+	if scan.Frontend != "" {
+		return append([]string{scan.Frontend}, scan.Refs...), ""
+	}
+	return scan.Refs, ""
+}
+
+// BaseImages is what ScanBaseImages found: the official syntax frontend the
+// build would pull, or "", and the images named by the Dockerfile itself.
+type BaseImages struct {
+	Frontend string
+	Refs     []string
+}
+
+// ScanBaseImages is BaseImageRefs with the syntax frontend kept apart from the
+// images. A BUILDKIT_SYNTAX entry in buildArgs selects the frontend; like any
+// build argument it is also what a matching global ARG reads.
+func ScanBaseImages(raw []byte, buildArgs map[string]string, podman bool) (result BaseImages, refusal string) {
+	frontend, refusal := syntaxFrontendRef(raw, buildArgs)
+	if refusal != "" {
+		return BaseImages{}, refusal
+	}
+	result.Frontend = frontend
+	refs := []string(nil)
 	seen := make(map[string]struct{})
 	scanReadings(raw, func() func(string) bool {
 		scan := &baseImageScan{
@@ -122,10 +152,39 @@ func BaseImageRefs(raw []byte, buildArgs map[string]string, podman bool) (refs [
 		}
 	}, true)
 	if refusal != "" {
-		return nil, refusal
+		return BaseImages{}, refusal
 	}
-	return refs, ""
+	result.Refs = refs
+	return result, ""
 }
+
+// syntaxFrontendRef returns the official frontend the build selects, "" when
+// it selects none, or why it can't be accepted. BuildKit asks for the
+// BUILDKIT_SYNTAX build argument first and reads the Dockerfile's directive
+// only when there is none (frontend/dockerfile/builder/build.go).
+func syntaxFrontendRef(raw []byte, buildArgs map[string]string) (string, string) {
+	if value, ok := buildArgs[syntaxBuildArg]; ok {
+		value = strings.TrimSpace(value)
+		if reason := officialFrontendReason(value, "the BUILDKIT_SYNTAX build argument"); reason != "" {
+			return "", reason
+		}
+		return value, ""
+	}
+	_, value, viaJSON := SyntaxValue(raw)
+	if value == "" {
+		return "", ""
+	}
+	if viaJSON {
+		return "", fmt.Sprintf("the BuildKit syntax frontend %q is set in JSON form, which BuildKit versions read differently", echoAddSource(value))
+	}
+	if reason := officialFrontendReason(value, "the syntax directive"); reason != "" {
+		return "", reason
+	}
+	return value, ""
+}
+
+// syntaxBuildArg is the build argument BuildKit reads a frontend from.
+const syntaxBuildArg = "BUILDKIT_SYNTAX"
 
 // maxReasonLen caps a stored refusal reason. A reason is built once, from the
 // root cause, and never wraps another variable's reason, so a chain of ARG lines
