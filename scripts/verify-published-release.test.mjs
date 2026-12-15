@@ -362,25 +362,26 @@ fi
 
   it("keeps the deadline per run when no state dir is set", () => {
     withRegistryFixture({ count: 1, error: "Error: no signatures found" }, ({ env, sleeps }) => {
-      const { SOCKGUARD_VERIFY_STATE_DIR: stateDir, ...rest } = env;
-      mkdirSync(stateDir, { recursive: true });
+      // With no state dir the script must not try to create one: a guard that
+      // let an empty value through would mkdir at the filesystem root and fail.
+      const { SOCKGUARD_VERIFY_STATE_DIR: _stateDir, ...rest } = env;
       const result = runVerify(["--tag", "v2.0.0"], { ...rest, RUNNER_TEMP: "" });
 
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual(sleeps().trim().split("\n"), ["5"]);
-      assert.equal(existsSync(join(stateDir, ".verify-started-at")), false);
     });
   });
 
   it("treats an empty SOCKGUARD_VERIFY_STATE_DIR with no RUNNER_TEMP as no state dir", () => {
     withRegistryFixture({ count: 1, error: "Error: no signatures found" }, ({ env, sleeps }) => {
-      mkdirSync(env.SOCKGUARD_VERIFY_STATE_DIR, { recursive: true });
-      const { RUNNER_TEMP: _runnerTemp, ...rest } = { ...env, SOCKGUARD_VERIFY_STATE_DIR: "" };
-      const result = runVerify(["--tag", "v2.0.0"], { ...rest, RUNNER_TEMP: "" });
+      const result = runVerify(["--tag", "v2.0.0"], {
+        ...env,
+        SOCKGUARD_VERIFY_STATE_DIR: "",
+        RUNNER_TEMP: "",
+      });
 
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual(sleeps().trim().split("\n"), ["5"]);
-      assert.equal(existsSync(join(env.SOCKGUARD_VERIFY_STATE_DIR, ".verify-started-at")), false);
     });
   });
 
