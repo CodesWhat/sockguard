@@ -28,7 +28,7 @@ func inspectBaseImageBuild(t *testing.T, opts BuildOptions, target, contentType 
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
-	req := httptest.NewRequest(http.MethodPost, target, reader)
+	req := boundedRequest(t, http.MethodPost, target, reader)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}

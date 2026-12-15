@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -146,9 +145,9 @@ func TestPolicyQueryReadsRefuseAmbiguousParameters(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(tt.method, tt.target, nil)
+			req := boundedRequest(t, tt.method, tt.target, nil)
 			if tt.body != nil {
-				req = httptest.NewRequest(tt.method, tt.target, bytes.NewReader(tt.body))
+				req = boundedRequest(t, tt.method, tt.target, bytes.NewReader(tt.body))
 			}
 			reason, err := tt.inspect(req)
 			if err != nil {

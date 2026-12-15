@@ -78,7 +78,7 @@ func TestRequireInternalNetworksBuildRefusesSyntaxFrontend(t *testing.T) {
 					w.WriteHeader(http.StatusOK)
 				}))
 				body, contentType := tt.body(t)
-				req := httptest.NewRequest(http.MethodPost, "/build?"+tt.query, bytes.NewReader(body))
+				req := boundedRequest(t, http.MethodPost, "/build?"+tt.query, bytes.NewReader(body))
 				req.Header.Set("Content-Type", contentType)
 				rec := httptest.NewRecorder()
 				handler.ServeHTTP(rec, req)
@@ -156,7 +156,7 @@ func TestRequireInternalNetworksBuildRefusesRemoteAdd(t *testing.T) {
 				forwarded++
 				w.WriteHeader(http.StatusOK)
 			}))
-			req := httptest.NewRequest(http.MethodPost, "/build?networkmode=none", bytes.NewReader(mustBuildContextTar(t, "Dockerfile", tt.dockerfile)))
+			req := boundedRequest(t, http.MethodPost, "/build?networkmode=none", bytes.NewReader(mustBuildContextTar(t, "Dockerfile", tt.dockerfile)))
 			req.Header.Set("Content-Type", "application/x-tar")
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)

@@ -90,7 +90,7 @@ func TestMiddlewareAllowsBuildWithHostNetworkWhenConfigured(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodPost, "/build?networkmode=host", bytes.NewReader(mustBuildContextTar(t, "Dockerfile", "FROM busybox\nCOPY . /app\n")))
+	req := boundedRequest(t, http.MethodPost, "/build?networkmode=host", bytes.NewReader(mustBuildContextTar(t, "Dockerfile", "FROM busybox\nCOPY . /app\n")))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
@@ -108,7 +108,7 @@ func TestMiddlewareDeniesBuildWithRunInstructionByDefault(t *testing.T) {
 		t.Fatal("expected build to be denied")
 	}))
 
-	req := httptest.NewRequest(http.MethodPost, "/build", bytes.NewReader(mustBuildContextTar(t, "Dockerfile", "FROM busybox\nRUN id\n")))
+	req := boundedRequest(t, http.MethodPost, "/build", bytes.NewReader(mustBuildContextTar(t, "Dockerfile", "FROM busybox\nRUN id\n")))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
@@ -176,7 +176,7 @@ func TestMiddlewareInspectsNativeLibpodBuildRequests(t *testing.T) {
 			if tt.dockerfile != "" {
 				body = bytes.NewReader(mustBuildContextTar(t, "Dockerfile", tt.dockerfile))
 			}
-			req := httptest.NewRequest(http.MethodPost, tt.path, body)
+			req := boundedRequest(t, http.MethodPost, tt.path, body)
 			for name, values := range tt.headers {
 				req.Header[name] = append([]string(nil), values...)
 			}
@@ -515,7 +515,7 @@ func TestMiddlewareAllowsPlainCompatBuild(t *testing.T) {
 	}
 
 	payload := mustBuildContextTar(t, "Dockerfile", "FROM busybox\nCOPY . /app\n")
-	req := httptest.NewRequest(http.MethodPost, "/v1.45/build?t=mine%2Fapp%3Av1&networkmode=bridge", bytes.NewReader(payload))
+	req := boundedRequest(t, http.MethodPost, "/v1.45/build?t=mine%2Fapp%3Av1&networkmode=bridge", bytes.NewReader(payload))
 	rec := httptest.NewRecorder()
 	upstreamCalls := 0
 	handler := verboseMiddleware([]*CompiledRule{allowed, denied}, testLogger())(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -597,7 +597,7 @@ func TestMiddlewareAppliesNativeLibpodBuildControlAcknowledgements(t *testing.T)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			payload := mustBuildContextTar(t, "Dockerfile", "FROM busybox\nCOPY . /app\n")
-			req := httptest.NewRequest(http.MethodPost, tt.target, bytes.NewReader(payload))
+			req := boundedRequest(t, http.MethodPost, tt.target, bytes.NewReader(payload))
 			for name, values := range tt.headers {
 				req.Header[name] = append([]string(nil), values...)
 			}
@@ -812,7 +812,7 @@ func TestMiddlewareAllowsBuildWithoutRunInstructionsAndPreservesBody(t *testing.
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodPost, "/build", bytes.NewReader(payload))
+	req := boundedRequest(t, http.MethodPost, "/build", bytes.NewReader(payload))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
@@ -837,7 +837,7 @@ func TestMiddlewareDeniesBuildWithDuplicateDockerfileTarEntry(t *testing.T) {
 	}))
 
 	payload := mustBuildContextTarDuplicateDockerfile(t, "FROM busybox\nCOPY . /app\n", "FROM busybox\nRUN id\n")
-	req := httptest.NewRequest(http.MethodPost, "/build", bytes.NewReader(payload))
+	req := boundedRequest(t, http.MethodPost, "/build", bytes.NewReader(payload))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
@@ -969,7 +969,7 @@ func TestMiddlewareAllowsRunInstructionsWhenConfigured(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodPost, "/build", bytes.NewReader(mustBuildContextTar(t, "Dockerfile", "FROM busybox\nRUN id\n")))
+	req := boundedRequest(t, http.MethodPost, "/build", bytes.NewReader(mustBuildContextTar(t, "Dockerfile", "FROM busybox\nRUN id\n")))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
@@ -990,7 +990,7 @@ func TestBuildGzipTruncationDenial(t *testing.T) {
 		t.Fatal("expected truncated gzip build context to be denied")
 	}))
 
-	req := httptest.NewRequest(http.MethodPost, "/build", bytes.NewReader(truncated))
+	req := boundedRequest(t, http.MethodPost, "/build", bytes.NewReader(truncated))
 	req.Header.Set("Content-Type", "application/gzip")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -1126,7 +1126,7 @@ func TestInspectBuildContextWrapsTooLargeError(t *testing.T) {
 				t.Fatalf("Write: %v", err)
 			}
 
-			_, err = defaultIODeps().inspectBuildContext(context.Background(), file, tt.contentType, []string{"Dockerfile"})
+			_, err = defaultIODeps().inspectBuildContext(boundedCtx(t), file, tt.contentType, []string{"Dockerfile"})
 			if err == nil {
 				t.Fatal("expected inspectBuildContext() to fail")
 			}
@@ -1166,7 +1166,7 @@ func TestInspectBuildContextAcceptsExactLimit(t *testing.T) {
 		t.Fatalf("Write: %v", err)
 	}
 
-	reason, err := defaultIODeps().inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
+	reason, err := defaultIODeps().inspectBuildContext(boundedCtx(t), file, "text/plain", []string{"Dockerfile"})
 	if err != nil {
 		t.Fatalf("inspectBuildContext at exact limit: err = %v, want nil — mutant `>=` would reject this size", err)
 	}
@@ -1193,7 +1193,7 @@ func TestBuildPolicyInspectReadsRawDockerfileShorterThanAGzipHeader(t *testing.T
 			if _, err := file.WriteString(tt.body); err != nil {
 				t.Fatalf("Write: %v", err)
 			}
-			reason, err := defaultIODeps().inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
+			reason, err := defaultIODeps().inspectBuildContext(boundedCtx(t), file, "text/plain", []string{"Dockerfile"})
 			if err != nil {
 				t.Fatalf("inspectBuildContext: %v", err)
 			}
@@ -1236,7 +1236,7 @@ func TestBuildPolicyInspectRefusesCompressedBodyThatIsNotAGzipTar(t *testing.T) 
 			if _, err := file.Write(tt.body); err != nil {
 				t.Fatalf("Write: %v", err)
 			}
-			reason, err := defaultIODeps().inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
+			reason, err := defaultIODeps().inspectBuildContext(boundedCtx(t), file, "text/plain", []string{"Dockerfile"})
 			if err != nil {
 				t.Fatalf("inspectBuildContext: %v", err)
 			}
@@ -1284,7 +1284,7 @@ func TestBuildContextUndecodableArchiveRefusedUnlessNothingToScan(t *testing.T) 
 				io_.runAllowed = tt.runAllowed
 				io_.requireInternalNetworks = tt.requireInter
 				io_.allowRemoteContext = tt.allowRemote
-				reason, err := io_.inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
+				reason, err := io_.inspectBuildContext(boundedCtx(t), file, "text/plain", []string{"Dockerfile"})
 				if err != nil {
 					t.Fatalf("inspectBuildContext: %v", err)
 				}
@@ -1732,7 +1732,7 @@ func TestInspectBuildContextReadsAShortRawDockerfile(t *testing.T) {
 		if _, err := file.WriteString(tt.body); err != nil {
 			t.Fatalf("Write: %v", err)
 		}
-		reason, err := defaultIODeps().inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
+		reason, err := defaultIODeps().inspectBuildContext(boundedCtx(t), file, "text/plain", []string{"Dockerfile"})
 		if err != nil {
 			t.Fatalf("inspectBuildContext(%q) error = %v", tt.body, err)
 		}
@@ -1757,7 +1757,7 @@ func TestInspectBuildContextFromGzipTar(t *testing.T) {
 		t.Fatalf("Write: %v", err)
 	}
 
-	reason, err := defaultIODeps().inspectBuildContext(context.Background(), file, "application/gzip", []string{"Dockerfile"})
+	reason, err := defaultIODeps().inspectBuildContext(boundedCtx(t), file, "application/gzip", []string{"Dockerfile"})
 	if err != nil {
 		t.Fatalf("inspectBuildContext() error = %v", err)
 	}
@@ -1782,7 +1782,7 @@ func TestInspectBuildContextFromTarWithoutTheDockerfile(t *testing.T) {
 		t.Fatalf("Write: %v", err)
 	}
 
-	reason, err := defaultIODeps().inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
+	reason, err := defaultIODeps().inspectBuildContext(boundedCtx(t), file, "text/plain", []string{"Dockerfile"})
 	if err != nil {
 		t.Fatalf("inspectBuildContext() error = %v, want nil", err)
 	}
@@ -1833,7 +1833,7 @@ func TestInspectBuildContextRewindAfterGzipProbeError(t *testing.T) {
 		return realSeekToStart(file)
 	}
 
-	_, err = iod.inspectBuildContext(context.Background(), file, "application/x-tar", []string{"Dockerfile"})
+	_, err = iod.inspectBuildContext(boundedCtx(t), file, "application/x-tar", []string{"Dockerfile"})
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("inspectBuildContext() error = %v, want %v", err, sentinel)
 	}
@@ -1864,7 +1864,7 @@ func TestInspectBuildContextRewindAfterTarProbeError(t *testing.T) {
 		return realSeekToStart(file)
 	}
 
-	_, err = iod.inspectBuildContext(context.Background(), file, "", []string{"Dockerfile"})
+	_, err = iod.inspectBuildContext(boundedCtx(t), file, "", []string{"Dockerfile"})
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("inspectBuildContext() error = %v, want %v", err, sentinel)
 	}
@@ -1887,7 +1887,7 @@ func TestInspectBuildContextRawReadError(t *testing.T) {
 	iod := defaultIODeps()
 	iod.ReadAllLimited = func(io.Reader, int64) ([]byte, error) { return nil, sentinel }
 
-	_, err = iod.inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
+	_, err = iod.inspectBuildContext(boundedCtx(t), file, "text/plain", []string{"Dockerfile"})
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("inspectBuildContext() error = %v, want %v", err, sentinel)
 	}
@@ -2136,7 +2136,7 @@ func TestBuildPolicyInspectNotADockerfileDenied(t *testing.T) {
 	// A plain tar without a Dockerfile and no text/plain content-type → not a Dockerfile.
 	p := buildPolicy{}
 	payload := mustBuildContextTar(t, "app.go", "package main")
-	req := httptest.NewRequest(http.MethodPost, "/build", bytes.NewReader(payload))
+	req := boundedRequest(t, http.MethodPost, "/build", bytes.NewReader(payload))
 	req.ContentLength = int64(len(payload))
 	reason, err := p.inspect(nil, req, "/build")
 	if err != nil {
@@ -2210,7 +2210,7 @@ func TestInspectBuildContextRawDockerfile(t *testing.T) {
 		t.Fatalf("Write: %v", err)
 	}
 
-	reason, err := defaultIODeps().inspectBuildContext(context.Background(), file, "text/plain", []string{"Dockerfile"})
+	reason, err := defaultIODeps().inspectBuildContext(boundedCtx(t), file, "text/plain", []string{"Dockerfile"})
 	if err != nil {
 		t.Fatalf("inspectBuildContext() error = %v", err)
 	}
@@ -2239,7 +2239,7 @@ func TestInspectGzipBuildContextCloseError(t *testing.T) {
 	iod := defaultIODeps()
 	iod.CloseReadCloser = func(io.Closer) error { return sentinel }
 
-	_, _, err = iod.inspectGzipBuildContext(context.Background(), file, []string{"Dockerfile"})
+	_, _, err = iod.inspectGzipBuildContext(boundedCtx(t), file, []string{"Dockerfile"})
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("inspectGzipBuildContext() error = %v, want %v", err, sentinel)
 	}
@@ -2293,7 +2293,7 @@ func TestMiddlewareDeniesBuildWithSyntaxFrontendByDefault(t *testing.T) {
 	// No literal RUN: the parser directive is the bypass vector, since BuildKit
 	// delegates parsing to the (attacker-named) frontend image.
 	dockerfile := "# syntax=evil/frontend:latest\nFROM busybox\nCOPY . /app\n"
-	req := httptest.NewRequest(http.MethodPost, "/build", bytes.NewReader(mustBuildContextTar(t, "Dockerfile", dockerfile)))
+	req := boundedRequest(t, http.MethodPost, "/build", bytes.NewReader(mustBuildContextTar(t, "Dockerfile", dockerfile)))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
@@ -2309,16 +2309,44 @@ func TestMiddlewareDeniesBuildWithSyntaxFrontendByDefault(t *testing.T) {
 	}
 }
 
+// readAllBounded is io.ReadAll that gives up after maxStalls consecutive reads
+// returning no bytes and no error. A reader that stops making progress without
+// signaling EOF or an error would otherwise spin io.ReadAll forever, so a
+// broken limitedReader fails the test instead of hanging the package.
+func readAllBounded(t *testing.T, r io.Reader) ([]byte, error) {
+	t.Helper()
+	const maxStalls = 1000
+	var out []byte
+	buf := make([]byte, 64)
+	for stalls := 0; stalls < maxStalls; {
+		n, err := r.Read(buf)
+		out = append(out, buf[:n]...)
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return out, err
+		}
+		if n == 0 {
+			stalls++
+		} else {
+			stalls = 0
+		}
+	}
+	t.Fatalf("reader made no progress for %d reads and never returned an error or EOF", maxStalls)
+	return nil, nil
+}
+
 func TestLimitedReaderFailsLoudPastCap(t *testing.T) {
 	// More bytes than the cap → loud sentinel error (gzip-bomb guard).
 	lr := &limitedReader{r: bytes.NewReader(bytes.Repeat([]byte("A"), 100)), remaining: 10}
-	if _, err := io.ReadAll(lr); !errors.Is(err, errBuildContextDecompressedTooLarge) {
+	if _, err := readAllBounded(t, lr); !errors.Is(err, errBuildContextDecompressedTooLarge) {
 		t.Fatalf("err = %v, want errBuildContextDecompressedTooLarge", err)
 	}
 
 	// Exactly the cap → read cleanly, no false positive.
 	lr = &limitedReader{r: bytes.NewReader(bytes.Repeat([]byte("B"), 10)), remaining: 10}
-	got, err := io.ReadAll(lr)
+	got, err := readAllBounded(t, lr)
 	if err != nil {
 		t.Fatalf("unexpected err = %v", err)
 	}
@@ -2332,13 +2360,13 @@ func TestLimitedReaderHonorsCustomSentinel(t *testing.T) {
 	// deny message (e.g. image-load vs build) instead of the build default.
 	sentinel := errors.New("image-load specific too large")
 	lr := &limitedReader{r: bytes.NewReader(bytes.Repeat([]byte("A"), 100)), remaining: 10, tooLarge: sentinel}
-	if _, err := io.ReadAll(lr); !errors.Is(err, sentinel) {
+	if _, err := readAllBounded(t, lr); !errors.Is(err, sentinel) {
 		t.Fatalf("err = %v, want custom sentinel %v", err, sentinel)
 	}
 
 	// A nil tooLarge still defaults to the build sentinel (back-compat).
 	lr = &limitedReader{r: bytes.NewReader(bytes.Repeat([]byte("A"), 100)), remaining: 10}
-	if _, err := io.ReadAll(lr); !errors.Is(err, errBuildContextDecompressedTooLarge) {
+	if _, err := readAllBounded(t, lr); !errors.Is(err, errBuildContextDecompressedTooLarge) {
 		t.Fatalf("err = %v, want default build sentinel", err)
 	}
 }
