@@ -61,7 +61,12 @@ test("the chart image pin lands on the development branch and never on main", ()
   );
   assert.match(pin, /^ {6}contents: write {2}# the pin commit/m);
   assert.match(pin, /bash scripts\/ci\/active-dev-branch\.sh renovate\.json/);
-  assert.match(pin, /git push origin "HEAD:refs\/heads\/\$\{TARGET_BRANCH\}"/);
+  // Neither branch kind takes a direct push: the dev/* and maintenance/*
+  // rulesets are meant to require status checks, which a bot push of an
+  // unchecked commit could never satisfy.
+  assert.match(pin, /git push origin "HEAD:refs\/heads\/\$\{pin_branch\}"/);
+  assert.doesNotMatch(pin, /git push origin "HEAD:refs\/heads\/\$\{TARGET_BRANCH\}"/);
+  assert.match(pin, /gh pr create --repo "\$\{GITHUB_REPOSITORY\}" --base "\$\{TARGET_BRANCH\}"/);
   assert.doesNotMatch(pin, /github\.event\.repository\.default_branch \}\}"/);
 
   // The digest it writes has to be the one the publish job pushed, not
