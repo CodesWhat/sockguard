@@ -199,6 +199,15 @@ jobs:
           - { name: FuzzNormalizeClients,                          pkg: ./internal/tlsbootstrap/ }
           - { name: FuzzReadFile,                                  pkg: ./internal/boundedio/ }
           - { name: FuzzServeWire,                                 pkg: ./internal/h2conn/ }
+          - { name: FuzzDecodeExactSecret,                         pkg: ./internal/ownership/ }
+          - { name: FuzzDecodeNetworkDeleteName,                   pkg: ./internal/ownership/ }
+          - { name: FuzzDecodeImageVolumeID,                       pkg: ./internal/ownership/ }
+          - { name: FuzzDecodeVolumeNamespaces,                    pkg: ./internal/ownership/ }
+          - { name: FuzzDecodeStreamEvent,                         pkg: ./internal/visibility/ }
+          - { name: FuzzParseSelector,                             pkg: ./internal/visibility/ }
+          - { name: FuzzParseLabelGrant,                           pkg: ./internal/clientacl/ }
+          - { name: FuzzRemoteIP,                                  pkg: ./internal/clientacl/ }
+          - { name: FuzzIPMatches,                                 pkg: ./internal/clientacl/ }
 
     steps:
       # Stays audit for stage 1: this job already has an open, in-repo

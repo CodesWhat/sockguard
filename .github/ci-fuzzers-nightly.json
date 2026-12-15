@@ -130,5 +130,14 @@
   { "name": "FuzzAddVisibilityLabelFilters", "pkg": "./internal/visibility/" },
   { "name": "FuzzReadTarget", "pkg": "./internal/visibility/" },
   { "name": "FuzzImageBatchReferences", "pkg": "./internal/ownership/" },
-  { "name": "FuzzNetworkMembershipReferences", "pkg": "./internal/ownership/" }
+  { "name": "FuzzNetworkMembershipReferences", "pkg": "./internal/ownership/" },
+  { "name": "FuzzDecodeExactSecret", "pkg": "./internal/ownership/" },
+  { "name": "FuzzDecodeNetworkDeleteName", "pkg": "./internal/ownership/" },
+  { "name": "FuzzDecodeImageVolumeID", "pkg": "./internal/ownership/" },
+  { "name": "FuzzDecodeVolumeNamespaces", "pkg": "./internal/ownership/" },
+  { "name": "FuzzDecodeStreamEvent", "pkg": "./internal/visibility/" },
+  { "name": "FuzzParseSelector", "pkg": "./internal/visibility/" },
+  { "name": "FuzzParseLabelGrant", "pkg": "./internal/clientacl/" },
+  { "name": "FuzzRemoteIP", "pkg": "./internal/clientacl/" },
+  { "name": "FuzzIPMatches", "pkg": "./internal/clientacl/" }
 ]
