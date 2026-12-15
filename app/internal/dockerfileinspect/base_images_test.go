@@ -290,6 +290,38 @@ func TestBaseImageRefsArgTotalsStayBounded(t *testing.T) {
 	}
 }
 
+func TestBaseImageRefsBuildArgsCountTowardTheBudget(t *testing.T) {
+	t.Parallel()
+	huge := map[string]string{"A": strings.Repeat("a", maxArgBytes+1)}
+	refs, refusal := BaseImageRefs([]byte("ARG A\nFROM alpine\n"), huge, false)
+	if refs != nil || refusal != argsTooLarge {
+		t.Fatalf("refs = %q, refusal = %q, want refusal %q", refs, refusal, argsTooLarge)
+	}
+	// Several arguments that fit alone but pass the total together.
+	many := map[string]string{}
+	var df strings.Builder
+	for i := 0; i < 70; i++ {
+		name := fmt.Sprintf("A%d", i)
+		many[name] = strings.Repeat("a", 4000)
+		fmt.Fprintf(&df, "ARG %s\n", name)
+	}
+	df.WriteString("FROM alpine\n")
+	refs, refusal = BaseImageRefs([]byte(df.String()), many, false)
+	if refs != nil || refusal != argsTooLarge {
+		t.Fatalf("refs = %q, refusal = %q, want refusal %q", refs, refusal, argsTooLarge)
+	}
+	// A build argument no ARG declares is ignored and costs nothing.
+	refs, refusal = BaseImageRefs([]byte("FROM alpine\n"), huge, false)
+	if refusal != "" || !slices.Equal(refs, []string{"alpine"}) {
+		t.Fatalf("refs = %q, refusal = %q, want an undeclared argument ignored", refs, refusal)
+	}
+	// A realistic set passes.
+	refs, refusal = BaseImageRefs([]byte("ARG TAG\nFROM alpine:$TAG\n"), map[string]string{"TAG": "3.20"}, false)
+	if refusal != "" || !slices.Equal(refs, []string{"alpine:3.20"}) {
+		t.Fatalf("refs = %q, refusal = %q, want a small build argument accepted", refs, refusal)
+	}
+}
+
 func manyArgWords(n int) string {
 	var b strings.Builder
 	for i := 0; i < n; i++ {
