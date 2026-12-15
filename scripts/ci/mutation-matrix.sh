@@ -82,7 +82,7 @@ done
 
 # Gremlins matches these exclusions against each source path. The basename
 # ranges cover the filter package exactly once, including future filenames.
-printf '%s' "${entries}" | jq -c -s '{
+matrix=$(printf '%s' "${entries}" | jq -c -s '{
   include: map(
     if .name == "filter" then
       . + {name: "filter-a-f", exclude_files: "(^|/)[^a-f][^/]*[.]go$"},
@@ -90,4 +90,28 @@ printf '%s' "${entries}" | jq -c -s '{
       . + {name: "filter-other", exclude_files: "(^|/)[a-l][^/]*[.]go$"}
     else . end
   )
-}'
+}')
+
+# MUTATION_ONLY is an optional comma-separated list of matrix leg names (for
+# example "route,metrics"). Empty or unset keeps every leg. A name that is not
+# a leg fails the run instead of silently shrinking it to nothing.
+only="${MUTATION_ONLY:-}"
+only="${only//[[:space:]]/}"
+if [ -n "${only}" ]; then
+  wanted=$(printf '%s' "${only}" | jq -R -c 'split(",") | map(select(length > 0))')
+  unknown=$(printf '%s' "${matrix}" | jq -r --argjson wanted "${wanted}" \
+    '[.include[].name] as $have | [$wanted[] | select(. as $n | $have | index($n) | not)] | join(", ")')
+  if [ -n "${unknown}" ]; then
+    available=$(printf '%s' "${matrix}" | jq -r '[.include[].name] | join(", ")')
+    echo "::error::unknown mutation leg(s): ${unknown}. Available legs: ${available}" >&2
+    exit 1
+  fi
+  if [ "$(printf '%s' "${wanted}" | jq 'length')" -eq 0 ]; then
+    echo "::error::MUTATION_ONLY named no legs" >&2
+    exit 1
+  fi
+  matrix=$(printf '%s' "${matrix}" | jq -c --argjson wanted "${wanted}" \
+    '.include |= map(select(.name as $n | $wanted | index($n)))')
+fi
+
+printf '%s\n' "${matrix}"
