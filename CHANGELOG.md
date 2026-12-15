@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.7-rc.1] - 2026-12-15
+
 ### Changed
 
 - Fuzz targets now cover the remaining decoders that read daemon, config or stream bytes: the secret, network, image and volume inspect decoders in `ownership`, the events stream record decoder and label selector parser in `visibility`, and the client ACL label grant, peer address and container address readers in `clientacl`. All nine are in the nightly and monthly fuzz lists. The upstream address parsers already had `FuzzParseEndpointAddress` and `FuzzParseDockerHost`, so none were added there.
