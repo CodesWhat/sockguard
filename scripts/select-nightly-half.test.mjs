@@ -11,10 +11,13 @@ const list = JSON.parse(readFileSync(listPath, "utf8"));
 
 const DAY = 86400;
 
-function select(half, now) {
+function select(half, now, only) {
   const args = [selector, listPath, half];
   if (now !== undefined) args.push(String(now));
-  const result = spawnSync("bash", args, { encoding: "utf8" });
+  const env = { ...process.env };
+  delete env.FUZZERS_ONLY;
+  if (only !== undefined) env.FUZZERS_ONLY = only;
+  const result = spawnSync("bash", args, { encoding: "utf8", env });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
@@ -82,5 +85,65 @@ describe("select-nightly-half.sh", () => {
   it("refuses an unknown half and a malformed clock", () => {
     assert.notEqual(select("c").status, 0);
     assert.notEqual(select("auto", "yesterday").status, 0);
+  });
+
+  describe("FUZZERS_ONLY", () => {
+    const [first, second, third] = list.map((entry) => entry.name);
+
+    function only(value, half = "all") {
+      return select(half, undefined, value);
+    }
+
+    it("selects the named fuzzers in list order, ignoring the half", () => {
+      for (const half of ["all", "a", "b"]) {
+        const result = only(`${third},${first}`, half);
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(JSON.parse(result.stdout), [list[0], list[2]]);
+      }
+    });
+
+    it("trims whitespace and de-duplicates", () => {
+      const result = only(`  ${second} , ${first},${second} ,, `);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(
+        JSON.parse(result.stdout).map((entry) => entry.name),
+        [first, second],
+      );
+    });
+
+    it("splits on newlines as well as commas", () => {
+      const result = only(`${first},${second}\n${third}\r\n`);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(
+        JSON.parse(result.stdout).map((entry) => entry.name),
+        [first, second, third],
+      );
+    });
+
+    it("fails on an unknown name and names it", () => {
+      const result = only(`${first},FuzzDoesNotExist`);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /::error::.*FuzzDoesNotExist/);
+      assert.equal(result.stdout, "");
+    });
+
+    it("fails on an invalid name and names it", () => {
+      for (const bad of ["Fuzz-Bad", "NotAFuzzer", "Fuzz", `${first};id`]) {
+        const result = only(bad);
+        assert.notEqual(result.status, 0, bad);
+        assert.match(result.stderr, /::error::.*invalid fuzzer name/);
+      }
+    });
+
+    it("leaves the selection unchanged when empty or blank", () => {
+      for (const blank of ["", "   ", " , "]) {
+        const result = only(blank, "a");
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(
+          JSON.parse(result.stdout).map((entry) => entry.name),
+          names("a"),
+        );
+      }
+    });
   });
 });
