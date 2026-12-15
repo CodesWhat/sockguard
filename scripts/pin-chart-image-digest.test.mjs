@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { after, describe, it } from "node:test";
 import {
+  compareSemver,
   normalizeDigest,
   pinChartImageTag,
   readChartAppVersion,
@@ -85,6 +86,43 @@ describe("chart image digest pin", () => {
         pinChartImageTag({ values: VALUES, appVersion: "2.2.0", version: "2.2", digest: DIGEST }),
       /Invalid release version/u,
     );
+  });
+
+  it("orders versions by semver precedence", () => {
+    const ascending = [
+      "1.0.0-alpha",
+      "1.0.0-alpha.1",
+      "1.0.0-alpha.beta",
+      "1.0.0-beta",
+      "1.0.0-beta.2",
+      "1.0.0-beta.11",
+      "1.0.0-rc.1",
+      "1.0.0",
+      "1.0.1",
+      "1.1.0",
+      "2.0.0",
+    ];
+    for (let i = 1; i < ascending.length; i += 1) {
+      assert.ok(
+        compareSemver(ascending[i - 1], ascending[i]) < 0,
+        `${ascending[i - 1]} < ${ascending[i]}`,
+      );
+      assert.ok(compareSemver(ascending[i], ascending[i - 1]) > 0);
+    }
+    assert.equal(compareSemver("1.2.3", "1.2.3+build.5"), 0);
+    assert.equal(compareSemver("3.5.10", "3.5.9") > 0, true);
+    assert.ok(Number.isNaN(compareSemver("main", "1.2.3")));
+  });
+
+  it("classifies a skip as older or newer", () => {
+    const skip = (appVersion, version) =>
+      pinChartImageTag({ values: VALUES, appVersion, version, digest: DIGEST });
+    assert.equal(skip("3.5.5", "3.5.6").ordering, "older");
+    assert.equal(skip("3.5.7-rc.1", "3.5.6").ordering, "newer");
+    assert.equal(skip("3.6.0", "3.5.6").ordering, "newer");
+    assert.match(skip("3.5.7-rc.1", "3.5.6").reason, /nothing to pin/u);
+    assert.match(skip("3.5.5", "3.5.6").reason, /sync main into the dev branch/u);
+    assert.equal(skip("not-semver", "3.5.6").ordering, "older");
   });
 
   it("rewrites only the image.tag line", () => {
@@ -187,9 +225,37 @@ describe("chart image digest pin", () => {
     const skew = runPin(dir, ["--version", "2.3.0", "--digest", DIGEST]);
     assert.equal(skew.status, 0, skew.stderr);
     assert.match(skew.stdout, /^::warning::release 2\.3\.0 but .*declares appVersion "2\.2\.0"/mu);
+    assert.match(skew.stdout, /sync main into the dev branch and rerun the pin job/u);
     assert.match(skew.stdout, /RELEASING\.md/u);
     assert.equal(skew.stderr, "");
 
     assert.equal(readFileSync(valuesPath, "utf8"), VALUES);
+  });
+
+  it("reports skipped=true to GITHUB_OUTPUT on version skew and skipped=false otherwise", () => {
+    const dir = chartFixture("cli-output");
+    const outputPath = resolve(dir, "github-output");
+    const env = { ...process.env, GITHUB_OUTPUT: outputPath };
+    const run = (version) =>
+      spawnSync("node", [pinScript, "--version", version, "--digest", DIGEST], {
+        cwd: dir,
+        encoding: "utf8",
+        env,
+      });
+
+    assert.equal(run("2.3.0").status, 0);
+    assert.equal(readFileSync(outputPath, "utf8"), "skipped=true\nreason=older\n");
+
+    rmSync(outputPath);
+    assert.equal(run("2.1.0").status, 0);
+    assert.equal(readFileSync(outputPath, "utf8"), "skipped=true\nreason=newer\n");
+
+    rmSync(outputPath);
+    assert.equal(run("2.2.0").status, 0);
+    assert.equal(readFileSync(outputPath, "utf8"), "skipped=false\n");
+
+    rmSync(outputPath);
+    assert.equal(run("2.2.0").status, 0);
+    assert.equal(readFileSync(outputPath, "utf8"), "skipped=false\n");
   });
 });
