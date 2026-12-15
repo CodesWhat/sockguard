@@ -42,7 +42,13 @@ func TestAppendSnippetWriteFailureHelper(t *testing.T) {
 // runs the same check in a child process whose file size limit is a few bytes,
 // which works on every unix.
 func TestAppendSnippetReportsAFailedWriteOnAnyUnix(t *testing.T) {
-	cmd := exec.Command(os.Args[0], "-test.run=^TestAppendSnippetWriteFailureHelper$")
+	// os.Executable, not os.Args[0]: the child runs in a different directory,
+	// so a relative test binary path would not resolve there.
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	cmd := exec.Command(self, "-test.run=^TestAppendSnippetWriteFailureHelper$")
 	cmd.Dir = t.TempDir()
 	cmd.Env = append(os.Environ(), appendWriteHelperEnv+"=1")
 	out, err := cmd.CombinedOutput()
