@@ -103,8 +103,14 @@ test("a skipped chart pin fails the pin job instead of reporting already pinned"
   );
   assert.match(
     pin,
-    /- name: Fail when the pin was skipped\n {8}if: steps\.pin\.outputs\.skipped == 'true'/,
+    /- name: Fail when the pin was skipped\n {8}if: steps\.pin\.outputs\.skipped == 'true' && steps\.pin\.outputs\.reason == 'older'/,
   );
+  // A dev branch already past the release has nothing to pin: notice only.
+  assert.match(
+    pin,
+    /- name: Note that the development branch is past this release\n {8}if: steps\.pin\.outputs\.skipped == 'true' && steps\.pin\.outputs\.reason == 'newer'/,
+  );
+  assert.match(pin, /::notice::\$\{TARGET_BRANCH\} has already moved past/);
   assert.match(pin, /::error::The chart image pin for \$\{RELEASE_VERSION\} was NOT written/);
   assert.match(pin, /Sync main into \$\{TARGET_BRANCH\}, then rerun this job/);
   assert.match(pin, /PIN NOT WRITTEN/);

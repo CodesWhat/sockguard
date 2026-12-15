@@ -2127,14 +2127,16 @@ jobs:
           echo "pull_request=${pin_pr_url}" >> "$GITHUB_OUTPUT"
           echo "Chart pin awaits review and protected merge: ${pin_pr_url}"
 
-      # A skipped pin means the dev branch's Chart.yaml appVersion is not this
-      # release (a stable GA's metadata only reaches the dev branch through the
-      # main-to-dev sync after the cut). Nothing was written, so a green job
-      # would hide that the pin never landed (v3.5.5 and v3.5.6). Nothing
-      # `needs` this job, so failing it reds only this job, and a rerun after
-      # the sync is the recovery.
+      # A skipped pin with reason=older means the dev branch's Chart.yaml
+      # appVersion is behind this release (a stable GA's metadata only reaches
+      # the dev branch through the main-to-dev sync after the cut). Nothing
+      # was written, so a green job would hide that the pin never landed
+      # (v3.5.5 and v3.5.6). Nothing `needs` this job, so failing it reds only
+      # this job, and a rerun after the sync is the recovery. reason=newer
+      # (dev already on a later version) has nothing to pin and a sync would
+      # not change that, so it only gets a notice.
       - name: Fail when the pin was skipped
-        if: steps.pin.outputs.skipped == 'true'
+        if: steps.pin.outputs.skipped == 'true' && steps.pin.outputs.reason == 'older'
         env:
           RELEASE_VERSION: ${{ steps.digest.outputs.version }}
           TARGET_BRANCH: ${{ steps.target.outputs.branch }}
@@ -2142,10 +2144,19 @@ jobs:
           echo "::error::The chart image pin for ${RELEASE_VERSION} was NOT written: chart/sockguard/Chart.yaml on ${TARGET_BRANCH} does not declare appVersion ${RELEASE_VERSION}. Sync main into ${TARGET_BRANCH}, then rerun this job (Re-run failed jobs)."
           exit 1
 
+      - name: Note that the development branch is past this release
+        if: steps.pin.outputs.skipped == 'true' && steps.pin.outputs.reason == 'newer'
+        env:
+          RELEASE_VERSION: ${{ steps.digest.outputs.version }}
+          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
+        run: |
+          echo "::notice::${TARGET_BRANCH} has already moved past ${RELEASE_VERSION} (chart/sockguard/Chart.yaml declares a newer appVersion), so there is nothing to pin."
+
       - name: Summarize
         if: always()
         env:
           PIN_SKIPPED: ${{ steps.pin.outputs.skipped }}
+          PIN_SKIP_REASON: ${{ steps.pin.outputs.reason }}
           PIN_REVIEW_URL: ${{ steps.pin_commit.outputs.pull_request }}
           RELEASE_VERSION: ${{ steps.digest.outputs.version }}
           IMAGE_DIGEST: ${{ steps.digest.outputs.value }}
@@ -2164,7 +2175,9 @@ jobs:
                 echo "- Review PR: ${PIN_REVIEW_URL} (pin awaits protected merge)."
               fi
               echo "- Target branch: \`${TARGET_BRANCH}\` (never \`main\` — it only advances through a promotion PR)"
-              if [ "${PIN_SKIPPED}" = "true" ]; then
+              if [ "${PIN_SKIPPED}" = "true" ] && [ "${PIN_SKIP_REASON}" = "newer" ]; then
+                echo "- No pin written: \`${TARGET_BRANCH}\` has already moved past \`${RELEASE_VERSION}\`, so there is nothing to pin."
+              elif [ "${PIN_SKIPPED}" = "true" ]; then
                 echo "- **PIN NOT WRITTEN.** \`chart/sockguard/Chart.yaml\` on \`${TARGET_BRANCH}\` does not declare appVersion \`${RELEASE_VERSION}\`. Sync main into \`${TARGET_BRANCH}\`, then rerun this job."
               fi
             fi
