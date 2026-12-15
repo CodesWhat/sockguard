@@ -236,3 +236,25 @@ func TestMutationSurvivors1211MarkdownEvidenceSections(t *testing.T) {
 		})
 	}
 }
+
+func TestTallyBoundaries(t *testing.T) {
+	tests := []struct {
+		name             string
+		satisfied, total int
+		want             Status
+	}{
+		{"no scopes is not configured", 0, 0, StatusNotConfigured},
+		{"none satisfied", 0, 2, StatusNotConfigured},
+		{"some satisfied", 1, 2, StatusPartial},
+		{"all but one satisfied", 2, 3, StatusPartial},
+		{"all satisfied", 2, 2, StatusConfigured},
+		{"single scope satisfied", 1, 1, StatusConfigured},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tally(tt.satisfied, tt.total); got != tt.want {
+				t.Fatalf("tally(%d, %d) = %q, want %q", tt.satisfied, tt.total, got, tt.want)
+			}
+		})
+	}
+}
