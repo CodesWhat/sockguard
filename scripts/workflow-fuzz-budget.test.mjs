@@ -67,10 +67,12 @@ describe("quality fuzz workflows", () => {
       `max-parallel must leave room for portwing's 7 jobs under the 20-job ceiling, got ${cap[1]}`,
     );
 
-    const targets = source.match(/^ {10}- \{ name: Fuzz/gm) ?? [];
+    const targets = JSON.parse(
+      readFileSync(resolve(repoRoot, ".github/ci-fuzzers-nightly.json"), "utf8"),
+    );
     assert.ok(
-      targets.length > Number(cap[1]),
-      "the cap only matters while the matrix is wider than it; drop this test if that stops being true",
+      targets.length / 2 > Number(cap[1]),
+      "the cap only matters while one nightly half is wider than it; drop this test if that stops being true",
     );
   });
 });
