@@ -17,11 +17,20 @@ run-name: >-
 # the startup validator's bounded route search rather than in a 60-second
 # regression smoke. This workflow is
 # where the deep coverage work
-# happens: 15 minutes per fuzzer by default (overridable via
-# `workflow_dispatch` input up to the job `timeout-minutes` cap), every
-# core fuzzer suite, matrix-parallelized across runners so the whole thing
-# finishes in ~15 minutes of wall time. Lower-risk targets run in the monthly
-# tier so daily runner cost stays bounded.
+# happens: 8 minutes per fuzzer by default (overridable via
+# `workflow_dispatch` input up to the job `timeout-minutes` cap), matrix-
+# parallelized across runners. The list lives in
+# `.github/ci-fuzzers-nightly.json`. A scheduled night runs half of it: the
+# even indexes on even UTC days (since the epoch) and the odd indexes on odd
+# ones (`scripts/ci/select-nightly-half.sh`), so every target runs at least
+# every other night. The full list used to run every night, about 121 legs at
+# ~16 minutes each, which is ~33 hours of runner time through a pool shared by
+# every CodesWhat repo; run 49189829081 (2026-12-14) was still queued behind it
+# after 6h20m and was cancelled by hand. A manual dispatch runs every fuzzer
+# unless `half` says otherwise. At 8 minutes a leg (about 9.2 with setup) a
+# night is about 64 legs, roughly 10 runner-hours, and about 75 minutes of wall
+# time on a free pool at `max-parallel: 8`. Long coverage-guided runs belong to
+# the monthly tier, so daily runner cost stays bounded.
 #
 # Crashes are uploaded as artifacts with 90-day retention so the failing
 # input is recoverable. The triage workflow is: download the artifact,
@@ -38,9 +47,18 @@ on:
   workflow_dispatch:
     inputs:
       fuzztime:
-        description: "Per-fuzzer coverage budget (Go duration, e.g. 15m, 1h). Max ≈55m before the job timeout trims it."
+        description: "Per-fuzzer coverage budget (Go duration, e.g. 8m, 1h). Max ≈55m before the job timeout trims it."
         required: false
-        default: "15m"
+        default: "8m"
+      half:
+        description: "Which half of the fuzzer list to run: all, a (even indexes) or b (odd indexes). Scheduled runs alternate a and b by UTC day."
+        required: false
+        type: choice
+        options:
+          - all
+          - a
+          - b
+        default: all
   schedule:
     - cron: '30 9 * * *'  # Daily at 09:30 UTC (quiet window before US/EU start-of-day)
 
@@ -54,18 +72,56 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  plan:
+    name: "Plan nightly half"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      fuzzers: ${{ steps.half.outputs.fuzzers }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select fuzzers
+        id: half
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_HALF: ${{ github.event.inputs.half }}
+        run: |
+          # A schedule has no inputs and takes the half for today's UTC day.
+          # A manual dispatch defaults to every fuzzer.
+          if [ "${EVENT_NAME}" = "schedule" ]; then
+            HALF=auto
+          else
+            HALF="${INPUT_HALF:-all}"
+          fi
+          FUZZERS="$(bash scripts/ci/select-nightly-half.sh .github/ci-fuzzers-nightly.json "${HALF}")" || exit 1
+          echo "fuzzers=${FUZZERS}" >> "$GITHUB_OUTPUT"
+          echo "Half ${HALF}: $(jq 'length' <<<"${FUZZERS}") of $(jq 'length' .github/ci-fuzzers-nightly.json) fuzzers" | tee -a "$GITHUB_STEP_SUMMARY"
+
   deep-fuzz:
     name: "Fuzz ${{ matrix.fuzzer.name }}"
+    needs: plan
     runs-on: ubuntu-24.04
     # Job-level cap is the hard ceiling regardless of what -fuzztime asks
     # for. Keep it comfortably above the default budget run twice (the Fuzz
-    # step retries the known boundary flake once → ~2×15m + setup) and above
+    # step retries the known boundary flake once → ~2×8m + setup) and above
     # the longest documented manual budget plus the fuzz watchdog cushion.
     timeout-minutes: 75
 
     strategy:
       fail-fast: false
-      # Keep this shared-org matrix at 12 concurrent legs. The fuzzer
+      # Keep this shared-org matrix at 8 concurrent legs, so the nightly never
+      # holds more than 8 of the 20 pool slots and leaves the rest for release
+      # PRs and peer repos. The fuzzer
       # inventory grows independently of peer workflows, so static totals
       # become stale. Recheck the current organization runner limit and
       # peer schedules before raising this cap; leave capacity for them.
@@ -77,136 +133,9 @@ jobs:
       # before/after. Contention delays a leg's start; it does not kill one
       # that is already running, and the killed legs are at full exec rate
       # in their last tick. The cap stays for the reason above.
-      max-parallel: 12
+      max-parallel: 8
       matrix:
-        fuzzer:
-          - { name: FuzzPathMatch,                 pkg: ./internal/filter/ }
-          - { name: FuzzGlobToRegex,               pkg: ./internal/filter/ }
-          - { name: FuzzGlobToRegexString,         pkg: ./internal/filter/ }
-          - { name: FuzzNormalizePath,             pkg: ./internal/filter/ }
-          - { name: FuzzCompileRule,               pkg: ./internal/filter/ }
-          - { name: FuzzBuild,                     pkg: ./internal/filter/ }
-          - { name: FuzzContainerCreate,           pkg: ./internal/filter/ }
-          - { name: FuzzExec,                      pkg: ./internal/filter/ }
-          - { name: FuzzImagePull,                 pkg: ./internal/filter/ }
-          - { name: FuzzImagePush,                 pkg: ./internal/filter/ }
-          - { name: FuzzVolume,                    pkg: ./internal/filter/ }
-          - { name: FuzzSecret,                    pkg: ./internal/filter/ }
-          - { name: FuzzConfigWrite,               pkg: ./internal/filter/ }
-          - { name: FuzzService,                   pkg: ./internal/filter/ }
-          - { name: FuzzLogDriverPolicy,           pkg: ./internal/filter/ }
-          - { name: FuzzNetworkExposure,           pkg: ./internal/filter/ }
-          - { name: FuzzSwarm,                     pkg: ./internal/filter/ }
-          - { name: FuzzPlugin,                    pkg: ./internal/filter/ }
-          - { name: FuzzNetwork,                   pkg: ./internal/filter/ }
-          - { name: FuzzDuplicateCaseVariantKeyScan, pkg: ./internal/filter/ }
-          - { name: FuzzRuleBodyMatch,             pkg: ./internal/filter/ }
-          - { name: FuzzLoadYAML,                  pkg: ./internal/config/ }
-          - { name: FuzzValidateUpstreamHijackInactivityTimeout, pkg: ./internal/config/ }
-          - { name: FuzzProxyHeadersAndBody,       pkg: ./internal/proxy/ }
-          - { name: FuzzHijackHeadersAndBody,      pkg: ./internal/proxy/ }
-          - { name: FuzzHijackBidirectionalStream, pkg: ./internal/proxy/ }
-          - { name: FuzzPathRoutingDifferential,   pkg: ./internal/differential/ }
-          - { name: FuzzVisibilityFilter,          pkg: ./internal/visibility/ }
-          - { name: FuzzClassify,                  pkg: ./internal/upstreamflavor/ }
-          - { name: FuzzConfigured,                pkg: ./internal/upstreamflavor/ }
-          - { name: FuzzPodmanEventLabelFilter,    pkg: ./internal/visibility/ }
-          - { name: FuzzCatalogReachability,       pkg: ./internal/cmd/ }
-          - { name: FuzzFormBodyGuardCoversNetHTTP, pkg: ./internal/cmd/ }
-          - { name: FuzzValidateServerShutdownGrace, pkg: ./internal/config/ }
-          - { name: FuzzReadUnaryGRPCMessage,         pkg: ./internal/buildkitproxy/ }
-          - { name: FuzzControlRefFrame,              pkg: ./internal/buildkitproxy/ }
-          - { name: FuzzEvaluateGatewayRequest,       pkg: ./internal/buildkitproxy/ }
-          - { name: FuzzFilterGatewayPong,            pkg: ./internal/buildkitproxy/ }
-          - { name: FuzzEvaluateGetSecretRequest,     pkg: ./internal/buildkitproxy/ }
-          - { name: FuzzEvaluateSolveRequest,         pkg: ./internal/buildkitproxy/ }
-          - { name: FuzzEvaluateStatusRequest,        pkg: ./internal/buildkitproxy/ }
-          - { name: FuzzRewriteSessionAdvertisement,  pkg: ./internal/buildkitproxy/ }
-          - { name: FuzzValidateUpgradeRequest,       pkg: ./internal/buildkitproxy/ }
-          - { name: FuzzFilterControlResponseMessage, pkg: ./internal/buildkitproxy/ }
-          - { name: FuzzLibpodPathIdentifiers,        pkg: ./internal/visibility/ }
-          - { name: FuzzDecodeLabels,                 pkg: ./internal/dockerresource/ }
-          - { name: FuzzCompileContainerLabelRules,   pkg: ./internal/clientacl/ }
-          - { name: FuzzTlogEntryFromAnnotation,      pkg: ./internal/imagefetch/ }
-          - { name: FuzzPemCertToDER,                 pkg: ./internal/imagefetch/ }
-          - { name: FuzzBuildBundle,                  pkg: ./internal/imagefetch/ }
-          - { name: FuzzDockerfileInspect,            pkg: ./internal/dockerfileinspect/ }
-          - { name: FuzzSyntaxFrontendMatchesBuildkit, pkg: ./internal/dockerfileinspect/ }
-          - { name: FuzzAddSourceRefusal,             pkg: ./internal/dockerfileinspect/ }
-          - { name: FuzzBaseImageRefs,                pkg: ./internal/dockerfileinspect/ }
-          - { name: FuzzVersionPrefixMajorMinor,      pkg: ./internal/apipath/ }
-          - { name: FuzzIsRemoteContextRef,           pkg: ./internal/buildkitproxy/ }
-          - { name: FuzzWorkloadJoinsNetNS,           pkg: ./internal/filter/ }
-          - { name: FuzzIsNonCanonicalMethodSpelling, pkg: ./internal/filter/ }
-          - { name: FuzzIsLongLivedUpstreamRequest,   pkg: ./internal/proxy/ }
-          - { name: FuzzLookup,                         pkg: ./internal/route/ }
-          - { name: FuzzIsLibpodPath,                   pkg: ./internal/route/ }
-          - { name: FuzzPodmanNativeDecoder,            pkg: ./internal/route/ }
-          - { name: FuzzRouteLabel,                     pkg: ./internal/metrics/ }
-          - { name: FuzzParseTraceparent,             pkg: ./internal/logging/ }
-          - { name: FuzzParseRequestQuery,            pkg: ./internal/logging/ }
-          - { name: FuzzImageselectorParse,           pkg: ./internal/imageselector/ }
-          - { name: FuzzBytesizeParse,                pkg: ./internal/bytesize/ }
-          - { name: FuzzParseEndpointAddress,         pkg: ./internal/upstream/ }
-          - { name: FuzzParseDockerHost,              pkg: ./internal/upstream/ }
-          - { name: FuzzParseRejectedSpans,           pkg: ./internal/otlp/ }
-          - { name: FuzzParseRetryAfter,              pkg: ./internal/otlp/ }
-          - { name: FuzzReadMessage,                  pkg: ./internal/buildkitrunner/ }
-          - { name: FuzzCertificateURIStrings,        pkg: ./internal/certmatch/ }
-          - { name: FuzzNormalizeSubjectPublicKeySHA256Pin, pkg: ./internal/pkipin/ }
-          - { name: FuzzCompileKeyless,            pkg: ./internal/sigverify/ }
-          - { name: FuzzRegistryAuthHeader,                  pkg: ./internal/filter/ }
-          - { name: FuzzRegistryConfigHeader,                pkg: ./internal/filter/ }
-          - { name: FuzzLibpodPodCreate,                     pkg: ./internal/filter/ }
-          - { name: FuzzLibpodVolumeCreate,                  pkg: ./internal/filter/ }
-          - { name: FuzzLibpodNetworkCreate,                 pkg: ./internal/filter/ }
-          - { name: FuzzRemapBindSourcePath,                 pkg: ./internal/filter/ }
-          - { name: FuzzDeviceRequestGrant,                  pkg: ./internal/filter/ }
-          - { name: FuzzExecAllowedUsers,                    pkg: ./internal/filter/ }
-          - { name: FuzzParseCgroupSwapMax,                  pkg: ./internal/filter/ }
-          - { name: FuzzRequireMemorySwapLimit,              pkg: ./internal/filter/ }
-          - { name: FuzzContainerCreateFieldGates,           pkg: ./internal/filter/ }
-          - { name: FuzzLibpodCreateOomScoreAdj,             pkg: ./internal/filter/ }
-          - { name: FuzzPolicySuggest,                       pkg: ./internal/cmd/ }
-          - { name: FuzzValidateFsutilPath,                  pkg: ./internal/buildkitproxy/ }
-          - { name: FuzzParseGRPCPath,                       pkg: ./internal/buildkitproxy/ }
-          - { name: FuzzReadGRPCFrame,                       pkg: ./internal/buildkitproxy/ }
-          - { name: FuzzValidateFileSyncRequestPacket,       pkg: ./internal/buildkitproxy/ }
-          - { name: FuzzDecode,                              pkg: ./internal/dockerfilters/ }
-          - { name: FuzzPullStreamScan,                     pkg: ./internal/ownership/ }
-          - { name: FuzzOwnershipMutateBody,                pkg: ./internal/ownership/ }
-          - { name: FuzzOwnershipMutateServiceBody,         pkg: ./internal/ownership/ }
-          - { name: FuzzImagePushTag,                       pkg: ./internal/ownership/ }
-          - { name: FuzzQuotesBalanced,                     pkg: ./internal/ownership/ }
-          - { name: FuzzImageImportChangeRefusal,           pkg: ./internal/ownership/ }
-          - { name: FuzzImageDestination,                   pkg: ./internal/ownership/ }
-          - { name: FuzzImageDigestedDestination,           pkg: ./internal/ownership/ }
-          - { name: FuzzImageTagRequest,                    pkg: ./internal/ownership/ }
-          - { name: FuzzReadResponseBody,                   pkg: ./internal/httpjson/ }
-          - { name: FuzzQueryParam,                         pkg: ./internal/queryparam/ }
-          - { name: FuzzSplitOverlayDirList,                pkg: ./internal/filter/ }
-          - { name: FuzzOverlayDirOptions,                  pkg: ./internal/filter/ }
-          - { name: FuzzTmpfsPosture,                       pkg: ./internal/filter/ }
-          - { name: FuzzTmpfsStructuredOptions,             pkg: ./internal/filter/ }
-          - { name: FuzzLibpodPlayKubeQuery,                pkg: ./internal/filter/ }
-          - { name: FuzzStopGraceFromQuery,                 pkg: ./internal/proxy/ }
-          - { name: FuzzHasUnknownFields,                   pkg: ./internal/buildkitproxy/ }
-          - { name: FuzzApprovalFingerprint,                pkg: ./internal/approvals/ }
-          - { name: FuzzConnectionHoldable,                 pkg: ./internal/approvals/ }
-          - { name: FuzzRenderEnvelope,                     pkg: ./internal/approvals/ }
-          - { name: FuzzWebhookSignature,                   pkg: ./internal/approvals/ }
-          - { name: FuzzWebhookPayload,                     pkg: ./internal/approvals/ }
-          - { name: FuzzReadWebhookSecret,                  pkg: ./internal/approvals/ }
-          - { name: FuzzAdminApprovalsRequest,              pkg: ./internal/admin/ }
-          - { name: FuzzRouteCategory,                             pkg: ./internal/metrics/ }
-          - { name: FuzzLabelValueRoundTrip,                       pkg: ./internal/metrics/ }
-          - { name: FuzzCompileEndpointCosts,                      pkg: ./internal/ratelimit/ }
-          - { name: FuzzParsePriority,                             pkg: ./internal/ratelimit/ }
-          - { name: FuzzWatchdogInterval,                          pkg: ./internal/sdnotify/ }
-          - { name: FuzzNormalizeServerNames,                      pkg: ./internal/tlsbootstrap/ }
-          - { name: FuzzNormalizeClients,                          pkg: ./internal/tlsbootstrap/ }
-          - { name: FuzzReadFile,                                  pkg: ./internal/boundedio/ }
-          - { name: FuzzServeWire,                                 pkg: ./internal/h2conn/ }
+        fuzzer: ${{ fromJSON(needs.plan.outputs.fuzzers) }}
 
     steps:
       # audit, not block. `block` on this job is what kills 3 to 5 legs a
@@ -279,7 +208,7 @@ jobs:
         env:
           INPUT_FUZZTIME: ${{ github.event.inputs.fuzztime }}
         run: |
-          FUZZTIME="${INPUT_FUZZTIME:-15m}"
+          FUZZTIME="${INPUT_FUZZTIME:-8m}"
           source scripts/fuzz-duration.sh
           TEST_TIMEOUT="$(fuzz_timeout_for_budget "${FUZZTIME}" 600)" || exit 1
           echo "fuzztime=${FUZZTIME}" >> "$GITHUB_OUTPUT"
