@@ -35,6 +35,27 @@ func TestLibpodKnownRootFieldsAreExactlyTheStructJSONNames(t *testing.T) {
 	}
 }
 
+// The known-field list is built once at init with a capacity that is the sum of
+// its five source lists, so no append regrows it. Any sign flip in that sum
+// leaves the capacity off from the final length.
+// libpod_container_update.go:300-303 ARITHMETIC_BASE (make capacity sum).
+func TestBuildLibpodContainerUpdateKnownFieldsIsSizedExactly(t *testing.T) {
+	fields := buildLibpodContainerUpdateKnownFields()
+	want := len(libpodContainerUpdateUngoverned) +
+		len(libpodContainerUpdateBlindWriteFields) +
+		len(libpodContainerUpdateDeviceFields) +
+		len(libpodContainerUpdateLifecycleFields) +
+		len(libpodContainerUpdateResourceControlFields)
+	if len(fields) != want || cap(fields) != want {
+		t.Fatalf("len=%d cap=%d, want both %d", len(fields), cap(fields), want)
+	}
+	// A short capacity can still land on the right size once append rounds
+	// its growth up, but it cannot do that without a second allocation.
+	if allocs := testing.AllocsPerRun(10, func() { _ = buildLibpodContainerUpdateKnownFields() }); allocs != 1 {
+		t.Fatalf("allocs per build = %v, want 1", allocs)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Equivalent mutants (unkillable) from the 2026-12-10 g-l pass, each checked
 // by hand-applying it to dev/v3.5 and running ./internal/filter. The rest of
