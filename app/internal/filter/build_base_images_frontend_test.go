@@ -52,6 +52,13 @@ func TestBuildRestrictBaseImagesOfficialFrontend(t *testing.T) {
 		{name: "frontend with extra arguments", dockerfile: "# syntax=docker/dockerfile:1 --x\n" + base, opts: hubAllowed, wantReason: "more than a bare image reference"},
 		{name: "JSON form", dockerfile: `{"syntax":"docker/dockerfile:1"}`, opts: hubAllowed, wantReason: "JSON form"},
 
+		// More than one syntax line in the leading comments.
+		{name: "two syntax lines, same value", dockerfile: "# syntax=docker/dockerfile:1\n# syntax=docker/dockerfile:1\n" + base, opts: hubAllowed, wantReason: "more than one syntax directive"},
+		{name: "two syntax lines, different values", dockerfile: "# syntax=docker/dockerfile:1\n# syntax=evil.io/f\n" + base, opts: hubAllowed, wantReason: "more than one syntax directive"},
+		{name: "second syntax line after an unknown directive", dockerfile: "# syntax=docker/dockerfile:1\n# foo=bar\n// syntax=evil.io/f\n" + base, opts: hubAllowed, wantReason: "more than one syntax directive"},
+		{name: "second syntax line after a blank line", dockerfile: "# syntax=docker/dockerfile:1\n\n# SYNTAX = evil.io/f\n" + base, opts: hubAllowed, wantReason: "more than one syntax directive"},
+		{name: "two syntax lines beside an official build arg", dockerfile: "# syntax=evil.io/f\n# syntax=evil.io/g\n" + base, query: syntaxArgQuery("docker/dockerfile:1"), opts: hubAllowed, wantReason: "more than one syntax directive"},
+
 		// Case and whitespace in the directive.
 		{name: "directive key in upper case", dockerfile: "# SYNTAX=docker/dockerfile:1\n" + base, opts: hubAllowed},
 		{name: "whitespace around the equals sign", dockerfile: "#  syntax  =  docker/dockerfile:1  \n" + base, opts: hubAllowed},

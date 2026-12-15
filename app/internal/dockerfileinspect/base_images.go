@@ -163,6 +163,9 @@ func ScanBaseImages(raw []byte, buildArgs map[string]string, podman bool) (resul
 // BUILDKIT_SYNTAX build argument first and reads the Dockerfile's directive
 // only when there is none (frontend/dockerfile/builder/build.go).
 func syntaxFrontendRef(raw []byte, buildArgs map[string]string) (string, string) {
+	if syntaxLineCount(raw) > 1 {
+		return "", multipleSyntaxReason
+	}
 	if value, ok := buildArgs[syntaxBuildArg]; ok {
 		value = strings.TrimSpace(value)
 		if reason := officialFrontendReason(value, "the BUILDKIT_SYNTAX build argument"); reason != "" {
@@ -172,6 +175,7 @@ func syntaxFrontendRef(raw []byte, buildArgs map[string]string) (string, string)
 	}
 	_, value, viaJSON := SyntaxValue(raw)
 	if value == "" {
+
 		return "", ""
 	}
 	if viaJSON {
@@ -182,6 +186,8 @@ func syntaxFrontendRef(raw []byte, buildArgs map[string]string) (string, string)
 	}
 	return value, ""
 }
+
+const multipleSyntaxReason = "the Dockerfile has more than one syntax directive, and older BuildKit may load a different one from the one this check read"
 
 // syntaxBuildArg is the build argument BuildKit reads a frontend from.
 const syntaxBuildArg = "BUILDKIT_SYNTAX"

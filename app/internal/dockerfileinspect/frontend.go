@@ -1,6 +1,8 @@
 package dockerfileinspect
 
 import (
+	"bufio"
+	"bytes"
 	"fmt"
 	"regexp"
 	"strings"
@@ -35,4 +37,36 @@ func officialFrontendReason(value, source string) string {
 		return fmt.Sprintf("the BuildKit syntax frontend %q from %s names no stable tag or digest", echoAddSource(value), source)
 	}
 	return ""
+}
+
+// syntaxLikePattern matches a comment line that reads as a syntax directive in
+// any letter case and with any whitespace, once its comment prefix is gone.
+var syntaxLikePattern = regexp.MustCompile(`(?i)^syntax\s*=`)
+
+// syntaxLineCount counts the lines that look like a syntax directive in the
+// leading run of blank and comment lines (`#` or `//`), past where BuildKit
+// v0.32 stops reading directives at an unknown or duplicate key. Older daemon
+// BuildKit may not stop there, so a second such line could select a frontend
+// other than the one the first names.
+func syntaxLineCount(raw []byte) int {
+	raw = bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	count := 0
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		body, ok := bytes.CutPrefix(line, []byte("#"))
+		if !ok {
+			body, ok = bytes.CutPrefix(line, []byte("//"))
+		}
+		if !ok {
+			break
+		}
+		if syntaxLikePattern.Match(bytes.TrimSpace(body)) {
+			count++
+		}
+	}
+	return count
 }
