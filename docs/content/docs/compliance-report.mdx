@@ -109,8 +109,9 @@ index, for example `clients.profiles[1].request_body.container_create.allow_priv
 
 Each evidence line also carries a verdict. In JSON it is `met` (`true` or
 `false`), and the text and markdown reports print `met` or `not met` after the
-observed value. A line has no `met` when it has no verdict, such as a rollout
-mode line or a rule set that failed to compile.
+observed value. A rollout mode line, which only appears when a client profile
+isn't enforcing, always reads `not met`. A line has no `met` when it has no
+verdict, such as a rule set that failed to compile.
 
 Some lines are informational: JSON sets `informational: true` and the text and
 markdown reports append `(informational)`. They show whether an extra scope is

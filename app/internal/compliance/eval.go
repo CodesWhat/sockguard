@@ -143,7 +143,7 @@ func bodyControl(extraNotes []string, checks ...check) func(*config.Config) Cont
 			if !s.enforced {
 				ok = false
 				relaxedMode = true
-				res.Evidence = append(res.Evidence, Evidence{Path: s.modePath, Expected: "enforce", Observed: s.modeEnum})
+				res.Evidence = append(res.Evidence, Evidence{Path: s.modePath, Expected: "enforce", Observed: s.modeEnum, Met: verdict(false)})
 			}
 			body := s.body
 			for _, c := range checks {
@@ -194,7 +194,7 @@ func structuralControl(note string) func(*config.Config) ControlResult {
 				enforcing++
 				continue
 			}
-			res.Evidence = append(res.Evidence, Evidence{Path: s.modePath, Expected: "enforce", Observed: s.modeEnum})
+			res.Evidence = append(res.Evidence, Evidence{Path: s.modePath, Expected: "enforce", Observed: s.modeEnum, Met: verdict(false)})
 		}
 		switch tally(enforcing, len(scopes)) {
 		case StatusConfigured:
@@ -347,7 +347,7 @@ func swarmControl(cfg *config.Config) ControlResult {
 		if !s.enforced {
 			ok = false
 			relaxedMode = true
-			res.Evidence = append(res.Evidence, Evidence{Path: s.modePath, Expected: "enforce", Observed: s.modeEnum})
+			res.Evidence = append(res.Evidence, Evidence{Path: s.modePath, Expected: "enforce", Observed: s.modeEnum, Met: verdict(false)})
 		}
 		for _, p := range swarmProbes {
 			total, allowed := 0, 0

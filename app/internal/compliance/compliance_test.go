@@ -800,7 +800,7 @@ func TestEvidenceMetAndInformational(t *testing.T) {
 	}
 }
 
-func TestModeEvidenceHasNoVerdict(t *testing.T) {
+func TestRelaxedModeEvidenceIsNotMet(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.Clients.Profiles = []config.ClientProfileConfig{{Name: "p", Mode: "warn", RequestBody: cfg.RequestBody}}
 	c := control(t, Generate(&cfg, nil), "5.12")
@@ -808,8 +808,8 @@ func TestModeEvidenceHasNoVerdict(t *testing.T) {
 	for _, e := range c.Evidence {
 		if e.Expected == "enforce" {
 			sawMode = true
-			if e.Met != nil {
-				t.Errorf("mode line %s has Met = %v, want nil", e.Path, *e.Met)
+			if e.Met == nil || *e.Met {
+				t.Errorf("mode line %s has Met = %v, want false", e.Path, e.Met)
 			}
 		}
 	}
