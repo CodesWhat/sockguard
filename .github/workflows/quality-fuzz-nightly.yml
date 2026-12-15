@@ -27,7 +27,9 @@ run-name: >-
 # ~16 minutes each, which is ~33 hours of runner time through a pool shared by
 # every CodesWhat repo; run 49189829081 (2026-12-14) was still queued behind it
 # after 6h20m and was cancelled by hand. A manual dispatch runs every fuzzer
-# unless `half` says otherwise. At 8 minutes a leg (about 9.2 with setup) a
+# unless `half` says otherwise, or its `fuzzers` input names the targets to run
+# (comma-separated, such as `FuzzReadTarget,FuzzReadCreateNames`), which picks
+# from the full list, ignores `half`, and fails on an unknown name. At 8 minutes a leg (about 9.2 with setup) a
 # night is about 64 legs, roughly 10 runner-hours, and about 75 minutes of wall
 # time on a free pool at `max-parallel: 8`. Long coverage-guided runs belong to
 # the monthly tier, so daily runner cost stays bounded.
@@ -59,6 +61,11 @@ on:
           - a
           - b
         default: all
+      fuzzers:
+        description: "Run only these fuzzers: comma-separated Go fuzz function names, e.g. FuzzReadTarget,FuzzReadCreateNames. Empty runs the list picked by half. When set it selects from the full list and half is ignored. An unknown name fails the plan job."
+        required: false
+        type: string
+        default: ""
   schedule:
     - cron: '30 9 * * *'  # Daily at 09:30 UTC (quiet window before US/EU start-of-day)
 
@@ -95,16 +102,26 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_HALF: ${{ github.event.inputs.half }}
+          INPUT_FUZZERS: ${{ github.event.inputs.fuzzers }}
         run: |
           # A schedule has no inputs and takes the half for today's UTC day.
-          # A manual dispatch defaults to every fuzzer.
+          # A manual dispatch defaults to every fuzzer, or only the names in
+          # the fuzzers input (which ignores the half). The input reaches the
+          # script through the environment, never the shell text.
           if [ "${EVENT_NAME}" = "schedule" ]; then
             HALF=auto
+            FUZZERS_ONLY=
           else
             HALF="${INPUT_HALF:-all}"
+            FUZZERS_ONLY="${INPUT_FUZZERS:-}"
           fi
+          export FUZZERS_ONLY
           FUZZERS="$(bash scripts/ci/select-nightly-half.sh .github/ci-fuzzers-nightly.json "${HALF}")" || exit 1
           echo "fuzzers=${FUZZERS}" >> "$GITHUB_OUTPUT"
+          if [ -n "${FUZZERS_ONLY}" ]; then
+            echo "Named fuzzers: $(jq 'length' <<<"${FUZZERS}") of $(jq 'length' .github/ci-fuzzers-nightly.json) fuzzers" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           echo "Half ${HALF}: $(jq 'length' <<<"${FUZZERS}") of $(jq 'length' .github/ci-fuzzers-nightly.json) fuzzers" | tee -a "$GITHUB_STEP_SUMMARY"
 
   deep-fuzz:

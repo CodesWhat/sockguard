@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The nightly deep fuzz workflow takes an optional `fuzzers` input on manual dispatch, a comma-separated list of fuzz function names such as `FuzzReadTarget,FuzzReadCreateNames`. Empty runs the list `half` picks as before. When set it selects from the full list and `half` is ignored, whitespace and duplicate names are dropped, and an unknown or malformed name fails the plan job with an error naming it, so a typo never runs nothing. Scheduled runs never set it.
+
 ## [3.5.7-rc.1] - 2026-12-15
 
 ### Changed
