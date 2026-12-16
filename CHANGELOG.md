@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Added eight fuzz targets for parsers that read daemon, frontend or client bytes and had none: `FuzzDecodeContainerInspect` and `FuzzDecodeID` in `internal/dockerresource`, `FuzzProbe` and `FuzzProbeInfo` in `internal/upstreamflavor`, `FuzzGatewayRelay` and `FuzzOperationReporter` in `internal/buildkitrunner`, `FuzzRequestMiddlewareChain` in `internal/logging`, and `FuzzScopeImageProjection` in `internal/responsefilter`. All eight are in the nightly deep fuzz list.
+
 ## [3.5.7] - 2026-12-16
 
 v3.5.7 promotes v3.5.7-rc.1 and adds two CI changes that landed after it. It is a build and CI release with no change to what the proxy admits by default. `request_body.build.restrict_base_images_to_image_pull` holds every image a Dockerfile and a build request name to the `image_pull` registry allowlist, and the official `docker/dockerfile` frontend is accepted on a stable tag or digest when it passes that allowlist. Compliance report evidence lines now say whether each one is met. The release workflow's chart image pin opens a reviewed PR and fails loudly when it can't write the pin, `scripts/verify-published-release.sh` stops multiplying its wait across retries, pull requests get a benchmark regression gate, and the mutation badge moves to a `badges` branch. New fuzz targets cover more request parsers and decoders, the nightly deep fuzz fits the shared runner pool, and the post-RC changes are a nightly fuzz `fuzzers` dispatch input for running named fuzzers and a flake retry that stays inside the job time cap. The per-candidate notes follow below.

@@ -29,6 +29,8 @@
   { "name": "FuzzVisibilityFilter", "pkg": "./internal/visibility/" },
   { "name": "FuzzClassify", "pkg": "./internal/upstreamflavor/" },
   { "name": "FuzzConfigured", "pkg": "./internal/upstreamflavor/" },
+  { "name": "FuzzProbe", "pkg": "./internal/upstreamflavor/" },
+  { "name": "FuzzProbeInfo", "pkg": "./internal/upstreamflavor/" },
   { "name": "FuzzPodmanEventLabelFilter", "pkg": "./internal/visibility/" },
   { "name": "FuzzCatalogReachability", "pkg": "./internal/cmd/" },
   { "name": "FuzzFormBodyGuardCoversNetHTTP", "pkg": "./internal/cmd/" },
@@ -45,6 +47,8 @@
   { "name": "FuzzFilterControlResponseMessage", "pkg": "./internal/buildkitproxy/" },
   { "name": "FuzzLibpodPathIdentifiers", "pkg": "./internal/visibility/" },
   { "name": "FuzzDecodeLabels", "pkg": "./internal/dockerresource/" },
+  { "name": "FuzzDecodeContainerInspect", "pkg": "./internal/dockerresource/" },
+  { "name": "FuzzDecodeID", "pkg": "./internal/dockerresource/" },
   { "name": "FuzzCompileContainerLabelRules", "pkg": "./internal/clientacl/" },
   { "name": "FuzzTlogEntryFromAnnotation", "pkg": "./internal/imagefetch/" },
   { "name": "FuzzPemCertToDER", "pkg": "./internal/imagefetch/" },
@@ -64,6 +68,7 @@
   { "name": "FuzzRouteLabel", "pkg": "./internal/metrics/" },
   { "name": "FuzzParseTraceparent", "pkg": "./internal/logging/" },
   { "name": "FuzzParseRequestQuery", "pkg": "./internal/logging/" },
+  { "name": "FuzzRequestMiddlewareChain", "pkg": "./internal/logging/" },
   { "name": "FuzzImageselectorParse", "pkg": "./internal/imageselector/" },
   { "name": "FuzzBytesizeParse", "pkg": "./internal/bytesize/" },
   { "name": "FuzzParseEndpointAddress", "pkg": "./internal/upstream/" },
@@ -71,6 +76,8 @@
   { "name": "FuzzParseRejectedSpans", "pkg": "./internal/otlp/" },
   { "name": "FuzzParseRetryAfter", "pkg": "./internal/otlp/" },
   { "name": "FuzzReadMessage", "pkg": "./internal/buildkitrunner/" },
+  { "name": "FuzzGatewayRelay", "pkg": "./internal/buildkitrunner/" },
+  { "name": "FuzzOperationReporter", "pkg": "./internal/buildkitrunner/" },
   { "name": "FuzzCertificateURIStrings", "pkg": "./internal/certmatch/" },
   { "name": "FuzzNormalizeSubjectPublicKeySHA256Pin", "pkg": "./internal/pkipin/" },
   { "name": "FuzzCompileKeyless", "pkg": "./internal/sigverify/" },
@@ -139,5 +146,6 @@
   { "name": "FuzzParseSelector", "pkg": "./internal/visibility/" },
   { "name": "FuzzParseLabelGrant", "pkg": "./internal/clientacl/" },
   { "name": "FuzzRemoteIP", "pkg": "./internal/clientacl/" },
-  { "name": "FuzzIPMatches", "pkg": "./internal/clientacl/" }
+  { "name": "FuzzIPMatches", "pkg": "./internal/clientacl/" },
+  { "name": "FuzzScopeImageProjection", "pkg": "./internal/responsefilter/" }
 ]
