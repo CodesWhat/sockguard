@@ -105,6 +105,6 @@ describe("quality fuzz workflows", () => {
     );
     assert.match(source, /fuzz_retry_budget "\$\{FUZZTIME\}"/);
     assert.match(source, /run_fuzz "\$\{RETRY_FUZZTIME\}" "\$\{RETRY_TIMEOUT\}"/);
-    assert.match(source, /Max 55m/);
+    assert.match(source, /Max 45m/);
   });
 });

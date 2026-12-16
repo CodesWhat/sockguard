@@ -18,7 +18,8 @@ run-name: >-
 # regression smoke. This workflow is
 # where the deep coverage work
 # happens: 8 minutes per fuzzer by default (overridable via
-# `workflow_dispatch` input up to the job `timeout-minutes` cap), matrix-
+# `workflow_dispatch` input, up to 45m so the flake retry still fits under
+# the job `timeout-minutes` cap), matrix-
 # parallelized across runners. The list lives in
 # `.github/ci-fuzzers-nightly.json`. A scheduled night runs half of it: the
 # even indexes on even UTC days (since the epoch) and the odd indexes on odd
@@ -49,7 +50,7 @@ on:
   workflow_dispatch:
     inputs:
       fuzztime:
-        description: "Per-fuzzer coverage budget (Go duration, e.g. 8m, 1h). Max 55m (the 75m job cap minus the 10m watchdog cushion, a 5m flake retry and 5m of setup); a longer value fails fast."
+        description: "Per-fuzzer coverage budget (Go duration, e.g. 8m, 45m). Max 45m (the 75m job cap minus two 10m watchdog cushions, a 5m flake retry and 5m of setup); a longer value fails fast."
         required: false
         default: "8m"
       half:
@@ -126,8 +127,8 @@ jobs:
     runs-on: ubuntu-24.04
     # Job-level cap is the hard ceiling regardless of what -fuzztime asks
     # for. The Resolve fuzz budget step fails fast unless -fuzztime + the
-    # watchdog cushion + the flake retry (min(fuzztime, 5m)) + 5m of setup
-    # fits under it, so the job never dies at the cap mid-retry with no
+    # watchdog cushion + the flake retry (min(fuzztime, 5m)) + its watchdog
+    # cushion + 5m of setup fits under it, so the job never dies at the cap mid-retry with no
     # post steps. Keep JOB_TIMEOUT_MINUTES there equal to this value.
     timeout-minutes: 75
 

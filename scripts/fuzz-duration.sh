@@ -83,8 +83,10 @@ fuzz_retry_budget() {
   fuzz_seconds_to_go_duration "$budget_seconds"
 }
 
-# Largest budget, in seconds, where budget + cushion + retry budget + setup
-# headroom still fits in the job cap (minutes). Prints 0 when nothing fits.
+# Largest budget, in seconds, where budget + cushion + retry budget + the
+# retry's own watchdog cushion + setup headroom still fits in the job cap
+# (minutes), so a hung retry still leaves the post steps time to run. Prints 0
+# when nothing fits.
 fuzz_max_budget_seconds_for_cap() {
   local cap_minutes="$1"
   local cushion_seconds="${2:-600}"
@@ -97,7 +99,7 @@ fuzz_max_budget_seconds_for_cap() {
     '' | *[!0-9]*) return 1 ;;
   esac
 
-  avail=$((10#$cap_minutes * 60 - cushion_seconds - FUZZ_SETUP_HEADROOM_SECONDS))
+  avail=$((10#$cap_minutes * 60 - 2 * cushion_seconds - FUZZ_SETUP_HEADROOM_SECONDS))
   if [[ $avail -le 0 ]]; then
     printf '0\n'
     return 0
@@ -122,7 +124,7 @@ fuzz_check_budget_fits_cap() {
   max_seconds="$(fuzz_max_budget_seconds_for_cap "$cap_minutes" "$cushion_seconds")" || return 1
 
   if [[ $budget_seconds -gt $max_seconds ]]; then
-    echo "::error::fuzztime ${budget} does not fit the ${cap_minutes}m job cap with its ${cushion_seconds}s watchdog cushion, a retry of up to $((FUZZ_RETRY_MAX_SECONDS / 60))m and $((FUZZ_SETUP_HEADROOM_SECONDS / 60))m of setup. Maximum allowed: $(fuzz_seconds_to_go_duration "$max_seconds")." >&2
+    echo "::error::fuzztime ${budget} does not fit the ${cap_minutes}m job cap with its ${cushion_seconds}s watchdog cushion, a retry of up to $((FUZZ_RETRY_MAX_SECONDS / 60))m plus its own ${cushion_seconds}s watchdog cushion and $((FUZZ_SETUP_HEADROOM_SECONDS / 60))m of setup. Maximum allowed: $(fuzz_seconds_to_go_duration "$max_seconds")." >&2
     return 1
   fi
 }
