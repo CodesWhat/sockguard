@@ -41,13 +41,27 @@ var syntaxDirectivePattern = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9]*)\s*=\s*(
 // callers restricting RUN must reject it before inspecting instructions. The
 // JSON form's key is matched in any letter case.
 func SyntaxFrontend(raw []byte) string {
+	frontend, _, _ := detectSyntax(raw)
+	return frontend
+}
+
+// SyntaxValue is SyntaxFrontend plus what BuildKit hands the frontend as its
+// command line: the whole directive value, which can carry more after the
+// first space than the reference. viaJSON is set when the selection came from
+// the JSON form, which BuildKit versions read with different key matching.
+func SyntaxValue(raw []byte) (frontend, value string, viaJSON bool) {
+	return detectSyntax(raw)
+}
+
+func detectSyntax(raw []byte) (frontend, value string, viaJSON bool) {
 	raw = bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
 	if bytes.HasPrefix(raw, []byte("#!")) {
 		_, raw, _ = bytes.Cut(raw, []byte("\n"))
 	}
 	for _, prefix := range []string{"#", "//"} {
-		if frontend := syntaxDirective(raw, prefix); frontend != "" {
-			return frontend
+		if value := syntaxDirective(raw, prefix); value != "" {
+			frontend, _, _ := strings.Cut(value, " ")
+			return frontend, value, false
 		}
 	}
 	// Decode values lazily: BuildKit v0.11 to v0.13 (Docker 24 to 26) decode
@@ -64,7 +78,7 @@ func SyntaxFrontend(raw []byte) string {
 		Syntax string `json:"syntax"`
 	}
 	if err := json.Unmarshal(raw, &tagged); err == nil && tagged.Syntax != "" {
-		return tagged.Syntax
+		return tagged.Syntax, tagged.Syntax, true
 	}
 	var document map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &document); err == nil {
@@ -74,13 +88,15 @@ func SyntaxFrontend(raw []byte) string {
 			}
 			var frontend string
 			if err := json.Unmarshal(document[key], &frontend); err == nil && frontend != "" {
-				return frontend
+				return frontend, frontend, true
 			}
 		}
 	}
-	return ""
+	return "", "", false
 }
 
+// syntaxDirective returns the whole value of the first syntax directive in
+// the leading directive block, or "".
 func syntaxDirective(raw []byte, prefix string) string {
 	// Keep the scanner and expression boundaries aligned with BuildKit's
 	// frontend/dockerfile/parser/directives.go at v0.32.0.
@@ -106,8 +122,7 @@ func syntaxDirective(raw []byte, prefix string) string {
 		}
 		seen[key] = true
 		if key == "syntax" {
-			frontend, _, _ := strings.Cut(string(match[2]), " ")
-			return frontend
+			return string(match[2])
 		}
 	}
 	return ""
@@ -163,6 +178,13 @@ func ContainsRunInstruction(raw []byte) bool {
 // instead of being read as instructions. ContainsRunInstruction leaves it off,
 // because a RUN in a body is one a builder without heredoc support runs.
 func scanLogicalLines(raw []byte, match func(logical string) bool, skipHeredocs bool) bool {
+	return scanReadings(raw, func() func(string) bool { return match }, skipHeredocs)
+}
+
+// scanReadings is scanLogicalLines for a scan that carries state from one
+// line to the next. newMatch is called once per reading, so each reading
+// starts from a clean slate instead of inheriting what another reading left.
+func scanReadings(raw []byte, newMatch func() func(string) bool, skipHeredocs bool) bool {
 	raw = bytes.TrimPrefix(raw, utf8BOM)
 	lines := strings.Split(string(raw), "\n")
 
@@ -180,7 +202,7 @@ func scanLogicalLines(raw []byte, match func(logical string) bool, skipHeredocs 
 		}
 		for _, singleCR := range carriageReadings {
 			for _, doubledContinues := range doubledReadings {
-				if scanWithEscape(lines, escape, singleCR, doubledContinues, skipHeredocs, match) {
+				if scanWithEscape(lines, escape, singleCR, doubledContinues, skipHeredocs, newMatch()) {
 					return true
 				}
 			}

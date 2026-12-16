@@ -669,3 +669,29 @@ func TestApprovalAuditRecordCarriesThePolicyVersionOfTheAsk(t *testing.T) {
 		t.Fatalf("PolicyVersion = %d, want 7", got)
 	}
 }
+
+// With a healthy writer and the default acknowledgement timeout, an approval
+// must commit. A zero timeout would expire the acknowledgement wait before the
+// writer could answer and fail every audited approval closed.
+func TestApprovalsApproveCommitsWithDefaultAckTimeout(t *testing.T) {
+	if approvalAuditAckTimeout != 5*time.Second {
+		t.Fatalf("approvalAuditAckTimeout = %s, want 5s", approvalAuditAckTimeout)
+	}
+	var audit strings.Builder
+	logger := logging.NewAuditLogger(&audit)
+	f := newApprovalsFixture(t)
+	f.withLogger(logger)
+	e := f.ask(t)
+
+	rec := f.do(http.MethodPost, "/admin/approvals/"+e.ID, decision("approve", e.RenderSHA256))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approve with a healthy audit writer = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	if got, _ := f.reg.Get(e.ID); got.State != approvals.StateApproved {
+		t.Fatalf("state = %s, want approved", got.State)
+	}
+	_ = logger.Close()
+	if !strings.Contains(audit.String(), "approve_attempted") {
+		t.Fatalf("audit log lacks the approve_attempted record: %q", audit.String())
+	}
+}

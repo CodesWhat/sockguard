@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -268,6 +276,135 @@ fi
         result.stderr,
         /FAIL: cosign verify quay\.io\/codeswhat\/sockguard:2\.0\.0 after 1 attempts/u,
       );
+    });
+  });
+
+  it("measures the deadline from a start recorded by an earlier run in the same state dir", () => {
+    withRegistryFixture({ count: 999, error: "Error: no signatures found" }, ({ env, sleeps }) => {
+      mkdirSync(env.SOCKGUARD_VERIFY_STATE_DIR, { recursive: true });
+      const startedFile = join(env.SOCKGUARD_VERIFY_STATE_DIR, ".verify-started-at");
+      writeFileSync(startedFile, `${Math.floor(Date.now() / 1000) - 5000}\n`);
+      const result = runVerify(["--tag", "v2.0.0"], env);
+
+      assert.equal(result.status, 75);
+      assert.equal(sleeps(), "");
+      assert.match(
+        result.stderr,
+        /FAIL: cosign verify quay\.io\/codeswhat\/sockguard:2\.0\.0 after 1 attempts/u,
+      );
+    });
+  });
+
+  it("replaces a garbage or future start file with now", () => {
+    for (const garbage of ["not-a-number\n", `${Math.floor(Date.now() / 1000) + 100000}\n`]) {
+      withRegistryFixture({ count: 1, error: "Error: no signatures found" }, ({ env, sleeps }) => {
+        mkdirSync(env.SOCKGUARD_VERIFY_STATE_DIR, { recursive: true });
+        const startedFile = join(env.SOCKGUARD_VERIFY_STATE_DIR, ".verify-started-at");
+        writeFileSync(startedFile, garbage);
+        const before = Math.floor(Date.now() / 1000);
+        const result = runVerify(["--tag", "v2.0.0"], env);
+
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(sleeps().trim().split("\n"), ["5"]);
+        const rewritten = readFileSync(startedFile, "utf8").trim();
+        assert.match(rewritten, /^[0-9]+$/u);
+        assert.ok(Number(rewritten) >= before - 1 && Number(rewritten) <= before + 60);
+      });
+    }
+  });
+
+  it("replaces an oversized all-digit start file with now", () => {
+    withRegistryFixture({ count: 1, error: "Error: no signatures found" }, ({ env, sleeps }) => {
+      mkdirSync(env.SOCKGUARD_VERIFY_STATE_DIR, { recursive: true });
+      const startedFile = join(env.SOCKGUARD_VERIFY_STATE_DIR, ".verify-started-at");
+      writeFileSync(startedFile, `${"9".repeat(25)}\n`);
+      const before = Math.floor(Date.now() / 1000);
+      const result = runVerify(["--tag", "v2.0.0"], env);
+
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(sleeps().trim().split("\n"), ["5"]);
+      const rewritten = readFileSync(startedFile, "utf8").trim();
+      assert.match(rewritten, /^[0-9]{1,11}$/u);
+      assert.ok(Number(rewritten) >= before - 1 && Number(rewritten) <= before + 60);
+    });
+  });
+
+  it("replaces an empty start file with now", () => {
+    withRegistryFixture({ count: 1, error: "Error: no signatures found" }, ({ env, sleeps }) => {
+      mkdirSync(env.SOCKGUARD_VERIFY_STATE_DIR, { recursive: true });
+      const startedFile = join(env.SOCKGUARD_VERIFY_STATE_DIR, ".verify-started-at");
+      writeFileSync(startedFile, "");
+      const before = Math.floor(Date.now() / 1000);
+      const result = runVerify(["--tag", "v2.0.0"], env);
+
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(sleeps().trim().split("\n"), ["5"]);
+      const rewritten = readFileSync(startedFile, "utf8").trim();
+      assert.match(rewritten, /^[0-9]+$/u);
+      assert.ok(Number(rewritten) >= before - 1 && Number(rewritten) <= before + 60);
+    });
+  });
+
+  it("creates a numeric start file when none exists", () => {
+    withRegistryFixture({ count: 1, error: "Error: no signatures found" }, ({ env, sleeps }) => {
+      mkdirSync(env.SOCKGUARD_VERIFY_STATE_DIR, { recursive: true });
+      const startedFile = join(env.SOCKGUARD_VERIFY_STATE_DIR, ".verify-started-at");
+      const before = Math.floor(Date.now() / 1000);
+      const result = runVerify(["--tag", "v2.0.0"], env);
+
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(sleeps().trim().split("\n"), ["5"]);
+      const created = readFileSync(startedFile, "utf8").trim();
+      assert.match(created, /^[0-9]+$/u);
+      assert.ok(Number(created) >= before - 1 && Number(created) <= before + 60);
+    });
+  });
+
+  it("keeps the deadline per run when no state dir is set", () => {
+    withRegistryFixture({ count: 1, error: "Error: no signatures found" }, ({ env, sleeps }) => {
+      // With no state dir the script must not try to create one: a guard that
+      // let an empty value through would mkdir at the filesystem root and fail.
+      const { SOCKGUARD_VERIFY_STATE_DIR: _stateDir, ...rest } = env;
+      const result = runVerify(["--tag", "v2.0.0"], { ...rest, RUNNER_TEMP: "" });
+
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(sleeps().trim().split("\n"), ["5"]);
+    });
+  });
+
+  it("treats an empty SOCKGUARD_VERIFY_STATE_DIR with no RUNNER_TEMP as no state dir", () => {
+    withRegistryFixture({ count: 1, error: "Error: no signatures found" }, ({ env, sleeps }) => {
+      const result = runVerify(["--tag", "v2.0.0"], {
+        ...env,
+        SOCKGUARD_VERIFY_STATE_DIR: "",
+        RUNNER_TEMP: "",
+      });
+
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(sleeps().trim().split("\n"), ["5"]);
+    });
+  });
+
+  it("falls back to RUNNER_TEMP when SOCKGUARD_VERIFY_STATE_DIR is empty", () => {
+    withRegistryFixture({ count: 1, error: "Error: no signatures found" }, ({ env, sleeps }) => {
+      const runnerTemp = mkdtempSync(join(tmpdir(), "sockguard-runner-temp-"));
+      try {
+        const runnerState = join(runnerTemp, "sockguard-verify-v2.0.0");
+        mkdirSync(runnerState, { recursive: true });
+        const result = runVerify(["--tag", "v2.0.0"], {
+          ...env,
+          SOCKGUARD_VERIFY_STATE_DIR: "",
+          RUNNER_TEMP: runnerTemp,
+        });
+
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(sleeps().trim().split("\n"), ["5"]);
+        const created = readFileSync(join(runnerState, ".verify-started-at"), "utf8").trim();
+        assert.match(created, /^[0-9]+$/u);
+        assert.equal(existsSync(join(env.SOCKGUARD_VERIFY_STATE_DIR, ".verify-started-at")), false);
+      } finally {
+        rmSync(runnerTemp, { force: true, recursive: true });
+      }
     });
   });
 

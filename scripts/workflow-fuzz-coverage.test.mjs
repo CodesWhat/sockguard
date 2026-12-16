@@ -7,7 +7,7 @@ const repoRoot = resolve(import.meta.dirname, "..");
 const appRoot = resolve(repoRoot, "app");
 const workflowPaths = [
   ".github/ci-fuzzers.json",
-  ".github/workflows/quality-fuzz-nightly.yml",
+  ".github/ci-fuzzers-nightly.json",
   ".github/workflows/quality-fuzz-monthly.yml",
 ];
 
@@ -110,7 +110,7 @@ describe("fuzz workflow coverage", () => {
   });
 
   it("keeps every nightly Docker filter target in the monthly deep tier", () => {
-    const nightly = tiers.get(".github/workflows/quality-fuzz-nightly.yml");
+    const nightly = tiers.get(".github/ci-fuzzers-nightly.json");
     const monthly = tiers.get(".github/workflows/quality-fuzz-monthly.yml");
     const missing = [...nightly]
       .filter(([, packagePath]) => packagePath === "./internal/filter/")

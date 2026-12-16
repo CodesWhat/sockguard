@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Resolve the branch a workflow is allowed to commit to.
+# Resolve the branch a workflow is allowed to target.
 #
 # `main` is the released version and only advances through a promotion PR:
 # its ruleset answers a direct push with "Changes must be made through a pull
 # request", which is how run 34041041301 died in the mutation badge job's
-# "Commit badge JSON" step. `dev/*` takes direct pushes — Renovate, the
-# `-s ours` reconcile merges all push there.
+# "Commit badge JSON" step. The release workflow's chart pin opens its PR
+# against the branch this prints; nothing pushes to it directly.
 #
 # renovate.json's baseBranchPatterns is the only place the active development
 # branch is written down, and release-cut.yml's "Assert Renovate targets
 # release branch" step already fails a cut when it disagrees with the release
 # line, so it is the one durable source of truth for the branch the next
-# promotion comes from. Both committing workflows read it through this script
-# rather than each carrying its own copy of the parse.
+# promotion comes from. Workflows read it through this script
+# rather than each carrying a copy of the parse.
 #
 # Usage: active-dev-branch.sh [path/to/renovate.json]
 # Prints the branch on stdout. Fails closed, with the reason on stderr, on

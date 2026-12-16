@@ -672,4 +672,15 @@ export const roadmap: Milestone[] = [
       "Runs the gitlab-runner preset under owner isolation and adds ownership.implicit_volume_names",
     ],
   },
+  {
+    version: "v3.5.7",
+    title: "Build Base Images and CI",
+    emoji: "🏗️",
+    status: "released",
+    items: [
+      "Adds request_body.build.restrict_base_images_to_image_pull, which holds Dockerfile and build request images to the image_pull allowlist and accepts the official docker/dockerfile frontend on a stable tag or digest",
+      "Makes compliance report evidence lines say whether each one is met",
+      "Opens a reviewed PR for the chart image pin, adds a benchmark regression gate, and fits the nightly fuzz run to the shared runner pool",
+    ],
+  },
 ];

@@ -36,11 +36,15 @@ const (
 // Evidence is one observed configuration fact. Path is a mapstructure-style
 // dotted config path (profiles are addressed by index, never by name).
 // Observed never holds a secret or free-form value: booleans, enum modes and
-// list lengths only.
+// list lengths only. Met is the evaluator's verdict for this line and is nil
+// where the line has no verdict (a compile error). Informational marks a line
+// that is reported but does not count toward the control's status.
 type Evidence struct {
-	Path     string `json:"path"`
-	Expected string `json:"expected"`
-	Observed string `json:"observed"`
+	Path          string `json:"path"`
+	Expected      string `json:"expected"`
+	Observed      string `json:"observed"`
+	Met           *bool  `json:"met,omitempty"`
+	Informational bool   `json:"informational,omitempty"`
 }
 
 // ControlResult is the verdict for one control. Evaluators fill Status,

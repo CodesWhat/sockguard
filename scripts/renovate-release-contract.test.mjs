@@ -120,12 +120,11 @@ describe("Renovate release branch contract", () => {
   });
 });
 
-// scripts/ci/active-dev-branch.sh is what the two committing workflows
-// (quality-mutation-monthly.yml's badge job, release-from-tag.yml's
-// pin-chart-digest job) resolve their push target with. `main` rejects a
-// direct push, so a resolver that ever answers `main` -- or answers at all
-// when renovate.json is stale, empty, or names two branches -- would send
-// those jobs at a branch they cannot write.
+// scripts/ci/active-dev-branch.sh is what release-from-tag.yml's
+// pin-chart-digest job resolves its PR target with. `main` rejects a direct
+// push, so a resolver that ever answers `main` -- or answers at all when
+// renovate.json is stale, empty, or names two branches -- would send that job
+// at a branch it cannot open a PR against.
 function runResolver(baseBranchPatterns, defaultBranch = "main") {
   const slug = (baseBranchPatterns ?? ["absent"]).join("-").replaceAll("/", "-") || "empty";
   const fixture = resolve(tempRoot, `resolver-${slug}`);

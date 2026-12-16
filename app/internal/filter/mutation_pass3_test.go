@@ -190,9 +190,6 @@ func TestOversizedForReuseAnnotationsBoundary(t *testing.T) {
 //   An empty device list builds an empty rules slice, and the next gate is
 //   guarded by len(rules) > 0.
 //
-// libpod_container_update.go:300-303 ARITHMETIC_BASE (make capacity sum):
-//   Capacity hint only. A negative result would panic at init, and none does.
-//
 // libpod_container_update.go:353 CONDITIONALS_BOUNDARY (len(unknown) > limit):
 //   At exactly the limit extra is 0 and the three-index reslice is a no-op.
 //

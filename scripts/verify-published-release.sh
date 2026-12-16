@@ -165,8 +165,10 @@ EOF
   exit 0
 fi
 
-# Caps the total no-signatures backoff of one script run, measured from
-# VERIFY_STARTED_AT below. Validated before the tool checks so a bad value is
+# Caps the total no-signatures backoff, measured from VERIFY_STARTED_AT below.
+# With a state dir the start is shared across the workflow's outer reruns of
+# this script, so the cap covers the whole verification and not each attempt;
+# without one it is per process. Validated before the tool checks so a bad value is
 # a usage error (2) wherever the script runs. A wait that would pass it ends
 # the run with EXIT_SIGNATURE_MISSING.
 VERIFY_DEADLINE_SECONDS="${SOCKGUARD_VERIFY_DEADLINE_SECONDS:-1200}"
@@ -190,7 +192,8 @@ done
 
 # Images that already verified are recorded here so the workflow's outer
 # retry of this whole script skips them instead of re-verifying (and
-# re-waiting on) work that passed. Only active on a CI runner (RUNNER_TEMP) or
+# re-waiting on) work that passed. The first run's start time lives here too,
+# so the signature wait deadline spans reruns. Only active on a CI runner (RUNNER_TEMP) or
 # when SOCKGUARD_VERIFY_STATE_DIR is set, so a local rerun never trusts a
 # stale marker.
 VERIFY_STATE_DIR=""
@@ -212,7 +215,28 @@ OTHER_FAILURE_ATTEMPTS=3
 # Exit code once "no signatures found" outlasts the backoff or the deadline.
 # The workflow's outer retry loops stop on it instead of multiplying the wait.
 EXIT_SIGNATURE_MISSING=75
-VERIFY_STARTED_AT="${SECONDS}"
+# Epoch seconds when verification began. With a state dir, the first run
+# records it and later runs reuse it. A missing, non-numeric, oversized (over 11
+# digits, which would overflow the integer test) or future value (clock skew, a
+# corrupt file) falls back to now and is rewritten.
+VERIFY_STARTED_AT="$(date +%s)"
+if [ -n "${VERIFY_STATE_DIR}" ]; then
+  started_file="${VERIFY_STATE_DIR}/.verify-started-at"
+  recorded=""
+  if [ -f "${started_file}" ]; then
+    recorded="$(head -n 1 "${started_file}" 2>/dev/null || true)"
+  fi
+  case "${recorded}" in
+    '' | *[!0-9]* | [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*) printf '%s\n' "${VERIFY_STARTED_AT}" >"${started_file}" ;;
+    *)
+      if [ "${recorded}" -gt "${VERIFY_STARTED_AT}" ]; then
+        printf '%s\n' "${VERIFY_STARTED_AT}" >"${started_file}"
+      else
+        VERIFY_STARTED_AT="${recorded}"
+      fi
+      ;;
+  esac
+fi
 
 verify_image() {
   local image="$1"
@@ -246,7 +270,7 @@ verify_image() {
         break
       fi
       wait="${SIGNATURE_LAG_BACKOFF[$((attempt - 1))]}"
-      if [ $((SECONDS - VERIFY_STARTED_AT + wait)) -gt "${VERIFY_DEADLINE_SECONDS}" ]; then
+      if [ $(($(date +%s) - VERIFY_STARTED_AT + wait)) -gt "${VERIFY_DEADLINE_SECONDS}" ]; then
         exhausted=1
         break
       fi

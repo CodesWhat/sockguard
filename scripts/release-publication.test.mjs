@@ -61,7 +61,12 @@ test("the chart image pin lands on the development branch and never on main", ()
   );
   assert.match(pin, /^ {6}contents: write {2}# the pin commit/m);
   assert.match(pin, /bash scripts\/ci\/active-dev-branch\.sh renovate\.json/);
-  assert.match(pin, /git push origin "HEAD:refs\/heads\/\$\{TARGET_BRANCH\}"/);
+  // Neither branch kind takes a direct push: the dev/* and maintenance/*
+  // rulesets are meant to require status checks, which a bot push of an
+  // unchecked commit could never satisfy.
+  assert.match(pin, /git push origin "HEAD:refs\/heads\/\$\{pin_branch\}"/);
+  assert.doesNotMatch(pin, /git push origin "HEAD:refs\/heads\/\$\{TARGET_BRANCH\}"/);
+  assert.match(pin, /gh pr create --repo "\$\{GITHUB_REPOSITORY\}" --base "\$\{TARGET_BRANCH\}"/);
   assert.doesNotMatch(pin, /github\.event\.repository\.default_branch \}\}"/);
 
   // The digest it writes has to be the one the publish job pushed, not
@@ -81,6 +86,37 @@ test("the chart image pin lands on the development branch and never on main", ()
     /git commit -m "chore\(chart\): pin the \$\{RELEASE_VERSION\} image to its multi-arch digest"/,
   );
   assert.match(pin, /nothing to commit/);
+});
+
+test("a skipped chart pin fails the pin job instead of reporting already pinned", () => {
+  const workflow = read(".github/workflows/release-from-tag.yml");
+  const pin = workflowJob(workflow, "pin-chart-digest");
+  const releasing = read("RELEASING.md");
+
+  // The pin step's id is what the later steps read `skipped` from.
+  assert.match(pin, /- name: Pin the chart image digest\n {8}id: pin\n/);
+  // The commit step must not run (and so must not print "already pinned")
+  // when the script skipped.
+  assert.match(
+    pin,
+    /- name: Commit the pin\n {8}id: pin_commit\n {8}if: steps\.pin\.outputs\.skipped != 'true'/,
+  );
+  assert.match(
+    pin,
+    /- name: Fail when the pin was skipped\n {8}if: steps\.pin\.outputs\.skipped == 'true' && steps\.pin\.outputs\.reason == 'older'/,
+  );
+  // A dev branch already past the release has nothing to pin: notice only.
+  assert.match(
+    pin,
+    /- name: Note that the development branch is past this release\n {8}if: steps\.pin\.outputs\.skipped == 'true' && steps\.pin\.outputs\.reason == 'newer'/,
+  );
+  assert.match(pin, /::notice::\$\{TARGET_BRANCH\} has already moved past/);
+  assert.match(pin, /::error::The chart image pin for \$\{RELEASE_VERSION\} was NOT written/);
+  assert.match(pin, /Sync main into \$\{TARGET_BRANCH\}, then rerun this job/);
+  assert.match(pin, /PIN NOT WRITTEN/);
+  // Nothing may depend on this job, or failing it would cascade.
+  assert.doesNotMatch(workflow, /needs:.*pin-chart-digest/);
+  assert.match(releasing, /sync `main` into the development branch/);
 });
 
 test("older supported maintenance releases cannot move global latest channels", () => {

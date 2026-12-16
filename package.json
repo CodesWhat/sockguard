@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "turbo dev",
     "build": "turbo build",
-    "test": "npm --workspaces --if-present test && node --test --experimental-strip-types scripts/*.test.mjs",
+    "test": "npm --workspaces --if-present test && node --test --experimental-strip-types scripts/*.test.mjs scripts/ci/*.test.mjs",
     "sync:analytics-routes": "node scripts/analytics-routes.mjs",
     "check:analytics-routes": "node scripts/analytics-routes.mjs --check",
     "sync:analytics-runtime": "node scripts/analytics-runtime.mjs",

@@ -105,14 +105,16 @@ test("maintenance chart pins use a reviewed branch and fetch the PR back", (t) =
       .body.includes(`sha256:${"a".repeat(64)}`),
   );
 });
-test("development pins retain their normal direct branch push", (t) => {
+test("development pins use the same reviewed branch and PR, never a direct push", (t) => {
   const result = runPin(t, { branch: "dev/v2.4" });
-  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(
     result.calls.filter((call) => call.args[0] === "push").map((call) => call.args),
-    [["push", "origin", "HEAD:refs/heads/dev/v2.4"]],
+    [["push", "origin", "HEAD:refs/heads/chore/chart-pin-2.4.3"]],
   );
-  assert.equal(result.calls.filter((call) => call.tool === "gh").length, 0);
+  const create = result.calls.find((call) => call.tool === "gh" && call.args[1] === "create");
+  assert.ok(create);
+  assert.equal(create.args[create.args.indexOf("--base") + 1], "dev/v2.4");
 });
 test("matching maintenance branches and PRs are reused without force pushes", (t) => {
   const result = runPin(t, { existingBranch: true, existingPr: true });
@@ -130,8 +132,9 @@ for (const [name, options] of [
   ["conflicting branch", { existingBranch: true, conflict: true }],
   ["remote failure", { remoteFailure: true }],
   ["missing credential", { noCredential: true }],
+  ["missing credential on a development branch", { noCredential: true, branch: "dev/v2.4" }],
 ]) {
-  test(`maintenance pin fails closed on ${name}`, (t) => {
+  test(`chart pin fails closed on ${name}`, (t) => {
     const result = runPin(t, options);
     assert.notEqual(result.status, 0);
     assert.equal(
@@ -140,10 +143,10 @@ for (const [name, options] of [
     );
   });
 }
-test("maintenance PR readback must match the intended protected branch", (t) => {
+test("chart pin PR readback must match the intended protected branch", (t) => {
   const result = runPin(t, { badReadback: true });
   assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /maintenance pin PR did not match/u);
+  assert.match(result.stdout, /chart pin PR did not match/u);
 });
 test("an already-landed pin creates no new branch or PR", (t) => {
   const result = runPin(t, { noChange: true });

@@ -277,6 +277,27 @@ func (h *holdHarness) waitPending() approvals.Entry {
 	return approvals.Entry{}
 }
 
+// waitPendingOrDone is waitPending for a request running in a goroutine: it
+// fails at once if the request finishes before any ask becomes pending, rather
+// than polling for the full safety net.
+func (h *holdHarness) waitPendingOrDone(done <-chan holdResult) approvals.Entry {
+	h.t.Helper()
+	deadline := time.Now().Add(holdSafetyNet)
+	for time.Now().Before(deadline) {
+		if list := h.reg.List(approvals.StatePending); len(list) > 0 {
+			return list[0]
+		}
+		select {
+		case res := <-done:
+			h.t.Fatalf("request finished before an ask became pending: %d %s (%s)",
+				res.status(), res.rec.Body.String(), res.meta.Reason)
+		case <-time.After(2 * time.Millisecond):
+		}
+	}
+	h.t.Fatal("no ask became pending")
+	return approvals.Entry{}
+}
+
 func (h *holdHarness) decide(id string, approve bool) {
 	h.t.Helper()
 	e, err := h.reg.Get(id)
@@ -775,7 +796,7 @@ func TestApprovalHoldIsRedecidedAfterTheWait(t *testing.T) {
 
 	done := make(chan holdResult, 1)
 	go func() { done <- h.do(holdCreateRequest(body)) }()
-	e := h.waitPending()
+	e := h.waitPendingOrDone(done)
 	// The daemon's cgroup version changes while the operator is deciding.
 	cgroupV1.Store(false)
 	h.decide(e.ID, true)

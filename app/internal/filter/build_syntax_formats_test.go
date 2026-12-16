@@ -55,7 +55,7 @@ func TestMiddlewareBuildSyntaxFormats(t *testing.T) {
 					}
 					w.WriteHeader(http.StatusOK)
 				}))
-				req := httptest.NewRequest(http.MethodPost, "/build", bytes.NewReader(context))
+				req := boundedRequest(t, http.MethodPost, "/build", bytes.NewReader(context))
 				rec := httptest.NewRecorder()
 				handler.ServeHTTP(rec, req)
 				if allowRun {

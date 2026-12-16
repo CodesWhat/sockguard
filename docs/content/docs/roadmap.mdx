@@ -3,9 +3,9 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.5 is the current stable feature line, with v3.5.6 the latest release.
-This release is a security and hardening release for owner isolation, path handling and the native Podman create, on top of
-the v3.5.5 Podman and ownership fixes. See the [migration guide](/migration) before upgrading. Only
+Sockguard v3.5 is the current stable feature line, with v3.5.7 the latest release.
+This release is a build and CI release for Dockerfile base image allowlisting, compliance report evidence and the release and CI workflows, on top of
+the v3.5.6 owner isolation and path handling fixes. See the [migration guide](/migration) before upgrading. Only
 the 3.5.x line gets security fixes. The 3.4.x, 3.3.x, 3.2.x and 3.0.x lines are retired, so upgrade to 3.5.
 
 The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
@@ -364,17 +364,6 @@ not a published v3.1 release or a statement-coverage score.
 | Support | Only the 3.5.x line gets security fixes. 3.4.x, 3.3.x, 3.2.x and 3.0.x are retired. |
 | Watchdog | The systemd watchdog settings are parsed the way `sd_watchdog_enabled()` does. |
 
-## In progress for the next 3.5 release
-
-| Track | What's landing |
-| --- | --- |
-| Route table | Stream and hijack classes, the approvals and ping routes, the request metrics `route` label and the plugin request inspector are read from one route table. Podman-only routes that Docker's router doesn't have are no longer treated as Docker routes. The route catalog is generated from moby's router source, so routes like `POST /build/cancel` have table rows. |
-| Owner isolation | Container names, libpod network and volume names, exec IDs and image names are read the way the daemon routes them, so a name with a slash is checked as the full name. A libpod network named `exists` gets the visibility inspect filter like any other. |
-| Request filter | A request whose decoded path holds an ASCII control character is refused. |
-| Validation | `sockguard validate` and startup warn when a rule admits a route the refusal checks don't probe. |
-
-See the Unreleased section of the CHANGELOG for the full list.
-
 ## Shipped in v3.5.6
 
 | Track | What landed |
@@ -384,6 +373,16 @@ See the Unreleased section of the CHANGELOG for the full list.
 | Route table | The metrics `route` label, the `http.route` span attribute, and the stream, hijack, approvals and ping routes come from one route table. Podman-only routes no longer match as native routes without the `/libpod` prefix, and `POST /build/cancel` has its own row. |
 | Runner ownership | The `gitlab-runner` preset runs under owner isolation with `ownership.implicit_volumes: create`. `ownership.implicit_volume_names` limits which missing volumes that creates. |
 | Validation | `sockguard validate` and startup warn when a rule admits the daemon profiling routes or a BuildKit gRPC method other than `Solve`. |
+
+## Shipped in v3.5.7
+
+| Track | What landed |
+| --- | --- |
+| Build base images | `request_body.build.restrict_base_images_to_image_pull` holds every image the Dockerfile and the build request name to the `image_pull` registry allowlist. The official `docker/dockerfile` frontend is accepted on a stable tag or digest when it passes the same allowlist. |
+| Reports | Compliance report evidence lines say whether each one is met, and which ones are informational. |
+| Release and CI | The chart image pin reaches the development branch through a reviewed PR, pull requests get a benchmark regression gate, the nightly fuzz run fits the shared runner pool and takes a `fuzzers` dispatch input, and new fuzz targets cover more parsers and decoders. |
+
+See the CHANGELOG for the full list.
 
 ## Twelve-month direction
 

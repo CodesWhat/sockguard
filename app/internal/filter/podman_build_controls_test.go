@@ -120,7 +120,7 @@ func TestPodmanSBOMBuildControls(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newBuildPolicy(tc.opts)
-			req := httptest.NewRequest("POST", tc.path+"?"+tc.query, strings.NewReader("build context"))
+			req := boundedRequest(t, "POST", tc.path+"?"+tc.query, strings.NewReader("build context"))
 			reason, err := p.inspect(testLogger(), req, tc.path)
 			// The stub body isn't a tar, so an admitted request still ends in the
 			// context inspector's refusal. That one isn't a SBOM verdict.

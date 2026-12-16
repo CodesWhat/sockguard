@@ -265,7 +265,7 @@ func oracleCorpus(t *testing.T, shape parityShape) []oracleBody {
 	}
 
 	// A deterministic sample of one to five fragments merged, each under a
-	// random knob policy, a merged-knob policy and the usual ones.
+	// random knob policy, a merged-knob policy and a second random policy.
 	for range 12000 / scale {
 		count := 1 + next()%5
 		picked := make([]parityPair, count)

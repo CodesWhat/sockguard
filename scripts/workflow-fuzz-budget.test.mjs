@@ -49,6 +49,16 @@ describe("quality fuzz workflows", () => {
     });
   }
 
+  it("keeps the nightly per-leg default budget at 8 minutes and lets dispatch ask for more", () => {
+    const source = readFileSync(
+      resolve(repoRoot, ".github/workflows/quality-fuzz-nightly.yml"),
+      "utf8",
+    );
+    assert.match(source, /^ {8}default: "8m"$/m, "dispatch fuzztime input must default to 8m");
+    assert.match(source, /INPUT_FUZZTIME:-8m\}/, "resolve step must fall back to 8m");
+    assert.match(source, /description: "Per-fuzzer coverage budget/, "fuzztime input must stay");
+  });
+
   it("caps the nightly matrix so it fits the Free plan's concurrent-job ceiling", () => {
     // 20 concurrent jobs org-wide, and portwing's Deep Fuzz shares this
     // workflow's `30 9 * * *` minute with 7 jobs of its own. Anything admitted
@@ -63,14 +73,38 @@ describe("quality fuzz workflows", () => {
     const cap = source.match(/^ {6}max-parallel: (\d+)$/m);
     assert.ok(cap, "quality-fuzz-nightly.yml must set max-parallel on the fuzz matrix");
     assert.ok(
-      Number(cap[1]) <= 13,
-      `max-parallel must leave room for portwing's 7 jobs under the 20-job ceiling, got ${cap[1]}`,
+      Number(cap[1]) <= 8,
+      `max-parallel must leave the pool to release PRs and portwing's 7 jobs, got ${cap[1]}`,
     );
 
-    const targets = source.match(/^ {10}- \{ name: Fuzz/gm) ?? [];
-    assert.ok(
-      targets.length > Number(cap[1]),
-      "the cap only matters while the matrix is wider than it; drop this test if that stops being true",
+    const targets = JSON.parse(
+      readFileSync(resolve(repoRoot, ".github/ci-fuzzers-nightly.json"), "utf8"),
     );
+    assert.ok(
+      targets.length / 2 > Number(cap[1]),
+      "the cap only matters while one nightly half is wider than it; drop this test if that stops being true",
+    );
+  });
+
+  it("keeps the nightly retry budget and cap check tied to the job timeout", () => {
+    const source = readFileSync(
+      resolve(repoRoot, ".github/workflows/quality-fuzz-nightly.yml"),
+      "utf8",
+    );
+    const jobCap = /^ {4}timeout-minutes: (\d+)$/gm;
+    const caps = [...source.matchAll(jobCap)].map((m) => m[1]);
+    const envCap = /JOB_TIMEOUT_MINUTES: "(\d+)"/.exec(source);
+    assert.ok(envCap, "budget step must pass JOB_TIMEOUT_MINUTES");
+    assert.ok(
+      caps.includes(envCap[1]),
+      "JOB_TIMEOUT_MINUTES must equal the fuzz job timeout-minutes",
+    );
+    assert.match(
+      source,
+      /fuzz_check_budget_fits_cap "\$\{FUZZTIME\}" "\$\{JOB_TIMEOUT_MINUTES\}" 600 \|\| exit 1/,
+    );
+    assert.match(source, /fuzz_retry_budget "\$\{FUZZTIME\}"/);
+    assert.match(source, /run_fuzz "\$\{RETRY_FUZZTIME\}" "\$\{RETRY_TIMEOUT\}"/);
+    assert.match(source, /Max 45m/);
   });
 });

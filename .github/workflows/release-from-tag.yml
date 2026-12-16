@@ -1099,8 +1099,8 @@ jobs:
     # 2.4.x patch can never move the chart channel backwards.
     #
     # The tagged tree still carries the prepublication (empty) image.tag,
-    # because pin-chart-digest writes the digest to the development branch
-    # only after this release is verified. This job therefore applies the same
+    # because pin-chart-digest opens a PR with the digest against the
+    # development branch only after this release is verified. This job therefore applies the same
     # pin to its own throwaway checkout before packaging, from the digest the
     # release job pushed and re-resolved from GHCR, so the published chart
     # references the immutable image digest rather than a mutable tag.
@@ -1878,12 +1878,14 @@ jobs:
     # until they are. Every cut through v2.2.0 wrote that second stage by
     # hand afterwards (#430, #492). This job writes it.
     #
-    # It commits to the active development branch and never to `main`.
+    # It targets the active development branch and never `main`.
     # `main` is the released version: its ruleset rejects a direct push
     # outright, and a commit landing there after the tag would move the
-    # released tree past the thing that was tagged. `dev/*` accepts direct
-    # pushes, and the pin reaches `main` at the next promotion, which is what
-    # RELEASING.md's "in the active development branch" has always meant.
+    # released tree past the thing that was tagged. The development branch
+    # takes the pin through a PR too, so CI runs on it and the branch rulesets
+    # can require status checks without a bot push getting rejected. The pin
+    # reaches `main` at the next promotion, which is what RELEASING.md's "in
+    # the active development branch" has always meant.
     # scripts/ci/active-dev-branch.sh reads that branch out of the tag's own
     # renovate.json -- release-cut.yml asserted the same value matched this
     # release line before the tag existed -- and fails closed on anything
@@ -1904,15 +1906,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write  # the pin commit, pushed to the development branch
+      contents: write  # the pin commit, pushed to the branch its PR is opened from
       packages: read   # reading the published manifest list back from GHCR
 
     steps:
       # PKG-1: block mode. Same shape as the changelog job (checkout plus
       # Setup Node), with the GHCR read this job adds.
-      #   github.com: Checkout, the git fetch/push of the development branch,
-      #     and Setup Node's toolchain release download
-      #   api.github.com: maintenance chart-pin PR creation and readback
+      #   github.com: Checkout, the git fetch of the development branch, the
+      #     push of the pin branch, and Setup Node's toolchain release download
+      #   api.github.com: chart-pin PR creation and readback
       #   raw.githubusercontent.com: Setup Node's actions/node-versions manifest
       #   objects.githubusercontent.com: that toolchain tarball on a cold tool
       #     cache, the legacy redirect twin of the host below
@@ -2053,6 +2055,7 @@ jobs:
           git checkout -B "${TARGET_BRANCH}" FETCH_HEAD
 
       - name: Pin the chart image digest
+        id: pin
         env:
           RELEASE_VERSION: ${{ steps.digest.outputs.version }}
           IMAGE_DIGEST: ${{ steps.digest.outputs.value }}
@@ -2063,10 +2066,12 @@ jobs:
             --digest "${IMAGE_DIGEST}"
 
       - name: Re-check release metadata
+        if: steps.pin.outputs.skipped != 'true'
         run: node --test scripts/release-metadata.test.mjs
 
       - name: Commit the pin
         id: pin_commit
+        if: steps.pin.outputs.skipped != 'true'
         env:
           RELEASE_VERSION: ${{ steps.digest.outputs.version }}
           TARGET_BRANCH: ${{ steps.target.outputs.branch }}
@@ -2082,48 +2087,76 @@ jobs:
             exit 0
           fi
           git commit -m "chore(chart): pin the ${RELEASE_VERSION} image to its multi-arch digest"
-          # Fully qualified so the push can only ever create or move a branch
-          # ref, never resolve to a tag of the same name.
-          if [[ "${TARGET_BRANCH}" == maintenance/* ]]; then
-            if [ -z "${GH_TOKEN}" ]; then
-              echo "::error::The release credential is required to open a maintenance pin PR and trigger its CI."
-              exit 1
-            fi
-            pin_branch="chore/chart-pin-${RELEASE_VERSION}"
-            remote_record="$(git ls-remote origin "refs/heads/${pin_branch}")"
-            if [ -n "${remote_record}" ]; then
-              git fetch --depth=1 origin "${pin_branch}"
-              if ! git diff --quiet HEAD FETCH_HEAD; then
-                echo "::error::The existing pin branch has a different tree; refusing to overwrite it."
-                exit 1
-              fi
-            else
-              git push origin "HEAD:refs/heads/${pin_branch}"
-            fi
-            existing_pr="$(gh pr list --repo "${GITHUB_REPOSITORY}" --base "${TARGET_BRANCH}" --head "${pin_branch}" --state open --json url --jq '.[0].url // ""')"
-            if [ -z "${existing_pr}" ]; then
-              body_file="$(mktemp)"
-              trap 'rm -f "${body_file}"' EXIT
-              printf 'Pin the %s chart image to its verified multi-arch digest (%s).\n' "${RELEASE_VERSION}" "${IMAGE_DIGEST}" > "${body_file}"
-              existing_pr="$(gh pr create --repo "${GITHUB_REPOSITORY}" --base "${TARGET_BRANCH}" --head "${pin_branch}" \
-                --title "chore(chart): pin the ${RELEASE_VERSION} image digest" --body-file "${body_file}")"
-            fi
-            published_pr="$(gh pr view --repo "${GITHUB_REPOSITORY}" "${existing_pr}" --json url,baseRefName,headRefName)"
-            if ! jq -e --arg base "${TARGET_BRANCH}" --arg head "${pin_branch}" --arg prefix "https://github.com/${GITHUB_REPOSITORY}/pull/" \
-              '.baseRefName == $base and .headRefName == $head and (.url | startswith($prefix))' <<< "${published_pr}" > /dev/null; then
-              echo "::error::The maintenance pin PR did not match the intended source and protected branch."
-              exit 1
-            fi
-            pin_pr_url="$(jq -r '.url' <<< "${published_pr}")"
-            echo "pull_request=${pin_pr_url}" >> "$GITHUB_OUTPUT"
-            echo "Chart pin awaits review and protected merge: ${pin_pr_url}"
-          else
-            git push origin "HEAD:refs/heads/${TARGET_BRANCH}"
+          # Both branch kinds go through a reviewed PR, opened with the release
+          # credential so CI runs on it. A direct push to the development
+          # branch would land a commit no required check ever saw, which the
+          # dev/* and maintenance/* rulesets can't allow once they require
+          # status checks. The push below is fully qualified so it can only
+          # ever create a pin branch ref, never resolve to a tag of the same
+          # name.
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::error::The release credential is required to open a chart pin PR and trigger its CI."
+            exit 1
           fi
+          pin_branch="chore/chart-pin-${RELEASE_VERSION}"
+          remote_record="$(git ls-remote origin "refs/heads/${pin_branch}")"
+          if [ -n "${remote_record}" ]; then
+            git fetch --depth=1 origin "${pin_branch}"
+            if ! git diff --quiet HEAD FETCH_HEAD; then
+              echo "::error::The existing pin branch has a different tree; refusing to overwrite it."
+              exit 1
+            fi
+          else
+            git push origin "HEAD:refs/heads/${pin_branch}"
+          fi
+          existing_pr="$(gh pr list --repo "${GITHUB_REPOSITORY}" --base "${TARGET_BRANCH}" --head "${pin_branch}" --state open --json url --jq '.[0].url // ""')"
+          if [ -z "${existing_pr}" ]; then
+            body_file="$(mktemp)"
+            trap 'rm -f "${body_file}"' EXIT
+            printf 'Pin the %s chart image to its verified multi-arch digest (%s).\n' "${RELEASE_VERSION}" "${IMAGE_DIGEST}" > "${body_file}"
+            existing_pr="$(gh pr create --repo "${GITHUB_REPOSITORY}" --base "${TARGET_BRANCH}" --head "${pin_branch}" \
+              --title "chore(chart): pin the ${RELEASE_VERSION} image digest" --body-file "${body_file}")"
+          fi
+          published_pr="$(gh pr view --repo "${GITHUB_REPOSITORY}" "${existing_pr}" --json url,baseRefName,headRefName)"
+          if ! jq -e --arg base "${TARGET_BRANCH}" --arg head "${pin_branch}" --arg prefix "https://github.com/${GITHUB_REPOSITORY}/pull/" \
+            '.baseRefName == $base and .headRefName == $head and (.url | startswith($prefix))' <<< "${published_pr}" > /dev/null; then
+            echo "::error::The chart pin PR did not match the intended source and protected branch."
+            exit 1
+          fi
+          pin_pr_url="$(jq -r '.url' <<< "${published_pr}")"
+          echo "pull_request=${pin_pr_url}" >> "$GITHUB_OUTPUT"
+          echo "Chart pin awaits review and protected merge: ${pin_pr_url}"
+
+      # A skipped pin with reason=older means the dev branch's Chart.yaml
+      # appVersion is behind this release (a stable GA's metadata only reaches
+      # the dev branch through the main-to-dev sync after the cut). Nothing
+      # was written, so a green job would hide that the pin never landed
+      # (v3.5.5 and v3.5.6). Nothing `needs` this job, so failing it reds only
+      # this job, and a rerun after the sync is the recovery. reason=newer
+      # (dev already on a later version) has nothing to pin and a sync would
+      # not change that, so it only gets a notice.
+      - name: Fail when the pin was skipped
+        if: steps.pin.outputs.skipped == 'true' && steps.pin.outputs.reason == 'older'
+        env:
+          RELEASE_VERSION: ${{ steps.digest.outputs.version }}
+          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
+        run: |
+          echo "::error::The chart image pin for ${RELEASE_VERSION} was NOT written: chart/sockguard/Chart.yaml on ${TARGET_BRANCH} does not declare appVersion ${RELEASE_VERSION}. Sync main into ${TARGET_BRANCH}, then rerun this job (Re-run failed jobs)."
+          exit 1
+
+      - name: Note that the development branch is past this release
+        if: steps.pin.outputs.skipped == 'true' && steps.pin.outputs.reason == 'newer'
+        env:
+          RELEASE_VERSION: ${{ steps.digest.outputs.version }}
+          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
+        run: |
+          echo "::notice::${TARGET_BRANCH} has already moved past ${RELEASE_VERSION} (chart/sockguard/Chart.yaml declares a newer appVersion), so there is nothing to pin."
 
       - name: Summarize
         if: always()
         env:
+          PIN_SKIPPED: ${{ steps.pin.outputs.skipped }}
+          PIN_SKIP_REASON: ${{ steps.pin.outputs.reason }}
           PIN_REVIEW_URL: ${{ steps.pin_commit.outputs.pull_request }}
           RELEASE_VERSION: ${{ steps.digest.outputs.version }}
           IMAGE_DIGEST: ${{ steps.digest.outputs.value }}
@@ -2141,7 +2174,11 @@ jobs:
               if [ -n "${PIN_REVIEW_URL}" ]; then
                 echo "- Review PR: ${PIN_REVIEW_URL} (pin awaits protected merge)."
               fi
-              echo "- Branch: \`${TARGET_BRANCH}\` (never \`main\` — it only advances through a promotion PR)"
-              echo "- If the pin step printed a version-skew warning, the branch had already moved past this appVersion and nothing was written; pin by hand per RELEASING.md."
+              echo "- Target branch: \`${TARGET_BRANCH}\` (never \`main\` — it only advances through a promotion PR)"
+              if [ "${PIN_SKIPPED}" = "true" ] && [ "${PIN_SKIP_REASON}" = "newer" ]; then
+                echo "- No pin written: \`${TARGET_BRANCH}\` has already moved past \`${RELEASE_VERSION}\`, so there is nothing to pin."
+              elif [ "${PIN_SKIPPED}" = "true" ]; then
+                echo "- **PIN NOT WRITTEN.** \`chart/sockguard/Chart.yaml\` on \`${TARGET_BRANCH}\` does not declare appVersion \`${RELEASE_VERSION}\`. Sync main into \`${TARGET_BRANCH}\`, then rerun this job."
+              fi
             fi
           } >> "$GITHUB_STEP_SUMMARY"

@@ -1632,7 +1632,7 @@ func TestLibpodLocalBuildRequiresBlindWriteAck(t *testing.T) {
 	const path = "/libpod/local/build"
 
 	t.Run("denies a daemon-host build context under the default posture", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, path+"?localcontextdir=%2Fetc", nil)
+		req := boundedRequest(t, http.MethodPost, path+"?localcontextdir=%2Fetc", nil)
 		reason, err := newBuildPolicy(BuildOptions{}).inspect(nil, req, NormalizePath(req.URL.Path))
 		if err != nil {
 			t.Fatalf("inspect() error = %v", err)
@@ -1646,7 +1646,7 @@ func TestLibpodLocalBuildRequiresBlindWriteAck(t *testing.T) {
 		// allow_run_instructions is what turns the body scan off for
 		// /libpod/build; it must not double as consent for a build whose
 		// context is a host directory.
-		req := httptest.NewRequest(http.MethodPost, path+"?localcontextdir=%2Fetc", nil)
+		req := boundedRequest(t, http.MethodPost, path+"?localcontextdir=%2Fetc", nil)
 		reason, err := newBuildPolicy(BuildOptions{AllowRunInstructions: true, AllowRemoteContext: true}).inspect(nil, req, NormalizePath(req.URL.Path))
 		if err != nil {
 			t.Fatalf("inspect() error = %v", err)
@@ -1657,7 +1657,7 @@ func TestLibpodLocalBuildRequiresBlindWriteAck(t *testing.T) {
 	})
 
 	t.Run("allows once the operator acknowledges the blind write", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, path+"?localcontextdir=%2Fsrv%2Fapp", nil)
+		req := boundedRequest(t, http.MethodPost, path+"?localcontextdir=%2Fsrv%2Fapp", nil)
 		reason, err := newBuildPolicy(BuildOptions{AllowBlindWrites: true, AllowRunInstructions: true, AllowHostNetwork: true}).inspect(nil, req, NormalizePath(req.URL.Path))
 		if err != nil {
 			t.Fatalf("inspect() error = %v", err)
@@ -1670,7 +1670,7 @@ func TestLibpodLocalBuildRequiresBlindWriteAck(t *testing.T) {
 	t.Run("the acknowledged local build still gets the libpod build controls", func(t *testing.T) {
 		// Both endpoints run through compat.buildImage, so the host-network
 		// control applies to the local spelling too.
-		req := httptest.NewRequest(http.MethodPost, path+"?localcontextdir=%2Fsrv%2Fapp&networkmode=host", nil)
+		req := boundedRequest(t, http.MethodPost, path+"?localcontextdir=%2Fsrv%2Fapp&networkmode=host", nil)
 		reason, err := newBuildPolicy(BuildOptions{AllowBlindWrites: true, AllowRunInstructions: true}).inspect(nil, req, NormalizePath(req.URL.Path))
 		if err != nil {
 			t.Fatalf("inspect() error = %v", err)
@@ -1682,7 +1682,7 @@ func TestLibpodLocalBuildRequiresBlindWriteAck(t *testing.T) {
 
 	t.Run("libpod build with a real body is unchanged", func(t *testing.T) {
 		payload := mustBuildContextTar(t, "Dockerfile", "FROM alpine\nRUN echo hi\n")
-		req := httptest.NewRequest(http.MethodPost, "/libpod/build", strings.NewReader(string(payload)))
+		req := boundedRequest(t, http.MethodPost, "/libpod/build", strings.NewReader(string(payload)))
 		reason, err := newBuildPolicy(BuildOptions{}).inspect(nil, req, NormalizePath(req.URL.Path))
 		if err != nil {
 			t.Fatalf("inspect() error = %v", err)

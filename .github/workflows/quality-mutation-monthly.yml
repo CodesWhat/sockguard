@@ -15,6 +15,14 @@ run-name: >-
 # badge counts reports from the same matrix.
 on:
   workflow_dispatch:
+    inputs:
+      packages:
+        description: >-
+          Comma-separated matrix leg names to run (for example route,metrics).
+          Empty runs every leg. A filtered run never publishes the badge.
+        required: false
+        default: ''
+        type: string
   schedule:
     - cron: '30 6 1 * *'  # Monthly on day 1 at 06:30 UTC
   # workflow_dispatch still requires a manual click per run, so exercising
@@ -60,6 +68,8 @@ jobs:
 
       - name: Compute matrix
         id: matrix
+        env:
+          MUTATION_ONLY: ${{ inputs.packages }}
         run: |
           set -euo pipefail
           matrix=$(bash scripts/ci/mutation-matrix.sh)
@@ -366,6 +376,13 @@ jobs:
             else print "red";
           }')
 
+          # The weighted total otherwise only reaches $GITHUB_OUTPUT, so the
+          # run page showed the per-package rows but not the number the badge
+          # is built from. Print it in the log and the summary, on every ref.
+          total_line="Weighted mutation score: ${pct}% (killed ${total_killed}, lived ${total_lived}, ${reports_found} of ${expected_reports} package reports)"
+          echo "${total_line}"
+          echo "**${total_line}**" >> "${GITHUB_STEP_SUMMARY}"
+
           {
             echo "reports_found=${reports_found}"
             echo "killed=${total_killed}"
@@ -394,7 +411,7 @@ jobs:
               echo "- Incomplete report set: ${REPORTS_FOUND} of ${EXPECTED_REPORTS}; badge left unchanged."
             else
               echo "- Weighted test efficacy (killed / (killed + lived)) across ${REPORTS_FOUND} package report(s): **${PCT}%**"
-              echo "- Mode: ADVISORY (non-blocking) -- this only refreshes \`.github/badges/mutation-score.json\`, no gate."
+              echo "- Mode: ADVISORY (non-blocking) -- this only refreshes \`mutation-score.json\` on the \`badges\` branch, no gate."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -402,22 +419,21 @@ jobs:
   # never scheduled for a `mutation/*` branch run, so branch-authored
   # workflow code never runs with the write permission or a persisted credential.
   #
-  # It runs on the default branch and commits to the active development
-  # branch, which are two different things. `main` is the released version
-  # and only advances through a promotion PR: its ruleset answers a direct
-  # push with "Changes must be made through a pull request", which is how
-  # run 34041041301 died in this job's "Commit badge JSON" step. A badge
-  # refreshed monthly on `main` would also mutate a committed artifact
-  # underneath the GA tag `main` carries. The commit therefore goes to the
-  # branch renovate.json names, resolved by scripts/ci/active-dev-branch.sh
-  # from the checked-out default branch, and reaches `main` at the next
-  # promotion like every other change. README's shields.io endpoint reads
-  # `main`'s copy on purpose, so the published score is the score as of the
-  # last release rather than a number that moves between tags.
+  # It runs on the default branch and publishes to a dedicated `badges`
+  # branch, an orphan that holds only mutation-score.json. Neither `main` nor
+  # the development branch can take the commit: `main` is the released version
+  # and only advances through a promotion PR (its ruleset answers a direct
+  # push with "Changes must be made through a pull request", which is how run
+  # 34041041301 died in this job's "Commit badge JSON" step), and the
+  # dev/* and maintenance/* rulesets are meant to require status checks, which
+  # a bot commit that no workflow ever ran on can't satisfy. A branch outside
+  # those rulesets that nothing else reads is the one place a monthly
+  # generated file can land without a PR. README's shields.io endpoint reads
+  # it from there.
   update-badge:
     name: "Update mutation score badge"
     needs: score
-    if: needs.score.outputs.skip != 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: needs.score.outputs.skip != 'true' && inputs.packages == '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -438,38 +454,30 @@ jobs:
         with:
           persist-credentials: true
 
-      # renovate.json is read from the default-branch checkout above, the
-      # ref this job is gated to, so the answer comes from the same commit
-      # release-cut.yml asserts against and not from whatever the target
-      # branch happens to say about itself.
-      - name: Resolve the active development branch
-        id: target
-        env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          set -euo pipefail
-          branch="$(bash scripts/ci/active-dev-branch.sh renovate.json)"
-          echo "branch=${branch}" >> "$GITHUB_OUTPUT"
-          echo "Publishing the mutation badge to ${branch}."
-
-      - name: Check out the active development branch
-        env:
-          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
-        run: |
-          set -euo pipefail
-          git fetch --depth=1 origin "${TARGET_BRANCH}"
-          git checkout -B "${TARGET_BRANCH}" FETCH_HEAD
-
       - name: Write badge JSON
         env:
           PCT: ${{ needs.score.outputs.pct }}
           COLOR: ${{ needs.score.outputs.color }}
         run: |
           set -euo pipefail
-          mkdir -p .github/badges
+          # Outside the work tree: the checkout below replaces its contents.
           jq -n --arg label "mutation score" --arg message "${PCT}%" --arg color "$COLOR" \
             '{schemaVersion: 1, label: $label, message: $message, color: $color}' \
-            > .github/badges/mutation-score.json
+            > "${RUNNER_TEMP}/mutation-score.json"
+
+      - name: Check out the badges branch
+        run: |
+          set -euo pipefail
+          # Fully qualified, so a tag named `badges` is never what this finds.
+          remote_record="$(git ls-remote --heads origin refs/heads/badges)"
+          if [ -n "${remote_record}" ]; then
+            git fetch --depth=1 origin "+refs/heads/badges:refs/remotes/origin/badges"
+            git checkout -B badges refs/remotes/origin/badges
+          else
+            echo "No badges branch yet; creating it as an orphan that holds only the badge JSON."
+            git checkout --orphan badges
+            git rm -rf --quiet .
+          fi
 
       - name: Commit badge JSON
         env:
@@ -477,17 +485,17 @@ jobs:
           KILLED: ${{ needs.score.outputs.killed }}
           LIVED: ${{ needs.score.outputs.lived }}
           REPORTS_FOUND: ${{ needs.score.outputs.reports_found }}
-          TARGET_REF: ${{ steps.target.outputs.branch }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .github/badges/mutation-score.json
-          if git diff --cached --quiet; then
-            echo "mutation score unchanged at ${PCT}% on ${TARGET_REF} -- nothing to commit"
+          cp "${RUNNER_TEMP}/mutation-score.json" mutation-score.json
+          git add mutation-score.json
+          if [ -z "$(git status --porcelain -- mutation-score.json)" ]; then
+            echo "mutation score unchanged at ${PCT}% on badges -- nothing to commit"
             exit 0
           fi
           git commit -m "chore(badges): update mutation score to ${PCT}% (killed ${KILLED}, lived ${LIVED}, ${REPORTS_FOUND} package reports)"
           # Fully qualified so the push can only ever create or move a
           # branch ref, never resolve to a tag of the same name.
-          git push origin "HEAD:refs/heads/${TARGET_REF}"
+          git push origin "HEAD:refs/heads/badges"
