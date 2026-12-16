@@ -85,4 +85,26 @@ describe("quality fuzz workflows", () => {
       "the cap only matters while one nightly half is wider than it; drop this test if that stops being true",
     );
   });
+
+  it("keeps the nightly retry budget and cap check tied to the job timeout", () => {
+    const source = readFileSync(
+      resolve(repoRoot, ".github/workflows/quality-fuzz-nightly.yml"),
+      "utf8",
+    );
+    const jobCap = /^ {4}timeout-minutes: (\d+)$/gm;
+    const caps = [...source.matchAll(jobCap)].map((m) => m[1]);
+    const envCap = /JOB_TIMEOUT_MINUTES: "(\d+)"/.exec(source);
+    assert.ok(envCap, "budget step must pass JOB_TIMEOUT_MINUTES");
+    assert.ok(
+      caps.includes(envCap[1]),
+      "JOB_TIMEOUT_MINUTES must equal the fuzz job timeout-minutes",
+    );
+    assert.match(
+      source,
+      /fuzz_check_budget_fits_cap "\$\{FUZZTIME\}" "\$\{JOB_TIMEOUT_MINUTES\}" 600 \|\| exit 1/,
+    );
+    assert.match(source, /fuzz_retry_budget "\$\{FUZZTIME\}"/);
+    assert.match(source, /run_fuzz "\$\{RETRY_FUZZTIME\}" "\$\{RETRY_TIMEOUT\}"/);
+    assert.match(source, /Max 45m/);
+  });
 });

@@ -18,7 +18,8 @@ run-name: >-
 # regression smoke. This workflow is
 # where the deep coverage work
 # happens: 8 minutes per fuzzer by default (overridable via
-# `workflow_dispatch` input up to the job `timeout-minutes` cap), matrix-
+# `workflow_dispatch` input, up to 45m so the flake retry still fits under
+# the job `timeout-minutes` cap), matrix-
 # parallelized across runners. The list lives in
 # `.github/ci-fuzzers-nightly.json`. A scheduled night runs half of it: the
 # even indexes on even UTC days (since the epoch) and the odd indexes on odd
@@ -49,7 +50,7 @@ on:
   workflow_dispatch:
     inputs:
       fuzztime:
-        description: "Per-fuzzer coverage budget (Go duration, e.g. 8m, 1h). Max ≈55m before the job timeout trims it."
+        description: "Per-fuzzer coverage budget (Go duration, e.g. 8m, 45m). Max 45m (the 75m job cap minus two 10m watchdog cushions, a 5m flake retry and 5m of setup); a longer value fails fast."
         required: false
         default: "8m"
       half:
@@ -125,9 +126,10 @@ jobs:
     needs: plan
     runs-on: ubuntu-24.04
     # Job-level cap is the hard ceiling regardless of what -fuzztime asks
-    # for. Keep it comfortably above the default budget run twice (the Fuzz
-    # step retries the known boundary flake once → ~2×8m + setup) and above
-    # the longest documented manual budget plus the fuzz watchdog cushion.
+    # for. The Resolve fuzz budget step fails fast unless -fuzztime + the
+    # watchdog cushion + the flake retry (min(fuzztime, 5m)) + its watchdog
+    # cushion + 5m of setup fits under it, so the job never dies at the cap mid-retry with no
+    # post steps. Keep JOB_TIMEOUT_MINUTES there equal to this value.
     timeout-minutes: 75
 
     strategy:
@@ -220,12 +222,20 @@ jobs:
         id: budget
         env:
           INPUT_FUZZTIME: ${{ github.event.inputs.fuzztime }}
+          JOB_TIMEOUT_MINUTES: "75"
         run: |
           FUZZTIME="${INPUT_FUZZTIME:-8m}"
           source scripts/fuzz-duration.sh
           TEST_TIMEOUT="$(fuzz_timeout_for_budget "${FUZZTIME}" 600)" || exit 1
-          echo "fuzztime=${FUZZTIME}" >> "$GITHUB_OUTPUT"
-          echo "test_timeout=${TEST_TIMEOUT}" >> "$GITHUB_OUTPUT"
+          fuzz_check_budget_fits_cap "${FUZZTIME}" "${JOB_TIMEOUT_MINUTES}" 600 || exit 1
+          RETRY_FUZZTIME="$(fuzz_retry_budget "${FUZZTIME}")" || exit 1
+          RETRY_TIMEOUT="$(fuzz_timeout_for_budget "${RETRY_FUZZTIME}" 600)" || exit 1
+          {
+            echo "fuzztime=${FUZZTIME}"
+            echo "test_timeout=${TEST_TIMEOUT}"
+            echo "retry_fuzztime=${RETRY_FUZZTIME}"
+            echo "retry_timeout=${RETRY_TIMEOUT}"
+          } >> "$GITHUB_OUTPUT"
           echo "Running ${{ matrix.fuzzer.name }} for ${FUZZTIME} with ${TEST_TIMEOUT} watchdog"
 
       - name: Fuzz ${{ matrix.fuzzer.name }}
@@ -236,6 +246,8 @@ jobs:
           PKG: ${{ matrix.fuzzer.pkg }}
           FUZZTIME: ${{ steps.budget.outputs.fuzztime }}
           TEST_TIMEOUT: ${{ steps.budget.outputs.test_timeout }}
+          RETRY_FUZZTIME: ${{ steps.budget.outputs.retry_fuzztime }}
+          RETRY_TIMEOUT: ${{ steps.budget.outputs.retry_timeout }}
         run: |
           # -run=^$ skips normal unit tests in the package so only the fuzz
           # driver runs. TEST_TIMEOUT is FUZZTIME plus a cushion, so hangs
@@ -247,15 +259,17 @@ jobs:
           # even though no input failed. We retry that one case ONCE. A real
           # crasher (Go prints "Failing input written to testdata/...") or a
           # genuine hang (the -timeout watchdog prints "test timed out") fails
-          # immediately and is never retried.
+          # immediately and is never retried. The retry only confirms the flake,
+          # so it runs min(FUZZTIME, 5m) with its own watchdog; a full-budget
+          # retry would blow the job cap on a long manual fuzztime.
           LOG="${RUNNER_TEMP}/fuzz-${FUZZER}.log"
 
           run_fuzz() {
             go test -run='^$' \
               -fuzz="^${FUZZER}\$" \
-              -fuzztime="${FUZZTIME}" \
+              -fuzztime="$1" \
               -fuzzminimizetime=5s \
-              -timeout="${TEST_TIMEOUT}" \
+              -timeout="$2" \
               "${PKG}" 2>&1 | tee "${LOG}"
             return "${PIPESTATUS[0]}"
           }
@@ -264,7 +278,12 @@ jobs:
 
           for attempt in 1 2; do
             rc=0
-            run_fuzz || rc=$?
+            if [ "${attempt}" -eq 1 ]; then
+              run_fuzz "${FUZZTIME}" "${TEST_TIMEOUT}" || rc=$?
+            else
+              echo "Retrying ${FUZZER} for ${RETRY_FUZZTIME} with ${RETRY_TIMEOUT} watchdog"
+              run_fuzz "${RETRY_FUZZTIME}" "${RETRY_TIMEOUT}" || rc=$?
+            fi
 
             if [ "${rc}" -eq 0 ]; then
               emit pass

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The nightly deep fuzz's flake retry now runs `min(fuzztime, 5m)` with its own matching `-timeout` instead of repeating the full `-fuzztime`. With a manual `fuzztime=50m` the old retry needed another 50m, so the 75m job cap killed the leg mid-retry and skipped the corpus save, the failure artifact and the summary (`FuzzImageBatchReferences`, run 49674057595). The Resolve fuzz budget step now also fails fast with an `::error::` naming the maximum when fuzztime plus the 10m watchdog cushion, the retry with its own 10m watchdog cushion and 5m of setup would not fit the job cap, which makes 45m the real maximum for the `fuzztime` input.
 - The nightly deep fuzz workflow takes an optional `fuzzers` input on manual dispatch, a comma-separated list of fuzz function names such as `FuzzReadTarget,FuzzReadCreateNames`. Empty runs the list `half` picks as before. When set it selects from the full list and `half` is ignored, whitespace and duplicate names are dropped, and an unknown or malformed name fails the plan job with an error naming it, so a typo never runs nothing. Scheduled runs never set it.
 
 ## [3.5.7-rc.1] - 2026-12-15
