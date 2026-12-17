@@ -46,7 +46,7 @@ CodesWhat develops and maintains Sockguard at [getsockguard.com](https://www.get
 This is a separate project from [Buildkite's Sockguard](https://github.com/buildkite/sockguard), which was archived in 2021.
 
 > [!NOTE]
-> **v3.5.7 is the latest stable release.** It is a build and CI release: `request_body.build.restrict_base_images_to_image_pull` holds Dockerfile and build request images to the `image_pull` allowlist, compliance report evidence says whether each line is met, and the chart pin, benchmark gate and fuzz runs get sturdier. Only the 3.5.x line gets security fixes now. Review the [migration guide](https://getsockguard.com/docs/migration) before upgrading and see [CHANGELOG.md](CHANGELOG.md) for the release notes.
+> **v3.5.8 is the latest stable release.** It adds eight parser fuzz targets and mutation regression tests. Only the 3.5.x line gets security fixes. Review the [migration guide](https://getsockguard.com/docs/migration) before upgrading and see [CHANGELOG.md](CHANGELOG.md) for the release notes.
 
 <h2 align="center">Contents</h2>
 
@@ -443,7 +443,7 @@ The container image is the supported install path; see the [getting-started guid
 Kubernetes users get a Helm chart as a signed OCI artifact for stable releases from the current line, starting with v3.0.0:
 
 ```bash
-helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.7
+helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.8
 ```
 
 See [Helm in the getting-started guide](https://getsockguard.com/docs/getting-started#helm) and [chart verification](https://getsockguard.com/docs/verification#verifying-the-helm-chart).
@@ -605,6 +605,7 @@ Added in 2.2.11: native Podman container and pod creates refuse caller-selected 
 | **v3.5.5** ✅ | Podman and ownership hardening | Podman builds gate the SBOM scanner parameters, the native Podman container create enforces `require_no_new_privileges`, `require_drop_all_capabilities`, `required_labels` and `deny_selinux_label_override` and refuses `cgroups_mode` and `seccomp_policy` values that skip a configured limit, and owner isolation covers named volumes in a create's `Volumes` map, cluster volumes, volume labels and delete races. Adds `allowed_secrets` and `ownership.implicit_volumes: create`. Only 3.5.x gets security fixes. |
 | **v3.5.6** ✅ | Route table and ownership hardening | Owner isolation, visibility and redaction read container, network, volume, image and exec names the way Docker and Podman route them, so names with slashes are checked whole. The filter refuses paths with ASCII control characters. The native Podman create checks `mounts` volumes and honors `deny_namespace_path_mode`, and `require_internal_networks` and the first deny reason match the Docker-compatible create. Request metrics and the stream and hijack classes read one route table. The `gitlab-runner` preset runs under owner isolation, and `ownership.implicit_volume_names` limits which missing volumes get created. Only 3.5.x gets security fixes. |
 | **v3.5.7** ✅ | Build base images and CI | `request_body.build.restrict_base_images_to_image_pull` holds every image a Dockerfile and a build request name to the `image_pull` registry allowlist, and the official `docker/dockerfile` frontend is accepted on a stable tag or digest. Compliance report evidence lines say whether each is met. The chart image pin reaches the development branch through a reviewed PR, pull requests get a benchmark regression gate, and the nightly fuzz run fits the shared runner pool. |
+| **v3.5.8** ✅ | Parser and policy tests | Adds eight parser fuzz targets and mutation regression tests for admission, ownership, config, proxying and response filtering. |
 | **v3.1** | Security Hardening | Mutation-test hardening covers admission, ownership, bounded parsing and runtime limits, including OCI archives, drive-letter mounts, denial formatting and engine-specific CPU and profile policies. The [November 6 whole-suite run](https://github.com/CodesWhat/sockguard/actions/runs/42288257125) measured 97.9821% test efficacy across all 43 packages at the source tree merged as `7dbc523f`, exceeding the unchanged 97.8% target; timeouts are counted separately. |
 | **v2.4.0** ✅ | BuildKit Compatibility | Local Dockerfile builds with Buildx v0.33.0 and v0.38.0 are verified against Docker 29.5.2. The built-in compiler is mediated under the existing policy and owner checks; arbitrary daemon frontend images, attestations and filesystem-loaded nested builds remain denied. See the [docs roadmap](https://getsockguard.com/docs/roadmap#shipped-in-v240) |
 | **v2.4.1** ✅ | Exec Target Protection & CA Refresh | Protected container labels block Docker and Podman exec create/start, including in the proxy itself. Exec-create pins the inspected ID; the CA bundle is refreshed and published-image Grype no longer sets up a builder. |
