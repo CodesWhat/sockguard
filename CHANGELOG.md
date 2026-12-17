@@ -7,9 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.8-rc.1] - 2026-12-17
+
 ### Changed
 
 - Added eight fuzz targets for parsers that read daemon, frontend or client bytes and had none: `FuzzDecodeContainerInspect` and `FuzzDecodeID` in `internal/dockerresource`, `FuzzProbe` and `FuzzProbeInfo` in `internal/upstreamflavor`, `FuzzGatewayRelay` and `FuzzOperationReporter` in `internal/buildkitrunner`, `FuzzRequestMiddlewareChain` in `internal/logging`, and `FuzzScopeImageProjection` in `internal/responsefilter`. All eight are in the nightly deep fuzz list.
+
+- Added mutation regression tests for admission, network and ownership checks, config validation, proxy behavior and response filtering. The five-leg rerun recorded 30 live mutants, down from 57.
 
 ## [3.5.7] - 2026-12-16
 
