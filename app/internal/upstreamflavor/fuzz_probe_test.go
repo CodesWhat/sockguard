@@ -53,6 +53,7 @@ func FuzzProbe(f *testing.F) {
 	f.Add(uint8(0), "", []byte(`{"Components":[{"Name":"Engine","Version":"27.3.1"}]}`))
 	f.Add(uint8(0), "Docker/27.3.1 (linux)", []byte(`{"Components":[{"Name":"Engine","Version":"27.3.1"}]}`))
 	f.Add(uint8(0), "Libpod/6.0.0 (linux)", []byte(`{"Components":[{"Name":"Podman Engine","Version":"6.0.0"}]}`))
+	f.Add(uint8(0), "Libpod/6.0.0", []byte(`{"Components":[{"Name":"Podman Engine","Version":"6.18446744073709551616.0"}]}`))
 	f.Add(uint8(0), "Libpod/5.8.1", []byte(`{"Components":[{"Name":"Podman Engine","Version":"5.8.1"}]}`))
 	f.Add(uint8(0), "Libpod/6.1.0", []byte(`{"Components":[{"Name":"Podman Engine","Version":"v6.1.0+rc.1"},{"Name":"Podman Engine","Version":"06.1.0"}]}`))
 	f.Add(uint8(0), "Libpod/6.0.0", []byte(`{"Components":[{"Name":"Engine"}]}`))
@@ -133,27 +134,26 @@ func podmanEngineVersions(t *testing.T, body []byte) []string {
 // and no pre-release tag.
 func fuzzReleasedSixOrNewer(version string) bool {
 	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
-	if build := strings.IndexByte(version, '+'); build >= 0 {
-		version = version[:build]
+	core, build, hasBuild := strings.Cut(version, "+")
+	if hasBuild {
+		for part := range strings.SplitSeq(build, ".") {
+			if part == "" || strings.Trim(part, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-") != "" {
+				return false
+			}
+		}
 	}
-	parts := strings.Split(version, ".")
+	parts := strings.Split(core, ".")
 	if len(parts) != 3 {
 		return false
 	}
-	var major uint64
-	for i, part := range parts {
-		if part == "" || (len(part) > 1 && part[0] == '0') {
+	for _, part := range parts {
+		if part == "" || (len(part) > 1 && part[0] == '0') ||
+			strings.ContainsFunc(part, func(r rune) bool { return r < '0' || r > '9' }) {
 			return false
-		}
-		n, err := strconv.ParseUint(part, 10, 64)
-		if err != nil {
-			return false
-		}
-		if i == 0 {
-			major = n
 		}
 	}
-	return major >= 6
+	major, err := strconv.ParseUint(parts[0], 10, 64)
+	return err == nil && major >= 6
 }
 
 // FuzzProbeInfo drives a hostile GET /info answer through the two probes that
@@ -168,6 +168,7 @@ func FuzzProbeInfo(f *testing.F) {
 	f.Add(uint8(0), []byte(`{"CgroupVersion":2,"DockerRootDir":null}`))
 	f.Add(uint8(0), []byte(`{"CgroupVersion":"","DockerRootDir":""}`))
 	f.Add(uint8(0), []byte(`{"CgroupVersion":"2","CgroupVersion":"1"}`))
+	f.Add(uint8(0), []byte(`{"CgroupVersion":2,"CgroupVersion":"2","DockerRootDir":false,"DockerRootDir":"/x"}`))
 	f.Add(uint8(0), []byte(`{"cgroupversion":"1","dockerrootdir":"/x"}`))
 	f.Add(uint8(0), []byte(`{"CgroupVersion":"2"} trailing`))
 	f.Add(uint8(0), []byte(`[]`))
@@ -194,8 +195,9 @@ func FuzzProbeInfo(f *testing.F) {
 			if status != http.StatusOK {
 				t.Fatalf("ProbeCgroupVersion accepted HTTP %d", status)
 			}
-			var payload struct{ CgroupVersion string }
-			if json.Unmarshal(body, &payload) != nil || payload.CgroupVersion != version {
+			var payload struct{ CgroupVersion json.RawMessage }
+			var want string
+			if json.Unmarshal(body, &payload) != nil || json.Unmarshal(payload.CgroupVersion, &want) != nil || want != version {
 				t.Fatalf("ProbeCgroupVersion(%q) = %q, which the body does not carry", body, version)
 			}
 		}
@@ -213,8 +215,9 @@ func FuzzProbeInfo(f *testing.F) {
 		if status != http.StatusOK {
 			t.Fatalf("ProbeDockerRootDir accepted HTTP %d", status)
 		}
-		var payload struct{ DockerRootDir string }
-		if json.Unmarshal(body, &payload) != nil || payload.DockerRootDir != root {
+		var payload struct{ DockerRootDir json.RawMessage }
+		var want string
+		if json.Unmarshal(body, &payload) != nil || json.Unmarshal(payload.DockerRootDir, &want) != nil || want != root {
 			t.Fatalf("ProbeDockerRootDir(%q) = %q, which the body does not carry", body, root)
 		}
 	})

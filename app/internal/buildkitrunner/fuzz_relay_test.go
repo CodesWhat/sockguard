@@ -4,18 +4,20 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproto/gateway"
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproto/pb"
 	"github.com/codeswhat/sockguard/v3/app/internal/h2conn"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -46,7 +48,7 @@ func FuzzGatewayRelay(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	f.Add(uint8(0), uint8(0), uint8(0), frameMessage(nil))
+	f.Add(uint8(1), uint8(0), uint8(0), frameMessage(nil))
 	f.Add(uint8(1), uint8(1), uint8(0), solve(op))
 	f.Add(uint8(1), uint8(1), uint8(0), solve(op, op, []byte{0xff}))
 	f.Add(uint8(1), uint8(1), uint8(0), solve())
@@ -54,30 +56,35 @@ func FuzzGatewayRelay(f *testing.F) {
 	f.Add(uint8(1), uint8(2), uint8(0), frameMessage([]byte{0x0a, 0x00}))
 	f.Add(uint8(1), uint8(0), uint8(1), frameMessage(nil))
 	f.Add(uint8(1), uint8(0), uint8(2), frameMessage(nil))
-	f.Add(uint8(0), uint8(11), uint8(0), frameMessage(nil))
-	f.Add(uint8(0), uint8(12), uint8(0), frameMessage(nil))
-	f.Add(uint8(0), uint8(0), uint8(3), frameMessage(nil))
-	f.Add(uint8(0), uint8(0), uint8(0), []byte{0, 0, 0, 0})
-	f.Add(uint8(0), uint8(0), uint8(0), append(frameMessage(nil), 0))
-	f.Add(uint8(0), uint8(0), uint8(0), []byte{1, 0, 0, 0, 0})
-	f.Add(uint8(0), uint8(0), uint8(0), []byte{0, 0xff, 0xff, 0xff, 0xff})
+	f.Add(uint8(1), uint8(11), uint8(0), frameMessage(nil))
+	f.Add(uint8(1), uint8(12), uint8(0), frameMessage(nil))
+	f.Add(uint8(1), uint8(0), uint8(3), frameMessage(nil))
+	f.Add(uint8(1), uint8(0), uint8(0), []byte{0, 0, 0, 0})
+	f.Add(uint8(1), uint8(0), uint8(0), append(frameMessage(nil), 0))
+	f.Add(uint8(1), uint8(0), uint8(0), []byte{1, 0, 0, 0, 0})
+	f.Add(uint8(1), uint8(0), uint8(0), []byte{0, 0xff, 0xff, 0xff, 0xff})
 	f.Add(uint8(0), uint8(0), uint8(0), []byte(nil))
 
 	var (
-		mu       sync.Mutex
-		upstream []byte
-		reached  int
+		mu             sync.Mutex
+		upstream       []byte
+		upstreamMethod string
+		upstreamTarget string
+		reached        int
 	)
+	responseFrame := []byte{0, 0, 0, 0, 2, 0x0a, 0}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		reached++
 		upstream = body
+		upstreamMethod = r.Method
+		upstreamTarget = r.URL.RequestURI()
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/grpc")
 		w.Header().Set("Trailer", "Grpc-Status, Grpc-Message")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(frameMessage([]byte{0x0a, 0x00}))
+		_, _ = w.Write(responseFrame)
 		w.Header().Set("Grpc-Status", "0")
 	}))
 	server.EnableHTTP2 = true
@@ -138,7 +145,7 @@ func FuzzGatewayRelay(f *testing.F) {
 
 		mu.Lock()
 		forwarded := reached - before
-		sent := bytes.Clone(upstream)
+		sent, sentMethod, sentTarget := upstream, upstreamMethod, upstreamTarget
 		mu.Unlock()
 		if forwarded > 1 {
 			t.Fatalf("one request reached the upstream %d times", forwarded)
@@ -154,34 +161,43 @@ func FuzzGatewayRelay(f *testing.F) {
 			t.Fatalf("relay answered without a Grpc-Status (target=%q body=%q)", target, body)
 		}
 
-		allowed := reqMethod == http.MethodPost && !query && gatewayMethod(method) && (encoding == "" || encoding == "identity")
+		var permitted bool
+		switch method {
+		case "Ping", "Solve", "ResolveImageConfig", "ResolveSourceMeta", "ReadFile", "ReadDir",
+			"StatFile", "Evaluate", "Return", "Inputs", "Warn":
+			permitted = true
+		}
+		validFrame := len(body) >= 5 && body[0] == 0 && binary.BigEndian.Uint32(body[1:5]) == uint32(len(body)-5)
+		shouldForward := reqMethod == http.MethodPost && !query && permitted && encoding != "gzip" && validFrame
+		if shouldForward && method == "Solve" {
+			var solve gateway.SolveRequest
+			shouldForward = proto.Unmarshal(body[5:], &solve) == nil
+			if shouldForward {
+				_, shouldForward = expectedFuzzOperations(solve.Definition.GetDef())
+			}
+		}
 		if forwarded == 0 {
 			if status == "0" {
 				t.Fatalf("relay reported success without reaching the upstream (target=%q body=%q)", target, body)
 			}
-			if allowed && (len(body) >= 5 && body[0] == 0 && method != "Solve") {
-				if payload, err := readMessage(bytes.NewReader(body)); err == nil {
-					t.Fatalf("relay refused a well-framed %s request (payload %d bytes), status %s", method, len(payload), status)
-				}
+			if shouldForward {
+				t.Fatalf("relay refused a valid %s request with status %s", method, status)
 			}
 			return
 		}
 
-		if !allowed {
+		if !shouldForward {
 			t.Fatalf("relay forwarded a request it must refuse: method=%s target=%q encoding=%q", reqMethod, target, encoding)
 		}
-		payload, err := readMessage(bytes.NewReader(body))
-		if err != nil {
-			t.Fatalf("relay forwarded a request whose framing is invalid: %v (body=%q)", err, body)
+		if sentMethod != http.MethodPost || sentTarget != target {
+			t.Fatalf("relay forwarded %s %q, want POST %q", sentMethod, sentTarget, target)
 		}
 		if !bytes.Equal(sent, body) {
 			t.Fatalf("relay rewrote the frontend frame: sent %q, upstream got %q", body, sent)
 		}
-		if method == "Solve" {
-			var solve gateway.SolveRequest
-			if err := proto.Unmarshal(payload, &solve); err != nil {
-				t.Fatalf("relay forwarded a Solve that does not parse: %v", err)
-			}
+		reply, err := io.ReadAll(result.Body)
+		if err != nil || result.StatusCode != http.StatusOK || status != "0" || !bytes.Equal(reply, responseFrame) {
+			t.Fatalf("relay returned HTTP %d, gRPC %q, frame %x, read error %v", result.StatusCode, status, reply, err)
 		}
 	})
 }
@@ -238,68 +254,77 @@ func FuzzOperationReporter(f *testing.F) {
 		reporter := newOperationReporter(&out)
 		err := reporter.write(&pb.Definition{Def: blobs})
 
+		expected, accepted := expectedFuzzOperations(blobs)
+		if accepted != (err == nil) {
+			t.Fatalf("reporter accepted = %t, want %t (error: %v)", err == nil, accepted, err)
+		}
+
 		trail := out.String()
-		decoder := json.NewDecoder(strings.NewReader(trail))
-		written := make(map[string][]byte)
-		var order []string
+		decoder := json.NewDecoder(bytes.NewReader(out.Bytes()))
 		total := 0
-		for decoder.More() {
+		for i, want := range expected {
 			var record operationRecord
 			if decodeErr := decoder.Decode(&record); decodeErr != nil {
-				t.Fatalf("report holds an undecodable record: %v", decodeErr)
+				t.Fatalf("cannot read record %d of %d: %v", i+1, len(expected), decodeErr)
 			}
-			if record.Digest != fmt.Sprintf("sha256:%x", sha256.Sum256(record.Encoded)) {
-				t.Fatalf("record digest %q does not match its encoded bytes", record.Digest)
+			if !bytes.Equal(record.Encoded, want.raw) || record.Digest != fmt.Sprintf("sha256:%x", sha256.Sum256(want.raw)) {
+				t.Fatalf("record %d has the wrong digest or raw operation", i+1)
 			}
-			if !json.Valid(record.Operation) {
-				t.Fatalf("record operation %q is not valid JSON", record.Operation)
+			var description pb.Op
+			if err := protojson.Unmarshal(record.Operation, &description); err != nil {
+				t.Fatalf("record %d has an invalid operation description: %v", i+1, err)
 			}
-			if _, dup := written[record.Digest]; dup {
-				t.Fatalf("operation %s reported twice", record.Digest)
+			if !proto.Equal(&description, want.operation) {
+				t.Fatalf("record %d description does not match its encoded operation", i+1)
 			}
-			written[record.Digest] = record.Encoded
-			order = append(order, record.Digest)
-			total += len(record.Encoded)
+			total += len(want.raw)
 		}
-		if len(reporter.seen) != len(written) || reporter.bytes != total {
-			t.Fatalf("reporter counts (%d ops, %d bytes) disagree with the trail (%d ops, %d bytes)", len(reporter.seen), reporter.bytes, len(written), total)
+		if err := decoder.Decode(new(operationRecord)); !errors.Is(err, io.EOF) {
+			t.Fatalf("report has data after its %d expected records: %v", len(expected), err)
 		}
-
-		// Records come out in the order the blobs went in, each blob once.
-		next := 0
-		for _, blob := range blobs {
-			digest := fmt.Sprintf("sha256:%x", sha256.Sum256(blob))
-			if next < len(order) && order[next] == digest {
-				next++
-			}
+		if len(reporter.seen) != len(expected) || reporter.bytes != total {
+			t.Fatalf("reporter counts (%d ops, %d bytes), want (%d ops, %d bytes)", len(reporter.seen), reporter.bytes, len(expected), total)
 		}
-		if err == nil {
-			if next != len(order) || len(written) != distinctBlobs(blobs) {
-				t.Fatalf("accepted definition reported %d of %d distinct operations", len(written), distinctBlobs(blobs))
-			}
-			for _, blob := range blobs {
-				if got, ok := written[fmt.Sprintf("sha256:%x", sha256.Sum256(blob))]; !ok || !bytes.Equal(got, blob) {
-					t.Fatalf("accepted definition lost operation %q", blob)
-				}
-			}
+		if accepted {
 			return
 		}
-
-		// A refusal repeats on retry and the retry adds nothing: the blobs
-		// that were accepted before the bad one are already on the trail.
 		if again := reporter.write(&pb.Definition{Def: blobs}); again == nil || again.Error() != err.Error() {
 			t.Fatalf("retry of a refused definition: first %v, then %v", err, again)
 		}
-		if out.String() != trail || strings.Count(trail, "\n") != len(order) {
-			t.Fatalf("a refused definition changed the trail on retry: %q -> %q (order %d)", trail, out.String(), len(order))
+		if out.String() != trail {
+			t.Fatal("retrying a refused definition changed the report")
 		}
 	})
 }
 
-func distinctBlobs(blobs [][]byte) int {
-	seen := make(map[string]struct{}, len(blobs))
-	for _, blob := range blobs {
-		seen[string(blob)] = struct{}{}
+type fuzzExpectedOperation struct {
+	raw       []byte
+	operation *pb.Op
+}
+
+func expectedFuzzOperations(blobs [][]byte) ([]fuzzExpectedOperation, bool) {
+	var prefix []fuzzExpectedOperation
+	seen := make(map[string]struct{})
+	total := 0
+	for _, raw := range blobs {
+		key := string(raw)
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		if len(prefix) == 4096 || total+len(raw) > 32<<20 {
+			return prefix, false
+		}
+		// The JSON description carries only fields known to the protobuf schema.
+		op := new(pb.Op)
+		if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(raw, op); err != nil {
+			return prefix, false
+		}
+		if _, err := protojson.Marshal(op); err != nil {
+			return prefix, false
+		}
+		prefix = append(prefix, fuzzExpectedOperation{raw: raw, operation: op})
+		seen[key] = struct{}{}
+		total += len(raw)
 	}
-	return len(seen)
+	return prefix, true
 }

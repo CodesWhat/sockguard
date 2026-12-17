@@ -3,6 +3,7 @@ package responsefilter
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"reflect"
 	"testing"
 )
@@ -17,8 +18,8 @@ func decodeFuzzJSON(t *testing.T, raw []byte) any {
 	if err := dec.Decode(&out); err != nil {
 		t.Fatalf("output %q is not JSON: %v", raw, err)
 	}
-	if dec.More() {
-		t.Fatalf("output %q carries more than one document", raw)
+	if err := dec.Decode(new(any)); err != io.EOF {
+		t.Fatalf("output %q has trailing data: %v", raw, err)
 	}
 	return out
 }
