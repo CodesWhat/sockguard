@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.8] - 2026-12-17
+
+v3.5.8 promotes v3.5.8-rc.1. It adds eight parser fuzz targets and mutation regression tests for admission, ownership, config, proxy behavior and response filtering.
+
 ## [3.5.8-rc.1] - 2026-12-17
 
 ### Changed

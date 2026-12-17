@@ -683,4 +683,14 @@ export const roadmap: Milestone[] = [
       "Opens a reviewed PR for the chart image pin, adds a benchmark regression gate, and fits the nightly fuzz run to the shared runner pool",
     ],
   },
+  {
+    version: "v3.5.8",
+    title: "Parser and Policy Tests",
+    emoji: "🧪",
+    status: "released",
+    items: [
+      "Adds eight nightly fuzz targets for request parsers, inspect decoders and BuildKit records",
+      "Adds mutation regression tests for admission, ownership, config, proxying and response filtering",
+    ],
+  },
 ];
