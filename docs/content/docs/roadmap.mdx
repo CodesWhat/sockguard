@@ -3,10 +3,9 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.5 is the current stable feature line, with v3.5.7 the latest release.
-This release is a build and CI release for Dockerfile base image allowlisting, compliance report evidence and the release and CI workflows, on top of
-the v3.5.6 owner isolation and path handling fixes. See the [migration guide](/migration) before upgrading. Only
-the 3.5.x line gets security fixes. The 3.4.x, 3.3.x, 3.2.x and 3.0.x lines are retired, so upgrade to 3.5.
+Sockguard v3.5 is the current stable feature line, with v3.5.8 the latest release.
+It adds eight parser fuzz targets and mutation regression tests. See the [migration guide](/migration) before upgrading.
+Only the 3.5.x line gets security fixes. The 3.4.x, 3.3.x, 3.2.x and 3.0.x lines are retired, so upgrade to 3.5.
 
 The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
 release under the MIT license; 2.2.x and earlier remain Apache-2.0. v2.3.1 is a
@@ -381,6 +380,11 @@ not a published v3.1 release or a statement-coverage score.
 | Build base images | `request_body.build.restrict_base_images_to_image_pull` holds every image the Dockerfile and the build request name to the `image_pull` registry allowlist. The official `docker/dockerfile` frontend is accepted on a stable tag or digest when it passes the same allowlist. |
 | Reports | Compliance report evidence lines say whether each one is met, and which ones are informational. |
 | Release and CI | The chart image pin reaches the development branch through a reviewed PR, pull requests get a benchmark regression gate, the nightly fuzz run fits the shared runner pool and takes a `fuzzers` dispatch input, and new fuzz targets cover more parsers and decoders. |
+
+## Shipped in v3.5.8
+
+- Eight fuzz targets cover Docker inspect decoders, upstream probes, BuildKit relay and operation records, request middleware and scoped image responses.
+- Mutation regression tests cover admission, ownership, config validation, proxying and response filtering.
 
 See the CHANGELOG for the full list.
 
