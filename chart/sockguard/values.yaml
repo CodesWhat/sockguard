@@ -24,8 +24,10 @@ probes:
 # Existing Secrets in the release namespace. Configure listen.tls in config
 # and use probes.mode: tcp when mounting these files.
 listenerTLS:
-  secretName: "" # tls.crt and tls.key mount under /etc/sockguard-listener-tls
-  clientCASecretName: "" # ca.crt mounts under /etc/sockguard-client-ca
+  # tls.crt and tls.key mount under /etc/sockguard-listener-tls.
+  secretName: ""
+  # ca.crt mounts under /etc/sockguard-client-ca.
+  clientCASecretName: ""
 
 # Sockguard configuration — passed verbatim as sockguard.yaml via ConfigMap.
 # The upstream socket must be /var/run/docker.sock because the DaemonSet
