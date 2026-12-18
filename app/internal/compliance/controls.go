@@ -181,7 +181,6 @@ var controls = []Control{
 	{ID: "5.30", Title: "Host user namespace not shared", Category: CategoryEnforced, Evaluate: bodyControl(nil,
 		boolCheck("container_create.allow_host_userns", false, func(rb *config.RequestBodyConfig) bool { return cc(rb).AllowHostUserNS }),
 	)},
-	{ID: "5.31", Title: "Docker socket not mounted inside containers", Category: CategoryEnforced, Evaluate: dockerSocketControl},
 
 	{ID: "2.6", Title: "TLS authentication for Docker daemon", Category: CategoryInfluenced, Evaluate: tlsListenersControl},
 	{ID: "4.5", Title: "Content trust for Docker", Category: CategoryInfluenced, Evaluate: bodyControl(
@@ -202,6 +201,7 @@ var controls = []Control{
 		boolCheck("exec.allow_privileged", false, func(rb *config.RequestBodyConfig) bool { return rb.Exec.AllowPrivileged }),
 		boolCheck("exec.allow_root_user", false, func(rb *config.RequestBodyConfig) bool { return rb.Exec.AllowRootUser }),
 	))},
+	{ID: "5.31", Title: "Docker socket not mounted inside containers", Category: CategoryInfluenced, Evaluate: dockerSocketControl},
 	{ID: "7.x", Title: "Swarm controls (operations)", Category: CategoryInfluenced, Evaluate: swarmControl},
 
 	{ID: "1.x", Title: "Host configuration", Category: CategoryOutsideScope,

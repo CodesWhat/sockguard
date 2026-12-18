@@ -51,10 +51,6 @@ func TestCISPresetEnforcedControlsAreSatisfied(t *testing.T) {
 		if c.Category != CategoryEnforced {
 			continue
 		}
-		// 5.31 depends on how workloads are deployed, which no config can show.
-		if c.ID == "5.31" {
-			continue
-		}
 		// The network exposure gates need workload-specific values, so the
 		// preset leaves them off; see TestNetworkExposureControls.
 		if optInControls[c.ID] {
@@ -372,6 +368,9 @@ func TestDockerSocketNeedsEvidence(t *testing.T) {
 			cfg, data := loadPreset(t)
 			cfg.RequestBody.ContainerCreate.AllowedBindMounts = tt.binds
 			c := control(t, Generate(cfg, data), "5.31")
+			if c.Category != CategoryInfluenced {
+				t.Errorf("category = %s, want influenced", c.Category)
+			}
 			if c.Status != StatusNeedsEvidence {
 				t.Fatalf("status = %s, want needs_evidence", c.Status)
 			}
@@ -713,7 +712,7 @@ func TestControlTableMatchesDocs(t *testing.T) {
 	doc := string(raw)
 	for cat, heading := range map[Category]string{
 		CategoryEnforced:     "What sockguard enforces",
-		CategoryInfluenced:   "Beyond Section 5",
+		CategoryInfluenced:   "What Sockguard influences",
 		CategoryOutsideScope: "What sockguard cannot enforce",
 	} {
 		want := docIDs(t, doc, heading)

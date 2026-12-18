@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The CIS report classifies control 5.31 as influenced. Verifying that workloads avoid mounting the Docker socket requires deployment evidence.
+
 - `sockguard match --body-file` keeps Swarm node label checks offline. Node updates that need live labels are denied, and the command lists the skipped lookup in `not_evaluated`. A body read failure reports only the read failure.
 
 - The BuildKit frontend runner refuses operation reports that exceed the JSON reader's nesting limit before writing them to the audit stream.
