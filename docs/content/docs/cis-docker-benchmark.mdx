@@ -113,8 +113,10 @@ from the benchmark.
 |---|---|---|
 | **2.6** | TLS authentication for Docker daemon | mTLS on the sockguard TCP listener (see [Configuration → mTLS](/configuration#mtls-client-selectors)) replaces direct daemon TLS for in-cluster consumers |
 | **4.5** | Content trust for Docker | `request_body.container_create.image_trust.mode: enforce` verifies cosign signatures on image references before the create reaches the daemon |
+| **5.1** | AppArmor profile enabled where applicable | `deny_unconfined_apparmor: true` refuses an explicit unconfined profile. Check AppArmor support and each running container's effective profile on the host |
+| **5.2** | SELinux security options set where applicable | `deny_selinux_disable: true` refuses requests to turn off SELinux labeling. Check SELinux state, policy and running container labels on the host |
 | **5.22/5.23** | Exec hardening | When a rule permits exec, the `request_body.exec` block applies the same admission gates documented above |
-| **7.x** | Swarm controls (operations) | This preset denies the entire `/swarm/**`, `/services/**`, `/nodes/**`, `/configs/**`, `/secrets/**` surface, meeting 7.1–7.10 by exclusion. Re-enable per rule for clusters that actually use Swarm |
+| **7.x** | Swarm controls (operations) | This preset denies Swarm API access through the proxy. The report checks representative routes. Audit the cluster's actual Swarm settings separately |
 
 ## What sockguard cannot enforce
 

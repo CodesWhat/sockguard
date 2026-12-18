@@ -67,6 +67,9 @@ func InspectBodyOffline(logger *slog.Logger, r *http.Request, cfg PolicyConfig, 
 	}
 
 	reason, code, status, hard := policy.inspectAllowedRequestMeta(logger, r, normPath, nil)
+	if hook == route.HookNode && cfg.Node.InspectNode == nil && code == reasonCodeRequestBodyInspectionFailed {
+		out.NotEvaluated = append(out.NotEvaluated, "current node labels (the proxy reads them from the daemon)")
+	}
 	if removeSpooled := closeSpooledRequestBody(logger, r); removeSpooled != nil {
 		defer removeSpooled()
 	}

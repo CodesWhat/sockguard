@@ -332,36 +332,7 @@ func (c *upstreamHealthChecker) check(ctx context.Context, upstreamSocket string
 // Handler returns an HTTP handler for the /health endpoint.
 func (m *Monitor) Handler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		uptime := time.Since(m.startTime).Seconds()
-
-		state, known := m.stateForRequest()
-
-		listeners := make([]ListenerStatus, 0)
-		if m.ListenersFunc != nil {
-			listeners = append(listeners, m.ListenersFunc()...)
-		}
-
-		response := HealthResponse{
-			Status:        "healthy",
-			Upstream:      state.Status,
-			Version:       version.Version,
-			UptimeSeconds: int(uptime),
-			Listeners:     listeners,
-		}
-		switch {
-		case known && state.Err != nil:
-			response.Error = "upstream unreachable"
-		case anyListenerRequiresAttention(listeners):
-			m.logger.WarnContext(r.Context(), "health check failed: a configured listener is not serving",
-				"listeners", listeners,
-			)
-			response.Error = "listener not serving"
-		case !known:
-			// A probe is running and has never yet produced a verdict, so there
-			// is nothing to serve and this request must not queue behind it —
-			// see stateForRequest.
-			response.Error = "upstream check in progress"
-		}
+		response := m.checkResponse(r.Context())
 
 		status := http.StatusOK
 		writeFailureMessage := "failed to write healthy response"
@@ -377,6 +348,52 @@ func (m *Monitor) Handler() http.HandlerFunc {
 			)
 		}
 	}
+}
+
+// ProbeHandler reports only the health status on an unauthenticated probe listener.
+func (m *Monitor) ProbeHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if m.checkResponse(r.Context()).Error != "" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}
+}
+
+func (m *Monitor) checkResponse(ctx context.Context) HealthResponse {
+	uptime := time.Since(m.startTime).Seconds()
+
+	state, known := m.stateForRequest()
+
+	listeners := make([]ListenerStatus, 0)
+	if m.ListenersFunc != nil {
+		listeners = append(listeners, m.ListenersFunc()...)
+	}
+
+	response := HealthResponse{
+		Status:        "healthy",
+		Upstream:      state.Status,
+		Version:       version.Version,
+		UptimeSeconds: int(uptime),
+		Listeners:     listeners,
+	}
+	switch {
+	case known && state.Err != nil:
+		response.Error = "upstream unreachable"
+	case anyListenerRequiresAttention(listeners):
+		m.logger.WarnContext(ctx, "health check failed: a configured listener is not serving",
+			"listeners", listeners,
+		)
+		response.Error = "listener not serving"
+	case !known:
+		// A probe is running and has never yet produced a verdict, so there
+		// is nothing to serve and this request must not queue behind it —
+		// see stateForRequest.
+		response.Error = "upstream check in progress"
+	}
+
+	return response
 }
 
 // State returns the latest known upstream watchdog or health-check state.

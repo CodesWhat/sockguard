@@ -17,9 +17,10 @@ func (c RequestBodyConfig) ToFilterOptions() filter.PolicyConfig {
 	// so a second knob would let an operator widen one endpoint and forget the
 	// other. One flag governs both — see filter.ContainerCreateOptions.AllowEndpointConfig.
 	// The granular endpoint_config block (#186) is cross-wired the same way.
+	network := c.Network.ToFilterOptions()
 	containerCreate := c.ContainerCreate.ToFilterOptions()
-	containerCreate.AllowEndpointConfig = c.Network.AllowEndpointConfig
-	containerCreate.EndpointConfig = c.Network.EndpointConfig.ToFilterOptions()
+	containerCreate.AllowEndpointConfig = network.AllowEndpointConfig
+	containerCreate.EndpointConfig = network.EndpointConfig
 
 	// volume.allowed_bind_mounts is deliberately NOT its own YAML key either.
 	// A local-driver volume whose options ask for a bind
@@ -43,9 +44,10 @@ func (c RequestBodyConfig) ToFilterOptions() filter.PolicyConfig {
 	// The libpod create's Networks map carries the same static-IP/MAC/options
 	// surface as POST /libpod/networks/*/connect, so it is cross-wired from
 	// libpod_network the same way containerCreate is from network above.
+	libpodNetwork := c.LibpodNetwork.ToFilterOptions()
 	libpodContainerCreate := c.LibpodContainerCreate.ToFilterOptions()
-	libpodContainerCreate.AllowEndpointConfig = c.LibpodNetwork.AllowEndpointConfig
-	libpodContainerCreate.EndpointConfig = c.LibpodNetwork.EndpointConfig.ToFilterOptions()
+	libpodContainerCreate.AllowEndpointConfig = libpodNetwork.AllowEndpointConfig
+	libpodContainerCreate.EndpointConfig = libpodNetwork.EndpointConfig
 
 	return filter.PolicyConfig{
 		ContainerCreate:       containerCreate,
@@ -59,7 +61,7 @@ func (c RequestBodyConfig) ToFilterOptions() filter.PolicyConfig {
 		ContainerArchive:      c.ContainerArchive.ToFilterOptions(),
 		ImageLoad:             c.ImageLoad.ToFilterOptions(),
 		Volume:                volume,
-		Network:               c.Network.ToFilterOptions(),
+		Network:               network,
 		Secret:                c.Secret.ToFilterOptions(),
 		Config:                c.Config.ToFilterOptions(),
 		Service:               service,
@@ -69,7 +71,7 @@ func (c RequestBodyConfig) ToFilterOptions() filter.PolicyConfig {
 		LibpodPodCreate:       c.LibpodPodCreate.ToFilterOptions(),
 		LibpodPlayKube:        c.LibpodPlayKube.ToFilterOptions(),
 		LibpodVolume:          libpodVolume,
-		LibpodNetwork:         c.LibpodNetwork.ToFilterOptions(),
+		LibpodNetwork:         libpodNetwork,
 		LibpodSecret:          c.LibpodSecret.ToFilterOptions(),
 		// Buildkit carries ONLY the Configured signal — see
 		// filter.BuildkitOptions's doc comment for why the richer

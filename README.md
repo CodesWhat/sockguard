@@ -618,11 +618,9 @@ Added in 2.2.11: native Podman container and pod creates refuse caller-selected 
 | **v2.4.8** ✅ | Security Backports | Backports request-filter, owner-isolation, audit-log and shutdown security fixes, and fixes random Buildx build failures. |
 | **v2.4.9** ✅ | Owner Isolation Fix | Owner isolation now refuses Podman's libpod manifest list writes and the Podman 6.2 volume rename route, which had no owner check. |
 | **v2.4.10** ✅ | Host Mount Policy | Requires an exact grant for each host mount source. Review existing host-backed resources after upgrading. |
-| **v2.x** | Supply Chain | `egress-policy: block` with curated allow-lists on high-privilege release jobs |
-| **v2.x** | Policy Refinement | Named rule path aliases and further response-policy refinement |
-| **v2.x** | Internals | Container-create ownership reference collectors are separated into bind, mount and endpoint helpers with the same isolation checks. Code-review backlog: collapse the config → filter-options → policy translation layers behind a single source of truth; profiling-gated JSON redaction fast path |
-| **v2.x** | Compliance | CIS Docker Benchmark control mapping, audit-ready policy templates |
-| **v2.x+** | Extensibility | Optional plugin extension points (WASM or Go plugins), OPA/Rego policy integration |
+| **Shipped** | Release egress | Release cutting and publication use per-job network egress allowlists. |
+| **Planned** | Internals | Consolidate config-to-policy translation and continue targeted mutation testing. |
+| **Planned** | Compliance | Expand CIS Docker Benchmark evidence and policy examples. |
 
 </details>
 

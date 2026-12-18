@@ -7,12 +7,44 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerresource"
 )
 
 func volumeKey(name string) lockKey { return lockKey{kind: dockerresource.KindVolume, name: name} }
+
+func TestKeyedLocksUseDefaultTimeoutAndCapacity(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		timeout time.Duration
+		maxKeys int
+	}{
+		{name: "zero"},
+		{name: "negative", timeout: -time.Second, maxKeys: -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				locks := NewKeyedLocks(tc.timeout, tc.maxKeys)
+				keys := []lockKey{volumeKey("first"), volumeKey("second")}
+				release, err := locks.Acquire(t.Context(), keys)
+				if err != nil {
+					t.Fatalf("acquire two uncontended keys with default settings: %v", err)
+				}
+				defer release()
+
+				start := time.Now()
+				if _, err := locks.Acquire(t.Context(), keys[:1]); !errors.Is(err, errLockTimeout) {
+					t.Fatalf("contending for the held key returned %v, want lock timeout", err)
+				}
+				if elapsed := time.Since(start); elapsed != DefaultLockTimeout {
+					t.Fatalf("waited %s, want the default %s", elapsed, DefaultLockTimeout)
+				}
+			})
+		})
+	}
+}
 
 func TestKeyedLocksSerializeOneKeyAndDropEntries(t *testing.T) {
 	locks := NewKeyedLocks(time.Second, 0)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/ownership"
 )
 
 var (
@@ -525,6 +526,23 @@ func bodyInspectionConfiguredForEndpoint(requestBody config.RequestBodyConfig, e
 	}
 }
 
+// compileRequestBodyPolicy combines the selected body scope with settings
+// that apply to every scope, including when match runs without a daemon.
+func compileRequestBodyPolicy(cfg *config.Config, body config.RequestBodyConfig) filter.PolicyConfig {
+	policy := body.ToFilterOptions()
+	policy.Exec.AllowBlindWrites = cfg.InsecureAllowBodyBlindWrites
+	policy.Build.AllowBlindWrites = cfg.InsecureAllowBodyBlindWrites
+	policy.ImageLoad.AllowBlindWrites = cfg.InsecureAllowBodyBlindWrites
+	policy.ContainerUpdate.AllowBlindWrites = cfg.InsecureAllowBodyBlindWrites
+	if cfg.OwnershipActive() {
+		policy.ImageLoad.OwnerLabelKey = cfg.Ownership.LabelKey
+		if policy.ImageLoad.OwnerLabelKey == "" {
+			policy.ImageLoad.OwnerLabelKey = ownership.DefaultLabelKey
+		}
+	}
+	return policy
+}
+
 func compileClientProfiles(cfg *config.Config) (map[string]filter.Policy, error) {
 	profiles := make(map[string]filter.Policy, len(cfg.Clients.Profiles))
 	for _, profile := range cfg.Clients.Profiles {
@@ -546,7 +564,7 @@ func compileClientProfiles(cfg *config.Config) (map[string]filter.Policy, error)
 		}
 		profiles[profile.Name] = filter.Policy{
 			Rules:        compiledRules,
-			PolicyConfig: profile.RequestBody.ToFilterOptions(),
+			PolicyConfig: compileRequestBodyPolicy(cfg, profile.RequestBody),
 		}
 	}
 	return profiles, nil

@@ -66,6 +66,7 @@ func TestCISPresetEnforcedControlsAreSatisfied(t *testing.T) {
 	}
 	got := statuses(r)
 	for id, want := range map[string]Status{
+		"5.1": StatusConfigured, "5.2": StatusConfigured,
 		"5.7/5.8": StatusNotConfigured, "5.13": StatusNotConfigured, "5.19": StatusConfigured, "5.29": StatusNotConfigured,
 		"5.20": StatusAlwaysOn, "5.24": StatusAlwaysOn, "5.31": StatusNeedsEvidence,
 		"7.x": StatusConfigured, "5.22/5.23": StatusConfigured,
@@ -83,6 +84,7 @@ func TestDefaultsStatuses(t *testing.T) {
 	cfg := config.Defaults()
 	got := statuses(Generate(&cfg, nil))
 	want := map[string]Status{
+		"5.1": StatusNotConfigured, "5.2": StatusNotConfigured,
 		"5.3": StatusNotConfigured, "5.4": StatusConfigured, "5.5": StatusConfigured,
 		"5.7/5.8": StatusNotConfigured, "5.13": StatusNotConfigured, "5.29": StatusNotConfigured,
 		"5.9": StatusConfigured, "5.10": StatusNotConfigured, "5.11": StatusNotConfigured,
