@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.9-rc.1] - 2026-12-18
+
 ### Added
 
 - Add the opt-in `probes.mode: dedicated` Helm setting for HTTP health checks with TLS or mutual TLS. The separate pod listener returns the health status without serving the Docker API or admin endpoints.
@@ -17,9 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `sockguard match --body-file` keeps Swarm node label checks offline. Node updates that need live labels are denied, and the command lists the skipped lookup in `not_evaluated`.
+- The CIS report classifies control 5.31 as influenced. Verifying that workloads avoid mounting the Docker socket requires deployment evidence.
+
+- `sockguard match --body-file` keeps Swarm node label checks offline. Node updates that need live labels are denied, and the command lists the skipped lookup in `not_evaluated`. A body read failure reports only the read failure.
 
 - The BuildKit frontend runner refuses operation reports that exceed the JSON reader's nesting limit before writing them to the audit stream.
+
+### Changed
+
+- Add an ownership regression for the default keyed-lock timeout and capacity.
 
 ## [3.5.8] - 2026-12-17
 

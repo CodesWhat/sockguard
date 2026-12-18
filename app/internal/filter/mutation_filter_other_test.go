@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 // evaluateRequestPolicyBounded logs a failure to apply or clear the read
@@ -202,6 +203,34 @@ func TestMutationFilterOtherInspectBodyOffline(t *testing.T) {
 }
 
 // A nil logger is replaced, and a logger that is passed is the one used.
+func TestInspectBodyOfflineReportsNodeLabelLookupOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		body       io.Reader
+		wantStatus int
+		wantLookup bool
+	}{
+		{"missing node inspector", strings.NewReader(`{"Labels":{}}`), http.StatusBadGateway, true},
+		{"unreadable body", iotest.ErrReader(errors.New("read failed")), http.StatusForbidden, false},
+		{"denied role change", strings.NewReader(`{"Role":"manager"}`), http.StatusForbidden, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "/nodes/test-node/update?version=1", tc.body)
+			result := InspectBodyOffline(nil, request, PolicyConfig{}, MutationOptions{})
+			if !result.Inspected || !result.Denied || result.Status != tc.wantStatus {
+				t.Fatalf("unexpected inspection result: %+v, want denial with status %d", result, tc.wantStatus)
+			}
+			if tc.wantLookup {
+				if len(result.NotEvaluated) != 1 || !strings.Contains(result.NotEvaluated[0], "current node labels") {
+					t.Errorf("NotEvaluated = %q, want the skipped node label lookup", result.NotEvaluated)
+				}
+			} else if len(result.NotEvaluated) != 0 {
+				t.Errorf("NotEvaluated = %q, want no skipped lookups", result.NotEvaluated)
+			}
+		})
+	}
+}
+
 func TestMutationFilterOtherInspectBodyOfflineLogger(t *testing.T) {
 	badBody := func() *http.Request {
 		return offlineRequest(http.MethodPost, "/containers/create", `{"Image":`)

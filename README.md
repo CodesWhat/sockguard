@@ -619,8 +619,8 @@ Added in 2.2.11: native Podman container and pod creates refuse caller-selected 
 | **v2.4.9** ✅ | Owner Isolation Fix | Owner isolation now refuses Podman's libpod manifest list writes and the Podman 6.2 volume rename route, which had no owner check. |
 | **v2.4.10** ✅ | Host Mount Policy | Requires an exact grant for each host mount source. Review existing host-backed resources after upgrading. |
 | **Shipped** | Release egress | Release cutting and publication use per-job network egress allowlists. |
-| **Planned** | Internals | Consolidate config-to-policy translation and continue targeted mutation testing. |
-| **Planned** | Compliance | Expand CIS Docker Benchmark evidence and policy examples. |
+| **Shipped** | Policy assembly | Live and offline evaluation share request-body policy translation. Targeted mutation testing continues as part of maintenance. |
+| **Shipped** | CIS evidence | The compliance report and runnable policy example distinguish configured controls from evidence that must come from the deployment. |
 
 </details>
 

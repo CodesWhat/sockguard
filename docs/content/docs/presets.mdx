@@ -1030,7 +1030,9 @@ before dockerd executes it. Unmasked system paths (`systempaths=unconfined`,
 
 ```yaml
 # Enforces CIS 5.3, 5.4, 5.5, 5.9, 5.10, 5.11, 5.12, 5.15, 5.16, 5.17,
-#          5.21, 5.22, 5.23, 5.25, 5.28, 5.30, 5.31 (structural)
+#          5.21, 5.22, 5.23, 5.25, 5.28, 5.30
+# 5.31 needs deployment evidence that workloads use the proxy socket
+# without mounting the Docker socket.
 # Allows:  container/image/network/volume reads, container lifecycle
 # Denies:  exec, build, swarm, secrets, plugins, process-list top,
 #          raw archive/log/attach
