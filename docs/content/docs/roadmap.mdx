@@ -394,18 +394,18 @@ Future work depends on risk and demand:
 
 - continue mutation-test hardening of rule evaluation, request-body inspection,
   response redaction, and configuration validation;
-- add release-job egress restrictions without breaking Sigstore, registry,
-  provenance, or SBOM publication;
 - expand the CIS Docker Benchmark mapping and audit-ready policy examples;
 - consolidate the config-to-filter-to-policy translation layers behind one
-  validated source of truth; and
-- evaluate named rule-path aliases and optional policy-extension mechanisms only
-  after their trust boundary and failure mode are concrete.
+  validated source of truth.
+
+Release cutting and publication already use per-job network egress allowlists.
+The v3.5.8 publisher ran with those rules for signatures, images, provenance,
+and the Helm chart. [v3.5.8 publisher](https://github.com/CodesWhat/sockguard/actions/runs/50078650265)
 
 The project does not plan to become a scheduler, container runtime, secrets
-manager, or general host firewall. OPA/Rego, WASM, or Go plugin support remains
-unscheduled because extending the policy engine also extends the trusted
-computing base.
+manager, or general host firewall. Named rule-path aliases were dropped.
+OPA/Rego, WASM, and Go plugin support remain unscheduled. Each would extend
+the trusted computing base and needs a concrete policy requirement.
 
 ## Shipped in v1.7
 

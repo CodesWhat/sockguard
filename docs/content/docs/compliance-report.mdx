@@ -95,6 +95,9 @@ A few controls have their own rules:
 - **4.5** is `configured` when `image_trust.mode` is `enforce` on
   `container_create`. Libpod and service image trust show up as evidence but
   don't change the status.
+- **5.1 and 5.2** report whether the Docker create policy denies explicit
+  AppArmor and SELinux opt-outs. Record host support and the effective profile
+  or labels of running containers as separate evidence.
 - **7.x** runs GET and POST probes against each of `/swarm/**`, `/services/**`,
   `/nodes/**`, `/configs/**` and `/secrets/**` through the same rule matcher
   `sockguard match` uses. It is `configured` when every probe is denied, in the

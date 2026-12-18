@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `sockguard match --body-file` keeps Swarm node label checks offline. Node updates that need live labels are denied, and the command lists the skipped lookup in `not_evaluated`.
 
+### Added
+
+- `sockguard report` lists the Docker create policy's AppArmor and SELinux settings as evidence for CIS Docker Benchmark controls 5.1 and 5.2. Host support and effective container settings still need deployment evidence.
+
 ## [3.5.8] - 2026-12-17
 
 v3.5.8 promotes v3.5.8-rc.1. It adds eight parser fuzz targets and mutation regression tests for admission, ownership, config, proxy behavior and response filtering.

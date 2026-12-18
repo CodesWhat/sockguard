@@ -1,6 +1,6 @@
 # Sockguard + CIS Docker Benchmark Gate
 
-**Who this is for:** Teams that need to evidence CIS Docker Benchmark v1.6.0 Section 5 (Container Runtime) compliance and want a single chokepoint where every `docker run` is checked before dockerd executes it. Any non-compliant create request returns `403` at the proxy layer — no container is ever started. The gate is consumer-agnostic: Portainer, a CI runner, a custom orchestrator, or a human with the Docker CLI all go through the same enforcement path.
+This example applies the CIS Docker Benchmark v1.6.0 controls that Sockguard can check when a create request passes through the proxy. Requests that fail one of these checks receive a denial before reaching Docker. Assess the host, daemon, and running containers separately.
 
 **What's exposed:** A unix socket shared via a named Docker volume (`sockguard-socket`). The placeholder `your-app` service uses the official `docker:cli` image so you can exec into it and run `docker run` commands against the gated socket to verify the gate interactively. Replace `your-app` with your real downstream consumer, pointing it at `unix:///var/run/sockguard/sockguard.sock` via `DOCKER_HOST`.
 
@@ -27,6 +27,16 @@ docker compose up -d
 ```
 
 ## Verification
+
+### Capture configuration evidence
+
+Run this from the example directory with the Sockguard CLI and the same configuration inputs as the deployment:
+
+```bash
+sockguard -c sockguard.yaml report -o markdown > sockguard-cis-report.md
+```
+
+Keep the report with the resolved Compose configuration and the deployment revision. The report includes the config file hash. For control 5.31, check that each workload mounts the proxy socket and has no direct socket mount. For 5.1 and 5.2, record the applicable host security module and inspect the effective profile or labels of running containers. Attach the host and runtime assessment for the matching benchmark version. [Docker Bench for Security](https://github.com/docker/docker-bench-security/tree/v1.6.0)
 
 ### Start the stack
 
