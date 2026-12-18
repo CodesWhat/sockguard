@@ -21,6 +21,12 @@ healthPath: /health
 probes:
   mode: http
 
+# Existing Secrets in the release namespace. Configure listen.tls in config
+# and use probes.mode: tcp when mounting these files.
+listenerTLS:
+  secretName: "" # tls.crt and tls.key mount under /etc/sockguard-listener-tls
+  clientCASecretName: "" # ca.crt mounts under /etc/sockguard-client-ca
+
 # Sockguard configuration — passed verbatim as sockguard.yaml via ConfigMap.
 # The upstream socket must be /var/run/docker.sock because the DaemonSet
 # mounts the host socket at that path.
@@ -86,9 +92,8 @@ service:
   port: 2375
   # The default candidate YAML listens on plaintext TCP :2375 inside the pod
   # with both explicit acknowledgments. This is for trusted cluster-internal
-  # traffic only. The chart does not mount TLS certificate files yet, so
-  # listen.tls needs files you provide another way, and probes.mode must be tcp
-  # because the kubelet cannot pass a TLS or mTLS listener with an HTTP probe.
+  # traffic only. For TLS, mount the files with listenerTLS and set probes.mode
+  # to tcp because the kubelet's HTTP probe cannot authenticate with mTLS.
 
 # Extra environment variables for unsigned deployments. Signed-policy mode
 # intentionally discards SOCKGUARD_* overlays, so every setting that affects a

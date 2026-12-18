@@ -33,6 +33,14 @@
     {{- fail "policy_bundle.signature_path must be /etc/sockguard-policy-bundle-signature/signature.json when policy bundle trust is configured" -}}
   {{- end -}}
 {{- end -}}
+{{- $listenerTLS := .Values.listenerTLS | default dict -}}
+{{- $probeMode := (.Values.probes | default dict).mode | default "http" -}}
+{{- if and $listenerTLS.clientCASecretName (not $listenerTLS.secretName) -}}
+  {{- fail "listenerTLS.clientCASecretName requires listenerTLS.secretName" -}}
+{{- end -}}
+{{- if and $listenerTLS.secretName (ne $probeMode "tcp") -}}
+  {{- fail "listenerTLS.secretName requires probes.mode=tcp" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -88,7 +96,7 @@ spec:
               containerPort: 2375
               protocol: TCP
           livenessProbe:
-            {{- if eq ((.Values.probes | default dict).mode | default "http") "tcp" }}
+            {{- if eq $probeMode "tcp" }}
             tcpSocket:
               port: proxy
             {{- else }}
@@ -99,7 +107,7 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 15
           readinessProbe:
-            {{- if eq ((.Values.probes | default dict).mode | default "http") "tcp" }}
+            {{- if eq $probeMode "tcp" }}
             tcpSocket:
               port: proxy
             {{- else }}
@@ -126,6 +134,16 @@ spec:
             - name: config
               mountPath: /etc/sockguard
               readOnly: true
+            {{- if $listenerTLS.secretName }}
+            - name: listener-tls
+              mountPath: /etc/sockguard-listener-tls
+              readOnly: true
+            {{- end }}
+            {{- if $listenerTLS.clientCASecretName }}
+            - name: listener-client-ca
+              mountPath: /etc/sockguard-client-ca
+              readOnly: true
+            {{- end }}
             {{- if $policyBundleTrustEnabled }}
             - name: policy-bundle-trust
               mountPath: /etc/sockguard-policy-bundle-trust
@@ -142,6 +160,24 @@ spec:
         - name: config
           configMap:
             name: {{ include "sockguard.fullname" . }}
+        {{- if $listenerTLS.secretName }}
+        - name: listener-tls
+          secret:
+            secretName: {{ $listenerTLS.secretName | quote }}
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+        {{- end }}
+        {{- if $listenerTLS.clientCASecretName }}
+        - name: listener-client-ca
+          secret:
+            secretName: {{ $listenerTLS.clientCASecretName | quote }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
         {{- if $policyBundleTrustEnabled }}
         - name: policy-bundle-trust
           {{- if eq $trustKind "secret" }}

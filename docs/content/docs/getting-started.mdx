@@ -69,6 +69,16 @@ helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.8
 
 Replace `3.5.8` with the release you want. Release candidates and patches from maintenance branches do not publish a chart; for those, install from the `chart/sockguard` directory of the matching tag. The chart does not grant Docker socket access beyond what its values configure, so review `helm show values oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.8` and set an explicit policy before installing. To check the chart's signature first, see [Verifying the Helm chart](/verification#verifying-the-helm-chart).
 
+To mount an existing listener certificate Secret, set `listenerTLS.secretName`
+to the name of a TLS Secret in the release namespace and set `probes.mode: tcp`.
+In the chart's `config` value, point `listen.tls.cert_file` and
+`listen.tls.key_file` at `/etc/sockguard-listener-tls/tls.crt` and
+`/etc/sockguard-listener-tls/tls.key`. For mutual TLS, reference a separate
+Secret containing `ca.crt` with `listenerTLS.clientCASecretName` and set
+`listen.tls.client_ca_file` to `/etc/sockguard-client-ca/ca.crt`. Restart the
+DaemonSet pods after changing the Secrets so the listener reloads its TLS
+settings. The Kubernetes TCP probes check whether the port accepts connections.
+
 ### Binary
 
 Download from [GitHub Releases](https://github.com/CodesWhat/sockguard/releases):

@@ -75,3 +75,58 @@ describe("rendered Helm security context", () => {
     assert.match(podSecurityContext, /^ {8}- 999$/m);
   });
 });
+
+describe("Helm listener TLS files", () => {
+  it("leaves the default deployment without TLS Secret mounts", () => {
+    const daemonSet = renderChart();
+    assert.doesNotMatch(daemonSet, /name: listener-(tls|client-ca)/u);
+  });
+
+  it("projects only the named certificate, key and optional client CA", () => {
+    const daemonSet = renderChart([
+      "--set-string",
+      "probes.mode=tcp,listenerTLS.secretName=server-cert,listenerTLS.clientCASecretName=client-trust",
+    ]);
+    const mounts = indentedBlock(daemonSet, "volumeMounts", 10);
+    const volumes = indentedBlock(daemonSet, "volumes", 6);
+
+    assert.match(
+      mounts,
+      /name: listener-tls\s+mountPath: \/etc\/sockguard-listener-tls\s+readOnly: true/u,
+    );
+    assert.match(
+      mounts,
+      /name: listener-client-ca\s+mountPath: \/etc\/sockguard-client-ca\s+readOnly: true/u,
+    );
+    assert.match(
+      volumes,
+      /secretName: "server-cert"\s+items:\s+- key: tls.crt\s+path: tls.crt\s+- key: tls.key\s+path: tls.key/u,
+    );
+    assert.match(volumes, /secretName: "client-trust"\s+items:\s+- key: ca.crt\s+path: ca.crt/u);
+    for (const probe of ["livenessProbe", "readinessProbe"]) {
+      assert.match(indentedBlock(daemonSet, probe, 10), /tcpSocket:/u);
+    }
+  });
+
+  it("rejects a server Secret with plaintext probes or a standalone client CA", () => {
+    for (const [value, message] of [
+      ["listenerTLS.secretName=server-cert", "listenerTLS.secretName requires probes.mode=tcp"],
+      [
+        "listenerTLS.clientCASecretName=client-trust",
+        "listenerTLS.clientCASecretName requires listenerTLS.secretName",
+      ],
+    ]) {
+      const result = spawnSync(
+        "helm",
+        ["template", "sockguard", chartPath, "--set-string", value],
+        {
+          cwd: repoRoot,
+          encoding: "utf8",
+        },
+      );
+      assert.equal(result.error, undefined);
+      assert.notEqual(result.status, 0);
+      assert.ok(result.stderr.includes(message), result.stderr);
+    }
+  });
+});
