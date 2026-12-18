@@ -938,52 +938,26 @@ func buildServeClientProfiles(cfg *config.Config, res *upstream.Resolver) (map[s
 		return nil, err
 	}
 	for name, profile := range clientProfiles {
-		profile.PolicyConfig = attachRuntimeInspectors(cfg, res, profile.PolicyConfig)
+		profile.PolicyConfig = attachRuntimeInspectors(upstreamResolverFor(res, cfg), profile.PolicyConfig)
 		clientProfiles[name] = profile
 	}
 	return clientProfiles, nil
 }
 
 // attachRuntimeInspectors wires runtime-only policy inputs onto a PolicyConfig
-// shaped by config translation. The Docker-compat and libpod exec-start
-// inspectors issue their GET through the shared upstream resolver so identity
-// lookups follow the pinned endpoint for the request. The global
-// blind-write acknowledgment is attached here too because it is not part of a
-// profile's request_body block. Keeping this centralized gives the default
-// policy and every client profile the same runtime wiring.
-func attachRuntimeInspectors(cfg *config.Config, res *upstream.Resolver, policy filter.PolicyConfig) filter.PolicyConfig {
-	policy.Exec.InspectTarget = filter.NewExecTargetInspectorWithRoundTripper(upstreamResolverFor(res, cfg))
-	policy.Exec.InspectStart = filter.NewDockerExecInspectorWithRoundTripper(upstreamResolverFor(res, cfg))
+// shaped by config translation. Identity lookups use the request's pinned
+// endpoint through the shared upstream resolver.
+func attachRuntimeInspectors(res *upstream.Resolver, policy filter.PolicyConfig) filter.PolicyConfig {
+	policy.Exec.InspectTarget = filter.NewExecTargetInspectorWithRoundTripper(res)
+	policy.Exec.InspectStart = filter.NewDockerExecInspectorWithRoundTripper(res)
 	// libpod's POST /libpod/exec/{id}/start re-check queries a different
 	// upstream URL family (GET /libpod/exec/{id}/json) than the Docker-compat
 	// path above, even though both are checked against the SAME execPolicy
 	// (#148 design doc decision C3) — see ExecOptions.InspectStartLibpod.
-	policy.Exec.InspectStartLibpod = filter.NewLibpodExecInspectorWithRoundTripper(upstreamResolverFor(res, cfg))
+	policy.Exec.InspectStartLibpod = filter.NewLibpodExecInspectorWithRoundTripper(res)
 	// A node update replaces the whole label map, so the node policy reads
 	// the labels the node holds before judging the map that replaces them.
-	policy.Node.InspectNode = filter.NewDockerNodeInspectorWithRoundTripper(upstreamResolverFor(res, cfg))
-	// insecure_allow_body_blind_writes is a global, not-per-profile setting
-	// (validateBodyBlindWriteRulesForPolicy in rules.go says as much), so it
-	// is wired here rather than through RequestBodyConfig.ToFilterOptions —
-	// the same as every client profile's PolicyConfig, since this function
-	// runs for both the default policy and every named profile.
-	policy.Exec.AllowBlindWrites = cfg.InsecureAllowBodyBlindWrites
-	policy.Build.AllowBlindWrites = cfg.InsecureAllowBodyBlindWrites
-	// Image load needs it for the same reason build does: Podman's
-	// POST /libpod/local/images/load names its archive by daemon-host path,
-	// so there is no body to inspect and only the acknowledgment admits it.
-	policy.ImageLoad.AllowBlindWrites = cfg.InsecureAllowBodyBlindWrites
-	// Under ownership the inspector also reads the owner label out of every
-	// image config in the archive, for the ownership layer to refuse a load
-	// carrying another owner's label. The key is ownership's, not a profile's.
-	policy.ImageLoad.OwnerLabelKey = ""
-	if cfg.OwnershipActive() {
-		policy.ImageLoad.OwnerLabelKey = cfg.Ownership.LabelKey
-		if policy.ImageLoad.OwnerLabelKey == "" {
-			policy.ImageLoad.OwnerLabelKey = ownership.DefaultLabelKey
-		}
-	}
-	policy.ContainerUpdate.AllowBlindWrites = cfg.InsecureAllowBodyBlindWrites
+	policy.Node.InspectNode = filter.NewDockerNodeInspectorWithRoundTripper(res)
 	return policy
 }
 
@@ -2292,9 +2266,9 @@ func serveFilterOptions(cfg *config.Config, res *upstream.Resolver, clientProfil
 }
 
 func servePolicyConfig(cfg *config.Config, res *upstream.Resolver) filter.PolicyConfig {
-	policy := cfg.RequestBody.ToFilterOptions()
+	policy := compileRequestBodyPolicy(cfg, cfg.RequestBody)
 	policy.DenyResponseVerbosity = filter.ParseDenyResponseVerbosity(cfg.Response.DenyVerbosity)
-	return attachRuntimeInspectors(cfg, res, policy)
+	return attachRuntimeInspectors(upstreamResolverFor(res, cfg), policy)
 }
 
 // withResourceLimitGuard returns the #152 post-ownership resource-limit guard

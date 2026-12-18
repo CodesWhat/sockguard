@@ -189,9 +189,11 @@ would. Three cases report no inspector verdict: the rule decision stopped the
 request (`skipped`), no inspector covers that method and path (`not_inspected`),
 and `POST /exec/{id}/start` (`not_inspected`, since its check is a lookup
 of the exec instance on the daemon). Nothing is looked up on a daemon. A
-`Not evaluated` line lists each check that needs one: the exec target's
-protection label, and the Docker or Podman and cgroup-version gates on container
-create, build and image push, which run with their offline defaults.
+`Not evaluated` line lists checks that need one, including the exec target's
+protection label and current Swarm node labels. A node update that requires
+comparing its label map with the daemon's current labels is denied offline.
+The Docker or Podman and cgroup-version gates on container create, build and
+image push run with their offline defaults.
 Ownership and visibility are still read from the config only. An unreadable
 file fails the command.
 

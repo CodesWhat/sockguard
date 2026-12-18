@@ -8,7 +8,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/codeswhat/sockguard/v3/app/internal/config"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 )
 
@@ -32,18 +31,6 @@ type matchBody struct {
 	Hard         bool     `json:"hard,omitempty"`
 	Note         string   `json:"note,omitempty"`
 	NotEvaluated []string `json:"not_evaluated,omitempty"`
-}
-
-// offlinePolicyConfig takes the policy config the proxy would build for the
-// selected scope and strips what only a live daemon can answer. The blind-write
-// and image-load settings are wired the way serve wires them; the exec
-// inspectors' daemon lookups stay unset, and InspectBodyOffline reports them.
-func offlinePolicyConfig(cfg *config.Config, policy filter.PolicyConfig) filter.PolicyConfig {
-	policy = attachRuntimeInspectors(cfg, nil, policy)
-	policy.Exec.InspectTarget = nil
-	policy.Exec.InspectStart = nil
-	policy.Exec.InspectStartLibpod = nil
-	return policy
 }
 
 // attachMatchBodyFile gives rule matching and the body inspectors one stream.

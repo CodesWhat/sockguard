@@ -197,7 +197,7 @@ func runMatch(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("profile selection: %w", err)
 	}
 	rules, ruleConfigs := compiled, cfg.Rules
-	policyConfig := cfg.RequestBody.ToFilterOptions()
+	policyConfig := compileRequestBodyPolicy(cfg, cfg.RequestBody)
 	rolloutMode := config.RolloutEnforce
 	if profile != nil {
 		profilePolicies, err := compileClientProfiles(cfg)
@@ -226,7 +226,7 @@ func runMatch(cmd *cobra.Command, args []string) error {
 	var body *matchBody
 	bodyDenied := false
 	if matchBodyFile != "" {
-		body = inspectMatchBody(matchBodyFile, req, offlinePolicyConfig(cfg, policyConfig), cfg.Mutations.ToFilterOptions(), decision)
+		body = inspectMatchBody(matchBodyFile, req, policyConfig, cfg.Mutations.ToFilterOptions(), decision)
 		if body.Decision == matchBodyDeny {
 			bodyDenied = true
 			decision = filter.ActionDeny
