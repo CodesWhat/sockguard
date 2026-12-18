@@ -24,6 +24,18 @@ type operationRecord struct {
 	Operation json.RawMessage `json:"operation"`
 }
 
+func (record operationRecord) marshalLine() ([]byte, error) {
+	line, err := json.Marshal(record)
+	if err != nil {
+		return nil, err
+	}
+	// RawMessage is encoded separately, so check the nesting of the whole record.
+	if !json.Valid(line) {
+		return nil, errors.New("operation report record exceeds JSON nesting limit")
+	}
+	return append(line, '\n'), nil
+}
+
 type operationReporter struct {
 	mu    sync.Mutex
 	out   io.Writer
@@ -61,7 +73,12 @@ func (r *operationReporter) write(def *pb.Definition) error {
 		if err != nil {
 			return err
 		}
-		if err := json.NewEncoder(r.out).Encode(operationRecord{Digest: digest, Encoded: raw, Operation: description}); err != nil {
+		record := operationRecord{Digest: digest, Encoded: raw, Operation: description}
+		line, err := record.marshalLine()
+		if err != nil {
+			return err
+		}
+		if _, err := r.out.Write(line); err != nil {
 			r.err = err
 			return err
 		}
