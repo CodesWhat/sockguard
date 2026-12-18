@@ -73,6 +73,13 @@ export function detectPrivacyOptOut(
   return nav?.doNotTrack === "1" || win?.doNotTrack === "1" || nav?.globalPrivacyControl === true;
 }
 
+function analyticsAllowed(hasPrivacyOptOut: () => boolean): boolean {
+  const hostname = globalThis.window?.location?.hostname;
+  return (
+    (hostname === "www.getsockguard.com" || hostname === "getsockguard.com") && !hasPrivacyOptOut()
+  );
+}
+
 export function createPostHogOptions(
   token: string,
   routes: ReadonlySet<string>,
@@ -116,7 +123,7 @@ export function createPostHogOptions(
     // posthog-js's is_capturing() returns true in cookieless_mode "always"
     // before it looks at respect_dnt, so re-check DNT and GPC on every send.
     before_send: (input: Parameters<typeof beforeSend>[0]) =>
-      hasPrivacyOptOut() ? null : beforeSend(input),
+      analyticsAllowed(hasPrivacyOptOut) ? beforeSend(input) : null,
   } satisfies PostHogOptions & Partial<PostHogConfig>;
 }
 
@@ -132,6 +139,7 @@ export function createAnalyticsRuntime({
   const queue: QueuedCapture[] = [];
 
   function dispatch(event: string, properties: AnalyticsProperties) {
+    if (!analyticsAllowed(hasPrivacyOptOut)) return;
     if (state === "ready" && client !== null) {
       client.capture(event, properties);
     } else if (state === "idle" || state === "loading") {
@@ -168,7 +176,8 @@ export function createAnalyticsRuntime({
     }
 
     const config = getAnalyticsConfig(env);
-    if (config === null || hasPrivacyOptOut()) {
+    if (config === null || !analyticsAllowed(hasPrivacyOptOut)) {
+      queue.length = 0;
       state = "disabled";
       initialization = Promise.resolve();
       return initialization;
@@ -177,6 +186,11 @@ export function createAnalyticsRuntime({
     state = "loading";
     initialization = loadPostHog()
       .then((loadedClient) => {
+        if (!analyticsAllowed(hasPrivacyOptOut)) {
+          queue.length = 0;
+          state = "disabled";
+          return;
+        }
         loadedClient.init(
           config.token,
           createPostHogOptions(config.token, routes, hasPrivacyOptOut),
