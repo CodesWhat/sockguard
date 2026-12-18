@@ -28,10 +28,9 @@
 # config, host-config) are listed in docs/content/docs/cis-docker-benchmark.mdx
 # along with the recommended companion check.
 #
-# 5.31 ("Docker socket not mounted inside containers") is satisfied
-# structurally by deploying sockguard: workloads see the proxy socket,
-# not the real /var/run/docker.sock, so this preset is itself the
-# enforcement mechanism for that control.
+# 5.31 ("Docker socket not mounted inside containers") needs deployment
+# evidence that workloads mount the proxy socket and have no direct mounts
+# of the Docker socket.
 
 upstream:
   socket: /var/run/docker.sock

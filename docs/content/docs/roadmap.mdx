@@ -391,7 +391,8 @@ See the CHANGELOG for the full list.
 ## Project scope
 
 Live and offline policy evaluation share static request-body policy assembly.
-The offline matcher reports daemon lookups it cannot perform. The
+The offline body matcher reports skipped exec and Swarm node label lookups and
+identifies checks that used the default engine settings. The
 [CIS Docker Benchmark guide](/cis-docker-benchmark) and
 [compliance report](/compliance-report) describe the supported controls and the
 evidence that still needs to come from the deployment. Mutation testing
