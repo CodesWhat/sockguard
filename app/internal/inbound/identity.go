@@ -17,8 +17,8 @@ import (
 	"net"
 )
 
-// Role distinguishes a main (Docker-API) listener from the dedicated admin
-// listener. Only main-role identities are subject to listener-admission
+// Role distinguishes the Docker API, admin, and health-only listeners.
+// Only main-role identities are subject to listener-admission
 // (allowed_profiles) scoping; a request that somehow carries an admin-role
 // identity on the main chain (or vice versa) indicates wiring corruption and
 // must fail closed rather than be silently reinterpreted.
@@ -30,6 +30,8 @@ const (
 	RoleMain Role = "main"
 	// RoleAdmin identifies the dedicated admin listener (admin.listen).
 	RoleAdmin Role = "admin"
+	// RoleHealth identifies the separate health-only listener.
+	RoleHealth Role = "health"
 )
 
 // Network distinguishes the transport a listener was bound on.
@@ -47,7 +49,7 @@ type Identity struct {
 	// the synthesized "default" for the legacy singular listen: block, or
 	// "admin" for the dedicated admin listener.
 	Name string
-	// Role is RoleMain or RoleAdmin.
+	// Role describes the service running on this listener.
 	Role Role
 	// Network is NetworkUnix or NetworkTCP.
 	Network Network

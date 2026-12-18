@@ -78,6 +78,7 @@ func init() {
 	rootCmd.AddCommand(serveCmd)
 
 	serveCmd.Flags().String("listen-socket", "", "proxy socket path (overrides config)")
+	serveCmd.Flags().String("health-probe-address", "", "listen for HTTP health probes only on this TCP address")
 	serveCmd.Flags().String("upstream-socket", "", "Docker socket path (overrides config)")
 	serveCmd.Flags().String("log-level", "", "log level (overrides config)")
 	serveCmd.Flags().String("log-format", "", "log format (overrides config)")
@@ -172,6 +173,21 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 	rules, err := deps.validateRules(cfg)
 	if err != nil {
 		return fmt.Errorf("config validation: %w", err)
+	}
+
+	var probeAddress string
+	if err := applyStringFlagOverride(cmd, "health-probe-address", func(value string) { probeAddress = value }); err != nil {
+		return err
+	}
+	if probeAddress != "" {
+		if !cfg.Health.Enabled {
+			return errors.New("health-probe-address requires health.enabled")
+		}
+		for _, entry := range cfg.EffectiveListeners() {
+			if entry.Name == healthProbeListenerName {
+				return fmt.Errorf("listener name %q conflicts with health-probe-address", entry.Name)
+			}
+		}
 	}
 
 	// cfg is validated by now, so server.shutdown_grace is guaranteed to
@@ -306,6 +322,15 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 	if err != nil {
 		return err
 	}
+	mainMembers := members
+	if probeAddress != "" {
+		probe, bindErr := bindHealthProbeListener(deps, runtime.health, probeAddress, cfg.Health.Path, board)
+		if bindErr != nil {
+			closeMembersReverse(deps, members)
+			return bindErr
+		}
+		members = append(members, probe)
+	}
 	adminMember, err := bindAdminServer(cfg, logger, auditLogger, versioner, deps, board, runtime.otlp, withAdminApprovals(runtime.approvals, runtime.approvalAudit))
 	if err != nil {
 		closeMembersReverse(deps, members)
@@ -364,7 +389,10 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 	stopReadiness := runtime.startReadiness(cmd.Context(), cfg)
 	defer stopReadiness()
 
-	bannerLines := bannerListenerLines(members, cfg.EffectiveListeners())
+	bannerLines := bannerListenerLines(mainMembers, cfg.EffectiveListeners())
+	if probeAddress != "" {
+		bannerLines = append(bannerLines, healthProbeListenerName+" tcp://"+probeAddress)
+	}
 	if adminMember != nil {
 		bannerLines = append(bannerLines, "admin "+adminListenerAddr(cfg))
 	}

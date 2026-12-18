@@ -80,9 +80,10 @@ describe("Helm listener TLS files", () => {
   it("leaves the default deployment without TLS Secret mounts", () => {
     const daemonSet = renderChart();
     assert.doesNotMatch(daemonSet, /name: listener-(tls|client-ca)/u);
+    assert.doesNotMatch(daemonSet, /health-probe/u);
   });
 
-  it("projects only the named certificate, key and optional client CA", () => {
+  it("projects only the named certificate, key and client CA", () => {
     const daemonSet = renderChart([
       "--set-string",
       "probes.mode=tcp,listenerTLS.secretName=server-cert,listenerTLS.clientCASecretName=client-trust",
@@ -108,12 +109,30 @@ describe("Helm listener TLS files", () => {
     }
   });
 
-  it("rejects a server Secret with plaintext probes or a standalone client CA", () => {
+  it("runs HTTP probes on a separate pod port with listener TLS", () => {
+    const daemonSet = renderChart([
+      "--set-string",
+      "probes.mode=dedicated,listenerTLS.secretName=server-cert,listenerTLS.clientCASecretName=client-trust,healthPath=/healthz",
+    ]);
+    assert.match(daemonSet, /- --health-probe-address=:9080/u);
+    assert.match(daemonSet, /name: health-probe\s+containerPort: 9080/u);
+    for (const probe of ["livenessProbe", "readinessProbe"]) {
+      assert.match(
+        indentedBlock(daemonSet, probe, 10),
+        /httpGet:\s+path: \/healthz\s+port: health-probe/u,
+      );
+    }
+  });
+
+  it("rejects incomplete TLS mounts and plaintext probes on the TLS port", () => {
+    const pairError =
+      "listenerTLS.secretName and listenerTLS.clientCASecretName must be configured together";
     for (const [value, message] of [
-      ["listenerTLS.secretName=server-cert", "listenerTLS.secretName requires probes.mode=tcp"],
+      ["listenerTLS.secretName=server-cert", pairError],
+      ["listenerTLS.clientCASecretName=client-trust", pairError],
       [
-        "listenerTLS.clientCASecretName=client-trust",
-        "listenerTLS.clientCASecretName requires listenerTLS.secretName",
+        "listenerTLS.secretName=server-cert,listenerTLS.clientCASecretName=client-trust",
+        "listenerTLS.secretName requires probes.mode=tcp or probes.mode=dedicated",
       ],
     ]) {
       const result = spawnSync(

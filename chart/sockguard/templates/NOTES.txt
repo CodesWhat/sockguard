@@ -25,12 +25,17 @@ After rotating the external trust object, restart the pods so immutable trust is
 {{- end }}
 
 Health check:
+{{- if eq ((.Values.probes | default dict).mode | default "http") "dedicated" }}
+  kubectl port-forward daemonset/{{ include "sockguard.fullname" . }} 9080:9080
+  curl -fsS http://localhost:9080{{ .Values.healthPath }}
+{{- else }}
   kubectl port-forward daemonset/{{ include "sockguard.fullname" . }} 2375:2375
 {{- if (.Values.listenerTLS | default dict).secretName }}
-  Use the listener's TLS server name and trust configuration to request {{ .Values.healthPath }} over HTTPS.
-  For mutual TLS, present a client certificate trusted by the listener.
+  Request {{ .Values.healthPath }} over HTTPS with the listener's server name and trust configuration.
+  Present a client certificate trusted by the listener.
 {{- else }}
-  curl http://localhost:2375/health
+  curl http://localhost:2375{{ .Values.healthPath }}
+{{- end }}
 {{- end }}
 
 Documentation: https://getsockguard.com/docs
