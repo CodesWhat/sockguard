@@ -7,12 +7,46 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproto/gateway"
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproto/pb"
 	"google.golang.org/protobuf/proto"
 )
+
+func TestOperationRecordJSONNesting(t *testing.T) {
+	t.Parallel()
+	const decoderNestingLimit = 10_000
+	for _, tc := range []struct {
+		name  string
+		depth int
+		valid bool
+	}{
+		{name: "record fits", depth: decoderNestingLimit - 1, valid: true},
+		{name: "record wrapper exceeds limit", depth: decoderNestingLimit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := operationRecord{
+				Operation: json.RawMessage(strings.Repeat("[", tc.depth) + "0" + strings.Repeat("]", tc.depth)),
+			}
+			line, err := record.marshalLine()
+			if !tc.valid {
+				if err == nil || line != nil {
+					t.Fatal("record exceeding decoder nesting limit was serialized")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got operationRecord
+			if err := json.NewDecoder(bytes.NewReader(line)).Decode(&got); err != nil {
+				t.Fatalf("serialized record does not decode: %v", err)
+			}
+		})
+	}
+}
 
 func TestOperationReportPreservesOriginalBytes(t *testing.T) {
 	op := &pb.Op{Op: &pb.Op_Exec{Exec: &pb.ExecOp{Meta: &pb.Meta{Args: []string{"/bin/sh", "-c", "echo reviewed"}}}}}
