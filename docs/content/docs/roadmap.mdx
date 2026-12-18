@@ -388,15 +388,14 @@ not a published v3.1 release or a statement-coverage score.
 
 See the CHANGELOG for the full list.
 
-## Twelve-month direction
+## Project scope
 
-Future work depends on risk and demand:
-
-- continue mutation-test hardening of rule evaluation, request-body inspection,
-  response redaction, and configuration validation;
-- expand the CIS Docker Benchmark mapping and audit-ready policy examples;
-- consolidate the config-to-filter-to-policy translation layers behind one
-  validated source of truth.
+Live and offline policy evaluation share static request-body policy assembly.
+The offline matcher reports daemon lookups it cannot perform. The
+[CIS Docker Benchmark guide](/cis-docker-benchmark) and
+[compliance report](/compliance-report) describe the supported controls and the
+evidence that still needs to come from the deployment. Mutation testing
+continues on the scheduled quality workflow.
 
 Release cutting and publication already use per-job network egress allowlists.
 The v3.5.8 publisher ran with those rules for signatures, images, provenance,
