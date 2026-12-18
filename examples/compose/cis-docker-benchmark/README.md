@@ -33,7 +33,8 @@ docker compose up -d
 Run this from the example directory with the Sockguard CLI and the same configuration inputs as the deployment:
 
 ```bash
-sockguard -c sockguard.yaml report -o markdown > sockguard-cis-report.md
+SOCKGUARD_LISTEN_SOCKET=/var/run/sockguard/sockguard.sock \
+  sockguard -c sockguard.yaml report -o markdown > sockguard-cis-report.md
 ```
 
 Keep the report with the resolved Compose configuration and the deployment revision. The report includes the config file hash. For control 5.31, check that each workload mounts the proxy socket and has no direct socket mount. For 5.1 and 5.2, record the applicable host security module and inspect the effective profile or labels of running containers. Attach the host and runtime assessment for the matching benchmark version. [Docker Bench for Security](https://github.com/docker/docker-bench-security/tree/v1.6.0)
