@@ -215,7 +215,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [10,"",""],
   [10,"Quick start","quick-start"],
   [10,"What sockguard enforces","what-sockguard-enforces"],
-  [10,"Beyond Section 5 — controls sockguard influences","beyond-section-5--controls-sockguard-influences"],
+  [10,"What Sockguard influences","what-sockguard-influences"],
   [10,"What sockguard cannot enforce","what-sockguard-cannot-enforce"],
   [10,"Verifying the posture","verifying-the-posture"],
   [10,"Customizing the preset","customizing-the-preset"],
