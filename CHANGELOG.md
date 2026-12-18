@@ -7,15 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- `sockguard match --body-file` keeps Swarm node label checks offline. Node updates that need live labels are denied, and the command lists the skipped lookup in `not_evaluated`.
-
 ### Added
 
 - The Helm chart can mount existing Kubernetes Secrets for the listener's TLS certificate, key, and client CA.
 
 - `sockguard report` lists the Docker create policy's AppArmor and SELinux settings as evidence for CIS Docker Benchmark controls 5.1 and 5.2. Host support and effective container settings still need deployment evidence.
+
+### Fixed
+
+- `sockguard match --body-file` keeps Swarm node label checks offline. Node updates that need live labels are denied, and the command lists the skipped lookup in `not_evaluated`.
+
+- The BuildKit frontend runner refuses operation reports that exceed the JSON reader's nesting limit before writing them to the audit stream.
 
 ## [3.5.8] - 2026-12-17
 
