@@ -693,4 +693,15 @@ export const roadmap: Milestone[] = [
       "Adds mutation regression tests for admission, ownership, config, proxying and response filtering",
     ],
   },
+  {
+    version: "v3.5.9",
+    title: "Helm mTLS and Policy Evidence",
+    emoji: "🔒",
+    status: "released",
+    items: [
+      "Mounts existing mTLS Secrets in Helm and adds a health-only probe listener",
+      "Checks BuildKit operation record depth and shares live and offline policy assembly",
+      "Reports AppArmor and SELinux config evidence for the CIS Docker Benchmark",
+    ],
+  },
 ];
