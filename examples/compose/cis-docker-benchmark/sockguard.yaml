@@ -84,13 +84,13 @@ request_body:
     # SecurityOpt: ["seccomp=unconfined"]. Operators can pin a specific
     # profile via allowed_seccomp_profiles if they ship one.
     deny_unconfined_seccomp: true
-    # AppArmor companion to seccomp. CIS does not have a numbered
-    # AppArmor-must-be-enabled control, but the docker-cis tool and
-    # most CIS-aligned guides expect AppArmor unconfined to be denied.
+    # CIS 5.1 — refuse explicit AppArmor bypasses in create requests.
+    # Verify the effective profile separately on the host.
     deny_unconfined_apparmor: true
     # Unmasked system paths (systempaths=unconfined, MaskedPaths and
     # ReadonlyPaths overrides) and SELinux disable expose host /proc and /sys.
     deny_unconfined_system_paths: true
+    # CIS 5.2 — refuse requests that disable SELinux labeling.
     deny_selinux_disable: true
     # Sysctls: rare in CIS-aligned deployments. Off by default; flip
     # only if you allowlist the specific sysctls your workload needs.

@@ -67,6 +67,12 @@ func InspectBodyOffline(logger *slog.Logger, r *http.Request, cfg PolicyConfig, 
 	}
 
 	reason, code, status, hard := policy.inspectAllowedRequestMeta(logger, r, normPath, nil)
+	// Node label verification and body read failures share a reason code.
+	// Only the former returns a bad gateway response.
+	if hook == route.HookNode && cfg.Node.InspectNode == nil &&
+		code == reasonCodeRequestBodyInspectionFailed && status == http.StatusBadGateway {
+		out.NotEvaluated = append(out.NotEvaluated, "current node labels (the proxy reads them from the daemon)")
+	}
 	if removeSpooled := closeSpooledRequestBody(logger, r); removeSpooled != nil {
 		defer removeSpooled()
 	}

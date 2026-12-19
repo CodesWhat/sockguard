@@ -34,10 +34,10 @@ doesn't check signed-policy startup requirements, so with
 `policy_bundle.enabled: true` it adds a report note saying so: the out-of-band
 trust config and the bundle signature are only checked when `serve` starts.
 
-The output has no timestamps, hostnames or file paths, and the same config
-always produces the same bytes. That makes `diff` between two reports a usable
-change record. The report carries a SHA-256 of the config file bytes so you can
-tie it to the exact file reviewed.
+The same Sockguard version, config file and environment settings produce
+identical reports. The output includes a SHA-256 of the config file bytes.
+Keep the environment overrides that affect the reported policy with the
+report so you can reproduce it.
 
 ## Statuses
 
@@ -95,6 +95,9 @@ A few controls have their own rules:
 - **4.5** is `configured` when `image_trust.mode` is `enforce` on
   `container_create`. Libpod and service image trust show up as evidence but
   don't change the status.
+- **5.1 and 5.2** report whether the Docker create policy denies explicit
+  AppArmor and SELinux opt-outs. Record host support and the effective profile
+  or labels of running containers as separate evidence.
 - **7.x** runs GET and POST probes against each of `/swarm/**`, `/services/**`,
   `/nodes/**`, `/configs/**` and `/secrets/**` through the same rule matcher
   `sockguard match` uses. It is `configured` when every probe is denied, in the

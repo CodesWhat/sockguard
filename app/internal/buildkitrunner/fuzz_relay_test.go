@@ -323,7 +323,8 @@ func expectedFuzzOperations(blobs [][]byte) ([]fuzzExpectedOperation, bool) {
 		if err != nil {
 			return prefix, false
 		}
-		if _, err := json.Marshal(operationRecord{Encoded: raw, Operation: description}); err != nil {
+		line, err := json.Marshal(operationRecord{Encoded: raw, Operation: description})
+		if err != nil || json.Unmarshal(line, new(operationRecord)) != nil {
 			return prefix, false
 		}
 		prefix = append(prefix, fuzzExpectedOperation{raw: raw, operation: op})

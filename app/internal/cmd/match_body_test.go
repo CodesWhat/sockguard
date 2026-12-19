@@ -123,6 +123,23 @@ func TestMatchBodyFileRouteWithoutInspector(t *testing.T) {
 	}
 }
 
+func TestMatchBodyFileReportsOfflineNodeLabels(t *testing.T) {
+	cfgPath, bodyPath := writeMatchBodyFixtures(t, `{"Labels":{"example.team":"ops"}}`)
+	cfg := strings.Replace(matchBodyConfig, "/containers/*/kill", "/nodes/*/update", 1)
+	cfg = strings.Replace(cfg, "/var/run/docker.sock", filepath.Join(t.TempDir(), "offline.sock"), 1)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got := matchJSON(t, cfgPath, "-X", "POST", "--path", "/nodes/sample/update?version=1", "--body-file", bodyPath)
+	if got.Decision != "deny" || got.Body == nil || !got.Body.Hard {
+		t.Fatalf("decision = %q body = %+v, want fail-closed verdict", got.Decision, got.Body)
+	}
+	if !strings.Contains(strings.Join(got.Body.NotEvaluated, "\n"), "current node labels") {
+		t.Fatalf("not_evaluated = %v, want the skipped node label lookup", got.Body.NotEvaluated)
+	}
+}
+
 func TestMatchBodyFileSkippedWhenRulesDeny(t *testing.T) {
 	cfgPath, bodyPath := writeMatchBodyFixtures(t, `{"Image":"alpine"}`)
 	got := matchJSON(t, cfgPath, "-X", "POST", "--path", "/volumes/create", "--body-file", bodyPath)

@@ -205,9 +205,18 @@ the cause the body is built to hide. The logs keep the code in each case:
 }
 ```
 
-If the ownership guard or the visibility create check times out reading the request body, the client receives HTTP 408. The reason code identifies the reader: `owner_request_body_timeout` or `visibility_create_body_timeout`.
-
-At tunnel dispatch, `buildkit_tunnel_unmediated` is an HTTP 403 for `POST /session` or `POST /grpc` when the effective profile has no BuildKit mediation and the global opaque-tunnel acknowledgment is off.
+| Reason code | Where to look |
+| --- | --- |
+| `no_matching_allow_rule` | The active policy did not match an allow rule. Check the profile and rule order. |
+| `matched_deny_rule` | The request matched a deny rule. Check the rule recorded in the request log. |
+| `request_body_policy_denied` | A request-body policy refused the operation. Check the active profile's body policy and the logged reason. |
+| `request_body_inspection_failed` | Sockguard could not complete the inspection. Check the logged reason for the input or daemon lookup that failed. |
+| `owner_request_body_timeout` or `visibility_create_body_timeout` | The ownership guard or visibility create check timed out reading the request body. Both return HTTP 408. |
+| `visibility_policy_hid_resource` | An enforced visibility denial returns the same 404 as for an absent resource. Warn and audit modes record `would_deny` and forward the request. |
+| `rate_limit_exceeded` or `concurrency_cap` | The request reached its rate or concurrency allowance. |
+| `buildkit_tunnel_unmediated` | The profile has no BuildKit mediation and opaque tunnels are disabled. Sockguard refuses `POST /session` or `POST /grpc` with HTTP 403. |
+| `upstream_socket_unreachable` | Default code for proxy errors, including failed connections and client cancellation. |
+| `upstream_request_timeout` | The upstream request exceeded its deadline. |
 
 The mediated BuildKit tunnel has its own `buildkit_*` reason codes, but they
 only appear on the `buildkit_rpc` audit event, not on these metrics: a mediated

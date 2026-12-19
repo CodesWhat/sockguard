@@ -64,10 +64,27 @@ The filtered socket and its named-volume directory are owner-only and owned by U
 From v3.0.0, stable releases from the current line publish their Helm chart to GitHub Container Registry as a signed OCI artifact. Chart version, app version and release tag are the same number, and the chart's default image reference is pinned to that release's multi-arch image digest.
 
 ```bash
-helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.8
+helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.9
 ```
 
-Replace `3.5.8` with the release you want. Release candidates and patches from maintenance branches do not publish a chart; for those, install from the `chart/sockguard` directory of the matching tag. The chart does not grant Docker socket access beyond what its values configure, so review `helm show values oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.8` and set an explicit policy before installing. To check the chart's signature first, see [Verifying the Helm chart](/verification#verifying-the-helm-chart).
+Replace `3.5.9` with the release you want. Release candidates and patches from maintenance branches do not publish a chart; for those, install from the `chart/sockguard` directory of the matching tag. The chart does not grant Docker socket access beyond what its values configure, so review `helm show values oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.9` and set an explicit policy before installing. To check the chart's signature first, see [Verifying the Helm chart](/verification#verifying-the-helm-chart).
+
+For mutual TLS, set `listenerTLS.secretName` to an existing TLS Secret in
+the release namespace and `listenerTLS.clientCASecretName` to a Secret
+containing the client trust root as `ca.crt`. Set `probes.mode: dedicated`.
+In the chart's `config` value, set `listen.tls.cert_file` to
+`/etc/sockguard-listener-tls/tls.crt`, `listen.tls.key_file` to
+`/etc/sockguard-listener-tls/tls.key`, and `listen.tls.client_ca_file` to
+`/etc/sockguard-client-ca/ca.crt`. Remove the plaintext and unauthenticated
+client opt-ins from the default `listen` block. Restart the DaemonSet pods
+after changing the Secrets so the listener reloads its TLS settings.
+
+With `probes.mode: dedicated`, the kubelet uses a separate HTTP port (9080) on
+the pod. It reports only a status code from Sockguard's health check and
+serves neither the proxy nor admin routes. Keep `health.enabled` enabled and
+set `healthPath` to the configured `health.path`. The chart's Service
+continues to point to the proxy port. Use `probes.mode: tcp` if you only need
+a connection check.
 
 ### Binary
 
@@ -81,12 +98,12 @@ This guide uses a unix socket because it is the simplest secure deployment. If y
 
 ### v3
 
-[v3.5.8](https://github.com/CodesWhat/sockguard/releases/tag/v3.5.8) is the
-latest stable release. Pull `ghcr.io/codeswhat/sockguard:3.5.8` or the `latest`
+[v3.5.9](https://github.com/CodesWhat/sockguard/releases/tag/v3.5.9) is the
+latest stable release. Pull `ghcr.io/codeswhat/sockguard:3.5.9` or the `latest`
 tag, download a platform binary from the release, or install with Go 1.27:
 
 ```bash
-go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.5.8
+go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.5.9
 ```
 
 Go consumers must use `/v3` imports; v2 tags retain `/v2`. See the
@@ -189,9 +206,11 @@ would. Three cases report no inspector verdict: the rule decision stopped the
 request (`skipped`), no inspector covers that method and path (`not_inspected`),
 and `POST /exec/{id}/start` (`not_inspected`, since its check is a lookup
 of the exec instance on the daemon). Nothing is looked up on a daemon. A
-`Not evaluated` line lists each check that needs one: the exec target's
-protection label, and the Docker or Podman and cgroup-version gates on container
-create, build and image push, which run with their offline defaults.
+`Not evaluated` line lists checks that need one, including the exec target's
+protection label and current Swarm node labels. A node update that requires
+comparing its label map with the daemon's current labels is denied offline.
+The Docker or Podman and cgroup-version gates on container create, build and
+image push run with their offline defaults.
 Ownership and visibility are still read from the config only. An unreadable
 file fails the command.
 

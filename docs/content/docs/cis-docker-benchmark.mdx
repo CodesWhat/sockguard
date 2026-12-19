@@ -12,11 +12,10 @@ violate them, sockguard rejects the request with `403` before dockerd
 executes it. The CIS posture becomes an admission gate, not just an
 audit finding.
 
-This page maps each inspectable Section 5 control to the sockguard knob
-that enforces it. The ready-made `cis-docker-benchmark.yaml` preset
-turns on every one of them that has a safe default for all workloads. The three
-network controls (5.7/5.8, 5.13 and 5.29) are opt-in, because the right values
-are yours.
+The `cis-docker-benchmark.yaml` preset enables the mapped admission checks
+with defaults suitable for a generic workload. The network checks
+(5.7/5.8, 5.13 and 5.29) depend on the ports, interfaces and networks you use.
+The influenced controls also need evidence from the deployment.
 
 ## Quick start
 
@@ -87,7 +86,6 @@ the violating field; the structured access log in
 | **5.28** | PIDs cgroup limit used | `require_pids_limit: true`: `HostConfig.PidsLimit` must be a positive value; Docker's `-1` (unlimited) is non-zero but still rejected |
 | **5.29** | Default bridge network not used | Opt-in `allowed_networks: [proxy]` (your own user-defined networks, not `bridge`): every network joined must resolve, by name or by ID, to a listed name. An empty `NetworkMode` is the default bridge, so it is refused unless `bridge` is listed. `POST /networks/*/connect` is held to the same list. The preset leaves it off, because network names are yours |
 | **5.30** | Host user namespace not shared | `allow_host_userns: false`: rejects `UsernsMode: "host"` |
-| **5.31** | Docker socket not mounted inside containers | Reduced by deploying sockguard: workloads see the proxy socket, not the real `/var/run/docker.sock`. This holds only if no workload mounts the real socket and no `allowed_bind_mounts` entry covers it, so [`sockguard report`](/compliance-report) lists it as needing deployment evidence |
 
 > **CPU priority vs. a hard cap.** CIS 5.11 only requires that *some* CPU
 > constraint be set — `CpuShares` (a relative scheduling weight) satisfies
@@ -107,14 +105,17 @@ preset to widen a knob only when a workload genuinely requires it; that
 edit is itself the auditable record of why your CIS posture diverges
 from the benchmark.
 
-## Beyond Section 5 — controls sockguard influences
+## What Sockguard influences
 
 | CIS control | Description | How sockguard contributes |
 |---|---|---|
 | **2.6** | TLS authentication for Docker daemon | mTLS on the sockguard TCP listener (see [Configuration → mTLS](/configuration#mtls-client-selectors)) replaces direct daemon TLS for in-cluster consumers |
 | **4.5** | Content trust for Docker | `request_body.container_create.image_trust.mode: enforce` verifies cosign signatures on image references before the create reaches the daemon |
+| **5.1** | AppArmor profile enabled where applicable | `deny_unconfined_apparmor: true` refuses an explicit unconfined profile. Check AppArmor support and each running container's effective profile on the host |
+| **5.2** | SELinux security options set where applicable | `deny_selinux_disable: true` refuses requests to turn off SELinux labeling. Check SELinux state, policy and running container labels on the host |
 | **5.22/5.23** | Exec hardening | When a rule permits exec, the `request_body.exec` block applies the same admission gates documented above |
-| **7.x** | Swarm controls (operations) | This preset denies the entire `/swarm/**`, `/services/**`, `/nodes/**`, `/configs/**`, `/secrets/**` surface, meeting 7.1–7.10 by exclusion. Re-enable per rule for clusters that actually use Swarm |
+| **5.31** | Docker socket kept out of workloads | Give workloads the proxy socket. Verify that their deployment specs exclude the direct Docker socket and confirm no effective `allowed_bind_mounts` grant covers it. [Compliance report](/compliance-report) lists deployment evidence as required. |
+| **7.x** | Swarm controls (operations) | This preset denies Swarm API access through the proxy. The report checks representative routes. Audit the cluster's actual Swarm settings separately |
 
 ## What sockguard cannot enforce
 

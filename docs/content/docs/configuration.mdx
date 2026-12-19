@@ -2504,6 +2504,12 @@ never flagged.
 
 ### Health and observability
 
+For probes that cannot authenticate to the proxy listener, pass
+`sockguard serve --health-probe-address=<host:port>` with `health.enabled` on.
+This optional plaintext listener serves GET and HEAD at `health.path` and
+returns only the health status code. Bind it to an address your probe can
+reach. It does not expose the proxy, admin API, metrics or health details.
+
 | Variable                                       | YAML field                            | Default                         | Description                                                                                                  |
 | ---------------------------------------------- | ------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `SOCKGUARD_HEALTH_ENABLED`                     | `health.enabled`                      | `true`                          | Serve the `/health` liveness endpoint.                                                                       |

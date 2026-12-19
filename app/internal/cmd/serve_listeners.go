@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/clientacl"
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
@@ -494,6 +495,34 @@ func bindMainListeners(cfg *config.Config, deps *serveDeps, handler http.Handler
 		members = append(members, member)
 	}
 	return members, nil
+}
+
+const healthProbeListenerName = "health-probe"
+
+func bindHealthProbeListener(deps *serveDeps, monitor *health.Monitor, address, path string, board *listenerStatusBoard) (*listenerMember, error) {
+	ln, err := deps.listenNetwork("tcp", address)
+	if err != nil {
+		return nil, fmt.Errorf("health probe listener: %w", err)
+	}
+	identity := inbound.Identity{Name: healthProbeListenerName, Role: inbound.RoleHealth, Network: inbound.NetworkTCP}
+	probe := monitor.ProbeHandler()
+	server := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != path || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+				http.NotFound(w, r)
+				return
+			}
+			probe.ServeHTTP(w, r)
+		}),
+		DisableGeneralOptionsHandler: true,
+		ReadTimeout:                  readHeaderTimeout,
+		ReadHeaderTimeout:            readHeaderTimeout,
+		WriteTimeout:                 10 * time.Second,
+		IdleTimeout:                  readHeaderTimeout,
+		MaxHeaderBytes:               8 << 10,
+	}
+	board.register(identity, health.ListenerStateBound)
+	return &listenerMember{identity: identity, listener: ln, server: server}, nil
 }
 
 // closeMembersReverse closes every bound member's listener in reverse bind

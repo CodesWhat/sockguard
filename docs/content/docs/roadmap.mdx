@@ -3,8 +3,8 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.5 is the current stable feature line, with v3.5.8 the latest release.
-It adds eight parser fuzz targets and mutation regression tests. See the [migration guide](/migration) before upgrading.
+Sockguard v3.5 is the current stable feature line, with v3.5.9 the latest release.
+The Helm chart supports existing mTLS Secrets and a dedicated health probe. The release also tightens BuildKit operation records, shares policy assembly, and adds CIS evidence. See the [migration guide](/migration) before upgrading.
 Only the 3.5.x line gets security fixes. The 3.4.x, 3.3.x, 3.2.x and 3.0.x lines are retired, so upgrade to 3.5.
 
 The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
@@ -381,6 +381,14 @@ not a published v3.1 release or a statement-coverage score.
 | Reports | Compliance report evidence lines say whether each one is met, and which ones are informational. |
 | Release and CI | The chart image pin reaches the development branch through a reviewed PR, pull requests get a benchmark regression gate, the nightly fuzz run fits the shared runner pool and takes a `fuzzers` dispatch input, and new fuzz targets cover more parsers and decoders. |
 
+## Shipped in v3.5.9
+
+- The Helm chart mounts existing Secrets for mTLS and can run HTTP health probes on a separate port.
+- The BuildKit runner checks the JSON nesting limit before writing an operation record.
+- Live and offline checks share policy assembly. The compliance report records AppArmor and SELinux config evidence.
+
+See the CHANGELOG for the full list.
+
 ## Shipped in v3.5.8
 
 - Eight fuzz targets cover Docker inspect decoders, upstream probes, BuildKit relay and operation records, request middleware and scoped image responses.
@@ -388,24 +396,24 @@ not a published v3.1 release or a statement-coverage score.
 
 See the CHANGELOG for the full list.
 
-## Twelve-month direction
+## Project scope
 
-Future work depends on risk and demand:
+Live and offline policy evaluation share static request-body policy assembly.
+The offline body matcher reports skipped exec and Swarm node label lookups and
+identifies checks that used the default engine settings. The
+[CIS Docker Benchmark guide](/cis-docker-benchmark) and
+[compliance report](/compliance-report) describe the supported controls and the
+evidence that still needs to come from the deployment. Mutation testing
+continues on the scheduled quality workflow.
 
-- continue mutation-test hardening of rule evaluation, request-body inspection,
-  response redaction, and configuration validation;
-- add release-job egress restrictions without breaking Sigstore, registry,
-  provenance, or SBOM publication;
-- expand the CIS Docker Benchmark mapping and audit-ready policy examples;
-- consolidate the config-to-filter-to-policy translation layers behind one
-  validated source of truth; and
-- evaluate named rule-path aliases and optional policy-extension mechanisms only
-  after their trust boundary and failure mode are concrete.
+Release cutting and publication already use per-job network egress allowlists.
+The v3.5.8 publisher ran with those rules for signatures, images, provenance,
+and the Helm chart. [v3.5.8 publisher](https://github.com/CodesWhat/sockguard/actions/runs/50078650265)
 
 The project does not plan to become a scheduler, container runtime, secrets
-manager, or general host firewall. OPA/Rego, WASM, or Go plugin support remains
-unscheduled because extending the policy engine also extends the trusted
-computing base.
+manager, or general host firewall. Named rule-path aliases were dropped.
+OPA/Rego, WASM, and Go plugin support remain unscheduled. Each would extend
+the trusted computing base and needs a concrete policy requirement.
 
 ## Shipped in v1.7
 

@@ -51,10 +51,6 @@ func TestCISPresetEnforcedControlsAreSatisfied(t *testing.T) {
 		if c.Category != CategoryEnforced {
 			continue
 		}
-		// 5.31 depends on how workloads are deployed, which no config can show.
-		if c.ID == "5.31" {
-			continue
-		}
 		// The network exposure gates need workload-specific values, so the
 		// preset leaves them off; see TestNetworkExposureControls.
 		if optInControls[c.ID] {
@@ -66,6 +62,7 @@ func TestCISPresetEnforcedControlsAreSatisfied(t *testing.T) {
 	}
 	got := statuses(r)
 	for id, want := range map[string]Status{
+		"5.1": StatusConfigured, "5.2": StatusConfigured,
 		"5.7/5.8": StatusNotConfigured, "5.13": StatusNotConfigured, "5.19": StatusConfigured, "5.29": StatusNotConfigured,
 		"5.20": StatusAlwaysOn, "5.24": StatusAlwaysOn, "5.31": StatusNeedsEvidence,
 		"7.x": StatusConfigured, "5.22/5.23": StatusConfigured,
@@ -83,6 +80,7 @@ func TestDefaultsStatuses(t *testing.T) {
 	cfg := config.Defaults()
 	got := statuses(Generate(&cfg, nil))
 	want := map[string]Status{
+		"5.1": StatusNotConfigured, "5.2": StatusNotConfigured,
 		"5.3": StatusNotConfigured, "5.4": StatusConfigured, "5.5": StatusConfigured,
 		"5.7/5.8": StatusNotConfigured, "5.13": StatusNotConfigured, "5.29": StatusNotConfigured,
 		"5.9": StatusConfigured, "5.10": StatusNotConfigured, "5.11": StatusNotConfigured,
@@ -370,6 +368,9 @@ func TestDockerSocketNeedsEvidence(t *testing.T) {
 			cfg, data := loadPreset(t)
 			cfg.RequestBody.ContainerCreate.AllowedBindMounts = tt.binds
 			c := control(t, Generate(cfg, data), "5.31")
+			if c.Category != CategoryInfluenced {
+				t.Errorf("category = %s, want influenced", c.Category)
+			}
 			if c.Status != StatusNeedsEvidence {
 				t.Fatalf("status = %s, want needs_evidence", c.Status)
 			}
@@ -711,7 +712,7 @@ func TestControlTableMatchesDocs(t *testing.T) {
 	doc := string(raw)
 	for cat, heading := range map[Category]string{
 		CategoryEnforced:     "What sockguard enforces",
-		CategoryInfluenced:   "Beyond Section 5",
+		CategoryInfluenced:   "What Sockguard influences",
 		CategoryOutsideScope: "What sockguard cannot enforce",
 	} {
 		want := docIDs(t, doc, heading)

@@ -181,7 +181,6 @@ var controls = []Control{
 	{ID: "5.30", Title: "Host user namespace not shared", Category: CategoryEnforced, Evaluate: bodyControl(nil,
 		boolCheck("container_create.allow_host_userns", false, func(rb *config.RequestBodyConfig) bool { return cc(rb).AllowHostUserNS }),
 	)},
-	{ID: "5.31", Title: "Docker socket not mounted inside containers", Category: CategoryEnforced, Evaluate: dockerSocketControl},
 
 	{ID: "2.6", Title: "TLS authentication for Docker daemon", Category: CategoryInfluenced, Evaluate: tlsListenersControl},
 	{ID: "4.5", Title: "Content trust for Docker", Category: CategoryInfluenced, Evaluate: bodyControl(
@@ -190,10 +189,19 @@ var controls = []Control{
 		trustCheck("libpod_container_create.image_trust.mode", true, func(rb *config.RequestBodyConfig) string { return rb.LibpodContainerCreate.ImageTrust.Mode }),
 		trustCheck("service.image_trust.mode", true, func(rb *config.RequestBodyConfig) string { return rb.Service.ImageTrust.Mode }),
 	)},
+	{ID: "5.1", Title: "AppArmor profile enabled where applicable", Category: CategoryInfluenced, Evaluate: bodyControl(
+		[]string{"Confirm AppArmor support on the host and inspect the effective profile of running containers."},
+		boolCheck("container_create.deny_unconfined_apparmor", true, func(rb *config.RequestBodyConfig) bool { return cc(rb).DenyUnconfinedAppArmor }),
+	)},
+	{ID: "5.2", Title: "SELinux security options set where applicable", Category: CategoryInfluenced, Evaluate: bodyControl(
+		[]string{"Confirm that SELinux is active on the host and inspect the labels of running containers."},
+		boolCheck("container_create.deny_selinux_disable", true, func(rb *config.RequestBodyConfig) bool { return cc(rb).DenySelinuxDisable }),
+	)},
 	{ID: "5.22/5.23", Title: "Exec hardening", Category: CategoryInfluenced, Evaluate: execBlindWritesNote(bodyControl([]string{execNote},
 		boolCheck("exec.allow_privileged", false, func(rb *config.RequestBodyConfig) bool { return rb.Exec.AllowPrivileged }),
 		boolCheck("exec.allow_root_user", false, func(rb *config.RequestBodyConfig) bool { return rb.Exec.AllowRootUser }),
 	))},
+	{ID: "5.31", Title: "Docker socket not mounted inside containers", Category: CategoryInfluenced, Evaluate: dockerSocketControl},
 	{ID: "7.x", Title: "Swarm controls (operations)", Category: CategoryInfluenced, Evaluate: swarmControl},
 
 	{ID: "1.x", Title: "Host configuration", Category: CategoryOutsideScope,

@@ -46,7 +46,7 @@ CodesWhat develops and maintains Sockguard at [getsockguard.com](https://www.get
 This is a separate project from [Buildkite's Sockguard](https://github.com/buildkite/sockguard), which was archived in 2021.
 
 > [!NOTE]
-> **v3.5.8 is the latest stable release.** It adds eight parser fuzz targets and mutation regression tests. Only the 3.5.x line gets security fixes. Review the [migration guide](https://getsockguard.com/docs/migration) before upgrading and see [CHANGELOG.md](CHANGELOG.md) for the release notes.
+> **v3.5.9 is the latest stable release.** The Helm chart supports existing mTLS Secrets and a dedicated health probe. The release also tightens BuildKit operation records, shares policy assembly, and adds CIS evidence. Only the 3.5.x line gets security fixes. Review the [migration guide](https://getsockguard.com/docs/migration) before upgrading and see [CHANGELOG.md](CHANGELOG.md) for the release notes.
 
 <h2 align="center">Contents</h2>
 
@@ -443,7 +443,7 @@ The container image is the supported install path; see the [getting-started guid
 Kubernetes users get a Helm chart as a signed OCI artifact for stable releases from the current line, starting with v3.0.0:
 
 ```bash
-helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.8
+helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.9
 ```
 
 See [Helm in the getting-started guide](https://getsockguard.com/docs/getting-started#helm) and [chart verification](https://getsockguard.com/docs/verification#verifying-the-helm-chart).
@@ -606,6 +606,7 @@ Added in 2.2.11: native Podman container and pod creates refuse caller-selected 
 | **v3.5.6** ✅ | Route table and ownership hardening | Owner isolation, visibility and redaction read container, network, volume, image and exec names the way Docker and Podman route them, so names with slashes are checked whole. The filter refuses paths with ASCII control characters. The native Podman create checks `mounts` volumes and honors `deny_namespace_path_mode`, and `require_internal_networks` and the first deny reason match the Docker-compatible create. Request metrics and the stream and hijack classes read one route table. The `gitlab-runner` preset runs under owner isolation, and `ownership.implicit_volume_names` limits which missing volumes get created. Only 3.5.x gets security fixes. |
 | **v3.5.7** ✅ | Build base images and CI | `request_body.build.restrict_base_images_to_image_pull` holds every image a Dockerfile and a build request name to the `image_pull` registry allowlist, and the official `docker/dockerfile` frontend is accepted on a stable tag or digest. Compliance report evidence lines say whether each is met. The chart image pin reaches the development branch through a reviewed PR, pull requests get a benchmark regression gate, and the nightly fuzz run fits the shared runner pool. |
 | **v3.5.8** ✅ | Parser and policy tests | Adds eight parser fuzz targets and mutation regression tests for admission, ownership, config, proxying and response filtering. |
+| **v3.5.9** ✅ | Helm mTLS and policy evidence | Mounts existing listener and client CA Secrets, adds a health-only probe, hardens BuildKit operation records, and reports AppArmor and SELinux policy evidence. |
 | **v3.1** | Security Hardening | Mutation-test hardening covers admission, ownership, bounded parsing and runtime limits, including OCI archives, drive-letter mounts, denial formatting and engine-specific CPU and profile policies. The [November 6 whole-suite run](https://github.com/CodesWhat/sockguard/actions/runs/42288257125) measured 97.9821% test efficacy across all 43 packages at the source tree merged as `7dbc523f`, exceeding the unchanged 97.8% target; timeouts are counted separately. |
 | **v2.4.0** ✅ | BuildKit Compatibility | Local Dockerfile builds with Buildx v0.33.0 and v0.38.0 are verified against Docker 29.5.2. The built-in compiler is mediated under the existing policy and owner checks; arbitrary daemon frontend images, attestations and filesystem-loaded nested builds remain denied. See the [docs roadmap](https://getsockguard.com/docs/roadmap#shipped-in-v240) |
 | **v2.4.1** ✅ | Exec Target Protection & CA Refresh | Protected container labels block Docker and Podman exec create/start, including in the proxy itself. Exec-create pins the inspected ID; the CA bundle is refreshed and published-image Grype no longer sets up a builder. |
@@ -618,11 +619,9 @@ Added in 2.2.11: native Podman container and pod creates refuse caller-selected 
 | **v2.4.8** ✅ | Security Backports | Backports request-filter, owner-isolation, audit-log and shutdown security fixes, and fixes random Buildx build failures. |
 | **v2.4.9** ✅ | Owner Isolation Fix | Owner isolation now refuses Podman's libpod manifest list writes and the Podman 6.2 volume rename route, which had no owner check. |
 | **v2.4.10** ✅ | Host Mount Policy | Requires an exact grant for each host mount source. Review existing host-backed resources after upgrading. |
-| **v2.x** | Supply Chain | `egress-policy: block` with curated allow-lists on high-privilege release jobs |
-| **v2.x** | Policy Refinement | Named rule path aliases and further response-policy refinement |
-| **v2.x** | Internals | Container-create ownership reference collectors are separated into bind, mount and endpoint helpers with the same isolation checks. Code-review backlog: collapse the config → filter-options → policy translation layers behind a single source of truth; profiling-gated JSON redaction fast path |
-| **v2.x** | Compliance | CIS Docker Benchmark control mapping, audit-ready policy templates |
-| **v2.x+** | Extensibility | Optional plugin extension points (WASM or Go plugins), OPA/Rego policy integration |
+| **Shipped** | Release egress | Release cutting and publication use per-job network egress allowlists. |
+| **Shipped** | Policy assembly | Live and offline evaluation share request-body policy translation. Targeted mutation testing continues as part of maintenance. |
+| **Shipped** | CIS evidence | The compliance report and runnable policy example distinguish configured controls from evidence that must come from the deployment. |
 
 </details>
 

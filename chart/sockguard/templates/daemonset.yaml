@@ -33,6 +33,15 @@
     {{- fail "policy_bundle.signature_path must be /etc/sockguard-policy-bundle-signature/signature.json when policy bundle trust is configured" -}}
   {{- end -}}
 {{- end -}}
+{{- $listenerTLS := .Values.listenerTLS | default dict -}}
+{{- $probeMode := (.Values.probes | default dict).mode | default "http" -}}
+{{- if ne (empty $listenerTLS.secretName) (empty $listenerTLS.clientCASecretName) -}}
+  {{- fail "listenerTLS.secretName and listenerTLS.clientCASecretName must be configured together" -}}
+{{- end -}}
+{{- $dedicatedProbe := eq $probeMode "dedicated" -}}
+{{- if and $listenerTLS.secretName (ne $probeMode "tcp") (not $dedicatedProbe) -}}
+  {{- fail "listenerTLS.secretName requires probes.mode=tcp or probes.mode=dedicated" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -79,6 +88,9 @@ spec:
             - serve
             - --config
             - /etc/sockguard/sockguard.yaml
+            {{- if $dedicatedProbe }}
+            - --health-probe-address=:9080
+            {{- end }}
             {{- if $policyBundleTrustEnabled }}
             - --policy-bundle-trust-config
             - /etc/sockguard-policy-bundle-trust/trust.yaml
@@ -87,25 +99,30 @@ spec:
             - name: proxy
               containerPort: 2375
               protocol: TCP
+            {{- if $dedicatedProbe }}
+            - name: health-probe
+              containerPort: 9080
+              protocol: TCP
+            {{- end }}
           livenessProbe:
-            {{- if eq ((.Values.probes | default dict).mode | default "http") "tcp" }}
+            {{- if eq $probeMode "tcp" }}
             tcpSocket:
               port: proxy
             {{- else }}
             httpGet:
               path: {{ .Values.healthPath }}
-              port: proxy
+              port: {{ ternary "health-probe" "proxy" $dedicatedProbe }}
             {{- end }}
             initialDelaySeconds: 5
             periodSeconds: 15
           readinessProbe:
-            {{- if eq ((.Values.probes | default dict).mode | default "http") "tcp" }}
+            {{- if eq $probeMode "tcp" }}
             tcpSocket:
               port: proxy
             {{- else }}
             httpGet:
               path: {{ .Values.healthPath }}
-              port: proxy
+              port: {{ ternary "health-probe" "proxy" $dedicatedProbe }}
             {{- end }}
             initialDelaySeconds: 3
             periodSeconds: 10
@@ -126,6 +143,16 @@ spec:
             - name: config
               mountPath: /etc/sockguard
               readOnly: true
+            {{- if $listenerTLS.secretName }}
+            - name: listener-tls
+              mountPath: /etc/sockguard-listener-tls
+              readOnly: true
+            {{- end }}
+            {{- if $listenerTLS.clientCASecretName }}
+            - name: listener-client-ca
+              mountPath: /etc/sockguard-client-ca
+              readOnly: true
+            {{- end }}
             {{- if $policyBundleTrustEnabled }}
             - name: policy-bundle-trust
               mountPath: /etc/sockguard-policy-bundle-trust
@@ -142,6 +169,24 @@ spec:
         - name: config
           configMap:
             name: {{ include "sockguard.fullname" . }}
+        {{- if $listenerTLS.secretName }}
+        - name: listener-tls
+          secret:
+            secretName: {{ $listenerTLS.secretName | quote }}
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+        {{- end }}
+        {{- if $listenerTLS.clientCASecretName }}
+        - name: listener-client-ca
+          secret:
+            secretName: {{ $listenerTLS.clientCASecretName | quote }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
         {{- if $policyBundleTrustEnabled }}
         - name: policy-bundle-trust
           {{- if eq $trustKind "secret" }}

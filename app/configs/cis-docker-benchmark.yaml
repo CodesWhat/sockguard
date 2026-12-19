@@ -28,10 +28,9 @@
 # config, host-config) are listed in docs/content/docs/cis-docker-benchmark.mdx
 # along with the recommended companion check.
 #
-# 5.31 ("Docker socket not mounted inside containers") is satisfied
-# structurally by deploying sockguard: workloads see the proxy socket,
-# not the real /var/run/docker.sock, so this preset is itself the
-# enforcement mechanism for that control.
+# 5.31 ("Docker socket not mounted inside containers") needs deployment
+# evidence that workloads mount the proxy socket and have no direct mounts
+# of the Docker socket.
 
 upstream:
   socket: /var/run/docker.sock
@@ -104,13 +103,13 @@ request_body:
     # SecurityOpt: ["seccomp=unconfined"]. Operators can pin a specific
     # profile via allowed_seccomp_profiles if they ship one.
     deny_unconfined_seccomp: true
-    # AppArmor companion to seccomp. CIS does not have a numbered
-    # AppArmor-must-be-enabled control, but the docker-cis tool and
-    # most CIS-aligned guides expect AppArmor unconfined to be denied.
+    # CIS 5.1 — refuse explicit AppArmor bypasses in create requests.
+    # Verify the effective profile separately on the host.
     deny_unconfined_apparmor: true
     # Unmasked system paths (systempaths=unconfined, MaskedPaths and
     # ReadonlyPaths overrides) and SELinux disable expose host /proc and /sys.
     deny_unconfined_system_paths: true
+    # CIS 5.2 — refuse requests that disable SELinux labeling.
     deny_selinux_disable: true
     # Sysctls: rare in CIS-aligned deployments. Off by default; flip
     # only if you allowlist the specific sysctls your workload needs.
