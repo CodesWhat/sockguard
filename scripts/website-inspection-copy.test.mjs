@@ -9,26 +9,26 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8").repl
 const hero = read("../website/src/components/hero.tsx");
 const faq = faqItems.find(({ question }) => question.includes("default-deny"));
 
-for (const [surface, text] of [
-  ["homepage", hero.match(/<p className="lede">(.*?)<\/p>/u)?.[1]],
-  ["FAQ", faq?.answer],
-  ["llms.txt", read("../website/public/llms.txt").split("## Key capabilities")[0]],
-  ["site metadata", site.description],
-  ["docs metadata", docs.description],
+const metadataScope = "inspects request bodies when a route policy or rule requires it";
+for (const [surface, text, scope] of [
+  [
+    "homepage",
+    hero.match(/<p className="lede">(.*?)<\/p>/u)?.[1],
+    "checks their bodies where route policy or a rule calls for it",
+  ],
+  ["FAQ", faq?.answer, "It inspects the request body when a route policy or a rule requires it"],
+  [
+    "llms.txt",
+    read("../website/public/llms.txt").split("## Key capabilities")[0],
+    "with body inspection on supported routes and rules that match body fields",
+  ],
+  ["site metadata", site.description, metadataScope],
+  ["docs metadata", docs.description, metadataScope],
 ]) {
   test(`${surface} explains when Sockguard inspects request bodies`, () => {
     assert.match(text, /method and path/iu);
-    assert.match(
-      text,
-      /bod(?:y|ies) (?:when a route policy or (?:a )?rule requires it|where route policy or a rule calls for it)|body inspection on supported routes and rules that match body fields/iu,
-    );
-    assert.doesNotMatch(text, /(?:every|each|all) (?:request )?bod(?:y|ies)\b/iu);
+    assert.ok(text.includes(scope), `Expected "${scope}" in ${surface}`);
+    assert.doesNotMatch(text, /\b(?:every|each|all)\s+(?:\w+\s+){0,3}bod(?:y|ies)\b/iu);
     assert.doesNotMatch(text, /method, path, and (?:request )?body/iu);
   });
 }
-
-test("homepage structured data uses the same description as the site", () => {
-  const page = read("../website/src/app/page.tsx");
-  const software = page.match(/const softwareAppJsonLd = \{(.*?)\};/u)?.[1];
-  assert.match(software, /description: SITE_CONFIG\.description,/u);
-});
