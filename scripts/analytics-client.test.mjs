@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 
 import {
   createAnalyticsRuntime as createDocsAnalyticsRuntime,
@@ -20,6 +20,63 @@ const VALID_ENV = {
   NEXT_PUBLIC_POSTHOG_HOST: POSTHOG_API_HOST,
   NEXT_PUBLIC_POSTHOG_UI_HOST: POSTHOG_UI_HOST,
 };
+
+beforeEach((t) => {
+  globalThis.window = { location: { hostname: "www.getsockguard.com" } };
+  t.after(() => {
+    delete globalThis.window;
+  });
+});
+
+test("only the two public hosts can load analytics or capture events", async () => {
+  for (const createRuntime of [createAnalyticsRuntime, createDocsAnalyticsRuntime]) {
+    for (const hostname of [
+      "localhost",
+      "127.0.0.1",
+      "sockguard-preview.vercel.app",
+      "sockguard.vercel.app",
+      "docs.getsockguard.com",
+      "www.getsockguard.com.example.org",
+      "getsockguard.com.",
+      "",
+      undefined,
+    ]) {
+      window.location.hostname = hostname;
+      const calls = [];
+      const runtime = createRuntime({
+        env: VALID_ENV,
+        routes: ROUTES,
+        hasPrivacyOptOut: () => false,
+        loadPostHog: async () => {
+          calls.push("load");
+          return { init: () => calls.push("init"), capture: () => calls.push("capture") };
+        },
+      });
+      runtime.capturePageview("/");
+      await runtime.initialize();
+      runtime.captureCta("/", "github_repository", "hero");
+      assert.deepEqual(calls, [], String(hostname));
+    }
+  }
+});
+
+test("losing the browser hostname during SDK loading prevents init and queue flush", async () => {
+  const calls = [];
+  const runtime = createAnalyticsRuntime({
+    env: VALID_ENV,
+    routes: ROUTES,
+    hasPrivacyOptOut: () => false,
+    loadPostHog: async () => {
+      calls.push("load");
+      return { init: () => calls.push("init"), capture: () => calls.push("capture") };
+    },
+  });
+  runtime.capturePageview("/");
+  const initialized = runtime.initialize();
+  delete globalThis.window;
+  await initialized;
+  assert.deepEqual(calls, ["load"]);
+});
 
 test("PostHog options pin the privacy posture and cookieless web vitals", () => {
   assert.equal(typeof createDocsAnalyticsRuntime, "function");
@@ -267,12 +324,13 @@ test("opt-out signals gate initialization, and before_send re-checks them at sen
     ["website", createAnalyticsRuntime, createPostHogOptions],
     ["docs", createDocsAnalyticsRuntime, createDocsPostHogOptions],
   ]) {
-    let optedOut = false;
+    window.location.hostname = "getsockguard.com";
+    const nav = {};
     let initOptions = null;
     const runtime = createRuntime({
       env: VALID_ENV,
       routes: ROUTES,
-      hasPrivacyOptOut: () => optedOut,
+      hasPrivacyOptOut: () => detectPrivacyOptOut(nav, window),
       loadPostHog: async () => ({
         init(_token, options) {
           initOptions = options;
@@ -299,7 +357,15 @@ test("opt-out signals gate initialization, and before_send re-checks them at sen
     assert.notEqual(passed, null, name);
     assert.equal(passed.event, "$pageview", name);
 
-    optedOut = true;
+    window.location.hostname = "www.getsockguard.com";
+    assert.notEqual(initOptions.before_send(structuredClone(event)), null, name);
+    window.location.hostname = "sockguard.vercel.app";
+    assert.equal(initOptions.before_send(structuredClone(event)), null, name);
+    window.location.hostname = "www.getsockguard.com";
+    nav.doNotTrack = "1";
+    assert.equal(initOptions.before_send(structuredClone(event)), null, name);
+    nav.doNotTrack = "0";
+    nav.globalPrivacyControl = true;
     assert.equal(initOptions.before_send(structuredClone(event)), null, name);
 
     const direct = createOptions("phc_public-token_123", ROUTES, () => true);

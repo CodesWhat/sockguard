@@ -1,8 +1,8 @@
 # Sockguard
 
-> A default-deny Docker socket proxy built in Go. Filter Docker API requests by method, path, and body — then layer on signed policy bundles, per-profile rollout modes, rate limits, hot-reload, and Prometheus metrics.
+> A default-deny Docker socket proxy built in Go. Filter Docker API requests by method and path, with body inspection on supported routes and rules that match body fields.
 
-Sockguard sits between your Docker daemon socket and any process that needs Docker API access. Every request is filtered by method, path, and request body before it reaches the daemon. You get per-client policies (CIDR, labels, certificate selectors), signed policy bundles (cosign keyed + keyless with Rekor), container image trust verification, rollout modes (enforce/warn/audit), and Prometheus metrics.
+Sockguard sits between your Docker daemon socket and any process that needs Docker API access. It supports per-client policies (CIDR, labels, certificate selectors), signed policy bundles (cosign keyed + keyless with Rekor), container image trust verification, rollout modes (enforce/warn/audit), and Prometheus metrics.
 
 ## Key capabilities
 

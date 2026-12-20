@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { SITE_CONFIG } from "../src/lib/site-config";
 import { expect, test } from "./fixtures";
 
 // Playwright runs from website/, so this resolves to website/vercel.json.
@@ -11,6 +12,15 @@ const vercelCsp = (
   .find((h) => h.key === "Content-Security-Policy")?.value;
 
 test.describe("home", () => {
+  test("software structured data matches the public description", async ({ page }) => {
+    await page.goto("/");
+    const scripts = await page.locator('script[type="application/ld+json"]').allTextContents();
+    const software = scripts
+      .map((text) => JSON.parse(text))
+      .find((item) => item["@type"] === "SoftwareApplication");
+    expect(software?.description).toBe(SITE_CONFIG.description);
+  });
+
   test("loads with no console errors or CSP violations", async ({ page, issues }) => {
     const response = await page.goto("/");
     expect(response?.status()).toBe(200);

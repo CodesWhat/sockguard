@@ -23,7 +23,7 @@ export const SITE_CONFIG = {
   name: "Sockguard",
   /** Default meta / OpenGraph / Twitter description. */
   description:
-    "We built a default-deny Docker socket proxy in Go. Filter Docker API requests by method, path, and body, then layer on signed policy bundles, per-profile rollout modes, rate limits, hot-reload, and Prometheus metrics.",
+    "Sockguard is a default-deny Docker socket proxy. It filters requests by method and path and inspects request bodies when a route policy or rule requires it.",
   /** Production domain (no protocol, no trailing slash). */
   domain: "www.getsockguard.com",
   /** GitHub owner/org. */
