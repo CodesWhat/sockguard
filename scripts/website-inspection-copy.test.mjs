@@ -13,8 +13,15 @@ const assertScopedCopy = (surface, text, scope) => {
   assert.match(text, /method and path/iu);
   assert.ok(text.includes(scope), `Expected "${scope}" in ${surface}`);
   const normalized = text.replace(/['’]s\b/giu, "").replace(/\s+/gu, " ");
-  assert.doesNotMatch(normalized, /\b(?:every|each|all) (?:\w+ ){0,3}bod(?:y|ies)\b/iu);
-  assert.doesNotMatch(normalized, /\bmethod, path,? and (?:request )?bod(?:y|ies)\b/iu);
+  assert.doesNotMatch(normalized, /\b(?:every|each|all) (?:\w+ ){0,5}bod(?:y|ies)\b/iu);
+  assert.doesNotMatch(
+    normalized,
+    /\bbod(?:y|ies) of (?:every|each|all) (?:\w+ ){0,3}requests?\b/iu,
+  );
+  assert.doesNotMatch(
+    normalized,
+    /\bmethod, path,? (?:and|&) (?:the )?(?:request )?bod(?:y|ies)\b/iu,
+  );
 };
 
 const metadataScope = "inspects request bodies when a route policy or rule requires it";
@@ -44,6 +51,11 @@ test("scoped fixture passes the copy checks", () => {
   assert.doesNotThrow(() => assertScopedCopy("fixture", validScoped, metadataScope));
 });
 
+test("scoped request bodies on all supported routes pass the copy checks", () => {
+  const text = `${validScoped} It checks request bodies on all supported routes.`;
+  assert.doesNotThrow(() => assertScopedCopy("fixture", text, metadataScope));
+});
+
 for (const claim of [
   "It inspects every request's body.",
   "It inspects each request’s body.",
@@ -51,6 +63,12 @@ for (const claim of [
   "It filters by method, path and body.",
   "It filters by method, path, and request bodies.",
   "It filters by method, path and request bodies.",
+  "It inspects the bodies of all requests.",
+  "It inspects the body of every request.",
+  "It inspects every single incoming HTTP request body.",
+  "It filters by method, path, and the body.",
+  "It filters by method, path & body.",
+  "It filters by method, path and the request body.",
 ]) {
   test(`rejects appended claim: ${claim}`, () => {
     assert.throws(() => assertScopedCopy("fixture", `${validScoped} ${claim}`, metadataScope), {
