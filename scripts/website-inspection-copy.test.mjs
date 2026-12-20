@@ -9,6 +9,14 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8").repl
 const hero = read("../website/src/components/hero.tsx");
 const faq = faqItems.find(({ question }) => question.includes("default-deny"));
 
+const assertScopedCopy = (surface, text, scope) => {
+  assert.match(text, /method and path/iu);
+  assert.ok(text.includes(scope), `Expected "${scope}" in ${surface}`);
+  const normalized = text.replace(/['’]s\b/giu, "").replace(/\s+/gu, " ");
+  assert.doesNotMatch(normalized, /\b(?:every|each|all) (?:\w+ ){0,3}bod(?:y|ies)\b/iu);
+  assert.doesNotMatch(normalized, /\bmethod, path,? and (?:request )?bod(?:y|ies)\b/iu);
+};
+
 const metadataScope = "inspects request bodies when a route policy or rule requires it";
 for (const [surface, text, scope] of [
   [
@@ -26,9 +34,27 @@ for (const [surface, text, scope] of [
   ["docs metadata", docs.description, metadataScope],
 ]) {
   test(`${surface} explains when Sockguard inspects request bodies`, () => {
-    assert.match(text, /method and path/iu);
-    assert.ok(text.includes(scope), `Expected "${scope}" in ${surface}`);
-    assert.doesNotMatch(text, /\b(?:every|each|all)\s+(?:\w+\s+){0,3}bod(?:y|ies)\b/iu);
-    assert.doesNotMatch(text, /method, path, and (?:request )?body/iu);
+    assertScopedCopy(surface, text, scope);
+  });
+}
+
+const validScoped = `Sockguard filters by method and path. It ${metadataScope}.`;
+
+test("scoped fixture passes the copy checks", () => {
+  assert.doesNotThrow(() => assertScopedCopy("fixture", validScoped, metadataScope));
+});
+
+for (const claim of [
+  "It inspects every request's body.",
+  "It inspects each request’s body.",
+  "It inspects all request bodies.",
+  "It filters by method, path and body.",
+  "It filters by method, path, and request bodies.",
+  "It filters by method, path and request bodies.",
+]) {
+  test(`rejects appended claim: ${claim}`, () => {
+    assert.throws(() => assertScopedCopy("fixture", `${validScoped} ${claim}`, metadataScope), {
+      operator: "doesNotMatch",
+    });
   });
 }
