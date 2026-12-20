@@ -13,7 +13,7 @@ export const SITE_CONFIG = {
   /** Brand name shown in the header, footer, and metadata. */
   name: "Sockguard",
   /** Current release version shown in the hero badge. */
-  version: "3.5.9",
+  version: "3.5.10",
   /** Explicit placeholders and real toolchain version used by the hand-rendered CLI demo. */
   cliDemo: {
     commit: "<sha>",
@@ -27,7 +27,7 @@ export const SITE_CONFIG = {
   title: "Sockguard - Docker socket proxy that controls what gets through",
   /** Default meta / OpenGraph / Twitter description. */
   description:
-    "Sockguard is CodesWhat's default-deny Docker socket proxy, built in Go. Filter Docker API requests by method, path, and body, then layer on signed policy bundles, per-profile rollout modes, rate limits, hot-reload, and Prometheus metrics.",
+    "Sockguard is a default-deny Docker socket proxy. It filters requests by method and path and inspects request bodies when a route policy or rule requires it.",
   /**
    * Production host (no protocol, no trailing slash). The apex getsockguard.com
    * 307-redirects here, so this is the one canonical host for canonical links,
