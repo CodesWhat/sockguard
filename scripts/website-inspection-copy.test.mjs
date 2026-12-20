@@ -18,13 +18,17 @@ for (const [surface, text] of [
 ]) {
   test(`${surface} explains when Sockguard inspects request bodies`, () => {
     assert.match(text, /method and path/iu);
-    assert.match(text, /bod(?:y|ies)/iu);
-    assert.match(text, /route/iu);
-    assert.match(text, /rule/iu);
+    assert.match(
+      text,
+      /bod(?:y|ies) (?:when a route policy or (?:a )?rule requires it|where route policy or a rule calls for it)|body inspection on supported routes and rules that match body fields/iu,
+    );
+    assert.doesNotMatch(text, /(?:every|each|all) (?:request )?bod(?:y|ies)\b/iu);
     assert.doesNotMatch(text, /method, path, and (?:request )?body/iu);
   });
 }
 
 test("homepage structured data uses the same description as the site", () => {
-  assert.match(read("../website/src/app/page.tsx"), /description: SITE_CONFIG\.description,/u);
+  const page = read("../website/src/app/page.tsx");
+  const software = page.match(/const softwareAppJsonLd = \{(.*?)\};/u)?.[1];
+  assert.match(software, /description: SITE_CONFIG\.description,/u);
 });
