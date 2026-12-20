@@ -704,4 +704,14 @@ export const roadmap: Milestone[] = [
       "Reports AppArmor and SELinux config evidence for the CIS Docker Benchmark",
     ],
   },
+  {
+    version: "v3.5.10",
+    title: "Website and Docs",
+    emoji: "📖",
+    status: "released",
+    items: [
+      "Clarifies when route policies and rules require request body inspection",
+      "Limits analytics to the two public Sockguard hosts",
+    ],
+  },
 ];

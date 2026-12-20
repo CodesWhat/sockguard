@@ -25,8 +25,7 @@ export default function Home() {
     "@type": "SoftwareApplication",
     name: SITE_CONFIG.name,
     url: BASE_URL,
-    description:
-      "A default-deny Docker socket proxy built in Go. Filter Docker API requests by method, path, and body with signed policy bundles and per-profile rollout modes.",
+    description: SITE_CONFIG.description,
     applicationCategory: "DeveloperApplication",
     operatingSystem: "Docker",
     license: SITE_CONFIG.licenseUrl,

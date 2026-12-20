@@ -15,7 +15,7 @@ export const faqItems: Array<{
   {
     question: "What is Sockguard and how does the default-deny model work?",
     answer:
-      "Sockguard is a Docker socket proxy we built in Go. Every Docker API request is blocked unless an explicit rule in your YAML config allows it — method, path, and request body are all evaluated before the request reaches the daemon. A client that connects without a matching allow rule gets a 403; there is no fallback to 'pass everything'. This posture means a compromised container or CI job can only do what you deliberately permitted.",
+      "Sockguard is a Docker socket proxy written in Go. It checks each request against your rules by method and path. It inspects the request body when a route policy or a rule requires it. By default, a request without a matching allow rule gets a 403 before it reaches the Docker daemon.",
   },
   {
     question: "How is Sockguard different from Tecnativa's docker-socket-proxy?",

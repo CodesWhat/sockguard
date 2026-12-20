@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.10] - 2026-12-20
+
+### Fixed
+
+- Clarify when Sockguard inspects request bodies in the homepage, FAQ, metadata and `llms.txt`.
+- Limit website and docs analytics to `getsockguard.com` and `www.getsockguard.com`. Preview and local builds skip analytics.
+
 ## [3.5.9] - 2026-12-18
 
 v3.5.9 promotes v3.5.9-rc.1. The Helm chart supports existing mTLS Secrets and a dedicated health probe. The release also tightens BuildKit operation records, shares policy assembly, and adds CIS evidence.
