@@ -10,7 +10,6 @@ const hero = read("../website/src/components/hero.tsx");
 const faq = faqItems.find(({ question }) => question.includes("default-deny"));
 
 const assertScopedCopy = (surface, text, scope) => {
-  assert.match(text, /method and path/iu);
   assert.ok(text.includes(scope), `Expected "${scope}" in ${surface}`);
   const normalized = text.replace(/['’]s\b/giu, "").replace(/\s+/gu, " ");
   assert.doesNotMatch(normalized, /\b(?:every|each|all) (?:\w+ ){0,5}bod(?:y|ies)\b/iu);
@@ -39,11 +38,21 @@ for (const [surface, text, scope] of [
   ],
   ["site metadata", site.description, metadataScope],
   ["docs metadata", docs.description, metadataScope],
+  [
+    "CLI help",
+    read("../app/internal/cmd/root.go").match(/\bLong:\s*`([^`]+)`/u)?.[1],
+    metadataScope,
+  ],
 ]) {
   test(`${surface} explains when Sockguard inspects request bodies`, () => {
+    assert.match(text, /method and path/iu);
     assertScopedCopy(surface, text, scope);
   });
 }
+
+test("README explains when Sockguard inspects request bodies", () => {
+  assertScopedCopy("README", read("../README.md"), metadataScope);
+});
 
 const validScoped = `Sockguard filters by method and path. It ${metadataScope}.`;
 
