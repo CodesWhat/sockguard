@@ -46,7 +46,7 @@ CodesWhat develops and maintains Sockguard at [getsockguard.com](https://www.get
 This is a separate project from [Buildkite's Sockguard](https://github.com/buildkite/sockguard), which was archived in 2021.
 
 > [!NOTE]
-> **v3.5.10 is the latest stable release.** The site explains when Sockguard inspects request bodies. The website and docs now load analytics only on `getsockguard.com` and `www.getsockguard.com`. Only the 3.5.x line gets security fixes. Review the [migration guide](https://getsockguard.com/docs/migration) before upgrading and see [CHANGELOG.md](CHANGELOG.md) for the release notes.
+> **v3.5.11 is the latest stable release.** `validate`, `match` and `version` reject unexpected positional arguments. `validate` prints each error once. The setup guide covers Docker socket permissions and creating a starter policy, and the site folds older release details. Only the 3.5.x line gets security fixes. Review the [migration guide](https://getsockguard.com/docs/migration) before upgrading and see [CHANGELOG.md](CHANGELOG.md) for the release notes.
 
 <h2 align="center">Contents</h2>
 
@@ -100,7 +100,7 @@ This is a separate project from [Buildkite's Sockguard](https://github.com/build
 
 <h2 align="center" id="quick-start">Quick Start</h2>
 
-Drop sockguard in front of any Docker API consumer. The proxy filters requests, your app stays unchanged.
+For a new installation, start with the [Unix socket and policy guide](https://www.getsockguard.com/docs/getting-started#installation). The example below is for migrating a client that still needs plaintext TCP on a private Docker network.
 
 ```yaml
 # docker-compose.yml
@@ -136,7 +136,11 @@ services:
       - DD_WATCHER_LOCAL_SOCKET=tcp://sockguard:2375
 ```
 
-Before `docker compose up`, set `DOCKER_SOCK_GID` to the socket's numeric group owner (`export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)` on Linux; use `stat -f '%g'` on macOS).
+For all three Compose examples, set `DOCKER_SOCK_GID` to the numeric group of the Docker socket.
+
+- For Docker Engine on Linux, run `export DOCKER_SOCK_GID=$(stat -Lc '%g' /var/run/docker.sock)`.
+- Docker Desktop for Linux exposes `~/.docker/desktop/docker.sock` to the host CLI. Read the group from the mount as Sockguard sees it in the VM with `export DOCKER_SOCK_GID=$(docker --context desktop-linux run --rm --network none --user 65532:65532 -v /var/run/docker.sock:/var/run/docker.sock:ro busybox:1.37 stat -c '%g' /var/run/docker.sock)`.
+- For Docker Desktop on macOS, enable “Allow the default Docker socket to be used” in Settings > Advanced, then run `export DOCKER_SOCK_GID=$(stat -Lf '%g' /var/run/docker.sock)`.
 
 By default sockguard listens on loopback TCP `127.0.0.1:2375`, not on all interfaces. Non-loopback TCP now requires mutual TLS via `listen.tls` by default.
 
@@ -179,6 +183,8 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    group_add:
+      - "${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./certs:/certs:ro
@@ -211,6 +217,8 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    group_add:
+      - "${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - sockguard-socket:/var/run/sockguard
@@ -279,7 +287,7 @@ Most existing socket proxies stop at method/path or regex filtering. Tecnativa g
 | **Upstream Request Timeout** | `upstream.request_timeout` (default `60s`) bounds each request so a hung daemon returns an error, not a hang. Streaming endpoints are exempt. [Docs](https://getsockguard.com/docs/configuration) |
 | **Prometheus Metrics** | Opt-in `/metrics` endpoint with request, deny, latency, throttle, reload and watchdog series. [Docs](https://getsockguard.com/docs/observability) |
 | **Trace/Log Correlation** | Logs the trace ID, parent ID and sampled flag from W3C `traceparent`, with optional OTLP/HTTP span export. [Docs](https://getsockguard.com/docs/observability) |
-| **Battle-Tested** | 96%+ statement coverage, race-detector clean, monthly mutation testing and 144 fuzz targets. [Docs](https://getsockguard.com/docs/security#test-evidence) |
+| **Battle-Tested** | 96%+ statement coverage, race-detector clean, monthly mutation testing and [nightly fuzzing](https://github.com/CodesWhat/sockguard/blob/main/.github/ci-fuzzers-nightly.json). [Docs](https://getsockguard.com/docs/security#test-evidence) |
 
 <hr>
 
@@ -344,7 +352,7 @@ How we stack up against other Docker socket proxies. Versions checked 2026-12-09
 | Multiple main listeners | ❌ | ❌ | ❌ | ✅ (Unix + TCP) | ✅ | ✅ (trusted and scoped listeners, unix or TCP) | ✅ (Unix and/or TCP, listener-scoped TLS + profiles) |
 | Hot-reload + admin API | ❌ | ❌ | ❌ | ❌ | ❌ | Partial (SIGHUP reload and scope rescan, monitoring and Unix-socket approvals on the admin listener) | ✅ (opt-in, fsnotify/SIGHUP, validate endpoint, policy version) |
 
-`11notes/docker-socket-proxy` takes a deliberately narrow stance: it allows most Docker API reads, targets seven sensitive GET surfaces for blocking (its image-export pattern matches neither real export shape, and the same style of pattern misfired on image inspect in [11notes #12](https://github.com/11notes/docker-socket-proxy/issues/12), fixed in v2.1.6), and refuses writes by default. Its opt-in `SOCKET_PROXY_CONTAINERS_ONLY` mode (v2.2.0) instead allows only container start and stop and refuses reads. Sockguard instead starts from a configurable default deny, offers finer-grained redaction/visibility, and can authorize inspected writes. `hectorm/cetusguard` is the closest in spirit: default-deny regex rules (matched against the path, or the path plus a sorted query when the pattern contains `\?`, since v1.2.0) plus frontend/backend mTLS, native libpod families, and multiple frontend addresses. Sockguard is stronger on request-body inspection, per-client profiles, ownership, read filtering, metrics, hot reload, and health-checked upstream failover; v1.6.0 closed the libpod and multi-listener gaps that were CetusGuard's remaining advantages. `yorvolabs/yorvogate` decodes request bodies into Docker Engine types, scopes each client to a Compose project by credential header, dedicated socket or client certificate, and checks a per-scope query allowlist. Its v0.5.0 release adds single-use approvals through a Unix admin socket for requests within a second, wider policy. It also adds signed webhook notifications and scope expiry with optional cleanup of owned objects. YorvoGate uses a Unix-socket upstream and certifies Docker Engine 29. Its comparison column is based on the release notes, README, configuration guide and support policy. [YorvoGate v0.5.0 release notes](https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.0). The [docs comparison guide](https://getsockguard.com/docs/comparison) links the feature matrix, migration guidance and tested client workflows. The full evidence and resulting priorities are in the [roadmap](https://getsockguard.com/docs/roadmap).
+`11notes/docker-socket-proxy` takes a deliberately narrow stance: it allows most Docker API reads, targets seven sensitive GET surfaces for blocking (its image-export pattern matches neither real export shape, and the same style of pattern misfired on image inspect in [11notes #12](https://github.com/11notes/docker-socket-proxy/issues/12), fixed in v2.1.6), and refuses writes by default. Its opt-in `SOCKET_PROXY_CONTAINERS_ONLY` mode (v2.2.0) instead allows only container start and stop and refuses reads. Sockguard instead starts from a configurable default deny, offers finer-grained redaction/visibility, and can authorize inspected writes. `hectorm/cetusguard` is the closest in spirit: default-deny regex rules (matched against the path, or the path plus a sorted query when the pattern contains `\?`, since v1.2.0) plus frontend/backend mTLS, native libpod families, and multiple frontend addresses. Sockguard is stronger on request-body inspection, per-client profiles, ownership, read filtering, metrics, hot reload, and health-checked upstream failover; v1.6.0 closed the libpod and multi-listener gaps that were CetusGuard's remaining advantages. `yorvolabs/yorvogate` decodes request bodies into Docker Engine types, scopes each client to a Compose project by credential header, dedicated socket or client certificate, and checks a per-scope query allowlist. Its v0.5.0 release adds single-use approvals through a Unix admin socket for requests within a second, wider policy. It also adds signed webhook notifications and scope expiry with optional cleanup of owned objects. YorvoGate uses a Unix-socket upstream and certifies Docker Engine 29. See [Versions, scope and sources](https://www.getsockguard.com/compare/yorvogate) for the releases behind this comparison. [YorvoGate v0.5.0 release notes](https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.0). The [docs comparison guide](https://getsockguard.com/docs/comparison) links the feature matrix, migration guidance and tested client workflows. The full evidence and resulting priorities are in the [roadmap](https://getsockguard.com/docs/roadmap).
 
 </details>
 
@@ -423,7 +431,7 @@ Owner isolation refuses native Quadlet and artifact writes. Owner isolation and 
 
 Plugin create archives must contain exactly one root configuration. Plugin pull and upgrade apply the same host IPC, host PID and all-device grants as archive creation. Image-inspect environment redaction also covers legacy Docker configurations. Exec-session inspection applies every configured visibility axis to its parent container.
 
-Sockguard inspects allowed writes, including the destructive query controls on `DELETE /containers/**`, the bodies on `containers/create`, `containers/*/update`, `exec`, `build`, `images/create`, `services/create`, `swarm/init`, and the rest of the body-bearing write paths. It blocks privileged or host-bound workloads, non-allowlisted mounts, devices, and registries, and unsafe swarm/network controls. Response bodies are redacted (env, mount paths, topology, secrets) by default. None of that needs configuration to switch on.
+Sockguard checks destructive query options on `DELETE /containers/**`. It inspects request bodies when a route policy or rule requires it. Examples include `containers/create`, `containers/*/update`, `exec`, `build`, `images/create`, `services/create` and `swarm/init`. It blocks privileged or host-bound workloads, non-allowlisted mounts, devices, and registries, and unsafe swarm/network controls. Response bodies are redacted (env, mount paths, topology, secrets) by default. None of that needs configuration to switch on.
 
 Beyond these essentials, every knob is documented in full on the docs site rather than duplicated here:
 
@@ -443,7 +451,7 @@ The container image is the supported install path; see the [getting-started guid
 Kubernetes users get a Helm chart as a signed OCI artifact for stable releases from the current line, starting with v3.0.0:
 
 ```bash
-helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.10
+helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.11
 ```
 
 See [Helm in the getting-started guide](https://getsockguard.com/docs/getting-started#helm) and [chart verification](https://getsockguard.com/docs/verification#verifying-the-helm-chart).
@@ -536,7 +544,7 @@ LinuxServer's socket-proxy env surface is already Tecnativa-compatible for the b
 <summary><strong>Version themes & highlights</strong></summary>
 
 High-level themes only; see [CHANGELOG.md](CHANGELOG.md) for per-release detail.
-The full roadmap, with compatibility evidence and scope boundaries, is on the [docs roadmap page](https://getsockguard.com/docs/roadmap).
+The [docs roadmap](https://getsockguard.com/docs/roadmap) lists compatibility evidence and scope boundaries. Expand the v2.3 or v2.2 release summary for details on those versions.
 
 Ordinary Docker requests use the same upstream HTTP authority as metadata checks and upgraded connections.
 
@@ -608,6 +616,7 @@ Added in 2.2.11: native Podman container and pod creates refuse caller-selected 
 | **v3.5.8** ✅ | Parser and policy tests | Adds eight parser fuzz targets and mutation regression tests for admission, ownership, config, proxying and response filtering. |
 | **v3.5.9** ✅ | Helm mTLS and policy evidence | Mounts existing listener and client CA Secrets, adds a health-only probe, hardens BuildKit operation records, and reports AppArmor and SELinux policy evidence. |
 | **v3.5.10** ✅ | Website and docs | Clarifies request body inspection and limits analytics to the public site. |
+| **v3.5.11** ✅ | Setup and CLI validation | Corrects socket permissions and policy setup guidance and folds older release details. `validate`, `match` and `version` reject unexpected positional arguments. |
 | **v3.1** | Security Hardening | Mutation-test hardening covers admission, ownership, bounded parsing and runtime limits, including OCI archives, drive-letter mounts, denial formatting and engine-specific CPU and profile policies. The [November 6 whole-suite run](https://github.com/CodesWhat/sockguard/actions/runs/42288257125) measured 97.9821% test efficacy across all 43 packages at the source tree merged as `7dbc523f`, exceeding the unchanged 97.8% target; timeouts are counted separately. |
 | **v2.4.0** ✅ | BuildKit Compatibility | Local Dockerfile builds with Buildx v0.33.0 and v0.38.0 are verified against Docker 29.5.2. The built-in compiler is mediated under the existing policy and owner checks; arbitrary daemon frontend images, attestations and filesystem-loaded nested builds remain denied. See the [docs roadmap](https://getsockguard.com/docs/roadmap#shipped-in-v240) |
 | **v2.4.1** ✅ | Exec Target Protection & CA Refresh | Protected container labels block Docker and Podman exec create/start, including in the proxy itself. Exec-create pins the inspected ID; the CA bundle is refreshed and published-image Grype no longer sets up a builder. |

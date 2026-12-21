@@ -460,6 +460,18 @@ html {
   }
 }
 
+.release-summary {
+  border-bottom: 1px solid var(--dd-border-strong);
+}
+.release-summary summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 10px;
+}
+.release-summary summary::-webkit-details-marker {
+  display: revert;
+}
+
 /* Footer sits flush under the docs layout */
 .sg-footer {
   margin-top: 0;

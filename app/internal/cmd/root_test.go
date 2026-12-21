@@ -29,6 +29,18 @@ func TestExecuteVersionCommand(t *testing.T) {
 	}
 }
 
+func TestExecuteMatchAndVersionRejectPositionalArguments(t *testing.T) {
+	const extra = "unexpected-argument"
+	for _, command := range []string{"match", "version"} {
+		t.Run(command, func(t *testing.T) {
+			_, _, err := executeRootCommand(t, command, extra)
+			if err == nil || !strings.Contains(err.Error(), extra) {
+				t.Fatalf("Execute() error = %v, want an error identifying %q", err, extra)
+			}
+		})
+	}
+}
+
 func TestExecuteInvokesServeCommandByDefault(t *testing.T) {
 	originalRunE := serveCmd.RunE
 	serveCmd.RunE = func(cmd *cobra.Command, args []string) error {

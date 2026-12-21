@@ -57,7 +57,7 @@ clients:
           action: allow
         - match: { method: "*", path: "/**" }
           action: deny
-          reason: "discovery preset — logged only, not enforced"
+          reason: "discovery preset catch-all"
 
 # Top-level default policy, used only if a listener's allowed_profiles
 # excludes "discovery" and default_profile does not apply there. Kept

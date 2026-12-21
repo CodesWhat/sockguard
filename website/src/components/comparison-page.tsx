@@ -86,6 +86,7 @@ export function ComparisonPage({
   migrationDescription,
   jsonLd,
 }: Props) {
+  const isYorvoGate = competitorTool === "yorvogate";
   const regionLabel = `${competitorName} vs ${SITE_CONFIG.name} feature table. Scroll sideways if it does not fit.`;
   return (
     <>
@@ -100,16 +101,18 @@ export function ComparisonPage({
               {heroTitle}
             </h1>
             <div className="cp-sub">{heroDescription}</div>
-            <div className="badges2">
-              <span className="chip t-info nocase">
-                <Icon name="check" />
-                {competitorName}: Active
-              </span>
-              <span className="chip t-primary nocase">
-                <Icon name="check" />
-                {SITE_CONFIG.name}: Active
-              </span>
-            </div>
+            {isYorvoGate ? null : (
+              <div className="badges2">
+                <span className="chip t-info nocase">
+                  <Icon name="check" />
+                  {competitorName}: Active
+                </span>
+                <span className="chip t-primary nocase">
+                  <Icon name="check" />
+                  {SITE_CONFIG.name}: Active
+                </span>
+              </div>
+            )}
           </div>
         </section>
 
@@ -119,7 +122,9 @@ export function ComparisonPage({
               <h2 className="title" id="cmp-ft">
                 Feature Comparison
               </h2>
-              <p className="sub">Here&apos;s how we compare on the features that matter most.</p>
+              {isYorvoGate ? null : (
+                <p className="sub">Here&apos;s how we compare on the features that matter most.</p>
+              )}
             </div>
             <div className="mx">
               {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a horizontally scrollable region must be keyboard reachable */}
@@ -194,24 +199,10 @@ export function ComparisonPage({
               <div className="migc">
                 <h2 id="cmp-m">{migrationTitle}</h2>
                 <p>{migrationDescription}</p>
-                <div className="code">
-                  <div className="lab">
-                    <Icon name="terminal-window" />
-                    Quick start
-                  </div>
-                  <pre>
-                    <code>
-                      <span className="y-c">$</span> <span className="y-v">docker run</span> -d \
-                      {"\n"}
-                      {"  "}--name sockguard \{"\n"}
-                      {"  "}-v /var/run/docker.sock:/var/run/docker.sock:ro \{"\n"}
-                      {"  "}-v /var/run/sockguard:/var/run/sockguard \{"\n"}
-                      {"  "}-e SOCKGUARD_LISTEN_SOCKET=/var/run/sockguard/sockguard.sock \{"\n"}
-                      {"  "}
-                      <span className="y-v">{SITE_CONFIG.dockerImage}</span>
-                    </code>
-                  </pre>
-                </div>
+                <a className="btn" href="/docs/getting-started#installation">
+                  <Icon name="book-open" />
+                  Follow the installation guide
+                </a>
               </div>
             </div>
           </div>

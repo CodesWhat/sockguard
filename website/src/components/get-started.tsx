@@ -48,7 +48,7 @@ function ComposeFile() {
     <div className="code">
       <div className="lab">
         <Icon name="terminal-window" />
-        docker-compose.yml
+        docker-compose.yml · template
       </div>
       <pre>
         <code>
@@ -85,6 +85,11 @@ function ComposeFile() {
           {"\n"}
           {"  "}
           <K>your-app</K>:{"\n"}
+          {"    "}
+          <K>image</K>: &quot;$&#123;APP_IMAGE:?set APP_IMAGE to your client image&#125;&quot;{"\n"}
+          {"    "}
+          <C># The filtered socket accepts UID 65532 or root by default.</C>
+          {"\n"}
           {"    "}
           <K>depends_on</K>:{"\n"}
           {"      "}- sockguard{"\n"}
@@ -204,7 +209,7 @@ export function GetStarted() {
             <Icon name="warning" />
             Heads up
           </span>
-          Mounts the Docker socket directly. Fine for a local try, not for production.
+          This example uses the default policy. Use the Secure tab to define rules for your app.
         </p>
       </div>
       <div id="panel-secure" role="tabpanel" aria-labelledby="tab-secure" hidden={tab !== "secure"}>
@@ -215,8 +220,9 @@ export function GetStarted() {
             <Icon name="shield-check" />
             Scoped
           </span>
-          We own the real socket. Your app only sees what you allow.{" "}
-          <TrackedLink href="/docs" ctaId="docs_root" placement="get_started">
+          Set APP_IMAGE to your client image. Run the client as UID 65532 or root to access the
+          filtered socket.{" "}
+          <TrackedLink href="/docs/configuration" ctaId="docs_root" placement="get_started">
             Full configuration docs →
           </TrackedLink>
         </p>

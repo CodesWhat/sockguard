@@ -634,6 +634,10 @@ export const TERMINAL = {
           k: "out",
           s: '{"event_type":"http_request","timestamp":"2026-11-02T03:10:10.116763Z","request_id":"b8424691466b9aa4757a46941a7cc49a","client_request_id":"","trace_id":"c28e452f180ed5573e772e03cbfe88a8","trace_parent_id":"","trace_span_id":"80123d5cfd3d2573","trace_sampled":false,"method":"POST","raw_path":"/containers/abc123/exec","normalized_path":"/containers/abc123/exec","decision":"deny","reason_code":"matched_deny_rule","reason":"discovery preset — logged only, not enforced","matched_rule":0,"selected_profile":"discovery","rollout_mode":"enforce","status":403,"actor_remote_addr":"","actor_source_ip":"","transport_listener":"tcp","transport_scheme":"http","transport_protocol":"HTTP/1.1","ownership":{"enabled":false,"owner":"","label_key":"com.sockguard.owner"},"listener_name":"discovery"}',
         },
+        {
+          k: "note",
+          s: "# The 403 means Sockguard blocked this request. The old preset kept its audit-mode reason after the switch to enforce.",
+        },
       ],
     },
   ],

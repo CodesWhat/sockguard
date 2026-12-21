@@ -18,6 +18,7 @@ var validateCmd = &cobra.Command{
 	Use:   "validate",
 	Short: "Validate configuration file",
 	Long:  "Parse and validate the sockguard configuration file, then print the effective rule set. V3 rejects insecure_skip_tls_verify and DOCKER_TLS without DOCKER_TLS_VERIFY.",
+	Args:  cobra.NoArgs,
 	RunE:  runValidate,
 }
 
@@ -39,7 +40,7 @@ func runValidate(cmd *cobra.Command, args []string) error {
 
 	if err := requireExplicitConfigFile(cmd, cfgFile); err != nil {
 		wrapped := fmt.Errorf("config preflight: %w", err)
-		printValidationFailure(errOut, stderrP, wrapped)
+		printValidationFailure(errOut, stderrP)
 		return wrapped
 	}
 
@@ -53,7 +54,7 @@ func runValidate(cmd *cobra.Command, args []string) error {
 	cfg, loadedBytes, err := validateLoadConfig(cfgFile)
 	if err != nil {
 		wrapped := fmt.Errorf("config load: %w", err)
-		printValidationFailure(errOut, stderrP, wrapped)
+		printValidationFailure(errOut, stderrP)
 		return wrapped
 	}
 
@@ -72,11 +73,11 @@ func runValidate(cmd *cobra.Command, args []string) error {
 
 	compiled, err := newServeDeps().validateRules(cfg)
 	if err != nil {
-		printValidationFailure(errOut, stderrP, err)
+		printValidationFailure(errOut, stderrP)
 		return err
 	}
 	if _, _, err := resolveUpstreamSpecs(cfg, os.LookupEnv, discardLogger); err != nil {
-		printValidationFailure(errOut, stderrP, err)
+		printValidationFailure(errOut, stderrP)
 		return err
 	}
 	warnLogger := slog.New(slog.NewTextHandler(errOut, nil))
@@ -93,7 +94,7 @@ func runValidate(cmd *cobra.Command, args []string) error {
 	printClientProfiles(out, stdoutP, cfg)
 	if validateStrict && len(unknownKeys) > 0 {
 		err := fmt.Errorf("%d unrecognized configuration key(s) (--strict)", len(unknownKeys))
-		printValidationFailure(errOut, stderrP, err)
+		printValidationFailure(errOut, stderrP)
 		return err
 	}
 	fmt.Fprintf(out, "  %s %s\n", stdoutP.Green(ui.Check), stdoutP.Green("validation passed"))
@@ -179,7 +180,6 @@ func printClientProfiles(out io.Writer, p *ui.Printer, cfg *config.Config) {
 	fmt.Fprintln(out)
 }
 
-func printValidationFailure(out io.Writer, p *ui.Printer, err error) {
+func printValidationFailure(out io.Writer, p *ui.Printer) {
 	fmt.Fprintf(out, "  %s %s\n", p.Red(ui.Cross), p.Red("validation failed"))
-	fmt.Fprintf(out, "    %s\n", err)
 }

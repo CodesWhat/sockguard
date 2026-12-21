@@ -8,9 +8,10 @@ var cfgFile string
 
 var rootCmd = &cobra.Command{
 	Use:   "sockguard",
-	Short: "Docker socket proxy — guide what gets through",
+	Short: "Docker socket proxy. Control what gets through.",
 	Long: `Sockguard is a Docker socket proxy that filters API requests
-by HTTP method, path, and request body content.
+by HTTP method and path. It inspects request bodies when a route policy
+or rule requires it.
 
 Default-deny posture ensures only explicitly allowed operations
 reach the Docker daemon.`,
@@ -20,7 +21,7 @@ reach the Docker daemon.`,
 }
 
 func init() {
-	rootCmd.PersistentFlags().StringVarP(&cfgFile, "config", "c", "/etc/sockguard/sockguard.yaml", "config file path (missing file falls back to built-in defaults + env overrides)")
+	rootCmd.PersistentFlags().StringVarP(&cfgFile, "config", "c", "/etc/sockguard/sockguard.yaml", "config file path (an explicit path must exist)")
 	rootCmd.PersistentFlags().String("policy-bundle-trust-config", "", "out-of-band signed-policy trust config path")
 }
 

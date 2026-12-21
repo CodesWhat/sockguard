@@ -3,15 +3,23 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.5 is the current stable feature line, with v3.5.10 the latest release.
-The site explains when Sockguard inspects request bodies. The website and docs now load analytics only on `getsockguard.com` and `www.getsockguard.com`. See the [migration guide](/migration) before upgrading.
+Sockguard v3.5 is the current stable feature line, with v3.5.11 the latest release.
+The setup guide covers Docker socket permissions and creating a starter policy. `validate`, `match` and `version` reject unexpected positional arguments. `validate` prints each error once. See the [migration guide](/migration) before upgrading.
 Only the 3.5.x line gets security fixes. The 3.4.x, 3.3.x, 3.2.x and 3.0.x lines are retired, so upgrade to 3.5.
+
+<details className="release-summary">
+<summary>v2.3 release summary</summary>
 
 The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
 release under the MIT license; 2.2.x and earlier remain Apache-2.0. v2.3.1 is a
 security patch that refuses a client-supplied container log path. v2.3.2 is a
 security patch that tightens Podman filter scoping under ownership and
 visibility. v2.3.3 republishes it with signed container images.
+
+</details>
+
+<details className="release-summary">
+<summary>v2.2 release summary</summary>
 
 The v2.2 line, whose final release is v2.2.11, shipped as follows. v2.2.0 closed the volume-mount and read-side gaps that survived
 v2.1.0 and added the operator-facing checks that were missing around them;
@@ -63,6 +71,8 @@ caller-selected host PID-file write. v2.2.11 closes native Podman hosts-file
 selection and restricted-build frontend overrides. This roadmap describes
 direction and priorities, not promises about dates. A feature is available only after the release notes say
 it has shipped.
+
+</details>
 
 ## Shipped in v2.3.3
 
@@ -380,6 +390,12 @@ not a published v3.1 release or a statement-coverage score.
 | Build base images | `request_body.build.restrict_base_images_to_image_pull` holds every image the Dockerfile and the build request name to the `image_pull` registry allowlist. The official `docker/dockerfile` frontend is accepted on a stable tag or digest when it passes the same allowlist. |
 | Reports | Compliance report evidence lines say whether each one is met, and which ones are informational. |
 | Release and CI | The chart image pin reaches the development branch through a reviewed PR, pull requests get a benchmark regression gate, the nightly fuzz run fits the shared runner pool and takes a `fuzzers` dispatch input, and new fuzz targets cover more parsers and decoders. |
+
+## Shipped in v3.5.11
+
+- The setup guide explains how to create the starter policy and grant access to the Docker socket.
+- `validate`, `match` and `version` reject unused positional arguments. Validation errors print once.
+- The homepage improves navigation on phones, the YorvoGate page moves version notes below the comparison, and older release details are expandable.
 
 ## Shipped in v3.5.10
 

@@ -714,4 +714,15 @@ export const roadmap: Milestone[] = [
       "Limits analytics to the two public Sockguard hosts",
     ],
   },
+  {
+    version: "v3.5.11",
+    title: "Setup and CLI validation",
+    emoji: "📖",
+    status: "released",
+    items: [
+      "Explains how to create a starter policy and give Sockguard access to the Docker socket",
+      "Rejects unexpected positional arguments to validate, match and version. The validate command reports failures once",
+      "Shows a Documentation link on phones and lets readers expand older release notes",
+    ],
+  },
 ];
