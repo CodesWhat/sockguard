@@ -1691,7 +1691,7 @@
     }
   }
   @media (max-width: 480px) {
-    .hero .hero-docs-link {
+    .hero .ctas a[href="/docs"] {
       flex-basis: 100%;
       justify-content: flex-start;
       padding-inline: 0;
