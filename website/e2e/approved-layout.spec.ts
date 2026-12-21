@@ -35,7 +35,7 @@ test("YorvoGate keeps scope and sources in a keyboard-operable disclosure", asyn
   const hero = page.locator(".cmp-hero");
   await expect(
     hero.getByText(
-      "Sockguard checks Docker requests against client policies. YorvoGate scopes each client to its own Compose project. Both support operator approvals.",
+      "Sockguard is a YorvoGate alternative that checks Docker requests against client policies. YorvoGate scopes each client to its own Compose project. Both support operator approvals.",
       { exact: true },
     ),
   ).toBeVisible();
