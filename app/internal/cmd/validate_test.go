@@ -36,6 +36,17 @@ func clearSockguardEnv(t *testing.T) {
 	}
 }
 
+func TestExecuteValidateRejectsPositionalConfigPath(t *testing.T) {
+	const path = "candidate.yaml"
+	stdout, _, err := executeRootCommand(t, "validate", path)
+	if err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("Execute() error = %v, want an error identifying the positional path %q", err, path)
+	}
+	if strings.Contains(stdout, "validation passed") {
+		t.Errorf("unexpected validation success for a positional path:\n%s", stdout)
+	}
+}
+
 func TestRunValidateOutputSuccess(t *testing.T) {
 	clearSockguardEnv(t)
 

@@ -21,6 +21,15 @@ test.describe("home", () => {
     expect(software?.description).toBe(SITE_CONFIG.description);
   });
 
+  test("release history describes the release marked current", async ({ page }) => {
+    await page.goto("/");
+    const roadmap = page.locator("#roadmap");
+    const currentRelease = await roadmap.locator(".row .hd .chip").textContent();
+    const version = currentRelease?.match(/v\d+\.\d+\.\d+$/)?.[0];
+    expect(version).toBeDefined();
+    await expect(roadmap.getByText(`Release history through ${version}.`)).toBeVisible();
+  });
+
   test("loads with no console errors or CSP violations", async ({ page, issues }) => {
     const response = await page.goto("/");
     expect(response?.status()).toBe(200);
@@ -40,6 +49,13 @@ test.describe("home", () => {
     await page.waitForLoadState("networkidle");
     expect(issues).toEqual([]);
   });
+});
+
+test("comparison installation link opens the canonical instructions", async ({ page }) => {
+  await page.goto("/compare/tecnativa");
+  await page.getByRole("link", { name: "Follow the installation guide" }).click();
+  await expect(page).toHaveURL(/\/docs\/getting-started#installation$/);
+  await expect(page.locator("h2#installation")).toBeVisible();
 });
 
 test.describe("mobile menu at 375px", () => {
@@ -161,6 +177,8 @@ test.describe("terminal replay", () => {
     await term.getByRole("button", { name: /sockguard match/ }).click();
     await expect(term).toHaveAttribute("data-state", "done");
     expect(await term.locator(".term-body .tl").count()).toBeGreaterThan(2);
+    await term.getByRole("button", { name: /enforce/i }).click();
+    await expect(term.locator(".term-body")).toContainText("The 403 means Sockguard blocked");
   });
 });
 
@@ -275,4 +293,24 @@ test.describe("security.txt", () => {
     expect(response.headers()["x-content-type-options"]).toBe("nosniff");
     expect(await response.text()).toContain("Contact: mailto:");
   });
+});
+
+test("secure setup identifies the client and its socket permissions", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("#tab-secure").click();
+  const panel = page.locator("#panel-secure");
+  await expect(panel).toContainText("APP_IMAGE:?");
+  await expect(panel).toContainText("UID 65532");
+  await expect(panel.getByRole("link", { name: /Full configuration/ })).toHaveAttribute(
+    "href",
+    "/docs/configuration",
+  );
+});
+
+test("the Linux socket command wraps on narrow screens", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto("/");
+  const command = page.locator("#get-started .note code").filter({ hasText: "desktop-linux" });
+  await expect(command).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });

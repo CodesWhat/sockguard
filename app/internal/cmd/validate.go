@@ -18,6 +18,7 @@ var validateCmd = &cobra.Command{
 	Use:   "validate",
 	Short: "Validate configuration file",
 	Long:  "Parse and validate the sockguard configuration file, then print the effective rule set. V3 rejects insecure_skip_tls_verify and DOCKER_TLS without DOCKER_TLS_VERIFY.",
+	Args:  cobra.NoArgs,
 	RunE:  runValidate,
 }
 

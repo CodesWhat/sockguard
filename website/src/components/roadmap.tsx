@@ -9,13 +9,13 @@ import { type Milestone, roadmap } from "@/lib/site-content";
 const RECENT_RELEASES_SHOWN = 4;
 
 const newestFirst = [...roadmap].reverse();
-const headVersion = roadmap.filter((m) => m.status === "released").at(-1)?.version;
+export const roadmapHeadVersion = roadmap.filter((m) => m.status === "released").at(-1)?.version;
 
 export const roadmapHasPlanned = roadmap.some((m) => m.status !== "released");
 
 function Row({ m, first }: { m: Milestone; first?: boolean }) {
   const released = m.status === "released";
-  const isHead = m.version === headVersion;
+  const isHead = m.version === roadmapHeadVersion;
   const shown = m.items.slice(0, 2);
   const rest = m.items.slice(2);
   const node = isHead ? "head" : released ? "rel" : "plan";
@@ -63,7 +63,7 @@ const Root = () => (
 );
 
 export function RoadmapLog() {
-  const headIdx = newestFirst.findIndex((m) => m.version === headVersion);
+  const headIdx = newestFirst.findIndex((m) => m.version === roadmapHeadVersion);
   const visibleEnd = headIdx + 1 + RECENT_RELEASES_SHOWN;
   const visible = newestFirst.slice(0, visibleEnd);
   const older = newestFirst.slice(visibleEnd);
