@@ -100,7 +100,7 @@ This is a separate project from [Buildkite's Sockguard](https://github.com/build
 
 <h2 align="center" id="quick-start">Quick Start</h2>
 
-For a new installation, start with the [Unix socket and policy guide](https://www.getsockguard.com/docs/getting-started#installation). The starter policy allows ping and version checks. Add rules for your workload before connecting clients. The example below is for migrating a client that still needs plaintext TCP on a private Docker network.
+For a new installation, start with the [Unix socket and policy guide](https://www.getsockguard.com/docs/getting-started#installation). The starter policy allows ping and version checks. Add rules for your workload. If Sockguard is already running, restart it after updating the policy so it loads the new rules before you connect clients. Hot reload is off by default. The example below is for migrating a client that still needs plaintext TCP on a private Docker network.
 
 ```yaml
 # docker-compose.yml

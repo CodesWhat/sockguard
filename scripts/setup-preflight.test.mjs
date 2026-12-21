@@ -25,15 +25,29 @@ for (const [surface, path] of surfaces) {
     assert.match(readiness, /\bHTTP 200\b[^.]*`\/ready`/u);
   });
 
-  test(`${surface} tells users to add workload rules before connecting clients`, () => {
-    assert.ok(
-      paragraphs.some((paragraph) =>
-        /\badd \[?rules for your workload[^.]* before connecting clients\b/iu.test(paragraph),
-      ),
-      "Expected a reminder to add workload rules before connecting clients",
+  test(`${surface} tells users to apply workload rules before connecting clients`, () => {
+    const policy = paragraphs.find((paragraph) =>
+      /\badd \[?rules for your workload/iu.test(paragraph),
     );
+    assert.ok(policy, "Expected a reminder to add workload rules");
+    assert.match(
+      policy,
+      /\balready running, restart\b[^.]*\bbefore\b[^.]*\bconnect(?:ing)? clients\b/u,
+    );
+    assert.match(policy, /\bHot reload is off by default\b/u);
   });
 }
+
+test("Getting Started gives restart commands for both Docker installation methods", () => {
+  const guide = readFileSync(
+    new URL("../docs/content/docs/getting-started.mdx", import.meta.url),
+    "utf8",
+  );
+  const connection = guide.match(/^## Connecting Your Apps\n([\s\S]*?)(?=^## )/mu)?.[1];
+  assert.ok(connection, "Expected client connection instructions");
+  assert.match(connection, /^- .*`docker compose restart sockguard`/mu);
+  assert.match(connection, /^- .*`docker restart sockguard`/mu);
+});
 
 test("README limits policy suggestions to rule misses and preserves profile placement", () => {
   const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8").replace(

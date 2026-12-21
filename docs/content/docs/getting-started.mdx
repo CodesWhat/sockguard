@@ -124,7 +124,12 @@ before validating an existing configuration.
 
 ## Connecting Your Apps
 
-If you installed the starter policy, add [rules for your workloads](/configuration) before connecting clients. Point your Docker consumers at the proxy socket:
+If you installed the starter policy, add [rules for your workloads](/configuration) to `sockguard.yaml`. Hot reload is off by default. If Sockguard is already running, restart it after updating the policy and before connecting clients.
+
+- With Docker Compose, run `docker compose restart sockguard` from the project directory with `DOCKER_SOCK_GID` set.
+- If you used `docker run`, run `docker restart sockguard`.
+
+Point your Docker consumers at the proxy socket:
 
 ```yaml
 services:
