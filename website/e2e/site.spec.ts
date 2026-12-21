@@ -56,6 +56,8 @@ test("comparison installation link opens the canonical instructions", async ({ p
   await page.getByRole("link", { name: "Follow the installation guide" }).click();
   await expect(page).toHaveURL(/\/docs\/getting-started#installation$/);
   await expect(page.locator("h2#installation")).toBeVisible();
+  const guide = await page.locator("article").textContent();
+  expect(guide).toMatch(/sockguard\.yaml[\s\S]*?\/_ping[\s\S]*?\.\/sockguard\.yaml:/);
 });
 
 test.describe("mobile menu at 375px", () => {

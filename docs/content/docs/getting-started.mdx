@@ -5,6 +5,18 @@ description: Install sockguard with Docker Compose, Docker Run, or a release bin
 
 ## Installation
 
+For Docker Compose or Docker Run, save this policy as `sockguard.yaml` in the directory where you run Docker. Make sure UID 65532 can read the file. It allows ping and version checks and denies other Docker requests. Add [rules for your client](/configuration) before connecting it.
+
+```yaml filename="sockguard.yaml"
+rules:
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+  - match: { method: GET, path: "/version" }
+    action: allow
+```
+
 ### Docker Compose (recommended)
 
 ```yaml filename="docker-compose.yml"
