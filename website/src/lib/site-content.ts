@@ -725,4 +725,15 @@ export const roadmap: Milestone[] = [
       "Shows a Documentation link on phones and lets readers expand older release notes",
     ],
   },
+  {
+    version: "v3.5.12",
+    title: "Deployment setup guide",
+    emoji: "📖",
+    status: "released",
+    items: [
+      "Explains how to check readiness after running sockguard verify",
+      "Shows where to save the starter policy and when to restart after adding client rules",
+      "Clarifies which requests qualify for policy suggestions",
+    ],
+  },
 ];
