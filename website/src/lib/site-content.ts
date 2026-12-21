@@ -721,7 +721,7 @@ export const roadmap: Milestone[] = [
     status: "released",
     items: [
       "Explains how to create a starter policy and give Sockguard access to the Docker socket",
-      "Rejects unexpected CLI arguments and prints validation errors once",
+      "Rejects unexpected positional arguments to validate, match and version. The validate command reports failures once",
       "Shows a Documentation link on phones and lets readers expand older release notes",
     ],
   },
