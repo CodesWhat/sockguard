@@ -199,24 +199,10 @@ export function ComparisonPage({
               <div className="migc">
                 <h2 id="cmp-m">{migrationTitle}</h2>
                 <p>{migrationDescription}</p>
-                <div className="code">
-                  <div className="lab">
-                    <Icon name="terminal-window" />
-                    Quick start
-                  </div>
-                  <pre>
-                    <code>
-                      <span className="y-c">$</span> <span className="y-v">docker run</span> -d \
-                      {"\n"}
-                      {"  "}--name sockguard \{"\n"}
-                      {"  "}-v /var/run/docker.sock:/var/run/docker.sock:ro \{"\n"}
-                      {"  "}-v /var/run/sockguard:/var/run/sockguard \{"\n"}
-                      {"  "}-e SOCKGUARD_LISTEN_SOCKET=/var/run/sockguard/sockguard.sock \{"\n"}
-                      {"  "}
-                      <span className="y-v">{SITE_CONFIG.dockerImage}</span>
-                    </code>
-                  </pre>
-                </div>
+                <a className="btn" href="/docs/getting-started#installation">
+                  <Icon name="book-open" />
+                  Follow the installation guide
+                </a>
               </div>
             </div>
           </div>

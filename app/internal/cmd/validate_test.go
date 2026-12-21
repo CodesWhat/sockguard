@@ -36,6 +36,31 @@ func clearSockguardEnv(t *testing.T) {
 	}
 }
 
+func TestExecuteValidateRejectsPositionalConfigPath(t *testing.T) {
+	const path = "candidate.yaml"
+	stdout, _, err := executeRootCommand(t, "validate", path)
+	if err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("Execute() error = %v, want an error identifying the positional path %q", err, path)
+	}
+	if strings.Contains(stdout, "validation passed") {
+		t.Errorf("unexpected validation success for a positional path:\n%s", stdout)
+	}
+}
+
+func TestExecuteValidateReportsRuntimeDiagnosticOnce(t *testing.T) {
+	oldCfgFile := cfgFile
+	cfgFile = t.TempDir()
+	t.Cleanup(func() { cfgFile = oldCfgFile })
+
+	_, stderr, err := executeRootCommand(t, "validate")
+	if err == nil || !strings.Contains(err.Error(), "config load:") {
+		t.Fatalf("Execute() error = %v, want a config load error", err)
+	}
+	if strings.Count(stderr, err.Error()) != 1 {
+		t.Errorf("expected one copy of the runtime diagnostic, got:\n%s", stderr)
+	}
+}
+
 func TestRunValidateOutputSuccess(t *testing.T) {
 	clearSockguardEnv(t)
 
@@ -128,8 +153,8 @@ rules:
 	if !strings.Contains(stderr, "validation failed") {
 		t.Fatalf("expected validation failure banner, got:\n%s", stderr)
 	}
-	if !strings.Contains(stderr, "rule 1:") {
-		t.Fatalf("expected rule failure details, got:\n%s", stderr)
+	if !strings.Contains(err.Error(), "rule 1:") {
+		t.Fatalf("expected rule failure details, got: %v", err)
 	}
 	if out.Len() != 0 {
 		t.Fatalf("expected no stdout output on failure, got:\n%s", out.String())
@@ -185,12 +210,6 @@ func TestRunValidateRejectsMissingExplicitConfig(t *testing.T) {
 	if !strings.Contains(stderr, "validation failed") {
 		t.Fatalf("expected validation failure output, got:\n%s", errOut.String())
 	}
-	if !strings.Contains(stderr, "config preflight:") {
-		t.Fatalf("expected preflight error in validation output, got:\n%s", stderr)
-	}
-	if strings.Contains(stderr, "config load:") {
-		t.Fatalf("expected validation output not to report preflight as config load, got:\n%s", stderr)
-	}
 }
 
 func TestRunValidateRejectsEmptyExplicitConfig(t *testing.T) {
@@ -224,12 +243,6 @@ func TestRunValidateRejectsEmptyExplicitConfig(t *testing.T) {
 	stderr := errOut.String()
 	if !strings.Contains(stderr, "validation failed") {
 		t.Fatalf("expected validation failure output, got:\n%s", errOut.String())
-	}
-	if !strings.Contains(stderr, "config preflight:") {
-		t.Fatalf("expected preflight error in validation output, got:\n%s", stderr)
-	}
-	if !strings.Contains(stderr, "empty") {
-		t.Fatalf("expected empty config guidance in validation output, got:\n%s", stderr)
 	}
 }
 

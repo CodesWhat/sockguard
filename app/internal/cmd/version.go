@@ -15,6 +15,7 @@ var versionOutput string
 var versionCmd = &cobra.Command{
 	Use:   "version",
 	Short: "Print version information",
+	Args:  cobra.NoArgs,
 	RunE:  runVersion,
 }
 

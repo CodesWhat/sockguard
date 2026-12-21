@@ -7,7 +7,7 @@ import { GetStarted } from "@/components/get-started";
 import { Hero } from "@/components/hero";
 import { MarketingShell } from "@/components/marketing-shell";
 import { RecordedTerminal } from "@/components/recorded-terminal";
-import { RoadmapLog, roadmapHasPlanned } from "@/components/roadmap";
+import { RoadmapLog, roadmapHasPlanned, roadmapHeadVersion } from "@/components/roadmap";
 import { Section } from "@/components/section";
 import { StarHistory } from "@/components/star-history";
 import { BASE_URL, GITHUB_RELEASES_URL, GITHUB_URL, SITE_CONFIG } from "@/lib/site-config";
@@ -126,7 +126,7 @@ export default function Home() {
           sub={
             roadmapHasPlanned
               ? "Where we've been and where we're headed."
-              : "Release history through v3.0.0."
+              : `Release history through ${roadmapHeadVersion}.`
           }
         >
           <RoadmapLog />
@@ -136,8 +136,8 @@ export default function Home() {
           id="star-history"
           variant="b"
           eyebrow="Community"
-          title="Star History"
-          sub="Growing every week. Join us on GitHub."
+          title="Star history"
+          sub="GitHub stars over time."
         >
           <StarHistory />
         </Section>

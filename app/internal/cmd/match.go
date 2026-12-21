@@ -36,6 +36,7 @@ var matchCmd = &cobra.Command{
 	Use:   "match",
 	Short: "Evaluate one request against the configured rules",
 	Long:  "Load the effective configuration, normalize the request path, and report which rule would decide the request. A query string on --path (for example /containers/abc/kill?signal=USR1) is evaluated against rules that carry match.query constraints. Both --body and --body-file (or - for stdin) supply the sample for match.body constraints. --body-file also runs the request-body inspectors offline and reports their verdict when the rules allow the request.",
+	Args:  cobra.NoArgs,
 	RunE:  runMatch,
 }
 

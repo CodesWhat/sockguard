@@ -150,7 +150,7 @@
     --code-val: #98c379;
     --tx-primary: color-mix(in srgb, var(--dd-primary), var(--dd-text) var(--tx-mix));
     --tx-success: color-mix(in srgb, var(--dd-success), var(--dd-text) var(--tx-mix));
-    --tx-danger: color-mix(in srgb, var(--dd-danger), var(--dd-text) var(--tx-mix));
+    --tx-danger: color-mix(in srgb, var(--dd-danger), var(--dd-text) max(35%, var(--tx-mix)));
     --tx-warning: color-mix(in srgb, var(--dd-warning), var(--dd-text) var(--tx-mix));
     --tx-caution: color-mix(in srgb, var(--dd-caution), var(--dd-text) var(--tx-mix));
     --tx-info: color-mix(in srgb, var(--dd-info), var(--dd-text) var(--tx-mix));
@@ -750,6 +750,9 @@
     margin: 14px 0 0;
     font-size: 12px;
     color: var(--tx-sec);
+  }
+  .note code {
+    overflow-wrap: anywhere;
   }
   .note .ic {
     width: 18px;

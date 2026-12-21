@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Move the homepage mascot closer to the headline on wide screens and show Documentation as a text link on phones.
 - Put the [YorvoGate comparison](https://www.getsockguard.com/compare/yorvogate) before the detailed version notes. Expand the v2.3 and v2.2 summaries on the docs roadmap to read older release details.
 
+### Fixed
+
+- Reject unexpected positional arguments to `validate`, `match` and `version`. Use `sockguard validate -c file.yaml` to check a specific file. Validation failures now print the error once.
+- Keep the discovery preset reason accurate in both audit and enforce modes, and explain the historical reason in the recorded demo.
+- Improve dark-mode contrast on comparison labels and clarify which setup example supplies a policy.
+- Wrap long commands on narrow screens and include the Docker socket group in all three Compose examples.
+- Link comparison pages to the installation guide for Docker socket permissions and policy setup.
+- Keep the homepage release history in sync with the timeline, describe the star chart without a growth claim, and link test evidence to the nightly fuzzing manifest.
+
 ## [3.5.10] - 2026-12-20
 
 ### Fixed
