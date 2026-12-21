@@ -58,22 +58,31 @@ users|Scope Isolation|YorvoGate documents per-scope in-flight request, connectio
   competitorTool: "yorvogate",
   heroTitle: "Sockguard: a YorvoGate alternative",
   heroDescription: (
-    <p>
-      Sockguard is a YorvoGate alternative for teams that want body-inspecting Docker API policy.
-      YorvoGate (Apache-2.0, first released November 2026) scopes each client to its own Compose
-      project. YorvoGate v0.5.0 adds approvals over a Unix admin socket for requests within a
-      second, wider scope policy, a signed approvals webhook, scope expiry with optional cleanup of
-      owned objects, machine-readable refusal codes, MemorySwap checks, per-scope in-flight limits
-      and an admin metrics endpoint. Sockguard v3.4.0 also has operator approvals, with explicitly
-      configured hold rules and single-use approvals on a dedicated Unix or mutual TLS admin
-      listener, a signed notify-only webhook and header-credential client identity, plus
-      approve-and-remember rule suggestions and Podman and Swarm coverage. The unknown-field and
-      internal-network rows describe Sockguard 3.5.1 and later, not v3.4.0. This comparison uses the
-      projects&apos; documentation.{" "}
-      <a href="https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.0">
-        YorvoGate v0.5.0 release notes
-      </a>
-    </p>
+    <>
+      <p>
+        Sockguard checks Docker requests against client policies. YorvoGate scopes each client to
+        its own Compose project. Both support operator approvals.
+      </p>
+      <details>
+        <summary>Versions, scope and sources</summary>
+        <p>
+          Sockguard is a YorvoGate alternative for teams that want body-inspecting Docker API
+          policy. YorvoGate (Apache-2.0, first released November 2026) scopes each client to its own
+          Compose project. YorvoGate v0.5.0 adds approvals over a Unix admin socket for requests
+          within a second, wider scope policy, a signed approvals webhook, scope expiry with
+          optional cleanup of owned objects, machine-readable refusal codes, MemorySwap checks,
+          per-scope in-flight limits and an admin metrics endpoint. Sockguard v3.4.0 also has
+          operator approvals, with explicitly configured hold rules and single-use approvals on a
+          dedicated Unix or mutual TLS admin listener, a signed notify-only webhook and
+          header-credential client identity, plus approve-and-remember rule suggestions and Podman
+          and Swarm coverage. The unknown-field and internal-network rows describe Sockguard 3.5.1
+          and later, not v3.4.0. This comparison uses the projects&apos; documentation.{" "}
+          <a href="https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.0">
+            YorvoGate v0.5.0 release notes
+          </a>
+        </p>
+      </details>
+    </>
   ),
   migrationTitle: "Coming from YorvoGate?",
   migrationDescription:

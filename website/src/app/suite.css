@@ -1685,6 +1685,23 @@
     height: auto;
     margin: 0;
   }
+  @media (min-width: 1100px) {
+    .hero .heroobj {
+      translate: -5vw 0;
+    }
+  }
+  @media (max-width: 480px) {
+    .hero .hero-docs-link {
+      flex-basis: 100%;
+      justify-content: flex-start;
+      padding-inline: 0;
+      border: 0;
+      background: none;
+      box-shadow: none;
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+  }
   @media (max-width: 900px) {
     .hero .grid {
       grid-template-columns: minmax(0, 1fr);
@@ -2209,6 +2226,19 @@
   }
   .cp-sub p {
     margin: 0;
+  }
+  .cp-sub details {
+    margin-top: 10px;
+  }
+  .cp-sub summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .cp-sub summary::-webkit-details-marker {
+    display: revert;
+  }
+  .cp-sub details p {
+    margin-top: 8px;
   }
   .cp-sub strong {
     color: var(--dd-text);

@@ -78,7 +78,12 @@ export function Hero() {
                 <Icon name="github-logo" />
                 View on GitHub
               </TrackedLink>
-              <TrackedLink className="btn" href="/docs" ctaId="docs_root" placement="hero">
+              <TrackedLink
+                className="btn hero-docs-link"
+                href="/docs"
+                ctaId="docs_root"
+                placement="hero"
+              >
                 <Icon name="book-open" />
                 Documentation
               </TrackedLink>
