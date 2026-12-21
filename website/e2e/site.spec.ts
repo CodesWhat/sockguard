@@ -297,12 +297,20 @@ test.describe("security.txt", () => {
   });
 });
 
-test("secure setup identifies the client and its socket permissions", async ({ page }) => {
+test("secure setup explains policy file and client requirements", async ({ page }) => {
   await page.goto("/");
   await page.locator("#tab-secure").click();
   const panel = page.locator("#panel-secure");
+  const preflight = panel.locator(":scope > p:first-child");
+  await expect(preflight).toBeVisible();
+  await expect(preflight).toContainText(
+    "Save the policy below as sockguard.yaml beside docker-compose.yml.",
+  );
+  await expect(preflight).toContainText("Make sure UID 65532 can read the policy file.");
   await expect(panel).toContainText("APP_IMAGE:?");
-  await expect(panel).toContainText("UID 65532");
+  await expect(panel).toContainText(
+    "Run the client as UID 65532 or root to access the filtered socket.",
+  );
   await expect(panel.getByRole("link", { name: /Full configuration/ })).toHaveAttribute(
     "href",
     "/docs/configuration",

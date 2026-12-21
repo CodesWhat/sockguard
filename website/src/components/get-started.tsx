@@ -213,6 +213,12 @@ export function GetStarted() {
         </p>
       </div>
       <div id="panel-secure" role="tabpanel" aria-labelledby="tab-secure" hidden={tab !== "secure"}>
+        <p className="note" style={{ marginBottom: 12 }}>
+          <span>
+            Save the policy below as <code>sockguard.yaml</code> beside{" "}
+            <code>docker-compose.yml</code>. Make sure UID 65532 can read the policy file.
+          </span>
+        </p>
         <ComposeFile />
         <PolicyFile />
         <p className="note t-success">
