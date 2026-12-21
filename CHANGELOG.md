@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Reject unexpected positional arguments to `sockguard validate` so a mistyped file argument cannot validate the defaults instead.
+- Reject unexpected positional arguments to `validate`, `match` and `version`. Use `sockguard validate -c file.yaml` to check a specific file. Validation failures now print the error once.
 - Keep the discovery preset reason accurate in both audit and enforce modes, and explain the historical reason in the recorded demo.
 - Improve dark-mode contrast on comparison labels and clarify which setup example supplies a policy.
 - Wrap long commands on narrow screens and include the Docker socket group in all three Compose examples.
