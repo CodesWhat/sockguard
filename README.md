@@ -100,7 +100,7 @@ This is a separate project from [Buildkite's Sockguard](https://github.com/build
 
 <h2 align="center" id="quick-start">Quick Start</h2>
 
-For a new installation, start with the [Unix socket and policy guide](https://www.getsockguard.com/docs/getting-started#installation). The example below is for migrating a client that still needs plaintext TCP on a private Docker network.
+For a new installation, start with the [Unix socket and policy guide](https://www.getsockguard.com/docs/getting-started#installation). The starter policy allows ping and version checks. Add rules for your workload before connecting clients. The example below is for migrating a client that still needs plaintext TCP on a private Docker network.
 
 ```yaml
 # docker-compose.yml
@@ -462,11 +462,11 @@ sockguard validate -c sockguard.yaml                # Validate + print compiled 
 sockguard validate --strict -c sockguard.yaml       # Also fail on unrecognized config keys
 sockguard match -c sockguard.yaml -X GET --path /v1.45/containers/json
                                                     # Dry-run a single request through the rules
-sockguard verify -c sockguard.yaml                  # Runtime self-check against a live deployment
+sockguard verify -c sockguard.yaml                  # Deployment preflight
 sockguard report -o markdown                        # CIS Docker Benchmark v1.6.0 configuration report
 sockguard tls bootstrap --server-name HOST --client NAME
                                                     # Create a CA, server cert and client certs plus the listen.tls config
-sockguard policy suggest --from access.log          # Print a YAML rules: snippet for requests warn/audit mode would have denied
+sockguard policy suggest --from access.log          # Suggest allow rules for policy misses in warn/audit logs
 sockguard version                                   # Print version
 ```
 
@@ -488,22 +488,23 @@ daemon as not evaluated.
 and one client certificate per `--client`, then prints the matching `listen.tls`
 config, so a mutual-TLS listener doesn't need hand-run openssl.
 
-`sockguard policy suggest --from <access-log>` reads an access log and prints a
-YAML `rules:` snippet for the requests that `warn` or `audit` mode would have
-denied, ready to review and merge into the config.
+`sockguard policy suggest --from <access-log>` reads JSON access logs from
+`warn` or `audit` rollout. Only would-denies with
+`reason_code: no_matching_allow_rule` are eligible for allow suggestions.
+The command skips explicit deny and hold rules and refusals from other
+checks, such as body inspection or ownership. Review the YAML snippet and
+place each suggestion labeled with a named profile in that profile's
+`rules:` under `clients.profiles`. Put suggestions for the root policy
+in the top-level `rules:` list.
 
-`sockguard verify` is the runtime counterpart to `validate`. It
-loads the config the way `serve` does (flags, environment, file)
-and then checks that what it names is reachable right now: the
-upstream daemon answers the Docker API and reports its engine
-flavor, this sockguard's own health endpoint answers on each
-configured listener, the mutual-TLS material on disk loads, and
-image trust — when configured with keyless identities — can reach
-the Sigstore trust root. One line per check reporting `ok`, `fail`,
-or `skip`, with `--json` for scripting. A `skip` is a check that
-does not apply (an opt-in feature that is off, a listener that is
-not up) and never changes the exit code; any `fail` exits non-zero,
-so it works as a container healthcheck or a deploy gate.
+Use `sockguard verify` as a preflight. It loads the effective config, probes
+the upstream API, checks TLS material and the keyless image-trust root when
+configured, and attempts to probe listener health. An unreachable listener
+or one that requires a mutual TLS client certificate can report `skip`
+without failing the command. Any `fail` exits non-zero. Use `--json` for
+a machine-readable report. For readiness, enable `health.readiness.enabled`
+and require HTTP 200 from the running deployment's readiness endpoint
+(`/ready` by default).
 
 <hr>
 
@@ -543,46 +544,8 @@ LinuxServer's socket-proxy env surface is already Tecnativa-compatible for the b
 <details>
 <summary><strong>Version themes & highlights</strong></summary>
 
-High-level themes only; see [CHANGELOG.md](CHANGELOG.md) for per-release detail.
-The [docs roadmap](https://getsockguard.com/docs/roadmap) lists compatibility evidence and scope boundaries. Expand the v2.3 or v2.2 release summary for details on those versions.
-
-Ordinary Docker requests use the same upstream HTTP authority as metadata checks and upgraded connections.
-
-Policies that allow Podman volume export, artifact extraction, or systemd unit generation require `insecure_allow_read_exfiltration: true`.
-
-Docker container and Swarm workload responses mask volume driver settings under mount-path or sensitive-data redaction. Sensitive-data redaction also masks logging driver settings.
-
-v3.0.0 promotes v3.0.0-rc.11 unchanged in behavior, after candidate validation: conformance, TLS/security checks and a 4-hour exact-source soak, plus final release checks. It combines the compatibility and completed hardening work. Owner isolation refuses native, Docker-compatible and daemon-host Podman builds in every rollout mode because base-image archive imports can replace names even with `pullpolicy=never`. Since rc.9, Docker builds and BuildKit solves are refused under owner isolation too, because build sources are not owner-checked yet. The docs compiler's indirect magic-string dependency is updated to 1.4.5 after the 14-day release-age window. Builds use Go 1.27.4 for the standard-library HTTP/1 header-race advisory GO-2026-6859. Builds also link OpenTelemetry 1.47.0 for GHSA-q7gw-24fr-5p69. Static site builds use Next.js 16.4.5 for GHSA-vc7v-qv4w-wrv8 and GHSA-mfr8-8qww-v76h. CI also carries the age-eligible Docker login/setup, CodeQL, Cosign and consistent Harden Runner updates across local workflows from the dependency queue. All five Grype scanner calls use v0.121.0, whose release installer stops on an archive checksum mismatch. Environment redaction hides complete build-argument-prefixed history entries because their command boundary can be ambiguous; ordinary RUN history remains visible. CI checks the shared socket through a UID/GID 65532 consumer and disables container access in six jobs that do not use Docker. The shared offline scanner retains a documented, source-bound runner-access exception. Service host-network regressions cover top-level and nested network fields on both create and update, including the explicit opt-in. The Watchtower preset note distinguishes environment clearing from bind-source redaction. Configuration references distinguish archive-label and destination ownership checks, tiny priority caps, route-specific secret visibility and layer-specific refusal codes. Ownership callbacks reject repeated raw JSON control keys in every rollout mode before inspecting or rewriting the body. Chart publication compares the published package with the locally built files before signing an adopted version. The migration guide covers the move from v2 to v3. Development checks reject emoji commit subjects and workflow names, including block headers with trailing whitespace, preserve the same-repository promotion restriction, detect CR-only conflict markers, compare the full `ultra` fuzz suite and drain negative-auth probe logs. Service signature-discovery regressions verify that unrestricted registry scope still blocks unlisted private addresses. Registry address checks remove IPv6 zones before classifying destinations, including redirects. The 2.4.x line received security fixes through the v3.0 release cycle. Maintenance releases preserve the current global latest channels. Native API integration CI covers Podman 5 and 6 as well as the distro rootful/rootless jobs, with a live daemon version check and a settled-socket check for each major. Successful socket probes leave permissions untouched so a rebind resets the success streak. An explicitly configured missing engine socket fails the integration run instead of silently skipping it. Native CI preserves failed test status while collecting its result artifacts. Image-history conformance loads a local fixture and checks ENV/ARG redaction through both the Docker-compatible and native APIs. Bounded-file regressions cover zero-byte lookahead and preservation of read errors when close also fails. Inline tmpfs volume regressions cover privilege refusals and the explicit opt-in.
-
-Owner-scoped Podman network deletion on native and Docker-compatible routes requires the canonical network name so the engine's in-use check applies. Image volumes require an inspect that resolves to the same full config ID, rejecting mutable manifest-list aliases.
-
-Image-build and image-load ownership tests cover the exact supported name budgets as well as overflow. Build-context tests also reject an empty zstd skippable frame at its exact eight-byte header boundary. Named-profile engine-flavor tests require the profile to authorize each request and check Podman refusal reasons. gRPC error header tests cover UTF-8 byte escaping. Gateway tests cover build reference and file path length limits. FileSync regressions check that data is released at the exact retained-frame overhead cap.
-
-Network-topology redaction clears task host-IP metadata and `ns:` host namespace paths while preserving ordinary network selectors. Empty ordinary attach responses retain normal hop-by-hop header stripping. Rate-limit eviction regressions cover exact refill times and millisecond-clock wrap without waiting on wall time.
-
-Lifecycle test failure paths cancel resolvers, finish bridge teardown and join request and limiter workers. Runner regressions cover prompt session-failure cancellation, frontend process failures after Return, configured upgrade authorities and default HTTP/HTTPS ports. The session-failure fixture permits canceled control-request reads after injecting the failure and still requires prompt propagation to the runner. Subprocess tests retain inherited output pipes after command exit and verify bounded cleanup for frontend, inspect and pull commands. Gateway regressions cover scratch-result validation, independent sibling build completion, forwarded image owner-label stamping and the distinction between policy-denial abuse and solve quotas. Mutation regressions cover empty mount options before overlay directory restrictions. Route-analysis tests cover the exact instruction budgets for known-route diagnostics and body-sensitive rule reachability, plus exact shared search budgets for states, transitions and work. Reachability tests also cover long container names outside the preferred witness characters and valid Unicode identifiers around the surrogate block and at the maximum scalar value. Route-language tests include the minimum scalar as a conservative analysis case and verify closure membership and monotonic work accounting. Capability tests check that startup logs agree with verified Podman volume-filter support. The published-image identity harness explicitly opts its private test agent into HTTP enrollment for Portwing 1.2. Graceful tunnel disconnects return without a fault. Denial diagnostics identify the active image-mount policy and consistently order forbidden overlay paths. Pull checks accept owned stored short names and remove computed foreign names found through reported image IDs after a name lookup misses.
-
-OCI image-load ownership checks refuse ambiguous index/manifest config shapes and retain the unreferenced-blob check for blob paths ending in `.json`. Inline-volume privilege tests cover default and explicit driver selection. Replay-client redaction warnings consider assigned profiles, explain the global settings and run before a validated reload becomes active. Unknown-key diagnostics retain null and empty-map keys, including under strict validation, while preserving known empty values and Viper key normalization. Registry signature discovery checks shared, reserved, documentation, translated IPv4 and local-use NAT64 destinations before dialing, and bypasses environment proxies so redirects stay inside the address guard. Container and Swarm signature discovery use the registries named by their exact image and registry allowlists.
-
-Mutation regressions also cover native named-volume bind options, native and Swarm tmpfs privilege checks, pods without image volumes under an image allowlist, and saturation of unsigned resource limits.
-
-Pull progress checks parse the final line even without a newline and retain exact-limit and split-chunk size bounds. HTTP status boundary tests keep post-checks and tag restoration within successful responses. Pull regressions cover reported-ID and pre-pull snapshot count boundaries, plus digest-only pulls of bare repository names. Native integration tests probe network-name and manifest-list ID stability against the live engine.
-
-Response-topology regressions reject malformed Swarm address pools on direct and nested cluster responses. Canonical network and image-volume ownership checks cover their exact inspect-response byte limits. Container-create tests keep resource kinds distinct when image and pod names match, and check Docker reserved network names against the configured engine flavor. Secret replacement tests permit a new name that matches only another secret’s ID prefix while refusing an exact foreign-owned name.
-
-Native Podman network label decoding accepts only JSON whitespace around inspect objects and arrays, and rejects form feed and Unicode whitespace, with the original failing fuzz input retained as a regression seed. The gRPC frame fuzzer bounds allocations on its unlimited-parser lane while retaining malformed-header and configured-limit rejection coverage.
-
-CLI tests remove their temporary changelog files and release-history repositories when each test finishes. Deployment verification tests preserve command cancellation during live probe checks. Create-policy validation tests check list entry positions for Docker-compatible and native Podman policies. The reload polling regression waits for the event loop to take its initial file snapshot before changing the watched file. Image-trust tests verify that key-based policies initialize without a keyless trust-root download. Cgroup migration tests check the gate state and transition warnings, including quiet repeated probes. The startup retry regression uses the production refresh-loop starter and live runtime callback. Readiness tests verify successful probes reach the metrics endpoint. Runtime concurrency tests use the configured engine flavor for streaming top requests.
-
-The v3 development line carries the published v2.4.6 compression dependency fix for GO-2026-6865 / CVE-2026-116591, the v2.4.7 OpenTelemetry and Go toolchain fixes, and the v2.4.8, v2.4.9 and v2.4.10 security backports.
-
-HTTP/2 capability tests distinguish an exact HTTP status prefix from incomplete or unrelated replies.
-
-The frontend runner waits within a bounded cleanup deadline for Docker to confirm its container is absent, including when automatic removal is already in progress. A timed-out inspection remains a verification error even when an earlier query found the container.
-
-Maintenance patches advance a floating major image tag only from that major's newest minor line recorded in `SECURITY.md`. A 2.4 patch can keep `:2` current after v3 ships, while an older minor cannot move a major tag backward.
-
-Added in 2.2.11: native Podman container and pod creates refuse caller-selected hosts-file paths. The default, `image` and `none` selectors remain allowed.
+Check the [migration guide](https://www.getsockguard.com/docs/migration) before upgrading.
+See the [docs roadmap](https://www.getsockguard.com/docs/roadmap) for compatibility details and the [changelog](CHANGELOG.md) for individual releases.
 
 | Version | Theme | Highlights |
 | --- | --- | --- |
@@ -632,6 +595,49 @@ Added in 2.2.11: native Podman container and pod creates refuse caller-selected 
 | **Shipped** | Release egress | Release cutting and publication use per-job network egress allowlists. |
 | **Shipped** | Policy assembly | Live and offline evaluation share request-body policy translation. Targeted mutation testing continues as part of maintenance. |
 | **Shipped** | CIS evidence | The compliance report and runnable policy example distinguish configured controls from evidence that must come from the deployment. |
+
+</details>
+
+<details>
+<summary>Earlier compatibility and test notes</summary>
+
+Ordinary Docker requests use the same upstream HTTP authority as metadata checks and upgraded connections.
+
+Policies that allow Podman volume export, artifact extraction, or systemd unit generation require `insecure_allow_read_exfiltration: true`.
+
+Docker container and Swarm workload responses mask volume driver settings under mount-path or sensitive-data redaction. Sensitive-data redaction also masks logging driver settings.
+
+v3.0.0 promotes v3.0.0-rc.11 unchanged in behavior, after candidate validation: conformance, TLS/security checks and a 4-hour exact-source soak, plus final release checks. It combines the compatibility and completed hardening work. Owner isolation refuses native, Docker-compatible and daemon-host Podman builds in every rollout mode because base-image archive imports can replace names even with `pullpolicy=never`. Since rc.9, Docker builds and BuildKit solves are refused under owner isolation too, because build sources are not owner-checked yet. The docs compiler's indirect magic-string dependency is updated to 1.4.5 after the 14-day release-age window. Builds use Go 1.27.4 for the standard-library HTTP/1 header-race advisory GO-2026-6859. Builds also link OpenTelemetry 1.47.0 for GHSA-q7gw-24fr-5p69. Static site builds use Next.js 16.4.5 for GHSA-vc7v-qv4w-wrv8 and GHSA-mfr8-8qww-v76h. CI also carries the age-eligible Docker login/setup, CodeQL, Cosign and consistent Harden Runner updates across local workflows from the dependency queue. All five Grype scanner calls use v0.121.0, whose release installer stops on an archive checksum mismatch. Environment redaction hides complete build-argument-prefixed history entries because their command boundary can be ambiguous; ordinary RUN history remains visible. CI checks the shared socket through a UID/GID 65532 consumer and disables container access in six jobs that do not use Docker. The shared offline scanner retains a documented, source-bound runner-access exception. Service host-network regressions cover top-level and nested network fields on both create and update, including the explicit opt-in. The Watchtower preset note distinguishes environment clearing from bind-source redaction. Configuration references distinguish archive-label and destination ownership checks, tiny priority caps, route-specific secret visibility and layer-specific refusal codes. Ownership callbacks reject repeated raw JSON control keys in every rollout mode before inspecting or rewriting the body. Chart publication compares the published package with the locally built files before signing an adopted version. The migration guide covers the move from v2 to v3. Development checks reject emoji commit subjects and workflow names, including block headers with trailing whitespace, preserve the same-repository promotion restriction, detect CR-only conflict markers, compare the full `ultra` fuzz suite and drain negative-auth probe logs. Service signature-discovery regressions verify that unrestricted registry scope still blocks unlisted private addresses. Registry address checks remove IPv6 zones before classifying destinations, including redirects. The 2.4.x line received security fixes through the v3.0 release cycle. Maintenance releases preserve the current global latest channels. Native API integration CI covers Podman 5 and 6 as well as the distro rootful/rootless jobs, with a live daemon version check and a settled-socket check for each major. Successful socket probes leave permissions untouched so a rebind resets the success streak. An explicitly configured missing engine socket fails the integration run instead of silently skipping it. Native CI preserves failed test status while collecting its result artifacts. Image-history conformance loads a local fixture and checks ENV/ARG redaction through both the Docker-compatible and native APIs. Bounded-file regressions cover zero-byte lookahead and preservation of read errors when close also fails. Inline tmpfs volume regressions cover privilege refusals and the explicit opt-in.
+
+Owner-scoped Podman network deletion on native and Docker-compatible routes requires the canonical network name so the engine's in-use check applies. Image volumes require an inspect that resolves to the same full config ID, rejecting mutable manifest-list aliases.
+
+Image-build and image-load ownership tests cover the exact supported name budgets as well as overflow. Build-context tests also reject an empty zstd skippable frame at its exact eight-byte header boundary. Named-profile engine-flavor tests require the profile to authorize each request and check Podman refusal reasons. gRPC error header tests cover UTF-8 byte escaping. Gateway tests cover build reference and file path length limits. FileSync regressions check that data is released at the exact retained-frame overhead cap.
+
+Network-topology redaction clears task host-IP metadata and `ns:` host namespace paths while preserving ordinary network selectors. Empty ordinary attach responses retain normal hop-by-hop header stripping. Rate-limit eviction regressions cover exact refill times and millisecond-clock wrap without waiting on wall time.
+
+Lifecycle test failure paths cancel resolvers, finish bridge teardown and join request and limiter workers. Runner regressions cover prompt session-failure cancellation, frontend process failures after Return, configured upgrade authorities and default HTTP/HTTPS ports. The session-failure fixture permits canceled control-request reads after injecting the failure and still requires prompt propagation to the runner. Subprocess tests retain inherited output pipes after command exit and verify bounded cleanup for frontend, inspect and pull commands. Gateway regressions cover scratch-result validation, independent sibling build completion, forwarded image owner-label stamping and the distinction between policy-denial abuse and solve quotas. Mutation regressions cover empty mount options before overlay directory restrictions. Route-analysis tests cover the exact instruction budgets for known-route diagnostics and body-sensitive rule reachability, plus exact shared search budgets for states, transitions and work. Reachability tests also cover long container names outside the preferred witness characters and valid Unicode identifiers around the surrogate block and at the maximum scalar value. Route-language tests include the minimum scalar as a conservative analysis case and verify closure membership and monotonic work accounting. Capability tests check that startup logs agree with verified Podman volume-filter support. The published-image identity harness explicitly opts its private test agent into HTTP enrollment for Portwing 1.2. Graceful tunnel disconnects return without a fault. Denial diagnostics identify the active image-mount policy and consistently order forbidden overlay paths. Pull checks accept owned stored short names and remove computed foreign names found through reported image IDs after a name lookup misses.
+
+OCI image-load ownership checks refuse ambiguous index/manifest config shapes and retain the unreferenced-blob check for blob paths ending in `.json`. Inline-volume privilege tests cover default and explicit driver selection. Replay-client redaction warnings consider assigned profiles, explain the global settings and run before a validated reload becomes active. Unknown-key diagnostics retain null and empty-map keys, including under strict validation, while preserving known empty values and Viper key normalization. Registry signature discovery checks shared, reserved, documentation, translated IPv4 and local-use NAT64 destinations before dialing, and bypasses environment proxies so redirects stay inside the address guard. Container and Swarm signature discovery use the registries named by their exact image and registry allowlists.
+
+Mutation regressions also cover native named-volume bind options, native and Swarm tmpfs privilege checks, pods without image volumes under an image allowlist, and saturation of unsigned resource limits.
+
+Pull progress checks parse the final line even without a newline and retain exact-limit and split-chunk size bounds. HTTP status boundary tests keep post-checks and tag restoration within successful responses. Pull regressions cover reported-ID and pre-pull snapshot count boundaries, plus digest-only pulls of bare repository names. Native integration tests probe network-name and manifest-list ID stability against the live engine.
+
+Response-topology regressions reject malformed Swarm address pools on direct and nested cluster responses. Canonical network and image-volume ownership checks cover their exact inspect-response byte limits. Container-create tests keep resource kinds distinct when image and pod names match, and check Docker reserved network names against the configured engine flavor. Secret replacement tests permit a new name that matches only another secret’s ID prefix while refusing an exact foreign-owned name.
+
+Native Podman network label decoding accepts only JSON whitespace around inspect objects and arrays, and rejects form feed and Unicode whitespace, with the original failing fuzz input retained as a regression seed. The gRPC frame fuzzer bounds allocations on its unlimited-parser lane while retaining malformed-header and configured-limit rejection coverage.
+
+CLI tests remove their temporary changelog files and release-history repositories when each test finishes. Deployment verification tests preserve command cancellation during live probe checks. Create-policy validation tests check list entry positions for Docker-compatible and native Podman policies. The reload polling regression waits for the event loop to take its initial file snapshot before changing the watched file. Image-trust tests verify that key-based policies initialize without a keyless trust-root download. Cgroup migration tests check the gate state and transition warnings, including quiet repeated probes. The startup retry regression uses the production refresh-loop starter and live runtime callback. Readiness tests verify successful probes reach the metrics endpoint. Runtime concurrency tests use the configured engine flavor for streaming top requests.
+
+The v3 development line carries the published v2.4.6 compression dependency fix for GO-2026-6865 / CVE-2026-116591, the v2.4.7 OpenTelemetry and Go toolchain fixes, and the v2.4.8, v2.4.9 and v2.4.10 security backports.
+
+HTTP/2 capability tests distinguish an exact HTTP status prefix from incomplete or unrelated replies.
+
+The frontend runner waits within a bounded cleanup deadline for Docker to confirm its container is absent, including when automatic removal is already in progress. A timed-out inspection remains a verification error even when an earlier query found the container.
+
+Maintenance patches advance a floating major image tag only from that major's newest minor line recorded in `SECURITY.md`. A 2.4 patch can keep `:2` current after v3 ships, while an older minor cannot move a major tag backward.
+
+Added in 2.2.11: native Podman container and pod creates refuse caller-selected hosts-file paths. The default, `image` and `none` selectors remain allowed.
 
 </details>
 

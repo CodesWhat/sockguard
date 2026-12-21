@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Explain why a successful `sockguard verify` can skip a listener and how to check readiness separately.
+- Clarify which requests produce policy suggestions, where to save the starter policy and when to add client rules.
+
 ## [3.5.11] - 2026-12-21
 
 ### Changed
