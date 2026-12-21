@@ -308,7 +308,7 @@ test("each compare page names itself an alternative in its title, H1 and lead", 
     assert.match(source, /heroTitle: "[^"]*alternative/, `${name} H1`);
     assert.match(
       source,
-      /heroDescription: \(\s*<p>[\s\S]*?alternative[\s\S]*?<\/p>/,
+      /heroDescription: \(\s*(?:<>\s*)?<p>(?:(?!<\/p>)[\s\S])*?alternative[\s\S]*?<\/p>/,
       `${name} lead`,
     );
     const head = source.slice(source.indexOf("metadataTitle"), source.indexOf("migrationTitle"));

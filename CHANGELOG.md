@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Move the homepage mascot closer to the headline on wide screens and show Documentation as a text link on phones.
+- Put the [YorvoGate comparison](https://www.getsockguard.com/compare/yorvogate) before the detailed version notes. Expand the v2.3 and v2.2 summaries on the docs roadmap to read older release details.
+
 ### Fixed
 
 - Reject unexpected positional arguments to `validate`, `match` and `version`. Use `sockguard validate -c file.yaml` to check a specific file. Validation failures now print the error once.

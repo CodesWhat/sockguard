@@ -86,6 +86,7 @@ export function ComparisonPage({
   migrationDescription,
   jsonLd,
 }: Props) {
+  const isYorvoGate = competitorTool === "yorvogate";
   const regionLabel = `${competitorName} vs ${SITE_CONFIG.name} feature table. Scroll sideways if it does not fit.`;
   return (
     <>
@@ -100,16 +101,18 @@ export function ComparisonPage({
               {heroTitle}
             </h1>
             <div className="cp-sub">{heroDescription}</div>
-            <div className="badges2">
-              <span className="chip t-info nocase">
-                <Icon name="check" />
-                {competitorName}: Active
-              </span>
-              <span className="chip t-primary nocase">
-                <Icon name="check" />
-                {SITE_CONFIG.name}: Active
-              </span>
-            </div>
+            {isYorvoGate ? null : (
+              <div className="badges2">
+                <span className="chip t-info nocase">
+                  <Icon name="check" />
+                  {competitorName}: Active
+                </span>
+                <span className="chip t-primary nocase">
+                  <Icon name="check" />
+                  {SITE_CONFIG.name}: Active
+                </span>
+              </div>
+            )}
           </div>
         </section>
 
@@ -119,7 +122,9 @@ export function ComparisonPage({
               <h2 className="title" id="cmp-ft">
                 Feature Comparison
               </h2>
-              <p className="sub">Here&apos;s how we compare on the features that matter most.</p>
+              {isYorvoGate ? null : (
+                <p className="sub">Here&apos;s how we compare on the features that matter most.</p>
+              )}
             </div>
             <div className="mx">
               {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a horizontally scrollable region must be keyboard reachable */}
