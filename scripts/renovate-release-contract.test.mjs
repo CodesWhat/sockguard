@@ -80,6 +80,29 @@ esac
   });
 }
 
+describe("Renovate sharp override contract", () => {
+  it("updates the override ranges without requesting a direct sharp install", () => {
+    const rule = renovateConfig().packageRules.find((candidate) =>
+      candidate.matchPackageNames?.includes("sharp"),
+    );
+    assert.ok(rule, "Expected a Renovate rule for sharp");
+    assert.deepEqual(rule.matchManagers, ["npm"]);
+    assert.deepEqual(rule.matchDepTypes, ["overrides"]);
+    assert.equal(rule.rangeStrategy, "bump");
+
+    const root = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
+    const override = root.overrides.sharp;
+    assert.ok(override, "Expected a top-level sharp override");
+    for (const workspace of ["", ...root.workspaces]) {
+      const manifest = JSON.parse(
+        readFileSync(resolve(repoRoot, workspace, "package.json"), "utf8"),
+      );
+      assert.equal(manifest.overrides.sharp, override);
+      assert.equal(manifest.overrides.next.sharp, override);
+    }
+  });
+});
+
 describe("Renovate release branch contract", () => {
   it("targets exactly the active integration branch", () => {
     const config = renovateConfig();

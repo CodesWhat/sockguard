@@ -6,6 +6,13 @@
   "branchConcurrentLimit": 5,
   "packageRules": [
     {
+      "description": "Update sharp override ranges in the manifests. A lockfile-only update makes npm install sharp as a direct dependency, which conflicts with the override and fails with EOVERRIDE.",
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["overrides"],
+      "matchPackageNames": ["sharp"],
+      "rangeStrategy": "bump"
+    },
+    {
       "description": "Split knip out of the npm non-major group. knip's transitive graph (oxc-parser, formatly, get-tsconfig, picomatch, ...) has broken Renovate's own lockfile regeneration when bundled with unrelated bumps (#397); isolating it keeps a bad artifact update from blocking the rest of the group.",
       "matchManagers": ["npm"],
       "matchPackageNames": ["knip"],
