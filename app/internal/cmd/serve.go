@@ -1095,7 +1095,7 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 		// -> hijack -> proxy — ownership decides before any resource-state
 		// lookup, and the guard still runs before hijack/proxy for every
 		// request ownership allowed.
-		namedServeHandlerLayer("withResourceLimitGuard", withResourceLimitGuard(cfg, resolver, logger, clientProfiles)),
+		namedServeHandlerLayer("withResourceLimitGuard", withResourceLimitGuard(cfg, resolver, logger, clientProfiles, runtimeUpstreamFlavor(runtime) == upstreamflavor.Podman)),
 		namedServeHandlerLayer("withOwnership", withOwnership(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime), runtime.ownerNameLocks, b.volumeExecutor)),
 		namedServeHandlerLayer("withVisibility", withVisibility(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime))),
 		namedServeHandlerLayer("withFilter", withFilterRuntime(cfg, resolver, logger, rules, clientProfiles, runtimeUpstreamFlavor(runtime), runtimeCgroupV1Func(runtime), runtimeUpstreamCapabilities(runtime).ProbedDocker, runtime.execSessions, approvalFilterOptions(cfg, runtime, runtimeUpstreamFlavor(runtime), b.ApprovalEpoch, b.approvalPolicyVersion()))),
@@ -2304,10 +2304,11 @@ func servePolicyConfig(cfg *config.Config, res *upstream.Resolver) filter.Policy
 // PolicyConfig/profile map/ResolveProfile wiring servePolicyConfig and
 // clientProfiles already provide to withFilter, plus two runtime inspectors
 // (container/service state GETs) issued through the shared upstream resolver.
-func withResourceLimitGuard(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, clientProfiles map[string]filter.Policy) func(http.Handler) http.Handler {
+func withResourceLimitGuard(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, clientProfiles map[string]filter.Policy, podman bool) func(http.Handler) http.Handler {
 	warnIfResourceLimitRequireWithoutAllowResourceUpdates(cfg, logger)
 	rt := upstreamResolverFor(res, cfg)
 	return filter.ResourceLimitGuardWithOptions(logger, filter.ResourceLimitGuardOptions{
+		PodmanUpstream:           podman,
 		PolicyConfig:             servePolicyConfig(cfg, res),
 		Profiles:                 clientProfiles,
 		ResolveProfile:           clientacl.RequestProfile,

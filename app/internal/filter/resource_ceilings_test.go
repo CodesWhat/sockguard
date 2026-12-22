@@ -155,3 +155,39 @@ func TestResourceCeilingsFollowUpdateProfile(t *testing.T) {
 		})
 	}
 }
+
+func TestPodmanUpdateCeilingsAcrossAPIs(t *testing.T) {
+	for _, path := range []string{"/v1.52/containers/legacy/update", "/v5.0.0/libpod/containers/legacy/update"} {
+		for _, tc := range []struct {
+			name   string
+			stored map[string]string
+			want   int
+		}{
+			{"stored PID cap", map[string]string{"pids.max": "32"}, guardedRequestAllowedStatus},
+			{"stored PID excess", map[string]string{"pids.max": "33"}, http.StatusForbidden},
+			{"stored CPU quota without period", map[string]string{"cpu.max": "50000"}, http.StatusForbidden},
+			{"explicit CPU period", map[string]string{"cpu.max": "50000 100000"}, guardedRequestAllowedStatus},
+			{"stored CPU excess", map[string]string{"cpu.max": "50000 50000"}, http.StatusForbidden},
+		} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				opts := ResourceLimitGuardOptions{
+					PodmanUpstream: true,
+					PolicyConfig:   PolicyConfig{ContainerUpdate: ContainerUpdateOptions{AllowResourceUpdates: true, MaxPids: 32, MaxNanoCPUs: 500_000_000}},
+					InspectContainer: func(context.Context, string) (ContainerUpdateInspectResult, bool, error) {
+						return ContainerUpdateInspectResult{PidsLimit: int64Ptr(16), CpuPeriod: 100000, CpuQuota: 50000}, true, nil
+					},
+					InspectLibpodCgroupConf: func(_ context.Context, id string) (map[string]string, error) {
+						if id != testContainerID {
+							t.Fatalf("unexpected inspect target %q", id)
+						}
+						return tc.stored, nil
+					},
+				}
+				out := runResourceGuardRequest(t, opts, http.MethodPost, path, "{}", "")
+				if out.status != tc.want {
+					t.Fatalf("status = %d, want %d: %s", out.status, tc.want, out.body)
+				}
+			})
+		}
+	}
+}

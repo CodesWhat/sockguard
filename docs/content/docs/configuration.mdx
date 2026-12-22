@@ -629,12 +629,16 @@ In `enforce` mode, exec create/start inspect the target container in the daemon 
 ### Resource ceilings
 
 Set ceilings under the root `request_body` or in `clients.profiles[].request_body`.
-A profile that defines a policy group replaces the root group for its clients.
-Omit the whole group to inherit it. Each ceiling is a nonnegative integer. Zero
-or an omitted ceiling disables it within the selected group. A positive memory,
-swap, PID or CPU ceiling requires a finite hard limit at or below that value.
-The client sets the limit. Sockguard refuses violations in enforce mode.
-Existing `require_*` checks still apply.
+When a named profile is selected, its request-body policy applies. Root
+ceilings only apply to requests evaluated under the root policy. To enforce a
+root ceiling for clients assigned to a profile, set that ceiling in the
+profile too, including in any named default profile.
+
+Each ceiling is a nonnegative integer and defaults to zero in the selected
+policy. Zero disables the ceiling. A positive memory, swap, PID or CPU ceiling
+requires a finite hard limit at or below that value. The client sets the
+limit. Sockguard refuses violations in enforce mode. Existing `require_*`
+checks still apply.
 
 Use the group that matches the request. Configure create and update separately.
 
@@ -648,7 +652,17 @@ Use the group that matches the request. Configure create and update separately.
 Container-update ceilings take effect only with `allow_resource_updates: true`.
 The guard applies the patch to the stored limits before checking the effective
 result, so an update that omits a field can still fail if the stored limit
-exceeds the ceiling. On Swarm services, ceilings apply to each task and also
+exceeds the ceiling. When update ceilings are enabled, route all resource
+updates for a container through the same Sockguard process. It serializes
+checks and writes by container ID. It cannot coordinate with direct daemon
+writes or another proxy process.
+
+On a detected Podman upstream, the guard also reads the stored cgroup overrides
+for Docker-compatible updates. When a CPU ceiling applies, use both quota and
+period in an update's `cpu.max` value. A quota alone leaves the running period
+uncertain. Use `CpuQuota` and `CpuPeriod` for Docker-compatible Podman updates.
+
+On Swarm services, ceilings apply to each task and also
 cover the stored spec a manual or automatic rollback can activate. Swarm
 service specs have no memory-plus-swap field. When `max_pids` is enabled,
 Sockguard refuses a service request that explicitly targets Docker API versions
@@ -686,11 +700,11 @@ request_body:
     max_log_buffer_bytes: 1048576
 ```
 
-For global configuration by environment variable, use
+To configure the root policy by environment variable, use
 `SOCKGUARD_REQUEST_BODY_<GROUP>_<SETTING>` with uppercase group and setting
 names. For example, set
 `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_MAX_MEMORY_BYTES=536870912` to cap
-Docker-compatible container creates at 512 MiB globally. Use YAML to configure
+Docker-compatible container creates at 512 MiB under the root policy. Use YAML to configure
 individual profiles.
 
 ### Image admission allowlists

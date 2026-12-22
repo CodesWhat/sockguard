@@ -133,7 +133,9 @@ func nativeCPUCeiling(value string, period int64) (int64, int64) {
 	parts := strings.Fields(value)
 	switch len(parts) {
 	case 1:
-		return parseCgroupLimit(parts[0]), period
+		if period >= 0 {
+			return parseCgroupLimit(parts[0]), period
+		}
 	case 2:
 		if explicit := parseCgroupLimit(parts[1]); explicit > 0 {
 			return parseCgroupLimit(parts[0]), explicit

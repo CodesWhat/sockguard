@@ -88,6 +88,9 @@ type ResourceLimitGuardOptions struct {
 	// require_{memory,cpu,cpu_hard,pids}_limit on container update; a nil
 	// value with an active requirement fails closed (does not panic).
 	InspectContainer ContainerUpdateInspectFunc
+	// PodmanUpstream enables native cgroup inspection for compatibility
+	// container updates on a Podman upstream.
+	PodmanUpstream bool
 	// InspectLibpodCgroupConf reads the persisted cgroup v2 `unified` map of a
 	// Podman container through the libpod-native inspect, which the
 	// compatibility inspect behind InspectContainer drops. Podman reapplies
@@ -115,15 +118,17 @@ type ResourceLimitGuardOptions struct {
 // rationale.
 func ResourceLimitGuardWithOptions(logger *slog.Logger, opts ResourceLimitGuardOptions) func(http.Handler) http.Handler {
 	g := &resourceLimitGuard{
-		defaultPolicy:            opts.normalized(),
-		profiles:                 opts.Profiles,
-		resolveProfile:           opts.ResolveProfile,
-		inspectContainer:         opts.InspectContainer,
-		inspectLibpodCgroupConf:  opts.InspectLibpodCgroupConf,
-		inspectService:           opts.InspectService,
-		checkStoredServiceMounts: opts.CheckStoredServiceMounts,
-		inspectNetwork:           opts.InspectNetwork,
-		logger:                   logger,
+		defaultPolicy:             opts.normalized(),
+		profiles:                  opts.Profiles,
+		resolveProfile:            opts.ResolveProfile,
+		inspectContainer:          opts.InspectContainer,
+		serializeContainerUpdates: opts.serializesContainerUpdates(),
+		podmanUpstream:            opts.PodmanUpstream,
+		inspectLibpodCgroupConf:   opts.InspectLibpodCgroupConf,
+		inspectService:            opts.InspectService,
+		checkStoredServiceMounts:  opts.CheckStoredServiceMounts,
+		inspectNetwork:            opts.InspectNetwork,
+		logger:                    logger,
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -133,15 +138,17 @@ func ResourceLimitGuardWithOptions(logger *slog.Logger, opts ResourceLimitGuardO
 }
 
 type resourceLimitGuard struct {
-	defaultPolicy            PolicyConfig
-	profiles                 map[string]Policy
-	resolveProfile           func(*http.Request) (string, bool)
-	inspectContainer         ContainerUpdateInspectFunc
-	inspectLibpodCgroupConf  LibpodCgroupConfFunc
-	inspectService           ServiceInspectFunc
-	checkStoredServiceMounts bool
-	inspectNetwork           NetworkInspectFunc
-	logger                   *slog.Logger
+	defaultPolicy             PolicyConfig
+	profiles                  map[string]Policy
+	resolveProfile            func(*http.Request) (string, bool)
+	inspectContainer          ContainerUpdateInspectFunc
+	serializeContainerUpdates bool
+	podmanUpstream            bool
+	inspectLibpodCgroupConf   LibpodCgroupConfFunc
+	inspectService            ServiceInspectFunc
+	checkStoredServiceMounts  bool
+	inspectNetwork            NetworkInspectFunc
+	logger                    *slog.Logger
 }
 
 func (g *resourceLimitGuard) serve(w http.ResponseWriter, r *http.Request, next http.Handler) {
@@ -312,18 +319,14 @@ func containerUpdateIdentifier(normalizedPath string) (string, bool) {
 
 func (g *resourceLimitGuard) guardContainerUpdate(w http.ResponseWriter, r *http.Request, normPath string, policy PolicyConfig, libpod bool, next http.Handler) {
 	cu := policy.ContainerUpdate
-	// §0.1: require_* is only ever consulted when AllowResourceUpdates is
-	// true. When false, the existing blanket deny of every resource-control
-	// field (containerUpdatePolicy.inspect, container_update.go) already
-	// preserves the create-time guarantee — enforcing a ratchet check on
-	// non-resource updates on top of that adds rollout pain for zero
-	// additional bypass closed. No reads, no lookups, no logging.
-	if !cu.AllowResourceUpdates {
-		next.ServeHTTP(w, r)
-		return
+	// The body inspector handles profiles that disallow resource updates.
+	// When this guard has any ceiling, serialize all updates that reach it
+	// so a different profile's write cannot change the state under a check.
+	var requirements string
+	if cu.AllowResourceUpdates {
+		requirements = containerUpdateRequirementsList(cu)
 	}
-	requirements := containerUpdateRequirementsList(cu)
-	if requirements == "" {
+	if requirements == "" && !g.serializeContainerUpdates {
 		next.ServeHTTP(w, r)
 		return
 	}
@@ -341,69 +344,54 @@ func (g *resourceLimitGuard) guardContainerUpdate(w http.ResponseWriter, r *http
 	rp.StateSource = "effective_state"
 	rp.Requirements = requirements
 
-	body, err := readBoundedBodyUnchecked(r, maxContainerUpdateBodyBytes)
-	if err != nil {
-		if isBodyTooLargeError(err) {
-			g.respondHardDeny(w, r, http.StatusRequestEntityTooLarge, reasonCodeRequestBodyTooLarge,
-				fmt.Sprintf("container update denied: request body exceeds %d byte limit", maxContainerUpdateBodyBytes),
-				policy.DenyResponseVerbosity, rp)
-			return
-		}
-		g.respondHardDeny(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
-			"container update denied: request body could not be read", policy.DenyResponseVerbosity, rp)
-		return
-	}
-	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		g.respondHardDeny(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
-			"container update denied: a request body is required to verify resource requirements", policy.DenyResponseVerbosity, rp)
-		return
-	}
-	// A repeated key has been a hard denial here since the guard shipped, in
-	// every rollout mode, and stays one. A key holding a decoder-divergent
-	// character is a newer refusal and follows the mode; see
-	// forwardsAmbiguousBody.
-	repeated, divergent := scanBodyKeys(body)
-	if repeated != nil {
-		g.respondHardDeny(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
-			"container update denied: request body contains ambiguous duplicate keys", policy.DenyResponseVerbosity, rp)
-		return
-	}
-	if divergent != nil && !g.forwardsAmbiguousBody(w, r, "container update", policy.DenyResponseVerbosity, rp) {
-		return
-	}
-
 	var patch containerUpdateResourcePatch
 	var libpodPatch libpodContainerUpdateResourcePatch
-	patchTarget := any(&patch)
-	if libpod {
-		patchTarget = &libpodPatch
-	}
-	if err := json.Unmarshal(body, patchTarget); err != nil {
-		g.respondHardDeny(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
-			"container update denied: request body could not be inspected", policy.DenyResponseVerbosity, rp)
-		return
+	if requirements != "" {
+		body, err := readBoundedBodyUnchecked(r, maxContainerUpdateBodyBytes)
+		if err != nil {
+			if isBodyTooLargeError(err) {
+				g.respondHardDeny(w, r, http.StatusRequestEntityTooLarge, reasonCodeRequestBodyTooLarge,
+					fmt.Sprintf("container update denied: request body exceeds %d byte limit", maxContainerUpdateBodyBytes),
+					policy.DenyResponseVerbosity, rp)
+				return
+			}
+			g.respondHardDeny(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
+				"container update denied: request body could not be read", policy.DenyResponseVerbosity, rp)
+			return
+		}
+		trimmed := bytes.TrimSpace(body)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			g.respondHardDeny(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
+				"container update denied: a request body is required to verify resource requirements", policy.DenyResponseVerbosity, rp)
+			return
+		}
+		// A repeated key has been a hard denial here since the guard shipped, in
+		// every rollout mode, and stays one. A key holding a decoder-divergent
+		// character is a newer refusal and follows the mode; see
+		// forwardsAmbiguousBody.
+		repeated, divergent := scanBodyKeys(body)
+		if repeated != nil {
+			g.respondHardDeny(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
+				"container update denied: request body contains ambiguous duplicate keys", policy.DenyResponseVerbosity, rp)
+			return
+		}
+		if divergent != nil && !g.forwardsAmbiguousBody(w, r, "container update", policy.DenyResponseVerbosity, rp) {
+			return
+		}
+
+		patchTarget := any(&patch)
+		if libpod {
+			patchTarget = &libpodPatch
+		}
+		if err := json.Unmarshal(body, patchTarget); err != nil {
+			g.respondHardDeny(w, r, http.StatusBadRequest, reasonCodeResourceLimitRequestInvalid,
+				"container update denied: request body could not be inspected", policy.DenyResponseVerbosity, rp)
+			return
+		}
 	}
 
-	if g.inspectContainer == nil {
-		g.respondHardDeny(w, r, http.StatusBadGateway, reasonCodeResourceLimitPolicyLookupFailed,
-			"container update denied: resource requirement verification unavailable", policy.DenyResponseVerbosity, rp)
-		return
-	}
-	rp.StateLookup = true
-	current, found, err := g.inspectContainer(r.Context(), id)
-	if err != nil {
-		logRequestError(g.logger, r, slog.LevelError, "failed to inspect container for resource-limit guard", err)
-		g.respondHardDeny(w, r, http.StatusBadGateway, reasonCodeResourceLimitPolicyLookupFailed,
-			"container update denied: resource requirement verification unavailable", policy.DenyResponseVerbosity, rp)
-		return
-	}
-	if !found {
-		// Forwarding the name would let the daemon resolve it to a container
-		// that appeared after this lookup, one whose limits were never read,
-		// so the miss is answered here.
-		g.respondHardDeny(w, r, http.StatusNotFound, reasonCodeResourceLimitTargetNotFound,
-			"container update denied: target container was not found", policy.DenyResponseVerbosity, rp)
+	current, ok := g.inspectContainerUpdateState(w, r, id, policy.DenyResponseVerbosity, rp)
+	if !ok {
 		return
 	}
 	if !pinContainerUpdateTarget(r, normPath, id, current.ID) {
@@ -412,16 +400,45 @@ func (g *resourceLimitGuard) guardContainerUpdate(w http.ResponseWriter, r *http
 		return
 	}
 
+	if g.serializeContainerUpdates {
+		pinnedID := current.ID
+		release, acquired := containerUpdateLocks.acquire(r.Context(), pinnedID)
+		if !acquired {
+			g.respondHardDeny(w, r, http.StatusServiceUnavailable, reasonCodeResourceLimitPolicyLookupFailed,
+				"container update denied: could not serialize resource state verification", policy.DenyResponseVerbosity, rp)
+			return
+		}
+		defer release()
+		if requirements != "" {
+			// The first lookup resolved the alias. Read the state again by
+			// immutable ID now that other guarded updates cannot change it.
+			current, ok = g.inspectContainerUpdateState(w, r, pinnedID, policy.DenyResponseVerbosity, rp)
+			if !ok {
+				return
+			}
+			if current.ID != pinnedID {
+				g.respondHardDeny(w, r, http.StatusBadGateway, reasonCodeResourceLimitPolicyLookupFailed,
+					"container update denied: target container identity could not be inspected", policy.DenyResponseVerbosity, rp)
+				return
+			}
+		}
+	}
+	if requirements == "" {
+		next.ServeHTTP(w, r)
+		return
+	}
+
 	// Podman merges an update into the persisted resources and reapplies the
 	// whole `unified` map, so the map already stored on the container counts
 	// as part of the post-update state. Compat inspect doesn't carry it.
 	var persistedUnified map[string]string
-	if libpod {
+	if libpod || (g.podmanUpstream && hasUpdateCeilings(cu)) {
 		if g.inspectLibpodCgroupConf == nil {
 			g.respondHardDeny(w, r, http.StatusBadGateway, reasonCodeResourceLimitPolicyLookupFailed,
 				"container update denied: resource requirement verification unavailable", policy.DenyResponseVerbosity, rp)
 			return
 		}
+		var err error
 		persistedUnified, err = g.inspectLibpodCgroupConf(r.Context(), current.ID)
 		if err != nil {
 			logRequestError(g.logger, r, slog.LevelError, "failed to read persisted cgroup config for resource-limit guard", err)
@@ -469,6 +486,9 @@ func (g *resourceLimitGuard) guardContainerUpdate(w http.ResponseWriter, r *http
 		if patch.PidsLimit != nil {
 			effective.PidsLimit = patch.PidsLimit
 		}
+		if g.podmanUpstream && hasUpdateCeilings(cu) {
+			applyPodmanUpdateCeilings(&effective, persistedUnified, cu)
+		}
 	}
 
 	reason, violation := resourceLimitDenyReason(effective, cu.RequireMemoryLimit, cu.RequireMemorySwapLimit, cu.RequireCPULimit, cu.RequireCPULimitHard, cu.RequirePidsLimit, "container update")
@@ -482,6 +502,31 @@ func (g *resourceLimitGuard) guardContainerUpdate(w http.ResponseWriter, r *http
 		return
 	}
 	g.respondAllow(w, r, next, rp)
+}
+
+func (g *resourceLimitGuard) inspectContainerUpdateState(w http.ResponseWriter, r *http.Request, id string, verbosity DenyResponseVerbosity, rp *logging.ResourcePolicyMeta) (ContainerUpdateInspectResult, bool) {
+	if g.inspectContainer == nil {
+		g.respondHardDeny(w, r, http.StatusBadGateway, reasonCodeResourceLimitPolicyLookupFailed,
+			"container update denied: resource requirement verification unavailable", verbosity, rp)
+		return ContainerUpdateInspectResult{}, false
+	}
+	rp.StateLookup = true
+	current, found, err := g.inspectContainer(r.Context(), id)
+	if err != nil {
+		logRequestError(g.logger, r, slog.LevelError, "failed to inspect container for resource-limit guard", err)
+		g.respondHardDeny(w, r, http.StatusBadGateway, reasonCodeResourceLimitPolicyLookupFailed,
+			"container update denied: resource requirement verification unavailable", verbosity, rp)
+		return ContainerUpdateInspectResult{}, false
+	}
+	if !found {
+		// Forwarding the name would let the daemon resolve it to a container
+		// that appeared after this lookup, one whose limits were never read,
+		// so the miss is answered here.
+		g.respondHardDeny(w, r, http.StatusNotFound, reasonCodeResourceLimitTargetNotFound,
+			"container update denied: target container was not found", verbosity, rp)
+		return ContainerUpdateInspectResult{}, false
+	}
+	return current, true
 }
 
 // pinContainerUpdateTarget points the update at the container whose limits the
@@ -554,14 +599,23 @@ func overlayLibpodContainerUpdateResources(effective *containerCreateHostConfig,
 	for key, value := range patch.Unified {
 		unified[key] = value
 	}
+	applyPodmanUpdateCeilings(effective, unified, cu)
+}
+
+// Podman reapplies the stored cgroup overrides on both update routes. A
+// quota-only cpu.max write can retain a runtime period absent from inspect.
+func applyPodmanUpdateCeilings(effective *containerCreateHostConfig, unified map[string]string, cu ContainerUpdateOptions) {
 	typed := libpodMemoryResourceLimit{Limit: effective.Memory, Swap: effective.MemorySwap}
-	period := effective.CpuPeriod
 	overlayLibpodUnifiedResources(effective, unified)
 	if cu.MaxMemorySwapBytes > 0 {
 		effective.MemorySwap = nativeCombinedLimit(typed, effective.Memory, unified)
 	}
-	if value, ok := unified["cpu.max"]; ok && cu.MaxNanoCPUs > 0 {
-		effective.CpuQuota, effective.CpuPeriod = nativeCPUCeiling(value, period)
+	if cu.MaxNanoCPUs > 0 {
+		// Podman reports NanoCpus as a derived value and updates quota/period.
+		effective.NanoCpus = 0
+		if value, ok := unified["cpu.max"]; ok {
+			effective.CpuQuota, effective.CpuPeriod = nativeCPUCeiling(value, -1)
+		}
 	}
 }
 
