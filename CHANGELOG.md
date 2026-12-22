@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Add the required `--dir` flag to the README's TLS bootstrap example and explain when to restart Sockguard after policy edits in the site's Secure setup.
+
 ## [3.5.12] - 2026-12-21
 
 ### Fixed

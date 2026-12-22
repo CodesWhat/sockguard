@@ -216,7 +216,8 @@ export function GetStarted() {
         <p className="note" style={{ marginBottom: 12 }}>
           <span>
             Save the policy below as <code>sockguard.yaml</code> beside{" "}
-            <code>docker-compose.yml</code>. Make sure UID 65532 can read the policy file.
+            <code>docker-compose.yml</code>. Make sure UID 65532 can read the policy file. Restart
+            Sockguard after each policy edit.
           </span>
         </p>
         <ComposeFile />

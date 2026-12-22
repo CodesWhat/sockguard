@@ -464,7 +464,7 @@ sockguard match -c sockguard.yaml -X GET --path /v1.45/containers/json
                                                     # Dry-run a single request through the rules
 sockguard verify -c sockguard.yaml                  # Deployment preflight
 sockguard report -o markdown                        # CIS Docker Benchmark v1.6.0 configuration report
-sockguard tls bootstrap --server-name HOST --client NAME
+sockguard tls bootstrap --dir /etc/sockguard/tls --server-name HOST --client NAME
                                                     # Create a CA, server cert and client certs plus the listen.tls config
 sockguard policy suggest --from access.log          # Suggest allow rules for policy misses in warn/audit logs
 sockguard version                                   # Print version
