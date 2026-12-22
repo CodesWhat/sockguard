@@ -5,7 +5,7 @@ description: Install sockguard with Docker Compose, Docker Run, or a release bin
 
 ## Installation
 
-For Docker Compose or Docker Run, save this policy as `sockguard.yaml` in the directory where you run Docker. Make sure UID 65532 can read the file. It allows ping and version checks and denies other Docker requests. Add [rules for your client](/configuration) before connecting it.
+For Docker Compose or Docker Run, save this policy as `sockguard.yaml` in the directory where you run Docker. Make sure UID 65532 can read the file. It allows ping and version checks and denies other Docker requests.
 
 ```yaml filename="sockguard.yaml"
 rules:
@@ -76,10 +76,10 @@ The filtered socket and its named-volume directory are owner-only and owned by U
 From v3.0.0, stable releases from the current line publish their Helm chart to GitHub Container Registry as a signed OCI artifact. Chart version, app version and release tag are the same number, and the chart's default image reference is pinned to that release's multi-arch image digest.
 
 ```bash
-helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.11
+helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.12
 ```
 
-Replace `3.5.11` with the release you want. Release candidates and patches from maintenance branches do not publish a chart; for those, install from the `chart/sockguard` directory of the matching tag. The chart does not grant Docker socket access beyond what its values configure, so review `helm show values oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.11` and set an explicit policy before installing. To check the chart's signature first, see [Verifying the Helm chart](/verification#verifying-the-helm-chart).
+Replace `3.5.12` with the release you want. Release candidates and patches from maintenance branches do not publish a chart; for those, install from the `chart/sockguard` directory of the matching tag. The chart does not grant Docker socket access beyond what its values configure, so review `helm show values oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.12` and set an explicit policy before installing. To check the chart's signature first, see [Verifying the Helm chart](/verification#verifying-the-helm-chart).
 
 For mutual TLS, set `listenerTLS.secretName` to an existing TLS Secret in
 the release namespace and `listenerTLS.clientCASecretName` to a Secret
@@ -110,12 +110,12 @@ This guide uses a unix socket because it is the simplest secure deployment. If y
 
 ### v3
 
-[v3.5.11](https://github.com/CodesWhat/sockguard/releases/tag/v3.5.11) is the
-latest stable release. Pull `ghcr.io/codeswhat/sockguard:3.5.11` or the `latest`
+[v3.5.12](https://github.com/CodesWhat/sockguard/releases/tag/v3.5.12) is the
+latest stable release. Pull `ghcr.io/codeswhat/sockguard:3.5.12` or the `latest`
 tag, download a platform binary from the release, or install with Go 1.27:
 
 ```bash
-go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.5.11
+go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.5.12
 ```
 
 Go consumers must use `/v3` imports; v2 tags retain `/v2`. See the
@@ -124,7 +124,12 @@ before validating an existing configuration.
 
 ## Connecting Your Apps
 
-Point your Docker consumers at the proxy socket instead of `docker.sock`:
+If you installed the starter policy, add [rules for your workloads](/configuration) to `sockguard.yaml`. Hot reload is off by default. If Sockguard is already running, restart it after updating the policy and before connecting clients.
+
+- With Docker Compose, run `docker compose restart sockguard` from the project directory with `DOCKER_SOCK_GID` set.
+- If you used `docker run`, run `docker restart sockguard`.
+
+Point your Docker consumers at the proxy socket:
 
 ```yaml
 services:
@@ -164,8 +169,8 @@ sockguard match -c /etc/sockguard/sockguard.yaml \
 # Suggest allow rules from warn or audit access-log lines (stdout only)
 sockguard policy suggest --from /var/log/sockguard/access.jsonl
 
-# Runtime self-check: is the upstream daemon answering, is this
-# sockguard's own health endpoint up, does the TLS material load
+# Deployment preflight: check the upstream, listener health when reachable,
+# and configured TLS and image-trust material
 sockguard verify -c /etc/sockguard/sockguard.yaml
 
 # Generate a CIS Docker Benchmark configuration report
@@ -226,32 +231,28 @@ image push run with their offline defaults.
 Ownership and visibility are still read from the config only. An unreadable
 file fails the command.
 
-`sockguard verify` is the runtime counterpart to `sockguard
-validate`. Where validate is an offline check on a config file,
-verify loads the config the way `serve` does (flags, environment,
-file) and then checks that the things it names are reachable right
-now. It runs five checks and prints one line each:
+Use `sockguard verify` as a deployment preflight. It loads the effective
+config the way `serve` does (flags, environment, file) and reports five checks:
 
 | Check | What it does |
 |-------|--------------|
 | `config` | Loads and validates the effective config, without touching the filesystem paths it names. |
-| `upstream` | Builds the upstream endpoints (loading their TLS material), runs the same reachability probe `serve` runs at startup, asks the Docker API through the same readiness probe `/health` uses, and resolves the engine flavor. |
-| `listener` | Issues `GET <health.path>` against each configured listener. |
+| `upstream` | Builds the upstream endpoints (loading their TLS material), runs the same reachability probe `serve` runs at startup, asks the Docker API through the same probe that powers `/ready`, and resolves the engine flavor. |
+| `listener` | Attempts `GET <health.path>` against each configured listener. |
 | `tls` | Opens the cert, key, and client CA that each mutual-TLS listener names — the filesystem half of validation that `POST /admin/validate` deliberately skips. |
 | `image-trust` | Reports whether image trust is configured and, when it uses keyless identities, whether the Sigstore trust root loads. |
 
-Each check reports `ok`, `fail`, or `skip`. A `skip` is a check
-that does not apply to this deployment — an opt-in feature that is
-off, a listener that is not running — and never changes the exit
-code; any `fail` exits non-zero, so verify works as a container
-healthcheck or a deploy gate. Add `--json` for a machine-readable
-report with the same five checks in the same order. `--listen-socket`
-and `--upstream-socket` override the config the same way they do on
-`serve`.
+Each check reports `ok`, `fail`, or `skip`. A listener probe can report
+`skip` if the listener is unreachable or requires a mutual TLS client
+certificate. An HTTP response other than 200 fails the probe. A `skip`
+doesn't change the exit code, so verify can succeed before Sockguard starts.
+Any `fail` exits non-zero. Add `--json` for a machine-readable report.
+`--listen-socket` and `--upstream-socket` override the config the same
+way they do on `serve`.
 
-Verify does not need the proxy to be running: with no listener up,
-the `listener` check skips and everything else still runs, so it is
-also a pre-flight check on a host before the first start.
+For readiness, enable `health.readiness.enabled` and require HTTP 200 from
+the running deployment's [readiness endpoint](/observability#readiness-probe)
+(`/ready` by default).
 
 Signed-policy mode requires the candidate and bootstrap trust config to be
 different files, including after symlink or hardlink resolution. The trust
