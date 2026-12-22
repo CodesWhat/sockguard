@@ -11,6 +11,12 @@ for (const [surface, path] of surfaces) {
   const page = readFileSync(new URL(path, import.meta.url), "utf8");
   const paragraphs = page.split(/\n\s*\n/gu).map((paragraph) => paragraph.replace(/\s+/gu, " "));
 
+  test(`${surface} passes an output directory to TLS bootstrap`, () => {
+    const example = page.match(/^sockguard tls bootstrap .+$/mu)?.[0];
+    assert.ok(example, "Expected a TLS bootstrap CLI example");
+    assert.match(example, /\s--dir(?:\s+|=)[^\s-]\S*/u);
+  });
+
   test(`${surface} separates verify preflight from readiness`, () => {
     const preflight = paragraphs.find((paragraph) => paragraph.includes("`sockguard verify`"));
     assert.ok(preflight, "Expected verify guidance");
