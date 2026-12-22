@@ -42,7 +42,7 @@ jobs:
       #   release-assets.githubusercontent.com: that same tarball, current host
       #   *.actions.githubusercontent.com: Actions runtime and log upload
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -96,7 +96,7 @@ jobs:
           echo "Tag version: ${tag_version}"
 
       - name: Setup Node (for release metadata check)
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 26
           # This job's checkout is what release-cut.yml pushed and what
@@ -250,7 +250,7 @@ jobs:
       #   *.actions.githubusercontent.com: Upload release notes, plus the
       #     Actions runtime and log upload
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -291,7 +291,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node (for release scripts)
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 26
           # This job publishes real release notes for a tagged release —
@@ -400,7 +400,7 @@ jobs:
       #   *.actions.githubusercontent.com: Download release notes, the OIDC token
       #     endpoint keyless signing and attestation need, and the runtime
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -639,7 +639,7 @@ jobs:
       #   *.actions.githubusercontent.com: the OIDC endpoint keyless signing
       #     needs, the cache results receiver, and the Actions runtime
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -1168,7 +1168,7 @@ jobs:
       #   *.actions.githubusercontent.com: the OIDC endpoint keyless signing
       #     needs, and the Actions runtime and log upload
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -1218,7 +1218,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node (for release scripts)
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 26
           # No npm cache in a job that publishes and signs (zizmor
@@ -1532,7 +1532,7 @@ jobs:
       #   tuf-repo-cdn.sigstore.dev: cosign's Sigstore TUF root refresh
       #   *.actions.githubusercontent.com: Actions runtime and log upload
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -1643,7 +1643,7 @@ jobs:
       #     GitHub TUF root and the attestation bundle it then fetches
       #   *.actions.githubusercontent.com: Actions runtime and log upload
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -1783,7 +1783,7 @@ jobs:
       #   grype.anchore.io: grype's vulnerability database download
       #   *.actions.githubusercontent.com: Actions runtime and log upload
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -1950,7 +1950,7 @@ jobs:
       #     Resolve the published manifest-list digest
       #   *.actions.githubusercontent.com: Actions runtime and log upload
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -1994,7 +1994,7 @@ jobs:
           persist-credentials: true
 
       - name: Setup Node (for release scripts)
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 26
           # This job writes a commit to a protected-flow branch, so the same
