@@ -217,7 +217,7 @@ export function GetStarted() {
           <span>
             Save the policy below as <code>sockguard.yaml</code> beside{" "}
             <code>docker-compose.yml</code>. Make sure UID 65532 can read the policy file. Restart
-            Sockguard after editing the policy if hot reload is off.
+            Sockguard after each policy edit.
           </span>
         </p>
         <ComposeFile />

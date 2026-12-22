@@ -7,14 +7,30 @@ const surfaces = [
   ["Getting Started", "../docs/content/docs/getting-started.mdx"],
 ];
 
+function assertTLSBootstrapDirectories(page) {
+  const examples = page.match(/^[ \t]*sockguard tls bootstrap(?:[ \t][^\r\n]*)?$/gmu) ?? [];
+  assert.ok(examples.length > 0, "Expected a TLS bootstrap CLI example");
+
+  for (const example of examples) {
+    const flags = [...example.matchAll(/[ \t]--dir(?=[ \t=]|$)/gu)];
+    assert.equal(flags.length, 1, `Expected one --dir flag in ${example}`);
+    const [flag] = flags;
+    const args = example.slice(flag.index + flag[0].length);
+    const match = args.match(/^(?:[ \t]+|=)(?:"([^"]*)"|'([^']*)'|([^\s"'=]+))(?=[ \t]|$)/u);
+    const directory = (match?.[1] ?? match?.[2] ?? match?.[3])?.trim();
+    assert.ok(
+      directory && !directory.startsWith("-"),
+      `Expected a directory after --dir in ${example}`,
+    );
+  }
+}
+
 for (const [surface, path] of surfaces) {
   const page = readFileSync(new URL(path, import.meta.url), "utf8");
   const paragraphs = page.split(/\n\s*\n/gu).map((paragraph) => paragraph.replace(/\s+/gu, " "));
 
   test(`${surface} passes an output directory to TLS bootstrap`, () => {
-    const example = page.match(/^sockguard tls bootstrap .+$/mu)?.[0];
-    assert.ok(example, "Expected a TLS bootstrap CLI example");
-    assert.match(example, /\s--dir(?:\s+|=)[^\s-]\S*/u);
+    assertTLSBootstrapDirectories(page);
   });
 
   test(`${surface} separates verify preflight from readiness`, () => {
@@ -43,6 +59,29 @@ for (const [surface, path] of surfaces) {
     assert.match(policy, /\bHot reload is off by default\b/u);
   });
 }
+
+test("checks later TLS bootstrap examples for missing and empty directories", () => {
+  const valid = 'sockguard tls bootstrap --dir="/etc/sockguard/tls" --server-name HOST';
+  const invalid = [
+    "--server-name HOST",
+    "--dir",
+    "--dir --server-name HOST",
+    "--dir=--server-name",
+    "--dir=",
+    '--dir ""',
+    "--dir=''",
+    '--dir " "',
+    '--dir /etc/sockguard/tls --dir=""',
+  ];
+
+  assert.doesNotThrow(() => assertTLSBootstrapDirectories(valid));
+  for (const args of invalid) {
+    assert.throws(
+      () => assertTLSBootstrapDirectories(`${valid}\nsockguard tls bootstrap ${args}`),
+      { name: "AssertionError" },
+    );
+  }
+});
 
 test("Getting Started gives restart commands for both Docker installation methods", () => {
   const guide = readFileSync(

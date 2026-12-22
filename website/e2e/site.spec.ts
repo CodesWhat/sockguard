@@ -307,9 +307,7 @@ test("secure setup explains policy file and client requirements", async ({ page 
     "Save the policy below as sockguard.yaml beside docker-compose.yml.",
   );
   await expect(preflight).toContainText("Make sure UID 65532 can read the policy file.");
-  await expect(preflight).toContainText(
-    "Restart Sockguard after editing the policy if hot reload is off.",
-  );
+  await expect(preflight).toContainText("Restart Sockguard after each policy edit.");
   await expect(panel).toContainText("APP_IMAGE:?");
   await expect(panel).toContainText(
     "Run the client as UID 65532 or root to access the filtered socket.",
