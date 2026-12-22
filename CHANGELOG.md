@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Verify Cosign 3 image signature bundles with a signed repository and digest. Sign each release image with its own `docker-reference` annotation.
+
 ### Fixed
 
 - Give Docker Hub up to ten minutes to surface a newly pushed image signature during release verification.

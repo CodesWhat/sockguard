@@ -45,6 +45,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [2,"Multiple Listeners","multiple-listeners"],
   [2,"Request Body Policy Reference","request-body-policy-reference"],
   [2,"Image admission allowlists","image-admission-allowlists"],
+  [2,"Image signatures","image-signatures"],
   [2,"mTLS Client Selectors","mtls-client-selectors"],
   [2,"Generating mTLS material","generating-mtls-material"],
   [2,"Generating header credentials","generating-header-credentials"],

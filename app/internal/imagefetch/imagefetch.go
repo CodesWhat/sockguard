@@ -4,16 +4,15 @@
 // internal/imagetrust verifier can check it against the operator's configured
 // keys or keyless identities.
 //
-// Two discovery methods are supported, covering essentially every image cosign
-// can sign today:
+// Two discovery methods are supported:
 //
 //   - Classic tag: cosign stores the signature manifest under the tag
-//     "sha256-<hex>.sig" alongside the image. This is the default cosign layout.
+//     "sha256-<hex>.sig" alongside the image.
 //   - OCI 1.1 referrers: cosign's referrers mode attaches the signature
-//     manifest as a referrer of the image digest. The signature manifest
-//     content is identical to the classic layout, so one parser handles both.
+//     manifest as a referrer of the image digest. It can carry classic
+//     simple-signing layers or v0.3 Sigstore bundles.
 //
-// Each signature manifest layer carries a "simple signing" payload (the layer
+// Each classic signature layer carries a "simple signing" payload (the layer
 // blob) plus cosign annotations: the raw signature, and — for keyless
 // signatures — the Fulcio certificate and the Rekor inclusion bundle. The
 // signature is computed over sha256(payload), and the payload itself names
@@ -26,6 +25,7 @@
 // docker-reference binding additionally stops a genuinely-signed
 // manifest+signature pair — both public, non-secret data — from being copied
 // byte-for-byte into an attacker-controlled repository and re-verifying there.
+// A v0.3 Sigstore bundle carries these bindings in its signed in-toto statement.
 package imagefetch
 
 import (
@@ -240,8 +240,8 @@ func (r *metadataLimitReadCloser) Close() error {
 }
 
 // FetchCandidates resolves imageRef to its manifest digest, discovers cosign
-// signatures, and reconstructs a verification bundle for each signature layer
-// whose simple-signing payload binds to that digest. It returns ErrNoSignatures
+// signatures, and returns verification bundles for signatures that bind to the
+// image digest and repository. It returns ErrNoSignatures
 // (wrapped) when the image is reachable but unsigned.
 func (f *Fetcher) FetchCandidates(ctx context.Context, logger *slog.Logger, imageRef string) ([]imagetrust.Candidate, error) {
 	ref, err := name.ParseReference(strings.TrimSpace(imageRef), f.nameOpts...)
@@ -357,7 +357,7 @@ func (f *Fetcher) visitSignatureImages(ctx context.Context, ref name.Reference, 
 				return inputLimitError("registry returned %d referrers; limit is %d", len(im.Manifests), maxReferrerDescriptors)
 			}
 			for _, m := range im.Manifests {
-				if m.ArtifactType != cosignSigArtifactType {
+				if m.ArtifactType != cosignSigArtifactType && !isBundleReferrer(m) {
 					continue
 				}
 				if rImg, err := f.signatureImage(ctx, ref.Context().Digest(m.Digest.String())); err == nil {
@@ -381,7 +381,7 @@ func (f *Fetcher) visitSignatureImages(ctx context.Context, ref name.Reference, 
 }
 
 // candidatesFromSigImage extracts one verification candidate per signature layer
-// whose simple-signing payload binds to imageDigest in wantRepo.
+// whose signed content binds to imageDigest in wantRepo.
 func candidatesFromSigImage(sigImg v1.Image, imageDigest v1.Hash, wantRepo name.Repository) ([]imagetrust.Candidate, error) {
 	return candidatesFromSigImageWithBudget(sigImg, imageDigest, wantRepo, &candidateBudget{})
 }
@@ -467,12 +467,17 @@ func candidatesFromSigImageWithBudget(sigImg v1.Image, imageDigest v1.Hash, want
 	var out []imagetrust.Candidate
 	var layerErrs []error
 	for _, layerDesc := range mf.Layers {
+		isBundle := layerDesc.MediaType == bundleMediaTypeV03
 		sigB64 := strings.TrimSpace(layerDesc.Annotations[cosignSignatureAnnotation])
-		if sigB64 == "" {
+		if !isBundle && sigB64 == "" {
 			continue
 		}
 		if len(layerDesc.URLs) != 0 {
 			return out, inputLimitError("cosign signature payload layer uses alternate URLs")
+		}
+		if isBundle && (mf.Subject == nil || mf.Subject.Digest != imageDigest) {
+			layerErrs = append(layerErrs, fmt.Errorf("layer %s: bundle manifest subject does not match image digest", layerDesc.Digest))
+			continue
 		}
 
 		layer, err := sigImg.LayerByDigest(layerDesc.Digest)
@@ -486,6 +491,19 @@ func candidatesFromSigImageWithBudget(sigImg v1.Image, imageDigest v1.Hash, want
 				return out, err
 			}
 			layerErrs = append(layerErrs, fmt.Errorf("layer %s: read payload: %w", layerDesc.Digest, err))
+			continue
+		}
+
+		if isBundle {
+			candidate, err := candidateFromBundle(payload, imageDigest, wantRepo)
+			if err != nil {
+				layerErrs = append(layerErrs, fmt.Errorf("layer %s: %w", layerDesc.Digest, err))
+				continue
+			}
+			if err := budget.addCandidate(); err != nil {
+				return out, err
+			}
+			out = append(out, candidate)
 			continue
 		}
 
@@ -537,8 +555,8 @@ func readLayerPayload(layer v1.Layer) ([]byte, error) {
 }
 
 func readLayerPayloadWithBudget(layer v1.Layer, budget *candidateBudget) ([]byte, error) {
-	// cosign simple-signing layers are stored uncompressed; Compressed() returns
-	// the raw stored blob (the payload) without attempting gunzip.
+	// Cosign signature layers are stored uncompressed; Compressed() returns the
+	// raw stored blob without attempting gunzip.
 	rc, err := layer.Compressed()
 	if err != nil {
 		return nil, err

@@ -885,7 +885,7 @@ jobs:
           # A signature covers the repository and digest, not the tag, so one
           # per repository covers every tag and keeps the Rekor uploads to one
           # per registry.
-          images=()
+          repositories=()
           seen=" "
           while IFS= read -r tag; do
             [ -n "${tag}" ] || continue
@@ -898,29 +898,32 @@ jobs:
               *" ${repo} "*) ;;
               *)
                 seen="${seen}${repo} "
-                images+=("${repo}@${DIGEST}")
+                repositories+=("${repo}")
                 ;;
             esac
           done <<< "${TAGS}"
-          if [ "${#images[@]}" -eq 0 ]; then
+          if [ "${#repositories[@]}" -eq 0 ]; then
             echo "::error::No images found to sign"
             exit 1
           fi
 
-          # Rekor can store an upload and still time out. cosign then resends
-          # it and gets a 409. A new cosign run signs with a fresh key and
-          # certificate, so a retry can't hit the same entry.
-          for attempt in 1 2 3; do
-            if cosign sign --yes "${images[@]}"; then
-              break
-            fi
-            if [ "${attempt}" -eq 3 ]; then
-              echo "::error::cosign sign failed after 3 attempts"
-              exit 1
-            fi
-            delay=$((attempt * 30))
-            echo "::warning::cosign sign attempt ${attempt} failed, retrying in ${delay}s"
-            sleep "${delay}"
+          for repo in "${repositories[@]}"; do
+            # The signed Cosign 3 statement needs a repository claim.
+            # Rekor can store an upload and time out. A new cosign run
+            # signs with a fresh key and certificate, so the retry avoids
+            # the same entry.
+            for attempt in 1 2 3; do
+              if cosign sign --yes -a "docker-reference=${repo}" "${repo}@${DIGEST}"; then
+                break
+              fi
+              if [ "${attempt}" -eq 3 ]; then
+                echo "::error::cosign sign failed after 3 attempts for ${repo}@${DIGEST}"
+                exit 1
+              fi
+              delay=$((attempt * 30))
+              echo "::warning::cosign sign attempt ${attempt} failed for ${repo}@${DIGEST}, retrying in ${delay}s"
+              sleep "${delay}"
+            done
           done
 
       - name: Verify container image signatures
