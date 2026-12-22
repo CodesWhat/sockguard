@@ -21,5 +21,13 @@ test("docs search index covers pages and headings", () => {
         heading === "Docker Compose (recommended)" && anchor === "docker-compose-recommended",
     ),
   );
+  assert.ok(
+    items.some(
+      ([page, heading, anchor]) =>
+        pages[page]?.[1] === "/docs/configuration" &&
+        heading === "Resource ceilings" &&
+        anchor === "resource-ceilings",
+    ),
+  );
   assert.ok(items.every(([page]) => page >= 0 && page < pages.length));
 });

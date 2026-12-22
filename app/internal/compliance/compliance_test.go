@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -408,6 +409,55 @@ func TestCPUEvidenceStatesTheAlternative(t *testing.T) {
 	}
 	if c.Evidence[0].Observed != "true" || c.Evidence[1].Observed != "false" {
 		t.Errorf("observed = %q, %q", c.Evidence[0].Observed, c.Evidence[1].Observed)
+	}
+}
+
+func TestCreateCeilingsSatisfyResourceControls(t *testing.T) {
+	for _, tc := range []struct {
+		id, knob, legacy string
+		configure        func(*config.ContainerCreateRequestBodyConfig, int64)
+	}{
+		{"5.10", "max_memory_bytes", "require_memory_limit", func(c *config.ContainerCreateRequestBodyConfig, v int64) { c.MaxMemoryBytes = v }},
+		{"5.10", "max_memory_swap_bytes", "require_memory_limit", func(c *config.ContainerCreateRequestBodyConfig, v int64) { c.MaxMemorySwapBytes = v }},
+		{"5.11", "max_nano_cpus", "require_cpu_limit", func(c *config.ContainerCreateRequestBodyConfig, v int64) { c.MaxNanoCPUs = v }},
+		{"5.28", "max_pids", "require_pids_limit", func(c *config.ContainerCreateRequestBodyConfig, v int64) { c.MaxPids = v }},
+	} {
+		t.Run(tc.knob, func(t *testing.T) {
+			const value int64 = 123
+			cfg := config.Defaults()
+			cfg.Clients.Profiles = []config.ClientProfileConfig{{Name: "p"}}
+			tc.configure(&cfg.RequestBody.ContainerCreate, value)
+
+			if got := control(t, Generate(&cfg, nil), tc.id).Status; got != StatusPartial {
+				t.Fatalf("global ceiling without a profile ceiling = %s, want partial", got)
+			}
+
+			tc.configure(&cfg.Clients.Profiles[0].RequestBody.ContainerCreate, value)
+			c := control(t, Generate(&cfg, nil), tc.id)
+			if c.Status != StatusConfigured {
+				t.Fatalf("ceilings in both scopes = %s, want configured", c.Status)
+			}
+
+			byPath := make(map[string]Evidence)
+			for _, row := range c.Evidence {
+				byPath[row.Path] = row
+			}
+			for _, prefix := range []string{"request_body.container_create.", "clients.profiles[0].request_body.container_create."} {
+				ceiling := byPath[prefix+tc.knob]
+				if ceiling.Observed != strconv.FormatInt(value, 10) || ceiling.Met == nil || !*ceiling.Met || ceiling.Informational {
+					t.Errorf("ceiling evidence for %s = %+v", prefix, ceiling)
+				}
+				legacy := byPath[prefix+tc.legacy]
+				if legacy.Observed != "false" || legacy.Met == nil || *legacy.Met {
+					t.Errorf("legacy evidence for %s = %+v, want observed false and not met", prefix, legacy)
+				}
+			}
+
+			cfg.Clients.Profiles[0].Mode = "audit"
+			if got := control(t, Generate(&cfg, nil), tc.id).Status; got != StatusPartial {
+				t.Errorf("audit profile with a ceiling = %s, want partial", got)
+			}
+		})
 	}
 }
 

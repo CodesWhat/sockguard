@@ -98,6 +98,11 @@ A few controls have their own rules:
 - **5.1 and 5.2** report whether the Docker create policy denies explicit
   AppArmor and SELinux opt-outs. Record host support and the effective profile
   or labels of running containers as separate evidence.
+- **5.10, 5.11 and 5.28** accept positive `container_create` ceilings as
+  alternatives to the matching `require_*` flags. For memory, either
+  `max_memory_bytes` or `max_memory_swap_bytes` qualifies. The combined ceiling
+  also requires a positive memory limit. `max_nano_cpus` qualifies for CPU and
+  `max_pids` qualifies for PIDs.
 - **7.x** runs GET and POST probes against each of `/swarm/**`, `/services/**`,
   `/nodes/**`, `/configs/**` and `/secrets/**` through the same rule matcher
   `sockguard match` uses. It is `configured` when every probe is denied, in the
@@ -124,8 +129,11 @@ control's status. A control can be `configured` while an informational line
 reads `not met`. Both fields are additive, so a consumer that ignores them
 keeps working, and `informational` is left out when it is false.
 
-Observed values are limited to booleans, enum modes (`enforce`, `warn`, `off`)
-and list lengths such as `0 entries` or `3 entries`. The report never includes
+Observed values are limited to booleans, enum modes (`enforce`, `warn`, `off`),
+list lengths such as `0 entries` or `3 entries`, and positive resource ceilings.
+Each ceiling appears on its own evidence line with the configured number and
+config path. It can satisfy a control while the matching `require_*` flag is
+false. The report never includes
 list contents, file paths, keys, certificate names, profile names, label values
 or map keys, so it is safe to attach to a ticket without scrubbing.
 

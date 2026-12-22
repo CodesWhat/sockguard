@@ -131,9 +131,14 @@ func evalAnnotations(it *createIntent, p *createPolicy) string {
 	return runtimeAnnotationsDenyReason(it.Scalars.Annotations, p.allowRuntimeAnnotations, p.dockerUpstream, createTemplates(p).prefix)
 }
 
-// evalLogDriver holds the log driver and its options to allowed_log_drivers.
+// evalLogDriver checks the driver, its endpoints and the log buffer size.
 func evalLogDriver(it *createIntent, p *createPolicy) string {
-	return p.logDrivers.denyMapReason(createTemplates(p).prefix, it.Scalars.LogDriver, it.Scalars.LogOpts)
+	subject := createTemplates(p).prefix
+	if reason := p.logDrivers.denyMapReason(subject, it.Scalars.LogDriver, it.Scalars.LogOpts); reason != "" {
+		return reason
+	}
+	reason, _ := p.ceilings.denyLogBuffer(it.Scalars.LogOpts, subject)
+	return reason
 }
 
 // evalEndpointConfig applies the endpoint-config policy network connect
@@ -254,7 +259,39 @@ func evalResources(it *createIntent, p *createPolicy) string {
 	if p.requirePids && (r.Pids == nil || *r.Pids <= 0) {
 		return t.prefix + " denied: " + t.pids
 	}
+	return evalResourceCeilings(it, p)
+}
+
+func evalResourceCeilings(it *createIntent, p *createPolicy) string {
+	c := p.ceilings
+	if !hasCreateResourceCeilings(c) {
+		return ""
+	}
+	subject := createTemplates(p).prefix
+	if !cgroupsModeEnforcesLimits(it.Res.CgroupsMode) {
+		return subject + " denied: cgroups_mode does not enforce configured resource ceilings"
+	}
+	if len(it.ceilingResources) == 0 {
+		return denyCreateResources(c, &it.Res, subject)
+	}
+	for i := range it.ceilingResources {
+		if reason := denyCreateResources(c, &it.ceilingResources[i], subject); reason != "" {
+			return reason
+		}
+	}
 	return ""
+}
+
+func hasCreateResourceCeilings(c resourceCeilings) bool {
+	return c.memoryBytes > 0 || c.memorySwapBytes > 0 || c.nanoCPUs > 0 || c.pids > 0
+}
+
+func denyCreateResources(c resourceCeilings, r *resIntent, subject string) string {
+	reason, _ := c.denyResources(containerCreateHostConfig{
+		Memory: r.Mem, MemorySwap: r.Swap, NanoCpus: r.NanoCPUs,
+		CpuQuota: r.CPUQuota, CpuPeriod: r.CPUPeriod, PidsLimit: r.Pids,
+	}, subject)
+	return reason
 }
 
 // evalRequiredLabels holds the create to required_labels: each key must be

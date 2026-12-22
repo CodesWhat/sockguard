@@ -2352,7 +2352,7 @@ func warnResourceLimitRequireOnce(cfg *config.Config, logger *slog.Logger, once 
 		return
 	}
 	once.Do(func() {
-		logger.Warn("request_body.container_update (default policy and/or one or more client profiles) has a require_* resource-limit flag enabled while allow_resource_updates is false: the flag is currently a no-op there — the existing blanket deny of resource-control fields already blocks every resource update, so set allow_resource_updates: true to activate the require_* check, or drop the require_* flag to avoid confusion")
+		logger.Warn("request_body.container_update has resource requirements or ceilings while allow_resource_updates is false in the default policy or a client profile. Resource updates are already denied there.")
 	})
 }
 
@@ -2360,7 +2360,8 @@ func resourceLimitRequireWithoutGate(cu config.ContainerUpdateRequestBodyConfig)
 	if cu.AllowResourceUpdates {
 		return false
 	}
-	return cu.RequireMemoryLimit || cu.RequireMemorySwapLimit || cu.RequireCPULimit || cu.RequireCPULimitHard || cu.RequirePidsLimit
+	return cu.RequireMemoryLimit || cu.RequireMemorySwapLimit || cu.RequireCPULimit || cu.RequireCPULimitHard || cu.RequirePidsLimit ||
+		cu.MaxMemoryBytes > 0 || cu.MaxMemorySwapBytes > 0 || cu.MaxNanoCPUs > 0 || cu.MaxPids > 0
 }
 
 func serveClientACLOptions(cfg *config.Config) clientacl.Options {

@@ -3,6 +3,7 @@ package filter
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -503,10 +504,11 @@ type createIntent struct {
 	CapDrop []string
 	Sec     secIntent
 
-	User           string
-	ReadonlyRootfs bool
-	Res            resIntent
-	Scalars        scalarsIntent
+	User             string
+	ReadonlyRootfs   bool
+	Res              resIntent
+	ceilingResources []resIntent
+	Scalars          scalarsIntent
 
 	Endpoints []endpointIntent
 	Ports     []portIntent
@@ -1169,16 +1171,49 @@ func lowerLibpodNames(req *libpodContainerCreateRequest, it *createIntent) {
 func lowerLibpodResources(req *libpodContainerCreateRequest, it *createIntent) {
 	limits := overlayLibpodCreateUnified(req.ResourceLimits, req.Unified)
 	it.pidsBuf = limits.Pids.Limit
-	it.Res = resIntent{
+	it.Res = libpodResourceIntent(limits, req.CgroupsMode, &it.pidsBuf)
+}
+
+func libpodResourceIntent(limits libpodResourceLimits, cgroupsMode string, pids *int64) resIntent {
+	return resIntent{
 		Mem:       limits.Memory.Limit,
 		Swap:      limits.Memory.Swap,
 		CPUQuota:  limits.CPU.Quota,
 		CPUPeriod: clampUint64(limits.CPU.Period),
 		CPUShares: clampUint64(limits.CPU.Shares),
-		Pids:      &it.pidsBuf,
+		Pids:      pids,
 
-		CgroupsMode: req.CgroupsMode,
+		CgroupsMode: cgroupsMode,
 	}
+}
+
+func lowerLibpodCeilingResources(req *libpodContainerCreateRequest, it *createIntent) {
+	base := req.ResourceLimits
+	native := normalizeLibpodCeilingResources(base, base.Unified)
+	it.ceilingResources = append(it.ceilingResources, libpodResourceIntent(native, req.CgroupsMode, &native.Pids.Limit))
+	if len(req.Unified) == 0 {
+		return
+	}
+
+	// The native API forwards resource_limits.unified to the runtime. Bound
+	// the historical top-level form as well, without relying on it for a limit
+	// that is absent from the runtime's resource payload.
+	unified := make(map[string]string, len(base.Unified)+len(req.Unified))
+	maps.Copy(unified, base.Unified)
+	maps.Copy(unified, req.Unified)
+	withTopLevel := normalizeLibpodCeilingResources(base, unified)
+	it.ceilingResources = append(it.ceilingResources, libpodResourceIntent(withTopLevel, req.CgroupsMode, &withTopLevel.Pids.Limit))
+}
+
+func normalizeLibpodCeilingResources(base libpodResourceLimits, unified map[string]string) libpodResourceLimits {
+	limits := overlayLibpodCreateUnified(base, unified)
+	limits.Memory.Swap = nativeCombinedLimit(base.Memory, limits.Memory.Limit, unified)
+	if value, ok := unified["cpu.max"]; ok {
+		quota, period := nativeCPUCeiling(value, clampUint64(base.CPU.Period))
+		limits.CPU.Quota = quota
+		limits.CPU.Period = uint64(max(period, 0)) // #nosec G115 -- period is nonnegative.
+	}
+	return limits
 }
 
 // lenientString decodes a JSON string and leaves anything else empty, so a

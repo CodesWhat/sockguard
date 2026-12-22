@@ -315,6 +315,12 @@ its path and ancestors under operator control on each eligible host. See the
 
 Rules can cover method/path filters, body-aware write inspection, declarative admission mutation (fail-closed label injection and image remapping), read-side redaction and visibility, per-client profile selection, rate limits, concurrency caps, owner-label isolation, rollout modes, hot reload, signed policy bundles, and admin validation.
 
+Use [resource ceilings](https://getsockguard.com/docs/configuration#resource-ceilings)
+to require bounded memory, CPU and PID limits on container creates, permitted
+updates and Swarm service writes. Configure create and update separately.
+The same policy can cap container memory plus swap and client-supplied log
+buffer sizes where the API supports them.
+
 <hr>
 
 <a id="comparison"></a>

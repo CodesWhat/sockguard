@@ -383,9 +383,10 @@ type libpodDevice struct {
 // package (e.g. containerCreateHostConfig.PidsLimit) carries no policy
 // meaning here.
 type libpodResourceLimits struct {
-	CPU    libpodCPUResourceLimit    `json:"cpu"`
-	Memory libpodMemoryResourceLimit `json:"memory"`
-	Pids   libpodPidsResourceLimit   `json:"pids"`
+	CPU     libpodCPUResourceLimit    `json:"cpu"`
+	Memory  libpodMemoryResourceLimit `json:"memory"`
+	Pids    libpodPidsResourceLimit   `json:"pids"`
+	Unified map[string]string         `json:"unified"`
 
 	// Devices is the OCI LinuxDeviceCgroup list. Podman copies it over
 	// Linux.Resources.Devices, so an allow entry grants the same access as

@@ -281,6 +281,11 @@ log-driver allowlists and CPU limit requirements. The full list is in
 [Configuration](/configuration#request-body-policy-reference). Image trust
 (`image_trust`) verifies the service's `ContainerSpec` image too.
 
+[Resource ceilings](/configuration#resource-ceilings) can require finite memory,
+CPU and PID limits on each task, including tasks restored on rollback. A log
+buffer ceiling caps client options. Keep bounded logging defaults on every
+eligible worker.
+
 Two practical points for CLI users:
 
 - **`require_no_new_privileges` rejects every service the Docker CLI creates.**

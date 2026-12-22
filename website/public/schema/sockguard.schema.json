@@ -1090,6 +1090,31 @@
         "image_trust": {
           "$ref": "#/$defs/ImageTrustConfig"
         },
+        "max_log_buffer_bytes": {
+          "description": "MaxLogBufferBytes caps the non-blocking log buffer in bytes. Zero disables this ceiling.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_memory_bytes": {
+          "description": "MaxMemoryBytes caps memory in bytes. Zero disables this ceiling.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_memory_swap_bytes": {
+          "description": "MaxMemorySwapBytes caps combined memory and swap in bytes. Zero disables this ceiling.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_nano_cpus": {
+          "description": "MaxNanoCPUs caps CPU time in billionths of a CPU. Zero disables this ceiling.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_pids": {
+          "description": "MaxPids caps the process count. Zero disables this ceiling.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
         "require_cpu_limit": {
           "type": ["boolean", "null"]
         },
@@ -1183,6 +1208,26 @@
         },
         "allow_restart_policy": {
           "type": ["boolean", "null"]
+        },
+        "max_memory_bytes": {
+          "description": "MaxMemoryBytes caps memory in bytes. Zero disables this ceiling. Applies to the effective state when allow_resource_updates is true.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_memory_swap_bytes": {
+          "description": "MaxMemorySwapBytes caps combined memory and swap in bytes. Zero disables this ceiling. Applies to the effective state when allow_resource_updates is true.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_nano_cpus": {
+          "description": "MaxNanoCPUs caps CPU time in billionths of a CPU. Zero disables this ceiling. Applies to the effective state when allow_resource_updates is true.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_pids": {
+          "description": "MaxPids caps the process count. Zero disables this ceiling. Applies to the effective state when allow_resource_updates is true.",
+          "minimum": 0,
+          "type": ["integer", "null"]
         },
         "require_cpu_limit": {
           "type": ["boolean", "null"]
@@ -1860,6 +1905,31 @@
         },
         "image_trust": {
           "$ref": "#/$defs/ImageTrustConfig"
+        },
+        "max_log_buffer_bytes": {
+          "description": "MaxLogBufferBytes caps the non-blocking log buffer in bytes. Zero disables this ceiling.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_memory_bytes": {
+          "description": "MaxMemoryBytes caps memory in bytes. Zero disables this ceiling.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_memory_swap_bytes": {
+          "description": "MaxMemorySwapBytes caps combined memory and swap in bytes. Zero disables this ceiling.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_nano_cpus": {
+          "description": "MaxNanoCPUs caps CPU time in billionths of a CPU. Zero disables this ceiling.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_pids": {
+          "description": "MaxPids caps the process count. Zero disables this ceiling.",
+          "minimum": 0,
+          "type": ["integer", "null"]
         },
         "require_cpu_limit": {
           "type": ["boolean", "null"]
@@ -2915,6 +2985,26 @@
         },
         "image_trust": {
           "$ref": "#/$defs/ImageTrustConfig"
+        },
+        "max_log_buffer_bytes": {
+          "description": "MaxLogBufferBytes caps the non-blocking log buffer in bytes. Zero disables this ceiling.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_memory_bytes": {
+          "description": "MaxMemoryBytes caps memory in bytes. Zero disables this ceiling.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_nano_cpus": {
+          "description": "MaxNanoCPUs caps CPU time in billionths of a CPU. Zero disables this ceiling.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_pids": {
+          "description": "MaxPids caps the process count. Zero disables this ceiling.",
+          "minimum": 0,
+          "type": ["integer", "null"]
         },
         "require_cpu_limit": {
           "description": "RequireCPULimit / RequireCPULimitHard require TaskTemplate.Resources.Limits.NanoCPUs to be positive on service create, ordinary update, and any spec that could become active via rollback (manual ?rollback=previous or an automatic UpdateConfig.FailureAction: rollback). Scope is deliberately CPU-only, matching the container-create CPU-limit parity this closes; service memory/PIDs parity is deferred. Swarm's TaskTemplate.Resources.Limits has no CpuShares/CpuQuota-style soft/hard split the way containers do, so both flags collapse to the same NanoCPUs>0 predicate — kept as two knobs for schema parity with container_create/container_update so a policy can be mirrored field-name for field-name. RequireCPULimitHard alone is sufficient; it does not require RequireCPULimit. Both default false (opt-in).",

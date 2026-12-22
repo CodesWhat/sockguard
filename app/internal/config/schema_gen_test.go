@@ -173,6 +173,9 @@ func (b *schemaBuilder) collectFields(t reflect.Type, props map[string]any) {
 		key := t.Name() + "." + f.Name
 		b.seen[key] = true
 		prop := b.typeSchema(f.Type)
+		if slices.Contains(resourceCeilingKeys(t), name) {
+			prop["minimum"] = 0
+		}
 		if durationFields[key] {
 			prop = map[string]any{"type": []string{"string", "integer", "null"}, "pattern": goDurationRegexp}
 		}

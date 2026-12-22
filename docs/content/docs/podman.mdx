@@ -68,6 +68,12 @@ on.
 | `POST /libpod/images/import` | `request_body.image_pull.allow_imports` — **shared with Docker-compat** | The libpod counterpart of the import that rides on Docker's `POST /images/create?fromSrc=`, gated by the same `allow_imports` flag, which is `false` by default. Every request to the path is an import: with an effective `URL` query parameter the daemon fetches the tarball from an address the caller chose, and without one it reads the tarball from the request body. Body-form imports are spooled through a 512 MiB cap and, under `enforce`, return `413 Payload Too Large` before Podman sees an oversized stream. Under `warn` or `audit` the oversized stream is logged and forwarded whole, so Podman sees it. URL imports retain the coarse flag and do not read or spool a request body. |
 | `POST /libpod/secrets/create` | `request_body.libpod_secret` | Reuses the `secret` config shape. libpod reads `driver` and `driveropts` from the query string, not a JSON body, so this inspector never uses `r.Body` — only the query-param path is exercised. `driver=file`, which podman-remote sends on every create because it's the containers.conf default, passes like an empty `driver`. Any `driveropts` needs `allow_custom_drivers`, because Podman hands them to the default driver too, and the file driver's `path` option is the directory on the daemon host the secret data is written to. |
 
+Set [resource ceilings](/configuration#resource-ceilings) separately for native
+container creates (`libpod_container_create`) and allowed container resource
+updates (`container_update`). The create ceilings apply to each member
+container when it is created. Pod creation keeps its separate
+`libpod_pod_create` policy.
+
 See the [Configuration Reference](/configuration#request-body-policy-reference)
 for the complete field-by-field mapping and environment-variable names for
 every key above.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
@@ -75,6 +76,7 @@ type check struct {
 	expected      string
 	informational bool
 	eval          func(rb *config.RequestBodyConfig) (ok bool, observed string)
+	alternatives  []check
 }
 
 func boolCheck(path string, want bool, get func(*config.RequestBodyConfig) bool) check {
@@ -93,6 +95,22 @@ func infoBoolCheck(path string, want bool, get func(*config.RequestBodyConfig) b
 	c := boolCheck(path, want, get)
 	c.informational = true
 	return c
+}
+
+func withAlternatives(primary check, alternatives ...check) check {
+	primary.alternatives = alternatives
+	return primary
+}
+
+func positiveCeilingCheck(path string, get func(*config.RequestBodyConfig) int64) check {
+	return check{
+		path:     path,
+		expected: "positive ceiling",
+		eval: func(rb *config.RequestBodyConfig) (bool, string) {
+			v := get(rb)
+			return v > 0, strconv.FormatInt(v, 10)
+		},
+	}
 }
 
 func emptyCheck(path string, get func(*config.RequestBodyConfig) int) check {
@@ -149,6 +167,15 @@ func bodyControl(extraNotes []string, checks ...check) func(*config.Config) Cont
 			for _, c := range checks {
 				pass, observed := c.eval(&body)
 				res.Evidence = append(res.Evidence, Evidence{Path: s.bodyPath + "." + c.path, Expected: c.expected, Observed: observed, Met: verdict(pass), Informational: c.informational})
+				// Keep the primary evidence tied to its own value. Report an
+				// alternative separately only when it satisfies the check.
+				for _, alternative := range c.alternatives {
+					accepted, observed := alternative.eval(&body)
+					if accepted {
+						pass = true
+						res.Evidence = append(res.Evidence, Evidence{Path: s.bodyPath + "." + alternative.path, Expected: alternative.expected, Observed: observed, Met: verdict(true)})
+					}
+				}
 				if !c.informational && !pass {
 					ok = false
 				}

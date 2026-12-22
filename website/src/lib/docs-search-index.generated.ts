@@ -44,6 +44,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [2,"Rolling out unknown_fields","rolling-out-unknown_fields"],
   [2,"Multiple Listeners","multiple-listeners"],
   [2,"Request Body Policy Reference","request-body-policy-reference"],
+  [2,"Resource ceilings","resource-ceilings"],
   [2,"Image admission allowlists","image-admission-allowlists"],
   [2,"Image signatures","image-signatures"],
   [2,"mTLS Client Selectors","mtls-client-selectors"],

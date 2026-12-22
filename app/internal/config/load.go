@@ -94,7 +94,7 @@ func loadWithData(configPath string, required bool) (*Config, []byte, error) {
 
 	var cfg Config
 	var expiry headerCredentialExpiryTracker
-	if err := v.Unmarshal(&cfg, expiry.decoderOption()); err != nil {
+	if err := v.Unmarshal(&cfg, expiry.decoderOption(), strictResourceCeilingsDecoder); err != nil {
 		return nil, nil, err
 	}
 	expiry.apply(&cfg)
@@ -544,7 +544,7 @@ func LoadBytes(data []byte) (*Config, error) {
 
 	var cfg Config
 	var expiry headerCredentialExpiryTracker
-	if err := v.Unmarshal(&cfg, expiry.decoderOption()); err != nil {
+	if err := v.Unmarshal(&cfg, expiry.decoderOption(), strictResourceCeilingsDecoder); err != nil {
 		return nil, err
 	}
 	expiry.apply(&cfg)

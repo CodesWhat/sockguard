@@ -743,6 +743,17 @@ type ContainerCreateRequestBodyConfig struct {
 	// line and no deny. Matching ignores letter case. Default empty.
 	AllowedUnknownFields []string `mapstructure:"allowed_unknown_fields"`
 
+	// MaxMemoryBytes caps memory in bytes. Zero disables this ceiling.
+	MaxMemoryBytes int64 `mapstructure:"max_memory_bytes"`
+	// MaxMemorySwapBytes caps combined memory and swap in bytes. Zero disables this ceiling.
+	MaxMemorySwapBytes int64 `mapstructure:"max_memory_swap_bytes"`
+	// MaxPids caps the process count. Zero disables this ceiling.
+	MaxPids int64 `mapstructure:"max_pids"`
+	// MaxNanoCPUs caps CPU time in billionths of a CPU. Zero disables this ceiling.
+	MaxNanoCPUs int64 `mapstructure:"max_nano_cpus"`
+	// MaxLogBufferBytes caps the non-blocking log buffer in bytes. Zero disables this ceiling.
+	MaxLogBufferBytes int64 `mapstructure:"max_log_buffer_bytes"`
+
 	RequireNoNewPrivileges     bool     `mapstructure:"require_no_new_privileges"`
 	RequireNonRootUser         bool     `mapstructure:"require_non_root_user"`
 	RequireNumericUser         bool     `mapstructure:"require_numeric_user"`
@@ -967,6 +978,17 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	RequireCPULimit        bool `mapstructure:"require_cpu_limit"`
 	RequireCPULimitHard    bool `mapstructure:"require_cpu_limit_hard"`
 	RequirePidsLimit       bool `mapstructure:"require_pids_limit"`
+
+	// MaxMemoryBytes caps memory in bytes. Zero disables this ceiling.
+	MaxMemoryBytes int64 `mapstructure:"max_memory_bytes"`
+	// MaxMemorySwapBytes caps combined memory and swap in bytes. Zero disables this ceiling.
+	MaxMemorySwapBytes int64 `mapstructure:"max_memory_swap_bytes"`
+	// MaxPids caps the process count. Zero disables this ceiling.
+	MaxPids int64 `mapstructure:"max_pids"`
+	// MaxNanoCPUs caps CPU time in billionths of a CPU. Zero disables this ceiling.
+	MaxNanoCPUs int64 `mapstructure:"max_nano_cpus"`
+	// MaxLogBufferBytes caps the non-blocking log buffer in bytes. Zero disables this ceiling.
+	MaxLogBufferBytes int64 `mapstructure:"max_log_buffer_bytes"`
 
 	AllowSysctls bool `mapstructure:"allow_sysctls"`
 
@@ -1247,6 +1269,19 @@ type ContainerUpdateRequestBodyConfig struct {
 	RequireCPULimit        bool `mapstructure:"require_cpu_limit"`
 	RequireCPULimitHard    bool `mapstructure:"require_cpu_limit_hard"`
 	RequirePidsLimit       bool `mapstructure:"require_pids_limit"`
+
+	// MaxMemoryBytes caps memory in bytes. Zero disables this ceiling.
+	// Applies to the effective state when allow_resource_updates is true.
+	MaxMemoryBytes int64 `mapstructure:"max_memory_bytes"`
+	// MaxMemorySwapBytes caps combined memory and swap in bytes. Zero disables this ceiling.
+	// Applies to the effective state when allow_resource_updates is true.
+	MaxMemorySwapBytes int64 `mapstructure:"max_memory_swap_bytes"`
+	// MaxPids caps the process count. Zero disables this ceiling.
+	// Applies to the effective state when allow_resource_updates is true.
+	MaxPids int64 `mapstructure:"max_pids"`
+	// MaxNanoCPUs caps CPU time in billionths of a CPU. Zero disables this ceiling.
+	// Applies to the effective state when allow_resource_updates is true.
+	MaxNanoCPUs int64 `mapstructure:"max_nano_cpus"`
 }
 
 // ContainerArchiveRequestBodyConfig configures inspection for
@@ -1456,6 +1491,15 @@ type ServiceRequestBodyConfig struct {
 	// require RequireCPULimit. Both default false (opt-in).
 	RequireCPULimit     bool `mapstructure:"require_cpu_limit"`
 	RequireCPULimitHard bool `mapstructure:"require_cpu_limit_hard"`
+
+	// MaxMemoryBytes caps memory in bytes. Zero disables this ceiling.
+	MaxMemoryBytes int64 `mapstructure:"max_memory_bytes"`
+	// MaxPids caps the process count. Zero disables this ceiling.
+	MaxPids int64 `mapstructure:"max_pids"`
+	// MaxNanoCPUs caps CPU time in billionths of a CPU. Zero disables this ceiling.
+	MaxNanoCPUs int64 `mapstructure:"max_nano_cpus"`
+	// MaxLogBufferBytes caps the non-blocking log buffer in bytes. Zero disables this ceiling.
+	MaxLogBufferBytes int64 `mapstructure:"max_log_buffer_bytes"`
 
 	// AllowedLogDrivers is an opt-in allowlist for TaskTemplate.LogDriver. Empty, the default,
 	// enforces nothing. An empty driver selects the daemon default and is always
