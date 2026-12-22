@@ -933,16 +933,46 @@ jobs:
           identity_regex="^https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release-from-tag.yml@refs/tags/.+$"
           issuer="https://token.actions.githubusercontent.com"
 
-          retry_network() {
-            local attempt
-            for attempt in 1 2 3 4 5; do
-              if "$@"; then
+          verify_image() {
+            local image="$1"
+            local attempt=0 lag_attempt=0 delay err remaining status started
+            local lag_backoff=(5 15 30 60 90 90 90 90 90 40)
+            started="$(date +%s)"
+
+            while :; do
+              attempt=$((attempt + 1))
+              status=0
+              err="$(cosign verify \
+                --certificate-identity-regexp "${identity_regex}" \
+                --certificate-oidc-issuer "${issuer}" \
+                "${image}" 2>&1 >/dev/null)" || status=$?
+              if [ -n "${err}" ]; then
+                printf '%s\n' "${err}" >&2
+              fi
+              if [ "${status}" -eq 0 ]; then
                 return 0
               fi
-              if [ "${attempt}" -eq 5 ]; then
-                return 1
+
+              # Docker Hub can take several minutes to expose a pushed signature.
+              # Other failures keep the existing short retry budget.
+              if [[ "${image}" == docker.io/* ]] && grep -qiF 'no signatures found' <<< "${err}"; then
+                remaining=$((600 - ($(date +%s) - started)))
+                if [ "${lag_attempt}" -ge "${#lag_backoff[@]}" ] || [ "${remaining}" -le 0 ]; then
+                  return 1
+                fi
+                delay="${lag_backoff[lag_attempt]}"
+                lag_attempt=$((lag_attempt + 1))
+                if [ "${delay}" -gt "${remaining}" ]; then
+                  delay="${remaining}"
+                fi
+                echo "::warning::Cosign signature not visible for ${image}; retrying in ${delay}s"
+              else
+                if [ "${attempt}" -ge 5 ]; then
+                  return 1
+                fi
+                delay=5
               fi
-              sleep 5
+              sleep "${delay}" || return 1
             done
           }
 
@@ -974,10 +1004,7 @@ jobs:
 
           for image in "${images[@]}"; do
             echo "Verifying cosign signature for ${image}"
-            if ! retry_network cosign verify \
-              --certificate-identity-regexp "${identity_regex}" \
-              --certificate-oidc-issuer "${issuer}" \
-              "${image}" >/dev/null; then
+            if ! verify_image "${image}"; then
               echo "::error::Cosign verification failed for ${image}"
               exit 1
             fi

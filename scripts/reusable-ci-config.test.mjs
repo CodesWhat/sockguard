@@ -1091,6 +1091,110 @@ test("release publisher signs and verifies each image repository once", () => {
   }
 });
 
+test("release publisher bounds Docker Hub signature visibility retries", () => {
+  const raw = fs.readFileSync(
+    path.join(ROOT, ".github", "workflows", "release-from-tag.yml"),
+    "utf8",
+  );
+  const digest = `sha256:${"a".repeat(64)}`;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "release-signature-lag-"));
+  try {
+    const bin = path.join(tmp, "bin");
+    const script = path.join(tmp, "verify.sh");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(script, stepRunScript(raw, "Verify container image signatures"));
+    for (const [name, lines] of [
+      [
+        "cosign",
+        [
+          'printf \'%s\\n\' "$*" >> "$FAKE_CALLS"',
+          'elapsed=$(cat "$FAKE_CLOCK")',
+          "if (( elapsed >= AVAILABLE_AT )); then exit 0; fi",
+          'printf \'%s\\n\' "$((elapsed + VERIFY_DURATION))" > "$FAKE_CLOCK"',
+          "printf '%s\\n' \"$VERIFY_ERROR\" >&2",
+          "exit 1",
+        ],
+      ],
+      [
+        "sleep",
+        [
+          'printf \'%s\\n\' "$1" >> "$FAKE_SLEEPS"',
+          'elapsed=$(cat "$FAKE_CLOCK")',
+          'printf \'%s\\n\' "$((elapsed + $1))" > "$FAKE_CLOCK"',
+        ],
+      ],
+      ["date", ['cat "$FAKE_CLOCK"']],
+    ]) {
+      fs.writeFileSync(path.join(bin, name), `#!/usr/bin/env bash\n${lines.join("\n")}\n`, {
+        mode: 0o755,
+      });
+    }
+
+    const callsPath = path.join(tmp, "calls.txt");
+    const sleepsPath = path.join(tmp, "sleeps.txt");
+    const clockPath = path.join(tmp, "clock.txt");
+    const missing = "Error: no signatures found";
+    const invalid = "Error: certificate identity did not match";
+    for (const [registry, error, availableAt, duration, wantStatus, wantWait] of [
+      ["docker.io", missing, 420, 0, 0, 470],
+      ["docker.io", missing, 999, 0, 1, 600],
+      ["docker.io", missing, 999, 25, 1, 400],
+      ["docker.io", invalid, 999, 0, 1, 20],
+      ["quay.io", missing, 999, 0, 1, 20],
+    ]) {
+      fs.writeFileSync(callsPath, "");
+      fs.writeFileSync(sleepsPath, "");
+      fs.writeFileSync(clockPath, "0\n");
+      const repo = `${registry}/codeswhat/sockguard`;
+      const result = spawnSync("bash", [script], {
+        encoding: "utf8",
+        timeout: 5000,
+        env: {
+          PATH: `${bin}:${process.env.PATH}`,
+          DIGEST: digest,
+          TAGS: `${repo}:3.5.12`,
+          GITHUB_REPOSITORY: "CodesWhat/sockguard",
+          FAKE_CALLS: callsPath,
+          FAKE_SLEEPS: sleepsPath,
+          FAKE_CLOCK: clockPath,
+          AVAILABLE_AT: String(availableAt),
+          VERIFY_ERROR: error,
+          VERIFY_DURATION: String(duration),
+        },
+      });
+      const context = `${registry}, ${error}, available at ${availableAt}s, ${duration}s per check`;
+      assert.equal(result.status, wantStatus, `${context}: ${result.stderr}`);
+      const calls = fs.readFileSync(callsPath, "utf8").trim().split("\n");
+      const sleeps = fs.readFileSync(sleepsPath, "utf8").trim().split("\n").map(Number);
+      assert.equal(
+        sleeps.reduce((sum, delay) => sum + delay, 0),
+        wantWait,
+        context,
+      );
+      assert.equal(calls.length, sleeps.length + 1, context);
+      const args = [
+        "verify",
+        "--certificate-identity-regexp",
+        "^https://github.com/CodesWhat/sockguard/.github/workflows/release-from-tag.yml@refs/tags/.+$",
+        "--certificate-oidc-issuer",
+        "https://token.actions.githubusercontent.com",
+        `${repo}@${digest}`,
+      ].join(" ");
+      assert.ok(
+        calls.every((call) => call === args),
+        context,
+      );
+      if (wantStatus !== 0)
+        assert.ok(
+          result.stdout.includes(`Cosign verification failed for ${repo}@${digest}`),
+          context,
+        );
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("release publisher retries Set up QEMU like Set up Docker Buildx", () => {
   const raw = fs.readFileSync(
     path.join(ROOT, ".github", "workflows", "release-from-tag.yml"),
