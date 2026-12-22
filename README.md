@@ -270,7 +270,7 @@ Most existing socket proxies stop at method/path or regex filtering. Tecnativa g
 | **Safe Inspect Strategy** | Visibility checks share a short-lived cache, while ownership checks always inspect current Docker state. [Docs](https://getsockguard.com/docs/security) |
 | **Request Inspection** | Checks the bodies and queries of create, exec, build, pull, swarm and plugin writes before the daemon sees them. [Docs](https://getsockguard.com/docs/security) |
 | **Protected exec targets** | In enforce mode, containers labeled `com.sockguard.exec=deny` refuse exec create and start. [Docs](https://getsockguard.com/docs/security) |
-| **Image Trust** | Opt-in keyed or keyless cosign checks on container and Swarm-service images. It can require a valid signature before deployment. [Docs](https://getsockguard.com/docs/security) |
+| **Image Trust** | Require a keyed or keyless signature on container and Swarm service images. Sockguard accepts classic cosign signatures and Cosign 3 bundles that sign the repository and digest. [Signing example](https://getsockguard.com/docs/configuration#image-signatures) |
 | **Owner Label Isolation** | Stamps owner labels on supported creates and, depending on ownership scope and rollout mode, denies access to resources owned by anyone else. [Docs](https://getsockguard.com/docs/security) |
 | **Visibility-Controlled Reads** | Redacts sensitive metadata by default and hides resources from list and inspect per client. [Docs](https://getsockguard.com/docs/security) |
 | **Body-Blind Write Guardrail** | Startup validation, and some request-time checks, refuse routes Sockguard can't inspect until you set `insecure_allow_body_blind_writes`. [Docs](https://getsockguard.com/docs/security) |

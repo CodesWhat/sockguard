@@ -981,7 +981,7 @@ function stepRunScript(yamlText, stepName) {
   return body.join("\n");
 }
 
-test("release publisher signs and verifies each image repository once", () => {
+test("release publisher signs and verifies each image repository once with its own signed claim", () => {
   const raw = fs.readFileSync(
     path.join(ROOT, ".github", "workflows", "release-from-tag.yml"),
     "utf8",
@@ -1013,7 +1013,7 @@ test("release publisher signs and verifies each image repository once", () => {
     const record = path.join(tmp, "calls.txt");
     fs.writeFileSync(
       path.join(bin, "cosign"),
-      `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${record}"\n`,
+      `#!/usr/bin/env bash\n{ printf '%s\\t' "$@"; printf '\\n'; } >> "${record}"\n`,
       { mode: 0o755 },
     );
     fs.writeFileSync(path.join(bin, "sleep"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
@@ -1034,52 +1034,75 @@ test("release publisher signs and verifies each image repository once", () => {
         },
       });
       assert.equal(result.status, 0, `${step}: ${result.stderr}`);
-      const calls = fs.readFileSync(record, "utf8").trim().split("\n");
+      const calls = fs
+        .readFileSync(record, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => line.trimEnd().split("\t"));
       if (mode === "sign") {
-        assert.equal(calls.length, 1, "one cosign sign call");
-        const args = calls[0].split(" ");
-        assert.deepEqual(args.slice(0, 2), ["sign", "--yes"]);
-        assert.deepEqual(args.slice(2), expected);
+        assert.deepEqual(
+          calls,
+          expected.map((ref) => [
+            "sign",
+            "--yes",
+            "-a",
+            `docker-reference=${ref.split("@")[0]}`,
+            ref,
+          ]),
+        );
       } else {
-        const refs = calls.map((c) => c.split(" ").at(-1));
-        assert.deepEqual(refs, expected);
-        assert.ok(calls.every((c) => c.startsWith("verify ")));
+        assert.deepEqual(
+          calls.map((args) => args.at(-1)),
+          expected,
+        );
+        assert.ok(calls.every(([command]) => command === "verify"));
       }
     }
-    // Retry: a fake cosign that fails the first N sign calls.
+    // A transient failure on the second repository must only retry that repository.
     const flaky = path.join(tmp, "flaky-bin");
     fs.mkdirSync(flaky);
-    const counter = path.join(tmp, "count.txt");
-    fs.writeFileSync(path.join(flaky, "sleep"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+    const delays = path.join(tmp, "delays.txt");
+    fs.writeFileSync(
+      path.join(flaky, "sleep"),
+      `#!/usr/bin/env bash\nprintf '%s\\n' "$1" >> "${delays}"\n`,
+      { mode: 0o755 },
+    );
     fs.writeFileSync(
       path.join(flaky, "cosign"),
       [
         "#!/usr/bin/env bash",
-        `echo x >> "${counter}"`,
-        `n=$(wc -l < "${counter}")`,
-        'if [ "$n" -le "$FAKE_COSIGN_FAIL_SIGNS" ]; then exit 1; fi',
+        `printf '%s\\n' "$5" >> "${record}"`,
+        'if [ "$5" = "$FAKE_COSIGN_FAIL_REF" ]; then',
+        `  n=$(grep -cFx -- "$5" "${record}")`,
+        '  if [ "$n" -le "$FAKE_COSIGN_FAIL_SIGNS" ]; then exit 1; fi',
+        "fi",
         "",
       ].join("\n"),
       { mode: 0o755 },
     );
-    for (const [fails, wantStatus, wantCalls] of [
-      [1, 0, 2],
-      [3, 1, 3],
+    const [firstRef, flakyRef, ...remainingRefs] = expected;
+    for (const [fails, wantStatus, wantRefs, wantDelays] of [
+      [1, 0, [firstRef, flakyRef, flakyRef, ...remainingRefs], ["30"]],
+      [3, 1, [firstRef, flakyRef, flakyRef, flakyRef], ["30", "60"]],
     ]) {
-      fs.rmSync(counter, { force: true });
-      const r = spawnSync("bash", [path.join(tmp, "sign.sh")], {
+      fs.rmSync(record, { force: true });
+      fs.rmSync(delays, { force: true });
+      const result = spawnSync("bash", [path.join(tmp, "sign.sh")], {
         encoding: "utf8",
         env: {
           PATH: `${flaky}:${process.env.PATH}`,
           DIGEST: digest,
           TAGS: tags,
+          FAKE_COSIGN_FAIL_REF: flakyRef,
           FAKE_COSIGN_FAIL_SIGNS: String(fails),
         },
       });
-      const calls = fs.readFileSync(counter, "utf8").trim().split("\n").length;
-      assert.equal(r.status === 0 ? 0 : 1, wantStatus, `fail ${fails}: ${r.stderr}`);
-      assert.equal(calls, wantCalls, `fail ${fails}: sign call count`);
-      if (wantStatus !== 0) assert.match(r.stdout, /cosign sign failed after 3 attempts/u);
+      assert.equal(result.status, wantStatus, result.stderr);
+      assert.deepEqual(fs.readFileSync(record, "utf8").trim().split("\n"), wantRefs);
+      assert.deepEqual(fs.readFileSync(delays, "utf8").trim().split("\n"), wantDelays);
+      if (wantStatus !== 0) {
+        assert.ok(result.stdout.includes(`cosign sign failed after 3 attempts for ${flakyRef}`));
+      }
     }
     const empty = spawnSync("bash", [path.join(tmp, "sign.sh")], {
       encoding: "utf8",

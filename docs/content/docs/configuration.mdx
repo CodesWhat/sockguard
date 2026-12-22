@@ -684,6 +684,27 @@ validate existing containers, pod infra images, restore/clone/kube operations,
 or writes that retag or replace image-store content. Keep those routes and
 image-management permissions restricted by their existing policies.
 
+### Image signatures
+
+With `image_trust.mode: enforce`, Sockguard checks the signature against your
+configured public keys or keyless identities and forwards the verified image
+by digest. It accepts classic cosign signatures under the `.sig` tag or as OCI
+referrers, and Cosign 3 Sigstore v0.3 bundles published as OCI referrers.
+
+Cosign 3 signs the digest by default. Sockguard also requires the signed
+statement to name the repository. Set `docker-reference` to the registry and
+repository without a tag or digest. For example, if `DIGEST` contains the full
+`sha256:…` digest of your image, sign it with your key like this.
+
+```sh
+repo=ghcr.io/example/api
+cosign sign --key cosign.key -a "docker-reference=$repo" "$repo@$DIGEST"
+```
+
+For keyless signing, omit `--key cosign.key`. Sign each repository separately
+when you publish the same image to multiple registries. A bundle with only a
+digest or a different signed repository fails verification.
+
 ## mTLS Client Selectors
 
 `listen.tls.client_ca_file` is the issuing trust root. To avoid trusting every leaf that CA can mint, narrow admission with one or more of the selector fields below. Different fields are ANDed; entries inside one field are ORed. An empty selector means "any verified client certificate issued by the configured CA is accepted".
