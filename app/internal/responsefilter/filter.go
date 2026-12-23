@@ -306,7 +306,7 @@ func (f *Filter) modifyContainerInspect(resp *http.Response) error {
 		if err := redactNestedValueIfPresent(payload, "Config", "Secrets", []any{}); err != nil {
 			return rejectResponse(err)
 		}
-		if err := redactOptionMap(payload, "HostConfig", "LogConfig", "Config"); err != nil {
+		if err := redactLogOptionMap(payload, "HostConfig", "LogConfig", "Config"); err != nil {
 			return rejectResponse(err)
 		}
 	}
@@ -671,6 +671,53 @@ func redactOptionMap(payload map[string]any, path ...string) error {
 		return err
 	}
 	for key := range options {
+		options[key] = redactedValue
+	}
+	return nil
+}
+
+// replayableLogOptions names the built-in log driver options (moby v28.5.2,
+// daemon/logger) whose values pass through redact_sensitive_data. Clients
+// recreate containers and services from inspect output, and dockerd refuses to
+// start a logger whose sizes, counts or switches read "<redacted>". None of
+// these carries a credential, an address or a host location. Names match
+// exactly, as dockerd reads them; any other key is redacted.
+var replayableLogOptions = map[string]bool{
+	// Delivery mode and dual-logging cache, accepted with any driver.
+	"mode": true, "max-buffer-size": true,
+	"cache-disabled": true, "cache-max-size": true, "cache-max-file": true, "cache-compress": true,
+	// local and json-file rotation.
+	"max-size": true, "max-file": true, "compress": true,
+	// Log metadata. tag is a template, the rest select label and environment
+	// variable names, not values.
+	"tag": true, "labels": true, "labels-regex": true, "env": true, "env-regex": true,
+	// fluentd delivery tuning.
+	"fluentd-async": true, "fluentd-async-reconnect-interval": true, "fluentd-buffer-limit": true,
+	"fluentd-max-retries": true, "fluentd-request-ack": true, "fluentd-retry-wait": true,
+	"fluentd-sub-second-precision": true, "fluentd-write-timeout": true,
+	// gelf compression and reconnects.
+	"gelf-compression-level": true, "gelf-compression-type": true,
+	"gelf-tcp-max-reconnect": true, "gelf-tcp-reconnect-delay": true,
+	// splunk formatting and switches.
+	"splunk-format": true, "splunk-gzip": true, "splunk-gzip-level": true,
+	"splunk-index-acknowledgment": true, "splunk-insecureskipverify": true, "splunk-verify-connection": true,
+	// syslog formatting and switches.
+	"syslog-facility": true, "syslog-format": true, "syslog-tls-skip-verify": true,
+	// gcplogs switch.
+	"gcp-log-cmd": true,
+}
+
+// redactLogOptionMap masks log driver option values except the string values
+// of replayableLogOptions. A missing or null object is preserved.
+func redactLogOptionMap(payload map[string]any, path ...string) error {
+	options, found, err := nestedMapValue(payload, path...)
+	if err != nil || !found {
+		return err
+	}
+	for key, value := range options {
+		if _, isString := value.(string); isString && replayableLogOptions[key] {
+			continue
+		}
 		options[key] = redactedValue
 	}
 	return nil
@@ -1255,7 +1302,7 @@ func (f *Filter) redactContainerSpec(containerSpec map[string]any) error {
 
 func (f *Filter) redactSwarmTaskSpec(taskSpec map[string]any) error {
 	if f.opts.RedactSensitiveData {
-		if err := redactOptionMap(taskSpec, "LogDriver", "Options"); err != nil {
+		if err := redactLogOptionMap(taskSpec, "LogDriver", "Options"); err != nil {
 			return err
 		}
 	}

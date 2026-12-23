@@ -37,6 +37,10 @@ request_body:
     allow_remove_links: false
   container_create:
     allowed_bind_mounts: []
+    # Recreate replays inspect output, which carries HostConfig.Runtime "runc"
+    # on most daemons, so allowlist it.
+    allowed_runtimes:
+      - runc
   image_pull:
     allow_all_registries: true
   build:
