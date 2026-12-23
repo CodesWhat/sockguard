@@ -111,13 +111,13 @@ func TestPresetChainRecreateKeepsLogOptions(t *testing.T) {
 
 // arcaneInspectBody is a Docker 29 GET /containers/{id}/json body for a
 // running labeled container with env, a bind, log options and both default path
-// lists. BIND, MOUNT, PORTS and STATICIP are filled per case.
+// lists. BIND, MOUNT, PORTS, DNSLIST, HOSTLIST and STATICIP are filled per case.
 const arcaneInspectBody = `{"Id":"abc123","Name":"/web","Image":"sha256:deadbeef",` +
 	`"Config":{"Hostname":"abc123","Image":"nginx:1","Env":["PATH=/usr/bin","DB_PASSWORD=hunter2"],` +
 	`"Cmd":["nginx","-g","daemon off;"],"Labels":{"com.sockguard.owner":"arcane"}},` +
 	`"HostConfig":{"Binds":["BIND:/usr/share/nginx/html:ro"],"Mounts":MOUNT,` +
 	`"LogConfig":{"Type":"local","Config":{"max-file":"3","max-size":"10m"}},` +
-	`"NetworkMode":"bridge","PortBindings":PORTS,"CapAdd":null,"CgroupnsMode":"private","IpcMode":"private",` +
+	`"NetworkMode":"bridge","PortBindings":PORTS,"Dns":DNSLIST,"ExtraHosts":HOSTLIST,"CapAdd":null,"CgroupnsMode":"private","IpcMode":"private",` +
 	`"Privileged":false,"PublishAllPorts":false,"SecurityOpt":null,"Runtime":"runc",` +
 	`"MaskedPaths":["/proc/asound","/proc/acpi","/proc/kcore","/proc/keys","/proc/latency_stats","/proc/timer_list",` +
 	`"/proc/timer_stats","/proc/sched_debug","/proc/scsi","/sys/firmware","/sys/devices/virtual/powercap"],` +
@@ -128,7 +128,7 @@ const arcaneInspectBody = `{"Id":"abc123","Name":"/web","Image":"sha256:deadbeef
 
 // arcaneCase fills arcaneInspectBody. A zero field takes the value the opted-in
 // preset admits.
-type arcaneCase struct{ bind, mounts, ports, ipam string }
+type arcaneCase struct{ bind, mounts, ports, dns, hosts, ipam string }
 
 // loadArcaneOptIn loads arcane-with-management with the named commented blocks
 // uncommented, so the opt-in tests read what an operator would turn on. A block
@@ -190,6 +190,8 @@ func arcaneRecreate(t *testing.T, c arcaneCase, tweak func(*config.Config)) (int
 		"BIND", cmp.Or(c.bind, "/opt/arcane/projects"),
 		"MOUNT", cmp.Or(c.mounts, "null"),
 		"PORTS", cmp.Or(c.ports, "{}"),
+		"DNSLIST", cmp.Or(c.dns, "[]"),
+		"HOSTLIST", cmp.Or(c.hosts, "null"),
 		"STATICIP", cmp.Or(c.ipam, "null"),
 	).Replace(arcaneInspectBody)
 	created := make(chan []byte, 1)
@@ -311,6 +313,7 @@ func TestPresetChainArcaneOptInLimits(t *testing.T) {
 		"published port":        {c: arcaneCase{ports: `{"80/tcp":[{"HostPort":"8080"}]}`}, reason: "publish"},
 		"bind subdirectory":     {c: arcaneCase{bind: "/opt/arcane/projects/web"}, reason: "not allowlisted"},
 		"static IP":             {c: arcaneCase{ipam: `{"IPv4Address":"172.17.0.9"}`}, reason: "static IP"},
+		"extra hosts":           {c: arcaneCase{hosts: `["db:10.0.0.5"]`}, reason: "ExtraHosts"},
 		"unlabeled anonymous volume": {
 			c:      arcaneCase{mounts: `[{"Type":"volume","Source":"anon1","Target":"/data"}]`},
 			reason: "volume",
@@ -327,6 +330,59 @@ func TestPresetChainArcaneOptInLimits(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestPresetChainArcaneOptInWithoutARedactionKeyIsLossy pins why the preset
+// says to uncomment all three redaction keys: with runc allowed, a key left out
+// admits the replayed create and the new container silently loses settings.
+func TestPresetChainArcaneOptInWithoutARedactionKeyIsLossy(t *testing.T) {
+	type daemonGot struct {
+		Env        []string
+		HostConfig struct {
+			Dns        []string
+			ExtraHosts []string
+		}
+		NetworkingConfig struct {
+			EndpointsConfig map[string]struct {
+				IPAMConfig *struct{ IPv4Address string }
+				MacAddress string
+			}
+		}
+	}
+	recreate := func(t *testing.T, c arcaneCase, leftOn func(*config.ResponseConfig)) daemonGot {
+		t.Helper()
+		optIn := arcaneOptIn(t, arcaneOptInKeys...)
+		status, out, body := arcaneRecreate(t, c, func(cfg *config.Config) {
+			optIn(cfg)
+			// The same as leaving that key commented: redaction defaults on.
+			leftOn(&cfg.Response)
+		})
+		if status != http.StatusCreated || body == nil {
+			t.Fatalf("create status = %d, body = %s, want 201", status, strings.TrimSpace(out))
+		}
+		var got daemonGot
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatalf("decode create sent to daemon: %v", err)
+		}
+		return got
+	}
+
+	t.Run("redact_network_topology left on", func(t *testing.T) {
+		c := arcaneCase{dns: `["10.53.0.53"]`, hosts: `["db:10.0.0.5"]`, ipam: `{"IPv4Address":"172.17.0.9"}`}
+		got := recreate(t, c, func(r *config.ResponseConfig) { r.RedactNetworkTopology = true })
+		endpoint := got.NetworkingConfig.EndpointsConfig["bridge"]
+		if len(got.HostConfig.Dns) != 0 || len(got.HostConfig.ExtraHosts) != 0 || endpoint.MacAddress != "" ||
+			endpoint.IPAMConfig == nil || endpoint.IPAMConfig.IPv4Address != "" {
+			t.Errorf("daemon got Dns %v, ExtraHosts %v, endpoint %+v, want them dropped",
+				got.HostConfig.Dns, got.HostConfig.ExtraHosts, endpoint)
+		}
+	})
+	t.Run("redact_container_env left on", func(t *testing.T) {
+		got := recreate(t, arcaneCase{}, func(r *config.ResponseConfig) { r.RedactContainerEnv = true })
+		if len(got.Env) != 0 {
+			t.Errorf("daemon got Env %v, want it dropped", got.Env)
+		}
+	})
 }
 
 // TestPresetChainReplayingPresetsKeepEnv guards the shipped presets that allow

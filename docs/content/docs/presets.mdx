@@ -720,6 +720,11 @@ Updating a standalone container through Arcane's updater is refused by default.
 The updater replays inspect output into container create, and Sockguard redacts
 that output. See [standalone updates](#standalone-updates-opt-in) for the opt-in.
 
+Keep Arcane's updater off containers started with `--rm`, with or without the
+opt-in, by labeling them `com.getarcaneapp.arcane.updater=false`. The updater
+stops the container, Docker removes it, Sockguard refuses the wait call that
+follows, and nothing recreates it. Don't update one by hand either.
+
 ```yaml
 # Allows: everything in arcane.yaml
 # Allows: container create, start, stop, restart, rename, remove
@@ -778,24 +783,34 @@ request_body:
       allow_mac_pinning: true
 ```
 
-All are needed together. `runc` without the redaction change would drop the
-container's env, and the updater replays the running container's MAC address.
+All are needed together, including all three redaction keys. With `runc`
+allowed, leaving a key out can drop env, static IPs, DNS servers or extra hosts
+without an error. The third piece is there because the updater replays the
+running container's MAC address.
 
 What it costs:
 
-- Arcane can read env values (secrets included), host paths and network
-  addresses of the containers, networks and volumes carrying its label.
+- Arcane can read env values (secrets included), host paths, network
+  addresses, network driver options and DNS settings of the containers,
+  networks and volumes carrying its label.
 - Arcane can read env values, layer paths and build history of every image not
   labeled for another owner. `ownership.allow_unowned_images: false` would also
   break image pulls and updates, so it isn't a way around this.
 - `/info` shows swarm node addresses and address pools.
 - Arcane can set a MAC address of its choosing on any endpoint it creates or
   connects.
+- Arcane can choose `runc` even if the daemon defaults to a sandboxed runtime
+  such as gVisor. Leave the opt-in off on those hosts.
 
-`redact_sensitive_data` stays on. These are still refused: published ports,
-bind sources not listed in `allowed_bind_mounts` (entries match exactly), named
-or anonymous volumes without the owner label (including those Docker creates for
-an image's `VOLUME`), static IP addresses, and every other create gate above.
+`redact_sensitive_data` stays on, so don't update a container this way if its
+log driver needs an address, group, region or credential (`syslog`, `awslogs`
+and similar). The new container gets `<redacted>` in their place.
+
+These are still refused: published ports, bind sources not listed in
+`allowed_bind_mounts` (entries match exactly), named or anonymous volumes
+without the owner label (including those Docker creates for an image's
+`VOLUME`), static IP addresses, extra hosts, links, endpoint driver options,
+gateway priority, and every other create gate above.
 
 ## Dockhand and Hawser (`dockhand.yaml`)
 

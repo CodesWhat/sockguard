@@ -3,6 +3,7 @@ package cmd
 import (
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -17,6 +18,12 @@ func TestPresetChainArcaneReads(t *testing.T) {
 	t.Run("opt-in", func(t *testing.T) { checkArcaneReads(t, arcaneOptIn(t, arcaneOptInKeys...), true) })
 }
 
+// topPath is the process list with one of the two ps_args values the preset
+// admits.
+func topPath(container string) string {
+	return "/containers/" + container + "/top?ps_args=" + url.QueryEscape("-o pid,user,etime,args")
+}
+
 func checkArcaneReads(t *testing.T, tweak func(*config.Config), optIn bool) {
 	t.Helper()
 	const (
@@ -24,6 +31,10 @@ func checkArcaneReads(t *testing.T, tweak func(*config.Config), optIn bool) {
 		hostPath    = "/srv/private/data"
 		address     = "172.30.9.9"
 		logEndpoint = "logs.internal:24224"
+		dnsServer   = "10.53.0.53"
+		extraHost   = "db.internal:10.0.0.5"
+		subnet      = "10.99.0.0/16"
+		bridgeName  = "br-private"
 		foreign     = `{"Id":"f1","Names":["/other"],"Labels":{},"Mounts":[{"Type":"bind","Source":"/srv/private/data"}],"NetworkSettings":{"Networks":{"n":{"IPAddress":"172.30.9.9"}}}}`
 		ownNetwork  = `{"Id":"ownnet","Name":"ownnet","Labels":{"com.sockguard.owner":"arcane"},` +
 			`"Containers":{"f1":{"Name":"other","IPv4Address":"172.30.9.9/16"}}}`
@@ -37,7 +48,7 @@ func checkArcaneReads(t *testing.T, tweak func(*config.Config), optIn bool) {
 			_, _ = io.WriteString(w, `{"Id":"f1","Config":{"Labels":{},"Env":["DB_PASSWORD=`+envValue+`"]},"Mounts":[{"Source":"`+hostPath+`"}]}`)
 		case "/containers/own1/json":
 			_, _ = io.WriteString(w, `{"Id":"own1","Config":{"Labels":{"com.sockguard.owner":"arcane"},"Env":["DB_PASSWORD=`+envValue+`"]},`+
-				`"HostConfig":{"LogConfig":{"Type":"fluentd","Config":{"fluentd-address":"`+logEndpoint+`"}}},`+
+				`"HostConfig":{"Dns":["`+dnsServer+`"],"ExtraHosts":["`+extraHost+`"],"LogConfig":{"Type":"fluentd","Config":{"fluentd-address":"`+logEndpoint+`"}}},`+
 				`"Mounts":[{"Source":"`+hostPath+`"}],"NetworkSettings":{"Networks":{"n":{"IPAddress":"`+address+`"}}}}`)
 		case "/containers/json", "/volumes", "/networks":
 			filters <- path + " " + r.URL.Query().Get("filters")
@@ -51,6 +62,11 @@ func checkArcaneReads(t *testing.T, tweak func(*config.Config), optIn bool) {
 				`"Images":[{"Id":"sha256:1","Labels":{}}]}`)
 		case "/networks/foreignnet":
 			_, _ = io.WriteString(w, `{"Id":"foreignnet","Name":"foreignnet","Labels":{},"IPAM":{"Config":[{"Subnet":"`+address+`/16"}]}}`)
+		case "/networks/labeled":
+			_, _ = io.WriteString(w, `{"Id":"labeled","Name":"labeled","Labels":{"com.sockguard.owner":"arcane"},`+
+				`"IPAM":{"Config":[{"Subnet":"`+subnet+`"}]},"Options":{"com.docker.network.bridge.name":"`+bridgeName+`"}}`)
+		case "/volumes/owned":
+			_, _ = io.WriteString(w, `{"Name":"owned","Labels":{"com.sockguard.owner":"arcane"},"Mountpoint":"`+hostPath+`"}`)
 		case "/networks/ownnet":
 			_, _ = io.WriteString(w, ownNetwork)
 		case "/volumes/v":
@@ -83,11 +99,16 @@ func checkArcaneReads(t *testing.T, tweak func(*config.Config), optIn bool) {
 
 	for _, path := range []string{
 		"/containers/f1/json", "/containers/f1/stats", "/containers/f1/logs?stdout=1",
-		"/containers/f1/top", "/networks/foreignnet", "/volumes/v", "/images/theirs:1/json",
+		topPath("f1"), "/networks/foreignnet", "/volumes/v", "/images/theirs:1/json",
 	} {
 		if status, body := get(path); status != http.StatusForbidden {
 			t.Errorf("GET %s: status = %d, body = %s, want 403", path, status, body)
 		}
+	}
+
+	// The rules admit this top query, so the f1 refusal above is ownership's.
+	if status, body := get(topPath("own1")); status == http.StatusForbidden {
+		t.Errorf("GET %s: status = %d, body = %s, want the rules to admit it", topPath("own1"), status, body)
 	}
 
 	for _, path := range []string{"/containers/json", "/volumes", "/networks"} {
@@ -104,10 +125,12 @@ func checkArcaneReads(t *testing.T, tweak func(*config.Config), optIn bool) {
 		}
 	}
 
-	// The labeled container, images with no owner label and /info follow the
+	// Labeled resources, images with no owner label and /info follow the
 	// redaction settings. Log option endpoints stay redacted either way.
 	for path, values := range map[string][]string{
-		"/containers/own1/json": {envValue, hostPath, address},
+		"/containers/own1/json": {envValue, hostPath, address, dnsServer, extraHost},
+		"/networks/labeled":     {subnet, bridgeName},
+		"/volumes/owned":        {hostPath},
 		"/images/app:1/json":    {envValue, hostPath},
 		"/images/app:1/history": {envValue},
 		"/info":                 {`"NodeAddr":"` + address, address + ":2377", address + "/8", address + "/16"},
