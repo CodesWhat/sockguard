@@ -281,6 +281,9 @@ func TestNextcloudHaRPPresetDenials(t *testing.T) {
 	mount := func(mounts ...map[string]any) string {
 		return harpCreateWith(t, map[string]any{"Mounts": mounts})
 	}
+	hostConfig := func(name string, fields map[string]any, reason string) harpCase {
+		return create(name, harpCreateWith(t, fields), reason)
+	}
 	// HaRP spells the read-only flag of an --mount entry "Readonly".
 	bind := map[string]any{"Source": "/etc", "Target": "/host-etc", "Type": "bind", "Readonly": true}
 	volume := map[string]any{"Type": "volume", "Source": "nc_app_test-deploy_data", "Target": "/nc_app_test-deploy_data", "ReadOnly": false}
@@ -333,6 +336,19 @@ func TestNextcloudHaRPPresetDenials(t *testing.T) {
 		exec("exec-empty-env-entry", map[string]any{"Env": []string{""}}, "is not allowlisted"),
 		exec("exec-privileged", map[string]any{"Privileged": true}, "privileged exec"),
 		exec("exec-working-dir", map[string]any{"WorkingDir": "/tmp"}, "working directory"),
+
+		// Confinement and drivers.
+		hostConfig("create-no-readonly-paths", map[string]any{"ReadonlyPaths": []string{}}, "ReadonlyPaths"),
+		hostConfig("create-no-masked-paths", map[string]any{"MaskedPaths": []string{}}, "MaskedPaths"),
+		hostConfig("create-unconfined-paths", map[string]any{"SecurityOpt": []string{"systempaths=unconfined"}}, "systempaths=unconfined"),
+		hostConfig("create-unconfined-apparmor", map[string]any{"SecurityOpt": []string{"apparmor=unconfined"}}, "apparmor"),
+		hostConfig("create-unconfined-seccomp", map[string]any{"SecurityOpt": []string{"seccomp=unconfined"}}, "seccomp"),
+		hostConfig("create-inline-seccomp", map[string]any{"SecurityOpt": []string{`seccomp={"defaultAction":"SCMP_ACT_ALLOW"}`}}, "seccomp"),
+		hostConfig("create-selinux-disable", map[string]any{"SecurityOpt": []string{"label=disable"}}, "SELinux"),
+		hostConfig("create-selinux-type", map[string]any{"SecurityOpt": []string{"label=type:spc_t"}}, "selinux label override"),
+		hostConfig("create-volume-driver", map[string]any{"VolumeDriver": "local-persist"}, "allowed_volume_drivers"),
+		hostConfig("create-mount-volume-driver", map[string]any{"Mounts": []map[string]any{{"Type": "volume", "Source": "v", "Target": "/d", "VolumeOptions": map[string]any{"DriverConfig": map[string]any{"Name": "local-persist", "Options": map[string]string{"mountpoint": "/"}}}}}}, "volume driver"),
+		hostConfig("create-log-driver", map[string]any{"LogConfig": map[string]any{"Type": "syslog", "Config": map[string]string{"syslog-address": "tcp://127.0.0.1:6379"}}}, "log driver"),
 
 		// Archive upload.
 		{name: "archive-other-path", method: http.MethodPut, path: harpContainer + "/archive?path=/etc", contentType: "application/x-tar", body: safeTar, reason: harpRuleDeny},

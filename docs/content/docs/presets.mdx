@@ -821,9 +821,9 @@ To opt in to more, copy the preset, uncomment what you need and mount your copy:
 - **Other registries** besides `ghcr.io`, under `image_pull`.
 - **Owner isolation**, described below.
 
-[Owner isolation](/configuration), the `ownership` block, stops a container
-create from mounting just any named volume on the host, including Nextcloud's
-own. Sockguard labels every container and volume HaRP creates, and HaRP can only
+[Owner isolation](/configuration#owner-label-isolation), the `ownership` block,
+stops a container create from using existing volumes and user-defined networks
+that aren't labeled for HaRP. Sockguard labels every container and volume HaRP creates, and HaRP can only
 use the ones with that label. It has two costs. ExApps you already deployed and
 their volumes have no label, so HaRP gets a 403 on them. A user-defined ExApp
 network must be recreated with the label, because Docker can't add one to an
@@ -841,7 +841,8 @@ networks:
 What to know before you use it:
 
 - By default, a container create can mount any named volume on the host,
-  including Nextcloud's own. Owner isolation closes this.
+  including Nextcloud's own, and join any Docker network, including the one your
+  database uses. Owner isolation closes this.
 - HaRP can manage every `nc_app_*` container and volume, and a container create
   can use any image already on the host.
 - The exec list fixes the command line, not the program behind it. HaRP can

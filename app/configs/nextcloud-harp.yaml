@@ -9,13 +9,17 @@
 # mounted socket file goes stale when Sockguard restarts. HaRP refuses nothing
 # on its own loopback port 24000, so these rules are what limits that port.
 #
-# HaRP can only create and manage containers and volumes named nc_app_*.
+# HaRP can only create and manage containers named nc_app_*. The volume routes
+# are limited to nc_app_*_data.
 #
 # What this does not limit:
 #   - HaRP can manage every nc_app_* container and volume, not only the one
 #     AppAPI is working on.
-#   - A container create can mount any existing named volume on the host,
-#     including Nextcloud's own. The ownership block below closes this.
+#   - A container create can mount any named volume on the host, including
+#     Nextcloud's own, and join any Docker network, including the one your
+#     database uses. Docker also creates a volume that doesn't exist yet, under
+#     any name. The ownership block below closes this for existing volumes and
+#     user-defined networks without the label.
 #   - A container create can use any image already on the host.
 #   - The exec list fixes the command line, not the program behind it. HaRP can
 #     upload files anywhere in an ExApp container, including over those
@@ -67,6 +71,16 @@ request_body:
     restrict_namespace_sharing: true
     # ExApps are reached through HaRP, so none publishes a port.
     deny_published_ports: true
+    # Keep Docker's own confinement. Without these, a create could turn off the
+    # masked and read-only /proc paths and work its way to host root.
+    deny_unconfined_system_paths: true
+    deny_unconfined_apparmor: true
+    deny_unconfined_seccomp: true
+    deny_selinux_disable: true
+    deny_selinux_label_override: true
+    # HaRP names no volume or log driver.
+    allowed_volume_drivers: [local]
+    allowed_log_drivers: [json-file, local, journald]
 
     # Daemon registered with net=host:
     # allow_host_network: true
