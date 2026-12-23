@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -42,6 +43,37 @@ func strictResourceCeilingsDecoder(c *mapstructure.DecoderConfig) {
 					}
 				}
 				return nil, fmt.Errorf("%s must be a signed 64-bit integer", key)
+			}
+		}
+		return from.Interface(), nil
+	}
+	if c.DecodeHook == nil {
+		c.DecodeHook = hook
+		return
+	}
+	c.DecodeHook = mapstructure.ComposeDecodeHookFunc(hook, c.DecodeHook)
+}
+
+// intRangeDecoder refuses a number that doesn't fit the int field it's headed
+// for. mapstructure stores it with reflect's SetInt, which truncates, so on a
+// 32-bit build max_count: 4294967296 would load as 0. Integer strings need no
+// check here: the weak decoder parses them at the field's own width.
+func intRangeDecoder(c *mapstructure.DecoderConfig) {
+	hook := func(from, to reflect.Value) (any, error) {
+		if to.Kind() == reflect.Int {
+			fits := true
+			switch {
+			case from.CanInt():
+				fits = !to.OverflowInt(from.Int())
+			case from.CanUint():
+				fits = from.Uint() <= math.MaxInt
+			case from.CanFloat():
+				// Written so NaN doesn't fit either.
+				f := from.Float()
+				fits = f >= math.MinInt && f < -float64(math.MinInt)
+			}
+			if !fits {
+				return nil, fmt.Errorf("%v is out of range, this build accepts integers from %d to %d", from.Interface(), math.MinInt, math.MaxInt)
 			}
 		}
 		return from.Interface(), nil

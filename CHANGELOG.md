@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add a read-only monitoring preset for Dockhand, including connections through Hawser.
 - Verify Cosign 3 image signature bundles with a signed repository and digest. Sign each release image with its own `docker-reference` annotation.
 - Add global and per-profile resource ceilings for Docker and Podman containers and Docker Swarm service tasks.
+- Publish a `linux/arm/v7` container image next to amd64 and arm64, in the same signed index. It's tested in CI under emulation, not on real hardware.
 
 ### Changed
 
@@ -21,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Refuse numeric user IDs above 2147483647 under `require_non_root_user` and exec `allow_root_user: false`. No engine accepts one, and a 32-bit build would have read it as a non-root name.
+- Refuse config integers that don't fit the build's integer size instead of silently truncating them on 32-bit.
 - Give Docker Hub up to ten minutes to surface a newly pushed image signature during release verification.
 - Keep non-secret log driver options such as `max-size` and `max-file` readable under `redact_sensitive_data`, so containers and services recreated from inspect output start again.
 - Allow the `runc` runtime in the Portainer preset, so recreating a container from inspect output is no longer denied.

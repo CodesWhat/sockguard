@@ -203,8 +203,9 @@ missing `v`). They're easy to confuse, so check which file you have
 before picking a command.
 
 Archives are published for Linux on amd64, arm64 and riscv64, and for Darwin on
-amd64 and arm64. The container image is amd64 and arm64 only, because its base
-image (Chainguard `static`) has no riscv64 build.
+amd64 and arm64. The container image is amd64, arm64 and arm/v7. It has no
+riscv64 build, and the binary archives have no arm/v7 build. The arm/v7 image is
+tested in CI under emulation, not on real hardware.
 
 Each per-platform archive ships its own `.sigstore.json` bundle, and so
 does `checksums.txt`. Verify a single archive directly:

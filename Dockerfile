@@ -1,3 +1,7 @@
+# The one pin for the runtime base. Renovate follows the ARG into the FROM lines
+# that use it.
+ARG STATIC_IMAGE=cgr.dev/chainguard/static:latest@sha256:9616212efb30553fb3426d2ce6dc82ff0c0199b209052683a76401331b654b80
+
 # --platform=$BUILDPLATFORM: the builder always runs natively and CROSS-compiles
 # for $TARGETARCH. Running the amd64 toolchain under qemu/Rosetta emulation is
 # both slow and unreliable (Go runtime faults during go mod download).
@@ -6,7 +10,7 @@ FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:b06f2e2c1335c73a9
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_DATE=unknown
-ARG TARGETOS TARGETARCH
+ARG TARGETOS TARGETARCH TARGETVARIANT
 WORKDIR /build
 
 COPY go.mod go.sum ./
@@ -17,7 +21,10 @@ RUN for attempt in 1 2 3; do \
     done
 
 COPY app/ ./app/
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
+# GOARM comes from TARGETVARIANT ("v7") and is only set for arm, because arm64
+# can carry a variant ("v8") that isn't a GOARM value.
+RUN if [ "${TARGETARCH}" = arm ]; then export GOARM="${TARGETVARIANT#v}"; fi && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -ldflags="-s -w \
       -X github.com/codeswhat/sockguard/v3/app/internal/version.Version=${VERSION} \
       -X github.com/codeswhat/sockguard/v3/app/internal/version.Commit=${COMMIT} \
@@ -26,7 +33,33 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -o /sockguard ./app/cmd/sockguard/
 RUN install -d -m 0700 /runtime/sockguard && touch /runtime/sockguard/.volume-init
 
-FROM cgr.dev/chainguard/static:latest@sha256:9616212efb30553fb3426d2ce6dc82ff0c0199b209052683a76401331b654b80
+# Runtime bases, one per TARGETARCH. Chainguard publishes static for amd64 and
+# arm64 only, so arm takes the same files. The image holds no ELF binaries (CA
+# certificates, passwd/group and package records), so nothing in it depends on
+# the CPU. No stage below RUNs anything, so the arm build needs no emulation.
+# checkov:skip=CKV_DOCKER_7:STATIC_IMAGE is pinned by digest at the top.
+FROM ${STATIC_IMAGE} AS runtime-amd64
+FROM ${STATIC_IMAGE} AS runtime-arm64
+
+FROM --platform=$BUILDPLATFORM ${STATIC_IMAGE} AS static-files
+
+FROM scratch AS runtime-arm
+# The whole filesystem is the point: it stands in for the base image.
+# hadolint ignore=DL3067
+COPY --from=static-files / /
+# What the base image's config carries and copying files doesn't. Its "created"
+# label is left out because it changes with every digest bump.
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/sbin:/bin
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+LABEL dev.chainguard.image.title="static"
+LABEL dev.chainguard.package.main=""
+LABEL org.opencontainers.image.authors="Chainguard Team https://www.chainguard.dev/"
+LABEL org.opencontainers.image.url="https://images.chainguard.dev/directory/image/static/overview"
+LABEL org.opencontainers.image.vendor="Chainguard"
+
+# A stage name, not an image, so there is no tag to give it.
+# hadolint ignore=DL3006
+FROM runtime-${TARGETARCH}
 
 LABEL maintainer="CodesWhat"
 LABEL org.opencontainers.image.title="sockguard"
