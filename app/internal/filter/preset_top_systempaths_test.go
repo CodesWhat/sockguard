@@ -173,6 +173,10 @@ func TestEveryCreateCapablePresetKeepsSystemPaths(t *testing.T) {
 			if code, got := create(with(custom)); code != http.StatusForbidden || !strings.Contains(got, "MaskedPaths has an entry that isn't a Docker default") {
 				t.Errorf("custom masked path: got %d %s, want 403", code, got)
 			}
+			root := `"ReadonlyPaths":` + strings.Replace(filter.Docker29ReadonlyPathsJSON, `[`, `["/",`, 1)
+			if code, got := create(with(root)); code != http.StatusForbidden || !strings.Contains(got, "ReadonlyPaths has an entry that isn't a Docker default") {
+				t.Errorf("custom read-only path: got %d %s, want 403", code, got)
+			}
 			// A base that already carries SecurityOpt gets the entry appended
 			// to it, since a second SecurityOpt key is refused as ambiguous.
 			unconfined := with(`"SecurityOpt":["systempaths=unconfined"]`)

@@ -46,8 +46,8 @@
 #     containers, no host network, PID, IPC or user namespaces, no extra
 #     capabilities, no devices, no sysctls. seccomp=unconfined, inline seccomp
 #     profiles, apparmor=unconfined, systempaths=unconfined (and MaskedPaths or
-#     ReadonlyPaths missing a required default path, or a custom extra masked
-#     path, so a container with its own MaskedPaths can't be recreated here) and
+#     ReadonlyPaths missing a required default path, or a custom extra masked or
+#     read-only path, so a container with its own lists can't be recreated here) and
 #     SELinux disable are denied too. Joining another container's
 #     namespaces (`container:<ref>`) is denied too. Bind mounts are limited to
 #     /etc/komodo, Periphery's default root directory (stacks, repos and

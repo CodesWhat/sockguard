@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -867,8 +868,8 @@ func TestContainerCreateSystemPathsKeepsDefaults(t *testing.T) {
 			"",
 		},
 		{
-			"extra read-only paths pass",
-			body(docker2010MaskedPathsJSON, strings.Replace(docker2010ReadonlyPathsJSON, `[`, `["/etc","/dev",null,`, 1)),
+			"reordered and repeated read-only defaults",
+			body("null", `["/proc/sys","/proc/sysrq-trigger","/proc/irq","/proc/sys","/proc/fs","/proc/bus","/proc/bus"]`),
 			"",
 		},
 		{"cpu0 thermal_throttle", body(withFirst(`"/sys/devices/system/cpu/cpu0/thermal_throttle"`), "null"), ""},
@@ -948,6 +949,27 @@ func TestContainerCreateSystemPathsKeepsDefaults(t *testing.T) {
 			missing("ReadonlyPaths", path),
 		})
 	}
+
+	for _, extra := range []string{"/", "/proc/self/root", "/..", "/proc/sys/", "", "/data", "/dev"} {
+		want := fmt.Sprintf("container create denied: ReadonlyPaths has an entry that isn't a Docker default: %q (systempaths=unconfined equivalent)", extra)
+		tests = append(tests,
+			testCase{
+				"extra read-only " + strconv.Quote(extra) + " first",
+				body(docker2010MaskedPathsJSON, strings.Replace(docker2010ReadonlyPathsJSON, `[`, `[`+strconv.Quote(extra)+`,`, 1)),
+				want,
+			},
+			testCase{
+				"extra read-only " + strconv.Quote(extra) + " last",
+				body(docker2010MaskedPathsJSON, strings.Replace(docker2010ReadonlyPathsJSON, `]`, `,`+strconv.Quote(extra)+`]`, 1)),
+				want,
+			},
+		)
+	}
+	tests = append(tests, testCase{
+		"null read-only entry",
+		body("null", strings.Replace(docker2010ReadonlyPathsJSON, `[`, `[null,`, 1)),
+		`container create denied: ReadonlyPaths has an entry that isn't a Docker default: "" (systempaths=unconfined equivalent)`,
+	})
 
 	on := newContainerCreatePolicy(ContainerCreateOptions{DenyUnconfinedSystemPaths: true, AllowAllCapabilities: true})
 	off := newContainerCreatePolicy(ContainerCreateOptions{AllowAllCapabilities: true})

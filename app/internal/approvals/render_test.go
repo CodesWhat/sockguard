@@ -971,7 +971,7 @@ func TestRenderFlagsSystemPathListsThePolicyRefuses(t *testing.T) {
 	const readonly = `"/proc/bus","/proc/fs","/proc/irq","/proc/sys","/proc/sysrq-trigger"`
 	for name, tc := range map[string]struct{ host, want string }{
 		"default lists":      {`"MaskedPaths":[` + masked + `],"ReadonlyPaths":[` + readonly + `]`, ""},
-		"extra readonly":     {`"ReadonlyPaths":["/dev",` + readonly + `]`, ""},
+		"extra readonly":     {`"ReadonlyPaths":["/",` + readonly + `]`, `ReadonlyPaths has an entry that isn't a Docker default: "/"`},
 		"null lists":         {`"MaskedPaths":null,"ReadonlyPaths":null`, ""},
 		"masked dropped":     {`"MaskedPaths":["/proc/kcore"]`, "MaskedPaths is missing the default path /proc/asound"},
 		"readonly dropped":   {`"ReadonlyPaths":["/proc/sys"]`, "ReadonlyPaths is missing the default path /proc/bus"},

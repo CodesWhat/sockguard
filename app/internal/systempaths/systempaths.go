@@ -24,10 +24,10 @@ var (
 	}
 )
 
-// optionalMasked are defaults that newer engines added, along with the per-CPU
-// directories isCPUThermalThrottle matches. They aren't required, because
-// containers created on older engines legitimately lack them. Engine 20.10.27,
-// 23.0.8 and 24.0.7 added powercap.
+// optionalMasked are masked defaults that newer engines added, along with the
+// per-CPU directories isCPUThermalThrottle matches. They aren't required,
+// because containers created on older engines legitimately lack them. Engine
+// 20.10.27, 23.0.8 and 24.0.7 added powercap.
 var optionalMasked = []string{"/proc/interrupts", "/sys/devices/virtual/powercap"}
 
 // Refusal is why a list is refused.
@@ -39,41 +39,42 @@ type Refusal struct {
 	Unknown bool
 }
 
-// CheckMasked judges a MaskedPaths list that was sent. It has to hold every
-// required default and nothing but Docker's defaults, matched exactly, in any
-// order and with repeats, because extra entries can change how the runtime
-// applies the list. A default a later engine adds is refused until it is listed
-// here.
+// CheckMasked judges a MaskedPaths list that was sent, and CheckReadonly a
+// ReadonlyPaths list. Either has to hold every required default and nothing but
+// Docker's defaults, matched exactly, in any order and with repeats, because
+// extra entries can change how the runtime applies either list. A default a
+// later engine adds is refused until it is listed here.
 //
 // An absent or null field takes the daemon's defaults, so it isn't checked.
 func CheckMasked(list []string) (Refusal, bool) {
-	if refusal, refused := checkRequired(list, requiredMasked); refused {
-		return refusal, true
+	return check(list, requiredMasked, isOptionalMasked)
+}
+
+// CheckReadonly is CheckMasked for ReadonlyPaths, which has no optional entry.
+func CheckReadonly(list []string) (Refusal, bool) {
+	return check(list, requiredReadonly, func(string) bool { return false })
+}
+
+// check refuses a list that leaves out one of required, and then one holding an
+// entry that is neither required nor optional.
+func check(list, required []string, optional func(string) bool) (Refusal, bool) {
+	for _, path := range required {
+		if !slices.Contains(list, path) {
+			return Refusal{Path: path}, true
+		}
 	}
 	for _, path := range list {
-		if !slices.Contains(requiredMasked, path) && !slices.Contains(optionalMasked, path) && !isCPUThermalThrottle(path) {
+		if !slices.Contains(required, path) && !optional(path) {
 			return Refusal{Path: path, Unknown: true}, true
 		}
 	}
 	return Refusal{}, false
 }
 
-// CheckReadonly judges a ReadonlyPaths list that was sent. It has to hold every
-// required default. Extra entries are allowed: runc applies ReadonlyPaths before
-// MaskedPaths, and an entry only bind-mounts a path over itself and makes that
-// mount read-only, so an extra one can't uncover or unmask anything.
-func CheckReadonly(list []string) (Refusal, bool) {
-	return checkRequired(list, requiredReadonly)
-}
-
-// checkRequired refuses a list that leaves out one of required.
-func checkRequired(list, required []string) (Refusal, bool) {
-	for _, path := range required {
-		if !slices.Contains(list, path) {
-			return Refusal{Path: path}, true
-		}
-	}
-	return Refusal{}, false
+// isOptionalMasked reports whether path is a masked default a list may hold but
+// doesn't have to.
+func isOptionalMasked(path string) bool {
+	return slices.Contains(optionalMasked, path) || isCPUThermalThrottle(path)
 }
 
 // isCPUThermalThrottle reports whether path is

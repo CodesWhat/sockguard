@@ -1094,15 +1094,15 @@ func evalSystemPaths(it *createIntent, p *createPolicy) string {
 		}
 		return ""
 	}
-	switch {
-	case it.Sec.RefusedPathsField == "":
+	field, refusal := it.Sec.RefusedPathsField, it.Sec.RefusedPaths
+	if field == "" {
 		return ""
-	case it.Sec.RefusedPaths.Unknown:
-		// Only MaskedPaths is held to Docker's own entries.
-		return createReasonText(p, reasonSystemPathsUnknown, 0, echoRefusedKey(it.Sec.RefusedPaths.Path))
-	default:
-		return createReasonText(p, reasonSystemPathsOverride, 0, it.Sec.RefusedPathsField+" is missing the default path "+it.Sec.RefusedPaths.Path)
 	}
+	detail := field + " is missing the default path " + refusal.Path
+	if refusal.Unknown {
+		detail = field + " has an entry that isn't a Docker default: " + strconv.Quote(echoRefusedKey(refusal.Path))
+	}
+	return createReasonText(p, reasonSystemPathsOverride, 0, detail)
 }
 
 // evalDeviceRequests checks each DeviceRequest against the policy. CDI raw
@@ -1367,7 +1367,6 @@ const (
 	reasonSELinuxOverride
 	reasonSystemPathsEntry
 	reasonSystemPathsOverride
-	reasonSystemPathsUnknown
 	reasonSystemPathsUnmask
 	reasonCDIRequest
 	reasonDeviceRequestsOff
@@ -1473,10 +1472,8 @@ func createReasonText(p *createPolicy, reason createReason, ns int, arg string) 
 	case reasonSystemPathsEntry:
 		return t.prefix + " denied: systempaths=unconfined is not allowed"
 	case reasonSystemPathsOverride:
-		// arg is the field and the missing path, already joined.
+		// arg is the field and what is wrong with its list, already joined.
 		return t.prefix + " denied: " + arg + " (systempaths=unconfined equivalent)"
-	case reasonSystemPathsUnknown:
-		return fmt.Sprintf("%s denied: MaskedPaths has an entry that isn't a Docker default: %q (systempaths=unconfined equivalent)", t.prefix, arg)
 	case reasonSystemPathsUnmask:
 		return t.prefix + " denied: unmask (systempaths=unconfined equivalent) is not allowed"
 	case reasonCDIRequest:

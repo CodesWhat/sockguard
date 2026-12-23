@@ -42,9 +42,26 @@ func TestCheckMasked(t *testing.T) {
 }
 
 func TestCheckReadonly(t *testing.T) {
-	if refusal, refused := CheckReadonly(append([]string{"/dev", ""}, requiredReadonly...)); refused {
-		t.Errorf("CheckReadonly with extras = %+v, want allowed", refusal)
+	reordered := append([]string{requiredReadonly[4]}, requiredReadonly...)
+	slices.Reverse(reordered)
+	if refusal, refused := CheckReadonly(append(reordered, requiredReadonly...)); refused {
+		t.Errorf("CheckReadonly with reordered, repeated defaults = %+v, want allowed", refusal)
 	}
+
+	for _, path := range []string{
+		"/", "/proc/self/root", "/..", "/proc/sys/", "", "/data", "/dev", "/proc/interrupts", "/proc/kcore",
+	} {
+		want := Refusal{Path: path, Unknown: true}
+		for _, list := range [][]string{
+			append([]string{path}, requiredReadonly...),
+			append(slices.Clone(requiredReadonly), path),
+		} {
+			if refusal, refused := CheckReadonly(list); !refused || refusal != want {
+				t.Errorf("CheckReadonly(%q) = %+v, %v, want %+v", list, refusal, refused, want)
+			}
+		}
+	}
+
 	for i, path := range requiredReadonly {
 		list := slices.Delete(slices.Clone(requiredReadonly), i, i+1)
 		if refusal, refused := CheckReadonly(list); !refused || refusal != (Refusal{Path: path}) {

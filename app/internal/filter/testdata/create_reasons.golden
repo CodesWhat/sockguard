@@ -410,6 +410,10 @@ system-paths-masked-override	deny-unconfined-paths	compat	container create denie
 system-paths-masked-override	deny-unconfined-paths	libpod	libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed
 system-paths-masked-override	strict	compat	container create denied: MaskedPaths is missing the default path /proc/asound (systempaths=unconfined equivalent)
 system-paths-masked-override	strict	libpod	libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed
+system-paths-readonly-custom	deny-unconfined-paths	compat	container create denied: ReadonlyPaths has an entry that isn't a Docker default: "/" (systempaths=unconfined equivalent)
+system-paths-readonly-custom	deny-unconfined-paths	libpod	libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed
+system-paths-readonly-custom	strict	compat	container create denied: ReadonlyPaths has an entry that isn't a Docker default: "/" (systempaths=unconfined equivalent)
+system-paths-readonly-custom	strict	libpod	libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed
 system-paths-unconfined	deny-unconfined-paths	compat	container create denied: systempaths=unconfined is not allowed
 system-paths-unconfined	deny-unconfined-paths	libpod	libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed
 system-paths-unconfined	strict	compat	container create denied: systempaths=unconfined is not allowed
