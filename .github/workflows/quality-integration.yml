@@ -74,6 +74,9 @@ jobs:
           config["live-restore"] = False
           config_path.write_text(json.dumps(config) + "\n")
           PYTHON
+          # The runner setup can restart Docker several times within a minute
+          # and use up systemd's start limit. Clear the count first.
+          sudo systemctl reset-failed docker
           sudo systemctl restart docker
 
       - name: Verify Docker daemon is reachable
