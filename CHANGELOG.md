@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Give Docker Hub up to ten minutes to surface a newly pushed image signature during release verification.
+- Redact `HostConfig.LogConfig.Path`, where Podman repeats the log file's host path, under `redact_mount_paths`.
 - Keep non-secret log driver options such as `max-size` and `max-file` readable under `redact_sensitive_data`, so containers and services recreated from inspect output start again.
 - Allow the `runc` runtime in the Portainer preset, so recreating a container from inspect output is no longer denied.
 - Add the required `--dir` flag to the README's TLS bootstrap example and explain when to restart Sockguard after policy edits in the site's Secure setup.
