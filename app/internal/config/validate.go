@@ -2202,6 +2202,8 @@ func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
 	errs = append(errs, validateContainerCreateConfig(prefix, cfg.ContainerCreate)...)
 	errs = append(errs, validateLibpodContainerCreateConfig(prefix, cfg.LibpodContainerCreate)...)
 	errs = append(errs, validateMemorySwapRequiresMemoryLimit(prefix+".container_update", cfg.ContainerUpdate.RequireMemorySwapLimit, cfg.ContainerUpdate.RequireMemoryLimit)...)
+	cu := cfg.ContainerUpdate
+	errs = append(errs, validateResourceCeilings(prefix+".container_update", cu.MaxMemoryBytes, cu.MaxMemorySwapBytes, cu.MaxPids, cu.MaxNanoCPUs, 0)...)
 	errs = append(errs, validateExecConfig(prefix, cfg.Exec)...)
 	errs = append(errs, validateImagePullConfig(prefix, cfg.ImagePull)...)
 	errs = append(errs, validateImagePushConfig(prefix, cfg.ImagePush)...)
@@ -2535,6 +2537,7 @@ func validateVolumeDriverEntries(prefix, entries string, drivers []string) []str
 
 func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBodyConfig) []string {
 	var errs []string
+	errs = append(errs, validateResourceCeilings(prefix+".container_create", cfg.MaxMemoryBytes, cfg.MaxMemorySwapBytes, cfg.MaxPids, cfg.MaxNanoCPUs, cfg.MaxLogBufferBytes)...)
 	errs = append(errs, validateVolumeDriverEntries(prefix, "container_create.allowed_volume_drivers", cfg.AllowedVolumeDrivers)...)
 	errs = append(errs, validateUnknownFields(prefix+".container_create.unknown_fields", cfg.UnknownFields)...)
 	errs = append(errs, validateAllowedUnknownFields(prefix+".container_create.allowed_unknown_fields", cfg.AllowedUnknownFields, filter.CheckContainerCreateAllowedUnknownField)...)
@@ -2591,6 +2594,7 @@ func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBody
 // equivalent's allowed_namespace_sharing_containers.
 func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreateRequestBodyConfig) []string {
 	var errs []string
+	errs = append(errs, validateResourceCeilings(prefix+".libpod_container_create", cfg.MaxMemoryBytes, cfg.MaxMemorySwapBytes, cfg.MaxPids, cfg.MaxNanoCPUs, cfg.MaxLogBufferBytes)...)
 	errs = append(errs, validateUnknownFields(prefix+".libpod_container_create.unknown_fields", cfg.UnknownFields)...)
 	errs = append(errs, validateAllowedUnknownFields(prefix+".libpod_container_create.allowed_unknown_fields", cfg.AllowedUnknownFields, filter.CheckLibpodContainerCreateAllowedUnknownField)...)
 	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".libpod_container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
@@ -2744,6 +2748,7 @@ func validateImagePushConfig(prefix string, cfg ImagePushRequestBodyConfig) []st
 
 func validateServiceConfig(prefix string, cfg ServiceRequestBodyConfig) []string {
 	var errs []string
+	errs = append(errs, validateResourceCeilings(prefix+".service", cfg.MaxMemoryBytes, 0, cfg.MaxPids, cfg.MaxNanoCPUs, cfg.MaxLogBufferBytes)...)
 	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".service", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
 	errs = append(errs, validateCreateImageAllowlist(prefix+".service.allowed_images", cfg.AllowedImages)...)
 	errs = append(errs, validateHostMountGrants(prefix, "service.allowed_bind_mounts", cfg.AllowedBindMounts)...)

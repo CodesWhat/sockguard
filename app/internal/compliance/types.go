@@ -1,7 +1,8 @@
 // Package compliance turns a Sockguard configuration into a CIS Docker
 // Benchmark configuration report. It reads configuration only: it never
-// contacts a daemon, and its output carries booleans, enum modes and list
-// lengths, never list contents, file paths, keys, names or label values.
+// contacts a daemon, and its output carries booleans, enum modes, list
+// lengths and numeric resource ceilings, never list contents, file paths,
+// keys, names or label values.
 package compliance
 
 // Benchmark names the benchmark release the control table mirrors.
@@ -35,10 +36,10 @@ const (
 
 // Evidence is one observed configuration fact. Path is a mapstructure-style
 // dotted config path (profiles are addressed by index, never by name).
-// Observed never holds a secret or free-form value: booleans, enum modes and
-// list lengths only. Met is the evaluator's verdict for this line and is nil
-// where the line has no verdict (a compile error). Informational marks a line
-// that is reported but does not count toward the control's status.
+// Observed holds booleans, enum modes, list lengths or resource ceilings.
+// Met is the evaluator's verdict for this line and is nil where the line has
+// no verdict (a compile error). Informational marks a line that is reported
+// but does not count toward the control's status.
 type Evidence struct {
 	Path          string `json:"path"`
 	Expected      string `json:"expected"`

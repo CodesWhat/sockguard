@@ -1095,7 +1095,7 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 		// -> hijack -> proxy — ownership decides before any resource-state
 		// lookup, and the guard still runs before hijack/proxy for every
 		// request ownership allowed.
-		namedServeHandlerLayer("withResourceLimitGuard", withResourceLimitGuard(cfg, resolver, logger, clientProfiles)),
+		namedServeHandlerLayer("withResourceLimitGuard", withResourceLimitGuard(cfg, resolver, logger, clientProfiles, runtimeUpstreamFlavor(runtime) == upstreamflavor.Podman)),
 		namedServeHandlerLayer("withOwnership", withOwnership(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime), runtime.ownerNameLocks, b.volumeExecutor)),
 		namedServeHandlerLayer("withVisibility", withVisibility(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime))),
 		namedServeHandlerLayer("withFilter", withFilterRuntime(cfg, resolver, logger, rules, clientProfiles, runtimeUpstreamFlavor(runtime), runtimeCgroupV1Func(runtime), runtimeUpstreamCapabilities(runtime).ProbedDocker, runtime.execSessions, approvalFilterOptions(cfg, runtime, runtimeUpstreamFlavor(runtime), b.ApprovalEpoch, b.approvalPolicyVersion()))),
@@ -2304,10 +2304,11 @@ func servePolicyConfig(cfg *config.Config, res *upstream.Resolver) filter.Policy
 // PolicyConfig/profile map/ResolveProfile wiring servePolicyConfig and
 // clientProfiles already provide to withFilter, plus two runtime inspectors
 // (container/service state GETs) issued through the shared upstream resolver.
-func withResourceLimitGuard(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, clientProfiles map[string]filter.Policy) func(http.Handler) http.Handler {
+func withResourceLimitGuard(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, clientProfiles map[string]filter.Policy, podman bool) func(http.Handler) http.Handler {
 	warnIfResourceLimitRequireWithoutAllowResourceUpdates(cfg, logger)
 	rt := upstreamResolverFor(res, cfg)
 	return filter.ResourceLimitGuardWithOptions(logger, filter.ResourceLimitGuardOptions{
+		PodmanUpstream:           podman,
 		PolicyConfig:             servePolicyConfig(cfg, res),
 		Profiles:                 clientProfiles,
 		ResolveProfile:           clientacl.RequestProfile,
@@ -2352,7 +2353,7 @@ func warnResourceLimitRequireOnce(cfg *config.Config, logger *slog.Logger, once 
 		return
 	}
 	once.Do(func() {
-		logger.Warn("request_body.container_update (default policy and/or one or more client profiles) has a require_* resource-limit flag enabled while allow_resource_updates is false: the flag is currently a no-op there — the existing blanket deny of resource-control fields already blocks every resource update, so set allow_resource_updates: true to activate the require_* check, or drop the require_* flag to avoid confusion")
+		logger.Warn("request_body.container_update has resource requirements or ceilings while allow_resource_updates is false in the default policy or a client profile. Resource updates are already denied there.")
 	})
 }
 
@@ -2360,7 +2361,8 @@ func resourceLimitRequireWithoutGate(cu config.ContainerUpdateRequestBodyConfig)
 	if cu.AllowResourceUpdates {
 		return false
 	}
-	return cu.RequireMemoryLimit || cu.RequireMemorySwapLimit || cu.RequireCPULimit || cu.RequireCPULimitHard || cu.RequirePidsLimit
+	return cu.RequireMemoryLimit || cu.RequireMemorySwapLimit || cu.RequireCPULimit || cu.RequireCPULimitHard || cu.RequirePidsLimit ||
+		cu.MaxMemoryBytes > 0 || cu.MaxMemorySwapBytes > 0 || cu.MaxNanoCPUs > 0 || cu.MaxPids > 0
 }
 
 func serveClientACLOptions(cfg *config.Config) clientacl.Options {

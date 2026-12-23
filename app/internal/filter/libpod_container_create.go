@@ -124,6 +124,11 @@ type LibpodContainerCreateOptions struct {
 	// satisfy it — mirrors ContainerCreateOptions.RequireCPULimitHard.
 	RequireCPULimitHard bool
 	RequirePidsLimit    bool
+	MaxMemoryBytes      int64
+	MaxMemorySwapBytes  int64
+	MaxPids             int64
+	MaxNanoCPUs         int64
+	MaxLogBufferBytes   int64
 
 	AllowSysctls bool
 
@@ -294,6 +299,7 @@ type libpodContainerCreatePolicy struct {
 	requireCPULimit        bool
 	requireCPULimitHard    bool
 	requirePidsLimit       bool
+	ceilings               resourceCeilings
 
 	allowSysctls bool
 
@@ -341,6 +347,10 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 	}
 
 	p := libpodContainerCreatePolicy{
+		ceilings: resourceCeilings{
+			memoryBytes: opts.MaxMemoryBytes, memorySwapBytes: opts.MaxMemorySwapBytes,
+			pids: opts.MaxPids, nanoCPUs: opts.MaxNanoCPUs, logBufferBytes: opts.MaxLogBufferBytes,
+		},
 		allowedImages:                     newCreateImageAllowlist(opts.AllowedImages),
 		launch:                            newCreateLaunchPolicy(opts.AllowedCommands, opts.AllowedEntrypoints, opts.AllowedEnvVars, opts.DeniedEnvVars, opts.AllowedEnvValues),
 		allowPrivileged:                   opts.AllowPrivileged,
@@ -457,6 +467,9 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	lowerLibpodDeviceAccess(&createReq, it)
 	lowerLibpodMountAccess(&createReq, it)
 	lowerLibpodScalars(&createReq, it)
+	if hasCreateResourceCeilings(policy.ceilings) {
+		lowerLibpodCeilingResources(&createReq, it)
+	}
 	lowerLibpodNetworkMode(&createReq, it)
 	lowerLibpodSecrets(&createReq, it)
 	// Libpod's mount rules read no daemon state today, so an error here is a

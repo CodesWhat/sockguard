@@ -160,6 +160,11 @@ type ContainerCreateOptions struct {
 	// it. Independent of RequireCPULimit — see hasHardCPULimit.
 	RequireCPULimitHard     bool
 	RequirePidsLimit        bool
+	MaxMemoryBytes          int64
+	MaxMemorySwapBytes      int64
+	MaxPids                 int64
+	MaxNanoCPUs             int64
+	MaxLogBufferBytes       int64
 	AllowedSeccompProfiles  []string
 	DenyUnconfinedSeccomp   bool
 	AllowedAppArmorProfiles []string
@@ -352,6 +357,7 @@ type containerCreatePolicy struct {
 	requireCPULimit                   bool
 	requireCPULimitHard               bool
 	requirePidsLimit                  bool
+	ceilings                          resourceCeilings
 	allowedSeccompProfiles            []string
 	denyUnconfinedSeccomp             bool
 	allowedAppArmorProfiles           []string
@@ -436,6 +442,10 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 	}
 
 	p := containerCreatePolicy{
+		ceilings: resourceCeilings{
+			memoryBytes: opts.MaxMemoryBytes, memorySwapBytes: opts.MaxMemorySwapBytes,
+			pids: opts.MaxPids, nanoCPUs: opts.MaxNanoCPUs, logBufferBytes: opts.MaxLogBufferBytes,
+		},
 		allowedImages:                     newCreateImageAllowlist(opts.AllowedImages),
 		launch:                            newCreateLaunchPolicy(opts.AllowedCommands, opts.AllowedEntrypoints, opts.AllowedEnvVars, opts.DeniedEnvVars, opts.AllowedEnvValues),
 		allowPrivileged:                   opts.AllowPrivileged,
@@ -2164,7 +2174,7 @@ func resourceLimitDenyReason(hostConfig containerCreateHostConfig, requireMemory
 	// MemorySwap is memory plus swap. -1 is unlimited swap, which makes the
 	// memory bound meaningless. 0 means the daemon default of 2x Memory, and a
 	// positive value below Memory is rejected by the daemon, so only -1 is
-	// denied here. Sockguard has no max-memory setting to compare against.
+	// denied by this required-limit check. The ceiling policy checks the effective total.
 	if requireMemory && requireMemorySwap && hostConfig.MemorySwap < 0 {
 		return fmt.Sprintf("%s denied: unlimited swap is not allowed when a memory limit is required (set HostConfig.MemorySwap to 0 or a positive value, not -1)", subject), "memory_swap"
 	}

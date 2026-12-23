@@ -399,6 +399,7 @@ type createPolicy struct {
 	requireCPU        bool
 	requireCPUHard    bool
 	requirePids       bool
+	ceilings          resourceCeilings
 	requiredLabels    []string
 
 	allowedGroups           map[string]struct{}
@@ -498,6 +499,7 @@ func fromCompatPolicy(p *containerCreatePolicy) createPolicy {
 	cp.requireCPU = p.requireCPULimit
 	cp.requireCPUHard = p.requireCPULimitHard
 	cp.requirePids = p.requirePidsLimit
+	cp.ceilings = p.ceilings
 	cp.requiredLabels = p.requiredLabels
 	cp.allowedGroups = p.allowedGroupAdd
 	cp.allowedExtraHosts = p.allowedExtraHosts
@@ -574,6 +576,7 @@ func fromLibpodPolicy(p *libpodContainerCreatePolicy) createPolicy {
 	cp.requireCPU = p.requireCPULimit
 	cp.requireCPUHard = p.requireCPULimitHard
 	cp.requirePids = p.requirePidsLimit
+	cp.ceilings = p.ceilings
 	cp.requiredLabels = p.requiredLabels
 	cp.allowedGroups = p.allowedGroupAdd
 	cp.allowedExtraHosts = p.allowedExtraHosts
@@ -763,14 +766,17 @@ func evaluateCtx(ctx context.Context, it *createIntent, p *createPolicy, dims []
 	return "", 0, nil
 }
 
-// evaluateEmptyCreate runs the launch and image allowlists against a create
-// body that carries nothing, so a profile that pins either still refuses it.
+// evaluateEmptyCreate checks the launch and image allowlists and resource
+// ceilings against a create body that carries nothing.
 func evaluateEmptyCreate(p *createPolicy) string {
 	it := acquireCreateIntent()
 	defer releaseCreateIntent(it)
 	it.Shape = p.shape
 	reason, _ := evaluate(it, p, launchImageDims)
-	return reason
+	if reason != "" {
+		return reason
+	}
+	return evalResourceCeilings(it, p)
 }
 
 func evalPrivileged(it *createIntent, p *createPolicy) string {
