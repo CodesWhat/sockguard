@@ -29,7 +29,7 @@
 #     containers, no host network/PID/IPC/user namespaces, no extra
 #     capabilities, no devices, no sysctls. seccomp=unconfined, inline seccomp
 #     profiles, apparmor=unconfined, systempaths=unconfined (and MaskedPaths or
-#     ReadonlyPaths overrides) and SELinux disable are denied too. Bind mounts are limited to the
+#     ReadonlyPaths without a default) and SELinux disable are denied too. Bind mounts are limited to the
 #     stacks directory below.
 #   - network and volume creates keep the default driver allowlist.
 # Residual risk: anyone who can edit a stack's compose.yaml in Dockge can run

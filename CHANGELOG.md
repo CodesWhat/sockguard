@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Verify Cosign 3 image signature bundles with a signed repository and digest. Sign each release image with its own `docker-reference` annotation.
 - Add global and per-profile resource ceilings for Docker and Podman containers and Docker Swarm service tasks.
 
+### Changed
+
+- The drydock, Portwing, Portainer and Watchtower presets and the multi-listener `ci` profile now refuse a create that removes Docker's default masked or read-only paths, and `deny_unconfined_system_paths` now accepts `MaskedPaths` and `ReadonlyPaths` lists that keep those defaults on Docker-compatible creates.
+
 ### Fixed
 
 - Give Docker Hub up to ten minutes to surface a newly pushed image signature during release verification.

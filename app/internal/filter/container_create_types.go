@@ -176,7 +176,8 @@ type containerCreateHostConfig struct {
 	// the container. An empty slice signals systempaths=unconfined intent
 	// delivered via the direct API path (the Docker CLI converts
 	// --security-opt systempaths=unconfined to MaskedPaths=[] client-side),
-	// and a non-empty one replaces the default set just the same. The pointer
+	// and a non-empty one replaces the default set just the same, so it has to
+	// keep every required path (see dockerDefaultMaskedPaths). The pointer
 	// distinguishes "not set" (nil) from "explicitly supplied" (non-nil).
 	MaskedPaths   *[]string `json:"MaskedPaths"`
 	ReadonlyPaths *[]string `json:"ReadonlyPaths"`

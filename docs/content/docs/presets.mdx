@@ -80,6 +80,11 @@ Optimized for the [drydock](https://github.com/CodesWhat/drydock) container upda
 # output back into a create body.
 ```
 
+Container creates that set `systempaths=unconfined` or remove a required
+default masked or read-only path are refused (`deny_unconfined_system_paths`),
+here and in the four `drydock-with-*` presets.
+A recreate that replays Docker's own `MaskedPaths` and `ReadonlyPaths` lists still passes.
+
 ## Drydock with Self-Update (`drydock-with-selfupdate.yaml`)
 
 Extends the drydock preset with the exec paths required for drydock's self-update
@@ -244,6 +249,11 @@ any remote Docker agent that needs lifecycle control, image pull, and event stre
 # That is safe here because the consumer is the trusted Portwing agent or drydock
 # controller. The runner and CIS presets use deny_verbosity: minimal instead.
 ```
+
+Container creates that set `systempaths=unconfined` or remove a required
+default masked or read-only path are refused (`deny_unconfined_system_paths`),
+here and in the four `portwing-with-*` presets.
+A recreate that replays Docker's own `MaskedPaths` and `ReadonlyPaths` lists still passes.
 
 ## Portwing with Exec (`portwing-with-exec.yaml`)
 
@@ -421,6 +431,10 @@ and network addresses in inspect output. The preset already sets
 Operators who don't use Recreate or Duplicate can turn the three redactions
 back on.
 
+Container creates that set `systempaths=unconfined` or remove a required
+default masked or read-only path are refused (`deny_unconfined_system_paths`).
+A recreate that replays Docker's own `MaskedPaths` and `ReadonlyPaths` lists still passes.
+
 ## Watchtower (`watchtower.yaml`)
 
 Covers both Watchtower forks: [nicholas-fedor/watchtower](https://github.com/nicholas-fedor/watchtower),
@@ -479,6 +493,10 @@ user, but it no longer needs `insecure_allow_read_exfiltration: true`. Like the
 drydock presets it also turns off the mount-path, container-env and
 network-topology redactions, because Watchtower recreates containers from the
 inspect payload it just read; `redact_sensitive_data` stays on.
+
+Container creates that set `systempaths=unconfined` or remove a required
+default masked or read-only path are refused (`deny_unconfined_system_paths`).
+A recreate that replays Docker's own `MaskedPaths` and `ReadonlyPaths` lists still passes.
 
 ## Homepage (`homepage.yaml`)
 
@@ -700,8 +718,8 @@ Derived from Arcane v3.1.1 (`backend/internal/container/service.go`,
 `request_body.container_create`: privileged mode, host network, PID, IPC,
 user and cgroup namespaces, `container:<id>` and `ns:<path>` namespace joins,
 devices, capability additions, sysctls, unconfined seccomp and AppArmor,
-unmasked system paths (`systempaths=unconfined`, `MaskedPaths` or
-`ReadonlyPaths` overrides), SELinux disable, and published ports are refused. Bind mounts are refused outside
+unmasked system paths (`systempaths=unconfined`, or a `MaskedPaths` or
+`ReadonlyPaths` list that leaves out a required default path), SELinux disable, and published ports are refused. Bind mounts are refused outside
 `allowed_bind_mounts`, which ships with the placeholder `/opt/arcane/projects`;
 replace it with the host paths your projects mount. The updater and redeploys
 recreate a container with its original mounts, so a container that binds a
@@ -943,7 +961,7 @@ socket access to spawn `jobs.*.container` + `jobs.*.services` containers.
 **Use for:** self-hosted GitHub Actions runners that handle untrusted
 workflows (i.e. anything from a fork PR or a low-trust org member).
 Container creates are also refused when they set `systempaths=unconfined`,
-override `MaskedPaths` or `ReadonlyPaths`, or disable SELinux
+remove a required default from `MaskedPaths` or `ReadonlyPaths`, or disable SELinux
 (`deny_unconfined_system_paths`, `deny_selinux_disable`).
 
 ```yaml
@@ -980,8 +998,8 @@ to inject job steps.
 The runner sends no `ps_args` on `GET /containers/*/top`, so a request that
 carries one is denied. `ps_args` reaches the host's `ps`, and its `e` flag
 prints each process's environment, which would undo env redaction. Container
-creates are also refused when they set `systempaths=unconfined`, override
-`MaskedPaths` or `ReadonlyPaths`, or disable SELinux.
+creates are also refused when they set `systempaths=unconfined`, remove a required
+default from `MaskedPaths` or `ReadonlyPaths`, or disable SELinux.
 
 ```yaml
 # Allows: container lifecycle, exec, attach, log streaming (GET /containers/*/logs),
@@ -1061,7 +1079,7 @@ Unsupported, and refused by the proxy:
 - Privileged steps, including admin-trusted plugins that set `privileged: true` (docker-in-docker, buildx).
 - Host bind mounts from a trusted repo's `volumes:` and from `WOODPECKER_BACKEND_DOCKER_VOLUMES`, until you add narrow `allowed_bind_mounts` entries.
 - `WOODPECKER_BACKEND_DOCKER_NETWORK`, because the agent does not own a pre-existing network.
-- `extra_hosts`, devices, added capabilities, sysctls, unmasked system paths (`systempaths=unconfined`, `MaskedPaths` or `ReadonlyPaths` overrides), SELinux disable and published ports.
+- `extra_hosts`, devices, added capabilities, sysctls, unmasked system paths (`systempaths=unconfined`, or a `MaskedPaths` or `ReadonlyPaths` list that leaves out a required default path), SELinux disable and published ports.
 - The kubernetes and local backends (they do not use the Docker socket), and Windows engines and Podman (untested).
 
 Residual risk: steps still run arbitrary images and commands from every pipeline the agent accepts, as root unless a step sets `user`, with outbound network access. Sockguard stops them reaching the host or another owner's resources, it does not make an untrusted pipeline safe. Restrict the proxy socket to the agent process.
@@ -1075,7 +1093,8 @@ Section 5 (Container Runtime) controls.
 **Use for:** any deployment that has to evidence CIS posture — every
 non-compliant `docker run` is rejected at the API boundary with `403`
 before dockerd executes it. Unmasked system paths (`systempaths=unconfined`,
-`MaskedPaths` or `ReadonlyPaths` overrides) and SELinux disable are refused too.
+or a `MaskedPaths` or `ReadonlyPaths` list that leaves out a required default path) and
+SELinux disable are refused too.
 
 ```yaml
 # Enforces CIS 5.3, 5.4, 5.5, 5.9, 5.10, 5.11, 5.12, 5.15, 5.16, 5.17,

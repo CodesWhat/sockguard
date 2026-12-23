@@ -139,8 +139,8 @@ request_body:
     # Seccomp + AppArmor: deny unconfined.
     deny_unconfined_seccomp: true
     deny_unconfined_apparmor: true
-    # Unmasked system paths (systempaths=unconfined, MaskedPaths and
-    # ReadonlyPaths overrides) and SELinux disable expose host /proc and /sys.
+    # Unmasked system paths (systempaths=unconfined, or MaskedPaths or
+    # ReadonlyPaths without a default) and SELinux disable expose host /proc and /sys.
     deny_unconfined_system_paths: true
     deny_selinux_disable: true
 

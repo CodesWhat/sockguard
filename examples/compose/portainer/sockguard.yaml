@@ -26,6 +26,9 @@ request_body:
     allow_remove_volumes: true
     allow_remove_links: false
   container_create:
+    # Refuses a create that would leave /proc unmasked, and still lets a
+    # recreate replay Docker's own masked and read-only path lists.
+    deny_unconfined_system_paths: true
     allowed_bind_mounts: []
   image_pull:
     allow_all_registries: true

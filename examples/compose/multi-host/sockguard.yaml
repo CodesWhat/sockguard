@@ -32,6 +32,12 @@ health:
   enabled: true
   path: /health
 
+request_body:
+  container_create:
+    # Refuses a create that would leave /proc unmasked, and still lets a
+    # recreate replay Docker's own masked and read-only path lists.
+    deny_unconfined_system_paths: true
+
 rules:
   # Ping and version — needed by most clients for connection setup.
   - match: { method: GET, path: "/_ping" }

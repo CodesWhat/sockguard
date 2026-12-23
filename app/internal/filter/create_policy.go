@@ -1082,8 +1082,9 @@ func evalLibpodSELinux(it *createIntent, p *createPolicy) string {
 // evalSystemPaths holds the fields that replace the daemon's masked and
 // read-only path sets to deny_unconfined_system_paths. A non-empty list
 // replaces the default sets just as well as an empty one (a list naming only
-// /x unmasks /proc/kcore and leaves /proc/sys writable), so any list is
-// refused. Compat's nil means the field was absent or JSON null.
+// /x unmasks /proc/kcore and leaves /proc/sys writable), so a compat list is
+// refused unless it keeps every required path, judged per field. See
+// dockerDefaultMaskedPaths. Libpod's unmask is refused whenever it is set.
 func evalSystemPaths(it *createIntent, p *createPolicy) string {
 	if !p.denyUnconfinedPaths {
 		return ""
@@ -1094,8 +1095,8 @@ func evalSystemPaths(it *createIntent, p *createPolicy) string {
 		}
 		return ""
 	}
-	if it.Sec.PathsOverridden {
-		return createReasonText(p, reasonSystemPathsOverride, 0, "")
+	if it.Sec.DroppedPathField != "" {
+		return createReasonText(p, reasonSystemPathsOverride, 0, it.Sec.DroppedPathField+" is missing the default path "+it.Sec.DroppedPath)
 	}
 	return ""
 }
@@ -1467,7 +1468,8 @@ func createReasonText(p *createPolicy, reason createReason, ns int, arg string) 
 	case reasonSystemPathsEntry:
 		return t.prefix + " denied: systempaths=unconfined is not allowed"
 	case reasonSystemPathsOverride:
-		return t.prefix + " denied: overriding MaskedPaths/ReadonlyPaths (systempaths=unconfined equivalent) is not allowed"
+		// arg is the field and the missing path, already joined.
+		return t.prefix + " denied: " + arg + " (systempaths=unconfined equivalent)"
 	case reasonSystemPathsUnmask:
 		return t.prefix + " denied: unmask (systempaths=unconfined equivalent) is not allowed"
 	case reasonCDIRequest:

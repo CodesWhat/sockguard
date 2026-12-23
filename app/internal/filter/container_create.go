@@ -233,9 +233,12 @@ type ContainerCreateOptions struct {
 	DenySelinuxLabelOverride bool
 
 	// DenyUnconfinedSystemPaths prevents systempaths=unconfined in SecurityOpt
-	// AND rejects any request that supplies MaskedPaths or ReadonlyPaths, empty
-	// or not (the direct-API equivalent of systempaths=unconfined). Default false
-	// for backward-compatibility.
+	// AND rejects a MaskedPaths or ReadonlyPaths list that leaves out one of
+	// the required default paths (the direct-API equivalent of
+	// systempaths=unconfined). Each field is judged on its own: absent or null
+	// takes the daemon's defaults, and a list that keeps every required path, with or
+	// without extra paths, passes so a recreate can replay inspect output.
+	// Default false for backward-compatibility.
 	DenyUnconfinedSystemPaths bool
 
 	// ImageTrust configures cosign-backed signature verification.
