@@ -148,7 +148,7 @@ Then add it to your MCP client's config:
         "--read-only",
         "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges:true",
-        "-v", "sockguard-mcp-socket:/var/run/sockguard",
+        "-v", "sockguard-mcp-socket:/var/run/sockguard:ro",
         "-e", "DOCKER_HOST=unix:///var/run/sockguard/sockguard.sock",
         "mcp-server-docker:0.3.0"
       ]
@@ -157,7 +157,7 @@ Then add it to your MCP client's config:
 }
 ```
 
-The server talks to the client over standard input and to Docker over the shared socket, so it runs with no network at all. It uses UID 65532 because the proxy socket is owner-only for that user.
+The server talks to the client over standard input and to Docker over the shared socket, so it runs with no network at all. It uses UID 65532 because the proxy socket is owner-only for that user. The read-only mount still lets it connect, and keeps it from replacing the socket.
 
 The MCP client starts this container with your own Docker access. If the assistant also has a shell on that machine, it can run `docker` directly and skip Sockguard. Put the assistant in a container too, as in the [complete example](#a-complete-example), when you need to rule that out.
 
