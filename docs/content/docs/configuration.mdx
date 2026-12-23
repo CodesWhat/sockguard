@@ -429,7 +429,7 @@ rules:
 The default listener is loopback TCP `127.0.0.1:2375`, which keeps the Docker API proxy off the network unless you explicitly choose otherwise.
 
 - For the safest deployment, use `listen.socket` and share a unix socket.
-- Sockguard hardens the unix socket to `0600` owner-only permissions by default. The published image and fresh named-volume directory use UID/GID `65532`, so a non-root consumer must use UID `65532` too; root can also connect. For another consumer UID, run Sockguard under that matching UID with a pre-owned bind mount, or use authenticated TCP. `listen.socket_mode` accepts one other value: `0660`, group-readable, which also requires `listen.socket_gid` (the group ID that should own the socket). `listen.socket_uid` optionally sets the socket's owning UID for either mode. Any mode other than `0600` or `0660` (with `socket_gid` set) is rejected at startup.
+- Sockguard hardens the unix socket to `0600` owner-only permissions by default. The published image and fresh named-volume directory use UID/GID `65532`, so a non-root consumer must use UID `65532` too; root can also connect. For another consumer UID, run Sockguard under that matching UID with a pre-owned bind mount, or use authenticated TCP. `listen.socket_mode` accepts one other value: `0660`, group-readable, which also requires `listen.socket_gid` (the group ID that should own the socket). `listen.socket_uid` optionally sets the socket's owning UID for either mode. Any mode other than `0600` or `0660` (with `socket_gid` set) is rejected at startup. `socket_uid` and `socket_gid` have to be integers, here and on `admin.listen` and `listeners[]`: Sockguard refuses to load a blank string, a boolean or a fraction instead of reading it as 0.
 - For remote or container-network TCP, configure `listen.tls` so Sockguard requires mutual TLS. Sockguard's mTLS server minimum is TLS 1.3, so callers must support TLS 1.3. (The TLS 1.3 floor applies to the *listener* — the side your clients connect to. The upstream client side, where Sockguard dials a remote Docker daemon, floors at TLS 1.2 for daemon compatibility; see [Remote Upstreams & Failover](/multi-host).)
 - `listen.tls.client_ca_file` still defines the issuing trust root. To avoid trusting every cert that CA can mint, optionally narrow the accepted verified client leaf with the selectors described under [mTLS Client Selectors](#mtls-client-selectors) below. Different selector fields are ANDed, while entries inside one field are ORed.
 - Plaintext non-loopback TCP is rejected unless you set **both** `listen.insecure_allow_plain_tcp: true` and `listen.insecure_allow_unauthenticated_clients: true`. Both acknowledgments are required — one without the other is rejected — so a single fat-fingered flag cannot expose the listener. That mode is only for legacy compatibility on a private, trusted network.
@@ -992,6 +992,7 @@ clients:
 - `clients.client_certificate_profiles` matches the verified mTLS leaf certificate in config order. Each assignment can match `common_names`, `dns_names`, `ip_addresses`, `uri_sans`, `spiffe_ids`, and `public_key_sha256_pins`; different selector fields on the same assignment are ANDed, while entries inside one field are ORed.
 - `clients.unix_peer_profiles` matches unix-socket callers by peer `uids`, `gids`, and `pids`. Different selector fields on the same assignment are ANDed, while entries inside one field are ORed. Every entry has to be an integer. Sockguard refuses to load a blank entry, such as a stray `-`, instead of reading it as 0.
 - `clients.header_credential_profiles` matches a credential in the `X-Sockguard-Credential` header by id and SHA-256 digest. It is checked first and never falls through when a credential is presented. See [Header Credential Profiles](#header-credential-profiles).
+- Entries in these four lists, including `credentials[]`, don't accept unknown keys, and a selector in a `client_certificate_profiles` or `unix_peer_profiles` entry can't be present but empty (`null`, `""`, `[]` or `{}`). Either one could widen what the entry matches, so the config doesn't load. Remove the key or give it a value. Write the entries as YAML, since a dotted key that reaches into one, such as `clients.unix_peer_profiles.uids`, is refused too.
 - `clients.default_profile` is the fallback when no specific assignment matches.
 - Each profile has its own `rules` and `request_body` policy, so one proxy can safely host a read-only dashboard, a container updater, and an admin UI at the same time.
 - `clients.client_certificate_profiles` requires `listen.tls` mutual TLS.
@@ -1551,7 +1552,9 @@ The rewrite runs before the container-create inspector, so the rewritten host pa
 
 The `mutations` block uses a stricter config decode than the rest of this schema: unknown keys and YAML type-coercion (e.g. an unquoted `id: 0` silently becoming the string `"0"`) are both load-time errors here, not silently accepted.
 
-Every other block of the YAML schema tolerates unknown keys: a typo or a key that was removed from the schema still loads. `sockguard validate` logs a warning for each unrecognized key and still reports `validation passed`, and `sockguard validate --strict` exits non-zero instead. Check key names against this reference after editing a config.
+`approvals` rejects unknown keys and type coercion too. Entries in `clients.source_ip_profiles`, `clients.client_certificate_profiles`, `clients.unix_peer_profiles` and `clients.header_credential_profiles` (including `credentials[]`) reject unknown keys.
+
+The rest of the YAML schema tolerates unknown keys: a typo or a key that was removed from the schema still loads. `sockguard validate` logs a warning for each unrecognized key and still reports `validation passed`, and `sockguard validate --strict` exits non-zero instead. Check key names against this reference after editing a config.
 
 ## Rollout Modes
 
@@ -1821,7 +1824,8 @@ fields are mutable; `socket`, `endpoints`, `failover`, `flavor`, and
 
 ### Unrecognized keys
 
-The `mutations` and `approvals` blocks reject unknown YAML keys. For other
+The `mutations` and `approvals` blocks, and the entries of the four
+`clients.*_profiles` assignment lists, reject unknown YAML keys. For other
 unknown keys that the loader accepts, Sockguard records a warning with the
 dotted path, any list indexes, and the file the key came from:
 

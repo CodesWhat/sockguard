@@ -78,6 +78,9 @@ func loadWithData(configPath string, required bool) (*Config, []byte, error) {
 			if err != nil {
 				return nil, nil, err
 			}
+			if err := checkClientAssignmentsStrict(raw); err != nil {
+				return nil, nil, err
+			}
 			if err := v.MergeConfigMap(raw); err != nil {
 				return nil, nil, err
 			}
@@ -531,6 +534,9 @@ func LoadBytes(data []byte) (*Config, error) {
 	if len(data) > 0 {
 		raw, err := decodeConfigYAML(data)
 		if err != nil {
+			return nil, err
+		}
+		if err := checkClientAssignmentsStrict(raw); err != nil {
 			return nil, err
 		}
 		if err := v.MergeConfigMap(raw); err != nil {

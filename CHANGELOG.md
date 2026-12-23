@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Refuse unknown keys in the entries of `clients.source_ip_profiles`, `client_certificate_profiles`, `unix_peer_profiles` and `header_credential_profiles`, and empty selector lists in certificate and unix peer entries. A misspelled `uid` or `expires`, or `uids: []` beside `gids`, widened the match or dropped the expiry. Dotted keys that reach into an entry, such as `clients.unix_peer_profiles.uids`, are refused too, because they were kept or dropped at random. A config with one of these no longer loads.
+- Refuse a blank, boolean or fractional `socket_uid` or `socket_gid`. `""`, `false` and `0.5` loaded as 0, which gave the socket to root. A config with one of these no longer loads.
 - Refuse numeric user IDs above 2147483647 under `require_non_root_user` and exec `allow_root_user: false`. Newer engines refuse such an ID too. Older ones accept it if the image's passwd lists it, and 4294967296 then runs as root. Images that rely on such an ID are now refused by those options.
 - Refuse blank, boolean and fractional entries in the `uids`, `gids` and `pids` lists of `clients.unix_peer_profiles`. A stray `-`, `"1000,"` or `[false]` loaded as 0, which matches root. A config with one of these no longer loads.
 - Refuse config integers that don't fit their field instead of silently truncating them. On every build, `clients.unix_peer_profiles` loaded `uids: [4294967296]` as `[0]`, which matches root, `gids: [-1]` as 4294967295 and `pids: [4294967297]` as 1. A 32-bit build truncated other integers the same way.
