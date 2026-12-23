@@ -348,6 +348,13 @@ func (f *Filter) modifyContainerInspect(resp *http.Response) error {
 		} {
 			redactStringField(payload, key)
 		}
+		// Podman's native inspect repeats the log file's path here. Docker's
+		// LogConfig has no Path.
+		logConfig, _, err := nestedMapValue(payload, "HostConfig", "LogConfig")
+		if err != nil {
+			return rejectResponse(err)
+		}
+		redactStringField(logConfig, "Path")
 		if err := redactGraphDriverData(payload); err != nil {
 			return rejectResponse(err)
 		}

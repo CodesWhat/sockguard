@@ -990,7 +990,7 @@ Together with request-side visibility and exfiltration guardrails, the read-side
 - Fail startup unless process-list, raw archive/export, and stream-style reads are explicitly acknowledged via `insecure_allow_read_exfiltration: true`
 - Redact `Config.Env` on `GET /containers/*/json`
 - Redact `HostConfig.Binds` host paths plus `Mounts[*].Source` on container list/inspect responses
-- Redact `LogPath` and every value under `GraphDriver.Data` on container inspect responses, since both are absolute paths under the daemon's own storage root rather than anything the caller configured; `GraphDriver.Name` is kept
+- Redact `LogPath`, Podman's copy of it in `HostConfig.LogConfig.Path`, and every value under `GraphDriver.Data` on container inspect responses, since all are absolute paths under the daemon's own storage root rather than anything the caller configured; `GraphDriver.Name` is kept
 - Redact `Config.Env` and every value under `GraphDriver.Data` on `GET /images/*/json` (and native `GET /libpod/images/*/json`), the same two fields container inspect redacts, since image inspect otherwise discloses the image's own baked-in build environment plus the storage driver's host filesystem paths for its layers
 - Redact volume `Mountpoint` on `GET /volumes` and `GET /volumes/*`, and blank every value in the volume driver `Options` map (keys stay), since a local-driver volume's `o` and `device` options carry CIFS/NFS credentials and host paths. `Options` is redacted under `redact_mount_paths` or `redact_sensitive_data`, on `GET /system/df` volume entries too
 - Redact container and network address topology on container/network list and inspect responses
@@ -1118,6 +1118,11 @@ Sockguard's runtime image is Chainguard's distroless [`static`](https://www.chai
 Chainguard publishes `static` for amd64 and arm64 only. The `linux/arm/v7` image is built from `scratch` with the same files copied out of that pinned base, which holds CA certificates, user and group entries and package records but no executables. It's tested in CI under emulation, not on real hardware.
 
 ## Runtime Hardening
+
+Run Docker Engine 28.5.2 or later (runc 1.2.8, 1.3.3 or later). Older runc can
+fail to apply masked paths whatever the proxy allows. On package installs runc
+comes from `containerd.io`, so upgrade that too and check `runc --version`. See
+[GHSA-9493-h29p-rfm2](https://github.com/opencontainers/runc/security/advisories/GHSA-9493-h29p-rfm2).
 
 Sockguard runs as UID 65532 (Chainguard `nonroot`) inside the container.
 On stock Docker hosts where `/var/run/docker.sock` is owned by the `docker`

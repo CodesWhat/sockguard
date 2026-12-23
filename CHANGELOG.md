@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Verify Cosign 3 image signature bundles with a signed repository and digest. Sign each release image with its own `docker-reference` annotation.
 - Add global and per-profile resource ceilings for Docker and Podman containers and Docker Swarm service tasks.
 - Publish a `linux/arm/v7` container image next to amd64 and arm64, in the same signed index. It's tested in CI under emulation, not on real hardware.
+- Add a commented opt-in to `arcane-with-management` that lets Arcane's updater recreate standalone containers, at the cost of showing Arcane env values, host paths and addresses.
 
 ### Changed
 
@@ -25,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Refuse numeric user IDs above 2147483647 under `require_non_root_user` and exec `allow_root_user: false`. No engine accepts one, and a 32-bit build would have read it as a non-root name.
 - Refuse config integers that don't fit the build's integer size instead of silently truncating them on 32-bit.
 - Give Docker Hub up to ten minutes to surface a newly pushed image signature during release verification.
+- Redact `HostConfig.LogConfig.Path`, where Podman repeats the log file's host path, under `redact_mount_paths`.
 - Keep non-secret log driver options such as `max-size` and `max-file` readable under `redact_sensitive_data`, so containers and services recreated from inspect output start again.
 - Allow the `runc` runtime in the Portainer preset, so recreating a container from inspect output is no longer denied.
 - Add the required `--dir` flag to the README's TLS bootstrap example and explain when to restart Sockguard after policy edits in the site's Secure setup.
