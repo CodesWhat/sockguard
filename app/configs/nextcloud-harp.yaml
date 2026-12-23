@@ -24,6 +24,8 @@
 #   - The exec list fixes the command line, not the program behind it. HaRP can
 #     upload files anywhere in an ExApp container, including over those
 #     programs.
+#   - Exec inspect isn't tied to nc_app_* containers. It needs the full exec
+#     ID, and no allowed route returns one for any other container.
 #
 # /version, /info, the container and volume lists, networks, events, build,
 # image removal, update, rename, restart, kill, attach, file download and
@@ -45,6 +47,12 @@ health:
 # Container logs need this opt-in. The rules allow logs for ExApps only.
 # Default response redaction still applies.
 insecure_allow_read_exfiltration: true
+
+# An exec start names only the exec, not its container. Refuse any exec that
+# HaRP didn't create through this proxy, so it can't start one that belongs to
+# another container.
+exec_sessions:
+  enabled: true
 
 # Owner isolation labels every container and volume HaRP creates, and HaRP can
 # then only act on or mount the ones that carry the label. It's off by default

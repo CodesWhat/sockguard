@@ -817,7 +817,7 @@ To opt in to more, copy the preset, uncomment what you need and mount your copy:
 
 - **Host network**, for a deploy daemon registered with `net=host`.
 - **GPUs**, with the CUDA or ROCm block.
-- **Bind mounts**, for ExApps deployed with `--mount`.
+- **Bind mounts**, for ExApps deployed with `--mount`. Remove the empty `allowed_bind_mounts: []` above the block, or Sockguard rejects the duplicate key.
 - **Other registries** besides `ghcr.io`, under `image_pull`.
 - **Owner isolation**, described below.
 
@@ -847,6 +847,9 @@ What to know before you use it:
   can use any image already on the host.
 - The exec list fixes the command line, not the program behind it. HaRP can
   upload files anywhere in an ExApp container, including over those programs.
+- HaRP can only start an exec it created through this Sockguard. Exec inspect
+  isn't tied to `nc_app_*` containers, but it needs the full exec ID, and the
+  preset never returns one for another container.
 - Image removal is refused.
 
 This preset doesn't cover the older Docker Socket Proxy deploy daemon. AppAPI
