@@ -23,8 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Refuse numeric user IDs above 2147483647 under `require_non_root_user` and exec `allow_root_user: false`. No engine accepts one, and a 32-bit build would have read it as a non-root name.
-- Refuse config integers that don't fit the build's integer size instead of silently truncating them on 32-bit.
+- Refuse numeric user IDs above 2147483647 under `require_non_root_user` and exec `allow_root_user: false`. Newer engines refuse such an ID too. Older ones accept it if the image's passwd lists it, and 4294967296 then runs as root. Images that rely on such an ID are now refused by those options.
+- Refuse config integers that don't fit their field instead of silently truncating them. On every build, `clients.unix_peer_profiles` loaded `uids: [4294967296]` as `[0]`, which matches root, `gids: [-1]` as 4294967295 and `pids: [4294967297]` as 1. A 32-bit build truncated other integers the same way.
 - Give Docker Hub up to ten minutes to surface a newly pushed image signature during release verification.
 - Redact `HostConfig.LogConfig.Path`, where Podman repeats the log file's host path, under `redact_mount_paths`.
 - Keep non-secret log driver options such as `max-size` and `max-file` readable under `redact_sensitive_data`, so containers and services recreated from inspect output start again.

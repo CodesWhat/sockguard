@@ -2326,8 +2326,10 @@ func isNumericID(id string) bool {
 // allow_root_user:false.
 //
 // The parse is 64-bit, not Atoi: a 32-bit Sockguard can sit in front of a 64-bit
-// daemon, and its Atoi would read a large UID as an ordinary non-root name. No
-// engine accepts a UID above 2^31-1, so both builds refuse one.
+// daemon, and its Atoi would read a large UID as an ordinary non-root name. Both
+// builds refuse a UID above 2^31-1. So do engines on moby/sys/user 0.4.1 and
+// later. Those on 0.4.0 accept one when the image's passwd lists it, and
+// 4294967296 then runs as UID 0.
 //
 // Anything else that isn't a number is a name to the engines and goes through
 // the image's passwd lookup. Sockguard doesn't read that file, so a name other

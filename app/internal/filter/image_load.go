@@ -347,8 +347,12 @@ type imageLoadArchiveInspection struct {
 	configsUnreadable bool
 }
 
+// The schema versions are int64, as the engines decode them on a 64-bit host.
+// An int on a 32-bit build failed to decode a value past its range, which
+// parseImageLoadArchiveFormats and collectOCIIndex read as an index the daemon
+// can't read either, so neither the OCI names nor the OCI configs were checked.
 type imageLoadOCIIndex struct {
-	SchemaVersion int                           `json:"schemaVersion"`
+	SchemaVersion int64                         `json:"schemaVersion"`
 	Manifests     []imageLoadOCIIndexDescriptor `json:"manifests"`
 }
 
@@ -361,7 +365,7 @@ type imageLoadOCIIndexDescriptor struct {
 }
 
 type imageLoadOCIManifest struct {
-	SchemaVersion int                           `json:"schemaVersion"`
+	SchemaVersion int64                         `json:"schemaVersion"`
 	Config        imageLoadOCIIndexDescriptor   `json:"config"`
 	Layers        []imageLoadOCIIndexDescriptor `json:"layers"`
 }
