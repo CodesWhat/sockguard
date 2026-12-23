@@ -64,6 +64,9 @@ func intRangeDecoder(c *mapstructure.DecoderConfig) {
 		if err := checkIntegerRange(from, to); err != nil {
 			return nil, err
 		}
+		if err := checkIntegerListEntries(from, to); err != nil {
+			return nil, err
+		}
 		return from.Interface(), nil
 	}
 	if c.DecodeHook == nil {
@@ -114,6 +117,53 @@ func checkIntegerRange(from, to reflect.Value) error {
 		return nil
 	}
 	return fmt.Errorf("%v is out of range, this field accepts integers from %d to %d", from.Interface(), lowest, highest)
+}
+
+// checkIntegerListEntries refuses a list entry that isn't an integer when to is
+// a list of integers. The weak decoder turns a blank entry, false and 0.5 into
+// 0, so a stray "-" in a unix peer profile's uids matched root. It has to look
+// at the whole list, because the decoder skips hooks for a null entry.
+func checkIntegerListEntries(from, to reflect.Value) error {
+	if to.Kind() != reflect.Slice {
+		return nil
+	}
+	if entry := reflect.Zero(to.Type().Elem()); !entry.CanInt() && !entry.CanUint() {
+		return nil
+	}
+	var entries []any
+	switch from.Kind() {
+	case reflect.String:
+		// An empty string is an empty list. Anything else is comma-separated.
+		if from.String() == "" {
+			return nil
+		}
+		for part := range strings.SplitSeq(from.String(), ",") {
+			entries = append(entries, part)
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range from.Len() {
+			entries = append(entries, from.Index(i).Interface())
+		}
+	default:
+		entries = append(entries, from.Interface())
+	}
+	for i, entry := range entries {
+		switch value := entry.(type) {
+		case nil:
+			return fmt.Errorf("entry %d is blank, expected an integer", i+1)
+		case string:
+			if strings.TrimSpace(value) == "" {
+				return fmt.Errorf("entry %d is blank, expected an integer", i+1)
+			}
+		case bool:
+			return fmt.Errorf("entry %d is %v, expected an integer", i+1, value)
+		case float64:
+			if value != math.Trunc(value) {
+				return fmt.Errorf("entry %d is %v, expected an integer", i+1, value)
+			}
+		}
+	}
+	return nil
 }
 
 func validateResourceCeilings(path string, memory, memorySwap, pids, nanoCPUs, logBuffer int64) []string {

@@ -21,7 +21,7 @@ func TestLoadRefusesUnixPeerSelectorsOutOfRange(t *testing.T) {
 	for field, want := range map[string]string{
 		"uids: [4294967296]":   "from 0 to 4294967295",
 		"uids: [-1]":           "from 0 to 4294967295",
-		"uids: [-1.5]":         "from 0 to 4294967295",
+		"uids: [-1.0]":         "from 0 to 4294967295",
 		"uids: [4294967296.0]": "from 0 to 4294967295",
 		"gids: [-1]":           "from 0 to 4294967295",
 		"gids: [1e30]":         "from 0 to 4294967295",
