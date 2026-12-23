@@ -734,8 +734,16 @@ Docker host. For a local connection, set the socket path in Dockhand's
 environment to `/var/run/sockguard/sockguard.sock`. For a remote connection,
 set `DOCKER_SOCKET=/var/run/sockguard/sockguard.sock` in Hawser. Only Sockguard
 needs the daemon socket. The proxy socket defaults to owner-only access.
-For clients running under another UID, configure a shared group with
-[`listen.socket_gid` and `listen.socket_mode`](/configuration).
+
+The image creates `/var/run/sockguard` with mode `0700` and UID `65532`.
+A client running as another non-root UID needs permission to traverse that
+directory as well as access to the socket. Before starting either container,
+provision a dedicated directory owned by UID `65532` and a shared group with
+mode `0710`. Bind-mount it at `/var/run/sockguard` in both containers instead
+of using the example's named volume. Add the shared GID to both containers
+with `group_add`, keeping the Docker socket group on Sockguard alone.
+Set [`listen.socket_gid`](/configuration) to the shared GID and
+`listen.socket_mode` to `"0660"` in Sockguard.
 
 The process list, terminal, file browser and Swarm views are outside this
 preset. Docker writes are denied, including restarts and stack deployments.

@@ -2,6 +2,8 @@ package filter_test
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -52,13 +54,32 @@ func TestDockhandPresetConformance(t *testing.T) {
 		for _, c := range cases {
 			c.name = prefix + " " + c.name
 			c.path = prefix + c.path
-			fireDrydockCase(t, handler, c)
+			checkDockhandPresetCase(t, handler, c)
 		}
 	}
 	for _, c := range exfilDenialCases {
 		if c.name == "logs-denied" || c.name == "v-prefixed-logs-denied" {
 			continue
 		}
-		fireDrydockCase(t, handler, c)
+		checkDockhandPresetCase(t, handler, c)
+	}
+}
+
+func checkDockhandPresetCase(t *testing.T, handler http.Handler, c presetCase) {
+	t.Helper()
+
+	req := httptest.NewRequest(c.method, c.path, strings.NewReader(c.body))
+	if c.body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	want := http.StatusForbidden
+	if c.allowed {
+		want = http.StatusOK
+	}
+	if rec.Code != want {
+		t.Errorf("%s: %s %s returned %d (body %q), want %d", c.name, c.method, c.path, rec.Code, rec.Body.String(), want)
 	}
 }
