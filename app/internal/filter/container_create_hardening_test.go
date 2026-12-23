@@ -2,8 +2,11 @@ package filter
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -753,7 +756,7 @@ func TestContainerCreatePolicyEnforcesSelinuxAndSystemPathsPolicy(t *testing.T) 
 			name:       "empty MaskedPaths denied when DenyUnconfinedSystemPaths configured",
 			opts:       ContainerCreateOptions{DenyUnconfinedSystemPaths: true, AllowAllCapabilities: true},
 			body:       `{"HostConfig":{"MaskedPaths":[]}}`,
-			wantReason: "container create denied: overriding MaskedPaths/ReadonlyPaths (systempaths=unconfined equivalent) is not allowed",
+			wantReason: "container create denied: MaskedPaths is missing the default path /proc/asound (systempaths=unconfined equivalent)",
 		},
 		{
 			name: "empty MaskedPaths allowed by default (backward compat)",
@@ -764,7 +767,7 @@ func TestContainerCreatePolicyEnforcesSelinuxAndSystemPathsPolicy(t *testing.T) 
 			name:       "empty ReadonlyPaths denied when DenyUnconfinedSystemPaths configured",
 			opts:       ContainerCreateOptions{DenyUnconfinedSystemPaths: true, AllowAllCapabilities: true},
 			body:       `{"HostConfig":{"ReadonlyPaths":[]}}`,
-			wantReason: "container create denied: overriding MaskedPaths/ReadonlyPaths (systempaths=unconfined equivalent) is not allowed",
+			wantReason: "container create denied: ReadonlyPaths is missing the default path /proc/bus (systempaths=unconfined equivalent)",
 		},
 		{
 			name: "absent MaskedPaths (null/omitted) allowed even when DenyUnconfinedSystemPaths",
@@ -772,16 +775,16 @@ func TestContainerCreatePolicyEnforcesSelinuxAndSystemPathsPolicy(t *testing.T) 
 			body: `{"HostConfig":{}}`,
 		},
 		{
-			name:       "non-empty MaskedPaths denied (a replacement list unmasks the rest)",
+			name:       "MaskedPaths without the defaults denied (a replacement list unmasks the rest)",
 			opts:       ContainerCreateOptions{DenyUnconfinedSystemPaths: true, AllowAllCapabilities: true},
 			body:       `{"HostConfig":{"MaskedPaths":["/x"]}}`,
-			wantReason: "container create denied: overriding MaskedPaths/ReadonlyPaths (systempaths=unconfined equivalent) is not allowed",
+			wantReason: "container create denied: MaskedPaths is missing the default path /proc/asound (systempaths=unconfined equivalent)",
 		},
 		{
-			name:       "non-empty ReadonlyPaths denied",
+			name:       "ReadonlyPaths without the defaults denied",
 			opts:       ContainerCreateOptions{DenyUnconfinedSystemPaths: true, AllowAllCapabilities: true},
 			body:       `{"HostConfig":{"ReadonlyPaths":["/x"]}}`,
-			wantReason: "container create denied: overriding MaskedPaths/ReadonlyPaths (systempaths=unconfined equivalent) is not allowed",
+			wantReason: "container create denied: ReadonlyPaths is missing the default path /proc/bus (systempaths=unconfined equivalent)",
 		},
 		{
 			name: "non-empty MaskedPaths allowed when the knob is off",
@@ -804,6 +807,210 @@ func TestContainerCreatePolicyEnforcesSelinuxAndSystemPathsPolicy(t *testing.T) 
 			}
 			if reason != tt.wantReason {
 				t.Fatalf("inspect() reason = %q, want %q", reason, tt.wantReason)
+			}
+		})
+	}
+}
+
+// The arrays Docker 29.9.1 and 20.10.0 return from inspect for a default
+// container, as a recreate replays them. Exported for the preset tests.
+const (
+	Docker29MaskedPathsJSON = `["/proc/acpi","/proc/asound","/proc/interrupts","/proc/kcore","/proc/keys","/proc/latency_stats",` +
+		`"/proc/sched_debug","/proc/scsi","/proc/timer_list","/proc/timer_stats","/sys/devices/virtual/powercap",` +
+		`"/sys/firmware","/sys/devices/system/cpu/cpu0/thermal_throttle"]`
+	Docker29ReadonlyPathsJSON = `["/proc/bus","/proc/fs","/proc/irq","/proc/sys","/proc/sysrq-trigger"]`
+
+	docker2010MaskedPathsJSON = `["/proc/asound","/proc/acpi","/proc/kcore","/proc/keys","/proc/latency_stats",` +
+		`"/proc/timer_list","/proc/timer_stats","/proc/sched_debug","/proc/scsi","/sys/firmware"]`
+	docker2010ReadonlyPathsJSON = `["/proc/bus","/proc/fs","/proc/irq","/proc/sys","/proc/sysrq-trigger"]`
+)
+
+func TestContainerCreateSystemPathsKeepsDefaults(t *testing.T) {
+	missing := func(field, path string) string {
+		return "container create denied: " + field + " is missing the default path " + path + " (systempaths=unconfined equivalent)"
+	}
+	body := func(masked, readonly string) string {
+		return `{"HostConfig":{"MaskedPaths":` + masked + `,"ReadonlyPaths":` + readonly + `}}`
+	}
+	unknown := func(path string) string {
+		return fmt.Sprintf("container create denied: MaskedPaths has an entry that isn't a Docker default: %q (systempaths=unconfined equivalent)", path)
+	}
+	// withFirst puts entries ahead of the default masked paths.
+	withFirst := func(entries string) string {
+		return strings.Replace(docker2010MaskedPathsJSON, `[`, `[`+entries+`,`, 1)
+	}
+	without := func(list, path string) string {
+		out := strings.Replace(list, `"`+path+`",`, "", 1)
+		if out == list {
+			out = strings.Replace(list, `,"`+path+`"`, "", 1)
+		}
+		if out == list {
+			t.Fatalf("%q is not in %s", path, list)
+		}
+		return out
+	}
+
+	type testCase struct {
+		name string
+		body string
+		want string
+	}
+	tests := []testCase{
+		{"Docker 29 arrays", body(Docker29MaskedPathsJSON, Docker29ReadonlyPathsJSON), ""},
+		{"Docker 20.10.0 arrays, without powercap", body(docker2010MaskedPathsJSON, docker2010ReadonlyPathsJSON), ""},
+		{
+			"order does not matter",
+			body(
+				`["/sys/firmware","/proc/scsi","/proc/sched_debug","/proc/timer_stats",`+
+					`"/proc/timer_list","/proc/latency_stats","/proc/keys","/proc/kcore","/proc/acpi","/proc/asound"]`,
+				`["/proc/sysrq-trigger","/proc/sys","/proc/irq","/proc/fs","/proc/bus"]`,
+			),
+			"",
+		},
+		{
+			"reordered and repeated read-only defaults",
+			body("null", `["/proc/sys","/proc/sysrq-trigger","/proc/irq","/proc/sys","/proc/fs","/proc/bus","/proc/bus"]`),
+			"",
+		},
+		{"cpu0 thermal_throttle", body(withFirst(`"/sys/devices/system/cpu/cpu0/thermal_throttle"`), "null"), ""},
+		{"cpu15 thermal_throttle", body(withFirst(`"/sys/devices/system/cpu/cpu15/thermal_throttle"`), "null"), ""},
+		{"duplicated defaults", body(withFirst(`"/proc/kcore","/proc/asound","/proc/kcore"`), "null"), ""},
+		{"/dev first", body(withFirst(`"/dev"`), "null"), unknown("/dev")},
+		{"/dev last", body(strings.Replace(docker2010MaskedPathsJSON, `]`, `,"/dev"]`, 1), "null"), unknown("/dev")},
+		{"dot-dot path first", body(withFirst(`"/x/../proc/kcore"`), "null"), unknown("/x/../proc/kcore")},
+		{"symlink-style path", body(withFirst(`"/proc/self/root/proc/kcore"`), "null"), unknown("/proc/self/root/proc/kcore")},
+		{"prefix variant", body(withFirst(`"/proc/kcore2"`), "null"), unknown("/proc/kcore2")},
+		{"trailing slash", body(withFirst(`"/proc/interrupts/"`), "null"), unknown("/proc/interrupts/")},
+		{"empty string", body(withFirst(`""`), "null"), unknown("")},
+		{"null entry", body(withFirst(`null`), "null"), unknown("")},
+		{
+			"thermal_throttle without digits",
+			body(withFirst(`"/sys/devices/system/cpu/cpu/thermal_throttle"`), "null"),
+			unknown("/sys/devices/system/cpu/cpu/thermal_throttle"),
+		},
+		{
+			"dot-dot under cpu0",
+			body(withFirst(`"/sys/devices/system/cpu/cpu0/../x"`), "null"),
+			unknown("/sys/devices/system/cpu/cpu0/../x"),
+		},
+		{
+			"non-ASCII cpu digit",
+			body(withFirst("\"/sys/devices/system/cpu/cpu\u0663/thermal_throttle\""), "null"),
+			unknown("/sys/devices/system/cpu/cpu\u0663/thermal_throttle"),
+		},
+		{
+			"long entry is cut",
+			body(withFirst(`"/`+strings.Repeat("a", 4096)+`"`), "null"),
+			unknown(echoRefusedKey("/" + strings.Repeat("a", 4096))),
+		},
+		{
+			"unknown masked entry is named before a short read-only list",
+			body(withFirst(`"/dev"`), "[]"),
+			unknown("/dev"),
+		},
+		{"null arrays", body("null", "null"), ""},
+		{"masked defaults alone", `{"HostConfig":{"MaskedPaths":` + Docker29MaskedPathsJSON + `}}`, ""},
+		{"readonly defaults alone", `{"HostConfig":{"ReadonlyPaths":` + Docker29ReadonlyPathsJSON + `}}`, ""},
+		{"both empty", body("[]", "[]"), missing("MaskedPaths", "/proc/asound")},
+		{"good masked, empty readonly", body(Docker29MaskedPathsJSON, "[]"), missing("ReadonlyPaths", "/proc/bus")},
+		{"empty masked, good readonly", body("[]", Docker29ReadonlyPathsJSON), missing("MaskedPaths", "/proc/asound")},
+		{"null masked, empty readonly", body("null", "[]"), missing("ReadonlyPaths", "/proc/bus")},
+		{"empty masked, null readonly", body("[]", "null"), missing("MaskedPaths", "/proc/asound")},
+		{
+			"match is exact",
+			body(strings.Replace(docker2010MaskedPathsJSON, `"/proc/kcore"`, `"/proc/kcore/"`, 1), "null"),
+			missing("MaskedPaths", "/proc/kcore"),
+		},
+		{
+			"case-variant key alone is read like the field",
+			`{"hostconfig":{"maskedpaths":[]}}`,
+			missing("MaskedPaths", "/proc/asound"),
+		},
+		{
+			"top-level HostConfig field",
+			`{"MaskedPaths":[]}`,
+			`container create denied: HostConfig field "MaskedPaths" at the top level of the body is not allowed (nest it under HostConfig)`,
+		},
+	}
+	for _, path := range []string{
+		"/proc/asound", "/proc/acpi", "/proc/kcore", "/proc/keys", "/proc/latency_stats", "/proc/timer_list",
+		"/proc/timer_stats", "/proc/sched_debug", "/proc/scsi", "/sys/firmware",
+	} {
+		tests = append(tests, testCase{
+			"masked without " + path,
+			body(without(docker2010MaskedPathsJSON, path), docker2010ReadonlyPathsJSON),
+			missing("MaskedPaths", path),
+		})
+	}
+	for _, path := range []string{"/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"} {
+		tests = append(tests, testCase{
+			"readonly without " + path,
+			body(docker2010MaskedPathsJSON, without(docker2010ReadonlyPathsJSON, path)),
+			missing("ReadonlyPaths", path),
+		})
+	}
+
+	for _, extra := range []string{"/", "/proc/self/root", "/..", "/proc/sys/", "", "/data", "/dev"} {
+		want := fmt.Sprintf("container create denied: ReadonlyPaths has an entry that isn't a Docker default: %q (systempaths=unconfined equivalent)", extra)
+		tests = append(tests,
+			testCase{
+				"extra read-only " + strconv.Quote(extra) + " first",
+				body(docker2010MaskedPathsJSON, strings.Replace(docker2010ReadonlyPathsJSON, `[`, `[`+strconv.Quote(extra)+`,`, 1)),
+				want,
+			},
+			testCase{
+				"extra read-only " + strconv.Quote(extra) + " last",
+				body(docker2010MaskedPathsJSON, strings.Replace(docker2010ReadonlyPathsJSON, `]`, `,`+strconv.Quote(extra)+`]`, 1)),
+				want,
+			},
+		)
+	}
+	tests = append(tests, testCase{
+		"null read-only entry",
+		body("null", strings.Replace(docker2010ReadonlyPathsJSON, `[`, `[null,`, 1)),
+		`container create denied: ReadonlyPaths has an entry that isn't a Docker default: "" (systempaths=unconfined equivalent)`,
+	})
+
+	on := newContainerCreatePolicy(ContainerCreateOptions{DenyUnconfinedSystemPaths: true, AllowAllCapabilities: true})
+	off := newContainerCreatePolicy(ContainerCreateOptions{AllowAllCapabilities: true})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inspect := func(policy containerCreatePolicy) string {
+				req := httptest.NewRequest(http.MethodPost, "/containers/create", strings.NewReader(tt.body))
+				reason, err := policy.inspect(nil, req, "/containers/create")
+				if err != nil {
+					t.Fatalf("inspect() error = %v", err)
+				}
+				return reason
+			}
+			if got := inspect(on); got != tt.want {
+				t.Errorf("reason = %q, want %q", got, tt.want)
+			}
+			// The top-level form is refused whatever the knob says.
+			if got := inspect(off); got != "" && !strings.Contains(got, "at the top level") {
+				t.Errorf("with the gate off, reason = %q, want allow", got)
+			}
+		})
+	}
+}
+
+// A key given twice, exactly or in another letter case, never reaches the
+// struct decode, so a good list can't stand in front of an empty one.
+func TestContainerCreateSystemPathsRepeatedKeys(t *testing.T) {
+	policy := newContainerCreatePolicy(ContainerCreateOptions{DenyUnconfinedSystemPaths: true})
+	for name, body := range map[string]string{
+		"duplicate":    `{"HostConfig":{"MaskedPaths":[],"MaskedPaths":` + Docker29MaskedPathsJSON + `}}`,
+		"case variant": `{"HostConfig":{"ReadonlyPaths":` + Docker29ReadonlyPathsJSON + `,"readonlypaths":[]}}`,
+		"null after":   `{"HostConfig":{"MaskedPaths":[],"MaskedPaths":null}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/containers/create", strings.NewReader(body))
+			reason, err := policy.inspect(nil, req, "/containers/create")
+			if err == nil {
+				t.Fatalf("inspect() = %q with no error, want the ambiguous body refused", reason)
+			}
+			if !strings.Contains(err.Error(), "request body denied") {
+				t.Fatalf("inspect() error = %v, want the ambiguous body refusal", err)
 			}
 		})
 	}

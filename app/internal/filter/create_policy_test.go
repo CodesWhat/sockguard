@@ -205,7 +205,7 @@ func TestEvaluateConfinementDims(t *testing.T) {
 		{"compat selinux disable allowed through", compat(containerCreatePolicy{denySelinuxLabelOverride: true}, secOpt("label=disable")), ""},
 		{"compat selinux disable denied", compat(strict, secOpt("label:disable")), "container create denied: label=disable (SELinux disable) is not allowed"},
 		{"compat systempaths entry", compat(containerCreatePolicy{denyUnconfinedSystemPaths: true}, secOpt("systempaths=unconfined")), "container create denied: systempaths=unconfined is not allowed"},
-		{"compat masked paths", compat(containerCreatePolicy{denyUnconfinedSystemPaths: true}, containerCreateRequest{HostConfig: containerCreateHostConfig{MaskedPaths: emptyPaths}}), "container create denied: overriding MaskedPaths/ReadonlyPaths (systempaths=unconfined equivalent) is not allowed"},
+		{"compat masked paths", compat(containerCreatePolicy{denyUnconfinedSystemPaths: true}, containerCreateRequest{HostConfig: containerCreateHostConfig{MaskedPaths: emptyPaths}}), "container create denied: MaskedPaths is missing the default path /proc/asound (systempaths=unconfined equivalent)"},
 		{"compat paths gate off", compat(containerCreatePolicy{}, containerCreateRequest{HostConfig: containerCreateHostConfig{ReadonlyPaths: emptyPaths}}), ""},
 		{"compat cap add", compat(containerCreatePolicy{}, containerCreateRequest{HostConfig: containerCreateHostConfig{CapAdd: []string{"NET_ADMIN"}}}), `container create denied: capability "NET_ADMIN" is not in the allowed list`},
 		{"compat no-new-privileges", compat(containerCreatePolicy{requireNoNewPrivileges: true}, secOpt("no-new-privileges:false")), `container create denied: no-new-privileges is required (set HostConfig.SecurityOpt to include "no-new-privileges:true")`},

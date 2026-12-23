@@ -21,9 +21,11 @@
 # Bounding the writes:
 #   - Privileged mode, host network, PID, IPC, user and cgroup namespaces,
 #     devices, capability additions, sysctls, unconfined seccomp and AppArmor,
-#     unmasked system paths (systempaths=unconfined, MaskedPaths and
-#     ReadonlyPaths overrides), SELinux disable and published ports are refused. Joining another container's
-#     namespaces (container:<id>) is refused too.
+#     unmasked system paths (systempaths=unconfined, a required default path
+#     missing from MaskedPaths or ReadonlyPaths, or a custom extra masked or
+#     read-only path, so a container with its own lists can't be recreated
+#     here), SELinux disable and published ports are refused. Joining another
+#     container's namespaces (container:<id>) is refused too.
 #   - Bind mounts are refused outside allowed_bind_mounts. The shipped entry
 #     is a placeholder for Arcane's compose projects directory; replace it
 #     with the host paths your projects mount, as narrowly as possible. The
