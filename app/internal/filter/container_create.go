@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http"
 	"path"
 	"slices"
@@ -2316,18 +2317,30 @@ func isNumericID(id string) bool {
 	return err == nil
 }
 
-// isNumericRootUID reports whether userPart is the numeric UID 0. It parses
-// with strconv.Atoi on purpose: dockerd and Podman resolve Config.User and exec
-// User through moby/sys/user, whose parseNumeric is strconv.Atoi. That accepts
-// a sign prefix and zero padding, so "+0", "-0", "00", and "+00" all run as
-// root. ParseUint rejects the sign and let "+0" past require_non_root_user and
-// allow_root_user:false. A value Atoi rejects (overflow, "abc") is a name to the
-// engines too and goes through the image's passwd lookup. Sockguard doesn't
-// read that file, so a name other than "root" is accepted as non-root even
-// though the image could map it to UID 0.
+// isNumericRootUID reports whether userPart is a number the non-root gates have
+// to refuse: UID 0, or a value outside the signed 32-bit range. It parses signed
+// decimal on purpose: dockerd and Podman resolve Config.User and exec User
+// through moby/sys/user, whose parseNumeric is strconv.Atoi. That accepts a sign
+// prefix and zero padding, so "+0", "-0", "00", and "+00" all run as root.
+// ParseUint rejects the sign and let "+0" past require_non_root_user and
+// allow_root_user:false.
+//
+// The parse is 64-bit, not Atoi: a 32-bit Sockguard can sit in front of a 64-bit
+// daemon, and its Atoi would read a large UID as an ordinary non-root name. Both
+// builds refuse a UID above 2^31-1. So do engines on moby/sys/user 0.4.1 and
+// later. Those on 0.4.0 accept one when the image's passwd lists it, and
+// 4294967296 then runs as UID 0.
+//
+// Anything else that isn't a number is a name to the engines and goes through
+// the image's passwd lookup. Sockguard doesn't read that file, so a name other
+// than "root" is accepted as non-root even though the image could map it to UID
+// 0.
 func isNumericRootUID(userPart string) bool {
-	n, err := strconv.Atoi(userPart)
-	return err == nil && n == 0
+	n, err := strconv.ParseInt(userPart, 10, 64)
+	if errors.Is(err, strconv.ErrRange) {
+		return true
+	}
+	return err == nil && (n == 0 || n < math.MinInt32 || n > math.MaxInt32)
 }
 
 // capDropContainsAll returns true when CapDrop includes the literal "ALL"

@@ -2994,7 +2994,7 @@ func TestIsNonRootUserEdgeCases(t *testing.T) {
 		{"signed +0 with group is root", "+0:0", false},
 		{"signed zero-padded +00 is root", "+00", false},
 		{"signed +1000 is non-root", "+1000", true},
-		{"overflow is a name", "99999999999999999999", true},
+		{"oversized number is refused", "99999999999999999999", false},
 		{"non-root name", "nobody", true},
 		{"non-root uid", "1000", true},
 		{"user:group form non-root", "1000:1000", true},

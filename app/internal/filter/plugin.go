@@ -27,8 +27,8 @@ const maxPluginPrivilegesBodyBytes = 1 << 20 // 1 MiB
 // maxPluginDecompressedBytes bounds the *decompressed* size of a plugin-create
 // archive to defuse gzip bombs: a body within the compressed maxPluginBodyBytes
 // cap can otherwise expand to hundreds of GiB during the tar walk + drain.
-const maxPluginDecompressedBytes = 4 << 30 // 4 GiB (gzip-bomb guard)
-const maxPluginConfigBytes = 64 << 10      // 64 KiB
+const maxPluginDecompressedBytes int64 = 4 << 30 // 4 GiB (gzip-bomb guard)
+const maxPluginConfigBytes = 64 << 10            // 64 KiB
 const pluginConfigName = "config.json"
 
 // errPluginDecompressedTooLarge is surfaced (unwrapped) by the gzip-tar probe

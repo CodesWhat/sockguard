@@ -1321,3 +1321,123 @@ test("published-image Grype scan has no Buildx setup and a bounded retrying dige
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+const IMAGE_PLATFORMS = ["linux/amd64", "linux/arm64", "linux/arm/v7"];
+const PLATFORM_SCANS = [
+  ["release-from-tag.yml", "Release: Grype Scan (Published Image"],
+  ["security-grype.yml", "Security: Grype Scan (Published Release Image"],
+];
+
+function publishedScanJob(file, jobName) {
+  const lines = fs.readFileSync(path.join(ROOT, ".github", "workflows", file), "utf8").split("\n");
+  const start = lines.findIndex((l) => l.includes(`name: "${jobName}`));
+  assert.notEqual(start, -1, `${file}: published-image Grype job not found`);
+  const next = lines.findIndex((l, i) => i > start && /^ {2}[A-Za-z0-9_-]+:\s*$/u.test(l));
+  return lines.slice(start, next === -1 ? lines.length : next).join("\n");
+}
+
+// Runs a job's digest step against a fake `docker` that prints this index.
+function resolveDigest(job, platform, manifests) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "platform-digest-"));
+  try {
+    fs.writeFileSync(path.join(tmp, "index.json"), JSON.stringify({ manifests }));
+    fs.writeFileSync(
+      path.join(tmp, "docker"),
+      `#!/usr/bin/env bash\nif [ "$2" = "version" ]; then exit 0; fi\ncat "${tmp}/index.json"\n`,
+      { mode: 0o755 },
+    );
+    const script = path.join(tmp, "digest.sh");
+    fs.writeFileSync(script, stepRunScript(job, "Resolve platform-specific digest"));
+    const out = path.join(tmp, "out.txt");
+    fs.writeFileSync(out, "");
+    const r = spawnSync("bash", [script], {
+      encoding: "utf8",
+      env: {
+        PATH: `${tmp}:${process.env.PATH}`,
+        IMAGE_REF: "ghcr.io/codeswhat/sockguard:9.9.9",
+        IMAGE_TAG: "9.9.9",
+        GITHUB_REPOSITORY: "CodesWhat/sockguard",
+        PLATFORM: platform,
+        GITHUB_OUTPUT: out,
+      },
+    });
+    return { status: r.status, stdout: r.stdout, output: fs.readFileSync(out, "utf8").trim() };
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+const entry = (letter, architecture, variant) => ({
+  digest: `sha256:${letter.repeat(64)}`,
+  platform: { os: "linux", architecture, ...(variant ? { variant } : {}) },
+});
+// arm64 carries v8 here, and an arm/v6 entry sits ahead of v7, so matching on
+// architecture or variant alone picks the wrong manifest.
+const INDEX = [
+  entry("a", "amd64"),
+  entry("b", "arm64", "v8"),
+  entry("c", "arm", "v6"),
+  entry("d", "arm", "v7"),
+  { digest: `sha256:${"e".repeat(64)}`, platform: { os: "unknown", architecture: "unknown" } },
+];
+
+test("the release publishes and scans the same image platforms", () => {
+  const release = fs.readFileSync(
+    path.join(ROOT, ".github", "workflows", "release-from-tag.yml"),
+    "utf8",
+  );
+  assert.equal(/^ {2}DOCKER_PLATFORMS: (.+)$/mu.exec(release)?.[1], IMAGE_PLATFORMS.join(","));
+  for (const [file, jobName] of PLATFORM_SCANS) {
+    const matrix = [...publishedScanJob(file, jobName).matchAll(/^ {10}- platform: (\S+)$/gmu)];
+    assert.deepEqual(
+      matrix.map((m) => m[1]),
+      IMAGE_PLATFORMS,
+      file,
+    );
+  }
+});
+
+test("published-image scans resolve each platform to its own manifest", () => {
+  for (const [file, jobName] of PLATFORM_SCANS) {
+    const job = publishedScanJob(file, jobName);
+    for (const [platform, letter] of [
+      ["linux/amd64", "a"],
+      ["linux/arm64", "b"],
+      ["linux/arm/v7", "d"],
+    ]) {
+      const r = resolveDigest(job, platform, INDEX);
+      assert.equal(r.status, 0, `${file} ${platform}: ${r.stdout}`);
+      assert.equal(
+        r.output,
+        `ref=ghcr.io/codeswhat/sockguard@sha256:${letter.repeat(64)}`,
+        `${file} ${platform}`,
+      );
+    }
+  }
+});
+
+test("a missing platform fails the scan, except arm/v7 on an already published release", () => {
+  for (const [file, jobName] of PLATFORM_SCANS) {
+    const job = publishedScanJob(file, jobName);
+    for (const platform of IMAGE_PLATFORMS) {
+      const without = INDEX.filter(
+        (m) =>
+          `${m.platform.os}/${m.platform.architecture}` !==
+          platform.split("/").slice(0, 2).join("/"),
+      );
+      const r = resolveDigest(job, platform, without);
+      const skips = file === "security-grype.yml" && platform === "linux/arm/v7";
+      assert.equal(r.status === 0, skips, `${file} ${platform}: ${r.stdout}`);
+      assert.equal(r.output, "", `${file} ${platform} must not emit a ref`);
+      assert.match(
+        r.stdout,
+        skips ? /^::notice::.*skipping/mu : /^::error::No manifest found/mu,
+        `${file} ${platform}`,
+      );
+    }
+  }
+  // With no ref there's nothing for the scanner or the SARIF upload to run on.
+  const job = publishedScanJob(...PLATFORM_SCANS[1]);
+  assert.match(job, /^ {8}if: steps\.platform_digest\.outputs\.ref != ''$/mu);
+  assert.match(job, /^ {8}if: always\(\) && steps\.grype\.outcome != 'skipped' && /mu);
+});

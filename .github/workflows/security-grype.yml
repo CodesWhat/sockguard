@@ -483,6 +483,8 @@ jobs:
             slug: linux-amd64
           - platform: linux/arm64
             slug: linux-arm64
+          - platform: linux/arm/v7
+            slug: linux-arm-v7
     steps:
       # Stays audit, same reasoning as grype-image above: pulls a published
       # image from GHCR, no fixed allowlist yet.
@@ -514,12 +516,19 @@ jobs:
           # reason.
           repo_lower="$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
           image_ref="ghcr.io/${repo_lower}:${IMAGE_TAG}"
-          os="${PLATFORM%%/*}"
-          arch="${PLATFORM##*/}"
+          # os/arch or os/arch/variant. The variant is matched only when the
+          # platform names one.
+          IFS=/ read -r os arch variant <<< "${PLATFORM}"
           manifest="$(docker buildx imagetools inspect "${image_ref}" --raw)"
-          digest="$(printf '%s' "${manifest}" | jq -r --arg os "${os}" --arg arch "${arch}" \
-            '.manifests[] | select(.platform.os == $os and .platform.architecture == $arch) | .digest')"
+          digest="$(printf '%s' "${manifest}" | jq -r --arg os "${os}" --arg arch "${arch}" --arg variant "${variant}" \
+            '.manifests[] | select(.platform.os == $os and .platform.architecture == $arch and ($variant == "" or .platform.variant == $variant)) | .digest')"
           if [ -z "${digest}" ] || [ "${digest}" = "null" ]; then
+            # Releases cut before arm/v7 shipped don't carry it. Every other
+            # platform has to be there.
+            if [ "${PLATFORM}" = "linux/arm/v7" ]; then
+              echo "::notice::${image_ref} has no ${PLATFORM} manifest; skipping its scan"
+              exit 0
+            fi
             echo "::error::No manifest found for platform ${PLATFORM} in ${image_ref}"
             exit 1
           fi
@@ -527,6 +536,7 @@ jobs:
 
       - name: Run Grype vulnerability scanner
         # Same severity gate as grype-image above: fail on HIGH/CRITICAL.
+        if: steps.platform_digest.outputs.ref != ''
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
         id: grype
         with:
@@ -537,14 +547,14 @@ jobs:
           output-format: sarif
 
       - name: Upload Grype SARIF to code scanning
-        if: always() && github.event.repository.visibility == 'public'
+        if: always() && steps.grype.outcome != 'skipped' && github.event.repository.visibility == 'public'
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: ${{ steps.grype.outputs.sarif }}
           category: grype-published-release-${{ matrix.slug }}
 
       - name: Summarize
-        if: always()
+        if: always() && steps.grype.outcome != 'skipped'
         env:
           PLATFORM: ${{ matrix.platform }}
           IMAGE_REF: ${{ steps.platform_digest.outputs.ref }}

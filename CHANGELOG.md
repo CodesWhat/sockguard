@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add a read-only monitoring preset for Dockhand, including connections through Hawser.
 - Verify Cosign 3 image signature bundles with a signed repository and digest. Sign each release image with its own `docker-reference` annotation.
 - Add global and per-profile resource ceilings for Docker and Podman containers and Docker Swarm service tasks.
+- Publish a `linux/arm/v7` container image next to amd64 and arm64, in the same signed index. It's tested in CI under emulation, not on real hardware.
 - Add a commented opt-in to `arcane-with-management` that lets Arcane's updater recreate standalone containers, at the cost of showing Arcane env values, host paths and addresses.
 
 ### Changed
@@ -22,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Refuse numeric user IDs above 2147483647 under `require_non_root_user` and exec `allow_root_user: false`. Newer engines refuse such an ID too. Older ones accept it if the image's passwd lists it, and 4294967296 then runs as root. Images that rely on such an ID are now refused by those options.
+- Refuse config integers that don't fit their field instead of silently truncating them. On every build, `clients.unix_peer_profiles` loaded `uids: [4294967296]` as `[0]`, which matches root, `gids: [-1]` as 4294967295 and `pids: [4294967297]` as 1. A 32-bit build truncated other integers the same way.
 - Give Docker Hub up to ten minutes to surface a newly pushed image signature during release verification.
 - Redact `HostConfig.LogConfig.Path`, where Podman repeats the log file's host path, under `redact_mount_paths`.
 - Keep non-secret log driver options such as `max-size` and `max-file` readable under `redact_sensitive_data`, so containers and services recreated from inspect output start again.

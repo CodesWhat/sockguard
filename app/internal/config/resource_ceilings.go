@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -51,6 +52,68 @@ func strictResourceCeilingsDecoder(c *mapstructure.DecoderConfig) {
 		return
 	}
 	c.DecodeHook = mapstructure.ComposeDecodeHookFunc(hook, c.DecodeHook)
+}
+
+// intRangeDecoder refuses a number that doesn't fit the integer field it's
+// headed for, signed or unsigned. mapstructure stores it with reflect's SetInt
+// or SetUint, which truncate, so a unix peer uid of 4294967296 loaded as 0 and
+// matched root. Integer strings need no check here: the weak decoder parses
+// them at the field's own width.
+func intRangeDecoder(c *mapstructure.DecoderConfig) {
+	hook := func(from, to reflect.Value) (any, error) {
+		if err := checkIntegerRange(from, to); err != nil {
+			return nil, err
+		}
+		return from.Interface(), nil
+	}
+	if c.DecodeHook == nil {
+		c.DecodeHook = hook
+		return
+	}
+	c.DecodeHook = mapstructure.ComposeDecodeHookFunc(hook, c.DecodeHook)
+}
+
+// checkIntegerRange returns an error for a number in from that to can't hold.
+// A from that isn't a number passes, as does a to that isn't an integer. A
+// fraction inside the range is left for the decoder to truncate.
+func checkIntegerRange(from, to reflect.Value) error {
+	var lowest int64
+	var highest uint64
+	fits := true
+	switch {
+	case to.CanInt():
+		lowest = int64(math.MinInt64) >> (64 - to.Type().Bits())
+		highest = uint64(math.MaxInt64) >> (64 - to.Type().Bits())
+		switch {
+		case from.CanInt():
+			fits = !to.OverflowInt(from.Int())
+		case from.CanUint():
+			fits = from.Uint() <= highest
+		case from.CanFloat():
+			// Written so NaN doesn't fit either.
+			f := from.Float()
+			fits = f >= float64(lowest) && f < -float64(lowest)
+		}
+	case to.CanUint():
+		highest = uint64(math.MaxUint64) >> (64 - to.Type().Bits())
+		switch {
+		case from.CanInt():
+			if n := from.Int(); n >= 0 {
+				fits = !to.OverflowUint(uint64(n))
+			} else {
+				fits = false
+			}
+		case from.CanUint():
+			fits = !to.OverflowUint(from.Uint())
+		case from.CanFloat():
+			f := from.Float()
+			fits = f >= 0 && f < math.Ldexp(1, to.Type().Bits())
+		}
+	}
+	if fits {
+		return nil
+	}
+	return fmt.Errorf("%v is out of range, this field accepts integers from %d to %d", from.Interface(), lowest, highest)
 }
 
 func validateResourceCeilings(path string, memory, memorySwap, pids, nanoCPUs, logBuffer int64) []string {

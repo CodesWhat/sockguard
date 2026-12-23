@@ -8,7 +8,7 @@ on:
 permissions: read-all
 
 env:
-  DOCKER_PLATFORMS: linux/amd64,linux/arm64
+  DOCKER_PLATFORMS: linux/amd64,linux/arm64,linux/arm/v7
   CI_VERIFY_WORKFLOW_FILE: ci-verify.yml
   GORELEASER_VERSION: v2.18.0
 
@@ -1767,6 +1767,8 @@ jobs:
             slug: linux-amd64
           - platform: linux/arm64
             slug: linux-arm64
+          - platform: linux/arm/v7
+            slug: linux-arm-v7
     steps:
       # PKG-1: block mode. The older note here said this job had no fixed
       # allowlist yet; the v2.1.0 and v2.1.0-rc.2 audit logs give one, and both
@@ -1833,8 +1835,9 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
-          os="${PLATFORM%%/*}"
-          arch="${PLATFORM##*/}"
+          # os/arch or os/arch/variant. The variant is matched only when the
+          # platform names one.
+          IFS=/ read -r os arch variant <<< "${PLATFORM}"
           # Strip the :tag suffix rather than rebuilding from github.repository:
           # GHCR rejects mixed-case paths and github.repository preserves the
           # repo's actual case (CodesWhat/sockguard); IMAGE_REF is already the
@@ -1859,8 +1862,8 @@ jobs:
             fi
             sleep $((attempt * 10))
           done
-          digest="$(printf '%s' "${manifest}" | jq -r --arg os "${os}" --arg arch "${arch}" \
-            '.manifests[] | select(.platform.os == $os and .platform.architecture == $arch) | .digest')"
+          digest="$(printf '%s' "${manifest}" | jq -r --arg os "${os}" --arg arch "${arch}" --arg variant "${variant}" \
+            '.manifests[] | select(.platform.os == $os and .platform.architecture == $arch and ($variant == "" or .platform.variant == $variant)) | .digest')"
           if [ -z "${digest}" ] || [ "${digest}" = "null" ]; then
             echo "::error::No manifest found for platform ${PLATFORM} in ${IMAGE_REF}"
             exit 1
