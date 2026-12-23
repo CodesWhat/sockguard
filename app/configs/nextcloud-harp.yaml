@@ -1,0 +1,195 @@
+# Sockguard, Nextcloud HaRP Preset
+#
+# For Nextcloud HaRP v0.4.8, the deploy daemon AppAPI v35.0.4 uses to run
+# ExApps. Covers ExApp image pulls, install, start, stop, removal, logs and
+# certificate installation.
+#
+# HaRP must find Sockguard's Unix socket at /var/run/docker.sock. Share the
+# socket's directory with the HaRP container and link to it from there. A
+# mounted socket file goes stale when Sockguard restarts. HaRP refuses nothing
+# on its own loopback port 24000, so these rules are what limits that port.
+#
+# HaRP can only create and manage containers named nc_app_*. The volume routes
+# are limited to nc_app_*_data.
+#
+# What this does not limit:
+#   - HaRP can manage every nc_app_* container and volume, not only the one
+#     AppAPI is working on.
+#   - A container create can mount any named volume on the host, including
+#     Nextcloud's own, and join any Docker network, including the one your
+#     database uses. Docker also creates a volume that doesn't exist yet, under
+#     any name. The ownership block below closes this for existing volumes and
+#     user-defined networks without the label.
+#   - A container create can use any image already on the host.
+#   - The exec list fixes the command line, not the program behind it. HaRP can
+#     upload files anywhere in an ExApp container, including over those
+#     programs.
+#   - Exec inspect isn't tied to nc_app_* containers. It needs the full exec
+#     ID, and no allowed route returns one for any other container.
+#
+# /version, /info, the container and volume lists, networks, events, build,
+# image removal, update, rename, restart, kill, attach, file download and
+# export are refused. Use a dedicated listener and restrict access to it. ExApp
+# logs may contain sensitive application data.
+
+upstream:
+  socket: /var/run/docker.sock
+
+log:
+  level: info
+  format: json
+  access_log: true
+
+health:
+  enabled: true
+  path: /health
+
+# Container logs need this opt-in. The rules allow logs for ExApps only.
+# Default response redaction still applies.
+insecure_allow_read_exfiltration: true
+
+# An exec start names only the exec, not its container. Refuse any exec that
+# HaRP didn't create through this proxy, so it can't start one that belongs to
+# another container.
+exec_sessions:
+  enabled: true
+
+# Owner isolation labels every container and volume HaRP creates, and HaRP can
+# then only act on or mount the ones that carry the label. It's off by default
+# because Docker can't add a label to ExApps deployed before Sockguard, so HaRP
+# would lose access to them. A user-defined ExApp network needs the label
+# com.sockguard.owner=nextcloud-harp too. bridge and host need none.
+# ownership:
+#   owner: nextcloud-harp
+#   # Pulled images carry no owner label.
+#   allow_unowned_images: true
+
+request_body:
+  container_remove:
+    # HaRP removes ExApps with force=true. Removing anonymous volumes along
+    # with the container stays off.
+    allow_force: true
+
+  # Privileged mode, host network, devices, device requests and added
+  # capabilities are denied by default.
+  container_create:
+    allowed_bind_mounts: []
+    allowed_runtimes:
+      - runc
+    restrict_namespace_sharing: true
+    # ExApps are reached through HaRP, so none publishes a port.
+    deny_published_ports: true
+    # Keep Docker's own confinement. Without these, a create could turn off the
+    # masked and read-only /proc paths and work its way to host root.
+    deny_unconfined_system_paths: true
+    deny_unconfined_apparmor: true
+    deny_unconfined_seccomp: true
+    deny_selinux_disable: true
+    deny_selinux_label_override: true
+    # HaRP names no volume or log driver.
+    allowed_volume_drivers: [local]
+    allowed_log_drivers: [json-file, local, journald]
+
+    # Daemon registered with net=host:
+    # allow_host_network: true
+
+    # CUDA. HaRP asks for every GPU, which Docker spells Count -1:
+    # allowed_device_requests:
+    #   - driver: nvidia
+    #     allowed_capabilities:
+    #       - [compute, utility]
+    #     max_count: -1
+
+    # ROCm:
+    # allowed_devices:
+    #   - /dev/kfd
+    #   - /dev/dri
+
+    # ExApps deployed with --mount: list the host paths and remove the empty
+    # allowed_bind_mounts above.
+    # allowed_bind_mounts:
+    #   - /srv/nextcloud-data
+
+  exec:
+    allow_privileged: false
+    # HaRP sends no exec User, and Sockguard treats an empty User as root, so
+    # this must be true. allowed_users pins the User to unset, which refuses an
+    # explicit "User":"root".
+    allow_root_user: true
+    allowed_users: [""]
+    allowed_commands:
+      - ["cat", "/etc/os-release"]
+      - ["mkdir", "-p", "/usr/local/share/ca-certificates"]
+      - ["mkdir", "-p", "/etc/pki/ca-trust/source/anchors"]
+      - ["mkdir", "-p", "/certs/frp"]
+      - ["update-ca-certificates"]
+      - ["update-ca-trust", "extract"]
+    # HaRP sends no Env, and these commands can run as root, so every Env entry
+    # is refused (LD_PRELOAD, for one). An empty allowed_env_vars would allow
+    # any variable. A name in both lists is denied, and every other name is not
+    # allowed, so nothing passes.
+    allowed_env_vars:
+      - SOCKGUARD_NO_EXEC_ENV
+    denied_env_vars:
+      - SOCKGUARD_NO_EXEC_ENV
+
+  image_pull:
+    # Add the other registries your ExApps use.
+    allowed_registries:
+      - ghcr.io
+    allow_official: false
+    allow_imports: false
+
+rules:
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+
+  - match: { method: POST, path: "/images/create" }
+    action: allow
+  # The next rule would also match the image list, which HaRP doesn't read.
+  - match: { method: GET, path: "/images/json" }
+    action: deny
+    reason: "not allowed by nextcloud-harp preset"
+  - match: { method: GET, path: "/images/**/json" }
+    action: allow
+
+  - match: { method: GET, path: "/containers/nc_app_*/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/nc_app_*/logs" }
+    action: allow
+  - match: { method: POST, path: "/containers/create", query: { name: ["nc_app_*"] } }
+    action: allow
+  - match: { method: POST, path: "/containers/nc_app_*/start" }
+    action: allow
+  # HaRP sends no signal query. The Engine API honors ?signal= on stop, which
+  # would be arbitrary signal delivery, so any request carrying one is refused.
+  - match: { method: POST, path: "/containers/nc_app_*/stop", query: { signal: ["*"] } }
+    action: deny
+    reason: "stop with a signal is not allowed by nextcloud-harp preset"
+  - match: { method: POST, path: "/containers/nc_app_*/stop" }
+    action: allow
+  - match: { method: DELETE, path: "/containers/nc_app_*" }
+    action: allow
+
+  # Certificate installation: upload to "/", then run the commands above.
+  - match: { method: PUT, path: "/containers/nc_app_*/archive", query: { path: ["/"] } }
+    action: allow
+  - match: { method: POST, path: "/containers/nc_app_*/exec" }
+    action: allow
+  - match: { method: POST, path: "/exec/*/start" }
+    action: allow
+  - match: { method: GET, path: "/exec/*/json" }
+    action: allow
+
+  - match: { method: GET, path: "/volumes/nc_app_*_data" }
+    action: allow
+  - match: { method: DELETE, path: "/volumes/nc_app_*_data" }
+    action: allow
+  - match: { method: POST, path: "/volumes/create", body: { Name: ["nc_app_*_data"] } }
+    action: allow
+
+  - match: { method: "*", path: "/**" }
+    action: deny
+    reason: "not allowed by nextcloud-harp preset"

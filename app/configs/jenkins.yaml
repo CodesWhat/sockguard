@@ -21,8 +21,10 @@
 #   - Networks, volumes, build, swarm, plugins, everything else
 #   - On create: privileged, host namespaces, bind mounts, devices,
 #     capability additions, published ports, unconfined seccomp and AppArmor,
-#     unmasked system paths (systempaths=unconfined, MaskedPaths and
-#     ReadonlyPaths overrides), SELinux disable, sysctls, and any image outside allowed_images
+#     unmasked system paths (systempaths=unconfined, a required default path
+#     missing from MaskedPaths or ReadonlyPaths, or a custom extra masked or
+#     read-only path, so a container with its own lists can't be recreated
+#     here), SELinux disable, sysctls, and any image outside allowed_images
 #
 # Derived from jenkinsci/docker-plugin 1337.v3ca_fd1b_b_25ef (the Jenkins
 # docker-java-api client calls in DockerTemplate, DockerCloud,

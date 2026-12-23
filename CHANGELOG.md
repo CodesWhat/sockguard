@@ -9,10 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add a preset for Nextcloud HaRP that limits it to ExApp containers and volumes.
 - Add a read-only preset for the Docker MCP server and a guide to running MCP servers behind Sockguard.
 - Add a read-only monitoring preset for Dockhand, including connections through Hawser.
 - Verify Cosign 3 image signature bundles with a signed repository and digest. Sign each release image with its own `docker-reference` annotation.
 - Add global and per-profile resource ceilings for Docker and Podman containers and Docker Swarm service tasks.
+
+### Changed
+
+- `deny_unconfined_system_paths` no longer refuses full `MaskedPaths` and `ReadonlyPaths` lists on Docker-compatible creates, so existing users of the option can replay inspect output. A list must keep every required default path. `/proc/interrupts`, `/sys/devices/virtual/powercap` and per-CPU `thermal_throttle`, which newer engines added, are optional, and custom extra masked or read-only paths are refused, so a container created with its own lists can't be recreated. The drydock, Portwing, Portainer and Watchtower presets and the multi-listener `ci` profile now turn the option on.
 
 ### Fixed
 

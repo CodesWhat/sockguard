@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/systempaths"
 )
 
 // create_intent.go holds createIntent, the shape-neutral form of a container
@@ -315,11 +317,13 @@ type secIntent struct {
 	// SeccompPolicy is libpod's seccomp_policy. Compat has none.
 	SeccompPolicy   string
 	WritableCgroups bool
-	// PathsOverridden is compat's MaskedPaths or ReadonlyPaths being present,
-	// which replaces the daemon's default sets. It is part of
-	// SystemPathsUnconfined, kept apart because compat refuses it with its own
-	// reason, after the SecurityOpt entries.
-	PathsOverridden bool
+	// RefusedPathsField and RefusedPaths are compat's MaskedPaths or
+	// ReadonlyPaths list that package systempaths refuses: the field name and
+	// why. The field is empty otherwise. That is part of SystemPathsUnconfined,
+	// kept apart because compat refuses it with its own reason, after the
+	// SecurityOpt entries.
+	RefusedPathsField string
+	RefusedPaths      systempaths.Refusal
 	// Order is compat's SecurityOpt entries the gates act on, in the order the
 	// body lists them. The gates deny the first entry that breaks a rule, so
 	// the order across seccomp, apparmor, label, systempaths and
@@ -950,6 +954,25 @@ func lowerCompatConfinement(req *containerCreateRequest, it *createIntent) {
 	lowerCompatSecurity(&req.HostConfig, it)
 }
 
+// lowerCompatSystemPaths records the first of MaskedPaths and ReadonlyPaths
+// that replaces a daemon default set with a list compat refuses. A nil field was
+// absent or JSON null, which the daemon fills with its own defaults.
+func lowerCompatSystemPaths(h *containerCreateHostConfig, sec *secIntent) {
+	if h.MaskedPaths != nil {
+		if refusal, refused := systempaths.CheckMasked(*h.MaskedPaths); refused {
+			sec.RefusedPathsField, sec.RefusedPaths = "MaskedPaths", refusal
+		}
+	}
+	if sec.RefusedPathsField == "" && h.ReadonlyPaths != nil {
+		if refusal, refused := systempaths.CheckReadonly(*h.ReadonlyPaths); refused {
+			sec.RefusedPathsField, sec.RefusedPaths = "ReadonlyPaths", refusal
+		}
+	}
+	if sec.RefusedPathsField != "" {
+		sec.SystemPathsUnconfined = true
+	}
+}
+
 // lowerCompatSecurity folds HostConfig.SecurityOpt, MaskedPaths and
 // ReadonlyPaths into Sec. A seccomp= or apparmor= entry is a profile, label=
 // is an SELinux option, and no-new-privileges follows the same reading
@@ -984,10 +1007,7 @@ func lowerCompatSecurity(h *containerCreateHostConfig, it *createIntent) {
 			}
 		}
 	}
-	if h.MaskedPaths != nil || h.ReadonlyPaths != nil {
-		sec.SystemPathsUnconfined = true
-		sec.PathsOverridden = true
-	}
+	lowerCompatSystemPaths(h, sec)
 	sec.NoNewPrivs = compatNoNewPrivs(h.SecurityOpt)
 }
 
