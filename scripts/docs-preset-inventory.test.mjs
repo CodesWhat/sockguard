@@ -63,6 +63,11 @@ test("preset counts in docs, README and site copy match the directory", () => {
   assert.ok(readmeCount, "README bundled presets heading not found");
   assert.equal(Number(readmeCount[1]), workloadPresets.length, "README preset count");
 
+  const summary = readFileSync(resolve(repoRoot, "website/public/llms.txt"), "utf8");
+  const summaryCount = summary.match(/Bundled presets: (\d+) ready-made/u);
+  assert.ok(summaryCount, "llms.txt bundled presets count not found");
+  assert.equal(Number(summaryCount[1]), workloadPresets.length, "llms.txt preset count");
+
   const features = readFileSync(resolve(repoRoot, "website/src/app/data/features.ts"), "utf8");
   const featureCount = features.match(/(\d+) bundled workload presets/u);
   assert.ok(featureCount, "features.ts bundled workload presets count not found");

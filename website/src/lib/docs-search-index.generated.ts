@@ -156,6 +156,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [6,"Beszel (beszel.yaml)","beszel-beszelyaml"],
   [6,"Arcane (arcane.yaml)","arcane-arcaneyaml"],
   [6,"Arcane with management (arcane-with-management.yaml)","arcane-with-management-arcane-with-managementyaml"],
+  [6,"Dockhand and Hawser (dockhand.yaml)","dockhand-and-hawser-dockhandyaml"],
   [6,"Dockge (dockge.yaml)","dockge-dockgeyaml"],
   [6,"Komodo (komodo.yaml)","komodo-komodoyaml"],
   [6,"Komodo with deploy (komodo-with-deploy.yaml)","komodo-with-deploy-komodo-with-deployyaml"],
