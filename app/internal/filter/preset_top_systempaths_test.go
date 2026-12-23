@@ -85,6 +85,10 @@ var presetCreateBases = map[string]string{
 	"jenkins.yaml":               `{"Image":"docker.io/jenkins/inbound-agent:3396.ve02b_5cde31b_2-5-jdk21"`,
 }
 
+// presetCreateURL carries a name so that presets whose create rule requires one
+// match too.
+const presetCreateURL = "/containers/create?name=nc_app_systempaths"
+
 // createSurfaces returns a handler for every shipped policy, base or client
 // profile, whose rules let POST /containers/create through, so a new preset is
 // covered without being listed here.
@@ -98,7 +102,7 @@ func createSurfaces(t *testing.T) map[string]http.Handler {
 
 	surfaces := map[string]http.Handler{}
 	add := func(name string, cfg *config.Config) {
-		req := httptest.NewRequest(http.MethodPost, "/containers/create", nil)
+		req := httptest.NewRequest(http.MethodPost, presetCreateURL, nil)
 		if action, _, _ := filter.Evaluate(compileDrydockRules(t, cfg.Rules), req); action != filter.ActionAllow {
 			return
 		}
@@ -122,8 +126,9 @@ func createSurfaces(t *testing.T) map[string]http.Handler {
 
 func TestEveryCreateCapablePresetKeepsSystemPaths(t *testing.T) {
 	surfaces := createSurfaces(t)
-	// Guards the discovery itself: a base preset and a profile must be found.
-	for _, name := range []string{"drydock.yaml", "portainer.yaml", "multi-listener.yaml#ci"} {
+	// Guards the discovery itself: base presets, one with a name rule, and a
+	// profile must be found.
+	for _, name := range []string{"drydock.yaml", "portainer.yaml", "nextcloud-harp.yaml", "multi-listener.yaml#ci"} {
 		if surfaces[name] == nil {
 			t.Fatalf("create surface %s was not discovered", name)
 		}
@@ -137,7 +142,7 @@ func TestEveryCreateCapablePresetKeepsSystemPaths(t *testing.T) {
 				base = `{"Image":"alpine:3","HostConfig":{"NetworkMode":"bridge"`
 			}
 			create := func(body string) (int, string) {
-				req := httptest.NewRequest(http.MethodPost, "/containers/create", strings.NewReader(body))
+				req := httptest.NewRequest(http.MethodPost, presetCreateURL, strings.NewReader(body))
 				req.Header.Set("Content-Type", "application/json")
 				rec := httptest.NewRecorder()
 				handler.ServeHTTP(rec, req)

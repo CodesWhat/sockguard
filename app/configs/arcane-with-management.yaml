@@ -1,9 +1,11 @@
 # Sockguard, Arcane with Management Preset
 #
 # Arcane's read-only view (see arcane.yaml) plus the management actions:
-# container start, stop, restart and remove, image pulls, the image updater
-# (rename the old container aside, create and start the replacement, remove
-# the backup) and compose projects (containers, networks, volumes).
+# container start, stop, restart and remove, image pulls and compose projects
+# (containers, networks, volumes).
+# Arcane's updater cannot update a standalone container with this preset: it
+# replays inspect output into container create, Sockguard redacts that output,
+# and the create is refused.
 # Allows: everything arcane.yaml allows, plus POST container create, start,
 #   stop, restart, rename, DELETE container, POST image create (pull),
 #   POST network create/connect/disconnect, DELETE network, POST volume create.
@@ -28,9 +30,8 @@
 #     container's namespaces (container:<id>) is refused too.
 #   - Bind mounts are refused outside allowed_bind_mounts. The shipped entry
 #     is a placeholder for Arcane's compose projects directory; replace it
-#     with the host paths your projects mount, as narrowly as possible. The
-#     updater recreates a container with its original mounts, so a container
-#     that binds a host path outside the list cannot be updated or redeployed.
+#     with the host paths your projects mount, as narrowly as possible. A
+#     project that binds a host path outside the list cannot be deployed.
 #   - ownership.owner stamps every container, network and volume Arcane
 #     creates with an owner label and limits Arcane to resources carrying it.
 #     Containers that already exist do not carry the label, so Arcane's lists
