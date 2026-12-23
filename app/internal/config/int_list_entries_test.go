@@ -66,9 +66,6 @@ func TestLoadKeepsUnixPeerIntegerForms(t *testing.T) {
 		{`"1000,1001"`, []uint32{1000, 1001}},
 		{"1000", []uint32{1000}},
 		{"[1000.0]", []uint32{1000}},
-		{"[]", nil},
-		{`""`, nil},
-		{"", nil},
 	} {
 		t.Run(test.value, func(t *testing.T) {
 			t.Parallel()

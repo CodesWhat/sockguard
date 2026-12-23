@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -65,6 +66,9 @@ func intRangeDecoder(c *mapstructure.DecoderConfig) {
 			return nil, err
 		}
 		if err := checkIntegerListEntries(from, to); err != nil {
+			return nil, err
+		}
+		if err := checkSocketOwners(from, to); err != nil {
 			return nil, err
 		}
 		return from.Interface(), nil
@@ -148,19 +152,50 @@ func checkIntegerListEntries(from, to reflect.Value) error {
 		entries = append(entries, from.Interface())
 	}
 	for i, entry := range entries {
-		switch value := entry.(type) {
-		case nil:
+		if entry == nil {
 			return fmt.Errorf("entry %d is blank, expected an integer", i+1)
-		case string:
-			if strings.TrimSpace(value) == "" {
-				return fmt.Errorf("entry %d is blank, expected an integer", i+1)
-			}
-		case bool:
-			return fmt.Errorf("entry %d is %v, expected an integer", i+1, value)
-		case float64:
-			if value != math.Trunc(value) {
-				return fmt.Errorf("entry %d is %v, expected an integer", i+1, value)
-			}
+		}
+		if found, ok := notAnInteger(entry); ok {
+			return fmt.Errorf("entry %d is %s, expected an integer", i+1, found)
+		}
+	}
+	return nil
+}
+
+// notAnInteger describes value when it's a blank string, a boolean or a
+// fraction, which the weak decoder would otherwise turn into a number.
+func notAnInteger(value any) (string, bool) {
+	switch v := value.(type) {
+	case string:
+		return "blank", strings.TrimSpace(v) == ""
+	case bool:
+		return strconv.FormatBool(v), true
+	case float64:
+		return fmt.Sprint(v), v != math.Trunc(v)
+	}
+	return "", false
+}
+
+// checkSocketOwners refuses a socket_uid or socket_gid that the weak decoder
+// would read as 0, which hands the socket to root. Null leaves it unset. It
+// matches on the listener structs because a squashed ListenConfig gets no hook
+// of its own.
+func checkSocketOwners(from, to reflect.Value) error {
+	switch to.Type() {
+	case reflect.TypeFor[ListenConfig](), reflect.TypeFor[AdminListenConfig](), reflect.TypeFor[ListenerConfig]():
+	default:
+		return nil
+	}
+	fields, ok := stringKeyed(from.Interface())
+	if !ok {
+		return nil
+	}
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		if !strings.EqualFold(key, "socket_uid") && !strings.EqualFold(key, "socket_gid") {
+			continue
+		}
+		if found, ok := notAnInteger(fields[key]); ok {
+			return fmt.Errorf("%s is %s, expected an integer", strings.ToLower(key), found)
 		}
 	}
 	return nil
