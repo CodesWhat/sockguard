@@ -103,3 +103,63 @@ func TestPresetChainRecreateKeepsLogOptions(t *testing.T) {
 		})
 	}
 }
+
+// TestPresetChainArcaneRefusesUpdaterRecreate pins that Arcane's updater cannot
+// recreate a standalone container with arcane-with-management. The preset
+// redacts env, so the replayed create carries an empty Env. It must stay refused
+// while env redaction is on: an admitted create would replace a working
+// container with one that lost its environment. Allowlisting "runc" here would
+// open that path.
+func TestPresetChainArcaneRefusesUpdaterRecreate(t *testing.T) {
+	// No MaskedPaths or ReadonlyPaths, which the preset also refuses, so the
+	// runtime is what this replay is refused on.
+	const inspectBody = `{"Id":"abc123","Name":"/web",` +
+		`"Config":{"Image":"nginx:1","Env":["DB_PASSWORD=hunter2"],"Labels":{"com.sockguard.owner":"arcane"}},` +
+		`"HostConfig":{"NetworkMode":"bridge","Runtime":"runc","LogConfig":{"Type":"local","Config":{"max-size":"10m"}}}}`
+
+	daemon := &presetCreateDaemon{}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch path := apipath.NormalizePath(r.URL.Path); {
+		case r.Method == http.MethodGet && path == "/containers/abc123/json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, inspectBody)
+		// The owner policy resolves the image before it admits a create.
+		case r.Method == http.MethodGet && path == "/images/nginx:1/json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"Id":"sha256:deadbeef","Config":{}}`)
+		default:
+			daemon.ServeHTTP(w, r)
+		}
+	})
+	addr := newPresetChain(t, "preset-arcane-recreate", "arcane-with-management.yaml", handler, nil)
+
+	resp, err := http.Get("http://" + addr + "/v1.53/containers/abc123/json")
+	if err != nil {
+		t.Fatalf("inspect: %v", err)
+	}
+	defer resp.Body.Close()
+	var inspect struct {
+		Config     map[string]any
+		HostConfig map[string]any
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&inspect); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("inspect status = %d, decode error = %v", resp.StatusCode, err)
+	}
+	if env, ok := inspect.Config["Env"].([]any); !ok || len(env) != 0 {
+		t.Fatalf("inspect Env = %v, want it emptied by redaction", inspect.Config["Env"])
+	}
+
+	replay := maps.Clone(inspect.Config)
+	replay["HostConfig"] = inspect.HostConfig
+	body, err := json.Marshal(replay)
+	if err != nil {
+		t.Fatalf("encode create: %v", err)
+	}
+	status, out := presetChainPost(t, addr, "/v1.53/containers/create", string(body))
+	if status != http.StatusForbidden || !strings.Contains(out, "runtime") {
+		t.Errorf("create status = %d, body = %s, want 403 naming the runtime", status, strings.TrimSpace(out))
+	}
+	if got := daemon.created.Load(); got != 0 {
+		t.Errorf("daemon creates = %d, want 0", got)
+	}
+}

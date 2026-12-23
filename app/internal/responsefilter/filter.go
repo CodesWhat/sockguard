@@ -676,8 +676,8 @@ func redactOptionMap(payload map[string]any, path ...string) error {
 	return nil
 }
 
-// replayableLogOptions names the built-in log driver options (moby v28.5.2,
-// daemon/logger) whose values pass through redact_sensitive_data. Clients
+// replayableLogOptions names the built-in log driver options (moby v28.5.2 and
+// docker-v29.0.0, daemon/logger) whose values pass through redact_sensitive_data. Clients
 // recreate containers and services from inspect output, and dockerd refuses to
 // start a logger whose sizes, counts or switches read "<redacted>". None of
 // these carries a credential, an address or a host location. Names match
@@ -693,8 +693,8 @@ var replayableLogOptions = map[string]bool{
 	"tag": true, "labels": true, "labels-regex": true, "env": true, "env-regex": true,
 	// fluentd delivery tuning.
 	"fluentd-async": true, "fluentd-async-reconnect-interval": true, "fluentd-buffer-limit": true,
-	"fluentd-max-retries": true, "fluentd-request-ack": true, "fluentd-retry-wait": true,
-	"fluentd-sub-second-precision": true, "fluentd-write-timeout": true,
+	"fluentd-max-retries": true, "fluentd-read-timeout": true, "fluentd-request-ack": true,
+	"fluentd-retry-wait": true, "fluentd-sub-second-precision": true, "fluentd-write-timeout": true,
 	// gelf compression and reconnects.
 	"gelf-compression-level": true, "gelf-compression-type": true,
 	"gelf-tcp-max-reconnect": true, "gelf-tcp-reconnect-delay": true,

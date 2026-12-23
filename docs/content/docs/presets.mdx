@@ -685,9 +685,13 @@ those, use [Arcane with management](#arcane-with-management-arcane-with-manageme
 
 ## Arcane with management (`arcane-with-management.yaml`)
 
-Bounded write access for [Arcane](https://github.com/getarcaneapp/arcane): everything `arcane.yaml` allows, plus container actions, image pulls, the updater and compose projects.
+Bounded write access for [Arcane](https://github.com/getarcaneapp/arcane): everything `arcane.yaml` allows, plus container actions, image pulls and compose projects.
 
-**Use for:** Arcane starting, stopping, restarting and removing containers, pulling images, running the image updater, and deploying compose projects.
+**Use for:** Arcane starting, stopping, restarting and removing containers, pulling images, and deploying compose projects.
+
+Updating a standalone container through Arcane's updater is refused with this
+preset. The updater replays inspect output into container create, and Sockguard
+redacts that output.
 
 ```yaml
 # Allows: everything in arcane.yaml
@@ -707,11 +711,8 @@ devices, capability additions, sysctls, unconfined seccomp and AppArmor,
 unmasked system paths (`systempaths=unconfined`, `MaskedPaths` or
 `ReadonlyPaths` overrides), SELinux disable, and published ports are refused. Bind mounts are refused outside
 `allowed_bind_mounts`, which ships with the placeholder `/opt/arcane/projects`;
-replace it with the host paths your projects mount. The updater and redeploys
-recreate a container with its original mounts, so a container that binds a
-path outside the list can't be updated until you add it. Container create also
-allows the stock `runc` runtime, which the updater copies from inspect output,
-and rejects other explicit runtimes.
+replace it with the host paths your projects mount. A project that binds a
+path outside the list can't be deployed until you add it.
 
 Stop and restart requests carrying a `signal` query are denied, since Arcane sends none. The Engine API honors `?signal=` on both routes, so without the guard they would deliver arbitrary signals (a kill, or a `SIGSTOP` freeze), which the preset otherwise denies.
 

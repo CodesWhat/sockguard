@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -19,6 +20,7 @@ func TestLogOptionRedaction(t *testing.T) {
 		{"local rotation", `{"max-file":"3","max-size":"10m"}`, `{"max-file":"3","max-size":"10m"}`},
 		{"delivery and metadata", `{"mode":"non-blocking","max-buffer-size":"4m","compress":"true","tag":"{{.Name}}","labels":"team","env-regex":"^APP_"}`,
 			`{"mode":"non-blocking","max-buffer-size":"4m","compress":"true","tag":"{{.Name}}","labels":"team","env-regex":"^APP_"}`},
+		{"fluentd read timeout", `{"fluentd-read-timeout":"5s"}`, `{"fluentd-read-timeout":"5s"}`},
 		{"splunk token", `{"splunk-token":"secret-value"}`, `{"splunk-token":"<redacted>"}`},
 		{"syslog address", `{"syslog-address":"tcp://10.0.0.5:514"}`, `{"syslog-address":"<redacted>"}`},
 		{"gelf address", `{"gelf-address":"udp://10.0.0.5:12201"}`, `{"gelf-address":"<redacted>"}`},
@@ -49,6 +51,37 @@ func TestLogOptionRedaction(t *testing.T) {
 				assertSameJSONForTest(t, shape.path, got, shape.wrap(test.want))
 			}
 		})
+	}
+}
+
+// Every change to what passes redaction has to be made here too.
+func TestReplayableLogOptionNames(t *testing.T) {
+	t.Parallel()
+
+	want := []string{
+		"cache-compress", "cache-disabled", "cache-max-file", "cache-max-size", "compress",
+		"env", "env-regex",
+		"fluentd-async", "fluentd-async-reconnect-interval", "fluentd-buffer-limit", "fluentd-max-retries",
+		"fluentd-read-timeout", "fluentd-request-ack", "fluentd-retry-wait", "fluentd-sub-second-precision",
+		"fluentd-write-timeout",
+		"gcp-log-cmd",
+		"gelf-compression-level", "gelf-compression-type", "gelf-tcp-max-reconnect", "gelf-tcp-reconnect-delay",
+		"labels", "labels-regex", "max-buffer-size", "max-file", "max-size", "mode",
+		"splunk-format", "splunk-gzip", "splunk-gzip-level", "splunk-index-acknowledgment",
+		"splunk-insecureskipverify", "splunk-verify-connection",
+		"syslog-facility", "syslog-format", "syslog-tls-skip-verify",
+		"tag",
+	}
+	var got []string
+	for name, allowed := range replayableLogOptions {
+		if !allowed {
+			t.Errorf("%q is listed as false; remove it instead", name)
+		}
+		got = append(got, name)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("replayableLogOptions = %q, want %q", got, want)
 	}
 }
 
