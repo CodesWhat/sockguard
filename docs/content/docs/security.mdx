@@ -1117,6 +1117,10 @@ Sockguard's runtime image is Chainguard's distroless [`static`](https://www.chai
 
 ## Runtime Hardening
 
+Run Docker Engine 28.5.2 or later (runc 1.2.8, 1.3.3 or later). Older runc can
+fail to apply masked paths whatever the proxy allows. See
+[GHSA-9493-h29p-rfm2](https://github.com/opencontainers/runc/security/advisories/GHSA-9493-h29p-rfm2).
+
 Sockguard runs as UID 65532 (Chainguard `nonroot`) inside the container.
 On stock Docker hosts where `/var/run/docker.sock` is owned by the `docker`
 group you may need a `group_add` override with the socket's numeric group ID

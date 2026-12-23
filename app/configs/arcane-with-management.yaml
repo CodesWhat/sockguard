@@ -5,7 +5,8 @@
 # (containers, networks, volumes).
 # Arcane's updater cannot update a standalone container with this preset: it
 # replays inspect output into container create, Sockguard redacts that output,
-# and the create is refused.
+# and the create is refused. The commented "standalone updates" opt-in below
+# (three pieces) changes that.
 # Allows: everything arcane.yaml allows, plus POST container create, start,
 #   stop, restart, rename, DELETE container, POST image create (pull),
 #   POST network create/connect/disconnect, DELETE network, POST volume create.
@@ -69,6 +70,31 @@ insecure_allow_read_exfiltration: true
 ownership:
   owner: arcane
 
+# STANDALONE UPDATES OPT-IN, piece 1 of 3. Uncomment all three pieces to let
+# Arcane's updater recreate a standalone container. All are needed together:
+# runc (piece 2) without this redaction change would drop the container's env,
+# and without piece 3 a running container's MAC address is refused.
+#
+# What it costs:
+#   - Arcane can read env values (secrets included), host paths and network
+#     addresses of the containers, networks and volumes carrying its label.
+#   - Arcane can read env values, layer paths and build history of every image
+#     not labeled for another owner. ownership.allow_unowned_images: false
+#     would also break image pulls and updates, so don't use it for this.
+#   - /info shows swarm node addresses and address pools.
+#   - Arcane can set a MAC address of its choosing on any endpoint it creates
+#     or connects.
+#
+# Still refused with the opt-in: published ports, bind sources not listed in
+# allowed_bind_mounts (entries match exactly, so subdirectories aren't
+# covered), named or anonymous volumes without the owner label (including
+# those Docker creates for an image's VOLUME), static IP addresses, and every
+# other gate below. redact_sensitive_data stays on.
+# response:
+#   redact_container_env: false
+#   redact_mount_paths: false
+#   redact_network_topology: false
+
 request_body:
   container_create:
     allow_privileged: false
@@ -101,6 +127,17 @@ request_body:
     allow_sysctls: false
 
     deny_published_ports: true
+
+    # STANDALONE UPDATES OPT-IN, piece 2 of 3: a replayed create carries
+    # HostConfig.Runtime "runc" on most daemons.
+    # allowed_runtimes:
+    #   - runc
+
+  # STANDALONE UPDATES OPT-IN, piece 3 of 3: the updater replays the running
+  # container's endpoint MAC address.
+  # network:
+  #   endpoint_config:
+  #     allow_mac_pinning: true
 
   # Arcane pulls whatever image a project or the updater names.
   image_pull:

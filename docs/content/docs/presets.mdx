@@ -716,9 +716,9 @@ Bounded write access for [Arcane](https://github.com/getarcaneapp/arcane): every
 
 **Use for:** Arcane starting, stopping, restarting and removing containers, pulling images, and deploying compose projects.
 
-Updating a standalone container through Arcane's updater is refused with this
-preset. The updater replays inspect output into container create, and Sockguard
-redacts that output.
+Updating a standalone container through Arcane's updater is refused by default.
+The updater replays inspect output into container create, and Sockguard redacts
+that output. See [standalone updates](#standalone-updates-opt-in) for the opt-in.
 
 ```yaml
 # Allows: everything in arcane.yaml
@@ -738,10 +738,12 @@ devices, capability additions, sysctls, unconfined seccomp and AppArmor,
 unmasked system paths (`systempaths=unconfined`, a required default path left
 out of `MaskedPaths` or `ReadonlyPaths`, or a custom extra masked or read-only
 path, so a container with its own lists can't be recreated here), SELinux
-disable, and published ports are refused. Bind mounts are refused outside
-`allowed_bind_mounts`, which ships with the placeholder `/opt/arcane/projects`;
-replace it with the host paths your projects mount. A project that binds a
-path outside the list can't be deployed until you add it.
+disable, and published ports are refused. Bind sources not listed in
+`allowed_bind_mounts` are refused. It ships with the placeholder
+`/opt/arcane/projects`; replace it with the host paths your projects mount.
+Entries match exactly, so a listed directory doesn't cover its subdirectories.
+A project that binds a path that isn't listed can't be deployed until you add
+it.
 
 Stop and restart requests carrying a `signal` query are denied, since Arcane sends none. The Engine API honors `?signal=` on both routes, so without the guard they would deliver arbitrary signals (a kill, or a `SIGSTOP` freeze), which the preset otherwise denies.
 
@@ -756,6 +758,44 @@ network. Image pulls accept any registry. Arcane can still run any image with
 any command, so restrict who can reach the proxy socket and who can log in to
 Arcane. Terminal and exec, kill and pause, image removal, volume removal and
 prunes are unsupported and refused. Swarm and Podman are untested.
+
+### Standalone updates (opt-in)
+
+To let Arcane's updater recreate a standalone container, uncomment all three
+pieces in the preset:
+
+```yaml
+response:
+  redact_container_env: false
+  redact_mount_paths: false
+  redact_network_topology: false
+request_body:
+  container_create:
+    allowed_runtimes:
+      - runc
+  network:
+    endpoint_config:
+      allow_mac_pinning: true
+```
+
+All are needed together. `runc` without the redaction change would drop the
+container's env, and the updater replays the running container's MAC address.
+
+What it costs:
+
+- Arcane can read env values (secrets included), host paths and network
+  addresses of the containers, networks and volumes carrying its label.
+- Arcane can read env values, layer paths and build history of every image not
+  labeled for another owner. `ownership.allow_unowned_images: false` would also
+  break image pulls and updates, so it isn't a way around this.
+- `/info` shows swarm node addresses and address pools.
+- Arcane can set a MAC address of its choosing on any endpoint it creates or
+  connects.
+
+`redact_sensitive_data` stays on. These are still refused: published ports,
+bind sources not listed in `allowed_bind_mounts` (entries match exactly), named
+or anonymous volumes without the owner label (including those Docker creates for
+an image's `VOLUME`), static IP addresses, and every other create gate above.
 
 ## Dockhand and Hawser (`dockhand.yaml`)
 
