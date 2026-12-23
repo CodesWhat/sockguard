@@ -54,18 +54,18 @@ func TestDockhandPresetConformance(t *testing.T) {
 		for _, c := range cases {
 			c.name = prefix + " " + c.name
 			c.path = prefix + c.path
-			checkDockhandPresetCase(t, handler, c)
+			checkPresetStatus(t, handler, c)
 		}
 	}
 	for _, c := range exfilDenialCases {
 		if c.name == "logs-denied" || c.name == "v-prefixed-logs-denied" {
 			continue
 		}
-		checkDockhandPresetCase(t, handler, c)
+		checkPresetStatus(t, handler, c)
 	}
 }
 
-func checkDockhandPresetCase(t *testing.T, handler http.Handler, c presetCase) {
+func checkPresetStatus(t *testing.T, handler http.Handler, c presetCase) {
 	t.Helper()
 
 	req := httptest.NewRequest(c.method, c.path, strings.NewReader(c.body))

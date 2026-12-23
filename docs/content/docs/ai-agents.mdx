@@ -96,6 +96,80 @@ sockguard credential new --profile coding-agent --valid-for 90d --out ./agent-cr
 
 The command prints the YAML entry for `clients.header_credential_profiles` and the Docker CLI setting that presents the credential. It never edits your config. Putting `header_credentials: required` on the listener means a request with no credential is refused rather than falling through to a weaker selector. Credentials are only accepted on a unix socket or a TLS connection, which is why the example uses a socket. Rotation is two credentials on one entry: add the new one, move the agent over, remove the old one. See [Header Credential Profiles](/configuration#header-credential-profiles).
 
+## MCP servers
+
+A Docker MCP server gives an assistant a set of tools and calls the Docker API for it. The usual setup mounts `/var/run/docker.sock` into the server, so every tool it offers runs with root access to the host. An MCP tool marked read-only is only describing itself. Sockguard checks the request the server actually sends.
+
+This setup uses [mcp-server-docker](https://github.com/ckreiling/mcp-server-docker/tree/v0.3.0) v0.3.0 with the read-only [`docker-mcp` preset](/presets#docker-mcp-server-docker-mcpyaml). Start Sockguard first:
+
+```yaml filename="docker-compose.yml"
+services:
+  sockguard:
+    image: codeswhat/sockguard:latest
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    group_add:
+      - "${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - mcp-socket:/var/run/sockguard
+    environment:
+      - SOCKGUARD_LISTEN_SOCKET=/var/run/sockguard/sockguard.sock
+    command: ["serve", "-c", "/etc/sockguard/docker-mcp.yaml"]
+
+volumes:
+  mcp-socket:
+    name: sockguard-mcp-socket
+```
+
+Build an image for the MCP server with `docker build -t mcp-server-docker:0.3.0 .`:
+
+```dockerfile filename="Dockerfile"
+FROM python:3.12-slim-bookworm
+RUN pip install --no-cache-dir mcp-server-docker==0.3.0 docker==7.1.0
+USER 65532:65532
+ENTRYPOINT ["mcp-server-docker"]
+```
+
+Then add it to your MCP client's config:
+
+```json filename="mcp.json"
+{
+  "mcpServers": {
+    "docker": {
+      "command": "docker",
+      "args": [
+        "run", "-i", "--rm",
+        "--network", "none",
+        "--read-only",
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges:true",
+        "-v", "sockguard-mcp-socket:/var/run/sockguard:ro",
+        "-e", "DOCKER_HOST=unix:///var/run/sockguard/sockguard.sock",
+        "mcp-server-docker:0.3.0"
+      ]
+    }
+  }
+}
+```
+
+The server talks to the client over standard input and to Docker over the shared socket, so it runs with no network at all. It uses UID 65532 because the proxy socket is owner-only for that user. The read-only mount still lets it connect, and keeps it from replacing the socket.
+
+The MCP client starts this container with your own Docker access. If the assistant also has a shell on that machine, it can run `docker` directly and skip Sockguard. Put the assistant in a container too, as in the [complete example](#a-complete-example), when you need to rule that out.
+
+Other Docker MCP servers can use the same preset if they only need these reads. When a tool fails, the access log has the method and path of the request Sockguard refused.
+
+### Before you allow writes
+
+Give the server its own profile, credential and owner, the same way as the coding agent above, and add only the routes you need. Two things are specific to mcp-server-docker v0.3.0:
+
+- Its create and run tools have no options for memory limits, PID limits, dropped capabilities or `no-new-privileges`. A profile that requires any of those refuses every container the server tries to create. Turning the requirements off means accepting containers without them.
+- `recreate_container` stops and removes the old container before it creates the new one. If the profile allows stop and remove but refuses the create, the old container is already gone. Leave out `DELETE /containers/*` unless creates work too.
+
 ## Human approval for risky asks
 
 Some calls you don't want to allow all the time or deny all the time. The example holds image pulls: the agent can only start from images it's already seen unless a person says yes. A `hold` rule pauses the request, and the body inspectors still run first, so a request the policy refuses outright never reaches a person. Registries are checked as well, so the agent can't be approved into pulling from one you didn't list.
