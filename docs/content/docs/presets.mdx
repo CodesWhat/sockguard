@@ -1,6 +1,6 @@
 ---
 title: Presets
-description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, Portainer, Watchtower, Homepage, Homarr, Diun, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
+description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, Portainer, Watchtower, Homepage, Homarr, Diun, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
 ---
 
 Sockguard ships with ready-made config presets for common Docker consumers. All presets are bundled in the container image at `/etc/sockguard/`.
@@ -28,6 +28,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `beszel` | Consumer-tested | Beszel agent v0.21.2. The harness verifies a test container's CPU and memory stats over the agent's SSH transport. The network list returns HTTP 403 |
 | `arcane` | Consumer-tested | Arcane v3.1.1. The harness verifies the read-only container inventory. The Swarm endpoint returns HTTP 403 |
 | `arcane-with-management` | Unit-pinned | Arcane v3.1.1. The read-only smoke test did not exercise management |
+| `dockhand` | Unit-pinned | Dockhand v1.0.62 and Hawser v0.2.54. Tests cover Docker requests for monitoring. |
 | `dockge` | Consumer-tested | Dockge 1.5.0. The harness uses the bundled Compose to deploy and remove an owner-labeled stack. The Swarm endpoint returns HTTP 403. The call-surface tests use Docker Compose v5.8.0 |
 | `komodo` | Consumer-tested | Komodo Core and Periphery v2.3.4. The hosted monitoring check verifies container inventory through Periphery and a 403 on the Swarm endpoint. [CI run](https://github.com/CodesWhat/sockguard/actions/runs/47458250221) |
 | `komodo-with-deploy` | Unit-pinned | Komodo Periphery v2.3.4. The monitoring workflow exercises the base preset |
@@ -719,6 +720,36 @@ any command, so restrict who can reach the proxy socket and who can log in to
 Arcane. Terminal and exec, kill and pause, image removal, volume removal and
 prunes are unsupported and refused. Swarm and Podman are untested.
 
+## Dockhand and Hawser (`dockhand.yaml`)
+
+Use this preset to monitor Docker from [Dockhand](https://github.com/Finsys/dockhand/tree/v1.0.62)
+directly or through [Hawser](https://github.com/Finsys/hawser/tree/v0.2.54).
+You can browse containers, images, networks and volumes, follow events and
+container logs, and check resource usage. Anyone with access to this socket
+can read logs and image history, which may contain secrets.
+
+Follow [Using a Preset](#using-a-preset) with `/etc/sockguard/dockhand.yaml`.
+Mount the shared socket volume at `/var/run/sockguard` in the client on the
+Docker host. For a local connection, set the socket path in Dockhand's
+environment to `/var/run/sockguard/sockguard.sock`. For a remote connection,
+set `DOCKER_SOCKET=/var/run/sockguard/sockguard.sock` in Hawser. Only Sockguard
+needs the daemon socket. The proxy socket defaults to owner-only access.
+
+The image creates `/var/run/sockguard` with mode `0700` and UID `65532`.
+A client running as another non-root UID needs permission to traverse that
+directory as well as access to the socket. Before starting either container,
+provision a dedicated directory owned by UID `65532` and a shared group with
+mode `0710`. Bind-mount it at `/var/run/sockguard` in both containers instead
+of using the example's named volume. Add the shared GID to both containers
+with `group_add`, keeping the Docker socket group on Sockguard alone.
+Set [`listen.socket_gid`](/configuration) to the shared GID and
+`listen.socket_mode` to `"0660"` in Sockguard.
+
+The process list, terminal, file browser and Swarm views are outside this
+preset. Docker writes are denied, including restarts and stack deployments.
+The policy covers Docker API calls through Sockguard. It doesn't control
+Hawser's own endpoints or access to files mounted in the agent.
+
 ## Dockge (`dockge.yaml`)
 
 Bounded access for [Dockge](https://github.com/louislam/dockge)'s default stack workflow.
@@ -1122,7 +1153,7 @@ binds container-local TCP and never writes into the volume the example mounts.
 Sockguard also runs as UID 65532, so it can't open a stock `0660 root:docker`
 socket without `group_add`.
 
-All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 37
+All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 38
 files there aren't workload presets: `sockguard.yaml` is the default config the
 container loads when no `-c` is given, and `discovery.yaml` and
 `multi-listener.yaml` are covered in [Configuration](/configuration).

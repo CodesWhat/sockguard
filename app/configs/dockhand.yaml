@@ -1,0 +1,69 @@
+# Sockguard, Dockhand Preset
+#
+# Read-only Docker monitoring for Dockhand v1.0.62. Covers engine status,
+# inventory, container logs and stats, live events, and disk usage.
+# Also covers Dockhand requests forwarded by Hawser v0.2.54 in Standard and
+# Edge modes. Point Hawser's DOCKER_SOCKET at Sockguard's Unix listener.
+#
+# Container actions, the process list, terminal, file browsing, stacks,
+# updates, backups and every Docker write are outside this preset's scope.
+# Use a dedicated listener and restrict access to it. Container logs and
+# image history may contain sensitive application data.
+
+upstream:
+  socket: /var/run/docker.sock
+
+log:
+  level: info
+  format: json
+  access_log: true
+
+health:
+  enabled: true
+  path: /health
+
+# Container logs need this opt-in. The rules allow only the reads below.
+# Default response redaction still applies.
+insecure_allow_read_exfiltration: true
+
+rules:
+  # The dashboard and collector read engine status and events. Hawser also
+  # checks daemon connectivity and version when it starts.
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: GET, path: "/version" }
+    action: allow
+  - match: { method: GET, path: "/info" }
+    action: allow
+  - match: { method: GET, path: "/events" }
+    action: allow
+  - match: { method: GET, path: "/system/df" }
+    action: allow
+
+  - match: { method: GET, path: "/containers/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/stats" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/logs" }
+    action: allow
+
+  # The /json suffix also covers /images/json, the image list. Multi-segment
+  # matching supports fully qualified image names.
+  - match: { method: GET, path: "/images/**/json" }
+    action: allow
+  - match: { method: GET, path: "/images/**/history" }
+    action: allow
+  - match: { method: GET, path: "/volumes" }
+    action: allow
+  - match: { method: GET, path: "/volumes/*" }
+    action: allow
+  - match: { method: GET, path: "/networks" }
+    action: allow
+  - match: { method: GET, path: "/networks/*" }
+    action: allow
+
+  - match: { method: "*", path: "/**" }
+    action: deny
+    reason: "not allowed by dockhand preset"
