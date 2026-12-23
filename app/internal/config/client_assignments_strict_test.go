@@ -112,11 +112,6 @@ func TestLoadRefusesUnknownKeysInClientAssignments(t *testing.T) {
 			`clients.unix_peer_profiles[0]: unknown key "uid"`,
 		},
 		{
-			"dotted entry field",
-			"clients.unix_peer_profiles.uid: 1000\n",
-			`clients.unix_peer_profiles[0]: unknown key "uid"`,
-		},
-		{
 			"merged from an anchor",
 			"x-peer: &peer\n  uid: [1000]\nclients:\n  unix_peer_profiles:\n    - <<: *peer\n      profile: a\n      gids: [100]\n",
 			`clients.unix_peer_profiles[0]: unknown key "uid"`,
@@ -158,12 +153,45 @@ func TestLoadRefusesEmptySelectors(t *testing.T) {
 		"upper case":               "clients:\n  unix_peer_profiles:\n    - {profile: a, UIDs: [], gids: [100]}\n",
 		"single map entry":         "clients:\n  unix_peer_profiles: {profile: a, uids: null, gids: [100]}\n",
 		"single map entry, empty":  "clients:\n  unix_peer_profiles: {profile: a, uids: {}, gids: [100]}\n",
-		"dotted entry field":       "clients.unix_peer_profiles.uids:\n",
 		"beside another cert list": "clients:\n  client_certificate_profiles:\n    - {profile: a, common_names: [x], dns_names: \"\"}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			requireRefused(t, body, "is empty; remove the key or give it a value")
+		})
+	}
+}
+
+// Viper keeps or drops a dotted key that reaches into an entry depending on map
+// order, so the first of these matched any uid in group 1 on about half of loads.
+func TestLoadRefusesDottedKeysInsideClientAssignments(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct{ body, want string }{
+		"beside the list": {
+			"clients:\n  unix_peer_profiles: {profile: p, gids: [1]}\nclients.unix_peer_profiles.uids: [3]\n",
+			`clients.unix_peer_profiles: dotted key "clients.unix_peer_profiles.uids" isn't supported`,
+		},
+		"every field": {
+			"clients.unix_peer_profiles.profile: p\nclients.unix_peer_profiles.uids: [3]\n",
+			`dotted key "clients.unix_peer_profiles.profile" isn't supported`,
+		},
+		"under clients": {
+			"clients:\n  Source_IP_Profiles.cidrs: [10.0.0.0/8]\n",
+			`clients.source_ip_profiles: dotted key "Source_IP_Profiles.cidrs" isn't supported`,
+		},
+		"certificate": {
+			"clients.client_certificate_profiles.common_names: [x]\n",
+			"clients.client_certificate_profiles: dotted key",
+		},
+		"nested credential": {
+			"clients.header_credential_profiles.credentials.expires: \"2027-04-15T00:00:00Z\"\n",
+			"clients.header_credential_profiles: dotted key",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			requireRefused(t, test.body, test.want, "write the entries as a YAML list")
 		})
 	}
 }

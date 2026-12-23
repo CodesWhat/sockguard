@@ -33,19 +33,23 @@ func checkClientAssignmentsStrict(raw map[string]any) error {
 	var errs []error
 	for _, list := range clientAssignmentLists {
 		path := "clients." + list.key
-		for _, value := range valuesAtConfigPath(raw, strings.Split(path, ".")) {
+		values, dotted := valuesAtConfigPath(raw, strings.Split(path, "."))
+		for _, key := range dotted {
+			errs = append(errs, fmt.Errorf("%s: dotted key %q isn't supported here; write the entries as a YAML list", path, key))
+		}
+		for _, value := range values {
 			errs = append(errs, checkStrictEntries(path, value, list.entry, list.emptySelectors)...)
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// valuesAtConfigPath returns every value raw writes at segs, following the
-// spellings Viper accepts: any letter case, dotted keys, and a field of a single
-// entry written as part of the path (clients.unix_peer_profiles.uids).
-func valuesAtConfigPath(raw any, segs []string) []any {
+// valuesAtConfigPath returns every value raw writes at segs, in any letter case
+// and with dotted keys. dotted lists the keys that reach past segs into an entry
+// (clients.unix_peer_profiles.uids). Viper keeps or drops those depending on map
+// order, so the same file can load with or without the selector.
+func valuesAtConfigPath(raw any, segs []string) (found []any, dotted []string) {
 	fields, _ := stringKeyed(raw)
-	var found []any
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
 		parts := strings.Split(strings.ToLower(key), ".")
 		n := min(len(parts), len(segs))
@@ -54,14 +58,16 @@ func valuesAtConfigPath(raw any, segs []string) []any {
 		}
 		switch {
 		case len(parts) > len(segs):
-			found = append(found, map[string]any{strings.Join(parts[n:], "."): fields[key]})
+			dotted = append(dotted, key)
 		case len(parts) == len(segs):
 			found = append(found, fields[key])
 		default:
-			found = append(found, valuesAtConfigPath(fields[key], segs[n:])...)
+			values, keys := valuesAtConfigPath(fields[key], segs[n:])
+			found = append(found, values...)
+			dotted = append(dotted, keys...)
 		}
 	}
-	return found
+	return found, dotted
 }
 
 // checkStrictEntries checks value, a list of entry structs or the single map the
