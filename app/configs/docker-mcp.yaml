@@ -1,0 +1,59 @@
+# Sockguard, Docker MCP Server Preset
+#
+# Read-only access for ckreiling/mcp-server-docker v0.3.0 (docker-py 7.1.0).
+# The list_containers, fetch_container_logs, list_images, list_networks and
+# list_volumes tools work, as do the container logs and stats resources and
+# the docker_compose prompt.
+#
+# Every create, run, recreate, start, stop, remove, pull, push and build tool
+# gets a 403. Use a dedicated listener and restrict access to it. Container
+# logs and labels reach the model and may contain sensitive application data.
+
+upstream:
+  socket: /var/run/docker.sock
+
+log:
+  level: info
+  format: json
+  access_log: true
+
+health:
+  enabled: true
+  path: /health
+
+# Container logs need this opt-in. The rules allow only the reads below.
+# Default response redaction still applies.
+insecure_allow_read_exfiltration: true
+
+rules:
+  # docker-py negotiates the API version at startup. The ping lets you check the
+  # connection with the Docker CLI.
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+  - match: { method: GET, path: "/version" }
+    action: allow
+
+  # docker-py inspects each listed container.
+  - match: { method: GET, path: "/containers/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/logs" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/stats" }
+    action: allow
+
+  # The /json suffix also covers /images/json, the image list. Multi-segment
+  # matching supports fully qualified image names.
+  - match: { method: GET, path: "/images/**/json" }
+    action: allow
+  - match: { method: GET, path: "/networks" }
+    action: allow
+  - match: { method: GET, path: "/volumes" }
+    action: allow
+
+  - match: { method: "*", path: "/**" }
+    action: deny
+    reason: "not allowed by docker-mcp preset"

@@ -1,6 +1,6 @@
 ---
 title: Presets
-description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, Portainer, Watchtower, Homepage, Homarr, Diun, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
+description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, Portainer, Watchtower, Homepage, Homarr, Diun, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
 ---
 
 Sockguard ships with ready-made config presets for common Docker consumers. All presets are bundled in the container image at `/etc/sockguard/`.
@@ -29,6 +29,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `arcane` | Consumer-tested | Arcane v3.1.1. The harness verifies the read-only container inventory. The Swarm endpoint returns HTTP 403 |
 | `arcane-with-management` | Unit-pinned | Arcane v3.1.1. The read-only smoke test did not exercise management |
 | `dockhand` | Unit-pinned | Dockhand v1.0.62 and Hawser v0.2.54. Tests cover Docker requests for monitoring. |
+| `docker-mcp` | Unit-pinned | mcp-server-docker v0.3.0 with docker-py 7.1.0. Tests cover the requests its tools make. A manual run on Docker 29.9.1 completed every read tool and got a 403 on 13 write tools. |
 | `dockge` | Consumer-tested | Dockge 1.5.0. The harness uses the bundled Compose to deploy and remove an owner-labeled stack. The Swarm endpoint returns HTTP 403. The call-surface tests use Docker Compose v5.8.0 |
 | `komodo` | Consumer-tested | Komodo Core and Periphery v2.3.4. The hosted monitoring check verifies container inventory through Periphery and a 403 on the Swarm endpoint. [CI run](https://github.com/CodesWhat/sockguard/actions/runs/47458250221) |
 | `komodo-with-deploy` | Unit-pinned | Komodo Periphery v2.3.4. The monitoring workflow exercises the base preset |
@@ -750,6 +751,24 @@ preset. Docker writes are denied, including restarts and stack deployments.
 The policy covers Docker API calls through Sockguard. It doesn't control
 Hawser's own endpoints or access to files mounted in the agent.
 
+## Docker MCP Server (`docker-mcp.yaml`)
+
+Use this preset to let an AI assistant look at Docker through
+[mcp-server-docker](https://github.com/ckreiling/mcp-server-docker/tree/v0.3.0)
+without letting it change anything. The model can list containers, images,
+networks and volumes, and read container logs and stats. Anything in those logs
+and labels reaches the model, so treat them as shared with it.
+
+The server still offers its write tools. Creating, running, starting, stopping,
+removing, pulling, pushing and building all get a 403 from Sockguard. The
+assistant sees a failed tool call without the reason, which is in Sockguard's
+access log.
+
+Follow [Using a Preset](#using-a-preset) with `/etc/sockguard/docker-mcp.yaml`,
+then point the server's `DOCKER_HOST` at the proxy socket.
+[MCP servers](/ai-agents#mcp-servers) has a complete setup, along with what to
+consider before you allow any writes.
+
 ## Dockge (`dockge.yaml`)
 
 Bounded access for [Dockge](https://github.com/louislam/dockge)'s default stack workflow.
@@ -1153,7 +1172,7 @@ binds container-local TCP and never writes into the volume the example mounts.
 Sockguard also runs as UID 65532, so it can't open a stock `0660 root:docker`
 socket without `group_add`.
 
-All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 38
+All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 39
 files there aren't workload presets: `sockguard.yaml` is the default config the
 container loads when no `-c` is given, and `discovery.yaml` and
 `multi-listener.yaml` are covered in [Configuration](/configuration).
