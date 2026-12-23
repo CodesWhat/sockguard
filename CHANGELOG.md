@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add a read-only monitoring preset for Dockhand, including connections through Hawser.
 - Verify Cosign 3 image signature bundles with a signed repository and digest. Sign each release image with its own `docker-reference` annotation.
 - Add global and per-profile resource ceilings for Docker and Podman containers and Docker Swarm service tasks.
+- Add a commented opt-in to `arcane-with-management` that lets Arcane's updater recreate standalone containers, at the cost of showing Arcane env values, host paths and addresses.
 
 ### Changed
 
