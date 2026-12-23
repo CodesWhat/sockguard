@@ -24,6 +24,7 @@ func TestDockerMCPPresetConformance(t *testing.T) {
 		{"container-stats", http.MethodGet, "/containers/abc/stats?stream=False", "", true},
 		{"image-list", http.MethodGet, "/images/json?only_ids=0&all=0", "", true},
 		{"image-inspect", http.MethodGet, "/images/" + imageID + "/json", "", true},
+		{"image-inspect-qualified-name", http.MethodGet, "/images/ghcr.io/org/app:v1/json", "", true},
 		{"network-list", http.MethodGet, "/networks", "", true},
 		{"volume-list", http.MethodGet, "/volumes", "", true},
 

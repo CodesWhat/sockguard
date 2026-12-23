@@ -130,7 +130,7 @@ Build an image for the MCP server with `docker build -t mcp-server-docker:0.3.0 
 
 ```dockerfile filename="Dockerfile"
 FROM python:3.12-slim-bookworm
-RUN pip install --no-cache-dir mcp-server-docker==0.3.0
+RUN pip install --no-cache-dir mcp-server-docker==0.3.0 docker==7.1.0
 USER 65532:65532
 ENTRYPOINT ["mcp-server-docker"]
 ```

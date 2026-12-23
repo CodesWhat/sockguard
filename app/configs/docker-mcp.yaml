@@ -7,7 +7,8 @@
 #
 # Every create, run, recreate, start, stop, remove, pull, push and build tool
 # gets a 403. Use a dedicated listener and restrict access to it. Container
-# logs and labels reach the model and may contain sensitive application data.
+# logs, labels and healthcheck output reach the model and may contain
+# sensitive application data.
 
 upstream:
   socket: /var/run/docker.sock
