@@ -1,6 +1,6 @@
 ---
 title: Presets
-description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, Portainer, Watchtower, Homepage, Homarr, Diun, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
+description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, Portainer, Watchtower, Homepage, Homarr, Diun, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
 ---
 
 Sockguard ships with ready-made config presets for common Docker consumers. All presets are bundled in the container image at `/etc/sockguard/`.
@@ -30,6 +30,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `arcane-with-management` | Unit-pinned | Arcane v3.1.1. The read-only smoke test did not exercise management |
 | `dockhand` | Unit-pinned | Dockhand v1.0.62 and Hawser v0.2.54. Tests cover Docker requests for monitoring. |
 | `docker-mcp` | Unit-pinned | mcp-server-docker v0.3.0 with docker-py 7.1.0. Tests cover the requests its tools make. A manual run on Docker 29.9.1 completed every read tool and got a 403 on every write tool except build, which it didn't run. |
+| `nextcloud-harp` | Unit-pinned | Nextcloud HaRP v0.4.8 and AppAPI v35.0.4. Tests cover the requests both make to install, run and remove an ExApp. A one-off live run with the published HaRP v0.4.8 on Docker 29.9.1 pulled, created, started, stopped and removed the `nextcloud/test-deploy` ExApp and installed its certificates. A host-network ExApp, a bind mount and a pull from outside `ghcr.io` were refused through HaRP, and other containers, other exec commands and privileged creates were refused on port 24000. AppAPI wasn't run; HaRP's endpoints were called directly. |
 | `dockge` | Consumer-tested | Dockge 1.5.0. The harness uses the bundled Compose to deploy and remove an owner-labeled stack. The Swarm endpoint returns HTTP 403. The call-surface tests use Docker Compose v5.8.0 |
 | `komodo` | Consumer-tested | Komodo Core and Periphery v2.3.4. The hosted monitoring check verifies container inventory through Periphery and a 403 on the Swarm endpoint. [CI run](https://github.com/CodesWhat/sockguard/actions/runs/47458250221) |
 | `komodo-with-deploy` | Unit-pinned | Komodo Periphery v2.3.4. The monitoring workflow exercises the base preset |
@@ -768,6 +769,93 @@ then point the server's `DOCKER_HOST` at the proxy socket.
 [MCP servers](/ai-agents#mcp-servers) has a complete setup, along with what to
 consider before you allow any writes.
 
+## Nextcloud HaRP (`nextcloud-harp.yaml`)
+
+Use this preset to limit what [HaRP](https://github.com/nextcloud/HaRP/tree/v0.4.8)
+can do with Docker when Nextcloud's AppAPI deploys ExApps through it. It covers
+image pulls, install, start, stop, removal, logs and certificate installation
+for containers named `nc_app_*`.
+
+HaRP needs to see Sockguard's socket at `/var/run/docker.sock`, in place of the
+daemon socket. HaRP runs as root, so it can open Sockguard's owner-only socket.
+Share the socket's directory through a named volume and remove HaRP's
+`docker.sock` volume:
+
+```yaml filename="docker-compose.yml"
+services:
+  sockguard:
+    image: codeswhat/sockguard:latest
+    restart: unless-stopped
+    group_add:
+      - "${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - sockguard-harp-socket:/var/run/sockguard
+    environment:
+      - SOCKGUARD_LISTEN_SOCKET=/var/run/sockguard/sockguard.sock
+    command: ["serve", "-c", "/etc/sockguard/nextcloud-harp.yaml"]
+
+  appapi-harp:
+    # Keep the rest of your HaRP service, without its docker.sock volume.
+    volumes:
+      - sockguard-harp-socket:/run/sockguard
+    entrypoint: ["sh", "-c", "until [ -S /run/sockguard/sockguard.sock ]; do sleep 1; done; ln -sfn /run/sockguard/sockguard.sock /var/run/docker.sock && exec start.sh"]
+
+volumes:
+  sockguard-harp-socket:
+```
+
+It's a link rather than a mounted socket file because Sockguard creates a new
+socket when it restarts. A file mount keeps pointing at the old one, and HaRP
+answers 502 until it's restarted too. The entrypoint also waits for the socket,
+because HaRP only sets up its Docker connection if the socket exists at startup.
+
+HaRP refuses nothing on its own loopback port 24000, which leads straight to
+this socket. The preset limits what that port can do.
+
+To opt in to more, copy the preset, uncomment what you need and mount your copy:
+
+- **Host network**, for a deploy daemon registered with `net=host`.
+- **GPUs**, with the CUDA or ROCm block.
+- **Bind mounts**, for ExApps deployed with `--mount`. Remove the empty `allowed_bind_mounts: []` above the block, or Sockguard rejects the duplicate key.
+- **Other registries** besides `ghcr.io`, under `image_pull`.
+- **Owner isolation**, described below.
+
+[Owner isolation](/configuration#owner-label-isolation), the `ownership` block,
+stops a container create from using existing volumes and user-defined networks
+that aren't labeled for HaRP. Sockguard labels every container and volume HaRP creates, and HaRP can only
+use the ones with that label. It has two costs. ExApps you already deployed and
+their volumes have no label, so HaRP gets a 403 on them. A user-defined ExApp
+network must be recreated with the label, because Docker can't add one to an
+existing network. The `bridge` and `host` networks need no label.
+
+```yaml filename="docker-compose.yml"
+networks:
+  # The network your ExApps join, as set in the AppAPI deploy daemon.
+  nextcloud:
+    name: nextcloud
+    labels:
+      com.sockguard.owner: nextcloud-harp
+```
+
+What to know before you use it:
+
+- By default, a container create can mount any named volume on the host,
+  including Nextcloud's own, and join any Docker network, including the one your
+  database uses. Owner isolation closes this.
+- HaRP can manage every `nc_app_*` container and volume, and a container create
+  can use any image already on the host.
+- The exec list fixes the command line, not the program behind it. HaRP can
+  upload files anywhere in an ExApp container, including over those programs.
+- HaRP can only start an exec it created through this Sockguard. Exec inspect
+  isn't tied to `nc_app_*` containers, but it needs the full exec ID, and the
+  preset never returns one for another container.
+- Image removal is refused.
+
+This preset doesn't cover the older Docker Socket Proxy deploy daemon. AppAPI
+34 deprecated it, and it's
+[removed for Nextcloud 36](https://github.com/nextcloud/app_api/pull/1209).
+
 ## Dockge (`dockge.yaml`)
 
 Bounded access for [Dockge](https://github.com/louislam/dockge)'s default stack workflow.
@@ -1171,7 +1259,7 @@ binds container-local TCP and never writes into the volume the example mounts.
 Sockguard also runs as UID 65532, so it can't open a stock `0660 root:docker`
 socket without `group_add`.
 
-All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 39
+All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 40
 files there aren't workload presets: `sockguard.yaml` is the default config the
 container loads when no `-c` is given, and `discovery.yaml` and
 `multi-listener.yaml` are covered in [Configuration](/configuration).

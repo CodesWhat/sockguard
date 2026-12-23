@@ -158,6 +158,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [6,"Arcane with management (arcane-with-management.yaml)","arcane-with-management-arcane-with-managementyaml"],
   [6,"Dockhand and Hawser (dockhand.yaml)","dockhand-and-hawser-dockhandyaml"],
   [6,"Docker MCP Server (docker-mcp.yaml)","docker-mcp-server-docker-mcpyaml"],
+  [6,"Nextcloud HaRP (nextcloud-harp.yaml)","nextcloud-harp-nextcloud-harpyaml"],
   [6,"Dockge (dockge.yaml)","dockge-dockgeyaml"],
   [6,"Komodo (komodo.yaml)","komodo-komodoyaml"],
   [6,"Komodo with deploy (komodo-with-deploy.yaml)","komodo-with-deploy-komodo-with-deployyaml"],
