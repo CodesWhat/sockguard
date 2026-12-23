@@ -321,6 +321,8 @@ var parityCorpus = []parityPair{
 	{name: "system-paths-unconfined", compat: `{"HostConfig":{"SecurityOpt":` + secOpt("systempaths=unconfined") + `}}`, libpod: `{"unmask":["ALL"]}`, knobs: []string{"deny-unconfined-paths"}},
 	{name: "system-paths-masked-override", compat: `{"HostConfig":{"MaskedPaths":[],"ReadonlyPaths":[]}}`, libpod: `{"unmask":["/proc/kcore"]}`, knobs: []string{"deny-unconfined-paths"}},
 
+	{name: "system-paths-masked-custom", compat: `{"HostConfig":{"MaskedPaths":["/dev","/proc/asound","/proc/acpi","/proc/kcore","/proc/keys","/proc/latency_stats","/proc/timer_list","/proc/timer_stats","/proc/sched_debug","/proc/scsi","/sys/firmware"]}}`, libpod: `{"unmask":["/proc/kcore"]}`, knobs: []string{"deny-unconfined-paths"}},
+
 	// --- capabilities ---
 	{name: "cap-add-sys-admin", compat: `{"HostConfig":{"CapAdd":["SYS_ADMIN"]}}`, libpod: `{"cap_add":["SYS_ADMIN"]}`, knobs: []string{"caps-net-bind", "allow-all-caps"}},
 	{name: "cap-add-allowlisted", compat: `{"HostConfig":{"CapAdd":["CAP_NET_BIND_SERVICE"]}}`, libpod: `{"cap_add":["CAP_NET_BIND_SERVICE"]}`, knobs: []string{"caps-net-bind"}},

@@ -2,6 +2,7 @@ package filter
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -830,6 +831,13 @@ func TestContainerCreateSystemPathsKeepsDefaults(t *testing.T) {
 	body := func(masked, readonly string) string {
 		return `{"HostConfig":{"MaskedPaths":` + masked + `,"ReadonlyPaths":` + readonly + `}}`
 	}
+	unknown := func(path string) string {
+		return fmt.Sprintf("container create denied: MaskedPaths has an entry that isn't a Docker default: %q (systempaths=unconfined equivalent)", path)
+	}
+	// withFirst puts entries ahead of the default masked paths.
+	withFirst := func(entries string) string {
+		return strings.Replace(docker2010MaskedPathsJSON, `[`, `[`+entries+`,`, 1)
+	}
 	without := func(list, path string) string {
 		out := strings.Replace(list, `"`+path+`",`, "", 1)
 		if out == list {
@@ -859,12 +867,45 @@ func TestContainerCreateSystemPathsKeepsDefaults(t *testing.T) {
 			"",
 		},
 		{
-			"extra paths pass",
-			body(
-				strings.Replace(docker2010MaskedPathsJSON, `[`, `["/proc/extra","",`, 1),
-				strings.Replace(docker2010ReadonlyPathsJSON, `[`, `["/etc",null,`, 1),
-			),
+			"extra read-only paths pass",
+			body(docker2010MaskedPathsJSON, strings.Replace(docker2010ReadonlyPathsJSON, `[`, `["/etc","/dev",null,`, 1)),
 			"",
+		},
+		{"cpu0 thermal_throttle", body(withFirst(`"/sys/devices/system/cpu/cpu0/thermal_throttle"`), "null"), ""},
+		{"cpu15 thermal_throttle", body(withFirst(`"/sys/devices/system/cpu/cpu15/thermal_throttle"`), "null"), ""},
+		{"duplicated defaults", body(withFirst(`"/proc/kcore","/proc/asound","/proc/kcore"`), "null"), ""},
+		{"/dev first", body(withFirst(`"/dev"`), "null"), unknown("/dev")},
+		{"/dev last", body(strings.Replace(docker2010MaskedPathsJSON, `]`, `,"/dev"]`, 1), "null"), unknown("/dev")},
+		{"dot-dot path first", body(withFirst(`"/x/../proc/kcore"`), "null"), unknown("/x/../proc/kcore")},
+		{"symlink-style path", body(withFirst(`"/proc/self/root/proc/kcore"`), "null"), unknown("/proc/self/root/proc/kcore")},
+		{"prefix variant", body(withFirst(`"/proc/kcore2"`), "null"), unknown("/proc/kcore2")},
+		{"trailing slash", body(withFirst(`"/proc/interrupts/"`), "null"), unknown("/proc/interrupts/")},
+		{"empty string", body(withFirst(`""`), "null"), unknown("")},
+		{"null entry", body(withFirst(`null`), "null"), unknown("")},
+		{
+			"thermal_throttle without digits",
+			body(withFirst(`"/sys/devices/system/cpu/cpu/thermal_throttle"`), "null"),
+			unknown("/sys/devices/system/cpu/cpu/thermal_throttle"),
+		},
+		{
+			"dot-dot under cpu0",
+			body(withFirst(`"/sys/devices/system/cpu/cpu0/../x"`), "null"),
+			unknown("/sys/devices/system/cpu/cpu0/../x"),
+		},
+		{
+			"non-ASCII cpu digit",
+			body(withFirst("\"/sys/devices/system/cpu/cpu\u0663/thermal_throttle\""), "null"),
+			unknown("/sys/devices/system/cpu/cpu\u0663/thermal_throttle"),
+		},
+		{
+			"long entry is cut",
+			body(withFirst(`"/`+strings.Repeat("a", 4096)+`"`), "null"),
+			unknown(echoRefusedKey("/" + strings.Repeat("a", 4096))),
+		},
+		{
+			"unknown masked entry is named before a short read-only list",
+			body(withFirst(`"/dev"`), "[]"),
+			unknown("/dev"),
 		},
 		{"null arrays", body("null", "null"), ""},
 		{"masked defaults alone", `{"HostConfig":{"MaskedPaths":` + Docker29MaskedPathsJSON + `}}`, ""},

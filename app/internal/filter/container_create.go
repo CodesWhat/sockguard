@@ -233,12 +233,14 @@ type ContainerCreateOptions struct {
 	DenySelinuxLabelOverride bool
 
 	// DenyUnconfinedSystemPaths prevents systempaths=unconfined in SecurityOpt
-	// AND rejects a MaskedPaths or ReadonlyPaths list that leaves out one of
-	// the required default paths (the direct-API equivalent of
-	// systempaths=unconfined). Each field is judged on its own: absent or null
-	// takes the daemon's defaults, and a list that keeps every required path, with or
-	// without extra paths, passes so a recreate can replay inspect output.
-	// Default false for backward-compatibility.
+	// AND rejects a MaskedPaths or ReadonlyPaths list that leaves out a required
+	// default path (the direct-API equivalent of systempaths=unconfined). Each
+	// field is judged on its own, and absent or null takes the daemon's
+	// defaults, so a recreate can replay inspect output. MaskedPaths may hold
+	// only Docker's defaults: custom extra masked paths are refused, so a
+	// container created with its own MaskedPaths can't be recreated.
+	// ReadonlyPaths may carry extra entries. See package systempaths. Default
+	// false for backward-compatibility.
 	DenyUnconfinedSystemPaths bool
 
 	// ImageTrust configures cosign-backed signature verification.

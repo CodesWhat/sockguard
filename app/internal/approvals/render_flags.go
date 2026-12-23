@@ -8,6 +8,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/route"
+	"github.com/codeswhat/sockguard/v3/app/internal/systempaths"
 )
 
 // Risk flag codes.
@@ -79,6 +80,33 @@ func routeKind(path string) string {
 	return ""
 }
 
+// systemPathsDetail says why the create policy would refuse the list under key,
+// or "" for one it takes, an absent or null field included.
+func systemPathsDetail(host *jsonObject, key string, check func([]string) (systempaths.Refusal, bool)) string {
+	v, _ := host.get(key)
+	list, ok := v.([]any)
+	if !ok {
+		return ""
+	}
+	if len(list) == 0 {
+		return "an explicit empty " + key + " clears that field's defaults"
+	}
+	// A null element reaches the daemon as "", as it does here.
+	entries := make([]string, len(list))
+	for i, e := range list {
+		entries[i], _ = e.(string)
+	}
+	refusal, refused := check(entries)
+	switch {
+	case !refused:
+		return ""
+	case refusal.Unknown:
+		return key + " has an entry that isn't a Docker default: " + strconv.QuoteToASCII(refusal.Path)
+	default:
+		return key + " is missing the default path " + refusal.Path
+	}
+}
+
 func containerCreateFlags(root *jsonObject) []Flag {
 	var flags []Flag
 	add := func(code, detail string) { flags = append(flags, Flag{Code: code, Detail: detail}) }
@@ -94,12 +122,11 @@ func containerCreateFlags(root *jsonObject) []Flag {
 		for _, bind := range stringList(host, "Binds") {
 			add(bindFlag(bind))
 		}
-		for _, key := range []string{"MaskedPaths", "ReadonlyPaths"} {
-			if v, ok := host.get(key); ok {
-				if list, isList := v.([]any); isList && len(list) == 0 {
-					add(FlagClearsPaths, "an explicit empty "+key+" clears that field's defaults")
-				}
-			}
+		if detail := systemPathsDetail(host, "MaskedPaths", systempaths.CheckMasked); detail != "" {
+			add(FlagClearsPaths, detail)
+		}
+		if detail := systemPathsDetail(host, "ReadonlyPaths", systempaths.CheckReadonly); detail != "" {
+			add(FlagClearsPaths, detail)
 		}
 		for _, m := range objectList(host, "Mounts") {
 			add(mountFlag(m))

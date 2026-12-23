@@ -85,8 +85,9 @@ request_body:
   container_remove:
     allow_force: true
   container_create:
-    # Refuses a create that would leave /proc unmasked, and still lets a
-    # recreate replay Docker's own masked and read-only path lists.
+    # Refuses a create that drops a required default path from MaskedPaths or
+    # ReadonlyPaths, or adds a custom extra masked path, so a container created
+    # with its own MaskedPaths can't be recreated through here.
     deny_unconfined_system_paths: true
     # cgroup v1 hosts only (e.g. Synology): a recreate replays
     # HostConfig.CgroupnsMode "host", which is denied by default. Uncomment

@@ -87,8 +87,10 @@ request_body:
     # CIS 5.1 — refuse explicit AppArmor bypasses in create requests.
     # Verify the effective profile separately on the host.
     deny_unconfined_apparmor: true
-    # Unmasked system paths (systempaths=unconfined, or MaskedPaths or
-    # ReadonlyPaths without a default) and SELinux disable expose host /proc and /sys.
+    # Unmasked system paths (systempaths=unconfined, a required default path
+    # missing from MaskedPaths or ReadonlyPaths, or a custom extra masked path,
+    # so a container with its own MaskedPaths can't be recreated here) and
+    # SELinux disable expose host /proc and /sys.
     deny_unconfined_system_paths: true
     # CIS 5.2 — refuse requests that disable SELinux labeling.
     deny_selinux_disable: true

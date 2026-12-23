@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The drydock, Portwing, Portainer and Watchtower presets and the multi-listener `ci` profile now refuse a create that removes Docker's default masked or read-only paths, and `deny_unconfined_system_paths` now accepts `MaskedPaths` and `ReadonlyPaths` lists that keep those defaults on Docker-compatible creates.
+- `deny_unconfined_system_paths` no longer refuses full `MaskedPaths` and `ReadonlyPaths` lists on Docker-compatible creates, so existing users of the option can replay inspect output. A list must keep every required default path. `/proc/interrupts`, `/sys/devices/virtual/powercap` and per-CPU `thermal_throttle`, which newer engines added, are optional, and custom extra masked paths are refused, so a container created with its own `MaskedPaths` can't be recreated. The drydock, Portwing, Portainer and Watchtower presets and the multi-listener `ci` profile now turn the option on.
 
 ### Fixed
 

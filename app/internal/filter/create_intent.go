@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/systempaths"
 )
 
 // create_intent.go holds createIntent, the shape-neutral form of a container
@@ -315,13 +317,13 @@ type secIntent struct {
 	// SeccompPolicy is libpod's seccomp_policy. Compat has none.
 	SeccompPolicy   string
 	WritableCgroups bool
-	// DroppedPathField and DroppedPath are compat's MaskedPaths or
-	// ReadonlyPaths replacing a daemon default set with a list that leaves a
-	// default out: the field and the first path missing from it. Both are empty
-	// otherwise. That is part of SystemPathsUnconfined, kept apart because
-	// compat refuses it with its own reason, after the SecurityOpt entries.
-	DroppedPathField string
-	DroppedPath      string
+	// RefusedPathsField and RefusedPaths are compat's MaskedPaths or
+	// ReadonlyPaths list that package systempaths refuses: the field name and
+	// why. The field is empty otherwise. That is part of SystemPathsUnconfined,
+	// kept apart because compat refuses it with its own reason, after the
+	// SecurityOpt entries.
+	RefusedPathsField string
+	RefusedPaths      systempaths.Refusal
 	// Order is compat's SecurityOpt entries the gates act on, in the order the
 	// body lists them. The gates deny the first entry that breaks a rule, so
 	// the order across seccomp, apparmor, label, systempaths and
@@ -952,37 +954,23 @@ func lowerCompatConfinement(req *containerCreateRequest, it *createIntent) {
 	lowerCompatSecurity(&req.HostConfig, it)
 }
 
-// The paths of Docker's default masked and read-only sets that a list has to
-// keep. The engine fills its sets into HostConfig on create and returns them
-// from inspect, so requiring these lets a recreate replay what inspect returned
-// while it can't drop one of them. Newer engines also add /proc/interrupts and
-// /sys/devices/system/cpu/cpuN/thermal_throttle, and Engine 20.10.27, 23.0.8 and
-// 24.0.7 added /sys/devices/virtual/powercap. None of those are required,
-// because containers created on older engines legitimately lack them.
-var (
-	dockerDefaultMaskedPaths = []string{
-		"/proc/asound", "/proc/acpi", "/proc/kcore", "/proc/keys",
-		"/proc/latency_stats", "/proc/timer_list", "/proc/timer_stats",
-		"/proc/sched_debug", "/proc/scsi", "/sys/firmware",
-	}
-	dockerDefaultReadonlyPaths = []string{
-		"/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger",
-	}
-)
-
-// missingDefaultPath returns the first of defaults that list leaves out,
-// matching exactly. A nil list is a field that was absent or JSON null, which
-// the daemon fills with its own defaults, so nothing is missing from it.
-func missingDefaultPath(list *[]string, defaults []string) (string, bool) {
-	if list == nil {
-		return "", false
-	}
-	for _, path := range defaults {
-		if !slices.Contains(*list, path) {
-			return path, true
+// lowerCompatSystemPaths records the first of MaskedPaths and ReadonlyPaths
+// that replaces a daemon default set with a list compat refuses. A nil field was
+// absent or JSON null, which the daemon fills with its own defaults.
+func lowerCompatSystemPaths(h *containerCreateHostConfig, sec *secIntent) {
+	if h.MaskedPaths != nil {
+		if refusal, refused := systempaths.CheckMasked(*h.MaskedPaths); refused {
+			sec.RefusedPathsField, sec.RefusedPaths = "MaskedPaths", refusal
 		}
 	}
-	return "", false
+	if sec.RefusedPathsField == "" && h.ReadonlyPaths != nil {
+		if refusal, refused := systempaths.CheckReadonly(*h.ReadonlyPaths); refused {
+			sec.RefusedPathsField, sec.RefusedPaths = "ReadonlyPaths", refusal
+		}
+	}
+	if sec.RefusedPathsField != "" {
+		sec.SystemPathsUnconfined = true
+	}
 }
 
 // lowerCompatSecurity folds HostConfig.SecurityOpt, MaskedPaths and
@@ -1019,14 +1007,7 @@ func lowerCompatSecurity(h *containerCreateHostConfig, it *createIntent) {
 			}
 		}
 	}
-	if path, missing := missingDefaultPath(h.MaskedPaths, dockerDefaultMaskedPaths); missing {
-		sec.DroppedPathField, sec.DroppedPath = "MaskedPaths", path
-	} else if path, missing := missingDefaultPath(h.ReadonlyPaths, dockerDefaultReadonlyPaths); missing {
-		sec.DroppedPathField, sec.DroppedPath = "ReadonlyPaths", path
-	}
-	if sec.DroppedPathField != "" {
-		sec.SystemPathsUnconfined = true
-	}
+	lowerCompatSystemPaths(h, sec)
 	sec.NoNewPrivs = compatNoNewPrivs(h.SecurityOpt)
 }
 

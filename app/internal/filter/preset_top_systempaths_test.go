@@ -169,6 +169,10 @@ func TestEveryCreateCapablePresetKeepsSystemPaths(t *testing.T) {
 					t.Errorf("%s: got %d %s, want 403 %q", field, code, got, want)
 				}
 			}
+			custom := `"MaskedPaths":` + strings.Replace(filter.Docker29MaskedPathsJSON, `[`, `["/dev",`, 1)
+			if code, got := create(with(custom)); code != http.StatusForbidden || !strings.Contains(got, "MaskedPaths has an entry that isn't a Docker default") {
+				t.Errorf("custom masked path: got %d %s, want 403", code, got)
+			}
 			// A base that already carries SecurityOpt gets the entry appended
 			// to it, since a second SecurityOpt key is refused as ambiguous.
 			unconfined := with(`"SecurityOpt":["systempaths=unconfined"]`)

@@ -1082,9 +1082,8 @@ func evalLibpodSELinux(it *createIntent, p *createPolicy) string {
 // evalSystemPaths holds the fields that replace the daemon's masked and
 // read-only path sets to deny_unconfined_system_paths. A non-empty list
 // replaces the default sets just as well as an empty one (a list naming only
-// /x unmasks /proc/kcore and leaves /proc/sys writable), so a compat list is
-// refused unless it keeps every required path, judged per field. See
-// dockerDefaultMaskedPaths. Libpod's unmask is refused whenever it is set.
+// /x unmasks /proc/kcore and leaves /proc/sys writable), so each compat list is
+// judged by package systempaths. Libpod's unmask is refused whenever it is set.
 func evalSystemPaths(it *createIntent, p *createPolicy) string {
 	if !p.denyUnconfinedPaths {
 		return ""
@@ -1095,10 +1094,15 @@ func evalSystemPaths(it *createIntent, p *createPolicy) string {
 		}
 		return ""
 	}
-	if it.Sec.DroppedPathField != "" {
-		return createReasonText(p, reasonSystemPathsOverride, 0, it.Sec.DroppedPathField+" is missing the default path "+it.Sec.DroppedPath)
+	switch {
+	case it.Sec.RefusedPathsField == "":
+		return ""
+	case it.Sec.RefusedPaths.Unknown:
+		// Only MaskedPaths is held to Docker's own entries.
+		return createReasonText(p, reasonSystemPathsUnknown, 0, echoRefusedKey(it.Sec.RefusedPaths.Path))
+	default:
+		return createReasonText(p, reasonSystemPathsOverride, 0, it.Sec.RefusedPathsField+" is missing the default path "+it.Sec.RefusedPaths.Path)
 	}
-	return ""
 }
 
 // evalDeviceRequests checks each DeviceRequest against the policy. CDI raw
@@ -1363,6 +1367,7 @@ const (
 	reasonSELinuxOverride
 	reasonSystemPathsEntry
 	reasonSystemPathsOverride
+	reasonSystemPathsUnknown
 	reasonSystemPathsUnmask
 	reasonCDIRequest
 	reasonDeviceRequestsOff
@@ -1470,6 +1475,8 @@ func createReasonText(p *createPolicy, reason createReason, ns int, arg string) 
 	case reasonSystemPathsOverride:
 		// arg is the field and the missing path, already joined.
 		return t.prefix + " denied: " + arg + " (systempaths=unconfined equivalent)"
+	case reasonSystemPathsUnknown:
+		return fmt.Sprintf("%s denied: MaskedPaths has an entry that isn't a Docker default: %q (systempaths=unconfined equivalent)", t.prefix, arg)
 	case reasonSystemPathsUnmask:
 		return t.prefix + " denied: unmask (systempaths=unconfined equivalent) is not allowed"
 	case reasonCDIRequest:

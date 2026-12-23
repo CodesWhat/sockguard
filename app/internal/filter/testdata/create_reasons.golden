@@ -402,6 +402,10 @@ sysctls	default	compat	container create denied: setting sysctls is not allowed
 sysctls	default	libpod	libpod container create denied: setting sysctls is not allowed
 sysctls	strict	compat	container create denied: setting sysctls is not allowed
 sysctls	strict	libpod	libpod container create denied: setting sysctls is not allowed
+system-paths-masked-custom	deny-unconfined-paths	compat	container create denied: MaskedPaths has an entry that isn't a Docker default: "/dev" (systempaths=unconfined equivalent)
+system-paths-masked-custom	deny-unconfined-paths	libpod	libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed
+system-paths-masked-custom	strict	compat	container create denied: MaskedPaths has an entry that isn't a Docker default: "/dev" (systempaths=unconfined equivalent)
+system-paths-masked-custom	strict	libpod	libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed
 system-paths-masked-override	deny-unconfined-paths	compat	container create denied: MaskedPaths is missing the default path /proc/asound (systempaths=unconfined equivalent)
 system-paths-masked-override	deny-unconfined-paths	libpod	libpod container create denied: unmask (systempaths=unconfined equivalent) is not allowed
 system-paths-masked-override	strict	compat	container create denied: MaskedPaths is missing the default path /proc/asound (systempaths=unconfined equivalent)

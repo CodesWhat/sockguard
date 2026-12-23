@@ -963,9 +963,37 @@ func TestRenderEmptyMaskedAndReadonlyPathsAreShownAndFlagged(t *testing.T) {
 			}
 		})
 	}
-	got, _ := renderText(t, "/v1.45/containers/create", `{"HostConfig":{"MaskedPaths":["/proc/kcore"]}}`)
-	if hasFlag(got.Flags, FlagClearsPaths) {
-		t.Fatalf("a non-empty list must not be flagged: %v", got.Flags)
+}
+
+func TestRenderFlagsSystemPathListsThePolicyRefuses(t *testing.T) {
+	const masked = `"/proc/asound","/proc/acpi","/proc/kcore","/proc/keys","/proc/latency_stats",` +
+		`"/proc/timer_list","/proc/timer_stats","/proc/sched_debug","/proc/scsi","/sys/firmware"`
+	const readonly = `"/proc/bus","/proc/fs","/proc/irq","/proc/sys","/proc/sysrq-trigger"`
+	for name, tc := range map[string]struct{ host, want string }{
+		"default lists":      {`"MaskedPaths":[` + masked + `],"ReadonlyPaths":[` + readonly + `]`, ""},
+		"extra readonly":     {`"ReadonlyPaths":["/dev",` + readonly + `]`, ""},
+		"null lists":         {`"MaskedPaths":null,"ReadonlyPaths":null`, ""},
+		"masked dropped":     {`"MaskedPaths":["/proc/kcore"]`, "MaskedPaths is missing the default path /proc/asound"},
+		"readonly dropped":   {`"ReadonlyPaths":["/proc/sys"]`, "ReadonlyPaths is missing the default path /proc/bus"},
+		"custom masked path": {`"MaskedPaths":["/dev",` + masked + `]`, `MaskedPaths has an entry that isn't a Docker default: "/dev"`},
+		"null masked entry":  {`"MaskedPaths":[null,` + masked + `]`, `MaskedPaths has an entry that isn't a Docker default: ""`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, _ := renderText(t, "/v1.45/containers/create", `{"HostConfig":{`+tc.host+`}}`)
+			var details []string
+			for _, f := range got.Flags {
+				if f.Code == FlagClearsPaths {
+					details = append(details, f.Detail)
+				}
+			}
+			var want []string
+			if tc.want != "" {
+				want = []string{tc.want}
+			}
+			if !slices.Equal(details, want) {
+				t.Fatalf("details = %q, want %q", details, want)
+			}
+		})
 	}
 }
 
