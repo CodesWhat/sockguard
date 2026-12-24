@@ -26,6 +26,7 @@ var adHocAllowlist = map[string]struct {
 	"internal/buildkitrunner/run.go":       {3, "nonroute: buildkit gRPC method paths on the runner side, not Docker API routes"},
 	"internal/cmd/rule_reachability.go":    {2, "nonroute: compares a configured rule glob (the /** glob), not a request path"},
 	"internal/config/compat.go":            {1, "nonroute: matches the Tecnativa compat rule pattern string for linuxserver exec"},
+	"internal/filter/build.go":             {1, "nonroute: matches the // in a docker:// image transport reference on a Podman build tag, not a request path"},
 	"internal/filter/inspect_hook.go":      {1, "nonroute: buildkit gRPC service prefix inside the buildkit inspector, not a Docker API route"},
 	"internal/filter/rules.go":             {2, "nonroute: compares a configured rule glob (the /** glob), not a request path"},
 	"internal/filter/tmpfs_options.go":     {2, "nonroute: compares a container tmpfs destination (/dev), not a request path"},
