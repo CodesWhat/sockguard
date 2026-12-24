@@ -15,9 +15,9 @@ import (
 // for the same setting. Viper kept one of them, not always the same one. It
 // also refuses a dotted key that goes on past a setting (health.path.x), which
 // replaced or missed the setting depending on map order. The same goes for a
-// block left blank, or given a plain value, beside a dotted key into it: on some
-// loads the blank hid the setting. Keys that no setting
-// binds, and the names inside a map field, are left alone.
+// block left blank beside a dotted key into it, and for a block given a plain
+// value. Keys that no setting binds, and the names inside a map field, are left
+// alone.
 func checkKeySpellings(raw map[string]any) error {
 	check := keySpellings{written: map[string][][]string{}}
 	check.block(raw, reflect.TypeFor[Config](), "", nil, false)
@@ -32,7 +32,7 @@ type keySpellings struct {
 	// written holds, for each setting outside a list entry, the keys that lead
 	// to each place it's written.
 	written map[string][][]string
-	// hollow holds the blocks outside a list entry whose value isn't a map, and
+	// hollow holds the blocks outside a list entry that are left blank, and
 	// reached every setting written outside one, each with the last key to it.
 	hollow, reached [][2]string
 	errs            []error
@@ -76,6 +76,10 @@ func (s *keySpellings) block(fields map[string]any, t reflect.Type, at string, k
 		case kind.Kind() == reflect.Struct:
 			if nested, ok := stringKeyed(fields[key]); ok {
 				s.block(nested, kind, setting, path, inEntry)
+			} else if !inEntry && fields[key] != nil {
+				// The decoder refuses this too, unless a dotted key into the
+				// block, even an unknown one, hides it on some loads.
+				s.errs = append(s.errs, fmt.Errorf("%s: expected a block of settings, got a plain value or a list", setting))
 			} else if !inEntry {
 				s.hollow = append(s.hollow, [2]string{setting, key})
 			}
@@ -96,7 +100,7 @@ func (s *keySpellings) checkHollow() {
 	for _, block := range s.hollow {
 		for _, setting := range s.reached {
 			if strings.HasPrefix(setting[0], block[0]+".") {
-				s.errs = append(s.errs, fmt.Errorf("%s: %q isn't a block of settings, but %q sets %s; remove one of them", block[0], block[1], setting[1], setting[0]))
+				s.errs = append(s.errs, fmt.Errorf("%s: %q is blank, but %q sets %s; remove one of them", block[0], block[1], setting[1], setting[0]))
 			}
 		}
 	}

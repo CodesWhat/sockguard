@@ -22,7 +22,8 @@ Write every other setting once too. A file doesn't load if it has any of these:
   still loads.
 - A dotted key that goes on past a setting, such as `health.path.x`.
 - A block left blank beside a dotted key into it, such as an empty `clients:`
-  with `clients.allowed_cidrs`.
+  with `clients.allowed_cidrs`, or a block written twice with one of them blank.
+- A block given a plain value or a list, such as `health: 5`.
 
 Names inside `match.query`, `match.body`, device `options` and
 `inject_labels.labels` are data, and keep the letter case you write.
