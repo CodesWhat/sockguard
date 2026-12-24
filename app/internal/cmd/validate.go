@@ -58,16 +58,20 @@ func runValidate(cmd *cobra.Command, args []string) error {
 		return wrapped
 	}
 
-	// Detection runs on the bytes Load parsed (no second read) and is purely
-	// advisory: a detection error never turns a passing validation into a
-	// failure.
+	// Detection runs on the bytes Load parsed (no second read). It can fail on
+	// a file that loads, for example where an environment variable overrides a
+	// value of the wrong type. That only warns, except under --strict, which
+	// can't pass keys it never checked.
 	var unknownKeys []string
+	var unknownErr error
 	if len(loadedBytes) > 0 {
-		if keys, kerr := config.UnknownKeysBytes(loadedBytes); kerr == nil {
-			unknownKeys = keys
-		}
+		unknownKeys, unknownErr = config.UnknownKeysBytes(loadedBytes)
 	}
-	logUnknownKeys(slog.New(slog.NewTextHandler(errOut, nil)), cfgFile, unknownKeys)
+	unknownLogger := slog.New(slog.NewTextHandler(errOut, nil))
+	if unknownErr != nil {
+		warnUnknownKeysUnchecked(unknownLogger, cfgFile, unknownErr)
+	}
+	logUnknownKeys(unknownLogger, cfgFile, unknownKeys)
 
 	compatActive := config.ApplyCompat(cfg, discardLogger)
 
@@ -92,6 +96,11 @@ func runValidate(cmd *cobra.Command, args []string) error {
 	printHeader(out, stdoutP, cfg, compatActive)
 	printRules(out, stdoutP, cfg, len(compiled))
 	printClientProfiles(out, stdoutP, cfg)
+	if validateStrict && unknownErr != nil {
+		err := fmt.Errorf("could not check for unrecognized configuration keys (--strict): %w", unknownErr)
+		printValidationFailure(errOut, stderrP)
+		return err
+	}
 	if validateStrict && len(unknownKeys) > 0 {
 		err := fmt.Errorf("%d unrecognized configuration key(s) (--strict)", len(unknownKeys))
 		printValidationFailure(errOut, stderrP)
