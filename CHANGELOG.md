@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Switch the Drydock Compose examples from a shared unix socket to TCP on the private Compose network. Drydock runs as UID 1000, so it couldn't open Sockguard's owner-only socket. The repo root `docker-compose.yml` now uses the Drydock preset, since the starter policy didn't let Drydock list containers.
+- Fix the README's Drydock TCP example to set `DD_WATCHER_LOCAL_HOST` and `DD_WATCHER_LOCAL_PORT`. Drydock reads `DD_WATCHER_LOCAL_SOCKET` as a file path, so the `tcp://` value didn't work.
 - Refuse a setting or block written under two keys that differ only in letter case, such as `log` and `Log`, `mutations` and `Mutations`, or `mode` and `Mode` in a profile. One was silently dropped, which could lose every mutation rule, client profile or the approvals gate. A config with one of these no longer loads.
 - Refuse a setting written both nested and as a dotted key, such as `health: {path: /a}` beside `health.path: /b`. The dotted one won. A config with one of these no longer loads.
 - Refuse a dotted key that goes on past a setting, such as `health.path.x`. The same file loaded on some starts and failed on others. A config with one of these no longer loads.

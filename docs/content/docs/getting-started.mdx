@@ -69,7 +69,7 @@ The hardening knobs that matter in practice are
 `--read-only`, `--cap-drop=ALL`, `--security-opt no-new-privileges:true`, and
 your runtime's seccomp/AppArmor/SELinux defaults.
 
-The filtered socket and its named-volume directory are owner-only and owned by UID/GID 65532. A non-root consumer of that socket must also use UID 65532; root consumers can connect as well. If an application must keep another UID, run Sockguard with that matching UID against a pre-owned bind-mounted directory, set `listen.socket_mode: "0660"` with an explicit `listen.socket_gid` so a named group can reach the socket, or use an authenticated TCP listener. `0600` and `0660` are the only modes Sockguard accepts, and `0660` without `socket_gid` is rejected, so a group-shared socket is always a deliberate choice rather than a default.
+The filtered socket and its named-volume directory are owner-only and owned by UID/GID 65532. A non-root consumer of that socket must also use UID 65532; root consumers can connect as well. If an application must keep another UID, run Sockguard with that matching UID against a pre-owned bind-mounted directory, set `listen.socket_mode: "0660"` with an explicit `listen.socket_gid` so a named group can reach the socket in a directory it can enter, or use an authenticated TCP listener. `0600` and `0660` are the only modes Sockguard accepts, and `0660` without `socket_gid` is rejected, so a group-shared socket is always a deliberate choice rather than a default.
 
 ### Helm
 
@@ -138,13 +138,9 @@ services:
       - sockguard-socket:/var/run/sockguard:ro
     environment:
       - DOCKER_HOST=unix:///var/run/sockguard/sockguard.sock
-
-  drydock:
-    volumes:
-      - sockguard-socket:/var/run/sockguard:ro
-    environment:
-      - DD_WATCHER_LOCAL_SOCKET=/var/run/sockguard/sockguard.sock
 ```
+
+Drydock runs as UID 1000, so it can't open the owner-only socket. Use a TCP listener for it instead. The [Drydock Compose example](https://github.com/CodesWhat/sockguard/tree/main/examples/compose/drydock) runs one on a private Compose network and points Drydock at it with `DD_WATCHER_LOCAL_HOST=sockguard` and `DD_WATCHER_LOCAL_PORT=2375`. It has no TLS or client authentication, so don't publish port 2375.
 
 ## CLI Commands
 
