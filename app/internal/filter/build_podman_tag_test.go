@@ -36,7 +36,8 @@ func TestBuildPodmanTagTransports(t *testing.T) {
 		push("docker transport", one("docker://registry.invalid/"+marker+":v1")),
 		push("atomic transport", one("atomic:registry.invalid/"+marker+"/app:v1")),
 		push("push behind a plain tag", two("app:v1", "docker://registry.invalid/"+marker)),
-		push("push behind a host write", two("docker://registry.invalid/"+marker, "dir:/"+marker)),
+		push("host write behind a push", two("docker://registry.invalid/"+marker, "dir:/"+marker)),
+		{name: "push behind a host write", query: two("dir:/"+marker, "docker://registry.invalid/"+marker), want: writeReason, granted: pushReason},
 
 		write("dir", "dir:/"+marker),
 		write("dir that reads as a registry port", "dir:5000/"+marker),
