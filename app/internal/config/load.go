@@ -78,9 +78,10 @@ func loadWithData(configPath string, required bool) (*Config, []byte, error) {
 			if err != nil {
 				return nil, nil, err
 			}
-			if err := checkClientAssignmentsStrict(raw); err != nil {
+			if err := checkEntryLists(raw); err != nil {
 				return nil, nil, err
 			}
+			wrapSingleEntries(raw)
 			if err := v.MergeConfigMap(raw); err != nil {
 				return nil, nil, err
 			}
@@ -269,6 +270,12 @@ type endpointConfigPresenceDocument struct {
 // the zero provenance: that answer reads as "nothing was written", which would
 // turn a profile's explicit allow_aliases: false back into the default true.
 func explicitEndpointConfigFile(fileData []byte) (endpointConfigProvenance, error) {
+	// No variable reaches inside a profile, so the profiles are read from the
+	// file alone.
+	provenance, err := explicitEndpointConfigBytes(fileData)
+	if err != nil {
+		return endpointConfigProvenance{}, err
+	}
 	pv := viper.New()
 	if fileData != nil {
 		pv.SetConfigType("yaml")
@@ -279,7 +286,9 @@ func explicitEndpointConfigFile(fileData []byte) (endpointConfigProvenance, erro
 	pv.SetEnvPrefix("SOCKGUARD")
 	pv.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	pv.AutomaticEnv()
-	return endpointConfigProvenanceFor(pv)
+	provenance.network = explicitKeysSet(pv, networkEndpointConfigKeys)
+	provenance.libpodNetwork = explicitKeysSet(pv, libpodNetworkEndpointConfigKeys)
+	return provenance, nil
 }
 
 // explicitEndpointConfigBytes is explicitEndpointConfigFile's LoadBytes
@@ -289,9 +298,15 @@ func explicitEndpointConfigFile(fileData []byte) (endpointConfigProvenance, erro
 // Like the file variant it returns decode failures instead of the zero value.
 func explicitEndpointConfigBytes(data []byte) (endpointConfigProvenance, error) {
 	pv := viper.New()
-	pv.SetConfigType("yaml")
 	if len(data) > 0 {
-		if err := pv.ReadConfig(bytes.NewReader(data)); err != nil {
+		raw, err := decodeConfigYAML(data)
+		if err == nil {
+			// The shape the decode saw, so a profile written as one map
+			// keeps its nulls as a list entry does.
+			wrapSingleEntries(raw)
+			err = pv.MergeConfigMap(raw)
+		}
+		if err != nil {
 			return endpointConfigProvenance{}, fmt.Errorf("read endpoint_config provenance: %w", err)
 		}
 	}
@@ -536,9 +551,10 @@ func LoadBytes(data []byte) (*Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := checkClientAssignmentsStrict(raw); err != nil {
+		if err := checkEntryLists(raw); err != nil {
 			return nil, err
 		}
+		wrapSingleEntries(raw)
 		if err := v.MergeConfigMap(raw); err != nil {
 			return nil, err
 		}

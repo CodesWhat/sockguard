@@ -1,8 +1,8 @@
 package config
 
 import (
+	"encoding"
 	"fmt"
-	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -25,8 +25,9 @@ func resourceCeilingKeys(t reflect.Type) []string {
 	}
 }
 
-// Resource ceilings must not be truncated or coerced from booleans by the weak
-// config decoder. Integer strings remain supported for environment overrides.
+// Resource ceilings are stricter than other integers: they refuse 1000.0 too, and
+// they name a value that doesn't fit int64. Integer strings remain supported for
+// environment overrides.
 func strictResourceCeilingsDecoder(c *mapstructure.DecoderConfig) {
 	hook := func(from, to reflect.Value) (any, error) {
 		keys := resourceCeilingKeys(to.Type())
@@ -34,6 +35,9 @@ func strictResourceCeilingsDecoder(c *mapstructure.DecoderConfig) {
 			for key, raw := range fields {
 				if !slices.Contains(keys, strings.ToLower(key)) {
 					continue
+				}
+				if _, ok := notAnInteger(raw); ok {
+					continue // intRangeDecoder's number check reports these.
 				}
 				switch value := raw.(type) {
 				case nil, int, int64:
@@ -43,7 +47,7 @@ func strictResourceCeilingsDecoder(c *mapstructure.DecoderConfig) {
 						continue
 					}
 				}
-				return nil, fmt.Errorf("%s must be a signed 64-bit integer", key)
+				return nil, fmt.Errorf("%s must be a signed 64-bit integer, got %v", key, raw)
 			}
 		}
 		return from.Interface(), nil
@@ -55,20 +59,21 @@ func strictResourceCeilingsDecoder(c *mapstructure.DecoderConfig) {
 	c.DecodeHook = mapstructure.ComposeDecodeHookFunc(hook, c.DecodeHook)
 }
 
-// intRangeDecoder refuses a number that doesn't fit the integer field it's
-// headed for, signed or unsigned. mapstructure stores it with reflect's SetInt
-// or SetUint, which truncate, so a unix peer uid of 4294967296 loaded as 0 and
-// matched root. Integer strings need no check here: the weak decoder parses
-// them at the field's own width.
+// intRangeDecoder holds every numeric field to the value that was written.
+// mapstructure stores a number with reflect's SetInt or SetUint, which
+// truncate, so a unix peer uid of 4294967296 loaded as 0 and matched root. Its
+// weak typing also reads "", false and 0.5 as numbers, mostly 0, which turns
+// some limits off and hands a socket to root. Integer strings need no range
+// check here: the weak decoder parses them at the field's own width.
 func intRangeDecoder(c *mapstructure.DecoderConfig) {
 	hook := func(from, to reflect.Value) (any, error) {
+		if err := checkNumber(from, to); err != nil {
+			return nil, err
+		}
 		if err := checkIntegerRange(from, to); err != nil {
 			return nil, err
 		}
-		if err := checkIntegerListEntries(from, to); err != nil {
-			return nil, err
-		}
-		if err := checkSocketOwners(from, to); err != nil {
+		if err := checkNullListEntries(from, to); err != nil {
 			return nil, err
 		}
 		return from.Interface(), nil
@@ -81,8 +86,8 @@ func intRangeDecoder(c *mapstructure.DecoderConfig) {
 }
 
 // checkIntegerRange returns an error for a number in from that to can't hold.
-// A from that isn't a number passes, as does a to that isn't an integer. A
-// fraction inside the range is left for the decoder to truncate.
+// A from that isn't a number passes, as does a to that isn't an integer.
+// Fractions are checkNumber's to refuse.
 func checkIntegerRange(from, to reflect.Value) error {
 	var lowest int64
 	var highest uint64
@@ -123,43 +128,55 @@ func checkIntegerRange(from, to reflect.Value) error {
 	return fmt.Errorf("%v is out of range, this field accepts integers from %d to %d", from.Interface(), lowest, highest)
 }
 
-// checkIntegerListEntries refuses a list entry that isn't an integer when to is
-// a list of integers. The weak decoder turns a blank entry, false and 0.5 into
-// 0, so a stray "-" in a unix peer profile's uids matched root. It has to look
-// at the whole list, because the decoder skips hooks for a null entry.
-func checkIntegerListEntries(from, to reflect.Value) error {
-	if to.Kind() != reflect.Slice {
+// checkNumber refuses a blank string or a boolean headed for a numeric field,
+// and a fraction headed for an integer one. The decoder runs it on each entry of
+// a list and on what a pointer points to, so it covers those too.
+func checkNumber(from, to reflect.Value) error {
+	if !isPlainNumber(to.Type()) {
 		return nil
 	}
-	if entry := reflect.Zero(to.Type().Elem()); !entry.CanInt() && !entry.CanUint() {
-		return nil
-	}
-	var entries []any
-	switch from.Kind() {
-	case reflect.String:
-		// An empty string is an empty list. Anything else is comma-separated.
-		if from.String() == "" {
+	value, expected := from.Interface(), "an integer"
+	if to.CanFloat() {
+		if _, ok := value.(float64); ok {
 			return nil
 		}
-		for part := range strings.SplitSeq(from.String(), ",") {
-			entries = append(entries, part)
-		}
-	case reflect.Slice, reflect.Array:
-		for i := range from.Len() {
-			entries = append(entries, from.Index(i).Interface())
-		}
-	default:
-		entries = append(entries, from.Interface())
+		expected = "a number"
 	}
-	for i, entry := range entries {
-		if entry == nil {
-			return fmt.Errorf("entry %d is blank, expected an integer", i+1)
-		}
-		if found, ok := notAnInteger(entry); ok {
-			return fmt.Errorf("entry %d is %s, expected an integer", i+1, found)
+	if found, ok := notAnInteger(value); ok {
+		return fmt.Errorf("is %s, expected %s", found, expected)
+	}
+	return nil
+}
+
+// checkNullListEntries refuses a null entry in a list of numbers. The decoder
+// stores it as 0 without running a hook for it, so a stray "-" in a unix peer
+// profile's uids matched root. Only the whole list shows it.
+func checkNullListEntries(from, to reflect.Value) error {
+	if to.Kind() != reflect.Slice || from.Kind() != reflect.Slice || !isPlainNumber(to.Type().Elem()) {
+		return nil
+	}
+	for i := range from.Len() {
+		if from.Index(i).Interface() == nil {
+			return fmt.Errorf("entry %d is blank, expected a number", i+1)
 		}
 	}
 	return nil
+}
+
+// isPlainNumber reports whether t is an integer or float the decoder parses as
+// one. A named type with its own string form, such as time.Duration, has its own
+// rules.
+func isPlainNumber(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+	default:
+		return false
+	}
+	pointer := reflect.PointerTo(t)
+	return !pointer.Implements(reflect.TypeFor[fmt.Stringer]()) &&
+		!pointer.Implements(reflect.TypeFor[encoding.TextUnmarshaler]())
 }
 
 // notAnInteger describes value when it's a blank string, a boolean or a
@@ -171,34 +188,10 @@ func notAnInteger(value any) (string, bool) {
 	case bool:
 		return strconv.FormatBool(v), true
 	case float64:
-		return fmt.Sprint(v), v != math.Trunc(v)
+		// NaN is left to the range check.
+		return fmt.Sprint(v), !math.IsNaN(v) && v != math.Trunc(v)
 	}
 	return "", false
-}
-
-// checkSocketOwners refuses a socket_uid or socket_gid that the weak decoder
-// would read as 0, which hands the socket to root. Null leaves it unset. It
-// matches on the listener structs because a squashed ListenConfig gets no hook
-// of its own.
-func checkSocketOwners(from, to reflect.Value) error {
-	switch to.Type() {
-	case reflect.TypeFor[ListenConfig](), reflect.TypeFor[AdminListenConfig](), reflect.TypeFor[ListenerConfig]():
-	default:
-		return nil
-	}
-	fields, ok := stringKeyed(from.Interface())
-	if !ok {
-		return nil
-	}
-	for _, key := range slices.Sorted(maps.Keys(fields)) {
-		if !strings.EqualFold(key, "socket_uid") && !strings.EqualFold(key, "socket_gid") {
-			continue
-		}
-		if found, ok := notAnInteger(fields[key]); ok {
-			return fmt.Errorf("%s is %s, expected an integer", strings.ToLower(key), found)
-		}
-	}
-	return nil
 }
 
 func validateResourceCeilings(path string, memory, memorySwap, pids, nanoCPUs, logBuffer int64) []string {

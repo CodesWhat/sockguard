@@ -233,9 +233,9 @@ func TestLoadKeepsValidClientAssignments(t *testing.T) {
 }
 
 var socketOwnerBlocks = map[string]struct{ prefix, format string }{
-	"listen":       {"'listen'", "listen:\n  %s: %s\n"},
-	"admin.listen": {"'admin.listen'", "admin:\n  listen:\n    %s: %s\n"},
-	"listeners":    {"'listeners[0]'", "listeners:\n  - name: a\n    %s: %s\n"},
+	"listen":       {"listen", "listen:\n  %s: %s\n"},
+	"admin.listen": {"admin.listen", "admin:\n  listen:\n    %s: %s\n"},
+	"listeners":    {"listeners[0]", "listeners:\n  - name: a\n    %s: %s\n"},
 }
 
 func TestLoadRefusesSocketOwnersThatAreNotIntegers(t *testing.T) {
@@ -254,7 +254,7 @@ func TestLoadRefusesSocketOwnersThatAreNotIntegers(t *testing.T) {
 				t.Run(block+"/"+field+"/"+test.value, func(t *testing.T) {
 					t.Parallel()
 					requireRefused(t, fmt.Sprintf(shape.format, field, test.value),
-						shape.prefix, field+" is "+test.found+", expected an integer")
+						"'"+shape.prefix+"."+field+"' is "+test.found+", expected an integer")
 				})
 			}
 		}
@@ -262,8 +262,8 @@ func TestLoadRefusesSocketOwnersThatAreNotIntegers(t *testing.T) {
 
 	t.Run("upper case and dotted", func(t *testing.T) {
 		t.Parallel()
-		requireRefused(t, "Listen:\n  Socket_UID: \"\"\n", "socket_uid is blank")
-		requireRefused(t, "listen.socket_gid: false\n", "socket_gid is false")
+		requireRefused(t, "Listen:\n  Socket_UID: \"\"\n", "'listen.socket_uid' is blank")
+		requireRefused(t, "listen.socket_gid: false\n", "'listen.socket_gid' is false")
 	})
 }
 

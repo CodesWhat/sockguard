@@ -22,16 +22,16 @@ func TestLoadRefusesUnixPeerEntriesThatAreNotIntegers(t *testing.T) {
 		for _, test := range []struct{ name, value, want string }{
 			{"trailing dash", "\n        - 1000\n        -", "entry 2 is blank"},
 			{"null", "[1000, null]", "entry 2 is blank"},
-			{"empty string", `[""]`, "entry 1 is blank"},
-			{"spaces", `["  "]`, "entry 1 is blank"},
-			{"trailing comma", `"1000,"`, "entry 2 is blank"},
-			{"only a comma", `","`, "entry 1 is blank"},
-			{"false", "[false]", "entry 1 is false"},
-			{"bare false", "false", "entry 1 is false"},
-			{"true", "[true]", "entry 1 is true"},
-			{"fraction", "[0.5]", "entry 1 is 0.5"},
-			{"negative fraction", "[-1.5]", "entry 1 is -1.5"},
-			{"bare fraction", "0.5", "entry 1 is 0.5"},
+			{"empty string", `[""]`, "[0]' is blank"},
+			{"spaces", `["  "]`, "[0]' is blank"},
+			{"trailing comma", `"1000,"`, "[1]' is blank"},
+			{"only a comma", `","`, "[0]' is blank"},
+			{"false", "[false]", "[0]' is false"},
+			{"bare false", "false", "[0]' is false"},
+			{"true", "[true]", "[0]' is true"},
+			{"fraction", "[0.5]", "[0]' is 0.5"},
+			{"negative fraction", "[-1.5]", "[0]' is -1.5"},
+			{"bare fraction", "0.5", "[0]' is 0.5"},
 		} {
 			t.Run(field+"/"+test.name, func(t *testing.T) {
 				t.Parallel()

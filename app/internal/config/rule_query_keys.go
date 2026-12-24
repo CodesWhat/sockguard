@@ -22,6 +22,8 @@ func restoreCaseSensitiveKeys(cfg *Config, data []byte) {
 	if err := codec.Decode(data, raw); err != nil {
 		return
 	}
+	// The same shape the decode saw, so entries line up by position.
+	wrapSingleEntries(raw)
 	restoreRuleMatchKeys(cfg, raw)
 	restoreDeviceRequestOptionKeys(cfg, raw)
 }

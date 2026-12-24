@@ -14,11 +14,13 @@ import (
 // the entry matches, so unlike most of the schema they refuse keys they don't
 // know. emptySelectors also refuses a list that is written but empty, for the
 // lists whose selector fields are ANDed together.
-var clientAssignmentLists = []struct {
+type clientAssignmentList struct {
 	key            string
 	entry          reflect.Type
 	emptySelectors bool
-}{
+}
+
+var clientAssignmentLists = []clientAssignmentList{
 	{"source_ip_profiles", reflect.TypeFor[ClientSourceIPProfileAssignmentConfig](), false},
 	{"client_certificate_profiles", reflect.TypeFor[ClientCertificateProfileAssignmentConfig](), true},
 	{"unix_peer_profiles", reflect.TypeFor[ClientUnixPeerProfileAssignmentConfig](), true},
@@ -33,10 +35,7 @@ func checkClientAssignmentsStrict(raw map[string]any) error {
 	var errs []error
 	for _, list := range clientAssignmentLists {
 		path := "clients." + list.key
-		values, dotted := valuesAtConfigPath(raw, strings.Split(path, "."))
-		for _, key := range dotted {
-			errs = append(errs, fmt.Errorf("%s: dotted key %q isn't supported here; write the entries as a YAML list", path, key))
-		}
+		values, _ := valuesAtConfigPath(raw, strings.Split(path, "."))
 		for _, value := range values {
 			errs = append(errs, checkStrictEntries(path, value, list.entry, list.emptySelectors)...)
 		}
@@ -44,30 +43,11 @@ func checkClientAssignmentsStrict(raw map[string]any) error {
 	return errors.Join(errs...)
 }
 
-// valuesAtConfigPath returns every value raw writes at segs, in any letter case
-// and with dotted keys. dotted lists the keys that reach past segs into an entry
-// (clients.unix_peer_profiles.uids). Viper keeps or drops those depending on map
-// order, so the same file can load with or without the selector.
-func valuesAtConfigPath(raw any, segs []string) (found []any, dotted []string) {
-	fields, _ := stringKeyed(raw)
-	for _, key := range slices.Sorted(maps.Keys(fields)) {
-		parts := strings.Split(strings.ToLower(key), ".")
-		n := min(len(parts), len(segs))
-		if !slices.Equal(parts[:n], segs[:n]) {
-			continue
-		}
-		switch {
-		case len(parts) > len(segs):
-			dotted = append(dotted, key)
-		case len(parts) == len(segs):
-			found = append(found, fields[key])
-		default:
-			values, keys := valuesAtConfigPath(fields[key], segs[n:])
-			found = append(found, values...)
-			dotted = append(dotted, keys...)
-		}
-	}
-	return found, dotted
+// isClientAssignmentList reports whether path names one of clientAssignmentLists.
+func isClientAssignmentList(path string) bool {
+	return slices.ContainsFunc(clientAssignmentLists, func(list clientAssignmentList) bool {
+		return path == "clients."+list.key
+	})
 }
 
 // checkStrictEntries checks value, a list of entry structs or the single map the
@@ -103,7 +83,17 @@ func checkStrictEntries(path string, value any, entry reflect.Type, emptySelecto
 func configField(t reflect.Type, key string) (reflect.StructField, bool) {
 	for i := range t.NumField() {
 		field := t.Field(i)
-		if name, _ := mapstructureTag(field); field.IsExported() && strings.EqualFold(name, key) {
+		if !field.IsExported() {
+			continue
+		}
+		name, squash := mapstructureTag(field)
+		if squash {
+			if inner, ok := configField(field.Type, key); ok {
+				return inner, true
+			}
+			continue
+		}
+		if strings.EqualFold(name, key) {
 			return field, true
 		}
 	}

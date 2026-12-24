@@ -6,6 +6,8 @@ description: Configure sockguard via YAML or environment variables — listeners
 Sockguard supports two configuration methods: YAML config files and environment variables.
 Every YAML configuration file is capped at 16 MiB before parsing.
 
+Where a setting takes a number, Sockguard refuses to load a blank string or a boolean, and a fraction where it takes a whole number, instead of reading it as 0. Leave the key out or write `null` to keep the default.
+
 ## YAML Config (recommended)
 
 ```yaml filename="sockguard.yaml"
@@ -429,7 +431,7 @@ rules:
 The default listener is loopback TCP `127.0.0.1:2375`, which keeps the Docker API proxy off the network unless you explicitly choose otherwise.
 
 - For the safest deployment, use `listen.socket` and share a unix socket.
-- Sockguard hardens the unix socket to `0600` owner-only permissions by default. The published image and fresh named-volume directory use UID/GID `65532`, so a non-root consumer must use UID `65532` too; root can also connect. For another consumer UID, run Sockguard under that matching UID with a pre-owned bind mount, or use authenticated TCP. `listen.socket_mode` accepts one other value: `0660`, group-readable, which also requires `listen.socket_gid` (the group ID that should own the socket). `listen.socket_uid` optionally sets the socket's owning UID for either mode. Any mode other than `0600` or `0660` (with `socket_gid` set) is rejected at startup. `socket_uid` and `socket_gid` have to be integers, here and on `admin.listen` and `listeners[]`: Sockguard refuses to load a blank string, a boolean or a fraction instead of reading it as 0.
+- Sockguard hardens the unix socket to `0600` owner-only permissions by default. The published image and fresh named-volume directory use UID/GID `65532`, so a non-root consumer must use UID `65532` too; root can also connect. For another consumer UID, run Sockguard under that matching UID with a pre-owned bind mount, or use authenticated TCP. `listen.socket_mode` accepts one other value: `0660`, group-readable, which also requires `listen.socket_gid` (the group ID that should own the socket). `listen.socket_uid` optionally sets the socket's owning UID for either mode. Any mode other than `0600` or `0660` (with `socket_gid` set) is rejected at startup.
 - For remote or container-network TCP, configure `listen.tls` so Sockguard requires mutual TLS. Sockguard's mTLS server minimum is TLS 1.3, so callers must support TLS 1.3. (The TLS 1.3 floor applies to the *listener* — the side your clients connect to. The upstream client side, where Sockguard dials a remote Docker daemon, floors at TLS 1.2 for daemon compatibility; see [Remote Upstreams & Failover](/multi-host).)
 - `listen.tls.client_ca_file` still defines the issuing trust root. To avoid trusting every cert that CA can mint, optionally narrow the accepted verified client leaf with the selectors described under [mTLS Client Selectors](#mtls-client-selectors) below. Different selector fields are ANDed, while entries inside one field are ORed.
 - Plaintext non-loopback TCP is rejected unless you set **both** `listen.insecure_allow_plain_tcp: true` and `listen.insecure_allow_unauthenticated_clients: true`. Both acknowledgments are required — one without the other is rejected — so a single fat-fingered flag cannot expose the listener. That mode is only for legacy compatibility on a private, trusted network.
@@ -2545,9 +2547,15 @@ enumerated here. Four things don't:
   them. They're pointer ints so that an omitted value is distinguishable from UID
   or GID 0, and the same absent-vs-empty rule applies. Set them in YAML.
 - Anything inside a list entry, because the list itself is the leaf. That covers
-  `clients.profiles[]`, `listeners[]`, `upstream.endpoints[]`, `mutations.rules[]`,
-  `request_body.container_create.allowed_device_requests[]`, and the
-  `image_trust.allowed_signing_keys` / `allowed_keyless` lists.
+  `rules[]`, `listeners[]`, `upstream.endpoints[]`, `mutations.rules[]`,
+  `clients.profiles[]` and the `clients.*_profiles` assignment lists,
+  `request_body.container_create.allowed_device_requests[]`,
+  `request_body.image_push.registry_aliases[]`, and every
+  `allowed_signing_keys` / `allowed_keyless` list. A list written as a single map
+  is no different: a variable naming a field inside it, such as
+  `SOCKGUARD_CLIENTS_PROFILES_MODE`, is ignored and reported as unrecognized.
+  Set these in YAML, without dotted keys: `listeners.socket: ...` doesn't load,
+  and neither does `tls.client_ca_file: ...` inside a single listener map.
 
 Rows marked *(YAML-only)* below are those cases.
 
