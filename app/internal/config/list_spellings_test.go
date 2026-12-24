@@ -187,6 +187,41 @@ func TestLoadRefusesABlankEntryInAMap(t *testing.T) {
 	}
 }
 
+// The decoder flattens a list in a list, which hid a blank entry and lost keys
+// when their case was restored.
+func TestLoadRefusesANestedListInAMap(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []string{"[[null]]", "[[{Signal: A}]]", "[{Signal: A}, [{Foo: B}]]", "[[{a: b}, null]]"} {
+		for name, body := range map[string]string{
+			"query":        "rules: [{match: {method: GET, path: /x, query: " + value + "}, action: allow}]\n",
+			"body":         "rules: [{match: {method: POST, path: /x, body: " + value + "}, action: allow}]\n",
+			"device":       "request_body: {container_create: {allowed_device_requests: [{driver: d, options: " + value + "}]}}\n",
+			"otlp headers": "otlp: {headers: " + value + "}\n",
+		} {
+			t.Run(name+"/"+value, func(t *testing.T) {
+				t.Parallel()
+				requireRefused(t, body, "is a list, expected a map")
+			})
+		}
+	}
+}
+
+func TestValidateRefusesANullMatchKey(t *testing.T) {
+	t.Parallel()
+
+	for _, field := range []string{"query", "body"} {
+		for _, value := range []string{"{null: a}", "{~: a, Foo: b}"} {
+			document := "rules: [{match: {method: POST, path: /x, " + field + ": " + value + "}, action: deny}]\n"
+			for source, cfg := range loadBoth(t, document) {
+				if err := Validate(cfg); err == nil || !strings.Contains(err.Error(), "match."+field+" must not have an empty") {
+					t.Errorf("%s: %s: %s: Validate() error = %v, want the empty key refused", source, field, value, err)
+				}
+			}
+		}
+	}
+}
+
 // The dot made the unknown key decode fail, so validate --strict passed a
 // config with a key it doesn't know.
 func TestUnknownKeysReportedBesideADottedMapKey(t *testing.T) {

@@ -109,6 +109,9 @@ func stringKeyed(value any) (map[string]any, bool) {
 	case map[any]any:
 		fields := make(map[string]any, len(object))
 		for key, child := range object {
+			if key == nil {
+				key = "" // As the decoder reads it.
+			}
 			fields[fmt.Sprint(key)] = child
 		}
 		return fields, true
