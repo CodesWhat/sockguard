@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproxy"
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerfileinspect"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/queryparam"
@@ -115,6 +116,12 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 	}
 
 	query := logging.RequestQuery(r)
+	// A push or a cache export sends the daemon's data to a registry whatever
+	// the RUN, network and base image settings say, so this runs for every
+	// build.
+	if denyReason := p.buildRegistryWriteDenyReason(query, p.podmanUpstream || isLibpodBuildPath(normalizedPath)); denyReason != "" {
+		return denyReason, nil
+	}
 	// Podman serves POST /build and POST /libpod/build from one handler that
 	// honors build controls Docker's API has no field for: host volume mounts
 	// (volume/volumes/transientRunMounts), url:/image: additional build
@@ -153,7 +160,7 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 		}
 		p.io.baseImages = baseImages
 	}
-	if !p.allowRunInstructions || p.requireInternalNetworks {
+	if !p.allowRunInstructions || p.requireInternalNetworks || p.restrictBaseImages {
 		args, _, ok := queryparam.Scalar(query, "buildargs")
 		if !ok {
 			return ambiguousQueryReason("build", "buildargs"), nil
@@ -163,7 +170,15 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 			if err := json.Unmarshal([]byte(args), &values); err != nil {
 				return "build denied: malformed buildargs", nil
 			}
-			if _, present := values["BUILDKIT_SYNTAX"]; present {
+			// With version=2, dockerd hands these to BuildKit, which pulls and
+			// runs the scanner image an SBOM attestation names.
+			for name := range values {
+				if strings.HasPrefix(name, buildkitproxy.AttestationBuildArgPrefix) {
+					return "build denied: build attestations are not supported while RUN instructions, base images or networks are restricted: remove the BUILDKIT_ATTEST_ build arguments", nil
+				}
+			}
+			// restrictBaseImages alone leaves BUILDKIT_SYNTAX to the base image scan.
+			if _, present := values["BUILDKIT_SYNTAX"]; present && (!p.allowRunInstructions || p.requireInternalNetworks) {
 				if p.requireInternalNetworks {
 					return "build denied: a BUILDKIT_SYNTAX frontend can't be held to no network while require_internal_networks is set", nil
 				}
@@ -252,6 +267,114 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 		return "", fmt.Errorf("inspect build context: %w", err)
 	}
 	return denyReason, nil
+}
+
+const buildOutputsPushReason = "build denied: POST /build can't push to a registry: remove push from outputs and push the image separately, or build through request_body.buildkit, where control.solve.allowed_exporter_registries names the registries a build may push to"
+
+const (
+	podmanBuildTagPushReason  = "build denied: a build can't push to a registry through t: name the image without a transport and push it separately"
+	podmanBuildTagWriteReason = "build denied: a t value whose image transport writes outside Podman's image store requires insecure_allow_body_blind_writes"
+)
+
+// buildRegistryWriteDenyReason refuses the build parameters that make the
+// daemon write to a registry, or, for a Podman `t`, outside its image store.
+// POST /build has no registry allowlist of its own, so a push is refused
+// outright. podman says whether Podman's builder serves the request.
+//
+// dockerd decodes `outputs` into its ImageBuildOutput list and, with the
+// containerd image store, runs a pushing image exporter. Podman's build handler
+// pushes build cache to the `cacheto` repository, a key dockerd doesn't read.
+func (p buildPolicy) buildRegistryWriteDenyReason(query url.Values, podman bool) string {
+	raw, _, ok := queryparam.Scalar(query, "outputs")
+	if !ok {
+		return ambiguousQueryReason("build", "outputs")
+	}
+	if raw != "" {
+		// No struct tags, so keys match in any letter case, as they do when
+		// dockerd decodes them.
+		var outputs []struct {
+			Type  string
+			Attrs map[string]string
+		}
+		if err := json.Unmarshal([]byte(raw), &outputs); err != nil {
+			return "build denied: malformed outputs"
+		}
+		for _, output := range outputs {
+			switch output.Type {
+			case "local", "tar", "oci", "docker", "cacheonly":
+				// Streamed back to the client, or not exported at all.
+			case "moby", "image":
+				if push, ok := buildkitproxy.ExporterPushRequested(output.Type, output.Attrs); push || !ok {
+					return buildOutputsPushReason
+				}
+				// BuildKit reads attribute keys exactly, so another spelling of
+				// push doesn't push there. No client sends one, and refusing it
+				// means this doesn't depend on that.
+				for key := range output.Attrs {
+					if key != "push" && strings.EqualFold(key, "push") {
+						return buildOutputsPushReason
+					}
+				}
+			default:
+				return "build denied: unsupported outputs exporter type"
+			}
+		}
+	}
+	if queryparam.Present(query, "cacheto") {
+		return "build denied: cacheto is not supported: it pushes build cache to a registry"
+	}
+	if podman {
+		return p.podmanBuildTagDenyReason(query)
+	}
+	return ""
+}
+
+// podmanBuildTagDenyReason refuses a `t` that Podman's builder writes somewhere
+// other than the local image store. Buildah hands the first `t` to
+// alltransports.ParseImageName before it tries it as an image name, so the text
+// before the first colon can pick an image transport (buildah 1.43.2
+// imagebuildah.Executor.resolveNameToImageRef, go.podman.io/image/v5 5.39.2).
+// Every value is checked, since the handler's decoder decides which is first.
+// dockerd has no transports, so its `t` is not read here.
+//
+// The transports left out stay in the store or can't be written to:
+// containers-storage without a store location, ostree (not built in), sif and
+// tarball (read only). "docker" only takes a reference starting with "//", so
+// "docker:dind" is still the image it reads as.
+func (p buildPolicy) podmanBuildTagDenyReason(query url.Values) string {
+	tags, ok := queryparam.List(query, "t")
+	if !ok {
+		return ambiguousQueryReason("build", "t")
+	}
+	for _, tag := range tags {
+		transport, reference, found := strings.Cut(tag, ":")
+		if !found {
+			continue
+		}
+		var writesOutsideStore bool
+		switch transport {
+		case "docker":
+			if strings.HasPrefix(reference, "//") {
+				return podmanBuildTagPushReason
+			}
+		case "atomic":
+			// The OpenShift registry transport.
+			return podmanBuildTagPushReason
+		case "dir", "oci", "oci-archive", "docker-archive":
+			// A path on the daemon host.
+			writesOutsideStore = true
+		case "docker-daemon":
+			// A Docker daemon beside Podman.
+			writesOutsideStore = true
+		case "containers-storage":
+			// A leading [...] names another store by its path on the daemon host.
+			writesOutsideStore = strings.HasPrefix(reference, "[")
+		}
+		if writesOutsideStore && !p.allowBlindWrites {
+			return podmanBuildTagWriteReason
+		}
+	}
+	return ""
 }
 
 type legacyPodmanAdditionalBuildContext struct {
