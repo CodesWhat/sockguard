@@ -9,24 +9,25 @@ import (
 )
 
 // restoreCaseSensitiveKeys parses the YAML once and restores every map whose
-// keys are data rather than schema: match.query and match.body keys and
-// allowed_device_requests[].options keys.
-func restoreCaseSensitiveKeys(cfg *Config, data []byte) {
+// keys are data rather than schema: match.query and match.body keys,
+// allowed_device_requests[].options keys and inject_labels.labels keys.
+func restoreCaseSensitiveKeys(cfg *Config, data []byte) error {
 	if len(data) == 0 {
-		return
+		return nil
 	}
 	codec, err := viper.NewCodecRegistry().Decoder("yaml")
 	if err != nil {
-		return
+		return nil
 	}
 	raw := make(map[string]any)
 	if err := codec.Decode(data, raw); err != nil {
-		return
+		return nil
 	}
 	// The same shape the decode saw, so entries line up by position.
 	wrapSingleEntries(raw)
 	restoreRuleMatchKeys(cfg, raw)
 	restoreDeviceRequestOptionKeys(cfg, raw)
+	return restoreMutationLabelKeys(cfg, raw)
 }
 
 // restoreRuleMatchKeys puts the original letter case back on match.query and

@@ -1636,9 +1636,16 @@ func warnUnknownConfigKeys(logger *slog.Logger, path string, data []byte) {
 	}
 	keys, err := config.UnknownKeysBytes(data)
 	if err != nil {
+		warnUnknownKeysUnchecked(logger, path, err)
 		return
 	}
 	logUnknownKeys(logger, path, keys)
+}
+
+// warnUnknownKeysUnchecked says that the unknown-key check didn't run, so that
+// no warnings isn't read as no unknown keys.
+func warnUnknownKeysUnchecked(logger *slog.Logger, path string, err error) {
+	logger.Warn("could not check for unrecognized configuration keys", "file", path, "error", err)
 }
 
 // logUnknownKeys logs at most maxUnknownKeyWarnings keys, then one summary.
