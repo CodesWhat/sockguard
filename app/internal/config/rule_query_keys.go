@@ -42,9 +42,8 @@ func restoreCaseSensitiveKeys(cfg *Config, data []byte) {
 // Anything the raw document does not describe in the expected shape is left as
 // Viper decoded it; validation then sees the same value it always would.
 func restoreRuleMatchKeys(cfg *Config, raw map[string]any) {
-	restoreRuleListMatchKeys(cfg.Rules, rawKey(raw, "rules"))
-	clients, _ := rawKey(raw, "clients").(map[string]any)
-	profiles, _ := rawKey(clients, "profiles").([]any)
+	restoreRuleListMatchKeys(cfg.Rules, valueAtConfigPath(raw, "rules"))
+	profiles := asEntries(valueAtConfigPath(raw, "clients.profiles"))
 	for i := range cfg.Clients.Profiles {
 		if i >= len(profiles) {
 			break
@@ -55,8 +54,8 @@ func restoreRuleMatchKeys(cfg *Config, raw map[string]any) {
 }
 
 func restoreRuleListMatchKeys(rules []RuleConfig, rawRules any) {
-	list, ok := rawRules.([]any)
-	if !ok || len(list) != len(rules) {
+	list := asEntries(rawRules)
+	if len(list) != len(rules) {
 		return
 	}
 	for i := range rules {

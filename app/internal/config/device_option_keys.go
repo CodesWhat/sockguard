@@ -15,11 +15,9 @@ import "strings"
 // Anything the raw document does not describe in the expected shape is left as
 // Viper decoded it.
 func restoreDeviceRequestOptionKeys(cfg *Config, raw map[string]any) {
-	body, _ := rawKey(raw, "request_body").(map[string]any)
-	restoreDeviceRequestListOptionKeys(cfg.RequestBody.ContainerCreate.AllowedDeviceRequests, rawContainerCreateDeviceRequests(body))
+	restoreDeviceRequestListOptionKeys(cfg.RequestBody.ContainerCreate.AllowedDeviceRequests, valueAtConfigPath(raw, "request_body.container_create.allowed_device_requests"))
 
-	clients, _ := rawKey(raw, "clients").(map[string]any)
-	profiles, _ := rawKey(clients, "profiles").([]any)
+	profiles := asEntries(valueAtConfigPath(raw, "clients.profiles"))
 	for i := range cfg.Clients.Profiles {
 		if i >= len(profiles) {
 			break
@@ -36,8 +34,8 @@ func rawContainerCreateDeviceRequests(requestBody map[string]any) any {
 }
 
 func restoreDeviceRequestListOptionKeys(entries []AllowedDeviceRequest, rawEntries any) {
-	list, ok := rawEntries.([]any)
-	if !ok || len(list) != len(entries) {
+	list := asEntries(rawEntries)
+	if len(list) != len(entries) {
 		return
 	}
 	for i := range entries {

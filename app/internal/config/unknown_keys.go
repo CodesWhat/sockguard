@@ -47,6 +47,8 @@ func UnknownKeysBytes(data []byte) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A dot in a map key would otherwise split it, on some loads.
+	wrapMapFields(raw)
 	// Viper's settings normalization drops nulls and empty maps. Retain their
 	// keys for diagnostics, then restore a typed zero during schema decoding.
 	for key, value := range raw {

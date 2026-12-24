@@ -76,6 +76,11 @@ func intRangeDecoder(c *mapstructure.DecoderConfig) {
 		if err := checkNullListEntries(from, to); err != nil {
 			return nil, err
 		}
+		// wrapSingleEntries put a map field in a list to keep Viper out of
+		// it. Take it back out, so an error names the key.
+		if items, ok := from.Interface().([]any); ok && len(items) == 1 && to.Kind() == reflect.Map {
+			return items[0], nil
+		}
 		return from.Interface(), nil
 	}
 	if c.DecodeHook == nil {
