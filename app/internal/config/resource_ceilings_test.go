@@ -90,8 +90,8 @@ func TestResourceCeilingsRejectInvalidValues(t *testing.T) {
 		{"libpod_container_create.max_memory_swap_bytes", "request_body: {libpod_container_create: {max_memory_swap_bytes: -1}}", "must be >= 0"},
 		{"container_update.max_pids", "clients: {profiles: [{name: guarded, request_body: {container_update: {max_pids: -1}}}]}", "must be >= 0"},
 		{"service.max_nano_cpus", "request_body: {service: {max_nano_cpus: -1}}", "must be >= 0"},
-		{"max_memory_bytes", "request_body: {container_create: {max_memory_bytes: false}}", "must be a signed 64-bit integer"},
-		{"max_nano_cpus", "clients: {profiles: [{name: guarded, request_body: {service: {max_nano_cpus: 0.5}}}]}", "must be a signed 64-bit integer"},
+		{"max_memory_bytes", "request_body: {container_create: {max_memory_bytes: false}}", "is false, expected an integer"},
+		{"max_nano_cpus", "clients: {profiles: [{name: guarded, request_body: {service: {max_nano_cpus: 0.5}}}]}", "is 0.5, expected an integer"},
 		{"max_log_buffer_bytes", "request_body: {service: {max_log_buffer_bytes: 9223372036854775808}}", "must be a signed 64-bit integer"},
 		{"max_pids", "request_body: {container_update: {max_pids: [7]}}", "must be a signed 64-bit integer"},
 	} {

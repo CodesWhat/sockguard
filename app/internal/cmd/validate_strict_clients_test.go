@@ -34,7 +34,7 @@ func TestExecuteValidateRefusesWidenedClientConfig(t *testing.T) {
 			"clients:\n  unix_peer_profiles:\n    - {profile: a, uids: \"\", gids: [100]}\n",
 			`clients.unix_peer_profiles[0]: "uids" is empty`,
 		},
-		{"blank socket owner", "listen:\n  socket_uid: \"\"\n", "socket_uid is blank"},
+		{"blank socket owner", "listen:\n  socket_uid: \"\"\n", "'listen.socket_uid' is blank"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			clearSockguardEnv(t)
