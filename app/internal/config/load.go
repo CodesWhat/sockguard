@@ -49,7 +49,7 @@ func LoadWithDataRequired(configPath string) (*Config, []byte, error) {
 
 func loadWithData(configPath string, required bool) (*Config, []byte, error) {
 	var fileData []byte
-	v := viper.New()
+	v := newEnvViper()
 
 	// Full config precedence across the serve path is:
 	// 1. CLI flags (applied later in internal/cmd/serve.go via applyFlagOverrides)
@@ -88,10 +88,6 @@ func loadWithData(configPath string, required bool) (*Config, []byte, error) {
 		}
 	}
 
-	v.SetEnvPrefix("SOCKGUARD")
-	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
-	v.AutomaticEnv()
-
 	if err := rejectRemovedUpstreamTLS(v); err != nil {
 		return nil, nil, err
 	}
@@ -106,11 +102,13 @@ func loadWithData(configPath string, required bool) (*Config, []byte, error) {
 		return nil, nil, err
 	}
 
-	restoreCaseSensitiveKeys(&cfg, fileData)
-
 	applyCompatEnvAliases(&cfg)
 
 	if err := decodeMutationsStrict(v, &cfg); err != nil {
+		return nil, nil, err
+	}
+	// After the strict decode, which replaces cfg.Mutations.
+	if err := restoreCaseSensitiveKeys(&cfg, fileData); err != nil {
 		return nil, nil, err
 	}
 	if err := checkApprovalsStrict(v); err != nil {
@@ -165,14 +163,11 @@ var legacyListenKeys = []string{
 // registerDefaults' leaf registrations (which would make every key
 // unconditionally "set") cannot mask the answer.
 func explicitLegacyListenFile(fileData []byte) bool {
-	pv := viper.New()
+	pv := newEnvViper()
 	if fileData != nil {
 		pv.SetConfigType("yaml")
 		_ = pv.ReadConfig(bytes.NewReader(fileData))
 	}
-	pv.SetEnvPrefix("SOCKGUARD")
-	pv.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
-	pv.AutomaticEnv()
 	return explicitLegacyListenSet(pv)
 }
 
@@ -276,16 +271,13 @@ func explicitEndpointConfigFile(fileData []byte) (endpointConfigProvenance, erro
 	if err != nil {
 		return endpointConfigProvenance{}, err
 	}
-	pv := viper.New()
+	pv := newEnvViper()
 	if fileData != nil {
 		pv.SetConfigType("yaml")
 		if err := pv.ReadConfig(bytes.NewReader(fileData)); err != nil {
 			return endpointConfigProvenance{}, fmt.Errorf("read endpoint_config provenance: %w", err)
 		}
 	}
-	pv.SetEnvPrefix("SOCKGUARD")
-	pv.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
-	pv.AutomaticEnv()
 	provenance.network = explicitKeysSet(pv, networkEndpointConfigKeys)
 	provenance.libpodNetwork = explicitKeysSet(pv, libpodNetworkEndpointConfigKeys)
 	return provenance, nil
@@ -571,9 +563,10 @@ func LoadBytes(data []byte) (*Config, error) {
 	}
 	expiry.apply(&cfg)
 
-	restoreCaseSensitiveKeys(&cfg, data)
-
 	if err := decodeMutationsStrict(v, &cfg); err != nil {
+		return nil, err
+	}
+	if err := restoreCaseSensitiveKeys(&cfg, data); err != nil {
 		return nil, err
 	}
 	if err := checkApprovalsStrict(v); err != nil {

@@ -114,7 +114,7 @@ func checkEntryLists(raw map[string]any) error {
 			}
 		}
 	}
-	return errors.Join(append(errs, checkClientAssignmentsStrict(raw))...)
+	return errors.Join(append(errs, checkClientAssignmentsStrict(raw), checkKeySpellings(raw))...)
 }
 
 // checkWrittenOnce refuses a list or map written under two spellings. The
@@ -160,7 +160,7 @@ func checkNestedLists(at string, value any, entry reflect.Type) []error {
 // Viper lowercases them, so one value silently replaced the other. It names
 // the keys only: the values can be secrets.
 func checkMapKeyCase(at string, value any) []error {
-	fields, _ := stringKeyed(value)
+	fields := rawMap(value)
 	seen := map[string]string{}
 	var errs []error
 	for _, key := range slices.Sorted(maps.Keys(fields)) {

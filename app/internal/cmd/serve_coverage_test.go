@@ -36,9 +36,14 @@ func TestWarnUnknownConfigKeysIgnoresUnusableInput(t *testing.T) {
 
 	warnUnknownConfigKeys(nil, "c.yaml", []byte("bogus: 1\n"))
 	warnUnknownConfigKeys(logger, "c.yaml", nil)
-	warnUnknownConfigKeys(logger, "c.yaml", []byte("log: [unterminated\n"))
 	if buf.Len() != 0 {
-		t.Fatalf("logged %q, want silence for a nil logger, empty body and an unparsable body", buf.String())
+		t.Fatalf("logged %q, want silence for a nil logger and an empty body", buf.String())
+	}
+
+	// A check that didn't run mustn't read as a clean one.
+	warnUnknownConfigKeys(logger, "c.yaml", []byte("log: [unterminated\n"))
+	if !strings.Contains(buf.String(), "could not check for unrecognized configuration keys") {
+		t.Fatalf("logged %q, want a warning for an unparsable body", buf.String())
 	}
 
 	warnUnknownConfigKeys(logger, "c.yaml", []byte("definitely_not_a_key: 1\n"))

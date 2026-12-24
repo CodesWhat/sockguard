@@ -13,6 +13,21 @@ Write each list once. A list spelled two ways, such as `rules` and `Rules`, or a
 load. Write `mutations` and `approvals` as blocks: a dotted key such as
 `mutations.rules` or `approvals.enabled` doesn't load either.
 
+Write every other setting once too. A file doesn't load if it has any of these:
+
+- One setting or block under two keys that differ only in letter case, such as
+  `log` and `Log`, or `mode` and `Mode` in a profile.
+- A setting written both nested and as a dotted key, such as `health: {path: ...}`
+  beside `health.path`. A dotted key for a different setting of the same block
+  still loads.
+- A dotted key that goes on past a setting, such as `health.path.x`.
+- A block left blank beside a dotted key into it, such as an empty `clients:`
+  with `clients.allowed_cidrs`, or a block written twice with one of them blank.
+- A block given a plain value or a list, such as `health: 5`.
+
+Names inside `match.query`, `match.body`, device `options` and
+`inject_labels.labels` are data, and keep the letter case you write.
+
 ## YAML Config (recommended)
 
 ```yaml filename="sockguard.yaml"
@@ -1534,7 +1549,7 @@ mutations:
 | `id` | `string` | Required, unique, `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Identifies the rule in logs and audit records. |
 | `mode` | `string` | `enforce` (default), `warn`, or `audit` — see [Rollout Modes](#rollout-modes) below; the same semantics apply per rule. `warn`/`audit` rules are evaluated against an independent cloned copy of the request body and never affect what is actually forwarded. |
 | `surfaces` | `[]string` | One or more of `container_create`, `libpod_container_create`, `service_create`, `service_update`. No duplicates. `libpod_container_create` (`POST /libpod/containers/create`) accepts only `remap_bind_source`. |
-| `inject_labels.labels` | `map[string]string` | Unconditionally sets/replaces these keys in the target label map(s). Valid only on `container_create` (`Config.Labels`) and `service_create` (both `Labels` and `TaskTemplate.ContainerSpec.Labels`) — `service_update` has no label field to mutate. Up to 32 labels per rule, 256 across all rules; keys ≤128 bytes, values ≤4096 bytes, no control characters. Keys and values must both be non-empty (whitespace-only values are rejected too). |
+| `inject_labels.labels` | `map[string]string` | Unconditionally sets/replaces these keys in the target label map(s). Label names keep the letter case you write, as Docker treats them as case-sensitive. Valid only on `container_create` (`Config.Labels`) and `service_create` (both `Labels` and `TaskTemplate.ContainerSpec.Labels`) — `service_update` has no label field to mutate. Up to 32 labels per rule, 256 across all rules; keys ≤128 bytes, values ≤4096 bytes, no control characters. Keys and values must both be non-empty (whitespace-only values are rejected too). |
 | `remap_image.match` | `string` | `exact` (the whole image reference must equal `from`) or `prefix` (`from` must prefix the reference; the remainder is preserved after `to`). Matches the literal request-body string — no `docker.io/library` alias expansion or case folding. Valid on all three surfaces. |
 | `remap_bind_source.from` / `.to` | `string` | Container-visible path prefix and the host path prefix that replaces it. Both must be absolute, clean (no trailing slash, `//`, `.` or `..`), not `/`, and free of `:`, `,`, control characters and NUL. Valid only on `container_create` and `libpod_container_create`. |
 | `remap_image.from` / `.to` | `string` | ≤4096 bytes, no control characters. For `match: exact`, both must parse as valid image references. |
@@ -1843,6 +1858,10 @@ level=WARN msg="ignoring unrecognized configuration key: it maps to no setting, 
 
 - `sockguard validate` prints the warnings to stderr and still exits 0. Add
   `--strict` to exit non-zero when any are present, for CI.
+- The check reads the file on its own, so it can fail on a config that loads,
+  for example where a `SOCKGUARD_*` variable overrides a value of the wrong
+  type. `serve` and `validate` then warn that the keys weren't checked, and
+  `validate --strict` exits non-zero.
 - `sockguard serve` logs one warning per key at startup and keeps running.
 - Hot reload logs the same warnings for the file it just read and applies the
   reload as usual.
@@ -2563,6 +2582,10 @@ enumerated here. Five things don't:
   Set these in YAML, without dotted keys: `listeners.socket: ...` doesn't load,
   and neither does `tls.client_ca_file: ...` inside a single listener map.
 - A header inside `otlp.headers`. Set the headers in YAML.
+
+A variable names one setting, never a block. `SOCKGUARD_OTLP`,
+`SOCKGUARD_CLIENTS` or `SOCKGUARD_REQUEST_BODY_EXEC` changes nothing and is
+reported as unrecognized.
 
 Rows marked *(YAML-only)* below are those cases.
 

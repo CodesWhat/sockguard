@@ -123,9 +123,11 @@ func knownEnvVars(configPath string) []string {
 		if list, ok := entryListHolding(key); ok {
 			key = list
 		}
-		// Mirrors Viper's own derivation: ToUpper over the prefixed key,
-		// then SetEnvKeyReplacer's "." -> "_".
-		names = append(names, envVarPrefix+strings.ToUpper(strings.ReplaceAll(key, ".", "_")))
+		// A block is a key here only when the file leaves it null or
+		// unknown, and Load never reads a variable for it.
+		if name := envName(key); !blockEnvNames[name] {
+			names = append(names, name)
+		}
 	}
 	slices.Sort(names)
 	return slices.Compact(names)
