@@ -742,8 +742,8 @@ export const roadmap: Milestone[] = [
     emoji: "🔒",
     status: "released",
     items: [
-      "Refuses registry pushes and daemon-host writes on the classic and Podman build paths",
-      "Refuses attestation build args that run an image outside the RUN policy",
+      "Refuses registry pushes and gates daemon-host writes on the classic and Podman build paths",
+      "Refuses attestation build args that run an image outside the RUN policy, on mediated and classic builds",
     ],
   },
 ];

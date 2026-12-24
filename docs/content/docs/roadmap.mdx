@@ -393,7 +393,7 @@ not a published v3.1 release or a statement-coverage score.
 
 ## Shipped in v3.5.13
 
-The classic `POST /build` and Podman `/libpod/build` paths now refuse build parameters that push an image to a registry, write to the daemon host, or run a caller-chosen image outside the RUN policy (attestation build args, pushing `outputs` exporters, Podman `cacheto` and push/host-write `t` transports), matching the mediated build path.
+Mediated BuildKit builds refuse `BUILDKIT_ATTEST_*` build arguments, which could run a caller-chosen image outside the RUN policy. `POST /build` and Podman's `/libpod/build` refuse them too while RUN, networks or base images are restricted. Those two routes also refuse registry pushes through `outputs`, Podman's `cacheto` and a Podman `t` transport, and a `t` that writes to the daemon host needs `insecure_allow_body_blind_writes`.
 
 ## Shipped in v3.5.12
 
