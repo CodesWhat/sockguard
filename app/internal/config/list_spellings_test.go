@@ -207,6 +207,20 @@ func TestLoadRefusesANestedListInAMap(t *testing.T) {
 	}
 }
 
+// Headers written as a list of maps skipped the letter case check.
+func TestLoadRefusesHeaderCaseCollisionsInAList(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []string{"[{X-Key: a}, {x-key: b}]", "[{X-Key: a, x-key: b}]"} {
+		requireRefused(t, "otlp: {headers: "+value+"}\n", `otlp.headers: "X-Key" and "x-key" differ only in letter case`)
+	}
+	for source, cfg := range loadBoth(t, "otlp: {headers: [{a: s}, {b: c}]}\n") {
+		if want := map[string]string{"a": "s", "b": "c"}; !maps.Equal(cfg.OTLP.Headers, want) {
+			t.Errorf("%s: headers = %v, want %v", source, cfg.OTLP.Headers, want)
+		}
+	}
+}
+
 func TestValidateRefusesANullMatchKey(t *testing.T) {
 	t.Parallel()
 
