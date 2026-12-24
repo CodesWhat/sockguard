@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.13] - 2026-12-24
+
+### Security
+
+- Refuse `BUILDKIT_ATTEST_*` build arguments on mediated BuildKit builds, and on `POST /build` while `allow_run_instructions` is off or `require_internal_networks` or `restrict_base_images_to_image_pull` is on. BuildKit reads them as attestation requests, so `BUILDKIT_ATTEST_SBOM=generator=<image>` ran an image of the caller's choice, with network access, under a policy that refuses `RUN`. A plain `docker buildx build` already works through the mediated presets and needs no `--provenance=false`.
+- Refuse registry pushes on `POST /build` and `POST /libpod/build`. A build with `outputs` asking an `image` or `moby` exporter to push could send any image the daemon holds to any registry it can reach, past the `allowed_exporter_registries` check on mediated builds. Unknown exporter types, malformed `outputs` and Podman's `cacheto` are refused too. This affects the `portainer`, `drydock-with-build` and `portwing-with-build` presets, Tecnativa `BUILD=1`, and any config with its own rule admitting these routes. A stock `docker build --push` through the mediated presets is unaffected, because it goes over BuildKit gRPC. To push under policy, build through `request_body.buildkit` and list the registries in `control.solve.allowed_exporter_registries`. On a Podman upstream and on `/libpod/` builds, a `t` value can also name an image transport. One that pushes (`docker://`, `atomic:`) is refused. One that writes outside Podman's image store (`dir:`, `oci:`, `oci-archive:`, `docker-archive:`, `docker-daemon:`, or `containers-storage:` with a store location) now requires `insecure_allow_body_blind_writes`. Ordinary `repo:tag` names and Docker upstreams are unchanged.
+
+### Fixed
+
+- Correct the Drydock Compose quick start: it set `DD_WATCHER_LOCAL_SOCKET` to a `tcp://` value, which Drydock reads as a Unix socket path, so the watcher couldn't connect. Use `DD_WATCHER_LOCAL_HOST=sockguard` and `DD_WATCHER_LOCAL_PORT=2375`.
+- Point the "Report a Security Vulnerability" issue-template link at `SECURITY.md`, since GitHub drops `mailto:` contact links from the chooser.
+
 ## [3.5.12] - 2026-12-21
 
 ### Fixed

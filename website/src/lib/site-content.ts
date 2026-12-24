@@ -736,4 +736,14 @@ export const roadmap: Milestone[] = [
       "Clarifies which requests qualify for policy suggestions",
     ],
   },
+  {
+    version: "v3.5.13",
+    title: "Build-parameter security fix",
+    emoji: "🔒",
+    status: "released",
+    items: [
+      "Refuses registry pushes and daemon-host writes on the classic and Podman build paths",
+      "Refuses attestation build args that run an image outside the RUN policy",
+    ],
+  },
 ];
