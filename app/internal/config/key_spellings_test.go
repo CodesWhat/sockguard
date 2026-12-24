@@ -151,7 +151,7 @@ func TestEveryHollowBlockRefusesADottedKeyIntoIt(t *testing.T) {
 			for _, hollow := range []any{nil, 5, []any{}} {
 				raw := block.document(map[string]any{setting.path[depth-1]: hollow})
 				raw[setting.name()] = nil
-				if err := checkEntryLists(raw); err == nil || !strings.Contains(err.Error(), block.name()+": ") || !strings.Contains(err.Error(), "isn't a block of settings") {
+				if err := checkEntryLists(raw); err == nil || !strings.Contains(err.Error(), block.name()+": ") || !strings.Contains(err.Error(), map[bool]string{true: "is blank, but", false: "expected a block of settings"}[hollow == nil]) {
 					t.Errorf("%s: %v beside %s: error = %v", block.name(), hollow, setting.name(), err)
 				}
 				pairs++
@@ -172,9 +172,18 @@ func TestLoadRefusesAHollowBlockBesideADottedKey(t *testing.T) {
 		"listen: {tls: null}\nlisten.tls.client_ca_file: /ca\n",
 		"listen:\nlisten.tls: {client_ca_file: /ca}\n",
 		"request_body: {exec: null}\nrequest_body.exec.allowed_commands: [[ls]]\n",
-		"health: 5\nhealth.path: /x\n",
 	} {
-		requireRefused(t, body, "isn't a block of settings")
+		requireRefused(t, body, "is blank, but")
+	}
+	// An unknown dotted key hid the plain value on some loads.
+	for _, body := range []string{
+		"health: 5\n",
+		"health: 5\nhealth.path: /x\n",
+		"health: 5\nhealth.nope: 1\n",
+		"request_body: true\nrequest_body.exce: 1\n",
+		"listen: {tls: []}\nlisten.tls.nope: 1\n",
+	} {
+		requireRefused(t, body, "expected a block of settings")
 	}
 	for _, body := range []string{
 		"clients:\n",
