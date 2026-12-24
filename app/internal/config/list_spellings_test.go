@@ -128,6 +128,79 @@ func TestLoadKeepsKeyCaseInEveryListSpelling(t *testing.T) {
 	}
 }
 
+// A key that isn't a string, or a map written as a list, took the entry off the
+// path that restores letter case.
+func TestLoadKeepsKeyCaseBesideNonStringKeys(t *testing.T) {
+	t.Parallel()
+
+	for name, rule := range map[string]string{
+		"in the query":    "{match: {method: POST, path: /a, query: {Signal: SIGKILL, 1: y}}, action: deny}",
+		"in the match":    "{match: {method: POST, path: /a, query: {Signal: SIGKILL}, 1: y}, action: deny}",
+		"in the rule":     "{match: {method: POST, path: /a, query: {Signal: SIGKILL}}, action: deny, 1: y}",
+		"query as a list": "{match: {method: POST, path: /a, query: [{Signal: SIGKILL}]}, action: deny}",
+		"query as maps":   "{match: {method: POST, path: /a, query: [{Signal: SIGKILL}, {b: y}]}, action: deny}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			document := "rules: [" + rule + "]\nclients: {profiles: [{name: a, 1: x, rules: [" + rule + "]}]}\n"
+			for source, cfg := range loadBoth(t, document) {
+				for i, got := range []RuleConfig{cfg.Rules[0], cfg.Clients.Profiles[0].Rules[0]} {
+					if !slices.Equal(got.Match.Query["Signal"], []string{"SIGKILL"}) {
+						t.Errorf("%s: rule %d query = %v, want the Signal key", source, i, got.Match.Query)
+					}
+				}
+			}
+		})
+	}
+
+	document := "request_body: {container_create: {allowed_device_requests: [{driver: d, 1: x, options: {Aa: b, 2: c}}]}}\n"
+	for source, cfg := range loadBoth(t, document) {
+		if got := cfg.RequestBody.ContainerCreate.AllowedDeviceRequests[0].Options; got["Aa"] != "b" {
+			t.Errorf("%s: device options = %v, want the Aa key", source, got)
+		}
+	}
+}
+
+// A stray "-" under a map field panicked in the decoder.
+func TestLoadRefusesABlankEntryInAMap(t *testing.T) {
+	t.Parallel()
+
+	rule := func(field, value string) string {
+		return "rules:\n  - {match: {method: GET, path: /x, " + field + ": " + value + "}, action: deny}\n"
+	}
+	for name, body := range map[string]string{
+		"query":         rule("query", "[null]"),
+		"body":          rule("body", "[null]"),
+		"after a map":   rule("query", "[{a: b}, null]"),
+		"stray dash":    "rules:\n  - match:\n      method: GET\n      path: /x\n      query:\n        -\n    action: deny\n",
+		"device":        "request_body: {container_create: {allowed_device_requests: [{driver: d, options: [null]}]}}\n",
+		"inject labels": "mutations: {rules: [{id: a, inject_labels: {labels: [null]}}]}\n",
+		"otlp headers":  "otlp: {headers: [null]}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			requireRefused(t, body, "is blank, expected a map")
+			if _, err := UnknownKeysBytes([]byte(body)); err != nil {
+				t.Errorf("UnknownKeysBytes() error = %v", err)
+			}
+		})
+	}
+}
+
+// The dot made the unknown key decode fail, so validate --strict passed a
+// config with a key it doesn't know.
+func TestUnknownKeysReportedBesideADottedMapKey(t *testing.T) {
+	t.Parallel()
+
+	body := "rules: {match: {method: GET, path: /_ping, query: {a.b: c}}, action: allow, typo: 1}\n"
+	for range 50 {
+		got, err := UnknownKeysBytes([]byte(body))
+		if err != nil || len(got) != 1 || !strings.HasSuffix(got[0], "typo") {
+			t.Fatalf("UnknownKeysBytes() = %v, %v, want the typo key", got, err)
+		}
+	}
+}
+
 func TestMapFieldPaths(t *testing.T) {
 	t.Parallel()
 

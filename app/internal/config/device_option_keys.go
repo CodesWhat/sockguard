@@ -22,14 +22,14 @@ func restoreDeviceRequestOptionKeys(cfg *Config, raw map[string]any) {
 		if i >= len(profiles) {
 			break
 		}
-		profile, _ := profiles[i].(map[string]any)
-		profileBody, _ := rawKey(profile, "request_body").(map[string]any)
+		profile := rawMap(profiles[i])
+		profileBody := rawMap(rawKey(profile, "request_body"))
 		restoreDeviceRequestListOptionKeys(cfg.Clients.Profiles[i].RequestBody.ContainerCreate.AllowedDeviceRequests, rawContainerCreateDeviceRequests(profileBody))
 	}
 }
 
 func rawContainerCreateDeviceRequests(requestBody map[string]any) any {
-	containerCreate, _ := rawKey(requestBody, "container_create").(map[string]any)
+	containerCreate := rawMap(rawKey(requestBody, "container_create"))
 	return rawKey(containerCreate, "allowed_device_requests")
 }
 
@@ -42,8 +42,8 @@ func restoreDeviceRequestListOptionKeys(entries []AllowedDeviceRequest, rawEntri
 		if len(entries[i].Options) == 0 {
 			continue
 		}
-		entry, _ := list[i].(map[string]any)
-		options, _ := rawKey(entry, "options").(map[string]any)
+		entry := rawMap(list[i])
+		options := rawMap(rawKey(entry, "options"))
 		if restored, ok := rawDeviceOptions(options, entries[i].Options); ok {
 			entries[i].Options = restored
 		}

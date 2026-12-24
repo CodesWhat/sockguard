@@ -223,11 +223,6 @@ func wrapSingleEntries(raw map[string]any) {
 			wrapMapAtConfigPath(raw, strings.Split(path, "."))
 		}
 	}
-	wrapMapFields(raw)
-}
-
-// wrapMapFields is wrapSingleEntries for the map fields alone.
-func wrapMapFields(raw map[string]any) {
 	for _, path := range mapPaths {
 		wrapMapAtConfigPath(raw, strings.Split(path, "."))
 	}
