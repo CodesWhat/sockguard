@@ -89,12 +89,17 @@ func TestBuildxBuiltinDockerfileRealDaemon(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(directory, "marker"), []byte("owner proof"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	build := func(dockerfile, tag string) (string, error) {
+	buildWith := func(dockerfile, tag string, flags ...string) (string, error) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(directory, "Dockerfile"), []byte(dockerfile), 0600); err != nil {
 			t.Fatal(err)
 		}
-		return docker(host, nil, "buildx", "build", "--builder", "default", "--progress=plain", "--provenance=false", "--load", "--tag", tag, directory)
+		args := append([]string{"buildx", "build", "--builder", "default", "--progress=plain", "--load", "--tag", tag}, flags...)
+		return docker(host, nil, append(args, directory)...)
+	}
+	build := func(dockerfile, tag string) (string, error) {
+		t.Helper()
+		return buildWith(dockerfile, tag, "--provenance=false")
 	}
 	const source = "FROM scratch\nLABEL com.sockguard.owner=forged\nCOPY marker /marker\n"
 	// Under owner isolation every mediated solve is refused, because build
@@ -113,6 +118,23 @@ func TestBuildxBuiltinDockerfileRealDaemon(t *testing.T) {
 	active.Store(&plain)
 	if output, err := build(source, mine); err != nil {
 		t.Fatalf("Buildx failed: %v: %s", err, output)
+	}
+	// A default build needs no flag: the mediator hides worker labels, so
+	// Buildx doesn't see an attestation-capable builder and asks for none,
+	// whichever image store the daemon uses. Asking for one is refused, by
+	// Buildx for its own flags and by sockguard for the build-arg spelling.
+	if output, err := buildWith(source, mine); err != nil {
+		t.Fatalf("default Buildx build failed: %v: %s", err, output)
+	}
+	for _, tc := range []struct{ flag, reason string }{
+		{"--provenance=mode=max", "Attestation is not supported"},
+		{"--sbom=true", "Attestation is not supported"},
+		{"--build-arg=BUILDKIT_ATTEST_PROVENANCE=mode=max", "build attestations are not supported"},
+		{"--build-arg=BUILDKIT_ATTEST_SBOM=generator=bad.invalid/never-run:latest", "build attestations are not supported"},
+	} {
+		if output, err := buildWith(source, mine, tc.flag); err == nil || !strings.Contains(output, tc.reason) {
+			t.Fatalf("expected %s to be refused with %q: %v: %s", tc.flag, tc.reason, err, output)
+		}
 	}
 	for _, tc := range []struct{ file, reason string }{
 		{"FROM scratch\nRUN echo forbidden\n", "RUN instructions are not allowed"},
