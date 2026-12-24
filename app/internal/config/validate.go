@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
@@ -2108,6 +2109,8 @@ func validateLimitsConfig(prefix string, cfg LimitsConfig) []string {
 
 	if cfg.Rate != nil {
 		ratePfx := prefix + ".rate"
+		errs = append(errs, checkFinite(ratePfx+".tokens_per_second", cfg.Rate.TokensPerSecond)...)
+		errs = append(errs, checkFinite(ratePfx+".burst", cfg.Rate.Burst)...)
 		if cfg.Rate.TokensPerSecond <= 0 {
 			errs = append(errs, fmt.Sprintf("%s.tokens_per_second must be > 0, got %v", ratePfx, cfg.Rate.TokensPerSecond))
 		}
@@ -2156,6 +2159,15 @@ func validateLimitsConfig(prefix string, cfg LimitsConfig) []string {
 	return errs
 }
 
+// checkFinite refuses NaN and the infinities. NaN compares false with
+// everything, so no range check catches it.
+func checkFinite(name string, v float64) []string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return []string{fmt.Sprintf("%s must be a finite number, got %v", name, v)}
+	}
+	return nil
+}
+
 // validateEndpointCosts checks per-entry path/method/cost rules and confirms
 // each cost is <= effectiveBurst (a cost greater than burst is permanently
 // un-satisfiable, so we fail closed at startup rather than let the limiter
@@ -2172,6 +2184,7 @@ func validateEndpointCosts(prefix string, costs []EndpointCostConfig, effectiveB
 				errs = append(errs, fmt.Sprintf("%s.path %q is not a valid glob: %v", entryPfx, ec.Path, err))
 			}
 		}
+		errs = append(errs, checkFinite(entryPfx+".cost", ec.Cost)...)
 		if ec.Cost < 1 {
 			errs = append(errs, fmt.Sprintf("%s.cost must be >= 1, got %v", entryPfx, ec.Cost))
 		}
@@ -3161,14 +3174,14 @@ func validateExecSessions(c ExecSessionsConfig) []string {
 }
 
 // validateOTLP checks the otlp.* block. A disabled block is not validated
-// beyond its types. The ca_file readability check is skipped in structural
+// beyond its types and a finite sample_ratio. The ca_file readability check is skipped in structural
 // mode, which never touches the filesystem.
 func validateOTLP(cfg *Config, mode validateMode) []string {
 	o := cfg.OTLP
+	errs := checkFinite("otlp.sample_ratio", o.SampleRatio)
 	if !o.Enabled {
-		return nil
+		return errs
 	}
-	var errs []string
 	// Error messages never echo the endpoint or header values: both can carry
 	// secrets (userinfo, query keys).
 	if u, err := url.Parse(o.Endpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {

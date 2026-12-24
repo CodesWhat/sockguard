@@ -76,6 +76,24 @@ func intRangeDecoder(c *mapstructure.DecoderConfig) {
 		if err := checkNullListEntries(from, to); err != nil {
 			return nil, err
 		}
+		if items, ok := from.Interface().([]any); ok && to.Kind() == reflect.Map {
+			// A stray "-" would load as an empty map, which for match.query
+			// means no limit on the query. The decoder reads a nested list
+			// without coming back here, so one could hide it.
+			for i, item := range items {
+				switch item.(type) {
+				case nil:
+					return nil, fmt.Errorf("entry %d is blank, expected a map", i+1)
+				case []any:
+					return nil, fmt.Errorf("entry %d is a list, expected a map", i+1)
+				}
+			}
+			// wrapSingleEntries put a map field in a list to keep Viper out
+			// of it. Take it back out, so an error names the key.
+			if len(items) == 1 {
+				return items[0], nil
+			}
+		}
 		return from.Interface(), nil
 	}
 	if c.DecodeHook == nil {

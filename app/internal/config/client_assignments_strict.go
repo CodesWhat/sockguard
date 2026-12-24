@@ -37,7 +37,7 @@ func checkClientAssignmentsStrict(raw map[string]any) error {
 		path := "clients." + list.key
 		values, _ := valuesAtConfigPath(raw, strings.Split(path, "."))
 		for _, value := range values {
-			errs = append(errs, checkStrictEntries(path, value, list.entry, list.emptySelectors)...)
+			errs = append(errs, checkStrictEntries(path, value.value, list.entry, list.emptySelectors)...)
 		}
 	}
 	return errors.Join(errs...)
@@ -109,6 +109,9 @@ func stringKeyed(value any) (map[string]any, bool) {
 	case map[any]any:
 		fields := make(map[string]any, len(object))
 		for key, child := range object {
+			if key == nil {
+				key = "" // As the decoder reads it.
+			}
 			fields[fmt.Sprint(key)] = child
 		}
 		return fields, true

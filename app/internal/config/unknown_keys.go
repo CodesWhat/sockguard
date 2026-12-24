@@ -47,6 +47,9 @@ func UnknownKeysBytes(data []byte) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The shape Load decodes. Unwrapped, a dot in a map key splits it and the
+	// decode fails, so no key is reported at all.
+	wrapSingleEntries(raw)
 	// Viper's settings normalization drops nulls and empty maps. Retain their
 	// keys for diagnostics, then restore a typed zero during schema decoding.
 	for key, value := range raw {

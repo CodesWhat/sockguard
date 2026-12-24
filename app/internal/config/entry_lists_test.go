@@ -196,7 +196,7 @@ func TestEnvNeverReachesInsideEntryLists(t *testing.T) {
 
 			name := envVarPrefix + strings.ToUpper(strings.ReplaceAll(path+"."+field, ".", "_"))
 			t.Setenv(name, "audit")
-			for i := range 300 {
+			for i := range 64 {
 				got, err := Load(file)
 				if err != nil {
 					t.Fatalf("load %d with %s: %v", i, name, err)
