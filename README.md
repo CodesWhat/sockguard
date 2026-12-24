@@ -133,7 +133,8 @@ services:
     depends_on:
       - sockguard
     environment:
-      - DD_WATCHER_LOCAL_SOCKET=tcp://sockguard:2375
+      - DD_WATCHER_LOCAL_HOST=sockguard
+      - DD_WATCHER_LOCAL_PORT=2375
 ```
 
 For all three Compose examples, set `DOCKER_SOCK_GID` to the numeric group of the Docker socket.
@@ -227,14 +228,15 @@ services:
       - SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION=true
       - CONTAINERS=1
 
-  drydock:
-    image: codeswhat/drydock:latest
+  your-app:
+    image: your-app:latest
+    user: "65532:65532" # must match the socket's owner
     depends_on:
       - sockguard
     volumes:
       - sockguard-socket:/var/run/sockguard:ro
     environment:
-      - DD_WATCHER_LOCAL_SOCKET=/var/run/sockguard/sockguard.sock
+      - DOCKER_HOST=unix:///var/run/sockguard/sockguard.sock
 
 volumes:
   sockguard-socket:
@@ -242,7 +244,7 @@ volumes:
 
 Sockguard hardens its own unix socket to `0600` owner-only permissions by default. `listen.socket_mode` accepts exactly two values: `0600` (the default, no ownership fields needed) or `0660` with an explicit `listen.socket_gid`, so a group-shared socket is always a deliberate per-listener choice. Any other mode is rejected at startup instead of being applied.
 
-The named-volume quick start creates that socket and its parent directory as UID/GID `65532`. A non-root consumer must therefore run as UID `65532` (as the Portwing examples do); a root consumer can also connect. If an application must keep another UID, run Sockguard with that same UID against a pre-owned bind-mounted directory, share the socket with `listen.socket_mode: "0660"` plus an explicit `listen.socket_gid` (and `listen.socket_uid` to chown the freshly bound socket), or use an authenticated TCP listener instead.
+The named-volume quick start creates that socket and its parent directory as UID/GID `65532`. A non-root consumer must therefore run as UID `65532` (as the Portwing examples do); a root consumer can also connect. If an application must keep another UID, run Sockguard with that same UID against a pre-owned bind-mounted directory, share the socket with `listen.socket_mode: "0660"` plus an explicit `listen.socket_gid` (and `listen.socket_uid` to chown the freshly bound socket) from a directory that group can enter, or use an authenticated TCP listener instead. Drydock runs as UID 1000, so the [Drydock example](examples/compose/drydock/) uses TCP. That listener has no TLS or client authentication, so keep it on a private network and don't publish its port.
 
 </details>
 

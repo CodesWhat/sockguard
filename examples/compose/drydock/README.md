@@ -2,14 +2,19 @@
 
 **Who this is for:** Teams running [drydock](https://github.com/CodesWhat/drydock) for container update management and wanting to eliminate the raw Docker socket mount from the drydock container.
 
-**What's exposed:** A unix socket shared via a named volume. Drydock connects to `/var/run/sockguard/sockguard.sock` instead of `/var/run/docker.sock`. Port 3000 is the drydock web UI.
+**What's exposed:** Plaintext TCP on port 2375, on the compose network only. Drydock connects to `sockguard:2375` instead of mounting `/var/run/docker.sock`. Port 3000 is the drydock web UI, published on `127.0.0.1` only.
+
+Drydock runs as UID 1000, so it can't open sockguard's owner-only unix socket (UID 65532). That's why this example uses TCP. The listener has no TLS or client authentication, so any container on this network can use it. Don't publish port 2375, and only attach containers you trust.
 
 ## Security tradeoffs
 
 | Control | Status |
 |---|---|
 | sockguard: `read_only`, `cap_drop: ALL`, `no-new-privileges` | Enabled |
-| No raw socket in drydock container | Yes — named volume unix socket |
+| No raw socket in drydock container | Yes — TCP to sockguard |
+| sockguard port published to the host | No |
+| TLS or client authentication on the listener | No — private compose network only |
+| drydock UI authentication | Anonymous, loopback only (`DD_ANONYMOUS_AUTH_CONFIRM=true`). Set up Basic Auth or OIDC before exposing it |
 | Exec denied | Yes |
 | Build denied | Yes |
 | Raw log/archive streams denied | Yes — no `insecure_allow_read_exfiltration` |
