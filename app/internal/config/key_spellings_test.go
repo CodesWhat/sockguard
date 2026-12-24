@@ -134,6 +134,59 @@ func TestLoadRefusesASettingSpelledTwice(t *testing.T) {
 	}
 }
 
+// Every block left blank, or given a plain value, beside a dotted key for each
+// setting under it.
+func TestEveryHollowBlockRefusesADottedKeyIntoIt(t *testing.T) {
+	t.Parallel()
+
+	pairs := 0
+	for _, setting := range schemaSettings(reflect.TypeFor[Config](), schemaSetting{}) {
+		// Dotted keys into these are refused on their own.
+		if setting.inEntry && !setting.lists[len(setting.lists)-1] || slices.Contains(setting.lists[:len(setting.lists)-1], true) ||
+			setting.kind.Kind() == reflect.Struct || slices.Contains(strictBlocks, setting.path[0]) {
+			continue
+		}
+		for depth := 1; depth < len(setting.path); depth++ {
+			block := schemaSetting{path: setting.path[:depth], lists: setting.lists[:depth]}
+			for _, hollow := range []any{nil, 5, []any{}} {
+				raw := block.document(map[string]any{setting.path[depth-1]: hollow})
+				raw[setting.name()] = nil
+				if err := checkEntryLists(raw); err == nil || !strings.Contains(err.Error(), block.name()+": ") || !strings.Contains(err.Error(), "isn't a block of settings") {
+					t.Errorf("%s: %v beside %s: error = %v", block.name(), hollow, setting.name(), err)
+				}
+				pairs++
+			}
+		}
+	}
+	if pairs < 300 {
+		t.Errorf("checked %d pairs, want every setting under a block", pairs)
+	}
+}
+
+func TestLoadRefusesAHollowBlockBesideADottedKey(t *testing.T) {
+	t.Parallel()
+
+	for _, body := range []string{
+		"clients:\nclients.allowed_cidrs: [10.0.0.0/8]\n",
+		"clients:\nclients.profiles: [{name: a}]\n",
+		"listen: {tls: null}\nlisten.tls.client_ca_file: /ca\n",
+		"listen:\nlisten.tls: {client_ca_file: /ca}\n",
+		"request_body: {exec: null}\nrequest_body.exec.allowed_commands: [[ls]]\n",
+		"health: 5\nhealth.path: /x\n",
+	} {
+		requireRefused(t, body, "isn't a block of settings")
+	}
+	for _, body := range []string{
+		"clients:\n",
+		"clients: {}\nclients.allowed_cidrs: [10.0.0.0/8]\n",
+		"health:\nclients.allowed_cidrs: [10.0.0.0/8]\n",
+		// Never read as dotted inside a list entry, only reported as unknown.
+		"clients: {profiles: [{name: a, mode.x: 1}]}\n",
+	} {
+		requireLoads(t, body)
+	}
+}
+
 func TestLoadKeepsNamesThatDifferOnlyInCase(t *testing.T) {
 	t.Parallel()
 
