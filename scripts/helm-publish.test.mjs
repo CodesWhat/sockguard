@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   assertChartRelease,
@@ -327,8 +327,16 @@ esac
 exit 1
 `;
 
+  const tempDirs = [];
+  afterEach(() => {
+    while (tempDirs.length > 0) {
+      rmSync(tempDirs.pop(), { recursive: true, force: true });
+    }
+  });
+
   const run = (extraEnv = {}, { published = false } = {}) => {
     const dir = mkdtempSync(join(tmpdir(), "chart-oci-"));
+    tempDirs.push(dir);
     if (published) {
       writeFileSync(join(dir, "published"), "");
     }
