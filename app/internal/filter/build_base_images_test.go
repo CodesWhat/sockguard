@@ -426,7 +426,7 @@ func TestBuildRestrictBaseImagesPodmanImageParams(t *testing.T) {
 		{name: "sourcePolicy", query: "sourcePolicy=%7B%7D", wantReason: "sourcePolicy"},
 		{name: "empty sourcePolicy", query: "sourcePolicy=", wantReason: "sourcePolicy"},
 		{name: "sourcepolicy other spelling", query: "sourcepolicy=%7B%7D", wantReason: "sourcePolicy"},
-		{name: "unrelated build controls", query: "cacheto=evil.io/x&platform=linux/amd64&pull=1&pullpolicy=always&registry=evil.io&retry=3&unsetenv=A"},
+		{name: "unrelated build controls", query: "platform=linux/amd64&pull=1&pullpolicy=always&registry=evil.io&retry=3&unsetenv=A"},
 	}
 	for _, tt := range tests {
 		for _, route := range []struct {

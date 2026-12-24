@@ -30,7 +30,9 @@
 //     Auth/Secrets/SSH/FileSync. It must pass the same canonical identifier
 //     validation as POST /session before admission can publish correlated
 //     capability state.
-//   - Frontend / FrontendAttrs (6, 7): checked — see checkSolveFrontend.
+//   - Frontend / FrontendAttrs (6, 7): checked — see checkSolveFrontend. A key
+//     that asks for an attestation, "attest:*" or its
+//     "build-arg:BUILDKIT_ATTEST_*" spelling, is refused whatever its value.
 //   - Cache (8): checked — see checkSolveCache/checkCacheEntry.
 //   - Entitlements (9): checked — see checkSolveEntitlements.
 //   - FrontendInputs (10): denied when non-empty — see
@@ -149,6 +151,19 @@ var knownFrontendAttrPrefixes = []string{
 	"build-arg:",
 	"label:",
 	"context:",
+}
+
+// AttestationBuildArgPrefix starts the build argument names BuildKit reads as a
+// request for an attestation. Its frontend/attestations.Parse lowercases the
+// rest of the name, so "BUILDKIT_ATTEST_SBOM" means the same as the
+// "attest:sbom" frontend attribute. An SBOM attestation runs the image its
+// value names inside the daemon, with network access, outside every RUN check.
+const AttestationBuildArgPrefix = "BUILDKIT_ATTEST_"
+
+// isAttestationAttrKey reports whether a FrontendAttrs key asks for an
+// attestation, under either spelling.
+func isAttestationAttrKey(key string) bool {
+	return strings.HasPrefix(key, "attest:") || strings.HasPrefix(key, "build-arg:"+AttestationBuildArgPrefix)
 }
 
 // isKnownFrontendAttrKey reports whether key is in Phase 3's fixed
@@ -373,6 +388,10 @@ func checkSolveFrontend(req *control.SolveRequest, solvePolicy SolvePolicy) *med
 	}
 
 	for key, value := range req.GetFrontendAttrs() {
+		// Ahead of the allowlist, which admits every "build-arg:" name.
+		if isAttestationAttrKey(key) {
+			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "build attestations are not supported: remove --provenance, --sbom, --attest and any BUILDKIT_ATTEST_ build argument")
+		}
 		if !isKnownFrontendAttrKey(key) {
 			return deny(grpcCodeFailedPrecondition, "buildkit_schema_unsupported", "unsupported BuildKit schema")
 		}
@@ -654,18 +673,10 @@ func checkSolveExporters(req *control.SolveRequest, solvePolicy SolvePolicy) *me
 		if !slices.Contains(solvePolicy.AllowedExporters, exp.GetType()) {
 			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "exporter type is not permitted")
 		}
-		if !exporterMayPush(exp.GetType()) {
-			continue
-		}
-
 		attrs := exp.GetAttrs()
-		push := false
-		if raw, ok := attrs["push"]; ok {
-			parsed, err := strconv.ParseBool(raw)
-			if err != nil {
-				return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "exporter push value is not a supported boolean")
-			}
-			push = parsed
+		push, ok := ExporterPushRequested(exp.GetType(), attrs)
+		if !ok {
+			return deny(grpcCodePermissionDenied, "buildkit_policy_denied", "exporter push value is not a supported boolean")
 		}
 		if !push {
 			continue
@@ -695,6 +706,20 @@ func checkSolveExporters(req *control.SolveRequest, solvePolicy SolvePolicy) *me
 // and gets the same allowlist check.
 func exporterMayPush(exporterType string) bool {
 	return exporterType == "image" || exporterType == "moby"
+}
+
+// ExporterPushRequested reports whether an exporter of this type with these
+// attributes pushes to a registry. ok is false when the push value isn't a
+// boolean, which a caller has to refuse. That includes an empty value, which
+// BuildKit reads as true. checkSolveExporters and the classic POST /build gate
+// in internal/filter both decide with this.
+func ExporterPushRequested(exporterType string, attrs map[string]string) (push, ok bool) {
+	raw, present := attrs["push"]
+	if !present || !exporterMayPush(exporterType) {
+		return false, true
+	}
+	push, err := strconv.ParseBool(raw)
+	return push, err == nil
 }
 
 // checkSolveSourcePolicy denies any Solve carrying a non-empty source
