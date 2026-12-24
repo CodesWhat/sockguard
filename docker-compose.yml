@@ -30,7 +30,10 @@ services:
     depends_on:
       - sockguard
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       - DD_WATCHER_LOCAL_HOST=sockguard
       - DD_WATCHER_LOCAL_PORT=2375
+      # Local use only: the UI is bound to loopback above. Set up Basic Auth or
+      # OIDC in Drydock instead before exposing it beyond this host.
+      - DD_ANONYMOUS_AUTH_CONFIRM=true
