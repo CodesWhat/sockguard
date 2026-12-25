@@ -3,6 +3,7 @@ package filter
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -248,6 +249,50 @@ func TestContainerArchiveRenameQueryFailsClosed(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A symlink (or any non-directory entry) whose name is the target directory
+// itself replaces that directory. Buildah's copier.Put follows it, so the
+// approved path becomes a link out of the archive. A compressed body is
+// refused because the engine decompresses it while this scan reads the raw
+// bytes.
+func TestContainerArchiveDeniesRootReplacementAndCompression(t *testing.T) {
+	t.Parallel()
+	gzipTar := func(t *testing.T, entries ...containerArchiveTestEntry) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		if _, err := zw.Write(mustContainerArchiveTar(t, entries...)); err != nil {
+			t.Fatal(err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	for _, tc := range []struct {
+		name string
+		body []byte
+		want string
+	}{
+		{name: "symlink named dot", body: mustContainerArchiveTar(t, containerArchiveTestEntry{name: ".", link: "etc", typ: tar.TypeSymlink}), want: `container archive denied: tar entry "." replaces the target directory`},
+		{name: "symlink named dot slash", body: mustContainerArchiveTar(t, containerArchiveTestEntry{name: "./", link: "etc", typ: tar.TypeSymlink}), want: `container archive denied: tar entry "./" replaces the target directory`},
+		{name: "file cleaning to root", body: mustContainerArchiveTar(t, containerArchiveTestEntry{name: "a/..", body: "x"}), want: `container archive denied: tar entry "a/.." replaces the target directory`},
+		{name: "directory named dot is fine", body: mustContainerArchiveTar(t, containerArchiveTestEntry{name: ".", typ: tar.TypeDir}, containerArchiveTestEntry{name: "file", body: "x"}), want: ""},
+		{name: "gzip body", body: gzipTar(t, containerArchiveTestEntry{name: "file", body: "x"}), want: "container archive denied: the archive is compressed and cannot be inspected; send an uncompressed tar"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequest(http.MethodPut, "/containers/abc/archive?path=app", bytes.NewReader(tc.body))
+			reason, err := newContainerArchivePolicy(ContainerArchiveOptions{}).inspect(nil, req, NormalizePath(req.URL.Path))
+			if err != nil {
+				t.Fatalf("inspect() error = %v", err)
+			}
+			if reason != tc.want {
+				t.Fatalf("reason = %q, want %q", reason, tc.want)
+			}
+		})
 	}
 }
 

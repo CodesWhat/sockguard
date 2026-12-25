@@ -2,6 +2,7 @@ package filter
 
 import (
 	"archive/tar"
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -159,7 +160,15 @@ func normalizeContainerArchiveRelativePath(value string) (string, bool) {
 }
 
 func (p containerArchivePolicy) inspectContainerArchiveTar(reader io.Reader) (string, error) {
-	tr := tar.NewReader(reader)
+	br := bufio.NewReaderSize(reader, 512)
+	// The daemon auto-detects and decompresses the archive, so a body that is
+	// a valid tar and a valid compressed stream at once would be scanned as the
+	// tar while the engine extracts the compressed payload. Refuse a compressed
+	// body: the common PUT archive client (docker cp, podman cp) sends plain tar.
+	if magic, err := br.Peek(8); err == nil && hasBuildContextCompressionMagic(magic) {
+		return "container archive denied: the archive is compressed and cannot be inspected; send an uncompressed tar", nil
+	}
+	tr := tar.NewReader(br)
 	links := containerArchiveLinks{seen: make(map[uint64]struct{})}
 	for {
 		header, err := tr.Next()
@@ -259,6 +268,14 @@ func (p containerArchivePolicy) denyReasonForContainerArchiveEntry(header *tar.H
 	entryPath, ok := normalizeContainerArchiveEntryPath(header.Name)
 	if !ok {
 		return fmt.Sprintf("container archive denied: tar entry %q must be relative and stay within the archive", header.Name)
+	}
+
+	// An entry whose name cleans to the archive root ("." via ".", "./" or
+	// "a/.."), if it isn't a directory, replaces the target directory with
+	// whatever it is. Buildah's copier.Put follows a symlink there, so a
+	// symlink named "." turns the target into a link out of the approved path.
+	if entryPath == "." && header.Typeflag != tar.TypeDir {
+		return fmt.Sprintf("container archive denied: tar entry %q replaces the target directory", header.Name)
 	}
 
 	if !p.allowSetID && header.Mode&0o6000 != 0 {
