@@ -175,9 +175,13 @@ Chart publishing is isolated from the image release. No other job needs `publish
 
 Helm is installed from a version-pinned tarball whose SHA-256 is checked in the workflow (`HELM_VERSION` and `HELM_SHA256` in both the release job and the rehearsal; a test keeps them equal); bump both together. Only this job and `release` hold `packages: write`.
 
-#### No chart if `main` moved past the tag
+#### No chart from a maintenance branch
 
-`publish-chart` runs only when the tag's commit is the default branch HEAD (`verify-ci`'s `latest` output). If anything merged to `main` between the tag and the release workflow's check, `latest` is false and no chart publishes, with no failure to point at: `publish-chart` and `verify-chart` just show as skipped. The image and everything else still release. A rerun can't recover it, because `latest` is only recomputed by a full rerun and the build jobs refuse one after publication. Publish the chart by hand: with the chart pinned as in step 2, `helm push` it to `oci://ghcr.io/codeswhat/charts`, `cosign sign` the digest helm prints, and run `scripts/verify-published-release.sh --chart-only --tag <tag>`.
+`publish-chart` runs only when the tag's commit is the default branch HEAD (`verify-ci`'s `latest` output). A stable tag cut from `maintenance/X.Y.x` releases everything else, and `publish-chart` and `verify-chart` show as skipped. That's expected.
+
+If `main` moves past a stable tag before the release workflow checks it, `verify-ci` fails and nothing is released. Cut a new patch from the new HEAD.
+
+Don't publish a chart by hand. A signature made outside the workflow doesn't carry its identity, so the documented `cosign verify` fails for users.
 
 #### First publish: package visibility
 
@@ -190,7 +194,7 @@ Rerunning the job is safe. An existing version is never overwritten:
 - Pushed but visibility check failed: fix the settings above and rerun. The rerun adopts the pushed version, re-checks its contents and signs it.
 - Pushed but unsigned (job died before or during signing): rerun. It checks the contents of the existing version, signs that digest and verifies it.
 - Already signed and verifying: rerun succeeds without signing again.
-- Existing version whose file contents differ from the locally built package or whose tag/image pin is wrong: the rerun fails. Delete that one package version in GitHub, then rerun, or hand-publish as above.
+- Existing version whose file contents differ from the locally built package or whose tag/image pin is wrong: the rerun fails. Delete that one package version in GitHub, then rerun.
 
 ---
 
