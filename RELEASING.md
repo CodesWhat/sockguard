@@ -175,9 +175,13 @@ Chart publishing is isolated from the image release. No other job needs `publish
 
 Helm is installed from a version-pinned tarball whose SHA-256 is checked in the workflow (`HELM_VERSION` and `HELM_SHA256` in both the release job and the rehearsal; a test keeps them equal); bump both together. Only this job and `release` hold `packages: write`.
 
-#### No chart if `main` moved past the tag
+#### No chart from a maintenance branch
 
-`publish-chart` runs only when the tag's commit is the default branch HEAD (`verify-ci`'s `latest` output). If anything merged to `main` between the tag and the release workflow's check, `latest` is false and no chart publishes, with no failure to point at: `publish-chart` and `verify-chart` just show as skipped. The image and everything else still release. A rerun can't recover it, because `latest` is only recomputed by a full rerun and the build jobs refuse one after publication. Publish the chart by hand: with the chart pinned as in step 2, `helm push` it to `oci://ghcr.io/codeswhat/charts`, `cosign sign` the digest helm prints, and run `scripts/verify-published-release.sh --chart-only --tag <tag>`.
+`publish-chart` runs only when the tag's commit is the default branch HEAD (`verify-ci`'s `latest` output). A stable tag cut from `maintenance/X.Y.x` releases everything else, and `publish-chart` and `verify-chart` show as skipped. That's expected.
+
+If `main` moves past a stable tag before the release workflow checks it, `verify-ci` fails and nothing is released. Cut a new patch from the new HEAD.
+
+Don't publish a chart by hand. A signature made outside the workflow doesn't carry its identity, so the documented `cosign verify` fails for users.
 
 #### First publish: package visibility
 
@@ -190,7 +194,7 @@ Rerunning the job is safe. An existing version is never overwritten:
 - Pushed but visibility check failed: fix the settings above and rerun. The rerun adopts the pushed version, re-checks its contents and signs it.
 - Pushed but unsigned (job died before or during signing): rerun. It checks the contents of the existing version, signs that digest and verifies it.
 - Already signed and verifying: rerun succeeds without signing again.
-- Existing version whose file contents differ from the locally built package or whose tag/image pin is wrong: the rerun fails. Delete that one package version in GitHub, then rerun, or hand-publish as above.
+- Existing version whose file contents differ from the locally built package or whose tag/image pin is wrong: the rerun fails. Delete that one package version in GitHub, then rerun.
 
 ---
 
@@ -201,7 +205,7 @@ The release stays a draft until the `publish-release` job publishes it, so a fai
 While it's a draft:
 
 1. Open the failed `release-from-tag` run and find the job that failed.
-2. Rerun it with "Re-run failed jobs", not "Re-run all jobs". A rerun replays the original tag commit, so it publishes the same source. A rerun of `goreleaser` deletes the leftover draft and makes a new one (`release.replace_existing_draft: true`), and the `release` job replaces its own assets.
+2. Rerun it with "Re-run failed jobs", not "Re-run all jobs". If a newer release has shipped since, the build jobs refuse, because they would move the `latest`, major and minor image tags back. That check covers only tags cut from the default branch. Don't rerun a `maintenance/X.Y.x` patch once a newer patch on its line, or a newer minor of the same major, has shipped: it can move the minor or major image tag back. A rerun replays the original tag commit, so it publishes the same source. A rerun of `goreleaser` deletes the leftover draft and makes a new one (`release.replace_existing_draft: true`), and the `release` job replaces its own assets.
 3. If `publish-release` refuses the asset list, its log names what's missing or unexpected. Fix that, then rerun it.
 4. If reruns can't recover it, leave the draft unpublished and ship a new patch release. Don't build or sign assets by hand: a bundle signed outside the workflow doesn't carry its identity, so verification fails.
 

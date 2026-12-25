@@ -459,7 +459,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: bash scripts/ci/publish-release.sh guard --tag "${RELEASE_TAG}"
+          RELEASE_LATEST: ${{ needs.verify-ci.outputs.latest }}
+        run: bash scripts/ci/publish-release.sh guard --tag "${RELEASE_TAG}" --latest "${RELEASE_LATEST}"
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
@@ -716,7 +717,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: bash scripts/ci/publish-release.sh guard --tag "${RELEASE_TAG}"
+          RELEASE_LATEST: ${{ needs.verify-ci.outputs.latest }}
+        run: bash scripts/ci/publish-release.sh guard --tag "${RELEASE_TAG}" --latest "${RELEASE_LATEST}"
 
       - name: Set up QEMU
         id: qemu
@@ -1030,6 +1032,14 @@ jobs:
               exit 1
             fi
           done
+
+      # No always(): a failed signature check must stop this.
+      - name: Attest OpenVEX to container images
+        if: steps.digest.outputs.value
+        env:
+          DIGEST: ${{ steps.digest.outputs.value }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: bash scripts/ci/attest-vex.sh --predicate sockguard.openvex.json
 
       - name: Build release artifact
         if: startsWith(github.ref, 'refs/tags/')

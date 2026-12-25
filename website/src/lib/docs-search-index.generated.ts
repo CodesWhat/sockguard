@@ -398,6 +398,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [20,"Prerequisites","prerequisites"],
   [20,"One-liner verify","one-liner-verify"],
   [20,"Pinning by digest","pinning-by-digest"],
+  [20,"Using the OpenVEX file","using-the-openvex-file"],
   [20,"Verifying the Helm chart","verifying-the-helm-chart"],
   [20,"If verification fails","if-verification-fails"],
   [20,"Verifying release tarballs","verifying-release-tarballs"],
