@@ -205,7 +205,7 @@ The release stays a draft until the `publish-release` job publishes it, so a fai
 While it's a draft:
 
 1. Open the failed `release-from-tag` run and find the job that failed.
-2. Rerun it with "Re-run failed jobs", not "Re-run all jobs". If a newer release has shipped since, the build jobs refuse, because they would move the `latest`, major and minor image tags back. A rerun replays the original tag commit, so it publishes the same source. A rerun of `goreleaser` deletes the leftover draft and makes a new one (`release.replace_existing_draft: true`), and the `release` job replaces its own assets.
+2. Rerun it with "Re-run failed jobs", not "Re-run all jobs". If a newer release has shipped since, the build jobs refuse, because they would move the `latest`, major and minor image tags back. That check covers only tags cut from the default branch. Don't rerun a `maintenance/X.Y.x` patch after a newer patch on the same line has shipped: it would move that line's minor image tag back. A rerun replays the original tag commit, so it publishes the same source. A rerun of `goreleaser` deletes the leftover draft and makes a new one (`release.replace_existing_draft: true`), and the `release` job replaces its own assets.
 3. If `publish-release` refuses the asset list, its log names what's missing or unexpected. Fix that, then rerun it.
 4. If reruns can't recover it, leave the draft unpublished and ship a new patch release. Don't build or sign assets by hand: a bundle signed outside the workflow doesn't carry its identity, so verification fails.
 

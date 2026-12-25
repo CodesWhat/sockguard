@@ -14,14 +14,17 @@ describe("security-insights.yml", () => {
   });
 
   it("links only to docs pages that exist", () => {
-    const pages = [...insights.matchAll(/getsockguard\.com\/docs\/(\S+)/g)];
+    const docs = "https://getsockguard.com/docs/";
+    const pages = insights.split(/\s+/).filter((word) => word.startsWith(docs));
     assert.ok(pages.length > 3);
-    for (const [, page] of pages) assert.ok(exists(`docs/content/docs/${page}.mdx`), page);
+    for (const page of pages.map((url) => url.slice(docs.length)))
+      assert.ok(exists(`docs/content/docs/${page}.mdx`), page);
   });
 
   it("gives the security contact that SECURITY.md gives", () => {
     const email = insights.match(/email: (\S+)/)[1];
-    assert.ok(read("SECURITY.md").includes(`<${email}>`), email);
+    const policy = read("SECURITY.md").match(/private vulnerability reporting\][^<]+<([^>]+)>/)[1];
+    assert.equal(email, policy);
   });
 
   it("lists every registry the release publishes to", () => {
