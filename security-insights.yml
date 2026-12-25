@@ -1,0 +1,140 @@
+# OpenSSF Security Insights: https://github.com/ossf/security-insights
+# SECURITY.md is the policy. This file points tools at it.
+header:
+  schema-version: 2.2.0
+  last-updated: '2026-12-25'
+  last-reviewed: '2026-12-25'
+  url: https://raw.githubusercontent.com/CodesWhat/sockguard/main/security-insights.yml
+
+project:
+  name: Sockguard
+  homepage: https://getsockguard.com
+  roadmap: https://getsockguard.com/docs/roadmap
+  funding: https://github.com/CodesWhat/sockguard/blob/main/.github/FUNDING.yml
+  administrators:
+    - name: scttbnsn
+      affiliation: CodesWhat
+      social: https://github.com/scttbnsn
+      primary: true
+    - name: biggest-littlest
+      affiliation: CodesWhat
+      social: https://github.com/biggest-littlest
+      primary: false
+  documentation:
+    quickstart-guide: https://getsockguard.com/docs/getting-started
+    detailed-guide: https://getsockguard.com/docs/configuration
+    design: https://getsockguard.com/docs/security
+    code-of-conduct: https://github.com/CodesWhat/sockguard/blob/main/CODE_OF_CONDUCT.md
+    release-process: https://github.com/CodesWhat/sockguard/blob/main/RELEASING.md
+    support-policy: https://github.com/CodesWhat/sockguard/blob/main/SECURITY.md
+    signature-verification: https://getsockguard.com/docs/verification
+  repositories:
+    - name: sockguard
+      url: https://github.com/CodesWhat/sockguard
+      comment: The proxy, its container image and Helm chart, and the website and docs.
+  vulnerability-reporting:
+    reports-accepted: true
+    bug-bounty-available: false
+    policy: https://github.com/CodesWhat/sockguard/blob/main/SECURITY.md
+    contact:
+      name: Sockguard security
+      email: security@getsockguard.com
+      primary: true
+    comment: >-
+      GitHub private vulnerability reports are preferred:
+      https://github.com/CodesWhat/sockguard/security/advisories/new
+    in-scope:
+      - The Go proxy under app/
+      - The published container image, its SBOM, provenance and signatures
+      - Binaries attached to GitHub releases
+    out-of-scope:
+      - The website and docs site
+      - Third-party deployments
+      - Resource exhaustion by an allowlisted client that already has full raw Docker socket authority
+
+repository:
+  url: https://github.com/CodesWhat/sockguard
+  status: active
+  bug-fixes-only: false
+  accepts-change-request: true
+  accepts-automated-change-request: true
+  no-third-party-packages: false
+  core-team:
+    - name: scttbnsn
+      affiliation: CodesWhat
+      social: https://github.com/scttbnsn
+      primary: true
+    - name: biggest-littlest
+      affiliation: CodesWhat
+      social: https://github.com/biggest-littlest
+      primary: false
+  documentation:
+    contributing-guide: https://github.com/CodesWhat/sockguard/blob/main/CONTRIBUTING.md
+    governance: https://github.com/CodesWhat/sockguard/blob/main/GOVERNANCE.md
+    review-policy: https://github.com/CodesWhat/sockguard/blob/main/GOVERNANCE.md
+    security-policy: https://github.com/CodesWhat/sockguard/blob/main/SECURITY.md
+  license:
+    url: https://github.com/CodesWhat/sockguard/blob/main/LICENSE
+    expression: MIT
+  release:
+    automated-pipeline: true
+    changelog: https://github.com/CodesWhat/sockguard/blob/main/CHANGELOG.md
+    distribution-points:
+      - uri: https://github.com/CodesWhat/sockguard/releases
+        comment: Binaries, checksums, signatures and SBOMs
+      - uri: pkg:oci/sockguard?repository_url=ghcr.io/codeswhat/sockguard
+        comment: Container image on GHCR
+      - uri: pkg:oci/sockguard?repository_url=docker.io/codeswhat/sockguard
+        comment: Container image on Docker Hub
+      - uri: pkg:oci/sockguard?repository_url=quay.io/codeswhat/sockguard
+        comment: Container image on Quay
+      - uri: pkg:oci/sockguard?repository_url=ghcr.io/codeswhat/charts/sockguard
+        comment: Helm chart
+    attestations:
+      - name: Release build provenance
+        predicate-uri: https://slsa.dev/provenance/v1
+        location: https://github.com/CodesWhat/sockguard/attestations
+        comment: Covers the release archives. The verification guide has the commands.
+  security:
+    assessments:
+      self:
+        evidence: https://getsockguard.com/docs/security
+        comment: >-
+          The security guide covers the threat model, each enforcement layer
+          and the known limitations. There has been no third-party audit.
+    tools:
+      - name: CodeQL
+        type: SAST
+        rulesets: [security-and-quality]
+        integration: {adhoc: true, ci: true, release: false}
+        results: {}
+      - name: gosec
+        type: SAST
+        rulesets: [default]
+        integration: {adhoc: true, ci: true, release: false}
+        results: {}
+      - name: govulncheck
+        type: SCA
+        rulesets: [default]
+        integration: {adhoc: true, ci: true, release: false}
+        results: {}
+      - name: Grype
+        type: container
+        rulesets: [default]
+        integration: {adhoc: true, ci: true, release: true}
+        results: {}
+      - name: gitleaks
+        type: secret
+        rulesets: [default]
+        integration: {adhoc: true, ci: true, release: false}
+        results: {}
+      - name: Go native fuzzing
+        type: fuzzing
+        rulesets: [default]
+        integration: {adhoc: true, ci: true, release: false}
+        results: {}
+      - name: OpenSSF Scorecard
+        type: other
+        rulesets: [default]
+        integration: {adhoc: true, ci: false, release: false}
+        results: {}
