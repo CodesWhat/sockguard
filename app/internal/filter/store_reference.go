@@ -19,6 +19,9 @@ const (
 	// decodes a path name once more than net/http does (podman 5.8.6
 	// pkg/api/handlers/utils.GetVar).
 	maxNameDecodes = 3
+	// maxSelectorWork bounds the characters read again for store selectors in
+	// one path.
+	maxSelectorWork = 256 << 10
 )
 
 // namesImageStore reports whether Podman would read name as an image in a store
@@ -57,6 +60,10 @@ func requestNamesImageStore(r *http.Request, normPath string) bool {
 		if build && key == "t" {
 			continue
 		}
+		// A commit comment is free text.
+		if strings.EqualFold(key, "comment") {
+			continue
+		}
 		for _, value := range values {
 			if queryValueNamesImageStore(value) {
 				return true
@@ -72,13 +79,20 @@ func pathNamesImageStore(path string) bool {
 	if strings.Contains(path, storageTransportPrefix+"[") {
 		return true
 	}
+	// A selector ends at the first "]" after it starts. The limit keeps a path
+	// full of brackets from being read over and over, and no real path nears it.
+	budget := maxSelectorWork
 	for rest := path; ; {
 		i := strings.Index(rest, "/[")
 		if i < 0 {
 			return false
 		}
 		rest = rest[i+1:]
-		if namesImageStore(rest) {
+		end := strings.IndexByte(rest, ']')
+		if end < 0 {
+			return false
+		}
+		if budget -= end; budget < 0 || dockerfileinspect.SelectsImageStore(rest[:end+1]) {
 			return true
 		}
 	}

@@ -53,7 +53,7 @@ const (
 	maxWordTries = 2048
 	maxScanTries = 32768
 	// maxScanWork bounds the characters read and compared for a whole build.
-	maxScanWork = 20_000_000
+	maxScanWork = 4_000_000
 	// maxValueDepth bounds how many ARG and ENV lines a value is followed through.
 	maxValueDepth = 32
 	// lookupWork is what reading a variable costs of maxScanWork.
@@ -298,7 +298,7 @@ func withoutSelf(name, value string) (rest string, adds bool) {
 	if plain == "$"+name || plain == "${"+name+"}" {
 		return "", false
 	}
-	if def, ok := strings.CutPrefix(plain, "${"+name+":-"); ok && strings.IndexAny(def, "}\"'\\") == len(def)-1 {
+	if def, ok := strings.CutPrefix(plain, "${"+name+":-"); ok && strings.HasSuffix(def, "}") && strings.IndexAny(def, "}\"'\\") == len(def)-1 {
 		return def[:len(def)-1], true
 	}
 	return value, true

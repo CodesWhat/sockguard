@@ -175,14 +175,17 @@ func (p libpodPodCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	var req libpodPodCreateRequest
 	if err := decodePolicySubsetJSON(body, &req); err != nil {
 		if reason := libpodNamespaceKeyReason("libpod pod create", err); reason != "" {
-			return reason, nil
+			return denyUnreadBody("libpod pod create", reason, body)
 		}
 		logRequestError(logger, r, slog.LevelDebug, "libpod pod create request body could not be decoded for Sockguard policy inspection; deferring to Podman validation", err)
-		return "libpod pod create denied: request body could not be inspected", nil
+		return denyUnreadBody("libpod pod create", "libpod pod create denied: request body could not be inspected", body)
 	}
 
+	if err := rejectImageStoreNames("libpod pod create", append(imageVolumeSources(req.ImageVolumes), req.InfraImage)...); err != nil {
+		return "", err
+	}
 	// Podman pulls the infra image, and a pull takes any transport.
-	if namesHostImage(req.InfraImage) || slices.ContainsFunc(imageVolumeSources(req.ImageVolumes), namesImageStore) {
+	if namesHostImage(req.InfraImage) {
 		return "libpod pod create denied: an image on the daemon host is not allowed", nil
 	}
 	if denyReason := p.denyHostNamespaceReason(req); denyReason != "" {
