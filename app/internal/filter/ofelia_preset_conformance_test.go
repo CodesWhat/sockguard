@@ -53,6 +53,8 @@ func TestOfeliaPresetConformance(t *testing.T) {
 
 	handler := drydockPresetHandlerFromConfig(t, cfg)
 	cases := []presetCase{
+		{"ping-get", http.MethodGet, "/_ping", "", true},
+		{"ping-head", http.MethodHead, "/_ping", "", true},
 		{"containers-list", http.MethodGet, ofeliaList, "", true},
 		{"version", http.MethodGet, "/version", "", true},
 		{"exec-inspect", http.MethodGet, "/exec/abc/json", "", true},
@@ -61,7 +63,6 @@ func TestOfeliaPresetConformance(t *testing.T) {
 		{"exec-create-shipped-list-denied", http.MethodPost, "/containers/web/exec", ofeliaExecBody("/usr/local/bin/cleanup.sh", ""), false},
 
 		// Beta reads are a commented opt-in.
-		{"ping-denied", http.MethodGet, "/_ping", "", false},
 		{"info-denied", http.MethodGet, "/info", "", false},
 		{"events-denied", http.MethodGet, "/events", "", false},
 		{"container-inspect-denied", http.MethodGet, "/containers/abc/json", "", false},
@@ -161,8 +162,6 @@ func TestOfeliaPresetWithEnv(t *testing.T) {
 // only the reads the betas add.
 func TestOfeliaPresetBetaOptIn(t *testing.T) {
 	rules := []struct{ method, route string }{
-		{"GET", "/_ping"},
-		{"HEAD", "/_ping"},
 		{"GET", "/info"},
 		{"GET", "/events"},
 		{"GET", "/containers/*/json"},

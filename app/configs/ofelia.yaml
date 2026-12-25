@@ -7,8 +7,8 @@
 # cli/docker-labels.go and core/execjob.go. Read from source, not run against a
 # live Ofelia. Ofelia sends paths with no version prefix and doesn't ping.
 #
-# Allows: the container list (read once at startup with -d), GET /version, exec
-# create, exec start and exec inspect.
+# Allows: HEAD and GET /_ping, the container list (read once at startup with
+# -d), GET /version, exec create, exec start and exec inspect.
 # Denies: every other read and write.
 #
 # YOU MUST ADD YOUR COMMANDS. allowed_commands ships with one placeholder that
@@ -60,6 +60,12 @@ request_body:
       - SOCKGUARD_NO_EXEC_ENV
 
 rules:
+  # Ofelia 0.3 doesn't ping, but the 0.4.0 betas and most Docker clients do.
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+
   # job-exec definitions from container labels, read once at startup.
   - match: { method: GET, path: "/containers/json" }
     action: allow
@@ -77,10 +83,6 @@ rules:
 
   # Ofelia 0.4.0 betas. Uncomment all of these only if you run one. The
   # container inspect rule lets Ofelia read any container, not only itself.
-  # - match: { method: GET, path: "/_ping" }
-  #   action: allow
-  # - match: { method: HEAD, path: "/_ping" }
-  #   action: allow
   # - match: { method: GET, path: "/info" }
   #   action: allow
   # - match: { method: GET, path: "/events" }

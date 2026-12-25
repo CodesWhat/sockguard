@@ -1235,7 +1235,7 @@ Access for [Ofelia](https://github.com/mcuadros/ofelia) to run `job-exec` jobs i
 
 **Use for:** `job-exec` and `job-local` jobs.
 
-It allows the container list, `/version`, and exec create, start and inspect. Everything else is denied. Exec is limited to the commands in `request_body.exec.allowed_commands`. The preset ships with a placeholder that matches no real job, so jobs won't run until you replace it with your commands. The list can't be empty, or Sockguard won't start. `allow_root_user` is on because Ofelia runs jobs as root unless told otherwise.
+It allows `/_ping`, the container list, `/version`, and exec create, start and inspect. Everything else is denied. Exec is limited to the commands in `request_body.exec.allowed_commands`. The preset ships with a placeholder that matches no real job, so jobs won't run until you replace it with your commands. The list can't be empty, or Sockguard won't start. `allow_root_user` is on because Ofelia runs jobs as root unless told otherwise.
 
 Every exec with an environment variable is refused, because a variable such as `BASH_ENV` or `LD_PRELOAD` can run other code ahead of a listed command. If your jobs set `environment`, put those names in `allowed_env_vars` and remove `denied_env_vars`.
 
@@ -1243,7 +1243,7 @@ The allowlist limits which commands run, not which containers they run in. Conta
 
 `job-run` and `job-service-run` aren't supported. A container that labels itself `ofelia.service=true` can define a job with any image and bind mounts. `job-local` makes no Docker calls.
 
-For the 0.4.0 betas, uncomment the rules for `/_ping`, `/info`, `/events` and container inspect. The inspect rule lets Ofelia read any container.
+For the 0.4.0 betas, uncomment the rules for `/info`, `/events` and container inspect. The inspect rule lets Ofelia read any container.
 
 ## Autoheal (`autoheal.yaml`)
 
