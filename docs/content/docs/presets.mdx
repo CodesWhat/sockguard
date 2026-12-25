@@ -1,6 +1,6 @@
 ---
 title: Presets
-description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, Portainer, Watchtower, Homepage, Homarr, Diun, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
+description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
 ---
 
 Sockguard ships with ready-made config presets for common Docker consumers. All presets are bundled in the container image at `/etc/sockguard/`.
@@ -36,6 +36,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `komodo-with-deploy` | Unit-pinned | Komodo Periphery v2.3.4. The monitoring workflow exercises the base preset |
 | `jenkins` | Consumer-tested | Jenkins Docker plugin `1337.v3ca_fd1b_b_25ef`. The hosted check runs a freestyle job and verifies that the plugin starts and removes its inbound agent through Sockguard. The Swarm endpoint returns 403. [CI run](https://github.com/CodesWhat/sockguard/actions/runs/47460178912) |
 | `woodpecker` | Consumer-tested | Woodpecker v3.21.0. The Docker backend check runs two steps through the Woodpecker CLI and verifies workspace sharing and cleanup. The image list returns 403. Forge and agent scheduling are outside this check. [CI run](https://github.com/CodesWhat/sockguard/actions/runs/47459843732) |
+| `glance` | Unit-pinned | Glance v0.8.8 docker-containers widget. Only calls GET /containers/json. Not yet tested against a live Glance |
 | `homarr` | Unit-pinned | Homarr v1.76.2, not yet tested against a live Homarr |
 | `traefik` | Unit-pinned | Traefik v3.7.12, not yet tested against a live Traefik |
 | `watchtower` | Unit-pinned | Watchtower v1.21.2 (nicholas-fedor) and containrrr v1.7.1, not yet tested against a live Watchtower |
@@ -529,6 +530,21 @@ Every allowed path is a named list, inspect or stats endpoint rather than a
 `insecure_allow_read_exfiltration: true`. A client that genuinely needs
 `GET /containers/*/logs` or `GET /containers/*/archive` has to add that rule
 and the acknowledgment itself.
+
+## Glance (`glance.yaml`)
+
+Read-only access for the [Glance](https://github.com/glanceapp/glance) dashboard.
+
+**Use for:** Glance's docker-containers widget.
+
+```yaml
+# Allows: GET container list, plus GET/HEAD /_ping
+# Denies: every other Docker API route
+```
+
+The widget only calls the container list endpoint. Glance doesn't ping, but
+`/_ping` is allowed so you can test the socket by hand. This preset needs no
+`insecure_allow_read_exfiltration` opt-in.
 
 ## Homarr (`homarr.yaml`)
 
@@ -1361,7 +1377,7 @@ binds container-local TCP and never writes into the volume the example mounts.
 Sockguard also runs as UID 65532, so it can't open a stock `0660 root:docker`
 socket without `group_add`.
 
-All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 40
+All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 41
 files there aren't workload presets: `sockguard.yaml` is the default config the
 container loads when no `-c` is given, and `discovery.yaml` and
 `multi-listener.yaml` are covered in [Configuration](/configuration).

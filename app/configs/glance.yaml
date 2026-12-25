@@ -1,0 +1,46 @@
+# Sockguard — Glance Preset
+#
+# Read-only access for the Glance dashboard (github.com/glanceapp/glance).
+#
+# Glance's docker-containers widget makes a single Docker Engine API request:
+# GET /containers/json?all=true (or ?all=false with running-only: true). It
+# reads Names, Image, State, Status and Labels from that list to render the
+# widget, including the glance.* label overrides. It never inspects a
+# container, reads stats or logs, and never pings or checks the version.
+# Verified against glanceapp/glance internal/glance/widget-docker-containers.go
+# (fetchDockerContainersFromSource), release v0.8.8.
+#
+# Because the only read is the container list, this preset needs no
+# insecure_allow_read_exfiltration acknowledgment: it exposes no logs, archive,
+# export or attach path. Default response redaction leaves container labels,
+# names, state, status and image intact, which Glance needs.
+
+upstream:
+  socket: /var/run/docker.sock
+
+log:
+  level: info
+  format: json
+  access_log: true
+
+health:
+  enabled: true
+  path: /health
+
+rules:
+  # Glance does not ping, but allowing /_ping lets you test the socket with the
+  # Docker CLI. It returns only "OK" and the API version header.
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+
+  # The only endpoint Glance calls: the container list. The exact /containers/json
+  # path cannot absorb a trailing /archive, /export, /logs or /attach.
+  - match: { method: GET, path: "/containers/json" }
+    action: allow
+
+  # Deny everything else.
+  - match: { method: "*", path: "/**" }
+    action: deny
+    reason: "not allowed by glance preset — read-only container list only"
