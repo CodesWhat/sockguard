@@ -1,6 +1,6 @@
 ---
 title: Presets
-description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, caddy-docker-proxy, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, WUD, docker-volume-backup, Ofelia, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Vector, CrowdSec, Telegraf, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
+description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, caddy-docker-proxy, TSDProxy, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, WUD, docker-volume-backup, Ofelia, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Vector, CrowdSec, Telegraf, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
 ---
 
 Sockguard ships with ready-made config presets for common Docker consumers. All presets are bundled in the container image at `/etc/sockguard/`.
@@ -43,6 +43,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `homarr` | Unit-pinned | Homarr v1.76.2, not yet tested against a live Homarr |
 | `traefik` | Unit-pinned | Traefik v3.7.12, not yet tested against a live Traefik |
 | `caddy-docker-proxy` | Unit-pinned | caddy-docker-proxy v2.13.1 (moby/client v0.5.0), read from source. Calls ping, /info, /events, container list and inspect, network list and inspect, and Swarm service, task and config reads. Not yet tested against a live caddy-docker-proxy |
+| `tsdproxy` | Unit-pinned | TSDProxy v2.3.4 (moby/client v0.4.1), read from source. Calls ping, network list, /events, container list and inspect, and Swarm service inspect as an opt-in. Not yet tested against a live TSDProxy |
 | `watchtower` | Unit-pinned | Watchtower v1.21.2 (nicholas-fedor) and containrrr v1.7.1, not yet tested against a live Watchtower |
 | `diun` | Unit-pinned | Read from the crazy-max/diun default branch with no version pinned, not yet tested against a live Diun |
 | `wud` | Unit-pinned | WUD 9.11.0 (dockerode 5.0.1), read from source. Watch only: ping, /events, container list and inspect, image inspect, and Swarm service, node and info reads as an opt-in. Not yet tested against a live WUD |
@@ -425,6 +426,20 @@ Caddyfile text kept in Swarm configs is off by default. Without it, a Swarm setu
 - Uncomment `redact_sensitive_data: false`. With only the rules, config data is blanked and the text is silently dropped.
 
 This shows the client the contents of every Swarm config, not only the ones with your label prefix. It also turns off sensitive-value redaction on its other reads.
+
+## TSDProxy (`tsdproxy.yaml`)
+
+Read-only access for [TSDProxy](https://github.com/almeidapaulopt/tsdproxy), which publishes labelled containers on a Tailscale network.
+
+**Use for:** TSDProxy reaching containers through their published ports.
+
+It allows `/_ping`, the network list, `/events`, and the container list and inspect. Everything else is denied. TSDProxy never writes to Docker. If `/events` is refused, you'll likely get no proxies at all.
+
+Default redaction stays on. With `tryDockerInternalNetwork: false`, the default, targets are `targetHostname` plus the published port. You'll only see a startup warning that the default bridge network has no IPAM config.
+
+If you set `tryDockerInternalNetwork: true` or label a container `tsdproxy.autodetect=true`, copy the preset and uncomment the `response` block with `redact_network_topology: false`. TSDProxy probes container IPs and gateways in that mode. While they're blanked, it falls back to `targetHostname` and there's no API error.
+
+For containers that belong to a Swarm service, uncomment the `/services/*` rule. Without it, TSDProxy only writes a debug log, the published ports are missing, and a proxy can get a wrong target.
 
 ## Portainer (`portainer.yaml`)
 
@@ -1481,7 +1496,7 @@ binds container-local TCP and never writes into the volume the example mounts.
 Sockguard also runs as UID 65532, so it can't open a stock `0660 root:docker`
 socket without `group_add`.
 
-All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 48
+All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 49
 files there aren't workload presets: `sockguard.yaml` is the default config the
 container loads when no `-c` is given, and `discovery.yaml` and
 `multi-listener.yaml` are covered in [Configuration](/configuration).

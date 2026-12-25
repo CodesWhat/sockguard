@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - WUD preset (`wud.yaml`): watch-only access scoped to the reads WUD makes to check containers for updates. Swarm reads are a commented opt-in. The `docker` and `dockercompose` update triggers aren't supported.
 - docker-volume-backup preset (`docker-volume-backup.yaml`): access scoped to the reads docker-volume-backup makes, plus container stop and start. Command label exec is a commented opt-in. Swarm service scaling isn't supported.
 - Ofelia preset (`ofelia.yaml`): access for Ofelia `job-exec` jobs, limited to the commands you list. `job-run` and `job-service-run` aren't supported.
+- TSDProxy preset (`tsdproxy.yaml`): read-only access scoped to the reads TSDProxy makes. Network address access for autodetect and Swarm service inspect are commented opt-ins.
 
 ### Changed
 

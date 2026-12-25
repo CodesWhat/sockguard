@@ -400,3 +400,114 @@ func TestDockerVolumeBackupServiceFieldsSurviveDefaultRedaction(t *testing.T) {
 	// Guard against a filter that silently did nothing.
 	check("service Env", nestedMapForTest(t, nestedMapForTest(t, spec, "TaskTemplate"), "ContainerSpec")["Env"], []any{})
 }
+
+// TestTSDProxyTargetFieldsSurviveRedaction pins the fields TSDProxy builds
+// proxy targets from, with default redaction and with the autodetect opt-in.
+func TestTSDProxyTargetFieldsSurviveRedaction(t *testing.T) {
+	t.Parallel()
+	filter := New(defaultRedactionOptions())
+
+	check := func(field string, got, want any) {
+		t.Helper()
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %#v, want %#v", field, got, want)
+		}
+	}
+	modify := func(f *Filter, path, body string) []byte {
+		t.Helper()
+		resp := newResponseForTest(t, http.MethodGet, path, body)
+		if err := f.ModifyResponse(resp); err != nil {
+			t.Fatalf("ModifyResponse(%s) error = %v", path, err)
+		}
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read %s body: %v", path, err)
+		}
+		return raw
+	}
+	object := func(raw []byte) map[string]any {
+		t.Helper()
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("unmarshal object: %v", err)
+		}
+		return out
+	}
+	first := func(value any) map[string]any {
+		t.Helper()
+		list, ok := value.([]any)
+		if !ok || len(list) != 1 {
+			t.Fatalf("value = %#v, want one entry", value)
+		}
+		entry, ok := list[0].(map[string]any)
+		if !ok {
+			t.Fatalf("entry = %#v, want an object", list[0])
+		}
+		return entry
+	}
+
+	const inspectBody = `{
+		"Id":"abc123",
+		"Config":{"Hostname":"web-host","Env":["API_KEY=secret"]},
+		"HostConfig":{"NetworkMode":"apps","PortBindings":{"80/tcp":[{"HostIp":"192.168.1.5","HostPort":"8080"}]}},
+		"NetworkSettings":{
+			"Ports":{"80/tcp":[{"HostIp":"192.168.1.5","HostPort":"8080"}]},
+			"Networks":{"apps":{"IPAddress":"172.20.0.2","Gateway":"172.20.0.1"}}
+		}
+	}`
+	const networksBody = `[{
+		"Name":"bridge",
+		"Options":{"com.docker.network.bridge.default_bridge":"true","com.docker.network.bridge.name":"docker0"},
+		"IPAM":{"Config":[{"Subnet":"172.17.0.0/16","Gateway":"172.17.0.1"}]}
+	}]`
+	network := func(raw []byte) map[string]any {
+		t.Helper()
+		var list []any
+		if err := json.Unmarshal(raw, &list); err != nil {
+			t.Fatalf("unmarshal network list: %v", err)
+		}
+		return first(list)
+	}
+
+	inspect := object(modify(filter, "/v1.54/containers/abc123/json", inspectBody))
+	config := nestedMapForTest(t, inspect, "Config")
+	host := nestedMapForTest(t, inspect, "HostConfig")
+	settings := nestedMapForTest(t, inspect, "NetworkSettings")
+	check("inspect Config.Hostname", config["Hostname"], "web-host")
+	check("inspect HostConfig.NetworkMode", host["NetworkMode"], "apps")
+	if _, ok := nestedMapForTest(t, host, "PortBindings")["80/tcp"]; !ok {
+		t.Errorf("inspect HostConfig.PortBindings = %#v, want key 80/tcp", host["PortBindings"])
+	}
+	check("inspect NetworkSettings.Ports HostPort", first(nestedMapForTest(t, settings, "Ports")["80/tcp"])["HostPort"], "8080")
+	if _, ok := nestedMapForTest(t, settings, "Networks")["apps"]; !ok {
+		t.Errorf("inspect NetworkSettings.Networks = %#v, want key apps", settings["Networks"])
+	}
+	// Guard against a filter that silently did nothing.
+	check("inspect Config.Env", config["Env"], []any{})
+
+	listed := network(modify(filter, "/v1.54/networks", networksBody))
+	check("network Name", listed["Name"], "bridge")
+	check("network default_bridge", nestedMapForTest(t, listed, "Options")["com.docker.network.bridge.default_bridge"], "true")
+
+	service := object(modify(filter, "/v1.54/services/svc-1?insertDefaults=false", `{
+		"ID":"svc-1",
+		"Endpoint":{
+			"Ports":[{"Protocol":"tcp","TargetPort":80,"PublishedPort":8080}],
+			"VirtualIPs":[{"NetworkID":"net-1","Addr":"10.0.0.5/24"}]
+		}
+	}`))
+	port := first(nestedMapForTest(t, service, "Endpoint")["Ports"])
+	check("service Endpoint.Ports TargetPort", port["TargetPort"], float64(80))
+	check("service Endpoint.Ports PublishedPort", port["PublishedPort"], float64(8080))
+
+	opts := defaultRedactionOptions()
+	opts.RedactNetworkTopology = false
+	optedIn := New(opts)
+
+	inspect = object(modify(optedIn, "/v1.54/containers/abc123/json", inspectBody))
+	attached := nestedMapForTest(t, nestedMapForTest(t, nestedMapForTest(t, inspect, "NetworkSettings"), "Networks"), "apps")
+	check("opt-in inspect IPAddress", attached["IPAddress"], "172.20.0.2")
+	check("opt-in inspect Gateway", attached["Gateway"], "172.20.0.1")
+	listed = network(modify(optedIn, "/v1.54/networks", networksBody))
+	check("opt-in network IPAM.Config[0].Gateway", first(nestedMapForTest(t, listed, "IPAM")["Config"])["Gateway"], "172.17.0.1")
+}
