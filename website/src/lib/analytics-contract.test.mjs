@@ -128,3 +128,44 @@ test("non-pageview events carry no acquisition properties", () => {
   assert.equal(result.properties.$referring_domain, undefined);
   assert.equal(result.properties.utm_source, undefined);
 });
+
+test("CTA clicks forward utm_source only for our own exact test marker", () => {
+  const click = (extra) =>
+    beforeSend({
+      uuid: "0199a0e4-0000-7000-8000-000000000003",
+      event: "cta activated",
+      properties: {
+        $raw_user_agent: "Mozilla/5.0",
+        $host: "getsockguard.com",
+        path: "/",
+        cta_id: "install_tab",
+        placement: "get_started",
+        ...extra,
+      },
+    });
+
+  const marked = click({
+    utm_source: "codeswhat-test",
+    utm_medium: "referral",
+    utm_campaign: "launch",
+    utm_term: "proxy",
+    utm_content: "sidebar",
+    $referring_domain: "example.com",
+  });
+  assert.equal(marked.properties.utm_source, "codeswhat-test");
+  for (const key of [
+    "utm_medium",
+    "utm_campaign",
+    "utm_term",
+    "utm_content",
+    "$referring_domain",
+  ]) {
+    assert.equal(marked.properties[key], undefined, `leaked ${key}`);
+  }
+
+  for (const value of ["hn", " codeswhat-test ", "CODESWHAT-TEST", 42, ["codeswhat-test"]]) {
+    const result = click({ utm_source: value });
+    assert.notEqual(result, null);
+    assert.equal(result.properties.utm_source, undefined, `leaked for ${String(value)}`);
+  }
+});

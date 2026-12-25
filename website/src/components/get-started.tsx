@@ -18,9 +18,9 @@ const K = ({ children }: { children: ReactNode }) => <span className="y-k">{chil
 const V = ({ children }: { children: ReactNode }) => <span className="y-v">{children}</span>;
 const C = ({ children }: { children: ReactNode }) => <span className="y-c">{children}</span>;
 
-function Quick() {
+function Quick({ onCopy }: { onCopy: () => void }) {
   return (
-    <div className="code">
+    <div className="code" onCopy={onCopy}>
       <div className="lab">
         <Icon name="terminal-window" />
         Quick start · docker run
@@ -43,9 +43,9 @@ function Quick() {
   );
 }
 
-function ComposeFile() {
+function ComposeFile({ onCopy }: { onCopy: () => void }) {
   return (
-    <div className="code">
+    <div className="code" onCopy={onCopy}>
       <div className="lab">
         <Icon name="terminal-window" />
         docker-compose.yml · template
@@ -150,7 +150,7 @@ export function GetStarted() {
 
   const activate = (id: Tab, focus = false) => {
     setTab(id);
-    captureCta(pathname, `install_${id}`, "get_started");
+    captureCta(pathname, "install_tab", "get_started");
     if (focus) document.getElementById(`tab-${id}`)?.focus();
   };
 
@@ -203,7 +203,7 @@ export function GetStarted() {
         <style>{"#panel-secure[hidden]{display:block;margin-top:24px}"}</style>
       </noscript>
       <div id="panel-quick" role="tabpanel" aria-labelledby="tab-quick" hidden={tab !== "quick"}>
-        <Quick />
+        <Quick onCopy={() => captureCta(pathname, "install_quick", "get_started")} />
         <p className="note t-warning">
           <span className="chip">
             <Icon name="warning" />
@@ -220,7 +220,7 @@ export function GetStarted() {
             Sockguard after each policy edit.
           </span>
         </p>
-        <ComposeFile />
+        <ComposeFile onCopy={() => captureCta(pathname, "install_secure", "get_started")} />
         <PolicyFile />
         <p className="note t-success">
           <span className="chip">

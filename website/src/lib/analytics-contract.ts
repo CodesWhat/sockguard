@@ -13,6 +13,7 @@ const ALLOWED_CTA_TUPLES = new Set([
   "marketing\0github_repository\0hero",
   "marketing\0docs_root\0comparison",
   "marketing\0github_repository\0comparison",
+  "marketing\0install_tab\0get_started",
   "marketing\0install_quick\0get_started",
   "marketing\0install_secure\0get_started",
   "marketing\0docs_root\0get_started",
@@ -49,6 +50,10 @@ const CAMPAIGN_KEYS = [
 ] as const;
 
 const MAX_ACQUISITION_VALUE_LENGTH = 200;
+
+// The one campaign value clicks may carry, matched exactly, so our own test
+// clicks can be filtered out. Real visitors' clicks carry no acquisition data.
+const TEST_UTM_SOURCE = "codeswhat-test";
 
 // posthog-js reports direct traffic with this sentinel rather than a hostname.
 const DIRECT_REFERRER = "$direct";
@@ -114,6 +119,7 @@ export type AnalyticsCtaId =
   | "docs_root"
   | "github_repository"
   | "community_discord"
+  | "install_tab"
   | "install_quick"
   | "install_secure";
 export type AnalyticsCtaPlacement =
@@ -321,6 +327,9 @@ export function createBeforeSend(token: string, routes: ReadonlySet<string>) {
       }
       properties.cta_id = input.properties.cta_id;
       properties.placement = input.properties.placement;
+      if (input.properties.utm_source === TEST_UTM_SOURCE) {
+        properties.utm_source = TEST_UTM_SOURCE;
+      }
       return createCaptureResult(input, properties);
     }
 

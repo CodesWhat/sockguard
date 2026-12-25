@@ -2265,6 +2265,12 @@ image. All four require `insecure_allow_body_blind_writes`. `sbom-merge-strategy
 how SBOM documents are merged and needs neither permission. Keys are matched in any letter
 case, and any other `sbom-` key is refused. Docker upstreams ignore these parameters.
 
+Two more Podman build parameters require `insecure_allow_body_blind_writes`. A `secrets` entry
+needs it when its `src`, or its `id` when it has no `src` or `env`, is an absolute path or climbs
+out of the build context, because Podman could then move or read a file on the daemon host. Any `cppflags` value needs it, because Podman passes the flags to the C preprocessor on
+the daemon host. Malformed or repeated values are refused either way. Secrets that stay inside
+the build context work without it.
+
 Podman's default RUN network is the host network. With `allow_host_network:
 false`, a Podman build must include a private network namespace, for example
 `nsoptions=[{"Name":"network","Host":false}]` (URL-encode the JSON in HTTP).

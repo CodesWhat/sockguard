@@ -92,6 +92,7 @@ test("CTA tuples exactly cover the approved marketing and docs surfaces", () => 
     "marketing\0github_repository\0hero",
     "marketing\0docs_root\0comparison",
     "marketing\0github_repository\0comparison",
+    "marketing\0install_tab\0get_started",
     "marketing\0install_quick\0get_started",
     "marketing\0install_secure\0get_started",
     "marketing\0docs_root\0get_started",
@@ -109,6 +110,7 @@ test("CTA tuples exactly cover the approved marketing and docs surfaces", () => 
     "docs_root",
     "github_repository",
     "community_discord",
+    "install_tab",
     "install_quick",
     "install_secure",
   ];
@@ -433,4 +435,46 @@ test("unknown events and invalid capture results are dropped", () => {
     beforeSend({ uuid: "018f", event: "$autocapture", properties: { path: "/" } }),
     null,
   );
+});
+
+test("CTA clicks forward utm_source only for our own exact test marker", () => {
+  const beforeSend = createBeforeSend("phc_public-token_123", ROUTES);
+  const click = (extra) =>
+    beforeSend({
+      uuid: "018f0000-0000-7000-8000-00000000000c",
+      event: "cta activated",
+      properties: {
+        ...COOKIELESS_HASH_PROPERTIES,
+        path: "/",
+        cta_id: "install_tab",
+        placement: "get_started",
+        ...extra,
+      },
+    });
+  const expected = {
+    token: "phc_public-token_123",
+    schema_version: 1,
+    site: "sockguard",
+    surface: "marketing",
+    path: "/",
+    cta_id: "install_tab",
+    placement: "get_started",
+    ...COOKIELESS_HASH_PROPERTIES,
+  };
+
+  assert.deepEqual(
+    click({
+      utm_source: "codeswhat-test",
+      utm_medium: "referral",
+      utm_campaign: "launch",
+      utm_term: "proxy",
+      utm_content: "sidebar",
+      $referring_domain: "example.com",
+    }).properties,
+    { ...expected, utm_source: "codeswhat-test" },
+  );
+
+  for (const value of ["hn", " codeswhat-test ", "CODESWHAT-TEST", 42, ["codeswhat-test"]]) {
+    assert.deepEqual(click({ utm_source: value }).properties, expected, `leaked ${String(value)}`);
+  }
 });
