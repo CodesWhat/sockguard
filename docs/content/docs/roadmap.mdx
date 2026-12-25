@@ -3,7 +3,7 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.5 is the current stable feature line, with v3.5.12 the latest release.
+Sockguard v3.5 is the current stable feature line, with v3.5.13 the latest release.
 The setup guide explains how to check readiness after running `sockguard verify` and how to load client rules before connecting workloads. See the [migration guide](/migration) before upgrading.
 Only the 3.5.x line gets security fixes. The 3.4.x, 3.3.x, 3.2.x and 3.0.x lines are retired, so upgrade to 3.5.
 
@@ -390,6 +390,10 @@ not a published v3.1 release or a statement-coverage score.
 | Build base images | `request_body.build.restrict_base_images_to_image_pull` holds every image the Dockerfile and the build request name to the `image_pull` registry allowlist. The official `docker/dockerfile` frontend is accepted on a stable tag or digest when it passes the same allowlist. |
 | Reports | Compliance report evidence lines say whether each one is met, and which ones are informational. |
 | Release and CI | The chart image pin reaches the development branch through a reviewed PR, pull requests get a benchmark regression gate, the nightly fuzz run fits the shared runner pool and takes a `fuzzers` dispatch input, and new fuzz targets cover more parsers and decoders. |
+
+## Shipped in v3.5.13
+
+Mediated BuildKit builds refuse `BUILDKIT_ATTEST_*` build arguments, which could run a caller-chosen image outside the RUN policy. `POST /build` and Podman's `/libpod/build` refuse them too while RUN, networks or base images are restricted. Those two routes also refuse registry pushes through `outputs`, Podman's `cacheto` and a Podman `t` transport, and a `t` that writes to the daemon host needs `insecure_allow_body_blind_writes`.
 
 ## Shipped in v3.5.12
 
