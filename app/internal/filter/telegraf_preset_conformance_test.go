@@ -123,20 +123,21 @@ func TestTelegrafPresetOptIns(t *testing.T) {
 // behind `sockguard validate`: the logs rule is refused on its own and accepted
 // with insecure_allow_read_exfiltration.
 func TestTelegrafPresetLogsNeedsReadExfiltrationAck(t *testing.T) {
-	validate := func(path string) error {
-		args := os.Args
-		defer func() { os.Args = args }()
-		os.Args = []string{"sockguard", "validate", "--config", path}
-		return cmd.Execute()
-	}
-
-	err := validate(writeTelegrafOptIn(t, "logs", false))
+	err := validatePresetConfig(writeTelegrafOptIn(t, "logs", false))
 	if err == nil || !strings.Contains(err.Error(), "insecure_allow_read_exfiltration") {
 		t.Fatalf("logs rule without the flag: error = %v, want a read-exfiltration refusal", err)
 	}
-	if err := validate(writeTelegrafOptIn(t, "logs", true)); err != nil {
+	if err := validatePresetConfig(writeTelegrafOptIn(t, "logs", true)); err != nil {
 		t.Fatalf("logs rule with the flag: %v", err)
 	}
+}
+
+// validatePresetConfig runs the startup validation behind `sockguard validate`.
+func validatePresetConfig(path string) error {
+	args := os.Args
+	defer func() { os.Args = args }()
+	os.Args = []string{"sockguard", "validate", "--config", path}
+	return cmd.Execute()
 }
 
 // writeTelegrafOptIn writes a copy of telegraf.yaml with one commented rule

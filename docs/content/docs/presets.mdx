@@ -1,6 +1,6 @@
 ---
 title: Presets
-description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Vector, CrowdSec, Telegraf, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
+description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, caddy-docker-proxy, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Vector, CrowdSec, Telegraf, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
 ---
 
 Sockguard ships with ready-made config presets for common Docker consumers. All presets are bundled in the container image at `/etc/sockguard/`.
@@ -42,6 +42,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `glance` | Unit-pinned | Glance v0.8.8 docker-containers widget. Only calls GET /containers/json. Not yet tested against a live Glance |
 | `homarr` | Unit-pinned | Homarr v1.76.2, not yet tested against a live Homarr |
 | `traefik` | Unit-pinned | Traefik v3.7.12, not yet tested against a live Traefik |
+| `caddy-docker-proxy` | Unit-pinned | caddy-docker-proxy v2.13.1 (moby/client v0.5.0), read from source. Calls ping, /info, /events, container list and inspect, network list and inspect, and Swarm service, task and config reads. Not yet tested against a live caddy-docker-proxy |
 | `watchtower` | Unit-pinned | Watchtower v1.21.2 (nicholas-fedor) and containrrr v1.7.1, not yet tested against a live Watchtower |
 | `diun` | Unit-pinned | Read from the crazy-max/diun default branch with no version pinned, not yet tested against a live Diun |
 | `homepage` | Unit-pinned | Read from the gethomepage/homepage default branch with no version pinned, not yet tested against a live Homepage |
@@ -404,6 +405,23 @@ Every allowed path is a named list or required inspect endpoint rather than a
 and the acknowledgment itself.
 
 The preset sets `response.redact_network_topology: false` because Traefik routes to container IPs, so blanked addresses would leave it with nothing to route to.
+
+## caddy-docker-proxy (`caddy-docker-proxy.yaml`)
+
+Read-only access for [caddy-docker-proxy](https://github.com/lucaslorentz/caddy-docker-proxy), which builds a Caddyfile from Docker labels.
+
+**Use for:** caddy-docker-proxy on a single engine or a Swarm manager.
+
+It allows `/_ping`, `/info`, `/events`, the container list and inspect, the network list and inspect, and the Swarm service and task lists. Everything else is denied. caddy-docker-proxy won't start if both `HEAD` and `GET /_ping` are refused.
+
+The preset sets `response.redact_network_topology: false`. caddy-docker-proxy takes upstreams from container and Swarm task addresses. If they're blanked, your sites get no upstream and there's no error. Env and mount redaction stay on. Labels aren't redacted.
+
+Caddyfile text kept in Swarm configs is off by default. Without it, a Swarm setup logs a `/configs` error each cycle and leaves that text out. To turn it on, copy the preset and make both changes:
+
+- Uncomment the two rules for `/configs` and `/configs/*`.
+- Uncomment `redact_sensitive_data: false`. With only the rules, config data is blanked and the text is silently dropped.
+
+This shows the client the contents of every Swarm config, not only the ones with your label prefix. It also turns off sensitive-value redaction on its other reads.
 
 ## Portainer (`portainer.yaml`)
 
@@ -1418,7 +1436,7 @@ binds container-local TCP and never writes into the volume the example mounts.
 Sockguard also runs as UID 65532, so it can't open a stock `0660 root:docker`
 socket without `group_add`.
 
-All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 44
+All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 45
 files there aren't workload presets: `sockguard.yaml` is the default config the
 container loads when no `-c` is given, and `discovery.yaml` and
 `multi-listener.yaml` are covered in [Configuration](/configuration).

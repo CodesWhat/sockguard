@@ -163,3 +163,107 @@ func TestTelegrafMetricFieldsSurviveDefaultRedaction(t *testing.T) {
 	check("inspect State.Health", state["Health"], map[string]any{"Status": "healthy", "FailingStreak": float64(1)})
 	check("inspect Config.Env", nestedMapForTest(t, inspect, "Config")["Env"], []any{})
 }
+
+// TestCaddyDockerProxyUpstreamFieldsSurvivePresetRedaction pins the fields
+// caddy-docker-proxy builds upstreams from, with the preset's redaction
+// settings, and the Swarm config data its opt-in needs.
+func TestCaddyDockerProxyUpstreamFieldsSurvivePresetRedaction(t *testing.T) {
+	t.Parallel()
+	opts := defaultRedactionOptions()
+	opts.RedactNetworkTopology = false
+	filter := New(opts)
+
+	check := func(field string, got, want any) {
+		t.Helper()
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %#v, want %#v", field, got, want)
+		}
+	}
+	decodeList := func(f *Filter, path, body string) map[string]any {
+		t.Helper()
+		resp := newResponseForTest(t, http.MethodGet, path, body)
+		if err := f.ModifyResponse(resp); err != nil {
+			t.Fatalf("ModifyResponse(%s) error = %v", path, err)
+		}
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read %s body: %v", path, err)
+		}
+		var list []map[string]any
+		if err := json.Unmarshal(raw, &list); err != nil {
+			t.Fatalf("unmarshal %s: %v", path, err)
+		}
+		if len(list) != 1 {
+			t.Fatalf("%s length = %d, want 1", path, len(list))
+		}
+		return list[0]
+	}
+
+	container := decodeList(filter, "/v1.55/containers/json", `[{
+		"Id":"abc123",
+		"NetworkSettings":{"Networks":{"caddy":{"NetworkID":"net-1","IPAddress":"172.20.0.2"}}}
+	}]`)
+	bridge := nestedMapForTest(t, nestedMapForTest(t, nestedMapForTest(t, container, "NetworkSettings"), "Networks"), "caddy")
+	check("list NetworkID", bridge["NetworkID"], "net-1")
+	check("list IPAddress", bridge["IPAddress"], "172.20.0.2")
+
+	inspectResp := newResponseForTest(t, http.MethodGet, "/v1.55/containers/abc123/json", `{
+		"Id":"abc123",
+		"Config":{"Env":["API_KEY=secret"]},
+		"NetworkSettings":{"Networks":{"caddy":{"NetworkID":"net-1","IPAddress":"172.20.0.2"}}}
+	}`)
+	if err := filter.ModifyResponse(inspectResp); err != nil {
+		t.Fatalf("ModifyResponse(container inspect) error = %v", err)
+	}
+	inspect := decodeBodyForTest(t, inspectResp)
+	attached := nestedMapForTest(t, nestedMapForTest(t, nestedMapForTest(t, inspect, "NetworkSettings"), "Networks"), "caddy")
+	check("inspect NetworkID", attached["NetworkID"], "net-1")
+	// Guard against a filter that silently did nothing.
+	check("inspect Config.Env", nestedMapForTest(t, inspect, "Config")["Env"], []any{})
+
+	task := decodeList(filter, "/v1.55/tasks", `[{
+		"ID":"task-1",
+		"NetworksAttachments":[{"Network":{"ID":"net-1"},"Addresses":["10.0.1.5/24"]}]
+	}]`)
+	attachments, ok := task["NetworksAttachments"].([]any)
+	if !ok || len(attachments) != 1 {
+		t.Fatalf("task NetworksAttachments = %#v, want one entry", task["NetworksAttachments"])
+	}
+	attachment, ok := attachments[0].(map[string]any)
+	if !ok {
+		t.Fatalf("task attachment = %#v, want an object", attachments[0])
+	}
+	check("task Addresses", attachment["Addresses"], []any{"10.0.1.5/24"})
+	check("task Network.ID", nestedMapForTest(t, attachment, "Network")["ID"], "net-1")
+
+	infoResp := newResponseForTest(t, http.MethodGet, "/v1.55/info", `{"Swarm":{"LocalNodeState":"active"}}`)
+	if err := filter.ModifyResponse(infoResp); err != nil {
+		t.Fatalf("ModifyResponse(info) error = %v", err)
+	}
+	check("info Swarm.LocalNodeState", nestedMapForTest(t, decodeBodyForTest(t, infoResp), "Swarm")["LocalNodeState"], "active")
+
+	const configData = "ZXhhbXBsZS5jb20gewp9Cg=="
+	const configBody = `{"ID":"cfg-1","Spec":{"Name":"caddyfile","Data":"` + configData + `"}}`
+	optedIn := opts
+	optedIn.RedactSensitiveData = false
+	for _, tc := range []struct {
+		name   string
+		filter *Filter
+		kept   bool
+	}{
+		{"preset", filter, false},
+		{"configs opt-in", New(optedIn), true},
+	} {
+		listed := decodeList(tc.filter, "/v1.55/configs", "["+configBody+"]")
+		resp := newResponseForTest(t, http.MethodGet, "/v1.55/configs/cfg-1", configBody)
+		if err := tc.filter.ModifyResponse(resp); err != nil {
+			t.Fatalf("ModifyResponse(config inspect) error = %v", err)
+		}
+		for route, payload := range map[string]map[string]any{"list": listed, "inspect": decodeBodyForTest(t, resp)} {
+			data := nestedMapForTest(t, payload, "Spec")["Data"]
+			if got := data == configData; got != tc.kept {
+				t.Errorf("%s config %s Spec.Data = %#v, kept = %v, want %v", tc.name, route, data, got, tc.kept)
+			}
+		}
+	}
+}

@@ -145,6 +145,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [6,"Portwing with Build (portwing-with-build.yaml)","portwing-with-build-portwing-with-buildyaml"],
   [6,"Portwing with Mediated Build (portwing-with-mediated-build.yaml)","portwing-with-mediated-build-portwing-with-mediated-buildyaml"],
   [6,"Traefik (traefik.yaml)","traefik-traefikyaml"],
+  [6,"caddy-docker-proxy (caddy-docker-proxy.yaml)","caddy-docker-proxy-caddy-docker-proxyyaml"],
   [6,"Portainer (portainer.yaml)","portainer-portaineryaml"],
   [6,"Watchtower (watchtower.yaml)","watchtower-watchtoweryaml"],
   [6,"Homepage (homepage.yaml)","homepage-homepageyaml"],

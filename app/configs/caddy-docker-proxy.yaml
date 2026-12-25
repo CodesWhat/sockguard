@@ -1,0 +1,86 @@
+# Sockguard, caddy-docker-proxy Preset
+#
+# Least-privilege access for caddy-docker-proxy
+# (github.com/lucaslorentz/caddy-docker-proxy), which builds a Caddyfile from
+# Docker labels.
+#
+# Verified against lucaslorentz/caddy-docker-proxy v2.13.1 (moby/client
+# v0.5.0), loader.go, docker/client.go and
+# generator/{generator,containers,services}.go. Read from source, not run
+# against a live caddy-docker-proxy.
+#
+# Allows: HEAD and GET /_ping (a 403 on both stops it at startup), GET /info,
+# the event stream, the container list and inspect, the network list and
+# inspect, and the Swarm service and task lists.
+# Denies: every write and every other read. It never writes to Docker and never
+# calls /version, /nodes, stats, logs or images. Reading Caddyfile text from
+# Swarm configs is off by default, see the commented blocks below.
+
+upstream:
+  socket: /var/run/docker.sock
+
+log:
+  level: info
+  format: json
+  access_log: true
+
+health:
+  enabled: true
+  path: /health
+
+# caddy-docker-proxy builds upstreams from container IP addresses and Swarm task
+# addresses. Network-topology redaction would blank them, and sites would
+# silently get no upstream, so turn it off for this preset. Env and mount
+# redaction stay on. Labels are not redacted.
+#
+# Uncomment redact_sensitive_data only together with the configs rules below.
+# While that redaction is on, config data is blanked and the Caddyfile text in
+# it is silently dropped. Turning it off also turns off sensitive-value
+# redaction on every other read.
+response:
+  redact_network_topology: false
+  # redact_sensitive_data: false
+
+rules:
+  # Ping at startup, HEAD first and then GET.
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+
+  # Daemon info, read to find out whether Swarm is active.
+  - match: { method: GET, path: "/info" }
+    action: allow
+  - match: { method: GET, path: "/events" }
+    action: allow
+
+  # The container list, and inspect to find its own networks.
+  - match: { method: GET, path: "/containers/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/json" }
+    action: allow
+
+  # Network inspect by default, network list when ingress-networks is set.
+  - match: { method: GET, path: "/networks" }
+    action: allow
+  - match: { method: GET, path: "/networks/*" }
+    action: allow
+
+  # Swarm service and task lists.
+  - match: { method: GET, path: "/services" }
+    action: allow
+  - match: { method: GET, path: "/tasks" }
+    action: allow
+
+  # Caddyfile text kept in Swarm configs. Uncomment these two rules and also
+  # redact_sensitive_data above. Both parts are needed. This shows the client
+  # the contents of every Swarm config.
+  # - match: { method: GET, path: "/configs" }
+  #   action: allow
+  # - match: { method: GET, path: "/configs/*" }
+  #   action: allow
+
+  # Deny everything else.
+  - match: { method: "*", path: "/**" }
+    action: deny
+    reason: "not allowed by caddy-docker-proxy preset"
