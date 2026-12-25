@@ -236,8 +236,9 @@ than 32 KiB of output, a repeated or case-variant key, or a malformed query.
 Container create and exec create also get risk flags: privileged, added
 capabilities, host binds and mounts with their mode, devices, host namespaces,
 security options, user, published ports, runtime, volumes-from, unlimited memory
-or pids, tty and stdin. `Env` values show as `NAME=<hidden>`. Header values are
-never shown. Commands are shown in full.
+or pids, tty and stdin. `Env` values show as `NAME=<hidden>`. That includes the
+copy some clients repeat in the query string, where a service's `TaskTemplate`
+is hidden whole. Header values are never shown. Commands are shown in full.
 
 ## Webhook notification
 
