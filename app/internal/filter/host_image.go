@@ -144,8 +144,7 @@ func rejectImageStoreNames(subject string, names ...string) error {
 // denyUnreadBody returns reason, which a rollout mode may let through, unless
 // the body it is about could name an image store.
 func denyUnreadBody(subject, reason string, body []byte) (string, error) {
-	var decoded any
-	if json.Unmarshal(body, &decoded) == nil && jsonNamesImageStore(decoded) {
+	if anywhereNamesImageStore(body) {
 		return "", rejectImageStoreNames(subject, storageTransportPrefix+"[")
 	}
 	return reason, nil
