@@ -7,6 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add a preset for Nextcloud HaRP that limits it to ExApp containers and volumes.
+- Add a read-only preset for the Docker MCP server and a guide to running MCP servers behind Sockguard.
+- Add a read-only monitoring preset for Dockhand, including connections through Hawser.
+- Verify Cosign 3 image signature bundles with a signed repository and digest. Sign each release image with its own `docker-reference` annotation.
+- Add global and per-profile resource ceilings for Docker and Podman containers and Docker Swarm service tasks.
+- Publish a `linux/arm/v7` container image next to amd64 and arm64, in the same signed index. It's tested in CI under emulation, not on real hardware.
+- Add a commented opt-in to `arcane-with-management` that lets Arcane's updater recreate standalone containers, at the cost of showing Arcane env values, host paths and addresses.
+
+### Changed
+
+- `deny_unconfined_system_paths` no longer refuses full `MaskedPaths` and `ReadonlyPaths` lists on Docker-compatible creates, so existing users of the option can replay inspect output. A list must keep every required default path. `/proc/interrupts`, `/sys/devices/virtual/powercap` and per-CPU `thermal_throttle`, which newer engines added, are optional, and custom extra masked or read-only paths are refused, so a container created with its own lists can't be recreated. The drydock, Portwing, Portainer and Watchtower presets and the multi-listener `ci` profile now turn the option on.
+
+### Fixed
+
+- Switch the Drydock Compose examples from a shared unix socket to TCP on the private Compose network. Drydock runs as UID 1000, so it couldn't open Sockguard's owner-only socket. The repo root `docker-compose.yml` now uses the Drydock preset, since the starter policy didn't let Drydock list containers.
+- Publish the Drydock UI on loopback only in those examples and confirm anonymous access. Without an auth setting, Drydock refused every request and never became healthy.
+- Fix the README's Drydock TCP example to set `DD_WATCHER_LOCAL_HOST` and `DD_WATCHER_LOCAL_PORT`. Drydock reads `DD_WATCHER_LOCAL_SOCKET` as a file path, so the `tcp://` value didn't work.
+- Refuse a setting or block written under two keys that differ only in letter case, such as `log` and `Log`, `mutations` and `Mutations`, or `mode` and `Mode` in a profile. One was silently dropped, which could lose every mutation rule, client profile or the approvals gate. A config with one of these no longer loads.
+- Refuse a setting written both nested and as a dotted key, such as `health: {path: /a}` beside `health.path: /b`. The dotted one won. A config with one of these no longer loads.
+- Refuse a dotted key that goes on past a setting, such as `health.path.x`. The same file loaded on some starts and failed on others. A config with one of these no longer loads.
+- Refuse a block left blank beside a dotted key into it, such as an empty `clients:` with `clients.allowed_cidrs`. On about half of starts the setting was dropped without an error, which left clients unrestricted by address. A block written both nested and dotted with one of them blank is refused too, though it did load. A config with one of these no longer loads.
+- Refuse a block given a plain value, such as `health: 5`, on every start. Beside a dotted key into the block, known or not, it loaded on some starts with the whole block at zero, which turned health checks off.
+- Ignore a `SOCKGUARD_*` variable that names a block, such as `SOCKGUARD_OTLP` or `SOCKGUARD_CLIENTS`, and report it as unrecognized. It dropped the whole block from the file while the warning said it was ignored, and `SOCKGUARD_APPROVALS` stopped the config loading.
+- Keep the letter case of `mutations.rules[].inject_labels.labels` names. `Owner.Id` was injected as `owner.id`. Check anything that selects on the lowercased label. A rule that injects the owner label under a mixed-case `ownership.label_key` is now refused, as a lowercase one already was.
+- Fail `sockguard validate --strict` when the unknown-key check can't run, instead of passing keys it never checked. `validate` and `serve` warn.
+- Refuse unknown keys in the entries of `clients.source_ip_profiles`, `client_certificate_profiles`, `unix_peer_profiles` and `header_credential_profiles`, and empty selector lists in certificate and unix peer entries. A misspelled `uid` or `expires`, or `uids: []` beside `gids`, widened the match or dropped the expiry. Dotted keys that reach into an entry, such as `clients.unix_peer_profiles.uids`, are refused too, because they were kept or dropped at random. A config with one of these no longer loads.
+- Refuse a blank string or a boolean for any numeric setting, and a fraction for a whole-number one. They loaded as numbers, mostly 0: `max_streams: ""` turned the stream cap off, `socket_uid: false` gave the socket to root and a stray `-` in the `uids` of `clients.unix_peer_profiles` matched root. A config with one of these no longer loads.
+- Ignore `SOCKGUARD_*` variables that name something inside any list of entries, such as `clients.profiles`, `listeners`, `upstream.endpoints` or `rules`, and report them as unrecognized. With a list written as a single map, a variable such as `SOCKGUARD_CLIENTS_PROFILES_MODE` was applied on some starts and ignored on others. It's now always ignored with a warning. `rules` written that way took `SOCKGUARD_RULES_*` every time, and those are ignored too.
+- Refuse dotted keys that reach into any of those lists, such as `listeners.socket` or `clients.profiles.mode`, and dotted keys inside an entry written as a single map, such as `tls.client_ca_file` under `listeners`. Most were kept or dropped at random, so a profile's visibility filter could apply on one start and not the next. Dotted `rules.*` keys on their own applied every time and are refused too. A config with one of these no longer loads.
+- Read an entry written as a single map the same way as a one-item list. `rules` and `clients.profiles` written that way lost the case of `match.query`, `match.body` and device option keys, and dropped `null` and `{}` values: `rules: {action: null}` loaded the built-in rules and now fails validation, and `allow_aliases: null` in a profile turned into `true`.
+- Refuse dotted keys that reach into `mutations` or `approvals`, such as `mutations.rules` or `approvals.enabled`. A dotted `mutations.rules` list loaded as no mutation rules, and a misspelled dotted `approvals` key was accepted. Correctly spelled dotted `approvals` keys did apply and are refused too, so nest them under `approvals:`. A config with one of these no longer loads.
+- Refuse a list, or `otlp.headers`, written under two spellings, such as `rules` and `Rules`, or a `clients.profiles:` key beside a `clients:` block with `profiles`. Only one of the two was used, not always the same one, and a rule could end up with the other's `match.query`. A config with one of these no longer loads.
+- Keep the letter case of `match.query`, `match.body` and device option keys when a list is written as a dotted key, or as a single map inside a profile. A key that isn't text, such as `1:`, beside them had the same effect. A deny rule on `Signal` loaded as `signal` and never matched.
+- Load `otlp.headers` the same way every time. A header name with a dot now works and `SOCKGUARD_OTLP_HEADERS_*` variables are ignored with a warning. Dotted keys such as `otlp.headers.x-api-key`, and two names that differ only in letter case, no longer load. Each of these could give different headers from one start to the next.
+- Refuse a blank entry or a nested list where a map belongs, such as a stray `-` under `match.query`. A blank loaded as an empty map, so the rule had no query limit. A config with one of these no longer loads.
+- Report unknown keys in a config that has a dot in a query, body or header name. `sockguard validate --strict` passed it without checking.
+- Require a finite number for every decimal setting. `tokens_per_second`, `burst` and an endpoint `cost` of `.nan` passed validation, and so did `otlp.sample_ratio` with `otlp` disabled. A config with `.nan` or `.inf` in one of these no longer passes validation.
+- Refuse numeric user IDs above 2147483647 under `require_non_root_user` and exec `allow_root_user: false`. Newer engines refuse such an ID too. Older ones accept it if the image's passwd lists it, and 4294967296 then runs as root. Images that rely on such an ID are now refused by those options.
+- Refuse config integers that don't fit their field instead of silently truncating them. On every build, `clients.unix_peer_profiles` loaded `uids: [4294967296]` as `[0]`, which matches root, `gids: [-1]` as 4294967295 and `pids: [4294967297]` as 1. A 32-bit build truncated other integers the same way.
+- Give Docker Hub up to ten minutes to surface a newly pushed image signature during release verification.
+- Redact `HostConfig.LogConfig.Path`, where Podman repeats the log file's host path, under `redact_mount_paths`.
+- Keep non-secret log driver options such as `max-size` and `max-file` readable under `redact_sensitive_data`, so containers and services recreated from inspect output start again.
+- Allow the `runc` runtime in the Portainer preset, so recreating a container from inspect output is no longer denied.
+- Add the required `--dir` flag to the README's TLS bootstrap example and explain when to restart Sockguard after policy edits in the site's Secure setup.
+
+### Security
+
+- Refuse Podman image names that select an image store by its path on the daemon host, in the path, query or body of any request. Podman opened that store and created it when it was missing, even on a read.
+- Refuse Podman builds that take an image from the daemon host through `FROM`, `COPY --from`, `RUN --mount from=`, the `from` parameter or an additional build context. A build could copy a host image archive into its result. These need `insecure_allow_body_blind_writes`, and so does a Podman build whose Dockerfile Sockguard can't read, such as one with a remote context. Sockguard now reads the context of every other Podman build, so the 512 MiB context limit applies there too.
+- Refuse a pod infra image on the daemon host. Refuse manifest writes that add an image or a file from it unless `insecure_allow_body_blind_writes` is set.
+
 ## [3.5.14] - 2026-12-24
 
 ### Security

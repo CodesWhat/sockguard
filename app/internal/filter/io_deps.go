@@ -30,6 +30,9 @@ type ioDeps struct {
 	// baseImages, when set, holds every image a Dockerfile pulls to the image
 	// pull allowlist (restrict_base_images_to_image_pull). Nil is off.
 	baseImages *baseImageChecks
+	// hostImages, when set, refuses a Dockerfile that reads an image from
+	// Podman's own host. Nil is off.
+	hostImages *buildHostImages
 }
 
 // defaultIODeps returns the production wiring backed by the os and io

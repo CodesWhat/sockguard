@@ -181,6 +181,10 @@ func (p libpodPodCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 		return "libpod pod create denied: request body could not be inspected", nil
 	}
 
+	// Podman pulls the infra image, and a pull takes any transport.
+	if namesHostImage(req.InfraImage) || slices.ContainsFunc(imageVolumeSources(req.ImageVolumes), namesImageStore) {
+		return "libpod pod create denied: an image on the daemon host is not allowed", nil
+	}
 	if denyReason := p.denyHostNamespaceReason(req); denyReason != "" {
 		return denyReason, nil
 	}

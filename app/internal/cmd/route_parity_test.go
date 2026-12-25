@@ -214,7 +214,8 @@ func effectName(e route.Effect) string {
 // owns.
 var knownDrift = routetest.Merge(
 	routetest.Drift{
-		"POST /exec/{name:.*}/start | write-shape": greedyListedAsSegment,
+		"POST /libpod/manifests/{name:.*}/add | write-listed": "a rule for it already matches the greedy /libpod/manifests/{name:.*} row, which is listed; listing this one too would refuse a config that only allows /libpod/manifests/*/registry/* pushes",
+		"POST /exec/{name:.*}/start | write-shape":            greedyListedAsSegment,
 	},
 	routetest.Drift{
 		"POST /containers/create | write-listed":       "the Docker-compat create inspector always runs with fail-closed defaults, so reviewedWriteRoutes covers it; its libpod twin is on the list, though it is inspected on the same terms",
