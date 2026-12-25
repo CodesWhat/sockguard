@@ -1630,6 +1630,9 @@ func TestInspectBuildContextTarFollowsWhatExtractionLeavesOnDisk(t *testing.T) {
 	symlink := func(name, target string) buildContextTarEntry {
 		return buildContextTarEntry{name: name, typeflag: tar.TypeSymlink, linkname: target}
 	}
+	hardlink := func(name, target string) buildContextTarEntry {
+		return buildContextTarEntry{name: name, typeflag: tar.TypeLink, linkname: target}
+	}
 	dir := func(name string) buildContextTarEntry {
 		return buildContextTarEntry{name: name, typeflag: tar.TypeDir}
 	}
@@ -1655,6 +1658,11 @@ func TestInspectBuildContextTarFollowsWhatExtractionLeavesOnDisk(t *testing.T) {
 		{name: "written through a symlinked directory", files: []string{"Containerfile", "Dockerfile"}, entries: []buildContextTarEntry{file("Dockerfile", harmless), symlink("here", "."), file("here/Containerfile", runs)}, wantReason: `unable to inspect build context: tar entry "here/Containerfile" is written through a symlink`},
 		{name: "written through an absolute symlink", files: []string{"Dockerfile"}, entries: []buildContextTarEntry{file("Dockerfile", harmless), symlink("a/root", "/"), file("a/root/Dockerfile", runs)}, wantReason: "is written through a symlink"},
 		{name: "symlink chained through a symlink", files: []string{"Dockerfile"}, entries: []buildContextTarEntry{file("Dockerfile", harmless), symlink("a", "."), symlink("a/b", "."), file("b/Dockerfile", runs)}, wantReason: `tar entry "a/b" is written through a symlink`},
+		{name: "written through a hard link to a symlink", files: []string{"Dockerfile"}, entries: []buildContextTarEntry{file("Dockerfile", harmless), symlink("a", "."), hardlink("b", "a"), file("b/Dockerfile", runs)}, wantReason: `tar entry "b/Dockerfile" is written through a symlink`},
+		{name: "written through a chain of hard links", files: []string{"Dockerfile"}, entries: []buildContextTarEntry{file("Dockerfile", harmless), symlink("a", "."), hardlink("b", "a"), hardlink("c", "./x/../b"), file("c/Dockerfile", runs)}, wantReason: `tar entry "c/Dockerfile" is written through a symlink`},
+		{name: "hard link to a symlink named through another", files: []string{"Dockerfile"}, entries: []buildContextTarEntry{file("Dockerfile", harmless), symlink("a", "."), hardlink("b", "a/a"), file("b/Dockerfile", runs)}, wantReason: `tar entry "b/Dockerfile" is written through a symlink`},
+		{name: "hard link to a symlink made through a symlink", files: []string{"Dockerfile"}, entries: []buildContextTarEntry{file("Dockerfile", harmless), symlink("a", "."), hardlink("a/b", "a"), file("b/Dockerfile", runs)}, wantReason: `tar entry "a/b" is written through a symlink`},
+		{name: "hard link to a regular file", files: []string{"Dockerfile"}, entries: []buildContextTarEntry{file("Dockerfile", harmless), file("dir/a", harmless), hardlink("dir/b", "dir/a"), file("dir/Dockerfile", runs)}},
 		{name: "directory on the path replaced by a symlink", files: []string{"build/Containerfile"}, entries: []buildContextTarEntry{file("build/Containerfile", harmless), file("other/Containerfile", runs), symlink("build", "other")}, wantReason: `tar entry "build" replaces a directory on the path to a Dockerfile`},
 		{name: "context root replaced", files: []string{"Dockerfile"}, entries: []buildContextTarEntry{file("Dockerfile", harmless), symlink(".", "elsewhere")}, wantReason: "replaces the build context root"},
 		{name: "context root directory entry", files: []string{"Dockerfile"}, entries: []buildContextTarEntry{dir("."), dir("/"), file("Dockerfile", harmless)}},
