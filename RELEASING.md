@@ -108,13 +108,15 @@ Release Cut rechecks the remote branch immediately before tagging. If it moved d
 
 1. **verify-ci** — confirms the tag is the exact HEAD of its protected stable, development, or maintenance branch and that `ci-verify.yml` passed on the tag SHA; fails the release otherwise
 2. **changelog** — extracts the CHANGELOG entry for the tag into release notes
-3. **goreleaser** — builds Linux `amd64` + `arm64` + `riscv64` and Darwin `amd64` + `arm64` binaries, archives, checksums, and a CycloneDX SBOM per archive (via syft); cosign-signs `checksums.txt` and each archive into a sigstore bundle (`.sigstore.json`); attaches them to the GitHub release; reads the published body back and compares it to the extracted CHANGELOG entry
+3. **goreleaser** — builds Linux `amd64` + `arm64` + `riscv64` and Darwin `amd64` + `arm64` binaries, archives, checksums, and a CycloneDX SBOM per archive (via syft); cosign-signs `checksums.txt` and each archive into a sigstore bundle (`.sigstore.json`); attaches them to a draft GitHub release; reads the published body back and compares it to the extracted CHANGELOG entry
 4. **release** — builds and pushes the multi-arch Docker image, then:
    - Signs the image with cosign (keyless, via GitHub OIDC)
    - Verifies the cosign signature in the same job
    - Signs the release tarball with cosign (blob signing) into a sigstore bundle (`.sigstore.json`); see `docs/content/docs/verification.mdx`
    - Attests SLSA Build L2 provenance and persists the GHCR image's linked artifact metadata (public repo only; activates automatically when the repo is public)
-5. **verify-published** — QA-6 end-to-end gate: pulls each published image tag (ghcr, docker.io, quay.io) and the release tarball + signature assets, then runs the *exact* `cosign verify` / `cosign verify-blob` commands published in `docs/content/docs/verification.mdx`. Catches drift between the operator-facing docs and the actual pipeline.
+   - Attaches the source tarball, checksum, bundle and provenance to the same draft
+5. **publish-release** — checks that the draft carries exactly the expected assets, publishes it, sets "latest" for a stable tag from the default branch, and reads it back. When the repo variable `IMMUTABLE_RELEASES` is `true` it also requires the release to be immutable; set that variable when you turn the repository setting on
+6. **verify-published** — QA-6 end-to-end gate: pulls each published image tag (ghcr, docker.io, quay.io) and the release tarball + signature assets, then runs the *exact* `cosign verify` / `cosign verify-blob` commands published in `docs/content/docs/verification.mdx`. Catches drift between the operator-facing docs and the actual pipeline.
 
 **Verify the release:**
 
@@ -194,12 +196,21 @@ Rerunning the job is safe. An existing version is never overwritten:
 
 ## Recovering a partially published release
 
-If the GoReleaser step dies mid-upload (network drop, runner shutdown, a 5xx from GitHub), the tag and a GitHub release with some assets can exist while others are missing. Don't delete the release or move the tag. After a release is published, rerun failed jobs only, never "Re-run all jobs", because that would replace archives whose digests users may already have verified.
+The release stays a draft until the `publish-release` job publishes it, so a failure before that leaves nothing public to repair. The tag and a draft with some assets can exist while others are missing. Don't delete the release or move the tag.
 
-1. Open the failed `release-from-tag` run and confirm the `goreleaser` job is the one that failed, not signing or the Docker publish.
-2. Rerun the failed jobs on the same run, using "Re-run failed jobs" only. Never use "Re-run all jobs" once a release is published: `replace_existing_artifacts` would replace archives whose digests users may already have verified. GoReleaser is configured with `release.replace_existing_artifacts: true` (and `replace_existing_draft: true`), so it replaces assets that already exist under the same name instead of failing on them, and uploads the missing ones. A rerun replays the original tag commit, so it publishes the same source.
-3. Compare the release's asset list with the previous release's, or run `scripts/verify-published-release.sh --tag <tag>`, before announcing anything.
-4. If a rerun can't recover it (for example the release was deleted by hand), recreate the release from the tag and rerun, or build the missing assets locally from the tag with `goreleaser release --clean --release-notes=../release-notes.md` in `app/` and upload them with `gh release upload <tag> <files> --clobber`. Re-sign anything you upload by hand so the checksum and bundle files still match.
+While it's a draft:
+
+1. Open the failed `release-from-tag` run and find the job that failed.
+2. Rerun it with "Re-run failed jobs", not "Re-run all jobs". A rerun replays the original tag commit, so it publishes the same source. A rerun of `goreleaser` deletes the leftover draft and makes a new one (`release.replace_existing_draft: true`), and the `release` job replaces its own assets.
+3. If `publish-release` refuses the asset list, its log names what's missing or unexpected. Fix that, then rerun it.
+4. If a rerun can't recover it, build the missing assets locally from the tag with `goreleaser release --clean --release-notes=../release-notes.md` in `app/` and upload them with `gh release upload <tag> <files> --clobber`. Re-sign anything you upload by hand so the checksum and bundle files still match. This only works on a draft. Then rerun `publish-release`.
+
+After publication:
+
+- The `goreleaser` and `release` jobs refuse to run again, so nothing replaces archives whose digests users may already have verified. Rerun only the later jobs that failed, using "Re-run failed jobs". Rerunning `publish-release` alone is safe: it doesn't edit a published release.
+- With immutable releases on, a published release can't be repaired: its assets and tag are locked. Ship a new patch release.
+
+Run `scripts/verify-published-release.sh --tag <tag>` before announcing a recovered release.
 
 ---
 

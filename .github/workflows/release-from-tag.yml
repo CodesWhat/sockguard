@@ -377,8 +377,9 @@ jobs:
       # for the v2.1.0 and v2.1.0-rc.2 tag runs.
       #   github.com: Checkout and
       #     the release downloads for Setup Go, syft, cosign and goreleaser
-      #   api.github.com: GoReleaser's release API calls, the gh calls in Publish
-      #     and verify release notes, and Attest binary archive provenance
+      #   api.github.com: GoReleaser's release API calls, the gh calls in the
+      #     publication guard and Publish and verify release notes, and Attest
+      #     binary archive provenance
       #   uploads.github.com: GoReleaser uploading archives, checksums and SBOMs
       #   raw.githubusercontent.com: Setup Go's actions/go-versions manifest, and
       #     the syft installer script
@@ -453,6 +454,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Refuse to run once the release is published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: bash scripts/ci/publish-release.sh guard --tag "${RELEASE_TAG}"
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
@@ -606,7 +613,8 @@ jobs:
       # note above).
       #   github.com: Checkout, and the release downloads for Set up QEMU, Set
       #     up Docker Buildx and Install cosign
-      #   api.github.com: the two Attest ... provenance steps and gh release
+      #   api.github.com: the two Attest ... provenance steps, the publication
+      #     guard and gh release
       #   uploads.github.com: Upload signed release assets
       #   raw.githubusercontent.com: the buildx and QEMU install scripts
       #   objects.githubusercontent.com: those tool tarballs on a cold tool
@@ -703,6 +711,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Refuse to run once the release is published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: bash scripts/ci/publish-release.sh guard --tag "${RELEASE_TAG}"
 
       - name: Set up QEMU
         id: qemu
@@ -1122,6 +1136,70 @@ jobs:
           subject-digest: ${{ steps.digest.outputs.value }}
           push-to-registry: true
 
+  publish-release:
+    # GoReleaser and the release job attach assets to a draft. This publishes
+    # it once all of them are there, which is when immutability locks them.
+    name: "Release: Publish GitHub Release"
+    needs: [verify-ci, goreleaser, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write  # read the draft and publish it
+
+    steps:
+      # PKG-1: block mode. This job checks out and makes gh release calls.
+      #   github.com: Checkout
+      #   api.github.com: gh release view and edit, and the publication readback
+      #   *.actions.githubusercontent.com: Actions runtime and log upload
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+
+      - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Wait before Checkout retry
+        if: steps.checkout.outcome == 'failure'
+        run: sleep 30
+
+      - name: Checkout (retry)
+        id: checkout_retry
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Wait before Checkout final retry
+        if: steps.checkout.outcome == 'failure' && steps.checkout_retry.outcome == 'failure'
+        run: sleep 60
+
+      - name: Checkout (final retry)
+        id: checkout_final
+        if: steps.checkout.outcome == 'failure' && steps.checkout_retry.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Publish the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_LATEST: ${{ needs.verify-ci.outputs.latest }}
+          # GITHUB_TOKEN can't read the immutable releases setting, so a repo
+          # variable says whether to require it. Set it when the setting goes on.
+          REQUIRE_IMMUTABLE: ${{ vars.IMMUTABLE_RELEASES }}
+        run: bash scripts/ci/publish-release.sh publish --tag "${RELEASE_TAG}" --latest "${RELEASE_LATEST}"
+
   publish-chart:
     # HELM-PUB. Publishes the chart as an OCI artifact at
     # oci://ghcr.io/codeswhat/charts/sockguard and signs it keyless like the
@@ -1139,6 +1217,9 @@ jobs:
     # release job pushed and re-resolved from GHCR, so the published chart
     # references the immutable image digest rather than a mutable tag.
     #
+    # It also waits for publish-release, so no chart ships for a release that
+    # is still a draft.
+    #
     # Chart publishing is isolated from the image release. Nothing else
     # needs this job: verify-published (QA-6) and
     # pin-chart-digest do not wait on it, so a chart failure cannot skip or
@@ -1147,7 +1228,7 @@ jobs:
     # Only this job holds packages: write; the release job's write access is
     # for the image, and the rest of the file stays at packages: read or less.
     name: "Release: Publish Helm Chart"
-    needs: [verify-ci, release]
+    needs: [verify-ci, release, publish-release]
     if: ${{ needs.verify-ci.outputs.latest == 'true' && !contains(github.ref_name, '-') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -1625,7 +1706,7 @@ jobs:
     # add a couple more. 20 + about 15 = 35. A missing signature exits 75 and
     # is not retried, so the outer loop never multiplies the backoff.
     timeout-minutes: 35
-    needs: [release]
+    needs: [release, publish-release]
     permissions:
       contents: read   # gh release download
     steps:
@@ -1760,7 +1841,7 @@ jobs:
     # output, so it never touches that job's diff and stays a trivial rebase
     # against other in-flight changes to this file.
     name: "Release: Grype Scan (Published Image, ${{ matrix.platform }})"
-    needs: [release]
+    needs: [release, publish-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -1942,8 +2023,8 @@ jobs:
     # waits on the jobs that assert the artifacts are the ones this pipeline
     # built.
     name: "Release: Pin Chart Image Digest"
-    needs: [release, verify-published]
-    if: ${{ always() && !contains(github.ref_name, '-') && needs.release.result == 'success' && needs.verify-published.result == 'success' }}
+    needs: [release, verify-published, publish-release]
+    if: ${{ always() && !contains(github.ref_name, '-') && needs.release.result == 'success' && needs.verify-published.result == 'success' && needs.publish-release.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

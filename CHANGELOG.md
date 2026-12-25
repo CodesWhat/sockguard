@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The GitHub release now stays a draft until every asset is attached, then one job publishes it, so the release pipeline works with GitHub immutable releases.
 - `deny_unconfined_system_paths` no longer refuses full `MaskedPaths` and `ReadonlyPaths` lists on Docker-compatible creates, so existing users of the option can replay inspect output. A list must keep every required default path. `/proc/interrupts`, `/sys/devices/virtual/powercap` and per-CPU `thermal_throttle`, which newer engines added, are optional, and custom extra masked or read-only paths are refused, so a container created with its own lists can't be recreated. The drydock, Portwing, Portainer and Watchtower presets and the multi-listener `ci` profile now turn the option on.
 
 ### Fixed
