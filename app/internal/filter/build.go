@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -437,6 +438,12 @@ func (p buildPolicy) inspectPodmanBuildControls(r *http.Request, normalizedPath 
 		if reason := p.inspectPodmanSBOMControls(query); reason != "" {
 			return reason
 		}
+		if reason := p.inspectPodmanSecretControls(query); reason != "" {
+			return reason
+		}
+		if reason := p.inspectPodmanCPPFlags(query); reason != "" {
+			return reason
+		}
 	}
 
 	if p.allowRunInstructions {
@@ -545,6 +552,89 @@ func (p buildPolicy) inspectPodmanRusageControls(query url.Values) string {
 	}
 	if logFile != "" {
 		return "build denied: Podman resource usage log requires insecure_allow_body_blind_writes"
+	}
+	return ""
+}
+
+// inspectPodmanSecretControls gates `secrets`, a JSON array of secret specs.
+// Before the build runs, and with no RUN step needed, Podman renames each
+// `src=` from inside the build context to the same relative path under the
+// context's parent, so a src that climbs out moves a daemon-host file. Read from
+// Podman 5.8.6 (pkg/api/handlers/compat/images_build.go, processSecrets).
+func (p buildPolicy) inspectPodmanSecretControls(query url.Values) string {
+	value, _, ok := queryparam.Scalar(query, "secrets")
+	if !ok {
+		return ambiguousQueryReason("build", "secrets")
+	}
+	if value == "" {
+		return ""
+	}
+	var secrets []string
+	if err := json.Unmarshal([]byte(value), &secrets); err != nil {
+		return "build denied: malformed secrets"
+	}
+	if !p.allowBlindWrites && slices.ContainsFunc(secrets, podmanSecretEscapesContext) {
+		return "build denied: a Podman build secret src that escapes the build context writes to the daemon host and requires insecure_allow_body_blind_writes"
+	}
+	return ""
+}
+
+// podmanSecretEscapesContext reads one secret spec as Podman and then Buildah
+// (pkg/parse.Secrets) do. Every `src=` is renamed, whatever the type. A file
+// secret is then read from the last `src=` or `env=` value, or from its id when
+// it has neither.
+func podmanSecretEscapesContext(secret string) bool {
+	var id, source, kind string
+	for _, token := range strings.Split(secret, ",") {
+		key, value, found := strings.Cut(token, "=")
+		if !found {
+			continue
+		}
+		switch key {
+		case "id":
+			id = value
+		case "src":
+			if escapesBuildContext(value) {
+				return true
+			}
+			source = value
+		case "env":
+			source, kind = value, "env"
+		case "type":
+			kind = value
+		}
+	}
+	if kind == "env" {
+		return false
+	}
+	if source == "" {
+		source = id
+	}
+	return escapesBuildContext(source)
+}
+
+func escapesBuildContext(name string) bool {
+	cleaned := path.Clean(name)
+	return path.IsAbs(cleaned) || cleaned == ".." || strings.HasPrefix(cleaned, "../")
+}
+
+// inspectPodmanCPPFlags gates `cppflags`, which Podman hands to cpp on the
+// daemon host for a Containerfile named *.in. Those flags read and write host
+// files and name host executables.
+func (p buildPolicy) inspectPodmanCPPFlags(query url.Values) string {
+	value, _, ok := queryparam.Scalar(query, "cppflags")
+	if !ok {
+		return ambiguousQueryReason("build", "cppflags")
+	}
+	if value == "" {
+		return ""
+	}
+	var flags []string
+	if err := json.Unmarshal([]byte(value), &flags); err != nil {
+		return "build denied: malformed cppflags"
+	}
+	if len(flags) > 0 && !p.allowBlindWrites {
+		return "build denied: Podman cppflags run the C preprocessor on the daemon host and require insecure_allow_body_blind_writes"
 	}
 	return ""
 }
