@@ -102,11 +102,14 @@ changelog:
   disable: false
 
 release:
-  draft: false
+  # Immutable releases lock assets at publication and the workflow attaches
+  # more after GoReleaser, so the release stays a draft until its
+  # publish-release job.
+  draft: true
   prerelease: auto  # RC tags marked as prerelease
-  # A rerun after a partial upload replaces same-named assets instead of
-  # failing on them (see RELEASING.md, "Recovering a partially published
-  # release"). replace_existing_draft only matters if draft is ever enabled.
+  # A rerun deletes the leftover draft and makes a new one (see RELEASING.md,
+  # "Recovering a partially published release").
   replace_existing_draft: true
   replace_existing_artifacts: true
+  # GitHub ignores this on a draft; publish-release sets latest explicitly.
   make_latest: '{{ eq (index .Env "RELEASE_LATEST") "true" }}'

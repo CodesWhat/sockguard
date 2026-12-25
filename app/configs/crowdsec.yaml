@@ -1,0 +1,75 @@
+# Sockguard, CrowdSec Preset
+#
+# Least-privilege access for CrowdSec's docker acquisition datasource
+# (github.com/crowdsecurity/crowdsec), which reads container logs.
+#
+# Verified against crowdsecurity/crowdsec v1.8.3 (moby/client v0.6.3),
+# pkg/acquisition/modules/docker/{config,run,source}.go. Read from source, not
+# run against a live CrowdSec.
+#
+# Allows: HEAD and GET /_ping (API version negotiation), GET /info (a 403 stops
+# CrowdSec at startup), GET /events (tail mode), and the container list,
+# inspect and log stream.
+# Denies: every write and every other read. CrowdSec never calls /version,
+# stats, tasks, nodes, images, networks or volumes. The Swarm service reads are
+# off by default, see the commented block below.
+#
+# Reading container logs is an explicit read-exfiltration route, so this preset
+# acknowledges insecure_allow_read_exfiltration. Default response redaction
+# leaves the fields CrowdSec reads intact (container id, names, labels, tty and
+# running state, and the Swarm state in /info).
+
+upstream:
+  socket: /var/run/docker.sock
+
+log:
+  level: info
+  format: json
+  access_log: true
+
+health:
+  enabled: true
+  path: /health
+
+# The docker datasource reads container logs, an explicit read-exfiltration
+# route.
+insecure_allow_read_exfiltration: true
+
+rules:
+  # CrowdSec pings to negotiate the API version.
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+
+  # Swarm state, read at startup.
+  - match: { method: GET, path: "/info" }
+    action: allow
+
+  # Container events drive which containers CrowdSec tails.
+  - match: { method: GET, path: "/events" }
+    action: allow
+
+  # The container list, per-container inspect, and the log stream.
+  - match: { method: GET, path: "/containers/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/logs" }
+    action: allow
+
+  # Swarm services. Uncomment these three rules only if CrowdSec runs against a
+  # Swarm manager and its docker acquisition sets service_name, service_id,
+  # service_name_regexp, service_id_regexp or use_service_labels. In that setup
+  # they're required: a refused /services read stops CrowdSec at startup.
+  # - match: { method: GET, path: "/services" }
+  #   action: allow
+  # - match: { method: GET, path: "/services/*" }
+  #   action: allow
+  # - match: { method: GET, path: "/services/*/logs" }
+  #   action: allow
+
+  # Deny everything else.
+  - match: { method: "*", path: "/**" }
+    action: deny
+    reason: "not allowed by crowdsec preset, docker acquisition reads only"

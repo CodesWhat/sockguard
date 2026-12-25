@@ -104,6 +104,13 @@ clients:
           allow_privileged: false
           allowed_commands:
             - ["/usr/local/bin/ci-entrypoint"]
+          # Refuses every Env entry. BASH_ENV or LD_PRELOAD can run other code
+          # ahead of a listed command. If your entrypoint needs variables, put
+          # their names in allowed_env_vars and remove denied_env_vars.
+          allowed_env_vars:
+            - SOCKGUARD_NO_EXEC_ENV
+          denied_env_vars:
+            - SOCKGUARD_NO_EXEC_ENV
       rules:
         - match: { method: GET, path: "/_ping" }
           action: allow

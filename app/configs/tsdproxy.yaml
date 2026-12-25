@@ -1,0 +1,72 @@
+# Sockguard, TSDProxy Preset
+#
+# Least-privilege, read-only access for TSDProxy
+# (github.com/almeidapaulopt/tsdproxy), which publishes labelled containers on
+# a Tailscale network.
+#
+# Verified against almeidapaulopt/tsdproxy v2.3.4 (moby/client v0.4.1),
+# internal/targetproviders/docker/{docker,container,autodetect}.go. Read from
+# source, not run against a live TSDProxy.
+#
+# Allows: HEAD and GET /_ping, the network list, the event stream, the
+# container list and inspect. If GET /events is refused, there are likely no
+# proxies at all.
+# Denies: every write and every other read. It never writes to Docker and never
+# calls /info, /version, images, tasks, nodes or the service list. Swarm
+# service inspect is off by default, see the commented rule below.
+#
+# Default response redaction stays on. With the default
+# tryDockerInternalNetwork: false, targets are targetHostname plus the
+# published port, so the only effect is a startup warning that the default
+# bridge network has no IPAM config.
+
+upstream:
+  socket: /var/run/docker.sock
+
+log:
+  level: info
+  format: json
+  access_log: true
+
+health:
+  enabled: true
+  path: /health
+
+# Autodetect. Uncomment if you set tryDockerInternalNetwork: true or label a
+# container tsdproxy.autodetect=true. TSDProxy then probes container IPs and
+# gateways. While they're blanked the probe fails and it falls back to
+# targetHostname, with no API error.
+# response:
+#   redact_network_topology: false
+
+rules:
+  # Ping for API version negotiation, HEAD first and then GET.
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+
+  # The network list, read once at startup.
+  - match: { method: GET, path: "/networks" }
+    action: allow
+
+  # Start and die events for labelled containers.
+  - match: { method: GET, path: "/events" }
+    action: allow
+
+  # The container list and per-container inspect.
+  - match: { method: GET, path: "/containers/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/json" }
+    action: allow
+
+  # Swarm. Uncomment if TSDProxy proxies containers that belong to Swarm
+  # services. Without it the refusal only shows in the debug log, the published
+  # ports are missing, and a proxy can get a wrong target.
+  # - match: { method: GET, path: "/services/*" }
+  #   action: allow
+
+  # Deny everything else.
+  - match: { method: "*", path: "/**" }
+    action: deny
+    reason: "not allowed by tsdproxy preset"

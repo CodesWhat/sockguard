@@ -1,0 +1,76 @@
+# Sockguard, Telegraf Preset
+#
+# Least-privilege access for Telegraf's inputs.docker plugin
+# (github.com/influxdata/telegraf) with its default config, which collects
+# daemon and per-container metrics.
+#
+# Verified against influxdata/telegraf v1.41.0 (moby/client v0.6.3),
+# plugins/inputs/docker/{docker,gatherers}.go and
+# plugins/inputs/docker_log/docker_log.go. Read from source, not run against a
+# live Telegraf.
+#
+# Allows: HEAD and GET /_ping (a 403 on both stops Telegraf at startup), GET
+# /info (a 403 at startup is fatal), and the container list, inspect and stats.
+# Denies: every write and every other read. Neither plugin calls /events,
+# /version or /nodes. The Swarm, disk usage and log reads are off by default,
+# see the commented blocks below.
+#
+# Default response redaction stays on and empties container Env, so the tag_env
+# option silently emits no tags. No other metric or tag is affected. Container
+# labels are not redacted and still become tags.
+
+upstream:
+  socket: /var/run/docker.sock
+
+log:
+  level: info
+  format: json
+  access_log: true
+
+health:
+  enabled: true
+  path: /health
+
+# Uncomment only together with the logs rule below. The logs rule needs both
+# lines, because container logs are a read-exfiltration route.
+# insecure_allow_read_exfiltration: true
+
+rules:
+  # Telegraf pings at startup, HEAD first and then GET.
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+
+  # Daemon info, read at startup and every interval.
+  - match: { method: GET, path: "/info" }
+    action: allow
+
+  # The container list, per-container inspect and per-container stats.
+  - match: { method: GET, path: "/containers/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/stats" }
+    action: allow
+
+  # Swarm. Uncomment these two rules only if inputs.docker sets
+  # gather_services = true.
+  # - match: { method: GET, path: "/services" }
+  #   action: allow
+  # - match: { method: GET, path: "/tasks" }
+  #   action: allow
+
+  # Disk usage. Uncomment this rule only if inputs.docker sets storage_objects.
+  # - match: { method: GET, path: "/system/df" }
+  #   action: allow
+
+  # Logs. Uncomment this rule only if you run inputs.docker_log, and uncomment
+  # insecure_allow_read_exfiltration above as well.
+  # - match: { method: GET, path: "/containers/*/logs" }
+  #   action: allow
+
+  # Deny everything else.
+  - match: { method: "*", path: "/**" }
+    action: deny
+    reason: "not allowed by telegraf preset"

@@ -18,13 +18,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add a commented opt-in to `arcane-with-management` that lets Arcane's updater recreate standalone containers, at the cost of showing Arcane env values, host paths and addresses.
 - Glance dashboard preset (`glance.yaml`): read-only access scoped to the single container-list endpoint the Glance docker-containers widget calls.
 - Vector preset (`vector.yaml`): read-only access scoped to the four reads the Vector docker_logs source makes (events, container list, inspect, logs).
+- CrowdSec preset (`crowdsec.yaml`): read-only access scoped to the reads the CrowdSec docker datasource makes. Swarm service reads are a commented opt-in.
+- Telegraf preset (`telegraf.yaml`): read-only access scoped to the reads Telegraf's `inputs.docker` plugin makes by default. Swarm, disk usage and log reads are commented opt-ins.
+- caddy-docker-proxy preset (`caddy-docker-proxy.yaml`): read-only access scoped to the reads caddy-docker-proxy makes. It turns address redaction off so upstreams resolve. Swarm config reads are a commented opt-in.
+- WUD preset (`wud.yaml`): watch-only access scoped to the reads WUD makes to check containers for updates. Swarm reads are a commented opt-in. The `docker` and `dockercompose` update triggers aren't supported.
+- docker-volume-backup preset (`docker-volume-backup.yaml`): access scoped to the reads docker-volume-backup makes, plus container stop and start. Command label exec is a commented opt-in. Swarm service scaling isn't supported.
+- Ofelia preset (`ofelia.yaml`): access for Ofelia `job-exec` jobs, limited to the commands you list. `job-run` and `job-service-run` aren't supported.
+- TSDProxy preset (`tsdproxy.yaml`): read-only access scoped to the reads TSDProxy makes. Network address access for autodetect and Swarm service inspect are commented opt-ins.
 
 ### Changed
 
+- The `ci` profile in `multi-listener.yaml` now refuses exec environment variables. Its `allowed_commands` list pins one command, and a variable such as `BASH_ENV` could run other code ahead of it. If your entrypoint needs variables, list their names in `allowed_env_vars` and remove `denied_env_vars`.
+- The GitHub release now stays a draft until every asset is attached, then one job publishes it, so the release pipeline works with GitHub immutable releases.
 - `deny_unconfined_system_paths` no longer refuses full `MaskedPaths` and `ReadonlyPaths` lists on Docker-compatible creates, so existing users of the option can replay inspect output. A list must keep every required default path. `/proc/interrupts`, `/sys/devices/virtual/powercap` and per-CPU `thermal_throttle`, which newer engines added, are optional, and custom extra masked or read-only paths are refused, so a container created with its own lists can't be recreated. The drydock, Portwing, Portainer and Watchtower presets and the multi-listener `ci` profile now turn the option on.
 
 ### Fixed
 
+- Hide `Env` values in the query string of an approval request, as they already are in the body. Clients built on dockerode send the create body in both places, so `sockguard approvals` showed the values.
 - Limit build contexts to 3 GiB of the 4 GiB temporary storage shared by inspected uploads, so large builds can't make other clients' image loads and archive uploads fail with a 503.
 - Switch the Drydock Compose examples from a shared unix socket to TCP on the private Compose network. Drydock runs as UID 1000, so it couldn't open Sockguard's owner-only socket. The repo root `docker-compose.yml` now uses the Drydock preset, since the starter policy didn't let Drydock list containers.
 - Publish the Drydock UI on loopback only in those examples and confirm anonymous access. Without an auth setting, Drydock refused every request and never became healthy.

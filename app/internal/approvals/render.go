@@ -242,6 +242,11 @@ func Render(in RenderInput) (Rendering, error) {
 			if err != nil {
 				return out, err
 			}
+			// The original value is bounded first, so hiding it never lets
+			// an oversized one through.
+			if shown := queryValue(in.Path, p[0], p[1]); shown != p[1] {
+				v = strconv.QuoteToASCII(shown)
+			}
 			b.WriteString("  " + k + " = " + v + "\n")
 		}
 	}
@@ -348,6 +353,43 @@ func queryPairs(raw string) ([][2]string, error) {
 		}
 	}
 	return pairs, nil
+}
+
+// queryValue returns the text shown for one query pair. dockerode clients
+// repeat the whole create body in the query string, where the engine ignores
+// it, so environment values are hidden there as they are in the body. A
+// TaskTemplate is one JSON value that can hold them, so all of it is hidden.
+func queryValue(path, key, value string) string {
+	if !carriesEnvBody(path) {
+		return value
+	}
+	switch {
+	case strings.EqualFold(key, "TaskTemplate"):
+		return redactedEnvValue
+	case strings.EqualFold(key, "Env"):
+		if t := strings.TrimSpace(value); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
+			return redactedEnvValue
+		}
+		if name, _, ok := strings.Cut(value, "="); ok {
+			return name + "=" + redactedEnvValue
+		}
+	}
+	return value
+}
+
+// carriesEnvBody reports whether path takes a body with environment values:
+// container create, exec create, commit, and service create and update.
+func carriesEnvBody(path string) bool {
+	segs := strings.Split(strings.Trim(path, "/"), "/")
+	n := len(segs)
+	if n >= 2 && segs[n-1] == "create" {
+		return segs[n-2] == "containers" || segs[n-2] == "services"
+	}
+	if segs[n-1] == "commit" {
+		return true
+	}
+	return n >= 3 && (segs[n-3] == "containers" && segs[n-1] == "exec" ||
+		segs[n-3] == "services" && segs[n-1] == "update")
 }
 
 // headerNames lists the canonical, escaped names of the headers that are

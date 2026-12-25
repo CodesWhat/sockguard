@@ -26,6 +26,45 @@ test("tag releases publish and verify the extracted changelog entry", () => {
   assert.match(goreleaser, /\[\[ "\$\{published_body\}" != "\$\{expected_body\}" \]\]/);
 });
 
+test("the release stays a draft until every asset is attached", () => {
+  const config = read("app/.goreleaser.yaml");
+  const workflow = read(".github/workflows/release-from-tag.yml");
+  const goreleaser = workflowJob(workflow, "goreleaser");
+  const release = workflowJob(workflow, "release");
+  const publish = workflowJob(workflow, "publish-release");
+
+  assert.match(config, /^release:\n(?: {2}.*\n)*? {2}draft: true$/m);
+  assert.match(config, /^ {2}replace_existing_draft: true$/m);
+  assert.doesNotMatch(config, /use_existing_draft/);
+
+  // The guard has to run before anything is built or pushed.
+  const guard = 'publish-release.sh guard --tag "$' + '{RELEASE_TAG}"';
+  for (const [job, firstBuildStep] of [
+    [goreleaser, "- name: Setup Go"],
+    [release, "- name: Set up QEMU"],
+  ]) {
+    assert.ok(job.indexOf("- name: Checkout (final retry)") < job.indexOf(guard));
+    assert.ok(job.indexOf(guard) !== -1 && job.indexOf(guard) < job.indexOf(firstBuildStep));
+  }
+
+  assert.match(publish, /^ {4}name: "Release: Publish GitHub Release"$/m);
+  assert.match(publish, /^ {4}needs: \[verify-ci, goreleaser, release\]$/m);
+  assert.match(publish, /^ {4}permissions:\n {6}contents: write.*\n\n {4}steps:$/m);
+  assert.match(publish, /^ {10}persist-credentials: false$/m);
+  assert.ok(publish.includes("RELEASE_LATEST: $" + "{{ needs.verify-ci.outputs.latest }}"));
+  assert.ok(publish.includes("REQUIRE_IMMUTABLE: $" + "{{ vars.IMMUTABLE_RELEASES }}"));
+  assert.ok(
+    publish.includes(
+      'publish-release.sh publish --tag "$' + '{RELEASE_TAG}" --latest "$' + '{RELEASE_LATEST}"',
+    ),
+  );
+  for (const name of ["publish-chart", "verify-published"]) {
+    assert.match(workflowJob(workflow, name), /^ {4}needs: \[.*publish-release\]$/m, name);
+  }
+  // The images are public before the release is, so their scan doesn't wait.
+  assert.match(workflowJob(workflow, "release-image-scan"), /^ {4}needs: \[release\]$/m);
+});
+
 test("image provenance can persist its artifact metadata storage record", () => {
   const workflow = read(".github/workflows/release-from-tag.yml");
   const release = workflowJob(workflow, "release");
@@ -54,11 +93,12 @@ test("the chart image pin lands on the development branch and never on main", ()
   // main only advances through a promotion PR, so the pin commit has to go
   // to the branch renovate.json names. Every cut through v2.2.0 (#430, #492)
   // did this by hand afterwards.
-  assert.match(pin, /^ {4}needs: \[release, verify-published\]$/m);
+  assert.match(pin, /^ {4}needs: \[release, verify-published, publish-release\]$/m);
   assert.ok(pin.includes("always() && !contains(github.ref_name, '-')"));
   assert.ok(
     pin.includes("needs.release.result == 'success' && needs.verify-published.result == 'success'"),
   );
+  assert.ok(pin.includes("needs.publish-release.result == 'success'"));
   assert.match(pin, /^ {6}contents: write {2}# the pin commit/m);
   assert.match(pin, /bash scripts\/ci\/active-dev-branch\.sh renovate\.json/);
   // Neither branch kind takes a direct push: the dev/* and maintenance/*
