@@ -308,3 +308,32 @@ func TestImageStoreBodyRefusedAfterTrustError(t *testing.T) {
 		}
 	}
 }
+
+// Podman reads only the first part of a manifest's multipart body, so it can act
+// on one that's cut off.
+func TestMultipartManifestOnPassThrough(t *testing.T) {
+	t.Parallel()
+	const path = "/libpod/manifests/app"
+	for name, tc := range map[string]struct {
+		body string
+		code string
+	}{
+		"cut off":    {"--b\r\n\r\n" + `{"images":["` + testHostStore + `"]}`, reasonCodeRequestBodyInspectionFailed},
+		"no parts":   {"nothing", reasonCodeRequestBodyInspectionFailed},
+		"store path": {"--b\r\n\r\n" + `{"images":["` + testHostStore + `"]}` + "\r\n--b--\r\n", reasonCodeImageStoreReference},
+		"ordinary":   {"--b\r\n\r\n" + `{"images":["alpine"]}` + "\r\n--b--\r\n", ""},
+	} {
+		r := httptest.NewRequest(http.MethodPut, path, strings.NewReader(tc.body))
+		r.Header.Set("Content-Type", "multipart/form-data; boundary=b")
+		rejection := passThroughStoreRejection(testLogger(), httptest.NewRecorder(), r, path)
+		switch {
+		case tc.code == "" && rejection != nil:
+			t.Errorf("%s: rejection = %v", name, rejection)
+		case tc.code != "" && (rejection == nil || rejection.reasonCode != tc.code):
+			t.Errorf("%s: rejection = %+v, want %s", name, rejection, tc.code)
+		}
+		if left, _ := io.ReadAll(r.Body); string(left) != tc.body {
+			t.Errorf("%s: body changed to %q", name, left)
+		}
+	}
+}

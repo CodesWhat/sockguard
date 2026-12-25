@@ -260,6 +260,10 @@ func (p libpodManifestPolicy) denyReason(subject string, names []string) (string
 	return "", nil
 }
 
+// unreadManifestBody stands in for a multipart body whose first part can't be
+// read. It isn't JSON, so the body is refused.
+const unreadManifestBody = "?"
+
 // readLibpodManifestBody returns the JSON of a manifest write and leaves the
 // body as it was. On a PUT, Podman reads a multipart body's first part as the
 // JSON and the rest as artifact files, which can be of any size, so only the
@@ -284,11 +288,11 @@ func readLibpodManifestBody(r *http.Request) (body []byte, uploads bool, err err
 	}
 	part, err := multipart.NewReader(bytes.NewReader(front), params["boundary"]).NextPart()
 	if err != nil {
-		return []byte("?"), true, nil //nolint:nilerr // refused as a body that can't be inspected
+		return []byte(unreadManifestBody), true, nil //nolint:nilerr // refused as a body that can't be inspected
 	}
 	body, err = io.ReadAll(part)
 	if err != nil {
-		return []byte("?"), true, nil //nolint:nilerr // same
+		return []byte(unreadManifestBody), true, nil //nolint:nilerr // same
 	}
 	return body, true, rejectAmbiguousBodyKeys(body)
 }

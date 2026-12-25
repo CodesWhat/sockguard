@@ -178,8 +178,13 @@ func bodyNamesImageStore(r *http.Request, hook route.Hook) (bool, error) {
 	var err error
 	if hook == route.HookLibpodManifest && r.Method == http.MethodPut {
 		// The body comes back with an error about its keys.
-		if body, _, err = readLibpodManifestBody(r); len(body) > 0 {
+		var uploads bool
+		if body, uploads, err = readLibpodManifestBody(r); len(body) > 0 {
 			err = nil
+		}
+		if uploads && string(body) == unreadManifestBody {
+			// Podman can act on a first part that doesn't end.
+			return false, errUnreadManifestBody
 		}
 	} else {
 		body, err = readBoundedBodyUnchecked(r, maxContainerCreateBodyBytes)
@@ -219,6 +224,8 @@ func bodyNamesImageStore(r *http.Request, hook route.Hook) (bool, error) {
 	}
 	return slices.ContainsFunc(names, namesImageStore), nil
 }
+
+var errUnreadManifestBody = errors.New("the first part of the multipart body can't be read")
 
 // anywhereNamesImageStore looks at every string in a body's first JSON value.
 // Podman and dockerd stop reading there too, so what follows it is ignored.
