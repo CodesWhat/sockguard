@@ -56,6 +56,7 @@ jobs:
           - v28.0.4
           - v29.2.1
           - v29.7.2
+          - v29.10.2
 
     steps:
       # Stays audit for stage 1: pulls a pinned Engine release binary plus

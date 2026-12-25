@@ -122,7 +122,7 @@ var controlSchemaDrift schemaDriftLimiter
 // a number missing from a table means upstream added something this filter
 // has not reviewed. Such a field is dropped and reported as
 // buildkit_schema_drift, never relayed and never silently ignored. Verified
-// against upstream at v0.32.0 and re-checked through master: WorkerRecord is
+// against upstream at v0.32.0 and unchanged in v0.35.2: WorkerRecord is
 // exactly {1..6} and has never had a field 7, InfoResponse and
 // ListWorkersResponse have never had a field 2, and Platform has never had a
 // field 6. These tables are complete rather than truncated.
