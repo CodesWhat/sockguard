@@ -133,9 +133,13 @@ services:
     image: codeswhat/drydock:latest
     depends_on:
       - sockguard
+    ports:
+      - "127.0.0.1:3000:3000"
     environment:
       - DD_WATCHER_LOCAL_HOST=sockguard
       - DD_WATCHER_LOCAL_PORT=2375
+      # Local use only. Set up Basic Auth or OIDC in Drydock before exposing it.
+      - DD_ANONYMOUS_AUTH_CONFIRM=true
 ```
 
 For all three Compose examples, set `DOCKER_SOCK_GID` to the numeric group of the Docker socket.
