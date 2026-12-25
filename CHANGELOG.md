@@ -58,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Refuse Podman image names that select an image store by its path on the daemon host, in the path, query or body of any request. Podman opened that store and created it when it was missing, even on a read.
 - Refuse Podman builds that take an image from the daemon host through `FROM`, `COPY --from`, `RUN --mount from=`, the `from` parameter or an additional build context. A build could copy a host image archive into its result. These need `insecure_allow_body_blind_writes`, and so does a Podman build whose Dockerfile Sockguard can't read, such as one with a remote context. Sockguard now reads the context of every other Podman build, so the 512 MiB context limit applies there too.
+- With `restrict_base_images_to_image_pull`, refuse a Dockerfile flag that has a variable in its name. Podman's builder expands it, so `COPY --${X}from=` could pull an image outside the allowlist.
 - Refuse a pod infra image on the daemon host. Refuse manifest writes that add an image or a file from it unless `insecure_allow_body_blind_writes` is set.
 
 ## [3.5.14] - 2026-12-24

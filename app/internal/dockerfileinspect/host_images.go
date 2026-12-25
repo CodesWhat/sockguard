@@ -1,15 +1,34 @@
 package dockerfileinspect
 
 import (
+	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // hostTransports are the image transports Podman reads from the daemon host
 // instead of a registry (podman 5.8.6, go.podman.io/image/v5 5.39.2
 // alltransports). docker:// and atomic: name a registry.
 var hostTransports = []string{
-	"containers-storage", "dir", "docker-archive", "docker-daemon", "oci", "oci-archive", "ostree", "sif", "tarball",
+	"dir", "docker-archive", "docker-daemon", "oci", "oci-archive", "ostree", "sif", "tarball",
+}
+
+const storageTransport = "containers-storage"
+
+// storeSpecPattern is a store selector as containers/image reads it,
+// "[driver@/graphroot+/runroot:options]", where every part can be left out but
+// a path has to be absolute.
+var storeSpecPattern = regexp.MustCompile(`^\[(?:[^\]@]+@)?(?:/[^\]:+]*)?(?:\+/[^\]:]*)?(?::[^\]]*)?\]`)
+
+var ipv6Pattern = regexp.MustCompile(`^\[[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*\]`)
+
+// SelectsImageStore reports whether ref starts with a store selector. A
+// bracketed IPv6 registry isn't one.
+func SelectsImageStore(ref string) bool {
+	return !strings.HasPrefix(ref, "[]") && storeSpecPattern.MatchString(ref) && !ipv6Pattern.MatchString(ref)
 }
 
 // NamesHostImage reports whether Podman's builder would read ref from a path
@@ -17,244 +36,384 @@ var hostTransports = []string{
 // Podman's own image store, where every local image already is.
 func NamesHostImage(ref string) bool {
 	transport, rest, found := strings.Cut(ref, ":")
-	if !found {
-		return false
-	}
-	if transport == "containers-storage" {
+	if found && transport == storageTransport {
 		return strings.HasPrefix(rest, "[")
 	}
-	for _, name := range hostTransports {
-		if transport == name {
-			return true
-		}
-	}
-	return false
+	return found && slices.Contains(hostTransports, transport) || SelectsImageStore(ref)
 }
 
-// unquoteWord drops the characters the builder drops from a word.
-var unquoteWord = strings.NewReplacer(`"`, "", `'`, "", `\`, "", "`", "")
+const (
+	// maxWordTries bounds the combinations of variable values tried for one
+	// word, and maxScanTries those for a whole build.
+	maxWordTries = 2048
+	maxScanTries = 32768
+	// maxScanWork bounds the characters read and compared for a whole build.
+	maxScanWork = 20_000_000
+	// maxValueDepth bounds how many ARG and ENV lines a value is followed through.
+	maxValueDepth = 8
+	// maxRepeats is how often the builder can expand one word again: COPY and
+	// RUN expand a flag whole and then its from value.
+	maxRepeats = 3
+)
 
-// cannotNameHostImage reports whether word can't become a host image whatever
-// its variables hold, judging by the text in front of the first one.
-func cannotNameHostImage(word string) bool {
-	prefix, _, _ := strings.Cut(unquoteWord.Replace(word), "$")
-	if transport, rest, found := strings.Cut(prefix, ":"); found {
-		return !NamesHostImage(prefix) && (transport != "containers-storage" || rest != "")
-	}
-	for _, name := range hostTransports {
-		if strings.HasPrefix(name, prefix) {
-			return false
-		}
-	}
-	return true
+var errTooManyValues = errors.New("its variables can take too many values to check")
+
+// HostImageBuild is a build by Podman's builder to check for images it would
+// read from the daemon host.
+type HostImageBuild struct {
+	// Dockerfiles are the files the build may join.
+	Dockerfiles [][]byte
+	// BuildArgs are the build arguments of the request.
+	BuildArgs map[string]string
+	// Env holds the NAME=value variables the request sets in the image.
+	Env []string
+	// Platforms holds the platform parts of the request, which the builder
+	// passes on in TARGETVARIANT and the like.
+	Platforms []string
+	// From replaces the image of a FROM.
+	From []string
 }
 
-// HostImageRefusal reports why a build of raw by Podman's builder may not run
-// because it reads an image from the daemon host, or "". It reads FROM, COPY
-// and ADD --from and RUN --mount from= the way BaseImageRefs does, but lets
-// through what it can't resolve as long as that can't turn into a host image.
+// variableValue is one value a variable may have. A value from a Dockerfile is
+// expanded when it's set and one from the request isn't.
+type variableValue struct {
+	text    string
+	literal bool
+}
+
+type hostImageScan struct {
+	build  HostImageBuild
+	values map[string][]variableValue
+	count  int
+	bytes  int
+	tries  int
+	budget wordBudget
+}
+
+// Refusal reports why the build may not run because it reads an image from the
+// daemon host, or "". It reads FROM, COPY and ADD --from and RUN --mount from=,
+// and ONBUILD of each.
 //
-// oneFile is false when the build joins several files. Podman carries ARG
-// lines from one into the next, so then no variable is resolved from this one.
-func HostImageRefusal(raw []byte, buildArgs map[string]string, oneFile bool) (refusal string) {
-	scanReadings(raw, func() func(string) bool {
-		scan := &baseImageScan{
-			buildArgs: buildArgs,
-			podman:    true,
-			hostOnly:  true,
-			tainted:   !oneFile,
-			args:      make(map[string]argState),
-			stages:    make(map[string]struct{}),
-			// A file can start inside the last stage of the one before it.
-			stageTainted: !oneFile,
+// Which value a variable has at a given line depends on the stage, on earlier
+// ENV lines and on the files the build joins. That isn't tracked. Each variable
+// is tried with every value any line or the request gives it, and with none, and
+// one combination that names a host image is enough to refuse. A variable set
+// only by a base image counts as empty: like the ONBUILD lines in that image,
+// it isn't in the request.
+func (b HostImageBuild) Refusal() string {
+	s := &hostImageScan{build: b, values: make(map[string][]variableValue), budget: maxScanWork}
+	for name, value := range b.BuildArgs {
+		if refusal := s.add(name, value, true); refusal != "" {
+			return refusal
 		}
-		return func(logical string) bool {
-			refusal = scan.hostLine(logical)
-			return refusal != ""
+	}
+	for _, env := range b.Env {
+		name, value, _ := strings.Cut(env, "=")
+		if refusal := s.add(name, value, true); refusal != "" {
+			return refusal
 		}
-	}, true)
-	return refusal
+	}
+	for _, read := range []func(string) string{s.declare, s.check} {
+		for _, file := range b.Dockerfiles {
+			var refusal string
+			scanReadings(file, func() func(string) bool {
+				return func(logical string) bool {
+					refusal = read(logical)
+					return refusal != ""
+				}
+			}, true)
+			if refusal != "" {
+				return refusal
+			}
+		}
+	}
+	for _, from := range b.From {
+		if refusal := s.word("from", from, isHostRef); refusal != "" {
+			return refusal
+		}
+	}
+	return ""
 }
 
-func (s *baseImageScan) hostLine(logical string) string {
-	if hasUnreadableHeredoc(logical) {
-		return "the Dockerfile has a heredoc sockguard can't read, so the instructions after it can't be checked"
+func (s *hostImageScan) add(name, value string, literal bool) string {
+	v := variableValue{text: value, literal: literal || !strings.ContainsAny(value, "$\"'\\")}
+	if slices.Contains(s.values[name], v) {
+		return ""
 	}
-	keyword, rest := nextWord(logical)
-	keyword = strings.ToUpper(keyword)
-	if keyword == "ONBUILD" {
+	if s.count++; s.count > maxArgs {
+		return argsTooMany
+	}
+	if s.bytes += len(value); s.bytes > maxArgBytes {
+		return argsTooLarge
+	}
+	s.values[name] = append(s.values[name], v)
+	return ""
+}
+
+// instruction splits a logical line, taking an ONBUILD as the line it holds.
+func instruction(logical string) (keyword, rest string) {
+	keyword, rest = nextWord(logical)
+	for strings.EqualFold(keyword, "ONBUILD") {
 		for strings.HasPrefix(rest, "--") {
 			_, rest = nextWord(rest)
 		}
 		keyword, rest = nextWord(rest)
-		keyword = strings.ToUpper(keyword)
 	}
-	switch keyword {
-	case "ARG":
-		if s.stageCount == 0 {
-			return s.declareArgs(rest)
-		}
-		return s.declareStageArgs(rest)
-	case "FROM":
-		s.stageCount++
-		s.stageArgs, s.stageTainted = make(map[string]argState), false
-		for strings.HasPrefix(rest, "--") {
-			_, rest = nextWord(rest)
-		}
-		word, _ := nextWord(rest)
-		return s.hostWord("FROM", word, false)
-	case "COPY", "ADD", "RUN":
-		return s.hostFlags(rest)
-	}
-	return ""
+	return strings.ToUpper(keyword), rest
 }
 
-// hostFlags checks the --from and --mount flags in front of an instruction. A
-// quote can join words this scan splits, so once a flag holds one the rest of
-// the line is searched as text.
-func (s *baseImageScan) hostFlags(rest string) string {
-	for strings.HasPrefix(rest, "--") {
-		if flags, _, refusal := leadingFlags(rest); refusal != "" && len(flags) == 0 {
-			text := strings.ToLower(unquoteWord.Replace(rest))
-			if strings.Contains(text, "from") {
-				return refusal
-			}
-			return ""
+// declare records the values an ARG or ENV line can give a variable.
+func (s *hostImageScan) declare(logical string) string {
+	keyword, rest := instruction(logical)
+	if keyword != "ARG" && keyword != "ENV" {
+		return ""
+	}
+	// Which escape character this reading has isn't known here, so both are used.
+	for _, escape := range []rune{'\\', '`'} {
+		words := assignmentWords(rest, escape)
+		if keyword == "ENV" && len(words) > 0 && !strings.Contains(words[0], "=") {
+			name, value := nextWord(rest)
+			words = []string{name + "=" + value}
 		}
-		var flag string
-		flag, rest = nextWord(rest)
-		key, value, _ := strings.Cut(flag, "=")
-		switch strings.ToLower(key) {
-		case "--from":
-			if refusal := s.hostWord("--from", value, true); refusal != "" {
-				return refusal
+		for _, word := range words {
+			name, value, found := strings.Cut(word, "=")
+			if strings.Contains(name, "$") {
+				return fmt.Sprintf("%s %q uses a variable in a name", keyword, echoAddSource(word))
 			}
-		case "--mount":
-			if strings.Contains(value, "$") {
-				// The builder expands the whole flag, so a variable can bring a
-				// comma and a from= of its own.
-				expanded, reason := s.expandIn(value, true)
-				if reason != "" {
-					return fmt.Sprintf("the mount %q could name an image on the daemon host: %s", echoAddSource(value), reason)
-				}
-				value = expanded
+			if !found {
+				continue
 			}
-			for _, field := range strings.Split(value, ",") {
-				k, v, _ := strings.Cut(field, "=")
-				if !strings.EqualFold(strings.TrimSpace(k), "from") {
-					continue
-				}
-				if refusal := s.hostWord("--mount from", strings.TrimSpace(v), true); refusal != "" {
+			// A quote around the whole assignment also covers the value.
+			if open := openQuote(name); open != "" {
+				value = open + value
+			}
+			name = unquoteName.Replace(name)
+			// A stage passes its ARG values on to a stage built from it before
+			// they're expanded.
+			if keyword == "ARG" && strings.ContainsAny(value, "$\"'\\") {
+				if refusal := s.add(name, value, true); refusal != "" {
 					return refusal
 				}
 			}
-		}
-	}
-	return ""
-}
-
-// hostWord checks one image word of a FROM or a from flag. A flag sees the
-// stage's variables, a FROM the ones in front of the first FROM.
-func (s *baseImageScan) hostWord(what, word string, inStage bool) string {
-	if cannotNameHostImage(word) {
-		return ""
-	}
-	ref, reason := s.expandIn(unquoteWord.Replace(word), inStage)
-	if reason != "" {
-		if cannotNameHostImage(s.resolvedPrefix(unquoteWord.Replace(word), inStage) + "$") {
-			return ""
-		}
-		return fmt.Sprintf("%s %q could name an image on the daemon host: %s", what, echoAddSource(word), reason)
-	}
-	if NamesHostImage(unquoteWord.Replace(ref)) {
-		return fmt.Sprintf("%s %q names an image on the daemon host", what, echoAddSource(word))
-	}
-	return ""
-}
-
-// resolvedPrefix expands as much of the front of word as can be resolved.
-func (s *baseImageScan) resolvedPrefix(word string, inStage bool) string {
-	for i := strings.LastIndexByte(word, '$'); i > 0; i = strings.LastIndexByte(word[:i], '$') {
-		if prefix, reason := s.expandIn(word[:i], inStage); reason == "" {
-			return prefix
-		}
-	}
-	return ""
-}
-
-// expandIn expands word with the global variables or the stage's own. Each
-// scope has its own tainted mark, since a stage takes only the names its ARG
-// lines declare.
-func (s *baseImageScan) expandIn(word string, inStage bool) (string, string) {
-	if !inStage {
-		return s.expand(word, 0)
-	}
-	args, tainted := s.args, s.tainted
-	s.args, s.tainted = s.stageArgs, s.stageTainted
-	defer func() { s.args, s.tainted = args, tainted }()
-	return s.expand(word, 0)
-}
-
-// hostState is the value Podman's builder gives name in the current scope. A
-// variable nothing sets is empty there. A built-in holds a platform or a stage
-// name, which can't make a host image, unless the request or the file sets it.
-func (s *baseImageScan) hostState(name string) argState {
-	state := s.args[name]
-	if state.bad != "" || state.set {
-		return state
-	}
-	if value, ok := s.buildArgs[name]; ok && builderSet(name, false) {
-		return argState{value: value, set: true}
-	}
-	if builderSet(name, false) {
-		return argState{value: "builtin", set: true}
-	}
-	return argState{set: true}
-}
-
-// declareStageArgs records the ARG lines of a stage. One without a default
-// takes the global value. A default that uses a variable isn't resolved, since
-// it can read the environment of the base image.
-func (s *baseImageScan) declareStageArgs(rest string) string {
-	words, ok := splitArgWords(rest)
-	if !ok {
-		s.stageTainted = true
-		return ""
-	}
-	for _, word := range words {
-		name, def, hasDefault := strings.Cut(word, "=")
-		if !argNamePattern.MatchString(name) {
-			s.stageTainted = true
-			return ""
-		}
-		if s.argCount++; s.argCount > maxArgs {
-			return argsTooMany
-		}
-		state := s.args[name]
-		if value, ok := s.buildArgs[name]; ok {
-			state = argState{value: value, set: true}
-		} else if hasDefault {
-			state = argState{value: def, set: true}
-			if strings.Contains(def, "$") {
-				state = argState{bad: "its default uses a variable", via: name}
+			value, adds := withoutSelf(name, value)
+			if !adds {
+				continue
 			}
-		} else if s.tainted && !builderSet(name, false) {
-			state = argState{bad: "its global value isn't known here", via: name}
+			if refusal := s.add(name, value, false); refusal != "" {
+				return refusal
+			}
 		}
-		if s.argBytes += len(state.value); s.argBytes > maxArgBytes {
-			return argsTooLarge
-		}
-		s.stageArgs[name] = state
 	}
 	return ""
 }
 
-// MayNameHostImage reports whether word, which the builder expands and
-// unquotes, could name a host image. Only a word that spells one out or leaves
-// the transport to a variable does.
-func MayNameHostImage(word string) bool {
-	if cannotNameHostImage(word) {
+// withoutSelf takes out a reference to the variable being set, as in ENV V=$V
+// and ENV V=${V:-1}. Those give V a value it already has, or the default.
+func withoutSelf(name, value string) (rest string, adds bool) {
+	plain := value
+	if len(plain) > 1 && plain[0] == '"' && strings.IndexByte(plain[1:], '"') == len(plain)-2 {
+		plain = plain[1 : len(plain)-1]
+	}
+	if plain == "$"+name || plain == "${"+name+"}" {
+		return "", false
+	}
+	if def, ok := strings.CutPrefix(plain, "${"+name+":-"); ok && strings.IndexAny(def, "}\"'\\") == len(def)-1 {
+		return def[:len(def)-1], true
+	}
+	return value, true
+}
+
+var unquoteName = strings.NewReplacer(`"`, "", `'`, "", `\`, "")
+
+func openQuote(s string) string {
+	open := ""
+	for i := 0; i < len(s); i++ {
+		switch c := s[i : i+1]; {
+		case c == `\` && open != "'":
+			i++
+		case c == open:
+			open = ""
+		case open == "" && (c == `"` || c == "'"):
+			open = c
+		}
+	}
+	return open
+}
+
+// check refuses a line that can read a host image.
+func (s *hostImageScan) check(logical string) string {
+	if hasUnreadableHeredoc(logical) {
+		return "the Dockerfile has a heredoc sockguard can't read, so the instructions after it can't be checked"
+	}
+	keyword, rest := instruction(logical)
+	switch keyword {
+	case "FROM":
+		for strings.HasPrefix(rest, "--") {
+			_, rest = nextWord(rest)
+		}
+		// A quoted platform can hold a space, which moves the image name.
+		for _, word := range strings.Fields(rest) {
+			if startsSafely(word) {
+				continue
+			}
+			if refusal := s.word("FROM", word, isHostRef); refusal != "" {
+				return refusal
+			}
+		}
+	case "COPY", "ADD", "RUN":
+		for _, flag := range builderFlags(rest) {
+			if from, ok := strings.CutPrefix(flag, "--from="); ok && startsSafely(from) {
+				continue
+			}
+			if refusal := s.word(keyword, flag, flagNamesHostImage); refusal != "" {
+				return refusal
+			}
+		}
+	}
+	return ""
+}
+
+// startsSafely reports whether the text in front of the first variable, quote
+// or escape already rules out a host image.
+func startsSafely(word string) bool {
+	if i := strings.IndexAny(word, "$\"'\\"); i >= 0 {
+		word = word[:i]
+	}
+	if word == "" || word[0] == '[' || word[0] <= ' ' || word[0] >= utf8.RuneSelf {
 		return false
 	}
-	return strings.Contains(word, "$") || NamesHostImage(unquoteWord.Replace(word))
+	if transport, _, found := strings.Cut(word, ":"); found {
+		return transport != storageTransport && !slices.Contains(hostTransports, transport)
+	}
+	return !strings.HasPrefix(storageTransport, word) && !slices.ContainsFunc(hostTransports, func(t string) bool { return strings.HasPrefix(t, word) })
+}
+
+func isHostRef(word string) (bool, []string) {
+	return NamesHostImage(strings.TrimSpace(word)), []string{word}
+}
+
+// flagNamesHostImage checks an expanded flag. The second result is what the
+// builder expands once more.
+func flagNamesHostImage(flag string) (bool, []string) {
+	key, value, _ := strings.Cut(flag, "=")
+	switch strings.ToLower(key) {
+	case "--from":
+		return isHostRef(value)
+	case "--mount":
+		var again []string
+		for _, field := range strings.Split(value, ",") {
+			k, v, _ := strings.Cut(field, "=")
+			if !strings.EqualFold(strings.TrimSpace(k), "from") {
+				continue
+			}
+			if NamesHostImage(strings.TrimSpace(v)) {
+				return true, nil
+			}
+			again = append(again, v)
+		}
+		return false, again
+	}
+	return false, nil
+}
+
+// word refuses word when names says one of its expansions names a host image.
+func (s *hostImageScan) word(what, word string, names func(string) (bool, []string)) string {
+	refuse := func(why string) string {
+		return fmt.Sprintf("%s %q %s", what, echoAddSource(word), why)
+	}
+	found, err := s.reaches(word, names, 1)
+	switch {
+	case found:
+		return refuse("names an image on the daemon host")
+	case err != nil:
+		return refuse("could name an image on the daemon host: " + err.Error())
+	}
+	return ""
+}
+
+func (s *hostImageScan) reaches(word string, names func(string) (bool, []string), round int) (found bool, err error) {
+	err = s.expansions(word, func(expanded string) (bool, error) {
+		host, again := names(expanded)
+		if host {
+			found = true
+			return true, nil
+		}
+		for _, next := range again {
+			if !strings.ContainsAny(next, "$\"'\\") {
+				continue
+			}
+			if round == maxRepeats {
+				return true, errWordTooBig
+			}
+			if found, err = s.reaches(next, isHostRef, round+1); found || err != nil {
+				return true, err
+			}
+		}
+		return false, nil
+	})
+	return found, err
+}
+
+// expansions calls visit with each value word can expand to until visit is
+// done. Every use of a variable picks one of its values, and choices holds the
+// picks of the current try in the order the variables are read.
+func (s *hostImageScan) expansions(word string, visit func(string) (bool, error)) error {
+	var choices, options []int
+	for tries := 1; ; tries++ {
+		if s.tries++; tries > maxWordTries || s.tries > maxScanTries {
+			return errTooManyValues
+		}
+		options = options[:0]
+		var getenv func(depth int) func(string) (string, error)
+		getenv = func(depth int) func(string) (string, error) {
+			return func(name string) (string, error) {
+				values := s.valuesOf(name)
+				at := len(options)
+				if at > maxWordTries {
+					return "", errTooManyValues
+				}
+				options = append(options, len(values))
+				if at == len(choices) {
+					choices = append(choices, 0)
+				}
+				value := values[choices[at]]
+				if value.literal {
+					return value.text, nil
+				}
+				if depth == maxValueDepth {
+					return "", errWordTooBig
+				}
+				return expandBuilderWord(value.text, &s.budget, getenv(depth+1))
+			}
+		}
+		expanded, err := expandBuilderWord(word, &s.budget, getenv(0))
+		// A rejected word fails the build, so only the other tries matter.
+		if err == nil {
+			var done bool
+			if done, err = visit(expanded); done {
+				return err
+			}
+		} else if !errors.Is(err, errWordRejected) {
+			return err
+		}
+		last := len(options) - 1
+		for last >= 0 && choices[last]+1 == options[last] {
+			last--
+		}
+		if last < 0 {
+			return nil
+		}
+		choices = append(choices[:last], choices[last]+1)
+	}
+}
+
+func (s *hostImageScan) valuesOf(name string) []variableValue {
+	values := append([]variableValue{{literal: true}}, s.values[name]...)
+	if builderSet(name, false) {
+		values = append(values, variableValue{text: "builtin", literal: true})
+		for _, part := range s.build.Platforms {
+			values = append(values, variableValue{text: part, literal: true})
+		}
+	}
+	return values
 }

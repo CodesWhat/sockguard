@@ -237,13 +237,6 @@ type baseImageScan struct {
 	// stageCount counts every FROM, named or not.
 	stages     map[string]struct{}
 	stageCount int
-	// stageArgs holds the ARG lines of the current stage. Only HostImageRefusal
-	// tracks them.
-	stageArgs map[string]argState
-	// hostOnly reads variables for HostImageRefusal, see hostState.
-	hostOnly bool
-	// stageTainted is tainted for the ARG lines of the current stage.
-	stageTainted bool
 }
 
 // line reads one logical instruction and returns the image references it
@@ -308,6 +301,9 @@ func leadingFlags(rest string) (flags []string, tail, refusal string) {
 		word, rest = nextWord(rest)
 		if i := strings.IndexFunc(word, func(r rune) bool { return r >= utf8.RuneSelf || strings.ContainsRune("\"'\\`", r) }); i >= 0 {
 			return nil, "", fmt.Sprintf("the flag %q has a quote, an escape or a non-ASCII character, so it can't be read the way the builder reads it", echoAddSource(word))
+		}
+		if key, _, _ := strings.Cut(word, "="); strings.Contains(key, "$") {
+			return nil, "", fmt.Sprintf("the flag %q has a variable in its name, which the builder expands", echoAddSource(word))
 		}
 		flags = append(flags, word)
 	}
@@ -471,7 +467,7 @@ func (s *baseImageScan) declareArgs(rest string) string {
 		if s.argCount++; s.argCount > maxArgs {
 			return argsTooMany
 		}
-		if _, builder := builderSetArgs[name]; builder && !s.hostOnly {
+		if _, builder := builderSetArgs[name]; builder {
 			s.args[name] = argState{bad: builderSetReason, via: name}
 			continue
 		}
@@ -627,9 +623,7 @@ func (s *baseImageScan) expand(word string, depth int) (string, string) {
 		}
 
 		state, declared := s.args[name]
-		if s.hostOnly {
-			state, declared = s.hostState(name), true
-		} else if builderSet(name, declared) {
+		if builderSet(name, declared) {
 			state = argState{bad: builderSetReason, via: name}
 			declared = true
 		}

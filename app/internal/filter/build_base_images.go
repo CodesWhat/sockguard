@@ -79,10 +79,10 @@ func (io_ ioDeps) dockerfileDenyReason(body []byte, name string) string {
 			return reason
 		}
 	}
-	if io_.hostImages == nil {
-		return ""
+	if io_.hostImages != nil {
+		io_.hostImages.Dockerfiles = append(io_.hostImages.Dockerfiles, body)
 	}
-	return io_.hostImages.dockerfileDenyReason(body)
+	return ""
 }
 
 func (b *baseImageChecks) dockerfileDenyReason(body []byte, name string) string {
