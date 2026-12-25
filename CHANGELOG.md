@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Limit build contexts to 3 GiB of the 4 GiB temporary storage shared by inspected uploads, so large builds can't make other clients' image loads and archive uploads fail with a 503.
 - Switch the Drydock Compose examples from a shared unix socket to TCP on the private Compose network. Drydock runs as UID 1000, so it couldn't open Sockguard's owner-only socket. The repo root `docker-compose.yml` now uses the Drydock preset, since the starter policy didn't let Drydock list containers.
 - Publish the Drydock UI on loopback only in those examples and confirm anonymous access. Without an auth setting, Drydock refused every request and never became healthy.
 - Fix the README's Drydock TCP example to set `DD_WATCHER_LOCAL_HOST` and `DD_WATCHER_LOCAL_PORT`. Drydock reads `DD_WATCHER_LOCAL_SOCKET` as a file path, so the `tcp://` value didn't work.
