@@ -3,9 +3,11 @@ package filter
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -250,6 +252,50 @@ func TestContainerArchiveRenameQueryFailsClosed(t *testing.T) {
 	}
 }
 
+// A symlink (or any non-directory entry) whose name is the target directory
+// itself replaces that directory. Buildah's copier.Put follows it, so the
+// approved path becomes a link out of the archive. A compressed body is
+// refused because the engine decompresses it while this scan reads the raw
+// bytes.
+func TestContainerArchiveDeniesRootReplacementAndCompression(t *testing.T) {
+	t.Parallel()
+	gzipTar := func(t *testing.T, entries ...containerArchiveTestEntry) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		if _, err := zw.Write(mustContainerArchiveTar(t, entries...)); err != nil {
+			t.Fatal(err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	for _, tc := range []struct {
+		name string
+		body []byte
+		want string
+	}{
+		{name: "symlink named dot", body: mustContainerArchiveTar(t, containerArchiveTestEntry{name: ".", link: "etc", typ: tar.TypeSymlink}), want: `container archive denied: tar entry "." replaces the target directory`},
+		{name: "symlink named dot slash", body: mustContainerArchiveTar(t, containerArchiveTestEntry{name: "./", link: "etc", typ: tar.TypeSymlink}), want: `container archive denied: tar entry "./" replaces the target directory`},
+		{name: "file cleaning to root", body: mustContainerArchiveTar(t, containerArchiveTestEntry{name: "a/..", body: "x"}), want: `container archive denied: tar entry "a/.." replaces the target directory`},
+		{name: "directory named dot is fine", body: mustContainerArchiveTar(t, containerArchiveTestEntry{name: ".", typ: tar.TypeDir}, containerArchiveTestEntry{name: "file", body: "x"}), want: ""},
+		{name: "gzip body", body: gzipTar(t, containerArchiveTestEntry{name: "file", body: "x"}), want: "container archive denied: the archive is compressed and cannot be inspected; send an uncompressed tar"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequest(http.MethodPut, "/containers/abc/archive?path=app", bytes.NewReader(tc.body))
+			reason, err := newContainerArchivePolicy(ContainerArchiveOptions{}).inspect(nil, req, NormalizePath(req.URL.Path))
+			if err != nil {
+				t.Fatalf("inspect() error = %v", err)
+			}
+			if reason != tc.want {
+				t.Fatalf("reason = %q, want %q", reason, tc.want)
+			}
+		})
+	}
+}
+
 func TestContainerArchiveDeniesUnsafeTarEntries(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -300,6 +346,71 @@ func TestContainerArchiveDeniesUnsafeTarEntries(t *testing.T) {
 				t.Fatalf("reason = %q, want %q", reason, tt.wantReason)
 			}
 		})
+	}
+}
+
+// Each link here is safe where its entry name says it is. What matters is where
+// it ends up once the engine unpacks the archive.
+func TestContainerArchiveFollowsWhereLinksLand(t *testing.T) {
+	t.Parallel()
+	symlink := func(name, target string) containerArchiveTestEntry {
+		return containerArchiveTestEntry{name: name, link: target, typ: tar.TypeSymlink}
+	}
+	hardlink := func(name, target string) containerArchiveTestEntry {
+		return containerArchiveTestEntry{name: name, link: target, typ: tar.TypeLink}
+	}
+	file := func(name string) containerArchiveTestEntry {
+		return containerArchiveTestEntry{name: name, body: "x"}
+	}
+	for _, tt := range []struct {
+		name, want string
+		entries    []containerArchiveTestEntry
+	}{
+		{name: "hard link moves a symlink up", entries: []containerArchiveTestEntry{symlink("a/b/up", "../.."), hardlink("up", "a/b/up")}, want: `container archive denied: hardlink "up" points at or through a symlink`},
+		{name: "hard link target spelled differently", entries: []containerArchiveTestEntry{symlink("a/b/up", "../.."), hardlink("up", "./a/x/../b/up")}, want: `container archive denied: hardlink "up" points at or through a symlink`},
+		{name: "hard link target through a symlink", entries: []containerArchiveTestEntry{symlink("d", "a"), symlink("a/b/up", "../.."), hardlink("up", "d/b/up")}, want: `container archive denied: hardlink "up" points at or through a symlink`},
+		{name: "symlink written through a symlink", entries: []containerArchiveTestEntry{symlink("a/b/top", "../.."), symlink("a/b/top/up", "../..")}, want: `container archive denied: symlink "a/b/top/up" is written through a symlink`},
+		{name: "symlink written through a name ending in a space", entries: []containerArchiveTestEntry{symlink("a/b/top ", "../.."), symlink("a/b/top /up", "../..")}, want: `container archive denied: symlink "a/b/top /up" is written through a symlink`},
+		{name: "symlink written through a name ending in a tab", entries: []containerArchiveTestEntry{symlink("a/b/top\t", "../.."), symlink("a/b/top\t/up", "../..")}, want: `container archive denied: symlink "a/b/top\t/up" is written through a symlink`},
+		{name: "hard link to a name ending in a space", entries: []containerArchiveTestEntry{symlink("a/b/up ", "../.."), hardlink("up", "a/b/up /.")}, want: `container archive denied: hardlink "up" points at or through a symlink`},
+		{name: "target goes up through a symlink", entries: []containerArchiveTestEntry{symlink("a/b/top", "../.."), symlink("up", "a/b/top/../..")}, want: `container archive denied: symlink "up" has a target that goes up after naming a directory`},
+		{name: "ordinary links", entries: []containerArchiveTestEntry{file("lib/a.so.1"), symlink("lib/a.so", "a.so.1"), symlink("bin/a", "../lib/a.so"), hardlink("lib/b.so.1", "lib/a.so.1"), file("lib/a.so/x")}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			for _, allow := range []bool{false, true} {
+				req := httptest.NewRequest(http.MethodPut, "/containers/abc/archive?path=app", bytes.NewReader(mustContainerArchiveTar(t, tt.entries...)))
+				reason, err := newContainerArchivePolicy(ContainerArchiveOptions{AllowEscapingLinks: allow}).inspect(nil, req, NormalizePath(req.URL.Path))
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := tt.want
+				if allow {
+					want = ""
+				}
+				if reason != want {
+					t.Fatalf("allow=%v reason = %q, want %q", allow, reason, want)
+				}
+			}
+		})
+	}
+}
+
+func TestContainerArchiveLinksPastTheLimit(t *testing.T) {
+	t.Parallel()
+	links := containerArchiveLinks{seen: make(map[uint64]struct{})}
+	for i := range maxTrackedBuildContextLinks + 1 {
+		if reason := links.denyReason(&tar.Header{Name: fmt.Sprintf("l%d", i), Linkname: "x", Typeflag: tar.TypeSymlink}); reason != "" {
+			t.Fatal(reason)
+		}
+	}
+	for _, header := range []tar.Header{
+		{Name: "dir/l", Linkname: "x", Typeflag: tar.TypeSymlink},
+		{Name: "h", Linkname: "file", Typeflag: tar.TypeLink},
+	} {
+		if links.denyReason(&header) == "" {
+			t.Fatalf("%s allowed past the limit", header.Name)
+		}
 	}
 }
 

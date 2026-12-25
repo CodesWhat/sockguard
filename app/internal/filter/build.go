@@ -1249,6 +1249,11 @@ func (io_ ioDeps) inspectBuildContextTar(tr *tar.Reader, files []string) (bool, 
 		}
 		found = true
 	}
+	for file := range io_.secretFiles {
+		if claims[file] == 0 {
+			return true, podmanBuildSrcReason, nil
+		}
+	}
 	if !found {
 		return true, io_.uninspectableReason(files), nil
 	}
