@@ -15,7 +15,7 @@ describe("security-insights.yml", () => {
 
   it("links only to docs pages that exist", () => {
     const docs = "https://getsockguard.com/docs/";
-    const pages = insights.split(/\s+/).filter((word) => word.startsWith(docs));
+    const pages = insights.split(/[\s"']+/).filter((word) => word.startsWith(docs));
     assert.ok(pages.length > 3);
     for (const page of pages.map((url) => url.slice(docs.length)))
       assert.ok(exists(`docs/content/docs/${page}.mdx`), page);
