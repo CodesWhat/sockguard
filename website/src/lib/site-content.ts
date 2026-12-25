@@ -756,4 +756,14 @@ export const roadmap: Milestone[] = [
       "Refuses Podman C preprocessor flags, which run on the daemon host",
     ],
   },
+  {
+    version: "v3.5.15",
+    title: "Podman image security fix",
+    emoji: "🔒",
+    status: "released",
+    items: [
+      "Refuses image names that open an image store on the daemon host",
+      "Refuses Podman builds that read an image from the daemon host",
+    ],
+  },
 ];

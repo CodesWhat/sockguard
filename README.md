@@ -47,7 +47,7 @@ CodesWhat develops and maintains Sockguard at [getsockguard.com](https://www.get
 This is a separate project from [Buildkite's Sockguard](https://github.com/buildkite/sockguard), which was archived in 2021.
 
 > [!NOTE]
-> **v3.5.14 is the latest stable release.** It's a security release for anyone who admits builds on Podman. It refuses build secrets and preprocessor flags that could write to the daemon host. Docker upstreams aren't affected. Only the 3.5.x line gets security fixes. See [CHANGELOG.md](CHANGELOG.md) for the release notes.
+> **v3.5.15 is the latest stable release.** It's a security release for anyone running Podman. It refuses image names that make Podman read an image from the daemon host, or open an image store there. A Podman build with a remote context now needs `insecure_allow_body_blind_writes`. Docker upstreams aren't affected. Only the 3.5.x line gets security fixes. See [CHANGELOG.md](CHANGELOG.md) for the release notes.
 
 <h2 align="center">Contents</h2>
 
@@ -453,7 +453,7 @@ The container image is the supported install path; see the [getting-started guid
 Kubernetes users get a Helm chart as a signed OCI artifact for stable releases from the current line, starting with v3.0.0:
 
 ```bash
-helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.14
+helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.15
 ```
 
 See [Helm in the getting-started guide](https://getsockguard.com/docs/getting-started#helm) and [chart verification](https://getsockguard.com/docs/verification#verifying-the-helm-chart).
@@ -582,6 +582,7 @@ See the [docs roadmap](https://www.getsockguard.com/docs/roadmap) for compatibil
 | **v3.5.9** ✅ | Helm mTLS and policy evidence | Mounts existing listener and client CA Secrets, adds a health-only probe, hardens BuildKit operation records, and reports AppArmor and SELinux policy evidence. |
 | **v3.5.10** ✅ | Website and docs | Clarifies request body inspection and limits analytics to the public site. |
 | **v3.5.11** ✅ | Setup and CLI validation | Corrects socket permissions and policy setup guidance and folds older release details. `validate`, `match` and `version` reject unexpected positional arguments. |
+| **v3.5.15** ✅ | Podman image security fix | Refuses image names that open an image store on the daemon host, and gates builds that read an image from it behind `insecure_allow_body_blind_writes`. |
 | **v3.5.14** ✅ | Podman build security fix | Gates Podman build secrets that leave the build context and C preprocessor flags behind `insecure_allow_body_blind_writes`. |
 | **v3.5.13** ✅ | Build-parameter security fix | Refuses attestation build arguments that run an image, on mediated and classic builds. Refuses registry pushes and gates daemon-host writes on the classic and Podman `/build` paths. |
 | **v3.5.12** ✅ | Deployment setup guide | Explains preflight and readiness checks, restarts after policy edits, and which requests qualify for policy suggestions. |
