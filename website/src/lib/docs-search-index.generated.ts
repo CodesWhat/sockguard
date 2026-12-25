@@ -148,6 +148,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [6,"Portainer (portainer.yaml)","portainer-portaineryaml"],
   [6,"Watchtower (watchtower.yaml)","watchtower-watchtoweryaml"],
   [6,"Homepage (homepage.yaml)","homepage-homepageyaml"],
+  [6,"Glance (glance.yaml)","glance-glanceyaml"],
   [6,"Homarr (homarr.yaml)","homarr-homarryaml"],
   [6,"Dozzle (dozzle.yaml)","dozzle-dozzleyaml"],
   [6,"Dozzle with Actions (dozzle-with-actions.yaml)","dozzle-with-actions-dozzle-with-actionsyaml"],
