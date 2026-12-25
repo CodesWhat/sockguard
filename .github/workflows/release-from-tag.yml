@@ -1852,9 +1852,11 @@ jobs:
     # against other in-flight changes to this file.
     #
     # It doesn't wait for publish-release: the images are public as soon as
-    # `release` finishes, so they get scanned even if the draft never ships.
+    # `release` pushes them, so they get scanned even if a later step in that
+    # job fails or the draft never ships. A failed job still reports its digest.
     name: "Release: Grype Scan (Published Image, ${{ matrix.platform }})"
     needs: [release]
+    if: ${{ !cancelled() && needs.release.outputs.digest != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

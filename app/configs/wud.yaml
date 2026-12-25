@@ -7,8 +7,9 @@
 # app/watchers/providers/docker/{Docker,labelSanitizer}.ts,
 # app/watchers/providers/swarm/Swarm.ts,
 # app/triggers/providers/docker/Docker.ts and
-# app/triggers/providers/dockercompose/Dockercompose.ts. Read from source, not
-# run against a live WUD.
+# app/triggers/providers/dockercompose/Dockercompose.ts. Run live on
+# 2026-12-25: it checked a container's image with no refused calls. Swarm was
+# only read from source.
 #
 # Allows: HEAD and GET /_ping (only the one-shot `wud watch` command calls it),
 # GET /events, and the container list, container inspect and image inspect. If

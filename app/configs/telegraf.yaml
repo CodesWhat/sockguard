@@ -6,8 +6,9 @@
 #
 # Verified against influxdata/telegraf v1.41.0 (moby/client v0.6.3),
 # plugins/inputs/docker/{docker,gatherers}.go and
-# plugins/inputs/docker_log/docker_log.go. Read from source, not run against a
-# live Telegraf.
+# plugins/inputs/docker_log/docker_log.go. Run live on 2026-12-25:
+# inputs.docker collected metrics with no refused calls. The opt-ins below were
+# only read from source.
 #
 # Allows: HEAD and GET /_ping (a 403 on both stops Telegraf at startup), GET
 # /info (a 403 at startup is fatal), and the container list, inspect and stats.

@@ -4,8 +4,9 @@
 # to stop labelled containers during a backup and start them again.
 #
 # Verified against offen/docker-volume-backup v2.52.0 (moby/client v0.6.3),
-# cmd/backup/{script,exec,stop_restart}.go. Read from source, not run against a
-# live docker-volume-backup.
+# cmd/backup/{script,exec,stop_restart}.go. Run live on 2026-12-25: a backup
+# stopped and restarted a labelled container, with and without the exec opt-in
+# below, with no refused calls. Swarm was only read from source.
 #
 # Allows: HEAD and GET /_ping, GET /info, the container list, the Swarm service
 # list, and container stop and start. Every run pings, lists containers and

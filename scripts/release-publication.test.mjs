@@ -63,7 +63,9 @@ test("the release stays a draft until every asset is attached", () => {
     assert.match(workflowJob(workflow, name), /^ {4}needs: \[.*publish-release\]$/m, name);
   }
   // The images are public before the release is, so their scan doesn't wait.
-  assert.match(workflowJob(workflow, "release-image-scan"), /^ {4}needs: \[release\]$/m);
+  const scan = workflowJob(workflow, "release-image-scan");
+  assert.match(scan, /^ {4}needs: \[release\]$/m);
+  assert.match(scan, /^ {4}if: .*!cancelled\(\) && needs\.release\.outputs\.digest != ''/m);
 });
 
 test("image provenance can persist its artifact metadata storage record", () => {
