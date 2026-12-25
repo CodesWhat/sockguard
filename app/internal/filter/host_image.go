@@ -34,10 +34,10 @@ func namesHostImage(name string) bool {
 	return namesImageStore(name) || dockerfileinspect.NamesHostImage(name)
 }
 
-// buildHostImages is what the Dockerfile scan needs to find host images.
+// buildHostImages collects the Dockerfiles of a build to check them together,
+// since Podman joins them and a variable set in one can be used in another.
 type buildHostImages struct {
-	args    map[string]string
-	oneFile bool
+	dockerfileinspect.HostImageBuild
 }
 
 // hostImageChecks prepares the host image check for a build Podman serves. It
@@ -46,35 +46,33 @@ func (p buildPolicy) hostImageChecks(normalizedPath string, query url.Values) (*
 	if p.allowBlindWrites || !p.podmanUpstream && !isLibpodBuildPath(normalizedPath) {
 		return nil, ""
 	}
-	for key, values := range query {
-		if !strings.EqualFold(key, "from") {
-			continue
-		}
-		for _, value := range values {
-			if namesImageStore(value) || dockerfileinspect.MayNameHostImage(value) {
-				return nil, fmt.Sprintf("build denied: from %q can name an image on the daemon host, which %s", echoRefusedKey(value), hostImageAck)
-			}
-		}
-	}
 	args, denyReason := baseImageBuildArgs(query, true)
 	if denyReason != "" {
 		return nil, denyReason
 	}
-	return &buildHostImages{args: args, oneFile: true}, ""
+	checks := &buildHostImages{dockerfileinspect.HostImageBuild{BuildArgs: args}}
+	for key, values := range query {
+		switch strings.ToLower(key) {
+		case "from":
+			checks.From = append(checks.From, values...)
+		case "setenv":
+			checks.Env = append(checks.Env, values...)
+		case "platform":
+			for _, value := range values {
+				checks.Platforms = append(checks.Platforms, strings.Split(value, "/")...)
+			}
+		}
+	}
+	// The parameters are checked on their own first, in case the build is let
+	// through or refused before its Dockerfile is read.
+	return checks, checks.denyReason()
 }
 
-func (h *buildHostImages) dockerfileDenyReason(body []byte) string {
-	if refusal := dockerfileinspect.HostImageRefusal(body, h.args, h.oneFile); refusal != "" {
+func (h *buildHostImages) denyReason() string {
+	if refusal := h.Refusal(); refusal != "" {
 		return "build denied: " + refusal + ". An image on the daemon host " + hostImageAck
 	}
 	return ""
-}
-
-// buildsSeveralFiles reports whether a dockerfile parameter lists more than one
-// file, which Podman joins into one Dockerfile.
-func buildsSeveralFiles(dockerfile string) bool {
-	var files []string
-	return json.Unmarshal([]byte(dockerfile), &files) == nil && len(files) > 1
 }
 
 // denyImageStoreFieldReason checks the image names of a create body: the image
@@ -193,12 +191,13 @@ func (p libpodManifestPolicy) denyReason(subject string, names []string) string 
 }
 
 // readLibpodManifestBody returns the JSON of a manifest write and leaves the
-// body as it was. Podman reads a multipart body's first part as the JSON and
-// the rest as artifact files, which can be of any size, so only the front of
-// such a body is read here.
+// body as it was. On a PUT, Podman reads a multipart body's first part as the
+// JSON and the rest as artifact files, which can be of any size, so only the
+// front of such a body is read here. The POST routes take a body as JSON
+// whatever its content type says.
 func readLibpodManifestBody(r *http.Request) (body []byte, uploads bool, err error) {
 	mediaType, params, parseErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if parseErr != nil || mediaType != "multipart/form-data" && mediaType != "multipart/mixed" || params["boundary"] == "" {
+	if r.Method != http.MethodPut || parseErr != nil || mediaType != "multipart/form-data" && mediaType != "multipart/mixed" || params["boundary"] == "" {
 		body, err = readBoundedBody(r, maxLibpodManifestBodyBytes)
 		return body, false, err
 	}

@@ -260,10 +260,6 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 		return denyReason, nil
 	}
 
-	if hostImages != nil {
-		hostImages.oneFile = !buildsSeveralFiles(dockerfileParam)
-	}
-
 	spool, size, err := p.io.spoolRequestBodyToTempFile(r, "sockguard-build-", maxBuildContextBytes)
 	if err != nil {
 		return "", err
@@ -290,6 +286,9 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 			return "", asHardRequestRejection(newRequestRejectionErrorWithCode(statusClientClosedRequest, reasonCodeRequestBodyInspectionFailed, "build inspection stopped: client closed the request"))
 		}
 		return "", fmt.Errorf("inspect build context: %w", err)
+	}
+	if denyReason == "" && hostImages != nil {
+		return hostImages.denyReason(), nil
 	}
 	return denyReason, nil
 }

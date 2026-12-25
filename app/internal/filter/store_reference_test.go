@@ -37,6 +37,11 @@ func TestMiddlewareRefusesImageStoreReferences(t *testing.T) {
 
 		{"plain image", "GET", "/images/registry.example/app:1/json", false},
 		{"IPv6 registry", "GET", "/images/%5B::1%5D:5000/app/json", false},
+		{"commit comment", "POST", "/commit?container=a&comment=" + q("[skip ci] snapshot"), false},
+		{"archive path", "GET", "/containers/a/archive?path=" + q("[id]"), false},
+		{"build argument list", "POST", "/build?buildargs=" + q(`{"LIST":"[a,b]"}`), false},
+		{"run root only", "GET", "/images/" + esc("[+/x]name") + "/json", true},
+		{"options only", "GET", "/images/" + esc("[overlay@:overlay.mount_program=/x]name") + "/json", true},
 		{"default store", "GET", "/images/containers-storage:app/json", false},
 		{"IPv6 registry in a list", "POST", "/build?cachefrom=" + q(`["[::1]:5000/app"]`), false},
 		{"image list with slashes", "POST", "/build?cachefrom=" + q(`["registry.example/app"]`), false},

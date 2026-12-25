@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerfileinspect"
 	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
@@ -27,15 +28,7 @@ const (
 // (go.podman.io/image/v5 storage.ParseReference). Docker accepts no such name.
 // A bracketed IPv6 registry, "[::1]:5000/image", isn't one.
 func namesImageStore(name string) bool {
-	if strings.Contains(name, storageTransportPrefix+"[") {
-		return true
-	}
-	return strings.HasPrefix(name, "[") && !startsWithIPv6Literal(name)
-}
-
-func startsWithIPv6Literal(name string) bool {
-	literal, _, closed := strings.Cut(name[1:], "]")
-	return closed && strings.Contains(literal, ":") && strings.Trim(literal, "0123456789abcdefABCDEF:.") == ""
+	return strings.Contains(name, storageTransportPrefix+"[") || dockerfileinspect.SelectsImageStore(name)
 }
 
 // requestNamesImageStore looks for a store reference in the path and query of r.
