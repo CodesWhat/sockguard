@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Glance dashboard preset (`glance.yaml`): read-only access scoped to the single container-list endpoint the Glance docker-containers widget calls.
 - Vector preset (`vector.yaml`): read-only access scoped to the four reads the Vector docker_logs source makes (events, container list, inspect, logs).
 - CrowdSec preset (`crowdsec.yaml`): read-only access scoped to the reads the CrowdSec docker datasource makes. Swarm service reads are a commented opt-in.
+- Telegraf preset (`telegraf.yaml`): read-only access scoped to the reads Telegraf's `inputs.docker` plugin makes by default. Swarm, disk usage and log reads are commented opt-ins.
 
 ### Changed
 

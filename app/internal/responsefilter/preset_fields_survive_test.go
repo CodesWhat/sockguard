@@ -91,3 +91,75 @@ func TestLogShipperAndDashboardFieldsSurviveDefaultRedaction(t *testing.T) {
 	check("info Swarm.ControlAvailable", swarm["ControlAvailable"], true)
 	check("info Swarm.NodeAddr", swarm["NodeAddr"], "<redacted>")
 }
+
+// TestTelegrafMetricFieldsSurviveDefaultRedaction pins the info and inspect
+// fields Telegraf's inputs.docker reads for its metrics and tags.
+func TestTelegrafMetricFieldsSurviveDefaultRedaction(t *testing.T) {
+	t.Parallel()
+	filter := New(defaultRedactionOptions())
+
+	check := func(field string, got, want any) {
+		t.Helper()
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %#v, want %#v", field, got, want)
+		}
+	}
+
+	infoResp := newResponseForTest(t, http.MethodGet, "/v1.57/info", `{
+		"Name":"docker-host",
+		"ServerVersion":"29.0.0",
+		"NCPU":8,
+		"MemTotal":16777216,
+		"Containers":5,
+		"ContainersRunning":3,
+		"Images":12,
+		"DriverStatus":[["Pool Name","docker-pool"],["Data Space Used","1 GB"]],
+		"Swarm":{"NodeAddr":"10.0.0.7"}
+	}`)
+	if err := filter.ModifyResponse(infoResp); err != nil {
+		t.Fatalf("ModifyResponse(info) error = %v", err)
+	}
+	info := decodeBodyForTest(t, infoResp)
+	check("info Name", info["Name"], "docker-host")
+	check("info ServerVersion", info["ServerVersion"], "29.0.0")
+	check("info NCPU", info["NCPU"], float64(8))
+	check("info MemTotal", info["MemTotal"], float64(16777216))
+	check("info Containers", info["Containers"], float64(5))
+	check("info ContainersRunning", info["ContainersRunning"], float64(3))
+	check("info Images", info["Images"], float64(12))
+	check("info DriverStatus", info["DriverStatus"], []any{
+		[]any{"Pool Name", "docker-pool"},
+		[]any{"Data Space Used", "1 GB"},
+	})
+	// Guard against a filter that silently did nothing.
+	check("info Swarm.NodeAddr", nestedMapForTest(t, info, "Swarm")["NodeAddr"], "<redacted>")
+
+	inspectResp := newResponseForTest(t, http.MethodGet, "/v1.57/containers/abc123/json", `{
+		"Id":"abc123",
+		"RestartCount":2,
+		"State":{
+			"Status":"running",
+			"OOMKilled":true,
+			"Pid":4242,
+			"ExitCode":137,
+			"StartedAt":"2026-01-02T03:04:05.000000006Z",
+			"FinishedAt":"2026-01-02T02:04:05.000000006Z",
+			"Health":{"Status":"healthy","FailingStreak":1}
+		},
+		"Config":{"Env":["API_KEY=secret"]}
+	}`)
+	if err := filter.ModifyResponse(inspectResp); err != nil {
+		t.Fatalf("ModifyResponse(container inspect) error = %v", err)
+	}
+	inspect := decodeBodyForTest(t, inspectResp)
+	state := nestedMapForTest(t, inspect, "State")
+	check("inspect RestartCount", inspect["RestartCount"], float64(2))
+	check("inspect State.Status", state["Status"], "running")
+	check("inspect State.OOMKilled", state["OOMKilled"], true)
+	check("inspect State.Pid", state["Pid"], float64(4242))
+	check("inspect State.ExitCode", state["ExitCode"], float64(137))
+	check("inspect State.StartedAt", state["StartedAt"], "2026-01-02T03:04:05.000000006Z")
+	check("inspect State.FinishedAt", state["FinishedAt"], "2026-01-02T02:04:05.000000006Z")
+	check("inspect State.Health", state["Health"], map[string]any{"Status": "healthy", "FailingStreak": float64(1)})
+	check("inspect Config.Env", nestedMapForTest(t, inspect, "Config")["Env"], []any{})
+}

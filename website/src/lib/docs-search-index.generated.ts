@@ -155,6 +155,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [6,"Dozzle with Shell (dozzle-with-shell.yaml)","dozzle-with-shell-dozzle-with-shellyaml"],
   [6,"Vector (vector.yaml)","vector-vectoryaml"],
   [6,"CrowdSec (crowdsec.yaml)","crowdsec-crowdsecyaml"],
+  [6,"Telegraf (telegraf.yaml)","telegraf-telegrafyaml"],
   [6,"Uptime Kuma (uptime-kuma.yaml)","uptime-kuma-uptime-kumayaml"],
   [6,"Beszel (beszel.yaml)","beszel-beszelyaml"],
   [6,"Arcane (arcane.yaml)","arcane-arcaneyaml"],

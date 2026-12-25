@@ -1,6 +1,6 @@
 ---
 title: Presets
-description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Vector, CrowdSec, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
+description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Vector, CrowdSec, Telegraf, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
 ---
 
 Sockguard ships with ready-made config presets for common Docker consumers. All presets are bundled in the container image at `/etc/sockguard/`.
@@ -20,6 +20,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `dozzle-with-actions`, `dozzle-with-shell` | Unit-pinned | Dozzle v11.5.0. The harness runs the base `dozzle` preset only, so the action and shell paths are not exercised live |
 | `vector` | Unit-pinned | Vector v0.64.0 docker_logs source (bollard 0.20.2). Calls /events, container list, inspect and logs. Not yet tested against a live Vector |
 | `crowdsec` | Unit-pinned | CrowdSec v1.8.3 docker acquisition (moby/client v0.6.3), read from source. Calls ping, /info, /events, container list, inspect and logs. Not yet tested against a live CrowdSec |
+| `telegraf` | Unit-pinned | Telegraf v1.41.0 inputs.docker (moby/client v0.6.3), read from source. Calls ping, /info, container list, inspect and stats. Not yet tested against a live Telegraf |
 | `portwing`, `portwing-with-exec` | Consumer-tested | `scripts/tri-tool-conformance/`, run by `Quality: Tri-Tool Conformance` with published sockguard, Portwing and drydock images. It runs the tri-tool bundle's copies of the two presets, which a config test keeps in line with `app/configs/`. Portwing's own traffic covers its handshake and inventory polling. The events, logs, lifecycle and exec assertions are sent by the harness straight through the socket, so Portwing never issues an exec itself |
 | `portwing-with-compose` | Unit-pinned | The tri-tool harness does not run this variant. Also run through the integration suite against a real dockerd |
 | `portwing-with-build` | Policy-pinned | Run through the integration suite against a real dockerd, plus the container-remove query controls. No call-surface test and no live Portwing |
@@ -676,6 +677,22 @@ It allows `/_ping`, `/info`, `/events`, the container list, and per-container in
 The preset sets `insecure_allow_read_exfiltration` because CrowdSec reads container logs, and logs can carry secrets. Default response redaction stays on.
 
 On a Swarm manager, CrowdSec also reads services if your acquisition sets `service_name`, `service_id`, their `_regexp` forms or `use_service_labels`. Those reads are off by default. To turn them on, copy the preset and uncomment the three rules for `/services`, `/services/*` and `/services/*/logs`. They sit above the final deny rule. This exposes the logs of your Swarm services.
+
+## Telegraf (`telegraf.yaml`)
+
+Read-only Docker metrics for [Telegraf](https://github.com/influxdata/telegraf)'s `inputs.docker` plugin.
+
+**Use for:** Telegraf collecting daemon and container metrics from the Docker API.
+
+With the default config it allows `/_ping`, `/info`, the container list, and per-container inspect and stats. Everything else is denied. Telegraf won't start if `/_ping` or `/info` is refused.
+
+Three more reads are off by default. To turn one on, copy the preset and uncomment its block:
+
+- `gather_services = true` needs `/services` and `/tasks`.
+- `storage_objects` needs `/system/df`.
+- `inputs.docker_log` needs `/containers/*/logs`. Also uncomment `insecure_allow_read_exfiltration: true`, because logs can carry secrets.
+
+Default response redaction stays on and empties container env. The `tag_env` option then emits no tags, with no error. No other metric or tag is affected. Container labels aren't redacted and still become tags.
 
 ## Uptime Kuma (`uptime-kuma.yaml`)
 
@@ -1401,7 +1418,7 @@ binds container-local TCP and never writes into the volume the example mounts.
 Sockguard also runs as UID 65532, so it can't open a stock `0660 root:docker`
 socket without `group_add`.
 
-All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 43
+All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 44
 files there aren't workload presets: `sockguard.yaml` is the default config the
 container loads when no `-c` is given, and `discovery.yaml` and
 `multi-listener.yaml` are covered in [Configuration](/configuration).
