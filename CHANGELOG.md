@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - docker-volume-backup preset (`docker-volume-backup.yaml`): access scoped to the reads docker-volume-backup makes, plus container stop and start. Command label exec is a commented opt-in. Swarm service scaling isn't supported.
 - Ofelia preset (`ofelia.yaml`): access for Ofelia `job-exec` jobs, limited to the commands you list. `job-run` and `job-service-run` aren't supported.
 - TSDProxy preset (`tsdproxy.yaml`): read-only access scoped to the reads TSDProxy makes. Network address access for autodetect and Swarm service inspect are commented opt-ins.
+- Netdata preset (`netdata.yaml`): read-only access scoped to the reads Netdata's docker collector and cgroup-name helper make.
+- authentik preset (`authentik.yaml`): access for authentik managed Docker outposts, with owner label isolation on, pulls limited to `ghcr.io` and container env shown so outposts aren't recreated on every reconcile.
 
 ### Changed
 
