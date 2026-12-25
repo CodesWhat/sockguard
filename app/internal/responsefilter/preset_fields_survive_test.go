@@ -267,3 +267,92 @@ func TestCaddyDockerProxyUpstreamFieldsSurvivePresetRedaction(t *testing.T) {
 		}
 	}
 }
+
+// TestWUDWatchFieldsSurviveDefaultRedaction pins the list, container inspect
+// and image inspect fields WUD reads to watch containers.
+func TestWUDWatchFieldsSurviveDefaultRedaction(t *testing.T) {
+	t.Parallel()
+	filter := New(defaultRedactionOptions())
+
+	const labels = `{"wud.watch":"true","wud.tag.include":"^\\d+\\.\\d+$"}`
+	wantLabels := map[string]any{"wud.watch": "true", "wud.tag.include": `^\d+\.\d+$`}
+	check := func(field string, got, want any) {
+		t.Helper()
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %#v, want %#v", field, got, want)
+		}
+	}
+
+	listResp := newResponseForTest(t, http.MethodGet, "/containers/json", `[{
+		"Id":"abc123",
+		"Names":["/web"],
+		"Image":"nginx:1.27",
+		"ImageID":"sha256:4bcff639",
+		"State":"running",
+		"Labels":`+labels+`
+	}]`)
+	if err := filter.ModifyResponse(listResp); err != nil {
+		t.Fatalf("ModifyResponse(container list) error = %v", err)
+	}
+	listBody, err := io.ReadAll(listResp.Body)
+	if err != nil {
+		t.Fatalf("read list body: %v", err)
+	}
+	var list []map[string]any
+	if err := json.Unmarshal(listBody, &list); err != nil {
+		t.Fatalf("unmarshal list: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("list length = %d, want 1", len(list))
+	}
+	check("list Id", list[0]["Id"], "abc123")
+	check("list Names", list[0]["Names"], []any{"/web"})
+	check("list Image", list[0]["Image"], "nginx:1.27")
+	check("list ImageID", list[0]["ImageID"], "sha256:4bcff639")
+	check("list Labels", list[0]["Labels"], wantLabels)
+	check("list State", list[0]["State"], "running")
+
+	inspectResp := newResponseForTest(t, http.MethodGet, "/containers/abc123/json", `{
+		"Id":"abc123",
+		"Name":"/web",
+		"Image":"sha256:4bcff639",
+		"State":{"Status":"running"},
+		"Config":{"Image":"nginx:1.27","Env":["API_KEY=secret"],"Labels":`+labels+`}
+	}`)
+	if err := filter.ModifyResponse(inspectResp); err != nil {
+		t.Fatalf("ModifyResponse(container inspect) error = %v", err)
+	}
+	inspect := decodeBodyForTest(t, inspectResp)
+	config := nestedMapForTest(t, inspect, "Config")
+	check("inspect Id", inspect["Id"], "abc123")
+	check("inspect Name", inspect["Name"], "/web")
+	check("inspect Image", inspect["Image"], "sha256:4bcff639")
+	check("inspect Config.Image", config["Image"], "nginx:1.27")
+	check("inspect Config.Labels", config["Labels"], wantLabels)
+	check("inspect State.Status", nestedMapForTest(t, inspect, "State")["Status"], "running")
+	// Guard against a filter that silently did nothing.
+	check("inspect Config.Env", config["Env"], []any{})
+
+	imageResp := newResponseForTest(t, http.MethodGet, "/images/sha256:4bcff639/json", `{
+		"Id":"sha256:4bcff639",
+		"RepoTags":["nginx:1.27"],
+		"RepoDigests":["nginx@sha256:0123abcd"],
+		"Architecture":"arm64",
+		"Os":"linux",
+		"Variant":"v8",
+		"Created":"2026-01-02T03:04:05.000000006Z",
+		"Config":{"Labels":`+labels+`}
+	}`)
+	if err := filter.ModifyResponse(imageResp); err != nil {
+		t.Fatalf("ModifyResponse(image inspect) error = %v", err)
+	}
+	image := decodeBodyForTest(t, imageResp)
+	check("image Id", image["Id"], "sha256:4bcff639")
+	check("image RepoTags", image["RepoTags"], []any{"nginx:1.27"})
+	check("image RepoDigests", image["RepoDigests"], []any{"nginx@sha256:0123abcd"})
+	check("image Architecture", image["Architecture"], "arm64")
+	check("image Os", image["Os"], "linux")
+	check("image Variant", image["Variant"], "v8")
+	check("image Created", image["Created"], "2026-01-02T03:04:05.000000006Z")
+	check("image Config.Labels", nestedMapForTest(t, image, "Config")["Labels"], wantLabels)
+}

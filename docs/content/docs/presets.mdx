@@ -1,6 +1,6 @@
 ---
 title: Presets
-description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, caddy-docker-proxy, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Vector, CrowdSec, Telegraf, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
+description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, caddy-docker-proxy, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, WUD, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Vector, CrowdSec, Telegraf, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
 ---
 
 Sockguard ships with ready-made config presets for common Docker consumers. All presets are bundled in the container image at `/etc/sockguard/`.
@@ -45,6 +45,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `caddy-docker-proxy` | Unit-pinned | caddy-docker-proxy v2.13.1 (moby/client v0.5.0), read from source. Calls ping, /info, /events, container list and inspect, network list and inspect, and Swarm service, task and config reads. Not yet tested against a live caddy-docker-proxy |
 | `watchtower` | Unit-pinned | Watchtower v1.21.2 (nicholas-fedor) and containrrr v1.7.1, not yet tested against a live Watchtower |
 | `diun` | Unit-pinned | Read from the crazy-max/diun default branch with no version pinned, not yet tested against a live Diun |
+| `wud` | Unit-pinned | WUD 9.11.0 (dockerode 5.0.1), read from source. Watch only: ping, /events, container list and inspect, image inspect, and Swarm service, node and info reads as an opt-in. Not yet tested against a live WUD |
 | `homepage` | Unit-pinned | Read from the gethomepage/homepage default branch with no version pinned, not yet tested against a live Homepage |
 | `portainer` | Policy-pinned | Only the inspect-output passthrough and the container-remove query controls are tested. There is no call-surface test and no live Portainer |
 | `github-actions-runner`, `gitlab-runner`, `cis-docker-benchmark` | Policy-pinned | Run through the integration suite against a real dockerd, not against a live runner or the benchmark scanner. The GitHub Actions and GitLab runner presets also run under `ownership.implicit_volumes: create`; unit tests pin that a missing named volume is created with the owner label and a volume held by another owner is refused, and no live runner has exercised either |
@@ -1181,6 +1182,18 @@ and Network IDs and `NetworkMode` are not redacted, so Diun decodes the
 container list without errors. Diun doesn't read container addresses. Set
 `response.redact_network_topology: false` if you want them.
 
+## WUD (`wud.yaml`)
+
+Watch-only access for [WUD](https://github.com/getwud/wud) (What's Up Docker).
+
+**Use for:** WUD watching containers and sending notifications. Not for WUD updating them.
+
+It allows `/_ping`, `/events`, the container list and inspect, and image inspect. Everything else is denied. Default redaction stays on and blanks nothing that watching reads. Notification triggers work because they don't use the socket.
+
+For the Swarm watcher (`WUD_WATCHER_SWARM_*`), copy the preset and uncomment the three rules for `/services`, `/nodes` and `/info`.
+
+The `docker` and `dockercompose` update triggers aren't supported. They rebuild each container from its inspect response. With default redaction, the new container would lose the env you set, and a port bound to `127.0.0.1` would be published on `0.0.0.0`. The preset refuses the image pull, so an update stops with nothing changed.
+
 ## Autoheal (`autoheal.yaml`)
 
 Minimal access for [docker-autoheal](https://github.com/willfarrell/docker-autoheal).
@@ -1436,7 +1449,7 @@ binds container-local TCP and never writes into the volume the example mounts.
 Sockguard also runs as UID 65532, so it can't open a stock `0660 root:docker`
 socket without `group_add`.
 
-All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 45
+All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 46
 files there aren't workload presets: `sockguard.yaml` is the default config the
 container loads when no `-c` is given, and `discovery.yaml` and
 `multi-listener.yaml` are covered in [Configuration](/configuration).

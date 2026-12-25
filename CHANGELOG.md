@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CrowdSec preset (`crowdsec.yaml`): read-only access scoped to the reads the CrowdSec docker datasource makes. Swarm service reads are a commented opt-in.
 - Telegraf preset (`telegraf.yaml`): read-only access scoped to the reads Telegraf's `inputs.docker` plugin makes by default. Swarm, disk usage and log reads are commented opt-ins.
 - caddy-docker-proxy preset (`caddy-docker-proxy.yaml`): read-only access scoped to the reads caddy-docker-proxy makes. It turns address redaction off so upstreams resolve. Swarm config reads are a commented opt-in.
+- WUD preset (`wud.yaml`): watch-only access scoped to the reads WUD makes to check containers for updates. Swarm reads are a commented opt-in. The `docker` and `dockercompose` update triggers aren't supported.
 
 ### Changed
 

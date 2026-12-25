@@ -1,0 +1,72 @@
+# Sockguard, WUD (What's Up Docker) Preset
+#
+# Least-privilege, watch-only access for WUD (github.com/getwud/wud): it lists
+# and inspects containers and images, then checks registries itself.
+#
+# Verified against getwud/wud 9.11.0 (dockerode 5.0.1),
+# app/watchers/providers/docker/{Docker,labelSanitizer}.ts,
+# app/watchers/providers/swarm/Swarm.ts,
+# app/triggers/providers/docker/Docker.ts and
+# app/triggers/providers/dockercompose/Dockercompose.ts. Read from source, not
+# run against a live WUD.
+#
+# Allows: HEAD and GET /_ping (only the one-shot `wud watch` command calls it),
+# GET /events, and the container list, container inspect and image inspect. If
+# image inspect is refused, WUD ignores its own wud.* labels, so
+# wud.watch=false stops excluding a container.
+# Denies: every write and every other read. Watching doesn't call /version,
+# /info or the image list.
+#
+# The docker and dockercompose update triggers are NOT supported. They pull,
+# stop, rename, create, start and delete containers, and rebuild each one from
+# its inspect response. With default redaction, a recreated container would
+# lose its user-set env and a port bound to 127.0.0.1 would be republished on
+# 0.0.0.0. The pull is refused, so an update stops with nothing changed.
+# Notification triggers are fine, they don't use the socket.
+#
+# Default response redaction stays on. It blanks nothing that watching reads.
+
+upstream:
+  socket: /var/run/docker.sock
+
+log:
+  level: info
+  format: json
+  access_log: true
+
+health:
+  enabled: true
+  path: /health
+
+rules:
+  # Ping, sent by the one-shot `wud watch` command.
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+
+  # Container events. Not called when watchevents=false.
+  - match: { method: GET, path: "/events" }
+    action: allow
+
+  # The container list, per-container inspect and image inspect.
+  - match: { method: GET, path: "/containers/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/json" }
+    action: allow
+  - match: { method: GET, path: "/images/*/json" }
+    action: allow
+
+  # Swarm. Uncomment these three rules only if you set WUD_WATCHER_SWARM_*.
+  # /info is the fallback when the node list can't be read.
+  # - match: { method: GET, path: "/services" }
+  #   action: allow
+  # - match: { method: GET, path: "/nodes" }
+  #   action: allow
+  # - match: { method: GET, path: "/info" }
+  #   action: allow
+
+  # Deny everything else.
+  - match: { method: "*", path: "/**" }
+    action: deny
+    reason: "not allowed by wud preset"
