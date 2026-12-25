@@ -34,9 +34,11 @@ func TestVEXClaimsMatchTheBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, platform := range []string{"linux", "darwin"} {
+	// Every platform in app/.goreleaser.yaml, plus the linux/arm/v7 image.
+	for _, platform := range []string{"linux/amd64", "linux/arm64", "linux/arm", "linux/riscv64", "darwin/amd64", "darwin/arm64"} {
+		goos, goarch, _ := strings.Cut(platform, "/")
 		cmd := exec.Command("go", "list", "-deps", ".")
-		cmd.Env = append(os.Environ(), "GOOS="+platform, "CGO_ENABLED=0")
+		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
 		out, err := cmd.Output()
 		if err != nil {
 			t.Fatalf("go list for %s: %v", platform, err)
