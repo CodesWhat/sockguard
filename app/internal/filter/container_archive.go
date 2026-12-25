@@ -203,9 +203,10 @@ func (l *containerArchiveLinks) denyReason(header *tar.Header) string {
 	if header.Typeflag != tar.TypeSymlink && header.Typeflag != tar.TypeLink {
 		return ""
 	}
-	name := buildContextEntryName(strings.TrimSpace(header.Name))
+	// Spaces stay: the engines keep them, so "dir " and "dir" are two names.
+	name := buildContextEntryName(header.Name)
 	if header.Typeflag == tar.TypeLink {
-		target := buildContextEntryName(strings.TrimSpace(header.Linkname))
+		target := buildContextEntryName(header.Linkname)
 		if l.has(buildContextPathHash(target)) || buildContextPathAncestors(target, l.has) {
 			return fmt.Sprintf("container archive denied: hardlink %q points at or through a symlink", header.Name)
 		}

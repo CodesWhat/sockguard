@@ -325,6 +325,9 @@ func TestContainerArchiveFollowsWhereLinksLand(t *testing.T) {
 		{name: "hard link target spelled differently", entries: []containerArchiveTestEntry{symlink("a/b/up", "../.."), hardlink("up", "./a/x/../b/up")}, want: `container archive denied: hardlink "up" points at or through a symlink`},
 		{name: "hard link target through a symlink", entries: []containerArchiveTestEntry{symlink("d", "a"), symlink("a/b/up", "../.."), hardlink("up", "d/b/up")}, want: `container archive denied: hardlink "up" points at or through a symlink`},
 		{name: "symlink written through a symlink", entries: []containerArchiveTestEntry{symlink("a/b/top", "../.."), symlink("a/b/top/up", "../..")}, want: `container archive denied: symlink "a/b/top/up" is written through a symlink`},
+		{name: "symlink written through a name ending in a space", entries: []containerArchiveTestEntry{symlink("a/b/top ", "../.."), symlink("a/b/top /up", "../..")}, want: `container archive denied: symlink "a/b/top /up" is written through a symlink`},
+		{name: "symlink written through a name ending in a tab", entries: []containerArchiveTestEntry{symlink("a/b/top\t", "../.."), symlink("a/b/top\t/up", "../..")}, want: `container archive denied: symlink "a/b/top\t/up" is written through a symlink`},
+		{name: "hard link to a name ending in a space", entries: []containerArchiveTestEntry{symlink("a/b/up ", "../.."), hardlink("up", "a/b/up /.")}, want: `container archive denied: hardlink "up" points at or through a symlink`},
 		{name: "target goes up through a symlink", entries: []containerArchiveTestEntry{symlink("a/b/top", "../.."), symlink("up", "a/b/top/../..")}, want: `container archive denied: symlink "up" has a target that goes up after naming a directory`},
 		{name: "ordinary links", entries: []containerArchiveTestEntry{file("lib/a.so.1"), symlink("lib/a.so", "a.so.1"), symlink("bin/a", "../lib/a.so"), hardlink("lib/b.so.1", "lib/a.so.1"), file("lib/a.so/x")}},
 	} {
