@@ -393,7 +393,9 @@ not a published v3.1 release or a statement-coverage score.
 
 ## Shipped in v3.5.16
 
-Sockguard refuses a Podman build secret that has no `src` in the build context, because Podman reads it from the daemon host. `insecure_allow_body_blind_writes` allows it. Docker upstreams aren't affected.
+Sockguard refuses a build context whose links let the engine build a different Dockerfile from the one it inspected. This applies to Docker and Podman.
+
+A Podman build secret has to be a regular file at the top of the build context, because Podman can read or move files on the daemon host for other forms. `insecure_allow_body_blind_writes` allows them.
 
 ## Shipped in v3.5.15
 

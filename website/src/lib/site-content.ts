@@ -768,12 +768,12 @@ export const roadmap: Milestone[] = [
   },
   {
     version: "v3.5.16",
-    title: "Podman build secret fix",
+    title: "Build security fix",
     emoji: "🔒",
     status: "released",
     items: [
-      "Refuses Podman build secrets that would be read from the daemon host",
-      "Secrets sent with the build context still work",
+      "Refuses build contexts whose links swap out the inspected Dockerfile",
+      "Refuses Podman build secrets that reach files on the daemon host",
     ],
   },
 ];

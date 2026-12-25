@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Refuse a Podman build secret that has no `src` in the build context unless `insecure_allow_body_blind_writes` is set. Podman read it from a file on the daemon host or from its own environment, and a build with `RUN` could copy it out. Docker upstreams aren't affected.
+- Refuse a build context whose links let the engine build a different Dockerfile from the one Sockguard inspected. It got around the `RUN`, base image, remote `ADD` and network limits on builds. Docker and Podman upstreams are both affected.
+- Refuse a Podman build secret unless its `src` is a regular file at the top of the build context, or `insecure_allow_body_blind_writes` is set. Podman read or moved files on the daemon host for other forms, and could read its own environment.
 
 ## [3.5.15] - 2026-12-25
 

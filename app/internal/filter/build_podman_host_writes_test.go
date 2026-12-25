@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"archive/tar"
 	"bytes"
 	"net/url"
 	"strings"
@@ -12,7 +13,7 @@ import (
 func TestBuildPodmanHostWrites(t *testing.T) {
 	t.Parallel()
 	const (
-		secretReason = "build denied: a Podman build secret src that escapes the build context writes to the daemon host and requires insecure_allow_body_blind_writes"
+		secretReason = podmanBuildSrcReason
 		hostReason   = "build denied: a Podman build secret with no src in the build context is read from the daemon host and requires insecure_allow_body_blind_writes"
 		cppReason    = "build denied: Podman cppflags run the C preprocessor on the daemon host and require insecure_allow_body_blind_writes"
 		marker       = "do-not-echo"
@@ -65,7 +66,9 @@ func TestBuildPodmanHostWrites(t *testing.T) {
 		allowed("bare word after a src", "secrets", `["id=s,src=file,env"]`),
 		allowed("src after a variable", "secrets", `["id=s,env=NAME,src=file"]`),
 		allowed("src read as a variable", "secrets", `["id=s,type=env,src=file"]`),
-		allowed("relative src", "secrets", `["id=s,src=dir/file"]`),
+		secret("src in a directory", `["id=s,src=build/file"]`),
+		secret("src that is the context", `["id=s,src=."]`),
+		allowed("src at the top", "secrets", `["id=s,src=./file"]`),
 		allowed("src that cleans inside", "secrets", `["id=s,src=dir/../file"]`),
 		allowed("no secrets", "secrets", `[]`),
 		allowed("empty secrets", "secrets", ""),
@@ -127,6 +130,73 @@ func TestBuildPodmanHostWrites(t *testing.T) {
 			// dockerd reads neither parameter.
 			if got := inspect(t, "/build?"+tc.query, false, false); got != "" {
 				t.Fatalf("Docker upstream denied: %q", got)
+			}
+		})
+	}
+}
+
+// Podman renames and reads a secret's src on the daemon host and follows links,
+// so the context has to carry it as one regular file.
+func TestBuildPodmanSecretFileInContext(t *testing.T) {
+	t.Parallel()
+	dockerfile := tar.Header{Name: "Dockerfile", Typeflag: tar.TypeReg}
+	file := func(name string) tar.Header { return tar.Header{Name: name, Typeflag: tar.TypeReg} }
+	link := func(name, target string) tar.Header {
+		return tar.Header{Name: name, Typeflag: tar.TypeSymlink, Linkname: target}
+	}
+	hard := func(name, target string) tar.Header {
+		return tar.Header{Name: name, Typeflag: tar.TypeLink, Linkname: target}
+	}
+	for _, tc := range []struct {
+		name    string
+		entries []tar.Header
+		src     string
+		denied  bool
+	}{
+		{name: "regular file", entries: []tar.Header{dockerfile, file("s"), link("other", "/etc")}, src: "s"},
+		{name: "same name in a directory", entries: []tar.Header{dockerfile, file("s"), link("dir/s", "x")}, src: "s"},
+		{name: "symlink", entries: []tar.Header{dockerfile, link("s", "/etc/shadow")}, src: "s", denied: true},
+		{name: "symlink spelled differently", entries: []tar.Header{dockerfile, link("./a/../s", "/etc/shadow")}, src: "./s", denied: true},
+		{name: "symlink after a file", entries: []tar.Header{dockerfile, file("s"), link("s", "/etc/shadow")}, src: "s", denied: true},
+		{name: "hard link to a symlink", entries: []tar.Header{dockerfile, link("a", "/etc/shadow"), hard("s", "a")}, src: "s", denied: true},
+		{name: "directory", entries: []tar.Header{dockerfile, {Name: "s/", Typeflag: tar.TypeDir}}, src: "s", denied: true},
+		{name: "symlink written through a symlink", entries: []tar.Header{dockerfile, file("s"), link("d", "."), link("d/s", "/etc/shadow")}, src: "s", denied: true},
+		{name: "symlink written through a hard link", entries: []tar.Header{dockerfile, file("s"), link("d", "."), hard("e", "d"), link("e/s", "/etc/shadow")}, src: "s", denied: true},
+		{name: "secret that is the Dockerfile", entries: []tar.Header{link("Dockerfile", "/etc/shadow")}, src: "Dockerfile", denied: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var body bytes.Buffer
+			tw := tar.NewWriter(&body)
+			for _, header := range tc.entries {
+				header.Mode = 0o644
+				content := ""
+				if header.Name == "Dockerfile" && header.Typeflag == tar.TypeReg {
+					content = "FROM scratch\n"
+				}
+				header.Size = int64(len(content))
+				if err := tw.WriteHeader(&header); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := tw.Write([]byte(content)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			query := "?secrets=" + url.QueryEscape(`["id=s,src=`+tc.src+`"]`)
+			for _, runAllowed := range []bool{true, false} {
+				for _, path := range []string{"/build", "/libpod/build"} {
+					policy := newBuildPolicy(BuildOptions{PodmanUpstream: true, AllowRunInstructions: runAllowed, AllowRemoteContext: true, AllowHostNetwork: true})
+					reason, err := policy.inspect(testLogger(), boundedRequest(t, "POST", path+query, bytes.NewReader(body.Bytes())), path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if (reason != "") != tc.denied {
+						t.Fatalf("%s run=%v reason = %q, want denied %v", path, runAllowed, reason, tc.denied)
+					}
+				}
 			}
 		})
 	}

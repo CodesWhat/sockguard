@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -158,6 +159,11 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 		return denyReason, nil
 	}
 	p.io.hostImages = hostImages
+	// hostImages is set for every build Podman serves without the blind write
+	// grant, which is also when its secrets are checked.
+	if hostImages != nil {
+		p.io.secretFiles = podmanSecretFiles(query)
+	}
 	// unrestricted leaves the host image check as the only reason to read the
 	// Dockerfile.
 	unrestricted := p.allowRunInstructions && p.allowRemoteContext && !p.requireInternalNetworks && !p.restrictBaseImages
@@ -627,8 +633,11 @@ func podmanSecretDenyReason(secret string) string {
 		}
 		switch key {
 		case "src":
-			if escapesBuildContext(value) {
-				return "build denied: a Podman build secret src that escapes the build context writes to the daemon host and requires insecure_allow_body_blind_writes"
+			// The rename follows a link in a parent directory, on the host.
+			// The rename target has no directories of its own, so a nested
+			// src only ever works through one that is already there.
+			if name := path.Clean(value); value != "" && (name == "." || name == ".." || strings.Contains(name, "/")) {
+				return podmanBuildSrcReason
 			}
 			uploaded = value != ""
 		case "env":
@@ -641,9 +650,25 @@ func podmanSecretDenyReason(secret string) string {
 	return ""
 }
 
-func escapesBuildContext(name string) bool {
-	cleaned := path.Clean(name)
-	return path.IsAbs(cleaned) || cleaned == ".." || strings.HasPrefix(cleaned, "../")
+const podmanBuildSrcReason = "build denied: a Podman build secret src must be a regular file at the top of the build context, or it can reach the daemon host, which requires insecure_allow_body_blind_writes"
+
+// podmanSecretFiles returns the context files that secrets passed by
+// inspectPodmanSecretControls name.
+func podmanSecretFiles(query url.Values) map[string]struct{} {
+	value, _, _ := queryparam.Scalar(query, "secrets")
+	var secrets []string
+	if value == "" || json.Unmarshal([]byte(value), &secrets) != nil {
+		return nil
+	}
+	files := make(map[string]struct{})
+	for _, secret := range secrets {
+		for _, field := range strings.Split(secret, ",") {
+			if name, found := strings.CutPrefix(field, "src="); found && name != "" {
+				files[buildContextEntryName(name)] = struct{}{}
+			}
+		}
+	}
+	return files
 }
 
 // inspectPodmanCPPFlags gates `cppflags`, which Podman hands to cpp on the
@@ -1100,22 +1125,31 @@ const maxTrackedBuildContextLinks = 1 << 16
 //     so `here -> .` followed by `here/Dockerfile` replaces Dockerfile without
 //     naming it. An entry sharing an inspected file's base name, and any
 //     symlink, which could chain one, is refused when it descends from a
-//     symlink entry.
+//     symlink entry. A hard link to a symlink counts as one: the engines link
+//     the symlink itself, so the new name leads to the same place.
 //   - A non-directory entry at the context root, or at a directory on the way
 //     to an inspected file, moves that file somewhere else and is refused.
 //
 // An inspected file present only as something other than a regular file is
 // refused too: following it would mean predicting where the link resolves on
-// the daemon's disk. A context carrying none of files is refused as
+// the daemon's disk. A Podman build secret's src is held to the same rules, as
+// Podman renames and reads it on the daemon host, following links. A context carrying none of files is refused as
 // uninspectable, which is also how the engines answer it.
 //
 // The ancestor and symlink sets hold FNV-1a hashes, which keeps the scan
 // linear in the length of each name however deep it is. A collision can only
 // add a refusal.
 func (io_ ioDeps) inspectBuildContextTar(tr *tar.Reader, files []string) (bool, string, error) {
-	claims := make(map[string]int, len(files))
-	basenames := make(map[string]struct{}, len(files))
-	pathNames := make(map[string]struct{}, len(files))
+	claims := make(map[string]int, len(files)+len(io_.secretFiles))
+	basenames := make(map[string]struct{}, len(files)+len(io_.secretFiles))
+	pathNames := make(map[string]struct{}, len(files)+len(io_.secretFiles))
+	// A secret file sits at the top of the context, so it has no directories
+	// to watch.
+	for file := range io_.secretFiles {
+		claims[file] = 0
+		basenames[file] = struct{}{}
+		pathNames[file] = struct{}{}
+	}
 	ancestors := make(map[uint64]struct{})
 	for _, file := range files {
 		claims[file] = 0
@@ -1155,6 +1189,11 @@ func (io_ ioDeps) inspectBuildContextTar(tr *tar.Reader, files []string) (bool, 
 		name := buildContextEntryName(header.Name)
 		isDir := header.Typeflag == tar.TypeDir
 		isLink := header.Typeflag == tar.TypeSymlink
+		if header.Typeflag == tar.TypeLink {
+			// A hard link to a symlink is that symlink under another name.
+			target := buildContextEntryName(header.Linkname)
+			isLink = underLink(buildContextPathHash(target)) || buildContextPathAncestors(target, underLink)
+		}
 		if name == "" {
 			if !isDir {
 				return true, buildContextEntryReason(header.Name, "replaces the build context root"), nil
@@ -1188,6 +1227,13 @@ func (io_ ioDeps) inspectBuildContextTar(tr *tar.Reader, files []string) (bool, 
 			continue
 		}
 		claims[name] = seen + 1
+		_, isSecret := io_.secretFiles[name]
+		if isSecret && (seen > 0 || header.Typeflag != tar.TypeReg) {
+			return true, podmanBuildSrcReason, nil
+		}
+		if isSecret && !slices.Contains(files, name) {
+			continue
+		}
 		if seen > 0 || header.Typeflag != tar.TypeReg {
 			return true, fmt.Sprintf("build denied: unable to inspect Dockerfile %q", name), nil
 		}

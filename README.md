@@ -47,7 +47,7 @@ CodesWhat develops and maintains Sockguard at [getsockguard.com](https://www.get
 This is a separate project from [Buildkite's Sockguard](https://github.com/buildkite/sockguard), which was archived in 2021.
 
 > [!NOTE]
-> **v3.5.16 is the latest stable release.** It's a security release for anyone who lets clients build on Podman. It refuses build secrets that Podman would read from the daemon host. Docker upstreams aren't affected. Only the 3.5.x line gets security fixes. See [CHANGELOG.md](CHANGELOG.md) for the release notes.
+> **v3.5.16 is the latest stable release.** It's a security release for anyone who lets clients build images, on Docker or Podman. It closes a way around the Dockerfile checks, and refuses Podman build secrets that reach files on the daemon host. Only the 3.5.x line gets security fixes. See [CHANGELOG.md](CHANGELOG.md) for the release notes.
 
 <h2 align="center">Contents</h2>
 
@@ -582,7 +582,7 @@ See the [docs roadmap](https://www.getsockguard.com/docs/roadmap) for compatibil
 | **v3.5.9** ✅ | Helm mTLS and policy evidence | Mounts existing listener and client CA Secrets, adds a health-only probe, hardens BuildKit operation records, and reports AppArmor and SELinux policy evidence. |
 | **v3.5.10** ✅ | Website and docs | Clarifies request body inspection and limits analytics to the public site. |
 | **v3.5.11** ✅ | Setup and CLI validation | Corrects socket permissions and policy setup guidance and folds older release details. `validate`, `match` and `version` reject unexpected positional arguments. |
-| **v3.5.16** ✅ | Podman build secret fix | Refuses Podman build secrets that don't come from the build context, unless `insecure_allow_body_blind_writes` is set. |
+| **v3.5.16** ✅ | Build security fix | Refuses build contexts whose links swap out the inspected Dockerfile, on Docker and Podman. Podman build secrets must be regular files at the top of the context, unless `insecure_allow_body_blind_writes` is set. |
 | **v3.5.15** ✅ | Podman image security fix | Refuses image names that open an image store on the daemon host, and gates builds that read an image from it behind `insecure_allow_body_blind_writes`. |
 | **v3.5.14** ✅ | Podman build security fix | Gates Podman build secrets that leave the build context and C preprocessor flags behind `insecure_allow_body_blind_writes`. |
 | **v3.5.13** ✅ | Build-parameter security fix | Refuses attestation build arguments that run an image, on mediated and classic builds. Refuses registry pushes and gates daemon-host writes on the classic and Podman `/build` paths. |
