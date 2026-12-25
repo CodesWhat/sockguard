@@ -160,6 +160,7 @@ func normalizeContainerArchiveRelativePath(value string) (string, bool) {
 
 func (p containerArchivePolicy) inspectContainerArchiveTar(reader io.Reader) (string, error) {
 	tr := tar.NewReader(reader)
+	links := containerArchiveLinks{seen: make(map[uint64]struct{})}
 	for {
 		header, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -173,7 +174,80 @@ func (p containerArchivePolicy) inspectContainerArchiveTar(reader io.Reader) (st
 		if denyReason != "" {
 			return denyReason, nil
 		}
+		if !p.allowEscapingLinks {
+			if denyReason := links.denyReason(header); denyReason != "" {
+				return denyReason, nil
+			}
+		}
 	}
+}
+
+// containerArchiveLinks remembers the symlinks an archive has written so far.
+// Whether a relative symlink stays inside the archive depends on the directory
+// it lands in, so a link that ends up somewhere other than its entry name says
+// can't be judged by that name. Two things move one: a hard link, which gives
+// the same symlink a second place, and an entry written through a symlinked
+// directory. seen holds buildContextPathHash values, and a collision can only
+// add a refusal.
+type containerArchiveLinks struct {
+	seen map[uint64]struct{}
+	full bool
+}
+
+func (l *containerArchiveLinks) has(hash uint64) bool {
+	_, ok := l.seen[hash]
+	return ok
+}
+
+func (l *containerArchiveLinks) denyReason(header *tar.Header) string {
+	if header.Typeflag != tar.TypeSymlink && header.Typeflag != tar.TypeLink {
+		return ""
+	}
+	name := buildContextEntryName(strings.TrimSpace(header.Name))
+	if header.Typeflag == tar.TypeLink {
+		target := buildContextEntryName(strings.TrimSpace(header.Linkname))
+		if l.has(buildContextPathHash(target)) || buildContextPathAncestors(target, l.has) {
+			return fmt.Sprintf("container archive denied: hardlink %q points at or through a symlink", header.Name)
+		}
+		if l.full {
+			return fmt.Sprintf("container archive denied: hardlink %q may point at one of more than %d symlinks", header.Name, maxTrackedBuildContextLinks)
+		}
+		return ""
+	}
+	if buildContextPathAncestors(name, l.has) {
+		return fmt.Sprintf("container archive denied: symlink %q is written through a symlink", header.Name)
+	}
+	if l.full && strings.Contains(name, "/") {
+		return fmt.Sprintf("container archive denied: symlink %q may be written through one of more than %d symlinks", header.Name, maxTrackedBuildContextLinks)
+	}
+	if climbsAfterName(header.Linkname) {
+		return fmt.Sprintf("container archive denied: symlink %q has a target that goes up after naming a directory", header.Name)
+	}
+	if len(l.seen) >= maxTrackedBuildContextLinks {
+		l.full = true
+		return ""
+	}
+	l.seen[buildContextPathHash(name)] = struct{}{}
+	return ""
+}
+
+// climbsAfterName reports whether target has a ".." after a named component,
+// as in dir/../file. If dir is a symlink, that goes up from wherever it leads,
+// which path.Clean can't see.
+func climbsAfterName(target string) bool {
+	named := false
+	for _, component := range strings.Split(target, "/") {
+		switch component {
+		case "", ".":
+		case "..":
+			if named {
+				return true
+			}
+		default:
+			named = true
+		}
+	}
+	return false
 }
 
 func (p containerArchivePolicy) denyReasonForContainerArchiveEntry(header *tar.Header) string {
