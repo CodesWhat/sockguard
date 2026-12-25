@@ -154,6 +154,7 @@ const (
 	HookNode
 	HookPlugin
 	HookLibpodPlayKube
+	HookLibpodManifest
 	HookLibpodPodCreate
 	HookLibpodVolume
 	HookLibpodNetwork

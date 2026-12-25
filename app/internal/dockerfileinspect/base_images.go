@@ -302,6 +302,9 @@ func leadingFlags(rest string) (flags []string, tail, refusal string) {
 		if i := strings.IndexFunc(word, func(r rune) bool { return r >= utf8.RuneSelf || strings.ContainsRune("\"'\\`", r) }); i >= 0 {
 			return nil, "", fmt.Sprintf("the flag %q has a quote, an escape or a non-ASCII character, so it can't be read the way the builder reads it", echoAddSource(word))
 		}
+		if key, _, _ := strings.Cut(word, "="); strings.Contains(key, "$") {
+			return nil, "", fmt.Sprintf("the flag %q has a variable in its name, which the builder expands", echoAddSource(word))
+		}
 		flags = append(flags, word)
 	}
 	return flags, rest, ""
@@ -379,6 +382,11 @@ func (s *baseImageScan) copyFrom(rest string) ([]string, string) {
 	for _, flag := range flags {
 		key, value, _ := strings.Cut(flag, "=")
 		if !strings.EqualFold(key, "--from") {
+			// buildah pulls the image of any COPY flag that has --from in it
+			// before it refuses the flag.
+			if strings.Contains(strings.ToLower(flag), "--from") {
+				return nil, fmt.Sprintf("the flag %q has --from inside it", echoAddSource(flag))
+			}
 			continue
 		}
 		ref, reason := s.fromValue(value, true)
