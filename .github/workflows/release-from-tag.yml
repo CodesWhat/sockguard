@@ -624,6 +624,9 @@ jobs:
       #     logged it blocked on the v3.5.1-rc.1 binfmt pull)
       #   quay.io, cdn01.quay.io: Log in to Quay.io and the quay.io half of
       #     those same three steps
+      #   s3.us-east-1.amazonaws.com: Quay's blob redirect target for some
+      #     runners (harden-runner logged it blocked on the v3.5.13 tag run,
+      #     2026-12-24)
       #   cgr.dev, *.r2.cloudflarestorage.com: the Chainguard static base image
       #     the Dockerfile builds on, and the R2 bucket its blobs redirect to.
       #     The bucket host is an opaque per-account hash, hence the wildcard.
@@ -658,6 +661,7 @@ jobs:
             docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
             quay.io:443
             cdn01.quay.io:443
+            s3.us-east-1.amazonaws.com:443
             cgr.dev:443
             *.r2.cloudflarestorage.com:443
             proxy.golang.org:443
@@ -1641,6 +1645,9 @@ jobs:
       #   index.docker.io, auth.docker.io, production.cloudfront.docker.com: the
       #     cosign verify run against the docker.io tag
       #   quay.io, cdn01.quay.io: the cosign verify run against the quay.io tag
+      #   s3.us-east-1.amazonaws.com: Quay's blob redirect target for some
+      #     runners (harden-runner logged it blocked on the v3.5.13 tag run,
+      #     2026-12-24)
       #   tuf-repo-cdn.sigstore.dev: cosign's Sigstore TUF root refresh
       #   tuf-repo.github.com, *.blob.core.windows.net: gh attestation verify's
       #     GitHub TUF root and the attestation bundle it then fetches
@@ -1664,6 +1671,7 @@ jobs:
             docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
             quay.io:443
             cdn01.quay.io:443
+            s3.us-east-1.amazonaws.com:443
             tuf-repo-cdn.sigstore.dev:443
             *.blob.core.windows.net:443
             *.actions.githubusercontent.com:443
