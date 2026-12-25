@@ -17,6 +17,20 @@ var errWordRejected = errors.New("the builder rejects this word")
 // errWordTooBig is a word this scan won't expand.
 var errWordTooBig = errors.New("the word expands too far")
 
+// errUnknownValue is a pattern on a value that isn't in the request, so what
+// comes out can't be told.
+var errUnknownValue = errors.New("it edits a value only the builder or the base image knows")
+
+// unknownValue stands for a value set by the builder or the base image. The
+// character isn't assigned, so no real value holds it.
+const unknownValue = "\U000F5A5A"
+
+// wordSpecials are the characters that expanding a word treats differently.
+const wordSpecials = "$\"'\\\uFEFF"
+
+// builderSpace is the whitespace the builder splits an instruction on.
+const builderSpace = "\t\v\f\r "
+
 // maxPatternValue bounds a value matched against a pattern, which takes more
 // than linear time.
 const maxPatternValue = 256
@@ -191,7 +205,7 @@ func (w *builderWord) variable() (string, error) {
 		if pattern == "" {
 			return "", errWordRejected
 		}
-		value, err := w.patternValue(name)
+		value, err := w.patternValue(name, pattern)
 		if err != nil {
 			return "", err
 		}
@@ -234,12 +248,19 @@ func (w *builderWord) withDefault(name string) (string, error) {
 	return value, nil
 }
 
-func (w *builderWord) patternValue(name string) (string, error) {
+func (w *builderWord) patternValue(name, pattern string) (string, error) {
 	value, err := w.getenv(name)
-	if err == nil && len(value) > maxPatternValue {
-		err = errWordTooBig
+	switch {
+	case err != nil:
+		return "", err
+	case value == "":
+		return "", nil
+	case strings.Contains(value, unknownValue) || strings.Contains(pattern, unknownValue):
+		return "", errUnknownValue
+	case len(value) > maxPatternValue:
+		return "", errWordTooBig
 	}
-	return value, err
+	return value, nil
 }
 
 // budgetFor pays for comparing pattern with n parts of value.
@@ -295,7 +316,7 @@ func (w *builderWord) replaced(name string) (string, error) {
 			return "", err
 		}
 	}
-	value, err := w.patternValue(name)
+	value, err := w.patternValue(name, pattern)
 	if err != nil {
 		return "", err
 	}
@@ -321,17 +342,34 @@ func (w *builderWord) replaced(name string) (string, error) {
 	return value, nil
 }
 
-// builderFlags splits the flags in front of an instruction the way the
-// builder's extractBuilderFlags does, byte by byte.
-func builderFlags(line string) []string {
-	var flags []string
+// splitFields splits word at the commas that no quote or expansion holds, so
+// that its parts expand separately to what the whole word does.
+func splitFields(word string, budget *wordBudget) []string {
+	w := &builderWord{in: []rune(word), budget: budget, getenv: func(string) (string, error) { return "x", nil }}
+	var fields []string
+	for {
+		start := w.pos
+		stop, _, err := w.until(',', endOfWord)
+		if err != nil {
+			return []string{word}
+		}
+		if stop == endOfWord {
+			return append(fields, string(w.in[start:]))
+		}
+		fields = append(fields, string(w.in[start:w.pos-1]))
+	}
+}
+
+// builderFlags splits the flags in front of an instruction from the rest the
+// way the builder's extractBuilderFlags does, byte by byte.
+func builderFlags(line string) (flags []string, tail string) {
 	pos := 0
 	for {
 		for pos < len(line) && unicode.IsSpace(rune(line[pos])) {
 			pos++
 		}
 		if !strings.HasPrefix(line[pos:], "--") {
-			return flags
+			return flags, line[pos:]
 		}
 		var word strings.Builder
 		var quote byte
@@ -357,7 +395,7 @@ func builderFlags(line string) []string {
 			word.WriteRune(rune(c))
 		}
 		if word.String() == "--" {
-			return flags
+			return flags, line[pos:]
 		}
 		if quoted || word.Len() > 0 {
 			flags = append(flags, word.String())

@@ -1,6 +1,7 @@
 package dockerfileinspect
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ func TestHostImageRefusal(t *testing.T) {
 		args       map[string]string
 		first      string
 		env        []string
-		platforms  []string
+		builtIns   []string
 		refused    bool
 	}{
 		{name: "archive", file: "FROM " + hostArchive, refused: true},
@@ -59,7 +60,7 @@ func TestHostImageRefusal(t *testing.T) {
 		{name: "undeclared proxy argument", file: "FROM $HTTP_PROXY", args: map[string]string{"HTTP_PROXY": hostArchive}, refused: true},
 		{name: "empty built-in", file: "FROM ${TARGETVARIANT:-" + hostArchive + "}", refused: true},
 		{name: "empty BUILD name", file: "FROM ${BUILDX:+docker.io/}" + hostArchive, refused: true},
-		{name: "platform variant", file: "FROM $TARGETVARIANT", platforms: []string{"linux", "arm", "docker-daemon:app:1"}, refused: true},
+		{name: "platform variant", file: "FROM $TARGETVARIANT", builtIns: []string{"linux", "arm", "docker-daemon:app:1"}, refused: true},
 		{name: "quotes after a variable", file: "FROM $V\"\"" + hostArchive, refused: true},
 		{name: "backslash after a variable", file: "FROM $V\\" + hostArchive, refused: true},
 		{name: "ARG declared again", file: "FROM alpine\nARG P=" + hostArchive + "\nARG P\nCOPY --from=$P / /x", refused: true},
@@ -70,6 +71,28 @@ func TestHostImageRefusal(t *testing.T) {
 		{name: "store with only options", file: "FROM [overlay@:overlay.mount_program=/x]app", refused: true},
 		{name: "variable set by the request", file: "FROM alpine\nCOPY --from=$P / /x", env: []string{"P=" + hostArchive}, refused: true},
 		{name: "ARG name from a variable", file: "FROM alpine\nARG $N=x\nCOPY --from=$P / /x", refused: true},
+		{name: "built-in edited in FROM", file: "FROM ${BUILDOS/linux/" + hostArchive + "}", refused: true},
+		{name: "built-in edited in COPY", file: "FROM alpine\nARG TARGETOS\nCOPY --from=${TARGETOS/linux/" + hostArchive + "} / /x", refused: true},
+		{name: "built-in edited through an ARG", file: "ARG A=$BUILDOS\nFROM ${A/linux/" + hostArchive + "}", refused: true},
+		{name: "base image PATH", file: "FROM alpine\nRUN --mount=type=bind,from=${PATH:+" + hostArchive + "},target=/m ls", refused: true},
+		{name: "base image PATH through ENV", file: "FROM alpine\nENV P=$PATH\nRUN --mount=type=bind,from=${P:+" + hostArchive + "},target=/m ls", refused: true},
+		{name: "no-break space in FROM", file: "FROM ${E#\u00a0}" + hostArchive, refused: true},
+		{name: "byte that reads as a space after a flag", file: "FROM --platform=\u00e0" + hostArchive, refused: true},
+		{name: "byte order mark in a build argument", file: "FROM alpine\nARG P\nCOPY --from=$P / /x", args: map[string]string{"P": "\ufeff" + hostArchive}, refused: true},
+		{name: "byte order mark in an ARG", file: "FROM alpine\nARG P=\ufeff" + hostArchive + "\nCOPY --from=$P / /x", refused: true},
+		{name: "byte order mark in an ENV", file: "FROM alpine\nENV P=\ufeff" + hostArchive + "\nRUN --mount=type=bind,from=$P,target=/m ls", refused: true},
+		{name: "byte order mark in an ENV name", file: "FROM alpine\nENV \ufeffP=" + hostArchive + "\nRUN --mount=type=bind,from=$P,target=/m ls", refused: true},
+		{name: "mount field from a value", file: "FROM alpine\nENV A=x,from=" + hostArchive + "\nENV P=$A\nRUN --mount=type=bind,target=/m,id=$P ls", refused: true},
+		{name: "mount field from the variant", file: "FROM alpine\nARG TARGETVARIANT\nRUN --mount=type=bind,target=/m,id=$TARGETVARIANT ls", builtIns: []string{"x,from=" + hostArchive}, refused: true},
+		{name: "mount field in a default", file: "FROM alpine\nRUN --mount=type=bind,target=/m,id=${X:-a,from=" + hostArchive + "} ls", refused: true},
+		{name: "same line again", file: "ARG P=ab" + hostArchive + "\nARG P=${P#?}\nARG P=${P#?}\nFROM $P", refused: true},
+		{name: "ONBUILD edits a value again", file: "FROM alpine AS a\nENV P=ab" + hostArchive + "\nONBUILD ENV P=${P#?}\nFROM a AS b\nONBUILD RUN true\nFROM b\nRUN --mount=type=bind,from=$P,target=/m ls", refused: true},
+		{name: "GOPATH that extends itself", file: "FROM golang\nENV GOPATH=/go:${GOPATH}\nRUN --mount=type=cache,target=$GOPATH/pkg go build"},
+		{name: "FROM value that extends itself", file: "FROM alpine\nARG S=a\nENV S=$S-b\nCOPY --from=$S /a /b"},
+		{name: "cache id of many variables", file: strings.Repeat("FROM alpine\nARG VERSION=1\nARG NAME=a\nARG VERSION=2\nARG NAME=b\nARG ARCH=c\nARG OS=d\nARG ARCH=e\nARG OS=f\nRUN --mount=type=cache,target=/c,id=$NAME-$VERSION-$OS-$ARCH true\n", 8)},
+		{name: "registry with its slash cut", file: "ARG REGISTRY=docker.io/\nFROM ${REGISTRY%/}/library/alpine"},
+		{name: "built-in in a stage name", file: "FROM alpine AS build-amd64\nFROM build-${TARGETARCH}"},
+		{name: "built-in edited in a cache mount", file: "FROM alpine\nARG TARGETPLATFORM\nRUN --mount=type=cache,target=/c,id=${TARGETPLATFORM//\\//-} true"},
 		{name: "long chain", file: "ARG A=$B\nARG B=$C\nARG C=$D\nARG D=$E\nARG E=$F\nARG F=$G\nARG G=$H\nARG H=$I\nARG I=$J\nARG J=" + hostArchive + "\nFROM $A", refused: true},
 		{name: "COPY ARG reading a variable", file: "FROM alpine\nENV E=" + hostArchive + "\nARG X=$E\nCOPY --from=$X /a /b", refused: true},
 		{name: "ONBUILD COPY", file: "FROM alpine\nONBUILD COPY --from=" + hostArchive + " /a /b", refused: true},
@@ -112,7 +135,7 @@ func TestHostImageRefusal(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := HostImageBuild{Dockerfiles: [][]byte{[]byte(tc.first), []byte(tc.file + "\n")}, BuildArgs: tc.args, Env: tc.env, Platforms: tc.platforms}.Refusal()
+			got := HostImageBuild{Dockerfiles: [][]byte{[]byte(tc.first), []byte(tc.file + "\n")}, BuildArgs: tc.args, Env: tc.env, BuiltIns: tc.builtIns}.Refusal()
 			if (got != "") != tc.refused {
 				t.Errorf("HostImageRefusal = %q, want refused %v", got, tc.refused)
 			}
@@ -126,6 +149,25 @@ func TestHostImageRefusalIsBounded(t *testing.T) {
 	file := "ARG P=" + strings.Repeat("a", 250) + "\nFROM x\n" + strings.Repeat("COPY --from=${P//a*a*a*a*a*b/$P} a b\n", 5000)
 	start := time.Now()
 	if (HostImageBuild{Dockerfiles: [][]byte{[]byte(file)}}).Refusal() == "" {
+		t.Error("the build wasn't refused")
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("the scan took %v", took)
+	}
+}
+
+// Reading a variable with many values has a cost of its own.
+func TestHostImageRefusalManyValues(t *testing.T) {
+	t.Parallel()
+	var file strings.Builder
+	file.WriteString("FROM x\n")
+	for i := range 1000 {
+		fmt.Fprintf(&file, "ENV P=v%d\n", i)
+	}
+	file.WriteString("COPY --from=" + strings.Repeat("${P:+}", 2000) + " a b\n")
+	build := HostImageBuild{Dockerfiles: [][]byte{[]byte(file.String())}}
+	start := time.Now()
+	if build.Refusal() == "" {
 		t.Error("the build wasn't refused")
 	}
 	if took := time.Since(start); took > 10*time.Second {

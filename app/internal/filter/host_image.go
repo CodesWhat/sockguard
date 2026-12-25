@@ -52,15 +52,23 @@ func (p buildPolicy) hostImageChecks(normalizedPath string, query url.Values) (*
 	}
 	checks := &buildHostImages{dockerfileinspect.HostImageBuild{BuildArgs: args}}
 	for key, values := range query {
-		switch strings.ToLower(key) {
-		case "from":
+		// Podman folds a key the way EqualFold does, so "\u017fetenv" counts too.
+		switch {
+		case strings.EqualFold(key, "from"):
 			checks.From = append(checks.From, values...)
-		case "setenv":
+		case strings.EqualFold(key, "additionalbuildcontexts"):
+			checks.From = append(checks.From, contextImages(values)...)
+		case strings.EqualFold(key, "setenv"):
 			checks.Env = append(checks.Env, values...)
-		case "platform":
+		case strings.EqualFold(key, "platform"):
 			for _, value := range values {
-				checks.Platforms = append(checks.Platforms, strings.Split(value, "/")...)
+				for _, platform := range strings.Split(value, ",") {
+					checks.BuiltIns = append(checks.BuiltIns, strings.Split(platform, "/")...)
+				}
 			}
+			checks.BuiltIns = append(checks.BuiltIns, values...)
+		case strings.EqualFold(key, "osversion"), strings.EqualFold(key, "target"):
+			checks.BuiltIns = append(checks.BuiltIns, values...)
 		}
 	}
 	// The parameters are checked on their own first, in case the build is let
@@ -73,6 +81,26 @@ func (h *buildHostImages) denyReason() string {
 		return "build denied: " + refusal + ". An image on the daemon host " + hostImageAck
 	}
 	return ""
+}
+
+// contextImages returns the images among additional build contexts. One with
+// the name in a FROM takes its place before variables are expanded.
+func contextImages(values []string) []string {
+	var images []string
+	for _, value := range values {
+		var contexts map[string]legacyPodmanAdditionalBuildContext
+		if json.Unmarshal([]byte(value), &contexts) == nil {
+			for _, context := range contexts {
+				images = append(images, context.Value)
+			}
+			continue
+		}
+		_, source, _ := strings.Cut(value, "=")
+		if image, ok := strings.CutPrefix(strings.TrimSpace(source), "image:"); ok {
+			images = append(images, image)
+		}
+	}
+	return images
 }
 
 // denyImageStoreFieldReason checks the image names of a create body: the image
