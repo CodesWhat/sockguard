@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"path"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -602,44 +601,44 @@ func (p buildPolicy) inspectPodmanSecretControls(query url.Values) string {
 	if err := json.Unmarshal([]byte(value), &secrets); err != nil {
 		return "build denied: malformed secrets"
 	}
-	if !p.allowBlindWrites && slices.ContainsFunc(secrets, podmanSecretEscapesContext) {
-		return "build denied: a Podman build secret src that escapes the build context writes to the daemon host and requires insecure_allow_body_blind_writes"
+	if p.allowBlindWrites {
+		return ""
+	}
+	for _, secret := range secrets {
+		if reason := podmanSecretDenyReason(secret); reason != "" {
+			return reason
+		}
 	}
 	return ""
 }
 
-// podmanSecretEscapesContext reads one secret spec as Podman and then Buildah
-// (pkg/parse.Secrets) do. Every `src=` is renamed, whatever the type. A file
-// secret is then read from the last `src=` or `env=` value, or from its id when
-// it has neither.
-func podmanSecretEscapesContext(secret string) bool {
-	var id, source, kind string
-	for _, token := range strings.Split(secret, ",") {
-		key, value, found := strings.Cut(token, "=")
+// podmanSecretDenyReason reads one secret spec as Podman and then Buildah
+// (pkg/parse.Secrets) do. Every `src=` is renamed, whatever the type, and only
+// a secret that ends up with one comes from the build context. Without it,
+// Buildah takes the `env=` value or the id as the name of a variable in
+// Podman's own environment or of a file under its working directory, which is
+// / for a system service. Podman's client sends a src for every file it uploads.
+func podmanSecretDenyReason(secret string) string {
+	uploaded := false
+	for _, field := range strings.Split(secret, ",") {
+		key, value, found := strings.Cut(field, "=")
 		if !found {
 			continue
 		}
 		switch key {
-		case "id":
-			id = value
 		case "src":
 			if escapesBuildContext(value) {
-				return true
+				return "build denied: a Podman build secret src that escapes the build context writes to the daemon host and requires insecure_allow_body_blind_writes"
 			}
-			source = value
+			uploaded = value != ""
 		case "env":
-			source, kind = value, "env"
-		case "type":
-			kind = value
+			uploaded = false
 		}
 	}
-	if kind == "env" {
-		return false
+	if !uploaded {
+		return "build denied: a Podman build secret with no src in the build context is read from the daemon host and requires insecure_allow_body_blind_writes"
 	}
-	if source == "" {
-		source = id
-	}
-	return escapesBuildContext(source)
+	return ""
 }
 
 func escapesBuildContext(name string) bool {

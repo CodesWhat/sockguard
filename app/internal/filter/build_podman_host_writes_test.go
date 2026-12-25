@@ -13,6 +13,7 @@ func TestBuildPodmanHostWrites(t *testing.T) {
 	t.Parallel()
 	const (
 		secretReason = "build denied: a Podman build secret src that escapes the build context writes to the daemon host and requires insecure_allow_body_blind_writes"
+		hostReason   = "build denied: a Podman build secret with no src in the build context is read from the daemon host and requires insecure_allow_body_blind_writes"
 		cppReason    = "build denied: Podman cppflags run the C preprocessor on the daemon host and require insecure_allow_body_blind_writes"
 		marker       = "do-not-echo"
 	)
@@ -26,6 +27,9 @@ func TestBuildPodmanHostWrites(t *testing.T) {
 	}
 	secret := func(name, value string) writeCase {
 		return writeCase{name: name, query: one("secrets", value), want: secretReason}
+	}
+	hostRead := func(name, value string) writeCase {
+		return writeCase{name: name, query: one("secrets", value), want: hostReason}
 	}
 	allowed := func(name, key, value string) writeCase {
 		return writeCase{name: name, query: one(key, value)}
@@ -41,15 +45,28 @@ func TestBuildPodmanHostWrites(t *testing.T) {
 		secret("second entry", `["id=a,src=ok","id=b,src=../`+marker+`"]`),
 		secret("second src", `["id=s,src=ok,src=../`+marker+`"]`),
 		secret("env type with a traversal src", `["id=s,type=env,src=../`+marker+`"]`),
-		secret("env name read as a file", `["id=s,env=/`+marker+`,type=file"]`),
-		secret("traversal id as default src", `["id=../`+marker+`"]`),
-		secret("absolute id as default src", `["id=/`+marker+`,type=file"]`),
+		hostRead("env name read as a file", `["id=s,env=/`+marker+`,type=file"]`),
+		hostRead("traversal id as default src", `["id=../`+marker+`"]`),
+		hostRead("absolute id as default src", `["id=/`+marker+`,type=file"]`),
 
+		hostRead("plain id", `["id=s"]`),
+		hostRead("id that is a path from the root", `["id=etc/`+marker+`"]`),
+		hostRead("id typed as a file", `["id=s,type=file"]`),
+		hostRead("id read as a variable", `["id=s,type=env"]`),
+		hostRead("named variable", `["id=s,env=NAME"]`),
+		hostRead("variable after a src", `["id=s,src=file,env=NAME"]`),
+		hostRead("variable after a src, read as a file", `["id=s,src=file,env=NAME,type=file"]`),
+		hostRead("empty src", `["id=s,src="]`),
+		hostRead("src with no value", `["id=s,src"]`),
+		hostRead("src in another case", `["id=s,SRC=file"]`),
+		hostRead("second entry has no src", `["id=a,src=ok","id=b"]`),
+		hostRead("empty entry", `[""]`),
+
+		allowed("bare word after a src", "secrets", `["id=s,src=file,env"]`),
+		allowed("src after a variable", "secrets", `["id=s,env=NAME,src=file"]`),
+		allowed("src read as a variable", "secrets", `["id=s,type=env,src=file"]`),
 		allowed("relative src", "secrets", `["id=s,src=dir/file"]`),
 		allowed("src that cleans inside", "secrets", `["id=s,src=dir/../file"]`),
-		allowed("env type", "secrets", `["id=../s,type=env"]`),
-		allowed("env name", "secrets", `["id=s,env=NAME"]`),
-		allowed("plain id", "secrets", `["id=s"]`),
 		allowed("no secrets", "secrets", `[]`),
 		allowed("empty secrets", "secrets", ""),
 
