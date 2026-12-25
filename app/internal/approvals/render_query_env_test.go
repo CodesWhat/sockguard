@@ -23,6 +23,8 @@ func TestRenderHidesEnvValuesInTheQuery(t *testing.T) {
 		{"versioned path and lower case", "/v1.55/containers/create", "env=" + url.QueryEscape("A="+secret), []string{`"env" = "A=<hidden>"`}},
 		{"exec create", "/containers/abc/exec", envList, []string{`"Env" = "A=<hidden>"`}},
 		{"libpod map", "/libpod/containers/create", "env=" + url.QueryEscape(`{"A":"`+secret+`"}`), []string{`"env" = "<hidden>"`}},
+		{"versioned commit", "/v1.45/commit", "container=abc&changes=USER+root&" + envList, []string{`"container" = "abc"`, `"changes" = "USER root"`, `"Env" = "A=<hidden>"`}},
+		{"libpod commit", "/libpod/commit", envList, []string{`"Env" = "A=<hidden>"`}},
 		{"json list", "/containers/create", "Env=" + url.QueryEscape(` ["A=`+secret+`"]`), []string{`"Env" = "<hidden>"`}},
 		{"service create", "/services/create", "Name=web&TaskTemplate=" + url.QueryEscape(`{"ContainerSpec":{"Env":["A=`+secret+`"]}}`), []string{`"Name" = "web"`, `"TaskTemplate" = "<hidden>"`}},
 		{"service update", "/services/abc/update", "version=7&TaskTemplate=" + url.QueryEscape(`{"ContainerSpec":{"Env":["A=`+secret+`"]}}`), []string{`"version" = "7"`, `"TaskTemplate" = "<hidden>"`}},

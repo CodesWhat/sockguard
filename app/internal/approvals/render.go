@@ -378,12 +378,15 @@ func queryValue(path, key, value string) string {
 }
 
 // carriesEnvBody reports whether path takes a body with environment values:
-// container create, exec create, and service create and update.
+// container create, exec create, commit, and service create and update.
 func carriesEnvBody(path string) bool {
 	segs := strings.Split(strings.Trim(path, "/"), "/")
 	n := len(segs)
 	if n >= 2 && segs[n-1] == "create" {
 		return segs[n-2] == "containers" || segs[n-2] == "services"
+	}
+	if segs[n-1] == "commit" {
+		return true
 	}
 	return n >= 3 && (segs[n-3] == "containers" && segs[n-1] == "exec" ||
 		segs[n-3] == "services" && segs[n-1] == "update")
