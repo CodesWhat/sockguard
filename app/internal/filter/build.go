@@ -263,7 +263,7 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 		return denyReason, nil
 	}
 
-	spool, size, err := p.io.spoolRequestBodyToTempFile(r, "sockguard-build-", maxBuildContextBytes)
+	spool, size, err := p.io.forBuild().spoolRequestBodyToTempFile(r, "sockguard-build-", maxBuildContextBytes)
 	if err != nil {
 		return "", err
 	}

@@ -18,6 +18,11 @@ import (
 // uploads at once, which no honest workload on one proxy comes near.
 const defaultSpoolBudgetBytes int64 = 4 << 30
 
+// maxBuildSpoolBytes is the part of that budget build contexts may hold. A
+// build keeps its spool until it ends, which can take far longer than any
+// other upload, so builds never get all of the space.
+const maxBuildSpoolBytes int64 = 3 << 30
+
 // spoolReserveChunk is the step a spooling request reserves budget in as its
 // file grows, so space is claimed as bytes arrive and a client that declares a
 // large body and sends little holds little.
@@ -29,8 +34,11 @@ const reasonCodeSpoolBudgetExceeded = "request_body_spool_unavailable"
 
 const spoolBudgetExceededReason = "request denied: temporary storage for body inspection is fully reserved by other requests, retry shortly"
 
-// spoolBudget is a byte budget shared by every body spool.
+// spoolBudget is a byte budget shared by every body spool. With a parent, it's
+// a share of that budget, and what it reserves counts against both.
 type spoolBudget struct {
+	parent *spoolBudget
+
 	mu    sync.Mutex
 	limit int64
 	used  int64
@@ -42,10 +50,17 @@ func newSpoolBudget(limit int64) *spoolBudget { return &spoolBudget{limit: limit
 // its ioDeps another.
 var processSpoolBudget = newSpoolBudget(defaultSpoolBudgetBytes)
 
+// processBuildSpoolBudget is the share of it build contexts draw from.
+var processBuildSpoolBudget = processSpoolBudget.share(maxBuildSpoolBytes)
+
+func (b *spoolBudget) share(limit int64) *spoolBudget {
+	return &spoolBudget{parent: b, limit: limit}
+}
+
 func (b *spoolBudget) reserve(n int64) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if n < 0 || b.used+n > b.limit {
+	if n < 0 || b.used+n > b.limit || b.parent != nil && !b.parent.reserve(n) {
 		return false
 	}
 	b.used += n
@@ -59,6 +74,9 @@ func (b *spoolBudget) release(n int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.used = max(b.used-n, 0)
+	if b.parent != nil {
+		b.parent.release(n)
+	}
 }
 
 func (io_ ioDeps) spoolBudget() *spoolBudget {
@@ -66,6 +84,14 @@ func (io_ ioDeps) spoolBudget() *spoolBudget {
 		return io_.SpoolBudget
 	}
 	return processSpoolBudget
+}
+
+// forBuild returns the dependencies with the build share as the budget.
+func (io_ ioDeps) forBuild() ioDeps {
+	if io_.SpoolBudget == nil {
+		io_.SpoolBudget = processBuildSpoolBudget
+	}
+	return io_
 }
 
 var errSpoolBudgetExceeded = errors.New("spool budget exceeded")

@@ -126,3 +126,41 @@ func TestSpoolBudgetTooLargeBodyStillReleasesOnClose(t *testing.T) {
 		t.Fatalf("budget used after close = %d, want 0", used)
 	}
 }
+
+func TestBuildSpoolShareLeavesRoomForOthers(t *testing.T) {
+	t.Parallel()
+	all := newSpoolBudget(10)
+	builds := all.share(6)
+
+	if !builds.reserve(6) || builds.reserve(1) {
+		t.Fatal("builds should get their share and no more")
+	}
+	if !all.reserve(4) || all.reserve(1) {
+		t.Fatal("others should get what builds can't have, and no more")
+	}
+	builds.release(2)
+	if !all.reserve(2) {
+		t.Fatal("what a build releases should go back to everyone")
+	}
+	if builds.reserve(1) {
+		t.Fatal("a build got space the whole budget doesn't have")
+	}
+	builds.release(4)
+	all.release(6)
+	if all.used != 0 || builds.used != 0 {
+		t.Fatalf("still reserved: all = %d, builds = %d", all.used, builds.used)
+	}
+}
+
+func TestBuildsDrawFromTheirShare(t *testing.T) {
+	t.Parallel()
+	if got := (ioDeps{}).forBuild().spoolBudget(); got != processBuildSpoolBudget || got.parent != processSpoolBudget {
+		t.Error("a build should draw from the build share of the process budget")
+	}
+	if got := (ioDeps{}).spoolBudget(); got != processSpoolBudget {
+		t.Error("other uploads should draw from the whole budget")
+	}
+	if maxBuildSpoolBytes+maxImageLoadBodyBytes > defaultSpoolBudgetBytes {
+		t.Error("builds at their limit leave no room for an image load")
+	}
+}
