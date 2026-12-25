@@ -47,7 +47,14 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 const state = JSON.parse(fs.readFileSync(process.env.FAKE_GH_STATE, "utf8"));
 fs.appendFileSync(process.env.FAKE_GH_LOG, args.join(" ") + "\\n");
-if (args[0] === "api") {
+if (args[0] === "api" && args[1].endsWith("/releases/latest")) {
+  const status = state.latestStatus ?? (state.latestTag ? 200 : 404);
+  if (status !== 200) {
+    process.stderr.write("gh: failed (HTTP " + status + ")\\n");
+    process.exit(1);
+  }
+  console.log(JSON.stringify({ tag_name: state.latestTag }));
+} else if (args[0] === "api") {
   const status = state.apiStatus ?? (state.isDraft ? 404 : 200);
   if (status !== 200) {
     process.stderr.write("gh: failed (HTTP " + status + ")\\n");
@@ -137,6 +144,27 @@ describe("publish-release.sh publish", () => {
       assert.match(result.stdout, /is published \(immutable: false\)/);
     });
   }
+
+  for (const [latestTag, expected] of [
+    ["v3.5.15", "true"],
+    ["v3.5.9", "true"],
+    ["v3.5.17", "false"],
+    ["v3.10.0", "false"],
+  ]) {
+    it(`passes --latest=${expected} when ${latestTag} is the current latest`, () => {
+      const result = publish({ assets: assets(), latestTag });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.edits.length, 1);
+      assert.match(result.edits[0], new RegExp(`--latest=${expected} `));
+    });
+  }
+
+  it("leaves the draft alone when the current latest can't be read", () => {
+    const result = publish({ assets: assets(), latestStatus: 500 });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Could not read the current latest release/);
+    assert.deepEqual(result.edits, []);
+  });
 
   const refusals = {
     "a missing asset": [assets(expectedNames().slice(1)), /Missing assets:\nchecksums\.txt\n/],

@@ -1840,8 +1840,11 @@ jobs:
     # own `docker/metadata-action` call instead of consuming a `release` job
     # output, so it never touches that job's diff and stays a trivial rebase
     # against other in-flight changes to this file.
+    #
+    # It doesn't wait for publish-release: the images are public as soon as
+    # `release` finishes, so they get scanned even if the draft never ships.
     name: "Release: Grype Scan (Published Image, ${{ matrix.platform }})"
-    needs: [release, publish-release]
+    needs: [release]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

@@ -115,7 +115,7 @@ Release Cut rechecks the remote branch immediately before tagging. If it moved d
    - Signs the release tarball with cosign (blob signing) into a sigstore bundle (`.sigstore.json`); see `docs/content/docs/verification.mdx`
    - Attests SLSA Build L2 provenance and persists the GHCR image's linked artifact metadata (public repo only; activates automatically when the repo is public)
    - Attaches the source tarball, checksum, bundle and provenance to the same draft
-5. **publish-release** — checks that the draft carries exactly the expected assets, publishes it, sets "latest" for a stable tag from the default branch, and reads it back. When the repo variable `IMMUTABLE_RELEASES` is `true` it also requires the release to be immutable; set that variable when you turn the repository setting on
+5. **publish-release** — checks that the draft carries exactly the expected assets, publishes it, sets "latest" for a stable tag from the default branch unless a newer release already has it, and reads it back. When the repo variable `IMMUTABLE_RELEASES` is `true` it also requires the release to be immutable; set that variable when you turn the repository setting on
 6. **verify-published** — QA-6 end-to-end gate: pulls each published image tag (ghcr, docker.io, quay.io) and the release tarball + signature assets, then runs the *exact* `cosign verify` / `cosign verify-blob` commands published in `docs/content/docs/verification.mdx`. Catches drift between the operator-facing docs and the actual pipeline.
 
 **Verify the release:**
@@ -163,7 +163,7 @@ The `publish-chart` job pushes the chart to `oci://ghcr.io/codeswhat/charts/sock
 
 Chart publishing is isolated from the image release. No other job needs `publish-chart`: `verify-published` (QA-6) and `pin-chart-digest` run whether or not the chart publishes, so a chart failure never skips or reddens the image and tarball checks or the pin. The chart's own checks are the `publish-chart` and `verify-chart` jobs.
 
-1. It waits for the `release` job, then re-resolves the image's multi-arch manifest-list digest from GHCR and refuses any digest the release job did not publish.
+1. It waits for the `release` and `publish-release` jobs, then re-resolves the image's multi-arch manifest-list digest from GHCR and refuses any digest the release job did not publish.
 2. The tagged tree still has the prepublication empty `image.tag`, because `pin-chart-digest` writes the pin to the development branch only after verification. `publish-chart` applies the same `scripts/pin-chart-image-digest.mjs` pin to its own throwaway checkout (nothing is committed), runs `helm lint` and `helm package`, then `scripts/assert-chart-release.mjs` reads Chart.yaml and values back out of the package and requires chart `version` == `appVersion` == the tag, and `image.tag` == `<version>@<digest>`.
 3. `scripts/ci/chart-oci.sh push` never overwrites a version. It treats only a definite "not found" as absent and fails on anything else (auth, rate limit, network). Between `helm push` attempts it looks for the version again, so a push that errored after landing is adopted, not repeated. It reads the registry digest from helm's `Digest:` line.
 4. `chart-oci.sh verify-contents` requires `CHART_PACKAGE` to point to this run's locally built package. It pulls the published version and compares every regular file path and its contents with that package, ignoring archive timestamps and compression metadata. Extra, missing, changed, duplicate or linked files fail before signing. It then runs `assert-chart-release.mjs` on the pulled chart to check the tag and image digest, whether this run pushed it or found it already there.
@@ -177,7 +177,7 @@ Helm is installed from a version-pinned tarball whose SHA-256 is checked in the 
 
 #### No chart if `main` moved past the tag
 
-`publish-chart` runs only when the tag's commit is the default branch HEAD (`verify-ci`'s `latest` output). If anything merged to `main` between the tag and the release workflow's check, `latest` is false and no chart publishes, with no failure to point at: `publish-chart` and `verify-chart` just show as skipped. The image and everything else still release. To recover, rerun the `release-from-tag.yml` run only if `main` is back at the tag commit; otherwise publish the chart by hand: with the chart pinned as in step 2, `helm push` it to `oci://ghcr.io/codeswhat/charts`, `cosign sign` the digest helm prints, and run `scripts/verify-published-release.sh --chart-only --tag <tag>`.
+`publish-chart` runs only when the tag's commit is the default branch HEAD (`verify-ci`'s `latest` output). If anything merged to `main` between the tag and the release workflow's check, `latest` is false and no chart publishes, with no failure to point at: `publish-chart` and `verify-chart` just show as skipped. The image and everything else still release. A rerun can't recover it, because `latest` is only recomputed by a full rerun and the build jobs refuse one after publication. Publish the chart by hand: with the chart pinned as in step 2, `helm push` it to `oci://ghcr.io/codeswhat/charts`, `cosign sign` the digest helm prints, and run `scripts/verify-published-release.sh --chart-only --tag <tag>`.
 
 #### First publish: package visibility
 
@@ -203,7 +203,7 @@ While it's a draft:
 1. Open the failed `release-from-tag` run and find the job that failed.
 2. Rerun it with "Re-run failed jobs", not "Re-run all jobs". A rerun replays the original tag commit, so it publishes the same source. A rerun of `goreleaser` deletes the leftover draft and makes a new one (`release.replace_existing_draft: true`), and the `release` job replaces its own assets.
 3. If `publish-release` refuses the asset list, its log names what's missing or unexpected. Fix that, then rerun it.
-4. If a rerun can't recover it, build the missing assets locally from the tag with `goreleaser release --clean --release-notes=../release-notes.md` in `app/` and upload them with `gh release upload <tag> <files> --clobber`. Re-sign anything you upload by hand so the checksum and bundle files still match. This only works on a draft. Then rerun `publish-release`.
+4. If reruns can't recover it, leave the draft unpublished and ship a new patch release. Don't build or sign assets by hand: a bundle signed outside the workflow doesn't carry its identity, so verification fails.
 
 After publication:
 

@@ -86,6 +86,35 @@ check_assets() {
   die "Release ${tag} does not carry exactly the expected assets; not publishing."
 }
 
+# Sets `newest` to the current latest release's tag, empty when there is none.
+read_latest() {
+  local out
+  if out="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" 2>&1)"; then
+    newest="$(printf '%s' "${out}" | jq -r '.tag_name')"
+    return 0
+  fi
+  case "${out}" in
+    *"(HTTP 404)"*) newest="" ;;
+    *)
+      echo "${out}" >&2
+      return 1
+      ;;
+  esac
+}
+
+# A late rerun reuses the latest=true its run computed, so a release that has
+# since been overtaken must not take "latest" back.
+keep_latest_forward() {
+  local newest=""
+  [ "${latest}" = "true" ] || return 0
+  retry read_latest || die "Could not read the current latest release."
+  if [ -n "${newest}" ] && [ "${newest}" != "${tag}" ] &&
+    [ "$(printf '%s\n' "${tag}" "${newest}" | sort -V | tail -n 1)" = "${newest}" ]; then
+    echo "${newest} is newer than ${tag}; publishing ${tag} without marking it latest."
+    latest="false"
+  fi
+}
+
 # Sets `immutable`; fails while the release is not yet in the wanted state.
 read_published() {
   local published
@@ -102,6 +131,7 @@ publish() {
 
   draft="$(printf '%s' "${release}" | jq -r '.isDraft')"
   if [ "${draft}" = "true" ]; then
+    keep_latest_forward
     # gh ignores --verify-tag unless --tag is passed too. Without the check,
     # publishing a draft whose tag is gone would create a new tag.
     retry gh release edit "${tag}" --repo "${GITHUB_REPOSITORY}" \

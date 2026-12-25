@@ -58,9 +58,11 @@ test("the release stays a draft until every asset is attached", () => {
       'publish-release.sh publish --tag "$' + '{RELEASE_TAG}" --latest "$' + '{RELEASE_LATEST}"',
     ),
   );
-  for (const name of ["publish-chart", "verify-published", "release-image-scan"]) {
+  for (const name of ["publish-chart", "verify-published"]) {
     assert.match(workflowJob(workflow, name), /^ {4}needs: \[.*publish-release\]$/m, name);
   }
+  // The images are public before the release is, so their scan doesn't wait.
+  assert.match(workflowJob(workflow, "release-image-scan"), /^ {4}needs: \[release\]$/m);
 });
 
 test("image provenance can persist its artifact metadata storage record", () => {
