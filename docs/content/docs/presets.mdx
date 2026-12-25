@@ -1,6 +1,6 @@
 ---
 title: Presets
-description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, caddy-docker-proxy, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, WUD, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Vector, CrowdSec, Telegraf, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
+description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, caddy-docker-proxy, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, WUD, docker-volume-backup, Ofelia, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Vector, CrowdSec, Telegraf, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
 ---
 
 Sockguard ships with ready-made config presets for common Docker consumers. All presets are bundled in the container image at `/etc/sockguard/`.
@@ -46,6 +46,8 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `watchtower` | Unit-pinned | Watchtower v1.21.2 (nicholas-fedor) and containrrr v1.7.1, not yet tested against a live Watchtower |
 | `diun` | Unit-pinned | Read from the crazy-max/diun default branch with no version pinned, not yet tested against a live Diun |
 | `wud` | Unit-pinned | WUD 9.11.0 (dockerode 5.0.1), read from source. Watch only: ping, /events, container list and inspect, image inspect, and Swarm service, node and info reads as an opt-in. Not yet tested against a live WUD |
+| `docker-volume-backup` | Unit-pinned | docker-volume-backup v2.52.0 (moby/client v0.6.3), read from source. Ping, /info, container and service list, stop and start, and exec as an opt-in. Not yet tested against a live docker-volume-backup |
+| `ofelia` | Unit-pinned | Ofelia v0.3.23 (go-dockerclient 1.12.4), read from source. job-exec only: container list, /version and exec, with the 0.4.0 beta reads as an opt-in. Not yet tested against a live Ofelia |
 | `homepage` | Unit-pinned | Read from the gethomepage/homepage default branch with no version pinned, not yet tested against a live Homepage |
 | `portainer` | Policy-pinned | Only the inspect-output passthrough and the container-remove query controls are tested. There is no call-surface test and no live Portainer |
 | `github-actions-runner`, `gitlab-runner`, `cis-docker-benchmark` | Policy-pinned | Run through the integration suite against a real dockerd, not against a live runner or the benchmark scanner. The GitHub Actions and GitLab runner presets also run under `ownership.implicit_volumes: create`; unit tests pin that a missing named volume is created with the owner label and a volume held by another owner is refused, and no live runner has exercised either |
@@ -1194,6 +1196,36 @@ For the Swarm watcher (`WUD_WATCHER_SWARM_*`), copy the preset and uncomment the
 
 The `docker` and `dockercompose` update triggers aren't supported. They rebuild each container from its inspect response. With default redaction, the new container would lose the env you set, and a port bound to `127.0.0.1` would be published on `0.0.0.0`. The preset refuses the image pull, so an update stops with nothing changed.
 
+## docker-volume-backup (`docker-volume-backup.yaml`)
+
+Access for [offen/docker-volume-backup](https://github.com/offen/docker-volume-backup) to stop labelled containers during a backup and start them again.
+
+**Use for:** `docker-volume-backup.stop-during-backup` on plain containers, and command labels through the exec opt-in.
+
+It allows `/_ping`, `/info`, the container list, the Swarm service list, and container stop and start. Every run lists containers and reads `/info`. On a Swarm manager it also lists services, and a refusal there aborts the run. Everything else is denied. Backing up volumes and sending notifications make no Docker calls, and a plain backup with no labels needs no socket at all.
+
+Stop and start work on any container, not only labelled ones. To narrow them, set `ownership.owner` for [owner label isolation](/configuration#owner-label-isolation). Stop, start and exec are then refused on any container that doesn't carry that owner label, and lists are filtered to it. `response.visible_resource_labels` only limits reads.
+
+Allow stop and start both or neither. If start is refused, the containers stay stopped.
+
+For command labels such as `docker-volume-backup.archive-pre`, copy the preset, uncomment the `request_body.exec` block and the three exec rules, and list each command's argv in `allowed_commands`.
+
+Stopping or scaling Swarm services isn't supported. It inspects the service and posts the whole spec back, which would erase the service's env with default redaction.
+
+## Ofelia (`ofelia.yaml`)
+
+Access for [Ofelia](https://github.com/mcuadros/ofelia) to run `job-exec` jobs in running containers.
+
+**Use for:** `job-exec` and `job-local` jobs.
+
+It allows the container list, `/version`, and exec create, start and inspect. Everything else is denied. Exec is limited to the commands in `request_body.exec.allowed_commands`. The preset ships with a placeholder that matches no real job, so jobs won't run until you replace it with your commands. The list can't be empty, or Sockguard won't start. `allow_root_user` is on because Ofelia runs jobs as root unless told otherwise.
+
+The allowlist limits which commands run, not which containers they run in. Containers labeled `com.sockguard.exec=deny` are always refused, and [owner label isolation](/configuration#owner-label-isolation) narrows the rest.
+
+`job-run` and `job-service-run` aren't supported. A container that labels itself `ofelia.service=true` can define a job with any image and bind mounts. `job-local` makes no Docker calls.
+
+For the 0.4.0 betas, uncomment the rules for `/_ping`, `/info`, `/events` and container inspect. The inspect rule lets Ofelia read any container.
+
 ## Autoheal (`autoheal.yaml`)
 
 Minimal access for [docker-autoheal](https://github.com/willfarrell/docker-autoheal).
@@ -1449,7 +1481,7 @@ binds container-local TCP and never writes into the volume the example mounts.
 Sockguard also runs as UID 65532, so it can't open a stock `0660 root:docker`
 socket without `group_add`.
 
-All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 46
+All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 48
 files there aren't workload presets: `sockguard.yaml` is the default config the
 container loads when no `-c` is given, and `discovery.yaml` and
 `multi-listener.yaml` are covered in [Configuration](/configuration).

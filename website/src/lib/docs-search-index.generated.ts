@@ -170,6 +170,8 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [6,"Komodo with deploy (komodo-with-deploy.yaml)","komodo-with-deploy-komodo-with-deployyaml"],
   [6,"Diun (diun.yaml)","diun-diunyaml"],
   [6,"WUD (wud.yaml)","wud-wudyaml"],
+  [6,"docker-volume-backup (docker-volume-backup.yaml)","docker-volume-backup-docker-volume-backupyaml"],
+  [6,"Ofelia (ofelia.yaml)","ofelia-ofeliayaml"],
   [6,"Autoheal (autoheal.yaml)","autoheal-autohealyaml"],
   [6,"GitHub Actions Self-Hosted Runner (github-actions-runner.yaml)","github-actions-self-hosted-runner-github-actions-runneryaml"],
   [6,"GitLab Runner (Docker Executor) (gitlab-runner.yaml)","gitlab-runner-docker-executor-gitlab-runneryaml"],

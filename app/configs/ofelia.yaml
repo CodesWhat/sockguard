@@ -1,0 +1,85 @@
+# Sockguard, Ofelia Preset
+#
+# Access for Ofelia (github.com/mcuadros/ofelia) to run job-exec jobs in
+# containers that are already running.
+#
+# Verified against mcuadros/ofelia v0.3.23 (fsouza/go-dockerclient 1.12.4),
+# cli/docker-labels.go and core/execjob.go. Read from source, not run against a
+# live Ofelia. Ofelia sends paths with no version prefix and doesn't ping.
+#
+# Allows: the container list (read once at startup with -d), GET /version, exec
+# create, exec start and exec inspect.
+# Denies: every other read and write.
+#
+# YOU MUST ADD YOUR COMMANDS. allowed_commands ships with one placeholder that
+# matches no real job, so every exec is refused and jobs won't run until you
+# replace it with your commands. The list can't be empty: Sockguard won't start
+# with exec rules and no allowlist.
+#
+# job-run and job-service-run are NOT supported. A container that labels itself
+# ofelia.service=true can define a job with any image and bind mounts.
+# job-local runs inside the Ofelia container and makes no Docker calls.
+#
+# The allowlist limits which commands run, not which containers they run in.
+# Containers labeled com.sockguard.exec=deny are always refused. To narrow the
+# rest, set ownership.owner (owner label isolation).
+#
+# Default response redaction stays on.
+
+upstream:
+  socket: /var/run/docker.sock
+
+log:
+  level: info
+  format: json
+  access_log: true
+
+health:
+  enabled: true
+  path: /health
+
+request_body:
+  exec:
+    allow_privileged: false
+    # Ofelia runs jobs as root unless told otherwise (user defaults to "root").
+    allow_root_user: true
+    # One entry per job command, one string per argv word. An exec is refused
+    # unless its whole argv matches an entry. Replace the placeholder, which
+    # only keeps the preset valid and refuses every real command.
+    allowed_commands:
+      - ["/replace-with-your-job-command"]
+      # - ["/usr/local/bin/cleanup.sh", "--daily"]
+
+rules:
+  # job-exec definitions from container labels, read once at startup.
+  - match: { method: GET, path: "/containers/json" }
+    action: allow
+  # Read before each job-exec run.
+  - match: { method: GET, path: "/version" }
+    action: allow
+
+  # job-exec: create, start, then inspect for the exit code.
+  - match: { method: POST, path: "/containers/*/exec" }
+    action: allow
+  - match: { method: POST, path: "/exec/*/start" }
+    action: allow
+  - match: { method: GET, path: "/exec/*/json" }
+    action: allow
+
+  # Ofelia 0.4.0 betas. Uncomment all of these only if you run one. The
+  # container inspect rule lets Ofelia read any container, not only itself.
+  # - match: { method: GET, path: "/_ping" }
+  #   action: allow
+  # - match: { method: HEAD, path: "/_ping" }
+  #   action: allow
+  # - match: { method: GET, path: "/info" }
+  #   action: allow
+  # - match: { method: GET, path: "/events" }
+  #   action: allow
+  # - match: { method: GET, path: "/containers/*/json" }
+  #   action: allow
+
+  # Deny everything else.
+  - match: { method: "*", path: "/**" }
+    action: deny
+    reason: "not allowed by ofelia preset"

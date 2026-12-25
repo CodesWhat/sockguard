@@ -356,3 +356,47 @@ func TestWUDWatchFieldsSurviveDefaultRedaction(t *testing.T) {
 	check("image Created", image["Created"], "2026-01-02T03:04:05.000000006Z")
 	check("image Config.Labels", nestedMapForTest(t, image, "Config")["Labels"], wantLabels)
 }
+
+// TestDockerVolumeBackupServiceFieldsSurviveDefaultRedaction pins the Swarm
+// service list fields docker-volume-backup reads on a manager.
+func TestDockerVolumeBackupServiceFieldsSurviveDefaultRedaction(t *testing.T) {
+	t.Parallel()
+	filter := New(defaultRedactionOptions())
+
+	resp := newResponseForTest(t, http.MethodGet, "/v1.57/services?status=true", `[{
+		"ID":"svc-1",
+		"Spec":{
+			"Name":"web",
+			"Labels":{"docker-volume-backup.stop-during-backup":"true"},
+			"Mode":{"Replicated":{"Replicas":3}},
+			"TaskTemplate":{"ContainerSpec":{"Env":["API_KEY=secret"]}}
+		}
+	}]`)
+	if err := filter.ModifyResponse(resp); err != nil {
+		t.Fatalf("ModifyResponse(service list) error = %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read service list body: %v", err)
+	}
+	var list []map[string]any
+	if err := json.Unmarshal(body, &list); err != nil {
+		t.Fatalf("unmarshal service list: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("service list length = %d, want 1", len(list))
+	}
+	check := func(field string, got, want any) {
+		t.Helper()
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %#v, want %#v", field, got, want)
+		}
+	}
+	spec := nestedMapForTest(t, list[0], "Spec")
+	check("service ID", list[0]["ID"], "svc-1")
+	check("service Spec.Name", spec["Name"], "web")
+	check("service Spec.Labels", spec["Labels"], map[string]any{"docker-volume-backup.stop-during-backup": "true"})
+	check("service Spec.Mode.Replicated.Replicas", nestedMapForTest(t, nestedMapForTest(t, spec, "Mode"), "Replicated")["Replicas"], float64(3))
+	// Guard against a filter that silently did nothing.
+	check("service Env", nestedMapForTest(t, nestedMapForTest(t, spec, "TaskTemplate"), "ContainerSpec")["Env"], []any{})
+}

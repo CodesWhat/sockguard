@@ -1,0 +1,96 @@
+# Sockguard, docker-volume-backup Preset
+#
+# Access for offen/docker-volume-backup (github.com/offen/docker-volume-backup)
+# to stop labelled containers during a backup and start them again.
+#
+# Verified against offen/docker-volume-backup v2.52.0 (moby/client v0.6.3),
+# cmd/backup/{script,exec,stop_restart}.go. Read from source, not run against a
+# live docker-volume-backup.
+#
+# Allows: HEAD and GET /_ping, GET /info, the container list, the Swarm service
+# list, and container stop and start. Every run pings, lists containers and
+# reads /info. On a Swarm manager it also lists services, and a refusal there
+# aborts the run.
+# Denies: every other read and write.
+#
+# Stop and start work on ANY container, not only the ones labelled
+# docker-volume-backup.stop-during-backup. The label is applied by
+# docker-volume-backup, not by Sockguard. To narrow it, set ownership.owner
+# (owner label isolation): Sockguard then refuses stop, start and exec on any
+# container that doesn't carry com.sockguard.owner=<that value>, and filters
+# lists to the same label. Add the label to every container this instance may
+# stop, and to the containers it runs commands in.
+# response.visible_resource_labels only limits reads, so it doesn't narrow stop
+# or start.
+#
+# Allow stop and start both or neither. If start is refused, the containers
+# stay stopped.
+#
+# Swarm service scaling (the stop label on a Swarm service) is NOT supported.
+# It inspects the service and posts the whole spec back. With default response
+# redaction that would erase the service's env.
+#
+# Command labels (docker-volume-backup.archive-pre and similar) need the
+# commented exec opt-in below. Backing up volumes and sending notifications
+# make no Docker calls, and a plain backup with no labels needs no socket at
+# all.
+#
+# Default response redaction stays on.
+
+upstream:
+  socket: /var/run/docker.sock
+
+log:
+  level: info
+  format: json
+  access_log: true
+
+health:
+  enabled: true
+  path: /health
+
+# Command label opt-in, part 1 of 2. Uncomment this block and the three exec
+# rules below. List the exact argv of every command label, split into one entry
+# per word. allow_root_user is needed because a label without a user runs as the
+# container's configured user, which Sockguard treats as root.
+# request_body:
+#   exec:
+#     allow_privileged: false
+#     allow_root_user: true
+#     allowed_commands:
+#       - ["/usr/local/bin/pre-backup.sh"]
+
+rules:
+  # Version negotiation.
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+
+  # Read on every run.
+  - match: { method: GET, path: "/info" }
+    action: allow
+  - match: { method: GET, path: "/containers/json" }
+    action: allow
+  # Swarm managers only. A refusal aborts the run.
+  - match: { method: GET, path: "/services" }
+    action: allow
+
+  # docker-volume-backup.stop-during-backup. Keep both or neither.
+  - match: { method: POST, path: "/containers/*/stop" }
+    action: allow
+  - match: { method: POST, path: "/containers/*/start" }
+    action: allow
+
+  # Command label opt-in, part 2 of 2.
+  # - match: { method: POST, path: "/containers/*/exec" }
+  #   action: allow
+  # - match: { method: POST, path: "/exec/*/start" }
+  #   action: allow
+  # - match: { method: GET, path: "/exec/*/json" }
+  #   action: allow
+
+  # Deny everything else.
+  - match: { method: "*", path: "/**" }
+    action: deny
+    reason: "not allowed by docker-volume-backup preset"
