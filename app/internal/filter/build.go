@@ -252,6 +252,9 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 	// The files are named, and a value that points outside the body refused,
 	// before the body is read: Podman builds from a fetched or daemon-host
 	// file just as readily when the request sends no context at all.
+	if hostImages != nil {
+		hostImages.Repeats = dockerfileRepeats(dockerfileParam)
+	}
 	files, denyReason := buildInstructionFiles(normalizedPath, dockerfileParam)
 	if denyReason != "" {
 		if unrestricted {

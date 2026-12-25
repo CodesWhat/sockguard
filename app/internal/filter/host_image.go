@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerfileinspect"
@@ -54,19 +55,14 @@ func (p buildPolicy) hostImageChecks(normalizedPath string, query url.Values) (*
 	for key, values := range query {
 		// Podman folds a key the way EqualFold does, so "\u017fetenv" counts too.
 		switch {
-		case strings.EqualFold(key, "from"):
+		case strings.EqualFold(key, "from"), strings.EqualFold(key, "sbom-scanner-image"):
 			checks.From = append(checks.From, values...)
 		case strings.EqualFold(key, "additionalbuildcontexts"):
 			checks.From = append(checks.From, contextImages(values)...)
 		case strings.EqualFold(key, "setenv"):
 			checks.Env = append(checks.Env, values...)
 		case strings.EqualFold(key, "platform"):
-			for _, value := range values {
-				for _, platform := range strings.Split(value, ",") {
-					checks.BuiltIns = append(checks.BuiltIns, strings.Split(platform, "/")...)
-				}
-			}
-			checks.BuiltIns = append(checks.BuiltIns, values...)
+			checks.BuiltIns = append(checks.BuiltIns, platformParts(values)...)
 		case strings.EqualFold(key, "osversion"), strings.EqualFold(key, "target"):
 			checks.BuiltIns = append(checks.BuiltIns, values...)
 		}
@@ -81,6 +77,38 @@ func (h *buildHostImages) denyReason() string {
 		return "build denied: " + refusal + ". An image on the daemon host " + hostImageAck
 	}
 	return ""
+}
+
+// platformParts returns what platform values can put in the builder's
+// variables. Podman splits a platform into parts and lowercases them.
+func platformParts(values []string) []string {
+	var parts []string
+	for _, value := range values {
+		for _, v := range []string{value, strings.ToLower(value)} {
+			parts = append(parts, v)
+			parts = append(parts, strings.FieldsFunc(v, func(r rune) bool { return strings.ContainsRune("/,()+", r) })...)
+			parts = append(parts, strings.Split(v, "/")...)
+		}
+	}
+	slices.Sort(parts)
+	return slices.Compact(parts)
+}
+
+// dockerfileRepeats is how often a dockerfile parameter names the same file.
+// Podman joins a file each time it's named.
+func dockerfileRepeats(value string) int {
+	var files []string
+	if json.Unmarshal([]byte(value), &files) != nil {
+		return 1
+	}
+	counts := make(map[string]int)
+	most := 1
+	for _, file := range files {
+		name, _ := podmanBuildContextFile(file)
+		counts[name]++
+		most = max(most, counts[name])
+	}
+	return most
 }
 
 // contextImages returns the images among additional build contexts. One with
