@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Allow the `runc` runtime in the Portainer preset, so recreating a container from inspect output is no longer denied.
 - Add the required `--dir` flag to the README's TLS bootstrap example and explain when to restart Sockguard after policy edits in the site's Secure setup.
 - Refuse a container create, pod create or manifest body that names an image store by path when warn or audit mode would forward a request another check denied.
+- Set a login mode for Drydock in the README quick start and publish its UI on loopback. A new install refused every login without it.
 
 ## [3.5.15] - 2026-12-25
 
