@@ -115,6 +115,9 @@ func TestDockerVolumeBackupPresetExecOptIn(t *testing.T) {
 		{"exec-inspect", http.MethodGet, "/exec/abc/json", "", true},
 		{"v-prefixed-exec-inspect", http.MethodGet, "/v1.57/exec/abc/json", "", true},
 		{"exec-create-other-command-denied", http.MethodPost, "/containers/abc/exec", body("/bin/sh", ""), false},
+		// BASH_ENV and LD_PRELOAD would run other code ahead of a listed command.
+		{"exec-create-bash-env-denied", http.MethodPost, "/containers/abc/exec", `{"Cmd":["` + listed + `"],"Env":["BASH_ENV=$(id)"]}`, false},
+		{"exec-create-ld-preload-denied", http.MethodPost, "/containers/abc/exec", `{"Cmd":["` + listed + `"],"Env":["LD_PRELOAD=/tmp/x.so"]}`, false},
 		{"exec-create-privileged-denied", http.MethodPost, "/containers/abc/exec", body(listed, `,"Privileged":true`), false},
 		{"service-inspect-denied", http.MethodGet, "/services/abc", "", false},
 		{"service-update-denied", http.MethodPost, "/services/abc/update?version=1", `{}`, false},
@@ -168,9 +171,13 @@ func writeDockerVolumeBackupExecOptIn(t *testing.T) string {
 	}
 
 	replace("\n# request_body:\n#   exec:\n#     allow_privileged: false\n#     allow_root_user: true\n"+
-		"#     allowed_commands:\n#       - [\"/usr/local/bin/pre-backup.sh\"]\n",
+		"#     allowed_commands:\n#       - [\"/usr/local/bin/pre-backup.sh\"]\n"+
+		"#     # The one variable docker-volume-backup sends. Without this list a client\n"+
+		"#     # could set BASH_ENV or LD_PRELOAD and run other code.\n"+
+		"#     allowed_env_vars:\n#       - COMMAND_RUNTIME_ARCHIVE_FILEPATH\n",
 		"\nrequest_body:\n  exec:\n    allow_privileged: false\n    allow_root_user: true\n"+
-			"    allowed_commands:\n      - [\"/usr/local/bin/pre-backup.sh\"]\n")
+			"    allowed_commands:\n      - [\"/usr/local/bin/pre-backup.sh\"]\n"+
+			"    allowed_env_vars:\n      - COMMAND_RUNTIME_ARCHIVE_FILEPATH\n")
 	for _, rule := range []struct{ method, route string }{
 		{"POST", "/containers/*/exec"},
 		{"POST", "/exec/*/start"},

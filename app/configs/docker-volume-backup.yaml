@@ -28,10 +28,13 @@
 #
 # Swarm service scaling (the stop label on a Swarm service) is NOT supported.
 # It inspects the service and posts the whole spec back. With default response
-# redaction that would erase the service's env.
+# redaction that would erase the service's env. Remove the stop label from Swarm
+# services and their containers: with it, every run fails and makes no backup.
 #
 # Command labels (docker-volume-backup.archive-pre and similar) need the
-# commented exec opt-in below. Backing up volumes and sending notifications
+# commented exec opt-in below. With a command label set and its command refused,
+# the run fails: a refused archive-pre means no archive is made, and a refused
+# archive-post means the archive never reaches your storage. Backing up volumes and sending notifications
 # make no Docker calls, and a plain backup with no labels needs no socket at
 # all.
 #
@@ -59,6 +62,10 @@ health:
 #     allow_root_user: true
 #     allowed_commands:
 #       - ["/usr/local/bin/pre-backup.sh"]
+#     # The one variable docker-volume-backup sends. Without this list a client
+#     # could set BASH_ENV or LD_PRELOAD and run other code.
+#     allowed_env_vars:
+#       - COMMAND_RUNTIME_ARCHIVE_FILEPATH
 
 rules:
   # Version negotiation.

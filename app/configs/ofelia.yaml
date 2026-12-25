@@ -14,7 +14,8 @@
 # YOU MUST ADD YOUR COMMANDS. allowed_commands ships with one placeholder that
 # matches no real job, so every exec is refused and jobs won't run until you
 # replace it with your commands. The list can't be empty: Sockguard won't start
-# with exec rules and no allowlist.
+# with exec rules and no allowlist. Jobs that set environment are refused too,
+# until you list the variable names in allowed_env_vars.
 #
 # job-run and job-service-run are NOT supported. A container that labels itself
 # ofelia.service=true can define a job with any image and bind mounts.
@@ -49,6 +50,14 @@ request_body:
     allowed_commands:
       - ["/replace-with-your-job-command"]
       # - ["/usr/local/bin/cleanup.sh", "--daily"]
+    # Every Env entry is refused, because a variable such as BASH_ENV or
+    # LD_PRELOAD can run other code ahead of a listed command. An empty
+    # allowed_env_vars would allow any variable. If your jobs set environment,
+    # put those names in allowed_env_vars and remove denied_env_vars.
+    allowed_env_vars:
+      - SOCKGUARD_NO_EXEC_ENV
+    denied_env_vars:
+      - SOCKGUARD_NO_EXEC_ENV
 
 rules:
   # job-exec definitions from container labels, read once at startup.

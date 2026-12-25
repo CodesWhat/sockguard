@@ -27,6 +27,11 @@ func ofeliaExecBody(cmd, extra string) string {
 		`"AttachStdout":true,"AttachStderr":true` + extra + `}`
 }
 
+// ofeliaExecEnvBody is ofeliaExecBody with one environment entry.
+func ofeliaExecEnvBody(cmd, env string) string {
+	return strings.Replace(ofeliaExecBody(cmd, ""), `"Env":null`, `"Env":["`+env+`"]`, 1)
+}
+
 // TestOfeliaPresetConformance pins the Docker Engine API surface Ofelia v0.3.23
 // (fsouza/go-dockerclient 1.12.4) uses for job-exec. The call sites are
 // cli/docker-labels.go and core/execjob.go. Paths carry no version prefix.
@@ -104,6 +109,9 @@ func TestOfeliaPresetWithCommand(t *testing.T) {
 	cases := []presetCase{
 		{"exec-create-listed", http.MethodPost, "/containers/web/exec", ofeliaExecBody(listed, ""), true},
 		{"exec-create-other-command-denied", http.MethodPost, "/containers/web/exec", ofeliaExecBody("/bin/sh", ""), false},
+		// BASH_ENV and LD_PRELOAD would run other code ahead of a listed command.
+		{"exec-create-bash-env-denied", http.MethodPost, "/containers/web/exec", ofeliaExecEnvBody(listed, "BASH_ENV=$(id)"), false},
+		{"exec-create-ld-preload-denied", http.MethodPost, "/containers/web/exec", ofeliaExecEnvBody(listed, "LD_PRELOAD=/tmp/x.so"), false},
 		{"exec-create-privileged-denied", http.MethodPost, "/containers/web/exec", ofeliaExecBody(listed, `,"Privileged":true`), false},
 	}
 	for _, c := range cases {
@@ -120,6 +128,30 @@ func TestOfeliaPresetWithCommand(t *testing.T) {
 		}
 	}
 
+	if err := validatePresetConfig(path); err != nil {
+		t.Fatalf("validate edited preset: %v", err)
+	}
+}
+
+// TestOfeliaPresetWithEnv proves that the documented edit allows a job's own
+// variable and still refuses the rest.
+func TestOfeliaPresetWithEnv(t *testing.T) {
+	const listed = "/usr/local/bin/cleanup.sh"
+	path := writeOfeliaPreset(t, map[string]string{
+		ofeliaPlaceholder: "      - [\"" + listed + "\"]\n",
+		"    allowed_env_vars:\n      - SOCKGUARD_NO_EXEC_ENV\n    denied_env_vars:\n      - SOCKGUARD_NO_EXEC_ENV\n": "    allowed_env_vars:\n      - RETENTION_DAYS\n",
+	})
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("load edited preset: %v", err)
+	}
+	handler := drydockPresetHandlerFromConfig(t, cfg)
+	for _, c := range []presetCase{
+		{"listed-env", http.MethodPost, "/containers/web/exec", ofeliaExecEnvBody(listed, "RETENTION_DAYS=7"), true},
+		{"other-env-denied", http.MethodPost, "/containers/web/exec", ofeliaExecEnvBody(listed, "BASH_ENV=$(id)"), false},
+	} {
+		fireDrydockCase(t, handler, c)
+	}
 	if err := validatePresetConfig(path); err != nil {
 		t.Fatalf("validate edited preset: %v", err)
 	}

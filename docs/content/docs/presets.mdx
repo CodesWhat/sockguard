@@ -1223,9 +1223,11 @@ Stop and start work on any container, not only labelled ones. To narrow them, se
 
 Allow stop and start both or neither. If start is refused, the containers stay stopped.
 
-For command labels such as `docker-volume-backup.archive-pre`, copy the preset, uncomment the `request_body.exec` block and the three exec rules, and list each command's argv in `allowed_commands`.
+For command labels such as `docker-volume-backup.archive-pre`, copy the preset, uncomment the `request_body.exec` block and the three exec rules, and list each command's argv in `allowed_commands`. The block allows only `COMMAND_RUNTIME_ARCHIVE_FILEPATH`, the one variable docker-volume-backup sends.
 
-Stopping or scaling Swarm services isn't supported. It inspects the service and posts the whole spec back, which would erase the service's env with default redaction.
+If a command label is set and its command is refused, the run fails. A refused `archive-pre` means no archive is made. A refused `archive-post` means the archive never reaches your storage.
+
+Stopping or scaling Swarm services isn't supported. It inspects the service and posts the whole spec back, which would erase the service's env with default redaction. Remove the stop label from Swarm services and their containers. With it, every run fails and makes no backup.
 
 ## Ofelia (`ofelia.yaml`)
 
@@ -1234,6 +1236,8 @@ Access for [Ofelia](https://github.com/mcuadros/ofelia) to run `job-exec` jobs i
 **Use for:** `job-exec` and `job-local` jobs.
 
 It allows the container list, `/version`, and exec create, start and inspect. Everything else is denied. Exec is limited to the commands in `request_body.exec.allowed_commands`. The preset ships with a placeholder that matches no real job, so jobs won't run until you replace it with your commands. The list can't be empty, or Sockguard won't start. `allow_root_user` is on because Ofelia runs jobs as root unless told otherwise.
+
+Every exec with an environment variable is refused, because a variable such as `BASH_ENV` or `LD_PRELOAD` can run other code ahead of a listed command. If your jobs set `environment`, put those names in `allowed_env_vars` and remove `denied_env_vars`.
 
 The allowlist limits which commands run, not which containers they run in. Containers labeled `com.sockguard.exec=deny` are always refused, and [owner label isolation](/configuration#owner-label-isolation) narrows the rest.
 
