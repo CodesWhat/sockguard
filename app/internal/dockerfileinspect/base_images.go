@@ -382,6 +382,11 @@ func (s *baseImageScan) copyFrom(rest string) ([]string, string) {
 	for _, flag := range flags {
 		key, value, _ := strings.Cut(flag, "=")
 		if !strings.EqualFold(key, "--from") {
+			// buildah pulls the image of any COPY flag that has --from in it
+			// before it refuses the flag.
+			if strings.Contains(strings.ToLower(flag), "--from") {
+				return nil, fmt.Sprintf("the flag %q has --from inside it", echoAddSource(flag))
+			}
 			continue
 		}
 		ref, reason := s.fromValue(value, true)

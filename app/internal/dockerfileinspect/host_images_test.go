@@ -2,6 +2,7 @@ package dockerfileinspect
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ func TestHostImageRefusal(t *testing.T) {
 		first      string
 		env        []string
 		builtIns   []string
+		repeats    int
 		refused    bool
 	}{
 		{name: "archive", file: "FROM " + hostArchive, refused: true},
@@ -93,6 +95,16 @@ func TestHostImageRefusal(t *testing.T) {
 		{name: "registry with its slash cut", file: "ARG REGISTRY=docker.io/\nFROM ${REGISTRY%/}/library/alpine"},
 		{name: "built-in in a stage name", file: "FROM alpine AS build-amd64\nFROM build-${TARGETARCH}"},
 		{name: "built-in edited in a cache mount", file: "FROM alpine\nARG TARGETPLATFORM\nRUN --mount=type=cache,target=/c,id=${TARGETPLATFORM//\\//-} true"},
+		{name: "from inside another flag", file: "FROM alpine\nCOPY --x--from=" + hostArchive + " / /x", refused: true},
+		{name: "from inside another flag with a variable", file: "FROM alpine\nARG P=" + hostArchive + "\nCOPY --x--from=$P / /x", refused: true},
+		{name: "request variable the builder expands", file: "FROM alpine\nCOPY --${F}=" + hostArchive + " / /x", env: []string{"F=fr${Z}om"}, refused: true},
+		{name: "request variable in a mount key", file: "FROM alpine\nRUN --mount=type=bind,$K=" + hostArchive + ",target=/m ls", env: []string{"K=fr${Z}om"}, refused: true},
+		{name: "request variable edited in every stage", file: "FROM alpine AS a\nFROM a AS b\nFROM b\nCOPY --from=$P / /x", env: []string{"P=${P#?}", "Q=1"}, args: map[string]string{"P": "xyz" + hostArchive}, refused: true},
+		{name: "file joined again", file: "FROM alpine\nENV C=d\nENV C=i\nENV C=r:\nENV P=${P}${C}\nRUN --mount=type=bind,from=${P}/etc,target=/m ls", repeats: 3, refused: true},
+		{name: "arch mapping in FROM", file: "FROM ${TARGETARCH/arm64/arm64v8}/alpine"},
+		{name: "arch mapping of a stage", file: "FROM alpine AS x86-builder\nFROM ${TARGETARCH/amd64/x86}-builder"},
+		{name: "arch mapped to a host image", file: "FROM ${TARGETARCH/s390x/" + hostArchive + "}", refused: true},
+		{name: "platform edited to a host image", file: "FROM ${TARGETPLATFORM/linux/" + hostArchive + "}", refused: true},
 		{name: "long chain", file: "ARG A=$B\nARG B=$C\nARG C=$D\nARG D=$E\nARG E=$F\nARG F=$G\nARG G=$H\nARG H=$I\nARG I=$J\nARG J=" + hostArchive + "\nFROM $A", refused: true},
 		{name: "COPY ARG reading a variable", file: "FROM alpine\nENV E=" + hostArchive + "\nARG X=$E\nCOPY --from=$X /a /b", refused: true},
 		{name: "ONBUILD COPY", file: "FROM alpine\nONBUILD COPY --from=" + hostArchive + " /a /b", refused: true},
@@ -135,7 +147,7 @@ func TestHostImageRefusal(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := HostImageBuild{Dockerfiles: [][]byte{[]byte(tc.first), []byte(tc.file + "\n")}, BuildArgs: tc.args, Env: tc.env, BuiltIns: tc.builtIns}.Refusal()
+			got := HostImageBuild{Dockerfiles: [][]byte{[]byte(tc.first), []byte(tc.file + "\n")}, BuildArgs: tc.args, Env: tc.env, BuiltIns: tc.builtIns, Repeats: tc.repeats}.Refusal()
 			if (got != "") != tc.refused {
 				t.Errorf("HostImageRefusal = %q, want refused %v", got, tc.refused)
 			}
@@ -170,6 +182,20 @@ func TestHostImageRefusalManyValues(t *testing.T) {
 	if build.Refusal() == "" {
 		t.Error("the build wasn't refused")
 	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("the scan took %v", took)
+	}
+}
+
+// Neither many mount fields nor a long platform list may multiply.
+func TestHostImageRefusalManyFields(t *testing.T) {
+	t.Parallel()
+	build := HostImageBuild{
+		Dockerfiles: [][]byte{[]byte("FROM x\nRUN --mount=" + strings.Repeat("a=$,", 200_000) + "x=1 true\n")},
+		BuiltIns:    slices.Repeat([]string{"a"}, 200_000),
+	}
+	start := time.Now()
+	build.Refusal()
 	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("the scan took %v", took)
 	}

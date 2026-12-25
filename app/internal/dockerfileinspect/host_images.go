@@ -70,9 +70,12 @@ var errTooManyValues = errors.New("its variables can take too many values to che
 type HostImageBuild struct {
 	// Dockerfiles are the files the build may join.
 	Dockerfiles [][]byte
+	// Repeats is how often the build may join the same file, when more than once.
+	Repeats int
 	// BuildArgs are the build arguments of the request.
 	BuildArgs map[string]string
-	// Env holds the NAME=value variables the request sets in the image.
+	// Env holds the NAME=value variables the request sets in the image. The
+	// builder adds them to every stage as ENV lines.
 	Env []string
 	// BuiltIns holds what the request can put in a variable the builder sets
 	// itself, like the platform variant in TARGETVARIANT.
@@ -101,7 +104,10 @@ type hostImageScan struct {
 	// imageEnv is set for a word that also sees the base image's environment.
 	imageEnv bool
 	// commas holds the variables whose value can hold a comma.
-	commas map[string]bool
+	commas       map[string]bool
+	builtInComma bool
+	// listBuiltIns tries the platforms Podman runs on for an unknown built-in.
+	listBuiltIns bool
 }
 
 // Refusal reports why the build may not run because it reads an image from the
@@ -124,7 +130,8 @@ func (b HostImageBuild) Refusal() string {
 	}
 	for _, env := range b.Env {
 		name, value, _ := strings.Cut(env, "=")
-		if refusal := s.add(name, value, true, 1); refusal != "" {
+		// Every stage runs it, like a trigger.
+		if refusal := s.declare(fmt.Sprintf("ONBUILD ENV %q=%q", name, value)); refusal != "" {
 			return refusal
 		}
 	}
@@ -147,7 +154,7 @@ func (b HostImageBuild) Refusal() string {
 	}
 	s.imageEnv = false
 	for _, from := range b.From {
-		if refusal := s.word("from", from, isHostRef); refusal != "" {
+		if refusal := s.word("image", from, isHostRef); refusal != "" {
 			return refusal
 		}
 	}
@@ -156,6 +163,7 @@ func (b HostImageBuild) Refusal() string {
 
 func (s *hostImageScan) add(name, value string, literal bool, uses int) string {
 	literal = literal || !strings.ContainsAny(value, wordSpecials)
+	uses *= max(1, s.build.Repeats)
 	values := s.values[name]
 	if i := slices.IndexFunc(values, func(v variableValue) bool { return v.text == value && v.literal == literal }); i >= 0 {
 		values[i].uses += uses
@@ -186,6 +194,7 @@ func namesIn(text string) []string {
 // findCommas fills commas, following variables that use other variables.
 func (s *hostImageScan) findCommas() {
 	s.commas = make(map[string]bool)
+	s.builtInComma = slices.ContainsFunc(s.build.BuiltIns, func(v string) bool { return strings.Contains(v, ",") })
 	usedBy := make(map[string][]string)
 	var found []string
 	for name, values := range s.values {
@@ -212,7 +221,7 @@ func (s *hostImageScan) canHoldComma(text string) bool {
 	if strings.Contains(text, ",") || slices.ContainsFunc(namesIn(text), func(name string) bool { return s.commas[name] }) {
 		return true
 	}
-	return strings.Contains(text, "$") && slices.ContainsFunc(s.build.BuiltIns, func(v string) bool { return strings.Contains(v, ",") })
+	return s.builtInComma && strings.Contains(text, "$")
 }
 
 // instruction splits a logical line, taking an ONBUILD as the line it holds.
@@ -344,6 +353,18 @@ func (s *hostImageScan) check(logical string) string {
 // flag checks one flag. Most flags and mount fields can't name an image, and
 // their variables aren't tried.
 func (s *hostImageScan) flag(keyword, flag string) string {
+	// buildah reads the image of any COPY flag that has --from in it before it
+	// refuses the flag.
+	if keyword != "RUN" && strings.Contains(flag, "--from") {
+		for _, value := range strings.Split(flag, "=")[1:] {
+			if startsSafely(value) {
+				continue
+			}
+			if refusal := s.word(keyword+" --from", value, isHostRef); refusal != "" {
+				return refusal
+			}
+		}
+	}
 	key, value, known := literalKey(flag)
 	switch {
 	case !known:
@@ -430,6 +451,11 @@ func (s *hostImageScan) word(what, word string, names func(string) (bool, []stri
 		return fmt.Sprintf("%s %q %s", what, echoAddSource(word), why)
 	}
 	found, err := s.reaches(word, names, 1)
+	if errors.Is(err, errUnknownValue) {
+		s.listBuiltIns = true
+		found, err = s.reaches(word, names, 1)
+		s.listBuiltIns = false
+	}
 	switch {
 	case found:
 		return refuse("names an image on the daemon host")
@@ -556,6 +582,13 @@ func (s *hostImageScan) spentValues(name string, active *activeValue) []int {
 // countValues counts what pickValue can return for name.
 func (s *hostImageScan) countValues(name string) int {
 	n := 1 + len(s.values[name])
+	if known := s.knownBuiltIns(name); known != nil {
+		n += len(s.build.BuiltIns) + len(known)
+		if s.imageEnv {
+			n++
+		}
+		return n
+	}
 	if builderKnows(name) {
 		return n + 1 + len(s.build.BuiltIns)
 	}
@@ -586,7 +619,35 @@ func (s *hostImageScan) pickValue(name string, choice int, spent []int) (value v
 	if builderKnows(name) && choice < len(s.build.BuiltIns) {
 		return variableValue{text: s.build.BuiltIns[choice], literal: true}, 0
 	}
+	if known := s.knownBuiltIns(name); known != nil {
+		if choice -= len(s.build.BuiltIns); choice < len(known) {
+			return variableValue{text: known[choice], literal: true}, 0
+		}
+	}
 	return variableValue{text: unknownValue, literal: true}, 0
+}
+
+var (
+	platformOSes     = []string{"linux", "freebsd", "darwin", "windows"}
+	platformArches   = []string{"amd64", "arm64", "arm", "386", "ppc64le", "ppc64", "s390x", "riscv64", "loong64", "mips", "mipsle", "mips64", "mips64le", "wasm"}
+	platformVariants = []string{"v5", "v6", "v7", "v8", "v9"}
+)
+
+// knownBuiltIns lists what a platform variable can be when the request doesn't
+// say, for a word that edits one. It is nil for other names.
+func (s *hostImageScan) knownBuiltIns(name string) []string {
+	if !s.listBuiltIns {
+		return nil
+	}
+	switch name {
+	case "TARGETOS", "BUILDOS":
+		return platformOSes
+	case "TARGETARCH", "BUILDARCH":
+		return platformArches
+	case "TARGETVARIANT", "BUILDVARIANT":
+		return platformVariants
+	}
+	return nil
 }
 
 // builderKnows reports whether the builder can set name without the request
