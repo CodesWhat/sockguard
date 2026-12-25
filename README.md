@@ -47,7 +47,7 @@ CodesWhat develops and maintains Sockguard at [getsockguard.com](https://www.get
 This is a separate project from [Buildkite's Sockguard](https://github.com/buildkite/sockguard), which was archived in 2021.
 
 > [!NOTE]
-> **v3.5.13 is the latest stable release.** It's a security release for anyone who admits builds, including through the mediated build presets. It refuses build parameters that could run an image outside the RUN policy, push an image to a registry, or write to the daemon host. Only the 3.5.x line gets security fixes. See [CHANGELOG.md](CHANGELOG.md) for the release notes.
+> **v3.5.14 is the latest stable release.** It's a security release for anyone who admits builds on Podman. It refuses build secrets and preprocessor flags that could write to the daemon host. Docker upstreams aren't affected. Only the 3.5.x line gets security fixes. See [CHANGELOG.md](CHANGELOG.md) for the release notes.
 
 <h2 align="center">Contents</h2>
 
@@ -453,7 +453,7 @@ The container image is the supported install path; see the [getting-started guid
 Kubernetes users get a Helm chart as a signed OCI artifact for stable releases from the current line, starting with v3.0.0:
 
 ```bash
-helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.13
+helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.14
 ```
 
 See [Helm in the getting-started guide](https://getsockguard.com/docs/getting-started#helm) and [chart verification](https://getsockguard.com/docs/verification#verifying-the-helm-chart).
@@ -582,6 +582,7 @@ See the [docs roadmap](https://www.getsockguard.com/docs/roadmap) for compatibil
 | **v3.5.9** ✅ | Helm mTLS and policy evidence | Mounts existing listener and client CA Secrets, adds a health-only probe, hardens BuildKit operation records, and reports AppArmor and SELinux policy evidence. |
 | **v3.5.10** ✅ | Website and docs | Clarifies request body inspection and limits analytics to the public site. |
 | **v3.5.11** ✅ | Setup and CLI validation | Corrects socket permissions and policy setup guidance and folds older release details. `validate`, `match` and `version` reject unexpected positional arguments. |
+| **v3.5.14** ✅ | Podman build security fix | Gates Podman build secrets that leave the build context and C preprocessor flags behind `insecure_allow_body_blind_writes`. |
 | **v3.5.13** ✅ | Build-parameter security fix | Refuses attestation build arguments that run an image, on mediated and classic builds. Refuses registry pushes and gates daemon-host writes on the classic and Podman `/build` paths. |
 | **v3.5.12** ✅ | Deployment setup guide | Explains preflight and readiness checks, restarts after policy edits, and which requests qualify for policy suggestions. |
 | **v3.1** | Security Hardening | Mutation-test hardening covers admission, ownership, bounded parsing and runtime limits, including OCI archives, drive-letter mounts, denial formatting and engine-specific CPU and profile policies. The [November 6 whole-suite run](https://github.com/CodesWhat/sockguard/actions/runs/42288257125) measured 97.9821% test efficacy across all 43 packages at the source tree merged as `7dbc523f`, exceeding the unchanged 97.8% target; timeouts are counted separately. |
