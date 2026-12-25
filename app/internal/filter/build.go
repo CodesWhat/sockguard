@@ -154,6 +154,14 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 	if denyReason := p.inspectPodmanBuildControls(r, normalizedPath, query); denyReason != "" {
 		return denyReason, nil
 	}
+	hostImages, denyReason := p.hostImageChecks(normalizedPath, query)
+	if denyReason != "" {
+		return denyReason, nil
+	}
+	p.io.hostImages = hostImages
+	// unrestricted leaves the host image check as the only reason to read the
+	// Dockerfile.
+	unrestricted := p.allowRunInstructions && p.allowRemoteContext && !p.requireInternalNetworks && !p.restrictBaseImages
 	if p.restrictBaseImages {
 		baseImages, denyReason := p.baseImageChecks(r, normalizedPath, query)
 		if denyReason != "" {
@@ -215,10 +223,19 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 			return "build denied: remote build context is not allowed", nil
 		}
 	}
+	if hostImages != nil {
+		remote, _, ok := queryparam.Scalar(query, "remote")
+		if !ok {
+			return ambiguousQueryReason("build", "remote"), nil
+		}
+		if strings.TrimSpace(remote) != "" {
+			return hostImageUninspectableBuild, nil
+		}
+	}
 	if p.restrictBaseImages && r.Body == nil {
 		return baseImageNoContextReason, nil
 	}
-	if (p.allowRunInstructions && p.allowRemoteContext && !p.requireInternalNetworks && !p.restrictBaseImages) || r.Body == nil {
+	if (unrestricted && hostImages == nil) || r.Body == nil {
 		return "", nil
 	}
 
@@ -237,7 +254,14 @@ func (p buildPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath str
 	// file just as readily when the request sends no context at all.
 	files, denyReason := buildInstructionFiles(normalizedPath, dockerfileParam)
 	if denyReason != "" {
+		if unrestricted {
+			return hostImageUninspectableBuild, nil
+		}
 		return denyReason, nil
+	}
+
+	if hostImages != nil {
+		hostImages.oneFile = !buildsSeveralFiles(dockerfileParam)
 	}
 
 	spool, size, err := p.io.spoolRequestBodyToTempFile(r, "sockguard-build-", maxBuildContextBytes)
@@ -480,7 +504,7 @@ func classifyPodmanAdditionalBuildContexts(values []string) (requiresRemoteConte
 				if context.IsURL || context.IsImage {
 					requiresRemoteContext = true
 				}
-				if (!context.IsURL && !context.IsImage) || strings.TrimSpace(context.DownloadedCache) != "" {
+				if (!context.IsURL && !context.IsImage) || strings.TrimSpace(context.DownloadedCache) != "" || context.IsImage && namesHostImage(context.Value) {
 					requiresBlindWrites = true
 				}
 			}
@@ -509,6 +533,9 @@ func classifyPodmanAdditionalBuildContexts(values []string) (requiresRemoteConte
 				return false, false, "empty image context"
 			}
 			requiresRemoteContext = true
+			if namesHostImage(strings.TrimSpace(strings.TrimPrefix(source, "image:"))) {
+				requiresBlindWrites = true
+			}
 		case strings.HasPrefix(source, "localpath:"):
 			if strings.TrimSpace(strings.TrimPrefix(source, "localpath:")) == "" {
 				return false, false, "empty local path context"
@@ -1266,6 +1293,9 @@ func buildContextEntryReason(entry, why string) string {
 // a context sockguard can't read can't be held to it, so it is refused.
 func (io_ ioDeps) uninspectableReason(files []string) string {
 	if io_.runAllowed && !io_.requireInternalNetworks && io_.allowRemoteContext && io_.baseImages == nil {
+		if io_.hostImages != nil {
+			return hostImageUninspectableBuild
+		}
 		return ""
 	}
 	return uninspectableBuildFilesReason(files)

@@ -1534,6 +1534,9 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	if reason := decodeCompatCreate(logger, r, body, createReq); reason != "" {
 		return reason, nil
 	}
+	if reason := denyImageStoreFieldReason("container create", compatImageNames(createReq)...); reason != "" {
+		return reason, nil
+	}
 	if err := p.screenUnknownFields(logger, r, body); err != nil {
 		return "", err
 	}

@@ -642,7 +642,7 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 		// Pushes send a local image, plugin or manifest to a registry the caller
 		// names. Critical so no other matched entry can shadow it; the inspector
 		// is a no-op unless request_body.image_push has an allowlist.
-		{http.MethodPost, route.HookImagePush, inspectSeverityCritical, newImagePushPolicy(cfg.ImagePush).inspect, "failed to inspect image push request", "unable to inspect image push request"},
+		{http.MethodPost, route.HookImagePush, inspectSeverityCritical, newLibpodManifestPolicy(cfg.Build.AllowBlindWrites).afterPush(newImagePushPolicy(cfg.ImagePush).inspect), "failed to inspect image push request", "unable to inspect image push request"},
 		{http.MethodPost, route.HookBuild, inspectSeverityCritical, newBuildPolicy(cfg.buildOptions()).inspect, "failed to inspect build request", "unable to inspect build request"},
 		{http.MethodPost, route.HookContainerUpdate, inspectSeverityHigh, newContainerUpdatePolicy(cfg.ContainerUpdate).inspect, "failed to inspect container update request body", "unable to inspect container update request body"},
 		{http.MethodDelete, route.HookContainerRemove, inspectSeverityMedium, newContainerRemovePolicy(cfg.ContainerRemove).inspect, "failed to inspect container remove query", "unable to inspect container remove query"},
@@ -675,6 +675,8 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 		// Docker-compat and libpod exec paths against the single shared
 		// execPolicy entry (design doc decision C3).
 		{http.MethodPost, route.HookLibpodPlayKube, inspectSeverityHigh, newLibpodPlayKubePolicy(cfg.LibpodPlayKube).inspect, "failed to inspect libpod kube play query", "unable to inspect libpod kube play query"},
+		{http.MethodPost, route.HookLibpodManifest, inspectSeverityHigh, newLibpodManifestPolicy(cfg.Build.AllowBlindWrites).inspect, "failed to inspect libpod manifest request", "unable to inspect libpod manifest request"},
+		{http.MethodPut, route.HookLibpodManifest, inspectSeverityHigh, newLibpodManifestPolicy(cfg.Build.AllowBlindWrites).inspect, "failed to inspect libpod manifest request", "unable to inspect libpod manifest request"},
 		{http.MethodPost, route.HookLibpodPodCreate, inspectSeverityCritical, newLibpodPodCreatePolicy(libpodPodCreateOptionsWithContainer(cfg)).inspect, "failed to inspect libpod pod create request body", "unable to inspect libpod pod create request body"},
 		{http.MethodPost, route.HookLibpodVolume, inspectSeverityMedium, newVolumePolicy(cfg.LibpodVolume).inspectLibpod, "failed to inspect libpod volume create request body", "unable to inspect libpod volume create request body"},
 		{http.MethodPost, route.HookLibpodNetwork, inspectSeverityHigh, newNetworkPolicy(cfg.LibpodNetwork).inspectLibpod, "failed to inspect libpod network request body", "unable to inspect libpod network request body"},

@@ -1,0 +1,222 @@
+package filter
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/dockerfileinspect"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
+)
+
+// Podman takes an image name with a transport in front, "oci-archive:/path" or
+// "dir:/path", and reads that image from its own host. A build or a manifest
+// can then copy the content into something the caller can read, so it needs the
+// same acknowledgment as a host path. A name that selects an image store by
+// path is refused everywhere, see namesImageStore.
+
+const (
+	hostImageAck                = "requires insecure_allow_body_blind_writes"
+	hostImageUninspectableBuild = "build denied: Podman can read images from the daemon host, and a build whose Dockerfile can't be inspected " + hostImageAck
+
+	maxLibpodManifestBodyBytes = 1 << 20
+)
+
+func namesHostImage(name string) bool {
+	return namesImageStore(name) || dockerfileinspect.NamesHostImage(name)
+}
+
+// buildHostImages is what the Dockerfile scan needs to find host images.
+type buildHostImages struct {
+	args    map[string]string
+	oneFile bool
+}
+
+// hostImageChecks prepares the host image check for a build Podman serves. It
+// is nil when the check doesn't apply.
+func (p buildPolicy) hostImageChecks(normalizedPath string, query url.Values) (*buildHostImages, string) {
+	if p.allowBlindWrites || !p.podmanUpstream && !isLibpodBuildPath(normalizedPath) {
+		return nil, ""
+	}
+	for key, values := range query {
+		if !strings.EqualFold(key, "from") {
+			continue
+		}
+		for _, value := range values {
+			if namesImageStore(value) || dockerfileinspect.MayNameHostImage(value) {
+				return nil, fmt.Sprintf("build denied: from %q can name an image on the daemon host, which %s", echoRefusedKey(value), hostImageAck)
+			}
+		}
+	}
+	args, denyReason := baseImageBuildArgs(query, true)
+	if denyReason != "" {
+		return nil, denyReason
+	}
+	return &buildHostImages{args: args, oneFile: true}, ""
+}
+
+func (h *buildHostImages) dockerfileDenyReason(body []byte) string {
+	if refusal := dockerfileinspect.HostImageRefusal(body, h.args, h.oneFile); refusal != "" {
+		return "build denied: " + refusal + ". An image on the daemon host " + hostImageAck
+	}
+	return ""
+}
+
+// buildsSeveralFiles reports whether a dockerfile parameter lists more than one
+// file, which Podman joins into one Dockerfile.
+func buildsSeveralFiles(dockerfile string) bool {
+	var files []string
+	return json.Unmarshal([]byte(dockerfile), &files) == nil && len(files) > 1
+}
+
+// denyImageStoreFieldReason checks the image names of a create body: the image
+// itself and the sources of its image mounts and volumes.
+func denyImageStoreFieldReason(subject string, names ...string) string {
+	for _, name := range names {
+		if namesImageStore(name) {
+			return subject + " denied: " + imageStoreReferenceReason
+		}
+	}
+	return ""
+}
+
+func compatImageNames(req *containerCreateRequest) []string {
+	names := []string{req.Image}
+	for _, mount := range req.HostConfig.Mounts {
+		if strings.EqualFold(mount.Type, "image") {
+			names = append(names, mount.Source)
+		}
+	}
+	return names
+}
+
+func imageVolumeSources(volumes []json.RawMessage) []string {
+	var sources []string
+	for _, raw := range volumes {
+		var volume struct {
+			Source lenientString `json:"Source"`
+		}
+		if json.Unmarshal(raw, &volume) == nil {
+			sources = append(sources, string(volume.Source))
+		}
+	}
+	return sources
+}
+
+// libpodManifestPolicy holds the images a manifest write names to images that
+// aren't on the daemon host. Podman resolves them with alltransports.
+type libpodManifestPolicy struct {
+	allowBlindWrites bool
+}
+
+func newLibpodManifestPolicy(allowBlindWrites bool) libpodManifestPolicy {
+	return libpodManifestPolicy{allowBlindWrites: allowBlindWrites}
+}
+
+type libpodManifestRequest struct {
+	Images          []string `json:"images"`
+	Subject         string   `json:"subject"`
+	ArtifactSubject string   `json:"artifact_subject"`
+	ArtifactFiles   []string `json:"artifact_files"`
+}
+
+func (p libpodManifestPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
+	if r == nil {
+		return "", nil
+	}
+	if m, ok := route.Lookup(r.Method, normalizedPath); !ok || m.Entry().Hook != route.HookLibpodManifest {
+		return "", nil
+	}
+	const subject = "libpod manifest write"
+	if r.URL != nil {
+		for key, values := range r.URL.Query() {
+			if strings.EqualFold(key, "images") || strings.EqualFold(key, "image") {
+				if reason := p.denyReason(subject, values); reason != "" {
+					return reason, nil
+				}
+			}
+		}
+	}
+	body, uploads, err := readLibpodManifestBody(r)
+	if err != nil {
+		if isBodyTooLargeError(err) {
+			return "", newRequestRejectionError(http.StatusRequestEntityTooLarge, fmt.Sprintf("%s denied: request body exceeds %d byte limit", subject, maxLibpodManifestBodyBytes))
+		}
+		return "", err
+	}
+	var req libpodManifestRequest
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&req); errors.Is(err, io.EOF) {
+		return "", nil
+	} else if err != nil {
+		return subject + " denied: request body could not be inspected", nil
+	}
+	if reason := p.denyReason(subject, append(req.Images, req.Subject, req.ArtifactSubject)); reason != "" {
+		return reason, nil
+	}
+	// Podman reads these from its own host, except that uploaded parts replace
+	// them.
+	if len(req.ArtifactFiles) > 0 && !uploads && !p.allowBlindWrites {
+		return subject + " denied: adding a file by its path on the daemon host " + hostImageAck, nil
+	}
+	return "", nil
+}
+
+// afterPush runs the manifest check once push has allowed a request, for the
+// paths that are both to sockguard.
+func (p libpodManifestPolicy) afterPush(push inspectorFunc) inspectorFunc {
+	return func(logger *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
+		if reason, err := push(logger, r, normalizedPath); reason != "" || err != nil {
+			return reason, err
+		}
+		return p.inspect(logger, r, normalizedPath)
+	}
+}
+
+func (p libpodManifestPolicy) denyReason(subject string, names []string) string {
+	if reason := denyImageStoreFieldReason(subject, names...); reason != "" || p.allowBlindWrites {
+		return reason
+	}
+	for _, name := range names {
+		if dockerfileinspect.NamesHostImage(name) {
+			return fmt.Sprintf("%s denied: image %q is on the daemon host, which %s", subject, echoRefusedKey(name), hostImageAck)
+		}
+	}
+	return ""
+}
+
+// readLibpodManifestBody returns the JSON of a manifest write and leaves the
+// body as it was. Podman reads a multipart body's first part as the JSON and
+// the rest as artifact files, which can be of any size, so only the front of
+// such a body is read here.
+func readLibpodManifestBody(r *http.Request) (body []byte, uploads bool, err error) {
+	mediaType, params, parseErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if parseErr != nil || mediaType != "multipart/form-data" && mediaType != "multipart/mixed" || params["boundary"] == "" {
+		body, err = readBoundedBody(r, maxLibpodManifestBodyBytes)
+		return body, false, err
+	}
+	if r.Body == nil {
+		return nil, true, nil
+	}
+	front, err := io.ReadAll(io.LimitReader(r.Body, maxLibpodManifestBodyBytes))
+	r.Body = prefixedBody{Reader: io.MultiReader(bytes.NewReader(front), r.Body), Closer: r.Body}
+	if err != nil {
+		return nil, true, fmt.Errorf("read body: %w", err)
+	}
+	part, err := multipart.NewReader(bytes.NewReader(front), params["boundary"]).NextPart()
+	if err != nil {
+		return []byte("?"), true, nil //nolint:nilerr // refused as a body that can't be inspected
+	}
+	body, err = io.ReadAll(part)
+	if err != nil {
+		return []byte("?"), true, nil //nolint:nilerr // same
+	}
+	return body, true, rejectAmbiguousBodyKeys(body)
+}
