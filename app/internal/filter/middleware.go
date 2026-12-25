@@ -414,6 +414,19 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 					}
 				}
 				if !hardDeny && meta.AllowsPassThrough() {
+					// Whatever denied it, a body that names an image store by
+					// path isn't forwarded.
+					if rejection := passThroughStoreRejection(logger, w, r, normPath); rejection != nil {
+						hardDeny = true
+						reasonCode = rejection.reasonCode
+						reason = rejection.reason
+						denyStatus = rejection.status
+						meta.Decision = string(action)
+						meta.ReasonCode = reasonCode
+						meta.Reason = reason
+					}
+				}
+				if !hardDeny && meta.AllowsPassThrough() {
 					meta.Decision = logging.DecisionWouldDeny
 					next.ServeHTTP(w, r)
 					return

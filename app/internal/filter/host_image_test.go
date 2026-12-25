@@ -246,3 +246,94 @@ func TestImageStoreBodiesRefusedInWarnMode(t *testing.T) {
 		}
 	}
 }
+
+// A deny rule skips the body inspectors, and warn and audit forward the request.
+func TestImageStoreBodiesRefusedOnPassThrough(t *testing.T) {
+	t.Parallel()
+	deny, err := CompileRule(Rule{Methods: []string{"*"}, Pattern: "/**", Action: ActionDeny, Index: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, method, path, body string
+		refused                  bool
+	}{
+		{"compat", http.MethodPost, "/containers/create", `{"Image":"` + testHostStore + `"}`, true},
+		{"compat image mount", http.MethodPost, "/containers/create", `{"Image":"a","HostConfig":{"Mounts":[{"Type":"image","Source":"` + testHostStore + `"}]}}`, true},
+		{"libpod", http.MethodPost, "/libpod/containers/create", `{"image":"` + testHostStore + `"}`, true},
+		{"pod", http.MethodPost, "/libpod/pods/create", `{"infra_image":"` + testHostStore + `"}`, true},
+		{"manifest", http.MethodPut, "/libpod/manifests/app", `{"images":["` + testHostStore + `"]}`, true},
+		{"manifest named push", http.MethodPost, "/libpod/manifests/a/b/push", `{"images":["` + testHostStore + `"]}`, true},
+		{"body that doesn't decode", http.MethodPost, "/libpod/containers/create", `{"image":"` + testHostStore + `","image_volumes":5}`, true},
+		{"key in two cases", http.MethodPost, "/containers/create", `{"Image":"a","image":"` + testHostStore + `"}`, true},
+		{"manifest key in two cases", http.MethodPut, "/libpod/manifests/app", `{"images":["a"],"Images":["` + testHostStore + `"]}`, true},
+		{"text after the body", http.MethodPost, "/libpod/containers/create", `{"image":"` + testHostStore + `"} x`, true},
+		{"text after a manifest", http.MethodPut, "/libpod/manifests/app", `{"images":["` + testHostStore + `"]} x`, true},
+		{"harmless manifest key in two cases", http.MethodPut, "/libpod/manifests/app", `{"images":["alpine"],"Images":["busybox"]}`, false},
+		{"harmless key in two cases", http.MethodPost, "/containers/create", `{"Image":"a","image":"b"}`, false},
+		{"command text", http.MethodPost, "/containers/create", `{"Image":"a","Cmd":["` + testHostStore + `"]}`, false},
+		{"ordinary image", http.MethodPost, "/containers/create", `{"Image":"alpine"}`, false},
+		{"no body", http.MethodPost, "/libpod/manifests/app", "", false},
+	} {
+		for _, mode := range []string{"warn", "audit"} {
+			t.Run(tc.name+" "+mode, func(t *testing.T) {
+				t.Parallel()
+				forwarded := "nothing"
+				next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+					body, _ := io.ReadAll(r.Body)
+					forwarded = string(body)
+				})
+				h := MiddlewareWithOptions([]*CompiledRule{deny}, testLogger(), Options{})(next)
+				w := httptest.NewRecorder()
+				r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+				h.ServeHTTP(w, r.WithContext(logging.WithMeta(r.Context(), &logging.RequestMeta{RolloutMode: mode})))
+				if tc.refused && (forwarded != "nothing" || w.Code != http.StatusForbidden) {
+					t.Errorf("forwarded %q, status = %d", forwarded, w.Code)
+				}
+				if !tc.refused && forwarded != tc.body {
+					t.Errorf("forwarded %q, want the body unchanged", forwarded)
+				}
+			})
+		}
+	}
+}
+
+// An image trust setup error comes before the image names are read.
+func TestImageStoreBodyRefusedAfterTrustError(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"/containers/create", "/libpod/containers/create"} {
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"Image":"`+testHostStore+`"}`))
+		if rejection := passThroughStoreRejection(testLogger(), httptest.NewRecorder(), r, path); rejection == nil || rejection.reasonCode != reasonCodeImageStoreReference {
+			t.Errorf("%s: rejection = %+v", path, rejection)
+		}
+	}
+}
+
+// Podman reads only the first part of a manifest's multipart body, so it can act
+// on one that's cut off.
+func TestMultipartManifestOnPassThrough(t *testing.T) {
+	t.Parallel()
+	const path = "/libpod/manifests/app"
+	for name, tc := range map[string]struct {
+		body string
+		code string
+	}{
+		"cut off":    {"--b\r\n\r\n" + `{"images":["` + testHostStore + `"]}`, reasonCodeRequestBodyInspectionFailed},
+		"no parts":   {"nothing", reasonCodeRequestBodyInspectionFailed},
+		"store path": {"--b\r\n\r\n" + `{"images":["` + testHostStore + `"]}` + "\r\n--b--\r\n", reasonCodeImageStoreReference},
+		"ordinary":   {"--b\r\n\r\n" + `{"images":["alpine"]}` + "\r\n--b--\r\n", ""},
+	} {
+		r := httptest.NewRequest(http.MethodPut, path, strings.NewReader(tc.body))
+		r.Header.Set("Content-Type", "multipart/form-data; boundary=b")
+		rejection := passThroughStoreRejection(testLogger(), httptest.NewRecorder(), r, path)
+		switch {
+		case tc.code == "" && rejection != nil:
+			t.Errorf("%s: rejection = %v", name, rejection)
+		case tc.code != "" && (rejection == nil || rejection.reasonCode != tc.code):
+			t.Errorf("%s: rejection = %+v, want %s", name, rejection, tc.code)
+		}
+		if left, _ := io.ReadAll(r.Body); string(left) != tc.body {
+			t.Errorf("%s: body changed to %q", name, left)
+		}
+	}
+}
