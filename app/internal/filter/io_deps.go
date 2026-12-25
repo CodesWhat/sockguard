@@ -33,6 +33,8 @@ type ioDeps struct {
 	// hostImages, when set, refuses a Dockerfile that reads an image from
 	// Podman's own host. Nil is off.
 	hostImages *buildHostImages
+	// secretFiles names the context files a Podman build's secrets come from.
+	secretFiles map[string]struct{}
 }
 
 // defaultIODeps returns the production wiring backed by the os and io
