@@ -1,33 +1,11 @@
 # Grype configuration — false-positive suppressions for the dependency scan.
 #
 # Each ignore rule below is a vetted false positive, not a silenced real risk.
-# Coverage is unaffected: govulncheck (build-graph reachability) and gosec/CodeQL
-# still run with no suppressions, and any NEW advisory on these packages surfaces
-# normally — only the specific advisory ID listed here is ignored.
+# sockguard.openvex.json covers false positives in the shipped image.
+# govulncheck (build-graph reachability) and gosec/CodeQL still run with no
+# suppressions. The rule below hides every advisory for that one module, only
+# at that one path.
 ignore:
-  # GO-2026-4610: Docker CLI plugin search path flaw on Windows, fixed in
-  # docker/cli 29.2.0. go.mod pins a later version, but Grype misreads the
-  # `+incompatible` suffix and flags every version, so a bump can't clear it.
-  # The flaw is in cli-plugins/manager. The shipped binary links only
-  # docker/cli's config packages, through go-containerregistry.
-  # vex_claims_test.go fails if that changes. sockguard.openvex.json publishes
-  # the same claim.
-  - vulnerability: GO-2026-4610
-    package:
-      name: github.com/docker/cli
-      type: go-module
-
-  # GO-2026-5932 applies only to the unmaintained x/crypto/openpgp subpackages
-  # and has no fixed x/crypto version. Sockguard uses x/crypto for cryptobyte;
-  # the shipped binary does not contain any openpgp package (`go list -deps
-  # ./cmd/sockguard`), and govulncheck reports zero reachable vulnerabilities.
-  # Grype matches the module build-info/manifest without package reachability,
-  # so both its image and dependency scans otherwise emit this false positive.
-  - vulnerability: GO-2026-5932
-    package:
-      name: golang.org/x/crypto
-      type: go-module
-
   # github.com/docker/docker is imported only by the test-only app/compat module,
   # for its v28 API data types (the compat suite decodes sockguard's filtered
   # responses into them). It runs no daemon code, is never linked into the
