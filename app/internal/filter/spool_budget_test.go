@@ -6,7 +6,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"testing"
+	"time"
 )
 
 func spoolTestRequest(size int) *http.Request {
@@ -162,5 +165,51 @@ func TestBuildsDrawFromTheirShare(t *testing.T) {
 	}
 	if maxBuildSpoolBytes+maxImageLoadBodyBytes > defaultSpoolBudgetBytes {
 		t.Error("builds at their limit leave no room for an image load")
+	}
+}
+
+// The proxy's transport closes a body once it's sent, so an upload's space comes
+// back while the daemon is still working on the request.
+func TestSpoolSpaceReturnsOnceTheBodyIsSent(t *testing.T) {
+	t.Parallel()
+	sent, finish := make(chan struct{}), make(chan struct{})
+	daemon := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		close(sent)
+		<-finish
+	}))
+	defer daemon.Close()
+	target, err := url.Parse(daemon.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	budget := newSpoolBudget(1 << 20)
+	r := spoolTestRequest(1000)
+	deps := defaultIODeps()
+	deps.SpoolBudget = budget
+	if _, _, err := deps.spoolRequestBodyToTempFile(r, "sockguard-test-", 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	if budgetUsed(budget) == 0 {
+		t.Fatal("the spool reserved nothing")
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		httputil.NewSingleHostReverseProxy(target).ServeHTTP(httptest.NewRecorder(), r)
+	}()
+	<-sent
+	returned := false
+	for range 500 {
+		if returned = budgetUsed(budget) == 0; returned {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(finish)
+	<-done
+	if !returned {
+		t.Error("the space was still held after the body was sent")
 	}
 }

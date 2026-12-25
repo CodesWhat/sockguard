@@ -18,9 +18,9 @@ import (
 // uploads at once, which no honest workload on one proxy comes near.
 const defaultSpoolBudgetBytes int64 = 4 << 30
 
-// maxBuildSpoolBytes is the part of that budget build contexts may hold. A
-// build keeps its spool until it ends, which can take far longer than any
-// other upload, so builds never get all of the space.
+// maxBuildSpoolBytes is the part of that budget build contexts may hold until
+// the daemon has read them. Large contexts are common and can come several at a
+// time, so builds never get all of the space.
 const maxBuildSpoolBytes int64 = 3 << 30
 
 // spoolReserveChunk is the step a spooling request reserves budget in as its
