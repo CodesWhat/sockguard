@@ -153,6 +153,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [6,"Dozzle (dozzle.yaml)","dozzle-dozzleyaml"],
   [6,"Dozzle with Actions (dozzle-with-actions.yaml)","dozzle-with-actions-dozzle-with-actionsyaml"],
   [6,"Dozzle with Shell (dozzle-with-shell.yaml)","dozzle-with-shell-dozzle-with-shellyaml"],
+  [6,"Vector (vector.yaml)","vector-vectoryaml"],
   [6,"Uptime Kuma (uptime-kuma.yaml)","uptime-kuma-uptime-kumayaml"],
   [6,"Beszel (beszel.yaml)","beszel-beszelyaml"],
   [6,"Arcane (arcane.yaml)","arcane-arcaneyaml"],

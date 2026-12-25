@@ -1,6 +1,6 @@
 ---
 title: Presets
-description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
+description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Vector, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
 ---
 
 Sockguard ships with ready-made config presets for common Docker consumers. All presets are bundled in the container image at `/etc/sockguard/`.
@@ -18,6 +18,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 |---|---|---|
 | `dozzle` | Consumer-tested | `scripts/dozzle-conformance/` against the published Dozzle v11.5.0 image. The local run used Sockguard 2.4.3. Hosted CI passed all seven base-preset assertions against Sockguard 3.0.0, including the Dozzle inventory, log reads, route-drift check and denied writes. [Hosted conformance report](https://github.com/CodesWhat/sockguard/actions/runs/47462246526) |
 | `dozzle-with-actions`, `dozzle-with-shell` | Unit-pinned | Dozzle v11.5.0. The harness runs the base `dozzle` preset only, so the action and shell paths are not exercised live |
+| `vector` | Unit-pinned | Vector v0.64.0 docker_logs source (bollard 0.20.2). Calls /events, container list, inspect and logs. Not yet tested against a live Vector |
 | `portwing`, `portwing-with-exec` | Consumer-tested | `scripts/tri-tool-conformance/`, run by `Quality: Tri-Tool Conformance` with published sockguard, Portwing and drydock images. It runs the tri-tool bundle's copies of the two presets, which a config test keeps in line with `app/configs/`. Portwing's own traffic covers its handshake and inventory polling. The events, logs, lifecycle and exec assertions are sent by the harness straight through the socket, so Portwing never issues an exec itself |
 | `portwing-with-compose` | Unit-pinned | The tri-tool harness does not run this variant. Also run through the integration suite against a real dockerd |
 | `portwing-with-build` | Policy-pinned | Run through the integration suite against a real dockerd, plus the container-remove query controls. No call-surface test and no live Portwing |
@@ -652,6 +653,16 @@ refused, including the official sockguard image. The Attach tab
 and the exec allowlist does not cover it, so it stays denied and the tab fails
 with a refusal. Dozzle never calls exec inspect, so `GET /exec/{id}/json` stays
 denied.
+
+## Vector (`vector.yaml`)
+
+Read-only log collection for [Vector](https://vector.dev)'s `docker_logs` source.
+
+**Use for:** Vector shipping container logs from the Docker API, and nothing else.
+
+It allows `/events`, the container list, and per-container inspect and logs. `/_ping` is also allowed so you can test the socket by hand. Everything else is denied.
+
+The preset sets `insecure_allow_read_exfiltration` because Vector reads container logs, and logs can carry secrets.
 
 ## Uptime Kuma (`uptime-kuma.yaml`)
 
@@ -1377,7 +1388,7 @@ binds container-local TCP and never writes into the volume the example mounts.
 Sockguard also runs as UID 65532, so it can't open a stock `0660 root:docker`
 socket without `group_add`.
 
-All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 41
+All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 42
 files there aren't workload presets: `sockguard.yaml` is the default config the
 container loads when no `-c` is given, and `discovery.yaml` and
 `multi-listener.yaml` are covered in [Configuration](/configuration).

@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Publish a `linux/arm/v7` container image next to amd64 and arm64, in the same signed index. It's tested in CI under emulation, not on real hardware.
 - Add a commented opt-in to `arcane-with-management` that lets Arcane's updater recreate standalone containers, at the cost of showing Arcane env values, host paths and addresses.
 - Glance dashboard preset (`glance.yaml`): read-only access scoped to the single container-list endpoint the Glance docker-containers widget calls.
+- Vector preset (`vector.yaml`): read-only access scoped to the four reads the Vector docker_logs source makes (events, container list, inspect, logs).
 
 ### Changed
 
