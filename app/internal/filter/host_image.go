@@ -131,15 +131,24 @@ func contextImages(values []string) []string {
 	return images
 }
 
-// denyImageStoreFieldReason checks the image names of a create body: the image
-// itself and the sources of its image mounts and volumes.
-func denyImageStoreFieldReason(subject string, names ...string) string {
-	for _, name := range names {
-		if namesImageStore(name) {
-			return subject + " denied: " + imageStoreReferenceReason
-		}
+// rejectImageStoreNames checks the image names of a create body: the image
+// itself and the sources of its image mounts and volumes. Like the check of the
+// path and query, it holds in every rollout mode.
+func rejectImageStoreNames(subject string, names ...string) error {
+	if slices.ContainsFunc(names, namesImageStore) {
+		return asHardRequestRejection(newRequestRejectionErrorWithCode(http.StatusForbidden, reasonCodeImageStoreReference, subject+" denied: "+imageStoreReferenceReason))
 	}
-	return ""
+	return nil
+}
+
+// denyUnreadBody returns reason, which a rollout mode may let through, unless
+// the body it is about could name an image store.
+func denyUnreadBody(subject, reason string, body []byte) (string, error) {
+	var decoded any
+	if json.Unmarshal(body, &decoded) == nil && jsonNamesImageStore(decoded) {
+		return "", rejectImageStoreNames(subject, storageTransportPrefix+"[")
+	}
+	return reason, nil
 }
 
 func compatImageNames(req *containerCreateRequest) []string {
@@ -193,8 +202,8 @@ func (p libpodManifestPolicy) inspect(_ *slog.Logger, r *http.Request, normalize
 	if r.URL != nil {
 		for key, values := range r.URL.Query() {
 			if strings.EqualFold(key, "images") || strings.EqualFold(key, "image") {
-				if reason := p.denyReason(subject, values); reason != "" {
-					return reason, nil
+				if reason, err := p.denyReason(subject, values); reason != "" || err != nil {
+					return reason, err
 				}
 			}
 		}
@@ -210,10 +219,10 @@ func (p libpodManifestPolicy) inspect(_ *slog.Logger, r *http.Request, normalize
 	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&req); errors.Is(err, io.EOF) {
 		return "", nil
 	} else if err != nil {
-		return subject + " denied: request body could not be inspected", nil
+		return denyUnreadBody(subject, subject+" denied: request body could not be inspected", body)
 	}
-	if reason := p.denyReason(subject, append(req.Images, req.Subject, req.ArtifactSubject)); reason != "" {
-		return reason, nil
+	if reason, err := p.denyReason(subject, append(req.Images, req.Subject, req.ArtifactSubject)); reason != "" || err != nil {
+		return reason, err
 	}
 	// Podman reads these from its own host, except that uploaded parts replace
 	// them.
@@ -223,27 +232,33 @@ func (p libpodManifestPolicy) inspect(_ *slog.Logger, r *http.Request, normalize
 	return "", nil
 }
 
-// afterPush runs the manifest check once push has allowed a request, for the
-// paths that are both to sockguard.
+// afterPush runs the manifest check after push, for the paths that are both to
+// sockguard.
 func (p libpodManifestPolicy) afterPush(push inspectorFunc) inspectorFunc {
 	return func(logger *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
-		if reason, err := push(logger, r, normalizedPath); reason != "" || err != nil {
+		reason, err := push(logger, r, normalizedPath)
+		if err != nil {
 			return reason, err
 		}
-		return p.inspect(logger, r, normalizedPath)
+		// A rollout mode may let a push denial through, but not a store path.
+		manifestReason, err := p.inspect(logger, r, normalizedPath)
+		if err != nil || reason == "" {
+			return manifestReason, err
+		}
+		return reason, nil
 	}
 }
 
-func (p libpodManifestPolicy) denyReason(subject string, names []string) string {
-	if reason := denyImageStoreFieldReason(subject, names...); reason != "" || p.allowBlindWrites {
-		return reason
+func (p libpodManifestPolicy) denyReason(subject string, names []string) (string, error) {
+	if err := rejectImageStoreNames(subject, names...); err != nil || p.allowBlindWrites {
+		return "", err
 	}
 	for _, name := range names {
 		if dockerfileinspect.NamesHostImage(name) {
-			return fmt.Sprintf("%s denied: image %q is on the daemon host, which %s", subject, echoRefusedKey(name), hostImageAck)
+			return fmt.Sprintf("%s denied: image %q is on the daemon host, which %s", subject, echoRefusedKey(name), hostImageAck), nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // readLibpodManifestBody returns the JSON of a manifest write and leaves the

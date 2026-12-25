@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
 const (
@@ -116,9 +118,12 @@ func TestCreateBodiesRefuseHostImages(t *testing.T) {
 		{"compat image mount", "/containers/create", `{"Image":"alpine","HostConfig":{"Mounts":[{"Type":"image","Source":"` + testHostStore + `","Target":"/m"}]}}`, "image store"},
 		{"libpod image", "/libpod/containers/create", `{"image":"` + testHostStore + `"}`, "image store"},
 		{"libpod image volume", "/libpod/containers/create", `{"image":"alpine","image_volumes":[{"source":"` + testHostStore + `","Destination":"/m"}]}`, "image store"},
-		{"pod infra store", "/libpod/pods/create", `{"infra_image":"` + testHostStore + `"}`, "daemon host"},
+		{"pod infra store", "/libpod/pods/create", `{"infra_image":"` + testHostStore + `"}`, "image store"},
 		{"pod infra archive", "/libpod/pods/create", `{"infra_image":"` + testHostArchive + `"}`, "daemon host"},
-		{"pod image volume", "/libpod/pods/create", `{"image_volumes":[{"Source":"` + testHostStore + `"}]}`, "daemon host"},
+		{"pod image volume", "/libpod/pods/create", `{"image_volumes":[{"Source":"` + testHostStore + `"}]}`, "image store"},
+		{"compat store beside a legacy field", "/containers/create", `{"Image":"` + testHostStore + `","Privileged":true}`, "image store"},
+		{"libpod store in a body that doesn't decode", "/libpod/containers/create", `{"image":"` + testHostStore + `","image_volumes":5}`, "image store"},
+		{"pod store in a body that doesn't decode", "/libpod/pods/create", `{"infra_image":"` + testHostStore + `","image_volumes":5}`, "image store"},
 		{"command text", "/containers/create", `{"Image":"alpine","Cmd":["skopeo","` + testHostStore + `"]}`, ""},
 		{"pod infra", "/libpod/pods/create", `{"infra_image":"localhost/podman-pause:5"}`, ""},
 	}
@@ -138,8 +143,12 @@ func TestCreateBodiesRefuseHostImages(t *testing.T) {
 				infra.AllowedInfraImageRegistries = []string{"localhost"}
 				reason, err = newLibpodPodCreatePolicy(infra).inspect(nil, req, tc.path)
 			}
-			if err != nil {
+			if rejection, ok := requestRejectionFromError(err); ok && rejection.hard {
+				reason = rejection.reason
+			} else if err != nil {
 				t.Fatal(err)
+			} else if strings.Contains(tc.want, "image store") {
+				t.Errorf("reason %q can be let through by a rollout mode", reason)
 			}
 			if tc.want == "" && strings.Contains(reason, "image store") || tc.want != "" && !strings.Contains(reason, tc.want) {
 				t.Errorf("reason = %q, want %q in it", reason, tc.want)
@@ -196,7 +205,9 @@ func TestManifestPolicyRefusesHostImages(t *testing.T) {
 			req := httptest.NewRequest(tc.method, tc.target, strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", tc.contentType)
 			reason, err := newLibpodManifestPolicy(tc.blind).inspect(nil, req, req.URL.Path)
-			if err != nil {
+			if rejection, ok := requestRejectionFromError(err); ok && rejection.hard {
+				reason = rejection.reason
+			} else if err != nil {
 				t.Fatal(err)
 			}
 			if (reason != "") != tc.refused {
@@ -206,5 +217,32 @@ func TestManifestPolicyRefusesHostImages(t *testing.T) {
 				t.Fatalf("forwarded %d bytes, %v; want the %d sent", len(forwarded), err, len(tc.body))
 			}
 		})
+	}
+}
+
+// Rollout modes let a policy denial through, but not an image store path.
+func TestImageStoreBodiesRefusedInWarnMode(t *testing.T) {
+	t.Parallel()
+	rule, err := CompileRule(Rule{Methods: []string{"*"}, Pattern: "/**", Action: ActionAllow, Index: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPost, "/containers/create", `{"Image":"` + testHostStore + `"}`},
+		{http.MethodPost, "/libpod/containers/create", `{"image":"` + testHostStore + `"}`},
+		{http.MethodPost, "/libpod/pods/create", `{"infra_image":"` + testHostStore + `"}`},
+		{http.MethodPut, "/libpod/manifests/app", `{"images":["` + testHostStore + `"]}`},
+		{http.MethodPut, "/libpod/manifests/a/push", `{"images":["` + testHostStore + `"]}`},
+		{http.MethodPost, "/libpod/manifests/a/b/push", `{"images":["` + testHostStore + `"]}`},
+	} {
+		reached := false
+		next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
+		h := MiddlewareWithOptions([]*CompiledRule{rule}, testLogger(), Options{})(next)
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		h.ServeHTTP(w, r.WithContext(logging.WithMeta(r.Context(), &logging.RequestMeta{RolloutMode: "warn"})))
+		if reached || w.Code != http.StatusForbidden {
+			t.Errorf("%s %s: reached upstream = %v, status = %d", tc.method, tc.path, reached, w.Code)
+		}
 	}
 }

@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
+	"time"
 )
 
 // Podman opens, and creates, an image store named by path in an image
@@ -40,6 +42,8 @@ func TestMiddlewareRefusesImageStoreReferences(t *testing.T) {
 		{"commit comment", "POST", "/commit?container=a&comment=" + q("[skip ci] snapshot"), false},
 		{"commit comment with a tag", "POST", "/commit?container=a&comment=" + q("[:rocket:] release"), false},
 		{"options without a driver", "GET", "/images/" + esc("[:overlay.mount_program=/x]name") + "/json", true},
+		{"commit comment like a store", "POST", "/commit?container=a&comment=" + q("[vfs@/x]note"), false},
+		{"store after other brackets", "GET", "/images/a%5Bb/%5Bc%5D/%5Bvfs@/x%5Dname/json", true},
 		{"archive path", "GET", "/containers/a/archive?path=" + q("[id]"), false},
 		{"build argument list", "POST", "/build?buildargs=" + q(`{"LIST":"[a,b]"}`), false},
 		{"run root only", "GET", "/images/" + esc("[+/x]name") + "/json", true},
@@ -71,5 +75,21 @@ func TestMiddlewareRefusesImageStoreReferences(t *testing.T) {
 				t.Errorf("reached upstream = %v, status = %d", reached, w.Code)
 			}
 		})
+	}
+}
+
+// The check runs before any rule, so a denied client can reach it too.
+func TestPathNamesImageStoreIsBounded(t *testing.T) {
+	t.Parallel()
+	open := "/" + strings.Repeat("/[x", 300_000)
+	start := time.Now()
+	if pathNamesImageStore(open) {
+		t.Error("a path without a closing bracket holds no selector")
+	}
+	if !pathNamesImageStore(open + "]") {
+		t.Error("a path over the limit wasn't refused")
+	}
+	if took := time.Since(start); took > 20*time.Second {
+		t.Errorf("the scan took %v", took)
 	}
 }
