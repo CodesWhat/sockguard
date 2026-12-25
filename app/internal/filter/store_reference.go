@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -219,8 +220,9 @@ func bodyNamesImageStore(r *http.Request, hook route.Hook) (bool, error) {
 	return slices.ContainsFunc(names, namesImageStore), nil
 }
 
-// anywhereNamesImageStore looks at every string in a body.
+// anywhereNamesImageStore looks at every string in a body's first JSON value.
+// Podman and dockerd stop reading there too, so what follows it is ignored.
 func anywhereNamesImageStore(body []byte) bool {
 	var decoded any
-	return json.Unmarshal(body, &decoded) == nil && jsonNamesImageStore(decoded)
+	return json.NewDecoder(bytes.NewReader(body)).Decode(&decoded) == nil && jsonNamesImageStore(decoded)
 }

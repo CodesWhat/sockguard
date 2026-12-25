@@ -268,7 +268,10 @@ func (p libpodManifestPolicy) denyReason(subject string, names []string) (string
 func readLibpodManifestBody(r *http.Request) (body []byte, uploads bool, err error) {
 	mediaType, params, parseErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if r.Method != http.MethodPut || parseErr != nil || mediaType != "multipart/form-data" && mediaType != "multipart/mixed" || params["boundary"] == "" {
-		body, err = readBoundedBody(r, maxLibpodManifestBodyBytes)
+		body, err = readBoundedBodyUnchecked(r, maxLibpodManifestBodyBytes)
+		if err == nil {
+			err = rejectAmbiguousBodyKeys(body)
+		}
 		return body, false, err
 	}
 	if r.Body == nil {
