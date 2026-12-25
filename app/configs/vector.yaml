@@ -1,0 +1,57 @@
+# Sockguard — Vector Preset
+#
+# Least-privilege access for Vector's docker_logs source
+# (github.com/vectordotdev/vector), which collects container logs.
+#
+# docker_logs makes four Docker Engine API reads: GET /events (container
+# start/unpause/die/pause), GET /containers/json (the running-container list),
+# GET /containers/{id}/json (inspect, for name/image/labels) and
+# GET /containers/{id}/logs?follow=true (the log stream). It never calls
+# /version, /_ping, /info, stats or any write. Verified against vectordotdev/
+# vector src/sources/docker_logs/mod.rs, release v0.64.0 (bollard 0.20.2).
+#
+# Reading container logs is an explicit read-exfiltration route, so this preset
+# acknowledges insecure_allow_read_exfiltration. Default response redaction
+# leaves the fields Vector reads intact (container id, names, config.image,
+# name, created, labels, and the event actor); Vector does not parse container
+# network addresses, so the default network-topology redaction is safe here.
+
+upstream:
+  socket: /var/run/docker.sock
+
+log:
+  level: info
+  format: json
+  access_log: true
+
+health:
+  enabled: true
+  path: /health
+
+# docker_logs reads container logs, an explicit read-exfiltration route.
+insecure_allow_read_exfiltration: true
+
+rules:
+  # Vector does not ping, but allowing /_ping lets you test the socket with the
+  # Docker CLI. It returns only "OK" and the API version header.
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+
+  # Container start/unpause/die/pause events drive which containers Vector tails.
+  - match: { method: GET, path: "/events" }
+    action: allow
+
+  # The running-container list, per-container inspect, and the log stream.
+  - match: { method: GET, path: "/containers/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/logs" }
+    action: allow
+
+  # Deny everything else.
+  - match: { method: "*", path: "/**" }
+    action: deny
+    reason: "not allowed by vector preset — docker_logs reads only"
