@@ -900,6 +900,28 @@ test("release harden-runner checker accepts good steps and rejects bad ones", ()
   assert.deepEqual(releaseHardenRunnerViolations("steps: []\n"), ["no harden-runner steps found"]);
 });
 
+// Quay redirects blob downloads to S3 on some runners, so a job that may reach
+// cdn01.quay.io has to allow that host too, or cosign finds no signatures.
+test("every allowlist with Quay's CDN also has Quay's S3 blob redirect host", () => {
+  const dir = path.join(ROOT, ".github", "workflows");
+  const found = [];
+  for (const name of workflowFiles()) {
+    const { jobs } = splitJobs(fs.readFileSync(path.join(dir, name), "utf8"));
+    for (const job of jobs) {
+      if (!/^\s*cdn01\.quay\.io:443\s*$/mu.test(job.text)) continue;
+      found.push(`${name}:${job.id}`);
+      assert.match(
+        job.text,
+        /^\s*s3\.us-east-1\.amazonaws\.com:443\s*$/mu,
+        `${name} job ${job.id} allows cdn01.quay.io but not s3.us-east-1.amazonaws.com`,
+      );
+    }
+  }
+  for (const id of ["release", "verify-published"]) {
+    assert.ok(found.includes(`release-from-tag.yml:${id}`), `${id} job not checked`);
+  }
+});
+
 test("retired X1 bridge jobs must not be reintroduced", () => {
   assertBridgesAbsent(fs.readFileSync(WORKFLOW, "utf8"));
 });

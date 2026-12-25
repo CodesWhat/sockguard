@@ -746,4 +746,14 @@ export const roadmap: Milestone[] = [
       "Refuses attestation build args that run an image outside the RUN policy, on mediated and classic builds",
     ],
   },
+  {
+    version: "v3.5.14",
+    title: "Podman build security fix",
+    emoji: "🔒",
+    status: "released",
+    items: [
+      "Refuses Podman build secrets that point outside the build context",
+      "Refuses Podman C preprocessor flags, which run on the daemon host",
+    ],
+  },
 ];

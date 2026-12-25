@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.14] - 2026-12-24
+
+### Security
+
+- Refuse a Podman build secret whose `src` escapes the build context unless `insecure_allow_body_blind_writes` is set, on both `/build` and `/libpod/build`. Podman moves that file on the daemon host before the build runs.
+- Refuse the Podman `cppflags` build parameter unless `insecure_allow_body_blind_writes` is set. Podman passes it to the C preprocessor on the daemon host.
+
 ## [3.5.13] - 2026-12-24
 
 ### Security
