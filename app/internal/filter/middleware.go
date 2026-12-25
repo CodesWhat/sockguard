@@ -333,6 +333,12 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 			}
 
 			normPath, scpRoutePath, encodedScp := resolveNormalizedRoute(meta, r)
+			// Podman opens and creates an image store that a reference names by
+			// path, even on a read, so no rule or rollout mode lets one through.
+			if requestNamesImageStore(r, normPath) {
+				denyWithReasonCode(w, r, logger, reasonCodeImageStoreReference, imageStoreReferenceReason, activePolicy.denyResponseVerbosity)
+				return
+			}
 			action, ruleIndex, reason, normPath := evaluateRequestPolicyBounded(logger, w, r, activePolicy.rules, normPath, scpRoutePath, encodedScp)
 			denyStatus := http.StatusForbidden
 			reasonCode := ruleDecisionReasonCode(action, reason)
