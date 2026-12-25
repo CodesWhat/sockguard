@@ -76,7 +76,7 @@ done
 
 [ -n "${predicate}" ] || die "--predicate is required."
 [ -n "${GITHUB_REPOSITORY:-}" ] || die "GITHUB_REPOSITORY is required."
-[[ "${DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ ]] || die "DIGEST must be sha256:<64 hex>, got '${DIGEST:-}'."
+[[ ${DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]] || die "DIGEST must be sha256:<64 hex>, got '${DIGEST:-}'."
 [ -f "${predicate}" ] || die "Predicate file not found: ${predicate}"
 jq -e -s 'length == 1 and (.[0].statements | type == "array")' "${predicate}" >/dev/null ||
   die "Predicate is not an OpenVEX JSON document: ${predicate}"
@@ -89,7 +89,7 @@ while IFS= read -r tag; do
   [ -n "${tag}" ] || continue
   repo="${tag}"
   last="${repo##*/}"
-  if [[ "${last}" == *:* ]]; then
+  if [[ ${last} == *:* ]]; then
     repo="${repo%:*}"
   fi
   case "${seen}" in
@@ -99,7 +99,7 @@ while IFS= read -r tag; do
       images+=("${repo}@${DIGEST}")
       ;;
   esac
-done <<< "${TAGS:-}"
+done <<<"${TAGS:-}"
 [ "${#images[@]}" -gt 0 ] || die "No images found to attest."
 
 for image in "${images[@]}"; do
