@@ -38,7 +38,8 @@ test("the release stays a draft until every asset is attached", () => {
   assert.doesNotMatch(config, /use_existing_draft/);
 
   // The guard has to run before anything is built or pushed.
-  const guard = 'publish-release.sh guard --tag "$' + '{RELEASE_TAG}"';
+  const guard =
+    'publish-release.sh guard --tag "$' + '{RELEASE_TAG}" --latest "$' + '{RELEASE_LATEST}"';
   for (const [job, firstBuildStep] of [
     [goreleaser, "- name: Setup Go"],
     [release, "- name: Set up QEMU"],

@@ -2,7 +2,7 @@
 # Keep the GitHub release a draft until every asset is attached, then publish it.
 # Immutable releases lock the assets at publication, so nothing can be added later.
 #
-# Usage: publish-release.sh guard   --tag <tag>
+# Usage: publish-release.sh guard   --tag <tag> --latest <true|false>
 #        publish-release.sh publish --tag <tag> --latest <true|false>
 # Env:   GITHUB_REPOSITORY, GH_TOKEN
 #        REQUIRE_IMMUTABLE=true  fail unless the published release is immutable
@@ -33,13 +33,17 @@ retry() {
 # The by-tag endpoint returns published releases only: a draft is a 404, the
 # same as no release. Anything else is unknown and must not pass as a 404.
 guard() {
-  local attempt=1 err
+  local attempt=1 err newest
   while :; do
     if err="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" 2>&1 >/dev/null)"; then
       die "Release ${tag} is already published. Do not rerun this job after publication; see RELEASING.md, \"Recovering a partially published release\"."
     fi
     case "${err}" in
       *"(HTTP 404)"*)
+        # Building would move the latest, major and minor image tags back.
+        if overtaken; then
+          die "${newest} is already out, so ${tag} can't be released any more. Ship a new patch instead."
+        fi
         echo "No published release for ${tag}."
         return 0
         ;;
@@ -102,14 +106,20 @@ read_latest() {
   esac
 }
 
-# A late rerun reuses the latest=true its run computed, so a release that has
-# since been overtaken must not take "latest" back.
-keep_latest_forward() {
-  local newest=""
-  [ "${latest}" = "true" ] || return 0
+# A late rerun reuses the latest=true its run computed. Succeeds, with `newest`
+# set, when a newer release has overtaken this one since.
+overtaken() {
+  newest=""
+  [ "${latest}" = "true" ] || return 1
   retry read_latest || die "Could not read the current latest release."
-  if [ -n "${newest}" ] && [ "${newest}" != "${tag}" ] &&
-    [ "$(printf '%s\n' "${tag}" "${newest}" | sort -V | tail -n 1)" = "${newest}" ]; then
+  [ -n "${newest}" ] && [ "${newest}" != "${tag}" ] &&
+    [ "$(printf '%s\n' "${tag}" "${newest}" | sort -V | tail -n 1)" = "${newest}" ]
+}
+
+# An overtaken release must not take "latest" back.
+keep_latest_forward() {
+  local newest
+  if overtaken; then
     echo "${newest} is newer than ${tag}; publishing ${tag} without marking it latest."
     latest="false"
   fi
@@ -168,13 +178,12 @@ done
 [ -n "${GITHUB_REPOSITORY:-}" ] || die "GITHUB_REPOSITORY is required."
 
 case "${mode}" in
-  guard) guard ;;
-  publish)
+  guard | publish)
     case "${latest}" in
       true | false) ;;
       *) die "--latest must be true or false, got '${latest}'." ;;
     esac
-    publish
+    "${mode}"
     ;;
-  *) die "Usage: publish-release.sh guard|publish --tag <tag> [--latest true|false]" ;;
+  *) die "Usage: publish-release.sh guard|publish --tag <tag> --latest <true|false>" ;;
 esac

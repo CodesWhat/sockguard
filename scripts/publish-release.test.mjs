@@ -100,12 +100,34 @@ const run = (args, state = {}, env = {}) => {
 };
 
 describe("publish-release.sh guard", () => {
-  const guard = (apiStatus) => run(["guard", "--tag", TAG], { apiStatus });
+  const guard = (apiStatus, state = {}, latest = "true") =>
+    run(["guard", "--tag", TAG, "--latest", latest], { apiStatus, ...state });
 
   it("passes when no published release exists", () => {
     const result = guard(404);
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(result.calls, [`api repos/CodesWhat/sockguard/releases/tags/${TAG}`]);
+    assert.deepEqual(result.calls, [
+      `api repos/CodesWhat/sockguard/releases/tags/${TAG}`,
+      "api repos/CodesWhat/sockguard/releases/latest",
+    ]);
+  });
+
+  it("refuses to rebuild a release that a newer one has overtaken", () => {
+    const result = guard(404, { latestTag: "v3.5.17" });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /::error::v3\.5\.17 is already out/);
+  });
+
+  it("allows an older latest, and any latest for a tag that won't be latest", () => {
+    assert.equal(guard(404, { latestTag: "v3.5.15" }).status, 0);
+    const maintenance = guard(404, { latestTag: "v3.6.0" }, "false");
+    assert.equal(maintenance.status, 0, maintenance.stderr);
+  });
+
+  it("fails closed when the current latest can't be read", () => {
+    const result = guard(404, { latestStatus: 500 });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Could not read the current latest release/);
   });
 
   it("fails once the release is published", () => {
