@@ -1033,6 +1033,14 @@ jobs:
             fi
           done
 
+      # No always(): a failed signature check must stop this.
+      - name: Attest OpenVEX to container images
+        if: steps.digest.outputs.value
+        env:
+          DIGEST: ${{ steps.digest.outputs.value }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: bash scripts/ci/attest-vex.sh --predicate sockguard.openvex.json
+
       - name: Build release artifact
         if: startsWith(github.ref, 'refs/tags/')
         env:

@@ -101,6 +101,27 @@ cosign verify \
 # image: ghcr.io/codeswhat/sockguard@sha256:...
 ```
 
+## Using the OpenVEX file
+
+`sockguard.openvex.json` tells scanners that Sockguard isn't affected by two
+advisories, GO-2026-4610 and GO-2026-5932, because the vulnerable packages
+aren't in the binary. Pass it to Grype to apply those statements:
+
+```bash
+grype ghcr.io/codeswhat/sockguard:<TAG> --vex sockguard.openvex.json
+```
+
+Images from the release after 3.5.16 also carry the file as a signed
+attestation. Verify it with the same identity and issuer as the image:
+
+```bash
+cosign verify-attestation \
+  --type openvex \
+  --certificate-identity-regexp '^https://github.com/CodesWhat/sockguard/.github/workflows/release-from-tag.yml@refs/tags/.+$' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  ghcr.io/codeswhat/sockguard:<TAG>
+```
+
 ## Verifying the Helm chart
 
 From v3.0.0, stable releases also publish the Helm chart to
