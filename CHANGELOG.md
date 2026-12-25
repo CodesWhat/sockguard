@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Telegraf preset (`telegraf.yaml`): read-only access scoped to the reads Telegraf's `inputs.docker` plugin makes by default. Swarm, disk usage and log reads are commented opt-ins.
 - caddy-docker-proxy preset (`caddy-docker-proxy.yaml`): read-only access scoped to the reads caddy-docker-proxy makes. It turns address redaction off so upstreams resolve. Swarm config reads are a commented opt-in.
 - WUD preset (`wud.yaml`): watch-only access scoped to the reads WUD makes to check containers for updates. Swarm reads are a commented opt-in. The `docker` and `dockercompose` update triggers aren't supported.
+- Add `sockguard.openvex.json`, an OpenVEX file for scanners that flag GO-2026-4610 or GO-2026-5932. Neither vulnerable package is in the binary, and a test checks that. Use it with `grype --vex`.
 - Publish `security-insights.yml` (OpenSSF Security Insights 2.2.0), which points tools at the security policy, contacts, release signatures and scanners.
 - docker-volume-backup preset (`docker-volume-backup.yaml`): access scoped to the reads docker-volume-backup makes, plus container stop and start. Command label exec is a commented opt-in. Swarm service scaling isn't supported.
 - Ofelia preset (`ofelia.yaml`): access for Ofelia `job-exec` jobs, limited to the commands you list. `job-run` and `job-service-run` aren't supported.
