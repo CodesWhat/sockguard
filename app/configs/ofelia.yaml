@@ -4,8 +4,9 @@
 # containers that are already running.
 #
 # Verified against mcuadros/ofelia v0.3.23 (fsouza/go-dockerclient 1.12.4),
-# cli/docker-labels.go and core/execjob.go. Read from source, not run against a
-# live Ofelia. Ofelia sends paths with no version prefix and doesn't ping.
+# cli/docker-labels.go and core/execjob.go. Run live on 2026-12-25: a
+# listed job ran and an unlisted one was refused. Ofelia sends paths with no
+# version prefix and doesn't ping.
 #
 # Allows: HEAD and GET /_ping, the container list (read once at startup with
 # -d), GET /version, exec create, exec start and exec inspect.

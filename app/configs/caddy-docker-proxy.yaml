@@ -6,8 +6,9 @@
 #
 # Verified against lucaslorentz/caddy-docker-proxy v2.13.1 (moby/client
 # v0.5.0), loader.go, docker/client.go and
-# generator/{generator,containers,services}.go. Read from source, not run
-# against a live caddy-docker-proxy.
+# generator/{generator,containers,services}.go. Run live on
+# 2026-12-25: it proxied a labelled container with no refused calls. Swarm
+# services and ingress-networks were only read from source.
 #
 # Allows: HEAD and GET /_ping (a 403 on both stops it at startup), GET /info,
 # the event stream, the container list and inspect, the network list and

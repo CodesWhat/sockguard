@@ -4,8 +4,8 @@
 # (github.com/crowdsecurity/crowdsec), which reads container logs.
 #
 # Verified against crowdsecurity/crowdsec v1.8.3 (moby/client v0.6.3),
-# pkg/acquisition/modules/docker/{config,run,source}.go. Read from source, not
-# run against a live CrowdSec.
+# pkg/acquisition/modules/docker/{config,run,source}.go. Run live on
+# 2026-12-25: it read a container's log with no refused calls.
 #
 # Allows: HEAD and GET /_ping (API version negotiation), GET /info (a 403 stops
 # CrowdSec at startup), GET /events (tail mode), and the container list,

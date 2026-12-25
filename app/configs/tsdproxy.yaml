@@ -5,8 +5,9 @@
 # a Tailscale network.
 #
 # Verified against almeidapaulopt/tsdproxy v2.3.4 (moby/client v0.4.1),
-# internal/targetproviders/docker/{docker,container,autodetect}.go. Read from
-# source, not run against a live TSDProxy.
+# internal/targetproviders/docker/{docker,container,autodetect}.go. Run live
+# on 2026-12-25 without a Tailscale login: it found a labelled container and
+# followed its restart with no refused calls. Swarm was only read from source.
 #
 # Allows: HEAD and GET /_ping, the network list, the event stream, the
 # container list and inspect. If GET /events is refused, there are likely no
