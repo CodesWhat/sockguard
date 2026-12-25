@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -55,6 +56,9 @@ func TestBuildPolicyRefusesHostImages(t *testing.T) {
 		{name: "from parameter", target: "/libpod/build?from=" + testHostArchive, files: map[string]string{"Dockerfile": "FROM alpine\n"}, refused: true},
 		{name: "from parameter in another case", target: "/libpod/build?From=" + testHostArchive, files: map[string]string{"Dockerfile": "FROM alpine\n"}, refused: true},
 		{name: "from parameter with a variable", target: "/libpod/build?from=$X", files: map[string]string{"Dockerfile": "ARG X=" + testHostArchive + "\nFROM alpine\n"}, refused: true},
+		{name: "long s in setenv", target: "/libpod/build?%C5%BFetenv=P%3Doci-archive:/x", files: map[string]string{"Dockerfile": "FROM alpine\nCOPY --from=$P / /x\n"}, refused: true},
+		{name: "context image with a variable", target: "/libpod/build?additionalbuildcontexts=base%3Dimage:oci-archive$Z:/x", files: map[string]string{"Dockerfile": "FROM base\n"}, refused: true},
+		{name: "legacy context image with quotes", target: "/libpod/build?additionalbuildcontexts=" + url.QueryEscape(`{"base":{"IsImage":true,"Value":"o''ci-archive:/x"}}`), files: map[string]string{"Dockerfile": "FROM base\n"}, refused: true},
 		{name: "platform variant", target: "/libpod/build?platform=linux/arm/docker-daemon:app:1", files: map[string]string{"Dockerfile": "FROM $TARGETVARIANT\n"}, refused: true},
 		{name: "additional image context", target: "/libpod/build?additionalbuildcontexts=a=image:" + testHostArchive, files: map[string]string{"Dockerfile": "FROM alpine\n"}, refused: true},
 		{name: "legacy additional image context", target: "/libpod/build?additionalbuildcontexts=%7B%22a%22:%7B%22IsImage%22:true,%22Value%22:%22" + testHostArchive + "%22%7D%7D", files: map[string]string{"Dockerfile": "FROM alpine\n"}, refused: true},
