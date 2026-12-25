@@ -712,7 +712,7 @@ It allows `/_ping`, `/info`, `/events`, the container list, and per-container in
 
 The preset sets `insecure_allow_read_exfiltration` because CrowdSec reads container logs, and logs can carry secrets. Default response redaction stays on.
 
-On a Swarm manager, CrowdSec also reads services if your acquisition sets `service_name`, `service_id`, their `_regexp` forms or `use_service_labels`. Those reads are off by default. To turn them on, copy the preset and uncomment the three rules for `/services`, `/services/*` and `/services/*/logs`. They sit above the final deny rule. This exposes the logs of your Swarm services.
+On a Swarm manager, CrowdSec also reads services if your acquisition sets `service_name`, `service_id`, their `_regexp` forms or `use_service_labels`. Those reads are off by default, and in that setup CrowdSec stops at startup without them. Either remove those options, or copy the preset and uncomment the three rules for `/services`, `/services/*` and `/services/*/logs`. They sit above the final deny rule. This exposes the logs of your Swarm services.
 
 ## Telegraf (`telegraf.yaml`)
 

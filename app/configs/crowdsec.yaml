@@ -60,7 +60,8 @@ rules:
 
   # Swarm services. Uncomment these three rules only if CrowdSec runs against a
   # Swarm manager and its docker acquisition sets service_name, service_id,
-  # service_name_regexp, service_id_regexp or use_service_labels.
+  # service_name_regexp, service_id_regexp or use_service_labels. In that setup
+  # they're required: a refused /services read stops CrowdSec at startup.
   # - match: { method: GET, path: "/services" }
   #   action: allow
   # - match: { method: GET, path: "/services/*" }
