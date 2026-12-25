@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.16] - 2026-12-25
+
+### Security
+
+- Refuse a Podman build secret that has no `src` in the build context unless `insecure_allow_body_blind_writes` is set. Podman read it from a file on the daemon host or from its own environment, and a build with `RUN` could copy it out. Docker upstreams aren't affected.
+
 ## [3.5.15] - 2026-12-25
 
 ### Security

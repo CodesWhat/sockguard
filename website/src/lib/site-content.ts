@@ -766,4 +766,14 @@ export const roadmap: Milestone[] = [
       "Refuses Podman builds that read an image from the daemon host",
     ],
   },
+  {
+    version: "v3.5.16",
+    title: "Podman build secret fix",
+    emoji: "🔒",
+    status: "released",
+    items: [
+      "Refuses Podman build secrets that would be read from the daemon host",
+      "Secrets sent with the build context still work",
+    ],
+  },
 ];
