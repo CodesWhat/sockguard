@@ -453,7 +453,10 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	}
 	var createReq libpodContainerCreateRequest
 	if reason := decodeLibpodCreate(logger, r, body, &createReq); reason != "" {
-		return reason, nil
+		return denyUnreadBody("libpod container create", reason, body)
+	}
+	if err := rejectImageStoreNames("libpod container create", append(imageVolumeSources(createReq.ImageVolumes), createReq.Image)...); err != nil {
+		return "", err
 	}
 	if err := p.screenUnknownFields(logger, r, body); err != nil {
 		return "", err

@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"bytes"
 	"io"
 	"net/http/httptest"
 	"net/url"
@@ -50,6 +51,7 @@ func TestPodmanRunBuildNeedsExplicitPrivateNetwork(t *testing.T) {
 }
 
 func TestPodmanRunBuildIsolationModes(t *testing.T) {
+	sent := mustBuildContextTar(t, "Dockerfile", "FROM alpine\n")
 	for _, route := range []string{"/libpod/build", "/v6.1.4/libpod/build", "/build"} {
 		for _, mode := range []string{"0", "1", "3", "oci", "rootless", "2", "chroot", "4"} {
 			for _, granted := range []bool{false, true} {
@@ -59,7 +61,7 @@ func TestPodmanRunBuildIsolationModes(t *testing.T) {
 						opts.AllowedPodmanControls = []string{"isolation"}
 					}
 					query := url.Values{"nsoptions": {`[{"Name":"network","Host":false}]`}, "isolation": {mode}}.Encode()
-					req := httptest.NewRequest("POST", route+"?"+query, strings.NewReader("build context"))
+					req := httptest.NewRequest("POST", route+"?"+query, bytes.NewReader(sent))
 					path := "/libpod/build"
 					if route == "/build" {
 						path = route
@@ -72,7 +74,7 @@ func TestPodmanRunBuildIsolationModes(t *testing.T) {
 					}
 					if !denied {
 						body, err := io.ReadAll(req.Body)
-						if err != nil || string(body) != "build context" || req.URL.RawQuery != query {
+						if err != nil || !bytes.Equal(body, sent) || req.URL.RawQuery != query {
 							t.Fatal("Podman request changed")
 						}
 					}

@@ -38,7 +38,9 @@ func inspectHookFor(method, normPath string, m route.Match, found bool) route.Ho
 		m, found = route.Lookup(method, normPath)
 	}
 	if found {
-		if hook := m.Class().Hook; hook != route.HookNone {
+		// A nested manifest name ending in /push is a manifest write to Podman.
+		// The push inspector runs on it as well, and calls the manifest one.
+		if hook := m.Class().Hook; hook != route.HookNone && (hook != route.HookLibpodManifest || method != "POST" || classifyPushRoutes(normPath) == 0) {
 			return hook
 		}
 	}

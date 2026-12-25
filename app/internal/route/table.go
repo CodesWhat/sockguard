@@ -390,14 +390,14 @@ var table = []Entry{
 	{Method: "POST", Pattern: "/libpod/local/images/load", BodySensitive: true, Flavor: FlavorLibpod, Kind: KindImage, Effect: EffectCreate, Hook: HookImageLoad},
 
 	// libpod/manifests
-	{Method: "POST", Pattern: "/libpod/manifests/create", BodySensitive: true, Flavor: FlavorLibpod, Kind: KindManifest, Name: NameQuery, Effect: EffectCreate, Source: srcPodmanManifest},
+	{Method: "POST", Pattern: "/libpod/manifests/create", BodySensitive: true, Flavor: FlavorLibpod, Kind: KindManifest, Name: NameQuery, Effect: EffectCreate, Hook: HookLibpodManifest, Source: srcPodmanManifest},
 	{Method: "POST", Pattern: "/libpod/manifests/{name}/push", Flavor: FlavorLibpod, Kind: KindManifest, Name: NameSegment, Effect: EffectExfil, Stream: StreamLongFinite, Hook: HookImagePush, Source: srcPodmanManifest},                        // LongFinite only below API v4 (legacyManifestAPIVersion); proxy records the v5 disagreement. Order against the bare POST route is pinned by knownOverlaps.
 	{Method: "POST", Pattern: "/libpod/manifests/{name:.*}/registry/{destination:.*}", Flavor: FlavorLibpod, Kind: KindManifest, Name: NameGreedy, Effect: EffectExfil, Stream: StreamLongFinite, Hook: HookImagePush, Source: srcPodmanManifest}, // The second parameter is not exposed by Match; no consumer needs it yet. Registered ahead of the bare POST /libpod/manifests/{name:.*} per rules.go.
 	{Method: "GET", Pattern: "/libpod/manifests/{name:.*}/exists", Flavor: FlavorLibpod, Kind: KindManifest, Name: NameGreedy, Source: srcPodmanManifest},
 	{Method: "GET", Pattern: "/libpod/manifests/{name:.*}/json", Flavor: FlavorLibpod, Kind: KindManifest, Name: NameGreedy, Source: srcPodmanManifest},
-	{Method: "POST", Pattern: "/libpod/manifests/{name:.*}/add", Flavor: FlavorLibpod, Kind: KindManifest, Name: NameGreedy, Effect: EffectMutate, Source: srcPodmanManifest},
-	{Method: "POST", Pattern: "/libpod/manifests/{name:.*}", BodySensitive: true, Flavor: FlavorLibpod, Kind: KindManifest, Name: NameGreedy, Effect: EffectCreate, Source: srcPodmanManifest},
-	{Method: "PUT", Pattern: "/libpod/manifests/{name:.*}", BodySensitive: true, Flavor: FlavorLibpod, Kind: KindManifest, Name: NameGreedy, Effect: EffectMutate, Source: srcPodmanManifest},
+	{Method: "POST", Pattern: "/libpod/manifests/{name:.*}/add", Flavor: FlavorLibpod, Kind: KindManifest, Name: NameGreedy, Effect: EffectMutate, Hook: HookLibpodManifest, Source: srcPodmanManifest},
+	{Method: "POST", Pattern: "/libpod/manifests/{name:.*}", BodySensitive: true, Flavor: FlavorLibpod, Kind: KindManifest, Name: NameGreedy, Effect: EffectCreate, Hook: HookLibpodManifest, Source: srcPodmanManifest},
+	{Method: "PUT", Pattern: "/libpod/manifests/{name:.*}", BodySensitive: true, Flavor: FlavorLibpod, Kind: KindManifest, Name: NameGreedy, Effect: EffectMutate, Hook: HookLibpodManifest, Source: srcPodmanManifest},
 	{Method: "DELETE", Pattern: "/libpod/manifests/{name:.*}", Flavor: FlavorLibpod, Kind: KindManifest, Name: NameGreedy, Effect: EffectDelete, Source: srcPodmanManifest},
 
 	// libpod/networks

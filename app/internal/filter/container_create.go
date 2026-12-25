@@ -1527,12 +1527,15 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	// inspector reads is not the whole picture there. See
 	// legacyRootHostConfigKeys.
 	if reason := denyLegacyRootHostConfigReason(body); reason != "" {
-		return reason, nil
+		return denyUnreadBody("container create", reason, body)
 	}
 	createReq := acquireContainerCreateRequest()
 	defer releaseContainerCreateRequest(createReq)
 	if reason := decodeCompatCreate(logger, r, body, createReq); reason != "" {
-		return reason, nil
+		return denyUnreadBody("container create", reason, body)
+	}
+	if err := rejectImageStoreNames("container create", compatImageNames(createReq)...); err != nil {
+		return "", err
 	}
 	if err := p.screenUnknownFields(logger, r, body); err != nil {
 		return "", err
