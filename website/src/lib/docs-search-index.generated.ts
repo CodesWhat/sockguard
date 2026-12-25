@@ -344,6 +344,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [18,"Shipped in v3.5.5","shipped-in-v355"],
   [18,"Shipped in v3.5.6","shipped-in-v356"],
   [18,"Shipped in v3.5.7","shipped-in-v357"],
+  [18,"Shipped in v3.5.16","shipped-in-v3516"],
   [18,"Shipped in v3.5.15","shipped-in-v3515"],
   [18,"Shipped in v3.5.14","shipped-in-v3514"],
   [18,"Shipped in v3.5.13","shipped-in-v3513"],
