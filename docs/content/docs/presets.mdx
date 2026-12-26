@@ -1061,12 +1061,13 @@ Access for [authentik](https://github.com/goauthentik/authentik) to run managed 
 
 **Use for:** outposts that authentik deploys on Docker. The embedded outpost needs no Docker access, so it needs no preset.
 
-It allows `/_ping`, `/version`, `/info`, the container list and inspect, image pull and inspect, and container create, start, restart, kill and remove. Images are pulled from `ghcr.io` only. A kill that names a signal is refused, and everything else is denied.
+It allows `/_ping`, `/version`, `/info`, the container list and inspect, image pull and inspect, and container create, start, restart, kill and remove. Images are pulled from `ghcr.io` only. A restart or kill that names a signal is refused, and everything else is denied.
 
-[Owner isolation](/configuration#owner-label-isolation) is on, so authentik can only list, inspect or change containers labeled `com.sockguard.owner=authentik`. Sockguard adds that label on create. Two things follow:
+[Owner isolation](/configuration#owner-label-isolation) is on, so authentik can only list, inspect or change containers labeled `com.sockguard.owner=authentik`. Sockguard adds that label on create. Three things follow:
 
 - Create the network set in the outpost's `docker_network` with the label, or the create gets a 403.
 - Delete outposts that were created before Sockguard. They have no label, and authentik recreates them.
+- If two authentik installs share a Docker host, give each its own `ownership.owner` and label their networks to match. With the same owner, each can read and change the other's outposts.
 
 ```yaml filename="docker-compose.yml"
 networks:
@@ -1077,7 +1078,7 @@ networks:
       com.sockguard.owner: authentik
 ```
 
-The preset sets `response.redact_container_env: false`. authentik compares the outpost's env, and with it blanked it kills and recreates the outpost on every reconcile. The other redactions stay on.
+The preset sets `response.redact_container_env: false`. authentik compares the outpost's env, and with it blanked it kills and recreates the outpost on every reconcile. The other redactions stay on. This also shows the env of any image it inspects that has no owner label, which it could read anyway by running the image.
 
 The authentik worker runs as UID and GID 1000, so it can't open an owner-only `0600` socket. Copy the preset and uncomment the `listen` block to serve a `0660` socket owned by group 1000. `socket_gid` can only be set in the config file, not as an environment variable. Sockguard must be in that group too (`group_add`), and the group must be able to enter the socket's directory.
 

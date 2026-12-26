@@ -12,7 +12,7 @@
 # Allows: HEAD and GET /_ping, GET /version and /info, the container list and
 # inspect, image pull and inspect, and container create, start, restart, kill
 # and remove. Images are pulled from ghcr.io only.
-# Denies: everything else, including a kill that names a signal.
+# Denies: everything else, including a restart or kill that names a signal.
 #
 # Owner isolation is on. authentik can only list, inspect or change containers
 # labeled com.sockguard.owner=authentik, a label Sockguard adds on create.
@@ -20,10 +20,14 @@
 #     or the create gets a 403.
 #   - Delete outposts that were created before Sockguard. They have no label.
 #     authentik then recreates them.
+#   - If two authentik installs share a Docker host, give each its own
+#     ownership.owner and label their networks to match. With the same owner,
+#     each can read and change the other's outposts.
 #
 # Container Env redaction is off. authentik compares the outpost's Env and, with
 # it blank, kills and recreates the outpost on every reconcile. The other
-# redactions stay on.
+# redactions stay on. This also shows the Env of any image it inspects that has
+# no owner label. It could read that anyway by running the image.
 #
 # Before it creates an outpost, authentik looks up two names that don't exist
 # and gets a 404 for each. That is normal.
@@ -120,11 +124,15 @@ rules:
     action: allow
   - match: { method: POST, path: "/containers/*/start" }
     action: allow
+  # docker-py sends no signal query. The Engine API honors ?signal= on restart
+  # and kill, which would be arbitrary signal delivery, so any request carrying
+  # one is refused.
+  - match: { method: POST, path: "/containers/*/restart", query: { signal: ["*"] } }
+    action: deny
+    reason: "restart with a signal is not allowed by authentik preset"
   # Used for an unhealthy outpost.
   - match: { method: POST, path: "/containers/*/restart" }
     action: allow
-  # docker-py sends no signal query. The Engine API honors ?signal=, which would
-  # be arbitrary signal delivery, so any request carrying one is refused.
   - match: { method: POST, path: "/containers/*/kill", query: { signal: ["*"] } }
     action: deny
     reason: "kill with a signal is not allowed by authentik preset"
