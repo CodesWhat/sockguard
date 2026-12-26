@@ -139,6 +139,10 @@ class DeriveTest(unittest.TestCase):
             ("anyOf", config, config + f'      anyOf:\n        - $ref: "{extra}"\n', "ContainerConfig.*anyOf"),
             ("oneOf", resources, resources + f'        - oneOf:\n            - $ref: "{extra}"\n', "HostConfig.*oneOf"),
             ("Resources ref removed", resources, "", "HostConfig.*Resources"),
+            ("dependentSchemas", config, config + "      dependentSchemas:\n        Image:\n          properties: {}\n", "ContainerConfig.*dependentSchemas"),
+            ("if", config, config + "      if:\n        required: [Image]\n", "ContainerConfig.*if"),
+            ("bare dash", resources, resources + "        -\n          properties:\n            Extra:\n", "HostConfig.*dash"),
+            ("merge key", """        Hostname:\n""", """        <<: *extra\n        Hostname:\n""", "ContainerConfig.*<<"),
         ):
             with self.subTest(label):
                 self.assertIn(old, OPENAPI)

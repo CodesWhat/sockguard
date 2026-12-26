@@ -9,7 +9,7 @@ api/swagger.yaml is generated from it. The Go drift tests in app/internal/filter
     cd app && go test ./internal/filter/ -run CreateFields -count=1
 
 Run this to refresh it, then classify every new field in
-app/internal/filter/container_create_fields_test.go:
+app/internal/filter/container_create_fields.go:
 
     python3 scripts/update-create-fields.py
 
@@ -66,6 +66,10 @@ def schema_block(lines, name):
     return schemas[start:end]
 
 
+# Schema keywords that can add properties and are not read here.
+UNREAD_KEYWORDS = {"anyOf", "oneOf", "dependentSchemas", "if", "then", "else", "<<"}
+
+
 def schema_fields(block, label, follows):
     """Property names of one schema, its own and those of its allOf parts.
 
@@ -77,23 +81,26 @@ def schema_fields(block, label, follows):
     for line in block:
         if line.lstrip()[:1] in ("", "#"):
             continue
+        if line.strip() == "-":
+            raise ValueError(f"{label} has a list item that is not read: a bare dash")
         item = re.match(r"( *)(- )?(.*)", line)
         depth = len(item[1]) + len(item[2] or "")
         while parents and parents[-1][0] >= depth:
             parents.pop()
         path = [key for _, key in parents]
-        entry = re.match(r"""["']?([$\w]+)["']?:(?:\s+(.*))?$""", item[3])
+        entry = re.match(r"""["']?([$\w<-]+)["']?:(?:\s+(.*))?$""", item[3])
         parents.append((depth, entry[1] if entry else ""))
         if path[-1:] == ["properties"] and set(path[:-1]) <= {"allOf"}:
-            if entry:
-                found.append(entry[1])
+            if not entry or entry[1] == "<<":
+                raise ValueError(f"{label} has a property that is not read: {line.strip()}")
+            found.append(entry[1])
             continue
         if set(path) - {"allOf"}:
             continue
         key, value = (entry[1], (entry[2] or "").strip()) if entry else ("", item[3])
         if key == "$ref":
             refs.append(value.strip("\"'"))
-        elif key in ("anyOf", "oneOf"):
+        elif key in UNREAD_KEYWORDS:
             raise ValueError(f"{label} uses {key}, which is not followed")
         elif value.startswith(("{", "[")) and key in ("", "allOf", "properties"):
             raise ValueError(f"{label} has an inline schema that is not read: {line.strip()}")

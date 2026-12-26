@@ -196,13 +196,23 @@ type openAPISchema struct {
 	AllOf      []openAPISchema      `yaml:"allOf"`
 	AnyOf      yaml.Node            `yaml:"anyOf"`
 	OneOf      yaml.Node            `yaml:"oneOf"`
+	Dependent  yaml.Node            `yaml:"dependentSchemas"`
+	If         yaml.Node            `yaml:"if"`
+	Then       yaml.Node            `yaml:"then"`
+	Else       yaml.Node            `yaml:"else"`
 }
 
 // refs lists the schema-level $refs, its own and those of its allOf parts. It
-// fails on anyOf and oneOf, which nothing here follows.
+// fails on the other keywords that can add properties, which nothing here
+// follows.
 func (s openAPISchema) refs() ([]string, error) {
-	if !s.AnyOf.IsZero() || !s.OneOf.IsZero() {
-		return nil, errors.New("uses anyOf or oneOf, which is not followed")
+	for keyword, node := range map[string]yaml.Node{
+		"anyOf": s.AnyOf, "oneOf": s.OneOf, "dependentSchemas": s.Dependent,
+		"if": s.If, "then": s.Then, "else": s.Else,
+	} {
+		if !node.IsZero() {
+			return nil, fmt.Errorf("uses %s, which is not followed", keyword)
+		}
 	}
 	var refs []string
 	if s.Ref != "" {
@@ -422,6 +432,8 @@ func TestCreateFieldsOpenAPIRejectsUnfollowedRefs(t *testing.T) {
 		{"direct", config, config + "      $ref: \"" + extra + "\"\n", []string{"ContainerConfig", extra}},
 		{"anyOf", config, config + "      anyOf:\n        - $ref: \"" + extra + "\"\n", []string{"ContainerConfig", "anyOf"}},
 		{"oneOf", resources, resources + "        - oneOf:\n            - $ref: \"" + extra + "\"\n", []string{"HostConfig", "oneOf"}},
+		{"dependentSchemas", config, config + "      dependentSchemas:\n        Image:\n          properties: {}\n", []string{"ContainerConfig", "dependentSchemas"}},
+		{"if then", config, config + "      then:\n        properties: {}\n", []string{"ContainerConfig", "then"}},
 		{"Resources ref removed", resources, "", []string{"HostConfig", "Resources"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
