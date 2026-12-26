@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -146,4 +147,80 @@ func TestApplyRacingWatch(t *testing.T) {
 		stop()
 	}
 	waitFor(t, "goroutines to drain", func() bool { return runtime.NumGoroutine() <= baseline })
+}
+
+// State replaces an expired State. The old one is told, or a wall clock that
+// steps back would leave its streams out of reach of every later Apply.
+func TestReplacingAnExpiredStateRemovesTheOldOne(t *testing.T) {
+	t.Parallel()
+	later := expiresAt(3 * time.Hour)
+
+	for _, tt := range []struct {
+		name string
+		// stepBack is how far the clock goes back after the replacement.
+		stepBack time.Duration
+		want     Cause
+	}{
+		{name: "clock stepped back", stepBack: time.Hour, want: CauseRemoved},
+		{name: "still past the expiry", want: CauseExpired},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			old, clock, store := newTestStream()
+			clock.jump(time.Hour)
+			renewed := &Stream{State: store.State(testCredential, later), Now: old.Now, NewTimer: old.NewTimer}
+			clock.jump(-tt.stepBack)
+
+			if cause := old.Cause(); cause != tt.want {
+				t.Errorf("Cause() on the old State = %q, want %q", cause, tt.want)
+			}
+			if cause := renewed.Cause(); cause != "" {
+				t.Errorf("Cause() on the new State = %q, want none", cause)
+			}
+		})
+	}
+
+	// The watcher's own clock stays short of the expiry and its timer never
+	// fires, so only the change to the State can end it.
+	for _, tt := range []struct {
+		name  string
+		ahead time.Duration // how far the watcher's clock is past testBase
+		want  Cause
+	}{
+		{name: "watcher sees the removal", want: CauseRemoved},
+		{name: "watcher past the expiry", ahead: time.Hour, want: CauseExpired},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			old, clock, store := newTestStream()
+			var past atomic.Bool
+			old.Now = func() time.Time {
+				if past.Load() {
+					return testBase.Add(tt.ahead)
+				}
+				return testBase
+			}
+			old.NewTimer = func(time.Duration) (<-chan time.Time, func()) { return nil, func() {} }
+			oldEnded := watched(t, old)
+
+			past.Store(true)
+			clock.jump(time.Hour)
+			renewed := &Stream{State: store.State(testCredential, later), Now: store.Now, NewTimer: clock.timer}
+			renewedEnded := watched(t, renewed)
+
+			select {
+			case cause := <-oldEnded:
+				if cause != tt.want {
+					t.Errorf("cause = %q, want %q", cause, tt.want)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("the old stream was not ended")
+			}
+			select {
+			case cause := <-renewedEnded:
+				t.Fatalf("the new stream ended: %s", cause)
+			case <-time.After(20 * time.Millisecond):
+			}
+		})
+	}
 }

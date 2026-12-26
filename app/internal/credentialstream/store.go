@@ -54,6 +54,12 @@ func (s *State) set(l Lifetime, removed bool) {
 	s.changed = make(chan struct{})
 }
 
+// remove marks the State removed, keeping its lifetime.
+func (s *State) remove() {
+	lifetime, _, _ := s.snapshot()
+	s.set(lifetime, true)
+}
+
 // Store holds the State of each credential that can open a stream. It lives as
 // long as the process, across reloads.
 type Store struct {
@@ -72,15 +78,21 @@ func NewStore() *Store {
 // State returns c's State, making one with lifetime l if there is none. An
 // existing State is left as it is: the config asking may still be rejected.
 // One whose expiry has passed is replaced, so that renewing the credential
-// can't keep open a stream whose watcher hasn't noticed yet.
+// can't keep open a stream whose watcher hasn't noticed yet. The replaced
+// State is marked removed: Apply no longer reaches it, and a wall clock that
+// steps back would otherwise leave its streams open.
 func (s *Store) State(c Credential, l Lifetime) *State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state, ok := s.states[c]
-	if !ok || s.expired(state) {
-		state = newState(l)
-		s.states[c] = state
+	if ok {
+		if !s.expired(state) {
+			return state
+		}
+		state.remove()
 	}
+	state = newState(l)
+	s.states[c] = state
 	return state
 }
 
@@ -109,8 +121,7 @@ func (s *Store) Apply(configured map[Credential]Lifetime) {
 			state.set(l, false)
 			continue
 		}
-		lifetime, _, _ := state.snapshot()
-		state.set(lifetime, true)
+		state.remove()
 		delete(s.states, c)
 	}
 }
