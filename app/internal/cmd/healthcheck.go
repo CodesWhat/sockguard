@@ -396,7 +396,7 @@ func probeHealth(ctx context.Context, target healthcheckTarget) (string, error) 
 		return "", probeError(ctx, name, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, healthcheckMaxBody))
+	_, bodyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, healthcheckMaxBody))
 
 	answer := fmt.Sprintf("%s %s returned %d", name, target.path, resp.StatusCode)
 	switch resp.StatusCode {
@@ -408,6 +408,10 @@ func probeHealth(ctx context.Context, target healthcheckTarget) (string, error) 
 		// listener is up. The rate limiter sits behind the health handler.
 		return answer, nil
 	default:
+		// A body that stalls is a hung proxy, whatever status it opened with.
+		if bodyErr != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", probeError(ctx, name, bodyErr)
+		}
 		return "", &healthStatusError{code: resp.StatusCode, answer: answer}
 	}
 }

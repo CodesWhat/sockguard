@@ -3,6 +3,8 @@ package cmd
 import (
 	"bytes"
 	"cmp"
+	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -212,6 +214,51 @@ func TestHealthcheckTimeout(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("took %s", elapsed)
+	}
+}
+
+// A non-200 whose body stalls is a hung proxy, not a plain status answer: with
+// a config edited after startup a completed 404 is "not checked", but the
+// stalled one must stay unhealthy.
+func TestHealthcheckStalledBodyOnNonOKIsATimeout(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		stall       bool
+		wantTimeout bool
+		wantUnknown bool
+	}{
+		{name: "stalled 404", stall: true, wantTimeout: true},
+		{name: "completed 404", wantUnknown: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			release := make(chan struct{})
+			address := startStatusServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				if !tt.stall {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				w.Header().Set("Content-Length", "64")
+				w.WriteHeader(http.StatusNotFound)
+				w.(http.Flusher).Flush()
+				<-release
+			})
+			t.Cleanup(func() { close(release) })
+
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			target := healthcheckTarget{network: "tcp", address: address, path: "/health"}
+			_, err := probeHealth(ctx, target)
+			if err == nil {
+				t.Fatal("probeHealth() succeeded on a 404")
+			}
+			if got := errors.Is(err, errHealthTimeout); got != tt.wantTimeout {
+				t.Fatalf("errors.Is(%v, errHealthTimeout) = %v, want %v", err, got, tt.wantTimeout)
+			}
+			reason := healthcheckUnknown(err, target, healthcheckSettings{configChanged: true})
+			if got := reason != ""; got != tt.wantUnknown {
+				t.Fatalf("healthcheckUnknown() = %q, want unknown = %v", reason, tt.wantUnknown)
+			}
+		})
 	}
 }
 
