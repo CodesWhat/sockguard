@@ -924,7 +924,7 @@ Whatever carries the header, Sockguard removes `X-Sockguard-Credential` from eve
 
 ## Header Credential Profiles
 
-`clients.header_credential_profiles` selects a client profile from a credential the client presents in the `X-Sockguard-Credential` header. It is for callers that can set a header but cannot present a client certificate or hold a distinct unix uid, such as a Docker CLI with `HttpHeaders` set. Make credentials with `sockguard credential new` (see [Generating header credentials](#generating-header-credentials)).
+`clients.header_credential_profiles` selects a client profile from a credential the client presents in the `X-Sockguard-Credential` header. It is for callers that can set a header but cannot present a client certificate or hold a distinct unix uid, such as a Docker CLI with `HttpHeaders` set. Docker CLI 29 doesn't send that header on its BuildKit connection, so the other selectors decide those builds. Make credentials with `sockguard credential new` (see [Generating header credentials](#generating-header-credentials)).
 
 ```yaml
 listeners:
