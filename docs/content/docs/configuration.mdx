@@ -597,7 +597,7 @@ A `200` from `health.path` is healthy. `/health` returns `503` when the Docker s
 
 A check against a main listener goes through the access log, so you'll see one line every 30 seconds (a `request_denied` warning if a client rule refuses it). To avoid both that and the client rules, start with `serve --health-probe-address 127.0.0.1:9080`. That listener only reports health and isn't access logged.
 
-The command reads the config file each time it runs. If you change a listener in the file without restarting Sockguard, the check looks at the new address and can fail. If the file can't be read or parsed, the check exits 0 and says why, because the running proxy isn't affected by it. When you pass `--config`, `--listen-socket` or `--health-probe-address` to `healthcheck` yourself, it uses those instead and a config error exits 1.
+The command reads the config file each time it runs. If you change a listener in the file without restarting Sockguard, the check looks at the new address and can fail. If the file can't be read or parsed, the check exits 0 and says why, because the running proxy isn't affected by it. It also exits 0 with `not checked` when it isn't allowed to open the unix socket, or when it can't read the `serve` arguments (as with `pid: host`) and the address it guessed won't connect. When you pass `--config`, `--listen-socket` or `--health-probe-address` to `healthcheck` yourself, it uses those instead and a config error exits 1.
 
 To turn it off in Compose:
 

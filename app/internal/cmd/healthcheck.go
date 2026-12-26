@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -31,6 +32,9 @@ const (
 type healthcheckSettings struct {
 	cfg          *config.Config
 	probeAddress string
+	// fromServe is true when they were read the way the running serve read
+	// them. Otherwise the address is a guess.
+	fromServe bool
 }
 
 // healthcheckTarget is the endpoint the command dials.
@@ -63,8 +67,9 @@ func newHealthcheckCmd(cmdlinePath string) *cobra.Command {
 
 Without --config, --listen-socket or --health-probe-address the settings come
 from the serve process running as PID 1 (Linux), then from the environment, the
-default config file and the built-in defaults. In that mode a config that can't
-be read exits 0, because the running proxy is unaffected by it.`,
+default config file and the built-in defaults. In that mode the check exits 0
+when it can't tell: a config that can't be read, a unix socket it isn't allowed
+to open, or an address guessed without serve's arguments that won't connect.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
@@ -92,7 +97,8 @@ be read exits 0, because the running proxy is unaffected by it.`,
 
 		var settings healthcheckSettings
 		var err error
-		if healthcheckExplicit(cmd) {
+		explicit := healthcheckExplicit(cmd)
+		if explicit {
 			settings, err = explicitHealthcheckSettings(cmd)
 			if err != nil {
 				return fail(cmd, err)
@@ -109,8 +115,13 @@ be read exits 0, because the running proxy is unaffected by it.`,
 			}
 		}
 
-		message, err := probeHealth(ctx, settings.target())
+		target := settings.target()
+		message, err := probeHealth(ctx, target)
 		if err != nil {
+			if reason := healthcheckUnknown(err, target, settings.fromServe); !explicit && reason != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), healthcheckLine("healthy: not checked, "+reason+": "+err.Error()))
+				return nil
+			}
 			return fail(cmd, err)
 		}
 		fmt.Fprintln(cmd.OutOrStdout(), healthcheckLine("healthy: "+message))
@@ -120,6 +131,25 @@ be read exits 0, because the running proxy is unaffected by it.`,
 	cmd.Flags().String("health-probe-address", "", "check the HTTP health probe listener on this address")
 	cmd.Flags().DurationVar(&timeout, "timeout", healthcheckDefaultTimeout, "total time allowed for the check")
 	return cmd
+}
+
+// healthcheckUnknown says why a failed probe in container mode tells nothing
+// about the proxy, or "" when it does. Only a failure to connect can: anything
+// that was reached is judged by its answer.
+func healthcheckUnknown(err error, target healthcheckTarget, fromServe bool) string {
+	var dialErr *healthDialError
+	switch {
+	case !errors.As(err, &dialErr):
+		return ""
+	case target.network == "unix" && errors.Is(err, fs.ErrPermission):
+		// The socket is there; this process just can't open it, as when root
+		// runs without CAP_DAC_OVERRIDE and socket_uid names another user.
+		return "no permission to open the socket"
+	case !fromServe:
+		return "serve's arguments couldn't be read"
+	default:
+		return ""
+	}
 }
 
 // healthcheckLine flattens and bounds a message; container engines keep the
@@ -192,7 +222,9 @@ func containerHealthcheckSettings(cmd *cobra.Command, cmdlinePath string) (healt
 			return healthcheckSettings{}, fmt.Errorf("serve arguments: %w", err)
 		}
 		if isServe {
-			return loadHealthcheckConfig(serve, healthcheckConfigPath(serve), serve.Flag("config").Changed)
+			settings, err := loadHealthcheckConfig(serve, healthcheckConfigPath(serve), serve.Flag("config").Changed)
+			settings.fromServe = true
+			return settings, err
 		}
 	}
 	return loadHealthcheckConfig(cmd, healthcheckConfigPath(cmd), false)
@@ -293,21 +325,25 @@ func healthcheckDialAddress(address string) string {
 	return net.JoinHostPort(host, port)
 }
 
+// healthDialError marks a probe that never connected.
+type healthDialError struct{ err error }
+
+func (e *healthDialError) Error() string { return e.err.Error() }
+func (e *healthDialError) Unwrap() error { return e.err }
+
 // probeHealth returns a short description of a healthy answer, or why the
 // target is unhealthy. Neither ever contains the response body.
 func probeHealth(ctx context.Context, target healthcheckTarget) (string, error) {
 	name := target.network + "://" + target.address
-	dial := func(ctx context.Context) (net.Conn, error) {
-		var dialer net.Dialer
-		return dialer.DialContext(ctx, target.network, target.address)
+	// Connect first, so a failure to connect is told apart from a bad answer.
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, target.network, target.address)
+	if err != nil {
+		return "", &healthDialError{probeError(ctx, name, err)}
 	}
+	defer func() { _ = conn.Close() }()
 
 	if target.path == "" {
-		conn, err := dial(ctx)
-		if err != nil {
-			return "", probeError(ctx, name, err)
-		}
-		_ = conn.Close()
 		return name + " accepted a connection", nil
 	}
 
@@ -320,7 +356,7 @@ func probeHealth(ctx context.Context, target healthcheckTarget) (string, error) 
 	if err != nil {
 		return "", fmt.Errorf("%s: invalid health request", name)
 	}
-	client := healthcheckClient(dial)
+	client := healthcheckClient(func(context.Context) (net.Conn, error) { return conn, nil })
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", probeError(ctx, name, err)

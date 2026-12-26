@@ -401,3 +401,95 @@ func TestHealthcheckThroughServeChain(t *testing.T) {
 		})
 	}
 }
+
+// Without serve's arguments the address is a guess, so failing to connect to it
+// says nothing about the proxy. Anything that answers is still judged.
+func TestHealthcheckContainerModeConnectFailure(t *testing.T) {
+	refused := closedAddress(t)
+	sick := startStatusServer(t, statusHandler(http.StatusServiceUnavailable))
+	release := make(chan struct{})
+	stuck := startStatusServer(t, func(http.ResponseWriter, *http.Request) { <-release })
+	t.Cleanup(func() { close(release) })
+	missing := filepath.Join(t.TempDir(), "missing.sock")
+
+	const guessed = "not checked, serve's arguments couldn't be read"
+	tests := []struct {
+		name    string
+		argv    []string // nil means the command line can't be read
+		env     map[string]string
+		healthy bool
+		want    string
+	}{
+		{name: "unreadable cmdline, refused", env: map[string]string{"SOCKGUARD_LISTEN_ADDRESS": refused}, healthy: true, want: guessed},
+		{name: "pid 1 is not sockguard, refused", argv: []string{"/sbin/init"}, env: map[string]string{"SOCKGUARD_LISTEN_ADDRESS": refused}, healthy: true, want: guessed},
+		{name: "another subcommand, missing socket", argv: []string{"/sockguard", "validate"}, env: map[string]string{"SOCKGUARD_LISTEN_SOCKET": missing}, healthy: true, want: guessed},
+		{name: "guessed address answers 503", argv: []string{"/sbin/init"}, env: map[string]string{"SOCKGUARD_LISTEN_ADDRESS": sick}, want: "503"},
+		{name: "guessed address times out after connecting", argv: []string{"/sbin/init"}, env: map[string]string{"SOCKGUARD_LISTEN_ADDRESS": stuck}, want: "timed out"},
+		{name: "serve, refused", argv: []string{"/sockguard", "serve"}, env: map[string]string{"SOCKGUARD_LISTEN_ADDRESS": refused}, want: "unhealthy"},
+		{name: "serve, missing socket", argv: []string{"/sockguard", "serve", "--listen-socket", missing}, want: "unhealthy"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+			cmdline := ""
+			if tt.argv != nil {
+				cmdline = writeCmdline(t, tt.argv...)
+			}
+			stdout, stderr, err := runHealthcheckCLI(t, cmdline, "--timeout", "200ms")
+			if (err == nil) != tt.healthy || !strings.Contains(stdout+stderr, tt.want) {
+				t.Fatalf("error = %v, output = %q; want healthy=%v containing %q", err, stdout+stderr, tt.healthy, tt.want)
+			}
+		})
+	}
+}
+
+// A socket the check isn't allowed to open proves nothing about the proxy,
+// unless the caller named it.
+func TestHealthcheckSocketPermissionDenied(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	dir, err := os.MkdirTemp("/tmp", "dp-hc-")
+	if err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(dir, 0o700) // #nosec G302 -- restores the test's own directory.
+		_ = os.RemoveAll(dir)
+	})
+	socket := filepath.Join(dir, "s.sock")
+	startUnixHTTPUpstream(t, socket, statusHandler(http.StatusOK))
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		argv    []string
+		env     string
+		args    []string
+		healthy bool
+	}{
+		{name: "serve arguments", argv: []string{"/sockguard", "serve", "--listen-socket", socket}, healthy: true},
+		{name: "guessed from env", argv: []string{"/sbin/init"}, env: socket, healthy: true},
+		{name: "explicit", args: []string{"--listen-socket", socket}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.env != "" {
+				t.Setenv("SOCKGUARD_LISTEN_SOCKET", tt.env)
+			}
+			cmdline := ""
+			if tt.argv != nil {
+				cmdline = writeCmdline(t, tt.argv...)
+			}
+			stdout, stderr, err := runHealthcheckCLI(t, cmdline, tt.args...)
+			out := stdout + stderr
+			if (err == nil) != tt.healthy || (tt.healthy && !strings.Contains(out, "not checked, no permission")) {
+				t.Fatalf("error = %v, output = %q; want healthy=%v", err, out, tt.healthy)
+			}
+		})
+	}
+}
