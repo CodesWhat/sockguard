@@ -22,7 +22,7 @@ func warnIfSetContainerFieldsSkipsLibpod(cfg *config.Config, logger *slog.Logger
 	if len(ids) == 0 || !libpodContainerCreateReachable(cfg) {
 		return
 	}
-	logger.Warn("set_container_fields doesn't apply to POST "+libpodContainerCreatePath+", which the rules allow: containers created there keep the client's settings, so deny that route unless that's intended",
+	logger.Warn("set_container_fields doesn't apply to POST "+libpodContainerCreatePath+", which this config lets through: containers created there keep the client's settings, so deny that route unless that's intended",
 		"mutation_rules", strings.Join(ids, ", "),
 	)
 }
@@ -39,7 +39,8 @@ func enforcedSetContainerFieldsRules(cfg *config.Config) []string {
 
 // libpodContainerCreateReachable reports whether the rules of any reachable
 // scope allow the native create route. Top-level rules are skipped when
-// clients.default_profile makes them unreachable.
+// clients.default_profile makes them unreachable, and so are profiles no client
+// can select. A warn or audit profile forwards what its rules deny.
 func libpodContainerCreateReachable(cfg *config.Config) bool {
 	allows := func(rules []config.RuleConfig) bool {
 		compiled, err := compileConfiguredRules(rules)
@@ -56,7 +57,14 @@ func libpodContainerCreateReachable(cfg *config.Config) bool {
 	if strings.TrimSpace(cfg.Clients.DefaultProfile) == "" && allows(cfg.Rules) {
 		return true
 	}
+	assigned := replayAssignedProfiles(cfg.Clients)
 	return slices.ContainsFunc(cfg.Clients.Profiles, func(profile config.ClientProfileConfig) bool {
+		if _, ok := assigned[strings.TrimSpace(profile.Name)]; !ok {
+			return false
+		}
+		if mode, _ := config.ParseRolloutMode(profile.Mode); mode != config.RolloutEnforce {
+			return true
+		}
 		return allows(profile.Rules)
 	})
 }

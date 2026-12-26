@@ -25,6 +25,7 @@ func TestSetContainerFieldsLibpodWarning(t *testing.T) {
 		rules    []config.RuleConfig
 		profiles []config.ClientProfileConfig
 		fallback string
+		assigned string
 		warns    bool
 	}{
 		{name: "allowed", mode: "enforce", rules: []config.RuleConfig{libpod}, warns: true},
@@ -35,7 +36,11 @@ func TestSetContainerFieldsLibpodWarning(t *testing.T) {
 		{name: "denied first", mode: "enforce", rules: []config.RuleConfig{denyAll, libpod}},
 		{name: "warn rule", mode: "warn", rules: []config.RuleConfig{libpod}},
 		{name: "audit rule", mode: "audit", rules: []config.RuleConfig{libpod}},
-		{name: "profile", mode: "enforce", rules: []config.RuleConfig{denyAll}, profiles: []config.ClientProfileConfig{{Name: "ci", Rules: []config.RuleConfig{libpod}}}, warns: true},
+		{name: "profile", mode: "enforce", rules: []config.RuleConfig{denyAll}, profiles: []config.ClientProfileConfig{{Name: "ci", Rules: []config.RuleConfig{libpod}}}, assigned: "ci", warns: true},
+		{name: "unassigned profile", mode: "enforce", rules: []config.RuleConfig{denyAll}, profiles: []config.ClientProfileConfig{{Name: "ci", Rules: []config.RuleConfig{libpod}}}},
+		{name: "warn profile", mode: "enforce", rules: []config.RuleConfig{denyAll}, profiles: []config.ClientProfileConfig{{Name: "ci", Mode: "warn", Rules: []config.RuleConfig{denyAll}}}, assigned: "ci", warns: true},
+		{name: "audit default profile", mode: "enforce", rules: []config.RuleConfig{denyAll}, profiles: []config.ClientProfileConfig{{Name: "ci", Mode: "audit", Rules: []config.RuleConfig{denyAll}}}, fallback: "ci", warns: true},
+		{name: "unassigned warn profile", mode: "enforce", rules: []config.RuleConfig{denyAll}, profiles: []config.ClientProfileConfig{{Name: "ci", Mode: "warn"}}},
 		{name: "top level unreachable", mode: "enforce", rules: []config.RuleConfig{libpod}, profiles: []config.ClientProfileConfig{{Name: "ro", Rules: []config.RuleConfig{denyAll}}}, fallback: "ro"},
 	}
 	for _, tc := range tests {
@@ -43,6 +48,9 @@ func TestSetContainerFieldsLibpodWarning(t *testing.T) {
 			cfg := &config.Config{Rules: tc.rules}
 			cfg.Clients.Profiles = tc.profiles
 			cfg.Clients.DefaultProfile = tc.fallback
+			if tc.assigned != "" {
+				cfg.Clients.SourceIPProfiles = []config.ClientSourceIPProfileAssignmentConfig{{Profile: tc.assigned, CIDRs: []string{"10.0.0.0/8"}}}
+			}
 			cfg.Mutations.Rules = []config.MutationRuleConfig{rule("agents", tc.mode)}
 			var out bytes.Buffer
 			warnIfSetContainerFieldsSkipsLibpod(cfg, slog.New(slog.NewTextHandler(&out, nil)))
