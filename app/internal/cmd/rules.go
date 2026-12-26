@@ -563,9 +563,11 @@ func compileClientProfiles(cfg *config.Config) (map[string]filter.Policy, error)
 		if err := validateBuildkitTunnelRulesForPolicy(profile.Name, cfg.InsecureAcceptOpaqueBuildkitTunnels, profile.RequestBody.Buildkit.ToPolicy(profile.RequestBody.Build).Configured(), "", compiledRules); err != nil {
 			return nil, err
 		}
+		policy := compileRequestBodyPolicy(cfg, profile.RequestBody)
+		policy.DenyResponseVerbosity = filter.ParseDenyResponseVerbosity(cfg.Response.DenyVerbosity)
 		profiles[profile.Name] = filter.Policy{
 			Rules:        compiledRules,
-			PolicyConfig: compileRequestBodyPolicy(cfg, profile.RequestBody),
+			PolicyConfig: policy,
 		}
 	}
 	return profiles, nil
