@@ -111,7 +111,7 @@ func NewWithTransport(rt http.RoundTripper, logger *slog.Logger, opts Options) *
 		ModifyResponse: opts.ModifyResponse,
 		FlushInterval:  -1, // immediate flush for streaming endpoints
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			// The expiry cancelled this request, so nothing failed upstream.
+			// The expiry canceled this request, so nothing failed upstream.
 			// The writer answers with the credential rejection instead.
 			if credentialexpiry.Ended(w) {
 				w.WriteHeader(http.StatusBadGateway)

@@ -41,7 +41,7 @@ type Guard struct {
 //     the last chunk and an HTTP/2 stream is reset;
 //   - a hijacked connection is closed, along with everything passed to Track.
 //
-// The request context next sees is cancelled at the expiry.
+// The request context next sees is canceled at the expiry.
 func (e *Expiry) Serve(w http.ResponseWriter, r *http.Request, next func(http.ResponseWriter, *http.Request)) {
 	if e.Expired() {
 		deny(w, r)
@@ -160,7 +160,7 @@ func (g *Guard) WriteHeader(status int) {
 	g.committed = true
 	g.mu.Unlock()
 	if reject {
-		clear(g.ResponseWriter.Header())
+		clear(g.Header())
 		deny(g.ResponseWriter, g.req)
 		return
 	}

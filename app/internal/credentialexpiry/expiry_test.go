@@ -212,7 +212,7 @@ func TestServeCutsAStartedResponse(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		h2    bool
-		clean bool // the handler returns normally once cancelled
+		clean bool // the handler returns normally once canceled
 	}{
 		{name: "http/1.1"},
 		{name: "http/1.1 handler returns cleanly", clean: true},
@@ -256,7 +256,7 @@ func TestServeCutsAStartedResponse(t *testing.T) {
 }
 
 // A client that stops reading leaves the handler blocked in Write, which
-// cancelling a context can't reach.
+// canceling a context can't reach.
 func TestServeUnblocksAWriterToAStalledClient(t *testing.T) {
 	t.Parallel()
 	for _, h2 := range []bool{false, true} {

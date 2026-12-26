@@ -64,7 +64,7 @@ func newExpiringFront(t *testing.T, h2 bool, daemon http.Handler) *expiringFront
 	}
 
 	resolver := upstream.NewSingleSocket(socketPath)
-	var handler http.Handler = WithFullDuplex(NewWithTransport(resolver, logger, Options{}))
+	handler := WithFullDuplex(NewWithTransport(resolver, logger, Options{}))
 	handler = WithUpstreamDeadlines(handler, time.Minute, false)
 	handler = HijackHandlerWithDialer(resolver, time.Hour, logger, handler)
 	inner := handler
