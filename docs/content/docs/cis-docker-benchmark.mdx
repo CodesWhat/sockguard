@@ -81,7 +81,7 @@ the violating field; the structured access log in
 | **5.21** | Default seccomp profile not disabled | `deny_unconfined_seccomp: true`: rejects `SecurityOpt: ["seccomp=unconfined"]` |
 | **5.22** | Docker exec without `--privileged` | `request_body.exec.allow_privileged: false` (when exec is allowed by rule) |
 | **5.23** | Docker exec without `--user=root` | `request_body.exec.allow_root_user: false` (when exec is allowed by rule) |
-| **5.24** | Cgroup usage confirmed | Always on, no knob. A non-empty `HostConfig.CgroupParent` is rejected structurally |
+| **5.24** | Cgroup usage confirmed | Always on, no knob. A client's non-empty `HostConfig.CgroupParent` is rejected structurally. Only a value the operator forces with a `set_container_fields` mutation passes |
 | **5.25** | Acquiring additional privileges restricted | `require_no_new_privileges: true`: `HostConfig.SecurityOpt` must include `no-new-privileges:true` |
 | **5.28** | PIDs cgroup limit used | `require_pids_limit: true` or a positive `max_pids` requires a positive `HostConfig.PidsLimit`. Docker's `-1` means unlimited and is rejected |
 | **5.29** | Default bridge network not used | Opt-in `allowed_networks: [proxy]` (your own user-defined networks, not `bridge`): every network joined must resolve, by name or by ID, to a listed name. An empty `NetworkMode` is the default bridge, so it is refused unless `bridge` is listed. `POST /networks/*/connect` is held to the same list. The preset leaves it off, because network names are yours |

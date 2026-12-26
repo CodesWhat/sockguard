@@ -257,10 +257,11 @@ func TestEveryMapSettingHasACaseDecision(t *testing.T) {
 		"clients.profiles.rules.match.body",                                              // restored
 		"clients.profiles.rules.match.query",                                             // restored
 		"mutations.rules.inject_labels.labels",                                           // restored
-		"otlp.headers",                                                                   // header names ignore case
-		"request_body.container_create.allowed_device_requests.options",                  // restored
-		"rules.match.body",                                                               // restored
-		"rules.match.query",                                                              // restored
+		"mutations.rules.set_container_fields.log_config.config",                         // restored
+		"otlp.headers", // header names ignore case
+		"request_body.container_create.allowed_device_requests.options", // restored
+		"rules.match.body",  // restored
+		"rules.match.query", // restored
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("map settings =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

@@ -1277,6 +1277,7 @@ func validateMutationsConfig(cfg *Config) []string {
 	var imageEntries []mutationImageOverlapEntry
 	var labelClaims []mutationLabelClaim
 	var bindEntries []mutationBindOverlapEntry
+	var fieldClaims []mutationFieldClaim
 
 	for i, rule := range rules {
 		prefix := fmt.Sprintf("mutations.rules[%d]", i)
@@ -1307,18 +1308,25 @@ func validateMutationsConfig(cfg *Config) []string {
 		errs = append(errs, validateMutationSurfaces(prefix, rule.Surfaces)...)
 
 		blocks := 0
-		for _, set := range []bool{rule.InjectLabels != nil, rule.RemapImage != nil, rule.RemapBindSource != nil} {
+		for _, set := range []bool{rule.InjectLabels != nil, rule.RemapImage != nil, rule.RemapBindSource != nil, rule.SetContainerFields != nil} {
 			if set {
 				blocks++
 			}
 		}
+		const oneBlock = "%s: exactly one of inject_labels, remap_image, remap_bind_source or set_container_fields is required, got %s"
 		switch {
 		case blocks == 2:
-			errs = append(errs, fmt.Sprintf("%s: exactly one of inject_labels, remap_image or remap_bind_source is required, got both", prefix))
-		case blocks > 2:
-			errs = append(errs, fmt.Sprintf("%s: exactly one of inject_labels, remap_image or remap_bind_source is required, got all three", prefix))
+			errs = append(errs, fmt.Sprintf(oneBlock, prefix, "both"))
+		case blocks == 3:
+			errs = append(errs, fmt.Sprintf(oneBlock, prefix, "all three"))
+		case blocks > 3:
+			errs = append(errs, fmt.Sprintf(oneBlock, prefix, "all four"))
 		case blocks == 0:
-			errs = append(errs, fmt.Sprintf("%s: exactly one of inject_labels, remap_image or remap_bind_source is required, got neither", prefix))
+			errs = append(errs, fmt.Sprintf(oneBlock, prefix, "neither"))
+		case rule.SetContainerFields != nil:
+			fieldErrs, claims := validateMutationSetContainerFields(prefix, rule)
+			errs = append(errs, fieldErrs...)
+			fieldClaims = append(fieldClaims, claims...)
 		case rule.RemapBindSource != nil:
 			bindErrs, entry := validateMutationRemapBindSource(prefix, rule)
 			errs = append(errs, bindErrs...)
@@ -1347,6 +1355,7 @@ func validateMutationsConfig(cfg *Config) []string {
 	errs = append(errs, validateMutationLabelOverlaps(labelClaims)...)
 	errs = append(errs, validateMutationImageOverlaps(imageEntries)...)
 	errs = append(errs, validateMutationBindOverlaps(bindEntries)...)
+	errs = append(errs, validateMutationFieldOverlaps(fieldClaims)...)
 
 	return errs
 }

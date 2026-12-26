@@ -344,6 +344,9 @@ type containerCreatePolicy struct {
 	allowDeviceCgroupRules   bool
 	allowedGroupAdd          map[string]struct{}
 	allowedExtraHosts        []extraHostEntry
+	// operatorCgroupParent is set by compileRuntimePolicy from the mutation
+	// rules, not from request_body.container_create.
+	operatorCgroupParent     string
 	allowedDeviceCgroupRules []string
 
 	denyNegativeOomScoreAdj bool
@@ -525,6 +528,13 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 	p.imageTrustRegistry = itf.registry
 	p.imageTrustInitErr = itf.initErr
 
+	return p
+}
+
+// acceptingCgroupParent returns p accepting parent, the exact cgroup parent an
+// enforce mutation rule writes.
+func (p containerCreatePolicy) acceptingCgroupParent(parent string) containerCreatePolicy {
+	p.operatorCgroupParent = parent
 	return p
 }
 

@@ -387,6 +387,7 @@ func FuzzMutationRoundTrip(f *testing.F) {
 		[]byte(`{"Image":"alpine:3.21","Labels":{"payload":"{\"Privileged\":true}"}}`),
 		[]byte(`{"Image":"alpine:3.21","Image":"busybox"}`),
 		[]byte(`{"Items":[{"Name":"a","Name":"b"}]}`),
+		[]byte(`{"user":"root","hostconfig":{"networkMode":"host"},"NetworkingConfig":{"EndpointsConfig":{"bridge":{}}}}`),
 	}
 	for _, seed := range seeds {
 		f.Add(seed)
@@ -408,6 +409,9 @@ func FuzzMutationRoundTrip(f *testing.F) {
 			remapTo:    "mirror.example/alpine:3.21",
 		})
 		if err != nil {
+			return
+		}
+		if _, err := applySetContainerFields(doc, mutationSurfaceContainerCreate, allContainerFields()); err != nil {
 			return
 		}
 		final, err := json.Marshal(doc)

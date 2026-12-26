@@ -59,9 +59,11 @@ func PolicyChanges(active, candidate *Config) []PolicyChange {
 				walk(fieldPath, before.Field(i), after.Field(i))
 			}
 		case reflect.Slice, reflect.Array:
-			// Unset and [] differ for query_keys, and neither has an element
-			// for the walk below to report.
-			if strings.HasSuffix(prefix, ".match.query_keys") && before.IsNil() != after.IsNil() {
+			// Unset and [] differ for query_keys and security_opt, and
+			// neither has an element for the walk below to report.
+			emptyDiffers := strings.HasSuffix(prefix, ".match.query_keys") ||
+				strings.HasSuffix(prefix, ".set_container_fields.security_opt")
+			if emptyDiffers && before.IsNil() != after.IsNil() {
 				kind := "added"
 				if after.IsNil() {
 					kind = "removed"
@@ -110,7 +112,8 @@ func PolicyChanges(active, candidate *Config) []PolicyChange {
 // Names are kept, so adding or removing an entry still shows as a change; a
 // changed value does not.
 //
-// Today that is the OTLP exporter headers, whose values are credentials. The
+// Today that is the OTLP exporter headers and the log driver options a
+// set_container_fields rule writes, which can hold a driver's credentials. The
 // input is not modified. Internal reload keeps comparing the full config, since
 // a changed credential there must still be rejected as needing a restart.
 func AdminProjection(cfg *Config) *Config {
@@ -125,5 +128,26 @@ func AdminProjection(cfg *Config) *Config {
 		}
 		projected.OTLP.Headers = headers
 	}
+	projected.Mutations.Rules = redactedLogOptions(cfg.Mutations.Rules)
 	return &projected
+}
+
+// redactedLogOptions returns rules with every set_container_fields log option
+// value replaced. Rules that set none are shared with the input.
+func redactedLogOptions(rules []MutationRuleConfig) []MutationRuleConfig {
+	redacted := slices.Clone(rules)
+	for i, rule := range redacted {
+		if rule.SetContainerFields == nil || rule.SetContainerFields.LogConfig == nil || rule.SetContainerFields.LogConfig.Config == nil {
+			continue
+		}
+		fields := *rule.SetContainerFields
+		logConfig := *fields.LogConfig
+		logConfig.Config = make(map[string]string, len(fields.LogConfig.Config))
+		for name := range fields.LogConfig.Config {
+			logConfig.Config[name] = "<redacted>"
+		}
+		fields.LogConfig = &logConfig
+		redacted[i].SetContainerFields = &fields
+	}
+	return redacted
 }

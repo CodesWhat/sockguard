@@ -200,9 +200,9 @@ func TestLoadKeepsNumberForms(t *testing.T) {
 		t.Run(field.path("[]"), func(t *testing.T) {
 			t.Parallel()
 			name := field.leaf().name
-			// approvals decodes without weak typing, and a resource ceiling
-			// takes no float at all. Both stay that way.
-			strict := field.steps[0].name == "approvals"
+			// approvals and mutations decode without weak typing, and a resource
+			// ceiling takes no float at all. All stay that way.
+			strict := field.steps[0].name == "approvals" || field.steps[0].name == "mutations"
 			for _, form := range []struct {
 				value, want string
 				refused     bool

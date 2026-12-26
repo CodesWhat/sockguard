@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add a `set_container_fields` admission mutation that overwrites the user, network mode, security options, restart policy, log configuration or cgroup parent on Docker container create. Forcing a network mode also drops the request's other network endpoints. It doesn't cover Podman's `POST /libpod/containers/create`, and Sockguard warns when the rules allow that route.
 - Add `match.query_keys` to allow rules. When it's set, the rule matches only a request whose query parameters are all in the list or in the rule's `match.query`, and an empty list allows none beyond `match.query`. `sockguard match` reports which parameter kept a rule from matching.
 - Warn at startup and on reload when the rules allow an upload that's spooled for inspection and the temp directory isn't writable, as in a read-only container without a volume at `/tmp`.
 - Mount an `emptyDir` at `/tmp` in the Helm chart, so builds, image loads, container archive uploads and plugin creates work with its read-only root filesystem. `tmpVolume.sizeLimit` caps it and is unset by default.

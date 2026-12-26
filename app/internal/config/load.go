@@ -380,7 +380,7 @@ func explicitKeysSet(pv *viper.Viper, keys []string) bool {
 
 // decodeMutationsStrict re-decodes the mutations subtree with a strict
 // mapstructure.DecoderConfig — ErrorUnused true, WeaklyTypedInput false, no
-// decode hook — overwriting the lenient Config-wide decode's cfg.Mutations.
+// coercing decode hook — overwriting the lenient Config-wide decode's cfg.Mutations.
 // Every other block in this schema tolerates unknown keys and weak/YAML
 // type coercion for backward compatibility; mutations does not, because a
 // declarative admission-mutation rule that silently ignores a typo'd key or
@@ -391,7 +391,7 @@ func decodeMutationsStrict(v *viper.Viper, cfg *Config) error {
 	strict := func(c *mapstructure.DecoderConfig) {
 		c.ErrorUnused = true
 		c.WeaklyTypedInput = false
-		c.DecodeHook = nil
+		c.DecodeHook = rejectFractionalInt
 	}
 
 	var mutations MutationsConfig
@@ -400,6 +400,16 @@ func decodeMutationsStrict(v *viper.Viper, cfg *Config) error {
 	}
 	cfg.Mutations = mutations
 	return nil
+}
+
+// rejectFractionalInt is the strict decodes' only hook. Without it a number
+// like 2.5 is truncated into an integer field.
+func rejectFractionalInt(from, to reflect.Type, data any) (any, error) {
+	integer := to.Kind() == reflect.Int || to.Kind() == reflect.Int64
+	if integer && (from.Kind() == reflect.Float32 || from.Kind() == reflect.Float64) {
+		return nil, fmt.Errorf("expected an integer, got a fractional or floating-point value")
+	}
+	return data, nil
 }
 
 // checkApprovalsStrict checks the approvals subtree with the same strict
@@ -415,13 +425,7 @@ func checkApprovalsStrict(v *viper.Viper) error {
 	strict := func(c *mapstructure.DecoderConfig) {
 		c.ErrorUnused = true
 		c.WeaklyTypedInput = false
-		c.DecodeHook = func(from, to reflect.Type, data any) (any, error) {
-			integer := to.Kind() == reflect.Int || to.Kind() == reflect.Int64
-			if integer && (from.Kind() == reflect.Float32 || from.Kind() == reflect.Float64) {
-				return nil, fmt.Errorf("expected an integer, got a fractional or floating-point value")
-			}
-			return data, nil
-		}
+		c.DecodeHook = rejectFractionalInt
 	}
 
 	var approvals ApprovalsConfig
