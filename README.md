@@ -290,7 +290,7 @@ Most existing socket proxies stop at method/path or regex filtering. Tecnativa g
 | **Signed Policy Bundles** | `sockguard serve --policy-bundle-trust-config` requires a signed policy file, verified at startup and on every reload. [Docs](https://getsockguard.com/docs/security) |
 | **Minimal Attack Surface** | Distroless image with no shell or package manager, running as UID 65532, cosign-signed with SBOM and provenance. [Docs](https://getsockguard.com/docs/verification) |
 | **Streaming-Safe** | Keeps logs, attach and events streams working, with idle timeouts that reap forgotten sessions. [Docs](https://getsockguard.com/docs/configuration) |
-| **Health, Watchdog + Readiness** | `/health`, an optional Docker socket watchdog, systemd `sd_notify` and a `/ready` probe that checks the daemon answers. [Docs](https://getsockguard.com/docs/observability) |
+| **Health, Watchdog + Readiness** | `/health`, a built-in image healthcheck, an optional Docker socket watchdog, systemd `sd_notify` and a `/ready` probe that checks the daemon answers. [Docs](https://getsockguard.com/docs/observability) |
 | **Upstream Request Timeout** | `upstream.request_timeout` (default `60s`) bounds each request so a hung daemon returns an error, not a hang. Streaming endpoints are exempt. [Docs](https://getsockguard.com/docs/configuration) |
 | **Prometheus Metrics** | Opt-in `/metrics` endpoint with request, deny, latency, throttle, reload and watchdog series. [Docs](https://getsockguard.com/docs/observability) |
 | **Trace/Log Correlation** | Logs the trace ID, parent ID and sampled flag from W3C `traceparent`, with optional OTLP/HTTP span export. [Docs](https://getsockguard.com/docs/observability) |
@@ -476,6 +476,7 @@ sockguard validate --strict -c sockguard.yaml       # Also fail on unrecognized 
 sockguard match -c sockguard.yaml -X GET --path /v1.45/containers/json
                                                     # Dry-run a single request through the rules
 sockguard verify -c sockguard.yaml                  # Deployment preflight
+sockguard healthcheck                               # Is the running proxy answering? (image HEALTHCHECK)
 sockguard report -o markdown                        # CIS Docker Benchmark v1.6.0 configuration report
 sockguard tls bootstrap --dir /etc/sockguard/tls --server-name HOST --client NAME
                                                     # Create a CA, server cert and client certs plus the listen.tls config

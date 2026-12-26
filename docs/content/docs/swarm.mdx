@@ -210,8 +210,10 @@ Notes on the rules:
   carry a version.
 - Check a file offline with `sockguard validate -c sockguard.yaml --strict`. It
   opens the certificate files, so run it where they exist, or point a copy at
-  local paths. `sockguard verify` is the runtime counterpart and works as a
-  container healthcheck. See [CLI Commands](/getting-started#cli-commands).
+  local paths. `sockguard verify` is the runtime counterpart. The image's own
+  [container healthcheck](/configuration#container-healthcheck) only opens a
+  connection to a mutual TLS listener. See
+  [CLI Commands](/getting-started#cli-commands).
 
 ## Reaching sockguard from consumers
 
