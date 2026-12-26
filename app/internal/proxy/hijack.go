@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/credentialexpiry"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
@@ -159,6 +160,12 @@ func HijackHandlerWithDialer(dialer upstream.RequestDialer, inactivityTimeout ti
 			next.ServeHTTP(w, r)
 			return
 		}
+		if expiry := credentialexpiry.FromContext(r.Context()); expiry != nil {
+			expiry.Serve(w, r, func(w http.ResponseWriter, r *http.Request) {
+				handleHijackDialer(w, r, dialer, inactivityTimeout, logger)
+			})
+			return
+		}
 		handleHijackDialer(w, r, dialer, inactivityTimeout, logger)
 	})
 }
@@ -232,6 +239,7 @@ func upgradeHijackConnectionDialer(w http.ResponseWriter, r *http.Request, diale
 		return nil, false
 	}
 
+	credentialexpiry.Track(w, upstreamConn)
 	return finishHijackUpgrade(w, r, upstreamConn, upstreamReq, logger)
 }
 

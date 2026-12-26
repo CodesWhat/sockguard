@@ -104,3 +104,17 @@ func TestClientCredentialMetricsConcurrent(t *testing.T) {
 	wg.Wait()
 	assertContains(t, renderMetrics(t, registry), `sockguard_client_credential_authentications_total{credential_id="team-a",profile="ci"} 1600`)
 }
+
+func TestClientCredentialExpiredStreamsCountByConfiguredLabels(t *testing.T) {
+	t.Parallel()
+	registry := NewRegistry()
+	registry.ObserveClientCredentialStreamEnded("ci", "team-a")
+	registry.ObserveClientCredentialStreamEnded("ci", "team-a")
+
+	out := renderMetrics(t, registry)
+	assertContains(t, out, "# TYPE sockguard_client_credential_expired_streams_total counter")
+	assertContains(t, out, `sockguard_client_credential_expired_streams_total{credential_id="team-a",profile="ci"} 2`)
+
+	var nilRegistry *Registry
+	nilRegistry.ObserveClientCredentialStreamEnded("ci", "team-a")
+}

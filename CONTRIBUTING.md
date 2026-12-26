@@ -158,7 +158,7 @@ refactor(proxy): simplify middleware chain
 | `clean-tree` | Abort if there are uncommitted changes |
 | `goreleaser-snapshot` | Release dry-run (only when `.goreleaser*`, `Dockerfile*`, `go.mod`/`go.sum` or `go-release-check.sh` changed) |
 | `go-lint` | golangci-lint on Go code |
-| `go-test` | Race-detector tests for the changed packages (`go.mod`/`go.sum` changes also compile every package) |
+| `go-test` | Tests for the changed packages, without the race detector, which CI runs (`go.mod`/`go.sum` changes also compile every package) |
 | `govulncheck` | Scan for known-vulnerable reachable deps and stdlib CVEs (skipped if not installed) |
 | `go-fuzz` | 5 s smoke run of the fuzz targets in changed packages |
 | `lockfile-dedupe` | Detect lockfile drift (`npm dedupe --dry-run`) |

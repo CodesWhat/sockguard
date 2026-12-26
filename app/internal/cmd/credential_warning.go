@@ -20,7 +20,7 @@ const headerCredentialExpiryWarnWindow = 7 * 24 * time.Hour
 // validation already refused it, so this only matters to callers that skip
 // validation, and failing closed is the safe answer there.
 func clientHeaderCredentialOptions(cfg *config.Config) clientacl.HeaderCredentialOptions {
-	opts := clientacl.HeaderCredentialOptions{}
+	opts := clientacl.HeaderCredentialOptions{EndStreamsOnExpiry: cfg.Clients.EndStreamsOnCredentialExpiry}
 	for _, entry := range cfg.Clients.HeaderCredentialProfiles {
 		assignment := clientacl.HeaderCredentialProfileAssignment{Profile: entry.Profile}
 		for _, cred := range entry.Credentials {
