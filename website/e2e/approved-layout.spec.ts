@@ -1,3 +1,4 @@
+import { COMPETITOR_VERSIONS } from "../src/app/data/comparison-rows";
 import { expect, test } from "./fixtures";
 
 test("the desktop mascot shifts toward the headline starting at 1100px", async ({ page }) => {
@@ -46,7 +47,8 @@ test("YorvoGate keeps scope and sources in a keyboard-operable disclosure", asyn
 
   const details = hero.locator("details");
   const summary = details.locator("summary");
-  const releaseNotes = details.getByRole("link", { name: "YorvoGate v0.5.0 release notes" });
+  const version = COMPETITOR_VERSIONS.yorvogate;
+  const releaseNotes = details.getByRole("link", { name: `YorvoGate ${version} release notes` });
   await expect(summary).toHaveText("Versions, scope and sources");
   await expect(releaseNotes).toBeHidden();
   await summary.focus();
@@ -54,7 +56,7 @@ test("YorvoGate keeps scope and sources in a keyboard-operable disclosure", asyn
   await expect(releaseNotes).toBeVisible();
   await expect(releaseNotes).toHaveAttribute(
     "href",
-    "https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.0",
+    `https://github.com/yorvolabs/yorvogate/releases/tag/${version}`,
   );
 
   await page.goto("/compare/tecnativa");
