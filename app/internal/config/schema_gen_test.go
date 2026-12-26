@@ -1,21 +1,16 @@
 package config
 
 import (
-	"bytes"
 	"encoding/json"
-	"flag"
-	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/schematest"
 )
 
 // The JSON Schema for the YAML config file is generated from the Config
@@ -27,8 +22,6 @@ import (
 // Regenerate with:
 //
 //	cd app && go test ./internal/config/ -run TestConfigJSONSchemaIsCurrent -update-schema
-
-var updateSchema = flag.Bool("update-schema", false, "rewrite website/public/schema/sockguard.schema.json from the Config struct tree")
 
 const (
 	schemaID         = "https://getsockguard.com/schema/sockguard.schema.json"
@@ -86,30 +79,16 @@ func TestConfigJSONSchemaIsCurrent(t *testing.T) {
 	got := generateConfigSchema(t)
 	path := filepath.Join("..", "..", "..", filepath.FromSlash(schemaRelPath))
 
-	if *updateSchema {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-
-	want, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s: %v\nregenerate it with: %s", schemaRelPath, err, schemaRegenHint)
-	}
-	if !bytes.Equal(got, want) {
-		t.Fatalf("%s is out of date with the Config struct tree.\nregenerate it with: %s", schemaRelPath, schemaRegenHint)
+	if err := schematest.Sync(path, got); err != nil {
+		t.Fatalf("%v\nregenerate it with: %s", err, schemaRegenHint)
 	}
 }
 
 func generateConfigSchema(t *testing.T) []byte {
 	t.Helper()
-	b := &schemaBuilder{t: t, defs: map[string]any{}, docs: sourceDocs(t), busy: map[string]bool{}, seen: map[string]bool{}}
+	b := &schemaBuilder{t: t, defs: map[string]any{}, docs: configDocs(t), busy: map[string]bool{}, seen: map[string]bool{}}
 	root := b.structSchema(reflect.TypeFor[Config]())
-	root["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+	root["$schema"] = schematest.Draft
 	root["$id"] = schemaID
 	root["title"] = "Sockguard configuration"
 	root["description"] = "Configuration file for sockguard, a Docker socket proxy. Generated from the Config struct in app/internal/config; do not edit by hand."
@@ -125,14 +104,11 @@ func generateConfigSchema(t *testing.T) []byte {
 		}
 	}
 
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(root); err != nil {
+	encoded, err := schematest.Encode(root)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return nullableTypePair.ReplaceAll(buf.Bytes(), []byte(`"type": ["$1", "null"]`))
+	return nullableTypePair.ReplaceAll(encoded, []byte(`"type": ["$1", "null"]`))
 }
 
 // nullableTypePair folds the two-element type arrays the encoder spreads over
@@ -241,57 +217,13 @@ func (b *schemaBuilder) typeSchema(t reflect.Type) map[string]any {
 	return nil
 }
 
-// sourceDocs reads the package's non-test sources and returns doc comments
-// keyed by "Type" and "Type.Field", with whitespace collapsed to single spaces.
-func sourceDocs(t *testing.T) map[string]string {
+func configDocs(t *testing.T) map[string]string {
 	t.Helper()
-	files, err := filepath.Glob("*.go")
+	docs, err := schematest.SourceDocs(".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	sort.Strings(files)
-	docs := map[string]string{}
-	fset := token.NewFileSet()
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
-		}
-		parsed, err := parser.ParseFile(fset, file, nil, parser.ParseComments)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, decl := range parsed.Decls {
-			gen, ok := decl.(*ast.GenDecl)
-			if !ok || gen.Tok != token.TYPE {
-				continue
-			}
-			for _, spec := range gen.Specs {
-				ts := spec.(*ast.TypeSpec)
-				st, ok := ts.Type.(*ast.StructType)
-				if !ok {
-					continue
-				}
-				typeDoc := ts.Doc
-				if typeDoc == nil && len(gen.Specs) == 1 {
-					typeDoc = gen.Doc
-				}
-				docs[ts.Name.Name] = collapseDoc(typeDoc)
-				for _, field := range st.Fields.List {
-					for _, name := range field.Names {
-						docs[ts.Name.Name+"."+name.Name] = collapseDoc(field.Doc)
-					}
-				}
-			}
-		}
-	}
 	return docs
-}
-
-func collapseDoc(g *ast.CommentGroup) string {
-	if g == nil {
-		return ""
-	}
-	return strings.Join(strings.Fields(g.Text()), " ")
 }
 
 // TestPresetsAndExamplesMatchConfigSchema walks every bundled preset and every
@@ -337,9 +269,9 @@ func TestPresetsAndExamplesMatchConfigSchema(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			v := schemaValidator{root: schema}
-			v.validate("", schema, doc)
-			for _, problem := range v.problems {
+			v := schematest.Validator{Root: schema, FoldKeys: true}
+			v.Validate("", schema, doc)
+			for _, problem := range v.Problems {
 				t.Error(problem)
 			}
 		})
@@ -355,143 +287,12 @@ func TestConfigSchemaValidatorFlagsTypos(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := schemaValidator{root: schema}
-	v.validate("", schema, doc)
-	joined := strings.Join(v.problems, "\n")
+	v := schematest.Validator{Root: schema, FoldKeys: true}
+	v.Validate("", schema, doc)
+	joined := strings.Join(v.Problems, "\n")
 	for _, want := range []string{"log.lvl", "log.format", "rules[0].action", "server.shutdown_grace", "bogus"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("expected a problem mentioning %q, got:\n%s", want, joined)
 		}
 	}
-}
-
-// schemaValidator checks a decoded YAML document against the subset of JSON
-// Schema the generator emits: type, properties, additionalProperties, items,
-// enum, pattern-free $ref. No third-party validator is a dependency here.
-type schemaValidator struct {
-	root     map[string]any
-	problems []string
-}
-
-func (v *schemaValidator) validate(path string, schema map[string]any, value any) {
-	if ref, ok := schema["$ref"].(string); ok {
-		defs := v.root["$defs"].(map[string]any)
-		schema = defs[strings.TrimPrefix(ref, "#/$defs/")].(map[string]any)
-	}
-	if enum, ok := schema["enum"].([]any); ok {
-		if !slices.ContainsFunc(enum, func(e any) bool { return reflect.DeepEqual(e, value) }) {
-			v.addf(path, "value %v is not one of %v", value, enum)
-			return
-		}
-	}
-	if pattern, ok := schema["pattern"].(string); ok {
-		if s, isString := value.(string); isString && !regexp.MustCompile(pattern).MatchString(s) {
-			v.addf(path, "value %q does not match %s", s, pattern)
-		}
-	}
-	types := schemaTypes(schema["type"])
-	if len(types) > 0 && !typeMatches(types, value) {
-		v.addf(path, "got %T, want %v", value, types)
-		return
-	}
-	switch val := value.(type) {
-	case map[string]any:
-		props, _ := schema["properties"].(map[string]any)
-		for _, key := range sortedKeys(val) {
-			child := joinPath(path, key)
-			if sub, ok := props[strings.ToLower(key)].(map[string]any); ok {
-				v.validate(child, sub, val[key])
-				continue
-			}
-			switch extra := schema["additionalProperties"].(type) {
-			case map[string]any:
-				v.validate(child, extra, val[key])
-			case bool:
-				if !extra {
-					v.addf(child, "unknown key")
-				}
-			}
-		}
-	case []any:
-		if items, ok := schema["items"].(map[string]any); ok {
-			for i, item := range val {
-				v.validate(fmt.Sprintf("%s[%d]", path, i), items, item)
-			}
-		}
-	}
-}
-
-func (v *schemaValidator) addf(path, format string, args ...any) {
-	if path == "" {
-		path = "(root)"
-	}
-	v.problems = append(v.problems, path+": "+fmt.Sprintf(format, args...))
-}
-
-func joinPath(path, key string) string {
-	if path == "" {
-		return key
-	}
-	return path + "." + key
-}
-
-func sortedKeys(m map[string]any) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
-func schemaTypes(raw any) []string {
-	switch t := raw.(type) {
-	case string:
-		return []string{t}
-	case []any:
-		out := make([]string, 0, len(t))
-		for _, e := range t {
-			out = append(out, e.(string))
-		}
-		return out
-	}
-	return nil
-}
-
-func typeMatches(types []string, value any) bool {
-	for _, want := range types {
-		switch want {
-		case "null":
-			if value == nil {
-				return true
-			}
-		case "boolean":
-			if _, ok := value.(bool); ok {
-				return true
-			}
-		case "string":
-			if _, ok := value.(string); ok {
-				return true
-			}
-		case "integer":
-			switch value.(type) {
-			case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-				return true
-			}
-		case "number":
-			switch value.(type) {
-			case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
-				return true
-			}
-		case "array":
-			if _, ok := value.([]any); ok {
-				return true
-			}
-		case "object":
-			if _, ok := value.(map[string]any); ok {
-				return true
-			}
-		}
-	}
-	return false
 }
