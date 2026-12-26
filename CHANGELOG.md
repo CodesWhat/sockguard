@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep default rules that were narrowed with `match.query` or `match.body` when a Tecnativa compatibility variable is set. Compat mode took them for the defaults and replaced them with its own open rules.
 - Free the temp storage an upload was spooled to when Sockguard is killed during the request. The file's name is now removed as soon as it's created, so nothing is left behind on a persistent `/tmp` volume.
 - Mount a volume at `/tmp` in the Portainer Compose example. Its preset allows image loads, container archive uploads and plugin creates, which were refused because the read-only container had nowhere to copy them.
 - Refuse an upload that can't be spooled for inspection in warn and audit rollout modes too. When Sockguard couldn't create the temp file, those modes forwarded the build context, image load, image import, container archive or plugin uninspected. The refusal's reason now says there's no temporary storage, and it keeps `403` and `request_body_inspection_failed`.
