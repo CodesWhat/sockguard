@@ -196,15 +196,6 @@ match.rules = ["yamllint:comments-indentation"]
 match.file_patterns = ["chart/sockguard/values.yaml"]
 set.ignored = true
 
-# The final stage is cgr.dev/chainguard/static (see CLAUDE.md Key
-# Constraints): no shell, no package manager, nothing to run curl/wget with,
-# and sockguard has no self-check CLI subcommand yet to exec directly. A
-# real HEALTHCHECK needs that subcommand added first — tracked as a
-# follow-up, not something a CI-config PR should grow.
-[[triage]]
-match.rules = ["checkov:CKV_DOCKER_2"]
-set.ignored = true
-
 # Merging the go-build RUN with the following `install`/`touch` RUN breaks
 # scripts/go-module-layout.test.mjs's "container and coverage tooling
 # preserve app as the package subdirectory" test, which anchors a regex on
