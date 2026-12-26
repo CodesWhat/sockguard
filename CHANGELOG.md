@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `match.query_keys` to allow rules. When it's set, the rule matches only a request whose query parameters are all in the list or in the rule's `match.query`, and an empty list allows none beyond `match.query`. `sockguard match` reports which parameter kept a rule from matching.
 - Warn at startup and on reload when the rules allow an upload that's spooled for inspection and the temp directory isn't writable, as in a read-only container without a volume at `/tmp`.
 - Mount an `emptyDir` at `/tmp` in the Helm chart, so builds, image loads, container archive uploads and plugin creates work with its read-only root filesystem. `tmpVolume.sizeLimit` caps it and is unset by default.
 - Add `clients.end_streams_with_credential` to end open streams, attach, exec, builds and BuildKit tunnels when the header credential that opened them expires or a reload removes it. It's off by default.
