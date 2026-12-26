@@ -99,14 +99,15 @@ func compileConfiguredRules(rules []config.RuleConfig) ([]*filter.CompiledRule, 
 	compiled := make([]*filter.CompiledRule, 0, len(rules))
 	for i, rule := range rules {
 		spec := filter.Rule{
-			Methods: splitMethods(rule.Match.Method),
-			Pattern: rule.Match.Path,
-			Action:  ruleFilterAction(rule.Action),
-			Hold:    rule.Action == config.RuleActionHold,
-			Reason:  rule.Reason,
-			Index:   i,
-			Query:   rule.Match.Query,
-			Body:    rule.Match.Body,
+			Methods:   splitMethods(rule.Match.Method),
+			Pattern:   rule.Match.Path,
+			Action:    ruleFilterAction(rule.Action),
+			Hold:      rule.Action == config.RuleActionHold,
+			Reason:    rule.Reason,
+			Index:     i,
+			Query:     rule.Match.Query,
+			QueryKeys: rule.Match.QueryKeys,
+			Body:      rule.Match.Body,
 		}
 
 		compiledRule, err := compileFilterRule(spec)

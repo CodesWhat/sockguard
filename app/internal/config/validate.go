@@ -718,6 +718,7 @@ func validateRules(cfg *Config) []string {
 			errs = append(errs, versionPrefixRuleError(fmt.Sprintf("rule %d", i+1), r.Match.Path))
 		}
 		errs = append(errs, validateRuleQuery(fmt.Sprintf("rule %d: match.query", i+1), r.Match.Query)...)
+		errs = append(errs, validateRuleQueryKeys(fmt.Sprintf("rule %d: match.query_keys", i+1), r)...)
 		errs = append(errs, validateRuleBody(fmt.Sprintf("rule %d: match.body", i+1), r.Match.Body)...)
 		if !slices.Contains(ruleActions, r.Action) {
 			errs = append(errs, fmt.Sprintf("rule %d: %s", i+1, enumValueError("action", r.Action, ruleActions...)))
@@ -769,6 +770,21 @@ func validateRuleQuery(field string, query map[string][]string) []string {
 		}
 	}
 	return errs
+}
+
+// validateRuleQueryKeys checks a rule's match.query_keys list. field is the
+// already prefixed path of the list. An empty list counts as set.
+func validateRuleQueryKeys(field string, r RuleConfig) []string {
+	if r.Match.QueryKeys == nil {
+		return nil
+	}
+	if r.Action != string(filter.ActionAllow) {
+		return []string{field + " is only supported on an allow rule; put it on the allow rule"}
+	}
+	if err := filter.ValidateQueryKeys(r.Match.QueryKeys, r.Match.Query); err != nil {
+		return []string{field + ": " + err.Error()}
+	}
+	return nil
 }
 
 // validateRuleBody checks a rule's match.body map. Both engines bind a JSON
@@ -2874,6 +2890,7 @@ func validateRuleConfigs(rules []RuleConfig, prefix string) []string {
 			errs = append(errs, versionPrefixRuleError(rulePrefix, r.Match.Path))
 		}
 		errs = append(errs, validateRuleQuery(rulePrefix+".match.query", r.Match.Query)...)
+		errs = append(errs, validateRuleQueryKeys(rulePrefix+".match.query_keys", r)...)
 		errs = append(errs, validateRuleBody(rulePrefix+".match.body", r.Match.Body)...)
 		if !slices.Contains(ruleActions, r.Action) {
 			errs = append(errs, fmt.Sprintf("%s %s", rulePrefix, enumValueError("action", r.Action, ruleActions...)))

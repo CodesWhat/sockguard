@@ -2594,9 +2594,17 @@ type MatchConfig struct {
 	// Query optionally constrains the request query string. The rule matches
 	// only when every listed key is present and every occurrence of it equals
 	// one of its patterns (exact text, or "*" for any run of characters).
-	// Keys not listed are unconstrained. A query that does not parse never
-	// satisfies an allow rule and always satisfies a deny rule.
+	// Keys not listed are unconstrained unless query_keys is set. A query that
+	// does not parse never satisfies an allow rule and always satisfies a deny
+	// rule.
 	Query map[string][]string `mapstructure:"query"`
+	// QueryKeys optionally closes the request query on an allow rule: the rule
+	// matches only when every parameter name in the query is listed here or is
+	// a key of query. It does not require any of them to be present. Names are
+	// literal, compared exactly after URL decoding. Unset (or null) leaves
+	// unlisted parameters alone, while an empty list allows none beyond the
+	// keys of query. Deny and hold rules refuse it.
+	QueryKeys []string `mapstructure:"query_keys"`
 	// Body optionally constrains the request body. The rule matches only when
 	// the body is a JSON object whose named top-level fields each carry a value
 	// matching one of their patterns (exact text, or "*" for any run of

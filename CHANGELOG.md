@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `match.query_keys` to allow rules. When it's set, the rule matches only a request whose query parameters are all in the list or in the rule's `match.query`, and an empty list allows none beyond `match.query`. `sockguard match` reports which parameter kept a rule from matching.
 - Warn at startup and on reload when the rules allow an upload that's spooled for inspection and the temp directory isn't writable, as in a read-only container without a volume at `/tmp`.
 - Mount an `emptyDir` at `/tmp` in the Helm chart, so builds, image loads, container archive uploads and plugin creates work with its read-only root filesystem. `tmpVolume.sizeLimit` caps it and is unset by default.
 - Add `clients.end_streams_with_credential` to end open streams, attach, exec, builds and BuildKit tunnels when the header credential that opened them expires or a reload removes it. It's off by default.
@@ -47,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep default rules that were narrowed with `match.query` or `match.body` when a Tecnativa compatibility variable is set. Compat mode took them for the defaults and replaced them with its own open rules.
+- Free the temp storage an upload was spooled to when Sockguard is killed during the request. The file's name is now removed as soon as it's created, so nothing is left behind on a persistent `/tmp` volume.
 - Mount a volume at `/tmp` in the Portainer Compose example. Its preset allows image loads, container archive uploads and plugin creates, which were refused because the read-only container had nowhere to copy them.
 - Refuse an upload that can't be spooled for inspection in warn and audit rollout modes too. When Sockguard couldn't create the temp file, those modes forwarded the build context, image load, image import, container archive or plugin uninspected. The refusal's reason now says there's no temporary storage, and it keeps `403` and `request_body_inspection_failed`.
 - Accept the archives `docker save` and `podman save` write on `POST /images/load` and `POST /libpod/images/load`. Single-image archives were refused with `OCI image archive cannot be fully inspected` when they came from Docker's classic image store, from its containerd store with only some platforms of a multi-platform image, or from Podman. `docker save --platform` archives no longer need `allow_untagged` for the attestation saved beside the image. With owner isolation on, every image an archive lists has to be in it, so save a multi-platform image with `--platform`.

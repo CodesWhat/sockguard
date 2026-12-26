@@ -86,7 +86,8 @@ func FromContext(ctx context.Context) *Stream {
 
 // check reads the credential's state. A non-empty Cause says it is no longer
 // good. Otherwise changed is closed at the next change, and remaining is the
-// time to the expiry when expires is true.
+// time to the expiry when expires is true. A credential that is both past its
+// expiry and removed reports expired.
 func (s *Stream) check() (cause Cause, changed <-chan struct{}, remaining time.Duration, expires bool) {
 	now := time.Now
 	if s.Now != nil {
@@ -96,16 +97,19 @@ func (s *Stream) check() (cause Cause, changed <-chan struct{}, remaining time.D
 		var lifetime Lifetime
 		var removed bool
 		lifetime, removed, changed = s.State.snapshot()
+		if lifetime.HasExpiry {
+			// Round(0) drops the monotonic reading, so this compares wall clocks.
+			remaining = lifetime.Expires.Sub(now().Round(0))
+		}
+		if !lifetime.HasExpiry || remaining > 0 {
+			if removed {
+				return CauseRemoved, changed, 0, false
+			}
+			return "", changed, remaining, lifetime.HasExpiry
+		}
+		// Removal is final, so nothing can move the expiry any more.
 		if removed {
-			return CauseRemoved, changed, 0, false
-		}
-		if !lifetime.HasExpiry {
-			return "", changed, 0, false
-		}
-		// Round(0) drops the monotonic reading, so this compares wall clocks.
-		remaining = lifetime.Expires.Sub(now().Round(0))
-		if remaining > 0 {
-			return "", changed, remaining, true
+			return CauseExpired, changed, 0, true
 		}
 		// A reload may have moved the expiry since the snapshot.
 		select {

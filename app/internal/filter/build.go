@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -711,12 +712,21 @@ type spooledRequestBody struct {
 // audit forward a request the policy would deny, and this used to leave such
 // a request holding the client's body, read to the end and closed. A body
 // over the limit keeps the rest of the client's body unread behind the
-// spooled part. The filter closes r.Body, which removes the file, once the
+// spooled part. The filter closes r.Body, which closes the file, once the
 // rest of the chain has returned (see closeSpooledRequestBody).
+//
+// The file's name is removed as soon as it is created, so the space comes back
+// even if the process is killed. Where an open file can't be unlinked, the
+// name stays and is removed when the file is closed.
 func (io_ ioDeps) spoolRequestBodyToTempFile(r *http.Request, prefix string, maxBytes int64) (*spooledRequestBody, int64, error) {
 	file, err := io_.CreateTempFile("", prefix)
 	if err != nil {
 		return nil, 0, noTempStorageRejection(fmt.Errorf("create temp file: %w", err))
+	}
+	// path is the name still to remove, or "" once it is gone.
+	path := file.Name()
+	if removeErr := io_.RemoveFilePath(path); removeErr == nil || errors.Is(removeErr, fs.ErrNotExist) {
+		path = ""
 	}
 
 	budget := io_.spoolBudget()
@@ -728,9 +738,10 @@ func (io_ ioDeps) spoolRequestBodyToTempFile(r *http.Request, prefix string, max
 		}
 	}
 	if copyErr != nil {
-		name := file.Name()
 		_ = file.Close()
-		_ = io_.RemoveFilePath(name)
+		if path != "" {
+			_ = io_.RemoveFilePath(path)
+		}
 		budget.release(reserved)
 		if errors.Is(copyErr, errSpoolBudgetExceeded) {
 			return nil, 0, spoolBudgetRejection()
@@ -738,7 +749,7 @@ func (io_ ioDeps) spoolRequestBodyToTempFile(r *http.Request, prefix string, max
 		return nil, 0, fmt.Errorf("spool build body: %w", copyErr)
 	}
 
-	body := &tempFileBody{file: file, path: file.Name(), io: io_, content: io.NewSectionReader(file, 0, size), budget: budget, reserved: reserved}
+	body := &tempFileBody{file: file, path: path, io: io_, content: io.NewSectionReader(file, 0, size), budget: budget, reserved: reserved}
 	if tooLarge {
 		body.rest = r.Body
 		body.content = io.MultiReader(body.content, r.Body)
@@ -754,17 +765,19 @@ func (io_ ioDeps) spoolRequestBodyToTempFile(r *http.Request, prefix string, max
 }
 
 // tempFileBody is a request body an inspector spooled to a temp file. Closing
-// it removes the file.
+// it closes the file, and removes its name if that is still there.
 //
 // More than one party closes it. The reverse proxy closes the outbound body,
 // the upstream transport closes it again and may do so from its own goroutine
 // after the round trip has returned, and the filter middleware closes it once
 // the rest of the chain has returned (see closeSpooledRequestBody). So the
 // file is closed and removed once, and every later Close reports what the
-// first one did. A second removal would be more than wasted work: the name is
-// free again after the first, and another request can have been handed it.
+// first one did. A removed name is free, and another request can have been
+// handed it, so it is never removed a second time.
 type tempFileBody struct {
 	file *os.File
+	// path is the file's name when it could not be removed while open, and ""
+	// once it has been.
 	path string
 	io   ioDeps
 	// content reads the body: the file from its first byte, then rest.
@@ -773,7 +786,7 @@ type tempFileBody struct {
 	// file holds the whole body.
 	rest io.Closer
 	// reserved is the spool budget this file holds, returned when it is
-	// removed.
+	// closed.
 	budget   *spoolBudget
 	reserved int64
 
@@ -788,7 +801,10 @@ func (b *tempFileBody) Read(p []byte) (int, error) {
 func (b *tempFileBody) Close() error {
 	b.closeOnce.Do(func() {
 		closeErr := b.file.Close()
-		removeErr := b.io.RemoveFilePath(b.path)
+		var removeErr error
+		if b.path != "" {
+			removeErr = b.io.RemoveFilePath(b.path)
+		}
 		if b.budget != nil {
 			b.budget.release(b.reserved)
 		}
@@ -808,7 +824,7 @@ func (b *tempFileBody) Close() error {
 	return b.closeErr
 }
 
-// closeSpooledRequestBody removes the temp file behind r.Body when an
+// closeSpooledRequestBody closes the temp file behind r.Body when an
 // inspector spooled the body there, and returns the function that does it for
 // the caller to defer. It returns nil for a request whose body was not
 // spooled.
@@ -819,6 +835,7 @@ func (b *tempFileBody) Close() error {
 // it forwards, but a layer in between that answers the request itself returns
 // without one. Owner isolation does that for a request it refuses and for one
 // whose lookup fails, and each such request used to leave its body on disk.
+// Without the close, an unlinked file still holds its space and its budget.
 // Closing after the chain returns matches what net/http promises a handler: a
 // request body is not read once ServeHTTP has returned.
 //

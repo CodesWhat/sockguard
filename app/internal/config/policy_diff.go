@@ -59,6 +59,16 @@ func PolicyChanges(active, candidate *Config) []PolicyChange {
 				walk(fieldPath, before.Field(i), after.Field(i))
 			}
 		case reflect.Slice, reflect.Array:
+			// Unset and [] differ for query_keys, and neither has an element
+			// for the walk below to report.
+			if strings.HasSuffix(prefix, ".match.query_keys") && before.IsNil() != after.IsNil() {
+				kind := "added"
+				if after.IsNil() {
+					kind = "removed"
+				}
+				changes = append(changes, PolicyChange{prefix, kind})
+				return
+			}
 			for i := 0; i < max(before.Len(), after.Len()); i++ {
 				itemPath := fmt.Sprintf("%s[%d]", prefix, i)
 				if i >= before.Len() {

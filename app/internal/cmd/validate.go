@@ -142,7 +142,7 @@ func printRules(out io.Writer, p *ui.Printer, cfg *config.Config, count int) {
 		if method == "" {
 			method = "*"
 		}
-		fmt.Fprintf(out, "    %s %s  %-6s %s%s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query), ruleBodySuffix(r.Match.Body))
+		fmt.Fprintf(out, "    %s %s  %-6s %s%s%s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query), ruleQueryKeysSuffix(r.Match.QueryKeys), ruleBodySuffix(r.Match.Body))
 	}
 	fmt.Fprintln(out)
 }
@@ -152,6 +152,15 @@ func printRules(out io.Writer, p *ui.Printer, cfg *config.Config, count int) {
 func ruleQuerySuffix(query map[string][]string) string {
 	if q := filter.FormatQuery(query); q != "" {
 		return " ?" + q
+	}
+	return ""
+}
+
+// ruleQueryKeysSuffix renders a rule's match.query_keys as
+// " query_keys=[all,limit]" for the rule listings, or "" when it is unset.
+func ruleQueryKeysSuffix(keys []string) string {
+	if k := filter.FormatQueryKeys(keys); k != "" {
+		return " query_keys=" + k
 	}
 	return ""
 }
@@ -183,7 +192,7 @@ func printClientProfiles(out io.Writer, p *ui.Printer, cfg *config.Config) {
 			if method == "" {
 				method = "*"
 			}
-			fmt.Fprintf(out, "      %s %s  %-6s %s%s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query), ruleBodySuffix(r.Match.Body))
+			fmt.Fprintf(out, "      %s %s  %-6s %s%s%s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query), ruleQueryKeysSuffix(r.Match.QueryKeys), ruleBodySuffix(r.Match.Body))
 		}
 	}
 	fmt.Fprintln(out)

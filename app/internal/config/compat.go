@@ -577,7 +577,12 @@ func rulesMatchDefaults(rules []RuleConfig) bool {
 		if rules[i].Match.Method != defaultRules[i].Match.Method ||
 			rules[i].Match.Path != defaultRules[i].Match.Path ||
 			rules[i].Action != defaultRules[i].Action ||
-			rules[i].Reason != defaultRules[i].Reason {
+			rules[i].Reason != defaultRules[i].Reason ||
+			// A default rule an operator narrowed is their own rule, and compat
+			// must not replace it with an open one.
+			rules[i].Match.QueryKeys != nil ||
+			len(rules[i].Match.Query) > 0 ||
+			len(rules[i].Match.Body) > 0 {
 			return false
 		}
 	}

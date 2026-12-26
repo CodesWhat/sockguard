@@ -36,7 +36,9 @@ func spooledBodyFiles(t *testing.T, dir string) []string {
 // that answered the request itself (owner isolation refusing it, or failing
 // its lookup) returned without one, and the file stayed on disk: up to the
 // route's body limit for each such request. The filter put the file there, so
-// the filter removes it once the rest of the chain has returned.
+// the filter closes it once the rest of the chain has returned. Its name is
+// gone from the start, so what the close frees is the descriptor, the space
+// and the budget.
 func TestMiddlewareRemovesTheBodyItSpooled(t *testing.T) {
 	routes := []struct {
 		name   string
@@ -130,12 +132,17 @@ func TestMiddlewareRemovesTheBodyItSpooled(t *testing.T) {
 				}
 				var (
 					reached bool
-					spooled []string
+					spooled *tempFileBody
+					during  []string
+					held    int64
 					read    []byte
 				)
+				before := budgetUsed(processSpoolBudget)
 				handler := MiddlewareWithOptions([]*CompiledRule{allow}, testLogger(), Options{PolicyConfig: route.cfg})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					reached = true
-					spooled = spooledBodyFiles(t, dir)
+					spooled, _ = r.Body.(*tempFileBody)
+					during = spooledBodyFiles(t, dir)
+					held = budgetUsed(processSpoolBudget) - before
 					read = next.serve(w, r)
 				}))
 
@@ -155,14 +162,24 @@ func TestMiddlewareRemovesTheBodyItSpooled(t *testing.T) {
 				}
 				// The control: without a spooled body in flight the rest of the
 				// test would pass on a route that never spooled one.
-				if len(spooled) != 1 {
-					t.Fatalf("spool directory held %v while the chain ran, want one spooled body", spooled)
+				if spooled == nil || held <= 0 {
+					t.Fatalf("spooled body = %v holding %d bytes while the chain ran, want one", spooled, held)
+				}
+				if len(during) != 0 {
+					t.Errorf("spool directory held %v while the chain ran, want no names", during)
 				}
 				if read != nil && !bytes.Equal(read, route.body) {
 					t.Errorf("downstream read %d bytes, want the %d the client sent", len(read), len(route.body))
 				}
 				if left := spooledBodyFiles(t, dir); len(left) != 0 {
 					t.Errorf("spool directory holds %v after the chain returned, want it empty", left)
+				}
+				// An unlinked file lives as long as its descriptor.
+				if _, err := spooled.file.Stat(); !errors.Is(err, os.ErrClosed) {
+					t.Errorf("stat of the spool after the chain returned = %v, want it closed", err)
+				}
+				if after := budgetUsed(processSpoolBudget); after != before {
+					t.Errorf("budget used after the chain returned = %d, want %d", after, before)
 				}
 			})
 		}
