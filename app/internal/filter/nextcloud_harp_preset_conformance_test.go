@@ -318,6 +318,7 @@ func TestNextcloudHaRPPresetDenials(t *testing.T) {
 		create("create-device-requests", harpCreateWith(t, map[string]any{"DeviceRequests": []map[string]any{{"Driver": "nvidia", "Count": -1, "Capabilities": [][]string{{"compute", "utility"}}}}}), "device request"),
 		create("create-published-port", harpCreateWith(t, map[string]any{"PortBindings": map[string]any{"80/tcp": []map[string]any{{"HostPort": "8080"}}}}), "published ports"),
 		create("create-runtime", harpCreateWith(t, map[string]any{"Runtime": "nvidia"}), "runtime"),
+		create("create-stock-runtime", harpCreateWith(t, map[string]any{"Runtime": "runc"}), "runtime"),
 
 		// Pull policy.
 		{name: "pull-official", method: http.MethodPost, path: "/images/create?fromImage=alpine&tag=latest", reason: `registry "docker.io"`},
