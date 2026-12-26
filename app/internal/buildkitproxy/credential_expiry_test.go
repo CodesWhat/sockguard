@@ -1,0 +1,112 @@
+package buildkitproxy
+
+import (
+	"bufio"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/credentialexpiry"
+)
+
+func TestMediatorEndsTunnelsAtCredentialExpiry(t *testing.T) {
+	for _, endpoint := range []string{"/session", "/grpc"} {
+		t.Run(endpoint, func(t *testing.T) {
+			daemonSide, dialerSide := net.Pipe()
+			defer func() { _ = daemonSide.Close() }()
+
+			var expired atomic.Bool
+			var ended atomic.Int32
+			base := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+			expiry := &credentialexpiry.Expiry{
+				At:           base.Add(time.Hour),
+				Profile:      "p",
+				CredentialID: "team-a",
+				Logger:       noopLogger(),
+				OnStreamEnd:  func(string, string) { ended.Add(1) },
+				Now: func() time.Time {
+					if expired.Load() {
+						return base.Add(2 * time.Hour)
+					}
+					return base
+				},
+				NewTimer: func(time.Duration) (<-chan time.Time, func()) {
+					timer := time.NewTimer(time.Millisecond)
+					return timer.C, func() { timer.Stop() }
+				},
+			}
+
+			m := NewMediator(&fakeDialer{conn: dialerSide}, noopLogger())
+			returned := make(chan struct{})
+			front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(returned)
+				r = r.WithContext(credentialexpiry.WithContext(r.Context(), expiry))
+				key := SessionKey{ClientIdentity: "c", Profile: "p"}
+				if endpoint == "/session" {
+					m.ServeSession(w, r, allowAllPolicy, key)
+					return
+				}
+				m.ServeGRPC(w, r, allowAllPolicy, key)
+			}))
+			defer front.Close()
+
+			daemonGone := make(chan struct{})
+			go func() {
+				br := bufio.NewReader(daemonSide)
+				req, err := http.ReadRequest(br)
+				if err != nil {
+					return
+				}
+				_ = req.Body.Close()
+				_, _ = daemonSide.Write([]byte("HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n\r\n"))
+				_, _ = io.Copy(io.Discard, br)
+				close(daemonGone)
+			}()
+
+			client, err := net.Dial("tcp", front.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = client.Close() }()
+			_ = client.SetDeadline(time.Now().Add(5 * time.Second))
+			_, _ = io.WriteString(client, "POST "+endpoint+" HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n"+
+				sessionUUIDHeader+": "+testBuildkitSessionID+"\r\n\r\n")
+			br := bufio.NewReader(client)
+			resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodPost})
+			if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+				t.Fatalf("upgrade response = %v, %v", resp, err)
+			}
+			if m.Registry.Len() != 1 {
+				deadline := time.Now().Add(time.Second)
+				for m.Registry.Len() != 1 && time.Now().Before(deadline) {
+					time.Sleep(time.Millisecond)
+				}
+			}
+			if m.Registry.Len() != 1 {
+				t.Fatalf("registry.Len() = %d with the tunnel open, want 1", m.Registry.Len())
+			}
+
+			expired.Store(true)
+			// The HTTP/2 preface may already be on the wire; the read ends
+			// when sockguard closes the tunnel.
+			_, _ = io.Copy(io.Discard, br)
+			for name, done := range map[string]chan struct{}{"handler": returned, "daemon leg": daemonGone} {
+				select {
+				case <-done:
+				case <-time.After(3 * time.Second):
+					t.Fatalf("%s still open after the expiry", name)
+				}
+			}
+			if m.Registry.Len() != 0 {
+				t.Fatalf("registry.Len() = %d after the expiry, want 0", m.Registry.Len())
+			}
+			if ended.Load() != 1 {
+				t.Fatalf("ended = %d, want 1", ended.Load())
+			}
+		})
+	}
+}

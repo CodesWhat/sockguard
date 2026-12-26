@@ -1855,6 +1855,7 @@ func withClientACLIdentity(cfg *config.Config, res *upstream.Resolver, logger *s
 		opts.HeaderCredentials.Limiter = runtime.credentialLimiter
 		if registry := runtime.metrics; registry != nil {
 			opts.HeaderCredentials.OnAuthenticated = registry.ObserveClientCredentialAuthentication
+			opts.HeaderCredentials.OnStreamEnded = registry.ObserveClientCredentialStreamEnded
 		}
 	}
 	return clientacl.MiddlewareWithRoundTripper(upstreamResolverFor(res, cfg), logger, opts)

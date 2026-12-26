@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/credentialexpiry"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/headercredential"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
@@ -27,14 +28,11 @@ const (
 	reasonCodeCredentialMalformed           = "client_credential_malformed"
 	reasonCodeCredentialUnknown             = "client_credential_unknown"
 	reasonCodeCredentialMismatch            = "client_credential_mismatch"
-	reasonCodeCredentialExpired             = "client_credential_expired"
+	reasonCodeCredentialExpired             = credentialexpiry.ReasonCode
 	reasonCodeCredentialTransportNotAllowed = "client_credential_transport_not_allowed"
 )
 
-const (
-	credentialRejectedMessage = "client credential rejected"
-	credentialChallenge       = `Sockguard-Credential realm="sockguard"` // #nosec G101 -- public WWW-Authenticate challenge.
-)
+const credentialRejectedMessage = credentialexpiry.RejectedMessage
 
 // HeaderCredentialOptions configures header-credential profile selection.
 type HeaderCredentialOptions struct {
@@ -55,6 +53,12 @@ type HeaderCredentialOptions struct {
 	// OnAuthenticated is called once for each request a credential verified,
 	// with the profile and the credential id. Both come from config.
 	OnAuthenticated func(profile, credentialID string)
+	// EndStreamsOnExpiry is clients.end_streams_on_credential_expiry: a
+	// request admitted by a credential with an expiry carries it, so the
+	// proxy can end its stream then.
+	EndStreamsOnExpiry bool
+	// OnStreamEnded is called for each stream an expiry ends.
+	OnStreamEnded func(profile, credentialID string)
 }
 
 // HeaderCredentialProfileAssignment maps credentials to a named profile.
@@ -99,6 +103,9 @@ type compiledHeaderCredentials struct {
 	// exposure caps the plaintext-exposure alert per configured credential id.
 	exposure *exposureSampler
 	onAuth   func(profile, credentialID string)
+	// endStreams and onStreamEnded come from the options of the same meaning.
+	endStreams    bool
+	onStreamEnded func(profile, credentialID string)
 	// compare is the digest comparison. It is a field so a test can assert that
 	// a known id and an unknown id both reach it.
 	compare func(a, b []byte) int
@@ -124,6 +131,9 @@ func compileHeaderCredentials(opts HeaderCredentialOptions) (*compiledHeaderCred
 		limiter:  opts.Limiter,
 		onAuth:   opts.OnAuthenticated,
 		compare:  subtle.ConstantTimeCompare,
+
+		endStreams:    opts.EndStreamsOnExpiry,
+		onStreamEnded: opts.OnStreamEnded,
 	}
 	if compiled.now == nil {
 		compiled.now = time.Now
@@ -167,6 +177,9 @@ type headerCredentialDecision struct {
 	selected     bool
 	profile      string
 	credentialID string
+	// expires is set only when hasExpiry is.
+	expires   time.Time
+	hasExpiry bool
 	// presentedID is the id of a credential that was presented with a valid
 	// shape, for the failure log line. The caller supplies this unverified ID.
 	// A malformed value leaves this field empty.
@@ -227,6 +240,8 @@ func (c *compiledHeaderCredentials) evaluate(r *http.Request) headerCredentialDe
 		decision.selected = true
 		decision.profile = entry.profile
 		decision.credentialID = entry.id
+		decision.expires = entry.expires
+		decision.hasExpiry = entry.hasExpiry
 	}
 	return decision
 }
@@ -275,10 +290,7 @@ func headerCredentialTransportAccepted(r *http.Request) bool {
 // echoed. Connection: close makes a retry pay for a new connection.
 func denyHeaderCredential(w http.ResponseWriter, r *http.Request, code string) {
 	logging.SetDeniedWithCode(w, r, code, credentialRejectedMessage, filter.NormalizePath)
-	h := w.Header()
-	h.Set("WWW-Authenticate", credentialChallenge)
-	h.Set("Connection", "close")
-	_ = httpjson.Write(w, http.StatusUnauthorized, httpjson.ErrorResponse{Message: credentialRejectedMessage})
+	credentialexpiry.Reject(w)
 }
 
 // denyHeaderCredentialThrottled writes the 429 a source gets once its failure
@@ -341,6 +353,16 @@ func applyHeaderCredential(compiled compiledOptions, logger *slog.Logger, w http
 		}
 		ctx := withProfile(r.Context(), decision.profile)
 		ctx = withCredentialID(ctx, decision.credentialID)
+		if c := compiled.headerCredentials; c.endStreams && decision.hasExpiry {
+			ctx = credentialexpiry.WithContext(ctx, &credentialexpiry.Expiry{
+				At:           decision.expires,
+				Profile:      decision.profile,
+				CredentialID: decision.credentialID,
+				Logger:       logger,
+				OnStreamEnd:  c.onStreamEnded,
+				Now:          c.now,
+			})
+		}
 		return r.WithContext(ctx), true, true
 	default:
 		return r, false, true

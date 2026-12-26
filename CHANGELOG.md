@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `clients.end_streams_on_credential_expiry` to end open streams, attach, exec, builds and BuildKit tunnels when the header credential that opened them expires. It's off by default.
 - Add `sockguard healthcheck` and an image `HEALTHCHECK` that runs it, so `docker compose up --wait` and `condition: service_healthy` work. The container turns unhealthy when the Docker socket is unreachable, and Swarm or an autoheal tool may then restart it. Turn it off with `healthcheck: disable: true`.
 - Add `request_body.image_pull.allowed_platforms` to refuse an image pull that names a platform outside the list, on Docker's `POST /images/create` and Podman's `POST /libpod/images/pull`. It's empty by default and only checks what the request names.
 - Add a preset for Nextcloud HaRP that limits it to ExApp containers and volumes.

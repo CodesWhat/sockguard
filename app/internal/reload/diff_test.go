@@ -54,6 +54,17 @@ func TestImmutableDiffHeaderCredentialProfilesAreReloadMutable(t *testing.T) {
 	}
 }
 
+func TestImmutableDiffCredentialExpiryStreamsAreReloadMutable(t *testing.T) {
+	oldCfg, newCfg := config.Defaults(), config.Defaults()
+	newCfg.Clients.EndStreamsOnCredentialExpiry = true
+	if oldCfg.Clients.EndStreamsOnCredentialExpiry {
+		t.Fatal("end_streams_on_credential_expiry is on by default")
+	}
+	if got := ImmutableDiff(&oldCfg, &newCfg); len(got) != 0 {
+		t.Fatalf("ImmutableDiff() = %v, want none", got)
+	}
+}
+
 func TestImmutableDiffDetectsUpstreamSocketChange(t *testing.T) {
 	t.Parallel()
 	a := config.Defaults()
