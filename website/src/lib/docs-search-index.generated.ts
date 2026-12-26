@@ -254,6 +254,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [12,"Enable the metrics endpoint","enable-the-metrics-endpoint"],
   [12,"Metric reference","metric-reference"],
   [12,"Label cardinality","label-cardinality"],
+  [12,"Refusal bodies","refusal-bodies"],
   [12,"Example scrape config","example-scrape-config"],
   [12,"Useful PromQL","useful-promql"],
   [12,"Active upstream watchdog","active-upstream-watchdog"],

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Publish JSON Schemas for refusal bodies at `https://getsockguard.com/schema/refusal.schema.json` and for the `/health` and `/ready` body at `https://getsockguard.com/schema/health.schema.json`, generated from the Go types. Response bodies are unchanged.
 - Add `response.deny_verbosity: code`, which adds only `reason_code` to a refusal body, and `clients.profiles[].response.deny_verbosity`, which sets the detail for one client profile. A profile with no value inherits the root one, and the default stays `minimal`.
 - Add a `set_container_fields` admission mutation that overwrites the user, network mode, security options, restart policy, log configuration or cgroup parent on Docker container create. Forcing a network mode also drops the request's other network endpoints. It doesn't cover Podman's `POST /libpod/containers/create`, and Sockguard warns when the rules allow that route.
 - Add `match.query_keys` to allow rules. When it's set, the rule matches only a request whose query parameters are all in the list or in the rule's `match.query`, and an empty list allows none beyond `match.query`. `sockguard match` reports which parameter kept a rule from matching.
