@@ -3,6 +3,7 @@ package filter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -15,13 +16,13 @@ import (
 )
 
 // This file is the drift guard for POST /containers/create. The create structs
-// name only the fields a gate reads, so every other swagger field reaches the
+// name only the fields a gate reads, so every other openapi.yaml field reaches the
 // daemon unread. container_create_fields.go classifies those; the tests here
 // fail when a field is in none of the lists.
 //
 // TestCreateFieldsAreClassified runs offline on every push.
 // TestCreateFieldsSnapshotMatchesUpstreamMoby refreshes the snapshot's other
-// end from moby's swagger and is skipped unless createFieldsRefEnvVar names a
+// end from moby's api/openapi.yaml and is skipped unless createFieldsRefEnvVar names a
 // ref; the monthly quality-api-version-watch.yml workflow sets it.
 
 const (
@@ -101,9 +102,9 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
-// TestCreateFieldsAreClassified fails when a swagger field is in none of the
+// TestCreateFieldsAreClassified fails when an openapi.yaml field is in none of the
 // create structs and containerCreateInertFields,
-// and when a list names a field the swagger does not have. A field only
+// and when a list names a field openapi.yaml does not have. A field only
 // upstream is the dangerous direction: it reaches the daemon with no gate and
 // no decision on record.
 func TestCreateFieldsAreClassified(t *testing.T) {
@@ -135,13 +136,13 @@ func TestCreateFieldsAreClassified(t *testing.T) {
 		}
 	}
 	if len(stale) > 0 {
-		t.Errorf("create structs name field(s) the moby swagger does not list: %s.\n"+
+		t.Errorf("create structs name field(s) moby's openapi.yaml does not list: %s.\n"+
 			"Fix the spelling, or add the field to containerCreateStructOnlyFields with the reason the daemon still reads it.", strings.Join(stale, ", "))
 	}
 }
 
 // TestCreateFieldsListsAreConsistent holds the lists to their contract: one
-// home per field, a reason on every entry, and no entry the swagger lacks.
+// home per field, a reason on every entry, and no entry openapi.yaml lacks.
 func TestCreateFieldsListsAreConsistent(t *testing.T) {
 	upstream := readCreateFieldsSnapshot(t).scoped()
 	named := createStructNamedFields(t)
@@ -170,14 +171,14 @@ func TestCreateFieldsListsAreConsistent(t *testing.T) {
 			switch name {
 			case "containerCreateStructOnlyFields":
 				if inUpstream {
-					t.Errorf("%s: %q is in the swagger now, so drop it from this list", name, field)
+					t.Errorf("%s: %q is in openapi.yaml now, so drop it from this list", name, field)
 				}
 				if !isNamed {
 					t.Errorf("%s: %q is not named by the create structs, so there is no gate to keep", name, field)
 				}
 			default:
 				if !inUpstream {
-					t.Errorf("%s: %q is not in the swagger snapshot (typo, or upstream removed it)", name, field)
+					t.Errorf("%s: %q is not in the openapi.yaml snapshot (typo, or upstream removed it)", name, field)
 				}
 				if isNamed {
 					t.Errorf("%s: %q is named by the create structs, so a gate reads it; drop it from this list", name, field)
@@ -187,139 +188,262 @@ func TestCreateFieldsListsAreConsistent(t *testing.T) {
 	}
 }
 
-// swaggerCreateFields extracts the create field sets from a moby swagger.
+// openAPISchema is the part of a schema object that carries property names,
+// directly or through allOf.
+type openAPISchema struct {
+	Ref        string               `yaml:"$ref"`
+	Properties map[string]yaml.Node `yaml:"properties"`
+	AllOf      []openAPISchema      `yaml:"allOf"`
+	AnyOf      yaml.Node            `yaml:"anyOf"`
+	OneOf      yaml.Node            `yaml:"oneOf"`
+}
+
+// refs lists the schema-level $refs, its own and those of its allOf parts. It
+// fails on anyOf and oneOf, which nothing here follows.
+func (s openAPISchema) refs() ([]string, error) {
+	if !s.AnyOf.IsZero() || !s.OneOf.IsZero() {
+		return nil, errors.New("uses anyOf or oneOf, which is not followed")
+	}
+	var refs []string
+	if s.Ref != "" {
+		refs = append(refs, s.Ref)
+	}
+	for _, part := range s.AllOf {
+		inner, err := part.refs()
+		if err != nil {
+			return nil, err
+		}
+		refs = append(refs, inner...)
+	}
+	return refs, nil
+}
+
+// checkRefs fails when the schema pulls in anything but follows, the one $ref
+// the caller reads separately ("" for none), or stops pulling that in. Either
+// way fields would go unread without a word.
+func (s openAPISchema) checkRefs(label, follows string) error {
+	refs, err := s.refs()
+	if err != nil {
+		return fmt.Errorf("%s %w", label, err)
+	}
+	for _, ref := range refs {
+		if ref != follows {
+			return fmt.Errorf("%s references %s, which is not followed", label, ref)
+		}
+	}
+	if follows != "" && !slices.Contains(refs, follows) {
+		return fmt.Errorf("%s no longer references %s", label, follows)
+	}
+	return nil
+}
+
+// propertyNames lists the schema's own properties and those of its inline
+// allOf parts. A $ref part is the caller's to follow.
+func (s openAPISchema) propertyNames() []string {
+	names := make([]string, 0, len(s.Properties))
+	for name := range s.Properties {
+		names = append(names, name)
+	}
+	for _, part := range s.AllOf {
+		names = append(names, part.propertyNames()...)
+	}
+	return names
+}
+
+// openAPICreateFields extracts the create field sets from moby's openapi.yaml.
 // root is ContainerConfig's properties plus what POST /containers/create adds
 // to it; hostConfig is Resources' properties plus HostConfig's own.
-func swaggerCreateFields(swagger []byte) (version string, root, hostConfig []string, err error) {
+func openAPICreateFields(spec []byte) (version string, root, hostConfig []string, err error) {
 	var doc struct {
 		Info struct {
 			Version string `yaml:"version"`
 		} `yaml:"info"`
-		Definitions map[string]struct {
-			Properties map[string]yaml.Node `yaml:"properties"`
-			AllOf      []struct {
-				Properties map[string]yaml.Node `yaml:"properties"`
-			} `yaml:"allOf"`
-		} `yaml:"definitions"`
+		Components struct {
+			Schemas map[string]openAPISchema `yaml:"schemas"`
+		} `yaml:"components"`
 		Paths map[string]map[string]struct {
-			Parameters []struct {
-				Name   string `yaml:"name"`
-				Schema struct {
-					AllOf []struct {
-						Properties map[string]yaml.Node `yaml:"properties"`
-					} `yaml:"allOf"`
-				} `yaml:"schema"`
-			} `yaml:"parameters"`
+			RequestBody struct {
+				Content map[string]struct {
+					Schema openAPISchema `yaml:"schema"`
+				} `yaml:"content"`
+			} `yaml:"requestBody"`
 		} `yaml:"paths"`
 	}
-	if err := yaml.Unmarshal(swagger, &doc); err != nil {
-		return "", nil, nil, fmt.Errorf("decode swagger: %w", err)
+	if err := yaml.Unmarshal(spec, &doc); err != nil {
+		return "", nil, nil, fmt.Errorf("decode openapi.yaml: %w", err)
 	}
 
-	for _, name := range []string{"ContainerConfig", "Resources", "HostConfig"} {
-		if _, ok := doc.Definitions[name]; !ok {
-			return "", nil, nil, fmt.Errorf("swagger has no definition %s", name)
+	fields := map[string][]string{}
+	for name, follows := range map[string]string{
+		"ContainerConfig": "",
+		"Resources":       "",
+		"HostConfig":      "#/components/schemas/Resources",
+	} {
+		schema, ok := doc.Components.Schemas[name]
+		if !ok {
+			return "", nil, nil, fmt.Errorf("openapi.yaml has no components.schemas.%s", name)
 		}
-	}
-	for name := range doc.Definitions["ContainerConfig"].Properties {
-		root = append(root, name)
-	}
-	for name := range doc.Definitions["Resources"].Properties {
-		hostConfig = append(hostConfig, name)
-	}
-	for _, part := range doc.Definitions["HostConfig"].AllOf {
-		for name := range part.Properties {
-			hostConfig = append(hostConfig, name)
+		if err := schema.checkRefs("components.schemas."+name, follows); err != nil {
+			return "", nil, nil, err
+		}
+		fields[name] = schema.propertyNames()
+		if len(fields[name]) == 0 {
+			return "", nil, nil, fmt.Errorf("openapi.yaml has no components.schemas.%s with properties", name)
 		}
 	}
 
-	create := doc.Paths["/containers/create"]["post"]
-	found := false
-	for _, param := range create.Parameters {
-		if param.Name != "body" {
-			continue
-		}
-		for _, part := range param.Schema.AllOf {
-			for name := range part.Properties {
-				root = append(root, name)
-				found = true
-			}
-		}
+	body := doc.Paths["/containers/create"]["post"].RequestBody.Content["application/json"].Schema
+	if err := body.checkRefs("the /containers/create body", "#/components/schemas/ContainerConfig"); err != nil {
+		return "", nil, nil, err
 	}
-	if !found {
-		return "", nil, nil, fmt.Errorf("the /containers/create body schema adds no properties to ContainerConfig; the swagger layout moved")
+	added := body.propertyNames()
+	if len(added) == 0 {
+		return "", nil, nil, errors.New("the /containers/create body schema adds no properties to ContainerConfig; the openapi.yaml layout moved")
 	}
+
+	root = append(fields["ContainerConfig"], added...)
+	hostConfig = append(fields["Resources"], fields["HostConfig"]...)
 	slices.Sort(root)
 	slices.Sort(hostConfig)
 	return doc.Info.Version, root, hostConfig, nil
 }
 
-const miniCreateSwagger = `
+const miniCreateOpenAPI = `
+openapi: "3.2.0"
 info:
   version: "9.9"
-definitions:
-  ContainerConfig:
-    type: object
-    properties:
-      Hostname:
-        type: string
-      Image:
-        type: string
-  Resources:
-    type: object
-    properties:
-      Memory:
-        type: integer
-  HostConfig:
-    allOf:
-      - $ref: "#/definitions/Resources"
-      - type: object
-        properties:
-          Privileged:
-            type: boolean
+components:
+  schemas:
+    ContainerConfig:
+      type: object
+      properties:
+        Hostname:
+          type: string
+        Image:
+          type: string
+    Resources:
+      type: object
+      properties:
+        Memory:
+          type: integer
+    HostConfig:
+      allOf:
+        - $ref: "#/components/schemas/Resources"
+        - type: object
+          properties:
+            Privileged:
+              type: boolean
+            RestartPolicy:
+              $ref: "#/components/schemas/RestartPolicy"
 paths:
   /containers/create:
     post:
-      parameters:
-        - name: body
-          in: body
-          schema:
-            allOf:
-              - $ref: "#/definitions/ContainerConfig"
-              - type: object
-                properties:
-                  HostConfig:
-                    $ref: "#/definitions/HostConfig"
-                  NetworkingConfig:
-                    type: object
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/ContainerConfig"
+                - type: object
+                  properties:
+                    HostConfig:
+                      $ref: "#/components/schemas/HostConfig"
+                    NetworkingConfig:
+                      type: object
 `
 
-func TestCreateFieldsSwaggerExtraction(t *testing.T) {
-	version, root, hostConfig, err := swaggerCreateFields([]byte(miniCreateSwagger))
-	if err != nil {
-		t.Fatalf("swaggerCreateFields() error = %v", err)
-	}
-	if version != "9.9" {
-		t.Errorf("version = %q, want 9.9", version)
-	}
-	if want := []string{"HostConfig", "Hostname", "Image", "NetworkingConfig"}; !slices.Equal(root, want) {
-		t.Errorf("root = %v, want %v", root, want)
-	}
-	if want := []string{"Memory", "Privileged"}; !slices.Equal(hostConfig, want) {
-		t.Errorf("hostConfig = %v, want %v", hostConfig, want)
+func TestCreateFieldsOpenAPIExtraction(t *testing.T) {
+	wantRoot := []string{"HostConfig", "Hostname", "Image", "NetworkingConfig"}
+	allOfConfig := strings.Replace(miniCreateOpenAPI, `    ContainerConfig:
+      type: object
+      properties:
+        Hostname:
+          type: string
+        Image:
+          type: string
+`, `    ContainerConfig:
+      allOf:
+        - type: object
+          properties:
+            Hostname:
+              type: string
+        - type: object
+          properties:
+            Image:
+              type: string
+`, 1)
+	if allOfConfig == miniCreateOpenAPI {
+		t.Fatal("the allOf variant did not change the fixture")
 	}
 
-	if _, _, _, err := swaggerCreateFields([]byte("definitions: {}\n")); err == nil {
-		t.Error("swaggerCreateFields() accepted a swagger with no ContainerConfig")
+	for name, spec := range map[string]string{"direct properties": miniCreateOpenAPI, "allOf properties": allOfConfig} {
+		version, root, hostConfig, err := openAPICreateFields([]byte(spec))
+		if err != nil {
+			t.Fatalf("%s: openAPICreateFields() error = %v", name, err)
+		}
+		if version != "9.9" {
+			t.Errorf("%s: version = %q, want 9.9", name, version)
+		}
+		if !slices.Equal(root, wantRoot) {
+			t.Errorf("%s: root = %v, want %v", name, root, wantRoot)
+		}
+		if want := []string{"Memory", "Privileged", "RestartPolicy"}; !slices.Equal(hostConfig, want) {
+			t.Errorf("%s: hostConfig = %v, want %v", name, hostConfig, want)
+		}
 	}
-	moved := strings.Replace(miniCreateSwagger, "name: body", "name: other", 1)
-	if _, _, _, err := swaggerCreateFields([]byte(moved)); err == nil {
-		t.Error("swaggerCreateFields() accepted a swagger whose create body moved")
+
+	for _, moved := range [][2]string{
+		{"  schemas:", "  other:"},
+		{"requestBody:", "body:"},
+		{"#/components/schemas/ContainerConfig", "#/components/schemas/Other"},
+	} {
+		spec := strings.Replace(miniCreateOpenAPI, moved[0], moved[1], 1)
+		if _, _, _, err := openAPICreateFields([]byte(spec)); err == nil {
+			t.Errorf("openAPICreateFields() accepted a spec with %q renamed to %q", moved[0], moved[1])
+		}
+	}
+}
+
+func TestCreateFieldsOpenAPIRejectsUnfollowedRefs(t *testing.T) {
+	const (
+		extra     = "#/components/schemas/Extra"
+		resources = "        - $ref: \"#/components/schemas/Resources\"\n"
+		body      = "                - $ref: \"#/components/schemas/ContainerConfig\"\n"
+		config    = "    ContainerConfig:\n      type: object\n"
+	)
+	for _, tc := range []struct {
+		name, old, replacement string
+		want                   []string
+	}{
+		{"HostConfig", resources, resources + "        - $ref: \"" + extra + "\"\n", []string{"HostConfig", extra}},
+		{"ContainerConfig", config, config + "      allOf:\n        - $ref: \"" + extra + "\"\n", []string{"ContainerConfig", extra}},
+		{"create body", body, body + "                - $ref: \"" + extra + "\"\n", []string{"create body", extra}},
+		{"nested allOf", body, body + "                - allOf:\n                    - $ref: \"" + extra + "\"\n", []string{"create body", extra}},
+		{"direct", config, config + "      $ref: \"" + extra + "\"\n", []string{"ContainerConfig", extra}},
+		{"anyOf", config, config + "      anyOf:\n        - $ref: \"" + extra + "\"\n", []string{"ContainerConfig", "anyOf"}},
+		{"oneOf", resources, resources + "        - oneOf:\n            - $ref: \"" + extra + "\"\n", []string{"HostConfig", "oneOf"}},
+		{"Resources ref removed", resources, "", []string{"HostConfig", "Resources"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := strings.Replace(miniCreateOpenAPI, tc.old, tc.replacement, 1)
+			if spec == miniCreateOpenAPI {
+				t.Fatal("the variant did not change the fixture")
+			}
+			_, _, _, err := openAPICreateFields([]byte(spec))
+			if err == nil {
+				t.Fatal("openAPICreateFields() accepted it")
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not name %q", err, want)
+				}
+			}
+		})
 	}
 }
 
 // TestCreateFieldsSnapshotMatchesUpstreamMoby re-derives the field sets from
-// moby's swagger at the ref in createFieldsRefEnvVar and fails when they
+// moby's openapi.yaml at the ref in createFieldsRefEnvVar and fails when they
 // disagree with the committed snapshot. Skipped without the env var, so the
 // rest of the suite stays offline.
 func TestCreateFieldsSnapshotMatchesUpstreamMoby(t *testing.T) {
@@ -333,7 +457,7 @@ func TestCreateFieldsSnapshotMatchesUpstreamMoby(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), podmanspec.FetchTimeout)
 	defer cancel()
 
-	version, root, hostConfig, err := swaggerCreateFields(podmanspec.FetchSource(ctx, t, "moby/moby", ref, "api/swagger.yaml"))
+	version, root, hostConfig, err := openAPICreateFields(podmanspec.FetchSource(ctx, t, "moby/moby", ref, "api/openapi.yaml"))
 	if err != nil {
 		t.Fatalf("moby/moby@%s: %v", ref, err)
 	}

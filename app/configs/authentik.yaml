@@ -1,0 +1,147 @@
+# Sockguard, authentik Preset
+#
+# Access for authentik (github.com/goauthentik/authentik) to run managed Docker
+# outposts. authentik's embedded outpost needs no Docker access, so it needs no
+# preset.
+#
+# Verified against authentik 2026.11.1, authentik/outposts/controllers/docker.py
+# (docker-py). Run live on 2026-12-25 with a proxy outpost: it was created,
+# reconciled twice without being replaced, then deleted. The restart call, used
+# for an unhealthy outpost, was only read from source.
+#
+# Allows: HEAD and GET /_ping, GET /version and /info, the container list and
+# inspect, image pull and inspect, and container create, start, restart, kill
+# and remove. Images are pulled from ghcr.io only.
+# Denies: everything else, including a restart or kill that names a signal.
+#
+# Owner isolation is on. authentik can only list, inspect or change containers
+# labeled com.sockguard.owner=authentik, a label Sockguard adds on create.
+#   - Create the network named in the outpost's docker_network with that label,
+#     or the create gets a 403.
+#   - Delete outposts that were created before Sockguard. They have no label.
+#     authentik then recreates them.
+#   - If two authentik installs share a Docker host, give each its own
+#     ownership.owner and label their networks to match. With the same owner,
+#     each can read and change the other's outposts.
+#   - To change ownership.owner later, delete the outposts first, then relabel
+#     the network. The new owner can't manage outposts with the old label.
+#
+# Container Env redaction is off. authentik compares the outpost's Env and, with
+# it blank, kills and recreates the outpost on every reconcile. The other
+# redactions stay on. This also shows the Env and legacy build commands of any
+# image it inspects that has no owner label, so keep secrets out of both.
+#
+# Before it creates an outpost, authentik looks up two names that don't exist
+# and gets a 404 for each. That is normal.
+#
+# The outpost publishes ports by default (docker_map_ports), so published ports
+# are allowed. A create can use any image already on the host.
+#
+# The authentik worker runs as uid and gid 1000, so it can't open an owner-only
+# (0600) socket. Uncomment the listen block below to serve a socket that group
+# 1000 can connect to.
+# socket_gid can only be set in this file, not as an environment variable.
+# Sockguard must be in group 1000 too (group_add), and that group must be able
+# to enter the socket's directory.
+
+upstream:
+  socket: /var/run/docker.sock
+
+# listen:
+#   socket: /var/run/sockguard/sockguard.sock
+#   socket_mode: "0660"
+#   socket_gid: 1000
+
+log:
+  level: info
+  format: json
+  access_log: true
+
+health:
+  enabled: true
+  path: /health
+
+ownership:
+  owner: authentik
+  # Pulled images carry no owner label.
+  allow_unowned_images: true
+
+response:
+  redact_container_env: false
+
+request_body:
+  container_remove:
+    # authentik removes outposts with force=true.
+    allow_force: true
+
+  # Privileged mode, host network, devices and added capabilities are denied by
+  # default.
+  container_create:
+    allowed_bind_mounts: []
+    restrict_namespace_sharing: true
+    # Keep Docker's own confinement.
+    deny_unconfined_system_paths: true
+    deny_unconfined_apparmor: true
+    deny_unconfined_seccomp: true
+    deny_selinux_disable: true
+    deny_selinux_label_override: true
+    allowed_volume_drivers: [local]
+    allowed_log_drivers: [json-file, local, journald]
+
+  image_pull:
+    allowed_registries:
+      - ghcr.io
+    allow_official: false
+    allow_imports: false
+
+rules:
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+
+  # Read on each reconcile.
+  - match: { method: GET, path: "/version" }
+    action: allow
+  - match: { method: GET, path: "/info" }
+    action: allow
+
+  - match: { method: GET, path: "/containers/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/json" }
+    action: allow
+
+  - match: { method: POST, path: "/images/create" }
+    action: allow
+  # The next rule would also match the image list, which authentik doesn't read.
+  - match: { method: GET, path: "/images/json" }
+    action: deny
+    reason: "not allowed by authentik preset"
+  - match: { method: GET, path: "/images/**/json" }
+    action: allow
+
+  - match: { method: POST, path: "/containers/create" }
+    action: allow
+  - match: { method: POST, path: "/containers/*/start" }
+    action: allow
+  # docker-py sends no signal query. The Engine API honors ?signal= on restart
+  # and kill, which would be arbitrary signal delivery, so any request carrying
+  # one is refused.
+  - match: { method: POST, path: "/containers/*/restart", query: { signal: ["*"] } }
+    action: deny
+    reason: "restart with a signal is not allowed by authentik preset"
+  # Used for an unhealthy outpost.
+  - match: { method: POST, path: "/containers/*/restart" }
+    action: allow
+  - match: { method: POST, path: "/containers/*/kill", query: { signal: ["*"] } }
+    action: deny
+    reason: "kill with a signal is not allowed by authentik preset"
+  - match: { method: POST, path: "/containers/*/kill" }
+    action: allow
+  - match: { method: DELETE, path: "/containers/*" }
+    action: allow
+
+  # Deny everything else.
+  - match: { method: "*", path: "/**" }
+    action: deny
+    reason: "not allowed by authentik preset"

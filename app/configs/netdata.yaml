@@ -1,0 +1,66 @@
+# Sockguard, Netdata Preset
+#
+# Read-only access for Netdata (github.com/netdata/netdata): the go.d docker
+# collector and the cgroup-name helper that turns container IDs into names.
+#
+# Verified against netdata v2.13.1. Run live on 2026-12-25 with no refused
+# calls. Swarm was not run.
+#
+# Allows: HEAD and GET /_ping, GET /info, the image list, and the container
+# list and inspect.
+# Denies: every write and every other read.
+#
+# Set DOCKER_HOST in Netdata to Sockguard's socket. The cgroup-name helper reads
+# it too. Without the helper, charts show 12-character container IDs.
+#
+# The helper runs as the unprivileged netdata user (uid and gid 201 in the
+# image), so an owner-only (0600) socket leaves containers unnamed. Uncomment
+# the listen block below to serve a socket that group 201 can connect to.
+# socket_gid can only be set in this file, not as an environment variable.
+# Sockguard must be in group 201 too (group_add), and that group must be able
+# to enter the socket's directory.
+#
+# Default response redaction stays on and empties container Env. That only
+# affects names built from NOMAD_* variables on Nomad.
+
+upstream:
+  socket: /var/run/docker.sock
+
+# listen:
+#   socket: /var/run/sockguard/sockguard.sock
+#   socket_mode: "0660"
+#   socket_gid: 201
+
+log:
+  level: info
+  format: json
+  access_log: true
+
+health:
+  enabled: true
+  path: /health
+
+rules:
+  # The collector pings with HEAD and falls back to GET.
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+
+  # The go.d docker collector: daemon info, the image list (refreshed at most
+  # every 5 minutes) and the container list with all=true and a health filter.
+  - match: { method: GET, path: "/info" }
+    action: allow
+  - match: { method: GET, path: "/images/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/json" }
+    action: allow
+
+  # The cgroup-name helper inspects a container to name it.
+  - match: { method: GET, path: "/containers/*/json" }
+    action: allow
+
+  # Deny everything else.
+  - match: { method: "*", path: "/**" }
+    action: deny
+    reason: "not allowed by netdata preset"

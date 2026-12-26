@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
 )
 
 // TestLogShipperAndDashboardFieldsSurviveDefaultRedaction pins the response
@@ -510,4 +513,42 @@ func TestTSDProxyTargetFieldsSurviveRedaction(t *testing.T) {
 	check("opt-in inspect Gateway", attached["Gateway"], "172.20.0.1")
 	listed = network(modify(optedIn, "/v1.54/networks", networksBody))
 	check("opt-in network IPAM.Config[0].Gateway", first(nestedMapForTest(t, listed, "IPAM")["Config"])["Gateway"], "172.17.0.1")
+}
+
+// TestAuthentikAndNetdataEnvRedaction pins that container Env reaches authentik
+// unchanged, since it compares the outpost's Env on every reconcile, and stays
+// emptied under netdata's default redaction.
+func TestAuthentikAndNetdataEnvRedaction(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		preset string
+		want   []any
+	}{
+		{"authentik.yaml", []any{"AUTHENTIK_HOST=https://auth.example.com"}},
+		{"netdata.yaml", []any{}},
+	} {
+		cfg, err := config.Load(filepath.Join("..", "..", "configs", tc.preset))
+		if err != nil {
+			t.Fatalf("load %s: %v", tc.preset, err)
+		}
+		filter := New(Options{
+			RedactContainerEnv:    cfg.Response.RedactContainerEnv,
+			RedactMountPaths:      cfg.Response.RedactMountPaths,
+			RedactNetworkTopology: cfg.Response.RedactNetworkTopology,
+			RedactSensitiveData:   cfg.Response.RedactSensitiveData,
+		})
+		resp := newResponseForTest(t, http.MethodGet, "/v1.55/containers/abc123/json", `{
+			"Id":"abc123",
+			"Name":"/ak-outpost-proxy",
+			"Config":{"Env":["AUTHENTIK_HOST=https://auth.example.com"]}
+		}`)
+		if err := filter.ModifyResponse(resp); err != nil {
+			t.Fatalf("ModifyResponse(%s) error = %v", tc.preset, err)
+		}
+		inspect := decodeBodyForTest(t, resp)
+		if got := nestedMapForTest(t, inspect, "Config")["Env"]; !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: Config.Env = %#v, want %#v", tc.preset, got, tc.want)
+		}
+	}
 }

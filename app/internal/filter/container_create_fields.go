@@ -5,7 +5,7 @@ package filter
 // do not name. encoding/json drops those keys when it decodes, and the proxy
 // forwards the original body, so each one reaches the daemon unread.
 //
-// Every field in app/testdata/docker-api/create-fields.json (the moby swagger's
+// Every field in app/testdata/docker-api/create-fields.json (moby openapi.yaml's
 // ContainerConfig, HostConfig and Resources properties) belongs to exactly one
 // of:
 //
@@ -21,12 +21,12 @@ package filter
 //
 // TestCreateFields* enforces that, so a field Docker adds shows up as a red
 // test instead of an uninspected key. Keys are "root.<Name>" for the body root
-// and "HostConfig.<Name>" for HostConfig, spelled as the swagger spells them.
+// and "HostConfig.<Name>" for HostConfig, spelled as openapi.yaml spells them.
 //
 // Marking a field inert is a security claim. Write the reason so a reviewer can
 // check it against what the daemon does with the field.
 
-// containerCreateInertFields maps a swagger field that has no gate to why it is
+// containerCreateInertFields maps an openapi.yaml field that has no gate to why it is
 // safe to pass uninspected.
 var containerCreateInertFields = map[string]string{
 	// Body root (ContainerConfig).
@@ -80,7 +80,7 @@ var containerCreateInertFields = map[string]string{
 }
 
 // containerCreateStructOnlyFields maps a field the create structs name that the
-// swagger does not list. The daemon still reads it, so the gate stays.
+// openapi.yaml does not list. The daemon still reads it, so the gate stays.
 var containerCreateStructOnlyFields = map[string]string{
 	"root.MacAddress": "deprecated top-level container MAC address, dropped from the swagger after API 1.43; the daemon still applies it to the primary endpoint (denyRootMacAddressReason)",
 }

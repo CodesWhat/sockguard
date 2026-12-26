@@ -1,6 +1,6 @@
 ---
 title: Presets
-description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, caddy-docker-proxy, TSDProxy, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, WUD, docker-volume-backup, Ofelia, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Vector, CrowdSec, Telegraf, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
+description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, caddy-docker-proxy, TSDProxy, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, WUD, docker-volume-backup, Ofelia, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Vector, CrowdSec, Telegraf, Netdata, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, authentik, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
 ---
 
 Sockguard ships with ready-made config presets for common Docker consumers. All presets are bundled in the container image at `/etc/sockguard/`.
@@ -21,6 +21,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `vector` | Unit-pinned | Vector v0.64.0 docker_logs source (bollard 0.20.2). Calls /events, container list, inspect and logs. A one-off live run on Docker 29.9.1 followed a container's log with no refused calls. |
 | `crowdsec` | Unit-pinned | CrowdSec v1.8.3 docker acquisition (moby/client v0.6.3), read from source. Calls ping, /info, /events, container list, inspect and logs. A one-off live run on Docker 29.9.1 read a container's log with no refused calls. |
 | `telegraf` | Unit-pinned | Telegraf v1.41.0 inputs.docker (moby/client v0.6.3), read from source. Calls ping, /info, container list, inspect and stats. A one-off live run on Docker 29.9.1 collected container metrics with no refused calls. The Swarm, disk usage and log opt-ins weren't run. |
+| `netdata` | Unit-pinned | Netdata v2.13.1 go.d docker collector (moby/client) and cgroup-name helper. Calls ping, /info, image list, container list and inspect. A one-off live run on Docker 29.9.1 had no refused calls. Swarm wasn't run. |
 | `portwing`, `portwing-with-exec` | Consumer-tested | `scripts/tri-tool-conformance/`, run by `Quality: Tri-Tool Conformance` with published sockguard, Portwing and drydock images. It runs the tri-tool bundle's copies of the two presets, which a config test keeps in line with `app/configs/`. Portwing's own traffic covers its handshake and inventory polling. The events, logs, lifecycle and exec assertions are sent by the harness straight through the socket, so Portwing never issues an exec itself |
 | `portwing-with-compose` | Unit-pinned | The tri-tool harness does not run this variant. Also run through the integration suite against a real dockerd |
 | `portwing-with-build` | Policy-pinned | Run through the integration suite against a real dockerd, plus the container-remove query controls. No call-surface test and no live Portwing |
@@ -31,9 +32,10 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `beszel` | Consumer-tested | Beszel agent v0.21.2. The harness verifies a test container's CPU and memory stats over the agent's SSH transport. The network list returns HTTP 403 |
 | `arcane` | Consumer-tested | Arcane v3.1.1. The harness verifies the read-only container inventory. The Swarm endpoint returns HTTP 403 |
 | `arcane-with-management` | Unit-pinned | Arcane v3.1.1. The read-only smoke test did not exercise management |
-| `dockhand` | Unit-pinned | Dockhand v1.0.62 and Hawser v0.2.54. Tests cover Docker requests for monitoring. |
+| `dockhand` | Unit-pinned | Dockhand v1.0.62 and Hawser v0.2.54. Tests cover Docker requests for monitoring. A one-off live run on Docker 29.9.1 with Dockhand v1.0.62 completed the container, image, volume, network, stats and log reads and got a 403 on the process list, exec and restart. Hawser wasn't run. |
 | `docker-mcp` | Unit-pinned | mcp-server-docker v0.3.0 with docker-py 7.1.0. Tests cover the requests its tools make. A manual run on Docker 29.9.1 completed every read tool and got a 403 on every write tool except build, which it didn't run. |
 | `nextcloud-harp` | Unit-pinned | Nextcloud HaRP v0.4.8 and AppAPI v35.0.4. Tests cover the requests both make to install, run and remove an ExApp. A one-off live run with the published HaRP v0.4.8 on Docker 29.9.1 pulled, created, started, stopped and removed the `nextcloud/test-deploy` ExApp and installed its certificates. A host-network ExApp, a bind mount and a pull from outside `ghcr.io` were refused through HaRP, and other containers, other exec commands and privileged creates were refused on port 24000. AppAPI wasn't run; HaRP's endpoints were called directly. |
+| `authentik` | Unit-pinned | authentik 2026.11.1 managed Docker outposts (docker-py). Calls ping, /version, /info, container list and inspect, image pull and inspect, and container create, start, restart, kill and remove. A one-off live run on Docker 29.9.1 created a proxy outpost, reconciled it twice without replacing it and deleted it. Restart was read from source, not run. |
 | `dockge` | Consumer-tested | Dockge 1.5.0. The harness uses the bundled Compose to deploy and remove an owner-labeled stack. The Swarm endpoint returns HTTP 403. The call-surface tests use Docker Compose v5.8.0 |
 | `komodo` | Consumer-tested | Komodo Core and Periphery v2.3.4. The hosted monitoring check verifies container inventory through Periphery and a 403 on the Swarm endpoint. [CI run](https://github.com/CodesWhat/sockguard/actions/runs/47458250221) |
 | `komodo-with-deploy` | Unit-pinned | Komodo Periphery v2.3.4. The monitoring workflow exercises the base preset |
@@ -730,6 +732,20 @@ Three more reads are off by default. To turn one on, copy the preset and uncomme
 
 Default response redaction stays on and empties container env. The `tag_env` option then emits no tags, with no error. No other metric or tag is affected. Container labels aren't redacted and still become tags.
 
+## Netdata (`netdata.yaml`)
+
+Read-only Docker monitoring for [Netdata](https://github.com/netdata/netdata).
+
+**Use for:** Netdata's go.d docker collector, and the helper that names containers in its cgroup charts.
+
+It allows `/_ping`, `/info`, the image list, and the container list and inspect. Everything else is denied.
+
+Set `DOCKER_HOST` in Netdata to Sockguard's socket. The cgroup-name helper reads it too, and without the helper the charts show 12-character container IDs.
+
+The helper runs as the unprivileged `netdata` user (UID and GID 201 in the image), so an owner-only `0600` socket leaves containers unnamed. Copy the preset and uncomment the `listen` block to serve a `0660` socket owned by group 201. `socket_gid` can only be set in the config file, not as an environment variable. Sockguard must be in that group too (`group_add`), and the group must be able to enter the socket's directory.
+
+Default response redaction stays on and empties container env. That only affects names built from `NOMAD_*` variables on Nomad.
+
 ## Uptime Kuma (`uptime-kuma.yaml`)
 
 Least-privilege access for [Uptime Kuma](https://github.com/louislam/uptime-kuma)'s Docker Container monitor.
@@ -1038,6 +1054,36 @@ What to know before you use it:
 This preset doesn't cover the older Docker Socket Proxy deploy daemon. AppAPI
 34 deprecated it, and it's
 [removed for Nextcloud 36](https://github.com/nextcloud/app_api/pull/1209).
+
+## authentik (`authentik.yaml`)
+
+Access for [authentik](https://github.com/goauthentik/authentik) to run managed Docker outposts.
+
+**Use for:** outposts that authentik deploys on Docker. The embedded outpost needs no Docker access, so it needs no preset.
+
+It allows `/_ping`, `/version`, `/info`, the container list and inspect, image pull and inspect, and container create, start, restart, kill and remove. Images are pulled from `ghcr.io` only. A restart or kill that names a signal is refused, and everything else is denied.
+
+[Owner isolation](/configuration#owner-label-isolation) is on, so authentik can only list, inspect or change containers labeled `com.sockguard.owner=authentik`. Sockguard adds that label on create. Three things follow:
+
+- Create the network set in the outpost's `docker_network` with the label, or the create gets a 403.
+- Delete outposts that were created before Sockguard. They have no label, and authentik recreates them.
+- If two authentik installs share a Docker host, give each its own `ownership.owner` and label their networks to match. With the same owner, each can read and change the other's outposts.
+- To change `ownership.owner` later, delete the outposts first, then relabel the network. The new owner can't manage outposts that carry the old label. authentik recreates them.
+
+```yaml filename="docker-compose.yml"
+networks:
+  # The network set in the outpost's docker_network.
+  authentik:
+    name: authentik
+    labels:
+      com.sockguard.owner: authentik
+```
+
+The preset sets `response.redact_container_env: false`. authentik compares the outpost's env, and with it blanked it kills and recreates the outpost on every reconcile. The other redactions stay on. This also shows the env and legacy build commands of any image it inspects that has no owner label, so keep secrets out of both.
+
+The authentik worker runs as UID and GID 1000, so it can't open an owner-only `0600` socket. Copy the preset and uncomment the `listen` block to serve a `0660` socket owned by group 1000. `socket_gid` can only be set in the config file, not as an environment variable. Sockguard must be in that group too (`group_add`), and the group must be able to enter the socket's directory.
+
+Before it creates an outpost, authentik looks up two names that don't exist and gets a 404 for each. That's normal. The outpost publishes ports by default (`docker_map_ports`), so published ports are allowed. A create can use any image already on the host.
 
 ## Dockge (`dockge.yaml`)
 
@@ -1500,7 +1546,7 @@ binds container-local TCP and never writes into the volume the example mounts.
 Sockguard also runs as UID 65532, so it can't open a stock `0660 root:docker`
 socket without `group_add`.
 
-All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 49
+All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 51
 files there aren't workload presets: `sockguard.yaml` is the default config the
 container loads when no `-c` is given, and `discovery.yaml` and
 `multi-listener.yaml` are covered in [Configuration](/configuration).
