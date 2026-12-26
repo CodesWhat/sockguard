@@ -241,6 +241,19 @@ or pids, tty and stdin. `Env` values show as `NAME=<hidden>`. That includes the
 copy some clients repeat in the query string, where a service's `TaskTemplate`
 is hidden whole. Header values are never shown. Commands are shown in full.
 
+Log driver options can hold credentials, so a value shows as `<hidden>` unless
+the option's name is known not to carry one. That applies to container create,
+a service's `TaskTemplate`, a swarm spec's `TaskDefaults` and Podman's
+`log_configuration`, whether the client sent the option or a
+[`set_container_fields`](/docs/configuration#forced-container-settings) rule
+forced it. Option names are always listed. Rotation and delivery settings,
+regions, groups, streams, indexes, sources and TLS file paths are shown.
+Addresses such as `splunk-url` and `syslog-address` show their scheme, host,
+port and path, with userinfo, query values and any fragment hidden. An address
+that can't be read safely is hidden whole. A secret written into an address's
+path is shown. In the query string, `log_configuration` is hidden whole, and so
+is a `HostConfig` that has a `LogConfig`.
+
 ## Webhook notification
 
 Set `approvals.webhook` and Sockguard posts one notification for each new ask,
