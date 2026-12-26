@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
-	"github.com/codeswhat/sockguard/v3/app/internal/credentialexpiry"
+	"github.com/codeswhat/sockguard/v3/app/internal/credentialstream"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/route"
@@ -107,8 +107,8 @@ func WithUpstreamDeadlinesForSet(next http.Handler, requestTimeout time.Duration
 		if mode, _ := upstreamExemptionForSet(w, r, podmanUpstream, mixed); mode != exemptNone {
 			r = r.WithContext(upstream.MarkLongLived(r.Context()))
 		}
-		if expiry := credentialexpiry.FromContext(r.Context()); expiry != nil && endsAtCredentialExpiry(w, r, podmanUpstream, mixed) {
-			expiry.Serve(w, r, bounded.ServeHTTP)
+		if stream := credentialstream.FromContext(r.Context()); stream != nil && endsWithCredential(w, r, podmanUpstream, mixed) {
+			stream.Serve(w, r, bounded.ServeHTTP)
 			return
 		}
 		bounded.ServeHTTP(w, r)
@@ -136,13 +136,13 @@ const (
 	exemptFull
 )
 
-// credentialExpiryStreams places every route that can be exempt from both
-// deadlines: true ends at the client credential's expiry, false runs to
-// completion. The exemption alone is too wide to end on, since it covers
-// transfers and changes that finish by themselves and whose outcome the caller
-// needs. TestCredentialExpiryPlacesEveryExemptRoute fails for a route missing
-// here. Attach and exec start are not listed: the hijack handler serves them.
-var credentialExpiryStreams = map[string]bool{
+// credentialEndingStreams places every route that can be exempt from both
+// deadlines, and any other that streams until it is cut off: true ends with the
+// client credential, false runs to completion. The exemption alone is too wide
+// to end on, since it covers transfers and changes that finish by themselves
+// and whose outcome the caller needs. TestCredentialStreamPlacesEveryExemptRoute
+// fails for a route missing here. Attach and exec start are not listed: the hijack handler serves them.
+var credentialEndingStreams = map[string]bool{
 	// Follow, watch and wait: no end of their own.
 	"GET /events":                         true,
 	"GET /libpod/events":                  true,
@@ -162,8 +162,11 @@ var credentialExpiryStreams = map[string]bool{
 	// Builds, and BuildKit tunnels that are not mediated.
 	"POST /build":        true,
 	"POST /libpod/build": true,
-	"POST /session":      true,
-	"POST /grpc":         true,
+	// Not exempt from the deadlines, but both stream until they are cut off.
+	"POST /libpod/local/build": true,
+	"GET /libpod/pods/stats":   true,
+	"POST /session":            true,
+	"POST /grpc":               true,
 
 	// Transfers.
 	"POST /images/create":                                        false,
@@ -206,23 +209,23 @@ var credentialExpiryStreams = map[string]bool{
 	"POST /libpod/volumes/prune":      false,
 }
 
-// endingRouteIDs is credentialExpiryStreams keyed the way requests are
+// endingRouteIDs is credentialEndingStreams keyed the way requests are
 // classified.
 var endingRouteIDs = sync.OnceValue(func() map[route.ID]bool {
 	ids := make(map[route.ID]bool)
 	for i, e := range route.Entries() {
-		if credentialExpiryStreams[e.Method+" "+e.Pattern] {
+		if credentialEndingStreams[e.Method+" "+e.Pattern] {
 			ids[route.ID(i)] = true
 		}
 	}
 	return ids
 })
 
-// endsAtCredentialExpiry reports whether r's response has to be ended when its
-// credential expires. For follow and stream one decoder reading a stream is
-// enough, the opposite of the deadline exemption: here a wrong "finite" would
-// leave a stream open past the expiry.
-func endsAtCredentialExpiry(w http.ResponseWriter, r *http.Request, podmanUpstream, mixed bool) bool {
+// endsWithCredential reports whether r's response has to be ended when its
+// credential expires or is removed. For follow and stream one decoder reading a
+// stream is enough, the opposite of the deadline exemption: here a wrong
+// "finite" would leave a stream open after the credential.
+func endsWithCredential(w http.ResponseWriter, r *http.Request, podmanUpstream, mixed bool) bool {
 	rc := routeForRequest(w, r)
 	if !rc.ok || !endingRouteIDs()[rc.id] {
 		return false
@@ -242,6 +245,12 @@ func endsAtCredentialExpiry(w http.ResponseWriter, r *http.Request, podmanUpstre
 			return false
 		}
 		return d.anyStreams(r, "stream", false)
+	case route.StreamNever:
+		// The route table lists pods/stats as finite, but Podman streams it
+		// unless stream is false.
+		if rc.kind == route.KindPod {
+			return d.anyStreams(r, "stream", true)
+		}
 	}
 	return true
 }

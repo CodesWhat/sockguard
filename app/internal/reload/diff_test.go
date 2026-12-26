@@ -54,11 +54,11 @@ func TestImmutableDiffHeaderCredentialProfilesAreReloadMutable(t *testing.T) {
 	}
 }
 
-func TestImmutableDiffCredentialExpiryStreamsAreReloadMutable(t *testing.T) {
+func TestImmutableDiffCredentialStreamsAreReloadMutable(t *testing.T) {
 	oldCfg, newCfg := config.Defaults(), config.Defaults()
-	newCfg.Clients.EndStreamsOnCredentialExpiry = true
-	if oldCfg.Clients.EndStreamsOnCredentialExpiry {
-		t.Fatal("end_streams_on_credential_expiry is on by default")
+	newCfg.Clients.EndStreamsWithCredential = true
+	if oldCfg.Clients.EndStreamsWithCredential {
+		t.Fatal("end_streams_with_credential is on by default")
 	}
 	if got := ImmutableDiff(&oldCfg, &newCfg); len(got) != 0 {
 		t.Fatalf("ImmutableDiff() = %v, want none", got)

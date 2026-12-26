@@ -102,8 +102,8 @@ type Registry struct {
 	// credential; clientCredentialExpiry is the replaceable gauge series set.
 	// See client_credentials.go.
 	clientCredentialAuths sync.Map // map[clientCredentialLabels]*atomic.Uint64
-	// clientCredentialStreamsEnded counts streams ended at a credential's expiry.
-	clientCredentialStreamsEnded sync.Map // map[clientCredentialLabels]*atomic.Uint64
+	// clientCredentialStreamsEnded counts streams ended with their credential.
+	clientCredentialStreamsEnded sync.Map // map[clientCredentialStreamLabels]*atomic.Uint64
 	clientCredentialExpiry       atomic.Pointer[[]ClientCredentialExpiry]
 
 	// listenerUp holds the current sockguard_listener_up gauge value (1 or 0)

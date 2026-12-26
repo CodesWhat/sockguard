@@ -105,16 +105,18 @@ func TestClientCredentialMetricsConcurrent(t *testing.T) {
 	assertContains(t, renderMetrics(t, registry), `sockguard_client_credential_authentications_total{credential_id="team-a",profile="ci"} 1600`)
 }
 
-func TestClientCredentialExpiredStreamsCountByConfiguredLabels(t *testing.T) {
+func TestClientCredentialEndedStreamsCountByLabelsAndReason(t *testing.T) {
 	t.Parallel()
 	registry := NewRegistry()
-	registry.ObserveClientCredentialStreamEnded("ci", "team-a")
-	registry.ObserveClientCredentialStreamEnded("ci", "team-a")
+	registry.ObserveClientCredentialStreamEnded("ci", "team-a", "removed")
+	registry.ObserveClientCredentialStreamEnded("ci", "team-a", "expired")
+	registry.ObserveClientCredentialStreamEnded("ci", "team-a", "expired")
 
 	out := renderMetrics(t, registry)
-	assertContains(t, out, "# TYPE sockguard_client_credential_expired_streams_total counter")
-	assertContains(t, out, `sockguard_client_credential_expired_streams_total{credential_id="team-a",profile="ci"} 2`)
+	assertContains(t, out, "# TYPE sockguard_client_credential_ended_streams_total counter")
+	assertContains(t, out, `sockguard_client_credential_ended_streams_total{credential_id="team-a",profile="ci",reason="expired"} 2`+"\n"+
+		`sockguard_client_credential_ended_streams_total{credential_id="team-a",profile="ci",reason="removed"} 1`)
 
 	var nilRegistry *Registry
-	nilRegistry.ObserveClientCredentialStreamEnded("ci", "team-a")
+	nilRegistry.ObserveClientCredentialStreamEnded("ci", "team-a", "removed")
 }

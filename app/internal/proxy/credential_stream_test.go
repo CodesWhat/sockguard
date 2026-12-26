@@ -16,18 +16,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/codeswhat/sockguard/v3/app/internal/credentialexpiry"
+	"github.com/codeswhat/sockguard/v3/app/internal/credentialstream"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/metrics"
 	"github.com/codeswhat/sockguard/v3/app/internal/route"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
 )
 
-// expiringFront is a proxy front end whose requests carry a credential expiry
-// the test moves past, behind the logging and metrics writers serve uses.
+// expiringFront is a proxy front end whose requests carry a credential the test
+// expires or removes, behind the logging and metrics writers serve uses.
 type expiringFront struct {
 	server  *httptest.Server
 	expire  func()
+	remove  func()
 	logs    *safeBuffer
 	audit   *safeBuffer
 	errors  *safeBuffer
@@ -50,12 +51,15 @@ func newExpiringFront(t *testing.T, h2 bool, daemon http.Handler) *expiringFront
 	var offset atomic.Int64
 	base := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 	f.expire = func() { offset.Store(int64(2 * time.Hour)) }
-	expiry := &credentialexpiry.Expiry{
-		At:           base.Add(time.Hour),
+	store := credentialstream.NewStore()
+	f.remove = func() { store.Apply(nil) }
+	stream := &credentialstream.Stream{
+		State: store.State(credentialstream.Credential{ID: "team-a", Profile: "ci"},
+			credentialstream.Lifetime{Expires: base.Add(time.Hour), HasExpiry: true}),
 		Profile:      "ci",
 		CredentialID: "team-a",
 		Logger:       logger,
-		OnStreamEnd:  func(string, string) { f.ended.Add(1) },
+		OnStreamEnd:  func(string, string, credentialstream.Cause) { f.ended.Add(1) },
 		Now:          func() time.Time { return base.Add(time.Duration(offset.Load())) },
 		NewTimer: func(time.Duration) (<-chan time.Time, func()) {
 			timer := time.NewTimer(time.Millisecond)
@@ -69,7 +73,7 @@ func newExpiringFront(t *testing.T, h2 bool, daemon http.Handler) *expiringFront
 	handler = HijackHandlerWithDialer(resolver, time.Hour, logger, handler)
 	inner := handler
 	handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		inner.ServeHTTP(w, r.WithContext(credentialexpiry.WithContext(r.Context(), expiry)))
+		inner.ServeHTTP(w, r.WithContext(credentialstream.WithContext(r.Context(), stream)))
 	})
 	handler = metrics.NewRegistry().Middleware()(handler)
 	auditLogger := logging.NewAuditLogger(f.audit)
@@ -98,6 +102,14 @@ func newExpiringFront(t *testing.T, h2 bool, daemon http.Handler) *expiringFront
 	}
 	t.Cleanup(f.closeFn)
 	return f
+}
+
+func (f *expiringFront) stopBeing(cause credentialstream.Cause) {
+	if cause == credentialstream.CauseRemoved {
+		f.remove()
+		return
+	}
+	f.expire()
 }
 
 // endlessDaemon sends one line and then holds the response open.
@@ -132,7 +144,7 @@ func waitForText(t *testing.T, what string, buf *safeBuffer, text string) {
 	}
 }
 
-func TestCredentialExpiryCutsHTTPStreams(t *testing.T) {
+func TestCredentialStreamCutsHTTPStreams(t *testing.T) {
 	for _, tt := range []struct {
 		name, method, path string
 		h2                 bool
@@ -145,31 +157,34 @@ func TestCredentialExpiryCutsHTTPStreams(t *testing.T) {
 		{name: "wait", method: http.MethodPost, path: "/containers/abc/wait"},
 		{name: "build", method: http.MethodPost, path: "/build"},
 		{name: "libpod build", method: http.MethodPost, path: "/libpod/build"},
+		{name: "libpod local build", method: http.MethodPost, path: "/libpod/local/build"},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			f := newExpiringFront(t, tt.h2, http.HandlerFunc(endlessDaemon))
-			resp := f.do(t, tt.method, tt.path, nil)
-			reader := bufio.NewReader(resp.Body)
-			if line, err := reader.ReadString('\n'); err != nil || line != "first\n" {
-				t.Fatalf("first line = %q, %v", line, err)
-			}
-			f.expire()
-			if _, err := io.ReadAll(reader); err == nil {
-				t.Fatal("the stream ended cleanly, want a cut stream")
-			}
-			waitForText(t, "audit log", f.audit, `"reason_code":"client_credential_expired"`)
-			waitForText(t, "log", f.logs, `msg="client credential expired; stream ended" reason_code=client_credential_expired credential_id=team-a profile=ci`)
-			if f.ended.Load() != 1 {
-				t.Fatalf("ended = %d, want 1", f.ended.Load())
-			}
-			if all := f.errors.String() + f.logs.String(); strings.Contains(all, "panic") {
-				t.Fatalf("a panic was logged: %s", all)
-			}
-		})
+		for _, cause := range []credentialstream.Cause{credentialstream.CauseExpired, credentialstream.CauseRemoved} {
+			t.Run(tt.name+" "+string(cause), func(t *testing.T) {
+				f := newExpiringFront(t, tt.h2, http.HandlerFunc(endlessDaemon))
+				resp := f.do(t, tt.method, tt.path, nil)
+				reader := bufio.NewReader(resp.Body)
+				if line, err := reader.ReadString('\n'); err != nil || line != "first\n" {
+					t.Fatalf("first line = %q, %v", line, err)
+				}
+				f.stopBeing(cause)
+				if _, err := io.ReadAll(reader); err == nil {
+					t.Fatal("the stream ended cleanly, want a cut stream")
+				}
+				waitForText(t, "audit log", f.audit, `"reason_code":"client_credential_`+string(cause)+`"`)
+				waitForText(t, "log", f.logs, `msg="client credential `+string(cause)+`; stream ended" reason_code=client_credential_`+string(cause)+` credential_id=team-a profile=ci`)
+				if f.ended.Load() != 1 {
+					t.Fatalf("ended = %d, want 1", f.ended.Load())
+				}
+				if all := f.errors.String() + f.logs.String(); strings.Contains(all, "panic") {
+					t.Fatalf("a panic was logged: %s", all)
+				}
+			})
+		}
 	}
 }
 
-func TestCredentialExpiryCutsABuildStillUploading(t *testing.T) {
+func TestCredentialStreamCutsABuildStillUploading(t *testing.T) {
 	f := newExpiringFront(t, false, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = http.NewResponseController(w).EnableFullDuplex()
 		_, _ = io.WriteString(w, "first\n")
@@ -191,7 +206,7 @@ func TestCredentialExpiryCutsABuildStillUploading(t *testing.T) {
 	waitForText(t, "audit log", f.audit, "client_credential_expired")
 }
 
-func TestCredentialExpiryBeforeResponseHeadersIsUnauthorized(t *testing.T) {
+func TestCredentialStreamBeforeResponseHeadersIsUnauthorized(t *testing.T) {
 	for _, tt := range []struct {
 		name, method, path string
 	}{
@@ -228,7 +243,7 @@ func TestCredentialExpiryBeforeResponseHeadersIsUnauthorized(t *testing.T) {
 	}
 }
 
-func TestCredentialExpiryLetsFiniteRequestsFinish(t *testing.T) {
+func TestCredentialStreamLetsFiniteRequestsFinish(t *testing.T) {
 	for _, tt := range []struct {
 		name, method, path string
 	}{
@@ -299,73 +314,75 @@ func upgradeDaemon(halfClosed, gone chan struct{}, more chan string) http.Handle
 }
 
 // Not parallel: it counts goroutines.
-func TestCredentialExpiryEndsHijackedSessions(t *testing.T) {
+func TestCredentialStreamEndsHijackedSessions(t *testing.T) {
 	for _, path := range []string{"/v1.45/containers/abc/attach", "/exec/abc/start", "/libpod/containers/abc/attach"} {
-		t.Run(path, func(t *testing.T) {
-			baseline := runtime.NumGoroutine()
-			halfClosed, gone, more := make(chan struct{}), make(chan struct{}), make(chan string)
-			f := newExpiringFront(t, false, upgradeDaemon(halfClosed, gone, more))
+		for _, cause := range []credentialstream.Cause{credentialstream.CauseExpired, credentialstream.CauseRemoved} {
+			t.Run(path+" "+string(cause), func(t *testing.T) {
+				baseline := runtime.NumGoroutine()
+				halfClosed, gone, more := make(chan struct{}), make(chan struct{}), make(chan string)
+				f := newExpiringFront(t, false, upgradeDaemon(halfClosed, gone, more))
 
-			conn, err := net.Dial("tcp", f.server.Listener.Addr().String())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = conn.Close() }()
-			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-			_, _ = io.WriteString(conn, "POST "+path+" HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 0\r\n\r\n")
-			reader := bufio.NewReader(conn)
-			resp, err := http.ReadResponse(reader, &http.Request{Method: http.MethodPost})
-			if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
-				t.Fatalf("upgrade response = %v, %v", resp, err)
-			}
-			_, _ = io.WriteString(conn, "hi\n")
-			if line, err := reader.ReadString('\n'); err != nil || line != "hi\n" {
-				t.Fatalf("echo = %q, %v", line, err)
-			}
-
-			// A half-closed stdin doesn't end the session.
-			if err := conn.(*net.TCPConn).CloseWrite(); err != nil {
-				t.Fatal(err)
-			}
-			<-halfClosed
-			more <- "still here\n"
-			if line, err := reader.ReadString('\n'); err != nil || line != "still here\n" {
-				t.Fatalf("after half-close = %q, %v", line, err)
-			}
-
-			f.expire()
-			if rest, err := io.ReadAll(reader); err != nil && len(rest) != 0 {
-				t.Fatalf("after expiry read %q, %v", rest, err)
-			}
-			// The daemon leg is closed too: its next write fails.
-			func() {
-				defer close(more)
-				deadline := time.After(3 * time.Second)
-				for {
-					select {
-					case more <- "x":
-					case <-gone:
-						return
-					case <-deadline:
-						t.Fatal("the upstream leg is still open")
-					}
+				conn, err := net.Dial("tcp", f.server.Listener.Addr().String())
+				if err != nil {
+					t.Fatal(err)
 				}
-			}()
-			waitForText(t, "audit log", f.audit, "client_credential_expired")
-			if f.ended.Load() != 1 {
-				t.Fatalf("ended = %d, want 1", f.ended.Load())
-			}
-			_ = conn.Close()
-			f.closeFn()
-			waitForGoroutineDrain(t, baseline, 3*time.Second)
-		})
+				defer func() { _ = conn.Close() }()
+				_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+				_, _ = io.WriteString(conn, "POST "+path+" HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 0\r\n\r\n")
+				reader := bufio.NewReader(conn)
+				resp, err := http.ReadResponse(reader, &http.Request{Method: http.MethodPost})
+				if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+					t.Fatalf("upgrade response = %v, %v", resp, err)
+				}
+				_, _ = io.WriteString(conn, "hi\n")
+				if line, err := reader.ReadString('\n'); err != nil || line != "hi\n" {
+					t.Fatalf("echo = %q, %v", line, err)
+				}
+
+				// A half-closed stdin doesn't end the session.
+				if err := conn.(*net.TCPConn).CloseWrite(); err != nil {
+					t.Fatal(err)
+				}
+				<-halfClosed
+				more <- "still here\n"
+				if line, err := reader.ReadString('\n'); err != nil || line != "still here\n" {
+					t.Fatalf("after half-close = %q, %v", line, err)
+				}
+
+				f.stopBeing(cause)
+				if rest, err := io.ReadAll(reader); err != nil && len(rest) != 0 {
+					t.Fatalf("after the end read %q, %v", rest, err)
+				}
+				// The daemon leg is closed too: its next write fails.
+				func() {
+					defer close(more)
+					deadline := time.After(3 * time.Second)
+					for {
+						select {
+						case more <- "x":
+						case <-gone:
+							return
+						case <-deadline:
+							t.Fatal("the upstream leg is still open")
+						}
+					}
+				}()
+				waitForText(t, "audit log", f.audit, "client_credential_"+string(cause))
+				if f.ended.Load() != 1 {
+					t.Fatalf("ended = %d, want 1", f.ended.Load())
+				}
+				_ = conn.Close()
+				f.closeFn()
+				waitForGoroutineDrain(t, baseline, 3*time.Second)
+			})
+		}
 	}
 }
 
 // Every route that can be exempt from both deadlines is on exactly one side.
-// A new route fails here until it is placed in credentialExpiryStreams and in
+// A new route fails here until it is placed in credentialEndingStreams and in
 // one of these lists.
-func TestCredentialExpiryPlacesEveryExemptRoute(t *testing.T) {
+func TestCredentialStreamPlacesEveryExemptRoute(t *testing.T) {
 	ends := []string{
 		"GET /events",
 		"GET /libpod/events",
@@ -434,6 +451,16 @@ func TestCredentialExpiryPlacesEveryExemptRoute(t *testing.T) {
 			exempt = append(exempt, e.Method+" "+e.Pattern)
 		}
 	}
+	// Listed although they keep the deadlines.
+	bounded := []string{"POST /libpod/local/build", "GET /libpod/pods/stats"}
+	for _, r := range bounded {
+		if !slices.ContainsFunc(route.Entries(), func(e route.Entry) bool { return e.Method+" "+e.Pattern == r }) {
+			t.Errorf("%s is not a route", r)
+		}
+		if !credentialEndingStreams[r] {
+			t.Errorf("credentialEndingStreams[%q] is not set", r)
+		}
+	}
 	placed := slices.Concat(ends, finishes)
 	slices.Sort(placed)
 	slices.Sort(exempt)
@@ -451,20 +478,20 @@ func TestCredentialExpiryPlacesEveryExemptRoute(t *testing.T) {
 		}
 		t.Fatalf("placed routes differ from the exempt ones:%s", diff.String())
 	}
-	if len(credentialExpiryStreams) != len(placed) {
-		t.Fatalf("credentialExpiryStreams has %d routes, want %d", len(credentialExpiryStreams), len(placed))
+	if want := len(placed) + len(bounded); len(credentialEndingStreams) != want {
+		t.Fatalf("credentialEndingStreams has %d routes, want %d", len(credentialEndingStreams), want)
 	}
 	for side, routes := range map[bool][]string{true: ends, false: finishes} {
 		for _, r := range routes {
-			got, ok := credentialExpiryStreams[r]
+			got, ok := credentialEndingStreams[r]
 			if !ok || got != side {
-				t.Errorf("credentialExpiryStreams[%q] = %v (present %v), want %v", r, got, ok, side)
+				t.Errorf("credentialEndingStreams[%q] = %v (present %v), want %v", r, got, ok, side)
 			}
 		}
 	}
 }
 
-func TestEndsAtCredentialExpiry(t *testing.T) {
+func TestEndsWithCredential(t *testing.T) {
 	for _, tt := range []struct {
 		method, target string
 		podman, want   bool
@@ -481,11 +508,15 @@ func TestEndsAtCredentialExpiry(t *testing.T) {
 		{method: "GET", target: "/containers/a/top?stream=1", podman: true, want: true},
 		{method: "GET", target: "/libpod/pods/a/top?stream=true", podman: true, want: true},
 		{method: "GET", target: "/libpod/pods/a/top", podman: true},
+		{method: "GET", target: "/libpod/pods/stats", podman: true, want: true},
+		{method: "GET", target: "/v5.0.0/libpod/pods/stats?all=true&stream=true", podman: true, want: true},
+		{method: "GET", target: "/libpod/pods/stats?stream=false", podman: true},
 		// Ambiguous on Podman: exempt from no deadline, ended all the same.
 		{method: "GET", target: "/libpod/containers/a/logs?follow=true&Follow=false", podman: true, want: true},
 		{method: "GET", target: "/libpod/containers/a/b/logs?follow=true", podman: true, want: true},
 		{method: "POST", target: "/containers/a/wait", want: true},
 		{method: "POST", target: "/build", want: true},
+		{method: "POST", target: "/v5.0.0/libpod/local/build", podman: true, want: true},
 		{method: "POST", target: "/session", want: true},
 		{method: "POST", target: "/images/create"},
 		{method: "GET", target: "/containers/a/archive"},
@@ -495,7 +526,7 @@ func TestEndsAtCredentialExpiry(t *testing.T) {
 		{method: "GET", target: "/not/a/route"},
 	} {
 		r := httptest.NewRequest(tt.method, tt.target, nil)
-		if got := endsAtCredentialExpiry(httptest.NewRecorder(), r, tt.podman, false); got != tt.want {
+		if got := endsWithCredential(httptest.NewRecorder(), r, tt.podman, false); got != tt.want {
 			t.Errorf("%s %s (podman %v) = %v, want %v", tt.method, tt.target, tt.podman, got, tt.want)
 		}
 	}
