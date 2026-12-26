@@ -2,6 +2,7 @@ package filter
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -49,6 +50,111 @@ func ValidateQueryConstraints(query map[string][]string) error {
 		}
 	}
 	return nil
+}
+
+// ValidateQueryKeys reports why a rule's query_keys list cannot be compiled
+// next to its query constraints, or nil. Like ValidateQueryConstraints it is
+// shared by the config validator and CompileRule. Whether the rule's action may
+// carry the list is the caller's check.
+func ValidateQueryKeys(keys []string, query map[string][]string) error {
+	queryKeys := slices.Sorted(maps.Keys(query))
+	for i, key := range keys {
+		if key == "" {
+			return fmt.Errorf("query_keys name must not be empty")
+		}
+		if hasControlChar(key) {
+			return fmt.Errorf("query_keys name %q must not contain control characters", key)
+		}
+		if strings.Contains(key, "*") {
+			return fmt.Errorf("query_keys name %q contains \"*\": names are literal, wildcards are not supported", key)
+		}
+		for _, other := range keys[:i] {
+			if other == key {
+				return fmt.Errorf("query_keys name %q is listed twice", key)
+			}
+			if strings.EqualFold(other, key) {
+				return fmt.Errorf("query_keys names %q and %q differ only in letter case, which is ambiguous", other, key)
+			}
+		}
+		for _, queryKey := range queryKeys {
+			if queryKey != key && strings.EqualFold(queryKey, key) {
+				return fmt.Errorf("query_keys name %q and query key %q differ only in letter case, which is ambiguous", key, queryKey)
+			}
+		}
+	}
+	return nil
+}
+
+// compileAllowedKeys is every parameter name a closed rule lets a request
+// carry: its query_keys and the keys of its query constraints.
+func compileAllowedKeys(keys []string, query map[string][]string) map[string]struct{} {
+	allowed := make(map[string]struct{}, len(keys)+len(query))
+	for _, key := range keys {
+		allowed[key] = struct{}{}
+	}
+	for key := range query {
+		allowed[key] = struct{}{}
+	}
+	return allowed
+}
+
+// unlistedKeys returns, sorted, the parameter names in values that a closed
+// rule does not allow.
+func (cr *CompiledRule) unlistedKeys(values url.Values) []string {
+	var unlisted []string
+	for name := range values {
+		if _, ok := cr.allowedKeys[name]; !ok {
+			unlisted = append(unlisted, name)
+		}
+	}
+	slices.Sort(unlisted)
+	return unlisted
+}
+
+// QueryKeyRejection names a rule whose query_keys kept it from matching a
+// request.
+type QueryKeyRejection struct {
+	// Index is the rule's position in the configured list.
+	Index int
+	// Keys are the request's parameter names the rule does not list, sorted.
+	Keys []string
+	// ParseError is set when the query string did not parse, so no name in it
+	// could be checked.
+	ParseError bool
+}
+
+// QueryKeyRejections explains, for `sockguard match`, which rules ahead of
+// decided (the index of the rule that decided the request, or -1 for none)
+// cover the request's method and path but were passed over because of
+// query_keys. It reads both path views of an encoded libpod image-SCP route.
+func QueryKeyRejections(rules []*CompiledRule, r *http.Request, decided int) []QueryKeyRejection {
+	paths := []string{NormalizePath(r.URL.Path)}
+	if routePath, encodedScp := normalizedLibpodImageScpRoutePath(r); encodedScp {
+		paths = append(paths, routePath)
+	}
+	method := upperHTTPMethodASCII(r.Method)
+	bit := httpMethodBit(method)
+	q := &requestQuery{raw: r.URL.RawQuery}
+	var rejections []QueryKeyRejection
+	for _, rule := range rules {
+		if decided >= 0 && rule.Index >= decided {
+			break
+		}
+		if !rule.closedQuery || !slices.ContainsFunc(paths, func(p string) bool {
+			return rule.matchesNormalizedUpperWithBit(method, bit, p)
+		}) {
+			continue
+		}
+		q.parse()
+		if q.err != nil {
+			rejections = append(rejections, QueryKeyRejection{Index: rule.Index, ParseError: true})
+			continue
+		}
+		if unlisted := rule.unlistedKeys(q.values); len(unlisted) > 0 {
+			rejections = append(rejections, QueryKeyRejection{Index: rule.Index, Keys: unlisted})
+		}
+	}
+	return rejections
 }
 
 func hasControlChar(s string) bool {
@@ -137,9 +243,10 @@ func (c queryConstraint) matchesValue(value string) bool {
 	return false
 }
 
-// HasQuery reports whether the rule carries query constraints.
+// HasQuery reports whether the rule carries query constraints, query_keys
+// included.
 func (cr *CompiledRule) HasQuery() bool {
-	return len(cr.query) > 0
+	return len(cr.query) > 0 || cr.closedQuery
 }
 
 // requestQuery lazily parses a request's raw query once for the whole rule
@@ -162,7 +269,8 @@ func (q *requestQuery) parse() {
 }
 
 // matchesQuery reports whether the rule's query constraints hold. A rule
-// without constraints always passes.
+// without constraints always passes. A rule with query_keys also fails on any
+// parameter name outside them and its query keys.
 //
 // A query url.ParseQuery rejects (bad percent-encoding, a ";" separator) is
 // not trusted either way, so it fails closed: an allow rule does not match and
@@ -173,7 +281,7 @@ func (q *requestQuery) parse() {
 // as matching because some query could satisfy it, and a deny rule does not
 // because some query could dodge it.
 func (cr *CompiledRule) matchesQuery(q *requestQuery) bool {
-	if len(cr.query) == 0 {
+	if !cr.HasQuery() {
 		return true
 	}
 	if q.static {
@@ -182,6 +290,13 @@ func (cr *CompiledRule) matchesQuery(q *requestQuery) bool {
 	q.parse()
 	if q.err != nil {
 		return cr.Action == ActionDeny
+	}
+	if cr.closedQuery {
+		for name := range q.values {
+			if _, ok := cr.allowedKeys[name]; !ok {
+				return false
+			}
+		}
 	}
 	for _, c := range cr.query {
 		if !c.matchesValues(q.values, cr.Action) {
@@ -192,7 +307,8 @@ func (cr *CompiledRule) matchesQuery(q *requestQuery) bool {
 }
 
 // EvaluateStatic evaluates rules the way the startup exposure analyses need:
-// query and body constraints are ignored in the direction that over-reports. A
+// query (query_keys included) and body constraints are ignored in the direction
+// that over-reports. A
 // constrained allow rule matches on method and path alone, and a constrained
 // deny rule is skipped, so a conditional allow is never reported as unreachable
 // and a conditional deny never shadows an allow.
