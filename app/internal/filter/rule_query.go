@@ -320,6 +320,15 @@ func EvaluateStatic(rules []*CompiledRule, r *http.Request) (Action, int, string
 	return action, index, reason
 }
 
+// FormatQueryKeys renders a rule's query_keys for rule listings, e.g.
+// `[all,limit]`. It is "[]" for an empty list and "" when the list is unset.
+func FormatQueryKeys(keys []string) string {
+	if keys == nil {
+		return ""
+	}
+	return "[" + strings.Join(keys, ",") + "]"
+}
+
 // FormatQuery renders the constraints in a stable, human-readable form for
 // rule listings, e.g. `signal=USR1|SIGUSR1`. Empty when there are none.
 func FormatQuery(query map[string][]string) string {

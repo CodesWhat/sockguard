@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -35,7 +36,7 @@ var (
 var matchCmd = &cobra.Command{
 	Use:   "match",
 	Short: "Evaluate one request against the configured rules",
-	Long:  "Load the effective configuration, normalize the request path, and report which rule would decide the request. A query string on --path (for example /containers/abc/kill?signal=USR1) is evaluated against rules that carry match.query constraints. Both --body and --body-file (or - for stdin) supply the sample for match.body constraints. --body-file also runs the request-body inspectors offline and reports their verdict when the rules allow the request.",
+	Long:  "Load the effective configuration, normalize the request path, and report which rule would decide the request. A query string on --path (for example /containers/abc/kill?signal=USR1) is evaluated against rules that carry match.query constraints, and each rule passed over because of its match.query_keys is listed with the parameter names it does not allow. Both --body and --body-file (or - for stdin) supply the sample for match.body constraints. --body-file also runs the request-body inspectors offline and reports their verdict when the rules allow the request.",
 	Args:  cobra.NoArgs,
 	RunE:  runMatch,
 }
@@ -50,9 +51,10 @@ type matchResult struct {
 	Decision       string `json:"decision"`
 	Reason         string `json:"reason,omitempty"`
 	// ReasonCode is "matched_hold_rule" when a hold rule decided the request.
-	ReasonCode  string           `json:"reason_code,omitempty"`
-	CompatMode  bool             `json:"compat_mode,omitempty"`
-	MatchedRule *matchedRuleInfo `json:"matched_rule,omitempty"`
+	ReasonCode   string            `json:"reason_code,omitempty"`
+	CompatMode   bool              `json:"compat_mode,omitempty"`
+	MatchedRule  *matchedRuleInfo  `json:"matched_rule,omitempty"`
+	SkippedRules []skippedRuleInfo `json:"skipped_rules,omitempty"`
 
 	// Selection names the rule set that decided the request: the root rules or
 	// one client profile, and how it was chosen.
@@ -69,6 +71,14 @@ type matchResult struct {
 	NotInspected []string             `json:"not_inspected"`
 }
 
+// skippedRuleInfo is a rule ahead of the deciding one that covers the method
+// and path but did not match because of its match.query_keys.
+type skippedRuleInfo struct {
+	Index             int      `json:"index"`
+	UnlistedQueryKeys []string `json:"unlisted_query_keys,omitempty"`
+	QueryParseError   bool     `json:"query_parse_error,omitempty"`
+}
+
 type matchedRuleInfo struct {
 	Index  int    `json:"index"`
 	Method string `json:"method"`
@@ -80,6 +90,10 @@ type matchedRuleInfo struct {
 	// QueryParseError is set when the request's query string did not parse and
 	// a deny rule with constraints matched it fail-closed.
 	QueryParseError bool `json:"query_parse_error,omitempty"`
+	// QueryKeys holds the rule's match.query_keys. When it is set, every
+	// parameter name in the request's query was allowed. An empty list is
+	// reported as [], an unset one is left out.
+	QueryKeys []string `json:"query_keys,omitzero"`
 	// Body holds the rule's match.body constraints. BodyMatched says the
 	// evaluation read the body and the constraints held; BodyUnreadable says
 	// the body the evaluation read was not readable to matching, absent, too
@@ -278,6 +292,7 @@ func runMatch(cmd *cobra.Command, args []string) error {
 			// deny rule matched fail-closed without evaluating them.
 			QueryMatched:    len(rule.Match.Query) > 0 && parseErr == nil,
 			QueryParseError: len(rule.Match.Query) > 0 && parseErr != nil,
+			QueryKeys:       rule.Match.QueryKeys,
 			Body:            rule.Match.Body,
 			BodyMatched:     bodyMatched,
 			BodyUnreadable:  bodyUnreadable,
@@ -287,6 +302,14 @@ func runMatch(cmd *cobra.Command, args []string) error {
 		if rule.Action == config.RuleActionHold && decision == filter.ActionDeny && !hardDeny && !bodyDenied {
 			result.ReasonCode = filter.ReasonCodeMatchedHoldRule
 		}
+	}
+
+	for _, rejected := range filter.QueryKeyRejections(rules, req, matchedRuleIndex) {
+		result.SkippedRules = append(result.SkippedRules, skippedRuleInfo{
+			Index:             rejected.Index + 1,
+			UnlistedQueryKeys: rejected.Keys,
+			QueryParseError:   rejected.ParseError,
+		})
 	}
 
 	if output == matchOutputJSON {
@@ -343,6 +366,9 @@ func writeMatchText(w io.Writer, result matchResult) {
 			}
 			fmt.Fprintf(w, "%s %s (%s)\n", label("Rule query:"), q, note)
 		}
+		if k := filter.FormatQueryKeys(result.MatchedRule.QueryKeys); k != "" {
+			fmt.Fprintf(w, "%s %s (every query key allowed)\n", label("Query keys:"), k)
+		}
 		if b := filter.FormatBody(result.MatchedRule.Body); b != "" {
 			note := "constraints matched"
 			switch {
@@ -353,6 +379,17 @@ func writeMatchText(w io.Writer, result matchResult) {
 			}
 			fmt.Fprintf(w, "%s %s (%s)\n", label("Rule body:"), b, note)
 		}
+	}
+	for _, skipped := range result.SkippedRules {
+		why := "query failed to parse"
+		if !skipped.QueryParseError {
+			quoted := make([]string, len(skipped.UnlistedQueryKeys))
+			for i, key := range skipped.UnlistedQueryKeys {
+				quoted[i] = strconv.Quote(key)
+			}
+			why = "query keys not allowed by query_keys: " + strings.Join(quoted, ", ")
+		}
+		fmt.Fprintf(w, "%s #%d (%s)\n", label("Skipped rule:"), skipped.Index, why)
 	}
 	if result.Reason != "" {
 		fmt.Fprintf(w, "%s %s\n", label("Reason:"), result.Reason)
