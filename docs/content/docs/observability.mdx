@@ -168,6 +168,8 @@ is exported as `reason_code="unknown"`. New codes are added as new guards land
 and follow the same naming scheme, so alert on prefixes rather than pinning the
 full set.
 
+### Denial reason codes
+
 With `response.deny_verbosity: code` or `verbose`, set at the root or on a
 client profile, most denial responses carry the same
 code. A JSON refusal body Sockguard
@@ -241,7 +243,7 @@ Only `message` is always there. Ignore fields you don't know.
 | Field | Type | When it's there |
 | --- | --- | --- |
 | `message` | string | Always. Docker clients read it. Don't match on the wording. |
-| `reason_code` | string | See [above](#label-cardinality) for when it's missing. The set is open: new codes get added. |
+| `reason_code` | string | See [Denial reason codes](#denial-reason-codes) for when it's missing. The set is open: new codes get added. |
 | `reason` | string | Throttle and approval-hold refusals, as a code from a closed set. Verbose rule and body-inspection refusals, as free text. A body with `method` is the free-text kind. |
 | `method` | string | Verbose rule and body-inspection refusals. |
 | `path` | string | Verbose rule and body-inspection refusals, with sensitive segments redacted. |
