@@ -19,6 +19,9 @@ type ImagePullOptions struct {
 	AllowAllRegistries bool
 	AllowOfficial      bool
 	AllowedRegistries  []string
+	// AllowedPlatforms is the os/arch[/variant] list a pull may name on
+	// POST /images/create and POST /libpod/images/pull. Empty checks nothing.
+	AllowedPlatforms []string
 	// PodmanUpstream is set from the resolved upstream flavor, not from
 	// config. An unqualified name is Docker Hub on dockerd. On Podman it is
 	// resolved through registries.conf, which sockguard cannot read, so a
@@ -33,8 +36,12 @@ type imagePullPolicy struct {
 	allowAllRegistries bool
 	allowOfficial      bool
 	allowedRegistries  []string
-	podman             bool
-	io                 ioDeps
+	// restrictPlatforms is set by a non-empty list, whether or not its entries
+	// read, so a list that compiles to nothing denies instead of allowing.
+	restrictPlatforms bool
+	allowedPlatforms  []imagePlatform
+	podman            bool
+	io                ioDeps
 }
 
 func newImagePullPolicy(opts ImagePullOptions) imagePullPolicy {
@@ -47,11 +54,20 @@ func newImagePullPolicy(opts ImagePullOptions) imagePullPolicy {
 		allowed = append(allowed, normalized)
 	}
 
+	platforms := make([]imagePlatform, 0, len(opts.AllowedPlatforms))
+	for _, entry := range opts.AllowedPlatforms {
+		if platform, ok := parseAllowedPlatform(strings.TrimSpace(entry)); ok {
+			platforms = append(platforms, platform)
+		}
+	}
+
 	return imagePullPolicy{
 		allowImports:       opts.AllowImports,
 		allowAllRegistries: opts.AllowAllRegistries,
 		allowOfficial:      opts.AllowOfficial,
 		allowedRegistries:  allowed,
+		restrictPlatforms:  len(opts.AllowedPlatforms) > 0,
+		allowedPlatforms:   platforms,
 		podman:             opts.PodmanUpstream,
 		io:                 defaultIODeps(),
 	}
@@ -80,6 +96,9 @@ func newImagePullPolicy(opts ImagePullOptions) imagePullPolicy {
 // allowlist whether or not the request also names an import source.
 // Returning as soon as an import was allowed is what let
 // `?fromSrc=-&fromImage=<any registry>` pull from outside the allowlist.
+//
+// allowed_platforms is checked last, on both operations and whatever
+// allow_all_registries says.
 func (p imagePullPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
 	if r == nil || r.Method != http.MethodPost || hookOf(http.MethodPost, normalizedPath) != route.HookImagePull {
 		return "", nil
@@ -100,14 +119,16 @@ func (p imagePullPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath
 		}
 	}
 
-	if p.allowAllRegistries {
-		return "", nil
+	if !p.allowAllRegistries {
+		fromImage, _, ok := queryparam.Scalar(query, "fromImage")
+		if !ok {
+			return ambiguousQueryReason("image pull", "fromImage"), nil
+		}
+		if denyReason := p.denyReasonForReference(strings.TrimSpace(fromImage), "image pull"); denyReason != "" {
+			return denyReason, nil
+		}
 	}
-	fromImage, _, ok := queryparam.Scalar(query, "fromImage")
-	if !ok {
-		return ambiguousQueryReason("image pull", "fromImage"), nil
-	}
-	return p.denyReasonForReference(strings.TrimSpace(fromImage), "image pull"), nil
+	return p.denyReasonForPlatformParam(query, "image pull"), nil
 }
 
 // libpodRegistryTransportPrefix is the only non-bare reference spelling
@@ -162,20 +183,23 @@ func (p imagePullPolicy) inspectLibpod(_ *slog.Logger, r *http.Request, normaliz
 		return denyReason, nil
 	}
 
-	if p.allowAllRegistries {
-		return "", nil
-	}
 	// The native route only exists on Podman.
 	p.podman = true
-	raw, _, ok := queryparam.Scalar(logging.RequestQuery(r), "reference")
-	if !ok {
-		return ambiguousQueryReason(libpodImagePullSubject, "reference"), nil
+	query := logging.RequestQuery(r)
+	if !p.allowAllRegistries {
+		raw, _, ok := queryparam.Scalar(query, "reference")
+		if !ok {
+			return ambiguousQueryReason(libpodImagePullSubject, "reference"), nil
+		}
+		reference := strings.TrimPrefix(strings.TrimSpace(raw), libpodRegistryTransportPrefix)
+		if strings.TrimSpace(reference) == "" {
+			return libpodImagePullSubject + " denied: no reference parameter to check against the registry allowlist", nil
+		}
+		if denyReason := p.denyReasonForReference(reference, libpodImagePullSubject); denyReason != "" {
+			return denyReason, nil
+		}
 	}
-	reference := strings.TrimPrefix(strings.TrimSpace(raw), libpodRegistryTransportPrefix)
-	if strings.TrimSpace(reference) == "" {
-		return libpodImagePullSubject + " denied: no reference parameter to check against the registry allowlist", nil
-	}
-	return p.denyReasonForReference(reference, libpodImagePullSubject), nil
+	return p.denyReasonForLibpodPlatform(query), nil
 }
 
 // libpodImageImportSubject prefixes libpod-family import denial reasons.
