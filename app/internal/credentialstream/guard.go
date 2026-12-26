@@ -1,4 +1,4 @@
-package credentialexpiry
+package credentialstream
 
 import (
 	"bufio"
@@ -13,7 +13,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
-var errStreamEnded = errors.New("credentialexpiry: the client credential expired")
+var errStreamEnded = errors.New("credentialstream: the client credential is no longer good")
 
 // pastDeadline is a connection deadline that has already passed.
 var pastDeadline = time.Unix(1, 0)
@@ -22,29 +22,30 @@ var pastDeadline = time.Unix(1, 0)
 type Guard struct {
 	http.ResponseWriter
 	req     *http.Request
+	stream  *Stream
 	cancel  context.CancelFunc
 	hasBody bool
 
 	mu        sync.Mutex
-	ended     bool
-	committed bool // the response head is out, or on its way
-	rejected  bool // the handler's response was replaced by the rejection
+	cause     Cause // why the stream was ended; empty while it wasn't
+	committed bool  // the response head is out, or on its way
+	rejected  bool  // the handler's response was replaced by the rejection
 	hijacked  bool
 	closers   []io.Closer
 }
 
-// Serve runs next and ends its stream when the credential expires:
+// Serve runs next and ends its stream when the credential expires or is removed:
 //
-//   - before the response head, the client gets the expired-credential 401,
+//   - before the response head, the client gets the rejected-credential 401,
 //     whatever the handler tried to answer;
 //   - after it, the response is cut: an HTTP/1.1 connection is closed without
 //     the last chunk and an HTTP/2 stream is reset;
 //   - a hijacked connection is closed, along with everything passed to Track.
 //
-// The request context next sees is canceled at the expiry.
-func (e *Expiry) Serve(w http.ResponseWriter, r *http.Request, next func(http.ResponseWriter, *http.Request)) {
-	if e.Expired() {
-		deny(w, r)
+// The request context next sees is canceled when the stream is ended.
+func (s *Stream) Serve(w http.ResponseWriter, r *http.Request, next func(http.ResponseWriter, *http.Request)) {
+	if cause := s.Cause(); cause != "" {
+		deny(w, r, cause)
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())
@@ -52,14 +53,16 @@ func (e *Expiry) Serve(w http.ResponseWriter, r *http.Request, next func(http.Re
 	g := &Guard{
 		ResponseWriter: w,
 		req:            r,
+		stream:         s,
 		cancel:         cancel,
 		hasBody:        r.Body != nil && r.Body != http.NoBody && r.ContentLength != 0,
 	}
-	stop := e.Watch(g.end)
+	stop := s.Watch(g.end)
 	defer func() {
-		ended := stop()
+		stop()
+		cause := g.endedBy()
 		p := recover()
-		if !ended {
+		if cause == "" {
 			if p != nil {
 				panic(p)
 			}
@@ -73,9 +76,9 @@ func (e *Expiry) Serve(w http.ResponseWriter, r *http.Request, next func(http.Re
 				panic(p)
 			}
 		case !g.committed && !g.hijacked && p == nil:
-			deny(w, r)
+			deny(w, r, cause)
 		default:
-			e.report(w, r)
+			s.report(w, r, cause)
 			if p != nil {
 				panic(p)
 			}
@@ -96,7 +99,7 @@ func Track(w http.ResponseWriter, c io.Closer) {
 		return
 	}
 	g.mu.Lock()
-	ended := g.ended
+	ended := g.cause != ""
 	if !ended {
 		g.closers = append(g.closers, c)
 	}
@@ -106,20 +109,33 @@ func Track(w http.ResponseWriter, c io.Closer) {
 	}
 }
 
-// Ended reports whether w is a Guard whose credential has expired.
+// Ended reports whether w is a Guard whose stream has been ended.
 func Ended(w http.ResponseWriter) bool {
 	g, ok := w.(*Guard)
-	if !ok {
-		return false
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.ended
+	return ok && g.endedBy() != ""
 }
 
-func (g *Guard) end() {
+func (g *Guard) endedBy() Cause {
 	g.mu.Lock()
-	g.ended = true
+	defer g.mu.Unlock()
+	return g.cause
+}
+
+// recheck ends the stream when the credential is already no longer good, so
+// nothing starts a response in the time the watcher takes to wake.
+func (g *Guard) recheck() {
+	if cause := g.stream.Cause(); cause != "" {
+		g.end(cause)
+	}
+}
+
+func (g *Guard) end(cause Cause) {
+	g.mu.Lock()
+	if g.cause != "" {
+		g.mu.Unlock()
+		return
+	}
+	g.cause = cause
 	committed, hijacked, closers := g.committed, g.hijacked, g.closers
 	g.closers = nil
 	g.mu.Unlock()
@@ -144,24 +160,31 @@ func (g *Guard) end() {
 }
 
 // WriteHeader forwards the response head, or the rejection in its place once
-// the credential has expired.
+// the stream has been ended.
 func (g *Guard) WriteHeader(status int) {
 	if status >= 100 && status < 200 && status != http.StatusSwitchingProtocols {
 		g.ResponseWriter.WriteHeader(status)
 		return
 	}
 	g.mu.Lock()
+	committed := g.committed
+	g.mu.Unlock()
+	if !committed {
+		g.recheck()
+	}
+	g.mu.Lock()
 	if g.rejected {
 		g.mu.Unlock()
 		return
 	}
-	reject := g.ended && !g.committed
+	cause := g.cause
+	reject := cause != "" && !g.committed
 	g.rejected = reject
 	g.committed = true
 	g.mu.Unlock()
 	if reject {
 		clear(g.Header())
-		deny(g.ResponseWriter, g.req)
+		deny(g.ResponseWriter, g.req, cause)
 		return
 	}
 	g.ResponseWriter.WriteHeader(status)
@@ -195,13 +218,11 @@ func (g *Guard) Flush() {
 	_ = g.FlushError()
 }
 
-// Hijack hands out the connection and tracks it. It fails once the credential
-// has expired, so no upgrade is written to the client.
+// Hijack hands out the connection and tracks it. It fails once the stream has
+// been ended, so no upgrade is written to the client.
 func (g *Guard) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	g.mu.Lock()
-	ended := g.ended
-	g.mu.Unlock()
-	if ended {
+	g.recheck()
+	if g.endedBy() != "" {
 		return nil, nil, errStreamEnded
 	}
 	conn, buf, err := http.NewResponseController(g.ResponseWriter).Hijack()

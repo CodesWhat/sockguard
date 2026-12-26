@@ -437,6 +437,11 @@ func (c *reloadCoordinator) reload() {
 	// The approval epoch moves first. Activating it cancels every ask and
 	// unused approval the old chain made, so no approval granted under the old
 	// policy can be consumed once the new chain is the one clients reach.
+	//
+	// Credential streams move before the swap too: a request the old chain
+	// verified just now finds its removed credential marked, and the new chain
+	// never reads an expiry the old config set.
+	applyHeaderCredentialStreams(newCfg, c.runtime.credentialStreams)
 	swapAfterApprovalEpoch(c.runtime, approvalEpoch, c.logger, func() { c.swappable.Swap(newHandler) })
 	if newAdminHandler != nil {
 		c.adminSwappable.Swap(newAdminHandler)

@@ -12,7 +12,7 @@ import (
 	"net"
 	"net/http"
 
-	"github.com/codeswhat/sockguard/v3/app/internal/credentialexpiry"
+	"github.com/codeswhat/sockguard/v3/app/internal/credentialstream"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
@@ -72,8 +72,8 @@ func (m *Mediator) ServeSession(w http.ResponseWriter, r *http.Request, policy P
 }
 
 func (m *Mediator) serve(endpoint Endpoint, w http.ResponseWriter, r *http.Request, policy Policy, key SessionKey) {
-	if expiry := credentialexpiry.FromContext(r.Context()); expiry != nil {
-		expiry.Serve(w, r, func(w http.ResponseWriter, r *http.Request) {
+	if stream := credentialstream.FromContext(r.Context()); stream != nil {
+		stream.Serve(w, r, func(w http.ResponseWriter, r *http.Request) {
 			m.serveTunnel(endpoint, w, r, policy, key)
 		})
 		return
@@ -118,7 +118,7 @@ func (m *Mediator) serveTunnel(endpoint Endpoint, w http.ResponseWriter, r *http
 		return
 	}
 	_ = daemonResp.Body.Close()
-	credentialexpiry.Track(w, daemonConn)
+	credentialstream.Track(w, daemonConn)
 
 	clientConn, err := hijackClientH2C(w, daemonResp)
 	if err != nil {

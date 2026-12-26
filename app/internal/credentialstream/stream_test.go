@@ -1,4 +1,4 @@
-package credentialexpiry
+package credentialstream
 
 import (
 	"context"
@@ -25,19 +25,40 @@ type testClock struct {
 	active atomic.Int32
 }
 
-func newTestExpiry() (*Expiry, *testClock) {
+var testBase = time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+
+var testCredential = Credential{ID: "team-a", Profile: "ci"}
+
+func expiresAt(d time.Duration) Lifetime {
+	return Lifetime{Expires: testBase.Add(d), HasExpiry: true}
+}
+
+// newTestStream is a stream of testCredential, which expires in an hour of the
+// test clock.
+func newTestStream() (*Stream, *testClock, *Store) {
 	c := &testClock{}
-	base := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	c.now.Store(base.UnixNano())
-	e := &Expiry{
-		At:           base.Add(time.Hour),
-		Profile:      "ci",
-		CredentialID: "team-a",
+	c.now.Store(testBase.UnixNano())
+	store := NewStore()
+	stream := &Stream{
+		State:        store.State(testCredential, expiresAt(time.Hour)),
+		Profile:      testCredential.Profile,
+		CredentialID: testCredential.ID,
 		Now:          func() time.Time { return time.Unix(0, c.now.Load()) },
 		NewTimer:     c.timer,
 	}
-	return e, c
+	return stream, c, store
 }
+
+// stopBeing makes the test credential no longer good for the given cause.
+func stopBeing(cause Cause, clock *testClock, store *Store) {
+	if cause == CauseRemoved {
+		store.Apply(nil)
+		return
+	}
+	clock.jump(time.Hour)
+}
+
+var causes = []Cause{CauseExpired, CauseRemoved}
 
 func (c *testClock) timer(d time.Duration) (<-chan time.Time, func()) {
 	c.mu.Lock()
@@ -83,10 +104,15 @@ func TestWatch(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			e, clock := newTestExpiry()
+			e, clock, _ := newTestStream()
 			clock.jump(tt.start)
 			var ran atomic.Int32
-			stop := e.Watch(func() { ran.Add(1) })
+			stop := e.Watch(func(cause Cause) {
+				if cause != CauseExpired {
+					t.Errorf("cause = %q, want %q", cause, CauseExpired)
+				}
+				ran.Add(1)
+			})
 			if tt.jump != 0 {
 				clock.jump(tt.jump)
 			}
@@ -95,12 +121,8 @@ func TestWatch(t *testing.T) {
 			} else {
 				time.Sleep(10 * time.Millisecond)
 			}
-			if got := stop(); got != tt.want {
-				t.Fatalf("stop() = %v, want %v", got, tt.want)
-			}
-			if got := stop(); got != tt.want {
-				t.Fatalf("second stop() = %v, want %v", got, tt.want)
-			}
+			stop()
+			stop()
 			want := int32(0)
 			if tt.want {
 				want = 1
@@ -119,32 +141,33 @@ func TestWatch(t *testing.T) {
 
 func TestWatchRealTimer(t *testing.T) {
 	t.Parallel()
-	e := &Expiry{At: time.Now().Add(20 * time.Millisecond).Round(0)}
+	store := NewStore()
+	e := &Stream{State: store.State(testCredential, Lifetime{Expires: time.Now().Add(20 * time.Millisecond).Round(0), HasExpiry: true})}
 	ended := make(chan struct{})
-	stop := e.Watch(func() { close(ended) })
+	stop := e.Watch(func(Cause) { close(ended) })
+	defer stop()
 	select {
 	case <-ended:
 	case <-time.After(3 * time.Second):
 		t.Fatal("end never ran")
-	}
-	if !stop() {
-		t.Fatal("stop() = false after end ran")
 	}
 }
 
 // Not parallel: it counts goroutines.
 func TestWatchLeavesNothingBehind(t *testing.T) {
 	baseline := runtime.NumGoroutine()
-	e, clock := newTestExpiry()
-	stops := make([]func() bool, 50)
+	e, clock, _ := newTestStream()
+	stops := make([]func(), 50)
 	for i := range stops {
-		stops[i] = e.Watch(func() {})
+		stops[i] = e.Watch(func(Cause) {})
 	}
 	for _, stop := range stops {
 		stop()
 	}
 	waitFor(t, "goroutines to drain", func() bool { return runtime.NumGoroutine() <= baseline })
-	// A timer that fired needs no release; every other one was released.
+	if active := clock.active.Load(); active != 0 {
+		t.Fatalf("%d timers were never released", active)
+	}
 	before := len(clock.requested())
 	time.Sleep(10 * time.Millisecond)
 	if after := len(clock.requested()); after != before {
@@ -155,6 +178,7 @@ func TestWatchLeavesNothingBehind(t *testing.T) {
 type serveCase struct {
 	server  *httptest.Server
 	clock   *testClock
+	store   *Store
 	errors  *lockedBuffer
 	ended   atomic.Int32
 	handled chan struct{}
@@ -179,9 +203,9 @@ func (l *lockedBuffer) String() string {
 
 func newServeCase(t *testing.T, h2 bool, handler http.HandlerFunc) *serveCase {
 	t.Helper()
-	e, clock := newTestExpiry()
-	c := &serveCase{clock: clock, errors: &lockedBuffer{}, handled: make(chan struct{})}
-	e.OnStreamEnd = func(string, string) { c.ended.Add(1) }
+	e, clock, store := newTestStream()
+	c := &serveCase{clock: clock, store: store, errors: &lockedBuffer{}, handled: make(chan struct{})}
+	e.OnStreamEnd = func(string, string, Cause) { c.ended.Add(1) }
 	c.server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(c.handled)
 		e.Serve(w, r, handler)
@@ -203,7 +227,7 @@ func (c *serveCase) wait(t *testing.T) {
 	select {
 	case <-c.handled:
 	case <-time.After(3 * time.Second):
-		t.Fatal("the handler did not return after the expiry")
+		t.Fatal("the handler did not return after the stream was ended")
 	}
 }
 
@@ -219,39 +243,41 @@ func TestServeCutsAStartedResponse(t *testing.T) {
 		{name: "http/2", h2: true},
 		{name: "http/2 handler returns cleanly", h2: true, clean: true},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			c := newServeCase(t, tt.h2, func(w http.ResponseWriter, r *http.Request) {
-				_, _ = io.WriteString(w, "first")
-				_ = http.NewResponseController(w).Flush()
-				<-r.Context().Done()
-				if !tt.clean {
-					panic(http.ErrAbortHandler)
+		for _, cause := range causes {
+			t.Run(tt.name+" "+string(cause), func(t *testing.T) {
+				t.Parallel()
+				c := newServeCase(t, tt.h2, func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.WriteString(w, "first")
+					_ = http.NewResponseController(w).Flush()
+					<-r.Context().Done()
+					if !tt.clean {
+						panic(http.ErrAbortHandler)
+					}
+				})
+				resp, err := c.server.Client().Get(c.server.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = resp.Body.Close() }()
+				if tt.h2 != (resp.ProtoMajor == 2) {
+					t.Fatalf("protocol = %s", resp.Proto)
+				}
+				if _, err := io.ReadFull(resp.Body, make([]byte, 5)); err != nil {
+					t.Fatal(err)
+				}
+				stopBeing(cause, c.clock, c.store)
+				if _, err := io.ReadAll(resp.Body); err == nil {
+					t.Fatal("the response ended cleanly, want a cut stream")
+				}
+				c.wait(t)
+				if c.ended.Load() != 1 {
+					t.Fatalf("OnStreamEnd ran %d times, want 1", c.ended.Load())
+				}
+				if strings.Contains(c.errors.String(), "panic") {
+					t.Fatalf("server logged a panic: %s", c.errors.String())
 				}
 			})
-			resp, err := c.server.Client().Get(c.server.URL)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = resp.Body.Close() }()
-			if tt.h2 != (resp.ProtoMajor == 2) {
-				t.Fatalf("protocol = %s", resp.Proto)
-			}
-			if _, err := io.ReadFull(resp.Body, make([]byte, 5)); err != nil {
-				t.Fatal(err)
-			}
-			c.clock.jump(time.Hour)
-			if _, err := io.ReadAll(resp.Body); err == nil {
-				t.Fatal("the response ended cleanly, want a cut stream")
-			}
-			c.wait(t)
-			if c.ended.Load() != 1 {
-				t.Fatalf("OnStreamEnd ran %d times, want 1", c.ended.Load())
-			}
-			if strings.Contains(c.errors.String(), "panic") {
-				t.Fatalf("server logged a panic: %s", c.errors.String())
-			}
-		})
+		}
 	}
 }
 
@@ -287,7 +313,7 @@ func TestServeUnblocksAWriterToAStalledClient(t *testing.T) {
 			last = now
 			return blocked
 		})
-		c.clock.jump(time.Hour)
+		c.store.Apply(nil)
 		c.wait(t)
 		_ = resp.Body.Close()
 	}
@@ -297,11 +323,11 @@ func TestServeBeforeTheResponseHead(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name    string
-		expired bool // already expired when the request arrives
+		early   bool // no longer good when the request arrives
 		handler func(w http.ResponseWriter, r *http.Request)
 		calls   int32
 	}{
-		{name: "already expired", expired: true, handler: func(http.ResponseWriter, *http.Request) {}},
+		{name: "gone on arrival", early: true, handler: func(http.ResponseWriter, *http.Request) {}},
 		{name: "handler answers 502", calls: 1, handler: func(w http.ResponseWriter, r *http.Request) {
 			<-r.Context().Done()
 			w.Header().Set("X-Upstream", "1")
@@ -323,58 +349,84 @@ func TestServeBeforeTheResponseHead(t *testing.T) {
 		{name: "hijack refused", calls: 1, handler: func(w http.ResponseWriter, r *http.Request) {
 			<-r.Context().Done()
 			if _, _, err := http.NewResponseController(w).Hijack(); err == nil {
-				panic("hijacked an expired request")
+				panic("hijacked an ended request")
 			}
 		}},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			var calls atomic.Int32
-			arrived := make(chan struct{})
-			c := newServeCase(t, false, func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
-				close(arrived)
-				tt.handler(w, r)
+		for _, cause := range causes {
+			t.Run(tt.name+" "+string(cause), func(t *testing.T) {
+				t.Parallel()
+				var calls atomic.Int32
+				arrived := make(chan struct{})
+				c := newServeCase(t, false, func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					close(arrived)
+					tt.handler(w, r)
+				})
+				if tt.early {
+					stopBeing(cause, c.clock, c.store)
+				}
+				body, upload := io.Pipe()
+				defer func() { _ = upload.Close() }()
+				var reqBody io.Reader
+				if tt.name == "upload still arriving" {
+					reqBody = body
+				}
+				req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, c.server.URL, reqBody)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tt.calls > 0 {
+					go func() { <-arrived; stopBeing(cause, c.clock, c.store) }()
+				}
+				resp, err := c.server.Client().Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = resp.Body.Close() }()
+				got, err := io.ReadAll(resp.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(string(got), RejectedMessage) {
+					t.Fatalf("status = %d body = %q, want the credential 401", resp.StatusCode, got)
+				}
+				if resp.Header.Get("WWW-Authenticate") != challenge || resp.Header.Get("X-Upstream") != "" {
+					t.Fatalf("headers = %v", resp.Header)
+				}
+				c.wait(t)
+				if calls.Load() != tt.calls {
+					t.Fatalf("handler calls = %d, want %d", calls.Load(), tt.calls)
+				}
+				if c.ended.Load() != 0 {
+					t.Fatal("a rejected request was counted as an ended stream")
+				}
 			})
-			if tt.expired {
-				c.clock.jump(time.Hour)
+		}
+	}
+}
+
+// The head is refused even when the handler writes it before the watcher has
+// woken: a removal is seen at once.
+func TestServeRefusesAHeadWrittenRightAfterRemoval(t *testing.T) {
+	t.Parallel()
+	for _, hijack := range []bool{false, true} {
+		for range 50 {
+			stream, _, store := newTestStream()
+			rec := httptest.NewRecorder()
+			stream.Serve(rec, httptest.NewRequest(http.MethodGet, "/events", nil), func(w http.ResponseWriter, _ *http.Request) {
+				store.Apply(nil)
+				if hijack {
+					if _, _, err := http.NewResponseController(w).Hijack(); err != errStreamEnded {
+						t.Errorf("Hijack() error = %v, want %v", err, errStreamEnded)
+					}
+				}
+				w.WriteHeader(http.StatusOK)
+			})
+			if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), RejectedMessage) {
+				t.Fatalf("status = %d body = %q, want the credential 401", rec.Code, rec.Body)
 			}
-			body, upload := io.Pipe()
-			defer func() { _ = upload.Close() }()
-			var reqBody io.Reader
-			if tt.name == "upload still arriving" {
-				reqBody = body
-			}
-			req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, c.server.URL, reqBody)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tt.calls > 0 {
-				go func() { <-arrived; c.clock.jump(time.Hour) }()
-			}
-			resp, err := c.server.Client().Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = resp.Body.Close() }()
-			got, err := io.ReadAll(resp.Body)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(string(got), RejectedMessage) {
-				t.Fatalf("status = %d body = %q, want the credential 401", resp.StatusCode, got)
-			}
-			if resp.Header.Get("WWW-Authenticate") != challenge || resp.Header.Get("X-Upstream") != "" {
-				t.Fatalf("headers = %v", resp.Header)
-			}
-			c.wait(t)
-			if calls.Load() != tt.calls {
-				t.Fatalf("handler calls = %d, want %d", calls.Load(), tt.calls)
-			}
-			if c.ended.Load() != 0 {
-				t.Fatal("a rejected request was counted as an ended stream")
-			}
-		})
+		}
 	}
 }
 
@@ -397,7 +449,7 @@ func TestServeLeavesAFinishedRequestAlone(t *testing.T) {
 func TestTrackClosesAtOnceOnAnEndedGuard(t *testing.T) {
 	t.Parallel()
 	g := &Guard{ResponseWriter: httptest.NewRecorder(), cancel: func() {}}
-	g.end()
+	g.end(CauseRemoved)
 	a, b := net.Pipe()
 	defer func() { _ = b.Close() }()
 	Track(g, a)

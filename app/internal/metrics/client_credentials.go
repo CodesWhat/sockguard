@@ -17,6 +17,13 @@ type clientCredentialLabels struct {
 	credentialID string
 }
 
+// clientCredentialStreamLabels identifies one ended-streams series.
+type clientCredentialStreamLabels struct {
+	profile      string
+	credentialID string
+	reason       string
+}
+
 // ClientCredentialExpiry is one credential's expiry for the
 // sockguard_client_credential_expiry_timestamp_seconds gauge.
 type ClientCredentialExpiry struct {
@@ -35,13 +42,14 @@ func (r *Registry) ObserveClientCredentialAuthentication(profile, credentialID s
 	addCounter(&r.clientCredentialAuths, clientCredentialLabels{profile: profile, credentialID: credentialID})
 }
 
-// ObserveClientCredentialStreamEnded counts one open stream ended because the
-// credential that admitted it expired. Nil-safe.
-func (r *Registry) ObserveClientCredentialStreamEnded(profile, credentialID string) {
+// ObserveClientCredentialStreamEnded counts one open stream ended with the
+// credential that admitted it. reason says what happened to the credential.
+// Nil-safe.
+func (r *Registry) ObserveClientCredentialStreamEnded(profile, credentialID, reason string) {
 	if r == nil {
 		return
 	}
-	addCounter(&r.clientCredentialStreamsEnded, clientCredentialLabels{profile: profile, credentialID: credentialID})
+	addCounter(&r.clientCredentialStreamsEnded, clientCredentialStreamLabels{profile: profile, credentialID: credentialID, reason: reason})
 }
 
 // SetClientCredentialExpiry replaces the whole expiry gauge series set. It is
@@ -56,20 +64,15 @@ func (r *Registry) SetClientCredentialExpiry(entries []ClientCredentialExpiry) {
 	r.clientCredentialExpiry.Store(&cp)
 }
 
-func sortedClientCredentialLabels(counts map[clientCredentialLabels]uint64) []clientCredentialLabels {
-	keys := make([]clientCredentialLabels, 0, len(counts))
-	for key := range counts {
+func (r *Registry) writeClientCredentialMetrics(w io.Writer) {
+	auths := collectCounters[clientCredentialLabels](&r.clientCredentialAuths)
+	keys := make([]clientCredentialLabels, 0, len(auths))
+	for key := range auths {
 		keys = append(keys, key)
 	}
 	slices.SortFunc(keys, func(a, b clientCredentialLabels) int {
 		return cmp.Or(cmp.Compare(a.profile, b.profile), cmp.Compare(a.credentialID, b.credentialID))
 	})
-	return keys
-}
-
-func (r *Registry) writeClientCredentialMetrics(w io.Writer) {
-	auths := collectCounters[clientCredentialLabels](&r.clientCredentialAuths)
-	keys := sortedClientCredentialLabels(auths)
 
 	fmt.Fprintln(w, "# HELP sockguard_client_credential_authentications_total Requests authenticated by a client header credential. The labels are the configured profile and credential id; a credential that was never presented has no series.")
 	fmt.Fprintln(w, "# TYPE sockguard_client_credential_authentications_total counter")
@@ -78,12 +81,19 @@ func (r *Registry) writeClientCredentialMetrics(w io.Writer) {
 			labelValue(key.credentialID), labelValue(key.profile), auths[key])
 	}
 
-	ended := collectCounters[clientCredentialLabels](&r.clientCredentialStreamsEnded)
-	fmt.Fprintln(w, "# HELP sockguard_client_credential_expired_streams_total Open streams ended because the client header credential that admitted them expired. Only with clients.end_streams_on_credential_expiry.")
-	fmt.Fprintln(w, "# TYPE sockguard_client_credential_expired_streams_total counter")
-	for _, key := range sortedClientCredentialLabels(ended) {
-		fmt.Fprintf(w, "sockguard_client_credential_expired_streams_total{credential_id=%s,profile=%s} %d\n",
-			labelValue(key.credentialID), labelValue(key.profile), ended[key])
+	ended := collectCounters[clientCredentialStreamLabels](&r.clientCredentialStreamsEnded)
+	endedKeys := make([]clientCredentialStreamLabels, 0, len(ended))
+	for key := range ended {
+		endedKeys = append(endedKeys, key)
+	}
+	slices.SortFunc(endedKeys, func(a, b clientCredentialStreamLabels) int {
+		return cmp.Or(cmp.Compare(a.profile, b.profile), cmp.Compare(a.credentialID, b.credentialID), cmp.Compare(a.reason, b.reason))
+	})
+	fmt.Fprintln(w, "# HELP sockguard_client_credential_ended_streams_total Open streams ended because the client header credential that admitted them expired or was removed. Only with clients.end_streams_with_credential.")
+	fmt.Fprintln(w, "# TYPE sockguard_client_credential_ended_streams_total counter")
+	for _, key := range endedKeys {
+		fmt.Fprintf(w, "sockguard_client_credential_ended_streams_total{credential_id=%s,profile=%s,reason=%s} %d\n",
+			labelValue(key.credentialID), labelValue(key.profile), labelValue(key.reason), ended[key])
 	}
 
 	fmt.Fprintln(w, "# HELP sockguard_client_credential_expiry_timestamp_seconds Unix time at which a configured client header credential expires. Absent for a credential with no expiry.")

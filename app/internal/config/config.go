@@ -1797,15 +1797,14 @@ type ClientsConfig struct {
 	AllowedCIDRs    []string                    `mapstructure:"allowed_cidrs"`
 	ContainerLabels ClientContainerLabelsConfig `mapstructure:"container_labels"`
 	DefaultProfile  string                      `mapstructure:"default_profile"`
-	// EndStreamsOnCredentialExpiry ends the open streams a header credential
-	// admitted when that credential expires: follows, events, waits, attach,
-	// exec, builds and BuildKit tunnels. Transfers and changes run to
-	// completion. Off by default. Removing a credential by reload does not end
-	// its streams.
-	EndStreamsOnCredentialExpiry bool                                       `mapstructure:"end_streams_on_credential_expiry"`
-	SourceIPProfiles             []ClientSourceIPProfileAssignmentConfig    `mapstructure:"source_ip_profiles"`
-	ClientCertificateProfiles    []ClientCertificateProfileAssignmentConfig `mapstructure:"client_certificate_profiles"`
-	UnixPeerProfiles             []ClientUnixPeerProfileAssignmentConfig    `mapstructure:"unix_peer_profiles"`
+	// EndStreamsWithCredential ends the open streams a header credential
+	// admitted when that credential expires or a reload removes it: follows,
+	// events, waits, attach, exec, builds and BuildKit tunnels. Transfers and
+	// changes run to completion. Off by default.
+	EndStreamsWithCredential  bool                                       `mapstructure:"end_streams_with_credential"`
+	SourceIPProfiles          []ClientSourceIPProfileAssignmentConfig    `mapstructure:"source_ip_profiles"`
+	ClientCertificateProfiles []ClientCertificateProfileAssignmentConfig `mapstructure:"client_certificate_profiles"`
+	UnixPeerProfiles          []ClientUnixPeerProfileAssignmentConfig    `mapstructure:"unix_peer_profiles"`
 	// HeaderCredentialProfiles maps client credentials, presented in the
 	// X-Sockguard-Credential header, to named client profiles. Only digests are
 	// stored. A presented credential outranks every other selector and is never

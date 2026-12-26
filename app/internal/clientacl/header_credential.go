@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/codeswhat/sockguard/v3/app/internal/credentialexpiry"
+	"github.com/codeswhat/sockguard/v3/app/internal/credentialstream"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/headercredential"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
@@ -28,11 +28,11 @@ const (
 	reasonCodeCredentialMalformed           = "client_credential_malformed"
 	reasonCodeCredentialUnknown             = "client_credential_unknown"
 	reasonCodeCredentialMismatch            = "client_credential_mismatch"
-	reasonCodeCredentialExpired             = credentialexpiry.ReasonCode
+	reasonCodeCredentialExpired             = credentialstream.ReasonCodeExpired
 	reasonCodeCredentialTransportNotAllowed = "client_credential_transport_not_allowed"
 )
 
-const credentialRejectedMessage = credentialexpiry.RejectedMessage
+const credentialRejectedMessage = credentialstream.RejectedMessage
 
 // HeaderCredentialOptions configures header-credential profile selection.
 type HeaderCredentialOptions struct {
@@ -53,12 +53,16 @@ type HeaderCredentialOptions struct {
 	// OnAuthenticated is called once for each request a credential verified,
 	// with the profile and the credential id. Both come from config.
 	OnAuthenticated func(profile, credentialID string)
-	// EndStreamsOnExpiry is clients.end_streams_on_credential_expiry: a
-	// request admitted by a credential with an expiry carries it, so the
-	// proxy can end its stream then.
-	EndStreamsOnExpiry bool
-	// OnStreamEnded is called for each stream an expiry ends.
-	OnStreamEnded func(profile, credentialID string)
+	// EndStreams is clients.end_streams_with_credential: a request admitted by
+	// a header credential carries the credential's live state, so the proxy can
+	// end its stream when the credential expires or is removed.
+	EndStreams bool
+	// Streams holds that state. The serve runtime passes one so a reload can
+	// reach the streams earlier chains admitted. Nil gives this chain a private
+	// one.
+	Streams *credentialstream.Store
+	// OnStreamEnded is called for each stream that is ended.
+	OnStreamEnded func(profile, credentialID string, cause credentialstream.Cause)
 }
 
 // HeaderCredentialProfileAssignment maps credentials to a named profile.
@@ -90,6 +94,8 @@ type headerCredentialEntry struct {
 	digest    [sha256.Size]byte
 	expires   time.Time
 	hasExpiry bool
+	// state is set only when streams end with their credential.
+	state *credentialstream.State
 }
 
 // compiledHeaderCredentials is the lookup structure built once per chain. The
@@ -103,9 +109,8 @@ type compiledHeaderCredentials struct {
 	// exposure caps the plaintext-exposure alert per configured credential id.
 	exposure *exposureSampler
 	onAuth   func(profile, credentialID string)
-	// endStreams and onStreamEnded come from the options of the same meaning.
-	endStreams    bool
-	onStreamEnded func(profile, credentialID string)
+	// onStreamEnded comes from the option of the same meaning.
+	onStreamEnded func(profile, credentialID string, cause credentialstream.Cause)
 	// compare is the digest comparison. It is a field so a test can assert that
 	// a known id and an unknown id both reach it.
 	compare func(a, b []byte) int
@@ -132,7 +137,6 @@ func compileHeaderCredentials(opts HeaderCredentialOptions) (*compiledHeaderCred
 		onAuth:   opts.OnAuthenticated,
 		compare:  subtle.ConstantTimeCompare,
 
-		endStreams:    opts.EndStreamsOnExpiry,
 		onStreamEnded: opts.OnStreamEnded,
 	}
 	if compiled.now == nil {
@@ -140,6 +144,10 @@ func compileHeaderCredentials(opts HeaderCredentialOptions) (*compiledHeaderCred
 	}
 	if compiled.limiter == nil {
 		compiled.limiter = NewCredentialFailureLimiter(compiled.now)
+	}
+	streams := opts.Streams
+	if opts.EndStreams && streams == nil {
+		streams = credentialstream.NewStore()
 	}
 	for _, name := range opts.RequiredListeners {
 		compiled.required[name] = struct{}{}
@@ -160,10 +168,36 @@ func compileHeaderCredentials(opts HeaderCredentialOptions) (*compiledHeaderCred
 			if _, dup := compiled.entries[cred.ID]; dup {
 				return nil, fmt.Errorf("header credential id %q is configured twice", cred.ID)
 			}
-			compiled.entries[cred.ID] = headerCredentialEntry{id: cred.ID, profile: profile, digest: digest, expires: cred.Expires, hasExpiry: cred.HasExpiry}
+			entry := headerCredentialEntry{id: cred.ID, profile: profile, digest: digest, expires: cred.Expires, hasExpiry: cred.HasExpiry}
+			if opts.EndStreams {
+				entry.state = streams.State(
+					credentialstream.Credential{ID: cred.ID, Digest: digest, Profile: profile},
+					credentialstream.Lifetime{Expires: cred.Expires, HasExpiry: cred.HasExpiry})
+			}
+			compiled.entries[cred.ID] = entry
 		}
 	}
 	return compiled, nil
+}
+
+// ApplyCredentialStreams makes the committed opts current in streams: open
+// streams of a credential that is gone end, and a changed expiry takes effect.
+// It does so whether or not opts.EndStreams is set, because a stream keeps the
+// setting it opened with.
+func ApplyCredentialStreams(streams *credentialstream.Store, opts HeaderCredentialOptions) {
+	configured := make(map[credentialstream.Credential]credentialstream.Lifetime)
+	for _, assignment := range opts.Profiles {
+		profile := strings.TrimSpace(assignment.Profile)
+		for _, cred := range assignment.Credentials {
+			digest, err := headercredential.ParseDigest(cred.SHA256)
+			if err != nil {
+				continue // compiling the same options already refused it
+			}
+			configured[credentialstream.Credential{ID: cred.ID, Digest: digest, Profile: profile}] =
+				credentialstream.Lifetime{Expires: cred.Expires, HasExpiry: cred.HasExpiry}
+		}
+	}
+	streams.Apply(configured)
 }
 
 // headerCredentialDecision is the outcome for one request.
@@ -177,9 +211,8 @@ type headerCredentialDecision struct {
 	selected     bool
 	profile      string
 	credentialID string
-	// expires is set only when hasExpiry is.
-	expires   time.Time
-	hasExpiry bool
+	// state is the credential's live state, when streams end with it.
+	state *credentialstream.State
 	// presentedID is the id of a credential that was presented with a valid
 	// shape, for the failure log line. The caller supplies this unverified ID.
 	// A malformed value leaves this field empty.
@@ -240,8 +273,7 @@ func (c *compiledHeaderCredentials) evaluate(r *http.Request) headerCredentialDe
 		decision.selected = true
 		decision.profile = entry.profile
 		decision.credentialID = entry.id
-		decision.expires = entry.expires
-		decision.hasExpiry = entry.hasExpiry
+		decision.state = entry.state
 	}
 	return decision
 }
@@ -290,7 +322,7 @@ func headerCredentialTransportAccepted(r *http.Request) bool {
 // echoed. Connection: close makes a retry pay for a new connection.
 func denyHeaderCredential(w http.ResponseWriter, r *http.Request, code string) {
 	logging.SetDeniedWithCode(w, r, code, credentialRejectedMessage, filter.NormalizePath)
-	credentialexpiry.Reject(w)
+	credentialstream.Reject(w)
 }
 
 // denyHeaderCredentialThrottled writes the 429 a source gets once its failure
@@ -353,14 +385,14 @@ func applyHeaderCredential(compiled compiledOptions, logger *slog.Logger, w http
 		}
 		ctx := withProfile(r.Context(), decision.profile)
 		ctx = withCredentialID(ctx, decision.credentialID)
-		if c := compiled.headerCredentials; c.endStreams && decision.hasExpiry {
-			ctx = credentialexpiry.WithContext(ctx, &credentialexpiry.Expiry{
-				At:           decision.expires,
+		if decision.state != nil {
+			ctx = credentialstream.WithContext(ctx, &credentialstream.Stream{
+				State:        decision.state,
 				Profile:      decision.profile,
 				CredentialID: decision.credentialID,
 				Logger:       logger,
-				OnStreamEnd:  c.onStreamEnded,
-				Now:          c.now,
+				OnStreamEnd:  compiled.headerCredentials.onStreamEnded,
+				Now:          compiled.headerCredentials.now,
 			})
 		}
 		return r.WithContext(ctx), true, true

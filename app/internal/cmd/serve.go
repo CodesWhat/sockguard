@@ -28,6 +28,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproxy"
 	"github.com/codeswhat/sockguard/v3/app/internal/clientacl"
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/credentialstream"
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerclient"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/headercredential"
@@ -295,6 +296,7 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 		Runtime:     runtime,
 		Versioner:   versioner,
 	})
+	applyHeaderCredentialStreams(cfg, runtime.credentialStreams)
 	swappable := reload.NewSwappableHandler(handler)
 	coordinator := newReloadCoordinator(reloadCoordinatorParams{
 		RootCtx:                   cmd.Context(),
@@ -799,6 +801,10 @@ type serveRuntime struct {
 	// rebuilt on reload, and a limiter that lived in it would hand a guessing
 	// client a fresh budget every time the config changed.
 	credentialLimiter *clientacl.CredentialFailureLimiter
+	// credentialStreams is the live state of the header credentials that can
+	// open a stream. Process-scoped so a reload can end the streams an earlier
+	// chain admitted.
+	credentialStreams *credentialstream.Store
 }
 
 func newServeRuntime(cfg *config.Config, logger *slog.Logger, deps *serveDeps) (*serveRuntime, error) {
@@ -808,6 +814,7 @@ func newServeRuntime(cfg *config.Config, logger *slog.Logger, deps *serveDeps) (
 	}
 	runtime.execSessions = newExecSessionRegistry(cfg)
 	runtime.credentialLimiter = clientacl.NewCredentialFailureLimiter(nil)
+	runtime.credentialStreams = credentialstream.NewStore()
 	if cfg.OTLP.Enabled {
 		exporter, err := newOTLPExporter(cfg.OTLP)
 		if err != nil {
@@ -1853,9 +1860,12 @@ func withClientACLIdentity(cfg *config.Config, res *upstream.Resolver, logger *s
 	opts.HeaderCredentials.RejectWhenEmpty = keepHeaderCredentialAdmission
 	if runtime != nil {
 		opts.HeaderCredentials.Limiter = runtime.credentialLimiter
+		opts.HeaderCredentials.Streams = runtime.credentialStreams
 		if registry := runtime.metrics; registry != nil {
 			opts.HeaderCredentials.OnAuthenticated = registry.ObserveClientCredentialAuthentication
-			opts.HeaderCredentials.OnStreamEnded = registry.ObserveClientCredentialStreamEnded
+			opts.HeaderCredentials.OnStreamEnded = func(profile, credentialID string, cause credentialstream.Cause) {
+				registry.ObserveClientCredentialStreamEnded(profile, credentialID, string(cause))
+			}
 		}
 	}
 	return clientacl.MiddlewareWithRoundTripper(upstreamResolverFor(res, cfg), logger, opts)

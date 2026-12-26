@@ -7,6 +7,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/clientacl"
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/credentialstream"
 	"github.com/codeswhat/sockguard/v3/app/internal/metrics"
 )
 
@@ -20,7 +21,7 @@ const headerCredentialExpiryWarnWindow = 7 * 24 * time.Hour
 // validation already refused it, so this only matters to callers that skip
 // validation, and failing closed is the safe answer there.
 func clientHeaderCredentialOptions(cfg *config.Config) clientacl.HeaderCredentialOptions {
-	opts := clientacl.HeaderCredentialOptions{EndStreamsOnExpiry: cfg.Clients.EndStreamsOnCredentialExpiry}
+	opts := clientacl.HeaderCredentialOptions{EndStreams: cfg.Clients.EndStreamsWithCredential}
 	for _, entry := range cfg.Clients.HeaderCredentialProfiles {
 		assignment := clientacl.HeaderCredentialProfileAssignment{Profile: entry.Profile}
 		for _, cred := range entry.Credentials {
@@ -40,6 +41,12 @@ func clientHeaderCredentialOptions(cfg *config.Config) clientacl.HeaderCredentia
 		}
 	}
 	return opts
+}
+
+// applyHeaderCredentialStreams tells the open streams about a committed config:
+// which credentials are gone and when the others expire.
+func applyHeaderCredentialStreams(cfg *config.Config, streams *credentialstream.Store) {
+	clientacl.ApplyCredentialStreams(streams, clientHeaderCredentialOptions(cfg))
 }
 
 // warnIfHeaderCredentialsExpiring flags credentials that have expired or expire
