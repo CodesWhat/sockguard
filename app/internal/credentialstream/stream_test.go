@@ -2,6 +2,7 @@ package credentialstream
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -417,7 +418,7 @@ func TestServeRefusesAHeadWrittenRightAfterRemoval(t *testing.T) {
 			stream.Serve(rec, httptest.NewRequest(http.MethodGet, "/events", nil), func(w http.ResponseWriter, _ *http.Request) {
 				store.Apply(nil)
 				if hijack {
-					if _, _, err := http.NewResponseController(w).Hijack(); err != errStreamEnded {
+					if _, _, err := http.NewResponseController(w).Hijack(); !errors.Is(err, errStreamEnded) {
 						t.Errorf("Hijack() error = %v, want %v", err, errStreamEnded)
 					}
 				}

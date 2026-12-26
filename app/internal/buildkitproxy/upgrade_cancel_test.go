@@ -53,7 +53,7 @@ func TestDialDaemonH2CStopsWhenCanceled(t *testing.T) {
 			defer stop()
 			ctx, cancel := context.WithCancel(parent)
 			defer cancel()
-			var conn net.Conn = dialerSide
+			conn := dialerSide
 			if tt.atReturn {
 				conn = cancelOnDeadlineClear{Conn: dialerSide, cancel: cancel}
 			} else {
