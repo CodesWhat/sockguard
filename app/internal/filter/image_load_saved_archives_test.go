@@ -175,8 +175,16 @@ func TestImageLoadAcceptsWhatEnginesSave(t *testing.T) {
 					req = req.WithContext(logging.WithMeta(req.Context(), meta))
 					policy := newImageLoadPolicy(ImageLoadOptions{AllowedRegistries: []string{"ghcr.io"}, OwnerLabelKey: ownerKey})
 					reason, err := policy.inspect(nil, req, path)
-					if got := err == nil && reason == "" && meta.ImageLoad != nil && !meta.ImageLoad.ConfigsUnreadable; got != want {
+					got := err == nil && reason == ""
+					// Owner isolation also needs every config read.
+					if ownerKey != "" {
+						got = got && meta.ImageLoad != nil && !meta.ImageLoad.ConfigsUnreadable
+					}
+					if got != want {
 						t.Errorf("%s owner key %q: allowed = %v, want %v (reason %q, error %v)", path, ownerKey, got, want, reason, err)
+					}
+					if err := req.Body.Close(); err != nil {
+						t.Errorf("%s owner key %q: close body: %v", path, ownerKey, err)
 					}
 				}
 			}
