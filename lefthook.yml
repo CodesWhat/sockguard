@@ -17,7 +17,7 @@
 #   3. Go lint
 #   4. Qlty whole-repository check (the same gate CI's "Go CI / Qlty Check"
 #      job runs, through scripts/ci/go-qlty.sh)
-#   5. Go race tests for the changed packages (full suite + coverage floor
+#   5. Go tests for the changed packages (full race suite + coverage floor
 #      with SOCKGUARD_PREPUSH_FULL=1; always in CI)
 #   6. Compile integration and Podman build-tag boundaries
 #   7. Go vulnerability scan (govulncheck — reachable CVEs in deps + stdlib)
@@ -106,7 +106,7 @@ pre-push:
       priority: 3
       timeout: 4m
 
-    # Changed packages only, race-enabled; CI's Go Test job runs the full suite
+    # Changed packages only, without -race; CI's Go Test job runs the full suite
     # and the 96% production coverage floor (scripts/ci/go-test.sh).
     # go.mod/go.sum changes also compile every package. SOCKGUARD_PREPUSH_FULL=1
     # runs go-test.sh here, floor included.
