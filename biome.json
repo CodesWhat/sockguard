@@ -17,7 +17,9 @@
       "**/*.css",
       "!**/globals.css",
       "!website/src/lib/docs-search-index.generated.ts",
-      "!website/public/schema/sockguard.schema.json"
+      "!website/public/schema/sockguard.schema.json",
+      "!website/public/schema/refusal.schema.json",
+      "!website/public/schema/health.schema.json"
     ]
   },
   "formatter": {

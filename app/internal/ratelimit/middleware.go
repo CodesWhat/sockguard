@@ -60,16 +60,20 @@ func (r *profileReleaser) done() {
 const defaultCapacityRetryAfter = "1"
 
 // ThrottleResponse is the JSON body returned on every 429 throttle response.
+// Message is the Docker error-contract field; docker-py and moby read it.
 // RetryAfterSeconds is included only for rate-limit denials (where the bucket
 // math yields a meaningful wait time); concurrency and priority-floor denials
 // omit it from the body because the available capacity depends on other
 // clients finishing, but still send a Retry-After: 1 header.
 type ThrottleResponse struct {
-	// Message is the Docker error-contract field; docker-py and moby read it.
-	Message           string `json:"message"`
-	Reason            string `json:"reason"`
-	ReasonCode        string `json:"reason_code,omitempty"`
-	RetryAfterSeconds int    `json:"retry_after_seconds,omitempty"`
+	Message string `json:"message"`
+	// Without method, as on a throttle or approval-hold refusal, reason is one
+	// of a closed set of codes.
+	Reason     string `json:"reason"`
+	ReasonCode string `json:"reason_code,omitempty"`
+	// RetryAfterSeconds is how long to wait before retrying a rate-limit
+	// refusal.
+	RetryAfterSeconds int `json:"retry_after_seconds,omitempty"`
 }
 
 // ProfileOptions configures rate limiting and concurrency caps for a single
