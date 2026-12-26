@@ -647,6 +647,17 @@
       "additionalProperties": false,
       "description": "ClientProfileResponseConfig configures per-profile visibility control on Docker read endpoints.",
       "properties": {
+        "deny_verbosity": {
+          "description": "DenyVerbosity overrides response.deny_verbosity for the refusals made after this profile is selected: \"minimal\", \"code\" or \"verbose\". Unset or empty inherits the root value, and a set value can raise or lower the detail. The --deny-verbosity flag and SOCKGUARD_RESPONSE_DENY_VERBOSITY set the root value only, so this still wins over them.",
+          "enum": [
+            "",
+            "minimal",
+            "code",
+            "verbose",
+            null
+          ],
+          "type": ["string", "null"]
+        },
         "image_patterns": {
           "description": "ImagePatterns is a per-profile glob pattern list matched against container Image fields and image RepoTags. See ResponseConfig.ImagePatterns.",
           "items": {
@@ -2868,6 +2879,7 @@
         "deny_verbosity": {
           "enum": [
             "minimal",
+            "code",
             "verbose",
             null
           ],

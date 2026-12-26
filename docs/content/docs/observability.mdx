@@ -168,7 +168,10 @@ is exported as `reason_code="unknown"`. New codes are added as new guards land
 and follow the same naming scheme, so alert on prefixes rather than pinning the
 full set.
 
-With `response.deny_verbosity: verbose`, most denial responses carry the same
+### Denial reason codes
+
+With `response.deny_verbosity: code` or `verbose`, set at the root or on a
+client profile, most denial responses carry the same
 code. A JSON refusal body Sockguard
 writes has a `reason_code` field holding the exact string the access and audit
 logs record as `reason_code` for that request, so a client can match a refusal
@@ -178,24 +181,30 @@ denials, body-inspection refusals (including the 413 and 400 paths), rate and
 concurrency limits, client ACL denials, approval-hold refusals, and the other
 ownership and visibility refusals include it.
 
-Three kinds of refusal don't carry it, because a code would name the guard or
-the cause the body is built to hide. The logs keep the code in each case:
+A missing `reason_code` is normal, so don't treat it as an error. Branch on the
+HTTP status first, use `reason_code` or `reason` when the body has one, and
+otherwise treat the request as refused without a stated cause. An operator can
+still find the cause in the logs by the request's ID, method and path. The field
+is missing in these cases:
 
-- The visibility guard's 404 for a hidden resource. A hidden resource and an
-  absent one get the same body, byte for byte, so a client can't use the
-  response to learn that a name exists. The log still records
-  `visibility_policy_hid_resource` or `visibility_resource_not_found`.
-- Client header credential failures. Their body is the same for every failure
-  cause, and the specific `client_credential_*` code appears only in the logs.
 - Every denial under `response.deny_verbosity: minimal`, which is the default.
-  A code names the guard that refused the request, and `minimal` exists so a
-  denied caller can't learn that. No refusal body carries `reason_code` in this
-  mode, whichever guard wrote it: filter rules and request-body inspection,
-  ownership, visibility, client ACL, rate and concurrency limits, approval
-  holds and the BuildKit tunnel refusal. The access log, audit log and metrics
-  keep the code. The rate-limit and approval-hold bodies keep their `reason`
-  field, which is part of their contract. Set `verbose` while authoring rules to
-  get the code back in the body.
+  A profile's `response.deny_verbosity` overrides the root value for the
+  refusals made after that profile is selected. A code names the guard that
+  refused the request, and `minimal` exists so a denied caller can't learn
+  that. No refusal body carries `reason_code` in this mode, whichever guard
+  wrote it. The access log, audit log and metrics keep the code. The throttle
+  and approval-hold bodies keep their `reason` field, which is part of their
+  contract. Set `code` to get the code back in the body, or `verbose` while
+  authoring rules to get the reason too.
+- The visibility guard's 404 for a hidden resource, at any verbosity. A hidden
+  resource and an absent one get the same body, byte for byte, so a client can't
+  use the response to learn that a name exists. The log still records
+  `visibility_policy_hid_resource` or `visibility_resource_not_found`.
+- Client header credential failures, both the 401 and the 429 for too many
+  failures. The body is the same for every cause, and the specific
+  `client_credential_*` code appears only in the logs.
+- Upstream errors on upgraded connections (attach and exec start), BuildKit
+  tunnel upgrade errors, and most admin endpoint errors. These never carry it.
 
 ```json
 {
@@ -223,6 +232,29 @@ the cause the body is built to hide. The logs keep the code in each case:
 The mediated BuildKit tunnel has its own `buildkit_*` reason codes, but they
 only appear on the `buildkit_rpc` audit event, not on these metrics: a mediated
 gRPC call is not a separate HTTP request.
+
+## Refusal bodies
+
+Every JSON body Sockguard writes to refuse a request, or to say it couldn't
+complete one, matches
+[`refusal.schema.json`](https://getsockguard.com/schema/refusal.schema.json).
+Only `message` is always there. Ignore fields you don't know.
+
+| Field | Type | When it's there |
+| --- | --- | --- |
+| `message` | string | Always. Docker clients read it. Don't match on the wording. |
+| `reason_code` | string | See [Denial reason codes](#denial-reason-codes) for when it's missing. The set is open: new codes get added. |
+| `reason` | string | Throttle and approval-hold refusals, as a code from a closed set. Verbose rule and body-inspection refusals, as free text. A body with `method` is the free-text kind. |
+| `method` | string | Verbose rule and body-inspection refusals. |
+| `path` | string | Verbose rule and body-inspection refusals, with sensitive segments redacted. |
+| `retry_after_seconds` | integer | Rate-limit refusals. Other 429s can send only a `Retry-After` header. |
+| `approval.id` | string | Approval-hold refusals about a specific hold. |
+| `approval.state` | string | With `approval.id`: `pending`, `approved`, `denied`, `consumed`, `expired` or `canceled`. |
+| `approval.expires` | string | RFC 3339, with `reason: approval_pending`. That includes `state: approved` when the approval landed just after the wait ended. |
+
+The schema doesn't cover mediated BuildKit refusals, which are gRPC statuses,
+image pull progress lines, which are Docker's stream, error bodies passed
+through from the daemon, or admin validate and diff results.
 
 ## Example scrape config
 
@@ -433,6 +465,24 @@ that gap:
 - When `metrics.enabled` is also true, Sockguard exports
   `sockguard_upstream_api_up` (gauge) and
   `sockguard_upstream_readiness_checks_total{result=...}` (counter).
+
+Both endpoints answer with the body described by
+[`health.schema.json`](https://getsockguard.com/schema/health.schema.json):
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `status` | string | `healthy` (HTTP 200) or `unhealthy` (HTTP 503). |
+| `upstream` | string | `connected` from `/health`, `ready` from `/ready`, `unreachable` from either, or `checking` before the first probe finishes. |
+| `error` | string | Only when unhealthy: `upstream unreachable`, `listener not serving` or `upstream check in progress`. |
+| `version` | string | Sockguard version. |
+| `uptime_seconds` | integer | Whole seconds since start. |
+| `listeners` | array | Always present, possibly empty. |
+| `listeners[].name` | string | Configured listener name. |
+| `listeners[].role` | string | `main`, `admin` or `health`. |
+| `listeners[].network` | string | `unix` or `tcp`. |
+| `listeners[].state` | string | `bound`, `serving`, `draining`, `failed` or `stopped`. |
+
+The health-only listener answers with a status code and no body.
 
 `/health` (and the watchdog) remain your **liveness** signal — "the process is
 up and the socket is dialable." `/ready` is your **readiness** signal — "the

@@ -68,7 +68,7 @@ func TestRateLimitBodyDropsReasonCodeUnderMinimalKeepsReason(t *testing.T) {
 		ResolveProfile: resolveProfileFn("ci"),
 		Now:            clk.Now,
 	})
-	handler := logging.MinimalDenyBodiesMiddleware(true)(logging.AccessLogMiddleware(logger)(mw(okHandler)))
+	handler := logging.MinimalDenyBodiesMiddleware(true, nil)(logging.AccessLogMiddleware(logger)(mw(okHandler)))
 
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/containers/json", nil))
 	access.Reset()

@@ -1988,6 +1988,12 @@ type ConcurrencyConfig struct {
 // ClientProfileResponseConfig configures per-profile visibility control on
 // Docker read endpoints.
 type ClientProfileResponseConfig struct {
+	// DenyVerbosity overrides response.deny_verbosity for the refusals made
+	// after this profile is selected: "minimal", "code" or "verbose". Unset or
+	// empty inherits the root value, and a set value can raise or lower the
+	// detail. The --deny-verbosity flag and SOCKGUARD_RESPONSE_DENY_VERBOSITY
+	// set the root value only, so this still wins over them.
+	DenyVerbosity         string   `mapstructure:"deny_verbosity"`
 	VisibleResourceLabels []string `mapstructure:"visible_resource_labels"`
 	// NamePatterns is a per-profile glob pattern list matched against container
 	// names and image short names. See ResponseConfig.NamePatterns.
