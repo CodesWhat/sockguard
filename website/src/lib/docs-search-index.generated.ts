@@ -52,7 +52,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [2,"Generating mTLS material","generating-mtls-material"],
   [2,"Generating header credentials","generating-header-credentials"],
   [2,"Header Credential Profiles","header-credential-profiles"],
-  [2,"Ending streams at expiry","ending-streams-at-expiry"],
+  [2,"Ending streams with the credential","ending-streams-with-the-credential"],
   [2,"Per-Client ACLs And Profiles","per-client-acls-and-profiles"],
   [2,"Rate Limiting and Concurrency Caps","rate-limiting-and-concurrency-caps"],
   [2,"Token-bucket rate limiting","token-bucket-rate-limiting"],
