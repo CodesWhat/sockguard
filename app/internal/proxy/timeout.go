@@ -138,10 +138,10 @@ const (
 
 // credentialEndingStreams places every route that can be exempt from both
 // deadlines, and any other that streams until it is cut off: true ends with the
-// client credential, false runs to completion. The exemption alone is too wide to end on, since it covers
-// transfers and changes that finish by themselves and whose outcome the caller
-// needs. TestCredentialStreamPlacesEveryExemptRoute fails for a route missing
-// here. Attach and exec start are not listed: the hijack handler serves them.
+// client credential, false runs to completion. The exemption alone is too wide
+// to end on, since it covers transfers and changes that finish by themselves
+// and whose outcome the caller needs. TestCredentialStreamPlacesEveryExemptRoute
+// fails for a route missing here. Attach and exec start are not listed: the hijack handler serves them.
 var credentialEndingStreams = map[string]bool{
 	// Follow, watch and wait: no end of their own.
 	"GET /events":                         true,
@@ -162,8 +162,9 @@ var credentialEndingStreams = map[string]bool{
 	// Builds, and BuildKit tunnels that are not mediated.
 	"POST /build":        true,
 	"POST /libpod/build": true,
-	// Not exempt from the deadlines, but its output streams like any build's.
+	// Not exempt from the deadlines, but both stream until they are cut off.
 	"POST /libpod/local/build": true,
+	"GET /libpod/pods/stats":   true,
 	"POST /session":            true,
 	"POST /grpc":               true,
 
@@ -221,9 +222,9 @@ var endingRouteIDs = sync.OnceValue(func() map[route.ID]bool {
 })
 
 // endsWithCredential reports whether r's response has to be ended when its
-// credential expires or is removed. For follow and stream one decoder reading a stream is
-// enough, the opposite of the deadline exemption: here a wrong "finite" would
-// leave a stream open after the credential.
+// credential expires or is removed. For follow and stream one decoder reading a
+// stream is enough, the opposite of the deadline exemption: here a wrong
+// "finite" would leave a stream open after the credential.
 func endsWithCredential(w http.ResponseWriter, r *http.Request, podmanUpstream, mixed bool) bool {
 	rc := routeForRequest(w, r)
 	if !rc.ok || !endingRouteIDs()[rc.id] {
@@ -244,6 +245,12 @@ func endsWithCredential(w http.ResponseWriter, r *http.Request, podmanUpstream, 
 			return false
 		}
 		return d.anyStreams(r, "stream", false)
+	case route.StreamNever:
+		// The route table lists pods/stats as finite, but Podman streams it
+		// unless stream is false.
+		if rc.kind == route.KindPod {
+			return d.anyStreams(r, "stream", true)
+		}
 	}
 	return true
 }

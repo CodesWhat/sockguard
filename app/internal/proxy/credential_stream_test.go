@@ -452,7 +452,7 @@ func TestCredentialStreamPlacesEveryExemptRoute(t *testing.T) {
 		}
 	}
 	// Listed although they keep the deadlines.
-	bounded := []string{"POST /libpod/local/build"}
+	bounded := []string{"POST /libpod/local/build", "GET /libpod/pods/stats"}
 	for _, r := range bounded {
 		if !slices.ContainsFunc(route.Entries(), func(e route.Entry) bool { return e.Method+" "+e.Pattern == r }) {
 			t.Errorf("%s is not a route", r)
@@ -508,6 +508,9 @@ func TestEndsWithCredential(t *testing.T) {
 		{method: "GET", target: "/containers/a/top?stream=1", podman: true, want: true},
 		{method: "GET", target: "/libpod/pods/a/top?stream=true", podman: true, want: true},
 		{method: "GET", target: "/libpod/pods/a/top", podman: true},
+		{method: "GET", target: "/libpod/pods/stats", podman: true, want: true},
+		{method: "GET", target: "/v5.0.0/libpod/pods/stats?all=true&stream=true", podman: true, want: true},
+		{method: "GET", target: "/libpod/pods/stats?stream=false", podman: true},
 		// Ambiguous on Podman: exempt from no deadline, ended all the same.
 		{method: "GET", target: "/libpod/containers/a/logs?follow=true&Follow=false", podman: true, want: true},
 		{method: "GET", target: "/libpod/containers/a/b/logs?follow=true", podman: true, want: true},
