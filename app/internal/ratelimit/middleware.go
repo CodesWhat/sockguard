@@ -59,7 +59,7 @@ func (r *profileReleaser) done() {
 // no bucket math yields a wait time.
 const defaultCapacityRetryAfter = "1"
 
-// ThrottleResponse is the JSON body returned on every 429 throttle response.
+// ThrottleResponse is the JSON body returned on the rate and concurrency limiter's 429 responses.
 // Message is the Docker error-contract field; docker-py and moby read it.
 // RetryAfterSeconds is included only for rate-limit denials (where the bucket
 // math yields a meaningful wait time); concurrency and priority-floor denials
