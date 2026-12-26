@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Refuse an upload that can't be spooled for inspection in warn and audit rollout modes too. When Sockguard couldn't create the temp file, those modes forwarded the build context, image load, image import, container archive or plugin uninspected. The refusal's reason now says there's no temporary storage, and it keeps `403` and `request_body_inspection_failed`.
 - Accept the archives `docker save` and `podman save` write on `POST /images/load` and `POST /libpod/images/load`. Single-image archives were refused with `OCI image archive cannot be fully inspected` when they came from Docker's classic image store, from its containerd store with only some platforms of a multi-platform image, or from Podman.
 - Hide `Env` values in the query string of an approval request, as they already are in the body. Clients built on dockerode send the create body in both places, so `sockguard approvals` showed the values.
 - Limit build contexts to 3 GiB of the 4 GiB temporary storage shared by inspected uploads, so large builds can't make other clients' image loads and archive uploads fail with a 503.

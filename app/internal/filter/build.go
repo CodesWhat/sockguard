@@ -716,7 +716,7 @@ type spooledRequestBody struct {
 func (io_ ioDeps) spoolRequestBodyToTempFile(r *http.Request, prefix string, maxBytes int64) (*spooledRequestBody, int64, error) {
 	file, err := io_.CreateTempFile("", prefix)
 	if err != nil {
-		return nil, 0, fmt.Errorf("create temp file: %w", err)
+		return nil, 0, noTempStorageRejection(fmt.Errorf("create temp file: %w", err))
 	}
 
 	budget := io_.spoolBudget()
