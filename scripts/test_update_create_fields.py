@@ -31,6 +31,8 @@ components:
           properties:
             Privileged:
               type: "boolean"
+            RestartPolicy:
+              $ref: "#/components/schemas/RestartPolicy"
             LogConfig:
               type: "object"
               properties:
@@ -82,7 +84,7 @@ class DeriveTest(unittest.TestCase):
         version, root, host = create_fields.derive(OPENAPI)
         self.assertEqual(version, "9.9")
         self.assertEqual(root, ["HostConfig", "Hostname", "Image", "NetworkingConfig"])
-        self.assertEqual(host, ["CpuShares", "LogConfig", "Memory", "Privileged"])
+        self.assertEqual(host, ["CpuShares", "LogConfig", "Memory", "Privileged", "RestartPolicy"])
 
     def test_collects_every_all_of_part(self):
         split = OPENAPI.replace(
@@ -123,6 +125,25 @@ class DeriveTest(unittest.TestCase):
                 self.assertIn(old, OPENAPI)
                 with self.assertRaises(ValueError):
                     create_fields.derive(OPENAPI.replace(old, new))
+    def test_fails_on_refs_it_does_not_follow(self):
+        extra = "#/components/schemas/Extra"
+        resources = """        - $ref: "#/components/schemas/Resources"\n"""
+        body = """                - $ref: "#/components/schemas/ContainerConfig"\n"""
+        config = """    ContainerConfig:\n      type: "object"\n"""
+        for label, old, new, message in (
+            ("HostConfig", resources, resources + f'        - $ref: "{extra}"\n', f"HostConfig.*{extra}"),
+            ("ContainerConfig", config, config + f'      allOf:\n        - $ref: "{extra}"\n', f"ContainerConfig.*{extra}"),
+            ("create body", body, body + f'                - $ref: "{extra}"\n', f"create body.*{extra}"),
+            ("nested allOf", body, body + f'                - allOf:\n                    - $ref: "{extra}"\n', f"create body.*{extra}"),
+            ("direct", config, config + f'      $ref: "{extra}"\n', f"ContainerConfig.*{extra}"),
+            ("anyOf", config, config + f'      anyOf:\n        - $ref: "{extra}"\n', "ContainerConfig.*anyOf"),
+            ("oneOf", resources, resources + f'        - oneOf:\n            - $ref: "{extra}"\n', "HostConfig.*oneOf"),
+            ("Resources ref removed", resources, "", "HostConfig.*Resources"),
+        ):
+            with self.subTest(label):
+                self.assertIn(old, OPENAPI)
+                with self.assertRaisesRegex(ValueError, message):
+                    create_fields.derive(OPENAPI.replace(old, new, 1))
 
 
 if __name__ == "__main__":

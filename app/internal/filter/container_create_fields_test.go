@@ -3,6 +3,7 @@ package filter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -193,6 +194,47 @@ type openAPISchema struct {
 	Ref        string               `yaml:"$ref"`
 	Properties map[string]yaml.Node `yaml:"properties"`
 	AllOf      []openAPISchema      `yaml:"allOf"`
+	AnyOf      yaml.Node            `yaml:"anyOf"`
+	OneOf      yaml.Node            `yaml:"oneOf"`
+}
+
+// refs lists the schema-level $refs, its own and those of its allOf parts. It
+// fails on anyOf and oneOf, which nothing here follows.
+func (s openAPISchema) refs() ([]string, error) {
+	if !s.AnyOf.IsZero() || !s.OneOf.IsZero() {
+		return nil, errors.New("uses anyOf or oneOf, which is not followed")
+	}
+	var refs []string
+	if s.Ref != "" {
+		refs = append(refs, s.Ref)
+	}
+	for _, part := range s.AllOf {
+		inner, err := part.refs()
+		if err != nil {
+			return nil, err
+		}
+		refs = append(refs, inner...)
+	}
+	return refs, nil
+}
+
+// checkRefs fails when the schema pulls in anything but follows, the one $ref
+// the caller reads separately ("" for none), or stops pulling that in. Either
+// way fields would go unread without a word.
+func (s openAPISchema) checkRefs(label, follows string) error {
+	refs, err := s.refs()
+	if err != nil {
+		return fmt.Errorf("%s %w", label, err)
+	}
+	for _, ref := range refs {
+		if ref != follows {
+			return fmt.Errorf("%s references %s, which is not followed", label, ref)
+		}
+	}
+	if follows != "" && !slices.Contains(refs, follows) {
+		return fmt.Errorf("%s no longer references %s", label, follows)
+	}
+	return nil
 }
 
 // propertyNames lists the schema's own properties and those of its inline
@@ -232,20 +274,31 @@ func openAPICreateFields(spec []byte) (version string, root, hostConfig []string
 	}
 
 	fields := map[string][]string{}
-	for _, name := range []string{"ContainerConfig", "Resources", "HostConfig"} {
-		fields[name] = doc.Components.Schemas[name].propertyNames()
+	for name, follows := range map[string]string{
+		"ContainerConfig": "",
+		"Resources":       "",
+		"HostConfig":      "#/components/schemas/Resources",
+	} {
+		schema, ok := doc.Components.Schemas[name]
+		if !ok {
+			return "", nil, nil, fmt.Errorf("openapi.yaml has no components.schemas.%s", name)
+		}
+		if err := schema.checkRefs("components.schemas."+name, follows); err != nil {
+			return "", nil, nil, err
+		}
+		fields[name] = schema.propertyNames()
 		if len(fields[name]) == 0 {
 			return "", nil, nil, fmt.Errorf("openapi.yaml has no components.schemas.%s with properties", name)
 		}
 	}
 
 	body := doc.Paths["/containers/create"]["post"].RequestBody.Content["application/json"].Schema
-	extendsConfig := slices.ContainsFunc(body.AllOf, func(part openAPISchema) bool {
-		return part.Ref == "#/components/schemas/ContainerConfig"
-	})
+	if err := body.checkRefs("the /containers/create body", "#/components/schemas/ContainerConfig"); err != nil {
+		return "", nil, nil, err
+	}
 	added := body.propertyNames()
-	if !extendsConfig || len(added) == 0 {
-		return "", nil, nil, fmt.Errorf("the /containers/create body schema no longer adds properties to ContainerConfig; the openapi.yaml layout moved")
+	if len(added) == 0 {
+		return "", nil, nil, errors.New("the /containers/create body schema adds no properties to ContainerConfig; the openapi.yaml layout moved")
 	}
 
 	root = append(fields["ContainerConfig"], added...)
@@ -280,6 +333,8 @@ components:
           properties:
             Privileged:
               type: boolean
+            RestartPolicy:
+              $ref: "#/components/schemas/RestartPolicy"
 paths:
   /containers/create:
     post:
@@ -332,7 +387,7 @@ func TestCreateFieldsOpenAPIExtraction(t *testing.T) {
 		if !slices.Equal(root, wantRoot) {
 			t.Errorf("%s: root = %v, want %v", name, root, wantRoot)
 		}
-		if want := []string{"Memory", "Privileged"}; !slices.Equal(hostConfig, want) {
+		if want := []string{"Memory", "Privileged", "RestartPolicy"}; !slices.Equal(hostConfig, want) {
 			t.Errorf("%s: hostConfig = %v, want %v", name, hostConfig, want)
 		}
 	}
@@ -346,6 +401,44 @@ func TestCreateFieldsOpenAPIExtraction(t *testing.T) {
 		if _, _, _, err := openAPICreateFields([]byte(spec)); err == nil {
 			t.Errorf("openAPICreateFields() accepted a spec with %q renamed to %q", moved[0], moved[1])
 		}
+	}
+}
+
+func TestCreateFieldsOpenAPIRejectsUnfollowedRefs(t *testing.T) {
+	const (
+		extra     = "#/components/schemas/Extra"
+		resources = "        - $ref: \"#/components/schemas/Resources\"\n"
+		body      = "                - $ref: \"#/components/schemas/ContainerConfig\"\n"
+		config    = "    ContainerConfig:\n      type: object\n"
+	)
+	for _, tc := range []struct {
+		name, old, replacement string
+		want                   []string
+	}{
+		{"HostConfig", resources, resources + "        - $ref: \"" + extra + "\"\n", []string{"HostConfig", extra}},
+		{"ContainerConfig", config, config + "      allOf:\n        - $ref: \"" + extra + "\"\n", []string{"ContainerConfig", extra}},
+		{"create body", body, body + "                - $ref: \"" + extra + "\"\n", []string{"create body", extra}},
+		{"nested allOf", body, body + "                - allOf:\n                    - $ref: \"" + extra + "\"\n", []string{"create body", extra}},
+		{"direct", config, config + "      $ref: \"" + extra + "\"\n", []string{"ContainerConfig", extra}},
+		{"anyOf", config, config + "      anyOf:\n        - $ref: \"" + extra + "\"\n", []string{"ContainerConfig", "anyOf"}},
+		{"oneOf", resources, resources + "        - oneOf:\n            - $ref: \"" + extra + "\"\n", []string{"HostConfig", "oneOf"}},
+		{"Resources ref removed", resources, "", []string{"HostConfig", "Resources"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := strings.Replace(miniCreateOpenAPI, tc.old, tc.replacement, 1)
+			if spec == miniCreateOpenAPI {
+				t.Fatal("the variant did not change the fixture")
+			}
+			_, _, _, err := openAPICreateFields([]byte(spec))
+			if err == nil {
+				t.Fatal("openAPICreateFields() accepted it")
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not name %q", err, want)
+				}
+			}
+		})
 	}
 }
 

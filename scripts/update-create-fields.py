@@ -66,26 +66,50 @@ def schema_block(lines, name):
     return schemas[start:end]
 
 
-def properties_of(lines, name):
-    """Names under the shallowest `properties:` keys of one schema."""
-    block = [line for line in schema_block(lines, name) if line.lstrip()[:1] not in ("", "#")]
-    indents = [len(line) - len(line.lstrip()) for line in block if line.strip() == "properties:"]
-    if not indents:
-        raise ValueError(f"schema {name} has no properties block")
-    indent = min(indents)
-    found = []
-    inside = False
+def schema_fields(block, label, follows):
+    """Property names of one schema, its own and those of its allOf parts.
+
+    follows is the one $ref the caller reads separately, or None. Any other
+    schema-level $ref, or a missing follows, would hide fields, so both raise.
+    A $ref inside a property's value is that property's business.
+    """
+    found, refs, parents = [], [], []
     for line in block:
-        depth = len(line) - len(line.lstrip())
-        if depth <= indent:
-            inside = line.strip() == "properties:" and depth == indent
+        if line.lstrip()[:1] in ("", "#"):
             continue
-        match = re.fullmatch(" " * (indent + 2) + r"(\w+):", line)
-        if inside and match:
-            found.append(match[1])
+        item = re.match(r"( *)(- )?(.*)", line)
+        depth = len(item[1]) + len(item[2] or "")
+        while parents and parents[-1][0] >= depth:
+            parents.pop()
+        path = [key for _, key in parents]
+        entry = re.match(r"""["']?([$\w]+)["']?:(?:\s+(.*))?$""", item[3])
+        parents.append((depth, entry[1] if entry else ""))
+        if path[-1:] == ["properties"] and set(path[:-1]) <= {"allOf"}:
+            if entry:
+                found.append(entry[1])
+            continue
+        if set(path) - {"allOf"}:
+            continue
+        key, value = (entry[1], (entry[2] or "").strip()) if entry else ("", item[3])
+        if key == "$ref":
+            refs.append(value.strip("\"'"))
+        elif key in ("anyOf", "oneOf"):
+            raise ValueError(f"{label} uses {key}, which is not followed")
+        elif value.startswith(("{", "[")) and key in ("", "allOf", "properties"):
+            raise ValueError(f"{label} has an inline schema that is not read: {line.strip()}")
+    for ref in refs:
+        if ref != follows:
+            raise ValueError(f"{label} references {ref}, which is not followed")
+    if follows and follows not in refs:
+        raise ValueError(f"{label} no longer references {follows}")
     if not found:
-        raise ValueError(f"schema {name} lists no properties")
+        raise ValueError(f"{label} lists no properties")
     return found
+
+
+def properties_of(lines, name, follows=None):
+    """Property names of one `components.schemas` entry."""
+    return schema_fields(schema_block(lines, name), f"schema {name}", follows)
 
 
 def create_body_extras(text):
@@ -95,16 +119,10 @@ def create_body_extras(text):
         raise ValueError("openapi.yaml has no /containers/create path")
     section = re.split(r"\n  /\S+:\n", parts[1], maxsplit=1)[0]
     body = section.split("\n      requestBody:\n", 1)
-    if len(body) != 2 or "schema:" not in body[1]:
+    schema = re.search(r"(?m)^( +)schema:\n((?:\1 .*\n|[ \t]*(?:#.*)?\n)*)", body[1] + "\n") if len(body) == 2 else None
+    if not schema:
         raise ValueError("the create route has no requestBody schema")
-    schema = body[1].split("schema:", 1)[1].split("example:", 1)[0]
-    if "#/components/schemas/ContainerConfig" not in schema:
-        raise ValueError("the create body no longer extends ContainerConfig")
-    block = re.search(r"(?m)^( +)properties:\n", schema)
-    found = re.findall(rf"(?m)^{block[1]}  (\w+):\s*$", schema[block.end() :]) if block else []
-    if not found:
-        raise ValueError("the create body adds no properties to ContainerConfig")
-    return found
+    return schema_fields(schema[2].split("\n"), "the create body", "#/components/schemas/ContainerConfig")
 
 
 def derive(text):
@@ -113,7 +131,7 @@ def derive(text):
     if not version:
         raise ValueError("openapi.yaml has no info.version")
     root = properties_of(lines, "ContainerConfig") + create_body_extras(text)
-    host = properties_of(lines, "Resources") + properties_of(lines, "HostConfig")
+    host = properties_of(lines, "Resources") + properties_of(lines, "HostConfig", "#/components/schemas/Resources")
     for label, names in (("root", root), ("host_config", host)):
         if len(set(names)) != len(names):
             raise ValueError(f"duplicate {label} field names: {sorted(names)}")
