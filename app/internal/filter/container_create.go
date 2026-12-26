@@ -531,6 +531,13 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 	return p
 }
 
+// acceptingCgroupParent returns p accepting parent, the exact cgroup parent an
+// enforce mutation rule writes.
+func (p containerCreatePolicy) acceptingCgroupParent(parent string) containerCreatePolicy {
+	p.operatorCgroupParent = parent
+	return p
+}
+
 // imageTrustFields holds the constructed cosign verification machinery shared
 // by the container-create and service inspectors.
 type imageTrustFields struct {

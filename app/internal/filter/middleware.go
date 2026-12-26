@@ -620,8 +620,7 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 	containerCreateMutationEntry := requestInspectPolicy{http.MethodPost, route.HookContainerCreate, inspectSeverityCritical, containerCreateMutation.inspect, "failed to apply container create admission mutations", "unable to apply container create admission mutations"}
 	libpodContainerCreateMutationEntry := requestInspectPolicy{http.MethodPost, route.HookLibpodContainerCreate, inspectSeverityCritical, libpodContainerCreateMutation.inspect, "failed to apply libpod container create admission mutations", "unable to apply libpod container create admission mutations"}
 	serviceMutationEntry := requestInspectPolicy{http.MethodPost, route.HookService, inspectSeverityCritical, serviceMutation.inspect, "failed to apply service admission mutations", "unable to apply service admission mutations"}
-	containerCreate := newContainerCreatePolicy(cfg.ContainerCreate)
-	containerCreate.operatorCgroupParent = mutationEng.enforcedCgroupParent()
+	containerCreate := newContainerCreatePolicy(cfg.ContainerCreate).acceptingCgroupParent(mutationEng.enforcedCgroupParent())
 	all := []requestInspectPolicy{
 		// The two admission-mutation entries are registered BEFORE
 		// container_create/service in this same slice, at the same
