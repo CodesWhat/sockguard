@@ -26,10 +26,10 @@ import (
 //   - Ungated: nothing reads the field. The reason is the claim that passing
 //     it uninspected is safe, or the gap that is not yet closed.
 //
-// The compat universe is the moby swagger snapshot behind
+// The compat universe is the moby openapi.yaml snapshot behind
 // TestCreateFieldsAreClassified plus the struct-only fields. Its ungated
 // reasons stay in containerCreateInertFields, the one place they live; a
-// swagger field in neither that list nor compatFieldCoverage fails here. The
+// openapi.yaml field in neither that list nor compatFieldCoverage fails here. The
 // libpod universe is libpodSpecGeneratorRootFields, the Podman v6.2.0
 // snapshot.
 //

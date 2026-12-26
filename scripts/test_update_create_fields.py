@@ -7,55 +7,70 @@ spec = importlib.util.spec_from_file_location("update_create_fields", SCRIPT)
 create_fields = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(create_fields)
 
-SWAGGER = '''
+OPENAPI = '''
+openapi: "3.2.0"
 info:
   title: "Engine API"
   version: "9.9"
-definitions:
-  Resources:
-    type: "object"
-    properties:
-      Memory:
-        type: "integer"
-        description: "nested:"
-      CpuShares:
-        type: "integer"
-  HostConfig:
-    allOf:
-      - $ref: "#/definitions/Resources"
-      - type: "object"
-        properties:
-          Privileged:
-            type: "boolean"
-          LogConfig:
-            type: "object"
-            properties:
-              Type:
-                type: "string"
-  ContainerConfig:
-    type: "object"
-    properties:
-      Hostname:
-        type: "string"
-      Image:
-        type: "string"
+components:
+  schemas:
+    Resources:
+      type: "object"
+      properties:
+        # Applicable to all platforms
+        Memory:
+          type: "integer"
+          description: "nested:"
+    # Applicable to UNIX platforms
+        CpuShares:
+          type: "integer"
+    HostConfig:
+      allOf:
+        - $ref: "#/components/schemas/Resources"
+        - type: "object"
+          properties:
+            Privileged:
+              type: "boolean"
+            LogConfig:
+              type: "object"
+              properties:
+                Type:
+                  type: "string"
+    ContainerConfig:
+      type: "object"
+      properties:
+        Hostname:
+          type: "string"
+        Image:
+          type: "string"
 paths:
   /containers/create:
     post:
       parameters:
-        - name: "body"
-          in: "body"
+        - name: "name"
+          in: "query"
           schema:
-            allOf:
-              - $ref: "#/definitions/ContainerConfig"
-              - type: "object"
-                properties:
-                  HostConfig:
-                    $ref: "#/definitions/HostConfig"
-                  NetworkingConfig:
-                    $ref: "#/definitions/NetworkingConfig"
-            example:
-              Hostname: ""
+            type: "string"
+      responses:
+        "201":
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ContainerCreateResponse"
+      requestBody:
+        content:
+          "application/json":
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/ContainerConfig"
+                - type: "object"
+                  properties:
+                    HostConfig:
+                      $ref: "#/components/schemas/HostConfig"
+                    NetworkingConfig:
+                      $ref: "#/components/schemas/NetworkingConfig"
+              example:
+                Hostname: ""
   /containers/{id}/json:
     get:
       responses: {}
@@ -64,19 +79,50 @@ paths:
 
 class DeriveTest(unittest.TestCase):
     def test_collects_top_level_properties_only(self):
-        version, root, host = create_fields.derive(SWAGGER)
+        version, root, host = create_fields.derive(OPENAPI)
         self.assertEqual(version, "9.9")
         self.assertEqual(root, ["HostConfig", "Hostname", "Image", "NetworkingConfig"])
         self.assertEqual(host, ["CpuShares", "LogConfig", "Memory", "Privileged"])
 
-    def test_fails_when_the_create_body_stops_extending_container_config(self):
-        moved = SWAGGER.replace("#/definitions/ContainerConfig", "#/definitions/Other")
-        with self.assertRaises(ValueError):
-            create_fields.derive(moved)
+    def test_collects_every_all_of_part(self):
+        split = OPENAPI.replace(
+            """    ContainerConfig:
+      type: "object"
+      properties:
+        Hostname:
+          type: "string"
+        Image:
+          type: "string"
+""",
+            """    ContainerConfig:
+      allOf:
+        - type: "object"
+          properties:
+            Hostname:
+              type: "string"
+        - type: "object"
+          properties:
+            Image:
+              type: "string"
+""",
+        )
+        self.assertNotEqual(split, OPENAPI)
+        _, root, _ = create_fields.derive(split)
+        self.assertEqual(root, ["HostConfig", "Hostname", "Image", "NetworkingConfig"])
 
-    def test_fails_on_a_missing_definition(self):
-        with self.assertRaises(ValueError):
-            create_fields.derive(SWAGGER.replace("  Resources:", "  Renamed:"))
+    def test_fails_when_the_layout_moves(self):
+        for old, new in (
+            ("#/components/schemas/ContainerConfig", "#/components/schemas/Other"),
+            ("    Resources:\n", "    Renamed:\n"),
+            ("  schemas:\n", "  other:\n"),
+            ("  /containers/create:\n", "  /containers/new:\n"),
+            ("      requestBody:\n", "      body:\n"),
+            ("                  properties:\n", "                  other:\n"),
+        ):
+            with self.subTest(old=old):
+                self.assertIn(old, OPENAPI)
+                with self.assertRaises(ValueError):
+                    create_fields.derive(OPENAPI.replace(old, new))
 
 
 if __name__ == "__main__":
