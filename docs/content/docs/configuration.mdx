@@ -77,7 +77,7 @@ log:
   access_log: true
 
 response:
-  deny_verbosity: minimal  # minimal (default, production) or verbose (dev/rule-authoring)
+  deny_verbosity: minimal  # minimal (default, production), code, or verbose (dev/rule-authoring)
   max_buffered_body: 8MiB  # largest response sockguard buffers to filter or redact; raise for big hosts (max 256MiB)
   redact_container_env: true
   redact_mount_paths: true
@@ -2877,7 +2877,7 @@ reach. It does not expose the proxy, admin API, metrics or health details.
 
 | Variable                                       | YAML field                            | Default                         | Description                                                                                                  |
 | ---------------------------------------------- | ------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `SOCKGUARD_RESPONSE_DENY_VERBOSITY`            | `response.deny_verbosity`             | `minimal`                       | `minimal` returns only the generic deny message. `verbose` echoes method, path, and reason — dev only.       |
+| `SOCKGUARD_RESPONSE_DENY_VERBOSITY`            | `response.deny_verbosity`             | `minimal`                       | `minimal` returns only the generic deny message. `code` adds the reason code. `verbose` echoes method, path, and reason — dev only. Sets the root value only. |
 | `SOCKGUARD_RESPONSE_REDACT_CONTAINER_ENV`      | `response.redact_container_env`       | `true`                          | Replace workload env arrays with empty arrays on container/service/task/plugin reads.                        |
 | `SOCKGUARD_RESPONSE_REDACT_MOUNT_PATHS`        | `response.redact_mount_paths`         | `true`                          | Redact mount and host-device source paths on container/volume/task/service/plugin/`/system/df` reads.        |
 | `SOCKGUARD_RESPONSE_REDACT_NETWORK_TOPOLOGY`   | `response.redact_network_topology`    | `true`                          | Redact attached addresses, published-port bind IPs (shown as `0.0.0.0`/`::`, mappings kept), swarm service VIPs and task endpoint IPs, default address pools, remote managers, and node reachability on relevant reads. IP/MAC fields read `""`, not `<redacted>`. Opaque network, endpoint, service, node and container IDs are not redacted. |
@@ -3221,7 +3221,28 @@ multiple entries via the env var; e.g.
 `response.deny_verbosity` controls how much metadata Sockguard includes in its own `403` JSON deny responses:
 
 - `minimal` (default): returns only the generic `message`. Never echoes the request method, path, matched rule reason, or `reason_code`, and no other Sockguard refusal body carries `reason_code` either. The access log keeps the code.
+- `code`: returns `message` and `reason_code`, and nothing else that `verbose` adds. The client learns which guard refused, not the rule or anything in the policy.
 - `verbose`: returns `message`, `method`, `path` (with `/secrets/*` and `/swarm/unlockkey` paths redacted), `reason`, and `reason_code`. Intended for rule authoring and dev work only — never a production default because it can leak request details to denied callers.
+
+`clients.profiles[].response.deny_verbosity` sets the level for one profile. Leave it unset or empty and the profile inherits the root value. A set value wins in either direction, so one client can get `code` while the rest stay `minimal`, or a profile can stay `minimal` under a `verbose` root. It applies to every refusal made after the profile is selected. Requests that match no profile use the root value, and so do refusals made before a profile is selected: a malformed request target, a form body, `clients.allowed_cidrs`, client header credential failures and an unresolved profile. `--deny-verbosity` and `SOCKGUARD_RESPONSE_DENY_VERBOSITY` set the root value only. No level changes the visibility guard's `404` for a hidden resource or the credential failure body. A reload picks up a changed value.
+
+```yaml
+response:
+  deny_verbosity: minimal
+clients:
+  source_ip_profiles:
+    - profile: agent
+      cidrs: ["172.20.0.0/24"]
+  profiles:
+    - name: agent
+      response:
+        deny_verbosity: code
+      rules:
+        - match: { method: GET, path: "/containers/**" }
+          action: allow
+        - match: { method: "*", path: "/**" }
+          action: deny
+```
 
 `response.redact_container_env`, `response.redact_mount_paths`, `response.redact_network_topology`, `response.redact_sensitive_data`, and `response.redact_host_topology` control response redaction for known protected Docker JSON response shapes. The redaction layer runs on successful body-bearing 2xx responses across request methods, not only `GET 200`, and fails closed with a generic `502` if a protected successful response cannot be parsed or sanitized safely. Non-success responses, `HEAD` responses, no-body statuses, non-protected paths, and streaming endpoints (logs, attach, events) pass through untouched. Streaming-style endpoints are gated by request-side rules and the read-side exfiltration guardrail instead. The toggles:
 
@@ -3377,6 +3398,6 @@ CLI flags > environment variables > config file > defaults
 | `--upstream-socket` | `upstream.socket` |
 | `--log-level` | `log.level` |
 | `--log-format` | `log.format` |
-| `--deny-verbosity` | `response.deny_verbosity` (`verbose` or `minimal`) |
+| `--deny-verbosity` | `response.deny_verbosity` (`minimal`, `code` or `verbose`). Sets the root value only; a profile's own `response.deny_verbosity` still wins. |
 
 Each only takes effect when explicitly set on the command line; an unset flag leaves the config-file/env-var value in place.

@@ -168,7 +168,8 @@ is exported as `reason_code="unknown"`. New codes are added as new guards land
 and follow the same naming scheme, so alert on prefixes rather than pinning the
 full set.
 
-With `response.deny_verbosity: verbose`, most denial responses carry the same
+With `response.deny_verbosity: code` or `verbose`, set at the root or on a
+client profile, most denial responses carry the same
 code. A JSON refusal body Sockguard
 writes has a `reason_code` field holding the exact string the access and audit
 logs record as `reason_code` for that request, so a client can match a refusal
@@ -188,14 +189,16 @@ the cause the body is built to hide. The logs keep the code in each case:
 - Client header credential failures. Their body is the same for every failure
   cause, and the specific `client_credential_*` code appears only in the logs.
 - Every denial under `response.deny_verbosity: minimal`, which is the default.
+  A profile's `response.deny_verbosity` overrides the root value for the
+  refusals made after that profile is selected.
   A code names the guard that refused the request, and `minimal` exists so a
   denied caller can't learn that. No refusal body carries `reason_code` in this
   mode, whichever guard wrote it: filter rules and request-body inspection,
   ownership, visibility, client ACL, rate and concurrency limits, approval
   holds and the BuildKit tunnel refusal. The access log, audit log and metrics
   keep the code. The rate-limit and approval-hold bodies keep their `reason`
-  field, which is part of their contract. Set `verbose` while authoring rules to
-  get the code back in the body.
+  field, which is part of their contract. Set `code` to get the code back in the
+  body, or `verbose` while authoring rules to get the reason too.
 
 ```json
 {
