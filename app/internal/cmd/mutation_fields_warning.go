@@ -1,0 +1,62 @@
+package cmd
+
+import (
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+)
+
+const libpodContainerCreatePath = "/libpod/containers/create"
+
+// warnIfSetContainerFieldsSkipsLibpod warns when an enforce rule forces
+// container settings and the rules also allow Podman's native create route,
+// which set_container_fields doesn't cover.
+func warnIfSetContainerFieldsSkipsLibpod(cfg *config.Config, logger *slog.Logger) {
+	if cfg == nil || logger == nil {
+		return
+	}
+	ids := enforcedSetContainerFieldsRules(cfg)
+	if len(ids) == 0 || !libpodContainerCreateReachable(cfg) {
+		return
+	}
+	logger.Warn("set_container_fields doesn't apply to POST "+libpodContainerCreatePath+", which the rules allow: containers created there keep the client's settings, so deny that route unless that's intended",
+		"mutation_rules", strings.Join(ids, ", "),
+	)
+}
+
+func enforcedSetContainerFieldsRules(cfg *config.Config) []string {
+	var ids []string
+	for _, rule := range cfg.Mutations.Rules {
+		if mode, _ := config.ParseRolloutMode(rule.Mode); mode == config.RolloutEnforce && rule.SetContainerFields != nil {
+			ids = append(ids, rule.ID)
+		}
+	}
+	return ids
+}
+
+// libpodContainerCreateReachable reports whether the rules of any reachable
+// scope allow the native create route. Top-level rules are skipped when
+// clients.default_profile makes them unreachable.
+func libpodContainerCreateReachable(cfg *config.Config) bool {
+	allows := func(rules []config.RuleConfig) bool {
+		compiled, err := compileConfiguredRules(rules)
+		if err != nil {
+			return false
+		}
+		// An approved hold rule request is forwarded like an allowed one.
+		configured, compiled := holdProjectedRules(rules, compiled)
+		return slices.ContainsFunc(bodySensitiveWriteEndpoints, func(endpoint bodySensitiveWriteEndpoint) bool {
+			return endpoint.method == http.MethodPost && endpoint.path == libpodContainerCreatePath &&
+				len(allowedCatalogPaths(endpoint.method, endpoint.path, endpoint.identifierShape, endpoint.exclusions, configured, compiled)) > 0
+		})
+	}
+	if strings.TrimSpace(cfg.Clients.DefaultProfile) == "" && allows(cfg.Rules) {
+		return true
+	}
+	return slices.ContainsFunc(cfg.Clients.Profiles, func(profile config.ClientProfileConfig) bool {
+		return allows(profile.Rules)
+	})
+}
