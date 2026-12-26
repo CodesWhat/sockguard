@@ -57,6 +57,9 @@ func (s *State) set(l Lifetime, removed bool) {
 // Store holds the State of each credential that can open a stream. It lives as
 // long as the process, across reloads.
 type Store struct {
+	// Now is the wall clock. Nil means time.Now. Set it before the first use.
+	Now func() time.Time
+
 	mu     sync.Mutex
 	states map[Credential]*State
 }
@@ -68,15 +71,27 @@ func NewStore() *Store {
 
 // State returns c's State, making one with lifetime l if there is none. An
 // existing State is left as it is: the config asking may still be rejected.
+// One whose expiry has passed is replaced, so that renewing the credential
+// can't keep open a stream whose watcher hasn't noticed yet.
 func (s *Store) State(c Credential, l Lifetime) *State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state, ok := s.states[c]
-	if !ok {
+	if !ok || s.expired(state) {
 		state = newState(l)
 		s.states[c] = state
 	}
 	return state
+}
+
+// expired reports whether state's expiry has passed.
+func (s *Store) expired(state *State) bool {
+	lifetime, _, _ := state.snapshot()
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
+	return lifetime.HasExpiry && lifetime.Expires.Sub(now().Round(0)) <= 0
 }
 
 // Apply makes the committed config's credentials current. A State whose
