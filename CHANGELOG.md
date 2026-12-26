@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Free the temp storage an upload was spooled to when Sockguard is killed during the request. The file's name is now removed as soon as it's created, so nothing is left behind on a persistent `/tmp` volume.
 - Mount a volume at `/tmp` in the Portainer Compose example. Its preset allows image loads, container archive uploads and plugin creates, which were refused because the read-only container had nowhere to copy them.
 - Refuse an upload that can't be spooled for inspection in warn and audit rollout modes too. When Sockguard couldn't create the temp file, those modes forwarded the build context, image load, image import, container archive or plugin uninspected. The refusal's reason now says there's no temporary storage, and it keeps `403` and `request_body_inspection_failed`.
 - Accept the archives `docker save` and `podman save` write on `POST /images/load` and `POST /libpod/images/load`. Single-image archives were refused with `OCI image archive cannot be fully inspected` when they came from Docker's classic image store, from its containerd store with only some platforms of a multi-platform image, or from Podman. `docker save --platform` archives no longer need `allow_untagged` for the attestation saved beside the image. With owner isolation on, every image an archive lists has to be in it, so save a multi-platform image with `--platform`.
