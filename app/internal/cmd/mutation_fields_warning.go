@@ -22,7 +22,7 @@ func warnIfSetContainerFieldsSkipsLibpod(cfg *config.Config, logger *slog.Logger
 	if len(ids) == 0 || !libpodContainerCreateReachable(cfg) {
 		return
 	}
-	logger.Warn("set_container_fields doesn't apply to POST "+libpodContainerCreatePath+", which this config lets through: containers created there keep the client's settings, so deny that route unless that's intended",
+	logger.Warn("set_container_fields doesn't apply to POST "+libpodContainerCreatePath+", which this config lets through: containers created there keep the client's settings, so unless that's intended, deny that route in every profile and set the profile's mode to enforce",
 		"mutation_rules", strings.Join(ids, ", "),
 	)
 }
