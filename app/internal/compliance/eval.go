@@ -422,13 +422,14 @@ func compileRules(rules []config.RuleConfig) ([]*filter.CompiledRule, error) {
 			}
 		}
 		cr, err := filter.CompileRule(filter.Rule{
-			Methods: methods,
-			Pattern: r.Match.Path,
-			Action:  filter.Action(r.Action),
-			Reason:  r.Reason,
-			Index:   i,
-			Query:   r.Match.Query,
-			Body:    r.Match.Body,
+			Methods:   methods,
+			Pattern:   r.Match.Path,
+			Action:    filter.Action(r.Action),
+			Reason:    r.Reason,
+			Index:     i,
+			Query:     r.Match.Query,
+			QueryKeys: r.Match.QueryKeys,
+			Body:      r.Match.Body,
 		})
 		if err != nil {
 			return nil, err
