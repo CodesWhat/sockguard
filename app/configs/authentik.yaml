@@ -23,8 +23,9 @@
 #   - If two authentik installs share a Docker host, give each its own
 #     ownership.owner and label their networks to match. With the same owner,
 #     each can read and change the other's outposts.
-#   - To change ownership.owner later, delete the outposts first, then relabel
-#     the network. The new owner can't manage outposts with the old label.
+#   - To change ownership.owner later, stop authentik, delete its outposts, and
+#     remove and recreate the network with the new label. Docker can't relabel
+#     an existing one. Then restart Sockguard and authentik.
 #
 # Container Env redaction is off. authentik compares the outpost's Env and, with
 # it blank, kills and recreates the outpost on every reconcile. The other
