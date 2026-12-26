@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Warn at startup and on reload when the rules allow an upload that's spooled for inspection and the temp directory isn't writable, as in a read-only container without a volume at `/tmp`.
+- Mount an `emptyDir` at `/tmp` in the Helm chart, so builds, image loads, container archive uploads and plugin creates work with its read-only root filesystem. `tmpVolume.sizeLimit` caps it and is unset by default.
 - Add `clients.end_streams_with_credential` to end open streams, attach, exec, builds and BuildKit tunnels when the header credential that opened them expires or a reload removes it. It's off by default.
 - Add `sockguard healthcheck` and an image `HEALTHCHECK` that runs it, so `docker compose up --wait` and `condition: service_healthy` work. The container turns unhealthy when the Docker socket is unreachable, and Swarm or an autoheal tool may then restart it. Turn it off with `healthcheck: disable: true`.
 - Add `request_body.image_load.max_body_bytes` and `max_decompressed_bytes` to set the size limits for image loads, at the top level and per client profile. The defaults are the same 512 MiB and 2 GiB.
@@ -46,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Mount a volume at `/tmp` in the Portainer Compose example. Its preset allows image loads, container archive uploads and plugin creates, which were refused because the read-only container had nowhere to copy them.
 - Refuse an upload that can't be spooled for inspection in warn and audit rollout modes too. When Sockguard couldn't create the temp file, those modes forwarded the build context, image load, image import, container archive or plugin uninspected. The refusal's reason now says there's no temporary storage, and it keeps `403` and `request_body_inspection_failed`.
 - Accept the archives `docker save` and `podman save` write on `POST /images/load` and `POST /libpod/images/load`. Single-image archives were refused with `OCI image archive cannot be fully inspected` when they came from Docker's classic image store, from its containerd store with only some platforms of a multi-platform image, or from Podman.
 - Hide `Env` values in the query string of an approval request, as they already are in the body. Clients built on dockerode send the create body in both places, so `sockguard approvals` showed the values.
