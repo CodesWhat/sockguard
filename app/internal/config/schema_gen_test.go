@@ -45,6 +45,7 @@ var enumFields = map[string][]string{
 	"LogConfig.Level":                                      logLevels,
 	"LogConfig.Format":                                     logFormats,
 	"ResponseConfig.DenyVerbosity":                         denyVerbosities,
+	"ClientProfileResponseConfig.DenyVerbosity":            append([]string{""}, denyVerbosities...),
 	"ImageTrustConfig.Mode":                                append([]string{""}, imageTrustModes...),
 	"ListenConfig.HeaderCredentials":                       {"", HeaderCredentialsOptional, HeaderCredentialsRequired},
 	"ContainerCreateRequestBodyConfig.UnknownFields":       {"", UnknownFieldsAllow, UnknownFieldsWarn, UnknownFieldsDeny},

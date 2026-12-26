@@ -564,7 +564,7 @@ func compileClientProfiles(cfg *config.Config) (map[string]filter.Policy, error)
 			return nil, err
 		}
 		policy := compileRequestBodyPolicy(cfg, profile.RequestBody)
-		policy.DenyResponseVerbosity = filter.ParseDenyResponseVerbosity(cfg.Response.DenyVerbosity)
+		policy.DenyResponseVerbosity = filter.ParseDenyResponseVerbosity(denyVerbosityFor(cfg, profile))
 		profiles[profile.Name] = filter.Policy{
 			Rules:        compiledRules,
 			PolicyConfig: policy,

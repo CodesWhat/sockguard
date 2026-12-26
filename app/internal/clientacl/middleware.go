@@ -405,6 +405,7 @@ func applyProfileSelection(compiled compiledOptions, logger *slog.Logger, w http
 		meta.Profile = profile
 		meta.RolloutMode = compiled.profileModes[profile]
 	}
+	logging.SelectDenyBodyProfile(r, profile)
 	return r.WithContext(withProfile(r.Context(), profile)), true
 }
 

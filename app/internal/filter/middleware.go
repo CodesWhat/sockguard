@@ -45,6 +45,8 @@ const (
 	DenyResponseVerbosityVerbose DenyResponseVerbosity = "verbose"
 	// DenyResponseVerbosityMinimal returns only a generic denial message.
 	DenyResponseVerbosityMinimal DenyResponseVerbosity = "minimal"
+	// DenyResponseVerbosityCode adds only the reason code to the generic message.
+	DenyResponseVerbosityCode DenyResponseVerbosity = "code"
 )
 
 const (
@@ -188,6 +190,8 @@ func ParseDenyResponseVerbosity(value string) DenyResponseVerbosity {
 		return DenyResponseVerbosityMinimal
 	case DenyResponseVerbosityVerbose:
 		return DenyResponseVerbosityVerbose
+	case DenyResponseVerbosityCode:
+		return DenyResponseVerbosityCode
 	default:
 		return DenyResponseVerbosityMinimal
 	}
@@ -967,7 +971,13 @@ func denyResponse(r *http.Request, reasonCode, reason string, verbosity DenyResp
 	resp := DenialResponse{
 		Message: "request denied by sockguard policy",
 	}
-	if verbosity == DenyResponseVerbosityMinimal {
+	// Each level names what it adds, so an unrecognized value adds nothing.
+	switch verbosity {
+	case DenyResponseVerbosityCode:
+		resp.ReasonCode = reasonCode
+		return resp
+	case DenyResponseVerbosityVerbose:
+	default:
 		return resp
 	}
 
