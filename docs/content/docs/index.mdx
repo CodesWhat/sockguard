@@ -66,6 +66,8 @@ volumes:
   sockguard-socket:
 ```
 
+Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](/configuration#temporary-storage-for-uploads). A read-only container has none.
+
 Before starting Compose, set `DOCKER_SOCK_GID` to the socket's numeric group owner (`export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)` on Linux; use `stat -f '%g'` on macOS).
 
 > The published image runs as UID 65532 (Chainguard `nonroot`) inside the container. The `group_add` above lets that user open the stock `root:docker 0660` host socket without weakening the container's user identity. The meaningful hardening levers are the proxy policy, `read_only`, dropped capabilities, `no-new-privileges`, and your runtime's seccomp/AppArmor/SELinux defaults.

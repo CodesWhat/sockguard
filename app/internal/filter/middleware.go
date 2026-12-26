@@ -910,6 +910,9 @@ func (p runtimePolicy) inspectAllowedRequestMeta(logger *slog.Logger, r *http.Re
 					if code == "" {
 						code = requestRejectionReasonCode(rejection.status)
 					}
+					if rejection.cause != nil {
+						logRequestError(logger, r, slog.LevelError, policy.errorLogMessage, rejection.cause)
+					}
 					return rejection.reason, code, rejection.status, rejection.hard
 				}
 				logRequestError(logger, r, slog.LevelError, policy.errorLogMessage, err)

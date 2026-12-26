@@ -15,19 +15,33 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
-const maxImageLoadBodyBytes = 512 << 20   // 512 MiB
+// The limits request_body.image_load falls back to when max_body_bytes and
+// max_decompressed_bytes are unset, and the highest decompressed limit it
+// accepts. The body ceiling sits with the spool budget, in spool_budget.go.
+const (
+	DefaultImageLoadMaxBodyBytes         int64 = 512 << 20 // 512 MiB
+	DefaultImageLoadMaxDecompressedBytes int64 = 2 << 30   // 2 GiB
+	MaxImageLoadDecompressedBytesCeiling int64 = 64 << 30  // 64 GiB
+)
+
 const maxImageLoadManifestBytes = 1 << 20 // 1 MiB
 
-// maxImageLoadDecompressedBytes bounds gzip decompression and aggregate
-// logical OCI blob hashing, including sparse holes. Tests shrink the limit
-// to exercise both guards without building multi-GiB payloads.
-var maxImageLoadDecompressedBytes int64 = 2 << 30 // 2 GiB inspection limit
+// `podman save`, and `docker save` before Docker 25, write <id>/layer.tar as a
+// symlink to the layer file. That spelling can only stand in for another layer,
+// so it can't change which control file, config or blob the daemon reads. Every
+// other link in an archive is refused.
+var (
+	imageLoadLayerLinkName   = regexp.MustCompile(`^[0-9a-f]{64}/layer\.tar$`)
+	imageLoadLayerLinkTarget = regexp.MustCompile(`^\.\./[0-9a-f]{64}(\.tar|/layer\.tar)$`)
+)
 
 const maxImageLoadOCITrackedBlobs = 4096
 const maxImageLoadOCIMetadataBytes = 16 << 20 // 16 MiB
@@ -87,6 +101,13 @@ type ImageLoadOptions struct {
 	AllowOfficial      bool
 	AllowedRegistries  []string
 	AllowUntagged      bool
+	// MaxBodyBytes caps the archive as sent. Zero or less uses
+	// DefaultImageLoadMaxBodyBytes.
+	MaxBodyBytes int64
+	// MaxDecompressedBytes caps a gzip archive after decompression, and the
+	// logical size of an OCI archive's blobs, sparse holes included. Zero or
+	// less uses DefaultImageLoadMaxDecompressedBytes.
+	MaxDecompressedBytes int64
 	// AllowBlindWrites wires the top-level insecure_allow_body_blind_writes
 	// acknowledgment, which is the only thing that admits
 	// POST /libpod/local/images/load — the archive-by-daemon-host-path
@@ -107,6 +128,9 @@ type imageLoadPolicy struct {
 	ownerLabelKey    string
 	imagePolicy      imagePullPolicy
 	io               ioDeps
+
+	maxBodyBytes         int64
+	maxDecompressedBytes int64
 }
 
 func newImageLoadPolicy(opts ImageLoadOptions) imageLoadPolicy {
@@ -119,8 +143,18 @@ func newImageLoadPolicy(opts ImageLoadOptions) imageLoadPolicy {
 			AllowOfficial:      opts.AllowOfficial,
 			AllowedRegistries:  opts.AllowedRegistries,
 		}),
-		io: defaultIODeps(),
+		io:                   defaultIODeps(),
+		maxBodyBytes:         imageLoadLimit(opts.MaxBodyBytes, DefaultImageLoadMaxBodyBytes),
+		maxDecompressedBytes: imageLoadLimit(opts.MaxDecompressedBytes, DefaultImageLoadMaxDecompressedBytes),
 	}
+}
+
+// imageLoadLimit returns configured, or fallback when it is unset.
+func imageLoadLimit(configured, fallback int64) int64 {
+	if configured <= 0 {
+		return fallback
+	}
+	return configured
 }
 
 func (p imageLoadPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
@@ -150,10 +184,10 @@ func (p imageLoadPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath
 		p.io = defaultIODeps()
 	}
 
-	spool, size, err := p.io.spoolRequestBodyForInspection(r, "sockguard-image-load-", maxImageLoadBodyBytes)
+	spool, size, err := p.io.spoolRequestBodyForInspection(r, "sockguard-image-load-", p.maxBodyBytes)
 	if err != nil {
 		if isBodyTooLargeError(err) {
-			return "", newRequestRejectionError(http.StatusRequestEntityTooLarge, fmt.Sprintf("image load denied: request body exceeds %d byte limit", maxImageLoadBodyBytes))
+			return "", newRequestRejectionError(http.StatusRequestEntityTooLarge, fmt.Sprintf("image load denied: request body exceeds %d byte limit", p.maxBodyBytes))
 		}
 		return "", err
 	}
@@ -162,10 +196,12 @@ func (p imageLoadPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath
 		return "", nil
 	}
 
-	archive, err := p.io.extractImageLoadArchive(spool.file, isLibpodImageLoadPath(normalizedPath))
+	deps := p.io
+	deps.imageLoadMaxDecompressed = p.maxDecompressedBytes
+	archive, err := deps.extractImageLoadArchive(spool.file, isLibpodImageLoadPath(normalizedPath))
 	if err != nil {
 		if errors.Is(err, errImageLoadDecompressedTooLarge) {
-			return fmt.Sprintf("image load denied: decompressed image archive exceeds %d byte limit", maxImageLoadDecompressedBytes), nil
+			return fmt.Sprintf("image load denied: decompressed image archive exceeds %d byte limit", p.maxDecompressedBytes), nil
 		}
 		if errors.Is(err, errImageLoadOCIUninspectable) {
 			return "image load denied: OCI image archive cannot be fully inspected", nil
@@ -428,7 +464,7 @@ func (io_ ioDeps) extractImageLoadArchiveFromGzip(file *os.File, preferOCI bool)
 		return imageLoadArchiveInspection{}, false, fmt.Errorf("create gzip reader: %w", err)
 	}
 
-	limited := &limitedReader{r: gzr, remaining: maxImageLoadDecompressedBytes, tooLarge: errImageLoadDecompressedTooLarge}
+	limited := &limitedReader{r: gzr, remaining: io_.imageLoadDecompressedLimit(), tooLarge: errImageLoadDecompressedTooLarge}
 	archive, err := io_.extractImageLoadArchiveFromTar(tar.NewReader(limited), preferOCI)
 	if err == nil {
 		if drainErr := io_.DrainReader(limited); drainErr != nil {
@@ -471,6 +507,9 @@ func (io_ ioDeps) extractImageLoadArchiveFromTar(tr *tar.Reader, preferOCI bool)
 		if header.Typeflag == tar.TypeSymlink || header.Typeflag == tar.TypeLink {
 			if name == "manifest.json" {
 				return imageLoadArchiveInspection{}, fmt.Errorf("image archive control file %s is not a regular file", name)
+			}
+			if header.Typeflag == tar.TypeSymlink && imageLoadLayerLinkName.MatchString(header.Name) && imageLoadLayerLinkTarget.MatchString(header.Linkname) {
+				continue
 			}
 			if controls.ociContentErr == nil {
 				controls.ociContentErr = fmt.Errorf("%w: archive link entry %q", errImageLoadOCIUninspectable, header.Name)
@@ -612,7 +651,7 @@ func (io_ ioDeps) recordImageLoadOCIBlob(controls *imageLoadArchiveControlFiles,
 	}
 	// tar.Reader exposes the logical size, including synthesized sparse holes.
 	// Reject before reading so hashing cannot expand a compact sparse archive.
-	if header.Size < 0 || header.Size > maxImageLoadDecompressedBytes-controls.ociLogicalBytes {
+	if header.Size < 0 || header.Size > io_.imageLoadDecompressedLimit()-controls.ociLogicalBytes {
 		return errImageLoadDecompressedTooLarge
 	}
 	controls.ociLogicalBytes += header.Size
@@ -687,10 +726,9 @@ func parseImageLoadArchiveControlFiles(controls imageLoadArchiveControlFiles, pr
 // cannot be read, is past the retention bounds, or the archive references more
 // than maxImageLoadConfigs of them.
 //
-// An OCI descriptor whose blob is not in the archive is skipped: a
-// containerd-store save lists manifests it holds no content for, and a daemon
-// has no image to build from one. A manifest that is present with its config
-// absent is unreadable.
+// An OCI descriptor whose blob is not in the archive is unreadable too. A
+// containerd-store save lists the platforms it holds no content for, and
+// nothing here can say what their configs carry.
 func collectImageLoadConfigs(controls imageLoadArchiveControlFiles) ([][]byte, bool) {
 	c := imageLoadConfigCollector{controls: controls, seen: map[string]struct{}{}, visited: map[string]struct{}{}}
 	if controls.seenDocker {
@@ -787,10 +825,7 @@ func (c *imageLoadConfigCollector) walk(descriptor imageLoadOCIIndexDescriptor, 
 		return
 	}
 	blob, present := c.controls.ociBlobs[path]
-	if !present {
-		return
-	}
-	if !blob.digestMatch || blob.body == nil {
+	if !present || !blob.digestMatch || blob.body == nil {
 		c.unreadable = true
 		return
 	}
@@ -936,7 +971,7 @@ func parseOCIImageLoadManifest(controls imageLoadArchiveControlFiles) (imageLoad
 		return imageLoadArchiveInspection{}, fmt.Errorf("%w: decode index.json: %w", errImageLoadOCIPreNameFailure, err)
 	}
 	if len(index.Manifests) != 1 {
-		references, hasUntagged, err := imageLoadOCIIndexReferences(index.Manifests)
+		references, hasUntagged, err := imageLoadOCIIndexReferences(withoutUntaggedAttestations(index.Manifests, controls.ociBlobs))
 		if err != nil {
 			return imageLoadArchiveInspection{}, err
 		}
@@ -946,7 +981,7 @@ func parseOCIImageLoadManifest(controls imageLoadArchiveControlFiles) (imageLoad
 	if err != nil {
 		return imageLoadArchiveInspection{}, err
 	}
-	if len(referenced) != len(controls.ociBlobs) {
+	if !onlyLegacyConfigsUnreferenced(controls, referenced) {
 		return imageLoadArchiveInspection{}, fmt.Errorf("%w: archive contains unreferenced blobs", errImageLoadOCIUninspectable)
 	}
 
@@ -959,6 +994,91 @@ func parseOCIImageLoadManifest(controls imageLoadArchiveControlFiles) (imageLoad
 		archive.hasUntagged = true
 	}
 	return archive, nil
+}
+
+// onlyLegacyConfigsUnreferenced reports whether every blob outside the OCI graph
+// is a pre-1.10 layer config. Docker's classic image store writes one beside
+// each layer's blob in every `docker save`, and no daemon reads them back when
+// the archive has a manifest.json. One that manifest.json uses is not that.
+func onlyLegacyConfigsUnreferenced(controls imageLoadArchiveControlFiles, referenced map[string]struct{}) bool {
+	if len(referenced) == len(controls.ociBlobs) {
+		return true
+	}
+	if !controls.seenDocker {
+		return false
+	}
+	var manifest []struct {
+		Config string   `json:"Config"`
+		Layers []string `json:"Layers"`
+	}
+	if err := json.Unmarshal(controls.dockerManifest, &manifest); err != nil {
+		return false
+	}
+	used := make(map[string]struct{})
+	for _, entry := range manifest {
+		for _, name := range append([]string{entry.Config}, entry.Layers...) {
+			used[normalizeImageLoadArchivePath(name)] = struct{}{}
+		}
+	}
+	for name, blob := range controls.ociBlobs {
+		if _, ok := referenced[name]; ok {
+			continue
+		}
+		if _, ok := used[name]; ok || !isLegacyImageConfigBlob(blob) {
+			return false
+		}
+	}
+	return true
+}
+
+// isLegacyImageConfigBlob reports a pre-1.10 layer config: an object with a
+// 64-digit id and none of the keys that make a blob an image config, a manifest
+// or an index. Keys are compared in any case, the way encoding/json reads them.
+func isLegacyImageConfigBlob(blob imageLoadOCIBlob) bool {
+	if !blob.digestMatch || blob.body == nil {
+		return false
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(blob.body, &keys); err != nil {
+		return false
+	}
+	for key := range keys {
+		switch strings.ToLower(key) {
+		case "rootfs", "history", "schemaversion", "mediatype", "manifests", "layers", "blobs":
+			return false
+		}
+	}
+	var id string
+	if err := json.Unmarshal(keys["id"], &id); err != nil {
+		return false
+	}
+	return len(id) == sha256.Size*2 && isLowerHex(id)
+}
+
+// withoutUntaggedAttestations drops the unnamed attestation entries that
+// `docker save --platform` writes beside each image, so they don't count as
+// untagged images. An entry is one only by its content: every layer is an
+// in-toto statement, which no daemon can run.
+func withoutUntaggedAttestations(descriptors []imageLoadOCIIndexDescriptor, blobs map[string]imageLoadOCIBlob) []imageLoadOCIIndexDescriptor {
+	return slices.DeleteFunc(slices.Clone(descriptors), func(descriptor imageLoadOCIIndexDescriptor) bool {
+		if descriptor.Annotations[containerdImageNameAnnotation] != "" || descriptor.Annotations[ociImageRefNameAnnotation] != "" {
+			return false
+		}
+		body, err := validatedImageLoadOCIBlob(descriptor, blobs, true)
+		if err != nil {
+			return false
+		}
+		var node struct {
+			Manifests json.RawMessage               `json:"manifests"`
+			Layers    []imageLoadOCIIndexDescriptor `json:"layers"`
+		}
+		if json.Unmarshal(body, &node) != nil || node.Manifests != nil || len(node.Layers) == 0 {
+			return false
+		}
+		return !slices.ContainsFunc(node.Layers, func(layer imageLoadOCIIndexDescriptor) bool {
+			return layer.MediaType != "application/vnd.in-toto+json"
+		})
+	})
 }
 
 // imageLoadOCIIndexReferences reads the effective name of every index entry.
@@ -1057,10 +1177,23 @@ func validateImageLoadOCIDescriptor(descriptor imageLoadOCIIndexDescriptor, blob
 		if index.SchemaVersion != 2 || len(index.Manifests) == 0 {
 			return fmt.Errorf("decode OCI image index: schemaVersion=%d manifests=%d", index.SchemaVersion, len(index.Manifests))
 		}
+		present := 0
 		for i, child := range index.Manifests {
+			// Saving a multi-platform image from Docker's containerd store
+			// keeps the whole index and leaves out the platforms the daemon
+			// doesn't hold.
+			if path, _, _, ok := imageLoadOCIDigestDetails(child.Digest); ok && len(child.URLs) == 0 {
+				if _, held := blobs[path]; !held {
+					continue
+				}
+			}
+			present++
 			if err := validateImageLoadOCIDescriptor(child, blobs, referenced, ancestors, visits, depth+1, ociManifestMediaType, ociIndexMediaType, dockerManifestMediaType, dockerIndexMediaType); err != nil {
 				return fmt.Errorf("%w: validate OCI image index member %d: %w", errImageLoadOCIUninspectable, i, err)
 			}
+		}
+		if present == 0 {
+			return fmt.Errorf("%w: OCI image index lists no image the archive holds", errImageLoadOCIUninspectable)
 		}
 		return nil
 	case ociManifestMediaType, dockerManifestMediaType:

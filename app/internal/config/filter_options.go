@@ -382,6 +382,9 @@ func (c ImageLoadRequestBodyConfig) ToFilterOptions() filter.ImageLoadOptions {
 		AllowOfficial:      c.AllowOfficial,
 		AllowedRegistries:  c.AllowedRegistries,
 		AllowUntagged:      c.AllowUntagged,
+
+		MaxBodyBytes:         c.MaxBodyBytes,
+		MaxDecompressedBytes: c.MaxDecompressedBytes,
 	}
 }
 

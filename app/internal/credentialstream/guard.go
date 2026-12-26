@@ -72,12 +72,15 @@ func (s *Stream) Serve(w http.ResponseWriter, r *http.Request, next func(http.Re
 		case g.rejected:
 			// The reverse proxy aborts when it can't copy the body it was
 			// refused. The rejection is complete, so let it be delivered.
+			s.report(w, r, cause)
 			if p != nil && p != http.ErrAbortHandler { //nolint:errorlint // net/http compares the sentinel itself
 				panic(p)
 			}
 		case !g.committed && !g.hijacked && p == nil:
 			deny(w, r, cause)
+			s.report(w, r, cause)
 		default:
+			annotate(w, r, cause)
 			s.report(w, r, cause)
 			if p != nil {
 				panic(p)

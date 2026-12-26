@@ -88,23 +88,32 @@ func FromContext(ctx context.Context) *Stream {
 // good. Otherwise changed is closed at the next change, and remaining is the
 // time to the expiry when expires is true.
 func (s *Stream) check() (cause Cause, changed <-chan struct{}, remaining time.Duration, expires bool) {
-	lifetime, removed, changed := s.State.snapshot()
-	if removed {
-		return CauseRemoved, changed, 0, false
-	}
-	if !lifetime.HasExpiry {
-		return "", changed, 0, false
-	}
 	now := time.Now
 	if s.Now != nil {
 		now = s.Now
 	}
-	// Round(0) drops the monotonic reading, so this compares wall clocks.
-	remaining = lifetime.Expires.Sub(now().Round(0))
-	if remaining <= 0 {
-		return CauseExpired, changed, 0, true
+	for {
+		var lifetime Lifetime
+		var removed bool
+		lifetime, removed, changed = s.State.snapshot()
+		if removed {
+			return CauseRemoved, changed, 0, false
+		}
+		if !lifetime.HasExpiry {
+			return "", changed, 0, false
+		}
+		// Round(0) drops the monotonic reading, so this compares wall clocks.
+		remaining = lifetime.Expires.Sub(now().Round(0))
+		if remaining > 0 {
+			return "", changed, remaining, true
+		}
+		// A reload may have moved the expiry since the snapshot.
+		select {
+		case <-changed:
+		default:
+			return CauseExpired, changed, 0, true
+		}
 	}
-	return "", changed, remaining, true
 }
 
 // Cause reports why the credential is no longer good, or "" while it is.
@@ -171,26 +180,30 @@ func Reject(w http.ResponseWriter) {
 }
 
 // deny rejects a request whose credential stopped being good before it was
-// answered.
+// answered. A warn or audit mode verdict already recorded on the request, which
+// was forwarded under it, stays on its audit event.
 func deny(w http.ResponseWriter, r *http.Request, cause Cause) {
-	logging.SetDeniedWithCode(w, r, cause.reasonCode(), RejectedMessage, apipath.NormalizePath)
+	if meta := logging.MetaForRequest(w, r); meta == nil || meta.Decision != logging.DecisionWouldDeny {
+		logging.SetDeniedWithCode(w, r, cause.reasonCode(), RejectedMessage, apipath.NormalizePath)
+	}
 	Reject(w)
 }
 
-// report records one ended stream. It runs on the request's own goroutine,
-// because the request metadata belongs to it.
+// annotate puts the reason a stream was cut on the request's audit event. A
+// warn or audit mode verdict already recorded there keeps its own code.
+func annotate(w http.ResponseWriter, r *http.Request, cause Cause) {
+	if meta := logging.MetaForRequest(w, r); meta != nil && meta.Decision != logging.DecisionWouldDeny {
+		meta.ReasonCode = cause.reasonCode()
+		meta.Reason = "client credential " + string(cause) + " while the stream was open"
+	}
+}
+
+// report logs and counts one ended stream. It runs on the request's own
+// goroutine, because the request metadata belongs to it.
 func (s *Stream) report(w http.ResponseWriter, r *http.Request, cause Cause) {
 	path := r.URL.Path
-	if meta := logging.MetaForRequest(w, r); meta != nil {
-		if meta.NormPath != "" {
-			path = meta.NormPath
-		}
-		// The request's audit event carries the reason. A warn or audit mode
-		// verdict already recorded there keeps its own code.
-		if meta.Decision != logging.DecisionWouldDeny {
-			meta.ReasonCode = cause.reasonCode()
-			meta.Reason = "client credential " + string(cause) + " while the stream was open"
-		}
+	if meta := logging.MetaForRequest(w, r); meta != nil && meta.NormPath != "" {
+		path = meta.NormPath
 	}
 	if s.Logger != nil {
 		s.Logger.LogAttrs(r.Context(), slog.LevelInfo, "client credential "+string(cause)+"; stream ended",

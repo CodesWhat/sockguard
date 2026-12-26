@@ -238,6 +238,7 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 	warnIfProfileDisablesRedaction(cfg, logger)
 	warnIfQueryDenyRules(cfg, logger)
 	warnIfPingNotAllowed(cfg, logger)
+	warnIfTempStorageUnwritable(cfg, logger)
 	warnIfApprovalsWithoutAudit(cfg, logger)
 	warnIfMainListenerPlaintext(cfg, logger)
 	warnIfHeaderCredentialsExpiring(cfg, logger, time.Now())

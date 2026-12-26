@@ -23,6 +23,10 @@ const defaultSpoolBudgetBytes int64 = 4 << 30
 // time, so builds never get all of the space.
 const maxBuildSpoolBytes int64 = 3 << 30
 
+// MaxImageLoadBodyBytesCeiling is the highest request_body.image_load
+// max_body_bytes may be set to, so one load can't take all of the budget.
+const MaxImageLoadBodyBytesCeiling int64 = 3 << 30
+
 // spoolReserveChunk is the step a spooling request reserves budget in as its
 // file grows, so space is claimed as bytes arrive and a client that declares a
 // large body and sends little holds little.
@@ -33,6 +37,8 @@ const spoolReserveChunk int64 = 1 << 20
 const reasonCodeSpoolBudgetExceeded = "request_body_spool_unavailable"
 
 const spoolBudgetExceededReason = "request denied: temporary storage for body inspection is fully reserved by other requests, retry shortly"
+
+const noTempStorageReason = "request denied: no temporary storage is available for body inspection"
 
 // spoolBudget is a byte budget shared by every body spool. With a parent, it's
 // a share of that budget, and what it reserves counts against both.
@@ -92,6 +98,18 @@ func (io_ ioDeps) forBuild() ioDeps {
 		io_.SpoolBudget = processBuildSpoolBudget
 	}
 	return io_
+}
+
+// noTempStorageRejection is what a spool returns when it can't create its
+// file. It is hard for the same reason spoolBudgetRejection is.
+func noTempStorageRejection(cause error) error {
+	return &requestRejectionError{
+		status:     http.StatusForbidden,
+		reasonCode: reasonCodeRequestBodyInspectionFailed,
+		reason:     noTempStorageReason,
+		hard:       true,
+		cause:      cause,
+	}
 }
 
 var errSpoolBudgetExceeded = errors.New("spool budget exceeded")

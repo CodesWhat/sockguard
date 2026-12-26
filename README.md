@@ -165,6 +165,8 @@ The examples in this README already opt into the container-level controls sockgu
 - `cap_drop: [ALL]`
 - `security_opt: ["no-new-privileges:true"]`
 
+Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](https://getsockguard.com/docs/configuration#temporary-storage-for-uploads). A read-only container has none.
+
 On Linux, one common pattern is:
 
 ```yaml

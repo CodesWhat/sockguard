@@ -1474,6 +1474,14 @@
             "type": ["string", "null"]
           },
           "type": ["array", "null"]
+        },
+        "max_body_bytes": {
+          "description": "MaxBodyBytes caps the archive as sent. Zero uses the 512 MiB default.",
+          "type": ["integer", "null"]
+        },
+        "max_decompressed_bytes": {
+          "description": "MaxDecompressedBytes caps a gzip archive after decompression, and the logical size of an OCI archive's blobs. Zero uses the 2 GiB default.",
+          "type": ["integer", "null"]
         }
       },
       "type": ["object", "null"]

@@ -130,6 +130,8 @@ What each choice is for:
   service VIP are routed to a manager that still has one. Use `start-first`
   only if the published or host port is not bound on the node.
 
+Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](/configuration#temporary-storage-for-uploads). A read-only container has none.
+
 ## Policy file
 
 The listener takes its certificates from the swarm secrets, and the rules

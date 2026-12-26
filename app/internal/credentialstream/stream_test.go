@@ -40,6 +40,7 @@ func newTestStream() (*Stream, *testClock, *Store) {
 	c := &testClock{}
 	c.now.Store(testBase.UnixNano())
 	store := NewStore()
+	store.Now = func() time.Time { return time.Unix(0, c.now.Load()) }
 	stream := &Stream{
 		State:        store.State(testCredential, expiresAt(time.Hour)),
 		Profile:      testCredential.Profile,
@@ -399,8 +400,10 @@ func TestServeBeforeTheResponseHead(t *testing.T) {
 				if calls.Load() != tt.calls {
 					t.Fatalf("handler calls = %d, want %d", calls.Load(), tt.calls)
 				}
-				if c.ended.Load() != 0 {
-					t.Fatal("a rejected request was counted as an ended stream")
+				// Refused before the handler ran is an ordinary denial. A
+				// request the handler had is reported once.
+				if got := c.ended.Load(); got != tt.calls {
+					t.Fatalf("ended streams = %d, want %d", got, tt.calls)
 				}
 			})
 		}

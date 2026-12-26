@@ -17,7 +17,12 @@ type requestRejectionError struct {
 	// into a pass-through, because forwarding the request would skip a
 	// mandatory rewrite (an enforce-mode admission mutation).
 	hard bool
+	// cause is the internal error behind a refusal. It goes to the log and
+	// never to the client.
+	cause error
 }
+
+func (e *requestRejectionError) Unwrap() error { return e.cause }
 
 func (e *requestRejectionError) Error() string {
 	return e.reason

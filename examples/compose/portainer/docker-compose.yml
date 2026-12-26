@@ -29,6 +29,9 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./sockguard.yaml:/etc/sockguard/sockguard.yaml:ro
       - sockguard-socket:/var/run/sockguard
+      # Image loads, `docker cp` and plugin creates are copied here to be
+      # inspected, and read_only leaves no writable /tmp.
+      - sockguard-tmp:/tmp
     environment:
       - SOCKGUARD_LISTEN_SOCKET=/var/run/sockguard/sockguard.sock
 
@@ -50,3 +53,4 @@ services:
 volumes:
   sockguard-socket:
   portainer-data:
+  sockguard-tmp:
