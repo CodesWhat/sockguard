@@ -38,6 +38,7 @@ func TestRequestBodyConfigToFilterOptionsMapsEveryPolicy(t *testing.T) {
 			AllowAllRegistries: true,
 			AllowOfficial:      false,
 			AllowedRegistries:  []string{"ghcr.io", "registry.example.com:5000"},
+			AllowedPlatforms:   []string{"linux/amd64", "linux/arm64"},
 		},
 		Build: BuildRequestBodyConfig{
 			AllowRemoteContext:   true,
@@ -201,6 +202,7 @@ func TestRequestBodyConfigToFilterOptionsMapsEveryPolicy(t *testing.T) {
 			AllowAllRegistries: true,
 			AllowOfficial:      false,
 			AllowedRegistries:  []string{"ghcr.io", "registry.example.com:5000"},
+			AllowedPlatforms:   []string{"linux/amd64", "linux/arm64"},
 		},
 		Build: filter.BuildOptions{
 			AllowRemoteContext:   true,

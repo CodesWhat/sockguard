@@ -1197,6 +1197,10 @@ type ImagePullRequestBodyConfig struct {
 	AllowAllRegistries bool     `mapstructure:"allow_all_registries"`
 	AllowOfficial      bool     `mapstructure:"allow_official"`
 	AllowedRegistries  []string `mapstructure:"allowed_registries"`
+	// AllowedPlatforms is the os/arch[/variant] list a pull may name, on
+	// POST /images/create and POST /libpod/images/pull. Empty checks nothing.
+	// It isn't read by build, service, plugin or container create policies.
+	AllowedPlatforms []string `mapstructure:"allowed_platforms"`
 }
 
 // ImagePushRequestBodyConfig configures the registry allowlist for image,

@@ -180,8 +180,8 @@ func libpodPlatformParam(query url.Values, name string) (value string, ok bool) 
 // host, which sockguard can't know, so naming only one of them, or a variant
 // without both, is refused. Leaving out only the variant is allowed to the
 // same extent `os/arch` is: libimage sets v7 for arm itself, and image/v5's
-// WantedPlatforms (platform_matcher.go, v5.39.2) doesn't read the host's
-// variant once the architecture is named.
+// WantedPlatforms (platform_matcher.go, v5.39.2 and v5.42.1) doesn't read the
+// host's variant once the architecture is named.
 func (p imagePullPolicy) denyReasonForLibpodPlatform(query url.Values) string {
 	if !p.restrictPlatforms {
 		return ""

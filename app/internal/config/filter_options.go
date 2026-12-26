@@ -315,6 +315,7 @@ func (c ImagePullRequestBodyConfig) ToFilterOptions() filter.ImagePullOptions {
 		AllowAllRegistries: c.AllowAllRegistries,
 		AllowOfficial:      c.AllowOfficial,
 		AllowedRegistries:  c.AllowedRegistries,
+		AllowedPlatforms:   c.AllowedPlatforms,
 	}
 }
 
