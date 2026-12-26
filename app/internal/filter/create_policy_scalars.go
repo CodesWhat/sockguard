@@ -24,9 +24,10 @@ func evalVolumesFrom(it *createIntent, p *createPolicy) string {
 	return ""
 }
 
-// evalCgroupParent refuses a custom cgroup parent.
+// evalCgroupParent refuses a custom cgroup parent, other than the one an
+// enforced set_container_fields rule writes.
 func evalCgroupParent(it *createIntent, p *createPolicy) string {
-	if strings.TrimSpace(it.Scalars.CgroupParent) != "" {
+	if parent := it.Scalars.CgroupParent; strings.TrimSpace(parent) != "" && parent != p.operatorCgroupParent {
 		return createTemplates(p).prefix + " denied: custom cgroup parent is not allowed"
 	}
 	return ""

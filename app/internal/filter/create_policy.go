@@ -402,6 +402,9 @@ type createPolicy struct {
 	ceilings          resourceCeilings
 	requiredLabels    []string
 
+	// operatorCgroupParent is the one cgroup parent an operator's own
+	// mutation rule sets. Empty refuses every custom parent.
+	operatorCgroupParent    string
 	allowedGroups           map[string]struct{}
 	allowedExtraHosts       []extraHostEntry
 	allowedRuntimes         []string
@@ -511,6 +514,7 @@ func fromCompatPolicy(p *containerCreatePolicy) createPolicy {
 	cp.endpointConfig = p.endpointConfig
 	cp.denyStorageOpts = p.denyStorageOpts
 	cp.allowedVolumeDrivers = p.allowedVolumeDrivers
+	cp.operatorCgroupParent = p.operatorCgroupParent
 	return cp
 }
 

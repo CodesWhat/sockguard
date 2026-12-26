@@ -344,6 +344,9 @@ type containerCreatePolicy struct {
 	allowDeviceCgroupRules   bool
 	allowedGroupAdd          map[string]struct{}
 	allowedExtraHosts        []extraHostEntry
+	// operatorCgroupParent is set by compileRuntimePolicy from the mutation
+	// rules, not from request_body.container_create.
+	operatorCgroupParent     string
 	allowedDeviceCgroupRules []string
 
 	denyNegativeOomScoreAdj bool
