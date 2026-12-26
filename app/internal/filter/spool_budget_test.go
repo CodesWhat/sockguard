@@ -163,7 +163,7 @@ func TestBuildsDrawFromTheirShare(t *testing.T) {
 	if got := (ioDeps{}).spoolBudget(); got != processSpoolBudget {
 		t.Error("other uploads should draw from the whole budget")
 	}
-	if maxBuildSpoolBytes+maxImageLoadBodyBytes > defaultSpoolBudgetBytes {
+	if maxBuildSpoolBytes+DefaultImageLoadMaxBodyBytes > defaultSpoolBudgetBytes {
 		t.Error("builds at their limit leave no room for an image load")
 	}
 }

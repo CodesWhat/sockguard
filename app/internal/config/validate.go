@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"net"
@@ -2220,6 +2221,7 @@ func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
 	errs = append(errs, validateExecConfig(prefix, cfg.Exec)...)
 	errs = append(errs, validateImagePullConfig(prefix, cfg.ImagePull)...)
 	errs = append(errs, validateImagePushConfig(prefix, cfg.ImagePush)...)
+	errs = append(errs, validateImageLoadConfig(prefix, cfg.ImageLoad)...)
 	errs = append(errs, validateServiceConfig(prefix, cfg.Service)...)
 	errs = append(errs, validateSwarmConfig(prefix, cfg.Swarm)...)
 	errs = append(errs, validatePluginConfig(prefix, cfg.Plugin)...)
@@ -2706,6 +2708,33 @@ func validateExecConfig(prefix string, cfg ExecRequestBodyConfig) []string {
 func validateImagePullConfig(prefix string, cfg ImagePullRequestBodyConfig) []string {
 	errs := validateRegistryHostEntries(prefix, "image_pull.allowed_registries", cfg.AllowedRegistries)
 	return append(errs, validatePlatformEntries(prefix, "image_pull.allowed_platforms", cfg.AllowedPlatforms)...)
+}
+
+// validateImageLoadConfig bounds request_body.image_load's two size limits.
+// Zero means the default. An uncompressed archive counts against both, so the
+// effective decompressed limit can't be under the effective body limit.
+func validateImageLoadConfig(prefix string, cfg ImageLoadRequestBodyConfig) []string {
+	var errs []string
+	for _, limit := range []struct {
+		key            string
+		value, ceiling int64
+	}{
+		{"max_body_bytes", cfg.MaxBodyBytes, filter.MaxImageLoadBodyBytesCeiling},
+		{"max_decompressed_bytes", cfg.MaxDecompressedBytes, filter.MaxImageLoadDecompressedBytesCeiling},
+	} {
+		if limit.value < 0 || limit.value > limit.ceiling {
+			errs = append(errs, fmt.Sprintf("%s.image_load.%s must be from 0 (use the default) to %d, got %d", prefix, limit.key, limit.ceiling, limit.value))
+		}
+	}
+	if len(errs) > 0 {
+		return errs
+	}
+	body := cmp.Or(cfg.MaxBodyBytes, filter.DefaultImageLoadMaxBodyBytes)
+	decompressed := cmp.Or(cfg.MaxDecompressedBytes, filter.DefaultImageLoadMaxDecompressedBytes)
+	if decompressed < body {
+		errs = append(errs, fmt.Sprintf("%[1]s.image_load.max_decompressed_bytes is %[2]d, under the %[3]d of %[1]s.image_load.max_body_bytes: raise max_decompressed_bytes to at least %[3]d, or lower max_body_bytes", prefix, decompressed, body))
+	}
+	return errs
 }
 
 // validatePlatformEntries refuses a platform entry that doesn't name an OS and

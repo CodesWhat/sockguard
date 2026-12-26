@@ -1303,6 +1303,11 @@ type ImageLoadRequestBodyConfig struct {
 	AllowOfficial      bool     `mapstructure:"allow_official"`
 	AllowedRegistries  []string `mapstructure:"allowed_registries"`
 	AllowUntagged      bool     `mapstructure:"allow_untagged"`
+	// MaxBodyBytes caps the archive as sent. Zero uses the 512 MiB default.
+	MaxBodyBytes int64 `mapstructure:"max_body_bytes"`
+	// MaxDecompressedBytes caps a gzip archive after decompression, and the
+	// logical size of an OCI archive's blobs. Zero uses the 2 GiB default.
+	MaxDecompressedBytes int64 `mapstructure:"max_decompressed_bytes"`
 }
 
 // VolumeRequestBodyConfig configures inspection for POST /volumes/create and

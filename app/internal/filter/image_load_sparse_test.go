@@ -59,9 +59,6 @@ func imageLoadSparseMember(t *testing.T, name, version string, size int64) []byt
 
 func TestImageLoadSparseLogicalBudget(t *testing.T) {
 	const limit int64 = 32 << 10
-	original := maxImageLoadDecompressedBytes
-	maxImageLoadDecompressedBytes = limit
-	t.Cleanup(func() { maxImageLoadDecompressedBytes = original })
 	for _, version := range []string{"0.1", "1.0"} {
 		for _, compressed := range []bool{false, true} {
 			for _, sizes := range [][]int64{{limit + 1}, {20 << 10, 20 << 10}} {
@@ -78,7 +75,7 @@ func TestImageLoadSparseLogicalBudget(t *testing.T) {
 						payload = mustGzip(t, payload)
 					}
 					req := httptest.NewRequest(http.MethodPost, "/images/load", bytes.NewReader(payload))
-					reason, err := newImageLoadPolicy(ImageLoadOptions{AllowAllRegistries: true, AllowUntagged: true}).inspect(nil, req, "/images/load")
+					reason, err := newImageLoadPolicy(ImageLoadOptions{AllowAllRegistries: true, AllowUntagged: true, MaxDecompressedBytes: limit}).inspect(nil, req, "/images/load")
 					t.Cleanup(func() {
 						if req.Body != nil {
 							_ = req.Body.Close()
@@ -103,13 +100,12 @@ func (r imageLoadUnreadableBlob) Read([]byte) (int, error) {
 
 func TestImageLoadLogicalBlobPreflight(t *testing.T) {
 	const limit int64 = 16
-	original := maxImageLoadDecompressedBytes
-	maxImageLoadDecompressedBytes = limit
-	t.Cleanup(func() { maxImageLoadDecompressedBytes = original })
+	deps := defaultIODeps()
+	deps.imageLoadMaxDecompressed = limit
 	for _, size := range []int64{-1, limit + 1, math.MaxInt64} {
 		t.Run(strconv.FormatInt(size, 10), func(t *testing.T) {
 			var controls imageLoadArchiveControlFiles
-			err := defaultIODeps().recordImageLoadOCIBlob(&controls, "blobs/sha256/"+strings.Repeat("0", 64), &tar.Header{Typeflag: tar.TypeReg, Size: size}, imageLoadUnreadableBlob{t})
+			err := deps.recordImageLoadOCIBlob(&controls, "blobs/sha256/"+strings.Repeat("0", 64), &tar.Header{Typeflag: tar.TypeReg, Size: size}, imageLoadUnreadableBlob{t})
 			if !errors.Is(err, errImageLoadDecompressedTooLarge) {
 				t.Fatalf("error = %v, want logical size denial", err)
 			}
@@ -121,7 +117,7 @@ func TestImageLoadLogicalBlobPreflight(t *testing.T) {
 		if i < 2 {
 			reader = bytes.NewReader(make([]byte, size))
 		}
-		err := defaultIODeps().recordImageLoadOCIBlob(&controls, fmt.Sprintf("blobs/sha256/%064x", i), &tar.Header{Typeflag: tar.TypeReg, Size: size}, reader)
+		err := deps.recordImageLoadOCIBlob(&controls, fmt.Sprintf("blobs/sha256/%064x", i), &tar.Header{Typeflag: tar.TypeReg, Size: size}, reader)
 		if i < 2 && err != nil {
 			t.Fatalf("exact boundary rejected: %v", err)
 		}
@@ -133,9 +129,6 @@ func TestImageLoadLogicalBlobPreflight(t *testing.T) {
 
 func TestImageLoadSparseCompatibility(t *testing.T) {
 	const limit int64 = 32 << 10
-	original := maxImageLoadDecompressedBytes
-	maxImageLoadDecompressedBytes = limit
-	t.Cleanup(func() { maxImageLoadDecompressedBytes = original })
 	for _, version := range []string{"0.1", "1.0"} {
 		for _, compressed := range []bool{false, true} {
 			for _, format := range []string{"oci", "docker"} {
@@ -163,7 +156,7 @@ func TestImageLoadSparseCompatibility(t *testing.T) {
 						payload = mustGzip(t, payload)
 					}
 					req := httptest.NewRequest(http.MethodPost, "/images/load", bytes.NewReader(payload))
-					reason, err := newImageLoadPolicy(ImageLoadOptions{AllowAllRegistries: true}).inspect(nil, req, "/images/load")
+					reason, err := newImageLoadPolicy(ImageLoadOptions{AllowAllRegistries: true, MaxDecompressedBytes: limit}).inspect(nil, req, "/images/load")
 					t.Cleanup(func() {
 						if req.Body != nil {
 							_ = req.Body.Close()

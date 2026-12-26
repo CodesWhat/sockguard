@@ -21,13 +21,16 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
-const maxImageLoadBodyBytes = 512 << 20   // 512 MiB
-const maxImageLoadManifestBytes = 1 << 20 // 1 MiB
+// The limits request_body.image_load falls back to when max_body_bytes and
+// max_decompressed_bytes are unset, and the highest decompressed limit it
+// accepts. The body ceiling sits with the spool budget, in spool_budget.go.
+const (
+	DefaultImageLoadMaxBodyBytes         int64 = 512 << 20 // 512 MiB
+	DefaultImageLoadMaxDecompressedBytes int64 = 2 << 30   // 2 GiB
+	MaxImageLoadDecompressedBytesCeiling int64 = 64 << 30  // 64 GiB
+)
 
-// maxImageLoadDecompressedBytes bounds gzip decompression and aggregate
-// logical OCI blob hashing, including sparse holes. Tests shrink the limit
-// to exercise both guards without building multi-GiB payloads.
-var maxImageLoadDecompressedBytes int64 = 2 << 30 // 2 GiB inspection limit
+const maxImageLoadManifestBytes = 1 << 20 // 1 MiB
 
 const maxImageLoadOCITrackedBlobs = 4096
 const maxImageLoadOCIMetadataBytes = 16 << 20 // 16 MiB
@@ -87,6 +90,13 @@ type ImageLoadOptions struct {
 	AllowOfficial      bool
 	AllowedRegistries  []string
 	AllowUntagged      bool
+	// MaxBodyBytes caps the archive as sent. Zero or less uses
+	// DefaultImageLoadMaxBodyBytes.
+	MaxBodyBytes int64
+	// MaxDecompressedBytes caps a gzip archive after decompression, and the
+	// logical size of an OCI archive's blobs, sparse holes included. Zero or
+	// less uses DefaultImageLoadMaxDecompressedBytes.
+	MaxDecompressedBytes int64
 	// AllowBlindWrites wires the top-level insecure_allow_body_blind_writes
 	// acknowledgment, which is the only thing that admits
 	// POST /libpod/local/images/load — the archive-by-daemon-host-path
@@ -107,6 +117,9 @@ type imageLoadPolicy struct {
 	ownerLabelKey    string
 	imagePolicy      imagePullPolicy
 	io               ioDeps
+
+	maxBodyBytes         int64
+	maxDecompressedBytes int64
 }
 
 func newImageLoadPolicy(opts ImageLoadOptions) imageLoadPolicy {
@@ -119,8 +132,18 @@ func newImageLoadPolicy(opts ImageLoadOptions) imageLoadPolicy {
 			AllowOfficial:      opts.AllowOfficial,
 			AllowedRegistries:  opts.AllowedRegistries,
 		}),
-		io: defaultIODeps(),
+		io:                   defaultIODeps(),
+		maxBodyBytes:         imageLoadLimit(opts.MaxBodyBytes, DefaultImageLoadMaxBodyBytes),
+		maxDecompressedBytes: imageLoadLimit(opts.MaxDecompressedBytes, DefaultImageLoadMaxDecompressedBytes),
 	}
+}
+
+// imageLoadLimit returns configured, or fallback when it is unset.
+func imageLoadLimit(configured, fallback int64) int64 {
+	if configured <= 0 {
+		return fallback
+	}
+	return configured
 }
 
 func (p imageLoadPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath string) (string, error) {
@@ -150,10 +173,10 @@ func (p imageLoadPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath
 		p.io = defaultIODeps()
 	}
 
-	spool, size, err := p.io.spoolRequestBodyForInspection(r, "sockguard-image-load-", maxImageLoadBodyBytes)
+	spool, size, err := p.io.spoolRequestBodyForInspection(r, "sockguard-image-load-", p.maxBodyBytes)
 	if err != nil {
 		if isBodyTooLargeError(err) {
-			return "", newRequestRejectionError(http.StatusRequestEntityTooLarge, fmt.Sprintf("image load denied: request body exceeds %d byte limit", maxImageLoadBodyBytes))
+			return "", newRequestRejectionError(http.StatusRequestEntityTooLarge, fmt.Sprintf("image load denied: request body exceeds %d byte limit", p.maxBodyBytes))
 		}
 		return "", err
 	}
@@ -162,10 +185,12 @@ func (p imageLoadPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath
 		return "", nil
 	}
 
-	archive, err := p.io.extractImageLoadArchive(spool.file, isLibpodImageLoadPath(normalizedPath))
+	deps := p.io
+	deps.imageLoadMaxDecompressed = p.maxDecompressedBytes
+	archive, err := deps.extractImageLoadArchive(spool.file, isLibpodImageLoadPath(normalizedPath))
 	if err != nil {
 		if errors.Is(err, errImageLoadDecompressedTooLarge) {
-			return fmt.Sprintf("image load denied: decompressed image archive exceeds %d byte limit", maxImageLoadDecompressedBytes), nil
+			return fmt.Sprintf("image load denied: decompressed image archive exceeds %d byte limit", p.maxDecompressedBytes), nil
 		}
 		if errors.Is(err, errImageLoadOCIUninspectable) {
 			return "image load denied: OCI image archive cannot be fully inspected", nil
@@ -428,7 +453,7 @@ func (io_ ioDeps) extractImageLoadArchiveFromGzip(file *os.File, preferOCI bool)
 		return imageLoadArchiveInspection{}, false, fmt.Errorf("create gzip reader: %w", err)
 	}
 
-	limited := &limitedReader{r: gzr, remaining: maxImageLoadDecompressedBytes, tooLarge: errImageLoadDecompressedTooLarge}
+	limited := &limitedReader{r: gzr, remaining: io_.imageLoadDecompressedLimit(), tooLarge: errImageLoadDecompressedTooLarge}
 	archive, err := io_.extractImageLoadArchiveFromTar(tar.NewReader(limited), preferOCI)
 	if err == nil {
 		if drainErr := io_.DrainReader(limited); drainErr != nil {
@@ -612,7 +637,7 @@ func (io_ ioDeps) recordImageLoadOCIBlob(controls *imageLoadArchiveControlFiles,
 	}
 	// tar.Reader exposes the logical size, including synthesized sparse holes.
 	// Reject before reading so hashing cannot expand a compact sparse archive.
-	if header.Size < 0 || header.Size > maxImageLoadDecompressedBytes-controls.ociLogicalBytes {
+	if header.Size < 0 || header.Size > io_.imageLoadDecompressedLimit()-controls.ociLogicalBytes {
 		return errImageLoadDecompressedTooLarge
 	}
 	controls.ociLogicalBytes += header.Size

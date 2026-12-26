@@ -23,6 +23,10 @@ const defaultSpoolBudgetBytes int64 = 4 << 30
 // time, so builds never get all of the space.
 const maxBuildSpoolBytes int64 = 3 << 30
 
+// MaxImageLoadBodyBytesCeiling is the highest request_body.image_load
+// max_body_bytes may be set to, so one load can't take all of the budget.
+const MaxImageLoadBodyBytesCeiling int64 = 3 << 30
+
 // spoolReserveChunk is the step a spooling request reserves budget in as its
 // file grows, so space is claimed as bytes arrive and a client that declares a
 // large body and sends little holds little.
