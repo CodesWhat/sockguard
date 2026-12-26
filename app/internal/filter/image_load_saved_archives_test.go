@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
 const savedArchiveReference = "ghcr.io/acme/app:v1"
@@ -81,6 +83,22 @@ func containerdSave(t *testing.T, name string, members []string, extra ...contai
 	return mustContainerArchiveTar(t, append(entries, extra...)...)
 }
 
+// platformSave is `docker save --platform`: the image and its attestation are
+// separate entries, and the attestation has no name.
+func platformSave(t *testing.T, name, layerType string, indexed bool) []byte {
+	t.Helper()
+	image := newSavedImage("amd64")
+	statement := `{"_type":"https://in-toto.io/Statement/v0.1"}`
+	const config = `{"architecture":"unknown","os":"unknown","config":{},"rootfs":{"type":"layers","diff_ids":[]}}`
+	attestation := `{"schemaVersion":2,"mediaType":"` + savedManifestType + `","config":` + savedDescriptor("application/vnd.oci.image.config.v1+json", config, "") + `,"layers":[` + savedDescriptor("application/vnd.in-toto+json", statement, "") + `,` + savedDescriptor(layerType, statement, "") + `]}`
+	entries := append(image.blobs(), savedBlob(config), savedBlob(statement), image.dockerManifest(savedBlob(image.config).name),
+		savedIndex(savedDescriptor(savedManifestType, image.manifest, savedName)+","+savedDescriptor(savedManifestType, attestation, name)))
+	if indexed {
+		entries = append(entries, savedBlob(attestation))
+	}
+	return mustContainerArchiveTar(t, entries...)
+}
+
 // podmanSave is `podman save`: a Docker archive with a link per layer.
 func podmanSave(t *testing.T, link containerArchiveTestEntry) []byte {
 	t.Helper()
@@ -107,7 +125,8 @@ func TestImageLoadAcceptsWhatEnginesSave(t *testing.T) {
 		name    string
 		payload []byte
 		allowed bool
-		// ownedAllowed is the outcome with owner isolation on.
+		// ownedAllowed is the outcome with owner isolation on, which also
+		// refuses an archive with a config nobody read.
 		ownedAllowed bool
 	}{
 		{name: "classic store", payload: classicSave(t, true, legacy), allowed: true, ownedAllowed: true},
@@ -131,6 +150,12 @@ func TestImageLoadAcceptsWhatEnginesSave(t *testing.T) {
 		{name: "missing platform with a malformed digest", payload: containerdSave(t, savedName, []string{held, `{"mediaType":"` + savedManifestType + `","digest":"sha256:zz","size":1}`})},
 		{name: "one platform under a name that isn't allowed", payload: containerdSave(t, `,"annotations":{"io.containerd.image.name":"evil.test/app:v1"}`, []string{held, absent})},
 
+		{name: "one platform and its attestation", payload: platformSave(t, "", "application/vnd.in-toto+json", true), allowed: true, ownedAllowed: true},
+		{name: "attestation with an image layer", payload: platformSave(t, "", "application/vnd.oci.image.layer.v1.tar", true)},
+		{name: "attestation the archive doesn't hold", payload: platformSave(t, "", "application/vnd.in-toto+json", false)},
+		{name: "attestation under a name that isn't allowed", payload: platformSave(t, `,"annotations":{"io.containerd.image.name":"evil.test/app:v1"}`, "application/vnd.in-toto+json", true)},
+		{name: "two entries, one not in the archive", payload: platformSave(t, savedName, "application/vnd.in-toto+json", false), allowed: true},
+
 		{name: "podman layer link", payload: podmanSave(t, layerLink(id+"/layer.tar", "../"+layer+".tar", tar.TypeSymlink)), allowed: true, ownedAllowed: true},
 		{name: "older docker layer link", payload: podmanSave(t, layerLink(id+"/layer.tar", "../"+layer+"/layer.tar", tar.TypeSymlink)), allowed: true, ownedAllowed: true},
 		{name: "layer hard link", payload: podmanSave(t, layerLink(id+"/layer.tar", "../"+layer+".tar", tar.TypeLink))},
@@ -145,10 +170,12 @@ func TestImageLoadAcceptsWhatEnginesSave(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, path := range []string{"/images/load", "/libpod/images/load"} {
 				for ownerKey, want := range map[string]bool{"": tt.allowed, ownerLabelTestKey: tt.ownedAllowed} {
+					meta := &logging.RequestMeta{}
 					req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(tt.payload))
+					req = req.WithContext(logging.WithMeta(req.Context(), meta))
 					policy := newImageLoadPolicy(ImageLoadOptions{AllowedRegistries: []string{"ghcr.io"}, OwnerLabelKey: ownerKey})
 					reason, err := policy.inspect(nil, req, path)
-					if got := err == nil && reason == ""; got != want {
+					if got := err == nil && reason == "" && meta.ImageLoad != nil && !meta.ImageLoad.ConfigsUnreadable; got != want {
 						t.Errorf("%s owner key %q: allowed = %v, want %v (reason %q, error %v)", path, ownerKey, got, want, reason, err)
 					}
 				}
