@@ -1682,14 +1682,16 @@ Exactly one of `inject_labels`/`remap_image`/`remap_bind_source`/`set_container_
 `set_container_fields` overwrites settings on `POST /containers/create`, for clients such as agents or CI jobs that shouldn't choose them. Every key is optional and at least one is required. A configured value replaces whatever the client sent, including `null` or nothing, and keys you leave out aren't touched. Lists and objects are replaced whole, never merged. `HostConfig` is created when it's missing, and a request where it isn't an object is denied with `mutation_apply_failed`. Strings are at most 4096 bytes with no control characters. It's valid on the `container_create` surface only.
 
 - **Forced values are still checked.** The rewrite runs before the container-create inspector, image trust and ownership, so forcing `network_mode: host` without `allow_host_network` denies every create, and a forced log driver has to pass `allowed_log_drivers`. The one exception is `cgroup_parent`: a client can't choose a cgroup parent, but the exact value an `enforce` rule sets is accepted.
-- **Networks.** A container joins every network listed in `NetworkingConfig.EndpointsConfig`, whatever its network mode says, so forcing `network_mode` removes the other entries. An entry named exactly like the forced network keeps its aliases and addresses.
+- **Networks.** A container joins every network listed in `NetworkingConfig.EndpointsConfig`, whatever its network mode says, so forcing `network_mode` removes the other entries. An entry named exactly like the forced network keeps its aliases and addresses but loses its `NetworkID`, which Docker would join instead.
+- **`match.body` sees the client's body.** Rules are matched before the rewrite, so a rule that requires a certain `User` is judged on what the client sent, not on the forced value.
+- **Log option secrets.** A forced `log_config` ends up in the container, so a client that can inspect it can read the options unless `response.redact_sensitive_data` is on, which is the default. The admin policy diff and policy version ignore changes to option values, because comparing them would let an admin peer guess a secret.
 - **`--rm`.** Docker refuses auto-remove together with a restart policy, so forcing `restart_policy` to anything but `no` makes those requests fail.
 - **Create only.** Later requests can change the same things, so limit them too:
   - `docker exec --user` picks its own user: pin it with `request_body.exec.allowed_users`.
   - `POST /containers/*/update` can change the restart policy: leave `request_body.container_update.allow_restart_policy` at `false`, or don't allow the route in `rules`.
   - `POST /networks/*/connect` adds a network: deny it in `rules`.
   - Swarm services aren't containers created through this route, so no setting here applies to them.
-- **Podman's native route isn't covered.** `POST /libpod/containers/create` keeps the client's settings. Deny it in `rules`; Sockguard warns at startup and on reload when an `enforce` rule exists and the rules allow it.
+- **Podman's native route isn't covered.** `POST /libpod/containers/create` keeps the client's settings. Deny it in `rules`; Sockguard warns at startup and on reload when an `enforce` rule exists and a client can reach that route, including through a `warn` or `audit` profile.
 - **Rollout.** `mode: audit` or `warn` records `would_apply` without changing the body.
 
 ### Bind-source rewrite for Docker-out-of-Docker runners

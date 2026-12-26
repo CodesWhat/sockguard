@@ -148,7 +148,8 @@ func forceFoldedValue(m map[string]any, name string, want any) bool {
 }
 
 // dropOtherEndpoints removes every EndpointsConfig entry whose name isn't
-// network. An absent or null NetworkingConfig or EndpointsConfig names no
+// network, and the NetworkID of the entry it keeps: the daemon joins the
+// network NetworkID names and ignores the entry's own name. An absent or null NetworkingConfig or EndpointsConfig names no
 // endpoint and stays as it is; an emptied map is left empty, which is what the
 // Docker CLI sends for a create with no endpoint settings.
 func dropOtherEndpoints(doc map[string]any, network string) (bool, error) {
@@ -169,10 +170,24 @@ func dropOtherEndpoints(doc map[string]any, network string) (bool, error) {
 			if !ok {
 				return false, fmt.Errorf("NetworkingConfig.EndpointsConfig must be an object")
 			}
-			for name := range endpoints {
+			for name, endpoint := range endpoints {
 				if name != network {
 					delete(endpoints, name)
 					changed = true
+					continue
+				}
+				if endpoint == nil {
+					continue
+				}
+				settings, ok := endpoint.(map[string]any)
+				if !ok {
+					return false, fmt.Errorf("NetworkingConfig.EndpointsConfig entries must be objects")
+				}
+				for field := range settings {
+					if strings.EqualFold(field, "NetworkID") {
+						delete(settings, field)
+						changed = true
+					}
 				}
 			}
 		}

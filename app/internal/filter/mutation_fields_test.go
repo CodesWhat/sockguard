@@ -175,6 +175,9 @@ func TestSetContainerFieldsEndpoints(t *testing.T) {
 		{"null endpoints", `,"NetworkingConfig":{"EndpointsConfig":null}`, `,"NetworkingConfig":{"EndpointsConfig":null}`, mutationOutcomeNoop},
 		{"empty endpoints", `,"NetworkingConfig":{"EndpointsConfig":{}}`, `,"NetworkingConfig":{"EndpointsConfig":{}}`, mutationOutcomeNoop},
 		{"matching entry kept whole", `,"NetworkingConfig":{"EndpointsConfig":{"agents":{"Aliases":["a"],"IPAMConfig":{"IPv4Address":"10.0.0.5"}}}}`, `,"NetworkingConfig":{"EndpointsConfig":{"agents":{"Aliases":["a"],"IPAMConfig":{"IPv4Address":"10.0.0.5"}}}}`, mutationOutcomeNoop},
+		{"null matching entry", `,"NetworkingConfig":{"EndpointsConfig":{"agents":null}}`, `,"NetworkingConfig":{"EndpointsConfig":{"agents":null}}`, mutationOutcomeNoop},
+		{"network id dropped", `,"NetworkingConfig":{"EndpointsConfig":{"agents":{"NetworkID":"other","Aliases":["a"]}}}`, `,"NetworkingConfig":{"EndpointsConfig":{"agents":{"Aliases":["a"]}}}`, mutationOutcomeApplied},
+		{"lowercase network id dropped", `,"NetworkingConfig":{"EndpointsConfig":{"agents":{"networkid":"other"}}}`, `,"NetworkingConfig":{"EndpointsConfig":{"agents":{}}}`, mutationOutcomeApplied},
 		{"others dropped", `,"NetworkingConfig":{"EndpointsConfig":{"agents":{},"bridge":{},"Agents":{},"agents ":{}}}`, `,"NetworkingConfig":{"EndpointsConfig":{"agents":{}}}`, mutationOutcomeApplied},
 		{"nothing left", `,"networkingConfig":{"endpointsconfig":{"bridge":{}}}`, `,"networkingConfig":{"endpointsconfig":{}}`, mutationOutcomeApplied},
 	}
