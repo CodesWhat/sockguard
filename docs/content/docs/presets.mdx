@@ -1063,12 +1063,12 @@ Access for [authentik](https://github.com/goauthentik/authentik) to run managed 
 
 It allows `/_ping`, `/version`, `/info`, the container list and inspect, image pull and inspect, and container create, start, restart, kill and remove. Images are pulled from `ghcr.io` only. A restart or kill that names a signal is refused, and everything else is denied.
 
-[Owner isolation](/configuration#owner-label-isolation) is on, so authentik can only list, inspect or change containers labeled `com.sockguard.owner=authentik`. Sockguard adds that label on create. Three things follow:
+[Owner isolation](/configuration#owner-label-isolation) is on, so authentik can only list, inspect or change containers labeled `com.sockguard.owner=authentik`. Sockguard adds that label on create. That leaves you with a few steps:
 
 - Create the network set in the outpost's `docker_network` with the label, or the create gets a 403.
 - Delete outposts that were created before Sockguard. They have no label, and authentik recreates them.
 - If two authentik installs share a Docker host, give each its own `ownership.owner` and label their networks to match. With the same owner, each can read and change the other's outposts.
-- To change `ownership.owner` later, delete the outposts first, then relabel the network. The new owner can't manage outposts that carry the old label. authentik recreates them.
+- To change `ownership.owner` later, stop authentik, delete its outposts, and remove and recreate the network with the new label, since Docker can't relabel an existing one. Then restart Sockguard and authentik, which recreates the outposts. The new owner can't manage anything that carries the old label.
 
 ```yaml filename="docker-compose.yml"
 networks:

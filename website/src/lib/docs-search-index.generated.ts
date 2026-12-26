@@ -42,6 +42,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [2,"",""],
   [2,"YAML Config (recommended)","yaml-config-recommended"],
   [2,"Rolling out unknown_fields","rolling-out-unknown_fields"],
+  [2,"Container Healthcheck","container-healthcheck"],
   [2,"Multiple Listeners","multiple-listeners"],
   [2,"Request Body Policy Reference","request-body-policy-reference"],
   [2,"Resource ceilings","resource-ceilings"],

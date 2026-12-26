@@ -125,6 +125,21 @@ class DeriveTest(unittest.TestCase):
                 self.assertIn(old, OPENAPI)
                 with self.assertRaises(ValueError):
                     create_fields.derive(OPENAPI.replace(old, new))
+    def test_allows_a_bare_dash_inside_a_property(self):
+        nested = OPENAPI.replace(
+            """        Image:
+          type: "string"
+""",
+            """        Image:
+          allOf:
+            -
+              type: "string"
+""",
+        )
+        self.assertNotEqual(nested, OPENAPI)
+        _, root, _ = create_fields.derive(nested)
+        self.assertEqual(root, ["HostConfig", "Hostname", "Image", "NetworkingConfig"])
+
     def test_fails_on_refs_it_does_not_follow(self):
         extra = "#/components/schemas/Extra"
         resources = """        - $ref: "#/components/schemas/Resources"\n"""
@@ -139,6 +154,10 @@ class DeriveTest(unittest.TestCase):
             ("anyOf", config, config + f'      anyOf:\n        - $ref: "{extra}"\n', "ContainerConfig.*anyOf"),
             ("oneOf", resources, resources + f'        - oneOf:\n            - $ref: "{extra}"\n', "HostConfig.*oneOf"),
             ("Resources ref removed", resources, "", "HostConfig.*Resources"),
+            ("dependentSchemas", config, config + "      dependentSchemas:\n        Image:\n          properties: {}\n", "ContainerConfig.*dependentSchemas"),
+            ("if", config, config + "      if:\n        required: [Image]\n", "ContainerConfig.*if"),
+            ("bare dash", resources, resources + "        -\n          properties:\n            Extra:\n", "HostConfig.*dash"),
+            ("merge key", """        Hostname:\n""", """        <<: *extra\n        Hostname:\n""", "ContainerConfig.*<<"),
         ):
             with self.subTest(label):
                 self.assertIn(old, OPENAPI)

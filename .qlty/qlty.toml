@@ -196,13 +196,11 @@ match.rules = ["yamllint:comments-indentation"]
 match.file_patterns = ["chart/sockguard/values.yaml"]
 set.ignored = true
 
-# The final stage is cgr.dev/chainguard/static (see CLAUDE.md Key
-# Constraints): no shell, no package manager, nothing to run curl/wget with,
-# and sockguard has no self-check CLI subcommand yet to exec directly. A
-# real HEALTHCHECK needs that subcommand added first — tracked as a
-# follow-up, not something a CI-config PR should grow.
+# A CI-only Jenkins fixture that the conformance script starts and polls itself.
+# The shipped Dockerfile has a HEALTHCHECK.
 [[triage]]
 match.rules = ["checkov:CKV_DOCKER_2"]
+match.file_patterns = ["scripts/jenkins-conformance/Dockerfile"]
 set.ignored = true
 
 # Merging the go-build RUN with the following `install`/`touch` RUN breaks

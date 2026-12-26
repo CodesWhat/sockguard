@@ -74,8 +74,6 @@ request_body:
   # capabilities are denied by default.
   container_create:
     allowed_bind_mounts: []
-    allowed_runtimes:
-      - runc
     restrict_namespace_sharing: true
     # ExApps are reached through HaRP, so none publishes a port.
     deny_published_ports: true

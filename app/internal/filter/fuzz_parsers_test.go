@@ -5,10 +5,13 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -243,10 +246,23 @@ func FuzzImagePull(f *testing.F) {
 	f.Add("fromSrc=https%3A%2F%2Fexample.com%2Frootfs.tar&repo=acme%2Fimported")
 	f.Add("fromImage=index.docker.io%2Flibrary%2Fbusybox%3Alatest")
 	f.Add("fromImage=%zz")
+	f.Add("fromImage=ghcr.io%2Facme%2Fapp&platform=linux%2Farm64%2Fv8")
+	f.Add("fromImage=ghcr.io%2Facme%2Fapp&platform=linux%2Famd64&Platform=linux%2Fs390x")
+	f.Add("fromSrc=-&platform=windows(10.0.17763)%2Famd64")
+	f.Add("reference=ghcr.io%2Facme%2Fapp&OS=linux&Arch=arm64&Variant=v8")
+	f.Add("reference=ghcr.io%2Facme%2Fapp&os=&arch=&variant=")
+	f.Add("reference=ghcr.io%2Facme%2Fapp&OS=linux&Arch=arm%2Fv6&o%C5%BF=windows")
 
 	policy := newImagePullPolicy(ImagePullOptions{
 		AllowOfficial:     true,
 		AllowedRegistries: []string{"ghcr.io"},
+	})
+	// Every registry and import is allowed here, so only the platform list
+	// can deny.
+	platforms := newImagePullPolicy(ImagePullOptions{
+		AllowImports:       true,
+		AllowAllRegistries: true,
+		AllowedPlatforms:   []string{"linux/amd64", "linux/arm64"},
 	})
 
 	f.Fuzz(func(t *testing.T, rawQuery string) {
@@ -255,7 +271,79 @@ func FuzzImagePull(f *testing.F) {
 			req.URL = &url.URL{Path: "/images/create", RawQuery: rawQuery}
 			return policy.inspect(nil, req, "/images/create")
 		})
+		for _, route := range []struct {
+			path    string
+			inspect func(*slog.Logger, *http.Request, string) (string, error)
+			check   func(url.Values) string
+		}{
+			{"/images/create", platforms.inspect, unlistedCompatPlatform},
+			{"/libpod/images/pull", platforms.inspectLibpod, unlistedLibpodPlatform},
+		} {
+			req := httptest.NewRequest(http.MethodPost, route.path, nil)
+			req.URL = &url.URL{Path: route.path, RawQuery: rawQuery}
+			reason, err := route.inspect(nil, req, route.path)
+			if err != nil || reason != "" {
+				continue
+			}
+			if outside := route.check(req.URL.Query()); outside != "" {
+				t.Fatalf("%s allowed %q, which names %s", route.path, rawQuery, outside)
+			}
+		}
 	})
+}
+
+// The oracles for FuzzImagePull list the spellings of linux/amd64 and
+// linux/arm64 by hand, so they don't share the normaliser they check.
+var (
+	listedCompatPlatform = regexp.MustCompile(`^(?i:linux)(\([^/]*\))?/((?i:amd64|x86_64|x86-64)(/(?i:v1))?|(?i:arm64|aarch64)(/(?i:8|v8|v8\.0))?)$`)
+	listedAMD64Variant   = []string{"", "v1"}
+	listedARM64Variant   = []string{"", "8", "v8", "v8.0"}
+)
+
+// valuesUnderAnySpelling returns every value an engine could read for name.
+func valuesUnderAnySpelling(query url.Values, name string) []string {
+	var all []string
+	for key, values := range query {
+		if strings.EqualFold(key, name) {
+			all = append(all, values...)
+		}
+	}
+	return all
+}
+
+func unlistedCompatPlatform(query url.Values) string {
+	for _, value := range valuesUnderAnySpelling(query, "platform") {
+		if value != "" && !listedCompatPlatform.MatchString(value) {
+			return fmt.Sprintf("platform %q", value)
+		}
+	}
+	return ""
+}
+
+func unlistedLibpodPlatform(query url.Values) string {
+	one := func(name string) (string, bool) {
+		values := valuesUnderAnySpelling(query, name)
+		if len(values) > 1 {
+			return "", false
+		}
+		return strings.ToLower(strings.Join(values, "")), true
+	}
+	osName, osOK := one("OS")
+	arch, archOK := one("Arch")
+	variant, variantOK := one("Variant")
+	switch {
+	case !osOK || !archOK || !variantOK:
+		return "a repeated platform parameter"
+	case osName == "" && arch == "" && variant == "":
+		return ""
+	case osName != "linux":
+		return fmt.Sprintf("OS %q", osName)
+	case slices.Contains([]string{"amd64", "x86_64", "x86-64"}, arch) && slices.Contains(listedAMD64Variant, variant):
+		return ""
+	case slices.Contains([]string{"arm64", "aarch64"}, arch) && slices.Contains(listedARM64Variant, variant):
+		return ""
+	}
+	return fmt.Sprintf("Arch %q Variant %q", arch, variant)
 }
 
 // FuzzImagePush drives the push inspector and destination parser with

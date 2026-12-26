@@ -76,13 +76,18 @@ DOCKER_TLS. Configure tls.ca_file or set DOCKER_TLS_VERIFY=1.`,
 
 func init() {
 	rootCmd.AddCommand(serveCmd)
+	registerServeFlags(serveCmd)
+}
 
-	serveCmd.Flags().String("listen-socket", "", "proxy socket path (overrides config)")
-	serveCmd.Flags().String("health-probe-address", "", "listen for HTTP health probes only on this TCP address")
-	serveCmd.Flags().String("upstream-socket", "", "Docker socket path (overrides config)")
-	serveCmd.Flags().String("log-level", "", "log level (overrides config)")
-	serveCmd.Flags().String("log-format", "", "log format (overrides config)")
-	serveCmd.Flags().String("deny-verbosity", "", "deny response verbosity: verbose or minimal (overrides config)")
+// registerServeFlags adds serve's own flags. healthcheck registers them on a
+// fresh command to read the running proxy's arguments.
+func registerServeFlags(cmd *cobra.Command) {
+	cmd.Flags().String("listen-socket", "", "proxy socket path (overrides config)")
+	cmd.Flags().String("health-probe-address", "", "listen for HTTP health probes only on this TCP address")
+	cmd.Flags().String("upstream-socket", "", "Docker socket path (overrides config)")
+	cmd.Flags().String("log-level", "", "log level (overrides config)")
+	cmd.Flags().String("log-format", "", "log format (overrides config)")
+	cmd.Flags().String("deny-verbosity", "", "deny response verbosity: verbose or minimal (overrides config)")
 }
 
 func runServe(cmd *cobra.Command, args []string) error {

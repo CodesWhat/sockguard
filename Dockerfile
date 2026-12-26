@@ -74,5 +74,9 @@ COPY --from=builder --chown=65532:65532 --chmod=0700 /runtime/sockguard/ /var/ru
 
 USER 65532:65532
 
+# The image has no shell, so the check is the binary itself. Turn it off with
+# `healthcheck: disable: true` in Compose or `--no-healthcheck`.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/sockguard", "healthcheck"]
+
 ENTRYPOINT ["/sockguard"]
 CMD ["serve"]

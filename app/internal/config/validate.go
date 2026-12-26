@@ -2704,7 +2704,32 @@ func validateExecConfig(prefix string, cfg ExecRequestBodyConfig) []string {
 }
 
 func validateImagePullConfig(prefix string, cfg ImagePullRequestBodyConfig) []string {
-	return validateRegistryHostEntries(prefix, "image_pull.allowed_registries", cfg.AllowedRegistries)
+	errs := validateRegistryHostEntries(prefix, "image_pull.allowed_registries", cfg.AllowedRegistries)
+	return append(errs, validatePlatformEntries(prefix, "image_pull.allowed_platforms", cfg.AllowedPlatforms)...)
+}
+
+// validatePlatformEntries refuses a platform entry that doesn't name an OS and
+// an architecture, a wildcard, and two entries that normalise to one platform.
+func validatePlatformEntries(prefix, entries string, platforms []string) []string {
+	var errs []string
+	seen := make(map[string]struct{}, len(platforms))
+	for i, entry := range platforms {
+		canonical, ok := filter.CanonicalImagePlatform(entry)
+		switch {
+		case strings.TrimSpace(entry) == "":
+			errs = append(errs, fmt.Sprintf("%s.%s entry %d is empty", prefix, entries, i+1))
+		case strings.Contains(entry, "*"):
+			errs = append(errs, fmt.Sprintf("%s.%s entry %d: wildcards aren't supported, list each platform, got %q", prefix, entries, i+1, entry))
+		case !ok:
+			errs = append(errs, fmt.Sprintf("%s.%s entries must be os/arch or os/arch/variant (for example linux/arm64), got %q", prefix, entries, entry))
+		default:
+			if _, dup := seen[canonical]; dup {
+				errs = append(errs, fmt.Sprintf("%s.%s entry %d (%q) names the same platform as an earlier entry", prefix, entries, i+1, entry))
+			}
+			seen[canonical] = struct{}{}
+		}
+	}
+	return errs
 }
 
 // validateImagePushConfig checks request_body.image_push. Aliases are single

@@ -1487,6 +1487,13 @@
         "allow_official": {
           "type": ["boolean", "null"]
         },
+        "allowed_platforms": {
+          "description": "AllowedPlatforms is the os/arch[/variant] list a pull may name, on POST /images/create and POST /libpod/images/pull. Empty checks nothing. It isn't read by build, service, plugin or container create policies.",
+          "items": {
+            "type": ["string", "null"]
+          },
+          "type": ["array", "null"]
+        },
         "allowed_registries": {
           "items": {
             "type": ["string", "null"]
