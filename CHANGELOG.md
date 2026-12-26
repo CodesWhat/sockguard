@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Warn at startup and on reload when the rules allow an upload that's spooled for inspection and the temp directory isn't writable, as in a read-only container without a volume at `/tmp`.
 - Add `clients.end_streams_with_credential` to end open streams, attach, exec, builds and BuildKit tunnels when the header credential that opened them expires or a reload removes it. It's off by default.
 - Add `sockguard healthcheck` and an image `HEALTHCHECK` that runs it, so `docker compose up --wait` and `condition: service_healthy` work. The container turns unhealthy when the Docker socket is unreachable, and Swarm or an autoheal tool may then restart it. Turn it off with `healthcheck: disable: true`.
 - Add `request_body.image_load.max_body_bytes` and `max_decompressed_bytes` to set the size limits for image loads, at the top level and per client profile. The defaults are the same 512 MiB and 2 GiB.
