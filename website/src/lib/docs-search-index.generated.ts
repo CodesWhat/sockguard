@@ -45,6 +45,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [2,"Container Healthcheck","container-healthcheck"],
   [2,"Multiple Listeners","multiple-listeners"],
   [2,"Request Body Policy Reference","request-body-policy-reference"],
+  [2,"Image load size limits","image-load-size-limits"],
   [2,"Resource ceilings","resource-ceilings"],
   [2,"Image admission allowlists","image-admission-allowlists"],
   [2,"Image signatures","image-signatures"],
