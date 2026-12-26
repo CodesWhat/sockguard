@@ -129,3 +129,47 @@ func TestMediatorEndsTunnelsWithTheCredential(t *testing.T) {
 		})
 	}
 }
+
+// A credential removed while the daemon still hasn't answered the upgrade gets
+// its 401 at once, not after the dial timeout.
+func TestMediatorEndsAStalledHandshakeWithTheCredential(t *testing.T) {
+	daemonSide, dialerSide := net.Pipe()
+	defer func() { _ = daemonSide.Close() }()
+	asked := make(chan struct{})
+	go func() {
+		br := bufio.NewReader(daemonSide)
+		if _, err := http.ReadRequest(br); err != nil {
+			return
+		}
+		close(asked)
+		_, _ = io.Copy(io.Discard, br)
+	}()
+
+	store := credentialstream.NewStore()
+	stream := &credentialstream.Stream{
+		State: store.State(credentialstream.Credential{ID: "team-a", Profile: "p"}, credentialstream.Lifetime{}),
+	}
+	m := NewMediator(&fakeDialer{conn: dialerSide}, noopLogger())
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(credentialstream.WithContext(r.Context(), stream))
+		m.ServeGRPC(w, r, allowAllPolicy, SessionKey{ClientIdentity: "c", Profile: "p"})
+	}))
+	defer front.Close()
+
+	go func() { <-asked; store.Apply(nil) }()
+	req, err := http.NewRequest(http.MethodPost, front.URL+"/grpc", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "h2c")
+	client := &http.Client{Timeout: h2cDialTimeout / 2}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("no answer before the dial timeout: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", resp.StatusCode)
+	}
+}
