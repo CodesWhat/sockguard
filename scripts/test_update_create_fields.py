@@ -125,6 +125,21 @@ class DeriveTest(unittest.TestCase):
                 self.assertIn(old, OPENAPI)
                 with self.assertRaises(ValueError):
                     create_fields.derive(OPENAPI.replace(old, new))
+    def test_allows_a_bare_dash_inside_a_property(self):
+        nested = OPENAPI.replace(
+            """        Image:
+          type: "string"
+""",
+            """        Image:
+          allOf:
+            -
+              type: "string"
+""",
+        )
+        self.assertNotEqual(nested, OPENAPI)
+        _, root, _ = create_fields.derive(nested)
+        self.assertEqual(root, ["HostConfig", "Hostname", "Image", "NetworkingConfig"])
+
     def test_fails_on_refs_it_does_not_follow(self):
         extra = "#/components/schemas/Extra"
         resources = """        - $ref: "#/components/schemas/Resources"\n"""

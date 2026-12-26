@@ -81,8 +81,6 @@ def schema_fields(block, label, follows):
     for line in block:
         if line.lstrip()[:1] in ("", "#"):
             continue
-        if line.strip() == "-":
-            raise ValueError(f"{label} has a list item that is not read: a bare dash")
         item = re.match(r"( *)(- )?(.*)", line)
         depth = len(item[1]) + len(item[2] or "")
         while parents and parents[-1][0] >= depth:
@@ -97,6 +95,8 @@ def schema_fields(block, label, follows):
             continue
         if set(path) - {"allOf"}:
             continue
+        if line.strip() == "-":
+            raise ValueError(f"{label} has a list item that is not read: a bare dash")
         key, value = (entry[1], (entry[2] or "").strip()) if entry else ("", item[3])
         if key == "$ref":
             refs.append(value.strip("\"'"))
