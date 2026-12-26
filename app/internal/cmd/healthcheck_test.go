@@ -2,13 +2,16 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,11 +21,11 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
 )
 
-func runHealthcheckCLI(t *testing.T, cmdlinePath string, args ...string) (string, string, error) {
+func runHealthcheckCLI(t *testing.T, procRoot string, args ...string) (string, string, error) {
 	t.Helper()
 	root := &cobra.Command{Use: "sockguard"}
 	registerRootFlags(root, new(string), filepath.Join(t.TempDir(), "absent.yaml"))
-	root.AddCommand(newHealthcheckCmd(cmdlinePath))
+	root.AddCommand(newHealthcheckCmd(procRoot))
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
@@ -43,6 +46,20 @@ func writeHealthcheckFile(t *testing.T, name, content string) string {
 func writeCmdline(t *testing.T, argv ...string) string {
 	t.Helper()
 	return writeHealthcheckFile(t, "cmdline", strings.Join(argv, "\x00")+"\x00")
+}
+
+// writeProcRoot fakes the /proc a check reads, with PID 1 running argv.
+func writeProcRoot(t *testing.T, argv ...string) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "1"), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	data := []byte(strings.Join(argv, "\x00") + "\x00")
+	if err := os.WriteFile(filepath.Join(root, "1", "cmdline"), data, 0o600); err != nil {
+		t.Fatalf("write cmdline: %v", err)
+	}
+	return root
 }
 
 func startStatusServer(t *testing.T, handler http.HandlerFunc) string {
@@ -352,7 +369,7 @@ func TestHealthcheckContainerMode(t *testing.T) {
 			if tt.env != "" {
 				t.Setenv("SOCKGUARD_LISTEN_ADDRESS", tt.env)
 			}
-			stdout, stderr, err := runHealthcheckCLI(t, writeCmdline(t, tt.argv...))
+			stdout, stderr, err := runHealthcheckCLI(t, writeProcRoot(t, tt.argv...))
 			if (err == nil) != tt.healthy || !strings.Contains(stdout+stderr, tt.want) {
 				t.Fatalf("error = %v, output = %q; want healthy=%v containing %q", err, stdout+stderr, tt.healthy, tt.want)
 			}
@@ -435,7 +452,7 @@ func TestHealthcheckContainerModeConnectFailure(t *testing.T) {
 			}
 			cmdline := ""
 			if tt.argv != nil {
-				cmdline = writeCmdline(t, tt.argv...)
+				cmdline = writeProcRoot(t, tt.argv...)
 			}
 			stdout, stderr, err := runHealthcheckCLI(t, cmdline, "--timeout", "200ms")
 			if (err == nil) != tt.healthy || !strings.Contains(stdout+stderr, tt.want) {
@@ -483,7 +500,7 @@ func TestHealthcheckSocketPermissionDenied(t *testing.T) {
 			}
 			cmdline := ""
 			if tt.argv != nil {
-				cmdline = writeCmdline(t, tt.argv...)
+				cmdline = writeProcRoot(t, tt.argv...)
 			}
 			stdout, stderr, err := runHealthcheckCLI(t, cmdline, tt.args...)
 			out := stdout + stderr
@@ -491,5 +508,113 @@ func TestHealthcheckSocketPermissionDenied(t *testing.T) {
 				t.Fatalf("error = %v, output = %q; want healthy=%v", err, out, tt.healthy)
 			}
 		})
+	}
+}
+
+// writeProcStart adds the stat files that say when PID 1 started.
+func writeProcStart(t *testing.T, root, comm string, start time.Time) {
+	t.Helper()
+	const btime = 1_000_000
+	// Fields 3 to 21, then starttime (22) in USER_HZ ticks since boot.
+	pid := "1 (" + comm + ") S" + strings.Repeat(" 0", 18) + " " + strconv.FormatInt((start.Unix()-btime)*100, 10) + " 0 0\n"
+	for name, content := range map[string]string{
+		"1/stat": pid,
+		"stat":   "cpu  0 0 0 0\nbtime " + strconv.Itoa(btime) + "\nprocesses 1\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+}
+
+// serve fixes its listeners and health settings when it starts, so a file saved
+// after that can describe something the running proxy never had.
+func TestHealthcheckConfigChangedSinceStart(t *testing.T) {
+	healthOnly := startStatusServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/health" {
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	up := startStatusServer(t, statusHandler(http.StatusOK))
+	sick := startStatusServer(t, statusHandler(http.StatusServiceUnavailable))
+	denied := startStatusServer(t, statusHandler(http.StatusForbidden))
+	release := make(chan struct{})
+	stuck := startStatusServer(t, func(http.ResponseWriter, *http.Request) { <-release })
+	t.Cleanup(func() { close(release) })
+	banner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = banner.Close() })
+	go func() {
+		for {
+			conn, err := banner.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = conn.Read(make([]byte, 1024))
+			_, _ = io.WriteString(conn, "not http\r\n\r\n")
+			_ = conn.Close()
+		}
+	}()
+	refused := closedAddress(t)
+	listen := func(address string) string { return "listen:\n  address: " + address + "\n" }
+
+	const notChecked = "not checked, the config file changed after sockguard started"
+	const (
+		before = -time.Minute // the file is newer than the process
+		after  = time.Minute  // the file is older than the process
+	)
+	tests := []struct {
+		name    string
+		config  string
+		comm    string
+		start   time.Duration // relative to now; zero writes no stat files
+		healthy bool
+		want    string
+	}{
+		{name: "changed listener address", config: listen(refused), start: before, healthy: true, want: notChecked},
+		{name: "changed health path", config: listen(healthOnly) + "health:\n  path: /new\n", start: before, healthy: true, want: notChecked},
+		{name: "changed, not HTTP", config: listen(banner.Addr().String()), start: before, healthy: true, want: notChecked},
+		{name: "changed, mtls connect refused", config: listen(refused) + "  tls:\n    cert_file: c\n    key_file: k\n    client_ca_file: a\n", start: before, healthy: true, want: notChecked},
+		{name: "changed, 200", config: listen(up), start: before, healthy: true, want: "returned 200"},
+		{name: "changed, 403", config: listen(denied), start: before, healthy: true, want: "returned 403"},
+		{name: "changed, 503", config: listen(sick), start: before, want: "503"},
+		{name: "changed, timeout after connecting", config: listen(stuck), start: before, want: "timed out"},
+		{name: "comm with spaces and parentheses", config: listen(refused), comm: "a) S 1 (b c", start: before, healthy: true, want: notChecked},
+		{name: "unchanged, refused", config: listen(refused), start: after, want: "unhealthy"},
+		{name: "unchanged, 404", config: listen(healthOnly) + "health:\n  path: /new\n", start: after, want: "404"},
+		{name: "unreadable stat", config: listen(refused), want: "unhealthy"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeHealthcheckFile(t, "c.yaml", tt.config)
+			root := writeProcRoot(t, "/sockguard", "serve", "-c", path)
+			if tt.start != 0 {
+				writeProcStart(t, root, cmp.Or(tt.comm, "sockguard"), time.Now().Add(tt.start))
+			}
+			stdout, stderr, err := runHealthcheckCLI(t, root, "--timeout", "200ms")
+			if (err == nil) != tt.healthy || !strings.Contains(stdout+stderr, tt.want) {
+				t.Fatalf("error = %v, output = %q; want healthy=%v containing %q", err, stdout+stderr, tt.healthy, tt.want)
+			}
+		})
+	}
+}
+
+// A rename or a copy that keeps the old mtime still moves ctime.
+func TestHealthcheckConfigChangedPreservedMtime(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("ctime is only read on Linux")
+	}
+	path := writeHealthcheckFile(t, "c.yaml", "listen:\n  address: "+closedAddress(t)+"\n")
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+	root := writeProcRoot(t, "/sockguard", "serve", "-c", path)
+	writeProcStart(t, root, "sockguard", time.Now().Add(-time.Minute))
+	stdout, stderr, err := runHealthcheckCLI(t, root)
+	if err != nil || !strings.Contains(stdout, "not checked, the config file changed") {
+		t.Fatalf("error = %v, output = %q", err, stdout+stderr)
 	}
 }

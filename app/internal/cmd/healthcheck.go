@@ -35,6 +35,9 @@ type healthcheckSettings struct {
 	// fromServe is true when they were read the way the running serve read
 	// them. Otherwise the address is a guess.
 	fromServe bool
+	// configChanged is true when the file those settings came from changed
+	// after serve started, so it may not describe the running proxy.
+	configChanged bool
 }
 
 // healthcheckTarget is the endpoint the command dials.
@@ -47,18 +50,18 @@ type healthcheckTarget struct {
 }
 
 func init() {
-	rootCmd.AddCommand(newHealthcheckCmd(healthcheckCmdlinePath()))
+	rootCmd.AddCommand(newHealthcheckCmd(healthcheckProcRoot()))
 }
 
-// healthcheckCmdlinePath names PID 1's arguments where the platform has them.
-func healthcheckCmdlinePath() string {
+// healthcheckProcRoot is where PID 1 is described, on platforms that do so.
+func healthcheckProcRoot() string {
 	if runtime.GOOS != "linux" {
 		return ""
 	}
-	return "/proc/1/cmdline"
+	return "/proc"
 }
 
-func newHealthcheckCmd(cmdlinePath string) *cobra.Command {
+func newHealthcheckCmd(procRoot string) *cobra.Command {
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "healthcheck",
@@ -69,7 +72,9 @@ Without --config, --listen-socket or --health-probe-address the settings come
 from the serve process running as PID 1 (Linux), then from the environment, the
 default config file and the built-in defaults. In that mode the check exits 0
 when it can't tell: a config that can't be read, a unix socket it isn't allowed
-to open, or an address guessed without serve's arguments that won't connect.`,
+to open, an address guessed without serve's arguments that won't connect, or
+anything but a 503 or a timeout once the config file has changed since serve
+started.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
@@ -104,7 +109,7 @@ to open, or an address guessed without serve's arguments that won't connect.`,
 				return fail(cmd, err)
 			}
 		} else {
-			settings, err = containerHealthcheckSettings(cmd, cmdlinePath)
+			settings, err = containerHealthcheckSettings(cmd, procRoot)
 			if err != nil {
 				// Not knowing where to look is not a failed probe. serve refuses
 				// to start on a bad config and hot reload keeps the old one, so
@@ -118,7 +123,7 @@ to open, or an address guessed without serve's arguments that won't connect.`,
 		target := settings.target()
 		message, err := probeHealth(ctx, target)
 		if err != nil {
-			if reason := healthcheckUnknown(err, target, settings.fromServe); !explicit && reason != "" {
+			if reason := healthcheckUnknown(err, target, settings); !explicit && reason != "" {
 				fmt.Fprintln(cmd.OutOrStdout(), healthcheckLine("healthy: not checked, "+reason+": "+err.Error()))
 				return nil
 			}
@@ -134,22 +139,33 @@ to open, or an address guessed without serve's arguments that won't connect.`,
 }
 
 // healthcheckUnknown says why a failed probe in container mode tells nothing
-// about the proxy, or "" when it does. Only a failure to connect can: anything
-// that was reached is judged by its answer.
-func healthcheckUnknown(err error, target healthcheckTarget, fromServe bool) string {
+// about the proxy, or "" when it does.
+func healthcheckUnknown(err error, target healthcheckTarget, settings healthcheckSettings) string {
 	var dialErr *healthDialError
-	switch {
-	case !errors.As(err, &dialErr):
-		return ""
-	case target.network == "unix" && errors.Is(err, fs.ErrPermission):
+	dialFailed := errors.As(err, &dialErr)
+	if dialFailed && target.network == "unix" && errors.Is(err, fs.ErrPermission) {
 		// The socket is there; this process just can't open it, as when root
 		// runs without CAP_DAC_OVERRIDE and socket_uid names another user.
 		return "no permission to open the socket"
-	case !fromServe:
-		return "serve's arguments couldn't be read"
-	default:
-		return ""
 	}
+	if settings.configChanged {
+		// The target may not be the running proxy's. A 503 still comes from a
+		// health handler, and a connection that hangs is a hung proxy.
+		var statusErr *healthStatusError
+		if errors.As(err, &statusErr) && statusErr.code == http.StatusServiceUnavailable {
+			return ""
+		}
+		if !dialFailed && errors.Is(err, errHealthTimeout) {
+			return ""
+		}
+		return "the config file changed after sockguard started"
+	}
+	// Otherwise only a failure to connect to a guessed address can say nothing:
+	// anything that was reached is judged by its answer.
+	if dialFailed && !settings.fromServe {
+		return "serve's arguments couldn't be read"
+	}
+	return ""
 }
 
 // healthcheckLine flattens and bounds a message; container engines keep the
@@ -214,16 +230,23 @@ func explicitHealthcheckSettings(cmd *cobra.Command) (healthcheckSettings, error
 // containerHealthcheckSettings reads the settings the way the running serve
 // process did. A HEALTHCHECK is a separate process: it has the container's
 // environment but not serve's flags, so those come from PID 1.
-func containerHealthcheckSettings(cmd *cobra.Command, cmdlinePath string) (healthcheckSettings, error) {
-	args, found := sockguardArgs(cmdlinePath)
+func containerHealthcheckSettings(cmd *cobra.Command, procRoot string) (healthcheckSettings, error) {
+	var args []string
+	var found bool
+	if procRoot != "" {
+		args, found = sockguardArgs(filepath.Join(procRoot, "1", "cmdline"))
+	}
 	if found {
 		serve, isServe, err := parseServeArgs(args, healthcheckConfigPath(cmd))
 		if err != nil {
 			return healthcheckSettings{}, fmt.Errorf("serve arguments: %w", err)
 		}
 		if isServe {
-			settings, err := loadHealthcheckConfig(serve, healthcheckConfigPath(serve), serve.Flag("config").Changed)
+			path := healthcheckConfigPath(serve)
+			settings, err := loadHealthcheckConfig(serve, path, serve.Flag("config").Changed)
 			settings.fromServe = true
+			// After the load, so a save during it counts.
+			settings.configChanged = configChangedSinceStart(procRoot, path)
 			return settings, err
 		}
 	}
@@ -325,6 +348,16 @@ func healthcheckDialAddress(address string) string {
 	return net.JoinHostPort(host, port)
 }
 
+var errHealthTimeout = errors.New("timed out")
+
+// healthStatusError is an answer that isn't a healthy one.
+type healthStatusError struct {
+	code   int
+	answer string
+}
+
+func (e *healthStatusError) Error() string { return e.answer }
+
 // healthDialError marks a probe that never connected.
 type healthDialError struct{ err error }
 
@@ -374,7 +407,7 @@ func probeHealth(ctx context.Context, target healthcheckTarget) (string, error) 
 		// listener is up. The rate limiter sits behind the health handler.
 		return answer, nil
 	default:
-		return "", errors.New(answer)
+		return "", &healthStatusError{code: resp.StatusCode, answer: answer}
 	}
 }
 
@@ -398,7 +431,7 @@ func healthcheckClient(dial func(context.Context) (net.Conn, error)) *http.Clien
 // network one can quote bytes the server sent, so it is not repeated.
 func probeError(ctx context.Context, name string, err error) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("%s: timed out", name)
+		return fmt.Errorf("%s: %w", name, errHealthTimeout)
 	}
 	var opErr *net.OpError
 	if errors.As(err, &opErr) {
