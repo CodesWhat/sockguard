@@ -660,7 +660,7 @@ For a Swarm rollback, Sockguard reads the service at the requested version and c
 
 All request-inspection policy fields under `request_body` default to the safest value unless noted. List fields default to empty lists.
 
-#### Temporary storage for uploads
+### Temporary storage for uploads
 
 Uploads that Sockguard has to read in full before forwarding (build contexts, image loads, container archives and plugin archives) are copied to a temporary file first. Those files share one 4 GiB budget across all requests in flight, reserved as the bytes arrive. Build contexts can hold at most 3 GiB of it, so several large builds at once leave room for other uploads. A request that finds the budget full is refused with `503` and reason code `request_body_spool_unavailable`, in every rollout mode, and the space returns once the daemon has read the upload, or when the request ends if that comes first.
 
@@ -681,7 +681,7 @@ A `tmpfs` at `/tmp` also works, but every spooled byte then uses memory. The Hel
 
 When the rules allow one of these uploads and Sockguard can't create a file in the temp directory, it logs a warning at startup and on reload naming the directory. Each such request is then refused with `403` and reason code `request_body_inspection_failed`, in every rollout mode, with the reason `no temporary storage is available for body inspection`. The log carries the underlying error.
 
-#### Image load size limits
+### Image load size limits
 
 `request_body.image_load` has two size limits. Client profiles set their own under their `request_body`. A profile doesn't inherit the top-level values.
 
