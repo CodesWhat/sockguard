@@ -23,11 +23,13 @@
 #   - If two authentik installs share a Docker host, give each its own
 #     ownership.owner and label their networks to match. With the same owner,
 #     each can read and change the other's outposts.
+#   - To change ownership.owner later, delete the outposts first, then relabel
+#     the network. The new owner can't manage outposts with the old label.
 #
 # Container Env redaction is off. authentik compares the outpost's Env and, with
 # it blank, kills and recreates the outpost on every reconcile. The other
-# redactions stay on. This also shows the Env of any image it inspects that has
-# no owner label. It could read that anyway by running the image.
+# redactions stay on. This also shows the Env and legacy build commands of any
+# image it inspects that has no owner label, so keep secrets out of both.
 #
 # Before it creates an outpost, authentik looks up two names that don't exist
 # and gets a 404 for each. That is normal.
@@ -76,8 +78,6 @@ request_body:
   # default.
   container_create:
     allowed_bind_mounts: []
-    allowed_runtimes:
-      - runc
     restrict_namespace_sharing: true
     # Keep Docker's own confinement.
     deny_unconfined_system_paths: true

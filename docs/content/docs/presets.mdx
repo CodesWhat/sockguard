@@ -1068,6 +1068,7 @@ It allows `/_ping`, `/version`, `/info`, the container list and inspect, image p
 - Create the network set in the outpost's `docker_network` with the label, or the create gets a 403.
 - Delete outposts that were created before Sockguard. They have no label, and authentik recreates them.
 - If two authentik installs share a Docker host, give each its own `ownership.owner` and label their networks to match. With the same owner, each can read and change the other's outposts.
+- To change `ownership.owner` later, delete the outposts first, then relabel the network. The new owner can't manage outposts that carry the old label. authentik recreates them.
 
 ```yaml filename="docker-compose.yml"
 networks:
@@ -1078,7 +1079,7 @@ networks:
       com.sockguard.owner: authentik
 ```
 
-The preset sets `response.redact_container_env: false`. authentik compares the outpost's env, and with it blanked it kills and recreates the outpost on every reconcile. The other redactions stay on. This also shows the env of any image it inspects that has no owner label, which it could read anyway by running the image.
+The preset sets `response.redact_container_env: false`. authentik compares the outpost's env, and with it blanked it kills and recreates the outpost on every reconcile. The other redactions stay on. This also shows the env and legacy build commands of any image it inspects that has no owner label, so keep secrets out of both.
 
 The authentik worker runs as UID and GID 1000, so it can't open an owner-only `0600` socket. Copy the preset and uncomment the `listen` block to serve a `0660` socket owned by group 1000. `socket_gid` can only be set in the config file, not as an environment variable. Sockguard must be in that group too (`group_add`), and the group must be able to enter the socket's directory.
 

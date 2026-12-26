@@ -97,6 +97,7 @@ func TestAuthentikPresetConformance(t *testing.T) {
 		create("create-bind-mount-denied", `{"Image":"ghcr.io/goauthentik/proxy","HostConfig":{"Binds":["/etc:/host"]}}`),
 		create("create-mount-bind-denied", `{"Image":"ghcr.io/goauthentik/proxy","HostConfig":{"Mounts":[{"Type":"bind","Source":"/etc","Target":"/host"}]}}`),
 		create("create-privileged-denied", `{"Image":"ghcr.io/goauthentik/proxy","HostConfig":{"Privileged":true}}`),
+		create("create-explicit-runtime-denied", `{"Image":"ghcr.io/goauthentik/proxy","HostConfig":{"Runtime":"runc"}}`),
 		create("create-host-network-denied", `{"Image":"ghcr.io/goauthentik/proxy","HostConfig":{"NetworkMode":"host"}}`),
 		create("create-container-namespace-denied", `{"Image":"ghcr.io/goauthentik/proxy","HostConfig":{"NetworkMode":"container:abc"}}`),
 	}
