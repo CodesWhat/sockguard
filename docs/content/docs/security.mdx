@@ -1163,6 +1163,8 @@ The runtime controls that matter are:
 - AppArmor/SELinux confinement on the host
 - Rootless dockerd on the host when available
 
+Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](/configuration#temporary-storage-for-uploads). A read-only container has none.
+
 The getting-started examples use the container-level controls above by
 default so the drop-in path stays simple without hiding the real
 hardening story.
