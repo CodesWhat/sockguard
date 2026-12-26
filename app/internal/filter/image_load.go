@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
@@ -31,6 +32,15 @@ const (
 )
 
 const maxImageLoadManifestBytes = 1 << 20 // 1 MiB
+
+// `podman save`, and `docker save` before Docker 25, write <id>/layer.tar as a
+// symlink to the layer file. That spelling can only stand in for another layer,
+// so it can't change which control file, config or blob the daemon reads. Every
+// other link in an archive is refused.
+var (
+	imageLoadLayerLinkName   = regexp.MustCompile(`^[0-9a-f]{64}/layer\.tar$`)
+	imageLoadLayerLinkTarget = regexp.MustCompile(`^\.\./[0-9a-f]{64}(\.tar|/layer\.tar)$`)
+)
 
 const maxImageLoadOCITrackedBlobs = 4096
 const maxImageLoadOCIMetadataBytes = 16 << 20 // 16 MiB
@@ -229,6 +239,10 @@ func (p imageLoadPolicy) inspect(_ *slog.Logger, r *http.Request, normalizedPath
 		return "image load denied: archive names images in a legacy repositories file that is not inspected", nil
 	}
 
+	if archive.missingMembers && p.ownerLabelKey != "" {
+		return "image load denied: archive lists images it doesn't contain, so their owner can't be checked", nil
+	}
+
 	p.recordImageLoad(r, archive)
 	return "", nil
 }
@@ -365,6 +379,9 @@ type imageLoadArchiveInspection struct {
 	// legacyNames reports a top-level `repositories` entry in an archive with
 	// no manifest.json. See imageLoadLegacyRepositoriesFile.
 	legacyNames bool
+	// missingMembers reports an image index that lists an image the archive
+	// doesn't hold, so nobody has read that image's config.
+	missingMembers bool
 	// configs are the image config blobs the archive's manifests reference,
 	// and configsUnreadable reports one that could not be read. See
 	// collectImageLoadConfigs.
@@ -496,6 +513,9 @@ func (io_ ioDeps) extractImageLoadArchiveFromTar(tr *tar.Reader, preferOCI bool)
 		if header.Typeflag == tar.TypeSymlink || header.Typeflag == tar.TypeLink {
 			if name == "manifest.json" {
 				return imageLoadArchiveInspection{}, fmt.Errorf("image archive control file %s is not a regular file", name)
+			}
+			if header.Typeflag == tar.TypeSymlink && imageLoadLayerLinkName.MatchString(header.Name) && imageLoadLayerLinkTarget.MatchString(header.Linkname) {
+				continue
 			}
 			if controls.ociContentErr == nil {
 				controls.ociContentErr = fmt.Errorf("%w: archive link entry %q", errImageLoadOCIUninspectable, header.Name)
@@ -922,6 +942,7 @@ func parseImageLoadArchiveFormats(controls imageLoadArchiveControlFiles, preferO
 	}
 	archive.references = append(archive.references, other.references...)
 	archive.hasUntagged = archive.hasUntagged || other.hasUntagged
+	archive.missingMembers = ociArchive.missingMembers
 	return archive, nil
 }
 
@@ -967,11 +988,11 @@ func parseOCIImageLoadManifest(controls imageLoadArchiveControlFiles) (imageLoad
 		}
 		return imageLoadArchiveInspection{}, &imageLoadOCIMultiImageError{count: len(index.Manifests), references: references, hasUntagged: hasUntagged}
 	}
-	referenced, err := validateImageLoadOCIManifestGraphReferences(index.Manifests[0], controls.ociBlobs)
+	referenced, missingMembers, err := validateImageLoadOCIManifestGraphReferences(index.Manifests[0], controls.ociBlobs)
 	if err != nil {
 		return imageLoadArchiveInspection{}, err
 	}
-	if len(referenced) != len(controls.ociBlobs) {
+	if !onlyLegacyConfigsUnreferenced(controls, referenced) {
 		return imageLoadArchiveInspection{}, fmt.Errorf("%w: archive contains unreferenced blobs", errImageLoadOCIUninspectable)
 	}
 
@@ -979,11 +1000,70 @@ func parseOCIImageLoadManifest(controls imageLoadArchiveControlFiles) (imageLoad
 	if err != nil {
 		return imageLoadArchiveInspection{}, err
 	}
-	archive := imageLoadArchiveInspection{format: imageLoadArchiveOCI, references: references, hasUntagged: hasUntagged}
+	archive := imageLoadArchiveInspection{format: imageLoadArchiveOCI, references: references, hasUntagged: hasUntagged, missingMembers: missingMembers}
 	if len(index.Manifests) == 0 {
 		archive.hasUntagged = true
 	}
 	return archive, nil
+}
+
+// onlyLegacyConfigsUnreferenced reports whether every blob outside the OCI graph
+// is a pre-1.10 layer config. Docker's classic image store writes one beside
+// each layer's blob in every `docker save`, and no daemon reads them back when
+// the archive has a manifest.json. One that manifest.json uses is not that.
+func onlyLegacyConfigsUnreferenced(controls imageLoadArchiveControlFiles, referenced map[string]struct{}) bool {
+	if len(referenced) == len(controls.ociBlobs) {
+		return true
+	}
+	if !controls.seenDocker {
+		return false
+	}
+	var manifest []struct {
+		Config string   `json:"Config"`
+		Layers []string `json:"Layers"`
+	}
+	if err := json.Unmarshal(controls.dockerManifest, &manifest); err != nil {
+		return false
+	}
+	used := make(map[string]struct{})
+	for _, entry := range manifest {
+		for _, name := range append([]string{entry.Config}, entry.Layers...) {
+			used[normalizeImageLoadArchivePath(name)] = struct{}{}
+		}
+	}
+	for name, blob := range controls.ociBlobs {
+		if _, ok := referenced[name]; ok {
+			continue
+		}
+		if _, ok := used[name]; ok || !isLegacyImageConfigBlob(blob) {
+			return false
+		}
+	}
+	return true
+}
+
+// isLegacyImageConfigBlob reports a pre-1.10 layer config: an object with a
+// 64-digit id and none of the keys that make a blob an image config, a manifest
+// or an index. Keys are compared in any case, the way encoding/json reads them.
+func isLegacyImageConfigBlob(blob imageLoadOCIBlob) bool {
+	if !blob.digestMatch || blob.body == nil {
+		return false
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(blob.body, &keys); err != nil {
+		return false
+	}
+	for key := range keys {
+		switch strings.ToLower(key) {
+		case "rootfs", "history", "schemaversion", "mediatype", "manifests", "layers", "blobs":
+			return false
+		}
+	}
+	var id string
+	if err := json.Unmarshal(keys["id"], &id); err != nil {
+		return false
+	}
+	return len(id) == sha256.Size*2 && isLowerHex(id)
 }
 
 // imageLoadOCIIndexReferences reads the effective name of every index entry.
@@ -1023,22 +1103,25 @@ func imageLoadOCIIndexReferences(descriptors []imageLoadOCIIndexDescriptor) ([]s
 }
 
 func validateImageLoadOCIManifestGraph(descriptor imageLoadOCIIndexDescriptor, blobs map[string]imageLoadOCIBlob) error {
-	_, err := validateImageLoadOCIManifestGraphReferences(descriptor, blobs)
+	_, _, err := validateImageLoadOCIManifestGraphReferences(descriptor, blobs)
 	return err
 }
 
-func validateImageLoadOCIManifestGraphReferences(descriptor imageLoadOCIIndexDescriptor, blobs map[string]imageLoadOCIBlob) (map[string]struct{}, error) {
+// validateImageLoadOCIManifestGraphReferences returns the blobs the graph uses,
+// and whether an index in it lists an image the archive doesn't hold.
+func validateImageLoadOCIManifestGraphReferences(descriptor imageLoadOCIIndexDescriptor, blobs map[string]imageLoadOCIBlob) (map[string]struct{}, bool, error) {
 	const ociManifestMediaType = "application/vnd.oci.image.manifest.v1+json"
 	const ociIndexMediaType = "application/vnd.oci.image.index.v1+json"
 	const dockerManifestMediaType = "application/vnd.docker.distribution.manifest.v2+json"
 	const dockerIndexMediaType = "application/vnd.docker.distribution.manifest.list.v2+json"
 	referenced := make(map[string]struct{})
 	visits := 0
-	err := validateImageLoadOCIDescriptor(descriptor, blobs, referenced, map[string]struct{}{}, &visits, 0, ociManifestMediaType, ociIndexMediaType, dockerManifestMediaType, dockerIndexMediaType)
-	return referenced, err
+	missingMembers := false
+	err := validateImageLoadOCIDescriptor(descriptor, blobs, referenced, map[string]struct{}{}, &visits, &missingMembers, 0, ociManifestMediaType, ociIndexMediaType, dockerManifestMediaType, dockerIndexMediaType)
+	return referenced, missingMembers, err
 }
 
-func validateImageLoadOCIDescriptor(descriptor imageLoadOCIIndexDescriptor, blobs map[string]imageLoadOCIBlob, referenced, ancestors map[string]struct{}, visits *int, depth int, ociManifestMediaType, ociIndexMediaType, dockerManifestMediaType, dockerIndexMediaType string) error {
+func validateImageLoadOCIDescriptor(descriptor imageLoadOCIIndexDescriptor, blobs map[string]imageLoadOCIBlob, referenced, ancestors map[string]struct{}, visits *int, missingMembers *bool, depth int, ociManifestMediaType, ociIndexMediaType, dockerManifestMediaType, dockerIndexMediaType string) error {
 	(*visits)++
 	if *visits > maxImageLoadOCIDescriptorVisits {
 		return fmt.Errorf("%w: OCI archive manifest graph exceeds descriptor visit limit %d", errImageLoadOCIUninspectable, maxImageLoadOCIDescriptorVisits)
@@ -1082,10 +1165,24 @@ func validateImageLoadOCIDescriptor(descriptor imageLoadOCIIndexDescriptor, blob
 		if index.SchemaVersion != 2 || len(index.Manifests) == 0 {
 			return fmt.Errorf("decode OCI image index: schemaVersion=%d manifests=%d", index.SchemaVersion, len(index.Manifests))
 		}
+		present := 0
 		for i, child := range index.Manifests {
-			if err := validateImageLoadOCIDescriptor(child, blobs, referenced, ancestors, visits, depth+1, ociManifestMediaType, ociIndexMediaType, dockerManifestMediaType, dockerIndexMediaType); err != nil {
+			// Saving a multi-platform image from Docker's containerd store
+			// keeps the whole index and leaves out the platforms the daemon
+			// doesn't hold.
+			if path, _, _, ok := imageLoadOCIDigestDetails(child.Digest); ok && len(child.URLs) == 0 {
+				if _, held := blobs[path]; !held {
+					*missingMembers = true
+					continue
+				}
+			}
+			present++
+			if err := validateImageLoadOCIDescriptor(child, blobs, referenced, ancestors, visits, missingMembers, depth+1, ociManifestMediaType, ociIndexMediaType, dockerManifestMediaType, dockerIndexMediaType); err != nil {
 				return fmt.Errorf("%w: validate OCI image index member %d: %w", errImageLoadOCIUninspectable, i, err)
 			}
+		}
+		if present == 0 {
+			return fmt.Errorf("%w: OCI image index lists no image the archive holds", errImageLoadOCIUninspectable)
 		}
 		return nil
 	case ociManifestMediaType, dockerManifestMediaType:

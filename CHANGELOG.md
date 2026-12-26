@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Accept the archives `docker save` and `podman save` write on `POST /images/load` and `POST /libpod/images/load`. Single-image archives were refused with `OCI image archive cannot be fully inspected` when they came from Docker's classic image store, from its containerd store with only some platforms of a multi-platform image, or from Podman.
 - Hide `Env` values in the query string of an approval request, as they already are in the body. Clients built on dockerode send the create body in both places, so `sockguard approvals` showed the values.
 - Limit build contexts to 3 GiB of the 4 GiB temporary storage shared by inspected uploads, so large builds can't make other clients' image loads and archive uploads fail with a 503.
 - Switch the Drydock Compose examples from a shared unix socket to TCP on the private Compose network. Drydock runs as UID 1000, so it couldn't open Sockguard's owner-only socket. The repo root `docker-compose.yml` now uses the Drydock preset, since the starter policy didn't let Drydock list containers.
