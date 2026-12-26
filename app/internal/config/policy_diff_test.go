@@ -138,6 +138,41 @@ func TestAdminProjectionMasksSecretValuesOnly(t *testing.T) {
 	}
 }
 
+func TestAdminProjectionMasksForcedLogOptionValues(t *testing.T) {
+	t.Parallel()
+	mk := func(options map[string]string) *Config {
+		c := Defaults()
+		user := "1000"
+		c.Mutations.Rules = []MutationRuleConfig{
+			{ID: "user", SetContainerFields: &ContainerFieldsMutationConfig{User: &user}},
+			{ID: "logs", SetContainerFields: &ContainerFieldsMutationConfig{User: &user, LogConfig: &ContainerLogMutationConfig{Type: "splunk", Config: options}}},
+		}
+		return &c
+	}
+	cfg := mk(map[string]string{"splunk-token": "s3cret"})
+	got := AdminProjection(cfg)
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "s3cret") {
+		t.Fatalf("projection still carries the option value: %s", raw)
+	}
+	logs := got.Mutations.Rules[1].SetContainerFields
+	if logs.LogConfig.Type != "splunk" || *logs.User != "1000" || len(logs.LogConfig.Config) != 1 {
+		t.Fatalf("projection dropped a non-secret field: %+v", logs)
+	}
+	if cfg.Mutations.Rules[1].SetContainerFields.LogConfig.Config["splunk-token"] != "s3cret" {
+		t.Fatal("projection modified its input")
+	}
+	if changes := PolicyChanges(got, AdminProjection(mk(map[string]string{"splunk-token": "guess"}))); len(changes) != 0 {
+		t.Fatalf("a changed option value shows as %v", changes)
+	}
+	if changes := PolicyChanges(got, AdminProjection(mk(map[string]string{"splunk-url": "x"}))); len(changes) == 0 {
+		t.Fatal("a changed option name must show")
+	}
+}
+
 func TestPolicyChangesOverProjectionIgnoreHeaderValuesButNotNames(t *testing.T) {
 	t.Parallel()
 	mk := func(h map[string]string) *Config {
