@@ -112,3 +112,14 @@ func TestSelectDenyBodyProfile(t *testing.T) {
 		})
 	}
 }
+
+func TestSelectDenyBodyProfileLastSelectionWins(t *testing.T) {
+	h := MinimalDenyBodiesMiddleware(true, map[string]bool{"open": false})(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		SelectDenyBodyProfile(r, "open")
+		SelectDenyBodyProfile(r, "plain")
+		if !MinimalDenyBody(r) {
+			t.Error("a profile with no setting of its own kept the previous profile's")
+		}
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+}

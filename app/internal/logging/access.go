@@ -388,6 +388,9 @@ func SetWouldDenyWithCode(w http.ResponseWriter, r *http.Request, reasonCode, re
 // that hold an earlier *http.Request.
 type denyBodies struct {
 	omitReasonCode bool
+	// root is omitReasonCode before any profile is selected, and for a profile
+	// that isn't in profiles.
+	root bool
 	// profiles holds omitReasonCode for the client profiles that differ from
 	// the root value. Nil when none does.
 	profiles map[string]bool
@@ -414,7 +417,7 @@ func MinimalDenyBodiesMiddleware(minimal bool, profiles map[string]bool) func(ht
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			state := shared
 			if len(profiles) > 0 {
-				state = &denyBodies{omitReasonCode: minimal, profiles: profiles}
+				state = &denyBodies{omitReasonCode: minimal, root: minimal, profiles: profiles}
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKeyMinimalDenyBody, state)))
 		})
@@ -426,12 +429,15 @@ func MinimalDenyBodiesMiddleware(minimal bool, profiles map[string]bool) func(ht
 // request is handed on.
 func SelectDenyBodyProfile(r *http.Request, profile string) {
 	state, _ := r.Context().Value(contextKeyMinimalDenyBody).(*denyBodies)
-	if state == nil {
+	// State without profiles is shared between requests, so it's never written.
+	if state == nil || len(state.profiles) == 0 {
 		return
 	}
-	if omit, ok := state.profiles[profile]; ok {
-		state.omitReasonCode = omit
+	omit, ok := state.profiles[profile]
+	if !ok {
+		omit = state.root
 	}
+	state.omitReasonCode = omit
 }
 
 // MinimalDenyBody reports whether denial bodies on this request must omit
