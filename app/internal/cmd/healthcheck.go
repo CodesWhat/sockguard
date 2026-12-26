@@ -264,8 +264,9 @@ func sockguardArgs(cmdlinePath string) ([]string, bool) {
 		return nil, false
 	}
 	defer func() { _ = file.Close() }()
-	data, err := io.ReadAll(io.LimitReader(file, healthcheckMaxCmdline))
-	if err != nil {
+	// A truncated command line would be parsed as different arguments.
+	data, err := io.ReadAll(io.LimitReader(file, healthcheckMaxCmdline+1))
+	if err != nil || len(data) > healthcheckMaxCmdline {
 		return nil, false
 	}
 	argv := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")

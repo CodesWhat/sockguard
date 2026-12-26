@@ -618,3 +618,15 @@ func TestHealthcheckConfigChangedPreservedMtime(t *testing.T) {
 		t.Fatalf("error = %v, output = %q", err, stdout+stderr)
 	}
 }
+
+func TestSockguardArgsTooLong(t *testing.T) {
+	long := strings.Repeat("x", healthcheckMaxCmdline)
+	if args, found := sockguardArgs(writeCmdline(t, "/sockguard", "serve", "--config", long)); found {
+		t.Fatalf("found %d arguments in a truncated command line", len(args))
+	}
+	// The limit itself still reads: "sockguard", NUL, the argument, NUL.
+	exact := long[:healthcheckMaxCmdline-len("sockguard")-2]
+	if _, found := sockguardArgs(writeCmdline(t, "sockguard", exact)); !found {
+		t.Fatal("a command line at the limit was refused")
+	}
+}
