@@ -137,7 +137,8 @@ const (
 )
 
 // credentialEndingStreams places every route that can be exempt from both
-// deadlines: true ends with the client credential, false runs to completion. The exemption alone is too wide to end on, since it covers
+// deadlines, and any other that streams until it is cut off: true ends with the
+// client credential, false runs to completion. The exemption alone is too wide to end on, since it covers
 // transfers and changes that finish by themselves and whose outcome the caller
 // needs. TestCredentialStreamPlacesEveryExemptRoute fails for a route missing
 // here. Attach and exec start are not listed: the hijack handler serves them.
@@ -161,8 +162,10 @@ var credentialEndingStreams = map[string]bool{
 	// Builds, and BuildKit tunnels that are not mediated.
 	"POST /build":        true,
 	"POST /libpod/build": true,
-	"POST /session":      true,
-	"POST /grpc":         true,
+	// Not exempt from the deadlines, but its output streams like any build's.
+	"POST /libpod/local/build": true,
+	"POST /session":            true,
+	"POST /grpc":               true,
 
 	// Transfers.
 	"POST /images/create":                                        false,

@@ -157,6 +157,7 @@ func TestCredentialStreamCutsHTTPStreams(t *testing.T) {
 		{name: "wait", method: http.MethodPost, path: "/containers/abc/wait"},
 		{name: "build", method: http.MethodPost, path: "/build"},
 		{name: "libpod build", method: http.MethodPost, path: "/libpod/build"},
+		{name: "libpod local build", method: http.MethodPost, path: "/libpod/local/build"},
 	} {
 		for _, cause := range []credentialstream.Cause{credentialstream.CauseExpired, credentialstream.CauseRemoved} {
 			t.Run(tt.name+" "+string(cause), func(t *testing.T) {
@@ -450,6 +451,16 @@ func TestCredentialStreamPlacesEveryExemptRoute(t *testing.T) {
 			exempt = append(exempt, e.Method+" "+e.Pattern)
 		}
 	}
+	// Listed although they keep the deadlines.
+	bounded := []string{"POST /libpod/local/build"}
+	for _, r := range bounded {
+		if !slices.ContainsFunc(route.Entries(), func(e route.Entry) bool { return e.Method+" "+e.Pattern == r }) {
+			t.Errorf("%s is not a route", r)
+		}
+		if !credentialEndingStreams[r] {
+			t.Errorf("credentialEndingStreams[%q] is not set", r)
+		}
+	}
 	placed := slices.Concat(ends, finishes)
 	slices.Sort(placed)
 	slices.Sort(exempt)
@@ -467,8 +478,8 @@ func TestCredentialStreamPlacesEveryExemptRoute(t *testing.T) {
 		}
 		t.Fatalf("placed routes differ from the exempt ones:%s", diff.String())
 	}
-	if len(credentialEndingStreams) != len(placed) {
-		t.Fatalf("credentialEndingStreams has %d routes, want %d", len(credentialEndingStreams), len(placed))
+	if want := len(placed) + len(bounded); len(credentialEndingStreams) != want {
+		t.Fatalf("credentialEndingStreams has %d routes, want %d", len(credentialEndingStreams), want)
 	}
 	for side, routes := range map[bool][]string{true: ends, false: finishes} {
 		for _, r := range routes {
@@ -502,6 +513,7 @@ func TestEndsWithCredential(t *testing.T) {
 		{method: "GET", target: "/libpod/containers/a/b/logs?follow=true", podman: true, want: true},
 		{method: "POST", target: "/containers/a/wait", want: true},
 		{method: "POST", target: "/build", want: true},
+		{method: "POST", target: "/v5.0.0/libpod/local/build", podman: true, want: true},
 		{method: "POST", target: "/session", want: true},
 		{method: "POST", target: "/images/create"},
 		{method: "GET", target: "/containers/a/archive"},
