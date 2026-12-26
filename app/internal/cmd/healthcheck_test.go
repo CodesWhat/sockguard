@@ -1,0 +1,403 @@
+package cmd
+
+import (
+	"bytes"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
+)
+
+func runHealthcheckCLI(t *testing.T, cmdlinePath string, args ...string) (string, string, error) {
+	t.Helper()
+	root := &cobra.Command{Use: "sockguard"}
+	registerRootFlags(root, new(string), filepath.Join(t.TempDir(), "absent.yaml"))
+	root.AddCommand(newHealthcheckCmd(cmdlinePath))
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetArgs(append([]string{"healthcheck"}, args...))
+	err := root.Execute()
+	return stdout.String(), stderr.String(), err
+}
+
+func writeHealthcheckFile(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", name, err)
+	}
+	return path
+}
+
+func writeCmdline(t *testing.T, argv ...string) string {
+	t.Helper()
+	return writeHealthcheckFile(t, "cmdline", strings.Join(argv, "\x00")+"\x00")
+}
+
+func startStatusServer(t *testing.T, handler http.HandlerFunc) string {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	return server.Listener.Addr().String()
+}
+
+func statusHandler(status int) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, "secret-body")
+	}
+}
+
+func closedAddress(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	address := ln.Addr().String()
+	_ = ln.Close()
+	return address
+}
+
+func TestHealthcheckTarget(t *testing.T) {
+	mtls := config.ListenTLSConfig{CertFile: "c", KeyFile: "k", ClientCAFile: "ca"}
+	unix := config.ListenerConfig{Name: "u", ListenConfig: config.ListenConfig{Socket: "/run/s.sock"}}
+	plain := config.ListenerConfig{Name: "p", ListenConfig: config.ListenConfig{Address: "10.1.2.3:2375"}}
+	secure := config.ListenerConfig{Name: "s", ListenConfig: config.ListenConfig{Address: "0.0.0.0:2376", TLS: mtls}}
+
+	tests := []struct {
+		name      string
+		listeners []config.ListenerConfig
+		probe     string
+		disabled  bool
+		want      healthcheckTarget
+	}{
+		{name: "probe address first", listeners: []config.ListenerConfig{unix}, probe: ":9080",
+			want: healthcheckTarget{network: "tcp", address: "127.0.0.1:9080", path: "/health"}},
+		{name: "unix before tcp", listeners: []config.ListenerConfig{secure, plain, unix},
+			want: healthcheckTarget{network: "unix", address: "/run/s.sock", path: "/health"}},
+		{name: "plain tcp before mtls keeps specific bind", listeners: []config.ListenerConfig{secure, plain},
+			want: healthcheckTarget{network: "tcp", address: "10.1.2.3:2375", path: "/health"}},
+		{name: "mtls connects only", listeners: []config.ListenerConfig{secure},
+			want: healthcheckTarget{network: "tcp", address: "127.0.0.1:2376"}},
+		{name: "health disabled connects only", listeners: []config.ListenerConfig{plain}, disabled: true,
+			want: healthcheckTarget{network: "tcp", address: "10.1.2.3:2375"}},
+		{name: "legacy listen block",
+			want: healthcheckTarget{network: "tcp", address: "127.0.0.1:2375", path: "/health"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Defaults()
+			cfg.Health.Enabled = !tt.disabled
+			cfg.Health.Path = "/health"
+			cfg.Listeners = tt.listeners
+			got := healthcheckSettings{cfg: &cfg, probeAddress: tt.probe}.target()
+			if got != tt.want {
+				t.Fatalf("target() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestHealthcheckDialAddress(t *testing.T) {
+	tests := map[string]string{
+		":2375":              "127.0.0.1:2375",
+		"0.0.0.0:2375":       "127.0.0.1:2375",
+		"[::]:2375":          "[::1]:2375",
+		"[::1]:2375":         "[::1]:2375",
+		"127.0.0.2:2375":     "127.0.0.2:2375",
+		"192.0.2.10:2375":    "192.0.2.10:2375",
+		"sockguard:2375":     "sockguard:2375",
+		"[2001:db8::1]:2375": "[2001:db8::1]:2375",
+		"no-port":            "no-port",
+	}
+	for in, want := range tests {
+		if got := healthcheckDialAddress(in); got != want {
+			t.Errorf("healthcheckDialAddress(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestHealthcheckStatusMapping(t *testing.T) {
+	tests := []struct {
+		status  int
+		healthy bool
+	}{
+		{http.StatusOK, true},
+		{http.StatusUnauthorized, true},
+		{http.StatusForbidden, true},
+		{http.StatusTooManyRequests, true},
+		{http.StatusNoContent, false},
+		{http.StatusNotFound, false},
+		{http.StatusInternalServerError, false},
+		{http.StatusBadGateway, false},
+		{http.StatusServiceUnavailable, false},
+	}
+	for _, tt := range tests {
+		t.Run(http.StatusText(tt.status), func(t *testing.T) {
+			address := startStatusServer(t, statusHandler(tt.status))
+			stdout, stderr, err := runHealthcheckCLI(t, "", "--health-probe-address", address)
+			if (err == nil) != tt.healthy {
+				t.Fatalf("error = %v, want healthy=%v", err, tt.healthy)
+			}
+			out := stdout + stderr
+			if strings.Count(out, "\n") != 1 || strings.Contains(out, "secret-body") {
+				t.Fatalf("output = %q, want one line without the body", out)
+			}
+		})
+	}
+}
+
+func TestHealthcheckDoesNotFollowRedirects(t *testing.T) {
+	var followed bool
+	address := startStatusServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			http.Redirect(w, r, "/ok", http.StatusFound)
+			return
+		}
+		followed = true
+	})
+	_, _, err := runHealthcheckCLI(t, "", "--health-probe-address", address)
+	if err == nil || followed {
+		t.Fatalf("error = %v, followed = %v; want unhealthy and not followed", err, followed)
+	}
+}
+
+// ProxyFromEnvironment reads the environment once per process and skips
+// loopback, so setting HTTP_PROXY here would prove nothing.
+func TestHealthcheckClientHasNoProxy(t *testing.T) {
+	transport, ok := healthcheckClient(nil).Transport.(*http.Transport)
+	if !ok || transport.Proxy != nil {
+		t.Fatal("healthcheck transport must not use a proxy")
+	}
+}
+
+func TestHealthcheckTimeout(t *testing.T) {
+	release := make(chan struct{})
+	address := startStatusServer(t, func(http.ResponseWriter, *http.Request) { <-release })
+	t.Cleanup(func() { close(release) })
+
+	start := time.Now()
+	_, stderr, err := runHealthcheckCLI(t, "", "--health-probe-address", address, "--timeout", "100ms")
+	if err == nil || !strings.Contains(stderr, "timed out") {
+		t.Fatalf("error = %v, stderr = %q; want timeout", err, stderr)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("took %s", elapsed)
+	}
+}
+
+func TestHealthcheckBadInvocation(t *testing.T) {
+	for _, args := range [][]string{{"--timeout", "0s"}, {"--timeout", "soon"}, {"extra"}, {"--nope"}} {
+		_, stderr, err := runHealthcheckCLI(t, "", args...)
+		if err == nil || strings.Count(stderr, "\n") != 1 {
+			t.Errorf("%v: error = %v, stderr = %q; want one line and an error", args, err, stderr)
+		}
+	}
+}
+
+func TestHealthcheckNonHTTPAnswerIsNotQuoted(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = conn.Read(make([]byte, 1024))
+		_, _ = io.WriteString(conn, "secret-banner\r\n\r\n")
+	}()
+	_, stderr, err := runHealthcheckCLI(t, "", "--health-probe-address", ln.Addr().String())
+	if err == nil || strings.Contains(stderr, "secret-banner") {
+		t.Fatalf("error = %v, stderr = %q", err, stderr)
+	}
+}
+
+func TestHealthcheckUnixAndDisabledHealth(t *testing.T) {
+	socket := shortSocketPath(t, "hcheck")
+	startUnixHTTPUpstream(t, socket, statusHandler(http.StatusOK))
+	stdout, _, err := runHealthcheckCLI(t, "", "--listen-socket", socket)
+	if err != nil || !strings.Contains(stdout, "unix://"+socket) {
+		t.Fatalf("unix: error = %v, stdout = %q", err, stdout)
+	}
+
+	// --listen-socket wins over a listeners list.
+	cfg := writeHealthcheckFile(t, "l.yaml", "listeners:\n  - name: a\n    address: "+closedAddress(t)+"\n    allowed_profiles: ['*']\n")
+	if _, _, err := runHealthcheckCLI(t, "", "-c", cfg, "--listen-socket", socket); err != nil {
+		t.Fatalf("listen-socket over listeners: %v", err)
+	}
+
+	address := startStatusServer(t, statusHandler(http.StatusServiceUnavailable))
+	disabled := writeHealthcheckFile(t, "d.yaml", "health:\n  enabled: false\nlisten:\n  address: "+address+"\n")
+	if _, _, err := runHealthcheckCLI(t, "", "-c", disabled); err != nil {
+		t.Fatalf("health disabled: %v", err)
+	}
+	down := writeHealthcheckFile(t, "down.yaml", "health:\n  enabled: false\nlisten:\n  address: "+closedAddress(t)+"\n")
+	if _, _, err := runHealthcheckCLI(t, "", "-c", down); err == nil {
+		t.Fatal("health disabled with nothing listening: want unhealthy")
+	}
+}
+
+func TestSockguardArgs(t *testing.T) {
+	tests := []struct {
+		name  string
+		argv  []string
+		want  []string
+		found bool
+	}{
+		{"direct", []string{"/sockguard", "serve"}, []string{"serve"}, true},
+		{"docker-init", []string{"/sbin/docker-init", "--", "/sockguard", "-c", "x"}, []string{"-c", "x"}, true},
+		{"bare name", []string{"sockguard"}, []string{}, true},
+		{"missing", []string{"/sbin/init", "splash"}, nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, found := sockguardArgs(writeCmdline(t, tt.argv...))
+			if found != tt.found || !slices.Equal(got, tt.want) {
+				t.Fatalf("sockguardArgs = %q, %v; want %q, %v", got, found, tt.want, tt.found)
+			}
+		})
+	}
+	for _, path := range []string{"", filepath.Join(t.TempDir(), "absent")} {
+		if _, found := sockguardArgs(path); found {
+			t.Fatalf("sockguardArgs(%q) found", path)
+		}
+	}
+}
+
+func TestParseServeArgs(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		isServe bool
+		config  string
+		socket  string
+		probe   string
+		wantErr bool
+	}{
+		{name: "serve", args: []string{"serve"}, isServe: true, config: "/default"},
+		{name: "no subcommand", isServe: true, config: "/default"},
+		{name: "short config", args: []string{"-c", "x", "serve"}, isServe: true, config: "x"},
+		{name: "equals config", args: []string{"serve", "--config=x"}, isServe: true, config: "x"},
+		{name: "listener flags", args: []string{"serve", "--listen-socket", "/s", "--health-probe-address=:9080", "--log-level=debug"},
+			isServe: true, config: "/default", socket: "/s", probe: ":9080"},
+		{name: "validate", args: []string{"validate", "--strict"}},
+		{name: "match", args: []string{"match", "-X", "GET", "--path", "/x"}},
+		{name: "unknown serve flag", args: []string{"serve", "--nope"}, wantErr: true},
+		{name: "missing value", args: []string{"serve", "--config"}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd, isServe, err := parseServeArgs(tt.args, "/default")
+			if (err != nil) != tt.wantErr || isServe != tt.isServe {
+				t.Fatalf("isServe = %v, err = %v", isServe, err)
+			}
+			if !isServe {
+				return
+			}
+			for flag, want := range map[string]string{"config": tt.config, "listen-socket": tt.socket, "health-probe-address": tt.probe} {
+				if got := cmd.Flag(flag).Value.String(); got != want {
+					t.Errorf("--%s = %q, want %q", flag, got, want)
+				}
+			}
+		})
+	}
+	if serveCmd.Flags().Changed("listen-socket") {
+		t.Fatal("global serveCmd was mutated")
+	}
+}
+
+func TestHealthcheckContainerMode(t *testing.T) {
+	up := startStatusServer(t, statusHandler(http.StatusOK))
+	sick := startStatusServer(t, statusHandler(http.StatusServiceUnavailable))
+	upConfig := writeHealthcheckFile(t, "up.yaml", "listen:\n  address: "+up+"\n")
+	sickConfig := writeHealthcheckFile(t, "sick.yaml", "listen:\n  address: "+sick+"\n")
+	broken := writeHealthcheckFile(t, "broken.yaml", "listen: [")
+	absent := filepath.Join(t.TempDir(), "absent.yaml")
+
+	tests := []struct {
+		name    string
+		argv    []string
+		env     string
+		healthy bool
+		want    string
+	}{
+		{name: "config from serve args", argv: []string{"/sockguard", "serve", "-c", upConfig}, healthy: true, want: up},
+		{name: "docker-init in front", argv: []string{"/sbin/docker-init", "--", "/sockguard", "--config=" + upConfig}, healthy: true, want: up},
+		{name: "probe address from args", argv: []string{"/sockguard", "serve", "-c", sickConfig, "--health-probe-address", up}, healthy: true, want: up},
+		{name: "failed probe", argv: []string{"/sockguard", "serve", "-c", sickConfig}, want: "503"},
+		{name: "broken config", argv: []string{"/sockguard", "serve", "-c", broken}, healthy: true, want: "not checked, config load"},
+		{name: "absent explicit config", argv: []string{"/sockguard", "serve", "-c", absent}, healthy: true, want: "not checked"},
+		{name: "unparseable args", argv: []string{"/sockguard", "serve", "--nope"}, healthy: true, want: "not checked, serve arguments"},
+		{name: "validate falls back to env", argv: []string{"/sockguard", "validate", "-c", sickConfig}, env: up, healthy: true, want: up},
+		{name: "no sockguard falls back to env", argv: []string{"/sbin/init"}, env: sick, want: "503"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.env != "" {
+				t.Setenv("SOCKGUARD_LISTEN_ADDRESS", tt.env)
+			}
+			stdout, stderr, err := runHealthcheckCLI(t, writeCmdline(t, tt.argv...))
+			if (err == nil) != tt.healthy || !strings.Contains(stdout+stderr, tt.want) {
+				t.Fatalf("error = %v, output = %q; want healthy=%v containing %q", err, stdout+stderr, tt.healthy, tt.want)
+			}
+		})
+	}
+
+	t.Run("explicit broken config", func(t *testing.T) {
+		if _, _, err := runHealthcheckCLI(t, "", "--config", broken); err == nil {
+			t.Fatal("want error")
+		}
+	})
+	t.Run("explicit absent config", func(t *testing.T) {
+		if _, _, err := runHealthcheckCLI(t, "", "--config", absent); err == nil {
+			t.Fatal("want error")
+		}
+	})
+}
+
+// A client ACL answers ahead of the health handler, so a CIDR list that leaves
+// the probe out still proves the listener is up.
+func TestHealthcheckThroughServeChain(t *testing.T) {
+	tests := []struct {
+		name  string
+		cidrs []string
+		want  string
+	}{
+		{name: "admitted", want: "returned 200"},
+		{name: "excluded by client CIDR", cidrs: []string{"10.0.0.0/8"}, want: "returned 403"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, _, cfg := headerCredentialChain(t, func(cfg *config.Config) {
+				cfg.Clients.AllowedCIDRs = tt.cidrs
+				cfg.Health.Enabled = true
+				cfg.Health.Path = "/health"
+			})
+			server := httptest.NewServer(h)
+			t.Cleanup(server.Close)
+			path := writeHealthcheckFile(t, "c.yaml",
+				"health:\n  path: "+cfg.Health.Path+"\nlisten:\n  address: "+server.Listener.Addr().String()+"\n")
+
+			stdout, stderr, err := runHealthcheckCLI(t, "", "-c", path)
+			if err != nil || !strings.Contains(stdout, tt.want) {
+				t.Fatalf("error = %v, output = %q; want %q", err, stdout+stderr, tt.want)
+			}
+		})
+	}
+}
