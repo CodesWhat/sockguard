@@ -1178,6 +1178,56 @@
       },
       "type": ["object", "null"]
     },
+    "ContainerFieldsMutationConfig": {
+      "additionalProperties": false,
+      "description": "ContainerFieldsMutationConfig overwrites the listed settings on container create, whatever the client sent. An unset key is left as the client sent it, and at least one must be set. Valid on the container_create surface only.",
+      "properties": {
+        "cgroup_parent": {
+          "description": "CgroupParent replaces HostConfig.CgroupParent.",
+          "type": ["string", "null"]
+        },
+        "log_config": {
+          "$ref": "#/$defs/ContainerLogMutationConfig",
+          "description": "LogConfig replaces HostConfig.LogConfig."
+        },
+        "network_mode": {
+          "description": "NetworkMode replaces HostConfig.NetworkMode and drops every NetworkingConfig.EndpointsConfig entry with another name.",
+          "type": ["string", "null"]
+        },
+        "restart_policy": {
+          "$ref": "#/$defs/ContainerRestartPolicyMutationConfig",
+          "description": "RestartPolicy replaces HostConfig.RestartPolicy."
+        },
+        "security_opt": {
+          "description": "SecurityOpt replaces HostConfig.SecurityOpt. An empty list clears it, which is different from leaving it unset.",
+          "items": {
+            "type": ["string", "null"]
+          },
+          "type": ["array", "null"]
+        },
+        "user": {
+          "description": "User replaces the top-level User.",
+          "type": ["string", "null"]
+        }
+      },
+      "type": ["object", "null"]
+    },
+    "ContainerLogMutationConfig": {
+      "additionalProperties": false,
+      "description": "ContainerLogMutationConfig is a whole log configuration. Option names in Config keep the letter case written.",
+      "properties": {
+        "config": {
+          "additionalProperties": {
+            "type": ["string", "null"]
+          },
+          "type": ["object", "null"]
+        },
+        "type": {
+          "type": ["string", "null"]
+        }
+      },
+      "type": ["object", "null"]
+    },
     "ContainerRemoveRequestBodyConfig": {
       "additionalProperties": false,
       "description": "ContainerRemoveRequestBodyConfig configures query inspection for DELETE /containers/{id} and Podman's DELETE /libpod/containers/{id}. Docker treats any force, v, or link value other than an empty string, 0, no, false, or none as true, so each destructive behavior requires its own explicit opt-in. On the libpod route AllowRemoveVolumes also covers `volumes` and `depend`. Podman's DELETE /libpod/pods/{name} always deletes its containers' anonymous volumes, so it needs AllowRemoveVolumes on every request and AllowForce for `force`, and kube down (DELETE /libpod/play/kube and /libpod/kube/play) needs both on every request. All controls default to false.",
@@ -1190,6 +1240,19 @@
         },
         "allow_remove_volumes": {
           "type": ["boolean", "null"]
+        }
+      },
+      "type": ["object", "null"]
+    },
+    "ContainerRestartPolicyMutationConfig": {
+      "additionalProperties": false,
+      "description": "ContainerRestartPolicyMutationConfig is a whole restart policy. Name is \"no\", \"always\", \"unless-stopped\" or \"on-failure\"; MaximumRetryCount goes with \"on-failure\" only.",
+      "properties": {
+        "maximum_retry_count": {
+          "type": ["integer", "null"]
+        },
+        "name": {
+          "type": ["string", "null"]
         }
       },
       "type": ["object", "null"]
@@ -2314,7 +2377,7 @@
     },
     "MutationRuleConfig": {
       "additionalProperties": false,
-      "description": "MutationRuleConfig is one declarative admission-mutation rule. Exactly one of InjectLabels/RemapImage/RemapBindSource must be set; validate.go enforces this and the remaining bounds (rule/label counts, key/value sizes, surface/action compatibility, overlap rejection, owner-label-key reservation).",
+      "description": "MutationRuleConfig is one declarative admission-mutation rule. Exactly one of InjectLabels/RemapImage/RemapBindSource/SetContainerFields must be set; validate.go enforces this and the remaining bounds (rule/label counts, key/value sizes, surface/action compatibility, overlap rejection, owner-label-key reservation).",
       "properties": {
         "id": {
           "description": "ID uniquely identifies the rule for logging/audit correlation. Required; must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$.",
@@ -2335,6 +2398,10 @@
         "remap_image": {
           "$ref": "#/$defs/ImageRemapMutationConfig",
           "description": "RemapImage configures a single string-field image replace mutation. Mutually exclusive with InjectLabels."
+        },
+        "set_container_fields": {
+          "$ref": "#/$defs/ContainerFieldsMutationConfig",
+          "description": "SetContainerFields overwrites container create settings. Mutually exclusive with InjectLabels, RemapImage and RemapBindSource."
         },
         "surfaces": {
           "description": "Surfaces lists the request surfaces this rule applies to, from \"container_create\", \"service_create\", \"service_update\". No duplicates.",

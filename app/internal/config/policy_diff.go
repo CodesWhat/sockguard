@@ -59,9 +59,11 @@ func PolicyChanges(active, candidate *Config) []PolicyChange {
 				walk(fieldPath, before.Field(i), after.Field(i))
 			}
 		case reflect.Slice, reflect.Array:
-			// Unset and [] differ for query_keys, and neither has an element
-			// for the walk below to report.
-			if strings.HasSuffix(prefix, ".match.query_keys") && before.IsNil() != after.IsNil() {
+			// Unset and [] differ for query_keys and security_opt, and
+			// neither has an element for the walk below to report.
+			emptyDiffers := strings.HasSuffix(prefix, ".match.query_keys") ||
+				strings.HasSuffix(prefix, ".set_container_fields.security_opt")
+			if emptyDiffers && before.IsNil() != after.IsNil() {
 				kind := "added"
 				if after.IsNil() {
 					kind = "removed"

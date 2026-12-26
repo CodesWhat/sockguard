@@ -565,9 +565,31 @@ func (c MutationsConfig) ToFilterOptions() filter.MutationOptions {
 				To:   r.RemapBindSource.To,
 			}
 		}
+		if r.SetContainerFields != nil {
+			opt.SetContainerFields = r.SetContainerFields.toFilterOptions()
+		}
 		rules = append(rules, opt)
 	}
 	return filter.MutationOptions{Rules: rules}
+}
+
+func (c ContainerFieldsMutationConfig) toFilterOptions() *filter.ContainerFieldsMutationOptions {
+	opts := &filter.ContainerFieldsMutationOptions{
+		User:         c.User,
+		NetworkMode:  c.NetworkMode,
+		SecurityOpt:  c.SecurityOpt,
+		CgroupParent: c.CgroupParent,
+	}
+	if c.RestartPolicy != nil {
+		opts.RestartPolicy = &filter.RestartPolicyMutationOptions{
+			Name:              c.RestartPolicy.Name,
+			MaximumRetryCount: c.RestartPolicy.MaximumRetryCount,
+		}
+	}
+	if c.LogConfig != nil {
+		opts.LogConfig = &filter.LogConfigMutationOptions{Type: c.LogConfig.Type, Config: c.LogConfig.Config}
+	}
+	return opts
 }
 
 // toFilterAllowedDeviceRequests converts config AllowedDeviceRequest slices to

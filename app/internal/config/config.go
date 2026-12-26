@@ -2527,8 +2527,8 @@ type MutationsConfig struct {
 }
 
 // MutationRuleConfig is one declarative admission-mutation rule. Exactly one
-// of InjectLabels/RemapImage/RemapBindSource must be set; validate.go enforces this and the
-// remaining bounds (rule/label counts, key/value sizes, surface/action
+// of InjectLabels/RemapImage/RemapBindSource/SetContainerFields must be set;
+// validate.go enforces this and the remaining bounds (rule/label counts, key/value sizes, surface/action
 // compatibility, overlap rejection, owner-label-key reservation).
 type MutationRuleConfig struct {
 	// ID uniquely identifies the rule for logging/audit correlation.
@@ -2550,6 +2550,45 @@ type MutationRuleConfig struct {
 	// sources, for Docker-out-of-Docker runners. Mutually exclusive with
 	// InjectLabels and RemapImage.
 	RemapBindSource *BindSourceRemapMutationConfig `mapstructure:"remap_bind_source"`
+	// SetContainerFields overwrites container create settings. Mutually
+	// exclusive with InjectLabels, RemapImage and RemapBindSource.
+	SetContainerFields *ContainerFieldsMutationConfig `mapstructure:"set_container_fields"`
+}
+
+// ContainerFieldsMutationConfig overwrites the listed settings on container
+// create, whatever the client sent. An unset key is left as the client sent
+// it, and at least one must be set. Valid on the container_create surface
+// only.
+type ContainerFieldsMutationConfig struct {
+	// User replaces the top-level User.
+	User *string `mapstructure:"user"`
+	// NetworkMode replaces HostConfig.NetworkMode and drops every
+	// NetworkingConfig.EndpointsConfig entry with another name.
+	NetworkMode *string `mapstructure:"network_mode"`
+	// SecurityOpt replaces HostConfig.SecurityOpt. An empty list clears it,
+	// which is different from leaving it unset.
+	SecurityOpt []string `mapstructure:"security_opt"`
+	// RestartPolicy replaces HostConfig.RestartPolicy.
+	RestartPolicy *ContainerRestartPolicyMutationConfig `mapstructure:"restart_policy"`
+	// LogConfig replaces HostConfig.LogConfig.
+	LogConfig *ContainerLogMutationConfig `mapstructure:"log_config"`
+	// CgroupParent replaces HostConfig.CgroupParent.
+	CgroupParent *string `mapstructure:"cgroup_parent"`
+}
+
+// ContainerRestartPolicyMutationConfig is a whole restart policy. Name is
+// "no", "always", "unless-stopped" or "on-failure"; MaximumRetryCount goes
+// with "on-failure" only.
+type ContainerRestartPolicyMutationConfig struct {
+	Name              string `mapstructure:"name"`
+	MaximumRetryCount int    `mapstructure:"maximum_retry_count"`
+}
+
+// ContainerLogMutationConfig is a whole log configuration. Option names in
+// Config keep the letter case written.
+type ContainerLogMutationConfig struct {
+	Type   string            `mapstructure:"type"`
+	Config map[string]string `mapstructure:"config"`
 }
 
 // BindSourceRemapMutationConfig rewrites a bind-mount source from the path a
