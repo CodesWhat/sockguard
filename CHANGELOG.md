@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Add an `over_limit` block to container create rules, so a create past a capability, image, memory, swap, PID or CPU limit waits for an operator instead of being refused. It needs `approvals.enabled`, works on Docker and Podman creates, shows the operator every limit the request is past, and a request that isn't held gets the same refusal as before. Approval asks, audit records and the approvals API mark these with `over_limit`, and `sockguard match --body-file` reports them.
+- Add `sockguard policy from-env`, which prints the YAML config equivalent to the Tecnativa or LinuxServer docker-socket-proxy variables in the environment. Where the rules need an `insecure_*` acknowledgment for Sockguard to start, the file has it commented out with what it permits, and stderr says so.
 - Keep reason codes, metric names, types and labels, commands, flags, exit codes and published schemas and their fields stable within a major version, except for security removals, which the changelog lists. `app/contract/v3.txt` lists them, CI refuses a change that drops a line the last release shipped, and [Stability](https://getsockguard.com/docs/stability) says what can still change.
 - Add `request_body.container_names.allowed`, a list of globs that every container name, hostname and network alias must match, on Docker, libpod and swarm service requests, so a client's containers can't answer as another service. While it's set, libpod restore, quadlet install, play kube and builds on a named network are refused. Empty by default.
 - Add `request_body.network.allowed_subnets` and `request_body.libpod_network.allowed_subnets` to hold the subnets, gateways and address ranges of a network create inside listed CIDRs. A create with no IPAM config still passes, and the daemon picks the subnet.
@@ -64,6 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Flag added capabilities (`cap_add`) on an approval ask for a Podman `/libpod/containers/create`, as a Docker create already is.
 - Correct the wollomatic migration guide: `clients.container_labels` doesn't admit a caller by name. It shows a fixed address in place of hostname admission.
+- Refuse a config with content after its first YAML document. Sockguard read only the first document, so a space before the first key, or a second `---` document, silently dropped the rest, and `validate --strict` could pass with the built-in default rules.
+- Exit 1 with the error on stderr for an unknown subcommand of `policy`, `approvals`, `credential` or `tls`. They printed help to stdout and exited 0.
 - Keep `sockguard version -o json` valid JSON when a build's version, commit or date has control characters in it.
 - Send `"changes": []` instead of `"changes": null` when `POST /admin/policy/diff` can't compare a candidate.
 - Apply `response.deny_verbosity: verbose` to filter rule, body inspection and resource limit refusals for requests that matched a client profile. Those stayed `minimal` while every other refusal followed the root value.

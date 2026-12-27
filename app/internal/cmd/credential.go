@@ -48,6 +48,8 @@ These commands never edit the config file.`,
 
 func init() {
 	credentialCmd.Args = credentialNoArgs
+	credentialCmd.RunE = printCommandHelp
+	credentialCmd.SilenceUsage = true
 	credentialCmd.SetFlagErrorFunc(redactCredentialFlagError)
 	credentialCmd.AddCommand(newCredentialNewCmd(), newCredentialHashCmd())
 	rootCmd.AddCommand(credentialCmd)

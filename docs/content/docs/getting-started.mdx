@@ -172,6 +172,9 @@ sockguard validate --strict -c /etc/sockguard/sockguard.yaml
 sockguard match -c /etc/sockguard/sockguard.yaml \
   -X GET --path /v1.45/containers/json
 
+# Print the YAML config for Tecnativa or LinuxServer variables (stdout only)
+sockguard policy from-env
+
 # Suggest allow rules from warn or audit access-log lines (stdout only)
 sockguard policy suggest --from /var/log/sockguard/access.jsonl
 

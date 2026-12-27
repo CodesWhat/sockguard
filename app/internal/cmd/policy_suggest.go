@@ -38,6 +38,10 @@ var policySuggestFrom string
 var policyCmd = &cobra.Command{
 	Use:   "policy",
 	Short: "Policy authoring helpers",
+	// Without these, an unknown subcommand prints help to stdout and exits 0.
+	Args:         cobra.NoArgs,
+	RunE:         printCommandHelp,
+	SilenceUsage: true,
 }
 
 var policySuggestCmd = &cobra.Command{

@@ -533,17 +533,21 @@ func compatAnyEnvEnabled(keys ...string) bool {
 }
 
 func applyCompatEnvAliases(cfg *Config) {
-	if _, ok := os.LookupEnv("SOCKGUARD_UPSTREAM_SOCKET"); !ok {
-		if socketPath, ok := os.LookupEnv("SOCKET_PATH"); ok && strings.TrimSpace(socketPath) != "" {
+	applyCompatEnvAliasesFrom(cfg, os.LookupEnv)
+}
+
+func applyCompatEnvAliasesFrom(cfg *Config, lookupEnv func(string) (string, bool)) {
+	if _, ok := lookupEnv("SOCKGUARD_UPSTREAM_SOCKET"); !ok {
+		if socketPath, ok := lookupEnv("SOCKET_PATH"); ok && strings.TrimSpace(socketPath) != "" {
 			cfg.Upstream.Socket = strings.TrimSpace(socketPath)
 		}
 	}
 
-	if _, ok := os.LookupEnv("SOCKGUARD_LOG_LEVEL"); ok {
+	if _, ok := lookupEnv("SOCKGUARD_LOG_LEVEL"); ok {
 		return
 	}
 
-	rawLevel, ok := os.LookupEnv("LOG_LEVEL")
+	rawLevel, ok := lookupEnv("LOG_LEVEL")
 	if !ok {
 		return
 	}

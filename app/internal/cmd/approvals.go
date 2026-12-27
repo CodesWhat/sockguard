@@ -104,6 +104,8 @@ listener's certificate).
 approve always fetches the request and prints it in full before it asks you to
 confirm, and it sends back the digest of what you were shown, so a request that
 changed in between is refused.`,
+		Args:         cobra.NoArgs,
+		RunE:         printCommandHelp,
 		SilenceUsage: true,
 	}
 	f := cmd.PersistentFlags()
