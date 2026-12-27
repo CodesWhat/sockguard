@@ -1,0 +1,31 @@
+{
+  "$id": "https://getsockguard.com/schema/version.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The output of sockguard version -o json. Ignore fields you don't know. Generated from app/internal/cmd; do not edit by hand.",
+  "properties": {
+    "built": {
+      "description": "Build date.",
+      "type": "string"
+    },
+    "commit": {
+      "description": "Commit the build was made from.",
+      "type": "string"
+    },
+    "go": {
+      "description": "Go toolchain version.",
+      "type": "string"
+    },
+    "version": {
+      "description": "Sockguard version.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "commit",
+    "built",
+    "go"
+  ],
+  "title": "Sockguard version",
+  "type": "object"
+}

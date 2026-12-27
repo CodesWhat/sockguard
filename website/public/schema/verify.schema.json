@@ -1,0 +1,69 @@
+{
+  "$id": "https://getsockguard.com/schema/verify.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The output of sockguard verify --json. Ignore fields you don't know. Generated from app/internal/cmd; do not edit by hand.",
+  "properties": {
+    "checks": {
+      "description": "Every check, in the order it ran.",
+      "items": {
+        "properties": {
+          "detail": {
+            "description": "Text for a person. Don't match on the wording.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Which check.",
+            "enum": [
+              "config",
+              "upstream",
+              "listener",
+              "tls",
+              "image-trust"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "description": "A skipped check doesn't apply and doesn't fail the run.",
+            "enum": [
+              "ok",
+              "fail",
+              "skip"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "status",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "config": {
+      "description": "Config file path.",
+      "type": "string"
+    },
+    "status": {
+      "description": "fail when any check failed.",
+      "enum": [
+        "ok",
+        "fail"
+      ],
+      "type": "string"
+    },
+    "version": {
+      "description": "Sockguard version.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "config",
+    "version",
+    "status",
+    "checks"
+  ],
+  "title": "Sockguard verify report",
+  "type": "object"
+}
