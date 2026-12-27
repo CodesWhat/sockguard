@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/logopt"
 )
 
@@ -31,9 +32,14 @@ type mutationFieldClaim struct {
 func validateMutationSetContainerFields(prefix string, rule MutationRuleConfig, holds bool) ([]string, []mutationFieldClaim) {
 	var errs []string
 	block := prefix + ".set_container_fields"
+	libpod := false
 	for _, surface := range rule.Surfaces {
-		if surface != "container_create" {
-			errs = append(errs, fmt.Sprintf("%s is not valid on surface %q: it applies to container_create only", block, surface))
+		switch surface {
+		case "container_create":
+		case "libpod_container_create":
+			libpod = true
+		default:
+			errs = append(errs, fmt.Sprintf("%s is not valid on surface %q: it applies to container_create and libpod_container_create only", block, surface))
 		}
 	}
 
@@ -100,6 +106,10 @@ func validateMutationSetContainerFields(prefix string, rule MutationRuleConfig, 
 		}
 	}
 
+	if libpod {
+		errs = append(errs, validateMutationLibpodFields(block, set)...)
+	}
+
 	if len(fields) == 0 {
 		errs = append(errs, containsAtLeastOneError(block, "field"))
 	}
@@ -111,6 +121,30 @@ func validateMutationSetContainerFields(prefix string, rule MutationRuleConfig, 
 		}
 	}
 	return errs, claims
+}
+
+// validateMutationLibpodFields refuses, at load, a value a libpod create can't
+// express.
+func validateMutationLibpodFields(block string, set *ContainerFieldsMutationConfig) []string {
+	var errs []string
+	check := func(field string, err error) {
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s cannot be applied to libpod_container_create: %s", field, err))
+		}
+	}
+	if set.NetworkMode != nil {
+		check(fmt.Sprintf("%s.network_mode %q", block, *set.NetworkMode), filter.CheckLibpodNetworkMode(*set.NetworkMode))
+	}
+	if len(set.SecurityOpt) <= maxMutationSecurityOpts {
+		for i, option := range set.SecurityOpt {
+			check(fmt.Sprintf("%s.security_opt[%d] %q", block, i, option), filter.CheckLibpodSecurityOpt(option))
+		}
+	}
+	if logConfig := set.LogConfig; logConfig != nil && len(logConfig.Config) <= maxMutationLogConfigOptions {
+		// The error names no value: a log option can hold a credential.
+		check(block+".log_config", filter.CheckLibpodLogConfig(filter.LogConfigMutationOptions{Type: logConfig.Type, Config: logConfig.Config}))
+	}
+	return errs
 }
 
 // validateMutationFieldName checks a user or network name, which the daemon

@@ -78,11 +78,11 @@ func TestValidateMutationSetContainerFields(t *testing.T) {
 func TestValidateMutationSetContainerFieldsSurfacesAndOverlaps(t *testing.T) {
 	user, other := "1000", "agents"
 	set := ContainerFieldsMutationConfig{User: &user}
-	for _, surface := range []string{"libpod_container_create", "service_create", "service_update"} {
+	for _, surface := range []string{"service_create", "service_update"} {
 		t.Run(surface, func(t *testing.T) {
 			cfg := Defaults()
 			cfg.Mutations.Rules = []MutationRuleConfig{fieldsRule("r", set, surface)}
-			assertValidationErrorContains(t, &cfg, "applies to container_create only")
+			assertValidationErrorContains(t, &cfg, "applies to container_create and libpod_container_create only")
 		})
 	}
 
@@ -211,5 +211,50 @@ func TestMutationSecurityOptEmptyIsNotUnset(t *testing.T) {
 	after, _ := json.Marshal(AdminProjection(empty))
 	if string(before) == string(after) {
 		t.Fatal("unset and [] encode alike")
+	}
+}
+
+func TestValidateMutationSetContainerFieldsLibpod(t *testing.T) {
+	text := func(s string) *string { return &s }
+	const secret = "fixture-private-value"
+	tests := []struct {
+		name string
+		set  ContainerFieldsMutationConfig
+		want string
+	}{
+		{"pod network", ContainerFieldsMutationConfig{NetworkMode: text("pod")}, `network_mode "pod" cannot be applied to libpod_container_create`},
+		{"network options", ContainerFieldsMutationConfig{NetworkMode: text("agents:ip=10.0.0.5")}, "per-network options"},
+		{"network list", ContainerFieldsMutationConfig{NetworkMode: text("a,b")}, "lists of networks"},
+		{"empty container", ContainerFieldsMutationConfig{NetworkMode: text("container:")}, "needs a value"},
+		{"label nested", ContainerFieldsMutationConfig{SecurityOpt: []string{"no-new-privileges", "label=nested"}}, `security_opt[1] "label=nested" cannot be applied`},
+		{"unknown security opt", ContainerFieldsMutationConfig{SecurityOpt: []string{"writable-cgroups=true"}}, `security_opt[0] "writable-cgroups=true" cannot be applied`},
+		{"inline seccomp", ContainerFieldsMutationConfig{SecurityOpt: []string{`seccomp={}`}}, "not an inline profile"},
+		{"driver option", ContainerFieldsMutationConfig{LogConfig: &ContainerLogMutationConfig{Type: "k8s-file", Config: map[string]string{"driver": secret}}}, "set type instead"},
+		{"bad size", ContainerFieldsMutationConfig{LogConfig: &ContainerLogMutationConfig{Type: "k8s-file", Config: map[string]string{"max-size": "big"}}}, "max-size must be a size"},
+		{"expressible", ContainerFieldsMutationConfig{
+			NetworkMode: text("pasta:-T,80"),
+			SecurityOpt: []string{"no-new-privileges:true", "seccomp=unconfined", "label:disable"},
+			LogConfig:   &ContainerLogMutationConfig{Type: "k8s-file", Config: map[string]string{"max-size": "10m", "path": "/l"}},
+		}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Defaults()
+			// A compat-only rule takes the same value.
+			cfg.Mutations.Rules = []MutationRuleConfig{fieldsRule("r", tt.set, "container_create")}
+			if errs := validateMutationsConfig(&cfg); len(errs) != 0 {
+				t.Fatalf("container_create rejected: %v", errs)
+			}
+			cfg.Mutations.Rules = []MutationRuleConfig{fieldsRule("r", tt.set, "container_create", "libpod_container_create")}
+			errs := strings.Join(validateMutationsConfig(&cfg), "\n")
+			switch {
+			case tt.want == "" && errs != "":
+				t.Fatalf("rejected: %s", errs)
+			case !strings.Contains(errs, tt.want):
+				t.Fatalf("errors %q do not contain %q", errs, tt.want)
+			case strings.Contains(errs, secret):
+				t.Fatalf("errors repeat a log option value: %s", errs)
+			}
+		})
 	}
 }
