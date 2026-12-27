@@ -149,7 +149,7 @@ The body of a decision made over the admin API is `$defs/decision`.
 An id can be given as any unique prefix of at least eight characters. A prefix
 that matches more than one ask is refused, and a prefix only looks at live
 entries: pending asks and decided ones still held in memory. The registry keeps
-up to 64 retired consumed, expired or cancelled asks, accessible by full id.
+up to 64 retired consumed, expired or canceled asks, accessible by full id.
 Denied asks are removed when `ask_ttl` expires.
 
 `approve` always fetches the ask and prints the rendering before it does
@@ -402,7 +402,7 @@ The access log gains `approval_id`, and these metrics are added:
 
 - The registry lives in memory. A restart drops every ask and unused approval,
   and clients ask again.
-- The registry keeps up to 64 retired consumed, expired or cancelled asks by
+- The registry keeps up to 64 retired consumed, expired or canceled asks by
   full id. Denials are removed at `ask_ttl`.
 - The webhook is a single signed post per new ask, with no retry and no chat
   formatting. A receiver that is down misses the notification, and operators
