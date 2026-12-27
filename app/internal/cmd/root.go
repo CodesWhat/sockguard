@@ -33,6 +33,12 @@ func registerRootFlags(cmd *cobra.Command, configPath *string, defaultPath strin
 	cmd.PersistentFlags().String("policy-bundle-trust-config", "", "out-of-band signed-policy trust config path")
 }
 
+// printCommandHelp is the RunE of a command that only groups subcommands. Being
+// runnable is what makes cobra check its arguments.
+func printCommandHelp(cmd *cobra.Command, _ []string) error {
+	return cmd.Help()
+}
+
 // Execute runs the root command.
 func Execute() error {
 	return rootCmd.Execute()
