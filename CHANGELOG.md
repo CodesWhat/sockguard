@@ -50,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `POST /swarm/init` with a non-empty `DefaultAddrPool`, or a `SubnetSize` other than `0` or `24`, is now refused unless `request_body.swarm.allow_default_addr_pool` is `true`. A client that sends a pool today, for example with `docker swarm init --default-addr-pool`, needs the setting.
 - Require `libpod_network.allow_custom_ipam_config: true` for `routes` on `POST /libpod/networks/create`, as for `subnets`.
 - Apply `network.endpoint_config` to the options Podman reads after a network name in `NetworkMode`, such as `app:ip=10.0.0.5,alias=web`, and hold `DNSNames` to `allow_aliases`.
 - Recheck the proxy comparison against current releases and add rows for resource ceilings, image pull platforms and container healthchecks. The 11notes watchdog and YorvoGate mTLS cells are corrected.

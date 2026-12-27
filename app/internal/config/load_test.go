@@ -281,6 +281,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.RequestBody.Swarm.AllowAutoLockManagers != defaults.RequestBody.Swarm.AllowAutoLockManagers {
 		t.Errorf("RequestBody.Swarm.AllowAutoLockManagers = %v, want %v", cfg.RequestBody.Swarm.AllowAutoLockManagers, defaults.RequestBody.Swarm.AllowAutoLockManagers)
 	}
+	if cfg.RequestBody.Swarm.AllowDefaultAddrPool != defaults.RequestBody.Swarm.AllowDefaultAddrPool {
+		t.Errorf("RequestBody.Swarm.AllowDefaultAddrPool = %v, want %v", cfg.RequestBody.Swarm.AllowDefaultAddrPool, defaults.RequestBody.Swarm.AllowDefaultAddrPool)
+	}
 	if cfg.RequestBody.Swarm.AllowSigningCAUpdate != defaults.RequestBody.Swarm.AllowSigningCAUpdate {
 		t.Errorf("RequestBody.Swarm.AllowSigningCAUpdate = %v, want %v", cfg.RequestBody.Swarm.AllowSigningCAUpdate, defaults.RequestBody.Swarm.AllowSigningCAUpdate)
 	}
@@ -474,6 +477,7 @@ request_body:
     allow_token_rotation: true
     allow_manager_unlock_key_rotation: true
     allow_auto_lock_managers: true
+    allow_default_addr_pool: true
     allow_signing_ca_update: true
   plugin:
     allow_host_network: true
@@ -654,6 +658,9 @@ rules:
 	}
 	if !cfg.RequestBody.Swarm.AllowAutoLockManagers {
 		t.Errorf("RequestBody.Swarm.AllowAutoLockManagers = %v, want true", cfg.RequestBody.Swarm.AllowAutoLockManagers)
+	}
+	if !cfg.RequestBody.Swarm.AllowDefaultAddrPool {
+		t.Errorf("RequestBody.Swarm.AllowDefaultAddrPool = %v, want true", cfg.RequestBody.Swarm.AllowDefaultAddrPool)
 	}
 	if !cfg.RequestBody.Swarm.AllowSigningCAUpdate {
 		t.Errorf("RequestBody.Swarm.AllowSigningCAUpdate = %v, want true", cfg.RequestBody.Swarm.AllowSigningCAUpdate)

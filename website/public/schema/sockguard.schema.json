@@ -3179,6 +3179,9 @@
         "allow_auto_lock_managers": {
           "type": ["boolean", "null"]
         },
+        "allow_default_addr_pool": {
+          "type": ["boolean", "null"]
+        },
         "allow_external_ca": {
           "type": ["boolean", "null"]
         },

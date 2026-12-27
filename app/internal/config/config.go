@@ -1576,6 +1576,7 @@ type SwarmRequestBodyConfig struct {
 	AllowAutoLockManagers         bool     `mapstructure:"allow_auto_lock_managers"`
 	AllowSigningCAUpdate          bool     `mapstructure:"allow_signing_ca_update"`
 	AllowUnlock                   bool     `mapstructure:"allow_unlock"`
+	AllowDefaultAddrPool          bool     `mapstructure:"allow_default_addr_pool"`
 }
 
 // NodeRequestBodyConfig configures inspection for POST /nodes/*/update.

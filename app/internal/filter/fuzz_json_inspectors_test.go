@@ -171,6 +171,7 @@ func FuzzService(f *testing.F) {
 
 func FuzzSwarm(f *testing.F) {
 	f.Add("/swarm/init", "", []byte(`{"ForceNewCluster":true,"Spec":{"CAConfig":{"ExternalCAs":[{}]}}}`))
+	f.Add("/swarm/init", "", []byte(`{"DefaultAddrPool":["10.20.0.0/16"],"SubnetSize":26}`))
 	f.Add("/swarm/join", "", []byte(`{"RemoteAddrs":["manager.internal:2377","other.internal:2377"]}`))
 	f.Add("/swarm/update", "rotateWorkerToken=1&rotateManagerUnlockKey=1", []byte(`{"CAConfig":{"SigningCAKey":"pem"},"EncryptionConfig":{"AutoLockManagers":true}}`))
 	f.Add("/v1.54/swarm/update", "", []byte(`{`))

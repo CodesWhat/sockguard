@@ -497,6 +497,7 @@ func (c SwarmRequestBodyConfig) ToFilterOptions() filter.SwarmOptions {
 		AllowAutoLockManagers:         c.AllowAutoLockManagers,
 		AllowSigningCAUpdate:          c.AllowSigningCAUpdate,
 		AllowUnlock:                   c.AllowUnlock,
+		AllowDefaultAddrPool:          c.AllowDefaultAddrPool,
 	}
 }
 

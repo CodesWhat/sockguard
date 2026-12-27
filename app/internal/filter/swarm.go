@@ -23,6 +23,7 @@ type SwarmOptions struct {
 	AllowAutoLockManagers         bool
 	AllowSigningCAUpdate          bool
 	AllowUnlock                   bool
+	AllowDefaultAddrPool          bool
 }
 
 type swarmPolicy struct {
@@ -34,6 +35,7 @@ type swarmPolicy struct {
 	allowAutoLockManagers         bool
 	allowSigningCAUpdate          bool
 	allowUnlock                   bool
+	allowDefaultAddrPool          bool
 }
 
 type swarmInitRequest struct {
@@ -43,6 +45,10 @@ type swarmInitRequest struct {
 	// cluster.
 	AutoLockManagers bool            `json:"AutoLockManagers"`
 	Spec             swarmSpecConfig `json:"Spec"`
+	// DefaultAddrPool and SubnetSize pick where every later overlay network
+	// draws its subnet from. Only init takes them.
+	DefaultAddrPool []string `json:"DefaultAddrPool"`
+	SubnetSize      uint32   `json:"SubnetSize"`
 }
 
 type swarmJoinRequest struct {
@@ -88,6 +94,7 @@ func newSwarmPolicy(opts SwarmOptions) swarmPolicy {
 		allowAutoLockManagers:         opts.AllowAutoLockManagers,
 		allowSigningCAUpdate:          opts.AllowSigningCAUpdate,
 		allowUnlock:                   opts.AllowUnlock,
+		allowDefaultAddrPool:          opts.AllowDefaultAddrPool,
 	}
 }
 
@@ -140,6 +147,9 @@ func (p swarmPolicy) inspectInit(logger *slog.Logger, r *http.Request) (string, 
 	}
 	if !p.allowAutoLockManagers && (req.AutoLockManagers || req.Spec.EncryptionConfig.AutoLockManagers) {
 		return "swarm init denied: manager autolock is not allowed", nil
+	}
+	if !p.allowDefaultAddrPool && setsSwarmAddressPool(req) {
+		return "swarm init denied: setting the default address pool or subnet size requires request_body.swarm.allow_default_addr_pool", nil
 	}
 
 	return "", nil
@@ -264,6 +274,13 @@ func (p swarmPolicy) joinRemoteAddrAllowed(remoteAddr string) bool {
 
 func hasSwarmSigningCAUpdate(cfg swarmCAConfig) bool {
 	return strings.TrimSpace(cfg.SigningCACert) != "" || strings.TrimSpace(cfg.SigningCAKey) != "" || cfg.ForceRotate > 0
+}
+
+// setsSwarmAddressPool reports whether an init asks for anything but the
+// daemon's own address pool. The docker CLI sends an empty pool and its flag
+// default of 24, which is also what the daemon reads a zero size as.
+func setsSwarmAddressPool(req swarmInitRequest) bool {
+	return len(req.DefaultAddrPool) > 0 || (req.SubnetSize != 0 && req.SubnetSize != 24)
 }
 
 // dockerBoolValue mirrors the daemon's api/server/httputils.BoolValue: a query
