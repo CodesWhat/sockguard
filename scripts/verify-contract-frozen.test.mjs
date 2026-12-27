@@ -128,12 +128,12 @@ describe("verify-contract-frozen", () => {
   });
 
   it("fails on an output field that stops being required", () => {
-    const required = "schema_field refusal.schema.json reason_code required";
-    const optional = "schema_field refusal.schema.json reason_code optional";
+    const required = "schema_field refusal.schema.json reason_code string required";
+    const optional = "schema_field refusal.schema.json reason_code string optional";
     assert.deepEqual(droppedLines([required], [optional]), [required]);
     assert.deepEqual(droppedLines([optional], [required]), []);
     assert.deepEqual(droppedLines([optional], []), [optional]);
-    const input = "schema_field sockguard.schema.json listen optional";
+    const input = "schema_field sockguard.schema.json listen object optional";
     assert.deepEqual(droppedLines([input], [input.replace(/optional$/, "required")]), [input]);
   });
 

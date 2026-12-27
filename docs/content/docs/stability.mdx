@@ -18,9 +18,9 @@ first stable release that includes
   codes: `0` for success, `1` for an error.
 - **JSON Schemas.** The files published under
   `https://getsockguard.com/schema/`, and the fields already in them. That
-  covers the config file, the JSON output of commands, response and webhook
-  bodies, and log records. An output field that's always present stays that
-  way.
+  covers the JSON output of commands, response and webhook bodies, and log
+  records. A field keeps its type, and an output field that's always present
+  stays that way.
 
 ## What can change
 
@@ -50,15 +50,16 @@ flag match --method string -X
 metric sockguard_throttle_requests_total counter mode,profile,reason_code
 reason_code no_matching_allow_rule
 schema refusal.schema.json
-schema_field refusal.schema.json reason_code optional
+schema_field refusal.schema.json reason_code string optional
 ```
 
 `(root)` in a `flag` line is `sockguard` run with no command. A `schema_field`
-line gives a field's path and whether it's `required`, which means always
+line gives a field's path, its type and whether it's `required`, which means always
 present in the object that holds it. In a path, `[]` is an array item and `*` a
 map value. A schema that describes several responses names the one a field is
 in, like `approvals-api.schema.json#list`. For the config file,
-`sockguard.schema.json`, only the top-level keys are listed.
+`sockguard.schema.json`, only the top-level keys are listed. Changes to other
+settings are listed in the changelog and in [Deprecations](/deprecations).
 
 To see what a newer release added, diff the file between the two tags.
 

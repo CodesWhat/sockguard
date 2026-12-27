@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -23,6 +24,35 @@ type schemaWalk struct {
 	// fields maps each property path to whether it's required wherever the
 	// schema declares it.
 	fields map[string]bool
+	// types maps each property path to the JSON types it can have.
+	types map[string]map[string]bool
+}
+
+// typeNames returns the JSON types node allows, sorted and joined with "|", or
+// "any". A null sits beside the type of a value that can be null.
+func (s *schemaWalk) typeNames(path string) string {
+	names := slices.Sorted(maps.Keys(s.types[path]))
+	if len(names) == 0 {
+		return "any"
+	}
+	return strings.Join(names, "|")
+}
+
+func (s *schemaWalk) addTypes(path string, node any) {
+	s.t.Helper()
+	if s.types[path] == nil {
+		s.types[path] = map[string]bool{}
+	}
+	for _, schema := range s.expand(node) {
+		switch declared := schema["type"].(type) {
+		case string:
+			s.types[path][declared] = true
+		case []any:
+			for _, name := range declared {
+				s.types[path][name.(string)] = true
+			}
+		}
+	}
 }
 
 func (s *schemaWalk) def(ref string) any {
@@ -105,6 +135,7 @@ func (s *schemaWalk) walk(node any, prefix string, depth int) {
 			path := prefix + name
 			before, seen := s.fields[path]
 			s.fields[path] = required[name] && (before || !seen)
+			s.addTypes(path, child)
 			s.walk(child, path+".", depth+1)
 		}
 		if items, ok := schema["items"]; ok {
@@ -126,12 +157,12 @@ func TestSchemaFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	var lines []string
-	add := func(label, path string, required bool) {
+	add := func(s *schemaWalk, label, path string, required bool) {
 		presence := " optional"
 		if required {
 			presence = " required"
 		}
-		lines = append(lines, "schema_field "+label+" "+path+presence)
+		lines = append(lines, "schema_field "+label+" "+path+" "+s.typeNames(path)+presence)
 	}
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".json") {
@@ -148,14 +179,15 @@ func TestSchemaFields(t *testing.T) {
 		defs, _ := doc["$defs"].(map[string]any)
 
 		if entry.Name() == configSchema {
-			s := &schemaWalk{t: t, file: entry.Name(), defs: defs}
+			s := &schemaWalk{t: t, file: entry.Name(), defs: defs, types: map[string]map[string]bool{}}
 			keys, _ := doc["properties"].(map[string]any)
 			if len(keys) == 0 {
 				t.Fatalf("%s: the scan finds no fields", entry.Name())
 			}
 			required := s.required(doc)
-			for name := range keys {
-				add(entry.Name(), name, required[name])
+			for name, child := range keys {
+				s.addTypes(name, child)
+				add(s, entry.Name(), name, required[name])
 			}
 			continue
 		}
@@ -168,13 +200,13 @@ func TestSchemaFields(t *testing.T) {
 			}
 		}
 		for label, root := range roots {
-			s := &schemaWalk{t: t, file: label, defs: defs, fields: map[string]bool{}}
+			s := &schemaWalk{t: t, file: label, defs: defs, fields: map[string]bool{}, types: map[string]map[string]bool{}}
 			s.walk(root, "", 0)
 			if len(s.fields) == 0 {
 				t.Fatalf("%s: the scan finds no fields", label)
 			}
 			for path, required := range s.fields {
-				add(label, path, required)
+				add(s, label, path, required)
 			}
 		}
 	}
