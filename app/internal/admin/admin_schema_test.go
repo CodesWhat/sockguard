@@ -29,7 +29,7 @@ var adminFieldDocs = map[string]string{
 
 	"PolicySnapshot.Version":      "Policy generation, counting from 1.",
 	"PolicySnapshot.LoadedAt":     "When this generation became active.",
-	"PolicySnapshot.Rules":        "Compiled rules in the active policy.",
+	"PolicySnapshot.Rules":        "Compiled top-level rules in the active policy.",
 	"PolicySnapshot.Profiles":     "Client profiles.",
 	"PolicySnapshot.CompatActive": "Tecnativa compatibility rules are in effect.",
 	"PolicySnapshot.Source":       "How this generation was loaded.",

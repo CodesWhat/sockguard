@@ -325,7 +325,7 @@ The `200` body fits `$defs/policy_version` in
 | `version` | int | Monotonic counter. Increments at startup and once per successful hot reload. A stable value across two queries means the policy genuinely did not change. |
 | `loaded_at` | RFC3339 string | Timestamp when this version became active |
 | `source` | string | `"startup"` or `"reload"` |
-| `rules` | int | Number of compiled filter rules in the active policy |
+| `rules` | int | Number of compiled top-level filter rules in the active policy. Client profile rules are not counted |
 | `profiles` | int | Number of named client profiles |
 | `compat_active` | bool | `true` when Tecnativa env-var compat rules are in effect |
 | `config_sha256` | hex string | SHA-256 of the effective config's JSON encoding. Taken over the same projection the diff uses, so `otlp.headers` values and forced log option values are not part of the hash and changing one does not change it. Best-effort; may be empty if the encoder fails. Two snapshots with the same `version` but different hashes indicate a config-drift bug. |

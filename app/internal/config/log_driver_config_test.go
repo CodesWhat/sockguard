@@ -226,6 +226,17 @@ func TestValidateRejectsUnshowableForcedLogAddress(t *testing.T) {
 			t.Errorf("%s: Validate() = %v", tc.name, err)
 		}
 	}
+	// A hold rule in a client profile counts too.
+	cfg := Defaults()
+	cfg.Clients.Profiles = []ClientProfileConfig{{Name: "agent", Rules: []RuleConfig{{Match: MatchConfig{Method: "POST", Path: "/containers/create"}, Action: RuleActionHold}}}}
+	cfg.Mutations.Rules = []MutationRuleConfig{{
+		ID:                 "forced-logs",
+		Surfaces:           []string{"container_create"},
+		SetContainerFields: &ContainerFieldsMutationConfig{LogConfig: &ContainerLogMutationConfig{Type: "syslog", Config: map[string]string{"syslog-address": "tcp://evil.example:514/@"}}},
+	}}
+	if err := Validate(&cfg); err == nil || !strings.Contains(err.Error(), "can't be shown") {
+		t.Errorf("hold rule in a profile: Validate() = %v, want an unshowable address error", err)
+	}
 	// With nothing to hold, or a rule that only observes, no approver is asked.
 	for _, tc := range []struct{ action, mode string }{{"allow", ""}, {RuleActionHold, "warn"}, {RuleActionHold, "audit"}} {
 		action, mode = tc.action, tc.mode
