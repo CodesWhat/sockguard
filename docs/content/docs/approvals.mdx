@@ -295,6 +295,20 @@ The body is JSON with the envelope and risk flags and no request values:
 Fetch the full rendering with `sockguard approvals show <id>`. The receiver
 needs nothing else to find the ask.
 
+The body matches
+[`approval-webhook.schema.json`](https://getsockguard.com/schema/approval-webhook.schema.json).
+Ignore fields you don't know.
+
+| Field | Type | When it's there |
+| --- | --- | --- |
+| `event` | string | Always `approval.requested`. |
+| `sent_at` | string | Always. RFC 3339. |
+| `approval.id`, `approval.profile` | string | Always. |
+| `approval.listener`, `approval.principal`, `approval.method`, `approval.path` | string | When known. |
+| `approval.rule` | integer | The hold rule, counting from 1. The audit event's `matched_rule` is the same rule counting from 0. |
+| `approval.risk_flags` | array of strings | Always, possibly empty. |
+| `approval.created`, `approval.expires` | string | Always. RFC 3339. |
+
 `path` comes from the client request, so receivers should treat it as untrusted
 text. Sockguard cuts it to 512 bytes on a UTF-8 boundary.
 

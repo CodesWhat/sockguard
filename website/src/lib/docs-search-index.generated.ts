@@ -256,6 +256,8 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [12,"Label cardinality","label-cardinality"],
   [12,"Denial reason codes","denial-reason-codes"],
   [12,"Refusal bodies","refusal-bodies"],
+  [12,"Access log lines","access-log-lines"],
+  [12,"Audit events","audit-events"],
   [12,"Example scrape config","example-scrape-config"],
   [12,"Useful PromQL","useful-promql"],
   [12,"Active upstream watchdog","active-upstream-watchdog"],

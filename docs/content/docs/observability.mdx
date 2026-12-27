@@ -230,8 +230,10 @@ is missing in these cases:
 | `upstream_request_timeout` | The upstream request exceeded its deadline. |
 
 The mediated BuildKit tunnel has its own `buildkit_*` reason codes, but they
-only appear on the `buildkit_rpc` audit event, not on these metrics: a mediated
-gRPC call is not a separate HTTP request.
+only appear on `buildkit_rpc` application log lines, not on these metrics or in
+the audit log: a mediated gRPC call is not a separate HTTP request. Those lines
+have the message `buildkit gRPC call routed` and `event: buildkit_rpc`. Denied
+calls log at INFO and allowed calls at DEBUG.
 
 ## Refusal bodies
 
@@ -255,6 +257,63 @@ Only `message` is always there. Ignore fields you don't know.
 The schema doesn't cover mediated BuildKit refusals, which are gRPC statuses,
 image pull progress lines, which are Docker's stream, error bodies passed
 through from the daemon, or admin validate and diff results.
+
+## Access log lines
+
+With `log.format: json`, each access log line matches
+[`access-log.schema.json`](https://getsockguard.com/schema/access-log.schema.json).
+The `msg` is `request`, `request_denied` or `request_would_deny`. The
+application log shares the stream and its other lines aren't covered, so select
+by `msg` first. The `text` format has no schema.
+
+| Field | Type | When it's there |
+| --- | --- | --- |
+| `time`, `level`, `msg` | string | Always. `level` is `INFO` or `WARN`. |
+| `method`, `path` | string | Always. `path` is as the client sent it. |
+| `normalized_path` | string | Always. Empty when the request was answered before rule evaluation. |
+| `decision` | string | Always: `allow`, `deny`, `would_deny`, or empty when the request was answered before rule evaluation and wasn't refused. |
+| `rule` | integer | Always. The matched rule, counting from 0, or `-1` when no rule matched. A request answered before rule evaluation also shows `0`, so read it with `reason_code`. |
+| `status`, `bytes`, `latency_ms` | number | Always. |
+| `client` | string | Always. The remote address, or `unix` when there is none. |
+| `reason_code`, `reason` | string | When the decision has one. |
+| `request_id`, `client_request_id` | string | The assigned id, and the `X-Request-Id` the client sent. |
+| `listener_name`, `profile`, `client_credential_id` | string | When known. |
+| `rollout_mode` | string | Profiles in `warn` or `audit` mode. |
+| `peer_uid`, `peer_gid`, `peer_pid` | integer | Unix socket peers. `peer_pid` needs a visible process. |
+| `approval_id` | string | Requests held for operator approval. |
+| `trace_id`, `trace_span_id`, `trace_parent_id`, `trace_sampled` | string, boolean | See [Trace and log correlation](#trace-and-log-correlation). |
+| `response_interrupted` | boolean | The response was aborted. |
+| `mutation_rule_ids`, `mutation_changed` | string, boolean | Requests a mutation rule evaluated. |
+| `resource_policy_*` | string, boolean | Requests the resource limit guard evaluated: `evaluated`, `kind`, `operation`, `source`, `requirements`, `result`, `state_lookup` and, on a violation, `violation`. |
+
+## Audit events
+
+Each line of the audit log matches
+[`audit-event.schema.json`](https://getsockguard.com/schema/audit-event.schema.json).
+`event_type` is `http_request` for a request, or `approval` for one step in the
+life of a [held request](/approvals). Both carry the same required keys, so on an
+`approval` event many are empty or zero: `raw_path`, `decision`, `reason_code`,
+the `trace_*` and `transport_*` strings, `status` and `ownership`.
+
+| Field | Type | When it's there |
+| --- | --- | --- |
+| `event_type`, `timestamp`, `method`, `normalized_path` | string | Always. |
+| `request_id`, `client_request_id` | string | Always, possibly empty. |
+| `trace_id`, `trace_parent_id`, `trace_span_id` | string | Always, possibly empty. |
+| `trace_sampled` | boolean | Always. |
+| `raw_path`, `decision`, `reason_code`, `reason` | string | Always, possibly empty. `decision` is `allow`, `deny`, `would_deny` or empty. |
+| `matched_rule` | integer | Always. The matched rule, counting from 0, or `-1` when no rule matched. A request answered before rule evaluation also shows `0`, so read it with `reason_code`. |
+| `selected_profile` | string | Always, possibly empty. |
+| `status` | integer | Always. |
+| `actor_remote_addr`, `actor_source_ip` | string | Always, possibly empty. On an approval event they name the operator. |
+| `transport_listener`, `transport_scheme`, `transport_protocol` | string | Always, possibly empty. |
+| `ownership` | object | Always: `enabled`, `owner`, `label_key`, `ownership_scope`. |
+| `listener_name`, `rollout_mode`, `approval_id` | string | When set. |
+| `actor_credential_id`, `actor_client_cert_sha256` | string | Header credential requests. |
+| `actor_peer_uid`, `actor_peer_gid`, `actor_peer_pid` | integer | Unix socket peers. |
+| `resource_policy`, `mutation` | object | When the resource limit guard or a mutation rule evaluated the request. |
+| `response_interrupted` | boolean | The response was aborted. |
+| `approval` | object | `approval` events only: `step`, `request_fingerprint`, `render_sha256` and details of the step. `approval.rule` counts from 1. |
 
 ## Example scrape config
 

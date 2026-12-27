@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Update is the -update-schema flag: drift tests rewrite the committed schema
@@ -228,6 +229,10 @@ func typeSchema(t reflect.Type, docs map[string]string, enums map[string][]strin
 		}
 		return map[string]any{"type": "array", "items": items}, nil
 	case reflect.Struct:
+		// time.Time writes itself as an RFC 3339 string.
+		if t == reflect.TypeFor[time.Time]() {
+			return map[string]any{"type": "string", "format": "date-time"}, nil
+		}
 		return Object(t, docs, enums)
 	}
 	return nil, fmt.Errorf("unsupported type %s (kind %s)", t, t.Kind())

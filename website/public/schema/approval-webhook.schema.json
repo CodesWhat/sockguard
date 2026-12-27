@@ -1,0 +1,110 @@
+{
+  "$id": "https://getsockguard.com/schema/approval-webhook.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The signed JSON body Sockguard posts to approvals.webhook for each new ask. Verify the X-Sockguard-Signature header against the raw bytes before parsing. Ignore fields you don't know. Generated from app/internal/approvals; do not edit by hand.",
+  "properties": {
+    "approval": {
+      "description": "The envelope of the ask. No request value is in it.",
+      "properties": {
+        "created": {
+          "description": "When the ask was created.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "expires": {
+          "description": "When the ask expires if nobody decides it.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "description": "Pass it to sockguard approvals show.",
+          "type": "string"
+        },
+        "listener": {
+          "description": "Configured listener name.",
+          "type": "string"
+        },
+        "method": {
+          "description": "HTTP method.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Normalized request path, cut to 512 bytes. It comes from the client, so treat it as untrusted text.",
+          "type": "string"
+        },
+        "principal": {
+          "description": "Client principal.",
+          "type": "string"
+        },
+        "profile": {
+          "description": "Client profile the request was held under.",
+          "type": "string"
+        },
+        "risk_flags": {
+          "description": "Risk flags found in the request.",
+          "items": {
+            "enum": [
+              "privileged",
+              "cap_add",
+              "bind_mount",
+              "volume_mount",
+              "mount",
+              "devices",
+              "device_requests",
+              "host_network",
+              "host_pid",
+              "host_ipc",
+              "host_uts",
+              "host_userns",
+              "host_cgroupns",
+              "container_namespace_join",
+              "security_opt",
+              "user",
+              "published_ports",
+              "runtime",
+              "volumes_from",
+              "memory_unlimited",
+              "pids_unlimited",
+              "tty",
+              "stdin",
+              "clears_default_paths"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rule": {
+          "description": "Number of the hold rule, counting from 1.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "profile",
+        "risk_flags",
+        "created",
+        "expires"
+      ],
+      "type": "object"
+    },
+    "event": {
+      "description": "What happened.",
+      "enum": [
+        "approval.requested"
+      ],
+      "type": "string"
+    },
+    "sent_at": {
+      "description": "When the post was built. It is inside the signed body, so a receiver can refuse a stale one.",
+      "format": "date-time",
+      "type": "string"
+    }
+  },
+  "required": [
+    "event",
+    "sent_at",
+    "approval"
+  ],
+  "title": "Sockguard approval webhook body",
+  "type": "object"
+}
