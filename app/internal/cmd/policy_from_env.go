@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -74,7 +75,14 @@ func runPolicyFromEnv(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if conv.Flavor == "" && len(settings) == 0 {
+		if set := slices.Concat(conv.Variables, conv.Unmapped); len(set) > 0 {
+			return fmt.Errorf("nothing to convert: %s set, but no setting differs from the defaults", strings.Join(set, ", "))
+		}
 		return errors.New("no compat variables are set, so there is nothing to convert. Example: " + fromEnvExample)
+	}
+	// Checked here because the validation error would print the value.
+	if !config.ValidLogLevel(conv.Config.Log.Level) {
+		return errors.New("LOG_LEVEL isn't a level Sockguard accepts (debug, info, warn or error), so nothing was printed")
 	}
 
 	needed, err := requiredAcknowledgments(conv.Config)
@@ -87,14 +95,18 @@ func runPolicyFromEnv(cmd *cobra.Command, _ []string) error {
 
 	out := renderFromEnv(conv, settings, needed)
 
-	// Nothing is printed that doesn't load, or that would still be refused once
-	// the acknowledgments it leaves off are turned on.
+	// Nothing is printed that doesn't load, doesn't read back as what was
+	// converted, or would still be refused once the acknowledgments it leaves
+	// off are turned on.
 	if _, err := config.LoadBytes([]byte(out)); err != nil {
 		return fmt.Errorf("generated config does not load: %w", err)
 	}
 	acknowledged, err := config.LoadBytes([]byte(uncommentSettings(out, needed)))
 	if err != nil {
 		return fmt.Errorf("generated config does not load: %w", err)
+	}
+	if fields := differingFields(conv.Config, acknowledged); len(fields) > 0 {
+		return fmt.Errorf("generated config doesn't read back as converted (%s), so nothing was printed", strings.Join(fields, ", "))
 	}
 	if _, err := validateAndCompileRules(acknowledged); err != nil {
 		return fmt.Errorf("generated config does not validate: %w", err)
@@ -111,10 +123,29 @@ func runPolicyFromEnv(cmd *cobra.Command, _ []string) error {
 		}
 		fmt.Fprintf(errOut, "%s is off in this file. Sockguard won't start until you turn it on or narrow the rules.\n", key)
 	}
+	for _, alias := range [][2]string{{"SOCKET_PATH", "SOCKGUARD_UPSTREAM_SOCKET"}, {"LOG_LEVEL", "SOCKGUARD_LOG_LEVEL"}} {
+		_, overridden := os.LookupEnv(alias[1])
+		if overridden && strings.TrimSpace(os.Getenv(alias[0])) != "" {
+			fmt.Fprintf(errOut, "%s was converted. %s still wins over the file while set.\n", alias[0], alias[1])
+		}
+	}
 	if names := sockguardEnvNames(os.Environ()); len(names) > 0 {
 		fmt.Fprintf(errOut, "Not converted, and still applied over the file while set: %s\n", strings.Join(names, ", "))
 	}
 	return nil
+}
+
+// differingFields names the exported Config fields that differ between a and b.
+func differingFields(a, b *config.Config) []string {
+	x, y := reflect.ValueOf(*a), reflect.ValueOf(*b)
+	var fields []string
+	for i := 0; i < x.NumField(); i++ {
+		field := x.Type().Field(i)
+		if field.IsExported() && !reflect.DeepEqual(x.Field(i).Interface(), y.Field(i).Interface()) {
+			fields = append(fields, field.Name)
+		}
+	}
+	return fields
 }
 
 // requiredAcknowledgments returns the insecure acknowledgments the startup
@@ -141,7 +172,7 @@ func requiredAcknowledgments(cfg *config.Config) ([]string, error) {
 // uncommentSettings turns on the settings renderFromEnv left commented out.
 func uncommentSettings(out string, keys []string) string {
 	for _, key := range keys {
-		out = strings.Replace(out, "\n# "+key+": true\n", "\n"+key+": true\n", 1)
+		out = strings.Replace(out, "\n#"+key+": true\n", "\n"+key+": true\n", 1)
 	}
 	return out
 }
@@ -179,7 +210,7 @@ func renderFromEnv(conv *config.CompatConversion, settings []config.Setting, off
 			b.WriteString("# Sockguard won't start with the rules below until this is on.\n")
 			fmt.Fprintf(&b, "# It %s.\n", comment)
 			b.WriteString("# Turn it on, or narrow the rules.\n")
-			fmt.Fprintf(&b, "# %s: %s\n", setting.Key, value)
+			fmt.Fprintf(&b, "#%s: %s\n", setting.Key, value)
 			continue
 		}
 		if !ok && strings.Contains(setting.Key, "insecure_") {

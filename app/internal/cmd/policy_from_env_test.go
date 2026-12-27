@@ -131,7 +131,7 @@ func assertFromEnvEquivalent(t *testing.T, env map[string]string) {
 	var variables []string
 	for _, key := range []string{"insecure_allow_body_blind_writes", "insecure_allow_read_exfiltration"} {
 		if strings.Contains(stdout, key+": true") {
-			if !strings.Contains(stdout, "\n# "+key+": true\n") {
+			if !strings.Contains(stdout, "\n#"+key+": true\n") {
 				t.Fatalf("%v: %s is active:\n%s", env, key, stdout)
 			}
 			if !strings.Contains(stderr, key+" is off in this file. Sockguard won't start") {
@@ -194,7 +194,7 @@ func TestPolicyFromEnvAcknowledgmentAlreadyInEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stdout, "\n# insecure_allow_read_exfiltration: true\n") {
+	if !strings.Contains(stdout, "\n#insecure_allow_read_exfiltration: true\n") {
 		t.Fatalf("acknowledgment is not commented out:\n%s", stdout)
 	}
 	want := "insecure_allow_read_exfiltration is off in this file. SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION covers it while it's set."
@@ -267,17 +267,48 @@ func FuzzPolicyFromEnv(f *testing.F) {
 }
 
 func TestPolicyFromEnvNothingToConvert(t *testing.T) {
-	for _, env := range []map[string]string{
-		nil,
-		{"TIMEOUT_CLIENT": "10"},
-		{"LOG_LEVEL": "info"},
-		{"SOCKGUARD_LOG_LEVEL": "debug", "LOG_LEVEL": "warning"},
+	for want, env := range map[string]map[string]string{
+		"--env-file old.env":                     nil,
+		"nothing to convert: LOG_LEVEL set":      {"LOG_LEVEL": "info"},
+		"nothing to convert: TIMEOUT_CLIENT set": {"TIMEOUT_CLIENT": "10"},
 	} {
 		setFromEnv(t, env)
 		stdout, _, err := runFromEnv(t)
-		if err == nil || stdout != "" || !strings.Contains(err.Error(), "--env-file old.env") {
+		if err == nil || stdout != "" || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%v: stdout %q, err %v", env, stdout, err)
 		}
+	}
+}
+
+func TestPolicyFromEnvConvertsOverriddenAliases(t *testing.T) {
+	setFromEnv(t, map[string]string{
+		"LOG_LEVEL": "warning", "SOCKGUARD_LOG_LEVEL": "debug",
+		"SOCKET_PATH": "/run/old.sock", "SOCKGUARD_UPSTREAM_SOCKET": "/run/new.sock",
+	})
+	stdout, stderr, err := runFromEnv(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`level: "warn"`, `socket: "/run/old.sock"`} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("stdout missing %q:\n%s", want, stdout)
+		}
+	}
+	for _, want := range []string{
+		"SOCKGUARD_LOG_LEVEL still wins over the file while set.",
+		"SOCKGUARD_UPSTREAM_SOCKET still wins over the file while set.",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("stderr missing %q:\n%s", want, stderr)
+		}
+	}
+}
+
+func TestPolicyFromEnvRefusesAValueYAMLCannotCarry(t *testing.T) {
+	setFromEnv(t, map[string]string{"SOCKET_PATH": "/run/\xff.sock"})
+	stdout, _, err := runFromEnv(t)
+	if err == nil || stdout != "" || !strings.Contains(err.Error(), "read back") {
+		t.Fatalf("stdout %q, err %v", stdout, err)
 	}
 }
 
@@ -303,9 +334,9 @@ func TestPolicyFromEnvDoesNotPrintValues(t *testing.T) {
 }
 
 func TestPolicyFromEnvInvalidLogLevelPrintsNothing(t *testing.T) {
-	setFromEnv(t, map[string]string{"CONTAINERS": "0", "LOG_LEVEL": "loud"})
-	stdout, _, err := runFromEnv(t)
-	if err == nil || stdout != "" {
+	setFromEnv(t, map[string]string{"CONTAINERS": "0", "LOG_LEVEL": "Hunter2"})
+	stdout, stderr, err := runFromEnv(t)
+	if err == nil || stdout != "" || strings.Contains(strings.ToLower(stderr+err.Error()), "hunter2") {
 		t.Fatalf("stdout %q, err %v", stdout, err)
 	}
 }
@@ -321,7 +352,7 @@ func TestPolicyFromEnvOutput(t *testing.T) {
 		"# Read from: CONTAINERS, GRPC, POST, ALLOW_DELETE\n",
 		"request_body:\n  container_remove:\n    allow_force: true # ",
 		"insecure_accept_opaque_buildkit_tunnels: true # ",
-		"\n# insecure_allow_read_exfiltration: true\n",
+		"\n#insecure_allow_read_exfiltration: true\n",
 		"  - match: { method: \"DELETE\", path: \"/containers/**\" }\n    action: allow\n",
 	} {
 		if !strings.Contains(stdout, want) {

@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"os"
 	"reflect"
+	"slices"
+	"strings"
 )
 
 // CompatConversion is the configuration the compat variables alone produce, for
@@ -19,6 +21,13 @@ type CompatConversion struct {
 	Variables []string
 	// Flavor is "Tecnativa" or "LinuxServer", empty when no rules were generated.
 	Flavor string
+	// Unmapped names the variables present that Sockguard has no setting for.
+	Unmapped []string
+}
+
+// ValidLogLevel reports whether level is one log.level accepts.
+func ValidLogLevel(level string) bool {
+	return slices.Contains(logLevels, level)
 }
 
 // CompatVariableNames returns every rule-generating compat variable name.
@@ -27,7 +36,8 @@ func CompatVariableNames() []string {
 }
 
 // ConvertCompatEnvironment applies the compat environment to the built-in
-// defaults, the way Load and startup do.
+// defaults, the way Load and startup do, except that a SOCKGUARD_* variable
+// doesn't hold back the alias it overrides: those aren't part of the conversion.
 func ConvertCompatEnvironment(logger *slog.Logger) (*CompatConversion, error) {
 	defaults, err := LoadBytes(nil)
 	if err != nil {
@@ -39,7 +49,17 @@ func ConvertCompatEnvironment(logger *slog.Logger) (*CompatConversion, error) {
 	}
 
 	result := &CompatConversion{Config: cfg, Defaults: defaults, Variables: CompatEnvironmentVariables()}
-	applyCompatEnvAliases(cfg)
+	applyCompatEnvAliasesFrom(cfg, func(name string) (string, bool) {
+		if strings.HasPrefix(name, "SOCKGUARD_") {
+			return "", false
+		}
+		return os.LookupEnv(name)
+	})
+	for _, variable := range unmappedCompatVars {
+		if _, ok := os.LookupEnv(variable.name); ok {
+			result.Unmapped = append(result.Unmapped, variable.name)
+		}
+	}
 	for _, name := range []string{"SOCKET_PATH", "LOG_LEVEL"} {
 		if _, ok := os.LookupEnv(name); ok {
 			result.Variables = append(result.Variables, name)
