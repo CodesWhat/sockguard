@@ -65,6 +65,12 @@ test("a 20% sec/op slowdown stays under the threshold", () => {
   assert.equal(gate(base, head).code, 0);
 });
 
+test("a shift under 50 ns passes, and a larger one on the same benchmark fails", () => {
+  const base = samples("BenchmarkFoo", [57, 57, 58]);
+  assert.equal(gate(base, samples("BenchmarkFoo", [86, 86, 87])).code, 0);
+  assert.equal(gate(base, samples("BenchmarkFoo", [110, 110, 111])).code, 1);
+});
+
 test("an allocs increase fails", () => {
   const base = samples("BenchmarkFoo", [100, 100, 100], 100, 10);
   const head = samples("BenchmarkFoo", [100, 100, 100], 100, 12);

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -206,7 +208,10 @@ func FuzzLibpodNetworkCreate(f *testing.F) {
 	f.Add([]byte(`{"internal":true,"dns_enabled":true,"ipv6_enabled":true}`))
 	f.Add([]byte(`{"driver":1}`))
 	f.Add([]byte(`{`))
+	f.Add([]byte(`{"subnets":[{"subnet":"10.20.1.0/24","gateway":"10.20.1.1","lease_range":{"start_ip":"10.20.1.9","end_ip":"10.20.1.20"}}]}`))
 
+	allowed := netip.MustParsePrefix("10.20.0.0/16")
+	restricted := newNetworkPolicy(NetworkOptions{AllowedSubnets: []string{allowed.String()}})
 	policies := []networkPolicy{
 		newNetworkPolicy(NetworkOptions{}),
 		newNetworkPolicy(NetworkOptions{
@@ -217,6 +222,30 @@ func FuzzLibpodNetworkCreate(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, body []byte) {
 		body = truncateParserFuzzBytes(body, fuzzLibpodBodyCap)
+
+		// An allowed create holds no subnet outside the list.
+		req := newJSONInspectorFuzzRequest(http.MethodPost, "/libpod/networks/create", "", body)
+		reason, err := restricted.inspectLibpodCreate(nil, req, "/libpod/networks/create")
+		drainFuzzRequestBody(req)
+		var listed struct {
+			Subnets []struct {
+				Subnet string `json:"subnet"`
+			} `json:"subnets"`
+		}
+		if !denied(reason, err) && json.Unmarshal(body, &listed) == nil {
+			for _, entry := range listed.Subnets {
+				_, parsed, parseErr := net.ParseCIDR(entry.Subnet)
+				if parseErr != nil {
+					t.Fatalf("allowed_subnets admitted %q: %q", entry.Subnet, body)
+				}
+				ones, _ := parsed.Mask.Size()
+				addr, _ := netip.AddrFromSlice(parsed.IP)
+				if ones < allowed.Bits() || !allowed.Contains(addr) {
+					t.Fatalf("allowed_subnets admitted %q: %q", entry.Subnet, body)
+				}
+			}
+		}
+
 		for i, policy := range policies {
 			req := newJSONInspectorFuzzRequest(http.MethodPost, "/libpod/networks/create", "", body)
 			reason, err := policy.inspectLibpodCreate(nil, req, "/libpod/networks/create")

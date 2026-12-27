@@ -272,7 +272,9 @@ of `otlp.headers` (credentials sent with every export) and of the log options a
 placeholder. The change list, `changed` and `restart_required` therefore do not
 report a changed header or log option value, and submitting a guess cannot show whether it
 matches the running one. Adding, removing or renaming a header still shows up
-under `otlp.headers`, and a log option under `mutations.rules`. A header value change is still a restart-required edit
+under `otlp.headers`, and a log option under `mutations.rules`. A login or query value inside an
+`allowed_log_endpoint_options` address is left out the same way, while a changed
+host, port or path is reported. A header value change is still a restart-required edit
 to an immutable block when it is made by reload; only this endpoint leaves it
 out.
 
@@ -325,10 +327,10 @@ The `200` body fits `$defs/policy_version` in
 | `version` | int | Monotonic counter. Increments at startup and once per successful hot reload. A stable value across two queries means the policy genuinely did not change. |
 | `loaded_at` | RFC3339 string | Timestamp when this version became active |
 | `source` | string | `"startup"` or `"reload"` |
-| `rules` | int | Number of compiled filter rules in the active policy |
+| `rules` | int | Number of compiled top-level filter rules in the active policy. Client profile rules are not counted |
 | `profiles` | int | Number of named client profiles |
 | `compat_active` | bool | `true` when Tecnativa env-var compat rules are in effect |
-| `config_sha256` | hex string | SHA-256 of the effective config's JSON encoding. Taken over the same projection the diff uses, so `otlp.headers` values and forced log option values are not part of the hash and changing one does not change it. Best-effort; may be empty if the encoder fails. Two snapshots with the same `version` but different hashes indicate a config-drift bug. |
+| `config_sha256` | hex string | SHA-256 of the effective config's JSON encoding. Taken over the same projection the diff uses, so `otlp.headers` values, forced log option values and logins in allowed log addresses are not part of the hash and changing one does not change it. Best-effort; may be empty if the encoder fails. Two snapshots with the same `version` but different hashes indicate a config-drift bug. |
 | `bundle_source` | string | Omitted when `policy_bundle.enabled: false`. The basename of `policy_bundle.signature_path`, with the directory stripped so the response does not leak the host's filesystem layout to Docker API callers on the main listener. |
 | `bundle_signer` | string | Omitted when bundles disabled. `keyed:<spki-fingerprint>` for keyed verification or `keyless:<issuer>:<san>` for keyless. |
 | `bundle_digest` | hex string | Omitted when bundles disabled. SHA-256 of the verified YAML bytes. |

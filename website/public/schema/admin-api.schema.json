@@ -102,7 +102,7 @@
           "type": "integer"
         },
         "rules": {
-          "description": "Compiled rules in the active policy.",
+          "description": "Compiled top-level rules in the active policy.",
           "type": "integer"
         },
         "source": {

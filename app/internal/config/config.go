@@ -646,7 +646,8 @@ type ContainerRemoveRequestBodyConfig struct {
 type LibpodPlayKubeRequestBodyConfig struct {
 	// AllowedLogDrivers allowlists the logDriver query parameter and
 	// AllowedLogEndpointOptions lists the destination options logOptions may
-	// carry. Same semantics as the container_create fields. Default off.
+	// carry, as a name or name=value. Same semantics as the container_create
+	// fields. Default off.
 	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
 	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
 }
@@ -836,7 +837,8 @@ type ContainerCreateRequestBodyConfig struct {
 	// allowed. While it is set, the log destination options (syslog-address,
 	// gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint,
 	// awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions
-	// lists them. allow_log_path stays a separate gate.
+	// lists them: a bare name allows any value, name=value only that exact
+	// value. allow_log_path stays a separate gate.
 	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
 	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
 
@@ -1016,7 +1018,8 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// allowed. While it is set, the log destination options (syslog-address,
 	// gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint,
 	// awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions
-	// lists them. allow_log_path stays a separate gate.
+	// lists them: a bare name allows any value, name=value only that exact
+	// value. allow_log_path stays a separate gate.
 	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
 	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
 
@@ -1349,6 +1352,12 @@ type NetworkRequestBodyConfig struct {
 	AllowIPAMOptions       bool `mapstructure:"allow_ipam_options"`
 	AllowDriverOptions     bool `mapstructure:"allow_driver_options"`
 	AllowEndpointConfig    bool `mapstructure:"allow_endpoint_config"`
+	// AllowedSubnets lists CIDRs for network create. When set, every IPAM
+	// config entry (libpod: subnets entry) needs a subnet inside one of them,
+	// with its gateway, IP range, auxiliary addresses and lease range inside
+	// that subnet, and allow_custom_ipam_config is not consulted. A create
+	// with no address config still passes. Empty changes nothing.
+	AllowedSubnets []string `mapstructure:"allowed_subnets"`
 	// EndpointConfig narrows allow_endpoint_config into independent per-field
 	// gates (#186) — see EndpointConfigRequestBodyConfig's doc comment for
 	// the field mapping and precedence rules. Only consulted when
@@ -1515,7 +1524,8 @@ type ServiceRequestBodyConfig struct {
 	// allowed. While it is set, the log destination options (syslog-address,
 	// gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint,
 	// awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions
-	// lists them. allow_log_path stays a separate gate.
+	// lists them: a bare name allows any value, name=value only that exact
+	// value. allow_log_path stays a separate gate.
 	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
 	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
 

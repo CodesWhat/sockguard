@@ -173,6 +173,53 @@ func TestAdminProjectionMasksForcedLogOptionValues(t *testing.T) {
 	}
 }
 
+func TestAdminProjectionMasksLogDestinationCredentials(t *testing.T) {
+	t.Parallel()
+	for name, list := range map[string]func(*RequestBodyConfig) *[]string{
+		"container_create":        func(b *RequestBodyConfig) *[]string { return &b.ContainerCreate.AllowedLogEndpointOptions },
+		"libpod_container_create": func(b *RequestBodyConfig) *[]string { return &b.LibpodContainerCreate.AllowedLogEndpointOptions },
+		"service":                 func(b *RequestBodyConfig) *[]string { return &b.Service.AllowedLogEndpointOptions },
+		"libpod_play_kube":        func(b *RequestBodyConfig) *[]string { return &b.LibpodPlayKube.AllowedLogEndpointOptions },
+	} {
+		for _, inProfile := range []bool{false, true} {
+			mk := func(entry string) *Config {
+				c := Defaults()
+				c.Clients.Profiles = []ClientProfileConfig{{Name: "agent"}}
+				body := &c.RequestBody
+				if inProfile {
+					body = &c.Clients.Profiles[0].RequestBody
+				}
+				*list(body) = []string{"gelf-address", entry}
+				return &c
+			}
+			cfg := mk("splunk-url=https://user:s3cret@logs.internal/?k=s3cret")
+			got := AdminProjection(cfg)
+			raw, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(raw), "s3cret") || !strings.Contains(string(raw), "logs.internal") {
+				t.Errorf("%s, profile %t: projection carries the credential or lost the host: %s", name, inProfile, raw)
+			}
+			if raw, _ := json.Marshal(cfg); !strings.Contains(string(raw), "user:s3cret@") {
+				t.Errorf("%s, profile %t: projection modified its input", name, inProfile)
+			}
+			if changes := PolicyChanges(got, AdminProjection(mk("splunk-url=https://user:guess@logs.internal/?k=guess"))); len(changes) != 0 {
+				t.Errorf("%s, profile %t: a changed credential shows as %v", name, inProfile, changes)
+			}
+			for _, other := range []string{"splunk-url=https://user:s3cret@other.internal/?k=s3cret", "splunk-url"} {
+				if changes := PolicyChanges(got, AdminProjection(mk(other))); len(changes) == 0 {
+					t.Errorf("%s, profile %t: %q must show as a change", name, inProfile, other)
+				}
+			}
+			// An address that can't be shown safely hides whole.
+			if changes := PolicyChanges(AdminProjection(mk("syslog-address=udp://h/@a")), AdminProjection(mk("syslog-address=udp://h/@b"))); len(changes) != 0 {
+				t.Errorf("%s, profile %t: an unshowable address shows as %v", name, inProfile, changes)
+			}
+		}
+	}
+}
+
 func TestPolicyChangesOverProjectionIgnoreHeaderValuesButNotNames(t *testing.T) {
 	t.Parallel()
 	mk := func(h map[string]string) *Config {

@@ -60,6 +60,10 @@ type NetworkOptions struct {
 	AllowIPAMOptions       bool
 	AllowDriverOptions     bool
 	AllowEndpointConfig    bool
+	// AllowedSubnets lists the CIDRs a network create's subnets must lie
+	// inside. When set it replaces AllowCustomIPAMConfig. Empty changes
+	// nothing. See subnetAllowlist.
+	AllowedSubnets []string
 	// EndpointConfig narrows AllowEndpointConfig into per-field gates (#186).
 	// Only consulted when AllowEndpointConfig is false.
 	EndpointConfig       EndpointConfigOptions
@@ -103,6 +107,7 @@ type networkPolicy struct {
 	allowDisconnectForce   bool
 	allowDisableIPv4       bool
 	allowDNSServers        bool
+	allowedSubnets         subnetAllowlist
 }
 
 type networkCreateRequest struct {
@@ -125,9 +130,9 @@ type networkConfigFrom struct {
 }
 
 type networkIPAM struct {
-	Driver  string         `json:"Driver"`
-	Config  []any          `json:"Config"`
-	Options map[string]any `json:"Options"`
+	Driver  string            `json:"Driver"`
+	Config  []json.RawMessage `json:"Config"`
+	Options map[string]any    `json:"Options"`
 }
 
 type networkConnectRequest struct {
@@ -311,6 +316,7 @@ func newNetworkPolicy(opts NetworkOptions) networkPolicy {
 		allowDisconnectForce:   opts.AllowDisconnectForce,
 		allowDisableIPv4:       opts.AllowDisableIPv4,
 		allowDNSServers:        opts.AllowDNSServers,
+		allowedSubnets:         newSubnetAllowlist(opts.AllowedSubnets),
 	}
 }
 
@@ -404,7 +410,13 @@ func (p networkPolicy) denyCreateIPAMReason(ipam *networkIPAM) string {
 	if driver := strings.TrimSpace(ipam.Driver); driver != "" && !isBuiltinIPAMDriver(driver) && !p.allowCustomIPAMDrivers {
 		return fmt.Sprintf("network create denied: IPAM driver %q is not allowed", driver)
 	}
-	if !p.allowCustomIPAMConfig && len(ipam.Config) > 0 {
+	if p.allowedSubnets.enabled {
+		for _, entry := range ipam.Config {
+			if reason := p.allowedSubnets.denyIPAMConfigReason(entry); reason != "" {
+				return reason
+			}
+		}
+	} else if !p.allowCustomIPAMConfig && len(ipam.Config) > 0 {
 		return "network create denied: custom IPAM config is not allowed"
 	}
 	if !p.allowIPAMOptions && len(ipam.Options) > 0 {

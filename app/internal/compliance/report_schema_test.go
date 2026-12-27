@@ -40,7 +40,7 @@ var reportFieldDocs = map[string]string{
 
 	"Evidence.Path":          "Dotted config path, with profiles addressed by index.",
 	"Evidence.Expected":      "Text for a person. Don't match on the wording.",
-	"Evidence.Observed":      "A boolean, mode, list length or ceiling, as text.",
+	"Evidence.Observed":      "What the config has, as text for a person. Don't match on the wording.",
 	"Evidence.Met":           "Absent when the line has no verdict.",
 	"Evidence.Informational": "The line doesn't count toward the status. Absent when false.",
 }

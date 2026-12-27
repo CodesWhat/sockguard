@@ -2,9 +2,11 @@ package filter
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"testing"
 )
@@ -225,6 +227,8 @@ func FuzzNetwork(f *testing.F) {
 	f.Add("/networks/create", []byte(`{"Driver":"custom","Scope":"swarm","Ingress":true,"Attachable":true,"ConfigOnly":true,"ConfigFrom":{"Network":"base"},"IPAM":{"Driver":"custom","Config":[{}],"Options":{"foo":"bar"}},"Options":{"opt":"val"}}`))
 	f.Add("/networks/net-1/connect", []byte(`{"EndpointConfig":{"IPAMConfig":{"IPv4Address":"10.0.0.5"},"MacAddress":"02:42:ac:11:00:05","Aliases":["web"],"DriverOpts":{"x":"y"}}}`))
 	f.Add("/networks/net-1/disconnect", []byte(`{"Force":true}`))
+	f.Add("/networks/create", []byte(`{"IPAM":{"Config":[{"Subnet":"10.20.1.0/24","Gateway":"10.20.1.1","IPRange":"10.20.1.128/25","AuxiliaryAddresses":{"a":"10.20.1.5"}}]}}`))
+	f.Add("/networks/create", []byte(`{"ipam":{"config":[{"subnet":"10.20.0.1/8","gateway":"::ffff:10.20.0.1"}]}}`))
 	f.Add("/networks/create", []byte(`{`))
 	f.Add("/v1.54/networks/create", bytes.Repeat([]byte("a"), maxNetworkBodyBytes+1))
 
@@ -242,9 +246,28 @@ func FuzzNetwork(f *testing.F) {
 		AllowEndpointConfig:    true,
 		AllowDisconnectForce:   true,
 	})
+	allowed := netip.MustParsePrefix("10.20.0.0/16")
+	restricted := newNetworkPolicy(NetworkOptions{AllowedSubnets: []string{allowed.String()}})
 
 	f.Fuzz(func(t *testing.T, path string, body []byte) {
 		body = truncateParserFuzzBytes(body, maxNetworkInspectorFuzzBytes)
+
+		// An allowed create holds no subnet outside the list.
+		req := newJSONInspectorFuzzRequest(http.MethodPost, "/networks/create", "", body)
+		reason, err := restricted.inspect(nil, req, "/networks/create")
+		drainFuzzRequestBody(req)
+		var subnets struct {
+			IPAM struct {
+				Config []struct{ Subnet netip.Prefix }
+			}
+		}
+		if !denied(reason, err) && json.Unmarshal(body, &subnets) == nil {
+			for _, entry := range subnets.IPAM.Config {
+				if !entry.Subnet.IsValid() || entry.Subnet.Bits() < allowed.Bits() || !allowed.Contains(entry.Subnet.Addr()) {
+					t.Fatalf("allowed_subnets admitted %v: %q", entry.Subnet, body)
+				}
+			}
+		}
 
 		fuzzVerdictOracle(t, "network", body, func(b []byte) (string, error) {
 			req := newJSONInspectorFuzzRequest(http.MethodPost, path, "", b)

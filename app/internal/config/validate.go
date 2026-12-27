@@ -2256,6 +2256,8 @@ func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
 	errs = append(errs, validateLibpodPodCreateConfig(prefix, cfg.LibpodPodCreate)...)
 	errs = append(errs, validateLogDriverEntries(prefix, "libpod_play_kube", cfg.LibpodPlayKube.AllowedLogDrivers, cfg.LibpodPlayKube.AllowedLogEndpointOptions)...)
 	errs = append(errs, validateBuildkitConfig(prefix, cfg.Buildkit)...)
+	errs = append(errs, validateAllowedSubnets(prefix, "network", cfg.Network.AllowedSubnets)...)
+	errs = append(errs, validateAllowedSubnets(prefix, "libpod_network", cfg.LibpodNetwork.AllowedSubnets)...)
 	if cfg.LibpodNetwork.RequireInternalNetworks {
 		errs = append(errs, prefix+".libpod_network.require_internal_networks is not supported: set it on network or container_create, which also hold the libpod create route and refuse the libpod connect route")
 	}
@@ -2362,16 +2364,49 @@ func validateNetworkExposureEntries(prefix, block string, hostIPs, networks []st
 
 // validateLogDriverEntries flags empty or whitespace-padded entries in a
 // block's allowed_log_drivers and allowed_log_endpoint_options. Driver names
-// are compared exactly, so padding can never match.
+// are compared exactly, so padding can never match. An endpoint option entry
+// is a name or name=value, and no message repeats a value, which can carry
+// credentials.
 func validateLogDriverEntries(prefix, block string, drivers, endpointOptions []string) []string {
 	errs := validateBuildkitOpaqueEntries(prefix, block+".allowed_log_drivers", drivers)
-	errs = append(errs, validateBuildkitOpaqueEntries(prefix, block+".allowed_log_endpoint_options", endpointOptions)...)
+	field := prefix + "." + block + ".allowed_log_endpoint_options"
 	known := filter.LogEndpointOptionKeys()
-	for _, option := range endpointOptions {
-		if option != strings.TrimSpace(option) || option == "" || slices.Contains(known, option) {
-			continue
+	bare, valued := map[string]bool{}, map[string]bool{}
+	for i, entry := range endpointOptions {
+		name, value, hasValue := strings.Cut(entry, "=")
+		switch {
+		case entry == "" || entry != strings.TrimSpace(entry):
+			errs = append(errs, fmt.Sprintf("%s entries must be non-empty values with no leading/trailing whitespace, got one at [%d]", field, i))
+		case !slices.Contains(known, name):
+			errs = append(errs, fmt.Sprintf("%s entry %q is not a log destination option; valid entries: %s", field, name, strings.Join(known, ", ")))
+		case !hasValue:
+			bare[name] = true
+		case value == "":
+			errs = append(errs, fmt.Sprintf("%s entry %q has an empty value", field, name))
+		default:
+			valued[name] = true
 		}
-		errs = append(errs, fmt.Sprintf("%s.%s.allowed_log_endpoint_options entry %q is not a log destination option; valid entries: %s", prefix, block, option, strings.Join(known, ", ")))
+	}
+	for _, name := range known {
+		if bare[name] && valued[name] {
+			errs = append(errs, fmt.Sprintf("%s: %q is listed both with and without a value; the bare name allows any value, so remove one form", field, name))
+		}
+	}
+	return errs
+}
+
+// validateAllowedSubnets flags an allowed_subnets entry that isn't a CIDR
+// with its host bits clear. IPv4-mapped IPv6 is refused, as it is on a request.
+func validateAllowedSubnets(prefix, block string, subnets []string) []string {
+	var errs []string
+	for i, entry := range subnets {
+		subnet, err := netip.ParsePrefix(entry)
+		switch {
+		case err != nil || subnet.Addr().Is4In6():
+			errs = append(errs, fmt.Sprintf("%s.%s.allowed_subnets[%d] must be a CIDR such as 10.20.0.0/16, got %q", prefix, block, i, entry))
+		case subnet != subnet.Masked():
+			errs = append(errs, fmt.Sprintf("%s.%s.allowed_subnets[%d] %q has host bits set; write %s", prefix, block, i, entry, subnet.Masked()))
+		}
 	}
 	return errs
 }

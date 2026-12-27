@@ -41,7 +41,7 @@
                   "type": "boolean"
                 },
                 "observed": {
-                  "description": "A boolean, mode, list length or ceiling, as text.",
+                  "description": "What the config has, as text for a person. Don't match on the wording.",
                   "type": "string"
                 },
                 "path": {
