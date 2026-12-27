@@ -676,6 +676,9 @@ schema_field match.schema.json method string required
 schema_field match.schema.json normalized_path string required
 schema_field match.schema.json not_inspected array required
 schema_field match.schema.json not_inspected[] string element
+schema_field match.schema.json over_limit object optional
+schema_field match.schema.json over_limit.held boolean required
+schema_field match.schema.json over_limit.refused string required
 schema_field match.schema.json ownership object optional
 schema_field match.schema.json ownership.all_owners boolean optional
 schema_field match.schema.json ownership.allow_cross_owner_namespace_sharing boolean required

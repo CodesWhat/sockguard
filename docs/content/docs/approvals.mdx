@@ -96,7 +96,7 @@ Other answers a held request can get:
 | `approval_expired` | Nobody answered within `ask_ttl`. |
 | `approval_cancelled` | A policy reload or shutdown canceled the hold. Run the command again. |
 | `approval_stale` | The request, or the policy that held it, changed after it was held. Ask again. |
-| `approval_not_holdable` | The request can't be shown to an operator in full, so it is refused without an ask. |
+| `approval_not_holdable` | The request can't be shown to an operator in full, so it is refused without an ask. A request [past a limit](#ask-only-past-a-limit) gets its normal refusal instead. |
 | `429` | The profile is over `max_pending` open asks or `max_new_per_hour` new ones, or the registry is at its global cap of 256 pending asks and 512 entries. `Retry-After` says when to try again. |
 
 Streams, hijacked requests, tar bodies, encoded bodies, bodies that aren't JSON,
@@ -106,6 +106,84 @@ in this release.
 `sockguard validate` and `sockguard serve` at startup warn when a `hold` rule
 matches only streaming or upgrade routes in the known Docker and Podman API
 catalog. The warning identifies the rule and leaves its policy unchanged.
+
+## Ask only past a limit
+
+A `hold` rule asks about every request it matches. An `over_limit` block asks
+only about a container create that the client's normal limits refuse. Put it on
+an `allow` rule, and a create inside the limits goes through with nobody asked,
+while one past them waits for an operator.
+
+```yaml filename="sockguard.yaml"
+request_body:
+  container_create:
+    allowed_images: ["ghcr.io/acme/app:1"]
+    max_memory_bytes: 536870912
+    max_pids: 128
+
+rules:
+  - match: { method: POST, path: "/containers/create" }
+    action: allow
+    reason: "creates past the limits need a human"
+    over_limit:
+      allowed_images: ["ghcr.io/acme/debug:1"]
+      allowed_capabilities: ["NET_ADMIN"]
+      max_memory_bytes: 8589934592
+      max_pids: 4096
+  - match: { method: "*", path: "/**" }
+    action: deny
+```
+
+| Key | What it does |
+| --- | --- |
+| `allowed_capabilities` | Adds to `allowed_capabilities`. |
+| `allowed_images` | Adds to `allowed_images`. |
+| `max_memory_bytes`, `max_memory_swap_bytes`, `max_pids`, `max_nano_cpus` | Replaces the ceiling with a higher one. |
+
+Those six keys are all there is. Privileged mode, host namespaces, binds,
+devices, seccomp, sysctls and runtimes can't be approved this way. Image
+signature checks, mutations and every other check still apply.
+
+The block goes on a rule for `POST /containers/create` or
+`POST /libpod/containers/create`, written as that literal path. It's checked
+against `request_body.container_create` for the first and
+`request_body.libpod_container_create` for the second, in the profile the rule
+belongs to. A profile inherits none of the root `request_body`. Startup is
+refused when:
+
+- `approvals.enabled` is off, or the rule is a `deny` rule or any other route.
+- The block is empty.
+- A number isn't above the profile's ceiling, or the profile sets no ceiling.
+- `allowed_images` is set while the profile's list is empty, which already
+  allows any image.
+- `allowed_capabilities` is set while the profile allows all capabilities, or an
+  entry is `ALL`.
+
+On an `allow` rule a request is decided like this:
+
+1. It passes the normal limits, so it is forwarded.
+2. It is refused, and passes again with the `over_limit` values, so it is held
+   for an operator.
+3. It is refused both times, or it can't be held, so the client gets the first
+   refusal, with the same reason, code and status as without the block.
+
+On a `hold` rule a request inside the limits is held as usual, and one past them
+is held if the `over_limit` values pass it.
+
+A client never gets `approval_not_holdable` for a request past a limit, and
+never a `429` for a full queue or a spent hourly budget. It gets the normal
+refusal, so nothing about the wider values can be probed. A create with a body
+over `approvals.max_body_bytes`, an encoded body or trailers is one that can't
+be held.
+
+The operator sees the reason the normal limits gave and the values the rule
+declares, both inside the rendering they approve. The ask carries the
+`over_limit` risk flag and `over_limit: true`. An approval given for a request
+inside the limits can't be used for one past them, or the other way round: the
+retry gets `approval_stale`. Under a `warn` or `audit` rollout mode nobody is
+asked and the refusal is logged as `would_deny`.
+
+`sockguard match --body-file` says when a sample create would be held this way.
 
 ## What binds an approval
 
@@ -194,6 +272,10 @@ rules:
     action: allow
     reason: "suggested from an approved hold"
 ```
+
+A request held [past a limit](#ask-only-past-a-limit) gets no suggestion,
+because an allow rule runs into the same limit. Raise it in
+`request_body.container_create` or `libpod_container_create` instead.
 
 The rule takes the request's method and its normalized path. Names stay
 literal and long hex ids become `*`, the same way `policy suggest` does it.
@@ -326,7 +408,7 @@ Ignore fields you don't know.
 | `sent_at` | string | Always. RFC 3339. |
 | `approval.id`, `approval.profile` | string | Always. |
 | `approval.listener`, `approval.principal`, `approval.method`, `approval.path` | string | When known. |
-| `approval.rule` | integer | The hold rule, counting from 1. The audit event's `matched_rule` is the same rule counting from 0. |
+| `approval.rule` | integer | The rule that asked, counting from 1. The audit event's `matched_rule` is the same rule counting from 0. |
 | `approval.risk_flags` | array of strings | Always, possibly empty. |
 | `approval.created`, `approval.expires` | string | Always. RFC 3339. |
 

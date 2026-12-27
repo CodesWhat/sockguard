@@ -165,6 +165,24 @@
       },
       "type": "array"
     },
+    "over_limit": {
+      "description": "Present when --body-file holds a create the normal limits refuse and the matched rule's over_limit block passes.",
+      "properties": {
+        "held": {
+          "description": "The proxy would hold the create for an operator. Always true when present.",
+          "type": "boolean"
+        },
+        "refused": {
+          "description": "Why the normal limits refuse it. Free text, don't match on the wording.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "held",
+        "refused"
+      ],
+      "type": "object"
+    },
     "ownership": {
       "description": "Ownership settings of the rule set, read from config.",
       "properties": {

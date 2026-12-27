@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/config"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 )
 
@@ -83,6 +85,48 @@ func inspectMatchBody(source string, req *http.Request, policy filter.PolicyConf
 		out.Decision = matchBodyAllow
 	}
 	return out
+}
+
+// matchOverLimit says the create would be held for approval over a limit.
+type matchOverLimit struct {
+	Held bool `json:"held"`
+	// Refused is the reason the normal limits give, which is also what the
+	// client is told if the request can't be held.
+	Refused string `json:"refused"`
+}
+
+// explainMatchOverLimit runs the two inspection passes the proxy runs under a
+// rule with over_limit. It leaves the sample on req for the caller to read.
+func explainMatchOverLimit(req *http.Request, maxBody int64, over *config.OverLimitConfig, policy filter.PolicyConfig, mutation filter.MutationOptions) *matchOverLimit {
+	if req.Body == nil {
+		return nil
+	}
+	sample, err := io.ReadAll(io.LimitReader(req.Body, maxBody+1))
+	req.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(sample), req.Body), req.Body}
+	if err != nil || int64(len(sample)) > maxBody {
+		return nil
+	}
+	inspect := func(cfg filter.PolicyConfig) filter.OfflineBodyResult {
+		pass := req.Clone(req.Context())
+		pass.Body = io.NopCloser(bytes.NewReader(sample))
+		pass.ContentLength = int64(len(sample))
+		return filter.InspectBodyOffline(nil, pass, cfg, mutation)
+	}
+	normal := inspect(policy)
+	if !normal.OverLimitEligible() || inspect(over.ToFilter().Widen(policy)).Denied {
+		return nil
+	}
+	return &matchOverLimit{Held: true, Refused: normal.Reason}
+}
+
+func writeMatchOverLimit(w io.Writer, label func(string) string, over *matchOverLimit) {
+	if over == nil {
+		return
+	}
+	fmt.Fprintf(w, "%s the create would be held for operator approval; the normal limits refuse it: %s\n", label("Over limit:"), over.Refused)
 }
 
 func writeMatchBody(w io.Writer, label func(string) string, b *matchBody) {

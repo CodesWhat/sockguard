@@ -108,6 +108,7 @@ func validateBasic(cfg *Config, mode validateMode) []string {
 	errs = append(errs, validateRequestBody(cfg)...)
 	errs = append(errs, validateMutationsConfig(cfg)...)
 	errs = append(errs, validateRules(cfg)...)
+	errs = append(errs, validateOverLimits(cfg)...)
 	return errs
 }
 

@@ -16,7 +16,7 @@ func resourceCeilingKeys(t reflect.Type) []string {
 	switch t {
 	case reflect.TypeFor[ContainerCreateRequestBodyConfig](), reflect.TypeFor[LibpodContainerCreateRequestBodyConfig]():
 		return []string{"max_memory_bytes", "max_memory_swap_bytes", "max_pids", "max_nano_cpus", "max_log_buffer_bytes"}
-	case reflect.TypeFor[ContainerUpdateRequestBodyConfig]():
+	case reflect.TypeFor[ContainerUpdateRequestBodyConfig](), reflect.TypeFor[OverLimitConfig]():
 		return []string{"max_memory_bytes", "max_memory_swap_bytes", "max_pids", "max_nano_cpus"}
 	case reflect.TypeFor[ServiceRequestBodyConfig]():
 		return []string{"max_memory_bytes", "max_pids", "max_nano_cpus", "max_log_buffer_bytes"}

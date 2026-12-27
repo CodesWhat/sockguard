@@ -2334,6 +2334,16 @@ A rule's `action` is `allow`, `deny` or `hold`. A `hold` rule matches the same w
 - Under a `warn` or `audit` [rollout mode](#rollout-modes) a hold rule is a would-deny, logged with `matched_hold_rule`, and the request is forwarded.
 - `approvals.*` is reload-immutable. Hold rules themselves reload like any other rule.
 
+### Over-limit approvals
+
+An `allow` or `hold` rule for `POST /containers/create` or
+`POST /libpod/containers/create` can carry an `over_limit` block. A create that
+the profile's limits refuse, and that passes with the block's values, is held
+for an operator instead of refused. The block takes `allowed_capabilities`,
+`allowed_images`, `max_memory_bytes`, `max_memory_swap_bytes`, `max_pids` and
+`max_nano_cpus`, and needs `approvals.enabled: true`. It works on root rules and
+on client profile rules. See [Ask only past a limit](/approvals#ask-only-past-a-limit).
+
 ### Mount source changes and native mount types
 
 **v2.4:** `request_body.container_create.allow_mount_source_mutation`

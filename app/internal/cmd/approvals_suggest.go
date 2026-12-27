@@ -32,6 +32,10 @@ func approvalRuleSuggester(cfg *config.Config, version int64) admin.RuleSuggeste
 // generalizeSuggestPath) and the hold rule's own query and body constraints
 // reach the snippet. Nothing else of the tenant's request does.
 func suggestApprovedRule(cfg *config.Config, e approvals.Entry) admin.RuleSuggestion {
+	// An allow rule runs the same limits again, so it can't stand in for one.
+	if e.Info.OverLimit {
+		return admin.RuleSuggestion{Reason: "no rule suggestion for a request over a limit: raise the limit in request_body.container_create (libpod_container_create for a Podman create) instead"}
+	}
 	rules := approvalProfileRules(cfg, e.Profile)
 	n := e.Info.Rule
 	if n < 1 || n > len(rules) || rules[n-1].Action != config.RuleActionHold {
