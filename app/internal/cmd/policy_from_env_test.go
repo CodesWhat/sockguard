@@ -112,8 +112,19 @@ func assertFromEnvEquivalent(t *testing.T, env map[string]string, deep bool) {
 		if stdout != "" {
 			t.Fatalf("%v: failed with output:\n%s", env, stdout)
 		}
-		if cfg := loadLikeStartup(t, ""); cfg.HasCompatGeneratedRules() && startupError(cfg) == "<nil>" {
-			t.Fatalf("%v: from-env failed but startup accepts it: %v", env, err)
+		t.Setenv("SOCKGUARD_INSECURE_ALLOW_BODY_BLIND_WRITES", "true")
+		t.Setenv("SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION", "true")
+		cfg := loadLikeStartup(t, "")
+		defaults, loadErr := config.LoadBytes(nil)
+		if loadErr != nil {
+			t.Fatal(loadErr)
+		}
+		// The two variables above always differ from the defaults.
+		defaults.InsecureAllowBodyBlindWrites = true
+		defaults.InsecureAllowReadExfiltration = true
+		convertible := cfg.HasCompatGeneratedRules() || len(differingFields(defaults, cfg)) > 0
+		if convertible && startupError(cfg) == "<nil>" {
+			t.Fatalf("%v: from-env failed, but startup accepts this with the acknowledgments on: %v", env, err)
 		}
 		return
 	}
