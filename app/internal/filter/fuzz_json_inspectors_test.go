@@ -249,8 +249,10 @@ func FuzzNetwork(f *testing.F) {
 	allowed := netip.MustParsePrefix("10.20.0.0/16")
 	restricted := newNetworkPolicy(NetworkOptions{AllowedSubnets: []string{allowed.String()}})
 
+	f.Add("/networks/net-1/connect", []byte(`{"EndpointConfig":{"Aliases":["web","db"],"DNSNames":["web."]}}`))
 	f.Fuzz(func(t *testing.T, path string, body []byte) {
 		body = truncateParserFuzzBytes(body, maxNetworkInspectorFuzzBytes)
+		fuzzContainerNames(t, dockerConnectNames, body, fuzzDockerConnectNamePaths...)
 
 		// An allowed create holds no subnet outside the list.
 		req := newJSONInspectorFuzzRequest(http.MethodPost, "/networks/create", "", body)

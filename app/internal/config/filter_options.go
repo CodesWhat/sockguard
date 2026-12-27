@@ -50,6 +50,7 @@ func (c RequestBodyConfig) ToFilterOptions() filter.PolicyConfig {
 	libpodContainerCreate.EndpointConfig = libpodNetwork.EndpointConfig
 
 	return filter.PolicyConfig{
+		ContainerNames:        filter.ContainerNameOptions{Allowed: c.ContainerNames.Allowed},
 		ContainerCreate:       containerCreate,
 		LibpodContainerCreate: libpodContainerCreate,
 		Exec:                  c.Exec.ToFilterOptions(),

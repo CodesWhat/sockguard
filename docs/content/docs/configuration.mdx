@@ -87,6 +87,8 @@ response:
   allow_attestation_statements: false   # deny a truthy statement query unless explicitly allowed
 
 request_body:
+  container_names:
+    allowed: []                    # opt-in: when set, every container name, hostname and network alias must match one of these globs
   container_remove:
     allow_force: false             # deny force-killing a running container (default)
     allow_remove_volumes: false    # deny deleting attached anonymous volumes, libpod `depend`, pod removal, pod prune and kube down (default)
@@ -669,6 +671,51 @@ Each `allowed_bind_mounts` entry grants the exact daemon-host source named in th
 For a Swarm rollback, Sockguard reads the service at the requested version and checks the stored mount declarations against the current service policy. This applies to both manual rollback and updates that request automatic rollback.
 
 All request-inspection policy fields under `request_body` default to the safest value unless noted. List fields default to empty lists.
+
+### Container names on shared networks
+
+`request_body.container_names.allowed` limits the names a client's containers answer to on a shared network, so one client can't pose as another service. It's empty by default, which changes nothing. Set it under the root `request_body` or a profile's.
+
+Docker and Podman resolve a container by its name, its network aliases, its short ID and its hostname, and a later rename or network connect can add more. One list covers all of them:
+
+| Request | What has to match |
+|---|---|
+| `POST /containers/create` | the `name` query parameter, `Hostname`, each endpoint's `Aliases` and `DNSNames`, and `alias=` options in `HostConfig.NetworkMode` (Podman reads those) |
+| `POST /containers/{name}/rename`, `POST /libpod/containers/{name}/rename` | the `name` query parameter |
+| `POST /networks/{id}/connect` | `EndpointConfig.Aliases` and `EndpointConfig.DNSNames` |
+| `POST /libpod/containers/create` | `name`, `hostname`, `networks.*.aliases` |
+| `POST /libpod/pods/create` | `name`, `hostname`, `infra_name`, `networks.*.aliases` |
+| `POST /libpod/networks/{name}/connect` | `aliases` |
+| `POST /services/create`, `POST /services/{id}/update` | `Name`, `TaskTemplate.ContainerSpec.Hostname`, `Aliases` under `TaskTemplate.Networks` and `Networks`. A rollback is checked against the stored spec it brings back |
+
+Some requests carry names Sockguard can't read, so they're refused while the list is set:
+
+- `POST /libpod/containers/{name}/restore`, `POST /libpod/quadlets`, `POST /libpod/play/kube` and `POST /libpod/kube/play`.
+- `POST /build` with a `networkmode` other than `default`, `bridge`, `none`, `host` or `container:<id>`, and any build whose Podman `nsoptions` joins a named network. Each `RUN` step's container answers to the hostname set in the base image.
+- On Podman, a create without a hostname that would take one from somewhere else: joining another container's UTS namespace, or joining a pod while asking for a network of its own. Podman registers the borrowed hostname as a DNS name.
+
+Each entry is a glob that covers a whole name. `*` matches any characters inside one dot-separated label, so `app-*` matches `app-1` and doesn't match `app-1.example.com`. Write `*.internal` to allow a dotted name. Letter case is ignored, as the resolvers ignore it. A name may only hold ASCII letters, digits, `_`, `-` and dots between labels, so a trailing dot or a swarm template such as `{{.Node.Hostname}}` is refused.
+
+Every name in a request has to match. The refusal says whether it was a name, hostname, alias or DNS name, quotes it, and doesn't list what's allowed. Under `warn` and `audit` [rollout modes](#rollout-modes) the request is forwarded and logged as `would_deny`. A request that sets no name, hostname or alias passes, because the engine picks a random name.
+
+Docker Compose sets the service name as a network alias and names the container `<project>-<service>-<number>`, so the list has to match both. To recreate a container it first creates the replacement as `<first 12 characters of the old ID>_<project>-<service>-<number>` and then renames it. For a `web` service in a `shop` project:
+
+```yaml
+request_body:
+  container_names:
+    allowed:
+      - web            # the service name, set as an alias
+      - shop-web-*     # the container name
+      - "*_shop-web-*" # the temporary name during a recreate
+```
+
+A tool that recreates a container from its inspect output can send the old short ID back as an alias or DNS name, which is refused unless a pattern covers it.
+
+The list checks what a request sets. It doesn't cover:
+
+- Names that containers already have. A network connect checks the aliases it adds, and the container keeps the name and hostname it was created with. Use [owner label isolation](#owner-label-isolation) to stop a client connecting or renaming containers it didn't create.
+- Network names. Both engines also resolve `<name>.<network>`, so whoever can create a network chooses that suffix.
+- On Podman with `allow_host_uts`, a create in the host's UTS namespace registers the host's own hostname.
 
 ### Temporary storage for uploads
 
@@ -3094,6 +3141,7 @@ multiple entries via the env var; e.g.
 
 | Variable                                                       | YAML field                                              | Default | Description                                                                  |
 | -------------------------------------------------------------- | ------------------------------------------------------- | ------- | ---------------------------------------------------------------------------- |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_NAMES_ALLOWED` | `request_body.container_names.allowed` | *empty* | Opt-in. Comma-separated name globs that every container name, hostname and network alias must match, on Docker and libpod routes. See [Container names on shared networks](#container-names-on-shared-networks). |
 | `SOCKGUARD_REQUEST_BODY_EXEC_ALLOW_PRIVILEGED`                 | `request_body.exec.allow_privileged`                    | `false` | Allow privileged exec sessions.                                              |
 | `SOCKGUARD_REQUEST_BODY_EXEC_ALLOW_ROOT_USER`                  | `request_body.exec.allow_root_user`                     | `false` | Allow exec sessions running as root.                                         |
 | `SOCKGUARD_REQUEST_BODY_EXEC_REQUIRE_NUMERIC_USER`             | `request_body.exec.require_numeric_user`                | `false` | Accept only a numeric `uid[:gid]` exec `User` where `allow_root_user: false` or `allowed_users` judges it; deny names. |

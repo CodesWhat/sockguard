@@ -83,6 +83,10 @@ type PolicyConfig struct {
 	// POST /libpod/containers/create (Podman's native SpecGenerator create
 	// endpoint, distinct from the Docker-compat ContainerCreate above).
 	LibpodContainerCreate LibpodContainerCreateOptions
+	// ContainerNames limits the names a container answers to on a shared
+	// network. The resource-limit guard enforces it on every route that can set
+	// one, both Docker and libpod.
+	ContainerNames ContainerNameOptions
 	// Exec configures request-body policy checks for exec create/start.
 	Exec ExecOptions
 	// ImagePull configures request/query inspection for POST /images/create.

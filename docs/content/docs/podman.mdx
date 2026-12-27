@@ -78,6 +78,14 @@ See the [Configuration Reference](/configuration#request-body-policy-reference)
 for the complete field-by-field mapping and environment-variable names for
 every key above.
 
+`request_body.container_names.allowed` isn't split by API: one list holds the
+names set through the Docker-compatible and native routes. netavark resolves a
+container by its name, aliases, short ID and hostname, and by the pod's name for
+a pod's shared network. While the list is set, restore, quadlet install, play
+kube, builds that join a named network through `nsoptions`, and unknown keys in a
+native per-network object are refused. See
+[Container names on shared networks](/configuration#container-names-on-shared-networks).
+
 ## Namespace Modes and the Host Gates
 
 Podman's create bodies pick each namespace with an object,

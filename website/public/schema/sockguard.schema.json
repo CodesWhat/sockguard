@@ -1239,6 +1239,20 @@
       },
       "type": ["object", "null"]
     },
+    "ContainerNamesRequestBodyConfig": {
+      "additionalProperties": false,
+      "description": "ContainerNamesRequestBodyConfig limits the names a client's containers answer to on a shared network, so a client can't pose as another service.",
+      "properties": {
+        "allowed": {
+          "description": "Allowed lists globs. When set, every name, hostname and network alias a request sets on a container, pod or swarm service has to match one, and routes whose names can't be read (libpod restore, quadlet install, play kube, builds on a named network) are refused. A glob covers the whole name, \"*\" stays inside one dot-separated label, and letter case is ignored. A request that sets no name still passes. Empty changes nothing.",
+          "items": {
+            "type": ["string", "null"]
+          },
+          "type": ["array", "null"]
+        }
+      },
+      "type": ["object", "null"]
+    },
     "ContainerRemoveRequestBodyConfig": {
       "additionalProperties": false,
       "description": "ContainerRemoveRequestBodyConfig configures query inspection for DELETE /containers/{id} and Podman's DELETE /libpod/containers/{id}. Docker treats any force, v, or link value other than an empty string, 0, no, false, or none as true, so each destructive behavior requires its own explicit opt-in. On the libpod route AllowRemoveVolumes also covers `volumes` and `depend`. Podman's DELETE /libpod/pods/{name} always deletes its containers' anonymous volumes, so it needs AllowRemoveVolumes on every request and AllowForce for `force`, and kube down (DELETE /libpod/play/kube and /libpod/kube/play) needs both on every request. All controls default to false.",
@@ -2810,6 +2824,10 @@
         },
         "container_create": {
           "$ref": "#/$defs/ContainerCreateRequestBodyConfig"
+        },
+        "container_names": {
+          "$ref": "#/$defs/ContainerNamesRequestBodyConfig",
+          "description": "ContainerNames limits the names a container answers to on a shared network, on every Docker and libpod route that can set one."
         },
         "container_remove": {
           "$ref": "#/$defs/ContainerRemoveRequestBodyConfig"

@@ -2231,7 +2231,7 @@ func validateEndpointCosts(prefix string, costs []EndpointCostConfig, effectiveB
 }
 
 func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
-	var errs []string
+	errs := validateContainerNames(prefix, cfg.ContainerNames.Allowed)
 	for i, control := range cfg.Build.AllowedPodmanControls {
 		if !filter.KnownPodmanBuildControl(control) {
 			errs = append(errs, fmt.Sprintf("%s.request_body.build.allowed_podman_controls[%d] is not a supported control", prefix, i))
@@ -2406,6 +2406,18 @@ func validateAllowedSubnets(prefix, block string, subnets []string) []string {
 			errs = append(errs, fmt.Sprintf("%s.%s.allowed_subnets[%d] must be a CIDR such as 10.20.0.0/16, got %q", prefix, block, i, entry))
 		case subnet != subnet.Masked():
 			errs = append(errs, fmt.Sprintf("%s.%s.allowed_subnets[%d] %q has host bits set; write %s", prefix, block, i, entry, subnet.Masked()))
+		}
+	}
+	return errs
+}
+
+// validateContainerNames flags a container_names.allowed glob that no name
+// could match, so a typo doesn't quietly refuse everything.
+func validateContainerNames(prefix string, patterns []string) []string {
+	var errs []string
+	for i, pattern := range patterns {
+		if !filter.ValidContainerNamePattern(pattern) {
+			errs = append(errs, fmt.Sprintf(`%s.container_names.allowed[%d] must be a name or glob of ASCII letters, digits, "_", "-" and "*", in labels separated by ".", got %q`, prefix, i, pattern))
 		}
 	}
 	return errs

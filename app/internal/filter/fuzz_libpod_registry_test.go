@@ -135,8 +135,10 @@ func FuzzLibpodPodCreate(f *testing.F) {
 		}),
 	}
 
+	f.Add([]byte(`{"name":"web","hostname":"web","infra_name":"db","networks":{"n":{"aliases":["web"]}}}`))
 	f.Fuzz(func(t *testing.T, body []byte) {
 		body = truncateParserFuzzBytes(body, fuzzLibpodBodyCap)
+		fuzzContainerNames(t, libpodPodNames, body, fuzzLibpodPodNamePaths...)
 		for i, policy := range policies {
 			req := newJSONInspectorFuzzRequest(http.MethodPost, "/libpod/pods/create", "", body)
 			reason, err := policy.inspect(nil, req, "/libpod/pods/create")

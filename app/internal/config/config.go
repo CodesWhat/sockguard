@@ -566,6 +566,9 @@ func (r ResponseConfig) MaxBufferedBodyBytes() int64 {
 
 // RequestBodyConfig configures request-body inspection policies.
 type RequestBodyConfig struct {
+	// ContainerNames limits the names a container answers to on a shared
+	// network, on every Docker and libpod route that can set one.
+	ContainerNames        ContainerNamesRequestBodyConfig        `mapstructure:"container_names"`
 	ContainerCreate       ContainerCreateRequestBodyConfig       `mapstructure:"container_create"`
 	LibpodContainerCreate LibpodContainerCreateRequestBodyConfig `mapstructure:"libpod_container_create"`
 	// Exec configures body inspection for BOTH the Docker-compat exec
@@ -623,6 +626,18 @@ type RequestBodyConfig struct {
 	LibpodVolume  VolumeRequestBodyConfig  `mapstructure:"libpod_volume"`
 	LibpodNetwork NetworkRequestBodyConfig `mapstructure:"libpod_network"`
 	LibpodSecret  SecretRequestBodyConfig  `mapstructure:"libpod_secret"`
+}
+
+// ContainerNamesRequestBodyConfig limits the names a client's containers
+// answer to on a shared network, so a client can't pose as another service.
+type ContainerNamesRequestBodyConfig struct {
+	// Allowed lists globs. When set, every name, hostname and network alias a
+	// request sets on a container, pod or swarm service has to match one, and
+	// routes whose names can't be read (libpod restore, quadlet install, play
+	// kube, builds on a named network) are refused. A glob covers the whole
+	// name, "*" stays inside one dot-separated label, and letter case is
+	// ignored. A request that sets no name still passes. Empty changes nothing.
+	Allowed []string `mapstructure:"allowed"`
 }
 
 // ContainerRemoveRequestBodyConfig configures query inspection for
