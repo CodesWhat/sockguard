@@ -1,0 +1,396 @@
+# sockguard v3 contract: names that stay for the whole major version. See
+# docs/content/docs/stability.mdx. One fact per line, sorted by byte:
+#   command <path>
+#   exit <code> <meaning>
+#   flag <command> --<name> <type> [-<shorthand>]   (root) is sockguard itself
+#   metric <name> <type> [<label>,...]
+#   reason_code <code>
+#   schema <file under website/public/schema>
+# To update it, run from app/:
+#   go test ./internal/contract; go test ./internal/cmd -run Contract
+# and add or remove the lines they print. Adding is fine. Removing a line that a
+# stable release shipped is a breaking change, and CI refuses it.
+command approvals
+command approvals approve
+command approvals deny
+command approvals list
+command approvals show
+command credential
+command credential hash
+command credential new
+command frontend
+command healthcheck
+command match
+command policy
+command policy suggest
+command report
+command serve
+command tls
+command tls bootstrap
+command validate
+command verify
+command version
+exit 0 success
+exit 1 error
+flag (root) --config string -c
+flag (root) --policy-bundle-trust-config string
+flag approvals --address string
+flag approvals --config string -c
+flag approvals --policy-bundle-trust-config string
+flag approvals --socket string
+flag approvals --tls-ca string
+flag approvals --tls-cert string
+flag approvals --tls-key string
+flag approvals --tls-server-name string
+flag approvals approve --address string
+flag approvals approve --config string -c
+flag approvals approve --note string
+flag approvals approve --out string
+flag approvals approve --policy-bundle-trust-config string
+flag approvals approve --remember bool
+flag approvals approve --socket string
+flag approvals approve --tls-ca string
+flag approvals approve --tls-cert string
+flag approvals approve --tls-key string
+flag approvals approve --tls-server-name string
+flag approvals approve --yes bool
+flag approvals deny --address string
+flag approvals deny --config string -c
+flag approvals deny --note string
+flag approvals deny --policy-bundle-trust-config string
+flag approvals deny --socket string
+flag approvals deny --tls-ca string
+flag approvals deny --tls-cert string
+flag approvals deny --tls-key string
+flag approvals deny --tls-server-name string
+flag approvals list --address string
+flag approvals list --all bool
+flag approvals list --config string -c
+flag approvals list --json bool
+flag approvals list --policy-bundle-trust-config string
+flag approvals list --socket string
+flag approvals list --tls-ca string
+flag approvals list --tls-cert string
+flag approvals list --tls-key string
+flag approvals list --tls-server-name string
+flag approvals show --address string
+flag approvals show --config string -c
+flag approvals show --json bool
+flag approvals show --policy-bundle-trust-config string
+flag approvals show --socket string
+flag approvals show --tls-ca string
+flag approvals show --tls-cert string
+flag approvals show --tls-key string
+flag approvals show --tls-server-name string
+flag credential --config string -c
+flag credential --policy-bundle-trust-config string
+flag credential hash --config string -c
+flag credential hash --policy-bundle-trust-config string
+flag credential new --config string -c
+flag credential new --expires string
+flag credential new --format string
+flag credential new --id string
+flag credential new --no-expiry bool
+flag credential new --out string
+flag credential new --policy-bundle-trust-config string
+flag credential new --profile string
+flag credential new --valid-for string
+flag frontend --config string -c
+flag frontend --host string
+flag frontend --operations-file string
+flag frontend --opt stringArray
+flag frontend --output-image string
+flag frontend --policy-bundle-trust-config string
+flag frontend --runtime-context string
+flag frontend --tls-ca string
+flag frontend --tls-cert string
+flag frontend --tls-key string
+flag healthcheck --config string -c
+flag healthcheck --health-probe-address string
+flag healthcheck --listen-socket string
+flag healthcheck --policy-bundle-trust-config string
+flag healthcheck --timeout duration
+flag match --body string
+flag match --body-file string
+flag match --config string -c
+flag match --method string -X
+flag match --output string -o
+flag match --path string
+flag match --policy-bundle-trust-config string
+flag match --profile string
+flag match --source-ip string
+flag policy --config string -c
+flag policy --policy-bundle-trust-config string
+flag policy suggest --config string -c
+flag policy suggest --from string
+flag policy suggest --policy-bundle-trust-config string
+flag report --config string -c
+flag report --output string -o
+flag report --policy-bundle-trust-config string
+flag serve --config string -c
+flag serve --deny-verbosity string
+flag serve --health-probe-address string
+flag serve --listen-socket string
+flag serve --log-format string
+flag serve --log-level string
+flag serve --policy-bundle-trust-config string
+flag serve --upstream-socket string
+flag tls --config string -c
+flag tls --policy-bundle-trust-config string
+flag tls bootstrap --client stringSlice
+flag tls bootstrap --config string -c
+flag tls bootstrap --dir string
+flag tls bootstrap --force bool
+flag tls bootstrap --policy-bundle-trust-config string
+flag tls bootstrap --server-name stringSlice
+flag validate --config string -c
+flag validate --policy-bundle-trust-config string
+flag validate --strict bool
+flag verify --config string -c
+flag verify --json bool
+flag verify --listen-socket string
+flag verify --policy-bundle-trust-config string
+flag verify --upstream-socket string
+flag version --config string -c
+flag version --output string -o
+flag version --policy-bundle-trust-config string
+metric sockguard_approval_decision_seconds histogram
+metric sockguard_approval_grants_unused gauge
+metric sockguard_approval_requests_total counter outcome,profile
+metric sockguard_approval_waiters gauge
+metric sockguard_approval_webhook_total counter result
+metric sockguard_approvals_pending gauge profile
+metric sockguard_build_info gauge build_date,commit,go_version,version
+metric sockguard_client_credential_authentications_total counter credential_id,profile
+metric sockguard_client_credential_ended_streams_total counter credential_id,profile,reason
+metric sockguard_client_credential_expiry_timestamp_seconds gauge credential_id,profile
+metric sockguard_config_reload_last_success_timestamp_seconds gauge
+metric sockguard_config_reload_total counter result
+metric sockguard_http_denied_requests_total counter listener,mode,profile,reason_code,route
+metric sockguard_http_request_duration_seconds histogram decision,listener,method,profile,route
+metric sockguard_http_requests_active gauge
+metric sockguard_http_requests_total counter decision,listener,method,profile,route,status
+metric sockguard_inflight_requests gauge profile
+metric sockguard_listener_up gauge listener,network,role
+metric sockguard_otlp_export_requests_total counter result
+metric sockguard_otlp_spans_dropped_total counter reason
+metric sockguard_otlp_spans_exported_total counter
+metric sockguard_policy_version gauge
+metric sockguard_start_time_seconds gauge
+metric sockguard_throttle_requests_total counter mode,profile,reason_code
+metric sockguard_upstream_api_up gauge
+metric sockguard_upstream_readiness_checks_total counter result
+metric sockguard_upstream_socket_up gauge
+metric sockguard_upstream_watchdog_checks_total counter result
+reason_code admin_approval_audit_unavailable
+reason_code admin_approval_bad_body
+reason_code admin_approval_bad_decision
+reason_code admin_approval_bad_note
+reason_code admin_approval_bad_state
+reason_code admin_approval_closed
+reason_code admin_approval_content_type
+reason_code admin_approval_cross_site
+reason_code admin_approval_error
+reason_code admin_approval_invalid
+reason_code admin_approval_not_found
+reason_code admin_approval_not_pending
+reason_code admin_approval_seen_mismatch
+reason_code admin_approval_seen_required
+reason_code admin_approval_unidentified
+reason_code admin_body_read_timeout
+reason_code admin_body_too_large
+reason_code admin_method_not_allowed
+reason_code admin_policy_version_unavailable
+reason_code admin_unknown_path
+reason_code admin_validation_failed
+reason_code approval_cancelled
+reason_code approval_denied
+reason_code approval_expired
+reason_code approval_not_holdable
+reason_code approval_pending
+reason_code approval_queue_full
+reason_code approval_rate_limited
+reason_code approval_stale
+reason_code approved_by_operator
+reason_code audit_unavailable
+reason_code buildkit_build_denied_under_ownership
+reason_code buildkit_byte_limit_exceeded
+reason_code buildkit_credential_call_limit_exceeded
+reason_code buildkit_file_limit_exceeded
+reason_code buildkit_image_owner_denied
+reason_code buildkit_internal_error
+reason_code buildkit_invalid_ref
+reason_code buildkit_invalid_session
+reason_code buildkit_message_too_large
+reason_code buildkit_method_denied
+reason_code buildkit_path_rejected
+reason_code buildkit_policy_denied
+reason_code buildkit_protocol_error
+reason_code buildkit_ref_limit_exceeded
+reason_code buildkit_ref_not_owned
+reason_code buildkit_response_filter_failed
+reason_code buildkit_schema_drift
+reason_code buildkit_schema_unsupported
+reason_code buildkit_session_limit_exceeded
+reason_code buildkit_session_mismatch
+reason_code buildkit_tunnel_unmediated
+reason_code buildkit_upload_key_limit_exceeded
+reason_code buildkit_upload_token_invalid
+reason_code client_acl_misconfigured
+reason_code client_credential_expired
+reason_code client_credential_malformed
+reason_code client_credential_mismatch
+reason_code client_credential_missing
+reason_code client_credential_removed
+reason_code client_credential_throttled
+reason_code client_credential_transport_not_allowed
+reason_code client_credential_unknown
+reason_code client_identity_lookup_failed
+reason_code client_ip_not_allowed
+reason_code client_label_acl_delegation_denied
+reason_code client_label_acl_evaluation_failed
+reason_code client_label_acl_link_local_unresolved
+reason_code client_label_acl_lookup_failed
+reason_code client_label_policy_denied_request
+reason_code client_policy_profile_unresolved
+reason_code client_profile_config_invalid
+reason_code concurrency_cap
+reason_code container_create_unknown_field
+reason_code decision_not_committed
+reason_code exec_session_not_admitted
+reason_code image_store_reference
+reason_code listener_config_missing
+reason_code listener_identity_missing
+reason_code listener_profile_not_allowed
+reason_code matched_allow_rule
+reason_code matched_deny_rule
+reason_code matched_hold_rule
+reason_code mutation_apply_failed
+reason_code mutation_postcondition_failed
+reason_code mutation_request_invalid
+reason_code mutation_request_too_large
+reason_code network_not_internal
+reason_code no_matching_allow_rule
+reason_code non_canonical_method
+reason_code owner_filter_key_invalid
+reason_code owner_libpod_artifact_add_unscopeable
+reason_code owner_libpod_artifact_extract_unscopeable
+reason_code owner_libpod_artifact_json_unscopeable
+reason_code owner_libpod_artifact_list_unscopeable
+reason_code owner_libpod_artifact_local_add_unscopeable
+reason_code owner_libpod_artifact_pull_unscopeable
+reason_code owner_libpod_artifact_push_unscopeable
+reason_code owner_libpod_artifact_remove_one_unscopeable
+reason_code owner_libpod_artifact_remove_unscopeable
+reason_code owner_libpod_autoupdate_unscopeable
+reason_code owner_libpod_container_stats_unscopeable
+reason_code owner_libpod_data_usage_unscopeable
+reason_code owner_libpod_generate_kube_unscopeable
+reason_code owner_libpod_generate_systemd_unscopeable
+reason_code owner_libpod_kube_down_unscopeable
+reason_code owner_libpod_kube_generate_unscopeable
+reason_code owner_libpod_manifest_exists_unscopeable
+reason_code owner_libpod_manifest_json_unscopeable
+reason_code owner_libpod_manifest_write_unscopeable
+reason_code owner_libpod_pod_prune_unscopeable
+reason_code owner_libpod_pod_stats_unscopeable
+reason_code owner_libpod_quadlet_exists_unscopeable
+reason_code owner_libpod_quadlet_file_unscopeable
+reason_code owner_libpod_quadlet_list_unscopeable
+reason_code owner_libpod_quadlet_remove_unscopeable
+reason_code owner_libpod_quadlet_write_unscopeable
+reason_code owner_libpod_secret_list_unscopeable
+reason_code owner_libpod_show_mounted_unscopeable
+reason_code owner_libpod_system_check_unscopeable
+reason_code owner_libpod_system_prune_unscopeable
+reason_code owner_libpod_volume_rename_unscopeable
+reason_code owner_membership_lookup_budget_exceeded
+reason_code owner_name_lock_capacity
+reason_code owner_name_lock_timeout
+reason_code owner_network_attachments_filter_failed
+reason_code owner_not_modified_unfilterable
+reason_code owner_podman_secret_list_unscopeable
+reason_code owner_podman_volume_filter_unscopeable
+reason_code owner_policy_denied_access
+reason_code owner_policy_lookup_failed
+reason_code owner_request_body_timeout
+reason_code owner_request_invalid
+reason_code owner_response_filter_failed
+reason_code owner_response_too_large
+reason_code owner_volume_executor_missing
+reason_code path_control_character
+reason_code priority_floor
+reason_code rate_limit_exceeded
+reason_code read_exfiltration_acknowledgment_required
+reason_code request_body_ambiguous
+reason_code request_body_inspection_failed
+reason_code request_body_policy_denied
+reason_code request_body_spool_unavailable
+reason_code request_body_too_large
+reason_code request_form_body_refused
+reason_code request_target_not_rooted
+reason_code resource_limit_policy_denied
+reason_code resource_limit_policy_lookup_failed
+reason_code resource_limit_policy_state_changed
+reason_code resource_limit_request_invalid
+reason_code resource_limit_target_not_found
+reason_code stale_digest
+reason_code stream_cap
+reason_code unknown
+reason_code upstream_path_rejected
+reason_code upstream_request_timeout
+reason_code upstream_response_rejected_by_policy
+reason_code upstream_response_too_large
+reason_code upstream_socket_unreachable
+reason_code visibility_create_body_timeout
+reason_code visibility_create_body_unreadable
+reason_code visibility_events_malformed
+reason_code visibility_events_too_large
+reason_code visibility_events_unfilterable
+reason_code visibility_filter_invalid
+reason_code visibility_filter_key_invalid
+reason_code visibility_identity_unavailable
+reason_code visibility_image_export_unscopeable
+reason_code visibility_libpod_artifact_extract_unscopeable
+reason_code visibility_libpod_artifact_json_unscopeable
+reason_code visibility_libpod_artifact_list_unscopeable
+reason_code visibility_libpod_container_stats_unscopeable
+reason_code visibility_libpod_data_usage_unscopeable
+reason_code visibility_libpod_events_unscopeable
+reason_code visibility_libpod_generate_kube_unscopeable
+reason_code visibility_libpod_generate_systemd_unscopeable
+reason_code visibility_libpod_kube_generate_unscopeable
+reason_code visibility_libpod_manifest_exists_unscopeable
+reason_code visibility_libpod_manifest_json_unscopeable
+reason_code visibility_libpod_pod_stats_unscopeable
+reason_code visibility_libpod_quadlet_exists_unscopeable
+reason_code visibility_libpod_quadlet_file_unscopeable
+reason_code visibility_libpod_quadlet_list_unscopeable
+reason_code visibility_libpod_secret_list_unscopeable
+reason_code visibility_libpod_show_mounted_unscopeable
+reason_code visibility_membership_lookup_budget_exceeded
+reason_code visibility_not_modified_unfilterable
+reason_code visibility_podman_events_unscopeable
+reason_code visibility_podman_secret_list_unscopeable
+reason_code visibility_podman_volume_filter_unscopeable
+reason_code visibility_policy_hid_resource
+reason_code visibility_policy_lookup_failed
+reason_code visibility_policy_misconfigured
+reason_code visibility_profile_unresolved
+reason_code visibility_resource_missing
+reason_code visibility_resource_not_found
+reason_code visibility_response_too_large
+reason_code visibility_swarm_labels_unscopeable
+schema access-log.schema.json
+schema admin-api.schema.json
+schema approval-webhook.schema.json
+schema approvals-api.schema.json
+schema audit-event.schema.json
+schema credential.schema.json
+schema health.schema.json
+schema match.schema.json
+schema refusal.schema.json
+schema report.schema.json
+schema sockguard.schema.json
+schema verify.schema.json
+schema version.schema.json
