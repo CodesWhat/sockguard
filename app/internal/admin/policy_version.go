@@ -12,6 +12,12 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
+// The values of PolicySnapshot.Source.
+const (
+	PolicySourceStartup = "startup"
+	PolicySourceReload  = "reload"
+)
+
 // PolicySnapshot is the in-process record of a single active policy
 // generation. It is published once at startup and replaced on every
 // successful hot reload. Operators query it via GET <admin.policy_version_path>
@@ -28,7 +34,7 @@ type PolicySnapshot struct {
 	Rules        int            `json:"rules"`
 	Profiles     int            `json:"profiles"`
 	CompatActive bool           `json:"compat_active"`
-	Source       string         `json:"source"` // "startup" or "reload"
+	Source       string         `json:"source"` // a PolicySource constant
 	ConfigSHA256 string         `json:"config_sha256,omitempty"`
 	// BundleSource is the basename (filename only, no directory component) of
 	// the sigstore bundle file that vouched for the running policy, or ""

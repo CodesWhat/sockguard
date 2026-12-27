@@ -576,7 +576,7 @@ func buildInitialPolicySnapshot(deps *serveDeps, cfg *config.Config, rules []*fi
 		Rules:        len(rules),
 		Profiles:     len(cfg.Clients.Profiles),
 		CompatActive: compatActive,
-		Source:       "startup",
+		Source:       admin.PolicySourceStartup,
 		ConfigSHA256: policyConfigHash(cfg),
 	}
 	if bundleResult != nil {

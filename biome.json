@@ -22,7 +22,9 @@
       "!website/public/schema/health.schema.json",
       "!website/public/schema/audit-event.schema.json",
       "!website/public/schema/access-log.schema.json",
-      "!website/public/schema/approval-webhook.schema.json"
+      "!website/public/schema/approval-webhook.schema.json",
+      "!website/public/schema/approvals-api.schema.json",
+      "!website/public/schema/admin-api.schema.json"
     ]
   },
   "formatter": {

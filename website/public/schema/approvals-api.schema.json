@@ -1,0 +1,403 @@
+{
+  "$defs": {
+    "approval": {
+      "description": "One ask, with no request body values. An item of a list.",
+      "properties": {
+        "approver": {
+          "description": "Who decided, as identified from the admin connection.",
+          "type": "string"
+        },
+        "created": {
+          "description": "When the ask was created.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "decided": {
+          "description": "When an operator decided. Absent until then.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "expires": {
+          "description": "When the entry runs out: the ask while pending, the grant once approved, the memory of a denial.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "description": "32 lowercase hex characters.",
+          "type": "string"
+        },
+        "listener": {
+          "description": "Configured listener name.",
+          "type": "string"
+        },
+        "method": {
+          "description": "HTTP method.",
+          "type": "string"
+        },
+        "note": {
+          "description": "The operator's note.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Normalized request path. It comes from the client, so treat it as untrusted text.",
+          "type": "string"
+        },
+        "principal": {
+          "description": "Client principal.",
+          "type": "string"
+        },
+        "profile": {
+          "description": "Client profile the request was held under, or _anonymous when it had none.",
+          "type": "string"
+        },
+        "risk_flags": {
+          "description": "Risk flags found in the request.",
+          "items": {
+            "enum": [
+              "privileged",
+              "cap_add",
+              "bind_mount",
+              "volume_mount",
+              "mount",
+              "devices",
+              "device_requests",
+              "host_network",
+              "host_pid",
+              "host_ipc",
+              "host_uts",
+              "host_userns",
+              "host_cgroupns",
+              "container_namespace_join",
+              "security_opt",
+              "user",
+              "published_ports",
+              "runtime",
+              "volumes_from",
+              "memory_unlimited",
+              "pids_unlimited",
+              "tty",
+              "stdin",
+              "clears_default_paths"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rule": {
+          "description": "Number of the hold rule, counting from 1.",
+          "type": "integer"
+        },
+        "state": {
+          "description": "Where the ask is in its life. A list holds pending, approved and denied asks. consumed, expired and canceled only come back from the detail of one that finished recently.",
+          "enum": [
+            "pending",
+            "approved",
+            "denied",
+            "consumed",
+            "expired",
+            "canceled"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "state",
+        "profile",
+        "risk_flags",
+        "created",
+        "expires"
+      ],
+      "type": "object"
+    },
+    "decision": {
+      "description": "The 200 body of POST /admin/approvals/{id}.",
+      "properties": {
+        "approver": {
+          "description": "Who decided, as identified from the admin connection.",
+          "type": "string"
+        },
+        "created": {
+          "description": "When the ask was created.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "decided": {
+          "description": "When an operator decided. Absent until then.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "expires": {
+          "description": "When the entry runs out: the ask while pending, the grant once approved, the memory of a denial.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "description": "32 lowercase hex characters.",
+          "type": "string"
+        },
+        "listener": {
+          "description": "Configured listener name.",
+          "type": "string"
+        },
+        "method": {
+          "description": "HTTP method.",
+          "type": "string"
+        },
+        "note": {
+          "description": "The operator's note.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Normalized request path. It comes from the client, so treat it as untrusted text.",
+          "type": "string"
+        },
+        "principal": {
+          "description": "Client principal.",
+          "type": "string"
+        },
+        "profile": {
+          "description": "Client profile the request was held under, or _anonymous when it had none.",
+          "type": "string"
+        },
+        "risk_flags": {
+          "description": "Risk flags found in the request.",
+          "items": {
+            "enum": [
+              "privileged",
+              "cap_add",
+              "bind_mount",
+              "volume_mount",
+              "mount",
+              "devices",
+              "device_requests",
+              "host_network",
+              "host_pid",
+              "host_ipc",
+              "host_uts",
+              "host_userns",
+              "host_cgroupns",
+              "container_namespace_join",
+              "security_opt",
+              "user",
+              "published_ports",
+              "runtime",
+              "volumes_from",
+              "memory_unlimited",
+              "pids_unlimited",
+              "tty",
+              "stdin",
+              "clears_default_paths"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rule": {
+          "description": "Number of the hold rule, counting from 1.",
+          "type": "integer"
+        },
+        "state": {
+          "description": "Where the ask is in its life. A list holds pending, approved and denied asks. consumed, expired and canceled only come back from the detail of one that finished recently.",
+          "enum": [
+            "pending",
+            "approved",
+            "denied",
+            "consumed",
+            "expired",
+            "canceled"
+          ],
+          "type": "string"
+        },
+        "suggestion": {
+          "$ref": "#/$defs/suggestion",
+          "description": "Present only when an approval asked to be remembered."
+        }
+      },
+      "required": [
+        "id",
+        "state",
+        "profile",
+        "risk_flags",
+        "created",
+        "expires"
+      ],
+      "type": "object"
+    },
+    "detail": {
+      "description": "GET /admin/approvals/{id}, and sockguard approvals show --json.",
+      "properties": {
+        "approver": {
+          "description": "Who decided, as identified from the admin connection.",
+          "type": "string"
+        },
+        "created": {
+          "description": "When the ask was created.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "decided": {
+          "description": "When an operator decided. Absent until then.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "expires": {
+          "description": "When the entry runs out: the ask while pending, the grant once approved, the memory of a denial.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "description": "32 lowercase hex characters.",
+          "type": "string"
+        },
+        "listener": {
+          "description": "Configured listener name.",
+          "type": "string"
+        },
+        "method": {
+          "description": "HTTP method.",
+          "type": "string"
+        },
+        "note": {
+          "description": "The operator's note.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Normalized request path. It comes from the client, so treat it as untrusted text.",
+          "type": "string"
+        },
+        "principal": {
+          "description": "Client principal.",
+          "type": "string"
+        },
+        "profile": {
+          "description": "Client profile the request was held under, or _anonymous when it had none.",
+          "type": "string"
+        },
+        "render": {
+          "description": "The full rendering of the held request. It comes from the client, so treat it as untrusted text.",
+          "type": "string"
+        },
+        "render_sha256": {
+          "description": "SHA-256 of render in hex. Send it back as seen to approve.",
+          "type": "string"
+        },
+        "risk_flags": {
+          "description": "Risk flags found in the request.",
+          "items": {
+            "enum": [
+              "privileged",
+              "cap_add",
+              "bind_mount",
+              "volume_mount",
+              "mount",
+              "devices",
+              "device_requests",
+              "host_network",
+              "host_pid",
+              "host_ipc",
+              "host_uts",
+              "host_userns",
+              "host_cgroupns",
+              "container_namespace_join",
+              "security_opt",
+              "user",
+              "published_ports",
+              "runtime",
+              "volumes_from",
+              "memory_unlimited",
+              "pids_unlimited",
+              "tty",
+              "stdin",
+              "clears_default_paths"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rule": {
+          "description": "Number of the hold rule, counting from 1.",
+          "type": "integer"
+        },
+        "state": {
+          "description": "Where the ask is in its life. A list holds pending, approved and denied asks. consumed, expired and canceled only come back from the detail of one that finished recently.",
+          "enum": [
+            "pending",
+            "approved",
+            "denied",
+            "consumed",
+            "expired",
+            "canceled"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "state",
+        "profile",
+        "risk_flags",
+        "created",
+        "expires",
+        "render",
+        "render_sha256"
+      ],
+      "type": "object"
+    },
+    "list": {
+      "description": "GET /admin/approvals, and sockguard approvals list --json.",
+      "properties": {
+        "approvals": {
+          "description": "Oldest first.",
+          "items": {
+            "$ref": "#/$defs/approval"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "approvals"
+      ],
+      "type": "object"
+    },
+    "suggestion": {
+      "anyOf": [
+        {
+          "required": [
+            "snippet"
+          ]
+        },
+        {
+          "required": [
+            "reason"
+          ]
+        }
+      ],
+      "description": "A rule suggestion: a snippet, or the reason there is none.",
+      "properties": {
+        "reason": {
+          "description": "Why there is no snippet.",
+          "type": "string"
+        },
+        "snippet": {
+          "description": "YAML for one allow rule. Sockguard writes no config.",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "$id": "https://getsockguard.com/schema/approvals-api.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/list"
+    },
+    {
+      "$ref": "#/$defs/approval"
+    }
+  ],
+  "description": "Success bodies of the approval endpoints on the admin listener. Point at the $defs entry for the endpoint you call: list, detail or decision. The root accepts a list or an entry, which detail and decision are. Refusals use refusal.schema.json. Ignore fields you don't know. Generated from app/internal/admin; do not edit by hand.",
+  "title": "Sockguard approvals API responses"
+}
