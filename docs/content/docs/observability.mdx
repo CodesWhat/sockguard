@@ -109,6 +109,14 @@ all default to `false`, so existing deployments stay quiet until you opt in.
 | `sockguard_policy_version`                   | gauge     | —                                                       | Monotonic policy generation counter. Ticks once at startup and once per successful hot reload. Matches the `version` field in `GET /admin/policy/version`. |
 | `sockguard_config_reload_total`              | counter   | `result`                                                | Hot-reload outcomes. `result` ∈ `{ok, reject_load, reject_validation, reject_immutable, reject_signature, reject_compat}`. |
 | `sockguard_config_reload_last_success_timestamp_seconds` | gauge | —                                          | Unix timestamp of the last successful reload. Omitted from scrape output until the first successful reload. |
+| `sockguard_approval_requests_total`          | counter   | `outcome`, `profile`                                    | Requests that met a [hold rule](/approvals). `outcome` ∈ `{requested, deduplicated, approved, denied, expired, canceled, consumed, stale, queue_full, rate_limited, not_holdable}`. |
+| `sockguard_approvals_pending`                | gauge     | `profile`                                               | Asks waiting for an operator decision. |
+| `sockguard_approval_grants_unused`           | gauge     | none                                                    | Approvals no retry has claimed yet. |
+| `sockguard_approval_waiters`                 | gauge     | none                                                    | Connections currently blocked waiting on an ask. |
+| `sockguard_approval_decision_seconds`        | histogram | none                                                    | Time an ask waited for an operator to approve or deny it. Buckets: `1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600` seconds. |
+| `sockguard_approval_webhook_total`           | counter   | `result`                                                | Webhook notifications for new asks. `result` ∈ `{sent, failed, dropped}`. |
+
+The `sockguard_approval*` series are only emitted when `approvals.enabled` and `metrics.enabled` are both true.
 
 ### Label cardinality
 
@@ -159,7 +167,7 @@ an exec start or resize for a session the opt-in `exec_sessions` registry did no
 admit under the calling profile), ownership (`owner_*`), visibility
 (`visibility_*`), resource limits (`resource_limit_*`), request mutation
 (`mutation_*`), throttling (`rate_limit_exceeded`, `concurrency_cap`,
-`priority_floor`), request framing (`request_target_not_rooted`,
+`stream_cap`, `priority_floor`), request framing (`request_target_not_rooted`,
 `request_form_body_refused`), the admin
 endpoints (`admin_*`), and upstream failures
 (`upstream_socket_unreachable`, `upstream_request_timeout`,
@@ -230,9 +238,12 @@ is missing in these cases:
 | `upstream_socket_unreachable` | Default code for proxy errors, including failed connections and client cancellation. |
 | `upstream_request_timeout` | The upstream request exceeded its deadline. |
 
-The mediated BuildKit tunnel has its own `buildkit_*` reason codes, but they
-only appear on `buildkit_rpc` application log lines, not on these metrics or in
-the audit log: a mediated gRPC call is not a separate HTTP request. Those lines
+The mediated BuildKit tunnel has its own `buildkit_*` reason codes. A gRPC call
+inside the tunnel isn't a separate HTTP request, so its code only appears on
+`buildkit_rpc` application log lines, not on these metrics or in the audit log.
+The exception is `buildkit_tunnel_unmediated`: it refuses the `POST /session` or
+`POST /grpc` request itself with a `403`, so it does show up in both. The
+`buildkit_rpc` lines
 have the message `buildkit gRPC call routed` and `event: buildkit_rpc`. Denied
 calls log at INFO and allowed calls at DEBUG.
 
