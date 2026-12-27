@@ -24,11 +24,19 @@ import (
 
 var carrierName = regexp.MustCompile(`(?i)(reason_?codes?|deny_?code)$`)
 
+type namedField struct{ pkg, typ, field string }
+
 // reasonFields hold reason codes under a name that doesn't say so.
-var reasonFields = []struct{ pkg, typ, field string }{
-	{"/app/internal/filter", "holdResponse", "Reason"},        // approval refusal body
-	{"/app/internal/ratelimit", "ThrottleResponse", "Reason"}, // throttle refusal body
-	{"/app/internal/logging", "ApprovalAudit", "Reason"},      // approval audit record
+var reasonFields = []namedField{
+	{"/app/internal/filter", "holdResponse", "Reason"},         // approval refusal body
+	{"/app/internal/ratelimit", "ThrottleResponse", "Reason"},  // throttle refusal body
+	{"/app/internal/logging", "ApprovalAudit", "Reason"},       // approval audit record
+	{"/app/internal/logging", "auditApprovalRecord", "Reason"}, // the same, as written
+}
+
+// proseFields hold free text that sometimes repeats a code already collected.
+var proseFields = []namedField{
+	{"/app/internal/logging", "RequestMeta", "Reason"},
 }
 
 // passThrough return their first argument, changed at most in how it's stored
@@ -46,12 +54,20 @@ type reasonScan struct {
 	results  map[funcResult]bool
 	// stems are the fields a code is assembled from, with the constants
 	// written to each.
-	stems    map[*types.Var]map[string]bool
-	bodies   map[*types.Func]bool
-	local    map[*types.Package]bool
-	codes    map[string]bool
+	stems  map[*types.Var]map[string]bool
+	bodies map[*types.Func]bool
+	local  map[*types.Package]bool
+	codes  map[string]bool
+	// others are the writes to fields that aren't carriers.
+	others   []fieldWrite
+	prose    map[*types.Var]bool
 	problems map[string]bool
 	changed  bool
+}
+
+type fieldWrite struct {
+	field *types.Var
+	value ast.Expr
 }
 
 func (s *reasonScan) problem(pos token.Pos, format string, args ...any) {
@@ -235,6 +251,8 @@ func (s *reasonScan) write(v *types.Var, value ast.Expr) {
 	}
 	if s.isCarrier(v) {
 		s.source(value)
+	} else if v.IsField() && s.local[v.Pkg()] {
+		s.others = append(s.others, fieldWrite{v, value})
 	}
 }
 
@@ -481,29 +499,56 @@ func (s *reasonScan) prepare(t *testing.T) {
 		}
 	}
 	for _, want := range reasonFields {
-		found := false
-		for _, pkg := range s.packages {
-			if !strings.HasSuffix(pkg.path, want.pkg) {
-				continue
-			}
-			obj := pkg.types.Scope().Lookup(want.typ)
-			if obj == nil {
-				continue
-			}
-			fields, ok := obj.Type().Underlying().(*types.Struct)
-			if !ok {
-				continue
-			}
-			for i := range fields.NumFields() {
-				if fields.Field(i).Name() == want.field {
-					s.carriers[fields.Field(i)] = true
-					found = true
-				}
+		if field := s.field(t, want); field != nil {
+			s.carriers[field] = true
+		}
+	}
+	for _, want := range proseFields {
+		if field := s.field(t, want); field != nil {
+			s.prose[field] = true
+		}
+	}
+}
+
+func (s *reasonScan) field(t *testing.T, want namedField) *types.Var {
+	t.Helper()
+	for _, pkg := range s.packages {
+		if !strings.HasSuffix(pkg.path, want.pkg) {
+			continue
+		}
+		obj := pkg.types.Scope().Lookup(want.typ)
+		if obj == nil {
+			continue
+		}
+		fields, ok := obj.Type().Underlying().(*types.Struct)
+		if !ok {
+			continue
+		}
+		for i := range fields.NumFields() {
+			if fields.Field(i).Name() == want.field {
+				return fields.Field(i)
 			}
 		}
-		if !found {
-			t.Errorf("reasonFields names %s.%s in %s, which doesn't exist", want.typ, want.field, want.pkg)
+	}
+	t.Errorf("the scan names %s.%s in %s, which doesn't exist", want.typ, want.field, want.pkg)
+	return nil
+}
+
+// checkFields fails on a field that is handed a reason code and isn't a
+// carrier, so its other writes go unchecked. It knows a code by a carrier
+// value, or by a constant spelled like one the scan already has.
+func (s *reasonScan) checkFields() {
+	for _, write := range s.others {
+		value := ast.Unparen(write.value)
+		if call, ok := value.(*ast.CallExpr); ok && s.info.Types[call.Fun].IsType() {
+			value = ast.Unparen(call.Args[0])
 		}
+		code, constant := s.constantString(value)
+		known := constant && strings.Contains(code, "_") && s.codes[code]
+		if s.prose[write.field.Origin()] || constant && !known || !constant && !s.isCarrier(s.varOf(value)) {
+			continue
+		}
+		s.problem(value.Pos(), "field %s is handed a reason code: name it like one or list it in reasonFields", write.field.Name())
 	}
 }
 
@@ -572,12 +617,13 @@ func reasonCodes(t *testing.T) []string {
 		stems:    map[*types.Var]map[string]bool{},
 		bodies:   map[*types.Func]bool{},
 		local:    map[*types.Package]bool{},
+		prose:    map[*types.Var]bool{},
 	}
 	s.prepare(t)
 	// Each pass can find more carriers, whose own writes the next pass checks.
 	for s.changed = true; s.changed; {
 		s.changed = false
-		s.codes, s.problems = map[string]bool{}, map[string]bool{}
+		s.codes, s.problems, s.others = map[string]bool{}, map[string]bool{}, nil
 		for _, pkg := range s.packages {
 			for _, file := range pkg.files {
 				ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
@@ -588,6 +634,7 @@ func reasonCodes(t *testing.T) []string {
 		}
 	}
 	s.checkDispatch()
+	s.checkFields()
 	s.checkDeclared()
 	s.checkText(t)
 	for field, values := range s.stems {
