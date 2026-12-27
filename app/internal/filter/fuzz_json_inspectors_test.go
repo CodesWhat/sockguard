@@ -239,7 +239,10 @@ func checkSwarmAddressModel(t *testing.T, opts SwarmOptions, join bool, body []b
 	if len(body) == 0 || json.Unmarshal(body, &req) != nil {
 		return
 	}
-	if !join && len(opts.AllowedDataPathPorts) > 0 && req.DataPathPort != 0 && !slices.Contains(opts.AllowedDataPathPorts, int(req.DataPathPort)) {
+	if req.DataPathPort == 0 {
+		req.DataPathPort = 4789
+	}
+	if !join && len(opts.AllowedDataPathPorts) > 0 && !slices.Contains(opts.AllowedDataPathPorts, int(req.DataPathPort)) {
 		t.Fatalf("accepted data path port %d: %s", req.DataPathPort, body)
 	}
 

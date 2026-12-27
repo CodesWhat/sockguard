@@ -172,8 +172,8 @@ func (p swarmPolicy) inspectInit(logger *slog.Logger, r *http.Request) (string, 
 	if denial := p.addressDenial(false, req.ListenAddr, req.AdvertiseAddr, req.DataPathAddr); denial != "" {
 		return "swarm init denied: " + denial, nil
 	}
-	if !p.dataPathPortAllowed(req.DataPathPort) {
-		return fmt.Sprintf("swarm init denied: data path port %d is not in allowed_data_path_ports", req.DataPathPort), nil
+	if denial := p.dataPathPortDenial(req.DataPathPort); denial != "" {
+		return "swarm init denied: " + denial, nil
 	}
 
 	return "", nil
@@ -279,9 +279,22 @@ func (p swarmPolicy) dataPathFallbackDenial(join bool, listenAddr, advertiseAddr
 	return fmt.Sprintf("listen address %q is also the data path address and is not in allowed_data_path_addrs", listenAddr)
 }
 
-// dataPathPortAllowed passes 0, which the daemon reads as its default port.
-func (p swarmPolicy) dataPathPortAllowed(port uint32) bool {
-	return len(p.allowedDataPathPorts) == 0 || port == 0 || slices.Contains(p.allowedDataPathPorts, int(port))
+// dataPathPortDenial checks the port the daemon will use, which is its default
+// when the request names none.
+func (p swarmPolicy) dataPathPortDenial(port uint32) string {
+	if len(p.allowedDataPathPorts) == 0 {
+		return ""
+	}
+	if port == 0 {
+		if slices.Contains(p.allowedDataPathPorts, swarmDefaultDataPathPort) {
+			return ""
+		}
+		return fmt.Sprintf("the default data path port %d is not in allowed_data_path_ports", swarmDefaultDataPathPort)
+	}
+	if slices.Contains(p.allowedDataPathPorts, int(port)) {
+		return ""
+	}
+	return fmt.Sprintf("data path port %d is not in allowed_data_path_ports", port)
 }
 
 func (p swarmPolicy) inspectUpdate(logger *slog.Logger, r *http.Request) (string, error) {

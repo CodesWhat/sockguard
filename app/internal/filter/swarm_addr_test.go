@@ -96,8 +96,9 @@ func TestSwarmAddressAllowlists(t *testing.T) {
 func TestSwarmDataPathPortAllowlist(t *testing.T) {
 	opts := SwarmOptions{AllowedDataPathPorts: []int{5000}}
 	assertSwarmVerdict(t, opts, "/swarm/init", `{"DataPathPort":5000}`, "")
-	assertSwarmVerdict(t, opts, "/swarm/init", `{"DataPathPort":0}`, "")
-	assertSwarmVerdict(t, opts, "/swarm/init", `{}`, "")
+	assertSwarmVerdict(t, opts, "/swarm/init", `{"DataPathPort":0}`, "swarm init denied: the default data path port 4789 is not in allowed_data_path_ports")
+	assertSwarmVerdict(t, opts, "/swarm/init", `{}`, "swarm init denied: the default data path port 4789 is not in allowed_data_path_ports")
+	assertSwarmVerdict(t, SwarmOptions{AllowedDataPathPorts: []int{4789}}, "/swarm/init", `{}`, "")
 	assertSwarmVerdict(t, opts, "/swarm/init", `{"DataPathPort":4789}`, "swarm init denied: data path port 4789 is not in allowed_data_path_ports")
 	assertSwarmVerdict(t, opts, "/swarm/init", `{"datapathport":70000}`, "swarm init denied: data path port 70000 is not in allowed_data_path_ports")
 	assertSwarmVerdict(t, opts, "/swarm/init", `{"DataPathPort":4294967296}`, "swarm init denied: request body could not be inspected")
@@ -236,7 +237,7 @@ func TestValidSwarmAllowlistEntries(t *testing.T) {
 		{value: "eth*"},
 		{value: "10.0.0.256"},
 		{value: "010.0.0.1"},
-		{value: "10"},
+		{value: "10", listen: true, advertise: true, dataPath: true},
 		{value: "eth0.100", listen: true, advertise: true, dataPath: true},
 	}
 	for _, tt := range tests {

@@ -13,6 +13,8 @@ import (
 const (
 	MinSwarmDataPathPort = 1024
 	MaxSwarmDataPathPort = 49151
+
+	swarmDefaultDataPathPort = 4789
 )
 
 // swarmDefaultPort is the port the daemon adds to a listen address that names
@@ -174,13 +176,16 @@ func swarmListenEntry(value string) (string, bool) {
 	return swarmAddrKey(host, port)
 }
 
-// isSwarmEntryHost refuses a name no interface can have: one holding "*", or
-// only digits and dots, which is a mistyped address.
+// isSwarmEntryHost refuses a name holding "*" and a dotted number that isn't an
+// address, which is a mistyped one. An interface can be named with digits only.
 func isSwarmEntryHost(host string) bool {
 	if _, err := netip.ParseAddr(host); err == nil {
 		return true
 	}
-	return !strings.Contains(host, "*") && strings.Trim(host, "0123456789.") != ""
+	if host == "" || strings.Contains(host, "*") {
+		return false
+	}
+	return !strings.Contains(host, ".") || strings.Trim(host, "0123456789.") != ""
 }
 
 // isSwarmPeerEntryHost is isSwarmEntryHost for an address peers dial, which the

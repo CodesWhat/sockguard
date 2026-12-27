@@ -744,7 +744,7 @@ What an omitted or empty field falls back to:
 - **Advertise address on `init`:** the daemon picks the host, but it advertises the listen address's port. Some advertise entry has to use that port. The CLI default, `0.0.0.0:2377`, passes with a list such as `["10.0.0.10"]`.
 - **Advertise address on `join`:** a listen address with a specific host or interface is what gets advertised, so it has to be on the advertise list. With `0.0.0.0` or `::` the host is detected, and only the port is checked.
 - **Data path address:** the daemon uses the advertise address. A client's advertise host has to be on the data path list. On `join` with no advertise address either, a specific listen host does too.
-- **Data path port:** `0` or omitted means `4789`.
+- **Data path port:** `0` or omitted means `4789`, so a list needs `4789` on it for a plain `docker swarm init`.
 
 A `join` ignores an advertise address the daemon can't resolve, such as an interface this host doesn't have. So when a client names an interface there, Sockguard checks the listen address as well.
 
