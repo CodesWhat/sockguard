@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
 	"runtime"
 
@@ -24,6 +25,14 @@ func init() {
 	versionCmd.Flags().StringVarP(&versionOutput, "output", "o", "text", "output format: text or json")
 }
 
+// versionInfo is the JSON form of the version output.
+type versionInfo struct {
+	Version string `json:"version"`
+	Commit  string `json:"commit"`
+	Built   string `json:"built"`
+	Go      string `json:"go"`
+}
+
 func runVersion(cmd *cobra.Command, args []string) error {
 	out := cmd.OutOrStdout()
 	switch versionOutput {
@@ -35,9 +44,9 @@ func runVersion(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(out, "  %s  %s\n", p.Dim("go    "), runtime.Version())
 		return nil
 	case "json":
-		fmt.Fprintf(out, "{\"version\":%q,\"commit\":%q,\"built\":%q,\"go\":%q}\n",
-			version.Version, version.Commit, version.BuildDate, runtime.Version())
-		return nil
+		enc := json.NewEncoder(out)
+		enc.SetEscapeHTML(false)
+		return enc.Encode(versionInfo{version.Version, version.Commit, version.BuildDate, runtime.Version()})
 	default:
 		return fmt.Errorf("unknown output format %q (want text or json)", versionOutput)
 	}

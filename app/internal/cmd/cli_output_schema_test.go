@@ -224,9 +224,7 @@ func TestVersionOutputFitsSchema(t *testing.T) {
 	t.Cleanup(func() {
 		versionOutput, version.Version, version.Commit, version.BuildDate = oldOutput, oldVersion, oldCommit, oldBuilt
 	})
-	// Printable text survives the %q formatting. Control characters are not
-	// covered: Go quotes them in escapes JSON does not have.
-	for _, value := range []string{"3.5.12", `v1 "quoted" \ back`, "é 版 <&>", "a\tb\nc"} {
+	for _, value := range []string{"3.5.12", `v1 "quoted" \ back`, "é 版 <&>", "a\tb\nc", "\x01\x1b\x7f\a"} {
 		version.Version, version.Commit, version.BuildDate = value, value, value
 		stdout, _, err := executeRootCommand(t, "version", "-o", "json")
 		if err != nil {

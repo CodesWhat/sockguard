@@ -96,6 +96,13 @@ var matchFieldDocs = map[string]string{
 	"matchResponsePolicy.Visibility": "Text for a person.",
 }
 
+var versionFieldDocs = map[string]string{
+	"versionInfo.Version": "Sockguard version.",
+	"versionInfo.Commit":  "Commit the build was made from.",
+	"versionInfo.Built":   "Build date.",
+	"versionInfo.Go":      "Go toolchain version.",
+}
+
 var verifyFieldDocs = map[string]string{
 	"verifyReport.Config":  "Config file path.",
 	"verifyReport.Version": "Sockguard version.",
@@ -153,20 +160,7 @@ func TestCLIJSONSchemasAreCurrent(t *testing.T) {
 		map[string]any{"required": []any{"file"}},
 	}
 
-	// version.go writes its document with Printf, so there is no type to read.
-	text := func(description string) map[string]any {
-		return map[string]any{"type": "string", "description": description}
-	}
-	version := map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"version": text("Sockguard version."),
-			"commit":  text("Commit the build was made from."),
-			"built":   text("Build date."),
-			"go":      text("Go toolchain version."),
-		},
-		"required": []any{"version", "commit", "built", "go"},
-	}
+	version := object(reflect.TypeFor[versionInfo](), versionFieldDocs, nil)
 
 	for _, s := range []struct {
 		name, title, description string
