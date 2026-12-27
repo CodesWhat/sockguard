@@ -155,7 +155,7 @@ func renderFromEnv(conv *config.CompatConversion, settings []config.Setting, off
 		fmt.Fprintf(&b, "# Flavor: %s\n", conv.Flavor)
 	}
 	fmt.Fprintf(&b, "# Read from: %s\n", strings.Join(conv.Variables, ", "))
-	b.WriteString("# Remove those variables once this file is in use.\n")
+	b.WriteString("# Remove those variables once this file is in use.\n\n")
 
 	var open []string
 	for _, setting := range settings {
