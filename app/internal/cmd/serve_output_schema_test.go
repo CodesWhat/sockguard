@@ -263,7 +263,7 @@ clients:
 
 	// The archive and attach lines are written after the client has its answer.
 	deadline := time.Now().Add(5 * time.Second)
-	for !(strings.Contains(sinks.access.String(), `"response_interrupted":true`) && strings.Contains(sinks.access.String(), `"status":101`)) {
+	for !strings.Contains(sinks.access.String(), `"response_interrupted":true`) || !strings.Contains(sinks.access.String(), `"status":101`) {
 		if time.Now().After(deadline) {
 			t.Fatalf("no hijacked or interrupted line:\n%s", sinks.access.String())
 		}
