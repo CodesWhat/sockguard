@@ -104,7 +104,7 @@ func TestLoadAndCheck(t *testing.T) {
 	if got := Check(schema, []byte(`{"n":2}`)); len(got) != 0 {
 		t.Errorf("valid body: %v", got)
 	}
-	for _, body := range []string{`{"n":"2"}`, `{"m":2}`, `not json`} {
+	for _, body := range []string{`{"n":"2"}`, `{"m":2}`, `not json`, `{"n":2}garbage`, `{"n":2}{"n":2}`} {
 		if len(Check(schema, []byte(body))) == 0 {
 			t.Errorf("%s was accepted", body)
 		}
