@@ -19,8 +19,8 @@ first stable release that includes
 - **JSON Schemas.** The files published under
   `https://getsockguard.com/schema/`, and the fields already in them. That
   covers the JSON output of commands, response and webhook bodies, and log
-  records. A field keeps its type, and an output field that's always present
-  stays that way.
+  records. A field keeps its type and its listed values, and an output field
+  that's always present stays that way.
 
 ## What can change
 
@@ -51,15 +51,18 @@ metric sockguard_throttle_requests_total counter mode,profile,reason_code
 reason_code no_matching_allow_rule
 schema refusal.schema.json
 schema_field refusal.schema.json reason_code string optional
+schema_value access-log.schema.json msg "request_denied"
 ```
 
 `(root)` in a `flag` line is `sockguard` run with no command. A `schema_field`
 line gives a field's path, its type and whether it's `required`, which means always
 present in the object that holds it. In a path, `[]` is an array item and `*` a
-map value. A schema that describes several responses names the one a field is
-in, like `approvals-api.schema.json#list`. For the config file,
-`sockguard.schema.json`, only the top-level keys are listed. Changes to other
-settings are listed in the changelog and in [Deprecations](/deprecations).
+map value, and `element` in place of `required` marks the type of either. A
+`schema_value` line is one of the values a field is limited to. A schema that
+describes several responses names the one a field is in, like
+`approvals-api.schema.json#list`. For the config file, `sockguard.schema.json`,
+only the top-level keys are listed. Changes to other settings are listed in the
+changelog and in [Deprecations](/deprecations).
 
 To see what a newer release added, diff the file between the two tags.
 

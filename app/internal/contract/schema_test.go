@@ -26,6 +26,18 @@ type schemaWalk struct {
 	fields map[string]bool
 	// types maps each property path to the JSON types it can have.
 	types map[string]map[string]bool
+	// values maps each property path to the JSON values an enum or const
+	// limits it to.
+	values map[string]map[string]bool
+}
+
+func newSchemaWalk(t *testing.T, file string, defs map[string]any) *schemaWalk {
+	return &schemaWalk{
+		t: t, file: file, defs: defs,
+		fields: map[string]bool{},
+		types:  map[string]map[string]bool{},
+		values: map[string]map[string]bool{},
+	}
 }
 
 // typeNames returns the JSON types node allows, sorted and joined with "|", or
@@ -42,6 +54,14 @@ func (s *schemaWalk) addTypes(path string, node any) {
 	s.t.Helper()
 	if s.types[path] == nil {
 		s.types[path] = map[string]bool{}
+		s.values[path] = map[string]bool{}
+	}
+	addValue := func(value any) {
+		text, err := json.Marshal(value)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		s.values[path][string(text)] = true
 	}
 	for _, schema := range s.expand(node) {
 		switch declared := schema["type"].(type) {
@@ -51,6 +71,13 @@ func (s *schemaWalk) addTypes(path string, node any) {
 			for _, name := range declared {
 				s.types[path][name.(string)] = true
 			}
+		}
+		if value, ok := schema["const"]; ok {
+			addValue(value)
+		}
+		values, _ := schema["enum"].([]any)
+		for _, value := range values {
+			addValue(value)
 		}
 	}
 }
@@ -139,9 +166,12 @@ func (s *schemaWalk) walk(node any, prefix string, depth int) {
 			s.walk(child, path+".", depth+1)
 		}
 		if items, ok := schema["items"]; ok {
-			s.walk(items, strings.TrimSuffix(prefix, ".")+"[].", depth+1)
+			path := strings.TrimSuffix(prefix, ".") + "[]"
+			s.addTypes(path, items)
+			s.walk(items, path+".", depth+1)
 		}
 		if values, ok := schema["additionalProperties"].(map[string]any); ok {
+			s.addTypes(prefix+"*", values)
 			s.walk(values, prefix+"*.", depth+1)
 		}
 	}
@@ -156,11 +186,13 @@ func TestSchemaFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var lines []string
-	add := func(s *schemaWalk, label, path string, required bool) {
-		presence := " optional"
-		if required {
+	var lines, values []string
+	add := func(s *schemaWalk, label, path string) {
+		presence := " element"
+		if required, isProperty := s.fields[path]; required {
 			presence = " required"
+		} else if isProperty {
+			presence = " optional"
 		}
 		lines = append(lines, "schema_field "+label+" "+path+" "+s.typeNames(path)+presence)
 	}
@@ -179,7 +211,7 @@ func TestSchemaFields(t *testing.T) {
 		defs, _ := doc["$defs"].(map[string]any)
 
 		if entry.Name() == configSchema {
-			s := &schemaWalk{t: t, file: entry.Name(), defs: defs, types: map[string]map[string]bool{}}
+			s := newSchemaWalk(t, entry.Name(), defs)
 			keys, _ := doc["properties"].(map[string]any)
 			if len(keys) == 0 {
 				t.Fatalf("%s: the scan finds no fields", entry.Name())
@@ -187,7 +219,8 @@ func TestSchemaFields(t *testing.T) {
 			required := s.required(doc)
 			for name, child := range keys {
 				s.addTypes(name, child)
-				add(s, entry.Name(), name, required[name])
+				s.fields[name] = required[name]
+				add(s, entry.Name(), name)
 			}
 			continue
 		}
@@ -200,13 +233,16 @@ func TestSchemaFields(t *testing.T) {
 			}
 		}
 		for label, root := range roots {
-			s := &schemaWalk{t: t, file: label, defs: defs, fields: map[string]bool{}, types: map[string]map[string]bool{}}
+			s := newSchemaWalk(t, label, defs)
 			s.walk(root, "", 0)
 			if len(s.fields) == 0 {
 				t.Fatalf("%s: the scan finds no fields", label)
 			}
-			for path, required := range s.fields {
-				add(s, label, path, required)
+			for path := range s.types {
+				add(s, label, path)
+				for value := range s.values[path] {
+					values = append(values, "schema_value "+label+" "+path+" "+value)
+				}
 			}
 		}
 	}
@@ -214,4 +250,5 @@ func TestSchemaFields(t *testing.T) {
 		t.Fatal("no schema fields found")
 	}
 	check(t, lines, "schema_field")
+	check(t, values, "schema_value")
 }

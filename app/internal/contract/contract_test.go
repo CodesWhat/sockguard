@@ -27,7 +27,7 @@ func TestContractFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kinds := []string{"command", "exit", "flag", "metric", "reason_code", "schema", "schema_field"}
+	kinds := []string{"command", "exit", "flag", "metric", "reason_code", "schema", "schema_field", "schema_value"}
 	seen := map[string]bool{}
 	removed := map[string]bool{}
 	for _, line := range lines {
