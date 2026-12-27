@@ -450,8 +450,8 @@ type endpointIntent struct {
 	StaticPrefix bool
 	LinkLocalIPs []string
 	HasMAC       bool
+	HasDNSNames  bool
 	Aliases      []string
-	DNSNames     []string
 	Links        []string
 	DriverOpts   int
 	GwPriority   int
@@ -1151,7 +1151,7 @@ func (it *createIntent) lowerCompatEndpoint(ep *networkEndpointConfig, out *endp
 	out.StaticPrefix = ep.IPPrefixLen != 0 || ep.GlobalIPv6PrefixLen != 0
 	out.HasMAC = strings.TrimSpace(ep.MacAddress) != ""
 	out.Aliases = ep.Aliases
-	out.DNSNames = ep.DNSNames
+	out.HasDNSNames = len(ep.DNSNames) > 0
 	out.Links = ep.Links
 	out.DriverOpts = len(ep.DriverOpts)
 	out.GwPriority = ep.GwPriority
