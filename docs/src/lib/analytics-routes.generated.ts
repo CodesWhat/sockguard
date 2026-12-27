@@ -27,6 +27,7 @@ const routes = [
   "/docs/roadmap",
   "/docs/rootless-quadlet",
   "/docs/security",
+  "/docs/stability",
   "/docs/swarm",
   "/docs/verification",
 ] as const;

@@ -198,6 +198,9 @@ sockguard version
 `sockguard version -o json` prints `version`, `commit`, `built` and `go`, as in
 [`version.schema.json`](https://getsockguard.com/schema/version.schema.json).
 
+Command names, flags and exit codes stay the same within a major version. See
+[Stability](/stability).
+
 For the Compose setup above, mount `sockguard-socket:/var/run/sockguard:ro`
 in the CLI container in the same Compose project. Run the CLI as UID 65532
 so it can open the filtered socket. To run the CLI on the host, bind-mount
