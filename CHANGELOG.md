@@ -62,6 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Correct the wollomatic migration guide: `clients.container_labels` doesn't admit a caller by name. It shows a fixed address in place of hostname admission.
 - Keep `sockguard version -o json` valid JSON when a build's version, commit or date has control characters in it.
 - Send `"changes": []` instead of `"changes": null` when `POST /admin/policy/diff` can't compare a candidate.
 - Apply `response.deny_verbosity: verbose` to filter rule, body inspection and resource limit refusals for requests that matched a client profile. Those stayed `minimal` while every other refusal followed the root value.

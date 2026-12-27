@@ -330,6 +330,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [16,"Mapped variables","mapped-variables"],
   [16,"Not mapped","not-mapped"],
   [16,"From wollomatic/socket-proxy","from-wollomaticsocket-proxy"],
+  [16,"Replacing hostname admission","replacing-hostname-admission"],
   [16,"From 11notes/docker-socket-proxy","from-11notesdocker-socket-proxy"],
   [16,"From hectorm/cetusguard","from-hectormcetusguard"],
   [17,"",""],
