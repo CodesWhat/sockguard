@@ -20,7 +20,7 @@ Container image trust|Partial (pull registry and platform allowlists, image load
 Podman native libpod API|No (not documented, certified for Docker Engine 29 only)|Yes (default-deny /libpod coverage)|self
 Unknown request-body fields|Yes (always refused, no warn mode or exception list documented)|Yes (opt-in: allow, warn or deny, with an allowed_unknown_fields exception list; allow is the default)|tie
 Internal-network-only containers (agent sandbox)|Yes (egress: none per scope or listener, builders included, containers on other networks can't start)|Yes (opt-in require_internal_networks on Docker create, network connect and builds, BuildKit included)|tie
-Reason codes in refusal bodies|Yes (code, field and allowed values in every refusal)|Yes (reason_code in the body with deny_verbosity: verbose; minimal is the default and leaves it out, logs keep it)|tie
+Reason codes in refusal bodies|Yes (code, field and allowed values in every refusal)|Yes (reason_code in the body with deny_verbosity: code or verbose, per client if you like; minimal is the default and leaves it out, logs keep it)|tie
 Resource ceilings (memory / CPU / PIDs)|Partial (memory and PIDs on scoped listeners, no CPU cap)|Yes (opt-in: memory, CPU and PIDs on creates, updates and Swarm services)|self
 Image pull platform allowlist|Yes (host platform plus a list, scoped listeners)|Yes (opt-in: allowed_platforms)|tie
 Container healthcheck|Partial (health endpoints on the admin listener)|Yes (built into the image, checks Docker through /health)|self

@@ -1,0 +1,200 @@
+{
+  "$id": "https://getsockguard.com/schema/access-log.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A JSON access log line, with msg request, request_denied or request_would_deny. The application log shares the stream and its other lines aren't covered, so select by msg first. The text log format isn't covered. Ignore fields you don't know. Generated from app/internal/logging; do not edit by hand.",
+  "properties": {
+    "approval_id": {
+      "description": "The operator approval a held request was asked under.",
+      "type": "string"
+    },
+    "bytes": {
+      "description": "Response body bytes written.",
+      "type": "integer"
+    },
+    "client": {
+      "description": "Remote address, or unix when there is none.",
+      "type": "string"
+    },
+    "client_credential_id": {
+      "description": "Public id of the header credential that authenticated the request.",
+      "type": "string"
+    },
+    "client_request_id": {
+      "description": "The X-Request-Id the client sent.",
+      "type": "string"
+    },
+    "decision": {
+      "description": "Empty on requests answered before rule evaluation that weren't refused.",
+      "enum": [
+        "",
+        "allow",
+        "deny",
+        "would_deny"
+      ],
+      "type": "string"
+    },
+    "latency_ms": {
+      "description": "Time to handle the request, in milliseconds.",
+      "type": "number"
+    },
+    "level": {
+      "enum": [
+        "INFO",
+        "WARN"
+      ],
+      "type": "string"
+    },
+    "listener_name": {
+      "description": "Configured listener name.",
+      "type": "string"
+    },
+    "method": {
+      "description": "HTTP method.",
+      "type": "string"
+    },
+    "msg": {
+      "enum": [
+        "request",
+        "request_denied",
+        "request_would_deny"
+      ],
+      "type": "string"
+    },
+    "mutation_changed": {
+      "description": "An enforce rule rewrote the forwarded body.",
+      "type": "boolean"
+    },
+    "mutation_rule_ids": {
+      "description": "Comma-separated ids of the mutation rules evaluated.",
+      "type": "string"
+    },
+    "normalized_path": {
+      "description": "Path the policy matched. Empty when the request was answered before rule evaluation.",
+      "type": "string"
+    },
+    "path": {
+      "description": "Path as the client sent it.",
+      "type": "string"
+    },
+    "peer_gid": {
+      "description": "Unix peer group id.",
+      "type": "integer"
+    },
+    "peer_pid": {
+      "description": "Unix peer process id, when the kernel reports one.",
+      "type": "integer"
+    },
+    "peer_uid": {
+      "description": "Unix peer user id.",
+      "type": "integer"
+    },
+    "profile": {
+      "description": "Client profile.",
+      "type": "string"
+    },
+    "reason": {
+      "description": "Free text. Don't match on the wording.",
+      "type": "string"
+    },
+    "reason_code": {
+      "description": "Stable code for the decision. New codes get added.",
+      "type": "string"
+    },
+    "request_id": {
+      "description": "The request id sockguard assigned.",
+      "type": "string"
+    },
+    "resource_policy_evaluated": {
+      "description": "The resource limit guard evaluated the request.",
+      "type": "boolean"
+    },
+    "resource_policy_kind": {
+      "description": "container or service.",
+      "enum": [
+        "container",
+        "service"
+      ],
+      "type": "string"
+    },
+    "resource_policy_operation": {
+      "description": "create, update, manual_rollback or automatic_rollback.",
+      "type": "string"
+    },
+    "resource_policy_requirements": {
+      "description": "Comma-separated requirement classes that were active.",
+      "type": "string"
+    },
+    "resource_policy_result": {
+      "description": "allow, deny, would_deny, invalid, lookup_failed or state_changed.",
+      "type": "string"
+    },
+    "resource_policy_source": {
+      "description": "Where the validated values came from: request, effective_state, previous_spec or current_spec.",
+      "type": "string"
+    },
+    "resource_policy_state_lookup": {
+      "description": "The guard asked the daemon for the current state.",
+      "type": "boolean"
+    },
+    "resource_policy_violation": {
+      "description": "The requirement class that failed.",
+      "type": "string"
+    },
+    "response_interrupted": {
+      "description": "The response was aborted. The daemon may already have acted on the request.",
+      "type": "boolean"
+    },
+    "rollout_mode": {
+      "description": "Present when the profile is in warn or audit mode.",
+      "enum": [
+        "warn",
+        "audit"
+      ],
+      "type": "string"
+    },
+    "rule": {
+      "description": "Index of the rule that matched, counting from 0, or -1 when no rule matched. It is also 0 when the request was answered before rule evaluation, so read it with reason_code.",
+      "type": "integer"
+    },
+    "status": {
+      "description": "HTTP status sent to the client.",
+      "type": "integer"
+    },
+    "time": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "trace_id": {
+      "description": "W3C trace id.",
+      "type": "string"
+    },
+    "trace_parent_id": {
+      "description": "Span id of the incoming traceparent.",
+      "type": "string"
+    },
+    "trace_sampled": {
+      "description": "Whether the incoming trace was sampled.",
+      "type": "boolean"
+    },
+    "trace_span_id": {
+      "description": "Span id of sockguard's span.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "time",
+    "level",
+    "msg",
+    "method",
+    "path",
+    "normalized_path",
+    "decision",
+    "rule",
+    "status",
+    "latency_ms",
+    "bytes",
+    "client"
+  ],
+  "title": "Sockguard access log line",
+  "type": "object"
+}

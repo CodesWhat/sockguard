@@ -3,7 +3,9 @@ package schematest
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"reflect"
@@ -197,6 +199,9 @@ func Check(schema map[string]any, body []byte) []string {
 	var value any
 	if err := dec.Decode(&value); err != nil {
 		return []string{"(root): not JSON: " + err.Error()}
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return []string{"(root): data after the JSON value"}
 	}
 	v := Validator{Root: schema, Strict: true}
 	v.Validate("", schema, value)

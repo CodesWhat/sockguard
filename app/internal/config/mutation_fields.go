@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/logopt"
 )
 
 const (
@@ -77,6 +79,11 @@ func validateMutationSetContainerFields(prefix string, rule MutationRuleConfig) 
 			for _, name := range slices.Sorted(maps.Keys(logConfig.Config)) {
 				validateMutationFieldString(block+".log_config.config option name", name, true, &errs)
 				validateMutationFieldString(fmt.Sprintf("%s.log_config.config[%q]", block, name), logConfig.Config[name], false, &errs)
+				// The approval page refuses an address it can't show, which would
+				// refuse every held create. The value is not repeated.
+				if _, ok := logopt.ShownAddress(name, logConfig.Config[name]); !ok {
+					errs = append(errs, fmt.Sprintf("%s.log_config.config[%q] is an address that can't be shown to an approver without a credential", block, logopt.OptionName(name)))
+				}
 			}
 		}
 	}

@@ -8,11 +8,14 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 var updateGolden = flag.Bool("update", false, "rewrite the golden rendering files")
@@ -767,6 +770,7 @@ func FuzzRenderRequest(f *testing.F) {
 		"", "{}", "[]", "null", dockerRunBody, composeBody, execBody,
 		`{"a":1,"A":2}`, `{"Env":["A=1"]}`, `{"k":"\u202e\u001b[2J"}`, `{"a":[[[[[1]]]]]}`,
 		`{"HostConfig":{"Privileged":true,"Binds":["/:/h"]}}`, "\xff\xfe", `{"a":1e999999}`,
+		"udp://evil.example:12201/@", "https://user:12/pw@logs.example", "tcp://u@h:1/p?q==#f",
 	} {
 		f.Add([]byte(body), "/v1.45/containers/create", "a=1&b=%zz", "X-Registry-Auth")
 	}
@@ -817,6 +821,7 @@ func FuzzRenderRequest(f *testing.F) {
 			t.Fatalf("summary is not the leaf-free prefix of the rendering:\n%q", sum)
 		}
 		assertEnvelopeGrammar(t, got.Text)
+		assertLogHostShown(t, body)
 		// Only the size of the body is in the envelope, so a body one byte
 		// longer must move the digest.
 		if len(body) < 1024 {
@@ -827,6 +832,35 @@ func FuzzRenderRequest(f *testing.F) {
 			}
 		}
 	})
+}
+
+// assertLogHostShown reads the fuzzed bytes as a log address: a request that
+// renders shows the host of any address that parses.
+func assertLogHostShown(t *testing.T, address []byte) {
+	t.Helper()
+	if !utf8.Valid(address) || len(address) > 128 {
+		return
+	}
+	u, err := url.Parse(string(address))
+	if err != nil || u.Host == "" {
+		return
+	}
+	_, rest, _ := strings.Cut(string(address), "://")
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		rest = rest[:end]
+	}
+	rest = rest[strings.LastIndex(rest, "@")+1:]
+	text, err := renderLogOption(t, "syslog-address", string(address))
+	if err != nil {
+		return
+	}
+	shown := func(host string) bool {
+		q := strconv.QuoteToASCII(host)
+		return strings.Contains(text, q[1:len(q)-1])
+	}
+	if !shown(u.Host) && !shown(rest) {
+		t.Fatalf("%q: the rendering hides the host:\n%s", address, text)
+	}
 }
 
 // envelopePrefixes are the only shapes a line before the leaf marker may take.

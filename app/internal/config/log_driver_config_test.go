@@ -187,3 +187,40 @@ func TestLogEndpointOptionsMustBeKnownKeys(t *testing.T) {
 		t.Fatalf("Validate() with known keys: %v", err)
 	}
 }
+
+// A forced address the approval page can't show would refuse every held create,
+// so it is refused at load, without repeating it.
+func TestValidateRejectsUnshowableForcedLogAddress(t *testing.T) {
+	load := func(name, value string) error {
+		cfg := Defaults()
+		cfg.Mutations.Rules = []MutationRuleConfig{{
+			ID:                 "forced-logs",
+			Surfaces:           []string{"container_create"},
+			SetContainerFields: &ContainerFieldsMutationConfig{LogConfig: &ContainerLogMutationConfig{Type: "syslog", Config: map[string]string{name: value}}},
+		}}
+		return Validate(&cfg)
+	}
+	for _, tc := range []struct{ name, value string }{
+		{"syslog-address", "tcp://evil.example:514/@pw"},
+		{"Syslog-Address", "pw@logs.example"},
+		{"gelf-address=udp://pw.example", "x"},
+	} {
+		err := load(tc.name, tc.value)
+		if err == nil || !strings.Contains(err.Error(), "can't be shown") {
+			t.Errorf("%s: err = %v, want an unshowable address error", tc.name, err)
+			continue
+		}
+		if strings.Contains(err.Error(), "pw") {
+			t.Errorf("%s: the error repeats the value: %v", tc.name, err)
+		}
+	}
+	for _, tc := range []struct{ name, value string }{
+		{"syslog-address", "tcp://user:pw@logs.example:514"},
+		{"fluentd-address", "fluent.internal:24224"},
+		{"splunk-token", "a/@b"},
+	} {
+		if err := load(tc.name, tc.value); err != nil {
+			t.Errorf("%s: Validate() = %v", tc.name, err)
+		}
+	}
+}

@@ -19,7 +19,10 @@
       "!website/src/lib/docs-search-index.generated.ts",
       "!website/public/schema/sockguard.schema.json",
       "!website/public/schema/refusal.schema.json",
-      "!website/public/schema/health.schema.json"
+      "!website/public/schema/health.schema.json",
+      "!website/public/schema/audit-event.schema.json",
+      "!website/public/schema/access-log.schema.json",
+      "!website/public/schema/approval-webhook.schema.json"
     ]
   },
   "formatter": {

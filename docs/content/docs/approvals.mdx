@@ -241,6 +241,35 @@ or pids, tty and stdin. `Env` values show as `NAME=<hidden>`. That includes the
 copy some clients repeat in the query string, where a service's `TaskTemplate`
 is hidden whole. Header values are never shown. Commands are shown in full.
 
+Log driver options can hold credentials, so a value shows as `<hidden>` unless
+the option's name is known not to carry one. That applies to container create,
+a service's `TaskTemplate`, a swarm spec's `TaskDefaults` and Podman's
+`log_configuration`, whether the client sent the option or a
+[`set_container_fields`](/configuration#forced-container-settings) rule
+forced it. It also applies to each `logOptions` entry of Podman's
+`/libpod/play/kube` and `/libpod/kube/play`. Option names are always listed.
+Rotation and delivery settings, regions, groups, streams, indexes, sources and
+TLS file paths are shown, and so are `driver` and `path` in any letter case,
+which Podman reads as the log driver and the host log file.
+
+Addresses such as `splunk-url` and `syslog-address` show their scheme, host,
+port and path, with userinfo, query values and any fragment hidden. A secret
+written into an address's path is shown. The exception is
+`awslogs-credentials-endpoint`, which dockerd appends to
+`http://169.254.170.2`: you see the resulting scheme, host and port, and the
+path is hidden.
+
+A request whose log address can't be shown safely is refused as not renderable
+and is never held. That covers an address with no scheme that isn't a plain
+host and port (`fluentd-address` is read as `tcp://`, as dockerd does), an `@`
+that could belong to a password or to the path, such as
+`udp://logs.example/@`, and an address split by an `=` in the option's name. A
+`set_container_fields` rule that forces such an address is rejected when the
+config loads.
+
+In the query string of a create or update, `log_configuration` is hidden whole,
+and so is a `HostConfig` that has a `LogConfig`.
+
 ## Webhook notification
 
 Set `approvals.webhook` and Sockguard posts one notification for each new ask,
@@ -281,6 +310,20 @@ The body is JSON with the envelope and risk flags and no request values:
 
 Fetch the full rendering with `sockguard approvals show <id>`. The receiver
 needs nothing else to find the ask.
+
+The body matches
+[`approval-webhook.schema.json`](https://getsockguard.com/schema/approval-webhook.schema.json).
+Ignore fields you don't know.
+
+| Field | Type | When it's there |
+| --- | --- | --- |
+| `event` | string | Always `approval.requested`. |
+| `sent_at` | string | Always. RFC 3339. |
+| `approval.id`, `approval.profile` | string | Always. |
+| `approval.listener`, `approval.principal`, `approval.method`, `approval.path` | string | When known. |
+| `approval.rule` | integer | The hold rule, counting from 1. The audit event's `matched_rule` is the same rule counting from 0. |
+| `approval.risk_flags` | array of strings | Always, possibly empty. |
+| `approval.created`, `approval.expires` | string | Always. RFC 3339. |
 
 `path` comes from the client request, so receivers should treat it as untrusted
 text. Sockguard cuts it to 512 bytes on a UTF-8 boundary.
