@@ -23,7 +23,10 @@ func TestSwarmAddressAllowlists(t *testing.T) {
 	}{
 		{name: "listen CLI default", opts: listen, field: "ListenAddr", value: "0.0.0.0:2377"},
 		{name: "listen without port", opts: listen, field: "ListenAddr", value: "0.0.0.0"},
-		{name: "listen empty port", opts: listen, field: "ListenAddr", value: "0.0.0.0:"},
+		{name: "listen empty port", opts: listen, field: "ListenAddr", value: "0.0.0.0:", deny: true},
+		{name: "listen bracketed IPv4 empty port", opts: listen, field: "ListenAddr", value: "[0.0.0.0]:", deny: true},
+		{name: "listen bracketed IPv4", opts: listen, field: "ListenAddr", value: "[0.0.0.0]:2377", deny: true},
+		{name: "listen bracketed interface", opts: listen, field: "ListenAddr", value: "[eth0]:7000", deny: true},
 		{name: "listen port only", opts: listen, field: "ListenAddr", value: ":2377"},
 		{name: "listen tcp scheme", opts: listen, field: "ListenAddr", value: "tcp://0.0.0.0:2377"},
 		{name: "listen leading zero port", opts: listen, field: "ListenAddr", value: "0.0.0.0:02377"},
@@ -103,6 +106,96 @@ func TestSwarmDataPathPortAllowlist(t *testing.T) {
 	assertSwarmVerdict(t, SwarmOptions{}, "/swarm/init", `{"DataPathPort":4789}`, "")
 }
 
+func TestSwarmAddressFallbacks(t *testing.T) {
+	advertise := SwarmOptions{AllowedAdvertiseAddrs: []string{"10.0.0.10", "[fd00::1]", "eth0"}}
+	dataPath := SwarmOptions{AllowedDataPathAddrs: []string{"10.0.0.10", "eth0"}}
+	both := SwarmOptions{AllowedAdvertiseAddrs: advertise.AllowedAdvertiseAddrs, AllowedDataPathAddrs: dataPath.AllowedDataPathAddrs}
+
+	const (
+		sentDataPath   = `advertise address %q is also the data path address and is not in allowed_data_path_addrs`
+		listenDataPath = `listen address %q is also the data path address and is not in allowed_data_path_addrs`
+		listenHost     = `listen address %q is also the advertise address and is not in allowed_advertise_addrs`
+		listenPort     = `listen address %q sets the advertised port and no allowed_advertise_addrs entry uses it`
+		unlisted       = `advertise address %q is not in allowed_advertise_addrs`
+	)
+	type verdict struct{ reason, value string }
+	pass := verdict{}
+	tests := []struct {
+		name       string
+		opts       SwarmOptions
+		body       string
+		init, join verdict
+	}{
+		{name: "CLI default", opts: both, body: `{"ListenAddr":"0.0.0.0:2377"}`},
+		{name: "nothing sent", opts: both, body: `{}`},
+		{
+			name: "advertise is the data path", opts: dataPath, body: `{"AdvertiseAddr":"10.9.9.9"}`,
+			init: verdict{sentDataPath, "10.9.9.9"}, join: verdict{sentDataPath, "10.9.9.9"},
+		},
+		{
+			name: "unreadable advertise is the data path", opts: dataPath, body: `{"AdvertiseAddr":"10.0.0.10@10.9.9.9"}`,
+			init: verdict{sentDataPath, "10.0.0.10@10.9.9.9"}, join: verdict{sentDataPath, "10.0.0.10@10.9.9.9"},
+		},
+		{name: "listed advertise is the data path", opts: dataPath, body: `{"ListenAddr":"10.9.9.9:2377","AdvertiseAddr":"10.0.0.10:7000"}`},
+		{name: "data path sent", opts: dataPath, body: `{"ListenAddr":"10.9.9.9:2377","AdvertiseAddr":"10.9.9.9","DataPathAddr":"10.0.0.10"}`},
+		{
+			name: "listen host is advertised", opts: advertise, body: `{"ListenAddr":"10.9.9.9:2377"}`,
+			join: verdict{listenHost, "10.9.9.9:2377"},
+		},
+		{name: "listed listen host", opts: both, body: `{"ListenAddr":"10.0.0.10:2377"}`},
+		{name: "listed listen interface", opts: both, body: `{"ListenAddr":"eth0"}`},
+		{
+			name: "listen host on another port", opts: advertise, body: `{"ListenAddr":"10.0.0.10:7000"}`,
+			init: verdict{listenPort, "10.0.0.10:7000"}, join: verdict{listenHost, "10.0.0.10:7000"},
+		},
+		{
+			name: "listen port is advertised", opts: advertise, body: `{"ListenAddr":"0.0.0.0:7000"}`,
+			init: verdict{listenPort, "0.0.0.0:7000"}, join: verdict{listenPort, "0.0.0.0:7000"},
+		},
+		{
+			name: "unreadable listen", opts: advertise, body: `{"ListenAddr":"[0.0.0.0]:"}`,
+			init: verdict{listenHost, "[0.0.0.0]:"}, join: verdict{listenHost, "[0.0.0.0]:"},
+		},
+		{
+			name: "empty listen port under advertise without port", opts: advertise, body: `{"ListenAddr":"0.0.0.0:","AdvertiseAddr":"10.0.0.10"}`,
+			init: verdict{unlisted, "10.0.0.10"}, join: verdict{unlisted, "10.0.0.10"},
+		},
+		{
+			name: "listen host is the data path", opts: dataPath, body: `{"ListenAddr":"10.9.9.9:2377"}`,
+			join: verdict{listenDataPath, "10.9.9.9:2377"},
+		},
+		{
+			name: "unreadable listen is the data path", opts: dataPath, body: `{"ListenAddr":"[10.0.0.10]:2377"}`,
+			join: verdict{listenDataPath, "[10.0.0.10]:2377"},
+		},
+		{
+			name: "join may drop an interface advertise", opts: advertise, body: `{"ListenAddr":"10.9.9.9:2377","AdvertiseAddr":"eth0"}`,
+			join: verdict{listenHost, "10.9.9.9:2377"},
+		},
+		{
+			name: "join may drop an interface data path", opts: dataPath, body: `{"ListenAddr":"10.9.9.9:2377","AdvertiseAddr":"eth0"}`,
+			join: verdict{listenDataPath, "10.9.9.9:2377"},
+		},
+		{name: "interface advertise with the CLI default", opts: both, body: `{"ListenAddr":"0.0.0.0:2377","AdvertiseAddr":"eth0"}`},
+		{name: "bracketed entry", opts: advertise, body: `{"AdvertiseAddr":"[fd00::1]:2377"}`},
+		{
+			name: "bracketed request without port", opts: advertise, body: `{"AdvertiseAddr":"[fd00::1]"}`,
+			init: verdict{unlisted, "[fd00::1]"}, join: verdict{unlisted, "[fd00::1]"},
+		},
+	}
+	for _, tt := range tests {
+		for route, want := range map[string]verdict{"init": tt.init, "join": tt.join} {
+			t.Run(route+" "+tt.name, func(t *testing.T) {
+				reason := ""
+				if want != pass {
+					reason = "swarm " + route + " denied: " + fmt.Sprintf(want.reason, want.value)
+				}
+				assertSwarmVerdict(t, tt.opts, "/swarm/"+route, tt.body, reason)
+			})
+		}
+	}
+}
+
 func assertSwarmVerdict(t *testing.T, opts SwarmOptions, path, body, want string) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
@@ -123,7 +216,7 @@ func TestValidSwarmAllowlistEntries(t *testing.T) {
 		{value: "10.0.0.10", listen: true, advertise: true, dataPath: true},
 		{value: "10.0.0.10:2377", listen: true, advertise: true},
 		{value: "fd00::1", listen: true, advertise: true, dataPath: true},
-		{value: "[fd00::1]", listen: true},
+		{value: "[fd00::1]", listen: true, advertise: true},
 		{value: "[fd00::1]:2377", listen: true, advertise: true},
 		{value: "eth0", listen: true, advertise: true, dataPath: true},
 		{value: ":2377", listen: true},
@@ -135,6 +228,16 @@ func TestValidSwarmAllowlistEntries(t *testing.T) {
 		{value: "10.0.0.0/24"},
 		{value: "eth0:a:b"},
 		{value: "two words"},
+		{value: "0.0.0.0", listen: true},
+		{value: "::", listen: true},
+		{value: "[::]:2377", listen: true},
+		{value: "::ffff:0.0.0.0", listen: true},
+		{value: "[0.0.0.0]:2377"},
+		{value: "eth*"},
+		{value: "10.0.0.256"},
+		{value: "010.0.0.1"},
+		{value: "10"},
+		{value: "eth0.100", listen: true, advertise: true, dataPath: true},
 	}
 	for _, tt := range tests {
 		if got := ValidSwarmListenAddr(tt.value); got != tt.listen {

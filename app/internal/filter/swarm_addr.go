@@ -37,14 +37,24 @@ func newSwarmAddrAllowlist(values []string, canonical func(string) (string, bool
 	return list
 }
 
-// permits reports whether a client's value passes. An empty value leaves the
-// choice to the daemon, so it always does.
+// permits reports whether a client's value passes. An empty one does here; what
+// it falls back to is checked by addressDenial.
 func (l swarmAddrAllowlist) permits(value string, canonical func(string) (string, bool)) bool {
 	if !l.set || value == "" {
 		return true
 	}
 	key, ok := canonical(value)
 	return ok && slices.Contains(l.entries, key)
+}
+
+// permitsPort reports whether any entry of a list of host:port keys uses port.
+func (l swarmAddrAllowlist) permitsPort(port string) bool {
+	number, err := strconv.ParseUint(port, 10, 16)
+	want := strconv.FormatUint(number, 10)
+	return err == nil && slices.ContainsFunc(l.entries, func(entry string) bool {
+		_, got, splitErr := net.SplitHostPort(entry)
+		return splitErr == nil && got == want
+	})
 }
 
 // ValidSwarmListenAddr reports whether value can be an allowed_listen_addrs
@@ -64,7 +74,7 @@ func ValidSwarmAdvertiseAddr(value string) bool {
 // ValidSwarmDataPathAddr reports whether value can be an
 // allowed_data_path_addrs entry.
 func ValidSwarmDataPathAddr(value string) bool {
-	_, ok := swarmDataPathAddrKey(strings.TrimSpace(value))
+	_, ok := swarmDataPathEntry(strings.TrimSpace(value))
 	return ok
 }
 
@@ -120,9 +130,14 @@ func swarmAddrKey(host, port string) (string, bool) {
 
 // listenHostPort reads a listen address as the daemon does: an optional
 // tcp:// scheme, 0.0.0.0 for a missing host and 2377 for a missing port.
+//
+// It refuses host: and a bracketed host that isn't IPv6. The daemon's URL parse
+// can fail on those, and it then binds the raw text, on a random port when the
+// port is empty.
 func listenHostPort(value string) (string, string, bool) {
-	addr, ok := splitSwarmAddr(strings.TrimPrefix(value, "tcp://"))
-	if !ok {
+	value = strings.TrimPrefix(value, "tcp://")
+	addr, ok := splitSwarmAddr(value)
+	if !ok || (addr.hasPort && addr.port == "") || (strings.HasPrefix(value, "[") && !isIPv6(addr.host)) {
 		return "", "", false
 	}
 	// The daemon refuses a bare IPv6 address here.
@@ -152,10 +167,36 @@ func swarmListenEntry(value string) (string, bool) {
 	if ip, err := netip.ParseAddr(value); err == nil && ip.Is6() && ip.Zone() == "" {
 		return swarmAddrKey(value, strconv.Itoa(swarmDefaultPort))
 	}
-	if strings.HasSuffix(value, ":") {
+	host, port, ok := listenHostPort(value)
+	if !ok || !isSwarmEntryHost(host) {
 		return "", false
 	}
-	return swarmListenAddrKey(value)
+	return swarmAddrKey(host, port)
+}
+
+// isSwarmEntryHost refuses a name no interface can have: one holding "*", or
+// only digits and dots, which is a mistyped address.
+func isSwarmEntryHost(host string) bool {
+	if _, err := netip.ParseAddr(host); err == nil {
+		return true
+	}
+	return !strings.Contains(host, "*") && strings.Trim(host, "0123456789.") != ""
+}
+
+// isSwarmPeerEntryHost is isSwarmEntryHost for an address peers dial, which the
+// daemon refuses to have unspecified.
+func isSwarmPeerEntryHost(host string) bool {
+	return isSwarmEntryHost(host) && !isUnspecifiedHost(host)
+}
+
+func isUnspecifiedHost(host string) bool {
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsUnspecified()
+}
+
+func isIPv6(host string) bool {
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Is6()
 }
 
 // swarmAdvertiseAddrKey reads a client's advertise address. With no port the
@@ -182,7 +223,7 @@ func swarmAdvertiseAddrKey(listenAddr string) func(string) (string, bool) {
 
 func swarmAdvertiseEntry(value string) (string, bool) {
 	addr, ok := splitSwarmAddr(value)
-	if !ok || addr.host == "" || addr.bracketed {
+	if !ok || !isSwarmPeerEntryHost(addr.host) {
 		return "", false
 	}
 	port := addr.port
@@ -190,6 +231,26 @@ func swarmAdvertiseEntry(value string) (string, bool) {
 		port = strconv.Itoa(swarmDefaultPort)
 	}
 	return swarmAddrKey(addr.host, port)
+}
+
+// swarmAdvertiseHost reads the host out of a client's advertise address.
+func swarmAdvertiseHost(value string) (string, bool) {
+	addr, ok := splitSwarmAddr(value)
+	return addr.host, ok && addr.host != "" && !addr.bracketed
+}
+
+// joinMayDropAdvertiseAddr reports whether a join can go on without this
+// advertise address. The daemon ignores one it can't resolve, which an
+// interface name may not, and advertises as if none was sent.
+func joinMayDropAdvertiseAddr(value string) bool {
+	host, ok := swarmAdvertiseHost(value)
+	_, err := netip.ParseAddr(host)
+	return !ok || err != nil || isUnspecifiedHost(host)
+}
+
+func swarmDataPathEntry(value string) (string, bool) {
+	key, ok := swarmDataPathAddrKey(value)
+	return key, ok && isSwarmPeerEntryHost(value)
 }
 
 // swarmDataPathAddrKey reads a data path address, which is an IP address or an

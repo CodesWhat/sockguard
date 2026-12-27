@@ -111,7 +111,7 @@ func newSwarmPolicy(opts SwarmOptions) swarmPolicy {
 		allowDefaultAddrPool:          opts.AllowDefaultAddrPool,
 		allowedListenAddrs:            newSwarmAddrAllowlist(opts.AllowedListenAddrs, swarmListenEntry),
 		allowedAdvertiseAddrs:         newSwarmAddrAllowlist(opts.AllowedAdvertiseAddrs, swarmAdvertiseEntry),
-		allowedDataPathAddrs:          newSwarmAddrAllowlist(opts.AllowedDataPathAddrs, swarmDataPathAddrKey),
+		allowedDataPathAddrs:          newSwarmAddrAllowlist(opts.AllowedDataPathAddrs, swarmDataPathEntry),
 		allowedDataPathPorts:          slices.Clone(opts.AllowedDataPathPorts),
 	}
 }
@@ -169,7 +169,7 @@ func (p swarmPolicy) inspectInit(logger *slog.Logger, r *http.Request) (string, 
 	if !p.allowDefaultAddrPool && setsSwarmAddressPool(req) {
 		return "swarm init denied: setting the default address pool or subnet size requires request_body.swarm.allow_default_addr_pool", nil
 	}
-	if denial := p.addressDenial(req.ListenAddr, req.AdvertiseAddr, req.DataPathAddr); denial != "" {
+	if denial := p.addressDenial(false, req.ListenAddr, req.AdvertiseAddr, req.DataPathAddr); denial != "" {
 		return "swarm init denied: " + denial, nil
 	}
 	if !p.dataPathPortAllowed(req.DataPathPort) {
@@ -205,15 +205,16 @@ func (p swarmPolicy) inspectJoin(logger *slog.Logger, r *http.Request) (string, 
 		}
 		return fmt.Sprintf("swarm join denied: remote address %q is not allowlisted", normalized), nil
 	}
-	if denial := p.addressDenial(req.ListenAddr, req.AdvertiseAddr, req.DataPathAddr); denial != "" {
+	if denial := p.addressDenial(true, req.ListenAddr, req.AdvertiseAddr, req.DataPathAddr); denial != "" {
 		return "swarm join denied: " + denial, nil
 	}
 
 	return "", nil
 }
 
-// addressDenial checks the addresses an init or join chooses for this node.
-func (p swarmPolicy) addressDenial(listenAddr, advertiseAddr, dataPathAddr string) string {
+// addressDenial checks the addresses an init or join gives this node, those an
+// omitted field takes from another one included.
+func (p swarmPolicy) addressDenial(join bool, listenAddr, advertiseAddr, dataPathAddr string) string {
 	if !p.allowedListenAddrs.permits(listenAddr, swarmListenAddrKey) {
 		return fmt.Sprintf("listen address %q is not in allowed_listen_addrs", listenAddr)
 	}
@@ -223,7 +224,59 @@ func (p swarmPolicy) addressDenial(listenAddr, advertiseAddr, dataPathAddr strin
 	if !p.allowedDataPathAddrs.permits(dataPathAddr, swarmDataPathAddrKey) {
 		return fmt.Sprintf("data path address %q is not in allowed_data_path_addrs", dataPathAddr)
 	}
-	return ""
+	if denial := p.advertiseFallbackDenial(join, listenAddr, advertiseAddr); denial != "" {
+		return denial
+	}
+	return p.dataPathFallbackDenial(join, listenAddr, advertiseAddr, dataPathAddr)
+}
+
+// advertiseFallbackDenial checks what the listen address contributes to the
+// advertised one. With no advertise address the node advertises the listen
+// port, and on join a specific listen host too. An empty listen address passes
+// because the daemon refuses the request.
+func (p swarmPolicy) advertiseFallbackDenial(join bool, listenAddr, advertiseAddr string) string {
+	usesListen := advertiseAddr == "" || (join && joinMayDropAdvertiseAddr(advertiseAddr))
+	if !p.allowedAdvertiseAddrs.set || listenAddr == "" || !usesListen {
+		return ""
+	}
+	host, port, ok := listenHostPort(listenAddr)
+	if ok && (!join || isUnspecifiedHost(host)) {
+		if p.allowedAdvertiseAddrs.permitsPort(port) {
+			return ""
+		}
+		return fmt.Sprintf("listen address %q sets the advertised port and no allowed_advertise_addrs entry uses it", listenAddr)
+	}
+	if ok {
+		if key, keyOK := swarmAddrKey(host, port); keyOK && slices.Contains(p.allowedAdvertiseAddrs.entries, key) {
+			return ""
+		}
+	}
+	return fmt.Sprintf("listen address %q is also the advertise address and is not in allowed_advertise_addrs", listenAddr)
+}
+
+// dataPathFallbackDenial checks the data path address when none is sent. The
+// daemon then uses the advertised host.
+func (p swarmPolicy) dataPathFallbackDenial(join bool, listenAddr, advertiseAddr, dataPathAddr string) string {
+	if !p.allowedDataPathAddrs.set || dataPathAddr != "" {
+		return ""
+	}
+	if advertiseAddr != "" {
+		host, ok := swarmAdvertiseHost(advertiseAddr)
+		if !ok || !slices.Contains(p.allowedDataPathAddrs.entries, canonicalSwarmHost(host)) {
+			return fmt.Sprintf("advertise address %q is also the data path address and is not in allowed_data_path_addrs", advertiseAddr)
+		}
+		if !join || !joinMayDropAdvertiseAddr(advertiseAddr) {
+			return ""
+		}
+	}
+	if !join || listenAddr == "" {
+		return ""
+	}
+	host, _, ok := listenHostPort(listenAddr)
+	if ok && (isUnspecifiedHost(host) || slices.Contains(p.allowedDataPathAddrs.entries, canonicalSwarmHost(host))) {
+		return ""
+	}
+	return fmt.Sprintf("listen address %q is also the data path address and is not in allowed_data_path_addrs", listenAddr)
 }
 
 // dataPathPortAllowed passes 0, which the daemon reads as its default port.

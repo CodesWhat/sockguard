@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -177,6 +181,9 @@ func FuzzSwarm(f *testing.F) {
 	f.Add("/swarm/join", "", []byte(`{"ListenAddr":"0.0.0.0","AdvertiseAddr":"10.0.0.10:2377","DataPathAddr":"10.0.0.10"}`))
 	f.Add("/swarm/update", "rotateWorkerToken=1&rotateManagerUnlockKey=1", []byte(`{"CAConfig":{"SigningCAKey":"pem"},"EncryptionConfig":{"AutoLockManagers":true}}`))
 	f.Add("/v1.54/swarm/update", "", []byte(`{`))
+	f.Add("/swarm/init", "", []byte(`{"ListenAddr":"[0.0.0.0]:","AdvertiseAddr":"10.0.0.10"}`))
+	f.Add("/swarm/join", "", []byte(`{"ListenAddr":"10.9.9.9:2377","AdvertiseAddr":"eth0"}`))
+	f.Add("/swarm/init", "", []byte(`{"ListenAddr":"0.0.0.0:7000"}`))
 	f.Add("/swarm/init", "", bytes.Repeat([]byte("a"), maxSwarmBodyBytes+1))
 
 	policy := newSwarmPolicy(SwarmOptions{
@@ -185,11 +192,16 @@ func FuzzSwarm(f *testing.F) {
 		AllowedJoinRemoteAddrs: []string{"manager.internal:2377"},
 		AllowTokenRotation:     true,
 		AllowSigningCAUpdate:   true,
-		AllowedListenAddrs:     []string{"0.0.0.0:2377", "::"},
-		AllowedAdvertiseAddrs:  []string{"eth0", "10.0.0.10"},
-		AllowedDataPathAddrs:   []string{"fd00::1", "10.0.0.10"},
-		AllowedDataPathPorts:   []int{5000},
 	})
+	// Each mix of lists takes a different path through the fallbacks.
+	listen := []string{"0.0.0.0", "::", "eth0", "10.0.0.10", "10.9.9.9", "10.0.0.10:7000"}
+	advertise := []string{"eth0", "10.0.0.10"}
+	dataPath := []string{"fd00::1", "10.0.0.10"}
+	restricted := []SwarmOptions{
+		{AllowedListenAddrs: listen, AllowedAdvertiseAddrs: advertise, AllowedDataPathAddrs: dataPath, AllowedDataPathPorts: []int{5000}},
+		{AllowedAdvertiseAddrs: advertise},
+		{AllowedDataPathAddrs: dataPath},
+	}
 
 	f.Fuzz(func(t *testing.T, path, rawQuery string, body []byte) {
 		body = truncateParserFuzzBytes(body, maxSwarmInspectorFuzzBytes)
@@ -199,7 +211,132 @@ func FuzzSwarm(f *testing.F) {
 			defer drainFuzzRequestBody(req)
 			return policy.inspect(nil, req, NormalizePath(path))
 		})
+
+		route := NormalizePath(path)
+		if route != "/swarm/init" && route != "/swarm/join" {
+			return
+		}
+		for _, opts := range restricted {
+			req := newJSONInspectorFuzzRequest(http.MethodPost, path, rawQuery, body)
+			reason, err := newSwarmPolicy(opts).inspect(nil, req, route)
+			drainFuzzRequestBody(req)
+			if err == nil && reason == "" {
+				checkSwarmAddressModel(t, opts, route == "/swarm/join", body)
+			}
+		}
 	})
+}
+
+// checkSwarmAddressModel fails when an accepted init or join could leave the
+// node using a host or port outside a set list. It follows moby's own parsing
+// and fallbacks rather than Sockguard's.
+func checkSwarmAddressModel(t *testing.T, opts SwarmOptions, join bool, body []byte) {
+	t.Helper()
+	var req struct {
+		ListenAddr, AdvertiseAddr, DataPathAddr string
+		DataPathPort                            uint32
+	}
+	if len(body) == 0 || json.Unmarshal(body, &req) != nil {
+		return
+	}
+	if !join && len(opts.AllowedDataPathPorts) > 0 && req.DataPathPort != 0 && !slices.Contains(opts.AllowedDataPathPorts, int(req.DataPathPort)) {
+		t.Fatalf("accepted data path port %d: %s", req.DataPathPort, body)
+	}
+
+	// validateAddr keeps the raw text when the URL parse fails.
+	listen := req.ListenAddr
+	raw := listen
+	if !strings.Contains(raw, "://") {
+		raw = "tcp://" + raw
+	}
+	if u, err := url.Parse(raw); err == nil && u.Scheme == "tcp" && u.Path == "" {
+		if n, err := strconv.Atoi(u.Port()); u.Port() == "" || (err == nil && n != 0) {
+			host, port := u.Hostname(), u.Port()
+			if host == "" {
+				host = "0.0.0.0"
+			}
+			if port == "" {
+				port = "2377"
+			}
+			listen = net.JoinHostPort(host, port)
+		}
+	}
+	listenHost, listenPort, err := net.SplitHostPort(listen)
+	if req.ListenAddr == "" || err != nil || listenHost == "" {
+		return // the daemon refuses the request
+	}
+	// An empty port binds a random one, which no list can hold.
+	if listenPort == "" {
+		listenPort = "random"
+	}
+
+	canonical := func(host string) string {
+		if ip := net.ParseIP(host); ip != nil {
+			return ip.String()
+		}
+		return host
+	}
+	port := func(value string) string {
+		n, err := strconv.Atoi(value)
+		if err != nil {
+			return "unreadable"
+		}
+		return strconv.Itoa(n)
+	}
+	// The fuzz lists hold bare entries or host:port, all IPv6 ones bare.
+	entry := func(value string) (string, string) {
+		if host, p, err := net.SplitHostPort(value); err == nil {
+			return canonical(host), p
+		}
+		return canonical(value), "2377"
+	}
+	listed := func(list []string, host, p string) bool {
+		return slices.ContainsFunc(list, func(value string) bool {
+			gotHost, gotPort := entry(value)
+			return (host == "" || gotHost == canonical(host)) && (p == "" || gotPort == port(p))
+		})
+	}
+	if len(opts.AllowedListenAddrs) > 0 && !listed(opts.AllowedListenAddrs, listenHost, listenPort) {
+		t.Fatalf("accepted listen %q: %s", listen, body)
+	}
+
+	// An empty host stands for one the daemon picks itself.
+	type advertised struct{ host, port string }
+	var outcomes []advertised
+	dropped := req.AdvertiseAddr == ""
+	if req.AdvertiseAddr != "" {
+		host, p, err := net.SplitHostPort(req.AdvertiseAddr)
+		if err != nil {
+			host, p = req.AdvertiseAddr, listenPort
+		}
+		if p == "" {
+			p = "random"
+		}
+		ip := net.ParseIP(host)
+		if host != "" && (ip == nil || !ip.IsUnspecified()) {
+			outcomes = append(outcomes, advertised{host, p})
+		}
+		dropped = join && (ip == nil || ip.IsUnspecified())
+	}
+	if dropped {
+		host := ""
+		if join && (net.ParseIP(listenHost) == nil || !net.ParseIP(listenHost).IsUnspecified()) {
+			host = listenHost
+		}
+		outcomes = append(outcomes, advertised{host, listenPort})
+	}
+
+	for _, got := range outcomes {
+		if len(opts.AllowedAdvertiseAddrs) > 0 && !listed(opts.AllowedAdvertiseAddrs, got.host, got.port) {
+			t.Fatalf("accepted advertise %q port %q: %s", got.host, got.port, body)
+		}
+		if len(opts.AllowedDataPathAddrs) > 0 && req.DataPathAddr == "" && got.host != "" && !listed(opts.AllowedDataPathAddrs, got.host, "") {
+			t.Fatalf("accepted data path %q by fallback: %s", got.host, body)
+		}
+	}
+	if len(opts.AllowedDataPathAddrs) > 0 && req.DataPathAddr != "" && !listed(opts.AllowedDataPathAddrs, req.DataPathAddr, "") {
+		t.Fatalf("accepted data path %q: %s", req.DataPathAddr, body)
+	}
 }
 
 func FuzzPlugin(f *testing.F) {
