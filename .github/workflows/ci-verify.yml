@@ -579,11 +579,6 @@ jobs:
       - name: Compare released sections to their tags
         run: node scripts/verify-changelog-released-sections.mjs --fetch
 
-      # The names operators build on (app/contract/vN.txt) can't lose a line
-      # that the newest stable release in CHANGELOG.md shipped.
-      - name: Compare the contract file to the last stable release
-        run: node scripts/verify-contract-frozen.mjs --fetch
-
   shellcheck:
     name: "Shellcheck"
     if: github.event_name != 'schedule'
@@ -607,6 +602,12 @@ jobs:
 
       - name: Run shellcheck
         run: ./scripts/ci/shellcheck.sh
+
+      # The names operators build on (app/contract/vN.txt) can't lose a line
+      # that the newest stable release in CHANGELOG.md shipped. It runs in this
+      # job because a branch rule requires it, so a failure blocks the merge.
+      - name: Compare the contract file to the last stable release
+        run: node scripts/verify-contract-frozen.mjs --fetch
 
   codeql:
     name: "CodeQL Analysis"

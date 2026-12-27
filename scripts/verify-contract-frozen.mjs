@@ -92,12 +92,18 @@ export function moduleMajor(goMod) {
   return Number(match[1]);
 }
 
-/** Returns the tags of the stable vMAJOR.x.y changelog sections, newest first. */
+/**
+ * Returns the tags of the stable vMAJOR.x.y changelog sections, highest version
+ * first. The file is in date order, where a patch to an older minor can sit
+ * above a newer minor.
+ */
 export function releasedTags(changelog, major) {
   const pattern = new RegExp(`^${major}\\.\\d+\\.\\d+$`, "u");
   return parseSections(changelog)
-    .filter((section) => pattern.test(section.version))
-    .map((section) => `v${section.version}`);
+    .map((section) => section.version)
+    .filter((version) => pattern.test(version))
+    .sort((a, b) => b.localeCompare(a, "en", { numeric: true }))
+    .map((version) => `v${version}`);
 }
 
 function remoteTags(repo) {

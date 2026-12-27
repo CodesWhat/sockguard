@@ -97,6 +97,12 @@ describe("verify-contract-frozen", () => {
       releasedTags("## [Unreleased]\n## [3.11.0-rc.1]\n## [3.10.0] - x\n## [2.99.0]\n", 3),
       ["v3.10.0"],
     );
+    assert.deepEqual(releasedTags("## [3.5.17]\n## [3.10.0]\n## [3.6.0]\n## [3.5.9]\n", 3), [
+      "v3.10.0",
+      "v3.6.0",
+      "v3.5.17",
+      "v3.5.9",
+    ]);
   });
 
   it("reads a removal entry only with a reason", () => {
@@ -284,11 +290,11 @@ describe("verify-contract-frozen", () => {
     });
   });
 
-  it("runs as a step of the CHANGELOG job in CI", () => {
+  it("runs in the Shellcheck job, which branch rules require", () => {
     const workflow = readFileSync(resolve(here, "../.github/workflows/ci-verify.yml"), "utf8");
     const job = workflow.slice(
-      workflow.indexOf("\n  changelog-released-sections:"),
       workflow.indexOf("\n  shellcheck:"),
+      workflow.indexOf("\n  codeql:"),
     );
     assert.match(job, /run: node scripts\/verify-contract-frozen\.mjs --fetch\n/);
   });
