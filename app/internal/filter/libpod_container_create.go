@@ -252,7 +252,10 @@ type LibpodContainerCreateOptions struct {
 
 type libpodContainerCreatePolicy struct {
 	// wider is containerCreatePolicy.wider for the libpod create.
-	wider                    *createLimits
+	wider *createLimits
+	// operatorCgroupParent is the libpod spelling of the same-named
+	// containerCreatePolicy field.
+	operatorCgroupParent     string
 	allowEndpointConfig      bool
 	endpointConfig           EndpointConfigOptions
 	launch                   createLaunchPolicy
@@ -426,6 +429,13 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 	p.imageTrustRegistry = itf.registry
 	p.imageTrustInitErr = itf.initErr
 
+	return p
+}
+
+// acceptingCgroupParent is containerCreatePolicy.acceptingCgroupParent for the
+// libpod create.
+func (p libpodContainerCreatePolicy) acceptingCgroupParent(parent string) libpodContainerCreatePolicy {
+	p.operatorCgroupParent = parent
 	return p
 }
 
