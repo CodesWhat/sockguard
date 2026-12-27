@@ -19,7 +19,8 @@ first stable release that includes
 - **JSON Schemas.** The files published under
   `https://getsockguard.com/schema/`, and the fields already in them. That
   covers the config file, the JSON output of commands, response and webhook
-  bodies, and log records.
+  bodies, and log records. An output field that's always present stays that
+  way.
 
 ## What can change
 
@@ -32,6 +33,7 @@ first stable release that includes
 - New reason codes, metrics, label values, commands, flags and schema fields can
   be added in any release. Match codes by prefix or keep a fallback for ones you
   don't know, and ignore JSON fields you don't know.
+- An optional output field can become always present.
 - A minor release can make a default stricter for security. The changelog says
   so.
 
@@ -48,16 +50,31 @@ flag match --method string -X
 metric sockguard_throttle_requests_total counter mode,profile,reason_code
 reason_code no_matching_allow_rule
 schema refusal.schema.json
+schema_field refusal.schema.json reason_code optional
 ```
 
-`(root)` in a `flag` line is `sockguard` run with no command. A `schema` line
-names the file only. The fields inside it are described by the schema.
+`(root)` in a `flag` line is `sockguard` run with no command. A `schema_field`
+line gives a field's path and whether it's `required`, which means always
+present in the object that holds it. In a path, `[]` is an array item and `*` a
+map value. A schema that describes several responses names the one a field is
+in, like `approvals-api.schema.json#list`. For the config file,
+`sockguard.schema.json`, only the top-level keys are listed.
 
 To see what a newer release added, diff the file between the two tags.
 
 ## Breaking changes
 
 Removing or renaming anything in the file waits for the next major version,
-which starts a new file. CI fails a change that drops a line the latest stable
-release shipped. Removals of configuration settings are listed in
+which starts a new file. Within a major version, something is only removed to
+fix a security problem. The changelog lists the removal, and the file keeps a
+record of it with the reason:
+
+```text
+removed <line> -- <reason>
+```
+
+CI compares the file with the one tagged for the newest release in
+`CHANGELOG.md`, so a maintenance branch is held to its own last release. A
+change that drops a line that release shipped fails unless a `removed` entry
+accounts for it. Removals of configuration settings are listed in
 [Deprecations](/deprecations).

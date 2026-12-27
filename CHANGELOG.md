@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Keep reason codes, metric names, types and labels, commands, flags, exit codes and published schema names stable within a major version. `app/contract/v3.txt` lists them, CI refuses a change that drops a line the latest stable release shipped, and [Stability](https://getsockguard.com/docs/stability) says what can still change.
+- Keep reason codes, metric names, types and labels, commands, flags, exit codes and published schemas and their fields stable within a major version, except for security removals, which the changelog lists. `app/contract/v3.txt` lists them, CI refuses a change that drops a line the last release shipped, and [Stability](https://getsockguard.com/docs/stability) says what can still change.
 - Add `request_body.container_names.allowed`, a list of globs that every container name, hostname and network alias must match, on Docker, libpod and swarm service requests, so a client's containers can't answer as another service. While it's set, libpod restore, quadlet install, play kube and builds on a named network are refused. Empty by default.
 - Add `request_body.network.allowed_subnets` and `request_body.libpod_network.allowed_subnets` to hold the subnets, gateways and address ranges of a network create inside listed CIDRs. A create with no IPAM config still passes, and the daemon picks the subnet.
 - Let an `allowed_log_endpoint_options` entry be `name=value`, such as `syslog-address=tcp://logs.internal:514`, to allow only that exact log destination. A bare name still allows any value.
