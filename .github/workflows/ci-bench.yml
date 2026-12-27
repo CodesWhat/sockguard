@@ -9,8 +9,8 @@ run-name: "CI: Benchmark Gate — PR #${{ github.event.pull_request.number }}"
 # interleaved (base, head, base, head, ...). Runner speed drifts on shared
 # hardware, and interleaving makes that drift hit both sides equally.
 # scripts/ci/bench-gate.mjs compares the samples. It fails a benchmark only on
-# a big median shift that also has no sample overlap, so noise doesn't block a
-# PR. A maintainer can accept a known regression with the
+# a big median shift of at least 50 ns that also has no sample overlap, so noise
+# and code alignment don't fail a PR. A maintainer can accept a known regression with the
 # `perf-regression-accepted` label, which turns the failure into a warning.
 #
 # Not a required check: the `paths` filter below means the workflow doesn't

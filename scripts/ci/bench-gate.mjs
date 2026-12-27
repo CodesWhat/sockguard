@@ -10,7 +10,10 @@
 // A sample set regresses when
 //   sec/op     head median > base median * 1.25 AND the fastest head sample
 //              is slower than the slowest base sample (no overlap, so noise
-//              between two runs of the same code can't fail a PR)
+//              between two runs of the same code can't fail a PR) AND at
+//              least 50 ns more. Adding code anywhere can move a tiny function
+//              to a different alignment, which slows every head sample by a
+//              few ns, so interleaving can't cancel it.
 //   allocs/op  head median > base median * 1.10 AND at least 1 more alloc
 //   B/op       head median > base median * 1.25 AND at least 64 more bytes
 // Benchmarks present on only one side are reported and never fail.
@@ -25,7 +28,7 @@ import { pathToFileURL } from "node:url";
 export const ACCEPT_LABEL = "perf-regression-accepted";
 
 export const RULES = {
-  "ns/op": { ratio: 1.25, minAbs: 0, overlap: true },
+  "ns/op": { ratio: 1.25, minAbs: 50, overlap: true },
   "allocs/op": { ratio: 1.1, minAbs: 1, overlap: false },
   "B/op": { ratio: 1.25, minAbs: 64, overlap: false },
 };
