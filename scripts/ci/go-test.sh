@@ -13,7 +13,8 @@ go list ./... | grep -v '/internal/testcert$' | xargs go test -race \
   -coverprofile="${artifact_directory}/coverage.txt" -covermode=atomic
 
 # Drop non-production packages — those in NO binary's import closure:
-# internal/differential (proxy-vs-daemon test harness), internal/testcert
+# internal/contract (contract file checks), internal/differential
+# (proxy-vs-daemon test harness), internal/testcert
 # (test certs), internal/testhelp (test helpers). Their *tests* still run as
 # regression checks; only their own statements are excluded so the gate
 # reflects shipping code. internal/buildkitproto is also excluded: it is
@@ -23,7 +24,7 @@ go list ./... | grep -v '/internal/testcert$' | xargs go test -race \
 # let the gate be drowned out by codegen instead of measuring hand-written
 # shipping logic (the hand-written internal/buildkitproxy package stays
 # counted).
-grep -vE 'github.com/codeswhat/sockguard/v3/app/internal/(differential|testcert|testhelp|buildkitproto)/' \
+grep -vE 'github.com/codeswhat/sockguard/v3/app/internal/(contract|differential|testcert|testhelp|buildkitproto)/' \
   "${artifact_directory}/coverage.txt" >"${artifact_directory}/coverage.prod.txt"
 
 # Vendor-free floor on PRODUCTION code: fails the job when the weighted

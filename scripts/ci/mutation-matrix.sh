@@ -27,7 +27,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${repo_root}/app"
 
-fixture_packages="testcert testhelp"
+fixture_packages="contract testcert testhelp"
 
 names=()
 # Recursive: a package can sit at any depth under internal/ (buildkitproto
