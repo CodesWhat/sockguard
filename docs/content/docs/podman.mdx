@@ -397,7 +397,8 @@ driver, including one smuggled in as a `driver` entry of `LogConfig.Config`
 (Podman lets that entry replace `Type`). While a list is set, the options that
 name a log destination (`syslog-address`, `gelf-address`, `fluentd-address`,
 `loki-url`, `splunk-url`, `awslogs-endpoint`) are refused unless
-`allowed_log_endpoint_options` names them. `allow_log_path` keeps its own gate
+`allowed_log_endpoint_options` names them, as a bare name (any value) or
+`name=value` (that value only). `allow_log_path` keeps its own gate
 and neither opens the other: a log path needs `allow_log_path` and a listed
 driver. `request_body.libpod_play_kube.allowed_log_drivers` applies the same
 list to the `logDriver` and `logOptions` query parameters of `POST

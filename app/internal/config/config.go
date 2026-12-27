@@ -646,7 +646,8 @@ type ContainerRemoveRequestBodyConfig struct {
 type LibpodPlayKubeRequestBodyConfig struct {
 	// AllowedLogDrivers allowlists the logDriver query parameter and
 	// AllowedLogEndpointOptions lists the destination options logOptions may
-	// carry. Same semantics as the container_create fields. Default off.
+	// carry, as a name or name=value. Same semantics as the container_create
+	// fields. Default off.
 	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
 	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
 }
@@ -836,7 +837,8 @@ type ContainerCreateRequestBodyConfig struct {
 	// allowed. While it is set, the log destination options (syslog-address,
 	// gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint,
 	// awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions
-	// lists them. allow_log_path stays a separate gate.
+	// lists them: a bare name allows any value, name=value only that exact
+	// value. allow_log_path stays a separate gate.
 	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
 	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
 
@@ -1016,7 +1018,8 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// allowed. While it is set, the log destination options (syslog-address,
 	// gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint,
 	// awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions
-	// lists them. allow_log_path stays a separate gate.
+	// lists them: a bare name allows any value, name=value only that exact
+	// value. allow_log_path stays a separate gate.
 	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
 	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
 
@@ -1515,7 +1518,8 @@ type ServiceRequestBodyConfig struct {
 	// allowed. While it is set, the log destination options (syslog-address,
 	// gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint,
 	// awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions
-	// lists them. allow_log_path stays a separate gate.
+	// lists them: a bare name allows any value, name=value only that exact
+	// value. allow_log_path stays a separate gate.
 	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
 	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
 

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Let an `allowed_log_endpoint_options` entry be `name=value`, such as `syslog-address=tcp://logs.internal:514`, to allow only that exact log destination. A bare name still allows any value.
 - Publish JSON Schemas for refusal bodies at `https://getsockguard.com/schema/refusal.schema.json` and for the `/health` and `/ready` body at `https://getsockguard.com/schema/health.schema.json`, generated from the Go types. Response bodies are unchanged.
 - Publish JSON Schemas for audit events (`/schema/audit-event.schema.json`), JSON access log lines (`/schema/access-log.schema.json`) and the approval webhook body (`/schema/approval-webhook.schema.json`) under `https://getsockguard.com`. Log lines and webhook bodies are unchanged.
 - Publish JSON Schemas for the approval endpoints (`/schema/approvals-api.schema.json`) and the validate, policy version and policy diff responses (`/schema/admin-api.schema.json`).

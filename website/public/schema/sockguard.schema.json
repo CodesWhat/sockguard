@@ -1010,7 +1010,7 @@
           "type": ["array", "null"]
         },
         "allowed_log_drivers": {
-          "description": "AllowedLogDrivers is an opt-in allowlist for HostConfig.LogConfig.Type (and a \"driver\" entry in LogConfig.Config). Empty, the default, enforces nothing. An empty driver selects the daemon default and is always allowed. While it is set, the log destination options (syslog-address, gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint, awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions lists them. allow_log_path stays a separate gate.",
+          "description": "AllowedLogDrivers is an opt-in allowlist for HostConfig.LogConfig.Type (and a \"driver\" entry in LogConfig.Config). Empty, the default, enforces nothing. An empty driver selects the daemon default and is always allowed. While it is set, the log destination options (syslog-address, gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint, awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions lists them: a bare name allows any value, name=value only that exact value. allow_log_path stays a separate gate.",
           "items": {
             "type": ["string", "null"]
           },
@@ -1903,7 +1903,7 @@
           "type": ["array", "null"]
         },
         "allowed_log_drivers": {
-          "description": "AllowedLogDrivers is an opt-in allowlist for log_configuration.driver and .options. Empty, the default, enforces nothing. An empty driver selects the daemon default and is always allowed. While it is set, the log destination options (syslog-address, gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint, awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions lists them. allow_log_path stays a separate gate.",
+          "description": "AllowedLogDrivers is an opt-in allowlist for log_configuration.driver and .options. Empty, the default, enforces nothing. An empty driver selects the daemon default and is always allowed. While it is set, the log destination options (syslog-address, gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint, awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions lists them: a bare name allows any value, name=value only that exact value. allow_log_path stays a separate gate.",
           "items": {
             "type": ["string", "null"]
           },
@@ -2085,7 +2085,7 @@
       "description": "LibpodPlayKubeRequestBodyConfig configures query inspection for POST /libpod/play/kube.",
       "properties": {
         "allowed_log_drivers": {
-          "description": "AllowedLogDrivers allowlists the logDriver query parameter and AllowedLogEndpointOptions lists the destination options logOptions may carry. Same semantics as the container_create fields. Default off.",
+          "description": "AllowedLogDrivers allowlists the logDriver query parameter and AllowedLogEndpointOptions lists the destination options logOptions may carry, as a name or name=value. Same semantics as the container_create fields. Default off.",
           "items": {
             "type": ["string", "null"]
           },
@@ -3032,7 +3032,7 @@
           "type": ["array", "null"]
         },
         "allowed_log_drivers": {
-          "description": "AllowedLogDrivers is an opt-in allowlist for TaskTemplate.LogDriver. Empty, the default, enforces nothing. An empty driver selects the daemon default and is always allowed. While it is set, the log destination options (syslog-address, gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint, awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions lists them. allow_log_path stays a separate gate.",
+          "description": "AllowedLogDrivers is an opt-in allowlist for TaskTemplate.LogDriver. Empty, the default, enforces nothing. An empty driver selects the daemon default and is always allowed. While it is set, the log destination options (syslog-address, gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint, awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions lists them: a bare name allows any value, name=value only that exact value. allow_log_path stays a separate gate.",
           "items": {
             "type": ["string", "null"]
           },

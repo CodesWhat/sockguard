@@ -2362,16 +2362,33 @@ func validateNetworkExposureEntries(prefix, block string, hostIPs, networks []st
 
 // validateLogDriverEntries flags empty or whitespace-padded entries in a
 // block's allowed_log_drivers and allowed_log_endpoint_options. Driver names
-// are compared exactly, so padding can never match.
+// are compared exactly, so padding can never match. An endpoint option entry
+// is a name or name=value, and no message repeats a value, which can carry
+// credentials.
 func validateLogDriverEntries(prefix, block string, drivers, endpointOptions []string) []string {
 	errs := validateBuildkitOpaqueEntries(prefix, block+".allowed_log_drivers", drivers)
-	errs = append(errs, validateBuildkitOpaqueEntries(prefix, block+".allowed_log_endpoint_options", endpointOptions)...)
+	field := prefix + "." + block + ".allowed_log_endpoint_options"
 	known := filter.LogEndpointOptionKeys()
-	for _, option := range endpointOptions {
-		if option != strings.TrimSpace(option) || option == "" || slices.Contains(known, option) {
-			continue
+	bare, valued := map[string]bool{}, map[string]bool{}
+	for i, entry := range endpointOptions {
+		name, value, hasValue := strings.Cut(entry, "=")
+		switch {
+		case entry == "" || entry != strings.TrimSpace(entry):
+			errs = append(errs, fmt.Sprintf("%s entries must be non-empty values with no leading/trailing whitespace, got one at [%d]", field, i))
+		case !slices.Contains(known, name):
+			errs = append(errs, fmt.Sprintf("%s entry %q is not a log destination option; valid entries: %s", field, name, strings.Join(known, ", ")))
+		case !hasValue:
+			bare[name] = true
+		case value == "":
+			errs = append(errs, fmt.Sprintf("%s entry %q has an empty value", field, name))
+		default:
+			valued[name] = true
 		}
-		errs = append(errs, fmt.Sprintf("%s.%s.allowed_log_endpoint_options entry %q is not a log destination option; valid entries: %s", prefix, block, option, strings.Join(known, ", ")))
+	}
+	for _, name := range known {
+		if bare[name] && valued[name] {
+			errs = append(errs, fmt.Sprintf("%s: %q is listed both with and without a value; the bare name allows any value, so remove one form", field, name))
+		}
 	}
 	return errs
 }
