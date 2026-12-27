@@ -87,6 +87,9 @@ func suggestApprovedRule(cfg *config.Config, e approvals.Entry) admin.RuleSugges
 	if strings.Contains(path, "*") {
 		b.WriteString("# WARNING: a path segment was generalized to *. This allows the method on every resource that matches, not only the one you approved (for example every container).\n")
 	}
+	if hold.OverLimit != nil {
+		fmt.Fprintf(&b, "# WARNING: rule %d has over_limit and this allow rule does not. Above it, a create past a limit is refused instead of asked about.\n", n)
+	}
 	fmt.Fprintf(&b, "# Placing it above rule %d can also shadow later deny or hold rules for requests it matches.\n", n)
 	b.WriteString("rules:\n")
 	b.WriteString("  - match:\n")

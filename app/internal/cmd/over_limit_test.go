@@ -1,16 +1,19 @@
 package cmd
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/approvals"
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/ui"
 )
 
 const overLimitMatchConfig = `
@@ -56,6 +59,9 @@ func TestMatchBodyFileReportsOverLimitHold(t *testing.T) {
 			if got.OverLimit == nil || !got.OverLimit.Held || !strings.Contains(got.OverLimit.Refused, "max_pids") {
 				t.Fatalf("over_limit = %+v, want a hold naming max_pids", got.OverLimit)
 			}
+			if !slices.Equal(got.OverLimit.Exceeded, []string{"max_pids"}) {
+				t.Fatalf("exceeded = %v", got.OverLimit.Exceeded)
+			}
 			if got.Decision != "deny" {
 				t.Fatalf("decision = %q, want the deny a held request is until approved", got.Decision)
 			}
@@ -75,9 +81,14 @@ func TestWriteMatchOverLimit(t *testing.T) {
 	if out.Len() != 0 {
 		t.Fatalf("output = %q, want none", out.String())
 	}
-	writeMatchOverLimit(&out, label, &matchOverLimit{Held: true, Refused: "too many processes"})
-	if want := "would be held for operator approval; the normal limits refuse it: too many processes"; !strings.Contains(out.String(), want) {
-		t.Fatalf("output = %q, want %q", out.String(), want)
+	writeMatchOverLimit(&out, label, &matchOverLimit{Held: true, Refused: "too many processes", Exceeded: []string{"allowed_images", "max_pids"}})
+	for _, want := range []string{
+		"would be held for operator approval; the normal limits refuse it: too many processes\n",
+		"past: allowed_images, max_pids\n",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output = %q, want %q", out.String(), want)
+		}
 	}
 }
 
@@ -155,5 +166,51 @@ func TestServeChainAsksOverLimit(t *testing.T) {
 				t.Fatalf("status %d body %s asks %+v, want one over-limit ask", rec.Code, rec.Body.String(), asks)
 			}
 		})
+	}
+}
+
+// An ask from a hold rule with over_limit for a request inside the limits gets
+// a suggestion, which has to say what it would take away.
+func TestSuggestApprovedRuleWarnsAboutLostOverLimit(t *testing.T) {
+	const warning = "has over_limit and this allow rule does not"
+	cfg := suggestTestConfig()
+	ask := approvals.Entry{
+		Profile: filter.HoldAnonymousProfile,
+		Info:    approvals.Info{Method: "POST", Path: "/containers/create", Rule: 2},
+	}
+	if got := suggestApprovedRule(cfg, ask); got.Snippet == "" || strings.Contains(got.Snippet, warning) {
+		t.Fatalf("suggestion without the block = %+v", got)
+	}
+	pids := int64(1000)
+	cfg.Rules[1].OverLimit = &config.OverLimitConfig{MaxPids: &pids}
+	got := suggestApprovedRule(cfg, ask)
+	if !strings.Contains(got.Snippet, "# WARNING: rule 2 "+warning) {
+		t.Fatalf("suggestion = %+v, want the over_limit warning", got)
+	}
+}
+
+func TestRuleListingsShowOverLimit(t *testing.T) {
+	pids := int64(1000)
+	rule := config.RuleConfig{
+		Match:     config.MatchConfig{Method: "POST", Path: "/containers/create"},
+		Action:    "allow",
+		OverLimit: &config.OverLimitConfig{AllowedImages: []string{"ghcr.io/acme/debug:1"}, MaxPids: &pids},
+	}
+	cfg := &config.Config{
+		Rules:   []config.RuleConfig{rule},
+		Clients: config.ClientsConfig{Profiles: []config.ClientProfileConfig{{Name: "ci", Rules: []config.RuleConfig{rule}}}},
+	}
+	for name, print := range map[string]func(*bytes.Buffer){
+		"root":    func(out *bytes.Buffer) { printRules(out, ui.New(out), cfg, 1) },
+		"profile": func(out *bytes.Buffer) { printClientProfiles(out, ui.New(out), cfg) },
+	} {
+		var out bytes.Buffer
+		print(&out)
+		if want := "/containers/create over_limit=[allowed_images,max_pids]\n"; !strings.Contains(out.String(), want) {
+			t.Errorf("%s listing = %q, want %q", name, out.String(), want)
+		}
+	}
+	if got := ruleOverLimitSuffix(&config.OverLimitConfig{AllowedCapabilities: []string{"NET_ADMIN"}, MaxMemoryBytes: &pids, MaxMemorySwapBytes: &pids, MaxNanoCPUs: &pids}); got != " over_limit=[allowed_capabilities,max_memory_bytes,max_memory_swap_bytes,max_nano_cpus]" {
+		t.Errorf("suffix = %q", got)
 	}
 }
