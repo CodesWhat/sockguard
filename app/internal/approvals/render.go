@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -19,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/logopt"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // Rendering bounds (design note, section 10). A request that does not fit is
@@ -82,6 +82,9 @@ const (
 	ReasonValueTooLong  = "value_too_long"
 	ReasonInvalidQuery  = "invalid_query"
 	ReasonTooLarge      = "too_large"
+	// ReasonUnshowableAddress is a log destination the operator can't be
+	// shown without also being shown a credential.
+	ReasonUnshowableAddress = "unshowable_address"
 )
 
 // RenderInput is what the operator is shown for one ask. It carries no id or
@@ -247,7 +250,13 @@ func Render(in RenderInput) (Rendering, error) {
 			}
 			// The original value is bounded first, so hiding it never lets
 			// an oversized one through.
-			if shown := queryValue(in.Path, p[0], p[1]); shown != p[1] {
+			shown := queryValue(in.Path, p[0], p[1])
+			if takesLogOptionsQuery(in.Method, in.Path) && strings.EqualFold(p[0], "logOptions") {
+				if shown, err = queryLogOption(p[1]); err != nil {
+					return out, err
+				}
+			}
+			if shown != p[1] {
 				v = strconv.QuoteToASCII(shown)
 			}
 			b.WriteString("  " + k + " = " + v + "\n")
@@ -662,25 +671,58 @@ func (w *leafWalk) at(keys ...string) bool {
 	})
 }
 
-// logOptionMode judges one log option. Names match exactly, as dockerd reads
-// them. Only a string under a known name is shown, and an unknown name is
-// assumed to hold a credential.
-func logOptionMode(name string, v any) redactMode {
+// logOptionMode judges one log option. Only a string under a known name is
+// shown, and an unknown name is assumed to hold a credential. Names match
+// exactly, as dockerd reads them, except those Podman reads lowercased that
+// decide where logs go: driver, path and the address options.
+func logOptionMode(key string, v any) redactMode {
 	if _, ok := v.(string); ok {
+		name := logopt.OptionName(key)
 		switch {
-		case addressLogOptions[name]:
+		case logopt.IsAddressOption(name) || name == logopt.CredentialsEndpointOption:
 			return logAddress
-		case logopt.Replayable[name] || approvalLogOptions[name]:
+		// Podman's driver override and log file.
+		case name == "driver" || name == "path":
+			return redactNone
+		case logopt.Replayable[key] || approvalLogOptions[key]:
 			return redactNone
 		}
 	}
 	return logHidden
 }
 
-// addressLogOptions are the options that take an address or URL.
-var addressLogOptions = map[string]bool{
-	"awslogs-endpoint": true, "fluentd-address": true, "gelf-address": true,
-	"loki-url": true, "splunk-url": true, "syslog-address": true,
+// shownLogAddress is logopt.ShownAddress, refusing the request when the
+// destination can't be shown.
+func shownLogAddress(key, value string) (string, error) {
+	shown, ok := logopt.ShownAddress(key, value)
+	if !ok {
+		return "", notRenderable(ReasonUnshowableAddress, "the %s log option holds an address that can't be shown safely", logopt.OptionName(key))
+	}
+	return shown, nil
+}
+
+// queryLogOption applies the body's log option rules to one key=value entry of
+// a logOptions query parameter.
+func queryLogOption(option string) (string, error) {
+	key, value, ok := strings.Cut(option, "=")
+	if !ok {
+		return option, nil
+	}
+	switch logOptionMode(key, value) {
+	case redactNone:
+		return option, nil
+	case logAddress:
+		shown, err := shownLogAddress(key, value)
+		return key + "=" + shown, err
+	}
+	return key + "=" + redactedValue, nil
+}
+
+// takesLogOptionsQuery reports whether the request is Podman's kube play, which
+// takes log options in the query.
+func takesLogOptionsQuery(method, path string) bool {
+	m, ok := route.Lookup(method, path)
+	return ok && m.Class().Hook == route.HookLibpodPlayKube
 }
 
 // approvalLogOptions are the options an approver needs to judge where logs go.
@@ -694,60 +736,6 @@ var approvalLogOptions = map[string]bool{
 	"splunk-capath": true, "splunk-caname": true,
 	"syslog-tls-ca-cert": true, "syslog-tls-cert": true, "syslog-tls-key": true,
 	"loki-tls-ca-file": true, "loki-tls-cert-file": true, "loki-tls-key-file": true,
-	// Podman's log file.
-	"path": true,
-}
-
-// bareAddress is an address with no scheme: a host, with an optional port.
-var bareAddress = regexp.MustCompile(`^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?$`)
-
-// shownAddress keeps the scheme, host, port and path of an address and hides
-// userinfo, query values and the fragment. An address that can't be taken
-// apart safely is hidden whole.
-func shownAddress(v string) string {
-	if v == "" {
-		return v
-	}
-	if !strings.Contains(v, "://") {
-		if bareAddress.MatchString(v) {
-			return v
-		}
-		return redactedValue
-	}
-	u, err := url.Parse(v)
-	if err != nil || u.Scheme == "" || u.Opaque != "" {
-		return redactedValue
-	}
-	// An unescaped /, ? or # in a password ends the authority early, which
-	// leaves the @ outside the userinfo.
-	if strings.Contains(v, "@") && (u.User == nil || strings.Contains(u.EscapedPath()+u.RawQuery+u.EscapedFragment(), "@")) {
-		return redactedValue
-	}
-	if u.User == nil && u.RawQuery == "" && u.Fragment == "" {
-		return v
-	}
-	var b strings.Builder
-	b.WriteString(u.Scheme + "://")
-	if u.User != nil {
-		b.WriteString(redactedValue + "@")
-	}
-	b.WriteString(u.Host + u.EscapedPath())
-	if u.RawQuery != "" {
-		parts := strings.Split(u.RawQuery, "&")
-		for i, p := range parts {
-			// A part with no = can itself be the credential.
-			if k, _, ok := strings.Cut(p, "="); ok {
-				parts[i] = k + "=" + redactedValue
-			} else if p != "" {
-				parts[i] = redactedValue
-			}
-		}
-		b.WriteString("?" + strings.Join(parts, "&"))
-	}
-	if u.Fragment != "" {
-		b.WriteString("#" + redactedValue)
-	}
-	return b.String()
 }
 
 // atEnvParent reports whether the walk is at the root, or at
@@ -827,7 +815,13 @@ func (w *leafWalk) walk(v any, mode redactMode) error {
 				t = name + "=" + redactedValue
 			}
 		case logAddress:
-			t = shownAddress(t)
+			// logAddress is only set for the value of an option, so the
+			// last segment is its name.
+			shown, err := shownLogAddress(w.stack[len(w.stack)-1].key, t)
+			if err != nil {
+				return err
+			}
+			t = shown
 		}
 		q, err := quoteBounded("a value", t, MaxRenderValueBytes)
 		if err != nil {
