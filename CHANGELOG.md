@@ -49,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Require `libpod_network.allow_custom_ipam_config: true` for `routes` on `POST /libpod/networks/create`, as for `subnets`.
 - Recheck the proxy comparison against current releases and add rows for resource ceilings, image pull platforms and container healthchecks. The 11notes watchdog and YorvoGate mTLS cells are corrected.
 - The `ci` profile in `multi-listener.yaml` now refuses exec environment variables. Its `allowed_commands` list pins one command, and a variable such as `BASH_ENV` could run other code ahead of it. If your entrypoint needs variables, list their names in `allowed_env_vars` and remove `denied_env_vars`.
 - The GitHub release now stays a draft until every asset is attached, then one job publishes it, so the release pipeline works with GitHub immutable releases.

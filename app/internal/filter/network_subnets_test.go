@@ -147,3 +147,28 @@ func TestLibpodNetworkCreateAllowedSubnets(t *testing.T) {
 		})
 	}
 }
+
+func TestLibpodNetworkCreateRoutesNeedCustomIPAMConfig(t *testing.T) {
+	routes := `{"driver":"bridge","routes":[{"destination":"10.0.0.0/8","gateway":"10.20.0.5"}]}`
+	for name, tc := range map[string]struct {
+		opts   NetworkOptions
+		body   string
+		denied bool
+	}{
+		"default":                    {NetworkOptions{}, routes, true},
+		"allowed_subnets alone":      {NetworkOptions{AllowedSubnets: []string{"10.20.0.0/16"}}, routes, true},
+		"custom config allowed":      {NetworkOptions{AllowCustomIPAMConfig: true}, routes, false},
+		"custom config and a subnet": {NetworkOptions{AllowCustomIPAMConfig: true, AllowedSubnets: []string{"10.20.0.0/16"}}, routes, false},
+		"empty routes":               {NetworkOptions{}, `{"driver":"bridge","routes":[]}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reason, err := newNetworkPolicy(tc.opts).inspectLibpodCreate(nil, makeInspectRequest(t, tc.body), "/libpod/networks/create")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (reason != "") != tc.denied {
+				t.Errorf("reason = %q, want denied %v", reason, tc.denied)
+			}
+		})
+	}
+}
