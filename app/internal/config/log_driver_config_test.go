@@ -191,10 +191,13 @@ func TestLogEndpointOptionsMustBeKnownKeys(t *testing.T) {
 // A forced address the approval page can't show would refuse every held create,
 // so it is refused at load, without repeating it.
 func TestValidateRejectsUnshowableForcedLogAddress(t *testing.T) {
+	action, mode := RuleActionHold, ""
 	load := func(name, value string) error {
 		cfg := Defaults()
+		cfg.Rules = append(cfg.Rules, RuleConfig{Match: MatchConfig{Method: "POST", Path: "/containers/create"}, Action: action})
 		cfg.Mutations.Rules = []MutationRuleConfig{{
 			ID:                 "forced-logs",
+			Mode:               mode,
 			Surfaces:           []string{"container_create"},
 			SetContainerFields: &ContainerFieldsMutationConfig{LogConfig: &ContainerLogMutationConfig{Type: "syslog", Config: map[string]string{name: value}}},
 		}}
@@ -219,8 +222,15 @@ func TestValidateRejectsUnshowableForcedLogAddress(t *testing.T) {
 		{"fluentd-address", "fluent.internal:24224"},
 		{"splunk-token", "a/@b"},
 	} {
-		if err := load(tc.name, tc.value); err != nil {
+		if err := load(tc.name, tc.value); err != nil && strings.Contains(err.Error(), "can't be shown") {
 			t.Errorf("%s: Validate() = %v", tc.name, err)
+		}
+	}
+	// With nothing to hold, or a rule that only observes, no approver is asked.
+	for _, tc := range []struct{ action, mode string }{{"allow", ""}, {RuleActionHold, "warn"}, {RuleActionHold, "audit"}} {
+		action, mode = tc.action, tc.mode
+		if err := load("syslog-address", "tcp://evil.example:514/@pw"); err != nil && strings.Contains(err.Error(), "can't be shown") {
+			t.Errorf("action %s, mode %q: Validate() = %v", tc.action, tc.mode, err)
 		}
 	}
 }

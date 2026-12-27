@@ -26,8 +26,9 @@ type mutationFieldClaim struct {
 }
 
 // validateMutationSetContainerFields validates one rule's set_container_fields
-// block and returns the fields it claims on each surface.
-func validateMutationSetContainerFields(prefix string, rule MutationRuleConfig) ([]string, []mutationFieldClaim) {
+// block and returns the fields it claims on each surface. holds is whether any
+// rule can hold a request for approval.
+func validateMutationSetContainerFields(prefix string, rule MutationRuleConfig, holds bool) ([]string, []mutationFieldClaim) {
 	var errs []string
 	block := prefix + ".set_container_fields"
 	for _, surface := range rule.Surfaces {
@@ -37,6 +38,8 @@ func validateMutationSetContainerFields(prefix string, rule MutationRuleConfig) 
 	}
 
 	set := rule.SetContainerFields
+	mode, _ := ParseRolloutMode(rule.Mode)
+	enforced := mode == RolloutEnforce
 	var fields []string
 
 	if set.User != nil {
@@ -79,9 +82,10 @@ func validateMutationSetContainerFields(prefix string, rule MutationRuleConfig) 
 			for _, name := range slices.Sorted(maps.Keys(logConfig.Config)) {
 				validateMutationFieldString(block+".log_config.config option name", name, true, &errs)
 				validateMutationFieldString(fmt.Sprintf("%s.log_config.config[%q]", block, name), logConfig.Config[name], false, &errs)
-				// The approval page refuses an address it can't show, which would
-				// refuse every held create. The value is not repeated.
-				if _, ok := logopt.ShownAddress(name, logConfig.Config[name]); !ok {
+				// The approval page refuses an address it can't show, so a rule that
+				// applies one would refuse every held create. The value is not
+				// repeated.
+				if _, ok := logopt.ShownAddress(name, logConfig.Config[name]); !ok && holds && enforced {
 					errs = append(errs, fmt.Sprintf("%s.log_config.config[%q] is an address that can't be shown to an approver without a credential", block, logopt.OptionName(name)))
 				}
 			}

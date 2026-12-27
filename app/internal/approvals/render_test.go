@@ -778,6 +778,7 @@ func FuzzRenderRequest(f *testing.F) {
 	f.Add([]byte(""), "/images/create", "fromImage=a%00b", "")
 
 	f.Fuzz(func(t *testing.T, body []byte, path, rawQuery, header string) {
+		assertLogHostShown(t, body)
 		in := renderInput(path, rawQuery, "")
 		in.Body = body
 		in.RawPath = path + "/"
@@ -821,7 +822,6 @@ func FuzzRenderRequest(f *testing.F) {
 			t.Fatalf("summary is not the leaf-free prefix of the rendering:\n%q", sum)
 		}
 		assertEnvelopeGrammar(t, got.Text)
-		assertLogHostShown(t, body)
 		// Only the size of the body is in the envelope, so a body one byte
 		// longer must move the digest.
 		if len(body) < 1024 {

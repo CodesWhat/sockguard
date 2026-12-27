@@ -1324,7 +1324,7 @@ func validateMutationsConfig(cfg *Config) []string {
 		case blocks == 0:
 			errs = append(errs, fmt.Sprintf(oneBlock, prefix, "neither"))
 		case rule.SetContainerFields != nil:
-			fieldErrs, claims := validateMutationSetContainerFields(prefix, rule)
+			fieldErrs, claims := validateMutationSetContainerFields(prefix, rule, len(holdRuleSites(cfg)) > 0)
 			errs = append(errs, fieldErrs...)
 			fieldClaims = append(fieldClaims, claims...)
 		case rule.RemapBindSource != nil:

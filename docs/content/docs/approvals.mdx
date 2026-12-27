@@ -269,8 +269,8 @@ and is never held. That covers an address with no scheme that isn't a plain
 host and port (`fluentd-address` is read as `tcp://`, as dockerd does), an `@`
 that could belong to a password or to the path, such as
 `udp://logs.example/@`, and an address split by an `=` in the option's name. A
-`set_container_fields` rule that forces such an address is rejected when the
-config loads.
+`set_container_fields` rule in `enforce` mode that forces such an address is
+rejected when the config loads, if any rule holds requests.
 
 In the query string of a create or update, `log_configuration` is hidden whole,
 and so is a `HostConfig` that has a `LogConfig`.
