@@ -2,6 +2,7 @@ package filter
 
 import (
 	"fmt"
+	"net/url"
 	"testing"
 )
 
@@ -72,9 +73,15 @@ func TestLogDriverExactEndpointValuesOnEverySurface(t *testing.T) {
 			makeInspectRequest(t, `{"Image":"alpine","HostConfig":{"LogConfig":{"Type":"syslog","Config":{"syslog-address":"`+tt.value+`"}}}}`), "/containers/create")
 		check("container create", reason, err)
 
-		p := newLogDriverPolicy(drivers, options)
-		check("service", p.denyMapReason("service", "syslog", map[string]string{"syslog-address": tt.value}), nil)
-		check("libpod container create", p.denyMapReason("libpod container create", "syslog", map[string]string{"syslog-address": tt.value}), nil)
-		check("libpod kube play", p.denyArgsReason("libpod kube play", "syslog", []string{"syslog-address=" + tt.value}), nil)
+		reason, err = newServicePolicy(ServiceOptions{AllowOfficial: true, AllowedLogDrivers: drivers, AllowedLogEndpointOptions: options}).inspect(nil,
+			makeInspectRequest(t, `{"Name":"web","TaskTemplate":{"ContainerSpec":{"Image":"alpine"},"LogDriver":{"Name":"syslog","Options":{"syslog-address":"`+tt.value+`"}}}}`), "/services/create")
+		check("service", reason, err)
+		reason, err = newLibpodContainerCreatePolicy(LibpodContainerCreateOptions{AllowSystemdMode: true, AllowedLogDrivers: drivers, AllowedLogEndpointOptions: options}).inspect(nil,
+			makeInspectRequest(t, `{"image":"alpine","log_configuration":{"driver":"syslog","options":{"syslog-address":"`+tt.value+`"}}}`), "/libpod/containers/create")
+		check("libpod container create", reason, err)
+		r := makeInspectRequest(t, "")
+		r.URL.RawQuery = url.Values{"logDriver": {"syslog"}, "logOptions": {"syslog-address=" + tt.value}}.Encode()
+		reason, err = newLibpodPlayKubePolicy(LibpodPlayKubeOptions{AllowedLogDrivers: drivers, AllowedLogEndpointOptions: options}).inspect(nil, r, "/libpod/play/kube")
+		check("libpod kube play", reason, err)
 	}
 }
