@@ -29,6 +29,7 @@ command frontend
 command healthcheck
 command match
 command policy
+command policy from-env
 command policy suggest
 command report
 command serve
@@ -128,6 +129,8 @@ flag match --profile string
 flag match --source-ip string
 flag policy --config string -c
 flag policy --policy-bundle-trust-config string
+flag policy from-env --config string -c
+flag policy from-env --policy-bundle-trust-config string
 flag policy suggest --config string -c
 flag policy suggest --from string
 flag policy suggest --policy-bundle-trust-config string

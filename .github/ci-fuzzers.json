@@ -29,6 +29,7 @@
   { "name": "FuzzDecode", "pkg": "./internal/dockerfilters/" },
   { "name": "FuzzProxyHeadersAndBody", "pkg": "./internal/proxy/" },
   { "name": "FuzzHijackHeadersAndBody", "pkg": "./internal/proxy/" },
+  { "name": "FuzzPolicyFromEnv", "pkg": "./internal/cmd/" },
   { "name": "FuzzPathRoutingDifferential", "pkg": "./internal/differential/" },
   { "name": "FuzzVisibilityFilter", "pkg": "./internal/visibility/" },
   { "name": "FuzzLibpodPathIdentifiers", "pkg": "./internal/visibility/" },

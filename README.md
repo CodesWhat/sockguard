@@ -485,6 +485,7 @@ sockguard healthcheck                               # Is the running proxy answe
 sockguard report -o markdown                        # CIS Docker Benchmark v1.6.0 configuration report
 sockguard tls bootstrap --dir /etc/sockguard/tls --server-name HOST --client NAME
                                                     # Create a CA, server cert and client certs plus the listen.tls config
+sockguard policy from-env                           # Print the YAML config for Tecnativa/LinuxServer variables
 sockguard policy suggest --from access.log          # Suggest allow rules for policy misses in warn/audit logs
 sockguard version                                   # Print version
 ```

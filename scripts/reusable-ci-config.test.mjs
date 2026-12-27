@@ -81,6 +81,7 @@ const FUZZERS = [
   ["FuzzDecode", "./internal/dockerfilters/"],
   ["FuzzProxyHeadersAndBody", "./internal/proxy/"],
   ["FuzzHijackHeadersAndBody", "./internal/proxy/"],
+  ["FuzzPolicyFromEnv", "./internal/cmd/"],
   ["FuzzPathRoutingDifferential", "./internal/differential/"],
   ["FuzzVisibilityFilter", "./internal/visibility/"],
   ["FuzzLibpodPathIdentifiers", "./internal/visibility/"],
