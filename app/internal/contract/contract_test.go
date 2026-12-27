@@ -27,10 +27,22 @@ func TestContractFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kinds := []string{"command", "exit", "flag", "metric", "reason_code", "schema"}
+	kinds := []string{"command", "exit", "flag", "metric", "reason_code", "schema", "schema_field"}
 	seen := map[string]bool{}
+	removed := map[string]bool{}
 	for _, line := range lines {
 		kind, _, _ := strings.Cut(line, " ")
+		if kind == "removed" {
+			fact, ok := contract.Removed(line)
+			if factKind, _, _ := strings.Cut(fact, " "); !ok || !slices.Contains(kinds, factKind) {
+				t.Errorf("write %q as \"removed <line> -- <reason>\"", line)
+			}
+			if removed[fact] {
+				t.Errorf("%q is removed twice", fact)
+			}
+			removed[fact] = true
+			continue
+		}
 		if !slices.Contains(kinds, kind) {
 			t.Errorf("unknown kind in %q", line)
 		}
