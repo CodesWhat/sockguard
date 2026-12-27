@@ -2910,6 +2910,26 @@ func validateSwarmConfig(prefix string, cfg SwarmRequestBodyConfig) []string {
 		}
 		errs = append(errs, fmt.Sprintf("%s.swarm.allowed_join_remote_addrs entries must be bare host[:port] values, got %q", prefix, remoteAddr))
 	}
+	for _, list := range []struct {
+		key, form string
+		entries   []string
+		valid     func(string) bool
+	}{
+		{"allowed_listen_addrs", "IP address or interface name with an optional port", cfg.AllowedListenAddrs, filter.ValidSwarmListenAddr},
+		{"allowed_advertise_addrs", "IP address or interface name with an optional port", cfg.AllowedAdvertiseAddrs, filter.ValidSwarmAdvertiseAddr},
+		{"allowed_data_path_addrs", "IP address or interface name without a port", cfg.AllowedDataPathAddrs, filter.ValidSwarmDataPathAddr},
+	} {
+		for _, entry := range list.entries {
+			if !list.valid(entry) {
+				errs = append(errs, fmt.Sprintf("%s.swarm.%s entries must be an %s, got %q", prefix, list.key, list.form, entry))
+			}
+		}
+	}
+	for _, port := range cfg.AllowedDataPathPorts {
+		if port < filter.MinSwarmDataPathPort || port > filter.MaxSwarmDataPathPort {
+			errs = append(errs, fmt.Sprintf("%s.swarm.allowed_data_path_ports entries must be between %d and %d, got %d", prefix, filter.MinSwarmDataPathPort, filter.MaxSwarmDataPathPort, port))
+		}
+	}
 	return errs
 }
 

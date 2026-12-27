@@ -498,6 +498,10 @@ func (c SwarmRequestBodyConfig) ToFilterOptions() filter.SwarmOptions {
 		AllowSigningCAUpdate:          c.AllowSigningCAUpdate,
 		AllowUnlock:                   c.AllowUnlock,
 		AllowDefaultAddrPool:          c.AllowDefaultAddrPool,
+		AllowedListenAddrs:            c.AllowedListenAddrs,
+		AllowedAdvertiseAddrs:         c.AllowedAdvertiseAddrs,
+		AllowedDataPathAddrs:          c.AllowedDataPathAddrs,
+		AllowedDataPathPorts:          c.AllowedDataPathPorts,
 	}
 }
 
