@@ -1,0 +1,84 @@
+---
+title: Stability
+description: The reason codes, metrics, commands, flags, exit codes and schemas that stay the same within a major version of Sockguard, and what can change.
+---
+
+You can build alerts on Sockguard's reason codes and metrics and scripts on its
+CLI. Those names stay for the whole major version. This applies to v3 from the
+first stable release that includes
+[`app/contract/v3.txt`](https://github.com/CodesWhat/sockguard/blob/main/app/contract/v3.txt).
+
+## What stays
+
+- **Reason codes.** Every code in a refusal body, log line, audit event or
+  metric label. This includes the `reason` field of throttle and approval-hold
+  refusals and of approval audit records, which hold codes.
+- **Metrics.** Each metric's name, type and label names.
+- **CLI.** Command names, flag names, shorthands and value types, and exit
+  codes: `0` for success, `1` for an error.
+- **JSON Schemas.** The files published under
+  `https://getsockguard.com/schema/`, and the fields already in them. That
+  covers the JSON output of commands, response and webhook bodies, and log
+  records. A field keeps its type and its listed values, and an output field
+  that's always present stays that way.
+
+## What can change
+
+- The wording of human-readable text: `message` and free-text `reason` fields,
+  log messages and metric help text. The `msg` values listed in the
+  [access log schema](https://getsockguard.com/schema/access-log.schema.json)
+  stay.
+- Banners, tables and other text output meant for people. Scripts should use
+  the JSON output where a command has it.
+- New reason codes, metrics, label values, commands, flags and schema fields can
+  be added in any release. Match codes by prefix or keep a fallback for ones you
+  don't know, and ignore JSON fields you don't know.
+- An optional output field can become always present.
+- A minor release can make a default stricter for security. The changelog says
+  so.
+
+Help and shell completion commands aren't covered.
+
+## Read the contract file
+
+The file has one fact per line, sorted:
+
+```text
+command policy suggest
+exit 1 error
+flag match --method string -X
+metric sockguard_throttle_requests_total counter mode,profile,reason_code
+reason_code no_matching_allow_rule
+schema refusal.schema.json
+schema_field refusal.schema.json reason_code string optional
+schema_value access-log.schema.json msg "request_denied"
+```
+
+`(root)` in a `flag` line is `sockguard` run with no command. A `schema_field`
+line gives a field's path, its type and whether it's `required`, which means always
+present in the object that holds it. In a path, `[]` is an array item and `*` a
+map value, and `element` in place of `required` marks the type of either. A
+`schema_value` line is one of the values a field is limited to. A schema that
+describes several responses names the one a field is in, like
+`approvals-api.schema.json#list`. For the config file, `sockguard.schema.json`,
+only the top-level keys are listed. Changes to other settings are listed in the
+changelog and in [Deprecations](/deprecations).
+
+To see what a newer release added, diff the file between the two tags.
+
+## Breaking changes
+
+Removing or renaming anything in the file waits for the next major version,
+which starts a new file. Within a major version, something is only removed to
+fix a security problem. The changelog lists the removal, and the file keeps a
+record of it with the reason:
+
+```text
+removed <line> -- <reason>
+```
+
+CI compares the file with the one tagged for the newest release in
+`CHANGELOG.md`, so a maintenance branch is held to its own last release. A
+change that drops a line that release shipped fails unless a `removed` entry
+accounts for it. Removals of configuration settings are listed in
+[Deprecations](/deprecations).

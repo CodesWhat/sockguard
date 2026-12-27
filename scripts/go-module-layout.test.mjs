@@ -154,7 +154,7 @@ test("container and coverage tooling preserve app as the package subdirectory", 
   const goTestScript = read("scripts/ci/go-test.sh");
   assert.match(
     goTestScript,
-    /grep -vE 'github\.com\/codeswhat\/sockguard\/v3\/app\/internal\/\(differential\|testcert\|testhelp\|buildkitproto\)\/'/,
+    /grep -vE 'github\.com\/codeswhat\/sockguard\/v3\/app\/internal\/\(contract\|differential\|testcert\|testhelp\|buildkitproto\)\/'/,
   );
 });
 

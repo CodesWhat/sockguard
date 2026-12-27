@@ -63,7 +63,7 @@ describe("quality mutation workflow", () => {
     // Independent derivation of the eligible set: every directory under
     // app/internal, at any depth, with a source file and a test file,
     // skipping testdata trees and the two test-fixture packages.
-    const fixtures = new Set(["testcert", "testhelp"]);
+    const fixtures = new Set(["contract", "testcert", "testhelp"]);
     const eligible = [];
     const walk = (rel) => {
       const dir = resolve(repoRoot, "app", "internal", rel);
