@@ -451,6 +451,7 @@ type endpointIntent struct {
 	LinkLocalIPs []string
 	HasMAC       bool
 	Aliases      []string
+	DNSNames     []string
 	Links        []string
 	DriverOpts   int
 	GwPriority   int
@@ -515,8 +516,11 @@ type createIntent struct {
 	Scalars          scalarsIntent
 
 	Endpoints []endpointIntent
-	Ports     []portIntent
-	Nets      []string
+	// ModeEndpoint holds the endpoint settings a compat NetworkMode carries
+	// after the network name. It stays out of Endpoints, whose names are unique.
+	ModeEndpoint endpointIntent
+	Ports        []portIntent
+	Nets         []string
 
 	// NetCNI is libpod's cni_networks, which the typed request doesn't carry
 	// (naming it would make it a known root field), so the exposure guard sets
@@ -1050,6 +1054,36 @@ func lowerCompatEndpoints(req *containerCreateRequest, it *createIntent) {
 		it.Endpoints = append(it.Endpoints, endpoint)
 	}
 	slices.SortFunc(it.Endpoints, compareEndpoints)
+	lowerNetworkModeOptions(req.HostConfig.NetworkMode, &it.ModeEndpoint)
+}
+
+// lowerNetworkModeOptions reads the endpoint settings Podman's compat create
+// takes after a network name, such as "net:ip=10.0.0.5,alias=web" (Podman
+// 6.2.1, pkg/specgen/namespaces.go parseBridgeNetworkOptions). A key it doesn't
+// know becomes a driver option there, so one does here too. pasta and
+// slirp4netns options are something else, see HostStackReason.
+func lowerNetworkModeOptions(mode string, out *endpointIntent) {
+	name, options, _ := strings.Cut(mode, ":")
+	if options == "" {
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "container", "ns", "service", "pasta", "slirp4netns":
+		return
+	}
+	for option := range strings.SplitSeq(options, ",") {
+		key, value, _ := strings.Cut(option, "=")
+		switch key {
+		case "ip", "ip6":
+			out.StaticIPs = append(out.StaticIPs, value)
+		case "mac":
+			out.HasMAC = true
+		case "alias":
+			out.Aliases = append(out.Aliases, value)
+		default:
+			out.DriverOpts++
+		}
+	}
 }
 
 // lowerCompatNetworks lowers NetworkMode's network name and the endpoint
@@ -1115,6 +1149,7 @@ func (it *createIntent) lowerCompatEndpoint(ep *networkEndpointConfig, out *endp
 	out.StaticPrefix = ep.IPPrefixLen != 0 || ep.GlobalIPv6PrefixLen != 0
 	out.HasMAC = strings.TrimSpace(ep.MacAddress) != ""
 	out.Aliases = ep.Aliases
+	out.DNSNames = ep.DNSNames
 	out.Links = ep.Links
 	out.DriverOpts = len(ep.DriverOpts)
 	out.GwPriority = ep.GwPriority

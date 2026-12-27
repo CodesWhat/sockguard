@@ -167,7 +167,7 @@ func evalEndpointConfig(it *createIntent, p *createPolicy) string {
 			return reason
 		}
 	}
-	return ""
+	return endpointReason(&it.ModeEndpoint, p)
 }
 
 func endpointReason(ep *endpointIntent, p *createPolicy) string {
@@ -191,7 +191,7 @@ func endpointReason(ep *endpointIntent, p *createPolicy) string {
 	if !g.AllowGwPriority && ep.GwPriority != 0 {
 		return prefix + " denied: endpoint gateway priority is not allowed"
 	}
-	if g.DenyAliases && len(ep.Aliases) > 0 {
+	if g.DenyAliases && len(ep.Aliases)+len(ep.DNSNames) > 0 {
 		return prefix + " denied: endpoint aliases are not allowed"
 	}
 	return ""

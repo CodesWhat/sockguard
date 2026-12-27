@@ -750,7 +750,8 @@ func TestContainerCreatePolicyInspectNamespacePathNeedsTheHostGate(t *testing.T)
 
 		t.Run(field.jsonField+"/a value that only contains ns:", func(t *testing.T) {
 			body := fmt.Sprintf(`{"HostConfig":{%q:"xns:/proc/1/ns/x"}}`, field.jsonField)
-			if reason := inspect(t, ContainerCreateOptions{}, body); reason != "" {
+			// As a NetworkMode this names the network "xns" with an option.
+			if reason := inspect(t, ContainerCreateOptions{AllowEndpointConfig: true}, body); reason != "" {
 				t.Fatalf("inspect() reason = %q, want empty", reason)
 			}
 		})
