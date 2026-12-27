@@ -63,6 +63,10 @@ type Rule struct {
 	// named top-level field with a value matching one of its patterns. See
 	// CompiledRule.matchesBody.
 	Body map[string][]string
+	// OverLimit, on an allow or hold rule, holds a create the profile's limits
+	// refuse when it passes with these wider ones. CompileRule rejects it on a
+	// plain deny.
+	OverLimit *OverLimit
 }
 
 type httpMethodMask uint16
@@ -117,6 +121,8 @@ type CompiledRule struct {
 	// matches when its query or body cannot be evaluated, exactly as a deny
 	// rule does, and nothing can dodge it with an unreadable request.
 	Hold bool
+	// OverLimit is the rule's over_limit block, or nil.
+	OverLimit *OverLimit
 }
 
 // ProjectHoldToAllow returns rules with every hold rule read as an allow rule.
@@ -199,6 +205,9 @@ func CompileRule(r Rule) (*CompiledRule, error) {
 	if r.Hold && r.Action != ActionDeny {
 		return nil, errors.New("a hold rule must carry the deny action")
 	}
+	if r.OverLimit != nil && !r.Hold && r.Action != ActionAllow {
+		return nil, errors.New("over_limit is only supported on an allow or hold rule")
+	}
 	var methodMask httpMethodMask
 	var unknownMethods []string
 	matchAllMethods := false
@@ -253,6 +262,7 @@ func CompileRule(r Rule) (*CompiledRule, error) {
 		Reason:          r.Reason,
 		Index:           r.Index,
 		Hold:            r.Hold,
+		OverLimit:       r.OverLimit,
 	}
 
 	// The four fast paths compare bytes; the regex compares runes. Those agree

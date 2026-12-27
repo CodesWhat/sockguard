@@ -58,6 +58,7 @@ const FUZZERS = [
   ["FuzzCompileRule", "./internal/filter/"],
   ["FuzzBuild", "./internal/filter/"],
   ["FuzzContainerCreate", "./internal/filter/"],
+  ["FuzzOverLimitForwardsNothingUnapproved", "./internal/filter/"],
   ["FuzzExec", "./internal/filter/"],
   ["FuzzImagePull", "./internal/filter/"],
   ["FuzzVolume", "./internal/filter/"],

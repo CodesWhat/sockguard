@@ -28,6 +28,12 @@ type OfflineBodyResult struct {
 	NotEvaluated []string
 }
 
+// OverLimitEligible reports whether the refusal is one a rule's over_limit
+// block could ask an operator about.
+func (r OfflineBodyResult) OverLimitEligible() bool {
+	return r.Denied && overLimitEligible(r.ReasonCode, r.Status, r.Hard)
+}
+
 // InspectBodyOffline runs the same inspector table the middleware runs, for
 // one request, against cfg. normalizedPath must come from NormalizePath. The
 // exec inspectors' live lookups (target protection label, existing exec

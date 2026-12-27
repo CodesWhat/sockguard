@@ -222,7 +222,10 @@ type runtimePolicy struct {
 	// holdRules holds the Index of every rule configured as action: hold.
 	// Indexes that more than one rule shares, with any of them not a hold,
 	// are left out so an ambiguous match reads as a plain deny.
-	holdRules               map[int]struct{}
+	holdRules map[int]struct{}
+	// overLimit holds the wider policy of each rule with an over_limit block,
+	// by rule index. It's nil without one.
+	overLimit               map[int]*overLimitPolicy
 	denyResponseVerbosity   DenyResponseVerbosity
 	inspectPoliciesByMethod map[string][]requestInspectPolicy
 	// requiredMutations are the admission-mutation entries that must also run
@@ -295,11 +298,20 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 	// Options.Mutation's doc comment).
 	mutationEng := newMutationEngine(opts.Mutation)
 	opts.Exec.sessions = opts.ExecSessions
-	defaultPolicy := compileRuntimePolicy(rules, opts.PolicyConfig, mutationEng)
+	// An over_limit block does nothing without somewhere to ask, so the wider
+	// policies are only compiled with approvals on.
+	compile := func(rules []*CompiledRule, cfg PolicyConfig) runtimePolicy {
+		policy := compileRuntimePolicy(rules, cfg, mutationEng)
+		if opts.Approvals != nil && opts.Approvals.Registry != nil {
+			policy.overLimit = compileOverLimitPolicies(rules, cfg, mutationEng)
+		}
+		return policy
+	}
+	defaultPolicy := compile(rules, opts.PolicyConfig)
 	profilePolicies := make(map[string]runtimePolicy, len(opts.Profiles))
 	for name, profile := range opts.Profiles {
 		profile.Exec.sessions = opts.ExecSessions
-		profilePolicies[name] = compileRuntimePolicy(profile.Rules, profile.PolicyConfig, mutationEng)
+		profilePolicies[name] = compile(profile.Rules, profile.PolicyConfig)
 	}
 
 	return func(next http.Handler) http.Handler {
@@ -376,6 +388,7 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 					w: w, r: r, logger: logger, meta: meta,
 					a: opts.Approvals, allowReadExfil: opts.AllowReadExfiltration,
 					policy:   activePolicy,
+					over:     activePolicy.overLimit[ruleIndex],
 					normPath: normPath, scpRoutePath: scpRoutePath, encodedScp: encodedScp,
 					ruleIndex: ruleIndex,
 				}
@@ -387,7 +400,30 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 
 			inspected := action == ActionAllow
 			if action == ActionAllow {
-				denyReason, denyReasonCode, status, hardInspection := runAllowedInspectionDetail(activePolicy, logger, w, r, normPath)
+				var denyReason, denyReasonCode string
+				var status int
+				var hardInspection bool
+				// Warn and audit rollouts never ask, so they take today's path.
+				if wider := activePolicy.overLimit[ruleIndex]; wider != nil && !meta.AllowsPassThrough() {
+					hold := holdRequest{
+						w: w, r: r, logger: logger, meta: meta,
+						a: opts.Approvals, allowReadExfil: opts.AllowReadExfiltration,
+						policy:   activePolicy,
+						over:     wider,
+						normPath: normPath, scpRoutePath: scpRoutePath, encodedScp: encodedScp,
+						ruleIndex: ruleIndex,
+					}
+					verdict := hold.runAllowRule()
+					if verdict.held {
+						if verdict.approved {
+							next.ServeHTTP(w, r)
+						}
+						return
+					}
+					denyReason, denyReasonCode, status, hardInspection = verdict.reason, verdict.code, verdict.status, verdict.hard
+				} else {
+					denyReason, denyReasonCode, status, hardInspection = runAllowedInspectionDetail(activePolicy, logger, w, r, normPath)
+				}
 				if removeSpooledBody := closeSpooledRequestBody(logger, r); removeSpooledBody != nil {
 					defer removeSpooledBody()
 				}
