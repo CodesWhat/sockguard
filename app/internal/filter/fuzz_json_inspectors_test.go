@@ -173,6 +173,8 @@ func FuzzSwarm(f *testing.F) {
 	f.Add("/swarm/init", "", []byte(`{"ForceNewCluster":true,"Spec":{"CAConfig":{"ExternalCAs":[{}]}}}`))
 	f.Add("/swarm/init", "", []byte(`{"DefaultAddrPool":["10.20.0.0/16"],"SubnetSize":26}`))
 	f.Add("/swarm/join", "", []byte(`{"RemoteAddrs":["manager.internal:2377","other.internal:2377"]}`))
+	f.Add("/swarm/init", "", []byte(`{"ListenAddr":"tcp://[::]:2377","AdvertiseAddr":"eth0","DataPathAddr":"fd00::1","DataPathPort":5000}`))
+	f.Add("/swarm/join", "", []byte(`{"ListenAddr":"0.0.0.0","AdvertiseAddr":"10.0.0.10:2377","DataPathAddr":"10.0.0.10"}`))
 	f.Add("/swarm/update", "rotateWorkerToken=1&rotateManagerUnlockKey=1", []byte(`{"CAConfig":{"SigningCAKey":"pem"},"EncryptionConfig":{"AutoLockManagers":true}}`))
 	f.Add("/v1.54/swarm/update", "", []byte(`{`))
 	f.Add("/swarm/init", "", bytes.Repeat([]byte("a"), maxSwarmBodyBytes+1))
@@ -183,6 +185,10 @@ func FuzzSwarm(f *testing.F) {
 		AllowedJoinRemoteAddrs: []string{"manager.internal:2377"},
 		AllowTokenRotation:     true,
 		AllowSigningCAUpdate:   true,
+		AllowedListenAddrs:     []string{"0.0.0.0:2377", "::"},
+		AllowedAdvertiseAddrs:  []string{"eth0", "10.0.0.10"},
+		AllowedDataPathAddrs:   []string{"fd00::1", "10.0.0.10"},
+		AllowedDataPathPorts:   []int{5000},
 	})
 
 	f.Fuzz(func(t *testing.T, path, rawQuery string, body []byte) {

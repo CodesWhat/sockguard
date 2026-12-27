@@ -24,6 +24,12 @@ type SwarmOptions struct {
 	AllowSigningCAUpdate          bool
 	AllowUnlock                   bool
 	AllowDefaultAddrPool          bool
+	// The addresses an init or join may choose. An empty list restricts
+	// nothing, unlike AllowedJoinRemoteAddrs.
+	AllowedListenAddrs    []string
+	AllowedAdvertiseAddrs []string
+	AllowedDataPathAddrs  []string
+	AllowedDataPathPorts  []int
 }
 
 type swarmPolicy struct {
@@ -36,10 +42,18 @@ type swarmPolicy struct {
 	allowSigningCAUpdate          bool
 	allowUnlock                   bool
 	allowDefaultAddrPool          bool
+	allowedListenAddrs            swarmAddrAllowlist
+	allowedAdvertiseAddrs         swarmAddrAllowlist
+	allowedDataPathAddrs          swarmAddrAllowlist
+	allowedDataPathPorts          []int
 }
 
 type swarmInitRequest struct {
-	ForceNewCluster bool `json:"ForceNewCluster"`
+	ListenAddr      string `json:"ListenAddr"`
+	AdvertiseAddr   string `json:"AdvertiseAddr"`
+	DataPathAddr    string `json:"DataPathAddr"`
+	DataPathPort    uint32 `json:"DataPathPort"`
+	ForceNewCluster bool   `json:"ForceNewCluster"`
 	// AutoLockManagers is init's own field, separate from the spec's
 	// EncryptionConfig. The daemon honors either one when it creates the
 	// cluster.
@@ -95,6 +109,10 @@ func newSwarmPolicy(opts SwarmOptions) swarmPolicy {
 		allowSigningCAUpdate:          opts.AllowSigningCAUpdate,
 		allowUnlock:                   opts.AllowUnlock,
 		allowDefaultAddrPool:          opts.AllowDefaultAddrPool,
+		allowedListenAddrs:            newSwarmAddrAllowlist(opts.AllowedListenAddrs, swarmListenEntry),
+		allowedAdvertiseAddrs:         newSwarmAddrAllowlist(opts.AllowedAdvertiseAddrs, swarmAdvertiseEntry),
+		allowedDataPathAddrs:          newSwarmAddrAllowlist(opts.AllowedDataPathAddrs, swarmDataPathAddrKey),
+		allowedDataPathPorts:          slices.Clone(opts.AllowedDataPathPorts),
 	}
 }
 
@@ -151,6 +169,12 @@ func (p swarmPolicy) inspectInit(logger *slog.Logger, r *http.Request) (string, 
 	if !p.allowDefaultAddrPool && setsSwarmAddressPool(req) {
 		return "swarm init denied: setting the default address pool or subnet size requires request_body.swarm.allow_default_addr_pool", nil
 	}
+	if denial := p.addressDenial(req.ListenAddr, req.AdvertiseAddr, req.DataPathAddr); denial != "" {
+		return "swarm init denied: " + denial, nil
+	}
+	if !p.dataPathPortAllowed(req.DataPathPort) {
+		return fmt.Sprintf("swarm init denied: data path port %d is not in allowed_data_path_ports", req.DataPathPort), nil
+	}
 
 	return "", nil
 }
@@ -181,8 +205,30 @@ func (p swarmPolicy) inspectJoin(logger *slog.Logger, r *http.Request) (string, 
 		}
 		return fmt.Sprintf("swarm join denied: remote address %q is not allowlisted", normalized), nil
 	}
+	if denial := p.addressDenial(req.ListenAddr, req.AdvertiseAddr, req.DataPathAddr); denial != "" {
+		return "swarm join denied: " + denial, nil
+	}
 
 	return "", nil
+}
+
+// addressDenial checks the addresses an init or join chooses for this node.
+func (p swarmPolicy) addressDenial(listenAddr, advertiseAddr, dataPathAddr string) string {
+	if !p.allowedListenAddrs.permits(listenAddr, swarmListenAddrKey) {
+		return fmt.Sprintf("listen address %q is not in allowed_listen_addrs", listenAddr)
+	}
+	if !p.allowedAdvertiseAddrs.permits(advertiseAddr, swarmAdvertiseAddrKey(listenAddr)) {
+		return fmt.Sprintf("advertise address %q is not in allowed_advertise_addrs", advertiseAddr)
+	}
+	if !p.allowedDataPathAddrs.permits(dataPathAddr, swarmDataPathAddrKey) {
+		return fmt.Sprintf("data path address %q is not in allowed_data_path_addrs", dataPathAddr)
+	}
+	return ""
+}
+
+// dataPathPortAllowed passes 0, which the daemon reads as its default port.
+func (p swarmPolicy) dataPathPortAllowed(port uint32) bool {
+	return len(p.allowedDataPathPorts) == 0 || port == 0 || slices.Contains(p.allowedDataPathPorts, int(port))
 }
 
 func (p swarmPolicy) inspectUpdate(logger *slog.Logger, r *http.Request) (string, error) {
