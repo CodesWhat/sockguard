@@ -353,7 +353,7 @@ To move straight to a config file, put your old variables in `old.env` and print
 docker run --rm --env-file old.env ghcr.io/codeswhat/sockguard policy from-env > sockguard.yaml
 ```
 
-Review the file, mount it at `/etc/sockguard/sockguard.yaml`, then remove the old variables. The command reads only the environment. `SOCKGUARD_*` variables aren't converted and still apply over the file. Where the rules need an acknowledgment to start, such as `insecure_allow_read_exfiltration` for `CONTAINERS=1`, the file sets it, with a comment on what it permits, and the command says so on stderr. Delete the setting and narrow the rules if you don't want that access. With no compat variables set, the command prints nothing and exits 1.
+Review the file, mount it at `/etc/sockguard/sockguard.yaml`, then remove the old variables. The command reads only the environment. `SOCKGUARD_*` variables aren't converted and still apply over the file. Where the rules need an acknowledgment to start, such as `insecure_allow_read_exfiltration` for `CONTAINERS=1`, the file has it commented out, with a comment on what it permits, and the command says so on stderr. Sockguard won't start on that file, as it wouldn't on the variables alone, until you uncomment the line or narrow the rules. With no compat variables set, the command prints nothing and exits 1.
 
 Sockguard accepts the current Tecnativa environment-variable surface, including section vars, `ALLOW_RESTARTS`, `SOCKET_PATH`, and `LOG_LEVEL`.
 

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -115,53 +116,90 @@ func assertFromEnvEquivalent(t *testing.T, env map[string]string) {
 		t.Fatalf("%v: output is not deterministic", env)
 	}
 
-	path := filepath.Join(t.TempDir(), "sockguard.yaml")
-	if err := os.WriteFile(path, []byte(stdout), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	setFromEnv(t, nil)
-	fileCfg, fileErr := loadLikeStartup(t, path)
-	if fileErr != nil {
-		t.Fatalf("%v: generated file does not validate: %v\n%s", env, fileErr, stdout)
-	}
-	if keys, err := config.UnknownKeysBytes([]byte(stdout)); err != nil || len(keys) > 0 {
-		t.Fatalf("%v: unknown keys %v, %v", env, keys, err)
-	}
-
-	// The variables alone, then with the acknowledgments the file added, which
-	// an operator running on the variables has to set the same way.
+	// The printed file against the variables alone, including any refusal.
 	setFromEnv(t, env)
-	_, bareErr := loadLikeStartup(t, "")
-	added := 0
-	for key, name := range map[string]string{
-		"insecure_allow_body_blind_writes": "SOCKGUARD_INSECURE_ALLOW_BODY_BLIND_WRITES",
-		"insecure_allow_read_exfiltration": "SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION",
-	} {
+	bareCfg, bareErr := loadLikeStartup(t, "")
+	fileCfg, fileErr := loadFromEnvFile(t, stdout)
+	if fmt.Sprint(fileErr) != fmt.Sprint(bareErr) {
+		t.Fatalf("%v: file validates as %v, variables as %v\n%s", env, fileErr, bareErr, stdout)
+	}
+	assertSameFromEnvConfig(t, env, stdout, bareCfg, fileCfg)
+
+	// Then with the commented lines turned on, against the variables with the
+	// matching acknowledgments, which an operator running on them has to set.
+	uncommented := stdout
+	var variables []string
+	for _, key := range []string{"insecure_allow_body_blind_writes", "insecure_allow_read_exfiltration"} {
 		if strings.Contains(stdout, key+": true") {
-			added++
-			t.Setenv(name, "true")
-			if !strings.Contains(stderr, "Added "+key) {
+			if !strings.Contains(stdout, "\n# "+key+": true\n") {
+				t.Fatalf("%v: %s is active:\n%s", env, key, stdout)
+			}
+			if !strings.Contains(stderr, key+" is off in this file. Sockguard won't start") {
 				t.Fatalf("%v: stderr does not report %s:\n%s", env, key, stderr)
 			}
+			uncommented = uncommentSettings(uncommented, []string{key})
+			variables = append(variables, "SOCKGUARD_"+strings.ToUpper(key))
 		}
 	}
-	if (bareErr == nil) != (added == 0) {
-		t.Fatalf("%v: variables alone validate = %v, but the file adds %d acknowledgments", env, bareErr, added)
+	if (bareErr == nil) != (len(variables) == 0) {
+		t.Fatalf("%v: variables alone validate = %v, but the file leaves off %v", env, bareErr, variables)
+	}
+
+	setFromEnv(t, env)
+	for _, name := range variables {
+		t.Setenv(name, "true")
 	}
 	envCfg, envErr := loadLikeStartup(t, "")
 	if envErr != nil {
 		t.Fatalf("%v: variables do not validate: %v", env, envErr)
 	}
+	onCfg, onErr := loadFromEnvFile(t, uncommented)
+	if onErr != nil {
+		t.Fatalf("%v: uncommented file does not validate: %v\n%s", env, onErr, uncommented)
+	}
+	assertSameFromEnvConfig(t, env, uncommented, envCfg, onCfg)
+}
 
+// loadFromEnvFile loads a generated file in a clean environment.
+func loadFromEnvFile(t *testing.T, content string) (*config.Config, error) {
+	t.Helper()
+	if keys, err := config.UnknownKeysBytes([]byte(content)); err != nil || len(keys) > 0 {
+		t.Fatalf("unknown keys %v, %v", keys, err)
+	}
+	path := filepath.Join(t.TempDir(), "sockguard.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setFromEnv(t, nil)
+	return loadLikeStartup(t, path)
+}
+
+func assertSameFromEnvConfig(t *testing.T, env map[string]string, content string, envCfg, fileCfg *config.Config) {
+	t.Helper()
 	a, b := reflect.ValueOf(*envCfg), reflect.ValueOf(*fileCfg)
 	for i := 0; i < a.NumField(); i++ {
 		field := a.Type().Field(i)
 		if field.IsExported() && !reflect.DeepEqual(a.Field(i).Interface(), b.Field(i).Interface()) {
-			t.Fatalf("%v: %s differs\nvariables: %+v\nfile:      %+v\n%s", env, field.Name, a.Field(i), b.Field(i), stdout)
+			t.Fatalf("%v: %s differs\nvariables: %+v\nfile:      %+v\n%s", env, field.Name, a.Field(i), b.Field(i), content)
 		}
 	}
 	if got, want := fromEnvDecisions(t, fileCfg), fromEnvDecisions(t, envCfg); !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v: request decisions differ", env)
+	}
+}
+
+func TestPolicyFromEnvAcknowledgmentAlreadyInEnvironment(t *testing.T) {
+	setFromEnv(t, map[string]string{"CONTAINERS": "1", "SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION": "true"})
+	stdout, stderr, err := runFromEnv(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout, "\n# insecure_allow_read_exfiltration: true\n") {
+		t.Fatalf("acknowledgment is not commented out:\n%s", stdout)
+	}
+	want := "insecure_allow_read_exfiltration is off in this file. SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION covers it while it's set."
+	if !strings.Contains(stderr, want) {
+		t.Fatalf("stderr missing %q:\n%s", want, stderr)
 	}
 }
 
@@ -283,7 +321,7 @@ func TestPolicyFromEnvOutput(t *testing.T) {
 		"# Read from: CONTAINERS, GRPC, POST, ALLOW_DELETE\n",
 		"request_body:\n  container_remove:\n    allow_force: true # ",
 		"insecure_accept_opaque_buildkit_tunnels: true # ",
-		"insecure_allow_read_exfiltration: true # ",
+		"\n# insecure_allow_read_exfiltration: true\n",
 		"  - match: { method: \"DELETE\", path: \"/containers/**\" }\n    action: allow\n",
 	} {
 		if !strings.Contains(stdout, want) {
