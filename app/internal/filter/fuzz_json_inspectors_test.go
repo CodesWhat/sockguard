@@ -171,6 +171,7 @@ func FuzzService(f *testing.F) {
 
 func FuzzSwarm(f *testing.F) {
 	f.Add("/swarm/init", "", []byte(`{"ForceNewCluster":true,"Spec":{"CAConfig":{"ExternalCAs":[{}]}}}`))
+	f.Add("/swarm/init", "", []byte(`{"DefaultAddrPool":["10.20.0.0/16"],"SubnetSize":26}`))
 	f.Add("/swarm/join", "", []byte(`{"RemoteAddrs":["manager.internal:2377","other.internal:2377"]}`))
 	f.Add("/swarm/update", "rotateWorkerToken=1&rotateManagerUnlockKey=1", []byte(`{"CAConfig":{"SigningCAKey":"pem"},"EncryptionConfig":{"AutoLockManagers":true}}`))
 	f.Add("/v1.54/swarm/update", "", []byte(`{`))
@@ -249,8 +250,10 @@ func FuzzNetwork(f *testing.F) {
 	allowed := netip.MustParsePrefix("10.20.0.0/16")
 	restricted := newNetworkPolicy(NetworkOptions{AllowedSubnets: []string{allowed.String()}})
 
+	f.Add("/networks/net-1/connect", []byte(`{"EndpointConfig":{"Aliases":["web","db"],"DNSNames":["web."]}}`))
 	f.Fuzz(func(t *testing.T, path string, body []byte) {
 		body = truncateParserFuzzBytes(body, maxNetworkInspectorFuzzBytes)
+		fuzzContainerNames(t, dockerConnectNames, body, fuzzDockerConnectNamePaths...)
 
 		// An allowed create holds no subnet outside the list.
 		req := newJSONInspectorFuzzRequest(http.MethodPost, "/networks/create", "", body)

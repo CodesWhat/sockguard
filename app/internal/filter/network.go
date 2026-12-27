@@ -269,6 +269,7 @@ type networkEndpointConfig struct {
 	IPAMConfig          *networkEndpointIPAMConfig `json:"IPAMConfig"`
 	Links               []string                   `json:"Links"`
 	Aliases             []string                   `json:"Aliases"`
+	DNSNames            []string                   `json:"DNSNames"`
 	Gateway             string                     `json:"Gateway"`
 	IPAddress           string                     `json:"IPAddress"`
 	IPPrefixLen         int                        `json:"IPPrefixLen"`
@@ -500,7 +501,7 @@ func denyEndpointConfigReason(ep networkEndpointConfig, allow bool, granular End
 	if !granular.AllowGwPriority && ep.GwPriority != 0 {
 		return fmt.Sprintf("%s denied: endpoint gateway priority is not allowed", subject)
 	}
-	if granular.DenyAliases && len(ep.Aliases) > 0 {
+	if granular.DenyAliases && len(ep.Aliases)+len(ep.DNSNames) > 0 {
 		return fmt.Sprintf("%s denied: endpoint aliases are not allowed", subject)
 	}
 	return ""

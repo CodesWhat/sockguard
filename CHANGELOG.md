@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `request_body.container_names.allowed`, a list of globs that every container name, hostname and network alias must match, on Docker, libpod and swarm service requests, so a client's containers can't answer as another service. While it's set, libpod restore, quadlet install, play kube and builds on a named network are refused. Empty by default.
 - Add `request_body.network.allowed_subnets` and `request_body.libpod_network.allowed_subnets` to hold the subnets, gateways and address ranges of a network create inside listed CIDRs. A create with no IPAM config still passes, and the daemon picks the subnet.
 - Let an `allowed_log_endpoint_options` entry be `name=value`, such as `syslog-address=tcp://logs.internal:514`, to allow only that exact log destination. A bare name still allows any value.
 - Publish JSON Schemas for refusal bodies at `https://getsockguard.com/schema/refusal.schema.json` and for the `/health` and `/ready` body at `https://getsockguard.com/schema/health.schema.json`, generated from the Go types. Response bodies are unchanged.
@@ -49,7 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `POST /swarm/init` with a non-empty `DefaultAddrPool`, or a `SubnetSize` other than `0` or `24`, is now refused unless `request_body.swarm.allow_default_addr_pool` is `true`. A client that sends a pool today, for example with `docker swarm init --default-addr-pool`, needs the setting.
 - Require `libpod_network.allow_custom_ipam_config: true` for `routes` on `POST /libpod/networks/create`, as for `subnets`.
+- Apply `network.endpoint_config` to the options Podman reads after a network name in `NetworkMode`, such as `app:ip=10.0.0.5,alias=web`, and hold `DNSNames` to `allow_aliases`.
 - Recheck the proxy comparison against current releases and add rows for resource ceilings, image pull platforms and container healthchecks. The 11notes watchdog and YorvoGate mTLS cells are corrected.
 - The `ci` profile in `multi-listener.yaml` now refuses exec environment variables. Its `allowed_commands` list pins one command, and a variable such as `BASH_ENV` could run other code ahead of it. If your entrypoint needs variables, list their names in `allowed_env_vars` and remove `denied_env_vars`.
 - The GitHub release now stays a draft until every asset is attached, then one job publishes it, so the release pipeline works with GitHub immutable releases.

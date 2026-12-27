@@ -173,6 +173,10 @@ func (g *resourceLimitGuard) serve(w http.ResponseWriter, r *http.Request, next 
 		return
 	}
 
+	if !g.guardContainerNames(w, r, normPath, policy) {
+		return
+	}
+
 	switch {
 	case hookOf(http.MethodPost, normPath) == route.HookContainerCreate:
 		if g.guardContainerCreateExposure(w, r, policy, false) {
@@ -1197,6 +1201,10 @@ type ServiceInspectResult struct {
 	PreviousSpecPublishedPorts int
 	specStored                 *storedServiceSpec
 	previousSpecStored         *storedServiceSpec
+	// specNames and previousSpecNames are the DNS names the same two rollbacks
+	// re-apply, held to container_names.allowed.
+	specNames         []requestedName
+	previousSpecNames []requestedName
 }
 
 func (result ServiceInspectResult) rollbackTaskLimits(manual bool) (serviceTaskLimits, *serviceLogDriver) {
@@ -1300,6 +1308,17 @@ func NewDockerServiceInspectorWithRoundTripper(rt http.RoundTripper) ServiceInsp
 		}
 		if err := json.Unmarshal(body, &networks); err != nil {
 			return ServiceInspectResult{}, false, err
+		}
+		var names struct {
+			Spec         serviceSpecNames  `json:"Spec"`
+			PreviousSpec *serviceSpecNames `json:"PreviousSpec"`
+		}
+		if err := json.Unmarshal(body, &names); err != nil {
+			return ServiceInspectResult{}, false, err
+		}
+		result.specNames = names.Spec.names()
+		if names.PreviousSpec != nil {
+			result.previousSpecNames = names.PreviousSpec.names()
 		}
 		result.SpecNetworkTargets = networks.Spec.targets()
 		result.SpecPublishedPorts = networks.Spec.published()

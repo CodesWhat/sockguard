@@ -140,8 +140,10 @@ func FuzzContainerCreate(f *testing.F) {
 		DenyUnknownFields: true,
 	})
 
+	f.Add([]byte(`{"Hostname":"web","NetworkingConfig":{"EndpointsConfig":{"n":{"Aliases":["WEB"],"DNSNames":["db"]}}}}`))
 	f.Fuzz(func(t *testing.T, body []byte) {
 		body = truncateParserFuzzBytes(body, maxContainerCreateBodyBytes+1024)
+		fuzzContainerNames(t, dockerCreateNames, body, fuzzDockerCreateNamePaths...)
 
 		for name, p := range map[string]containerCreatePolicy{"permissive": policy, "strict": strictPolicy, "deny-unknown": denyUnknownPolicy} {
 			reason, err := fuzzVerdictOracle(t, "container create "+name, body, func(b []byte) (string, error) {

@@ -801,3 +801,43 @@ func TestSwarmInitManagerAutolock(t *testing.T) {
 		})
 	}
 }
+
+// A pool or subnet size sent to swarm init decides where every later overlay
+// network draws its subnet from. The docker CLI always sends both fields, as
+// an empty pool and a size of 24.
+func TestSwarmInitDefaultAddrPool(t *testing.T) {
+	const denied = "swarm init denied: setting the default address pool or subnet size requires request_body.swarm.allow_default_addr_pool"
+	allowed := SwarmOptions{AllowDefaultAddrPool: true}
+	for _, tt := range []struct {
+		name string
+		opts SwarmOptions
+		body string
+		want string
+	}{
+		{name: "both absent", body: `{}`},
+		{name: "docker CLI defaults", body: `{"DefaultAddrPool":[],"SubnetSize":24}`},
+		{name: "null pool and zero size", body: `{"DefaultAddrPool":null,"SubnetSize":0}`},
+		{name: "pool", body: `{"DefaultAddrPool":["10.20.0.0/16"]}`, want: denied},
+		{name: "pool with default size", body: `{"DefaultAddrPool":["10.20.0.0/16"],"SubnetSize":24}`, want: denied},
+		{name: "key in another case", body: `{"defaultaddrpool":["10.20.0.0/16"]}`, want: denied},
+		{name: "empty string entry", body: `{"DefaultAddrPool":[""]}`, want: denied},
+		{name: "null entry", body: `{"DefaultAddrPool":[null]}`, want: denied},
+		{name: "smaller size", body: `{"SubnetSize":26}`, want: denied},
+		{name: "larger size", body: `{"DefaultAddrPool":[],"SubnetSize":16}`, want: denied},
+		{name: "pool allowed when configured", opts: allowed, body: `{"DefaultAddrPool":["10.20.0.0/16"],"SubnetSize":26}`},
+		{name: "size allowed when configured", opts: allowed, body: `{"SubnetSize":16}`},
+		{name: "pool not an array", body: `{"DefaultAddrPool":"10.20.0.0/16"}`, want: "swarm init denied: request body could not be inspected"},
+		{name: "negative size", body: `{"SubnetSize":-1}`, want: "swarm init denied: request body could not be inspected"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/swarm/init", strings.NewReader(tt.body))
+			reason, err := newSwarmPolicy(tt.opts).inspect(nil, req, "/swarm/init")
+			if err != nil {
+				t.Fatalf("inspect() error = %v", err)
+			}
+			if reason != tt.want {
+				t.Fatalf("reason = %q, want %q", reason, tt.want)
+			}
+		})
+	}
+}
