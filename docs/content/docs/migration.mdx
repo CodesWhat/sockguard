@@ -347,6 +347,14 @@ The five sections below were checked against these upstream versions on 2026-12-
 
 ## From Tecnativa/docker-socket-proxy
 
+To move straight to a config file, put your old variables in `old.env` and print the equivalent YAML:
+
+```bash
+docker run --rm --env-file old.env ghcr.io/codeswhat/sockguard policy from-env > sockguard.yaml
+```
+
+Review the file, mount it at `/etc/sockguard/sockguard.yaml`, then remove the old variables. The command reads only the environment. `SOCKGUARD_*` variables aren't converted and still apply over the file. Where the rules need an acknowledgment to start, such as `insecure_allow_read_exfiltration` for `CONTAINERS=1`, the file sets it, with a comment on what it permits, and the command says so on stderr. Delete the setting and narrow the rules if you don't want that access. With no compat variables set, the command prints nothing and exits 1.
+
 Sockguard accepts the current Tecnativa environment-variable surface, including section vars, `ALLOW_RESTARTS`, `SOCKET_PATH`, and `LOG_LEVEL`.
 
 Compatibility mode only generates rules while the effective ruleset is still the built-in default. The check is on the rules themselves, not on whether you supplied a config file, so an explicit `rules:` block that happens to be byte-identical to the default still activates it. That's why a drop-in works untouched: the config the image ships at `/etc/sockguard/sockguard.yaml` is literally the default. Write a ruleset that differs from it and every section var and `ALLOW_*` stops generating anything at all, with no error; `SOCKET_PATH` and `LOG_LEVEL` keep applying either way.
@@ -414,7 +422,13 @@ rules:
 
 ## From LinuxServer/socket-proxy
 
-Same process as Tecnativa: set the env vars you already have and sockguard generates the rules. LinuxServer's image has a few semantics Tecnativa's doesn't, so sockguard reads your environment in one of two flavors.
+To get a config file instead, run [`sockguard policy from-env`](#from-tecnativadocker-socket-proxy) on your old variables:
+
+```bash
+docker run --rm --env-file old.env ghcr.io/codeswhat/sockguard policy from-env > sockguard.yaml
+```
+
+To keep the variables, the process is the same as Tecnativa: set the env vars you already have and sockguard generates the rules. LinuxServer's image has a few semantics Tecnativa's doesn't, so sockguard reads your environment in one of two flavors.
 
 ### Which flavor you get
 
