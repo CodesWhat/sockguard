@@ -15,6 +15,8 @@ func wantRouteKind(e route.Entry) string {
 	switch {
 	case e.Hook == route.HookContainerCreate:
 		return containerCreateRoute
+	case e.Hook == route.HookLibpodContainerCreate:
+		return libpodContainerCreateRoute
 	case e.Hook == route.HookExec && e.Effect == route.EffectCreate:
 		return execCreateRoute
 	}

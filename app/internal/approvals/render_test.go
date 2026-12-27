@@ -748,8 +748,8 @@ func TestRouteKind(t *testing.T) {
 		"/v1.45/containers/abc/start":         "",
 		"/v1.45/containers/create/extra":      "",
 		"/v1.45/exec/abc/start":               "",
-		"/libpod/containers/create":           "",
-		"/v5.0.0/libpod/containers/create":    "",
+		"/libpod/containers/create":           libpodContainerCreateRoute,
+		"/v5.0.0/libpod/containers/create":    libpodContainerCreateRoute,
 		"/versions/containers/create":         "",
 		"/v1.45/containers/abc/exec/trailing": "",
 		"/containers/app/web/exec":            execCreateRoute,
@@ -1235,5 +1235,29 @@ func TestRenderAppliesForwardingQueryLimit(t *testing.T) {
 	var re *RenderError
 	if !errors.As(err, &re) || re.Reason != ReasonInvalidQuery {
 		t.Fatalf("err = %v, want invalid query", err)
+	}
+}
+
+func TestLibpodCreateFlagsAddedCapabilities(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"image":"x","cap_add":["NET_ADMIN","SYS_TIME"]}`: `"NET_ADMIN", "SYS_TIME"`,
+		`{"image":"x","CAP_ADD":["NET_ADMIN"]}`:            `"NET_ADMIN"`,
+		`{"image":"x","cap_add":[]}`:                       "",
+		`{"image":"x","HostConfig":{"CapAdd":["X"]}}`:      "",
+	} {
+		got, err := Render(RenderInput{Rule: 1, Method: "POST", Path: "/libpod/containers/create", Body: []byte(body)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var detail string
+		for _, flag := range got.Flags {
+			if flag.Code != FlagCapAdd {
+				t.Errorf("%s: unexpected flag %+v", body, flag)
+			}
+			detail = flag.Detail
+		}
+		if detail != want {
+			t.Errorf("%s: cap_add = %q, want %q", body, detail, want)
+		}
 	}
 }
