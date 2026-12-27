@@ -269,7 +269,7 @@ by `msg` first. The `text` format has no schema.
 | Field | Type | When it's there |
 | --- | --- | --- |
 | `time`, `level`, `msg` | string | Always. `level` is `INFO` or `WARN`. |
-| `method`, `path` | string | Always. `path` is as the client sent it. |
+| `method`, `path` | string | Always. `path` is the URL-decoded path, before policy normalization. |
 | `normalized_path` | string | Always. Empty when the request was answered before rule evaluation. |
 | `decision` | string | Always: `allow`, `deny`, `would_deny`, or empty when the request was answered before rule evaluation and wasn't refused. |
 | `rule` | integer | Always. The matched rule, counting from 0, or `-1` when no rule matched. A request answered before rule evaluation also shows `0`, so read it with `reason_code`. |

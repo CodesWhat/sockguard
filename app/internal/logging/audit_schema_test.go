@@ -50,7 +50,7 @@ var auditFieldDocs = map[string]string{
 	"auditEvent.TraceSpanID":           "Span id of sockguard's span. Empty on approval events.",
 	"auditEvent.TraceSampled":          "Whether the incoming trace was sampled.",
 	"auditEvent.Method":                "HTTP method.",
-	"auditEvent.RawPath":               "Path as the client sent it. Empty on approval events.",
+	"auditEvent.RawPath":               "URL-decoded request path, before policy normalization. Empty on approval events.",
 	"auditEvent.NormalizedPath":        "Path the policy matched.",
 	"auditEvent.Decision":              "Empty on approval events and on requests answered before rule evaluation that weren't refused.",
 	"auditEvent.ReasonCode":            "Stable code for the decision, or empty. New codes get added.",

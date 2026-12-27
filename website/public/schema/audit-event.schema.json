@@ -287,7 +287,7 @@
       "type": "object"
     },
     "raw_path": {
-      "description": "Path as the client sent it. Empty on approval events.",
+      "description": "URL-decoded request path, before policy normalization. Empty on approval events.",
       "type": "string"
     },
     "reason": {

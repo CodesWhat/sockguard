@@ -30,7 +30,7 @@ var accessLogSlogTypes = map[string]string{
 
 var accessLogDocs = map[string]string{
 	"method":                       "HTTP method.",
-	"path":                         "Path as the client sent it.",
+	"path":                         "URL-decoded request path, before policy normalization.",
 	"request_id":                   "The request id sockguard assigned.",
 	"client_request_id":            "The X-Request-Id the client sent.",
 	"listener_name":                "Configured listener name.",
