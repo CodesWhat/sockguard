@@ -108,6 +108,7 @@ func compileConfiguredRules(rules []config.RuleConfig) ([]*filter.CompiledRule, 
 			Query:     rule.Match.Query,
 			QueryKeys: rule.Match.QueryKeys,
 			Body:      rule.Match.Body,
+			OverLimit: rule.OverLimit.ToFilter(),
 		}
 
 		compiledRule, err := compileFilterRule(spec)

@@ -97,11 +97,14 @@ type RenderInput struct {
 	Principal string
 	// Source is the client address as the proxy saw it.
 	Source string
-	// Rule is the 1-based number of the matched hold rule and Reason its
+	// Rule is the 1-based number of the matched rule and Reason its
 	// configured reason, if any.
 	Rule   int
 	Reason string
-	Method string
+	// OverLimit is set for a request the profile's limits refused and the
+	// rule's over_limit block passed.
+	OverLimit *OverLimit
+	Method    string
 	// Path is the normalized path the rules matched. RawPath is the path as
 	// received and is shown only when it differs.
 	Path    string
@@ -121,6 +124,28 @@ type RenderInput struct {
 	// and a name can be re-pointed between the ask and the retry, so the
 	// operator is shown the ID the approval is bound to.
 	ExecContainerID string
+}
+
+// OverLimit is what the operator is told about a request past a limit.
+type OverLimit struct {
+	// Refusal is the reason the normal limits refused the request.
+	Refusal string
+	// Limits is every limit the request is past.
+	Limits []Limit
+}
+
+// Limit is one over_limit key the request is past.
+type Limit struct {
+	Key string
+	// Entries are what the request asks a list key for that the normal list
+	// lacks.
+	Entries []string
+	// Requested is what the request asks of a numeric key, Normal the
+	// profile's ceiling and Allowed the rule's.
+	Requested, Normal, Allowed int64
+	// DefaultSwap is set for a memory and swap total the request doesn't
+	// name, which the daemon takes to be twice the memory limit.
+	DefaultSwap bool
 }
 
 // Flag is one typed highlight. It is a reading aid: the leaf listing is the
@@ -210,6 +235,11 @@ func Render(in RenderInput) (Rendering, error) {
 		return out, err
 	}
 	b.WriteString("rule: " + strconv.Itoa(in.Rule) + " reason: " + reason + "\n")
+	if in.OverLimit != nil {
+		if err := writeOverLimit(&b, in.OverLimit); err != nil {
+			return out, err
+		}
+	}
 
 	method, err := quoteBounded("method", in.Method, MaxRenderValueBytes)
 	if err != nil {
@@ -298,6 +328,9 @@ func Render(in RenderInput) (Rendering, error) {
 	}
 
 	flags := riskFlags(in.Method, in.Path, tree)
+	if in.OverLimit != nil {
+		flags = append(flags, Flag{Code: FlagOverLimit, Detail: "past the normal limits of this client"})
+	}
 	if len(flags) == 0 {
 		b.WriteString("flags: none\n")
 	} else {
@@ -321,6 +354,35 @@ func Render(in RenderInput) (Rendering, error) {
 	out.Leaves = len(leaves)
 	out.ZeroLeaves = zero
 	return out, nil
+}
+
+// writeOverLimit writes the over_limit section of the summary tier.
+func writeOverLimit(b *strings.Builder, over *OverLimit) error {
+	refusal, err := quoteBounded("refusal reason", over.Refusal, MaxRenderValueBytes)
+	if err != nil {
+		return err
+	}
+	b.WriteString("over limit: the normal limits refuse this request\n  refused: " + refusal + "\n")
+	b.WriteString("  past the normal limits:\n")
+	for _, limit := range over.Limits {
+		if len(limit.Entries) == 0 {
+			asks := "requests " + strconv.FormatInt(limit.Requested, 10)
+			if limit.DefaultSwap {
+				asks = "requests no swap value, so memory plus swap is twice the memory limit, " + strconv.FormatInt(limit.Requested, 10)
+			}
+			b.WriteString("    " + limit.Key + ": " + asks + ", normal limit " + strconv.FormatInt(limit.Normal, 10) +
+				", this rule allows " + strconv.FormatInt(limit.Allowed, 10) + "\n")
+			continue
+		}
+		quoted := make([]string, len(limit.Entries))
+		for i, entry := range limit.Entries {
+			if quoted[i], err = quoteBounded(limit.Key, entry, MaxRenderValueBytes); err != nil {
+				return err
+			}
+		}
+		b.WriteString("    " + limit.Key + ": requests " + strings.Join(quoted, ", ") + ", not in the normal list\n")
+	}
+	return nil
 }
 
 // quoteBounded escapes s to ASCII with Go %+q rules, so control characters,

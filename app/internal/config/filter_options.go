@@ -616,3 +616,24 @@ func toFilterAllowedDeviceRequests(entries []AllowedDeviceRequest) []filter.Allo
 	}
 	return out
 }
+
+// ToFilter converts a rule's over_limit block. A nil block stays nil.
+func (c *OverLimitConfig) ToFilter() *filter.OverLimit {
+	if c == nil {
+		return nil
+	}
+	number := func(n *int64) int64 {
+		if n == nil {
+			return 0
+		}
+		return *n
+	}
+	return &filter.OverLimit{
+		AllowedCapabilities: c.AllowedCapabilities,
+		AllowedImages:       c.AllowedImages,
+		MaxMemoryBytes:      number(c.MaxMemoryBytes),
+		MaxMemorySwapBytes:  number(c.MaxMemorySwapBytes),
+		MaxPids:             number(c.MaxPids),
+		MaxNanoCPUs:         number(c.MaxNanoCPUs),
+	}
+}

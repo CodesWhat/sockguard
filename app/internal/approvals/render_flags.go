@@ -37,9 +37,12 @@ const (
 	FlagTTY              = "tty"
 	FlagStdin            = "stdin"
 	FlagClearsPaths      = "clears_default_paths"
+	FlagOverLimit        = "over_limit"
 	flagValueSeparator   = ", "
 	containerCreateRoute = "container_create"
 	execCreateRoute      = "exec_create"
+
+	libpodContainerCreateRoute = "libpod_container_create"
 )
 
 // riskFlags reads the decoded body of a container create or an exec create and
@@ -54,17 +57,28 @@ func riskFlags(method, path string, tree any) []Flag {
 	switch routeKind(path) {
 	case containerCreateRoute:
 		return containerCreateFlags(root)
+	case libpodContainerCreateRoute:
+		return libpodContainerCreateFlags(root)
 	case execCreateRoute:
 		return execCreateFlags(root)
 	}
 	return nil
 }
 
+// libpodContainerCreateFlags reads libpod's own create body. Only added
+// capabilities are highlighted in it so far.
+func libpodContainerCreateFlags(root *jsonObject) []Flag {
+	if v := quotedStrings(root, "cap_add"); v != "" {
+		return []Flag{{Code: FlagCapAdd, Detail: v}}
+	}
+	return nil
+}
+
 // routeKind names the route a normalized path belongs to, ignoring an API
 // version prefix such as /v1.45. It reads the route table: Docker's container
-// create reads Docker's create body, so libpod's own create (a different body)
-// has none, and exec create has one body shape in both families. Only POST
-// routes have a renderer; the caller has already checked the method.
+// create and libpod's own create read different bodies, and exec create has
+// one body shape in both families. Only POST routes have a renderer; the
+// caller has already checked the method.
 func routeKind(path string) string {
 	m, ok := route.Lookup(http.MethodPost, apipath.StripVersionPrefix(path))
 	if !ok {
@@ -74,6 +88,8 @@ func routeKind(path string) string {
 	switch {
 	case e.Hook == route.HookContainerCreate:
 		return containerCreateRoute
+	case e.Hook == route.HookLibpodContainerCreate:
+		return libpodContainerCreateRoute
 	case e.Hook == route.HookExec && e.Effect == route.EffectCreate:
 		return execCreateRoute
 	}

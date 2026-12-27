@@ -580,6 +580,7 @@ func rulesMatchDefaults(rules []RuleConfig) bool {
 			rules[i].Reason != defaultRules[i].Reason ||
 			// A default rule an operator narrowed is their own rule, and compat
 			// must not replace it with an open one.
+			rules[i].OverLimit != nil ||
 			rules[i].Match.QueryKeys != nil ||
 			len(rules[i].Match.Query) > 0 ||
 			len(rules[i].Match.Body) > 0 {

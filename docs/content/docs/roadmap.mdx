@@ -447,6 +447,7 @@ On the development branch, not in a release yet.
 
 | Track | What landed |
 | --- | --- |
+| Over-limit approvals | An `over_limit` block on a container create rule holds a create past a capability, image or resource limit for an operator instead of refusing it. See [Operator Approvals](/approvals#ask-only-past-a-limit). |
 | Refusal detail | `response.deny_verbosity: code` returns the message and the `reason_code`, without the rule or the reason. `clients.profiles[].response.deny_verbosity` sets the level per client. |
 | Output schemas | Published JSON Schemas for [refusal bodies](https://getsockguard.com/schema/refusal.schema.json), [`/health` and `/ready`](https://getsockguard.com/schema/health.schema.json), [audit events](https://getsockguard.com/schema/audit-event.schema.json), [JSON access log lines](https://getsockguard.com/schema/access-log.schema.json), the [approval webhook](https://getsockguard.com/schema/approval-webhook.schema.json), the [admin API](https://getsockguard.com/schema/admin-api.schema.json) and [approvals API](https://getsockguard.com/schema/approvals-api.schema.json) responses, and the JSON output of [`match`](https://getsockguard.com/schema/match.schema.json), [`verify`](https://getsockguard.com/schema/verify.schema.json), [`report`](https://getsockguard.com/schema/report.schema.json), [`credential new`](https://getsockguard.com/schema/credential.schema.json) and [`version`](https://getsockguard.com/schema/version.schema.json). |
 

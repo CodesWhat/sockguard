@@ -251,6 +251,8 @@ type LibpodContainerCreateOptions struct {
 }
 
 type libpodContainerCreatePolicy struct {
+	// wider is containerCreatePolicy.wider for the libpod create.
+	wider                    *createLimits
 	allowEndpointConfig      bool
 	endpointConfig           EndpointConfigOptions
 	launch                   createLaunchPolicy
@@ -477,16 +479,16 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	lowerLibpodSecrets(&createReq, it)
 	// Libpod's mount rules read no daemon state today, so an error here is a
 	// dimension that started to. Fail closed on it, as the compat inspector does.
-	if reason, err := evaluateStages(r.Context(), it, &policy, libpodStages[0:2]); err != nil {
+	if reason, dim, err := evaluateStages(r.Context(), it, &policy, libpodStages[0:2]); err != nil {
 		return "", bindPropagationLookupFailure(logger, r, "libpod container create", err)
 	} else if reason != "" {
-		return reason, nil
+		return reason, overLimitRefusal(p.wider, it, &policy, dim)
 	}
 	lowerLibpodEndpoints(&createReq, it)
-	if reason, err := evaluateStages(r.Context(), it, &policy, libpodStages[2:3]); err != nil {
+	if reason, dim, err := evaluateStages(r.Context(), it, &policy, libpodStages[2:3]); err != nil {
 		return "", bindPropagationLookupFailure(logger, r, "libpod container create", err)
 	} else if reason != "" {
-		return reason, nil
+		return reason, overLimitRefusal(p.wider, it, &policy, dim)
 	}
 	return pinVerifiedImage(logger, r, p.imageTrust(), "libpod container create", createReq.Image, body, rewriteLibpodJSONImageField)
 }

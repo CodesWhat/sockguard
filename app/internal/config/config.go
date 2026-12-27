@@ -2656,6 +2656,29 @@ type RuleConfig struct {
 	Match  MatchConfig `mapstructure:"match"`
 	Action string      `mapstructure:"action"`
 	Reason string      `mapstructure:"reason"`
+	// OverLimit optionally asks an operator about a container create that the
+	// request_body limits refuse and these wider values pass. It needs
+	// approvals.enabled and is only supported on an allow or hold rule for
+	// POST /containers/create or POST /libpod/containers/create.
+	OverLimit *OverLimitConfig `mapstructure:"over_limit"`
+}
+
+// OverLimitConfig is the wider values a rule's over_limit block asks an
+// operator about. Lists add to the request_body list and numbers replace its
+// ceiling.
+type OverLimitConfig struct {
+	// AllowedCapabilities adds Linux capabilities to allowed_capabilities.
+	AllowedCapabilities []string `mapstructure:"allowed_capabilities"`
+	// AllowedImages adds image references to a non-empty allowed_images.
+	AllowedImages []string `mapstructure:"allowed_images"`
+	// MaxMemoryBytes replaces max_memory_bytes and must be above it.
+	MaxMemoryBytes *int64 `mapstructure:"max_memory_bytes"`
+	// MaxMemorySwapBytes replaces max_memory_swap_bytes and must be above it.
+	MaxMemorySwapBytes *int64 `mapstructure:"max_memory_swap_bytes"`
+	// MaxPids replaces max_pids and must be above it.
+	MaxPids *int64 `mapstructure:"max_pids"`
+	// MaxNanoCPUs replaces max_nano_cpus and must be above it.
+	MaxNanoCPUs *int64 `mapstructure:"max_nano_cpus"`
 }
 
 // MatchConfig represents the match criteria for a rule.

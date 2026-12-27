@@ -408,6 +408,7 @@ type approvalView struct {
 	Method    string     `json:"method"`
 	Path      string     `json:"path"`
 	Rule      int        `json:"rule"`
+	OverLimit bool       `json:"over_limit,omitempty"`
 	Flags     []string   `json:"risk_flags"`
 	Created   time.Time  `json:"created"`
 	Expires   time.Time  `json:"expires"`

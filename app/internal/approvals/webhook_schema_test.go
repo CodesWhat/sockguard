@@ -25,6 +25,7 @@ var webhookSchemaRiskFlags = []string{
 	FlagHostNetwork, FlagHostPID, FlagHostIPC, FlagHostUTS, FlagHostUserns, FlagHostCgroupns,
 	FlagContainerJoin, FlagSecurityOpt, FlagUser, FlagPublishedPorts, FlagRuntime, FlagVolumesFrom,
 	FlagMemoryUnlimited, FlagPidsUnlimited, FlagTTY, FlagStdin, FlagClearsPaths,
+	FlagOverLimit,
 }
 
 var webhookFieldDocs = map[string]string{

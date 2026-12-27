@@ -2604,6 +2604,47 @@
       },
       "type": ["object", "null"]
     },
+    "OverLimitConfig": {
+      "additionalProperties": false,
+      "description": "OverLimitConfig is the wider values a rule's over_limit block asks an operator about. Lists add to the request_body list and numbers replace its ceiling.",
+      "properties": {
+        "allowed_capabilities": {
+          "description": "AllowedCapabilities adds Linux capabilities to allowed_capabilities.",
+          "items": {
+            "type": ["string", "null"]
+          },
+          "type": ["array", "null"]
+        },
+        "allowed_images": {
+          "description": "AllowedImages adds image references to a non-empty allowed_images.",
+          "items": {
+            "type": ["string", "null"]
+          },
+          "type": ["array", "null"]
+        },
+        "max_memory_bytes": {
+          "description": "MaxMemoryBytes replaces max_memory_bytes and must be above it.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_memory_swap_bytes": {
+          "description": "MaxMemorySwapBytes replaces max_memory_swap_bytes and must be above it.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_nano_cpus": {
+          "description": "MaxNanoCPUs replaces max_nano_cpus and must be above it.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        },
+        "max_pids": {
+          "description": "MaxPids replaces max_pids and must be above it.",
+          "minimum": 0,
+          "type": ["integer", "null"]
+        }
+      },
+      "type": ["object", "null"]
+    },
     "OwnershipConfig": {
       "additionalProperties": false,
       "description": "OwnershipConfig configures per-proxy resource ownership labeling and enforcement.",
@@ -2975,6 +3016,10 @@
         },
         "match": {
           "$ref": "#/$defs/MatchConfig"
+        },
+        "over_limit": {
+          "$ref": "#/$defs/OverLimitConfig",
+          "description": "OverLimit optionally asks an operator about a container create that the request_body limits refuse and these wider values pass. It needs approvals.enabled and is only supported on an allow or hold rule for POST /containers/create or POST /libpod/containers/create."
         },
         "reason": {
           "type": ["string", "null"]

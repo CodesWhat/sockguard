@@ -65,7 +65,11 @@ type matchResult struct {
 	PassThrough bool   `json:"pass_through,omitempty"`
 	// Ownership and Response are read from configuration for the selected
 	// scope. NotInspected lists what this offline run did not look at.
-	Body         *matchBody           `json:"body,omitempty"`
+	Body *matchBody `json:"body,omitempty"`
+	// OverLimit is set when the proxy would hold the --body-file create for an
+	// operator: the normal limits refuse it and the matched rule's over_limit
+	// block passes it.
+	OverLimit    *matchOverLimit      `json:"over_limit,omitempty"`
 	Ownership    *matchOwnership      `json:"ownership,omitempty"`
 	Response     *matchResponsePolicy `json:"response,omitempty"`
 	NotInspected []string             `json:"not_inspected"`
@@ -239,8 +243,15 @@ func runMatch(cmd *cobra.Command, args []string) error {
 	}
 
 	var body *matchBody
+	var overLimit *matchOverLimit
 	bodyDenied := false
 	if matchBodyFile != "" {
+		// The over_limit check reads the sample a second time, so it goes
+		// first: the inspectors below consume it.
+		if cfg.Approvals.Enabled && rolloutMode == config.RolloutEnforce && !hardDeny &&
+			matchedRuleIndex >= 0 && matchedRuleIndex < len(ruleConfigs) && ruleConfigs[matchedRuleIndex].OverLimit != nil {
+			overLimit = explainMatchOverLimit(req, cfg.Approvals.MaxBodyBytes, ruleConfigs[matchedRuleIndex].OverLimit, policyConfig, cfg.Mutations.ToFilterOptions())
+		}
 		body = inspectMatchBody(matchBodyFile, req, policyConfig, cfg.Mutations.ToFilterOptions(), decision)
 		if body.Decision == matchBodyDeny {
 			bodyDenied = true
@@ -264,6 +275,7 @@ func runMatch(cmd *cobra.Command, args []string) error {
 		Ownership:      explainMatchOwnership(cfg, profile),
 		Response:       explainMatchResponse(cfg, profile),
 		Body:           body,
+		OverLimit:      overLimit,
 		NotInspected:   matchNotInspected(cfg, selection, body),
 	}
 	if profile != nil {

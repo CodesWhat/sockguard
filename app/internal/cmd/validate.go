@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -142,7 +143,7 @@ func printRules(out io.Writer, p *ui.Printer, cfg *config.Config, count int) {
 		if method == "" {
 			method = "*"
 		}
-		fmt.Fprintf(out, "    %s %s  %-6s %s%s%s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query), ruleQueryKeysSuffix(r.Match.QueryKeys), ruleBodySuffix(r.Match.Body))
+		fmt.Fprintf(out, "    %s %s  %-6s %s%s%s%s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query), ruleQueryKeysSuffix(r.Match.QueryKeys), ruleBodySuffix(r.Match.Body), ruleOverLimitSuffix(r.OverLimit))
 	}
 	fmt.Fprintln(out)
 }
@@ -174,6 +175,32 @@ func ruleBodySuffix(body map[string][]string) string {
 	return ""
 }
 
+// ruleOverLimitSuffix renders a rule's over_limit block as
+// " over_limit=[allowed_images,max_pids]", naming the keys it sets, for the
+// rule listings, or "" when the rule has none.
+func ruleOverLimitSuffix(over *config.OverLimitConfig) string {
+	if over == nil {
+		return ""
+	}
+	var keys []string
+	for _, key := range []struct {
+		name string
+		set  bool
+	}{
+		{"allowed_capabilities", len(over.AllowedCapabilities) > 0},
+		{"allowed_images", len(over.AllowedImages) > 0},
+		{"max_memory_bytes", over.MaxMemoryBytes != nil},
+		{"max_memory_swap_bytes", over.MaxMemorySwapBytes != nil},
+		{"max_pids", over.MaxPids != nil},
+		{"max_nano_cpus", over.MaxNanoCPUs != nil},
+	} {
+		if key.set {
+			keys = append(keys, key.name)
+		}
+	}
+	return " over_limit=[" + strings.Join(keys, ",") + "]"
+}
+
 func printClientProfiles(out io.Writer, p *ui.Printer, cfg *config.Config) {
 	if len(cfg.Clients.Profiles) == 0 {
 		return
@@ -192,7 +219,7 @@ func printClientProfiles(out io.Writer, p *ui.Printer, cfg *config.Config) {
 			if method == "" {
 				method = "*"
 			}
-			fmt.Fprintf(out, "      %s %s  %-6s %s%s%s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query), ruleQueryKeysSuffix(r.Match.QueryKeys), ruleBodySuffix(r.Match.Body))
+			fmt.Fprintf(out, "      %s %s  %-6s %s%s%s%s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query), ruleQueryKeysSuffix(r.Match.QueryKeys), ruleBodySuffix(r.Match.Body), ruleOverLimitSuffix(r.OverLimit))
 		}
 	}
 	fmt.Fprintln(out)

@@ -38,6 +38,10 @@
           "description": "The operator's note.",
           "type": "string"
         },
+        "over_limit": {
+          "description": "True when the normal limits refuse the request and the rule's over_limit block passes it. Absent otherwise.",
+          "type": "boolean"
+        },
         "path": {
           "description": "Normalized request path. It comes from the client, so treat it as untrusted text.",
           "type": "string"
@@ -77,14 +81,15 @@
               "pids_unlimited",
               "tty",
               "stdin",
-              "clears_default_paths"
+              "clears_default_paths",
+              "over_limit"
             ],
             "type": "string"
           },
           "type": "array"
         },
         "rule": {
-          "description": "Number of the hold rule, counting from 1.",
+          "description": "Number of the rule that asked, counting from 1.",
           "type": "integer"
         },
         "state": {
@@ -148,6 +153,10 @@
           "description": "The operator's note.",
           "type": "string"
         },
+        "over_limit": {
+          "description": "True when the normal limits refuse the request and the rule's over_limit block passes it. Absent otherwise.",
+          "type": "boolean"
+        },
         "path": {
           "description": "Normalized request path. It comes from the client, so treat it as untrusted text.",
           "type": "string"
@@ -187,14 +196,15 @@
               "pids_unlimited",
               "tty",
               "stdin",
-              "clears_default_paths"
+              "clears_default_paths",
+              "over_limit"
             ],
             "type": "string"
           },
           "type": "array"
         },
         "rule": {
-          "description": "Number of the hold rule, counting from 1.",
+          "description": "Number of the rule that asked, counting from 1.",
           "type": "integer"
         },
         "state": {
@@ -262,6 +272,10 @@
           "description": "The operator's note.",
           "type": "string"
         },
+        "over_limit": {
+          "description": "True when the normal limits refuse the request and the rule's over_limit block passes it. Absent otherwise.",
+          "type": "boolean"
+        },
         "path": {
           "description": "Normalized request path. It comes from the client, so treat it as untrusted text.",
           "type": "string"
@@ -309,14 +323,15 @@
               "pids_unlimited",
               "tty",
               "stdin",
-              "clears_default_paths"
+              "clears_default_paths",
+              "over_limit"
             ],
             "type": "string"
           },
           "type": "array"
         },
         "rule": {
-          "description": "Number of the hold rule, counting from 1.",
+          "description": "Number of the rule that asked, counting from 1.",
           "type": "integer"
         },
         "state": {

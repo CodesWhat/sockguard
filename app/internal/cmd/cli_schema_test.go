@@ -55,6 +55,12 @@ var matchFieldDocs = map[string]string{
 	"matchResult.Ownership":      "Ownership settings of the rule set, read from config.",
 	"matchResult.Response":       "Response policy of the rule set, read from config.",
 	"matchResult.NotInspected":   "What this offline run didn't look at. Text for a person.",
+	"matchResult.OverLimit":      "Present when --body-file holds a create the normal limits refuse and the matched rule's over_limit block passes.",
+
+	"matchOverLimit.Held":    "The proxy would hold the create for an operator. Always true when present.",
+	"matchOverLimit.Refused": "Why the normal limits refuse it. Free text, don't match on the wording.",
+
+	"matchOverLimit.Exceeded": "Every over_limit key the request is past, not only the one the refusal names.",
 
 	"matchSelection.Strategy": "How the rule set was chosen.",
 	"matchSelection.Profile":  "Absent when the root rules ran.",

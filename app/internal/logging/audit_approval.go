@@ -61,8 +61,11 @@ type ApprovalAudit struct {
 	Listener           string
 	Method             string
 	Path               string
-	// Rule is the 1-based number of the matched hold rule.
-	Rule      int
+	// Rule is the 1-based number of the rule that asked.
+	Rule int
+	// OverLimit marks a request past the normal limits, held under the rule's
+	// over_limit block.
+	OverLimit bool
 	Principal string
 	// OriginRequestID is the request id of the held request. RequestID is the
 	// id of the admin request that caused the step, when there was one.
@@ -90,6 +93,7 @@ type auditApprovalRecord struct {
 	Principal          string              `json:"client_principal,omitempty"`
 	OriginRequestID    string              `json:"origin_request_id,omitempty"`
 	Rule               int                 `json:"rule,omitempty"`
+	OverLimit          bool                `json:"over_limit,omitempty"`
 	Flags              []string            `json:"risk_flags,omitempty"`
 	Approver           *auditApprovalActor `json:"approver,omitempty"`
 	Note               string              `json:"note,omitempty"`
@@ -166,6 +170,7 @@ func (l *AuditLogger) approvalEvent(rec ApprovalAudit) auditEvent {
 			Principal:          rec.Principal,
 			OriginRequestID:    rec.OriginRequestID,
 			Rule:               rec.Rule,
+			OverLimit:          rec.OverLimit,
 			Flags:              append([]string(nil), rec.Flags...),
 			Note:               rec.Note,
 			Remember:           rec.Remember,

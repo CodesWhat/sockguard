@@ -489,6 +489,7 @@ schema_field approvals-api.schema.json#approval id string required
 schema_field approvals-api.schema.json#approval listener string optional
 schema_field approvals-api.schema.json#approval method string optional
 schema_field approvals-api.schema.json#approval note string optional
+schema_field approvals-api.schema.json#approval over_limit boolean optional
 schema_field approvals-api.schema.json#approval path string optional
 schema_field approvals-api.schema.json#approval principal string optional
 schema_field approvals-api.schema.json#approval profile string required
@@ -504,6 +505,7 @@ schema_field approvals-api.schema.json#decision id string required
 schema_field approvals-api.schema.json#decision listener string optional
 schema_field approvals-api.schema.json#decision method string optional
 schema_field approvals-api.schema.json#decision note string optional
+schema_field approvals-api.schema.json#decision over_limit boolean optional
 schema_field approvals-api.schema.json#decision path string optional
 schema_field approvals-api.schema.json#decision principal string optional
 schema_field approvals-api.schema.json#decision profile string required
@@ -522,6 +524,7 @@ schema_field approvals-api.schema.json#detail id string required
 schema_field approvals-api.schema.json#detail listener string optional
 schema_field approvals-api.schema.json#detail method string optional
 schema_field approvals-api.schema.json#detail note string optional
+schema_field approvals-api.schema.json#detail over_limit boolean optional
 schema_field approvals-api.schema.json#detail path string optional
 schema_field approvals-api.schema.json#detail principal string optional
 schema_field approvals-api.schema.json#detail profile string required
@@ -541,6 +544,7 @@ schema_field approvals-api.schema.json#list approvals[].id string required
 schema_field approvals-api.schema.json#list approvals[].listener string optional
 schema_field approvals-api.schema.json#list approvals[].method string optional
 schema_field approvals-api.schema.json#list approvals[].note string optional
+schema_field approvals-api.schema.json#list approvals[].over_limit boolean optional
 schema_field approvals-api.schema.json#list approvals[].path string optional
 schema_field approvals-api.schema.json#list approvals[].principal string optional
 schema_field approvals-api.schema.json#list approvals[].profile string required
@@ -565,6 +569,7 @@ schema_field audit-event.schema.json approval.approver.kind string required
 schema_field audit-event.schema.json approval.client_principal string optional
 schema_field audit-event.schema.json approval.note string optional
 schema_field audit-event.schema.json approval.origin_request_id string optional
+schema_field audit-event.schema.json approval.over_limit boolean optional
 schema_field audit-event.schema.json approval.policy_version integer optional
 schema_field audit-event.schema.json approval.reason string optional
 schema_field audit-event.schema.json approval.remember boolean optional
@@ -671,6 +676,11 @@ schema_field match.schema.json method string required
 schema_field match.schema.json normalized_path string required
 schema_field match.schema.json not_inspected array required
 schema_field match.schema.json not_inspected[] string element
+schema_field match.schema.json over_limit object optional
+schema_field match.schema.json over_limit.exceeded array required
+schema_field match.schema.json over_limit.exceeded[] string element
+schema_field match.schema.json over_limit.held boolean required
+schema_field match.schema.json over_limit.refused string required
 schema_field match.schema.json ownership object optional
 schema_field match.schema.json ownership.all_owners boolean optional
 schema_field match.schema.json ownership.allow_cross_owner_namespace_sharing boolean required
@@ -826,6 +836,7 @@ schema_value approval-webhook.schema.json approval.risk_flags[] "host_userns"
 schema_value approval-webhook.schema.json approval.risk_flags[] "host_uts"
 schema_value approval-webhook.schema.json approval.risk_flags[] "memory_unlimited"
 schema_value approval-webhook.schema.json approval.risk_flags[] "mount"
+schema_value approval-webhook.schema.json approval.risk_flags[] "over_limit"
 schema_value approval-webhook.schema.json approval.risk_flags[] "pids_unlimited"
 schema_value approval-webhook.schema.json approval.risk_flags[] "privileged"
 schema_value approval-webhook.schema.json approval.risk_flags[] "published_ports"
@@ -851,6 +862,7 @@ schema_value approvals-api.schema.json#approval risk_flags[] "host_userns"
 schema_value approvals-api.schema.json#approval risk_flags[] "host_uts"
 schema_value approvals-api.schema.json#approval risk_flags[] "memory_unlimited"
 schema_value approvals-api.schema.json#approval risk_flags[] "mount"
+schema_value approvals-api.schema.json#approval risk_flags[] "over_limit"
 schema_value approvals-api.schema.json#approval risk_flags[] "pids_unlimited"
 schema_value approvals-api.schema.json#approval risk_flags[] "privileged"
 schema_value approvals-api.schema.json#approval risk_flags[] "published_ports"
@@ -881,6 +893,7 @@ schema_value approvals-api.schema.json#decision risk_flags[] "host_userns"
 schema_value approvals-api.schema.json#decision risk_flags[] "host_uts"
 schema_value approvals-api.schema.json#decision risk_flags[] "memory_unlimited"
 schema_value approvals-api.schema.json#decision risk_flags[] "mount"
+schema_value approvals-api.schema.json#decision risk_flags[] "over_limit"
 schema_value approvals-api.schema.json#decision risk_flags[] "pids_unlimited"
 schema_value approvals-api.schema.json#decision risk_flags[] "privileged"
 schema_value approvals-api.schema.json#decision risk_flags[] "published_ports"
@@ -911,6 +924,7 @@ schema_value approvals-api.schema.json#detail risk_flags[] "host_userns"
 schema_value approvals-api.schema.json#detail risk_flags[] "host_uts"
 schema_value approvals-api.schema.json#detail risk_flags[] "memory_unlimited"
 schema_value approvals-api.schema.json#detail risk_flags[] "mount"
+schema_value approvals-api.schema.json#detail risk_flags[] "over_limit"
 schema_value approvals-api.schema.json#detail risk_flags[] "pids_unlimited"
 schema_value approvals-api.schema.json#detail risk_flags[] "privileged"
 schema_value approvals-api.schema.json#detail risk_flags[] "published_ports"
@@ -941,6 +955,7 @@ schema_value approvals-api.schema.json#list approvals[].risk_flags[] "host_usern
 schema_value approvals-api.schema.json#list approvals[].risk_flags[] "host_uts"
 schema_value approvals-api.schema.json#list approvals[].risk_flags[] "memory_unlimited"
 schema_value approvals-api.schema.json#list approvals[].risk_flags[] "mount"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "over_limit"
 schema_value approvals-api.schema.json#list approvals[].risk_flags[] "pids_unlimited"
 schema_value approvals-api.schema.json#list approvals[].risk_flags[] "privileged"
 schema_value approvals-api.schema.json#list approvals[].risk_flags[] "published_ports"
@@ -971,6 +986,7 @@ schema_value audit-event.schema.json approval.risk_flags[] "host_userns"
 schema_value audit-event.schema.json approval.risk_flags[] "host_uts"
 schema_value audit-event.schema.json approval.risk_flags[] "memory_unlimited"
 schema_value audit-event.schema.json approval.risk_flags[] "mount"
+schema_value audit-event.schema.json approval.risk_flags[] "over_limit"
 schema_value audit-event.schema.json approval.risk_flags[] "pids_unlimited"
 schema_value audit-event.schema.json approval.risk_flags[] "privileged"
 schema_value audit-event.schema.json approval.risk_flags[] "published_ports"
