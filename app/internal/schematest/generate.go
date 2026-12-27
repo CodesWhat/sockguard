@@ -39,12 +39,12 @@ func Encode(root map[string]any) ([]byte, error) {
 // Sync compares got with the file at path, or writes it under -update-schema.
 func Sync(path string, got []byte) error {
 	if *Update {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // a committed website directory
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- a committed website directory, created by tests only.
 			return err
 		}
-		return os.WriteFile(path, got, 0o644) //nolint:gosec // a committed, published file
+		return os.WriteFile(path, got, 0o644) // #nosec G306 -- a committed, published file, written by tests only.
 	}
-	want, err := os.ReadFile(path)
+	want, err := os.ReadFile(path) // #nosec G304 -- schema path named by the calling test.
 	if err != nil {
 		return fmt.Errorf("read %s: %w (regenerate it with -update-schema)", path, err)
 	}

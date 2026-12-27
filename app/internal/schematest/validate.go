@@ -178,7 +178,7 @@ func typeMatches(types []string, value any) bool {
 
 // Load reads a committed schema file.
 func Load(path string) (map[string]any, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- schema path named by the calling test.
 	if err != nil {
 		return nil, err
 	}
