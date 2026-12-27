@@ -141,8 +141,13 @@ rules:
 | `max_memory_bytes`, `max_memory_swap_bytes`, `max_pids`, `max_nano_cpus` | Replaces the ceiling with a higher one. |
 
 Those six keys are all there is. Privileged mode, host namespaces, binds,
-devices, seccomp, sysctls and runtimes can't be approved this way. Image
-signature checks, mutations and every other check still apply.
+devices, seccomp, sysctls and runtimes can't be approved this way. Only a
+refusal about one of the six keys can turn into an ask. A failed image
+signature check, a missing `require_*_limit` value or any other refusal is
+final. Image signature checks, mutations and every other check still apply to
+the held request. A value the create leaves out can't pass a ceiling, wider or
+not, except `MemorySwap` on a Docker create, which Docker reads as twice the
+memory limit.
 
 The block goes on a rule for `POST /containers/create` or
 `POST /libpod/containers/create`, written as that literal path. It's checked
@@ -158,32 +163,50 @@ refused when:
   allows any image.
 - `allowed_capabilities` is set while the profile allows all capabilities, or an
   entry is `ALL`.
+- A list entry is one the profile already allows. Capability names ignore case
+  and the `CAP_` prefix. Image references are compared as written.
+- `max_memory_bytes` can never apply, because the combined memory and swap
+  ceiling is no higher than the profile's memory ceiling. Raise
+  `max_memory_swap_bytes` in the block too.
 
 On an `allow` rule a request is decided like this:
 
 1. It passes the normal limits, so it is forwarded.
-2. It is refused, and passes again with the `over_limit` values, so it is held
-   for an operator.
-3. It is refused both times, or it can't be held, so the client gets the first
-   refusal, with the same reason, code and status as without the block.
+2. It is past one of the six keys, and passes again with the `over_limit`
+   values, so it is held for an operator.
+3. Otherwise, or if it can't be held, the client gets the first refusal, with
+   the same reason, code and status as without the block.
 
-On a `hold` rule a request inside the limits is held as usual, and one past them
-is held if the `over_limit` values pass it.
+On an `allow` rule, a create past a limit never gets `approval_not_holdable`. A
+`hold` rule checks that it can show a request to an operator before it looks at
+any limit, so there a create with an encoded body, trailers or a body over
+`approvals.max_body_bytes` gets `approval_not_holdable` as usual. On a `hold`
+rule a request inside the limits is held as usual, and one past them is held if
+the `over_limit` values pass it.
 
-A client never gets `approval_not_holdable` for a request past a limit, and
-never a `429` for a full queue or a spent hourly budget. It gets the normal
-refusal, so nothing about the wider values can be probed. A create with a body
-over `approvals.max_body_bytes`, an encoded body or trailers is one that can't
-be held.
+A full queue or a spent hourly budget gives a create past a limit the normal
+refusal, not a `429`. A refusal says nothing about the wider values. Being held
+does tell the client its request is within them.
 
-The operator sees the reason the normal limits gave and the values the rule
-declares, both inside the rendering they approve. The ask carries the
-`over_limit` risk flag and `over_limit: true`. An approval given for a request
-inside the limits can't be used for one past them, or the other way round: the
-retry gets `approval_stale`. Under a `warn` or `audit` rollout mode nobody is
-asked and the refusal is logged as `would_deny`.
+The operator sees the reason the normal limits gave and every limit the request
+is past, not only the one that reason names, inside the rendering they approve:
 
-`sockguard match --body-file` says when a sample create would be held this way.
+```text
+over limit: the normal limits refuse this request
+  refused: "container create denied: capability \"NET_ADMIN\" is not in the allowed list"
+  past the normal limits:
+    allowed_capabilities: requests "NET_ADMIN", not in the normal list
+    max_pids: requests 900, normal limit 128, this rule allows 4096
+```
+
+The ask carries the `over_limit` risk flag and `over_limit: true`. An approval
+given for a request inside the limits can't be used for one past them, or the
+other way round: the retry gets `approval_stale`. Under a `warn` or `audit`
+rollout mode nobody is asked and the refusal is logged as `would_deny`.
+
+`sockguard match --body-file` says when a sample create would be held this way
+and lists the keys it is past. `sockguard validate` shows which rules have the
+block.
 
 ## What binds an approval
 
@@ -275,7 +298,10 @@ rules:
 
 A request held [past a limit](#ask-only-past-a-limit) gets no suggestion,
 because an allow rule runs into the same limit. Raise it in
-`request_body.container_create` or `libpod_container_create` instead.
+`request_body.container_create` or `libpod_container_create` instead. A request
+inside the limits that a `hold` rule with `over_limit` held still gets one, with
+a warning that the new `allow` rule doesn't carry the block: placed above the
+`hold` rule, it refuses creates past a limit instead of asking about them.
 
 The rule takes the request's method and its normalized path. Names stay
 literal and long hex ids become `*`, the same way `policy suggest` does it.
@@ -321,10 +347,11 @@ many leaves have zero values. Sockguard refuses the rendering if the request
 has more than 256 leaves, a path over 256 bytes, a value over 512 bytes, more
 than 32 KiB of output, a repeated or case-variant key, or a malformed query.
 
-Container create and exec create also get risk flags: privileged, added
+Docker container create and exec create also get risk flags: privileged, added
 capabilities, host binds and mounts with their mode, devices, host namespaces,
 security options, user, published ports, runtime, volumes-from, unlimited memory
-or pids, tty and stdin. `Env` values show as `NAME=<hidden>`. That includes the
+or pids, tty and stdin. A Podman create through `/libpod` gets only the added
+capabilities flag (and `over_limit`), so read its leaves. `Env` values show as `NAME=<hidden>`. That includes the
 copy some clients repeat in the query string, where a service's `TaskTemplate`
 is hidden whole. Header values are never shown. Commands are shown in full.
 
