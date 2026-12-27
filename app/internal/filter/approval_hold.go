@@ -184,18 +184,14 @@ type holdRequest struct {
 
 // policyRefusal is the refusal the normal limits gave a request that has an
 // over_limit block to fall back on. It's the answer whenever the request ends
-// up not being held, so no client can probe the wider limits.
+// up not being held, so a refusal says nothing about the wider limits.
 type policyRefusal struct {
 	reason   string
 	code     string
 	status   int
 	mutation *logging.MutationRecord
-}
-
-// overLimitEligible reports whether a refusal is one wider limits could lift. A
-// malformed or oversized body, a failed lookup and a hard refusal are final.
-func overLimitEligible(code string, status int, hard bool) bool {
-	return code == reasonCodeRequestBodyPolicyDenied && status == http.StatusForbidden && !hard
+	// exceeded is every limit the request is past, which the operator is told.
+	exceeded []approvals.Limit
 }
 
 // run decides a request that matched a hold rule in enforce mode. It returns
@@ -260,14 +256,16 @@ func (h *holdRequest) runAllowRule() allowVerdict {
 	holdable := h.cheapRefusal() == "" && h.snapshot()
 
 	var v allowVerdict
-	v.reason, v.code, v.status, v.hard = runAllowedInspectionDetail(h.policy, h.logger, h.w, h.r, h.normPath)
-	if !holdable || v.reason == "" || !overLimitEligible(v.code, v.status, v.hard) {
+	var exceeded []approvals.Limit
+	v.reason, v.code, v.status, v.hard, exceeded = runAllowedInspectionLimits(h.over.normal, h.logger, h.w, h.r, h.normPath)
+	// Only a request past one of the six keys goes to the wider pass.
+	if !holdable || len(exceeded) == 0 {
 		return v
 	}
 	if remove := closeSpooledRequestBody(h.logger, h.r); remove != nil {
 		remove()
 	}
-	h.first = &policyRefusal{reason: v.reason, code: v.code, status: v.status}
+	h.first = &policyRefusal{reason: v.reason, code: v.code, status: v.status, exceeded: exceeded}
 	if h.meta != nil {
 		h.first.mutation = h.meta.Mutation
 	}
@@ -535,7 +533,11 @@ func (h *holdRequest) preflight() (approvals.Digest, bool) {
 // has answered the client. A refusal the rule's over_limit block could lift is
 // recorded in h.first instead.
 func (h *holdRequest) normalPass() bool {
-	reason, code, status, hard := runAllowedInspectionDetail(h.policy, h.logger, h.w, h.r, h.normPath)
+	policy := h.policy
+	if h.over != nil {
+		policy = h.over.normal
+	}
+	reason, code, status, _, exceeded := runAllowedInspectionLimits(policy, h.logger, h.w, h.r, h.normPath)
 	if reason == "" {
 		return true
 	}
@@ -545,11 +547,11 @@ func (h *holdRequest) normalPass() bool {
 	if status == 0 {
 		status = http.StatusForbidden
 	}
-	if h.over == nil || !overLimitEligible(code, status, hard) {
+	if len(exceeded) == 0 {
 		h.denyAsToday(code, reason, status)
 		return false
 	}
-	h.first = &policyRefusal{reason: reason, code: code, status: status}
+	h.first = &policyRefusal{reason: reason, code: code, status: status, exceeded: exceeded}
 	if h.meta != nil {
 		h.first.mutation = h.meta.Mutation
 	}
@@ -561,7 +563,7 @@ func (h *holdRequest) normalPass() bool {
 // original bytes.
 func (h *holdRequest) widerPass() bool {
 	h.restore()
-	reason, _, _, _ := runAllowedInspectionDetail(h.over.policy, h.logger, h.w, h.r, h.normPath)
+	reason, _, _, _ := runAllowedInspectionDetail(h.over.wider, h.logger, h.w, h.r, h.normPath)
 	if reason == "" {
 		return true
 	}
@@ -632,7 +634,7 @@ func (h *holdRequest) ask(fp approvals.Fingerprint, out approvals.Digest, princi
 	a := h.a
 	var overLimit *approvals.OverLimit
 	if h.first != nil {
-		overLimit = &approvals.OverLimit{Refusal: h.first.reason, Limits: h.over.declared}
+		overLimit = &approvals.OverLimit{Refusal: h.first.reason, Limits: h.first.exceeded}
 	}
 	rendering, err := approvals.Render(approvals.RenderInput{
 		Profile:   h.profile,

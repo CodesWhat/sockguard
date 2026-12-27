@@ -130,16 +130,22 @@ type RenderInput struct {
 type OverLimit struct {
 	// Refusal is the reason the normal limits refused the request.
 	Refusal string
-	// Limits are the wider values the rule declares.
+	// Limits is every limit the request is past.
 	Limits []Limit
 }
 
-// Limit is one key of a rule's over_limit block. Entries holds what a list key
-// adds and Max the ceiling a numeric key sets.
+// Limit is one over_limit key the request is past.
 type Limit struct {
-	Key     string
+	Key string
+	// Entries are what the request asks a list key for that the normal list
+	// lacks.
 	Entries []string
-	Max     int64
+	// Requested is what the request asks of a numeric key, Normal the
+	// profile's ceiling and Allowed the rule's.
+	Requested, Normal, Allowed int64
+	// DefaultSwap is set for a memory and swap total the request doesn't
+	// name, which the daemon takes to be twice the memory limit.
+	DefaultSwap bool
 }
 
 // Flag is one typed highlight. It is a reading aid: the leaf listing is the
@@ -357,10 +363,15 @@ func writeOverLimit(b *strings.Builder, over *OverLimit) error {
 		return err
 	}
 	b.WriteString("over limit: the normal limits refuse this request\n  refused: " + refusal + "\n")
-	b.WriteString("  wider values this rule asks about:\n")
+	b.WriteString("  past the normal limits:\n")
 	for _, limit := range over.Limits {
 		if len(limit.Entries) == 0 {
-			b.WriteString("    " + limit.Key + ": " + strconv.FormatInt(limit.Max, 10) + "\n")
+			asks := "requests " + strconv.FormatInt(limit.Requested, 10)
+			if limit.DefaultSwap {
+				asks = "requests no swap value, so memory plus swap is twice the memory limit, " + strconv.FormatInt(limit.Requested, 10)
+			}
+			b.WriteString("    " + limit.Key + ": " + asks + ", normal limit " + strconv.FormatInt(limit.Normal, 10) +
+				", this rule allows " + strconv.FormatInt(limit.Allowed, 10) + "\n")
 			continue
 		}
 		quoted := make([]string, len(limit.Entries))
@@ -369,7 +380,7 @@ func writeOverLimit(b *strings.Builder, over *OverLimit) error {
 				return err
 			}
 		}
-		b.WriteString("    " + limit.Key + " adds: " + strings.Join(quoted, ", ") + "\n")
+		b.WriteString("    " + limit.Key + ": requests " + strings.Join(quoted, ", ") + ", not in the normal list\n")
 	}
 	return nil
 }

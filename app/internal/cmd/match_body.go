@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -93,6 +94,8 @@ type matchOverLimit struct {
 	// Refused is the reason the normal limits give, which is also what the
 	// client is told if the request can't be held.
 	Refused string `json:"refused"`
+	// Exceeded names every over_limit key the request is past.
+	Exceeded []string `json:"exceeded"`
 }
 
 // explainMatchOverLimit runs the two inspection passes the proxy runs under a
@@ -109,17 +112,11 @@ func explainMatchOverLimit(req *http.Request, maxBody int64, over *config.OverLi
 	if err != nil || int64(len(sample)) > maxBody {
 		return nil
 	}
-	inspect := func(cfg filter.PolicyConfig) filter.OfflineBodyResult {
-		pass := req.Clone(req.Context())
-		pass.Body = io.NopCloser(bytes.NewReader(sample))
-		pass.ContentLength = int64(len(sample))
-		return filter.InspectBodyOffline(nil, pass, cfg, mutation)
-	}
-	normal := inspect(policy)
-	if !normal.OverLimitEligible() || inspect(over.ToFilter().Widen(policy)).Denied {
+	held := filter.InspectOverLimitOffline(nil, req, sample, policy, mutation, *over.ToFilter())
+	if held == nil {
 		return nil
 	}
-	return &matchOverLimit{Held: true, Refused: normal.Reason}
+	return &matchOverLimit{Held: true, Refused: held.Refused, Exceeded: held.Exceeded}
 }
 
 func writeMatchOverLimit(w io.Writer, label func(string) string, over *matchOverLimit) {
@@ -127,6 +124,7 @@ func writeMatchOverLimit(w io.Writer, label func(string) string, over *matchOver
 		return
 	}
 	fmt.Fprintf(w, "%s the create would be held for operator approval; the normal limits refuse it: %s\n", label("Over limit:"), over.Refused)
+	fmt.Fprintf(w, "%s past: %s\n", label(""), strings.Join(over.Exceeded, ", "))
 }
 
 func writeMatchBody(w io.Writer, label func(string) string, b *matchBody) {

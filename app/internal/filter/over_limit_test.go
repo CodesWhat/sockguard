@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -196,13 +197,14 @@ func TestOverLimitEachKey(t *testing.T) {
 		key    string
 		over   createBody
 		beyond createBody
+		line   string
 	}{
-		{"allowed_capabilities", createBody{capability: "NET_ADMIN"}, createBody{capability: "SYS_ADMIN"}},
-		{"allowed_images", createBody{image: overLimitDebugImage}, createBody{image: "ghcr.io/acme/other:1"}},
-		{"max_memory_bytes", createBody{memory: 2 * gib, swap: 2 * gib}, createBody{memory: 8 * gib}},
-		{"max_memory_swap_bytes", createBody{swap: 4 * gib}, createBody{swap: 16 * gib}},
-		{"max_pids", createBody{pids: 500}, createBody{pids: 5000}},
-		{"max_nano_cpus", createBody{nanoCPUs: 2_000_000_000}, createBody{nanoCPUs: 8_000_000_000}},
+		{"allowed_capabilities", createBody{capability: "NET_ADMIN"}, createBody{capability: "SYS_ADMIN"}, capabilityLine},
+		{"allowed_images", createBody{image: overLimitDebugImage}, createBody{image: "ghcr.io/acme/other:1"}, imageLine},
+		{"max_memory_bytes", createBody{memory: 2 * gib, swap: 2 * gib}, createBody{memory: 8 * gib}, memoryLine},
+		{"max_memory_swap_bytes", createBody{swap: 4 * gib}, createBody{swap: 16 * gib}, swapLine},
+		{"max_pids", createBody{pids: 500}, createBody{pids: 5000}, pidsLine},
+		{"max_nano_cpus", createBody{nanoCPUs: 2_000_000_000}, createBody{nanoCPUs: 8_000_000_000}, cpuLine},
 	}
 	for _, route := range createRoutes {
 		for _, hold := range []bool{false, true} {
@@ -235,12 +237,7 @@ func TestOverLimitEachKey(t *testing.T) {
 					if !ask.Info.OverLimit || !slices.Contains(ask.Info.Flags, approvals.FlagOverLimit) {
 						t.Fatalf("ask info = %+v, want over_limit", ask.Info)
 					}
-					render := string(ask.Render)
-					for _, want := range []string{"over limit: the normal limits refuse this request\n", "  refused: \"", key.key, "max_pids: 1000\n"} {
-						if !strings.Contains(string(approvals.Summary(ask.Render)), want) {
-							t.Errorf("rendering summary is missing %q:\n%s", want, render)
-						}
-					}
+					assertPastLimits(t, ask.Render, key.line)
 					if len(h.forwardedRequests()) != 0 {
 						t.Fatal("forwarded before approval")
 					}
@@ -272,6 +269,140 @@ func TestOverLimitEachKey(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The rendering's line for each key, for the values TestOverLimitEachKey sends.
+const (
+	capabilityLine = `allowed_capabilities: requests "NET_ADMIN", not in the normal list`
+	imageLine      = `allowed_images: requests "ghcr.io/acme/debug:1", not in the normal list`
+	memoryLine     = "max_memory_bytes: requests 2147483648, normal limit 1073741824, this rule allows 4294967296"
+	swapLine       = "max_memory_swap_bytes: requests 4294967296, normal limit 2147483648, this rule allows 8589934592"
+	pidsLine       = "max_pids: requests 500, normal limit 100, this rule allows 1000"
+	cpuLine        = "max_nano_cpus: requests 2000000000, normal limit 1000000000, this rule allows 4000000000"
+)
+
+// assertPastLimits checks that the rendering's summary lists exactly lines as
+// the limits the request is past.
+func assertPastLimits(t *testing.T, render []byte, lines ...string) {
+	t.Helper()
+	summary := string(approvals.Summary(render))
+	_, after, ok := strings.Cut(summary, "over limit: the normal limits refuse this request\n  refused: \"")
+	if !ok {
+		t.Fatalf("no over limit section:\n%s", render)
+	}
+	_, after, ok = strings.Cut(after, "\n  past the normal limits:\n")
+	if !ok {
+		t.Fatalf("no list of limits:\n%s", render)
+	}
+	var got []string
+	for line := range strings.SplitSeq(after, "\n") {
+		entry, listed := strings.CutPrefix(line, "    ")
+		if !listed {
+			break
+		}
+		got = append(got, entry)
+	}
+	if !slices.Equal(got, lines) {
+		t.Errorf("limits = %q, want %q", got, lines)
+	}
+}
+
+func TestOverLimitListsEveryLimit(t *testing.T) {
+	two := createBody{pids: 500, capability: "NET_ADMIN"}
+	three := createBody{image: overLimitDebugImage, pids: 500, nanoCPUs: 2_000_000_000}
+	six := createBody{
+		image: overLimitDebugImage, capability: "cap_net_admin",
+		memory: 2 * gib, swap: 4 * gib, pids: 500, nanoCPUs: 2_000_000_000,
+	}
+	tests := []struct {
+		name  string
+		body  createBody
+		lines []string
+	}{
+		{"two", two, []string{capabilityLine, pidsLine}},
+		{"three", three, []string{imageLine, pidsLine, cpuLine}},
+		{"all six", six, []string{capabilityLine, imageLine, memoryLine, swapLine, pidsLine, cpuLine}},
+	}
+	for _, route := range createRoutes {
+		for _, hold := range []bool{false, true} {
+			for _, tt := range tests {
+				t.Run(fmt.Sprintf("%s/hold=%t/%s", route.name, hold, tt.name), func(t *testing.T) {
+					h := newOverLimitHarness(t, hold, overLimitBlock())
+					res := h.do(createRequest(route.path, route.body(tt.body)))
+					if res.reason() != reasonCodeApprovalPending {
+						t.Fatalf("response = %d %s, want a hold", res.status(), res.rec.Body.String())
+					}
+					ask, err := h.reg.Get(res.approvalID())
+					if err != nil {
+						t.Fatal(err)
+					}
+					assertPastLimits(t, ask.Render, tt.lines...)
+				})
+			}
+		}
+	}
+}
+
+// Docker reads a create with no swap value as memory plus as much swap again.
+// Libpod reads it as unlimited swap, which no ceiling passes.
+func TestOverLimitUnsetSwapAndOmittedValues(t *testing.T) {
+	roomy := func(c *holdHarnessConfig) {
+		c.policyConfig.ContainerCreate.MaxMemoryBytes = 2 * gib
+		c.policyConfig.LibpodContainerCreate.MaxMemoryBytes = 2 * gib
+	}
+	h := newOverLimitHarness(t, false, overLimitBlock(), roomy)
+	res := h.do(createRequest("/containers/create", `{"Image":"ghcr.io/acme/app:1","HostConfig":{"Memory":1610612736,"PidsLimit":50,"NanoCpus":500000000}}`))
+	if res.reason() != reasonCodeApprovalPending {
+		t.Fatalf("unset swap = %d %s, want a hold", res.status(), res.rec.Body.String())
+	}
+	ask, err := h.reg.Get(res.approvalID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPastLimits(t, ask.Render, "max_memory_swap_bytes: requests no swap value, so memory plus swap is twice the memory limit, 3221225472, normal limit 2147483648, this rule allows 8589934592")
+
+	// A ceiling refuses a value the create leaves out, and a wider one does too.
+	for name, body := range map[string]struct{ path, body string }{
+		"no memory":      {"/containers/create", `{"Image":"ghcr.io/acme/app:1","HostConfig":{"PidsLimit":500,"NanoCpus":500000000}}`},
+		"no pids":        {"/containers/create", `{"Image":"ghcr.io/acme/app:1","HostConfig":{"Memory":2147483648,"NanoCpus":500000000}}`},
+		"no cpu":         {"/containers/create", `{"Image":"ghcr.io/acme/app:1","HostConfig":{"Memory":1073741824,"PidsLimit":500}}`},
+		"libpod no swap": {"/libpod/containers/create", `{"image":"ghcr.io/acme/app:1","systemd":"false","resource_limits":{"memory":{"limit":1073741824},"pids":{"limit":500},"cpu":{"quota":50000,"period":100000}}}`},
+	} {
+		h := newOverLimitHarness(t, false, overLimitBlock(), roomy)
+		control := newOverLimitHarness(t, false, nil, roomy)
+		t.Run(name, func(t *testing.T) {
+			assertFirstRefusal(t, h.do(createRequest(body.path, body.body)), control.do(createRequest(body.path, body.body)), h)
+		})
+	}
+}
+
+// A require_* refusal isn't one of the six keys, even beside a limit the
+// request is past.
+func TestOverLimitRequiredLimitsNeverAsk(t *testing.T) {
+	require := func(c *holdHarnessConfig) { c.policyConfig.ContainerCreate.RequireMemoryLimit = true }
+	const body = `{"Image":"ghcr.io/acme/app:1","HostConfig":{"PidsLimit":500,"NanoCpus":500000000}}`
+	for _, hold := range []bool{false, true} {
+		h := newOverLimitHarness(t, hold, overLimitBlock(), require)
+		control := newOverLimitHarness(t, false, nil, require)
+		assertFirstRefusal(t, h.do(createRequest("/containers/create", body)), control.do(createRequest("/containers/create", body)), h)
+	}
+}
+
+func TestOverLimitLongDeclaredListStillAsks(t *testing.T) {
+	over := overLimitBlock()
+	for i := range 800 {
+		over.AllowedImages = append(over.AllowedImages, fmt.Sprintf("ghcr.io/acme/a-rather-long-repository-name/tool-%d:1", i))
+	}
+	h := newOverLimitHarness(t, false, over)
+	res := h.do(createRequest("/containers/create", createBody{image: overLimitDebugImage}.docker()))
+	if res.reason() != reasonCodeApprovalPending {
+		t.Fatalf("response = %d %s, want a hold", res.status(), res.rec.Body.String())
+	}
+	ask, err := h.reg.Get(res.approvalID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPastLimits(t, ask.Render, imageLine)
 }
 
 // jsonContains reports whether every field of want is in got with the same
@@ -601,26 +732,47 @@ func TestOverLimitReloadCancels(t *testing.T) {
 func TestOverLimitWidenOnlyLoosensWhatIsSet(t *testing.T) {
 	over := *overLimitBlock()
 
-	open := PolicyConfig{ContainerCreate: ContainerCreateOptions{AllowAllCapabilities: true}}
-	got := over.Widen(open)
-	compat := got.ContainerCreate
-	if len(compat.AllowedImages) != 0 || len(compat.AllowedCapabilities) != 0 || compat.MaxMemoryBytes != 0 ||
-		compat.MaxMemorySwapBytes != 0 || compat.MaxPids != 0 || compat.MaxNanoCPUs != 0 {
-		t.Fatalf("widening an open profile set a limit: %+v", compat)
+	open := over.widen(createLimits{}, true)
+	if len(open.images) != 0 || len(open.capabilities) != 0 || open.ceilings != (resourceCeilings{}) {
+		t.Fatalf("widening an open profile set a limit: %+v", open)
 	}
 
-	base := overLimitNormalConfig()
-	base.ContainerCreate.AllowedImages = append(make([]string, 0, 4), overLimitAppImage)
-	base.ContainerCreate.MaxPids = 5000
-	wide := over.Widen(base)
-	if wide.ContainerCreate.MaxPids != 5000 {
-		t.Fatalf("max_pids = %d, want the higher ceiling kept", wide.ContainerCreate.MaxPids)
+	base := createLimits{
+		images:       newCreateImageAllowlist([]string{overLimitAppImage}),
+		capabilities: append(make([]string, 0, 4), "CHOWN"),
+		ceilings:     resourceCeilings{memoryBytes: gib, pids: 5000},
 	}
-	if wide.LibpodContainerCreate.MaxPids != 1000 || wide.ContainerCreate.MaxMemoryBytes != 4*gib {
-		t.Fatalf("ceilings were not raised: %+v", wide)
+	wide := over.widen(base, false)
+	if wide.ceilings.pids != 5000 || wide.ceilings.memoryBytes != 4*gib || wide.ceilings.memorySwapBytes != 0 {
+		t.Fatalf("ceilings = %+v", wide.ceilings)
 	}
-	if got := base.ContainerCreate.AllowedImages[:cap(base.ContainerCreate.AllowedImages)][1]; got != "" {
-		t.Fatalf("widening wrote %q into the profile's list", got)
+	if !slices.Equal(wide.capabilities, []string{"CHOWN", "NET_ADMIN"}) || len(wide.images) != 2 {
+		t.Fatalf("lists = %v %v", wide.capabilities, wide.images)
+	}
+	if len(base.images) != 1 || base.capabilities[:cap(base.capabilities)][1] != "" {
+		t.Fatalf("widening wrote into the profile's lists: %v %v", base.images, base.capabilities)
+	}
+}
+
+func TestRequestedNanoCPUs(t *testing.T) {
+	for _, tt := range []struct {
+		res  resIntent
+		want int64
+	}{
+		{resIntent{NanoCPUs: 7}, 7},
+		{resIntent{CPUQuota: 200_000}, 2_000_000_000},
+		{resIntent{CPUQuota: 1, CPUPeriod: 3}, 333_333_334},
+		{resIntent{CPUQuota: 50_000, CPUPeriod: 100_000, NanoCPUs: 900_000_000}, 900_000_000},
+		{resIntent{CPUQuota: 1, CPUPeriod: -1, NanoCPUs: 5}, 5},
+		{resIntent{CPUQuota: math.MaxInt64, CPUPeriod: 1}, math.MaxInt64},
+		{resIntent{CPUQuota: math.MaxInt64, CPUPeriod: 500_000_000}, math.MaxInt64},
+	} {
+		if got := requestedNanoCPUs(&tt.res); got != tt.want {
+			t.Errorf("requestedNanoCPUs(%+v) = %d, want %d", tt.res, got, tt.want)
+		}
+	}
+	if got := twice(math.MaxInt64); got != math.MaxInt64 {
+		t.Errorf("twice(max) = %d", got)
 	}
 }
 
@@ -629,11 +781,15 @@ func TestOverLimitRuleCompileAndAttribution(t *testing.T) {
 		t.Fatal("over_limit compiled on a deny rule")
 	}
 	rules := overLimitRules(t, false, overLimitBlock())
-	if got := compileOverLimitPolicies(rules, overLimitNormalConfig(), newMutationEngine(MutationOptions{})); len(got) != 2 {
+	compiled := func() map[int]*overLimitPolicy {
+		base, creates := compileRuntimePolicyParts(rules, overLimitNormalConfig(), newMutationEngine(MutationOptions{}))
+		return compileOverLimitPolicies(base, creates, overLimitNormalConfig())
+	}
+	if got := compiled(); len(got) != 2 {
 		t.Fatalf("policies = %d, want 2", len(got))
 	}
 	rules[1].Index = 0
-	if got := compileOverLimitPolicies(rules, overLimitNormalConfig(), newMutationEngine(MutationOptions{})); len(got) != 0 {
+	if got := compiled(); len(got) != 0 {
 		t.Fatalf("policies = %d for an index two rules share, want 0", len(got))
 	}
 }

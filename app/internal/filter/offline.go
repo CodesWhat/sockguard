@@ -1,6 +1,8 @@
 package filter
 
 import (
+	"bytes"
+	"io"
 	"log/slog"
 	"net/http"
 
@@ -26,12 +28,6 @@ type OfflineBodyResult struct {
 	Hard bool
 	// NotEvaluated lists the checks that need the daemon and were skipped.
 	NotEvaluated []string
-}
-
-// OverLimitEligible reports whether the refusal is one a rule's over_limit
-// block could ask an operator about.
-func (r OfflineBodyResult) OverLimitEligible() bool {
-	return r.Denied && overLimitEligible(r.ReasonCode, r.Status, r.Hard)
 }
 
 // InspectBodyOffline runs the same inspector table the middleware runs, for
@@ -88,6 +84,46 @@ func InspectBodyOffline(logger *slog.Logger, r *http.Request, cfg PolicyConfig, 
 		out.ReasonCode = code
 		out.Status = status
 		out.Hard = hard
+	}
+	return out
+}
+
+// OfflineOverLimit is what a rule's over_limit block would do with a create.
+type OfflineOverLimit struct {
+	// Refused is the reason the profile's own limits give.
+	Refused string
+	// Exceeded names every over_limit key the request is past.
+	Exceeded []string
+}
+
+// InspectOverLimitOffline runs the two passes the proxy runs under a rule with
+// over_limit on body, the create r carries. It returns nil unless the request
+// would be held: the profile's limits refuse it over one of the six keys and
+// the wider ones pass it.
+func InspectOverLimitOffline(logger *slog.Logger, r *http.Request, body []byte, cfg PolicyConfig, mutation MutationOptions, over OverLimit) *OfflineOverLimit {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	normPath, _, _ := resolveNormalizedRoute(nil, r)
+	base, creates := compileRuntimePolicyParts(nil, cfg, newMutationEngine(mutation))
+	passes := newOverLimitPolicy(base, creates, cfg, over)
+
+	request := func() *http.Request {
+		pass := r.Clone(r.Context())
+		pass.Body = io.NopCloser(bytes.NewReader(body))
+		pass.ContentLength = int64(len(body))
+		return pass
+	}
+	reason, _, _, _, exceeded := passes.normal.inspectAllowedRequestLimits(logger, request(), normPath, nil)
+	if len(exceeded) == 0 {
+		return nil
+	}
+	if wider, _, _ := passes.wider.inspectAllowedRequest(logger, request(), normPath); wider != "" {
+		return nil
+	}
+	out := &OfflineOverLimit{Refused: reason, Exceeded: make([]string, len(exceeded))}
+	for i, limit := range exceeded {
+		out.Exceeded[i] = limit.Key
 	}
 	return out
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
+	"github.com/codeswhat/sockguard/v3/app/internal/approvals"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/route"
@@ -223,7 +224,7 @@ type runtimePolicy struct {
 	// Indexes that more than one rule shares, with any of them not a hold,
 	// are left out so an ambiguous match reads as a plain deny.
 	holdRules map[int]struct{}
-	// overLimit holds the wider policy of each rule with an over_limit block,
+	// overLimit holds the two passes of each rule with an over_limit block,
 	// by rule index. It's nil without one.
 	overLimit               map[int]*overLimitPolicy
 	denyResponseVerbosity   DenyResponseVerbosity
@@ -298,12 +299,12 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 	// Options.Mutation's doc comment).
 	mutationEng := newMutationEngine(opts.Mutation)
 	opts.Exec.sessions = opts.ExecSessions
-	// An over_limit block does nothing without somewhere to ask, so the wider
-	// policies are only compiled with approvals on.
+	// An over_limit block does nothing without somewhere to ask, so its two
+	// passes are only compiled with approvals on.
 	compile := func(rules []*CompiledRule, cfg PolicyConfig) runtimePolicy {
-		policy := compileRuntimePolicy(rules, cfg, mutationEng)
+		policy, creates := compileRuntimePolicyParts(rules, cfg, mutationEng)
 		if opts.Approvals != nil && opts.Approvals.Registry != nil {
-			policy.overLimit = compileOverLimitPolicies(rules, cfg, mutationEng)
+			policy.overLimit = compileOverLimitPolicies(policy, creates, cfg)
 		}
 		return policy
 	}
@@ -404,12 +405,12 @@ func MiddlewareWithOptions(rules []*CompiledRule, logger *slog.Logger, opts Opti
 				var status int
 				var hardInspection bool
 				// Warn and audit rollouts never ask, so they take today's path.
-				if wider := activePolicy.overLimit[ruleIndex]; wider != nil && !meta.AllowsPassThrough() {
+				if over := activePolicy.overLimit[ruleIndex]; over != nil && !meta.AllowsPassThrough() {
 					hold := holdRequest{
 						w: w, r: r, logger: logger, meta: meta,
 						a: opts.Approvals, allowReadExfil: opts.AllowReadExfiltration,
 						policy:   activePolicy,
-						over:     wider,
+						over:     over,
 						normPath: normPath, scpRoutePath: scpRoutePath, encodedScp: encodedScp,
 						ruleIndex: ruleIndex,
 					}
@@ -630,15 +631,22 @@ func runAllowedInspection(activePolicy runtimePolicy, logger *slog.Logger, w htt
 // runAllowedInspectionDetail is runAllowedInspection plus whether the refusal
 // is hard, one warn and audit rollout must not pass through.
 func runAllowedInspectionDetail(activePolicy runtimePolicy, logger *slog.Logger, w http.ResponseWriter, r *http.Request, normPath string) (string, string, int, bool) {
+	reason, code, status, hard, _ := runAllowedInspectionLimits(activePolicy, logger, w, r, normPath)
+	return reason, code, status, hard
+}
+
+// runAllowedInspectionLimits is runAllowedInspectionDetail plus the limits a
+// reporting create inspector says the refused request is past.
+func runAllowedInspectionLimits(activePolicy runtimePolicy, logger *slog.Logger, w http.ResponseWriter, r *http.Request, normPath string) (string, string, int, bool, []approvals.Limit) {
 	rc := http.NewResponseController(w)
 	if err := rc.SetReadDeadline(time.Now().Add(bodyReadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		logger.Debug("filter: slowloris read deadline not applied", "error", err)
 	}
-	denyReason, denyReasonCode, status, hard := activePolicy.inspectAllowedRequestMeta(logger, r, normPath, logging.MetaForRequest(w, r))
+	denyReason, denyReasonCode, status, hard, exceeded := activePolicy.inspectAllowedRequestLimits(logger, r, normPath, logging.MetaForRequest(w, r))
 	if err := rc.SetReadDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		logger.Error("filter: failed to clear slowloris read deadline", "error", err)
 	}
-	return denyReason, denyReasonCode, status, hard
+	return denyReason, denyReasonCode, status, hard, exceeded
 }
 
 // evaluateRequestPolicyBounded is evaluateRequestPolicy with the slowloris
@@ -662,7 +670,21 @@ func evaluateRequestPolicyBounded(logger *slog.Logger, w http.ResponseWriter, r 
 	return action, index, reason, path
 }
 
+// The log messages of the two create inspectors, which withCreateInspectors
+// also finds their entries by.
+const (
+	compatCreateInspectError = "failed to inspect container create request body"
+	libpodCreateInspectError = "failed to inspect libpod container create request body"
+)
+
 func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *mutationEngine) runtimePolicy {
+	policy, _ := compileRuntimePolicyParts(rules, cfg, mutationEng)
+	return policy
+}
+
+// compileRuntimePolicyParts is compileRuntimePolicy that also returns the two
+// create policies it built.
+func compileRuntimePolicyParts(rules []*CompiledRule, cfg PolicyConfig, mutationEng *mutationEngine) (runtimePolicy, createInspectors) {
 	cfg = cfg.normalized()
 	containerCreateMutation := newContainerCreateMutationPolicy(mutationEng)
 	libpodContainerCreateMutation := newLibpodContainerCreateMutationPolicy(mutationEng)
@@ -671,6 +693,7 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 	libpodContainerCreateMutationEntry := requestInspectPolicy{http.MethodPost, route.HookLibpodContainerCreate, inspectSeverityCritical, libpodContainerCreateMutation.inspect, "failed to apply libpod container create admission mutations", "unable to apply libpod container create admission mutations"}
 	serviceMutationEntry := requestInspectPolicy{http.MethodPost, route.HookService, inspectSeverityCritical, serviceMutation.inspect, "failed to apply service admission mutations", "unable to apply service admission mutations"}
 	containerCreate := newContainerCreatePolicy(cfg.ContainerCreate).acceptingCgroupParent(mutationEng.enforcedCgroupParent())
+	libpodContainerCreate := newLibpodContainerCreatePolicy(cfg.LibpodContainerCreate)
 	all := []requestInspectPolicy{
 		// The two admission-mutation entries are registered BEFORE
 		// container_create/service in this same slice, at the same
@@ -683,14 +706,14 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 		// in r.Body. Neither entry needs to know the other exists.
 		containerCreateMutationEntry,
 		libpodContainerCreateMutationEntry,
-		{http.MethodPost, route.HookContainerCreate, inspectSeverityCritical, containerCreate.inspect, "failed to inspect container create request body", "unable to inspect container create request body"},
+		{http.MethodPost, route.HookContainerCreate, inspectSeverityCritical, containerCreate.inspect, compatCreateInspectError, "unable to inspect container create request body"},
 		// libpod container-create is path-exclusive with the Docker-compat
 		// entry above (isLibpodContainerCreatePath vs
 		// HookContainerCreate never both resolve the same
 		// normalized path — see TestInspectorRoutingIsPathExclusive), so a
 		// crafted body can never reach the wrong family's gates regardless
 		// of which shape it carries.
-		{http.MethodPost, route.HookLibpodContainerCreate, inspectSeverityCritical, newLibpodContainerCreatePolicy(cfg.LibpodContainerCreate).inspect, "failed to inspect libpod container create request body", "unable to inspect libpod container create request body"},
+		{http.MethodPost, route.HookLibpodContainerCreate, inspectSeverityCritical, libpodContainerCreate.inspect, libpodCreateInspectError, "unable to inspect libpod container create request body"},
 		// Docker 24 applies a HostConfig sent as the start body below API 1.24,
 		// after every create check has passed, so a start body is refused
 		// outright. It is not a create inspector and shares no config.
@@ -774,7 +797,7 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 		{http.MethodPost, route.HookBuildkitTunnel, inspectSeverityCritical, newBuildkitPolicy(cfg.Buildkit).inspect, "failed to inspect buildkit tunnel request", "unable to inspect buildkit tunnel request"},
 	}
 	byMethod := groupInspectPoliciesByMethod(all)
-	return runtimePolicy{
+	policy := runtimePolicy{
 		rules:                   rules,
 		holdRules:               holdRuleIndexes(rules),
 		denyResponseVerbosity:   cfg.DenyResponseVerbosity,
@@ -785,6 +808,7 @@ func compileRuntimePolicy(rules []*CompiledRule, cfg PolicyConfig, mutationEng *
 			{policy: serviceMutationEntry, mutation: serviceMutation},
 		},
 	}
+	return policy, createInspectors{compat: containerCreate, libpod: libpodContainerCreate}
 }
 
 // holdRuleIndexes collects the Index of every hold rule in rules. An Index
@@ -924,16 +948,23 @@ func (p runtimePolicy) inspectAllowedRequestDetail(logger *slog.Logger, r *http.
 // inspectAllowedRequestMeta is inspectAllowedRequestDetail with the request's
 // metadata, so the route the filter already looked up is not looked up again.
 func (p runtimePolicy) inspectAllowedRequestMeta(logger *slog.Logger, r *http.Request, normalizedPath string, meta *logging.RequestMeta) (string, string, int, bool) {
+	reason, code, status, hard, _ := p.inspectAllowedRequestLimits(logger, r, normalizedPath, meta)
+	return reason, code, status, hard
+}
+
+// inspectAllowedRequestLimits is inspectAllowedRequestMeta plus the limits a
+// reporting create inspector says the refused request is past.
+func (p runtimePolicy) inspectAllowedRequestLimits(logger *slog.Logger, r *http.Request, normalizedPath string, meta *logging.RequestMeta) (string, string, int, bool, []approvals.Limit) {
 	var buckets inspectBuckets
 	var counts [3]int
 
 	policies := p.inspectPoliciesByMethod[r.Method]
 	if len(policies) == 0 {
-		return "", "", 0, false
+		return "", "", 0, false, nil
 	}
 	hook := requestHook(meta, r.Method, normalizedPath)
 	if hook == route.HookNone {
-		return "", "", 0, false
+		return "", "", 0, false, nil
 	}
 	for i := range policies {
 		policy := &policies[i]
@@ -956,6 +987,10 @@ func (p runtimePolicy) inspectAllowedRequestMeta(logger *slog.Logger, r *http.Re
 		for _, policy := range buckets[sev][:counts[sev]] {
 			denyReason, err := policy.inspect(logger, r, normalizedPath)
 			if err != nil {
+				var limit *limitRefusal
+				if errors.As(err, &limit) {
+					return denyReason, reasonCodeRequestBodyPolicyDenied, http.StatusForbidden, false, limit.exceeded
+				}
 				if rejection, ok := requestRejectionFromError(err); ok {
 					code := rejection.reasonCode
 					if code == "" {
@@ -964,18 +999,18 @@ func (p runtimePolicy) inspectAllowedRequestMeta(logger *slog.Logger, r *http.Re
 					if rejection.cause != nil {
 						logRequestError(logger, r, slog.LevelError, policy.errorLogMessage, rejection.cause)
 					}
-					return rejection.reason, code, rejection.status, rejection.hard
+					return rejection.reason, code, rejection.status, rejection.hard, nil
 				}
 				logRequestError(logger, r, slog.LevelError, policy.errorLogMessage, err)
-				return policy.denyReasonOnError, reasonCodeRequestBodyInspectionFailed, http.StatusForbidden, isHardInspectionError(err)
+				return policy.denyReasonOnError, reasonCodeRequestBodyInspectionFailed, http.StatusForbidden, isHardInspectionError(err), nil
 			}
 			if denyReason != "" {
-				return denyReason, reasonCodeRequestBodyPolicyDenied, http.StatusForbidden, false
+				return denyReason, reasonCodeRequestBodyPolicyDenied, http.StatusForbidden, false, nil
 			}
 		}
-		return "", "", 0, false
+		return "", "", 0, false, nil
 	}
-	return "", "", 0, false
+	return "", "", 0, false, nil
 }
 
 func denyWithReasonCode(w http.ResponseWriter, r *http.Request, logger *slog.Logger, reasonCode, reason string, verbosity DenyResponseVerbosity) {

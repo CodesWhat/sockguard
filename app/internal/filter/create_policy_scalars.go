@@ -240,6 +240,14 @@ func evalRootMAC(it *createIntent, p *createPolicy) string {
 // conmon's own cgroup; the container's cgroup and its limits stay. The value is
 // compared trimmed and case-folded, and any other spelling is refused.
 func evalResources(it *createIntent, p *createPolicy) string {
+	if reason := evalRequiredResources(it, p); reason != "" {
+		return reason
+	}
+	return evalResourceCeilings(it, p)
+}
+
+// evalRequiredResources is the require_*_limit half of evalResources.
+func evalRequiredResources(it *createIntent, p *createPolicy) string {
 	t := createTemplates(p)
 	r := &it.Res
 	if (p.requireMemory || p.requireCPU || p.requireCPUHard || p.requirePids) && !cgroupsModeEnforcesLimits(r.CgroupsMode) {
@@ -260,7 +268,7 @@ func evalResources(it *createIntent, p *createPolicy) string {
 	if p.requirePids && (r.Pids == nil || *r.Pids <= 0) {
 		return t.prefix + " denied: " + t.pids
 	}
-	return evalResourceCeilings(it, p)
+	return ""
 }
 
 func evalResourceCeilings(it *createIntent, p *createPolicy) string {

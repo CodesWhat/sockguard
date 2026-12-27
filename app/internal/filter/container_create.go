@@ -329,6 +329,9 @@ type ContainerCreateOptions struct {
 }
 
 type containerCreatePolicy struct {
+	// wider is set on the copy that serves the first pass of a rule with
+	// over_limit: a refusal over one of its keys is then reported as one.
+	wider                    *createLimits
 	launch                   createLaunchPolicy
 	allowedImages            createImageAllowlist
 	allowPrivileged          bool
@@ -596,18 +599,23 @@ func buildImageTrustFields(opts ImageTrustOptions, allowedImages []string) image
 		return f
 	}
 	f.verifier = v
-	f.registry = newImagePullPolicy(ImagePullOptions{
-		AllowAllRegistries: opts.AllowAllRegistries,
-		AllowOfficial:      opts.AllowOfficial,
-		AllowedRegistries:  trustDialAllowlist(opts.AllowedRegistries, allowedImages),
-	})
-	f.fetcher = imagefetch.NewGuardedFetcher(trustDialAllowlist(opts.AllowedRegistries, allowedImages))
+	f.scope(opts, allowedImages)
 	f.cfg = cfg
 	f.timeout = cfg.VerifyTimeout
 	if f.timeout == 0 {
 		f.timeout = imagetrust.VerifyTimeout
 	}
 	return f
+}
+
+// scope sets the registries signature discovery may contact for allowedImages.
+func (f *imageTrustFields) scope(opts ImageTrustOptions, allowedImages []string) {
+	f.registry = newImagePullPolicy(ImagePullOptions{
+		AllowAllRegistries: opts.AllowAllRegistries,
+		AllowOfficial:      opts.AllowOfficial,
+		AllowedRegistries:  trustDialAllowlist(opts.AllowedRegistries, allowedImages),
+	})
+	f.fetcher = imagefetch.NewGuardedFetcher(trustDialAllowlist(opts.AllowedRegistries, allowedImages))
 }
 
 // verifyImageTrust fetches and verifies the cosign signatures for imageRef under
@@ -1558,22 +1566,22 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	lowerCompatConfinement(createReq, it)
 	lowerCompatDevices(createReq, it)
 	lowerCompatScalars(createReq, it)
-	if reason, err := evaluateStages(r.Context(), it, &policy, compatStages[0:1]); err != nil {
+	if reason, dim, err := evaluateStages(r.Context(), it, &policy, compatStages[0:1]); err != nil {
 		return "", bindPropagationLookupFailure(logger, r, "container create", err)
 	} else if reason != "" {
-		return reason, nil
+		return reason, overLimitRefusal(p.wider, it, &policy, dim)
 	}
 	lowerCompatMountAccess(createReq, it)
-	if reason, err := evaluateStages(r.Context(), it, &policy, compatStages[1:2]); err != nil {
+	if reason, dim, err := evaluateStages(r.Context(), it, &policy, compatStages[1:2]); err != nil {
 		return "", bindPropagationLookupFailure(logger, r, "container create", err)
 	} else if reason != "" {
-		return reason, nil
+		return reason, overLimitRefusal(p.wider, it, &policy, dim)
 	}
 	lowerCompatEndpoints(createReq, it)
-	if reason, err := evaluateStages(r.Context(), it, &policy, compatStages[2:3]); err != nil {
+	if reason, dim, err := evaluateStages(r.Context(), it, &policy, compatStages[2:3]); err != nil {
 		return "", bindPropagationLookupFailure(logger, r, "container create", err)
 	} else if reason != "" {
-		return reason, nil
+		return reason, overLimitRefusal(p.wider, it, &policy, dim)
 	}
 	return pinVerifiedImage(logger, r, p.imageTrust(), "container create", createReq.Image, body, rewriteJSONImageField)
 }
@@ -1632,13 +1640,13 @@ func readCreateBody(r *http.Request, subject string) ([]byte, error) {
 
 // evaluateStages runs each dimension group in order and stops at the first
 // verdict or error.
-func evaluateStages(ctx context.Context, it *createIntent, p *createPolicy, stages [][]createDim) (string, error) {
+func evaluateStages(ctx context.Context, it *createIntent, p *createPolicy, stages [][]createDim) (string, createDim, error) {
 	for _, dims := range stages {
-		if reason, _, err := evaluateCtx(ctx, it, p, dims); err != nil || reason != "" {
-			return reason, err
+		if reason, dim, err := evaluateCtx(ctx, it, p, dims); err != nil || reason != "" {
+			return reason, dim, err
 		}
 	}
-	return "", nil
+	return "", 0, nil
 }
 
 // pinVerifiedImage verifies the create's image against the trust policy when

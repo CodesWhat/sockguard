@@ -60,6 +60,8 @@ var matchFieldDocs = map[string]string{
 	"matchOverLimit.Held":    "The proxy would hold the create for an operator. Always true when present.",
 	"matchOverLimit.Refused": "Why the normal limits refuse it. Free text, don't match on the wording.",
 
+	"matchOverLimit.Exceeded": "Every over_limit key the request is past, not only the one the refusal names.",
+
 	"matchSelection.Strategy": "How the rule set was chosen.",
 	"matchSelection.Profile":  "Absent when the root rules ran.",
 	"matchSelection.SourceIP": "The --source-ip address.",

@@ -29,7 +29,8 @@ func TestRenderOverLimit(t *testing.T) {
 		Refusal: "denied: \x1b[31m\n--- leaves ---",
 		Limits: []Limit{
 			{Key: "allowed_capabilities", Entries: []string{"NET_ADMIN", "SYS_\u202eNICE"}},
-			{Key: "max_pids", Max: 4096},
+			{Key: "max_memory_swap_bytes", Requested: 3000, Normal: 2000, Allowed: 8000, DefaultSwap: true},
+			{Key: "max_pids", Requested: 900, Normal: 100, Allowed: 1000},
 		},
 	}
 	got, err := Render(input(over))
@@ -40,8 +41,10 @@ func TestRenderOverLimit(t *testing.T) {
 	for _, want := range []string{
 		"over limit: the normal limits refuse this request\n",
 		"  refused: \"denied: \\x1b[31m\\n--- leaves ---\"\n",
-		"    allowed_capabilities adds: \"NET_ADMIN\", \"SYS_\\u202eNICE\"\n",
-		"    max_pids: 4096\n",
+		"  past the normal limits:\n",
+		"    allowed_capabilities: requests \"NET_ADMIN\", \"SYS_\\u202eNICE\", not in the normal list\n",
+		"    max_memory_swap_bytes: requests no swap value, so memory plus swap is twice the memory limit, 3000, normal limit 2000, this rule allows 8000\n",
+		"    max_pids: requests 900, normal limit 100, this rule allows 1000\n",
 		"  - over_limit: ",
 	} {
 		if !strings.Contains(summary, want) {

@@ -168,6 +168,13 @@
     "over_limit": {
       "description": "Present when --body-file holds a create the normal limits refuse and the matched rule's over_limit block passes.",
       "properties": {
+        "exceeded": {
+          "description": "Every over_limit key the request is past, not only the one the refusal names.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "held": {
           "description": "The proxy would hold the create for an operator. Always true when present.",
           "type": "boolean"
@@ -179,7 +186,8 @@
       },
       "required": [
         "held",
-        "refused"
+        "refused",
+        "exceeded"
       ],
       "type": "object"
     },
