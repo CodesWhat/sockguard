@@ -2256,6 +2256,8 @@ func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
 	errs = append(errs, validateLibpodPodCreateConfig(prefix, cfg.LibpodPodCreate)...)
 	errs = append(errs, validateLogDriverEntries(prefix, "libpod_play_kube", cfg.LibpodPlayKube.AllowedLogDrivers, cfg.LibpodPlayKube.AllowedLogEndpointOptions)...)
 	errs = append(errs, validateBuildkitConfig(prefix, cfg.Buildkit)...)
+	errs = append(errs, validateAllowedSubnets(prefix, "network", cfg.Network.AllowedSubnets)...)
+	errs = append(errs, validateAllowedSubnets(prefix, "libpod_network", cfg.LibpodNetwork.AllowedSubnets)...)
 	if cfg.LibpodNetwork.RequireInternalNetworks {
 		errs = append(errs, prefix+".libpod_network.require_internal_networks is not supported: set it on network or container_create, which also hold the libpod create route and refuse the libpod connect route")
 	}
@@ -2388,6 +2390,22 @@ func validateLogDriverEntries(prefix, block string, drivers, endpointOptions []s
 	for _, name := range known {
 		if bare[name] && valued[name] {
 			errs = append(errs, fmt.Sprintf("%s: %q is listed both with and without a value; the bare name allows any value, so remove one form", field, name))
+		}
+	}
+	return errs
+}
+
+// validateAllowedSubnets flags an allowed_subnets entry that isn't a CIDR
+// with its host bits clear. IPv4-mapped IPv6 is refused, as it is on a request.
+func validateAllowedSubnets(prefix, block string, subnets []string) []string {
+	var errs []string
+	for i, entry := range subnets {
+		subnet, err := netip.ParsePrefix(entry)
+		switch {
+		case err != nil || subnet.Addr().Is4In6():
+			errs = append(errs, fmt.Sprintf("%s.%s.allowed_subnets[%d] must be a CIDR such as 10.20.0.0/16, got %q", prefix, block, i, entry))
+		case subnet != subnet.Masked():
+			errs = append(errs, fmt.Sprintf("%s.%s.allowed_subnets[%d] %q has host bits set; write %s", prefix, block, i, entry, subnet.Masked()))
 		}
 	}
 	return errs

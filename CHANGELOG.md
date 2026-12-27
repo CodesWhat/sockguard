@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `request_body.network.allowed_subnets` and `request_body.libpod_network.allowed_subnets` to hold the subnets, gateways and address ranges of a network create inside listed CIDRs. A create with no IPAM config still passes, and the daemon picks the subnet.
 - Let an `allowed_log_endpoint_options` entry be `name=value`, such as `syslog-address=tcp://logs.internal:514`, to allow only that exact log destination. A bare name still allows any value.
 - Publish JSON Schemas for refusal bodies at `https://getsockguard.com/schema/refusal.schema.json` and for the `/health` and `/ready` body at `https://getsockguard.com/schema/health.schema.json`, generated from the Go types. Response bodies are unchanged.
 - Publish JSON Schemas for audit events (`/schema/audit-event.schema.json`), JSON access log lines (`/schema/access-log.schema.json`) and the approval webhook body (`/schema/approval-webhook.schema.json`) under `https://getsockguard.com`. Log lines and webhook bodies are unchanged.

@@ -1352,6 +1352,12 @@ type NetworkRequestBodyConfig struct {
 	AllowIPAMOptions       bool `mapstructure:"allow_ipam_options"`
 	AllowDriverOptions     bool `mapstructure:"allow_driver_options"`
 	AllowEndpointConfig    bool `mapstructure:"allow_endpoint_config"`
+	// AllowedSubnets lists CIDRs for network create. When set, every IPAM
+	// config entry (libpod: subnets entry) needs a subnet inside one of them,
+	// with its gateway, IP range, auxiliary addresses and lease range inside
+	// that subnet, and allow_custom_ipam_config is not consulted. A create
+	// with no address config still passes. Empty changes nothing.
+	AllowedSubnets []string `mapstructure:"allowed_subnets"`
 	// EndpointConfig narrows allow_endpoint_config into independent per-field
 	// gates (#186) — see EndpointConfigRequestBodyConfig's doc comment for
 	// the field mapping and precedence rules. Only consulted when

@@ -410,6 +410,7 @@ func (c NetworkRequestBodyConfig) ToFilterOptions() filter.NetworkOptions {
 		AllowIPAMOptions:       c.AllowIPAMOptions,
 		AllowDriverOptions:     c.AllowDriverOptions,
 		AllowEndpointConfig:    c.AllowEndpointConfig,
+		AllowedSubnets:         c.AllowedSubnets,
 		EndpointConfig:         c.EndpointConfig.ToFilterOptions(),
 		AllowDisconnectForce:   c.AllowDisconnectForce,
 		AllowDisableIPv4:       c.AllowDisableIPv4,
