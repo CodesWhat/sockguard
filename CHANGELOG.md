@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Send `"changes": []` instead of `"changes": null` when `POST /admin/policy/diff` can't compare a candidate.
 - Apply `response.deny_verbosity: verbose` to filter rule, body inspection and resource limit refusals for requests that matched a client profile. Those stayed `minimal` while every other refusal followed the root value.
 - Keep default rules that were narrowed with `match.query` or `match.body` when a Tecnativa compatibility variable is set. Compat mode took them for the defaults and replaced them with its own open rules.
 - Free the temp storage an upload was spooled to when Sockguard is killed during the request. The file's name is now removed as soon as it's created, so nothing is left behind on a persistent `/tmp` volume.
