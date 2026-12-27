@@ -2582,6 +2582,9 @@ Environment names match exactly and case-sensitively. Denied names win over
 allowed names. `allowed_env_values` pins only the named variables to exact
 `NAME=VALUE` entries; it doesn't require their presence. Every duplicate Docker
 `Env` entry is checked. Values and command arguments aren't included in denials.
+Don't put secrets in `allowed_env_values`. The admin policy diff and
+`config_sha256` don't redact its entries: neither shows a value, but a changed
+entry shows up in both, so anyone who can read them can check a guess.
 These checks cover request-supplied environment, not defaults inherited from the
 image or daemon. Use trusted, digest-pinned images to control inherited defaults.
 
