@@ -1064,12 +1064,13 @@ func lowerCompatEndpoints(req *containerCreateRequest, it *createIntent) {
 // slirp4netns options are something else, see HostStackReason.
 func lowerNetworkModeOptions(mode string, out *endpointIntent) {
 	name, options, _ := strings.Cut(mode, ":")
-	if options == "" {
+	// A namespace path in any case needs the host gate, which is wider.
+	if options == "" || isNamespacePathMode(mode) {
 		return
 	}
 	// Podman compares these exactly, so "Pasta" is a network's name.
 	switch name {
-	case "container", "ns", "pasta", "slirp4netns":
+	case "container", "pasta", "slirp4netns":
 		return
 	}
 	for option := range strings.SplitSeq(options, ",") {
