@@ -65,6 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The startup and reload warning that `set_container_fields` doesn't cover `POST /libpod/containers/create` no longer fires for a profile that no listener's `allowed_profiles` admits, or for top-level rules when no listener admits unprofiled clients.
 - Flag added capabilities (`cap_add`) on an approval ask for a Podman `/libpod/containers/create`, as a Docker create already is.
 - Correct the wollomatic migration guide: `clients.container_labels` doesn't admit a caller by name. It shows a fixed address in place of hostname admission.
 - Refuse a config with content after its first YAML document. Sockguard read only the first document, so a space before the first key, or a second `---` document, silently dropped the rest, and `validate --strict` could pass with the built-in default rules.

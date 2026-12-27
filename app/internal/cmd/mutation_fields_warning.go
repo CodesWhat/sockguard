@@ -39,8 +39,9 @@ func enforcedSetContainerFieldsRules(cfg *config.Config) []string {
 
 // libpodContainerCreateReachable reports whether the rules of any reachable
 // scope allow the native create route. Top-level rules are skipped when
-// clients.default_profile makes them unreachable, and so are profiles no client
-// can select. A warn or audit profile forwards what its rules deny.
+// clients.default_profile makes them unreachable or no listener admits
+// unprofiled clients, and so are profiles no client can select or no listener
+// admits. A warn or audit profile forwards what its rules deny.
 func libpodContainerCreateReachable(cfg *config.Config) bool {
 	allows := func(rules []config.RuleConfig) bool {
 		compiled, err := compileConfiguredRules(rules)
@@ -54,12 +55,27 @@ func libpodContainerCreateReachable(cfg *config.Config) bool {
 				len(allowedCatalogPaths(endpoint.method, endpoint.path, endpoint.identifierShape, endpoint.exclusions, configured, compiled)) > 0
 		})
 	}
-	if strings.TrimSpace(cfg.Clients.DefaultProfile) == "" && allows(cfg.Rules) {
+	// Only a wildcard listener admits unprofiled clients. A concrete
+	// allowed_profiles list refuses them and every other profile, in every
+	// rollout mode.
+	wildcard := false
+	admitted := map[string]struct{}{}
+	for _, listener := range cfg.EffectiveListeners() {
+		wildcard = wildcard || listener.Wildcard()
+		for _, name := range listener.AllowedProfiles {
+			admitted[strings.TrimSpace(name)] = struct{}{}
+		}
+	}
+	if wildcard && strings.TrimSpace(cfg.Clients.DefaultProfile) == "" && allows(cfg.Rules) {
 		return true
 	}
 	assigned := replayAssignedProfiles(cfg.Clients)
 	return slices.ContainsFunc(cfg.Clients.Profiles, func(profile config.ClientProfileConfig) bool {
-		if _, ok := assigned[strings.TrimSpace(profile.Name)]; !ok {
+		name := strings.TrimSpace(profile.Name)
+		if _, ok := assigned[name]; !ok {
+			return false
+		}
+		if _, ok := admitted[name]; !ok && !wildcard {
 			return false
 		}
 		if mode, _ := config.ParseRolloutMode(profile.Mode); mode != config.RolloutEnforce {
