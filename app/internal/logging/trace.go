@@ -51,7 +51,7 @@ func TraceContextMiddlewareWithRootSampler(sampleRoot func() bool) func(http.Han
 
 				meta := MetaForRequest(w, r)
 				if meta == nil {
-					meta = &RequestMeta{}
+					meta = NewRequestMeta()
 					r = r.WithContext(WithMeta(r.Context(), meta))
 				}
 				meta.TraceID = ctx.traceID

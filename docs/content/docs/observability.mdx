@@ -284,7 +284,7 @@ by `msg` first. The `text` format has no schema.
 | `method`, `path` | string | Always. `path` is the URL-decoded path, before policy normalization. |
 | `normalized_path` | string | Always. Empty when the request was answered before rule evaluation. |
 | `decision` | string | Always: `allow`, `deny`, `would_deny`, or empty when the request was answered before rule evaluation and wasn't refused. |
-| `rule` | integer | Always. The matched rule, counting from 0, or `-1` when no rule matched. A request answered before rule evaluation also shows `0`, so read it with `reason_code`. |
+| `rule` | integer | Always. The matched rule, counting from 0, or `-1` when no rule matched, including a request answered before rule evaluation. |
 | `status`, `bytes`, `latency_ms` | number | Always. |
 | `client` | string | Always. The remote address, or `unix` when there is none. |
 | `reason_code`, `reason` | string | When the decision has one. |
@@ -314,7 +314,7 @@ the `trace_*` and `transport_*` strings, `status` and `ownership`.
 | `trace_id`, `trace_parent_id`, `trace_span_id` | string | Always, possibly empty. |
 | `trace_sampled` | boolean | Always. |
 | `raw_path`, `decision`, `reason_code`, `reason` | string | Always, possibly empty. `decision` is `allow`, `deny`, `would_deny` or empty. |
-| `matched_rule` | integer | Always. The matched rule, counting from 0, or `-1` when no rule matched. A request answered before rule evaluation also shows `0`, so read it with `reason_code`. |
+| `matched_rule` | integer | Always. The matched rule, counting from 0, or `-1` when no rule matched, including a request answered before rule evaluation. |
 | `selected_profile` | string | Always, possibly empty. |
 | `status` | integer | Always. |
 | `actor_remote_addr`, `actor_source_ip` | string | Always, possibly empty. On an approval event they name the operator. |

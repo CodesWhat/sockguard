@@ -955,7 +955,7 @@ func acquireResponseWriter(w http.ResponseWriter, req *http.Request) *responseWr
 		mw.meta = meta
 		mw.ownsMeta = false
 	} else {
-		mw.meta = &logging.RequestMeta{}
+		mw.meta = logging.NewRequestMeta()
 		mw.ownsMeta = true
 	}
 	return mw

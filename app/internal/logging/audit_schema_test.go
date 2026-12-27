@@ -56,7 +56,7 @@ var auditFieldDocs = map[string]string{
 	"auditEvent.ReasonCode":            "Stable code for the decision, or empty. New codes get added.",
 	"auditEvent.Reason":                "Free text. Don't match on the wording.",
 	"auditEvent.ApprovalID":            "The operator approval this event belongs to.",
-	"auditEvent.MatchedRule":           "Index of the rule that matched, counting from 0, or -1 when no rule matched. It is also 0 when the request was answered before rule evaluation, so read it with reason_code.",
+	"auditEvent.MatchedRule":           "Index of the rule that matched, counting from 0, or -1 when no rule matched, including requests answered before rule evaluation.",
 	"auditEvent.SelectedProfile":       "Client profile, or empty.",
 	"auditEvent.RolloutMode":           "Rollout mode of the profile, when one was set on the request.",
 	"auditEvent.Status":                "HTTP status sent to the client. 0 on approval events, and on an interrupted response that had sent nothing.",

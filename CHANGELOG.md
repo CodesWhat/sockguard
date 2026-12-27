@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The access log's `rule`, the audit log's `matched_rule` and the OTLP `sockguard.rule` attribute are now `-1` on requests answered before any rule is evaluated, such as client admission refusals, rate limits, invalid paths, health, metrics and admin requests. They used to be `0`, which names the first rule. `0` now always means the first rule matched, so update any query that expects `0` on those requests.
 - `POST /swarm/init` with a non-empty `DefaultAddrPool`, or a `SubnetSize` other than `0` or `24`, is now refused unless `request_body.swarm.allow_default_addr_pool` is `true`. A client that sends a pool today, for example with `docker swarm init --default-addr-pool`, needs the setting.
 - Require `libpod_network.allow_custom_ipam_config: true` for `routes` on `POST /libpod/networks/create`, as for `subnets`.
 - Apply `network.endpoint_config` to the options Podman reads after a network name in `NetworkMode`, such as `app:ip=10.0.0.5,alias=web`, and hold `DNSNames` to `allow_aliases`.
