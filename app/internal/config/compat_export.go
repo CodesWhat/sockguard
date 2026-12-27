@@ -74,6 +74,29 @@ func ConvertCompatEnvironment(logger *slog.Logger) (*CompatConversion, error) {
 	return result, nil
 }
 
+// EnvironmentBuildkitMediation reports the variables behind BuildKit mediation
+// that SOCKGUARD_* configures, by the check ApplyCompat uses to skip the tunnel
+// acknowledgment. It returns nil when they configure none.
+func EnvironmentBuildkitMediation() ([]string, error) {
+	cfg, err := Load("")
+	if err != nil {
+		return nil, err
+	}
+	if !buildkitMediationConfigured(cfg) {
+		return nil, nil
+	}
+	// Only the top-level block has variables; profiles come from the file.
+	prefix := envName("request_body.buildkit") + "_"
+	var names []string
+	for _, entry := range os.Environ() {
+		if name, _, _ := strings.Cut(entry, "="); strings.HasPrefix(name, prefix) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
 // Setting is one scalar config key, as a dotted YAML path, and its value.
 type Setting struct {
 	Key   string

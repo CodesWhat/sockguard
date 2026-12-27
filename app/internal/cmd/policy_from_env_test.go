@@ -339,6 +339,44 @@ func TestPolicyFromEnvRefusesAValueYAMLCannotCarry(t *testing.T) {
 	}
 }
 
+func TestPolicyFromEnvRefusesBuildkitMediationBesideTheTunnelSetting(t *testing.T) {
+	const variable = "SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_SOLVE_ALLOWED_EXEC_DIGESTS"
+	for _, compat := range []string{"GRPC", "SESSION"} {
+		env := map[string]string{compat: "1", variable: "sha256:hunter2"}
+		setFromEnv(t, env)
+		stdout, stderr, err := runFromEnv(t)
+		if err == nil || stdout != "" {
+			t.Fatalf("%s: stdout %q, err %v", compat, stdout, err)
+		}
+		for _, want := range []string{variable + " ", "Unset", "by hand"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s: error missing %q: %v", compat, want, err)
+			}
+		}
+		if strings.Contains(stderr+err.Error(), "hunter2") {
+			t.Fatalf("%s: output carries a value:\n%s\n%v", compat, stderr, err)
+		}
+	}
+}
+
+func TestPolicyFromEnvKeepsTheTunnelSettingWithoutBuildkitMediation(t *testing.T) {
+	for name, env := range map[string]map[string]string{
+		"no buildkit variable":  {"GRPC": "1"},
+		"buildkit variable off": {"GRPC": "1", "SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_ALLOW_INFO": "false"},
+		"mediation, no tunnel":  {"CONTAINERS": "0", "SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_ALLOW_INFO": "true"},
+	} {
+		setFromEnv(t, env)
+		stdout, _, err := runFromEnv(t)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		active := strings.Contains(stdout, "\ninsecure_accept_opaque_buildkit_tunnels: true # ")
+		if active != (env["GRPC"] == "1") {
+			t.Fatalf("%s: tunnel setting active = %v:\n%s", name, active, stdout)
+		}
+	}
+}
+
 func TestPolicyFromEnvDoesNotPrintValues(t *testing.T) {
 	setFromEnv(t, map[string]string{
 		"CONTAINERS":                "hunter2-bool",

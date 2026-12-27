@@ -85,6 +85,13 @@ func runPolicyFromEnv(cmd *cobra.Command, _ []string) error {
 		return errors.New("LOG_LEVEL isn't a level Sockguard accepts (debug, info, warn or error), so nothing was printed")
 	}
 
+	//nolint:staticcheck // SA1019: the deprecated setting is what GRPC and SESSION generate
+	if conv.Config.InsecureAcceptOpaqueBuildkitTunnels {
+		if err := checkBuildkitMediationConflict(); err != nil {
+			return err
+		}
+	}
+
 	needed, err := requiredAcknowledgments(conv.Config)
 	if err != nil {
 		return err
@@ -131,6 +138,21 @@ func runPolicyFromEnv(cmd *cobra.Command, _ []string) error {
 	}
 	if names := sockguardEnvNames(os.Environ()); len(names) > 0 {
 		fmt.Fprintf(errOut, "Not converted, and still applied over the file while set: %s\n", strings.Join(names, ", "))
+	}
+	return nil
+}
+
+// checkBuildkitMediationConflict fails when SOCKGUARD_* variables configure
+// BuildKit mediation. The variables alone start, because startup then skips the
+// tunnel acknowledgment, but the file would set it and be refused beside them.
+func checkBuildkitMediationConflict() error {
+	names, err := config.EnvironmentBuildkitMediation()
+	if err != nil {
+		// The load error can carry a value, so it isn't wrapped.
+		return errors.New("the SOCKGUARD_* variables don't load, so they can't be checked against the BuildKit tunnel setting and nothing was printed. Unset them for the conversion")
+	}
+	if len(names) > 0 {
+		return fmt.Errorf("%s configure BuildKit mediation, which can't be combined with the insecure_accept_opaque_buildkit_tunnels the file would set, so nothing was printed. Unset them for the conversion, or move those settings into the file by hand in place of that line", strings.Join(names, ", "))
 	}
 	return nil
 }
