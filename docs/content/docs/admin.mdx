@@ -151,6 +151,11 @@ Body is limited to `admin.max_request_bytes` (default 512 KiB) via
 
 ### Response body
 
+The `200` and `422` bodies fit `$defs/validate` in
+[`admin-api.schema.json`](https://getsockguard.com/schema/admin-api.schema.json).
+Refusals such as `405` and `413` use the
+[refusal schema](https://getsockguard.com/schema/refusal.schema.json).
+
 ```json
 {
   "ok": true,
@@ -235,6 +240,9 @@ curl --unix-socket /var/run/sockguard-admin/admin.sock -H 'Content-Type: applica
 }
 ```
 
+The `200` and `422` bodies fit `$defs/policy_diff` in
+[`admin-api.schema.json`](https://getsockguard.com/schema/admin-api.schema.json).
+
 `base_version` identifies the observed active generation. If a reload races
 with the request, the comparison still uses one complete generation. An
 unchanged configuration returns `changed: false` and `changes: []`.
@@ -269,7 +277,7 @@ to an immutable block when it is made by reload; only this endpoint leaves it
 out.
 
 Invalid YAML or policy returns `422` with a generic error and no supplied
-values. Wrong methods return `405` with `Allow: POST`; oversized bodies
+values, and `changes: []`. Wrong methods return `405` with `Allow: POST`; oversized bodies
 return `413`. An unavailable active configuration returns `503`.
 
 ## GET /admin/policy/version
@@ -308,6 +316,9 @@ GET /admin/policy/version
   "bundle_digest": "b4c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7"
 }
 ```
+
+The `200` body fits `$defs/policy_version` in
+[`admin-api.schema.json`](https://getsockguard.com/schema/admin-api.schema.json).
 
 | Field | Type | Notes |
 |-------|------|-------|
@@ -396,6 +407,13 @@ fingerprint. A connection with neither can list and view, and its decisions are
 refused with `403`. A request with a `Sec-Fetch-Site` other than `same-origin` or
 `none`, or an `Origin` that isn't the listener's own host, is refused with `403`,
 so a web page can't drive these routes. The routes send no CORS headers.
+
+The success bodies are described by
+[`approvals-api.schema.json`](https://getsockguard.com/schema/approvals-api.schema.json):
+`$defs/list` for `GET /admin/approvals`, `$defs/detail` for
+`GET /admin/approvals/{id}` and `$defs/decision` for
+`POST /admin/approvals/{id}`. Refusals use the
+[refusal schema](https://getsockguard.com/schema/refusal.schema.json).
 
 ### Audit records
 

@@ -141,6 +141,11 @@ sockguard approvals deny 0a1b2c3d --note "not from CI"
 | `approvals approve <id> [--note s] [--remember [--out file]] [--yes]` | Fetches the ask, prints it, asks `y/N`, then approves. With `--remember` it also prints a rule suggestion. |
 | `approvals deny <id> [--note s]` | Denies the ask. |
 
+`--json` prints the admin API's response. `list` fits `$defs/list` and `show`
+fits `$defs/detail` in
+[`approvals-api.schema.json`](https://getsockguard.com/schema/approvals-api.schema.json).
+The body of a decision made over the admin API is `$defs/decision`.
+
 An id can be given as any unique prefix of at least eight characters. A prefix
 that matches more than one ask is refused, and a prefix only looks at live
 entries: pending asks and decided ones still held in memory. The registry keeps

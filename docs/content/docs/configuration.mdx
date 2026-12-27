@@ -948,6 +948,11 @@ A client credential is the string `sgc1_<id>_<64 lowercase hex>`, sent in the `X
 | `--out` | Write the credential to a file instead of stdout. Mode `0600`, created exclusively (an existing file is never overwritten), and the directory must not be reachable by group or others. On macOS, the directory and output file must also be free of extended ACLs. |
 | `--format json` | Print `credential`, `id`, `sha256` and `expires` as JSON. With `--out` the output names the `file` and leaves the credential out. |
 
+The `--format json` output is described by
+[`credential.schema.json`](https://getsockguard.com/schema/credential.schema.json).
+Its `credential` field is the secret itself, so don't log it. `expires` is
+`null` with `--no-expiry`.
+
 Choose exactly one of `--valid-for`, `--expires` and `--no-expiry`. Sockguard's errors for invalid flag values and malformed flags omit the value. It refuses an `--out` path containing `sgc1_` before creating the file and omits that path from its error. Keep credentials out of command-line arguments. Your shell may save them in history before Sockguard runs.
 
 `sockguard credential hash` reads one credential on stdin, checks the format, and prints its id and digest without printing anything secret. Use it to find the config entry for a credential, or to hash one you built yourself: `echo "sgc1_myid_$(openssl rand -hex 32)" | sockguard credential hash`.
