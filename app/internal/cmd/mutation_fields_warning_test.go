@@ -84,6 +84,16 @@ func TestSetContainerFieldsLibpodWarning(t *testing.T) {
 		})
 	}
 
+	covered := rule("agents", "enforce")
+	covered.Surfaces = []string{"container_create", "libpod_container_create"}
+	var quiet bytes.Buffer
+	cfg := &config.Config{Rules: []config.RuleConfig{libpod}}
+	cfg.Mutations.Rules = []config.MutationRuleConfig{covered}
+	warnIfSetContainerFieldsSkipsLibpod(cfg, slog.New(slog.NewTextHandler(&quiet, nil)))
+	if quiet.Len() != 0 {
+		t.Fatalf("warned for a rule that covers libpod: %s", quiet.String())
+	}
+
 	var out bytes.Buffer
 	warnIfSetContainerFieldsSkipsLibpod(&config.Config{Rules: []config.RuleConfig{libpod}}, slog.New(slog.NewTextHandler(&out, nil)))
 	if out.Len() != 0 {

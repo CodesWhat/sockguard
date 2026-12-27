@@ -12,8 +12,8 @@ import (
 const libpodContainerCreatePath = "/libpod/containers/create"
 
 // warnIfSetContainerFieldsSkipsLibpod warns when an enforce rule forces
-// container settings and the rules also allow Podman's native create route,
-// which set_container_fields doesn't cover.
+// container settings without the libpod_container_create surface and the rules
+// also allow Podman's native create route.
 func warnIfSetContainerFieldsSkipsLibpod(cfg *config.Config, logger *slog.Logger) {
 	if cfg == nil || logger == nil {
 		return
@@ -22,7 +22,7 @@ func warnIfSetContainerFieldsSkipsLibpod(cfg *config.Config, logger *slog.Logger
 	if len(ids) == 0 || !libpodContainerCreateReachable(cfg) {
 		return
 	}
-	logger.Warn("set_container_fields doesn't apply to POST "+libpodContainerCreatePath+", which this config lets through: containers created there keep the client's settings, so unless that's intended, deny that route in the top-level rules and in every assigned profile, and set those profiles' mode to enforce",
+	logger.Warn("set_container_fields rules without the libpod_container_create surface don't apply to POST "+libpodContainerCreatePath+", which this config lets through: containers created there keep the client's settings, so unless that's intended, add the surface to those rules, or deny that route in the top-level rules and in every assigned profile and set those profiles' mode to enforce",
 		"mutation_rules", strings.Join(ids, ", "),
 	)
 }
@@ -30,7 +30,7 @@ func warnIfSetContainerFieldsSkipsLibpod(cfg *config.Config, logger *slog.Logger
 func enforcedSetContainerFieldsRules(cfg *config.Config) []string {
 	var ids []string
 	for _, rule := range cfg.Mutations.Rules {
-		if mode, _ := config.ParseRolloutMode(rule.Mode); mode == config.RolloutEnforce && rule.SetContainerFields != nil {
+		if mode, _ := config.ParseRolloutMode(rule.Mode); mode == config.RolloutEnforce && rule.SetContainerFields != nil && !slices.Contains(rule.Surfaces, "libpod_container_create") {
 			ids = append(ids, rule.ID)
 		}
 	}
