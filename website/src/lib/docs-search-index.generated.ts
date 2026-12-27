@@ -47,6 +47,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [2,"Multiple Listeners","multiple-listeners"],
   [2,"Request Body Policy Reference","request-body-policy-reference"],
   [2,"Container names on shared networks","container-names-on-shared-networks"],
+  [2,"Swarm node addresses","swarm-node-addresses"],
   [2,"Temporary storage for uploads","temporary-storage-for-uploads"],
   [2,"Image load size limits","image-load-size-limits"],
   [2,"Resource ceilings","resource-ceilings"],
