@@ -164,7 +164,7 @@ func Constants(dir string, match func(name, typeName string) bool) ([]string, er
 }
 
 // Object returns the schema of a struct as encoding/json writes it. A field
-// without omitempty is required. Field descriptions come from docs, and enums
+// without omitempty or omitzero is required. Field descriptions come from docs, and enums
 // holds the closed value sets, both keyed "Type.Field". Additional properties
 // are left open so a consumer keeps working when a field is added.
 func Object(t reflect.Type, docs map[string]string, enums map[string][]string) (map[string]any, error) {
@@ -194,7 +194,8 @@ func Object(t reflect.Type, docs map[string]string, enums map[string][]string) (
 			prop["description"] = doc
 		}
 		props[name] = prop
-		if !slices.Contains(strings.Split(opts, ","), "omitempty") {
+		tags := strings.Split(opts, ",")
+		if !slices.Contains(tags, "omitempty") && !slices.Contains(tags, "omitzero") {
 			required = append(required, name)
 		}
 	}
@@ -228,6 +229,15 @@ func typeSchema(t reflect.Type, docs map[string]string, enums map[string][]strin
 			return nil, err
 		}
 		return map[string]any{"type": "array", "items": items}, nil
+	case reflect.Map:
+		if t.Key().Kind() != reflect.String {
+			break
+		}
+		values, err := typeSchema(t.Elem(), docs, enums)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"type": "object", "additionalProperties": values}, nil
 	case reflect.Struct:
 		// time.Time writes itself as an RFC 3339 string.
 		if t == reflect.TypeFor[time.Time]() {

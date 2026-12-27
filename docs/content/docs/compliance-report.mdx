@@ -20,6 +20,9 @@ sockguard -c /etc/sockguard/sockguard.yaml report -o json        # indented JSON
 sockguard -c /etc/sockguard/sockguard.yaml report -o markdown    # table plus evidence
 ```
 
+The JSON output is described by
+[`report.schema.json`](https://getsockguard.com/schema/report.schema.json).
+
 `report` loads the config the same way `match` and `validate` do: the
 `SOCKGUARD_*` overlay, Tecnativa compatibility expansion, then config
 validation and rule compilation. It doesn't check the `DOCKER_HOST`,

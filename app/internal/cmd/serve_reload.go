@@ -479,7 +479,7 @@ func (c *reloadCoordinator) reload() {
 			Rules:        len(newRules),
 			Profiles:     len(newCfg.Clients.Profiles),
 			CompatActive: compatActive,
-			Source:       "reload",
+			Source:       admin.PolicySourceReload,
 			ConfigSHA256: policyConfigHash(newCfg),
 		}
 		if bundleResult != nil {

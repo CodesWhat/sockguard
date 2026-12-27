@@ -1,0 +1,162 @@
+{
+  "$id": "https://getsockguard.com/schema/report.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The output of sockguard report -o json. Ignore fields you don't know. Generated from app/internal/compliance; do not edit by hand.",
+  "properties": {
+    "benchmark": {
+      "description": "Benchmark release the control table mirrors.",
+      "type": "string"
+    },
+    "config_sha256": {
+      "description": "SHA-256 of the config file bytes.",
+      "type": "string"
+    },
+    "controls": {
+      "description": "One result per control.",
+      "items": {
+        "properties": {
+          "category": {
+            "description": "How Sockguard relates to the control.",
+            "enum": [
+              "enforced",
+              "influenced",
+              "outside_scope"
+            ],
+            "type": "string"
+          },
+          "evidence": {
+            "description": "Configuration facts behind the verdict.",
+            "items": {
+              "properties": {
+                "expected": {
+                  "description": "Text for a person. Don't match on the wording.",
+                  "type": "string"
+                },
+                "informational": {
+                  "description": "The line doesn't count toward the status. Absent when false.",
+                  "type": "boolean"
+                },
+                "met": {
+                  "description": "Absent when the line has no verdict.",
+                  "type": "boolean"
+                },
+                "observed": {
+                  "description": "A boolean, mode, list length or ceiling, as text.",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "Dotted config path, with profiles addressed by index.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "expected",
+                "observed"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "Benchmark control number, or a group such as 1.x.",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "status": {
+            "description": "Configuration verdict.",
+            "enum": [
+              "configured",
+              "not_configured",
+              "partial",
+              "always_on",
+              "needs_evidence",
+              "outside_scope"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "category",
+          "status",
+          "evidence",
+          "notes"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "disclaimer": {
+      "description": "What the report does and doesn't prove.",
+      "type": "string"
+    },
+    "notes": {
+      "description": "Notes on the whole report.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "sockguard_version": {
+      "description": "Sockguard build that made the report.",
+      "type": "string"
+    },
+    "summary": {
+      "description": "Controls counted per status.",
+      "properties": {
+        "always_on": {
+          "type": "integer"
+        },
+        "configured": {
+          "type": "integer"
+        },
+        "needs_evidence": {
+          "type": "integer"
+        },
+        "not_configured": {
+          "type": "integer"
+        },
+        "outside_scope": {
+          "type": "integer"
+        },
+        "partial": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total",
+        "configured",
+        "not_configured",
+        "partial",
+        "always_on",
+        "needs_evidence",
+        "outside_scope"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "benchmark",
+    "sockguard_version",
+    "config_sha256",
+    "disclaimer",
+    "summary",
+    "notes",
+    "controls"
+  ],
+  "title": "Sockguard compliance report",
+  "type": "object"
+}

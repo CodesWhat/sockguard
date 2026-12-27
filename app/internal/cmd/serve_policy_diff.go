@@ -46,7 +46,7 @@ func compareAdminPolicy(body []byte, snapshot *admin.PolicySnapshot) admin.Polic
 	changes := config.PolicyChanges(active, candidate)
 	return admin.PolicyDiffResponse{
 		OK: true, BaseVersion: snapshot.Version, Changed: len(changes) > 0,
-		Changes: changes, UnknownKeys: len(unknown), Validation: "structural",
+		Changes: changes, UnknownKeys: len(unknown), Validation: admin.PolicyDiffValidationStructural,
 		RestartRequired: len(reload.ImmutableDiff(active, candidate)) > 0,
 	}
 }

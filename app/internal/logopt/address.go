@@ -57,7 +57,9 @@ func ShownAddress(key, value string) (shown string, ok bool) {
 	switch {
 	case name == CredentialsEndpointOption:
 		return shownURL(credentialsHost+value, true)
-	case strings.Contains(value, "://"):
+	case strings.Contains(value, "://"),
+		// dockerd takes a syslog socket with one slash too.
+		name == "syslog-address" && (strings.HasPrefix(value, "unix:/") || strings.HasPrefix(value, "unixgram:/")):
 		return shownURL(value, false)
 	case name == "fluentd-address":
 		// dockerd adds tcp:// to a fluentd address with no scheme.

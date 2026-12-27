@@ -22,7 +22,14 @@
       "!website/public/schema/health.schema.json",
       "!website/public/schema/audit-event.schema.json",
       "!website/public/schema/access-log.schema.json",
-      "!website/public/schema/approval-webhook.schema.json"
+      "!website/public/schema/approval-webhook.schema.json",
+      "!website/public/schema/approvals-api.schema.json",
+      "!website/public/schema/admin-api.schema.json",
+      "!website/public/schema/match.schema.json",
+      "!website/public/schema/verify.schema.json",
+      "!website/public/schema/report.schema.json",
+      "!website/public/schema/credential.schema.json",
+      "!website/public/schema/version.schema.json"
     ]
   },
   "formatter": {

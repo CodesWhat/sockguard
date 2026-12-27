@@ -73,7 +73,7 @@
       "type": "string"
     },
     "path": {
-      "description": "Path as the client sent it.",
+      "description": "URL-decoded request path, before policy normalization.",
       "type": "string"
     },
     "peer_gid": {

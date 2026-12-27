@@ -62,6 +62,41 @@ type sample struct {
 	Skip  string   `json:"-"`
 }
 
+type mapped struct {
+	Keys   map[string][]string `json:"keys,omitempty"`
+	Listed []string            `json:"listed,omitzero"`
+}
+
+func TestObjectMapsAndOmitzero(t *testing.T) {
+	got, err := Object(reflect.TypeFor[mapped](), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := decode(t, `{"type":"object","required":[],"properties":{
+		"keys":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}}},
+		"listed":{"type":"array","items":{"type":"string"}}}}`)
+	if !reflect.DeepEqual(any(got), want) {
+		t.Errorf("Object = %#v, want %#v", got, want)
+	}
+}
+
+func TestDef(t *testing.T) {
+	root := decode(t, `{"$defs":{"n":{"type":"object","properties":{"v":{"type":"integer"}}}}}`).(map[string]any)
+	schema, err := Def(root, "n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Check(schema, []byte(`{"v":1}`)); len(got) != 0 {
+		t.Errorf("valid body: %v", got)
+	}
+	if len(Check(schema, []byte(`{"other":1}`))) == 0 {
+		t.Error("an unknown key was accepted")
+	}
+	if _, err := Def(root, "missing"); err == nil {
+		t.Error("a missing entry was accepted")
+	}
+}
+
 func TestObject(t *testing.T) {
 	got, err := Object(reflect.TypeFor[sample](), map[string]string{"sample.Name": "Name doc."},
 		map[string][]string{"sample.Name": {"a"}})
@@ -76,9 +111,9 @@ func TestObject(t *testing.T) {
 		t.Errorf("Object = %#v, want %#v", got, want)
 	}
 	if _, err := Object(reflect.TypeFor[struct {
-		M map[string]string `json:"m"`
+		M map[int]string `json:"m"`
 	}](), nil, nil); err == nil {
-		t.Error("a map field was accepted")
+		t.Error("a map with non-string keys was accepted")
 	}
 }
 

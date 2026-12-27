@@ -374,6 +374,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [18,"Shipped in v3.5.10","shipped-in-v3510"],
   [18,"Shipped in v3.5.9","shipped-in-v359"],
   [18,"Shipped in v3.5.8","shipped-in-v358"],
+  [18,"Next release","next-release"],
   [18,"Project scope","project-scope"],
   [18,"Shipped in v1.7","shipped-in-v17"],
   [18,"Compatibility boundary","compatibility-boundary"],

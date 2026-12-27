@@ -7,6 +7,13 @@ import (
 	"strings"
 )
 
+// The kinds a PolicyChange reports.
+const (
+	PolicyChangeAdded    = "added"
+	PolicyChangeRemoved  = "removed"
+	PolicyChangeModified = "modified"
+)
+
 // PolicyChange identifies a structural change without disclosing either value.
 // Collection positions are indices; user-controlled map keys are never paths.
 type PolicyChange struct {
@@ -24,9 +31,9 @@ func PolicyChanges(active, candidate *Config) []PolicyChange {
 		if before.Kind() == reflect.Pointer {
 			if before.IsNil() || after.IsNil() {
 				if before.IsNil() != after.IsNil() {
-					kind := "added"
+					kind := PolicyChangeAdded
 					if after.IsNil() {
-						kind = "removed"
+						kind = PolicyChangeRemoved
 					}
 					changes = append(changes, PolicyChange{prefix, kind})
 				}
@@ -64,9 +71,9 @@ func PolicyChanges(active, candidate *Config) []PolicyChange {
 			emptyDiffers := strings.HasSuffix(prefix, ".match.query_keys") ||
 				strings.HasSuffix(prefix, ".set_container_fields.security_opt")
 			if emptyDiffers && before.IsNil() != after.IsNil() {
-				kind := "added"
+				kind := PolicyChangeAdded
 				if after.IsNil() {
-					kind = "removed"
+					kind = PolicyChangeRemoved
 				}
 				changes = append(changes, PolicyChange{prefix, kind})
 				return
@@ -74,9 +81,9 @@ func PolicyChanges(active, candidate *Config) []PolicyChange {
 			for i := 0; i < max(before.Len(), after.Len()); i++ {
 				itemPath := fmt.Sprintf("%s[%d]", prefix, i)
 				if i >= before.Len() {
-					changes = append(changes, PolicyChange{itemPath, "added"})
+					changes = append(changes, PolicyChange{itemPath, PolicyChangeAdded})
 				} else if i >= after.Len() {
-					changes = append(changes, PolicyChange{itemPath, "removed"})
+					changes = append(changes, PolicyChange{itemPath, PolicyChangeRemoved})
 				} else {
 					walk(itemPath, before.Index(i), after.Index(i))
 				}
@@ -86,11 +93,11 @@ func PolicyChanges(active, candidate *Config) []PolicyChange {
 				return
 			}
 			if !reflect.DeepEqual(before.Interface(), after.Interface()) {
-				changes = append(changes, PolicyChange{prefix, "modified"})
+				changes = append(changes, PolicyChange{prefix, PolicyChangeModified})
 			}
 		default:
 			if !reflect.DeepEqual(before.Interface(), after.Interface()) {
-				changes = append(changes, PolicyChange{prefix, "modified"})
+				changes = append(changes, PolicyChange{prefix, PolicyChangeModified})
 			}
 		}
 	}

@@ -324,8 +324,7 @@ not a published v3.1 release or a statement-coverage score.
 | Track | What landed |
 | --- | --- |
 | Create-body gates | `unknown_fields` on `container_create` and `libpod_container_create` (`allow`, `warn` or `deny`) for body keys no gate reads. Opt-in `require_memory_swap_limit`, `deny_negative_oom_score_adj`, `allow_storage_opts` and `allowed_volume_drivers`. |
-| Denial reason codes | Most denial bodies carry a `reason_code` matching the access and audit logs. The default `response.deny_verbosity: minimal` drops it from every body; `code` and `verbose` return it, globally or per client profile. |
-| Output schemas | Published JSON Schemas for [refusal bodies](https://getsockguard.com/schema/refusal.schema.json), [`/health` and `/ready`](https://getsockguard.com/schema/health.schema.json), [audit events](https://getsockguard.com/schema/audit-event.schema.json), [JSON access log lines](https://getsockguard.com/schema/access-log.schema.json) and the [approval webhook](https://getsockguard.com/schema/approval-webhook.schema.json). |
+| Denial reason codes | Most denial bodies carry a `reason_code` matching the access and audit logs. The default `response.deny_verbosity: minimal` drops it from every body; `verbose` returns it. |
 | Docs | An AI Coding Agents guide for giving a coding agent or CI job Docker access through sockguard. |
 
 ## Shipped in v3.5.1
@@ -441,6 +440,15 @@ See the CHANGELOG for the full list.
 - Mutation regression tests cover admission, ownership, config validation, proxying and response filtering.
 
 See the CHANGELOG for the full list.
+
+## Next release
+
+On the development branch, not in a release yet.
+
+| Track | What landed |
+| --- | --- |
+| Refusal detail | `response.deny_verbosity: code` returns the message and the `reason_code`, without the rule or the reason. `clients.profiles[].response.deny_verbosity` sets the level per client. |
+| Output schemas | Published JSON Schemas for [refusal bodies](https://getsockguard.com/schema/refusal.schema.json), [`/health` and `/ready`](https://getsockguard.com/schema/health.schema.json), [audit events](https://getsockguard.com/schema/audit-event.schema.json), [JSON access log lines](https://getsockguard.com/schema/access-log.schema.json), the [approval webhook](https://getsockguard.com/schema/approval-webhook.schema.json), the [admin API](https://getsockguard.com/schema/admin-api.schema.json) and [approvals API](https://getsockguard.com/schema/approvals-api.schema.json) responses, and the JSON output of [`match`](https://getsockguard.com/schema/match.schema.json), [`verify`](https://getsockguard.com/schema/verify.schema.json), [`report`](https://getsockguard.com/schema/report.schema.json), [`credential new`](https://getsockguard.com/schema/credential.schema.json) and [`version`](https://getsockguard.com/schema/version.schema.json). |
 
 ## Project scope
 

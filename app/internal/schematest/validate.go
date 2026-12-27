@@ -191,6 +191,16 @@ func Load(path string) (map[string]any, error) {
 	return schema, nil
 }
 
+// Def returns a schema for the $defs entry name of root, which keeps its
+// $defs so that references inside the entry still resolve.
+func Def(root map[string]any, name string) (map[string]any, error) {
+	defs, _ := root["$defs"].(map[string]any)
+	if _, ok := defs[name].(map[string]any); !ok {
+		return nil, fmt.Errorf("no $defs entry %q", name)
+	}
+	return map[string]any{"$ref": "#/$defs/" + name, "$defs": defs}, nil
+}
+
 // Check validates one JSON body against schema in strict mode and returns what
 // it rejects.
 func Check(schema map[string]any, body []byte) []string {
