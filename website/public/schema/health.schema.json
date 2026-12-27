@@ -1,0 +1,98 @@
+{
+  "$id": "https://getsockguard.com/schema/health.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The JSON body of the /health and /ready endpoints. The status code is 200 when healthy and 503 otherwise. Ignore fields you don't know. The separate health-only listener answers with a status code and no body. Generated from app/internal/health; do not edit by hand.",
+  "properties": {
+    "error": {
+      "description": "Error says why the status is unhealthy. It's absent when healthy.",
+      "enum": [
+        "upstream unreachable",
+        "listener not serving",
+        "upstream check in progress"
+      ],
+      "type": "string"
+    },
+    "listeners": {
+      "description": "Listeners reports every configured listener's identity and lifecycle state. It's always present, and empty when no listener snapshot is available.",
+      "items": {
+        "properties": {
+          "name": {
+            "description": "Name is the configured listener name.",
+            "type": "string"
+          },
+          "network": {
+            "description": "Network is the transport the listener is bound on.",
+            "enum": [
+              "unix",
+              "tcp"
+            ],
+            "type": "string"
+          },
+          "role": {
+            "description": "Role is what the listener serves.",
+            "enum": [
+              "main",
+              "admin",
+              "health"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "description": "State is the listener's lifecycle state.",
+            "enum": [
+              "bound",
+              "serving",
+              "draining",
+              "failed",
+              "stopped"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "role",
+          "network",
+          "state"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "status": {
+      "description": "Status is the overall verdict.",
+      "enum": [
+        "healthy",
+        "unhealthy"
+      ],
+      "type": "string"
+    },
+    "upstream": {
+      "description": "Upstream is the last upstream probe result: \"connected\" from /health, \"ready\" from /ready, \"unreachable\" from either, or \"checking\" before the first probe has finished.",
+      "enum": [
+        "connected",
+        "ready",
+        "unreachable",
+        "checking"
+      ],
+      "type": "string"
+    },
+    "uptime_seconds": {
+      "description": "UptimeSeconds is the number of whole seconds since the process started.",
+      "type": "integer"
+    },
+    "version": {
+      "description": "Version is the sockguard version.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "status",
+    "upstream",
+    "version",
+    "uptime_seconds",
+    "listeners"
+  ],
+  "title": "Sockguard health and readiness response",
+  "type": "object"
+}

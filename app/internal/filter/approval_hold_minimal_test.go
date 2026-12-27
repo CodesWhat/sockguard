@@ -14,7 +14,7 @@ import (
 // serve chain applies it before any layer that can deny.
 func minimalStamped(req *http.Request) *http.Request {
 	var stamped *http.Request
-	logging.MinimalDenyBodiesMiddleware(true)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	logging.MinimalDenyBodiesMiddleware(true, nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		stamped = r
 	})).ServeHTTP(httptest.NewRecorder(), req)
 	return stamped

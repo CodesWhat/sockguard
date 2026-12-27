@@ -2112,6 +2112,9 @@ func validateClientProfile(index int, profile ClientProfileConfig, profilesByNam
 		errs = append(errs, fmt.Sprintf("%s.mode must be one of enforce|warn|audit, got %q", prefix, profile.Mode))
 	}
 
+	if v := profile.Response.DenyVerbosity; v != "" && !slices.Contains(denyVerbosities, v) {
+		errs = append(errs, enumValueError(prefix+".response.deny_verbosity", v, denyVerbosities...))
+	}
 	errs = append(errs, validateVisibleResourceLabels(prefix+".response.visible_resource_labels", profile.Response.VisibleResourceLabels, reservedLabelKey)...)
 	errs = append(errs, validateVisibleNetworks(prefix+".response.visible_networks", profile.Response.VisibleNetworks)...)
 	errs = append(errs, validateRequestBodyConfig(prefix+".request_body", profile.RequestBody)...)

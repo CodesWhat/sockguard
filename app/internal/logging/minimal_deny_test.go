@@ -19,7 +19,7 @@ func TestMinimalDenyBodiesMiddleware(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var gotMinimal bool
 			var gotBody, gotCode string
-			h := MinimalDenyBodiesMiddleware(tt.minimal)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := MinimalDenyBodiesMiddleware(tt.minimal, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				SetDeniedWithCode(w, r, "rule_deny", "denied", nil)
 				gotMinimal = MinimalDenyBody(r)
 				gotBody = BodyReasonCode(r, "rule_deny")
@@ -55,7 +55,7 @@ func TestMinimalDenyBodyNilRequest(t *testing.T) {
 func TestMinimalDenyKeepsReasonCodeInRequestMeta(t *testing.T) {
 	rec := httptest.NewRecorder()
 	var meta *RequestMeta
-	h := MinimalDenyBodiesMiddleware(true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := MinimalDenyBodiesMiddleware(true, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		meta = MetaForRequest(w, r)
 		SetDeniedWithCode(w, r, "rule_deny", "denied", nil)
 	}))
@@ -74,4 +74,52 @@ func TestReasonCodeForRequestWithoutMeta(t *testing.T) {
 	if got := ReasonCodeForRequest(w, r); got != "" {
 		t.Errorf("ReasonCodeForRequest with no meta = %q, want empty", got)
 	}
+}
+
+// A profile selected by a later layer reaches a writer that still holds the
+// request from before the selection, and only that request.
+func TestSelectDenyBodyProfile(t *testing.T) {
+	tests := []struct {
+		name     string
+		minimal  bool
+		profiles map[string]bool
+		selected string
+		want     bool
+	}{
+		{"profile raises", true, map[string]bool{"a": false}, "a", false},
+		{"profile lowers", false, map[string]bool{"a": true}, "a", true},
+		{"profile without a setting keeps root", true, map[string]bool{"a": false}, "b", true},
+		{"no profile settings", true, nil, "a", true},
+		{"verbose root and no settings", false, nil, "a", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got, next []bool
+			h := MinimalDenyBodiesMiddleware(tt.minimal, tt.profiles)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				next = append(next, MinimalDenyBody(r))
+				SelectDenyBodyProfile(r.WithContext(r.Context()), tt.selected)
+				got = append(got, MinimalDenyBody(r))
+			}))
+			for range 2 {
+				h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+			}
+			if got[0] != tt.want || got[1] != tt.want {
+				t.Errorf("MinimalDenyBody after selection = %v, want %v", got, tt.want)
+			}
+			if next[1] != tt.minimal {
+				t.Errorf("a second request started with %v, want the root value %v", next[1], tt.minimal)
+			}
+		})
+	}
+}
+
+func TestSelectDenyBodyProfileLastSelectionWins(t *testing.T) {
+	h := MinimalDenyBodiesMiddleware(true, map[string]bool{"open": false})(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		SelectDenyBodyProfile(r, "open")
+		SelectDenyBodyProfile(r, "plain")
+		if !MinimalDenyBody(r) {
+			t.Error("a profile with no setting of its own kept the previous profile's")
+		}
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 }

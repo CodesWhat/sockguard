@@ -188,7 +188,9 @@ An approval is single use and bound to that exact request. The agent's request w
 
 ## What the agent sees on a denial
 
-A denied request gets a generic `403` with a short message. With `response.deny_verbosity: minimal` (the default) the message doesn't echo the rule or the reason, and it shouldn't, because the reason is a map of your policy. The reason and rule are in the audit log, which is where you look when an agent says it can't do something.
+A denied request gets a short message. With `response.deny_verbosity: minimal` (the default) a rule or body-inspection refusal doesn't echo the rule or the reason, and it shouldn't, because the reason is a map of your policy. The reason and rule are in the audit log, which is where you look when an agent says it can't do something.
+
+The profile above sets `response.deny_verbosity: code`, which adds a [`reason_code`](/observability#denial-reason-codes) to the agent's refusals and leaves every other client on the root value. It tells the agent which guard refused, such as `matched_deny_rule`, `request_body_policy_denied` or `owner_policy_denied_access`, so it can stop retrying or ask for help. It doesn't reveal the rule or anything in the policy. Don't give an agent `verbose`. A harness can parse these bodies against the published [refusal schema](https://getsockguard.com/schema/refusal.schema.json).
 
 Held requests are the exception. The `approval_pending` body is JSON with a stable `reason` and the hold id, so an agent harness can tell "wait for a human" from "never going to work" without scraping text.
 
@@ -302,6 +304,8 @@ clients:
     - name: coding-agent
       ownership:
         owner: coding-agent
+      response:
+        deny_verbosity: code
       limits:
         rate:
           tokens_per_second: 20

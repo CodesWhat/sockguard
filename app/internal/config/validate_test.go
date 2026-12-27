@@ -744,7 +744,7 @@ func TestValidateInvalidDenyResponseVerbosity(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for invalid deny response verbosity")
 	}
-	if !strings.Contains(err.Error(), `response.deny_verbosity must be minimal or verbose, got "chatty"`) {
+	if !strings.Contains(err.Error(), `response.deny_verbosity must be minimal, code, or verbose, got "chatty"`) {
 		t.Errorf("error should use normalized response.deny_verbosity phrasing, got: %v", err)
 	}
 }

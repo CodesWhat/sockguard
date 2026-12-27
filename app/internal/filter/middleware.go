@@ -26,14 +26,20 @@ import (
 var bodyReadTimeout = 30 * time.Second
 
 // DenialResponse is the JSON body returned when a request is denied.
+//
+// ReasonCode is the stable machine-readable code the access and audit logs
+// record for the same request. Minimal verbosity omits it, since a code names
+// the guard that refused the request.
 type DenialResponse struct {
 	Message string `json:"message"`
-	Method  string `json:"method,omitempty"`
-	Path    string `json:"path,omitempty"`
-	Reason  string `json:"reason,omitempty"`
-	// ReasonCode is the stable machine-readable code the access and audit logs
-	// record for the same request. Minimal verbosity omits it, since a code
-	// names the guard that refused the request.
+	// Method is the refused request's method. Verbose deny verbosity only.
+	Method string `json:"method,omitempty"`
+	// Path is the refused request's path, with sensitive segments redacted.
+	// Verbose deny verbosity only.
+	Path string `json:"path,omitempty"`
+	// Reason is free text when method is present (a verbose rule or
+	// body-inspection refusal).
+	Reason     string `json:"reason,omitempty"`
 	ReasonCode string `json:"reason_code,omitempty"`
 }
 
@@ -45,6 +51,8 @@ const (
 	DenyResponseVerbosityVerbose DenyResponseVerbosity = "verbose"
 	// DenyResponseVerbosityMinimal returns only a generic denial message.
 	DenyResponseVerbosityMinimal DenyResponseVerbosity = "minimal"
+	// DenyResponseVerbosityCode adds only the reason code to the generic message.
+	DenyResponseVerbosityCode DenyResponseVerbosity = "code"
 )
 
 const (
@@ -188,6 +196,8 @@ func ParseDenyResponseVerbosity(value string) DenyResponseVerbosity {
 		return DenyResponseVerbosityMinimal
 	case DenyResponseVerbosityVerbose:
 		return DenyResponseVerbosityVerbose
+	case DenyResponseVerbosityCode:
+		return DenyResponseVerbosityCode
 	default:
 		return DenyResponseVerbosityMinimal
 	}
@@ -967,7 +977,13 @@ func denyResponse(r *http.Request, reasonCode, reason string, verbosity DenyResp
 	resp := DenialResponse{
 		Message: "request denied by sockguard policy",
 	}
-	if verbosity == DenyResponseVerbosityMinimal {
+	// Each level names what it adds, so an unrecognized value adds nothing.
+	switch verbosity {
+	case DenyResponseVerbosityCode:
+		resp.ReasonCode = reasonCode
+		return resp
+	case DenyResponseVerbosityVerbose:
+	default:
 		return resp
 	}
 

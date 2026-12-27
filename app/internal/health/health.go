@@ -22,35 +22,66 @@ const healthCacheTTL = 2 * time.Second
 const healthFailureCacheTTL = 100 * time.Millisecond
 const healthDialTimeout = 3 * time.Second
 
-// upstreamStatusChecking is the HealthResponse.Upstream value reported when a
-// probe is in flight and none has ever completed, so a caller can tell "the
-// first check has not come back yet" apart from "the upstream answered and it
-// is down".
-const upstreamStatusChecking = "checking"
+// HealthResponse.Status values.
+const (
+	healthStatusHealthy   = "healthy"
+	healthStatusUnhealthy = "unhealthy"
+)
+
+// HealthResponse.Upstream values.
+const (
+	// upstreamStatusConnected is what a successful /health socket dial reports.
+	upstreamStatusConnected = "connected"
+	// upstreamStatusReady is what a successful /ready API probe reports.
+	upstreamStatusReady       = "ready"
+	upstreamStatusUnreachable = "unreachable"
+	// upstreamStatusChecking is reported when a probe is in flight and none has
+	// ever completed, so a caller can tell "the first check has not come back
+	// yet" apart from "the upstream answered and it is down".
+	upstreamStatusChecking = "checking"
+)
+
+// HealthResponse.Error values.
+const (
+	healthErrorUpstreamUnreachable = "upstream unreachable"
+	healthErrorListenerNotServing  = "listener not serving"
+	healthErrorCheckInProgress     = "upstream check in progress"
+)
 
 type dialContextFunc func(ctx context.Context, network, address string) (net.Conn, error)
 
-// HealthResponse is the JSON body returned by the /health endpoint.
+// HealthResponse is the JSON body returned by the /health and /ready
+// endpoints. The status code is 200 when healthy and 503 otherwise.
 type HealthResponse struct {
-	Status        string `json:"status"`
-	Upstream      string `json:"upstream"`
-	Error         string `json:"error,omitempty"`
-	Version       string `json:"version"`
-	UptimeSeconds int    `json:"uptime_seconds"`
+	// Status is the overall verdict.
+	Status string `json:"status"`
+	// Upstream is the last upstream probe result: "connected" from /health,
+	// "ready" from /ready, "unreachable" from either, or "checking" before the
+	// first probe has finished.
+	Upstream string `json:"upstream"`
+	// Error says why the status is unhealthy. It's absent when healthy.
+	Error string `json:"error,omitempty"`
+	// Version is the sockguard version.
+	Version string `json:"version"`
+	// UptimeSeconds is the number of whole seconds since the process started.
+	UptimeSeconds int `json:"uptime_seconds"`
 	// Listeners reports every configured listener's identity and lifecycle
-	// state (#149), populated by Monitor.ListenersFunc when set. It is always
-	// encoded (as [] when no listener snapshot is available) so clients can
-	// rely on one response schema on healthy and unhealthy paths.
+	// state. It's always present, and empty when no listener snapshot is
+	// available.
 	Listeners []ListenerStatus `json:"listeners"`
 }
 
-// ListenerStatus reports one configured listener's (main or admin) identity
-// and lifecycle state (#149).
+// ListenerStatus reports one configured listener's identity and lifecycle
+// state.
 type ListenerStatus struct {
-	Name    string `json:"name"`
-	Role    string `json:"role"`
+	// Name is the configured listener name.
+	Name string `json:"name"`
+	// Role is what the listener serves.
+	Role string `json:"role"`
+	// Network is the transport the listener is bound on.
 	Network string `json:"network"`
-	State   string `json:"state"`
+	// State is the listener's lifecycle state.
+	State string `json:"state"`
 }
 
 // Listener lifecycle states surfaced via ListenerStatus.State. A listener
@@ -296,11 +327,11 @@ func (c *upstreamHealthChecker) check(ctx context.Context, upstreamSocket string
 		// upstreamSocket here is just the log/metric label.
 		var conn net.Conn
 		conn, err = c.dial(dialCtx, "unix", upstreamSocket)
-		status = "connected"
+		status = upstreamStatusConnected
 		if err == nil {
 			_ = conn.Close()
 		} else {
-			status = "unreachable"
+			status = upstreamStatusUnreachable
 		}
 	}
 
@@ -337,7 +368,7 @@ func (m *Monitor) Handler() http.HandlerFunc {
 		status := http.StatusOK
 		writeFailureMessage := "failed to write healthy response"
 		if response.Error != "" {
-			response.Status = "unhealthy"
+			response.Status = healthStatusUnhealthy
 			status = http.StatusServiceUnavailable
 			writeFailureMessage = "failed to write unhealthy response"
 		}
@@ -372,7 +403,7 @@ func (m *Monitor) checkResponse(ctx context.Context) HealthResponse {
 	}
 
 	response := HealthResponse{
-		Status:        "healthy",
+		Status:        healthStatusHealthy,
 		Upstream:      state.Status,
 		Version:       version.Version,
 		UptimeSeconds: int(uptime),
@@ -380,17 +411,17 @@ func (m *Monitor) checkResponse(ctx context.Context) HealthResponse {
 	}
 	switch {
 	case known && state.Err != nil:
-		response.Error = "upstream unreachable"
+		response.Error = healthErrorUpstreamUnreachable
 	case anyListenerRequiresAttention(listeners):
 		m.logger.WarnContext(ctx, "health check failed: a configured listener is not serving",
 			"listeners", listeners,
 		)
-		response.Error = "listener not serving"
+		response.Error = healthErrorListenerNotServing
 	case !known:
 		// A probe is running and has never yet produced a verdict, so there
 		// is nothing to serve and this request must not queue behind it —
 		// see stateForRequest.
-		response.Error = "upstream check in progress"
+		response.Error = healthErrorCheckInProgress
 	}
 
 	return response
@@ -627,17 +658,17 @@ func NewReadinessMonitorWithRoundTripper(label string, rt http.RoundTripper, sta
 func probeUpstreamAPI(ctx context.Context, client *http.Client) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/containers/json?limit=1", nil)
 	if err != nil {
-		return "unreachable", err
+		return upstreamStatusUnreachable, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "unreachable", err
+		return upstreamStatusUnreachable, err
 	}
 	defer resp.Body.Close()
 	// Drain the body so the keep-alive connection can be reused by the next probe.
 	_, _ = io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "unreachable", fmt.Errorf("upstream /containers/json returned status %d", resp.StatusCode)
+		return upstreamStatusUnreachable, fmt.Errorf("upstream /containers/json returned status %d", resp.StatusCode)
 	}
-	return "ready", nil
+	return upstreamStatusReady, nil
 }

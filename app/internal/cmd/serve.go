@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -88,7 +89,7 @@ func registerServeFlags(cmd *cobra.Command) {
 	cmd.Flags().String("upstream-socket", "", "Docker socket path (overrides config)")
 	cmd.Flags().String("log-level", "", "log level (overrides config)")
 	cmd.Flags().String("log-format", "", "log format (overrides config)")
-	cmd.Flags().String("deny-verbosity", "", "deny response verbosity: verbose or minimal (overrides config)")
+	cmd.Flags().String("deny-verbosity", "", "deny response verbosity: minimal, code or verbose (overrides the root config value)")
 }
 
 func runServe(cmd *cobra.Command, args []string) error {
@@ -2248,9 +2249,26 @@ func withRequestID() func(http.Handler) http.Handler {
 
 // withDenyBodyVerbosity stamps the resolved response.deny_verbosity once so
 // every denial body writer drops reason_code under minimal. It sits just inside
-// the credential carrier, ahead of every layer that can deny.
+// the credential carrier, ahead of every layer that can deny. A client
+// profile's own value takes over when clientacl selects the profile.
 func withDenyBodyVerbosity(cfg *config.Config) func(http.Handler) http.Handler {
-	return logging.MinimalDenyBodiesMiddleware(filter.ParseDenyResponseVerbosity(cfg.Response.DenyVerbosity) == filter.DenyResponseVerbosityMinimal)
+	omits := func(value string) bool {
+		return filter.ParseDenyResponseVerbosity(value) == filter.DenyResponseVerbosityMinimal
+	}
+	root := omits(cfg.Response.DenyVerbosity)
+	profiles := make(map[string]bool)
+	for _, profile := range cfg.Clients.Profiles {
+		if omit := omits(denyVerbosityFor(cfg, profile)); omit != root {
+			profiles[profile.Name] = omit
+		}
+	}
+	return logging.MinimalDenyBodiesMiddleware(root, profiles)
+}
+
+// denyVerbosityFor is the deny verbosity for requests a client profile serves:
+// its own value, or the root's when it sets none.
+func denyVerbosityFor(cfg *config.Config, profile config.ClientProfileConfig) string {
+	return cmp.Or(profile.Response.DenyVerbosity, cfg.Response.DenyVerbosity)
 }
 
 func withTraceContext() func(http.Handler) http.Handler {

@@ -380,6 +380,7 @@ func applyHeaderCredential(compiled compiledOptions, logger *slog.Logger, w http
 			meta.RolloutMode = compiled.profileModes[decision.profile]
 			meta.CredentialID = decision.credentialID
 		}
+		logging.SelectDenyBodyProfile(r, decision.profile)
 		if onAuth := compiled.headerCredentials.onAuth; onAuth != nil {
 			onAuth(decision.profile, decision.credentialID)
 		}

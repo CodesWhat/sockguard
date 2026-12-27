@@ -128,15 +128,20 @@ type ApprovalOptions struct {
 // is the field approvals clients read. ReasonCode holds the same string and is
 // dropped under minimal deny verbosity like every other refusal body.
 type holdResponse struct {
-	Message    string        `json:"message"`
-	Reason     string        `json:"reason"`
-	ReasonCode string        `json:"reason_code,omitempty"`
-	Approval   *holdApproval `json:"approval,omitempty"`
+	Message    string `json:"message"`
+	Reason     string `json:"reason"`
+	ReasonCode string `json:"reason_code,omitempty"`
+	// Approval identifies the hold this refusal is about, when there is one.
+	Approval *holdApproval `json:"approval,omitempty"`
 }
 
 type holdApproval struct {
-	ID      string `json:"id"`
-	State   string `json:"state"`
+	// ID names the hold for an operator.
+	ID string `json:"id"`
+	// State is the hold's state when the refusal was written.
+	State string `json:"state"`
+	// Expires is when the hold lapses, in RFC 3339. It's sent with reason
+	// approval_pending.
 	Expires string `json:"expires,omitempty"`
 }
 
