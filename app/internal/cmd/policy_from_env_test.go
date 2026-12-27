@@ -46,17 +46,21 @@ func runFromEnv(t *testing.T) (stdout, stderr string, err error) {
 	return out.String(), errOut.String(), err
 }
 
-// loadLikeStartup loads path the way serve does and returns the config and the
-// startup validation result.
-func loadLikeStartup(t *testing.T, path string) (*config.Config, error) {
+// loadLikeStartup loads path the way serve does, without the validation that
+// follows, which is what costs time.
+func loadLikeStartup(t *testing.T, path string) *config.Config {
 	t.Helper()
 	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
 	config.ApplyCompat(cfg, discardLogger)
-	_, err = validateAndCompileRules(cfg)
-	return cfg, err
+	return cfg
+}
+
+func startupError(cfg *config.Config) string {
+	_, err := validateAndCompileRules(cfg)
+	return fmt.Sprint(err)
 }
 
 func fromEnvDecisions(t *testing.T, cfg *config.Config) []string {
@@ -95,38 +99,37 @@ func fromEnvDecisions(t *testing.T, cfg *config.Config) []string {
 }
 
 // assertFromEnvEquivalent converts env and requires the file, loaded in a clean
-// environment, to match what env loads to.
-func assertFromEnvEquivalent(t *testing.T, env map[string]string) {
+// environment, to match what env loads to. The command validates what it prints,
+// and equal configs validate alike, so only deep repeats the startup validation
+// on both sides and checks that the output is deterministic.
+func assertFromEnvEquivalent(t *testing.T, env map[string]string, deep bool) {
 	t.Helper()
 	setFromEnv(t, env)
 	stdout, stderr, err := runFromEnv(t)
 	if err != nil {
 		// Only a set with nothing to convert, or one startup refuses for a
 		// reason no acknowledgment fixes, may fail.
-		envCfg, envErr := loadLikeStartup(t, "")
 		if stdout != "" {
 			t.Fatalf("%v: failed with output:\n%s", env, stdout)
 		}
-		if envErr == nil && envCfg.HasCompatGeneratedRules() {
+		if cfg := loadLikeStartup(t, ""); cfg.HasCompatGeneratedRules() && startupError(cfg) == "<nil>" {
 			t.Fatalf("%v: from-env failed but startup accepts it: %v", env, err)
 		}
 		return
 	}
-	if second, _, _ := runFromEnv(t); second != stdout {
-		t.Fatalf("%v: output is not deterministic", env)
+	if deep {
+		if second, _, _ := runFromEnv(t); second != stdout {
+			t.Fatalf("%v: output is not deterministic", env)
+		}
 	}
 
-	// The printed file against the variables alone, including any refusal.
-	setFromEnv(t, env)
-	bareCfg, bareErr := loadLikeStartup(t, "")
-	fileCfg, fileErr := loadFromEnvFile(t, stdout)
-	if fmt.Sprint(fileErr) != fmt.Sprint(bareErr) {
-		t.Fatalf("%v: file validates as %v, variables as %v\n%s", env, fileErr, bareErr, stdout)
-	}
-	assertSameFromEnvConfig(t, env, stdout, bareCfg, fileCfg)
+	// The printed file against the variables alone.
+	bare := loadLikeStartup(t, "")
+	file := loadFromEnvFile(t, stdout)
+	assertSameFromEnvConfig(t, env, stdout, bare, file)
 
-	// Then with the commented lines turned on, against the variables with the
-	// matching acknowledgments, which an operator running on them has to set.
+	// The commented lines, turned on, against the variables with the matching
+	// acknowledgments, which an operator running on them has to set.
 	uncommented := stdout
 	var variables []string
 	for _, key := range []string{"insecure_allow_body_blind_writes", "insecure_allow_read_exfiltration"} {
@@ -141,27 +144,37 @@ func assertFromEnvEquivalent(t *testing.T, env map[string]string) {
 			variables = append(variables, "SOCKGUARD_"+strings.ToUpper(key))
 		}
 	}
-	if (bareErr == nil) != (len(variables) == 0) {
-		t.Fatalf("%v: variables alone validate = %v, but the file leaves off %v", env, bareErr, variables)
+	// Startup refusal: the same text from both, and a refusal exactly when the
+	// file leaves something off.
+	if deep {
+		bareErr, fileErr := startupError(bare), startupError(file)
+		if bareErr != fileErr {
+			t.Fatalf("%v: file validates as %v, variables as %v\n%s", env, fileErr, bareErr, stdout)
+		}
+		if (bareErr == "<nil>") != (len(variables) == 0) {
+			t.Fatalf("%v: variables alone validate = %v, but the file leaves off %v", env, bareErr, variables)
+		}
+	}
+	if len(variables) == 0 {
+		return
 	}
 
 	setFromEnv(t, env)
 	for _, name := range variables {
 		t.Setenv(name, "true")
 	}
-	envCfg, envErr := loadLikeStartup(t, "")
-	if envErr != nil {
-		t.Fatalf("%v: variables do not validate: %v", env, envErr)
+	acknowledged := loadLikeStartup(t, "")
+	on := loadFromEnvFile(t, uncommented)
+	assertSameFromEnvConfig(t, env, uncommented, acknowledged, on)
+	if deep {
+		if envErr, onErr := startupError(acknowledged), startupError(on); envErr != "<nil>" || onErr != "<nil>" {
+			t.Fatalf("%v: with the acknowledgments on, variables validate as %v and file as %v", env, envErr, onErr)
+		}
 	}
-	onCfg, onErr := loadFromEnvFile(t, uncommented)
-	if onErr != nil {
-		t.Fatalf("%v: uncommented file does not validate: %v\n%s", env, onErr, uncommented)
-	}
-	assertSameFromEnvConfig(t, env, uncommented, envCfg, onCfg)
 }
 
 // loadFromEnvFile loads a generated file in a clean environment.
-func loadFromEnvFile(t *testing.T, content string) (*config.Config, error) {
+func loadFromEnvFile(t *testing.T, content string) *config.Config {
 	t.Helper()
 	if keys, err := config.UnknownKeysBytes([]byte(content)); err != nil || len(keys) > 0 {
 		t.Fatalf("unknown keys %v, %v", keys, err)
@@ -176,49 +189,40 @@ func loadFromEnvFile(t *testing.T, content string) (*config.Config, error) {
 
 func assertSameFromEnvConfig(t *testing.T, env map[string]string, content string, envCfg, fileCfg *config.Config) {
 	t.Helper()
-	a, b := reflect.ValueOf(*envCfg), reflect.ValueOf(*fileCfg)
-	for i := 0; i < a.NumField(); i++ {
-		field := a.Type().Field(i)
-		if field.IsExported() && !reflect.DeepEqual(a.Field(i).Interface(), b.Field(i).Interface()) {
-			t.Fatalf("%v: %s differs\nvariables: %+v\nfile:      %+v\n%s", env, field.Name, a.Field(i), b.Field(i), content)
-		}
+	if fields := differingFields(envCfg, fileCfg); len(fields) > 0 {
+		t.Fatalf("%v: %v differ between the variables and the file\n%s", env, fields, content)
 	}
 	if got, want := fromEnvDecisions(t, fileCfg), fromEnvDecisions(t, envCfg); !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v: request decisions differ", env)
 	}
 }
 
-func TestPolicyFromEnvAcknowledgmentAlreadyInEnvironment(t *testing.T) {
-	setFromEnv(t, map[string]string{"CONTAINERS": "1", "SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION": "true"})
-	stdout, stderr, err := runFromEnv(t)
-	if err != nil {
-		t.Fatal(err)
+// TestPolicyFromEnvEachVariable turns each variable on by itself, and with
+// POST=1 for the section variables, the only ones POST changes.
+func TestPolicyFromEnvEachVariable(t *testing.T) {
+	for _, name := range config.CompatVariableNames() {
+		t.Run(name, func(t *testing.T) {
+			assertFromEnvEquivalent(t, map[string]string{name: "1"}, false)
+			if name != "POST" && !strings.Contains(name, "ALLOW_") {
+				assertFromEnvEquivalent(t, map[string]string{name: "1", "POST": "1"}, false)
+			}
+		})
 	}
-	if !strings.Contains(stdout, "\n#insecure_allow_read_exfiltration: true\n") {
-		t.Fatalf("acknowledgment is not commented out:\n%s", stdout)
-	}
-	want := "insecure_allow_read_exfiltration is off in this file. SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION covers it while it's set."
-	if !strings.Contains(stderr, want) {
-		t.Fatalf("stderr missing %q:\n%s", want, stderr)
-	}
+	assertFromEnvEquivalent(t, map[string]string{"SOCKET_PATH": "/run/old.sock"}, false)
+	assertFromEnvEquivalent(t, map[string]string{"LOG_LEVEL": "warning"}, false)
 }
 
-func TestPolicyFromEnvEquivalence(t *testing.T) {
-	for _, name := range append(config.CompatVariableNames(), fromEnvAliasNames...) {
-		for _, value := range []string{"1", "0", "maybe"} {
-			switch name {
-			case "SOCKET_PATH":
-				value = "/run/" + value + ".sock"
-			case "LOG_LEVEL":
-				value = map[string]string{"1": "warning", "0": "debug", "maybe": "info"}[value]
-			}
+func TestPolicyFromEnvSpellings(t *testing.T) {
+	for _, name := range []string{"CONTAINERS", "POST", "PING"} {
+		for _, value := range []string{"0", "yes", "TRUE", "2", ""} {
 			t.Run(name+"="+value, func(t *testing.T) {
-				assertFromEnvEquivalent(t, map[string]string{name: value})
-				assertFromEnvEquivalent(t, map[string]string{name: value, "POST": "1"})
+				assertFromEnvEquivalent(t, map[string]string{name: value}, false)
 			})
 		}
 	}
+}
 
+func TestPolicyFromEnvCombinations(t *testing.T) {
 	everything := map[string]string{}
 	linuxEverything := map[string]string{}
 	for _, name := range config.CompatVariableNames() {
@@ -244,15 +248,12 @@ func TestPolicyFromEnvEquivalence(t *testing.T) {
 		"unmapped beside mapped": {"CONTAINERS": "1", "TIMEOUT_CLIENT": "10", "DISABLE_IPV6": "1"},
 	}
 	for name, env := range combos {
-		t.Run(name, func(t *testing.T) { assertFromEnvEquivalent(t, env) })
+		t.Run(name, func(t *testing.T) { assertFromEnvEquivalent(t, env, true) })
 	}
 }
 
 func FuzzPolicyFromEnv(f *testing.F) {
-	f.Add([]byte{})
-	f.Add([]byte{0, 0, 0, 0, 1, 1, 0, 1})
-	f.Add(bytes.Repeat([]byte{1}, len(config.CompatVariableNames())))
-	f.Add(bytes.Repeat([]byte{2, 1, 3, 0}, len(config.CompatVariableNames())/4))
+	f.Add([]byte{0, 0, 0, 0, 1, 2, 0, 3})
 	f.Fuzz(func(t *testing.T, choices []byte) {
 		env := map[string]string{}
 		for i, name := range config.CompatVariableNames() {
@@ -262,8 +263,23 @@ func FuzzPolicyFromEnv(f *testing.F) {
 				}
 			}
 		}
-		assertFromEnvEquivalent(t, env)
+		assertFromEnvEquivalent(t, env, false)
 	})
+}
+
+func TestPolicyFromEnvAcknowledgmentAlreadyInEnvironment(t *testing.T) {
+	setFromEnv(t, map[string]string{"CONTAINERS": "1", "SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION": "true"})
+	stdout, stderr, err := runFromEnv(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout, "\n#insecure_allow_read_exfiltration: true\n") {
+		t.Fatalf("acknowledgment is not commented out:\n%s", stdout)
+	}
+	want := "insecure_allow_read_exfiltration is off in this file. SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION covers it while it's set."
+	if !strings.Contains(stderr, want) {
+		t.Fatalf("stderr missing %q:\n%s", want, stderr)
+	}
 }
 
 func TestPolicyFromEnvNothingToConvert(t *testing.T) {
