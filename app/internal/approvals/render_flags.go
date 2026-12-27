@@ -37,6 +37,7 @@ const (
 	FlagTTY              = "tty"
 	FlagStdin            = "stdin"
 	FlagClearsPaths      = "clears_default_paths"
+	FlagOverLimit        = "over_limit"
 	flagValueSeparator   = ", "
 	containerCreateRoute = "container_create"
 	execCreateRoute      = "exec_create"

@@ -31,7 +31,7 @@ var (
 		approvals.FlagHostCgroupns, approvals.FlagContainerJoin, approvals.FlagSecurityOpt, approvals.FlagUser,
 		approvals.FlagPublishedPorts, approvals.FlagRuntime, approvals.FlagVolumesFrom,
 		approvals.FlagMemoryUnlimited, approvals.FlagPidsUnlimited, approvals.FlagTTY, approvals.FlagStdin,
-		approvals.FlagClearsPaths,
+		approvals.FlagClearsPaths, approvals.FlagOverLimit,
 	}
 )
 
@@ -43,7 +43,8 @@ var approvalFieldDocs = map[string]string{
 	"approvalSummary.Principal": "Client principal.",
 	"approvalSummary.Method":    "HTTP method.",
 	"approvalSummary.Path":      "Normalized request path. It comes from the client, so treat it as untrusted text.",
-	"approvalSummary.Rule":      "Number of the hold rule, counting from 1.",
+	"approvalSummary.Rule":      "Number of the rule that asked, counting from 1.",
+	"approvalSummary.OverLimit": "True when the normal limits refuse the request and the rule's over_limit block passes it. Absent otherwise.",
 	"approvalSummary.Flags":     "Risk flags found in the request.",
 	"approvalSummary.Created":   "When the ask was created.",
 	"approvalSummary.Expires":   "When the entry runs out: the ask while pending, the grant once approved, the memory of a denial.",

@@ -83,6 +83,10 @@
           "description": "Request id of the held request.",
           "type": "string"
         },
+        "over_limit": {
+          "description": "True when the request was held under the rule's over_limit block. Absent otherwise.",
+          "type": "boolean"
+        },
         "policy_version": {
           "description": "Policy version the request was held under.",
           "type": "integer"
@@ -129,14 +133,15 @@
               "pids_unlimited",
               "tty",
               "stdin",
-              "clears_default_paths"
+              "clears_default_paths",
+              "over_limit"
             ],
             "type": "string"
           },
           "type": "array"
         },
         "rule": {
-          "description": "Number of the hold rule, counting from 1. matched_rule is the same rule counting from 0.",
+          "description": "Number of the rule that asked, counting from 1. matched_rule is the same rule counting from 0.",
           "type": "integer"
         },
         "step": {

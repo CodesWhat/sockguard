@@ -489,6 +489,7 @@ schema_field approvals-api.schema.json#approval id string required
 schema_field approvals-api.schema.json#approval listener string optional
 schema_field approvals-api.schema.json#approval method string optional
 schema_field approvals-api.schema.json#approval note string optional
+schema_field approvals-api.schema.json#approval over_limit boolean optional
 schema_field approvals-api.schema.json#approval path string optional
 schema_field approvals-api.schema.json#approval principal string optional
 schema_field approvals-api.schema.json#approval profile string required
@@ -504,6 +505,7 @@ schema_field approvals-api.schema.json#decision id string required
 schema_field approvals-api.schema.json#decision listener string optional
 schema_field approvals-api.schema.json#decision method string optional
 schema_field approvals-api.schema.json#decision note string optional
+schema_field approvals-api.schema.json#decision over_limit boolean optional
 schema_field approvals-api.schema.json#decision path string optional
 schema_field approvals-api.schema.json#decision principal string optional
 schema_field approvals-api.schema.json#decision profile string required
@@ -522,6 +524,7 @@ schema_field approvals-api.schema.json#detail id string required
 schema_field approvals-api.schema.json#detail listener string optional
 schema_field approvals-api.schema.json#detail method string optional
 schema_field approvals-api.schema.json#detail note string optional
+schema_field approvals-api.schema.json#detail over_limit boolean optional
 schema_field approvals-api.schema.json#detail path string optional
 schema_field approvals-api.schema.json#detail principal string optional
 schema_field approvals-api.schema.json#detail profile string required
@@ -541,6 +544,7 @@ schema_field approvals-api.schema.json#list approvals[].id string required
 schema_field approvals-api.schema.json#list approvals[].listener string optional
 schema_field approvals-api.schema.json#list approvals[].method string optional
 schema_field approvals-api.schema.json#list approvals[].note string optional
+schema_field approvals-api.schema.json#list approvals[].over_limit boolean optional
 schema_field approvals-api.schema.json#list approvals[].path string optional
 schema_field approvals-api.schema.json#list approvals[].principal string optional
 schema_field approvals-api.schema.json#list approvals[].profile string required
@@ -565,6 +569,7 @@ schema_field audit-event.schema.json approval.approver.kind string required
 schema_field audit-event.schema.json approval.client_principal string optional
 schema_field audit-event.schema.json approval.note string optional
 schema_field audit-event.schema.json approval.origin_request_id string optional
+schema_field audit-event.schema.json approval.over_limit boolean optional
 schema_field audit-event.schema.json approval.policy_version integer optional
 schema_field audit-event.schema.json approval.reason string optional
 schema_field audit-event.schema.json approval.remember boolean optional

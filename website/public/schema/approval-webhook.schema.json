@@ -67,7 +67,8 @@
               "pids_unlimited",
               "tty",
               "stdin",
-              "clears_default_paths"
+              "clears_default_paths",
+              "over_limit"
             ],
             "type": "string"
           },

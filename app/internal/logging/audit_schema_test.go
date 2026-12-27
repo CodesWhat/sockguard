@@ -34,7 +34,7 @@ var (
 		"privileged", "cap_add", "bind_mount", "volume_mount", "mount", "devices", "device_requests",
 		"host_network", "host_pid", "host_ipc", "host_uts", "host_userns", "host_cgroupns",
 		"container_namespace_join", "security_opt", "user", "published_ports", "runtime", "volumes_from",
-		"memory_unlimited", "pids_unlimited", "tty", "stdin", "clears_default_paths",
+		"memory_unlimited", "pids_unlimited", "tty", "stdin", "clears_default_paths", "over_limit",
 	}
 )
 
@@ -95,7 +95,8 @@ var auditFieldDocs = map[string]string{
 	"auditApprovalRecord.PolicyVersion":      "Policy version the request was held under.",
 	"auditApprovalRecord.Principal":          "Client principal of the held request.",
 	"auditApprovalRecord.OriginRequestID":    "Request id of the held request.",
-	"auditApprovalRecord.Rule":               "Number of the hold rule, counting from 1. matched_rule is the same rule counting from 0.",
+	"auditApprovalRecord.Rule":               "Number of the rule that asked, counting from 1. matched_rule is the same rule counting from 0.",
+	"auditApprovalRecord.OverLimit":          "True when the request was held under the rule's over_limit block. Absent otherwise.",
 	"auditApprovalRecord.Flags":              "Risk flags found in the request.",
 	"auditApprovalRecord.Reason":             "Why an attempt failed or an approval was canceled, such as stale_digest, decision_not_committed or audit_unavailable.",
 	"auditApprovalRecord.SuggestedPath":      "Path of the suggested rule, on rule_suggested.",
