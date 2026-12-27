@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/logopt"
 )
 
 // The kinds a PolicyChange reports.
@@ -119,8 +121,9 @@ func PolicyChanges(active, candidate *Config) []PolicyChange {
 // Names are kept, so adding or removing an entry still shows as a change; a
 // changed value does not.
 //
-// Today that is the OTLP exporter headers and the log driver options a
-// set_container_fields rule writes, which can hold a driver's credentials. The
+// Today that is the OTLP exporter headers, the log driver options a
+// set_container_fields rule writes, which can hold a driver's credentials, and
+// the userinfo and query of an allowed log destination. The
 // input is not modified. Internal reload keeps comparing the full config, since
 // a changed credential there must still be rejected as needing a restart.
 func AdminProjection(cfg *Config) *Config {
@@ -136,7 +139,37 @@ func AdminProjection(cfg *Config) *Config {
 		projected.OTLP.Headers = headers
 	}
 	projected.Mutations.Rules = redactedLogOptions(cfg.Mutations.Rules)
+	redactLogDestinations(&projected.RequestBody)
+	projected.Clients.Profiles = slices.Clone(cfg.Clients.Profiles)
+	for i := range projected.Clients.Profiles {
+		redactLogDestinations(&projected.Clients.Profiles[i].RequestBody)
+	}
 	return &projected
+}
+
+// redactLogDestinations gives body copies of its allowed_log_endpoint_options
+// lists that show each destination as the approval page does, so a changed host
+// still counts as a change and a changed credential doesn't.
+func redactLogDestinations(body *RequestBodyConfig) {
+	for _, list := range []*[]string{
+		&body.ContainerCreate.AllowedLogEndpointOptions,
+		&body.LibpodContainerCreate.AllowedLogEndpointOptions,
+		&body.Service.AllowedLogEndpointOptions,
+		&body.LibpodPlayKube.AllowedLogEndpointOptions,
+	} {
+		*list = slices.Clone(*list)
+		for i, entry := range *list {
+			name, value, valued := strings.Cut(entry, "=")
+			if !valued {
+				continue
+			}
+			shown, ok := logopt.ShownAddress(name, value)
+			if !ok {
+				shown = "<redacted>"
+			}
+			(*list)[i] = name + "=" + shown
+		}
+	}
 }
 
 // redactedLogOptions returns rules with every set_container_fields log option
