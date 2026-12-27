@@ -692,7 +692,7 @@ Some requests carry names Sockguard can't read, so they're refused while the lis
 
 - `POST /libpod/containers/{name}/restore`, `POST /libpod/quadlets`, `POST /libpod/play/kube` and `POST /libpod/kube/play`.
 - `POST /build` with a `networkmode` other than `default`, `bridge`, `none`, `host` or `container:<id>`, and any build whose Podman `nsoptions` joins a named network. Each `RUN` step's container answers to the hostname set in the base image.
-- On Podman, a create without a hostname that would take one from somewhere else: joining another container's UTS namespace, or joining a pod while asking for a network of its own. Podman registers the borrowed hostname as a DNS name.
+- On Podman, a create that would take a hostname from somewhere else: joining another container's UTS namespace, or joining a pod while asking for a network of its own, unless `utsns` is `private`. Podman registers the borrowed hostname as a DNS name.
 
 Each entry is a glob that covers a whole name. `*` matches any characters inside one dot-separated label, so `app-*` matches `app-1` and doesn't match `app-1.example.com`. Write `*.internal` to allow a dotted name. Letter case is ignored, as the resolvers ignore it. A name may only hold ASCII letters, digits, `_`, `-` and dots between labels, so a trailing dot or a swarm template such as `{{.Node.Hostname}}` is refused.
 
@@ -709,13 +709,13 @@ request_body:
       - "*_shop-web-*" # the temporary name during a recreate
 ```
 
-A tool that recreates a container from its inspect output can send the old short ID back as an alias or DNS name, which is refused unless a pattern covers it.
+A tool that recreates a container from its inspect output can send the old short ID back as a hostname, alias or DNS name, which is refused unless a pattern covers it. Portainer's Recreate also renames the old container to `<name>-old` first, so allow that name too.
 
 The list checks what a request sets. It doesn't cover:
 
 - Names that containers already have. A network connect checks the aliases it adds, and the container keeps the name and hostname it was created with. Use [owner label isolation](#owner-label-isolation) to stop a client connecting or renaming containers it didn't create.
 - Network names. Both engines also resolve `<name>.<network>`, so whoever can create a network chooses that suffix.
-- On Podman with `allow_host_uts`, a create in the host's UTS namespace registers the host's own hostname.
+- On Podman, a pod that shares its hostname with its members but not its network. A member that doesn't say which network it wants gets one of its own and answers to the pod's hostname. Podman's default pods share both.
 
 ### Temporary storage for uploads
 

@@ -1067,8 +1067,9 @@ func lowerNetworkModeOptions(mode string, out *endpointIntent) {
 	if options == "" {
 		return
 	}
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "container", "ns", "service", "pasta", "slirp4netns":
+	// Podman compares these exactly, so "Pasta" is a network's name.
+	switch name {
+	case "container", "ns", "pasta", "slirp4netns":
 		return
 	}
 	for option := range strings.SplitSeq(options, ",") {

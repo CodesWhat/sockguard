@@ -101,7 +101,7 @@ func TestContainerNamesDockerCreate(t *testing.T) {
 		{name: "named network mode", path: create, body: `{"HostConfig":{"NetworkMode":"shared"}}`},
 		{name: "container network mode", path: create, body: `{"HostConfig":{"NetworkMode":"container:alias=db"}}`},
 		{name: "another container's UTS namespace", path: create, body: `{"HostConfig":{"UTSMode":"container:db"}}`, want: "container create denied: joining another container's UTS namespace takes its hostname"},
-		{name: "another container's UTS namespace with a hostname", path: create, body: `{"Hostname":"web","HostConfig":{"UTSMode":"container:db"}}`},
+		{name: "another container's UTS namespace with a hostname", path: create, body: `{"Hostname":"web","HostConfig":{"UTSMode":"container:db"}}`, want: "container create denied: joining another container's UTS namespace takes its hostname"},
 		{name: "host UTS namespace", path: create, body: `{"HostConfig":{"UTSMode":"host"}}`},
 
 		{name: "name with dots", path: create, body: `{"Hostname":"svc.internal"}`},
@@ -169,11 +169,13 @@ func TestContainerNamesLibpodCreate(t *testing.T) {
 			containerNamesCase{name: prefix + " upper case alias key", path: path, body: `{"networks":{"a":{"Aliases":["db"]}}}`, want: refusedName("alias", `"db"`)},
 			containerNamesCase{name: prefix + " unknown network option", path: path, body: `{"networks":{"a":{"extra":1}}}`, want: `unknown network option "extra"`},
 			containerNamesCase{name: prefix + " container UTS", path: path, body: `{"utsns":{"nsmode":"container","value":"db"}}`, want: "another container's UTS namespace"},
-			containerNamesCase{name: prefix + " container UTS with hostname", path: path, body: `{"hostname":"web","utsns":{"nsmode":"container","value":"db"}}`},
+			containerNamesCase{name: prefix + " container UTS with hostname", path: path, body: `{"hostname":"web","utsns":{"nsmode":"container","value":"db"}}`, want: "another container's UTS namespace"},
 			containerNamesCase{name: prefix + " pod UTS", path: path, body: `{"utsns":{"nsmode":"pod"},"pod":"p"}`},
 			containerNamesCase{name: prefix + " pod member with its own bridge", path: path, body: `{"pod":"p","netns":{"nsmode":"bridge"}}`, want: "takes the pod's hostname"},
 			containerNamesCase{name: prefix + " pod member with its own networks", path: path, body: `{"pod":"p","networks":{"a":{}}}`, want: "takes the pod's hostname"},
-			containerNamesCase{name: prefix + " pod member with its own network and a hostname", path: path, body: `{"pod":"p","hostname":"web","netns":{"nsmode":"bridge"}}`},
+			containerNamesCase{name: prefix + " pod member with its own network and a hostname", path: path, body: `{"pod":"p","hostname":"web","netns":{"nsmode":"bridge"}}`, want: "takes the pod's hostname"},
+			containerNamesCase{name: prefix + " pod member with its own network and UTS", path: path, body: `{"pod":"p","hostname":"web","netns":{"nsmode":"bridge"},"utsns":{"nsmode":"private"}}`},
+			containerNamesCase{name: prefix + " pod member with its own UTS and a refused hostname", path: path, body: `{"pod":"p","hostname":"db","netns":{"nsmode":"bridge"},"utsns":{"nsmode":"private"}}`, want: refusedName("hostname", `"db"`)},
 		)
 	}
 	runContainerNamesCases(t, containerNamesGuardOptions(), cases)

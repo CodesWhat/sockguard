@@ -36,6 +36,8 @@ func TestContainerCreateNetworkModeOptions(t *testing.T) {
 		{"alias by default", "app:alias=web", EndpointConfigOptions{}, ""},
 		{"alias denied", "app:alias=web", noAliases, denied + "aliases are not allowed"},
 		{"no options", "app", noAliases, ""},
+		{"network named like a mode", "Pasta:ip=10.0.0.5", EndpointConfigOptions{}, denied + "static IP configuration is not allowed"},
+		{"network named service", "service:alias=web", noAliases, denied + "aliases are not allowed"},
 		{"empty options", "app:", noAliases, ""},
 		{"pasta options", "pasta:-t,8080", noAliases, ""},
 		{"slirp4netns options", "slirp4netns:mtu=1500", noAliases, ""},

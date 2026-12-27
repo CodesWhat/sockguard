@@ -285,7 +285,7 @@ func dockerCreateNames(query url.Values, body []byte) ([]requestedName, string, 
 	if err := decodeNames(body, &req); err != nil {
 		return nil, "", err
 	}
-	if req.Hostname == "" && inheritsHostname(req.HostConfig.UTSMode) {
+	if inheritsHostname(req.HostConfig.UTSMode) {
 		return nil, inheritedHostnameReason(subject), nil
 	}
 	names := []requestedName{name, {nameKindHostname, req.Hostname}}
@@ -314,7 +314,10 @@ func networkModeAliases(mode string) []string {
 }
 
 // inheritsHostname reports a UTS mode that hands the new container another
-// container's hostname, which Podman then registers as a DNS name.
+// container's hostname, which Podman then registers as a DNS name. A hostname
+// in the request doesn't change that: Podman clears it when it is also a pod's
+// name (6.2.1, pkg/specgen/generate/container_create.go MakeContainer) and
+// refuses the create otherwise.
 func inheritsHostname(utsMode string) bool {
 	return strings.HasPrefix(strings.ToLower(utsMode), "container")
 }
@@ -368,14 +371,15 @@ func libpodCreateNames(_ url.Values, body []byte) ([]requestedName, string, erro
 	if err := decodeNames(body, &req); err != nil {
 		return nil, "", err
 	}
-	if req.Hostname == "" && inheritsHostname(req.UtsNS.NSMode) {
+	if inheritsHostname(req.UtsNS.NSMode) {
 		return nil, inheritedHostnameReason(subject), nil
 	}
-	// A pod's members take its hostname. One that shares the pod's network
-	// registers no name of its own, but one with its own network does.
+	// A pod's members take its hostname unless their UTS namespace is private.
+	// One that shares the pod's network registers no name of its own, but one
+	// with its own network does.
 	ownNetwork := len(req.Networks) > 0 || req.NetNS.NSMode == "bridge" || req.NetNS.NSMode == "private"
-	if req.Hostname == "" && req.Pod != "" && ownNetwork {
-		return nil, subject + " denied: a pod member with its own network takes the pod's hostname, so set a hostname that matches " + containerNamesSetting, nil
+	if req.Pod != "" && ownNetwork && req.UtsNS.NSMode != "private" {
+		return nil, subject + " denied: a pod member with its own network takes the pod's hostname, which can't be held to " + containerNamesSetting + ", so set utsns to private", nil
 	}
 	names := []requestedName{{nameKindName, req.Name}, {nameKindHostname, req.Hostname}}
 	return libpodNetworkNames(subject, names, req.Networks)
