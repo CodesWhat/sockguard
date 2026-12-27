@@ -2916,8 +2916,8 @@ func validateSwarmConfig(prefix string, cfg SwarmRequestBodyConfig) []string {
 		valid     func(string) bool
 	}{
 		{"allowed_listen_addrs", "IP address or interface name with an optional port", cfg.AllowedListenAddrs, filter.ValidSwarmListenAddr},
-		{"allowed_advertise_addrs", "IP address or interface name with an optional port", cfg.AllowedAdvertiseAddrs, filter.ValidSwarmAdvertiseAddr},
-		{"allowed_data_path_addrs", "IP address or interface name without a port", cfg.AllowedDataPathAddrs, filter.ValidSwarmDataPathAddr},
+		{"allowed_advertise_addrs", "IP address (not 0.0.0.0 or ::) or interface name with an optional port", cfg.AllowedAdvertiseAddrs, filter.ValidSwarmAdvertiseAddr},
+		{"allowed_data_path_addrs", "IP address (not 0.0.0.0 or ::) or interface name without a port", cfg.AllowedDataPathAddrs, filter.ValidSwarmDataPathAddr},
 	} {
 		for _, entry := range list.entries {
 			if !list.valid(entry) {

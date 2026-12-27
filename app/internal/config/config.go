@@ -1582,8 +1582,10 @@ type SwarmRequestBodyConfig struct {
 	// choose for this node. Listen and advertise entries are an IP address or
 	// interface name with an optional port (2377 when omitted); data path
 	// entries take no port. The port list applies to init, the only route that
-	// takes one. An empty value, or a data path port of 0, leaves the choice
-	// to the daemon and always passes. Default empty: no restriction.
+	// takes one. A data path address that's omitted is checked as the
+	// advertise address, and an omitted advertise address as whatever the
+	// listen address gives it. What the daemon picks itself passes. Default
+	// empty: no restriction.
 	AllowedListenAddrs    []string `mapstructure:"allowed_listen_addrs"`
 	AllowedAdvertiseAddrs []string `mapstructure:"allowed_advertise_addrs"`
 	AllowedDataPathAddrs  []string `mapstructure:"allowed_data_path_addrs"`
