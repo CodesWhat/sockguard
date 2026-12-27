@@ -580,7 +580,7 @@ jobs:
         run: node scripts/verify-changelog-released-sections.mjs --fetch
 
       # The names operators build on (app/contract/vN.txt) can't lose a line
-      # that the latest stable release of this major shipped.
+      # that the newest stable release in CHANGELOG.md shipped.
       - name: Compare the contract file to the last stable release
         run: node scripts/verify-contract-frozen.mjs --fetch
 

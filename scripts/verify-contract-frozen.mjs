@@ -1,13 +1,20 @@
 #!/usr/bin/env node
 /**
- * Fails when a line of the contract file that a stable release shipped is gone.
+ * Fails when a line of the contract file that the last release shipped is gone.
  *
  * app/contract/vN.txt lists the names operators build on: reason codes,
- * metrics, commands, flags, exit codes and published schemas. The Go tests keep
- * it matching the code; this keeps it from losing lines within a major version.
- * The file is compared with the same file at the latest stable vN.x.y tag.
- * Added lines are fine. A new major, taken from the module path in go.mod,
- * starts a new file.
+ * metrics, commands, flags, exit codes, published schemas and their fields. The
+ * Go tests keep it matching the code; this keeps it from losing lines within a
+ * major version. The file is compared with the same file at the tag of the
+ * newest stable vN.x.y section in this checkout's CHANGELOG.md, so a
+ * maintenance branch compares with its own last release and not with a newer
+ * minor's. As in verify-changelog-released-sections.mjs, a section that has no
+ * tag yet is a release being cut, and the tagged one below it is used.
+ *
+ * Added lines are fine, and so is an output field going from optional to
+ * required. A line removed for a security reason is accepted when the file says
+ * `removed <line> -- <reason>`. A new major, taken from the module path in
+ * go.mod, starts a new file.
  *
  * Tags come from the local repo. CI checks out shallow with no tags, so
  * `--fetch` asks origin which tags exist and fetches only the one it needs
@@ -19,6 +26,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { parseSections } from "./verify-changelog-released-sections.mjs";
 
 // A pre-push hook sets GIT_DIR and friends; they must not redirect these calls.
 function gitEnv() {
@@ -48,6 +56,34 @@ export function contractLines(text) {
     .filter((line) => line !== "" && !line.startsWith("#"));
 }
 
+/** Returns the line a `removed <line> -- <reason>` entry names, or null. */
+export function removedLine(entry) {
+  const line = entry.match(/^removed (.+?) -- +\S.*$/u)?.[1];
+  return line && !line.startsWith("removed ") ? line : null;
+}
+
+/** Returns the released lines that the current ones no longer account for. */
+export function droppedLines(released, current) {
+  const have = new Set(current);
+  const recorded = new Set(current.map(removedLine).filter(Boolean));
+  // An output field that becomes required takes nothing from a reader. The
+  // config schema is input, where the same change breaks a writer.
+  const kept = (line) =>
+    have.has(line) ||
+    (/^schema_field (?!sockguard\.schema\.json ).+ optional$/u.test(line) &&
+      have.has(line.replace(/optional$/u, "required")));
+
+  return released.filter((line) => {
+    if (!line.startsWith("removed ")) {
+      return !kept(line) && !recorded.has(line);
+    }
+    // A released removal stays on record, though its reason can be reworded.
+    // It can go once the name is back.
+    const original = removedLine(line);
+    return original === null ? !have.has(line) : !recorded.has(original) && !kept(original);
+  });
+}
+
 export function moduleMajor(goMod) {
   const match = String(goMod).match(/^module \S+\/v(\d+)$/mu);
   if (!match) {
@@ -56,21 +92,12 @@ export function moduleMajor(goMod) {
   return Number(match[1]);
 }
 
-/** Returns the highest vMAJOR.x.y tag that isn't a prerelease, or null. */
-export function latestStableTag(tags, major) {
-  const pattern = new RegExp(`^v${major}\\.(\\d+)\\.(\\d+)$`, "u");
-  let latest = null;
-  for (const tag of tags) {
-    const match = tag.match(pattern);
-    if (!match) {
-      continue;
-    }
-    const [minor, patch] = [Number(match[1]), Number(match[2])];
-    if (!latest || minor > latest.minor || (minor === latest.minor && patch > latest.patch)) {
-      latest = { tag, minor, patch };
-    }
-  }
-  return latest?.tag ?? null;
+/** Returns the tags of the stable vMAJOR.x.y changelog sections, newest first. */
+export function releasedTags(changelog, major) {
+  const pattern = new RegExp(`^${major}\\.\\d+\\.\\d+$`, "u");
+  return parseSections(changelog)
+    .filter((section) => pattern.test(section.version))
+    .map((section) => `v${section.version}`);
 }
 
 function remoteTags(repo) {
@@ -92,13 +119,23 @@ export function checkContract({ repo, fetch = false }) {
     throw new Error(`${file} is missing`);
   }
 
-  const tags = fetch ? remoteTags(repo) : localTags(repo);
-  if (fetch && tags.length === 0) {
-    throw new Error("origin lists no tags, so there is nothing to compare with");
+  const released = releasedTags(readFileSync(resolve(repo, "CHANGELOG.md"), "utf8"), major);
+  if (released.length === 0) {
+    return {
+      removed: [],
+      message: `CHANGELOG.md has no stable v${major} release yet, nothing to compare.`,
+    };
   }
-  const tag = latestStableTag(tags, major);
+  const tags = new Set(fetch ? remoteTags(repo) : localTags(repo));
+  const tag = released.find((candidate) => tags.has(candidate));
   if (!tag) {
-    return { removed: [], message: `No stable v${major} release yet, nothing to compare.` };
+    // The only section of a new major, not tagged yet, is its first cut.
+    if (released.length === 1) {
+      return { removed: [], message: `${released[0]} isn't tagged yet, nothing to compare.` };
+    }
+    throw new Error(
+      `CHANGELOG.md releases ${released[0]} and ${released.length - 1} earlier v${major} version(s), but none of those tags exists ${fetch ? "on origin" : "here"}, so there is nothing to compare with`,
+    );
   }
   if (fetch && !localTags(repo).includes(tag)) {
     git(repo, [
@@ -114,14 +151,14 @@ export function checkContract({ repo, fetch = false }) {
     return { removed: [], message: `${tag} has no ${file}, nothing to compare.` };
   }
 
-  const current = new Set(contractLines(readFileSync(resolve(repo, file), "utf8")));
-  const removed = contractLines(git(repo, ["show", `refs/tags/${tag}:${file}`])).filter(
-    (line) => !current.has(line),
+  const removed = droppedLines(
+    contractLines(git(repo, ["show", `refs/tags/${tag}:${file}`])),
+    contractLines(readFileSync(resolve(repo, file), "utf8")),
   );
   const message =
     removed.length > 0
       ? `${file} is missing ${removed.length} line(s) that ${tag} shipped.`
-      : `${file} keeps every line ${tag} shipped.`;
+      : `${file} accounts for every line ${tag} shipped.`;
   return { removed, message };
 }
 
@@ -151,7 +188,7 @@ function main() {
     console.error(`::error::${message}`);
     console.error(removed.map((line) => `  ${line}`).join("\n"));
     console.error(
-      "\nThese names are stable within a major version. Restore them, or ship the removal in a new major. See docs/content/docs/stability.mdx.",
+      '\nThese names are stable within a major version. Restore them, or ship the removal in a new major. A security removal is recorded in the file as "removed <line> -- <reason>". See docs/content/docs/stability.mdx.',
     );
     process.exit(1);
   }

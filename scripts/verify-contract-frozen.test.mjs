@@ -8,8 +8,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   checkContract,
   contractLines,
-  latestStableTag,
+  droppedLines,
   moduleMajor,
+  releasedTags,
+  removedLine,
 } from "./verify-contract-frozen.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -56,6 +58,12 @@ function contract(repo, lines, major = 3) {
   write(repo, `app/contract/v${major}.txt`, `# header\n${lines.join("\n")}\n`);
 }
 
+// changelog lists the released versions, newest first.
+function changelog(repo, ...versions) {
+  const sections = ["Unreleased", ...versions].map((v) => `## [${v}]\n\n- entry\n`);
+  write(repo, "CHANGELOG.md", `# Changelog\n\n${sections.join("\n")}`);
+}
+
 function commit(repo, message, tag) {
   git(repo, "add", ".");
   git(repo, "commit", "-q", "--allow-empty", "-m", message);
@@ -78,32 +86,71 @@ function withRepo(run) {
 const LINES = ["command serve", "reason_code a", "reason_code b"];
 
 describe("verify-contract-frozen", () => {
-  it("reads facts, the module major and the latest stable tag", () => {
+  it("reads facts, the module major and the released sections", () => {
     assert.deepEqual(contractLines("# c\n\ncommand serve\r\nreason_code a\n"), [
       "command serve",
       "reason_code a",
     ]);
     assert.equal(moduleMajor("module example.com/proxy/v12\n\ngo 1.27\n"), 12);
     assert.throws(() => moduleMajor("module example.com/proxy\n"), /major version/);
-    assert.equal(
-      latestStableTag(["v3.9.9", "v3.10.0", "v3.11.0-rc.1", "v4.0.0", "v2.99.0", "helm-3"], 3),
-      "v3.10.0",
+    assert.deepEqual(
+      releasedTags("## [Unreleased]\n## [3.11.0-rc.1]\n## [3.10.0] - x\n## [2.99.0]\n", 3),
+      ["v3.10.0"],
     );
-    assert.equal(latestStableTag(["v3.0.0-rc.1"], 3), null);
+  });
+
+  it("reads a removal entry only with a reason", () => {
+    assert.equal(
+      removedLine("removed flag (root) --config string -c -- CVE-1"),
+      "flag (root) --config string -c",
+    );
+    assert.equal(removedLine("removed reason_code a --"), null);
+    assert.equal(removedLine("removed reason_code a --   "), null);
+    assert.equal(removedLine("removed reason_code a"), null);
+    assert.equal(removedLine("removed removed reason_code a -- x -- y"), null);
+  });
+
+  it("accepts a missing line only with its removal entry", () => {
+    const released = ["reason_code a", "reason_code b"];
+    const recorded = "removed reason_code a -- leaked a secret";
+    assert.deepEqual(droppedLines(released, ["reason_code b", recorded]), []);
+    assert.deepEqual(droppedLines(released, ["reason_code b", "removed reason_code a --"]), [
+      "reason_code a",
+    ]);
+    assert.deepEqual(droppedLines(released, ["removed reason_code b -- x"]), ["reason_code a"]);
+  });
+
+  it("keeps a released removal entry", () => {
+    const released = ["removed reason_code a -- leaked a secret"];
+    assert.deepEqual(droppedLines(released, []), released);
+    assert.deepEqual(droppedLines(released, ["removed reason_code a -- reworded"]), []);
+    assert.deepEqual(droppedLines(released, ["reason_code a"]), []);
+  });
+
+  it("fails on an output field that stops being required", () => {
+    const required = "schema_field refusal.schema.json reason_code required";
+    const optional = "schema_field refusal.schema.json reason_code optional";
+    assert.deepEqual(droppedLines([required], [optional]), [required]);
+    assert.deepEqual(droppedLines([optional], [required]), []);
+    assert.deepEqual(droppedLines([optional], []), [optional]);
+    const input = "schema_field sockguard.schema.json listen optional";
+    assert.deepEqual(droppedLines([input], [input.replace(/optional$/, "required")]), [input]);
   });
 
   it("passes before the major has a stable release", () => {
     withRepo((repo) => {
+      changelog(repo, "3.0.0-rc.1", "2.9.0");
       contract(repo, LINES);
       commit(repo, "rc", "v3.0.0-rc.1");
       const result = checkContract({ repo });
       assert.deepEqual(result.removed, []);
-      assert.match(result.message, /No stable v3 release/);
+      assert.match(result.message, /no stable v3 release/);
     });
   });
 
-  it("passes when the latest stable tag has no contract file", () => {
+  it("passes when the last release has no contract file", () => {
     withRepo((repo) => {
+      changelog(repo, "3.0.0");
       commit(repo, "release", "v3.0.0");
       contract(repo, LINES);
       const result = checkContract({ repo });
@@ -114,6 +161,7 @@ describe("verify-contract-frozen", () => {
 
   it("allows added lines and comment changes", () => {
     withRepo((repo) => {
+      changelog(repo, "3.0.0");
       contract(repo, LINES);
       commit(repo, "release", "v3.0.0");
       write(
@@ -127,6 +175,7 @@ describe("verify-contract-frozen", () => {
 
   it("fails on a removed line", () => {
     withRepo((repo) => {
+      changelog(repo, "3.0.0");
       contract(repo, LINES);
       commit(repo, "release", "v3.0.0");
       contract(repo, ["command serve", "reason_code b2"]);
@@ -144,26 +193,55 @@ describe("verify-contract-frozen", () => {
     });
   });
 
-  it("compares with the newest stable tag, not a prerelease or an older one", () => {
+  it("compares a maintenance branch with its own last release", () => {
     withRepo((repo) => {
-      contract(repo, ["reason_code old"]);
-      commit(repo, "3.0", "v3.0.0");
       contract(repo, ["reason_code kept"]);
-      commit(repo, "3.1", "v3.1.0");
-      contract(repo, ["reason_code kept", "reason_code candidate"]);
-      commit(repo, "3.2 rc", "v3.2.0-rc.1");
+      commit(repo, "3.5.1", "v3.5.1");
+      contract(repo, ["reason_code kept", "reason_code newer_minor"]);
+      commit(repo, "3.6.0", "v3.6.0");
       contract(repo, ["reason_code kept"]);
-      assert.deepEqual(checkContract({ repo }).removed, []);
+      changelog(repo, "3.5.1", "3.5.0");
+      const result = checkContract({ repo });
+      assert.deepEqual(result.removed, []);
+      assert.match(result.message, /v3\.5\.1/);
+    });
+  });
+
+  it("uses the release below one that is being cut", () => {
+    withRepo((repo) => {
+      changelog(repo, "3.1.0");
+      contract(repo, LINES);
+      commit(repo, "release", "v3.1.0");
+      changelog(repo, "3.2.0", "3.1.0");
+      contract(repo, ["command serve", "reason_code a"]);
+      const result = checkContract({ repo });
+      assert.deepEqual(result.removed, ["reason_code b"]);
+      assert.match(result.message, /v3\.1\.0/);
+    });
+  });
+
+  it("passes on the first cut of a major and fails when no release has a tag", () => {
+    withRepo((repo) => {
+      contract(repo, LINES);
+      commit(repo, "untagged");
+      changelog(repo, "3.0.0");
+      assert.match(checkContract({ repo }).message, /v3\.0\.0 isn't tagged yet/);
+      changelog(repo, "3.1.0", "3.0.0");
+      assert.throws(
+        () => checkContract({ repo }),
+        /releases v3\.1\.0 .* none of those tags exists here/,
+      );
     });
   });
 
   it("starts a new file with a new major", () => {
     withRepo((repo) => {
+      changelog(repo, "3.0.0");
       contract(repo, LINES);
       commit(repo, "release", "v3.0.0");
       write(repo, "go.mod", "module example.com/proxy/v4\n");
       contract(repo, ["command serve"], 4);
-      assert.match(checkContract({ repo }).message, /No stable v4 release/);
+      assert.match(checkContract({ repo }).message, /no stable v4 release/);
     });
   });
 
@@ -176,6 +254,7 @@ describe("verify-contract-frozen", () => {
 
   it("fetches the tag into a shallow checkout", () => {
     withRepo((origin) => {
+      changelog(origin, "3.0.0");
       contract(origin, LINES);
       commit(origin, "release", "v3.0.0");
       contract(origin, ["command serve"]);
@@ -195,12 +274,13 @@ describe("verify-contract-frozen", () => {
     });
   });
 
-  it("fails when origin lists no tags", () => {
+  it("fails when origin has none of the released tags", () => {
     withRepo((origin) => {
+      changelog(origin, "3.0.1", "3.0.0");
       contract(origin, LINES);
       commit(origin, "untagged");
       git(origin, "remote", "add", "origin", pathToFileURL(origin).href);
-      assert.throws(() => checkContract({ repo: origin, fetch: true }), /no tags/);
+      assert.throws(() => checkContract({ repo: origin, fetch: true }), /none of those tags/);
     });
   });
 
