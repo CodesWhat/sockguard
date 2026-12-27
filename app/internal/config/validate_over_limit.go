@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -17,6 +18,7 @@ const (
 type overLimitCeilings struct {
 	block                string
 	images               []string
+	capabilities         []string
 	allowAllCapabilities bool
 	memory               int64
 	memorySwap           int64
@@ -60,10 +62,10 @@ func validateOverLimit(approvalsEnabled bool, field, bodyPrefix string, body Req
 	switch {
 	case strings.EqualFold(method, "POST") && rule.Match.Path == overLimitDockerPath:
 		c := body.ContainerCreate
-		ceilings = overLimitCeilings{bodyPrefix + ".container_create", c.AllowedImages, c.AllowAllCapabilities, c.MaxMemoryBytes, c.MaxMemorySwapBytes, c.MaxPids, c.MaxNanoCPUs}
+		ceilings = overLimitCeilings{bodyPrefix + ".container_create", c.AllowedImages, c.AllowedCapabilities, c.AllowAllCapabilities, c.MaxMemoryBytes, c.MaxMemorySwapBytes, c.MaxPids, c.MaxNanoCPUs}
 	case strings.EqualFold(method, "POST") && rule.Match.Path == overLimitLibpodPath:
 		c := body.LibpodContainerCreate
-		ceilings = overLimitCeilings{bodyPrefix + ".libpod_container_create", c.AllowedImages, c.AllowAllCapabilities, c.MaxMemoryBytes, c.MaxMemorySwapBytes, c.MaxPids, c.MaxNanoCPUs}
+		ceilings = overLimitCeilings{bodyPrefix + ".libpod_container_create", c.AllowedImages, c.AllowedCapabilities, c.AllowAllCapabilities, c.MaxMemoryBytes, c.MaxMemorySwapBytes, c.MaxPids, c.MaxNanoCPUs}
 	default:
 		return append(errs, fmt.Sprintf("%s is only supported on a rule with match.method: POST and match.path: %s or %s, got %q %q",
 			field, overLimitDockerPath, overLimitLibpodPath, rule.Match.Method, rule.Match.Path))
@@ -97,17 +99,35 @@ func validateOverLimit(approvalsEnabled bool, field, bodyPrefix string, body Req
 		return append(errs, field+" is empty: set allowed_capabilities, allowed_images, max_memory_bytes, max_memory_swap_bytes, max_pids or max_nano_cpus")
 	}
 
+	// The swap ceiling covers memory plus swap, so no create can hold more
+	// memory than it allows, whatever max_memory_bytes says.
+	if wider := over.MaxMemoryBytes; wider != nil && ceilings.memory > 0 && *wider > ceilings.memory && ceilings.memorySwap > 0 {
+		total := ceilings.memorySwap
+		if raised := over.MaxMemorySwapBytes; raised != nil {
+			total = max(total, *raised)
+		}
+		if total <= ceilings.memory {
+			errs = append(errs, fmt.Sprintf("%s.max_memory_bytes can never apply: memory plus swap stays at %d (max_memory_swap_bytes), no higher than %s.max_memory_bytes (%d); raise max_memory_swap_bytes in over_limit too",
+				field, total, ceilings.block, ceilings.memory))
+		}
+	}
+
 	if len(over.AllowedCapabilities) > 0 {
 		if ceilings.allowAllCapabilities {
 			errs = append(errs, fmt.Sprintf("%s.allowed_capabilities has nothing to add: %s.allow_all_capabilities already allows every capability", field, ceilings.block))
 		}
+		allowed := make([]string, len(ceilings.capabilities))
+		for i, capability := range ceilings.capabilities {
+			allowed[i] = foldCapability(capability)
+		}
 		for i, capability := range over.AllowedCapabilities {
-			// The inspector folds case and drops a CAP_ prefix.
-			switch strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(capability)), "CAP_") {
-			case "":
+			switch name := foldCapability(capability); {
+			case name == "":
 				errs = append(errs, fmt.Sprintf("%s.allowed_capabilities[%d] must not be blank", field, i))
-			case "ALL":
+			case name == "ALL":
 				errs = append(errs, fmt.Sprintf("%s.allowed_capabilities[%d] must not be ALL: over_limit names single capabilities", field, i))
+			case !ceilings.allowAllCapabilities && slices.Contains(allowed, name):
+				errs = append(errs, fmt.Sprintf("%s.allowed_capabilities[%d] has nothing to add: %s.allowed_capabilities already allows %s", field, i, ceilings.block, name))
 			}
 		}
 	}
@@ -115,7 +135,19 @@ func validateOverLimit(approvalsEnabled bool, field, bodyPrefix string, body Req
 		if len(ceilings.images) == 0 {
 			errs = append(errs, fmt.Sprintf("%s.allowed_images has nothing to add: an empty %s.allowed_images already allows any image", field, ceilings.block))
 		}
+		for i, image := range over.AllowedImages {
+			// The inspector compares a reference exactly as written.
+			if slices.Contains(ceilings.images, image) {
+				errs = append(errs, fmt.Sprintf("%s.allowed_images[%d] has nothing to add: %s.allowed_images already allows %q", field, i, ceilings.block, image))
+			}
+		}
 		errs = append(errs, validateCreateImageAllowlist(field+".allowed_images", over.AllowedImages)...)
 	}
 	return errs
+}
+
+// foldCapability reads a capability name the way the inspector does: case
+// folded and without a CAP_ prefix.
+func foldCapability(name string) string {
+	return strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(name)), "CAP_")
 }

@@ -66,6 +66,30 @@ func TestValidateOverLimit(t *testing.T) {
 		{"every capability already allowed", func(c *Config) { c.RequestBody.ContainerCreate.AllowAllCapabilities = true }, "rule 1: over_limit.allowed_capabilities has nothing to add"},
 		{"ALL", func(c *Config) { compat(c).AllowedCapabilities = []string{"cap_all"} }, "rule 1: over_limit.allowed_capabilities[0] must not be ALL"},
 		{"blank capability", func(c *Config) { compat(c).AllowedCapabilities = []string{" "} }, "rule 1: over_limit.allowed_capabilities[0] must not be blank"},
+		{"memory held down by the profile's swap", func(c *Config) {
+			compat(c).MaxMemoryBytes = ptr(int64(150))
+			compat(c).MaxMemorySwapBytes = nil
+			c.RequestBody.ContainerCreate.MaxMemorySwapBytes = 100
+		}, "rule 1: over_limit.max_memory_bytes can never apply: memory plus swap stays at 100"},
+		{"memory held down by the block's swap", func(c *Config) {
+			c.RequestBody.ContainerCreate.MaxMemorySwapBytes = 80
+			compat(c).MaxMemorySwapBytes = ptr(int64(100))
+		}, "rule 1: over_limit.max_memory_bytes can never apply: memory plus swap stays at 100"},
+		{"memory raised with the swap over it", func(c *Config) {
+			c.RequestBody.ContainerCreate.MaxMemorySwapBytes = 100
+			compat(c).MaxMemorySwapBytes = ptr(int64(101))
+		}, ""},
+		{"memory raised with no swap ceiling", func(c *Config) {
+			c.RequestBody.ContainerCreate.MaxMemorySwapBytes = 0
+			compat(c).MaxMemorySwapBytes = nil
+		}, ""},
+		{"capability already allowed", func(c *Config) {
+			c.RequestBody.ContainerCreate.AllowedCapabilities = []string{"CAP_NET_ADMIN"}
+			compat(c).AllowedCapabilities = []string{"SYS_TIME", " net_admin"}
+		}, "rule 1: over_limit.allowed_capabilities[1] has nothing to add: request_body.container_create.allowed_capabilities already allows NET_ADMIN"},
+		{"image already allowed", func(c *Config) {
+			compat(c).AllowedImages = []string{"ghcr.io/acme/debug:1", "ghcr.io/acme/app:1"}
+		}, `rule 1: over_limit.allowed_images[1] has nothing to add: request_body.container_create.allowed_images already allows "ghcr.io/acme/app:1"`},
 		{"profile values count", func(c *Config) {
 			profile := ClientProfileConfig{Name: "ci", RequestBody: c.RequestBody, Rules: c.Rules}
 			c.Rules = []RuleConfig{{Match: MatchConfig{Method: "*", Path: "/**"}, Action: "deny"}}
