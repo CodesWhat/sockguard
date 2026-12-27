@@ -345,6 +345,8 @@ func (s *reasonScan) returns(ret *ast.ReturnStmt, stack []ast.Node) {
 			continue
 		}
 		switch {
+		case len(ret.Results) == 0:
+			s.promote(result)
 		case len(ret.Results) == sig.Results().Len():
 			s.source(ret.Results[i])
 		case len(ret.Results) == 1:
@@ -352,7 +354,6 @@ func (s *reasonScan) returns(ret *ast.ReturnStmt, stack []ast.Node) {
 				s.promoteResult(call, i)
 			}
 		}
-		// A bare return hands back the named result, whose writes are checked.
 	}
 }
 
@@ -476,8 +477,7 @@ func (s *reasonScan) checkDispatch() {
 	}
 }
 
-func (s *reasonScan) prepare(t *testing.T) {
-	t.Helper()
+func (s *reasonScan) collectBodies() {
 	for _, pkg := range s.packages {
 		s.local[pkg.types] = true
 		for _, file := range pkg.files {
@@ -498,6 +498,11 @@ func (s *reasonScan) prepare(t *testing.T) {
 			})
 		}
 	}
+}
+
+func (s *reasonScan) prepare(t *testing.T) {
+	t.Helper()
+	s.collectBodies()
 	for _, want := range reasonFields {
 		if field := s.field(t, want); field != nil {
 			s.carriers[field] = true
@@ -608,10 +613,9 @@ func (s *reasonScan) checkText(t *testing.T) {
 	}
 }
 
-func reasonCodes(t *testing.T) []string {
-	t.Helper()
-	s := &reasonScan{
-		module:   load(t),
+func newReasonScan(m *module) *reasonScan {
+	return &reasonScan{
+		module:   m,
 		carriers: map[*types.Var]bool{},
 		results:  map[funcResult]bool{},
 		stems:    map[*types.Var]map[string]bool{},
@@ -619,7 +623,9 @@ func reasonCodes(t *testing.T) []string {
 		local:    map[*types.Package]bool{},
 		prose:    map[*types.Var]bool{},
 	}
-	s.prepare(t)
+}
+
+func (s *reasonScan) run() {
 	// Each pass can find more carriers, whose own writes the next pass checks.
 	for s.changed = true; s.changed; {
 		s.changed = false
@@ -633,6 +639,13 @@ func reasonCodes(t *testing.T) []string {
 			}
 		}
 	}
+}
+
+func reasonCodes(t *testing.T) []string {
+	t.Helper()
+	s := newReasonScan(load(t))
+	s.prepare(t)
+	s.run()
 	s.checkDispatch()
 	s.checkFields()
 	s.checkDeclared()
@@ -646,6 +659,34 @@ func reasonCodes(t *testing.T) []string {
 		t.Error(problem)
 	}
 	return slices.Sorted(maps.Keys(s.codes))
+}
+
+// A code can leave a function through a named result and a bare return.
+func TestReasonScanBareReturn(t *testing.T) {
+	m := &module{fset: token.NewFileSet(), info: newTypesInfo()}
+	file, err := parser.ParseFile(m.fset, "p.go", `package p
+
+func code() (result string) {
+	result = "bare_return_code"
+	return
+}
+
+var reasonCode = code()
+`, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := new(types.Config).Check("p", m.fset, []*ast.File{file}, m.info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.packages = []*sourcePackage{{path: "p", types: pkg, files: []*ast.File{file}}}
+	s := newReasonScan(m)
+	s.collectBodies()
+	s.run()
+	if !s.codes["bare_return_code"] || len(s.problems) > 0 {
+		t.Errorf("codes = %v, problems = %v", s.codes, s.problems)
+	}
 }
 
 func TestReasonCodes(t *testing.T) {

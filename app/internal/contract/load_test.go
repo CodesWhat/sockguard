@@ -42,6 +42,15 @@ type importerFunc func(string) (*types.Package, error)
 
 func (f importerFunc) Import(path string) (*types.Package, error) { return f(path) }
 
+func newTypesInfo() *types.Info {
+	return &types.Info{
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Defs:       map[*ast.Ident]types.Object{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+	}
+}
+
 // loadModule type-checks every non-test package under app from source, against
 // the compiler's export data for everything outside the module. It reads the
 // linux build, which is what the images and the release binaries run.
@@ -66,12 +75,7 @@ var loadModule = sync.OnceValues(func() (*module, error) {
 
 	m := &module{
 		fset: token.NewFileSet(),
-		info: &types.Info{
-			Types:      map[ast.Expr]types.TypeAndValue{},
-			Defs:       map[*ast.Ident]types.Object{},
-			Uses:       map[*ast.Ident]types.Object{},
-			Selections: map[*ast.SelectorExpr]*types.Selection{},
-		},
+		info: newTypesInfo(),
 	}
 	exports := map[string]string{}
 	local := map[string]*types.Package{}
