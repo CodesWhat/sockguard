@@ -11,9 +11,7 @@
       ],
       "ignoreBinaries": ["go", "helm", "jq"]
     },
-    "docs": {
-      "entry": ["source.config.ts"]
-    },
+    "docs": {},
     "website": {
       "entry": ["scripts/*.mjs"],
       "ignoreBinaries": ["magick"]
