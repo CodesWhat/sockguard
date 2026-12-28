@@ -1042,10 +1042,15 @@ func validateKeylessTrustEntries(prefix string, keys []signingKeyEntry, keyless 
 			errs = append(errs,
 				fmt.Sprintf("%s.allowed_keyless[%d].subject_pattern is required", prefix, i),
 			)
-		} else if _, err := regexp.Compile(kl.SubjectPattern); err != nil {
-			errs = append(errs,
-				fmt.Sprintf("%s.allowed_keyless[%d].subject_pattern: %v", prefix, i, err),
-			)
+		} else {
+			// The runtime trims and anchors the pattern before compiling it, so
+			// compiling the raw text here would accept patterns it rejects. A
+			// blank issuer is reported above; the stand-in still gets the
+			// pattern checked.
+			issuer := cmp.Or(strings.TrimSpace(kl.Issuer), "unset")
+			if _, _, err := sigverify.CompileKeyless(issuer, kl.SubjectPattern); err != nil {
+				errs = append(errs, fmt.Sprintf("%s.allowed_keyless[%d].%v", prefix, i, err))
+			}
 		}
 	}
 
