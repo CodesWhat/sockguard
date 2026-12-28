@@ -263,8 +263,8 @@ func libpodMountReason(p *createPolicy, m *mountIntent) string {
 		switch m.Type {
 		case "cgroup", "cgroup2":
 			// Matches the writable-cgroups refusal on the Docker create.
-			if !slices.Contains(m.Options, "ro") || slices.Contains(m.Options, "rw") {
-				return fmt.Sprintf("libpod container create denied: a %s mount must have the ro option and no rw option", m.Type)
+			if !readOnlyMountOptions(m.Options) {
+				return fmt.Sprintf("libpod container create denied: a %s mount needs ro and may only add nosuid, nodev, noexec or relatime", m.Type)
 			}
 		case "proc", "sysfs":
 			if p.denyUnconfinedPaths {
@@ -283,6 +283,43 @@ func libpodMountReason(p *createPolicy, m *mountIntent) string {
 		return ""
 	}
 	return fmt.Sprintf("libpod container create denied: bind mount source %q is noncanonical or not allowlisted", m.Source)
+}
+
+// readOnlyMountOptions reports whether options has ro and otherwise only
+// options that keep it read-only.
+func readOnlyMountOptions(options []string) bool {
+	for _, option := range options {
+		switch option {
+		case "ro", "nosuid", "nodev", "noexec", "relatime":
+		default:
+			return false
+		}
+	}
+	return slices.Contains(options, "ro")
+}
+
+// procOptionAllowed reports whether option is a plain mount flag or a procfs
+// option, the only ones a create may set for the container's /proc mount.
+func procOptionAllowed(option string) bool {
+	switch option {
+	case "ro", "rw", "nosuid", "nodev", "noexec", "relatime":
+		return true
+	}
+	key, value, _ := strings.Cut(option, "=")
+	return (key == "hidepid" || key == "gid" || key == "subset") && value != "" && !strings.Contains(value, ",")
+}
+
+// evalProcOptions refuses an option for /proc that procOptionAllowed doesn't
+// list.
+func evalProcOptions(it *createIntent, p *createPolicy) string {
+	if !it.Sec.ProcOptRefused {
+		return ""
+	}
+	return procOptionDenyReason(it.Sec.RefusedProcOpt, createTemplates(p).prefix)
+}
+
+func procOptionDenyReason(option, subject string) string {
+	return fmt.Sprintf("%s denied: proc option %q is not allowed", subject, option)
 }
 
 // evalOverlayVolumes holds every overlay_volumes source, and every upper and

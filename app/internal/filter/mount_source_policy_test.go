@@ -1,6 +1,9 @@
 package filter
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+)
 
 func TestNativeMountTypesCannotBypassHostPathPolicy(t *testing.T) {
 	for _, path := range []string{"/libpod/containers/create", "/v5.0.0/libpod/containers/create"} {
@@ -38,6 +41,8 @@ func TestLibpodSystemMountsFollowTheMaskedPathGate(t *testing.T) {
 		{`{"type":"cgroup2","source":"cgroup","destination":"/c","options":["rw"]}`, true, true},
 		{`{"type":"cgroup","source":"cgroup","destination":"/c","options":["ro","rw"]}`, true, true},
 		{`{"type":"cgroup","source":"cgroup","destination":"/c","options":["ro","nosuid"]}`, false, false},
+		{`{"type":"cgroup","source":"cgroup","destination":"/c","options":["ro","rrw"]}`, true, true},
+		{`{"type":"cgroup2","source":"cgroup","destination":"/c","options":["nosuid"]}`, true, true},
 		{`{"type":"mqueue","source":"mqueue","destination":"/q"}`, false, false},
 		{`{"type":"Proc","source":"proc","destination":"/p"}`, true, true},
 	} {
@@ -48,6 +53,28 @@ func TestLibpodSystemMountsFollowTheMaskedPathGate(t *testing.T) {
 			pod := `{"name":"p","mounts":[` + tc.mount + `]}`
 			assertFilterCreateRoundTrip(t, "/v5.0.0/libpod/pods/create", pod, PolicyConfig{}, tc.denied)
 			assertFilterCreateRoundTrip(t, "/v5.0.0/libpod/pods/create", pod, gated, tc.deniedGate)
+		})
+	}
+}
+
+func TestProcOptionsAreAnAllowlist(t *testing.T) {
+	for _, tc := range []struct {
+		option string
+		denied bool
+	}{
+		{"hidepid=2", false}, {"hidepid=invisible", false}, {"subset=pid", false}, {"gid=10", false},
+		{"ro", false}, {"rw", false}, {"nosuid", false}, {"nodev", false}, {"noexec", false}, {"relatime", false},
+		{"bind", true}, {"rbind", true}, {"U", true}, {"z", true}, {"idmap", true}, {"subpath=x", true},
+		{"hidepid", true}, {"hidepid=", true}, {"HIDEPID=2", true}, {"dev", true}, {"", true},
+	} {
+		t.Run(tc.option, func(t *testing.T) {
+			allow := PolicyConfig{ContainerCreate: ContainerCreateOptions{AllowAllCapabilities: true}}
+			assertFilterCreateRoundTrip(t, "/v5.0.0/libpod/containers/create", `{"systemd":"false","procfs_opts":["nosuid",`+strconv.Quote(tc.option)+`]}`, allow, tc.denied)
+			for _, sep := range []string{"=", ":"} {
+				opts := strconv.Quote("proc-opts" + sep + "nosuid," + tc.option)
+				assertFilterCreateRoundTrip(t, "/v1.47/containers/create", `{"HostConfig":{"SecurityOpt":[`+opts+`]}}`, allow, tc.denied)
+				assertFilterCreateRoundTrip(t, "/v5.0.0/libpod/pods/create", `{"name":"p","security_opt":[`+opts+`]}`, allow, tc.denied)
+			}
 		})
 	}
 }

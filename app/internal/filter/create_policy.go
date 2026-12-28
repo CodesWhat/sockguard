@@ -95,6 +95,9 @@ const (
 	// MaskedPaths and ReadonlyPaths and libpod's unmask. A systempaths
 	// SecurityOpt entry is part of dimSecurityOpt.
 	dimSystemPaths
+	// dimProcOptions is the option list for /proc: compat's proc-opts
+	// SecurityOpt entry and libpod's procfs_opts.
+	dimProcOptions
 	// dimNoNewPrivs is require_no_new_privileges.
 	dimNoNewPrivs
 	// dimDropAll is require_drop_all_capabilities.
@@ -242,8 +245,8 @@ var (
 	// passed: the capability add list, the security options, the system
 	// paths, no-new-privileges, the user and read-only root requirements and
 	// cap_drop ALL. The two shapes order them differently.
-	compatConfinementDims = []createDim{dimSecurityOpt, dimSystemPaths, dimCapAdd, dimNoNewPrivs, dimUser, dimReadonlyRoot, dimDropAll}
-	libpodConfinementDims = []createDim{dimCapAdd, dimSeccomp, dimAppArmor, dimSELinux, dimNoNewPrivs, dimUser, dimReadonlyRoot, dimDropAll}
+	compatConfinementDims = []createDim{dimSecurityOpt, dimSystemPaths, dimProcOptions, dimCapAdd, dimNoNewPrivs, dimUser, dimReadonlyRoot, dimDropAll}
+	libpodConfinementDims = []createDim{dimCapAdd, dimSeccomp, dimAppArmor, dimSELinux, dimProcOptions, dimNoNewPrivs, dimUser, dimReadonlyRoot, dimDropAll}
 	// Compat checks device requests, device cgroup rules and then the devices
 	// after the runtime. Libpod checks its devices ahead of the Docker-parity
 	// fields, and its cgroup rules, GPUs and unmask at the end of them.
@@ -296,7 +299,7 @@ var createDimOrder = [createStageCount][]createDim{
 	{
 		dimLogDriver, dimEndpointConfig, dimRootMAC,
 		dimSecurityOpt, dimSeccomp, dimAppArmor, dimSELinux,
-		dimSystemPaths, dimCapAdd, dimNoNewPrivs, dimUser, dimReadonlyRoot, dimDropAll,
+		dimSystemPaths, dimProcOptions, dimCapAdd, dimNoNewPrivs, dimUser, dimReadonlyRoot, dimDropAll,
 		dimResources, dimRequiredLabels,
 	},
 }
@@ -669,6 +672,8 @@ func evaluateCtx(ctx context.Context, it *createIntent, p *createPolicy, dims []
 			reason = evalLibpodSELinux(it, p)
 		case dimSystemPaths:
 			reason = evalSystemPaths(it, p)
+		case dimProcOptions:
+			reason = evalProcOptions(it, p)
 		case dimNoNewPrivs:
 			if p.requireNoNewPrivs && it.Sec.NoNewPrivs != triTrue {
 				reason = createReasonText(p, reasonNoNewPrivs, 0, "")

@@ -93,9 +93,9 @@ func intentDims(it *createIntent, full bool) []intentDim {
 	add("CgroupRules", "%q", it.CgroupRules)
 	add("CapAdd", "%q", it.CapAdd)
 	add("CapDrop", "%q", it.CapDrop)
-	add("Sec", "seccomp=%+v apparmor=%+v selinux=%q nnp=%s syspaths=%t writable=%t",
+	add("Sec", "seccomp=%+v apparmor=%+v selinux=%q nnp=%s syspaths=%t writable=%t procopt=%t/%q",
 		it.Sec.Seccomp.Entries, it.Sec.AppArmor.Entries, it.Sec.SELinux, it.Sec.NoNewPrivs,
-		it.Sec.SystemPathsUnconfined, it.Sec.WritableCgroups)
+		it.Sec.SystemPathsUnconfined, it.Sec.WritableCgroups, it.Sec.ProcOptRefused, it.Sec.RefusedProcOpt)
 	add("User", "%q", it.User)
 	add("ReadonlyRootfs", "%t", it.ReadonlyRootfs)
 	add("Res", "mem=%d swap=%d quota=%d period=%d shares=%d nano=%d pids=%s",
@@ -268,6 +268,7 @@ var intentShapeDifferences = map[intentDiffKey]string{
 var intentUnexercisedPairs = map[string]string{
 	"seccomp-default-sentinel": "An empty body: the default profile is the absence of an entry on both shapes.",
 	"apparmor-unset":           "An empty body: the default profile is the absence of an entry on both shapes.",
+	"proc-options-plain":       "Only a refused /proc option is kept in the intent.",
 	"ports-published":          "Neither decoded request names its ports, so the lowerers leave Ports empty until the exposure slice.",
 	"ports-loopback":           "Neither decoded request names its ports, so the lowerers leave Ports empty until the exposure slice.",
 	"ports-publish-all":        "Neither decoded request names its ports, so the lowerers leave Ports empty until the exposure slice.",

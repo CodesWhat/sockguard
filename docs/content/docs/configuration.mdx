@@ -2399,7 +2399,11 @@ the mount type. Unmodeled native filesystem/device types, including raw `overlay
 and `ext4`, are refused. Use constrained `bind` or `overlay_volumes` entries.
 Virtual tmpfs, ramfs, devpts and mqueue mounts remain supported. So are proc and
 sysfs, unless `deny_unconfined_system_paths` is on. A cgroup mount needs the `ro`
-option.
+option and may only add `nosuid`, `nodev`, `noexec` or `relatime`.
+
+Options for the container's `/proc` (`procfs_opts`, or a `proc-opts` security
+option) are limited to `hidepid=`, `gid=`, `subset=`, `ro`, `rw`, `nosuid`,
+`nodev`, `noexec` and `relatime`.
 
 CDI `DeviceRequests` with raw host-device paths also require `allowed_devices`
 (or `allow_all_devices`), even with `allow_device_requests: true`. Qualified CDI

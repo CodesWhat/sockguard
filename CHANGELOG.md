@@ -67,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The startup and reload warning that `set_container_fields` doesn't cover `POST /libpod/containers/create` no longer fires for a profile that no listener's `allowed_profiles` admits, or for top-level rules when no listener admits unprofiled clients.
 - Apply `deny_unconfined_system_paths` to `proc` and `sysfs` entries in `mounts` on Podman's native container and pod creates, and require `ro` on a `cgroup` or `cgroup2` entry.
+- Limit the options a create can set for the container's `/proc` (`procfs_opts`, or `proc-opts` in the security options) to `hidepid=`, `gid=`, `subset=` and plain mount flags.
 - `allow_runtime_annotations` now also covers `org.systemd.property.*` and `org.criu.config` on both create routes. They're refused unless it's on.
 - Flag added capabilities (`cap_add`) on an approval ask for a Podman `/libpod/containers/create`, as a Docker create already is.
 - Correct the wollomatic migration guide: `clients.container_labels` doesn't admit a caller by name. It shows a fixed address in place of hostname admission.

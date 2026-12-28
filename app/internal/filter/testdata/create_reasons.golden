@@ -353,6 +353,10 @@ privileged	default	compat	container create denied: privileged containers are not
 privileged	default	libpod	libpod container create denied: privileged containers are not allowed
 privileged	strict	compat	container create denied: privileged containers are not allowed
 privileged	strict	libpod	libpod container create denied: privileged containers are not allowed
+proc-options	default	compat	container create denied: proc option "exec" is not allowed
+proc-options	default	libpod	libpod container create denied: proc option "exec" is not allowed
+proc-options	strict	compat	container create denied: proc option "exec" is not allowed
+proc-options	strict	libpod	libpod container create denied: proc option "exec" is not allowed
 rootfs-writable	require-readonly	compat	container create denied: read-only root filesystem is required (set HostConfig.ReadonlyRootfs to true)
 rootfs-writable	require-readonly	libpod	libpod container create denied: read-only root filesystem is required (set read_only_filesystem to true)
 rootfs-writable	strict	compat	container create denied: read-only root filesystem is required (set HostConfig.ReadonlyRootfs to true)
