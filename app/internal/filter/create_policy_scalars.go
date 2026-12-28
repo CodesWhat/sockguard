@@ -24,9 +24,10 @@ func evalVolumesFrom(it *createIntent, p *createPolicy) string {
 	return ""
 }
 
-// evalCgroupParent refuses a custom cgroup parent.
+// evalCgroupParent refuses a custom cgroup parent, other than the one an
+// enforced set_container_fields rule writes.
 func evalCgroupParent(it *createIntent, p *createPolicy) string {
-	if strings.TrimSpace(it.Scalars.CgroupParent) != "" {
+	if parent := it.Scalars.CgroupParent; strings.TrimSpace(parent) != "" && parent != p.operatorCgroupParent {
 		return createTemplates(p).prefix + " denied: custom cgroup parent is not allowed"
 	}
 	return ""
@@ -131,9 +132,14 @@ func evalAnnotations(it *createIntent, p *createPolicy) string {
 	return runtimeAnnotationsDenyReason(it.Scalars.Annotations, p.allowRuntimeAnnotations, p.dockerUpstream, createTemplates(p).prefix)
 }
 
-// evalLogDriver holds the log driver and its options to allowed_log_drivers.
+// evalLogDriver checks the driver, its endpoints and the log buffer size.
 func evalLogDriver(it *createIntent, p *createPolicy) string {
-	return p.logDrivers.denyMapReason(createTemplates(p).prefix, it.Scalars.LogDriver, it.Scalars.LogOpts)
+	subject := createTemplates(p).prefix
+	if reason := p.logDrivers.denyMapReason(subject, it.Scalars.LogDriver, it.Scalars.LogOpts); reason != "" {
+		return reason
+	}
+	reason, _ := p.ceilings.denyLogBuffer(it.Scalars.LogOpts, subject)
+	return reason
 }
 
 // evalEndpointConfig applies the endpoint-config policy network connect
@@ -161,7 +167,7 @@ func evalEndpointConfig(it *createIntent, p *createPolicy) string {
 			return reason
 		}
 	}
-	return ""
+	return endpointReason(&it.ModeEndpoint, p)
 }
 
 func endpointReason(ep *endpointIntent, p *createPolicy) string {
@@ -185,7 +191,7 @@ func endpointReason(ep *endpointIntent, p *createPolicy) string {
 	if !g.AllowGwPriority && ep.GwPriority != 0 {
 		return prefix + " denied: endpoint gateway priority is not allowed"
 	}
-	if g.DenyAliases && len(ep.Aliases) > 0 {
+	if g.DenyAliases && (len(ep.Aliases) > 0 || ep.HasDNSNames) {
 		return prefix + " denied: endpoint aliases are not allowed"
 	}
 	return ""
@@ -234,6 +240,14 @@ func evalRootMAC(it *createIntent, p *createPolicy) string {
 // conmon's own cgroup; the container's cgroup and its limits stay. The value is
 // compared trimmed and case-folded, and any other spelling is refused.
 func evalResources(it *createIntent, p *createPolicy) string {
+	if reason := evalRequiredResources(it, p); reason != "" {
+		return reason
+	}
+	return evalResourceCeilings(it, p)
+}
+
+// evalRequiredResources is the require_*_limit half of evalResources.
+func evalRequiredResources(it *createIntent, p *createPolicy) string {
 	t := createTemplates(p)
 	r := &it.Res
 	if (p.requireMemory || p.requireCPU || p.requireCPUHard || p.requirePids) && !cgroupsModeEnforcesLimits(r.CgroupsMode) {
@@ -255,6 +269,38 @@ func evalResources(it *createIntent, p *createPolicy) string {
 		return t.prefix + " denied: " + t.pids
 	}
 	return ""
+}
+
+func evalResourceCeilings(it *createIntent, p *createPolicy) string {
+	c := p.ceilings
+	if !hasCreateResourceCeilings(c) {
+		return ""
+	}
+	subject := createTemplates(p).prefix
+	if !cgroupsModeEnforcesLimits(it.Res.CgroupsMode) {
+		return subject + " denied: cgroups_mode does not enforce configured resource ceilings"
+	}
+	if len(it.ceilingResources) == 0 {
+		return denyCreateResources(c, &it.Res, subject)
+	}
+	for i := range it.ceilingResources {
+		if reason := denyCreateResources(c, &it.ceilingResources[i], subject); reason != "" {
+			return reason
+		}
+	}
+	return ""
+}
+
+func hasCreateResourceCeilings(c resourceCeilings) bool {
+	return c.memoryBytes > 0 || c.memorySwapBytes > 0 || c.nanoCPUs > 0 || c.pids > 0
+}
+
+func denyCreateResources(c resourceCeilings, r *resIntent, subject string) string {
+	reason, _ := c.denyResources(containerCreateHostConfig{
+		Memory: r.Mem, MemorySwap: r.Swap, NanoCpus: r.NanoCPUs,
+		CpuQuota: r.CPUQuota, CpuPeriod: r.CPUPeriod, PidsLimit: r.Pids,
+	}, subject)
+	return reason
 }
 
 // evalRequiredLabels holds the create to required_labels: each key must be

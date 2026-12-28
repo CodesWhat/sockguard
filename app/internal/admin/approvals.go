@@ -102,6 +102,7 @@ func ApprovalAuditRecord(step string, e approvals.Entry) logging.ApprovalAudit {
 		PolicyVersion:      e.Info.PolicyVersion,
 		Principal:          e.Info.Principal,
 		OriginRequestID:    e.Info.RequestID,
+		OverLimit:          e.Info.OverLimit,
 		Flags:              e.Info.Flags,
 	}
 }
@@ -229,6 +230,7 @@ type approvalSummary struct {
 	Method    string     `json:"method,omitempty"`
 	Path      string     `json:"path,omitempty"`
 	Rule      int        `json:"rule,omitempty"`
+	OverLimit bool       `json:"over_limit,omitempty"`
 	Flags     []string   `json:"risk_flags"`
 	Created   time.Time  `json:"created"`
 	Expires   time.Time  `json:"expires"`
@@ -253,6 +255,7 @@ func summarize(e approvals.Entry) approvalSummary {
 		Method:    e.Info.Method,
 		Path:      e.Info.Path,
 		Rule:      e.Info.Rule,
+		OverLimit: e.Info.OverLimit,
 		Flags:     append([]string{}, e.Info.Flags...),
 		Created:   e.Created,
 		Expires:   e.Expires,

@@ -13,8 +13,8 @@ func TestWorkloadDriverOptionsRedaction(t *testing.T) {
 	t.Parallel()
 
 	const mounts = `"Mounts":[{"Type":"volume","Source":"sample","Target":"/data","VolumeOptions":{"DriverConfig":{"Name":"local","Options":{"device":"/srv/sample","type":"demo"}}}}]`
-	const container = `{"HostConfig":{` + mounts + `,"LogConfig":{"Type":"demo","Config":{"tag":"container-tag"}}}}`
-	const taskSpec = `{"ContainerSpec":{` + mounts + `},"LogDriver":{"Name":"demo","Options":{"tag":"task-tag"}}}`
+	const container = `{"HostConfig":{` + mounts + `,"LogConfig":{"Type":"demo","Config":{"syslog-address":"container-address"}}}}`
+	const taskSpec = `{"ContainerSpec":{` + mounts + `},"LogDriver":{"Name":"demo","Options":{"syslog-address":"task-address"}}}`
 	const serviceSpec = `{"TaskTemplate":` + taskSpec + `}`
 	const service = `{"Spec":` + serviceSpec + `,"PreviousSpec":` + serviceSpec + `}`
 	const task = `{"Spec":` + taskSpec + `}`
@@ -52,7 +52,7 @@ func TestWorkloadDriverOptionsRedaction(t *testing.T) {
 						wantBody = strings.ReplaceAll(wantBody, `"Source":"sample"`, `"Source":"<redacted>"`)
 					}
 					if flags.options.RedactSensitiveData {
-						wantBody = strings.NewReplacer("container-tag", "<redacted>", "task-tag", "<redacted>").Replace(wantBody)
+						wantBody = strings.NewReplacer("container-address", "<redacted>", "task-address", "<redacted>").Replace(wantBody)
 					}
 
 					resp := newResponseForTest(t, http.MethodGet, route.path, route.body)

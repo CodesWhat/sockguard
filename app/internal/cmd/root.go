@@ -21,8 +21,22 @@ reach the Docker daemon.`,
 }
 
 func init() {
-	rootCmd.PersistentFlags().StringVarP(&cfgFile, "config", "c", "/etc/sockguard/sockguard.yaml", "config file path (an explicit path must exist)")
-	rootCmd.PersistentFlags().String("policy-bundle-trust-config", "", "out-of-band signed-policy trust config path")
+	registerRootFlags(rootCmd, &cfgFile, defaultConfigPath)
+}
+
+const defaultConfigPath = "/etc/sockguard/sockguard.yaml"
+
+// registerRootFlags adds the flags every command shares. healthcheck registers
+// them on a fresh command to read serve's arguments.
+func registerRootFlags(cmd *cobra.Command, configPath *string, defaultPath string) {
+	cmd.PersistentFlags().StringVarP(configPath, "config", "c", defaultPath, "config file path (an explicit path must exist)")
+	cmd.PersistentFlags().String("policy-bundle-trust-config", "", "out-of-band signed-policy trust config path")
+}
+
+// printCommandHelp is the RunE of a command that only groups subcommands. Being
+// runnable is what makes cobra check its arguments.
+func printCommandHelp(cmd *cobra.Command, _ []string) error {
+	return cmd.Help()
 }
 
 // Execute runs the root command.

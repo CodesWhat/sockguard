@@ -28,6 +28,13 @@ listenerTLS:
   # ca.crt mounts under /etc/sockguard-client-ca.
   clientCASecretName: ""
 
+# The emptyDir mounted at /tmp. Builds, image loads, container archives and
+# plugin creates are copied there to be inspected.
+tmpVolume:
+  # For example 4Gi, the most Sockguard spools at once. Kubernetes evicts the
+  # pod if the volume grows past it. Empty sets no limit.
+  sizeLimit: ""
+
 # Sockguard configuration — passed verbatim as sockguard.yaml via ConfigMap.
 # The upstream socket must be /var/run/docker.sock because the DaemonSet
 # mounts the host socket at that path.

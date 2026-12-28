@@ -14,7 +14,8 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproto/worker"
 )
 
-// Pinned to the v0.32.0 gateway and LLB capability inventories. An advertised
+// Pinned to the v0.32.0 gateway and LLB capability inventories, which are
+// unchanged in v0.35.2. An advertised
 // field still requires request-level policy approval. Container/process RPCs,
 // nested builds, explicit source sessions, and unsupported sources are absent.
 var gatewayFrontendCaps = map[string]bool{

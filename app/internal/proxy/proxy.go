@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/bodycodec"
+	"github.com/codeswhat/sockguard/v3/app/internal/credentialstream"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/headercredential"
 	"github.com/codeswhat/sockguard/v3/app/internal/httpjson"
@@ -110,6 +111,12 @@ func NewWithTransport(rt http.RoundTripper, logger *slog.Logger, opts Options) *
 		ModifyResponse: opts.ModifyResponse,
 		FlushInterval:  -1, // immediate flush for streaming endpoints
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			// The credential ended this request, so nothing failed upstream.
+			// The writer answers with the credential rejection instead.
+			if credentialstream.Ended(w) {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
 			message := "upstream Docker socket unreachable"
 			reasonCode := reasonCodeUpstreamSocketUnreachable
 			status := http.StatusBadGateway

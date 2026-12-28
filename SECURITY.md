@@ -2,11 +2,12 @@
 
 ## Supported Versions
 
-Security fixes ship on the latest 3.5.x patch, cut from `main`. The 3.4.x, 3.3.x, 3.2.x and 3.0.x lines are no longer supported; upgrade to 3.5 to get security fixes. Their existing releases stay published. The v3.2 release ended support for 2.4.x. 2.2.x reached end of life with the 2.3.2 release, and 2.3.x with the 2.4.0 release.
+Security fixes ship on the latest 3.6.x patch, cut from `main`. The 3.5.x, 3.4.x, 3.3.x, 3.2.x and 3.0.x lines are no longer supported; upgrade to 3.6 to get security fixes. Their existing releases stay published. The v3.2 release ended support for 2.4.x. 2.2.x reached end of life with the 2.3.2 release, and 2.3.x with the 2.4.0 release.
 
 | Version           | Supported          |
 | ----------------- | ------------------ |
-| 3.5.x (latest)    | :white_check_mark: |
+| 3.6.x (latest)    | :white_check_mark: |
+| 3.5.x             | :x:                |
 | 3.4.x             | :x:                |
 | 3.3.x             | :x:                |
 | 3.2.x             | :x:                |

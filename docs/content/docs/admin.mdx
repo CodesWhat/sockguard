@@ -151,6 +151,11 @@ Body is limited to `admin.max_request_bytes` (default 512 KiB) via
 
 ### Response body
 
+The `200` and `422` bodies fit `$defs/validate` in
+[`admin-api.schema.json`](https://getsockguard.com/schema/admin-api.schema.json).
+Refusals such as `405` and `413` use the
+[refusal schema](https://getsockguard.com/schema/refusal.schema.json).
+
 ```json
 {
   "ok": true,
@@ -235,6 +240,9 @@ curl --unix-socket /var/run/sockguard-admin/admin.sock -H 'Content-Type: applica
 }
 ```
 
+The `200` and `422` bodies fit `$defs/policy_diff` in
+[`admin-api.schema.json`](https://getsockguard.com/schema/admin-api.schema.json).
+
 `base_version` identifies the observed active generation. If a reload races
 with the request, the comparison still uses one complete generation. An
 unchanged configuration returns `changed: false` and `changes: []`.
@@ -259,16 +267,19 @@ false value does not prove that a reload will succeed. Actual startup and
 reload retain their filesystem, signature and bootstrap-trust checks.
 
 The comparison is made over a projection of both configs in which the values
-of `otlp.headers` (credentials sent with every export) are replaced by a fixed
+of `otlp.headers` (credentials sent with every export) and of the log options a
+`set_container_fields` mutation rule forces are replaced by a fixed
 placeholder. The change list, `changed` and `restart_required` therefore do not
-report a changed header value, and submitting a guess cannot show whether it
+report a changed header or log option value, and submitting a guess cannot show whether it
 matches the running one. Adding, removing or renaming a header still shows up
-under `otlp.headers`. A header value change is still a restart-required edit
+under `otlp.headers`, and a log option under `mutations.rules`. A login or query value inside an
+`allowed_log_endpoint_options` address is left out the same way, while a changed
+host, port or path is reported. A header value change is still a restart-required edit
 to an immutable block when it is made by reload; only this endpoint leaves it
 out.
 
 Invalid YAML or policy returns `422` with a generic error and no supplied
-values. Wrong methods return `405` with `Allow: POST`; oversized bodies
+values, and `changes: []`. Wrong methods return `405` with `Allow: POST`; oversized bodies
 return `413`. An unavailable active configuration returns `503`.
 
 ## GET /admin/policy/version
@@ -308,15 +319,18 @@ GET /admin/policy/version
 }
 ```
 
+The `200` body fits `$defs/policy_version` in
+[`admin-api.schema.json`](https://getsockguard.com/schema/admin-api.schema.json).
+
 | Field | Type | Notes |
 |-------|------|-------|
 | `version` | int | Monotonic counter. Increments at startup and once per successful hot reload. A stable value across two queries means the policy genuinely did not change. |
 | `loaded_at` | RFC3339 string | Timestamp when this version became active |
 | `source` | string | `"startup"` or `"reload"` |
-| `rules` | int | Number of compiled filter rules in the active policy |
+| `rules` | int | Number of compiled top-level filter rules in the active policy. Client profile rules are not counted |
 | `profiles` | int | Number of named client profiles |
 | `compat_active` | bool | `true` when Tecnativa env-var compat rules are in effect |
-| `config_sha256` | hex string | SHA-256 of the effective config's JSON encoding. Taken over the same projection the diff uses, so `otlp.headers` values are not part of the hash and a changed header value does not change it. Best-effort; may be empty if the encoder fails. Two snapshots with the same `version` but different hashes indicate a config-drift bug. |
+| `config_sha256` | hex string | SHA-256 of the effective config's JSON encoding. Taken over the same projection the diff uses, so `otlp.headers` values, forced log option values and logins in allowed log addresses are not part of the hash and changing one does not change it. Best-effort; may be empty if the encoder fails. Two snapshots with the same `version` but different hashes indicate a config-drift bug. |
 | `bundle_source` | string | Omitted when `policy_bundle.enabled: false`. The basename of `policy_bundle.signature_path`, with the directory stripped so the response does not leak the host's filesystem layout to Docker API callers on the main listener. |
 | `bundle_signer` | string | Omitted when bundles disabled. `keyed:<spki-fingerprint>` for keyed verification or `keyless:<issuer>:<san>` for keyless. |
 | `bundle_digest` | hex string | Omitted when bundles disabled. SHA-256 of the verified YAML bytes. |
@@ -395,6 +409,13 @@ fingerprint. A connection with neither can list and view, and its decisions are
 refused with `403`. A request with a `Sec-Fetch-Site` other than `same-origin` or
 `none`, or an `Origin` that isn't the listener's own host, is refused with `403`,
 so a web page can't drive these routes. The routes send no CORS headers.
+
+The success bodies are described by
+[`approvals-api.schema.json`](https://getsockguard.com/schema/approvals-api.schema.json):
+`$defs/list` for `GET /admin/approvals`, `$defs/detail` for
+`GET /admin/approvals/{id}` and `$defs/decision` for
+`POST /admin/approvals/{id}`. Refusals use the
+[refusal schema](https://getsockguard.com/schema/refusal.schema.json).
 
 ### Audit records
 

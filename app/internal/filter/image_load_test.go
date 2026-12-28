@@ -127,7 +127,7 @@ func TestImageLoadDeniesUntaggedImagesByDefault(t *testing.T) {
 func TestImageLoadOversizedBodyReturnsRequestEntityTooLargeWhenAllowed(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/images/load", nil)
 	req.Body = &readErrorReadCloser{readErr: io.ErrUnexpectedEOF}
-	req.ContentLength = maxImageLoadBodyBytes + 1
+	req.ContentLength = DefaultImageLoadMaxBodyBytes + 1
 
 	_, err := newImageLoadPolicy(ImageLoadOptions{AllowAllRegistries: true}).inspect(nil, req, NormalizePath(req.URL.Path))
 	rejection, ok := requestRejectionFromError(err)

@@ -19,6 +19,9 @@ type ioDeps struct {
 	// SpoolBudget is the temp-storage budget body spools draw from. Nil means
 	// the process-wide budget.
 	SpoolBudget *spoolBudget
+	// imageLoadMaxDecompressed carries the image load policy's decompressed
+	// limit into the archive walk. Zero means the default.
+	imageLoadMaxDecompressed int64
 	// runAllowed and requireInternalNetworks carry the build policy into the
 	// Dockerfile scan, which runs with these primitives. The zero values are
 	// the restricted behavior: RUN instructions refused, no network rule.
@@ -59,4 +62,8 @@ func defaultIODeps() ioDeps {
 			return closer.Close()
 		},
 	}
+}
+
+func (io_ ioDeps) imageLoadDecompressedLimit() int64 {
+	return imageLoadLimit(io_.imageLoadMaxDecompressed, DefaultImageLoadMaxDecompressedBytes)
 }

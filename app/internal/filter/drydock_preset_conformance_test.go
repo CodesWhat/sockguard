@@ -379,6 +379,7 @@ func compileDrydockRules(t *testing.T, rules []config.RuleConfig) []*filter.Comp
 			Methods: methods,
 			Pattern: rule.Match.Path,
 			Query:   rule.Match.Query,
+			Body:    rule.Match.Body,
 			Action:  filter.Action(rule.Action),
 			Reason:  rule.Reason,
 			Index:   i,

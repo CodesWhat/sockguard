@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -128,15 +129,20 @@ type ApprovalOptions struct {
 // is the field approvals clients read. ReasonCode holds the same string and is
 // dropped under minimal deny verbosity like every other refusal body.
 type holdResponse struct {
-	Message    string        `json:"message"`
-	Reason     string        `json:"reason"`
-	ReasonCode string        `json:"reason_code,omitempty"`
-	Approval   *holdApproval `json:"approval,omitempty"`
+	Message    string `json:"message"`
+	Reason     string `json:"reason"`
+	ReasonCode string `json:"reason_code,omitempty"`
+	// Approval identifies the hold this refusal is about, when there is one.
+	Approval *holdApproval `json:"approval,omitempty"`
 }
 
 type holdApproval struct {
-	ID      string `json:"id"`
-	State   string `json:"state"`
+	// ID names the hold for an operator.
+	ID string `json:"id"`
+	// State is the hold's state when the refusal was written.
+	State string `json:"state"`
+	// Expires is when the hold lapses, in RFC 3339. It's sent with reason
+	// approval_pending.
 	Expires string `json:"expires,omitempty"`
 }
 
@@ -151,6 +157,11 @@ type holdRequest struct {
 	a              *ApprovalOptions
 	allowReadExfil bool
 	policy         runtimePolicy
+	// over is the matched rule's over_limit block, or nil. first is set once
+	// the normal limits have refused the request and it can still be asked
+	// about.
+	over  *overLimitPolicy
+	first *policyRefusal
 
 	normPath     string
 	scpRoutePath string
@@ -171,15 +182,24 @@ type holdRequest struct {
 	body   []byte
 }
 
+// policyRefusal is the refusal the normal limits gave a request that has an
+// over_limit block to fall back on. It's the answer whenever the request ends
+// up not being held, so a refusal says nothing about the wider limits.
+type policyRefusal struct {
+	reason   string
+	code     string
+	status   int
+	mutation *logging.MutationRecord
+	// exceeded is every limit the request is past, which the operator is told.
+	exceeded []approvals.Limit
+}
+
 // run decides a request that matched a hold rule in enforce mode. It returns
 // true when the request has been approved and the caller must forward it, and
 // false when a response has already been written.
 func (h *holdRequest) run() bool {
 	a := h.a
-	h.profile = holdAnonymousProfile
-	if h.meta != nil && h.meta.Profile != "" {
-		h.profile = h.meta.Profile
-	}
+	h.setProfile()
 
 	if why := h.cheapRefusal(); why != "" {
 		return h.refuseNotHoldable(why)
@@ -203,7 +223,110 @@ func (h *holdRequest) run() bool {
 	if rule := h.holdRule(); rule == nil || !rule.HoldScopeHolds(h.url.RawQuery, h.body) {
 		return h.refuseNotHoldable(notHoldableScope)
 	}
+	return h.decide(principal)
+}
 
+func (h *holdRequest) setProfile() {
+	h.profile = holdAnonymousProfile
+	if h.meta != nil && h.meta.Profile != "" {
+		h.profile = h.meta.Profile
+	}
+}
+
+// allowVerdict is what became of a request an allow rule with over_limit
+// matched.
+type allowVerdict struct {
+	// reason, code, status and hard are the inspection result for the caller to
+	// act on, as runAllowedInspectionDetail returns it.
+	reason string
+	code   string
+	status int
+	hard   bool
+	// held means the hold flow took the request over. approved then says to
+	// forward it; otherwise a response has been written.
+	held     bool
+	approved bool
+}
+
+// runAllowRule inspects a request an allow rule with over_limit matched, and
+// asks an operator about one only the wider limits pass. A request that could
+// not be held takes the same path as under a rule without the block.
+func (h *holdRequest) runAllowRule() allowVerdict {
+	h.setProfile()
+	holdable := h.cheapRefusal() == "" && h.snapshot()
+
+	var v allowVerdict
+	var exceeded []approvals.Limit
+	v.reason, v.code, v.status, v.hard, exceeded = runAllowedInspectionLimits(h.over.normal, h.logger, h.w, h.r, h.normPath)
+	// Only a request past one of the six keys goes to the wider pass.
+	if !holdable || len(exceeded) == 0 {
+		return v
+	}
+	if remove := closeSpooledRequestBody(h.logger, h.r); remove != nil {
+		remove()
+	}
+	h.first = &policyRefusal{reason: v.reason, code: v.code, status: v.status, exceeded: exceeded}
+	if h.meta != nil {
+		h.first.mutation = h.meta.Mutation
+	}
+	v.held = true
+	principal, err := h.a.Principal(h.r)
+	if err != nil || principal == "" {
+		v.approved = h.refuseNotHoldable(notHoldablePrincipal)
+		return v
+	}
+	v.approved = h.decide(principal)
+	return v
+}
+
+// snapshot records the request as it arrived without changing what the
+// inspectors read. It returns false for a request that can't be held: its body
+// isn't JSON, is larger than max_body_bytes, didn't read or has trailers.
+func (h *holdRequest) snapshot() bool {
+	r := h.r
+	var body []byte
+	if r.Body != nil && r.Body != http.NoBody && r.ContentLength != 0 {
+		mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		limit := h.a.MaxBodyBytes
+		if err != nil || mt != "application/json" || r.ContentLength > limit {
+			return false
+		}
+		rc := http.NewResponseController(h.w)
+		if err := rc.SetReadDeadline(time.Now().Add(bodyReadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			h.logger.Debug("filter: slowloris read deadline not applied", "error", err)
+		}
+		original := r.Body
+		read, readErr := io.ReadAll(io.LimitReader(original, limit+1))
+		if err := rc.SetReadDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			h.logger.Error("filter: failed to clear slowloris read deadline", "error", err)
+		}
+		// Put back what was read, followed by the rest of the stream or the
+		// error that ended it.
+		rest := io.Reader(original)
+		if readErr != nil {
+			rest = failedRead{readErr}
+		}
+		r.Body = prefixedBody{Reader: io.MultiReader(bytes.NewReader(read), rest), Closer: original}
+		if readErr != nil || int64(len(read)) > limit || len(r.Trailer) > 0 {
+			return false
+		}
+		body = read
+	}
+	h.body = body
+	h.header = r.Header.Clone()
+	h.url = *r.URL
+	return true
+}
+
+// failedRead replays the error that ended a body read.
+type failedRead struct{ err error }
+
+func (f failedRead) Read([]byte) (int, error) { return 0, f.err }
+
+// decide consumes an approval for the request or asks for one. It returns true
+// when the request is approved and the caller must forward it.
+func (h *holdRequest) decide(principal string) bool {
+	a := h.a
 	upstream := 0
 	if a.UpstreamIndex != nil {
 		upstream = a.UpstreamIndex(h.r)
@@ -356,9 +479,10 @@ func (h *holdRequest) readBody() string {
 
 // preflight runs the request as if the hold rule had said allow: the
 // read-exfiltration acknowledgment, the inspectors and the admission
-// mutations. A refusal is answered exactly as it is for any request. On
-// success it returns the digest of what the filter would now forward, and
-// leaves the request carrying the post-mutation body.
+// mutations. A refusal is answered exactly as it is for any request, unless the
+// rule's over_limit block passes it. On success it returns the digest of what
+// the filter would now forward, and leaves the request carrying the
+// post-mutation body.
 func (h *holdRequest) preflight() (approvals.Digest, bool) {
 	a := h.a
 	if _, reason, _ := EnforceReadExfiltrationAcknowledgment(ActionAllow, h.r.Method, h.normPath, h.allowReadExfil); reason != "" {
@@ -367,16 +491,12 @@ func (h *holdRequest) preflight() (approvals.Digest, bool) {
 	}
 
 	pathBefore := h.r.URL.Path
-	reason, code, status, _ := runAllowedInspectionDetail(h.policy, h.logger, h.w, h.r, h.normPath)
-	if reason != "" {
-		if remove := closeSpooledRequestBody(h.logger, h.r); remove != nil {
-			remove()
-		}
-		if status == 0 {
-			status = http.StatusForbidden
-		}
-		h.denyAsToday(code, reason, status)
+	// An allow rule arrives here with its normal refusal already recorded.
+	if h.first == nil && !h.normalPass() {
 		return approvals.Digest{}, false
+	}
+	if h.first != nil && !h.widerPass() {
+		return approvals.Digest{}, h.answerFirst()
 	}
 	if _, spooled := h.r.Body.(*tempFileBody); spooled {
 		if remove := closeSpooledRequestBody(h.logger, h.r); remove != nil {
@@ -403,7 +523,82 @@ func (h *holdRequest) preflight() (approvals.Digest, bool) {
 		h.forwardPath = NormalizePath(h.r.URL.Path)
 		h.execContainerID = pinnedExecContainerID(h.forwardPath)
 	}
+	if h.first != nil {
+		return approvals.OverLimitForwardDigest(h.r.Method, h.forwardPath, h.r.URL.RawQuery, forwarded), true
+	}
 	return approvals.ForwardDigest(h.r.Method, h.forwardPath, h.r.URL.RawQuery, forwarded), true
+}
+
+// normalPass inspects with the profile's own limits. It returns false when it
+// has answered the client. A refusal the rule's over_limit block could lift is
+// recorded in h.first instead.
+func (h *holdRequest) normalPass() bool {
+	policy := h.policy
+	if h.over != nil {
+		policy = h.over.normal
+	}
+	reason, code, status, _, exceeded := runAllowedInspectionLimits(policy, h.logger, h.w, h.r, h.normPath)
+	if reason == "" {
+		return true
+	}
+	if remove := closeSpooledRequestBody(h.logger, h.r); remove != nil {
+		remove()
+	}
+	if status == 0 {
+		status = http.StatusForbidden
+	}
+	if len(exceeded) == 0 {
+		h.denyAsToday(code, reason, status)
+		return false
+	}
+	h.first = &policyRefusal{reason: reason, code: code, status: status, exceeded: exceeded}
+	if h.meta != nil {
+		h.first.mutation = h.meta.Mutation
+	}
+	return true
+}
+
+// widerPass inspects the request as it arrived with the rule's wider limits.
+// Admission mutations aren't guaranteed idempotent, so it starts from the
+// original bytes.
+func (h *holdRequest) widerPass() bool {
+	h.restore()
+	reason, _, _, _ := runAllowedInspectionDetail(h.over.wider, h.logger, h.w, h.r, h.normPath)
+	if reason == "" {
+		return true
+	}
+	if remove := closeSpooledRequestBody(h.logger, h.r); remove != nil {
+		remove()
+	}
+	return false
+}
+
+// restore puts back the request as it arrived and drops what an inspection pass
+// recorded about it.
+func (h *holdRequest) restore() {
+	h.r.Header = h.header.Clone()
+	u := h.url
+	h.r.URL = &u
+	h.restoreBody()
+	if h.meta != nil {
+		h.meta.Mutation = nil
+	}
+}
+
+func (h *holdRequest) restoreBody() {
+	replaceRequestBody(h.r, h.body)
+	if len(h.body) == 0 {
+		h.r.Body = http.NoBody
+	}
+}
+
+// answerFirst answers with the normal limits' refusal. It returns false.
+func (h *holdRequest) answerFirst() bool {
+	if h.meta != nil {
+		h.meta.Mutation = h.first.mutation
+	}
+	h.denyAsToday(h.first.code, h.first.reason, h.first.status)
+	return false
 }
 
 // pinnedExecContainerID returns the container named by an exec-create path the
@@ -437,6 +632,10 @@ func (h *holdRequest) denyAsToday(reasonCode, reason string, status int) {
 // has answered the client itself.
 func (h *holdRequest) ask(fp approvals.Fingerprint, out approvals.Digest, principal string, upstream int) (approvals.Entry, bool) {
 	a := h.a
+	var overLimit *approvals.OverLimit
+	if h.first != nil {
+		overLimit = &approvals.OverLimit{Refusal: h.first.reason, Limits: h.first.exceeded}
+	}
 	rendering, err := approvals.Render(approvals.RenderInput{
 		Profile:   h.profile,
 		Listener:  h.listenerName(),
@@ -445,6 +644,7 @@ func (h *holdRequest) ask(fp approvals.Fingerprint, out approvals.Digest, princi
 		Source:    h.r.RemoteAddr,
 		Rule:      h.ruleIndex + 1,
 		Reason:    h.holdReason(),
+		OverLimit: overLimit,
 		Method:    h.r.Method,
 		Path:      h.forwardPath,
 		RawPath:   h.url.EscapedPath(),
@@ -474,6 +674,7 @@ func (h *holdRequest) ask(fp approvals.Fingerprint, out approvals.Digest, princi
 			Method:        strings.Clone(h.r.Method),
 			Path:          strings.Clone(h.normPath),
 			Rule:          h.ruleIndex + 1,
+			OverLimit:     h.first != nil,
 			PolicyVersion: h.a.PolicyVersion,
 			Flags:         flagCodes(rendering.Flags),
 		},
@@ -579,28 +780,24 @@ func (h *holdRequest) await(e approvals.Entry, fp approvals.Fingerprint) bool {
 func (h *holdRequest) redecide(approved approvals.Entry, fp approvals.Fingerprint) bool {
 	a := h.a
 
-	h.r.Header = h.header.Clone()
-	u := h.url
-	h.r.URL = &u
-	replaceRequestBody(h.r, h.body)
-	if len(h.body) == 0 {
-		h.r.Body = http.NoBody
-	}
-	if h.meta != nil {
-		h.meta.Mutation = nil
-	}
+	h.restore()
+	h.first = nil
 
 	action, index, _, _ := evaluateRequestPolicy(h.policy.rules, h.r, h.normPath, h.scpRoutePath, h.encodedScp)
-	if action != ActionDeny || index != h.ruleIndex || !h.policy.isHoldRule(index) {
+	hold := h.policy.isHoldRule(index)
+	want := ActionAllow
+	if hold {
+		want = ActionDeny
+	}
+	if action != want || index != h.ruleIndex || (!hold && h.over == nil) {
 		return h.refuse(reasonCodeApprovalStale, http.StatusForbidden, "the policy no longer holds this request the way it did. Ask again.", &approved)
 	}
 	// The rule evaluation may have read the body for match.body; put it back.
-	replaceRequestBody(h.r, h.body)
-	if len(h.body) == 0 {
-		h.r.Body = http.NoBody
-	}
-	if rule := h.holdRule(); rule == nil || !rule.HoldScopeHolds(h.url.RawQuery, h.body) {
-		return h.refuse(reasonCodeApprovalStale, http.StatusForbidden, "the policy no longer holds this request the way it did. Ask again.", &approved)
+	h.restoreBody()
+	if hold {
+		if rule := h.holdRule(); rule == nil || !rule.HoldScopeHolds(h.url.RawQuery, h.body) {
+			return h.refuse(reasonCodeApprovalStale, http.StatusForbidden, "the policy no longer holds this request the way it did. Ask again.", &approved)
+		}
 	}
 
 	out, ok := h.preflight()
@@ -665,19 +862,27 @@ func (h *holdRequest) holdRule() *CompiledRule {
 	return nil
 }
 
-// holdReason returns the configured reason of the matched hold rule.
+// holdReason returns the configured reason of the rule that is asking.
 func (h *holdRequest) holdReason() string {
-	if rule := h.holdRule(); rule != nil {
-		return rule.Reason
+	for _, rule := range h.policy.rules {
+		if rule != nil && rule.Index == h.ruleIndex && (rule.Hold || rule.OverLimit != nil) {
+			return rule.Reason
+		}
 	}
 	return ""
 }
 
-// refuseNotHoldable denies a request that matched a hold rule and cannot be
-// held. No ask is created. It always returns false.
+// refuseNotHoldable denies a request that needs an approval and cannot be
+// held. No ask is created. A request over a limit gets the normal limits'
+// refusal instead. It always returns false.
 func (h *holdRequest) refuseNotHoldable(why string) bool {
 	if obs := h.a.Observe; obs != nil {
 		obs(h.profile, ApprovalOutcomeNotHoldable)
+	}
+	if h.first != nil {
+		// why is a fixed phrase, never anything from the request.
+		h.logger.Debug("filter: request over a limit cannot be held", "why", why)
+		return h.answerFirst()
 	}
 	return h.refuse(reasonCodeApprovalNotHoldable, http.StatusForbidden,
 		"this request matches a hold rule but cannot be held for operator approval: "+why+".", nil)
@@ -729,11 +934,18 @@ func (h *holdRequest) refuseEntry(e approvals.Entry, code string, status int) bo
 }
 
 func (h *holdRequest) refuseCancelled(e *approvals.Entry) bool {
+	// Without an entry nothing was held for this request.
+	if e == nil && h.first != nil {
+		return h.answerFirst()
+	}
 	return h.refuse(reasonCodeApprovalCancelled, http.StatusForbidden,
 		"the hold was canceled by a policy reload or a shutdown. Run the command again.", e)
 }
 
 func (h *holdRequest) refuseLimited(code, msg string, retryAfter time.Duration) bool {
+	if h.first != nil {
+		return h.answerFirst()
+	}
 	secs := int64((retryAfter + time.Second - 1) / time.Second)
 	if secs < 1 {
 		secs = 1

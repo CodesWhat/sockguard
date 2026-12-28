@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   assertChartRelease,
@@ -44,7 +44,7 @@ describe("publish-chart job gating", () => {
       job,
       /^ {4}if: \$\{\{ needs\.verify-ci\.outputs\.latest == 'true' && !contains\(github\.ref_name, '-'\) \}\}$/m,
     );
-    assert.match(job, /^ {4}needs: \[verify-ci, release\]$/m);
+    assert.match(job, /^ {4}needs: \[verify-ci, release, publish-release\]$/m);
 
     const verifyCi = workflowJob(workflow, "verify-ci");
     assert.match(
@@ -187,13 +187,13 @@ describe("chart isolation from the image release", () => {
 
   it("leaves verify-published as it was before the chart existed", () => {
     const verify = workflowJob(workflow, "verify-published");
-    assert.equal(needsOf("verify-published"), "[release]");
+    assert.equal(needsOf("verify-published"), "[release, publish-release]");
     assert.doesNotMatch(verify, /^ {4}if:/m);
     assert.doesNotMatch(verify, /--chart|VERIFY_CHART/);
   });
 
   it("keeps pin-chart-digest behind QA-6 only", () => {
-    assert.equal(needsOf("pin-chart-digest"), "[release, verify-published]");
+    assert.equal(needsOf("pin-chart-digest"), "[release, verify-published, publish-release]");
   });
 
   it("verifies the chart in its own job that only runs after a successful publish", () => {
@@ -327,8 +327,16 @@ esac
 exit 1
 `;
 
+  const tempDirs = [];
+  afterEach(() => {
+    while (tempDirs.length > 0) {
+      rmSync(tempDirs.pop(), { recursive: true, force: true });
+    }
+  });
+
   const run = (extraEnv = {}, { published = false } = {}) => {
     const dir = mkdtempSync(join(tmpdir(), "chart-oci-"));
+    tempDirs.push(dir);
     if (published) {
       writeFileSync(join(dir, "published"), "");
     }

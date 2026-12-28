@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -485,6 +486,39 @@ func TestRulesMatchDefaults(t *testing.T) {
 			t.Fatal("expected truncated rules to break default match")
 		}
 	})
+
+	for _, tt := range []struct {
+		name   string
+		narrow func(*MatchConfig)
+	}{
+		{name: "query", narrow: func(m *MatchConfig) { m.Query = map[string][]string{"all": {"1"}} }},
+		{name: "body", narrow: func(m *MatchConfig) { m.Body = map[string][]string{"Image": {"alpine"}} }},
+		{name: "query_keys", narrow: func(m *MatchConfig) { m.QueryKeys = []string{"all"} }},
+		{name: "empty query_keys", narrow: func(m *MatchConfig) { m.QueryKeys = []string{} }},
+	} {
+		t.Run("narrowed by "+tt.name, func(t *testing.T) {
+			rules := append([]RuleConfig(nil), Defaults().Rules...)
+			tt.narrow(&rules[0].Match)
+			if rulesMatchDefaults(rules) {
+				t.Fatal("expected a narrowed default rule to be the operator's own")
+			}
+		})
+
+		t.Run("compat keeps a rule narrowed by "+tt.name, func(t *testing.T) {
+			t.Setenv("CONTAINERS", "1")
+			cfg := Defaults()
+			tt.narrow(&cfg.Rules[0].Match)
+			want := Defaults()
+			tt.narrow(&want.Rules[0].Match)
+
+			if ApplyCompat(&cfg, discardLogger) {
+				t.Error("expected no-op when a default rule is narrowed")
+			}
+			if !reflect.DeepEqual(cfg.Rules, want.Rules) {
+				t.Errorf("rules = %+v, want %+v", cfg.Rules, want.Rules)
+			}
+		})
+	}
 }
 
 func TestGenerateSectionRules(t *testing.T) {

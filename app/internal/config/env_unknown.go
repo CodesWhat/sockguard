@@ -117,12 +117,20 @@ func knownEnvVars(configPath string) []string {
 	keys := v.AllKeys()
 	names := make([]string, 0, len(keys))
 	for _, key := range keys {
-		// Mirrors Viper's own derivation: ToUpper over the prefixed key,
-		// then SetEnvKeyReplacer's "." -> "_".
-		names = append(names, envVarPrefix+strings.ToUpper(strings.ReplaceAll(key, ".", "_")))
+		// A list written as one map flattens into keys here, but Load wraps
+		// it, so a variable naming a field inside never binds. The list itself
+		// stays a key.
+		if list, ok := entryListHolding(key); ok {
+			key = list
+		}
+		// A block is a key here only when the file leaves it null or
+		// unknown, and Load never reads a variable for it.
+		if name := envName(key); !blockEnvNames[name] {
+			names = append(names, name)
+		}
 	}
 	slices.Sort(names)
-	return names
+	return slices.Compact(names)
 }
 
 // nearestKnownEnvVar returns the known variable name closest to name, or ""

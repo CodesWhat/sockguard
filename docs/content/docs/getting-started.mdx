@@ -69,17 +69,19 @@ The hardening knobs that matter in practice are
 `--read-only`, `--cap-drop=ALL`, `--security-opt no-new-privileges:true`, and
 your runtime's seccomp/AppArmor/SELinux defaults.
 
-The filtered socket and its named-volume directory are owner-only and owned by UID/GID 65532. A non-root consumer of that socket must also use UID 65532; root consumers can connect as well. If an application must keep another UID, run Sockguard with that matching UID against a pre-owned bind-mounted directory, set `listen.socket_mode: "0660"` with an explicit `listen.socket_gid` so a named group can reach the socket, or use an authenticated TCP listener. `0600` and `0660` are the only modes Sockguard accepts, and `0660` without `socket_gid` is rejected, so a group-shared socket is always a deliberate choice rather than a default.
+Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](/configuration#temporary-storage-for-uploads). A read-only container has none.
+
+The filtered socket and its named-volume directory are owner-only and owned by UID/GID 65532. A non-root consumer of that socket must also use UID 65532; root consumers can connect as well. If an application must keep another UID, run Sockguard with that matching UID against a pre-owned bind-mounted directory, set `listen.socket_mode: "0660"` with an explicit `listen.socket_gid` so a named group can reach the socket in a directory it can enter, or use an authenticated TCP listener. `0600` and `0660` are the only modes Sockguard accepts, and `0660` without `socket_gid` is rejected, so a group-shared socket is always a deliberate choice rather than a default.
 
 ### Helm
 
 From v3.0.0, stable releases from the current line publish their Helm chart to GitHub Container Registry as a signed OCI artifact. Chart version, app version and release tag are the same number, and the chart's default image reference is pinned to that release's multi-arch image digest.
 
 ```bash
-helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.12
+helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.6.0
 ```
 
-Replace `3.5.12` with the release you want. Release candidates and patches from maintenance branches do not publish a chart; for those, install from the `chart/sockguard` directory of the matching tag. The chart does not grant Docker socket access beyond what its values configure, so review `helm show values oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.12` and set an explicit policy before installing. To check the chart's signature first, see [Verifying the Helm chart](/verification#verifying-the-helm-chart).
+Replace `3.6.0` with the release you want. Release candidates and patches from maintenance branches do not publish a chart; for those, install from the `chart/sockguard` directory of the matching tag. The chart does not grant Docker socket access beyond what its values configure, so review `helm show values oci://ghcr.io/codeswhat/charts/sockguard --version 3.6.0` and set an explicit policy before installing. To check the chart's signature first, see [Verifying the Helm chart](/verification#verifying-the-helm-chart).
 
 For mutual TLS, set `listenerTLS.secretName` to an existing TLS Secret in
 the release namespace and `listenerTLS.clientCASecretName` to a Secret
@@ -110,12 +112,12 @@ This guide uses a unix socket because it is the simplest secure deployment. If y
 
 ### v3
 
-[v3.5.12](https://github.com/CodesWhat/sockguard/releases/tag/v3.5.12) is the
-latest stable release. Pull `ghcr.io/codeswhat/sockguard:3.5.12` or the `latest`
+[v3.6.0](https://github.com/CodesWhat/sockguard/releases/tag/v3.6.0) is the
+latest stable release. Pull `ghcr.io/codeswhat/sockguard:3.6.0` or the `latest`
 tag, download a platform binary from the release, or install with Go 1.27:
 
 ```bash
-go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.5.12
+go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.6.0
 ```
 
 Go consumers must use `/v3` imports; v2 tags retain `/v2`. See the
@@ -134,17 +136,18 @@ Point your Docker consumers at the proxy socket:
 ```yaml
 services:
   traefik:
+    depends_on:
+      sockguard:
+        condition: service_healthy
     volumes:
       - sockguard-socket:/var/run/sockguard:ro
     environment:
       - DOCKER_HOST=unix:///var/run/sockguard/sockguard.sock
-
-  drydock:
-    volumes:
-      - sockguard-socket:/var/run/sockguard:ro
-    environment:
-      - DD_WATCHER_LOCAL_SOCKET=/var/run/sockguard/sockguard.sock
 ```
+
+`service_healthy` waits for the image's built-in healthcheck. See [Container Healthcheck](/configuration#container-healthcheck) for what it checks and how to turn it off. The condition needs an image with the healthcheck. Remove it if you turn the check off, or if you go back to a release before v3.6.0.
+
+Drydock runs as UID 1000, so it can't open the owner-only socket. Use a TCP listener for it instead. The [Drydock Compose example](https://github.com/CodesWhat/sockguard/tree/main/examples/compose/drydock) runs one on a private Compose network and points Drydock at it with `DD_WATCHER_LOCAL_HOST=sockguard` and `DD_WATCHER_LOCAL_PORT=2375`. It has no TLS or client authentication, so don't publish port 2375.
 
 ## CLI Commands
 
@@ -154,6 +157,9 @@ sockguard serve
 
 # Start with a signed policy and separate pinned trust
 sockguard serve --config /etc/sockguard/sockguard.yaml --policy-bundle-trust-config /etc/sockguard/policy-bundle-trust.yaml
+
+# Check that the running proxy answers (the image's HEALTHCHECK runs this)
+sockguard healthcheck
 
 # Validate configuration and print the compiled rule table
 sockguard validate -c /etc/sockguard/sockguard.yaml
@@ -165,6 +171,9 @@ sockguard validate --strict -c /etc/sockguard/sockguard.yaml
 # show which rule fires and why, without starting the proxy.
 sockguard match -c /etc/sockguard/sockguard.yaml \
   -X GET --path /v1.45/containers/json
+
+# Print the YAML config for Tecnativa or LinuxServer variables (stdout only)
+sockguard policy from-env
 
 # Suggest allow rules from warn or audit access-log lines (stdout only)
 sockguard policy suggest --from /var/log/sockguard/access.jsonl
@@ -185,9 +194,15 @@ sockguard tls bootstrap --dir /etc/sockguard/tls --server-name sockguard.example
 # (see the External frontend runner page)
 sockguard frontend --host unix:///var/run/sockguard/sockguard.sock --runtime-context frontend-runtime --opt context=https://build.example.com/Dockerfile --operations-file frontend-operations.jsonl docker/dockerfile@sha256:fe40cf4e92cd0c467be2cfc30657a680ae2398318afd50b0c80585784c604f28
 
-# Print version
+# Print version (-o json for scripts)
 sockguard version
 ```
+
+`sockguard version -o json` prints `version`, `commit`, `built` and `go`, as in
+[`version.schema.json`](https://getsockguard.com/schema/version.schema.json).
+
+Command names, flags and exit codes stay the same within a major version. See
+[Stability](/stability).
 
 For the Compose setup above, mount `sockguard-socket:/var/run/sockguard:ro`
 in the CLI container in the same Compose project. Run the CLI as UID 65532
@@ -197,7 +212,8 @@ a shared directory for the listener and set `--host` to the socket's host path.
 `sockguard match` reads the same config, applies the same path
 normalization as the running proxy, and reports the decision in
 text (default) or JSON (`-o json`). Use it to sanity-check a
-ruleset before any traffic hits the proxy.
+ruleset before any traffic hits the proxy. The JSON output is described by
+[`match.schema.json`](https://getsockguard.com/schema/match.schema.json).
 
 To see what a client profile would do, add `--profile NAME`, or `--source-ip IP`
 to let `match` pick the profile the proxy would pick (the first matching
@@ -246,7 +262,9 @@ Each check reports `ok`, `fail`, or `skip`. A listener probe can report
 `skip` if the listener is unreachable or requires a mutual TLS client
 certificate. An HTTP response other than 200 fails the probe. A `skip`
 doesn't change the exit code, so verify can succeed before Sockguard starts.
-Any `fail` exits non-zero. Add `--json` for a machine-readable report.
+Any `fail` exits non-zero. Add `--json` for a machine-readable report, described
+by
+[`verify.schema.json`](https://getsockguard.com/schema/verify.schema.json).
 `--listen-socket` and `--upstream-socket` override the config the same
 way they do on `serve`.
 

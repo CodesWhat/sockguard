@@ -90,6 +90,10 @@ clients:
           allow_force: true
           allow_remove_volumes: true
         container_create:
+          # Refuses a create that drops a required default path from MaskedPaths or
+          # ReadonlyPaths, or adds a custom extra masked or read-only path, so a
+          # container created with its own lists can't be recreated through here.
+          deny_unconfined_system_paths: true
           allow_privileged: false
           allow_host_network: false
           allow_host_pid: false
@@ -100,6 +104,13 @@ clients:
           allow_privileged: false
           allowed_commands:
             - ["/usr/local/bin/ci-entrypoint"]
+          # Refuses every Env entry. BASH_ENV or LD_PRELOAD can run other code
+          # ahead of a listed command. If your entrypoint needs variables, put
+          # their names in allowed_env_vars and remove denied_env_vars.
+          allowed_env_vars:
+            - SOCKGUARD_NO_EXEC_ENV
+          denied_env_vars:
+            - SOCKGUARD_NO_EXEC_ENV
       rules:
         - match: { method: GET, path: "/_ping" }
           action: allow

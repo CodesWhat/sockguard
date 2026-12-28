@@ -12,6 +12,10 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 )
 
+// PolicyDiffValidationStructural is the only PolicyDiffResponse.Validation
+// value: the candidate's files and bundle signature were not checked.
+const PolicyDiffValidationStructural = "structural"
+
 type PolicyDiffResponse struct {
 	OK              bool                  `json:"ok"`
 	BaseVersion     int64                 `json:"base_version,omitempty"`
@@ -73,6 +77,9 @@ func NewPolicyDiffInterceptor(opts PolicyDiffOptions) func(http.Handler) http.Ha
 				return
 			}
 			result := opts.Compare(data, snapshot)
+			if result.Changes == nil {
+				result.Changes = []config.PolicyChange{} // an array on every response, never null
+			}
 			status := http.StatusOK
 			if !result.OK {
 				status = http.StatusUnprocessableEntity

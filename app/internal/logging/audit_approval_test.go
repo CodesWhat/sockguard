@@ -17,7 +17,7 @@ func TestRecordApprovalWritesAnApprovalEvent(t *testing.T) {
 	ok := l.RecordApproval(ApprovalAudit{
 		Step: ApprovalStepApproved, ApprovalID: "abc123", RequestFingerprint: "ff", RenderSHA256: "ee",
 		PolicyVersion: 3, Profile: "ci", Listener: "default", Method: "POST", Path: "/containers/create",
-		Rule: 2, Principal: "uid:1000", OriginRequestID: "req-1", RequestID: "admin-9", Flags: []string{"privileged"},
+		Rule: 2, Principal: "uid:1000", OriginRequestID: "req-1", RequestID: "admin-9", Flags: []string{"privileged"}, OverLimit: true,
 		Approver: &ApprovalApprover{Kind: "unix_peer", UID: &uid, GID: &gid, PID: &pid, RemoteAddr: "@"},
 		Note:     "ok", Remember: true,
 	})
@@ -39,7 +39,7 @@ func TestRecordApprovalWritesAnApprovalEvent(t *testing.T) {
 	}
 	ap, _ := got["approval"].(map[string]any)
 	if ap["step"] != "approved" || ap["render_sha256"] != "ee" || ap["request_fingerprint"] != "ff" ||
-		ap["policy_version"] != float64(3) || ap["origin_request_id"] != "req-1" || ap["note"] != "ok" || ap["remember"] != true {
+		ap["policy_version"] != float64(3) || ap["origin_request_id"] != "req-1" || ap["note"] != "ok" || ap["remember"] != true || ap["over_limit"] != true {
 		t.Fatalf("approval = %v", ap)
 	}
 	if actor, _ := ap["approver"].(map[string]any); actor["kind"] != "unix_peer" {

@@ -81,6 +81,8 @@ export function parseAccessLog(text) {
     if (rec === null || typeof rec !== "object") continue;
     if (!ACCESS_MSGS.has(rec.msg)) continue;
     if (typeof rec.method !== "string" || typeof rec.normalized_path !== "string") continue;
+    // The image's own healthcheck, answered before any rule. Dozzle didn't send it.
+    if (rec.msg === "request" && rec.path === "/health" && rec.normalized_path === "") continue;
     records.push({
       msg: rec.msg,
       method: rec.method,

@@ -8,6 +8,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/apipath"
 	"github.com/codeswhat/sockguard/v3/app/internal/route"
+	"github.com/codeswhat/sockguard/v3/app/internal/systempaths"
 )
 
 // Risk flag codes.
@@ -36,9 +37,12 @@ const (
 	FlagTTY              = "tty"
 	FlagStdin            = "stdin"
 	FlagClearsPaths      = "clears_default_paths"
+	FlagOverLimit        = "over_limit"
 	flagValueSeparator   = ", "
 	containerCreateRoute = "container_create"
 	execCreateRoute      = "exec_create"
+
+	libpodContainerCreateRoute = "libpod_container_create"
 )
 
 // riskFlags reads the decoded body of a container create or an exec create and
@@ -53,17 +57,28 @@ func riskFlags(method, path string, tree any) []Flag {
 	switch routeKind(path) {
 	case containerCreateRoute:
 		return containerCreateFlags(root)
+	case libpodContainerCreateRoute:
+		return libpodContainerCreateFlags(root)
 	case execCreateRoute:
 		return execCreateFlags(root)
 	}
 	return nil
 }
 
+// libpodContainerCreateFlags reads libpod's own create body. Only added
+// capabilities are highlighted in it so far.
+func libpodContainerCreateFlags(root *jsonObject) []Flag {
+	if v := quotedStrings(root, "cap_add"); v != "" {
+		return []Flag{{Code: FlagCapAdd, Detail: v}}
+	}
+	return nil
+}
+
 // routeKind names the route a normalized path belongs to, ignoring an API
 // version prefix such as /v1.45. It reads the route table: Docker's container
-// create reads Docker's create body, so libpod's own create (a different body)
-// has none, and exec create has one body shape in both families. Only POST
-// routes have a renderer; the caller has already checked the method.
+// create and libpod's own create read different bodies, and exec create has
+// one body shape in both families. Only POST routes have a renderer; the
+// caller has already checked the method.
 func routeKind(path string) string {
 	m, ok := route.Lookup(http.MethodPost, apipath.StripVersionPrefix(path))
 	if !ok {
@@ -73,10 +88,39 @@ func routeKind(path string) string {
 	switch {
 	case e.Hook == route.HookContainerCreate:
 		return containerCreateRoute
+	case e.Hook == route.HookLibpodContainerCreate:
+		return libpodContainerCreateRoute
 	case e.Hook == route.HookExec && e.Effect == route.EffectCreate:
 		return execCreateRoute
 	}
 	return ""
+}
+
+// systemPathsDetail says why the create policy would refuse the list under key,
+// or "" for one it takes, an absent or null field included.
+func systemPathsDetail(host *jsonObject, key string, check func([]string) (systempaths.Refusal, bool)) string {
+	v, _ := host.get(key)
+	list, ok := v.([]any)
+	if !ok {
+		return ""
+	}
+	if len(list) == 0 {
+		return "an explicit empty " + key + " clears that field's defaults"
+	}
+	// A null element reaches the daemon as "", as it does here.
+	entries := make([]string, len(list))
+	for i, e := range list {
+		entries[i], _ = e.(string)
+	}
+	refusal, refused := check(entries)
+	switch {
+	case !refused:
+		return ""
+	case refusal.Unknown:
+		return key + " has an entry that isn't a Docker default: " + strconv.QuoteToASCII(refusal.Path)
+	default:
+		return key + " is missing the default path " + refusal.Path
+	}
 }
 
 func containerCreateFlags(root *jsonObject) []Flag {
@@ -94,12 +138,11 @@ func containerCreateFlags(root *jsonObject) []Flag {
 		for _, bind := range stringList(host, "Binds") {
 			add(bindFlag(bind))
 		}
-		for _, key := range []string{"MaskedPaths", "ReadonlyPaths"} {
-			if v, ok := host.get(key); ok {
-				if list, isList := v.([]any); isList && len(list) == 0 {
-					add(FlagClearsPaths, "an explicit empty "+key+" clears that field's defaults")
-				}
-			}
+		if detail := systemPathsDetail(host, "MaskedPaths", systempaths.CheckMasked); detail != "" {
+			add(FlagClearsPaths, detail)
+		}
+		if detail := systemPathsDetail(host, "ReadonlyPaths", systempaths.CheckReadonly); detail != "" {
+			add(FlagClearsPaths, detail)
 		}
 		for _, m := range objectList(host, "Mounts") {
 			add(mountFlag(m))

@@ -242,6 +242,7 @@ func writeMatchExplanation(w io.Writer, p *ui.Printer, label func(string) string
 		}
 	}
 	writeMatchBody(w, label, result.Body)
+	writeMatchOverLimit(w, label, result.OverLimit)
 	for _, note := range result.NotInspected {
 		fmt.Fprintf(w, "%s %s\n", label("Not inspected:"), note)
 	}

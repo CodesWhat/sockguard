@@ -96,7 +96,7 @@ func TestBuildPodmanHostWrites(t *testing.T) {
 			AllowBlindWrites:     blind,
 		})
 		path, _, _ := strings.Cut(target, "?")
-		body := mustBuildContextTar(t, "Dockerfile", "FROM scratch\n")
+		body := mustBuildContextTarEntries(t, buildContextTarEntry{name: "Dockerfile", body: "FROM scratch\n"}, buildContextTarEntry{name: "file", body: "s"})
 		reason, err := policy.inspect(testLogger(), boundedRequest(t, "POST", target, bytes.NewReader(body)), path)
 		if err != nil {
 			t.Fatal(err)
@@ -155,6 +155,7 @@ func TestBuildPodmanSecretFileInContext(t *testing.T) {
 	}{
 		{name: "regular file", entries: []tar.Header{dockerfile, file("s"), link("other", "/etc")}, src: "s"},
 		{name: "same name in a directory", entries: []tar.Header{dockerfile, file("s"), link("dir/s", "x")}, src: "s"},
+		{name: "not in the context", entries: []tar.Header{dockerfile, file("dir/s")}, src: "s", denied: true},
 		{name: "symlink", entries: []tar.Header{dockerfile, link("s", "/etc/shadow")}, src: "s", denied: true},
 		{name: "symlink spelled differently", entries: []tar.Header{dockerfile, link("./a/../s", "/etc/shadow")}, src: "./s", denied: true},
 		{name: "symlink after a file", entries: []tar.Header{dockerfile, file("s"), link("s", "/etc/shadow")}, src: "s", denied: true},

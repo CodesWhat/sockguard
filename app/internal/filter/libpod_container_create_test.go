@@ -1467,8 +1467,10 @@ func FuzzLibpodContainerCreate(f *testing.F) {
 		AllowedBindMounts: []string{"/tmp"},
 	})
 
+	f.Add([]byte(`{"name":"web","hostname":"web","networks":{"n":{"Aliases":["db"]}}}`))
 	f.Fuzz(func(t *testing.T, body []byte) {
 		body = truncateParserFuzzBytes(body, maxContainerCreateBodyBytes+1024)
+		fuzzContainerNames(t, libpodCreateNames, body, fuzzLibpodCreateNamePaths...)
 		req := httptest.NewRequest(http.MethodPost, "/libpod/containers/create", bytes.NewReader(body))
 		_, _ = policy.inspect(nil, req, "/libpod/containers/create")
 		if req.Body != nil {

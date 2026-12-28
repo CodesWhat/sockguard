@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -58,16 +59,20 @@ func runValidate(cmd *cobra.Command, args []string) error {
 		return wrapped
 	}
 
-	// Detection runs on the bytes Load parsed (no second read) and is purely
-	// advisory: a detection error never turns a passing validation into a
-	// failure.
+	// Detection runs on the bytes Load parsed (no second read). It can fail on
+	// a file that loads, for example where an environment variable overrides a
+	// value of the wrong type. That only warns, except under --strict, which
+	// can't pass keys it never checked.
 	var unknownKeys []string
+	var unknownErr error
 	if len(loadedBytes) > 0 {
-		if keys, kerr := config.UnknownKeysBytes(loadedBytes); kerr == nil {
-			unknownKeys = keys
-		}
+		unknownKeys, unknownErr = config.UnknownKeysBytes(loadedBytes)
 	}
-	logUnknownKeys(slog.New(slog.NewTextHandler(errOut, nil)), cfgFile, unknownKeys)
+	unknownLogger := slog.New(slog.NewTextHandler(errOut, nil))
+	if unknownErr != nil {
+		warnUnknownKeysUnchecked(unknownLogger, cfgFile, unknownErr)
+	}
+	logUnknownKeys(unknownLogger, cfgFile, unknownKeys)
 
 	compatActive := config.ApplyCompat(cfg, discardLogger)
 
@@ -92,6 +97,11 @@ func runValidate(cmd *cobra.Command, args []string) error {
 	printHeader(out, stdoutP, cfg, compatActive)
 	printRules(out, stdoutP, cfg, len(compiled))
 	printClientProfiles(out, stdoutP, cfg)
+	if validateStrict && unknownErr != nil {
+		err := fmt.Errorf("could not check for unrecognized configuration keys (--strict): %w", unknownErr)
+		printValidationFailure(errOut, stderrP)
+		return err
+	}
 	if validateStrict && len(unknownKeys) > 0 {
 		err := fmt.Errorf("%d unrecognized configuration key(s) (--strict)", len(unknownKeys))
 		printValidationFailure(errOut, stderrP)
@@ -133,7 +143,7 @@ func printRules(out io.Writer, p *ui.Printer, cfg *config.Config, count int) {
 		if method == "" {
 			method = "*"
 		}
-		fmt.Fprintf(out, "    %s %s  %-6s %s%s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query), ruleBodySuffix(r.Match.Body))
+		fmt.Fprintf(out, "    %s %s  %-6s %s%s%s%s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query), ruleQueryKeysSuffix(r.Match.QueryKeys), ruleBodySuffix(r.Match.Body), ruleOverLimitSuffix(r.OverLimit))
 	}
 	fmt.Fprintln(out)
 }
@@ -147,6 +157,15 @@ func ruleQuerySuffix(query map[string][]string) string {
 	return ""
 }
 
+// ruleQueryKeysSuffix renders a rule's match.query_keys as
+// " query_keys=[all,limit]" for the rule listings, or "" when it is unset.
+func ruleQueryKeysSuffix(keys []string) string {
+	if k := filter.FormatQueryKeys(keys); k != "" {
+		return " query_keys=" + k
+	}
+	return ""
+}
+
 // ruleBodySuffix renders a rule's match.body as " {name=team-app-*}" for the
 // rule listings, or "" when the rule has none.
 func ruleBodySuffix(body map[string][]string) string {
@@ -154,6 +173,32 @@ func ruleBodySuffix(body map[string][]string) string {
 		return " {" + b + "}"
 	}
 	return ""
+}
+
+// ruleOverLimitSuffix renders a rule's over_limit block as
+// " over_limit=[allowed_images,max_pids]", naming the keys it sets, for the
+// rule listings, or "" when the rule has none.
+func ruleOverLimitSuffix(over *config.OverLimitConfig) string {
+	if over == nil {
+		return ""
+	}
+	var keys []string
+	for _, key := range []struct {
+		name string
+		set  bool
+	}{
+		{"allowed_capabilities", len(over.AllowedCapabilities) > 0},
+		{"allowed_images", len(over.AllowedImages) > 0},
+		{"max_memory_bytes", over.MaxMemoryBytes != nil},
+		{"max_memory_swap_bytes", over.MaxMemorySwapBytes != nil},
+		{"max_pids", over.MaxPids != nil},
+		{"max_nano_cpus", over.MaxNanoCPUs != nil},
+	} {
+		if key.set {
+			keys = append(keys, key.name)
+		}
+	}
+	return " over_limit=[" + strings.Join(keys, ",") + "]"
 }
 
 func printClientProfiles(out io.Writer, p *ui.Printer, cfg *config.Config) {
@@ -174,7 +219,7 @@ func printClientProfiles(out io.Writer, p *ui.Printer, cfg *config.Config) {
 			if method == "" {
 				method = "*"
 			}
-			fmt.Fprintf(out, "      %s %s  %-6s %s%s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query), ruleBodySuffix(r.Match.Body))
+			fmt.Fprintf(out, "      %s %s  %-6s %s%s%s%s%s\n", glyph, action, method, r.Match.Path, ruleQuerySuffix(r.Match.Query), ruleQueryKeysSuffix(r.Match.QueryKeys), ruleBodySuffix(r.Match.Body), ruleOverLimitSuffix(r.OverLimit))
 		}
 	}
 	fmt.Fprintln(out)

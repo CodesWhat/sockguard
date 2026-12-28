@@ -14,7 +14,7 @@
 <p align="center">
   <!-- row 1, identity -->
   <a href="https://github.com/CodesWhat/sockguard/releases"><img src="https://img.shields.io/github/v/release/CodesWhat/sockguard?include_prereleases&label=release" alt="Release"></a>
-  <a href="https://github.com/orgs/CodesWhat/packages/container/package/sockguard"><img src="https://img.shields.io/badge/platforms-amd64%20%7C%20arm64-informational?logo=linux&logoColor=white" alt="Multi-arch"></a>
+  <a href="https://github.com/orgs/CodesWhat/packages/container/package/sockguard"><img src="https://img.shields.io/badge/platforms-amd64%20%7C%20arm64%20%7C%20arm%2Fv7-informational?logo=linux&logoColor=white" alt="Multi-arch"></a>
   <a href="https://github.com/orgs/CodesWhat/packages/container/package/sockguard"><img src="https://img.shields.io/docker/image-size/codeswhat/sockguard/latest?logo=docker&logoColor=white&label=image%20size" alt="Image size"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-C9A227" alt="License MIT"></a>
   <br>
@@ -47,7 +47,7 @@ CodesWhat develops and maintains Sockguard at [getsockguard.com](https://www.get
 This is a separate project from [Buildkite's Sockguard](https://github.com/buildkite/sockguard), which was archived in 2021.
 
 > [!NOTE]
-> **v3.5.17 is the latest stable release.** It's a security release, mainly for anyone who lets clients create containers on Podman. It limits what a create can mount at `/proc` and how. On Docker it refuses mounts at `/proc` and two more runtime annotations. Only the 3.5.x line gets security fixes. See [CHANGELOG.md](CHANGELOG.md) for the release notes.
+> **v3.6.0 is the latest stable release.** It can hold a create that goes past a limit for an operator, force container settings, and limit networks, container names and Swarm addresses. It also adds 14 presets. Some config files that v3.5 loaded are now refused, so read [Upgrading to v3.6](https://getsockguard.com/docs/migration#upgrading-to-v36) first. Only the 3.6.x line gets security fixes. See [CHANGELOG.md](CHANGELOG.md) for the release notes.
 
 <h2 align="center">Contents</h2>
 
@@ -133,9 +133,13 @@ services:
     image: codeswhat/drydock:latest
     depends_on:
       - sockguard
+    ports:
+      - "127.0.0.1:3000:3000"
     environment:
       - DD_WATCHER_LOCAL_HOST=sockguard
       - DD_WATCHER_LOCAL_PORT=2375
+      # Local use only. Set up Basic Auth or OIDC in Drydock before exposing it.
+      - DD_ANONYMOUS_AUTH_CONFIRM=true
 ```
 
 For all three Compose examples, set `DOCKER_SOCK_GID` to the numeric group of the Docker socket.
@@ -160,6 +164,8 @@ The examples in this README already opt into the container-level controls sockgu
 - `read_only: true`
 - `cap_drop: [ALL]`
 - `security_opt: ["no-new-privileges:true"]`
+
+Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](https://getsockguard.com/docs/configuration#temporary-storage-for-uploads). A read-only container has none.
 
 On Linux, one common pattern is:
 
@@ -229,14 +235,15 @@ services:
       - SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION=true
       - CONTAINERS=1
 
-  drydock:
-    image: codeswhat/drydock:latest
+  your-app:
+    image: your-app:latest
+    user: "65532:65532" # must match the socket's owner
     depends_on:
       - sockguard
     volumes:
       - sockguard-socket:/var/run/sockguard:ro
     environment:
-      - DD_WATCHER_LOCAL_SOCKET=/var/run/sockguard/sockguard.sock
+      - DOCKER_HOST=unix:///var/run/sockguard/sockguard.sock
 
 volumes:
   sockguard-socket:
@@ -244,7 +251,7 @@ volumes:
 
 Sockguard hardens its own unix socket to `0600` owner-only permissions by default. `listen.socket_mode` accepts exactly two values: `0600` (the default, no ownership fields needed) or `0660` with an explicit `listen.socket_gid`, so a group-shared socket is always a deliberate per-listener choice. Any other mode is rejected at startup instead of being applied.
 
-The named-volume quick start creates that socket and its parent directory as UID/GID `65532`. A non-root consumer must therefore run as UID `65532` (as the Portwing examples do); a root consumer can also connect. If an application must keep another UID, run Sockguard with that same UID against a pre-owned bind-mounted directory, share the socket with `listen.socket_mode: "0660"` plus an explicit `listen.socket_gid` (and `listen.socket_uid` to chown the freshly bound socket), or use an authenticated TCP listener instead.
+The named-volume quick start creates that socket and its parent directory as UID/GID `65532`. A non-root consumer must therefore run as UID `65532` (as the Portwing examples do); a root consumer can also connect. If an application must keep another UID, run Sockguard with that same UID against a pre-owned bind-mounted directory, share the socket with `listen.socket_mode: "0660"` plus an explicit `listen.socket_gid` (and `listen.socket_uid` to chown the freshly bound socket) from a directory that group can enter, or use an authenticated TCP listener instead. Drydock runs as UID 1000, so the [Drydock example](examples/compose/drydock/) uses TCP. That listener has no TLS or client authentication, so keep it on a private network and don't publish its port.
 
 </details>
 
@@ -264,7 +271,7 @@ Most existing socket proxies stop at method/path or regex filtering. Tecnativa g
 |---|---|
 | **Default-Deny Posture** | Blocks everything unless a rule allows it, so no match means deny. [Docs](https://getsockguard.com/docs/security) |
 | **Granular Control** | Allow start and stop while blocking create and exec, with per-operation POST rules. [Docs](https://getsockguard.com/docs/configuration) |
-| **Operator Approvals** | Opt-in `hold` rules wait a bounded time for operator approval, then forward the call. An expired wait returns `403 approval_pending` for a retry. [Docs](https://getsockguard.com/docs/approvals) |
+| **Operator Approvals** | Opt-in `hold` rules wait a bounded time for operator approval, then forward the call. An expired wait returns `403 approval_pending` for a retry. An `over_limit` block asks only about a container create past a capability, image or resource limit. [Docs](https://getsockguard.com/docs/approvals) |
 | **YAML Configuration** | Declarative rules with glob paths, first-match-wins, and bundled presets for common Docker clients. [Docs](https://getsockguard.com/docs/configuration) |
 | **Structured Access Logging** | JSON access logs record the decision, matched rule, raw and normalized path, request ID and client. [Docs](https://getsockguard.com/docs/configuration#logging-and-audit) |
 | **mTLS for Remote TCP** | Non-loopback TCP listeners require mutual TLS by default. [Docs](https://getsockguard.com/docs/configuration) |
@@ -272,7 +279,7 @@ Most existing socket proxies stop at method/path or regex filtering. Tecnativa g
 | **Safe Inspect Strategy** | Visibility checks share a short-lived cache, while ownership checks always inspect current Docker state. [Docs](https://getsockguard.com/docs/security) |
 | **Request Inspection** | Checks the bodies and queries of create, exec, build, pull, swarm and plugin writes before the daemon sees them. [Docs](https://getsockguard.com/docs/security) |
 | **Protected exec targets** | In enforce mode, containers labeled `com.sockguard.exec=deny` refuse exec create and start. [Docs](https://getsockguard.com/docs/security) |
-| **Image Trust** | Opt-in keyed or keyless cosign checks on container and Swarm-service images. It can require a valid signature before deployment. [Docs](https://getsockguard.com/docs/security) |
+| **Image Trust** | Require a keyed or keyless signature on container and Swarm service images. Sockguard accepts classic cosign signatures and Cosign 3 bundles that sign the repository and digest. [Signing example](https://getsockguard.com/docs/configuration#image-signatures) |
 | **Owner Label Isolation** | Stamps owner labels on supported creates and, depending on ownership scope and rollout mode, denies access to resources owned by anyone else. [Docs](https://getsockguard.com/docs/security) |
 | **Visibility-Controlled Reads** | Redacts sensitive metadata by default and hides resources from list and inspect per client. [Docs](https://getsockguard.com/docs/security) |
 | **Body-Blind Write Guardrail** | Startup validation, and some request-time checks, refuse routes Sockguard can't inspect until you set `insecure_allow_body_blind_writes`. [Docs](https://getsockguard.com/docs/security) |
@@ -285,7 +292,7 @@ Most existing socket proxies stop at method/path or regex filtering. Tecnativa g
 | **Signed Policy Bundles** | `sockguard serve --policy-bundle-trust-config` requires a signed policy file, verified at startup and on every reload. [Docs](https://getsockguard.com/docs/security) |
 | **Minimal Attack Surface** | Distroless image with no shell or package manager, running as UID 65532, cosign-signed with SBOM and provenance. [Docs](https://getsockguard.com/docs/verification) |
 | **Streaming-Safe** | Keeps logs, attach and events streams working, with idle timeouts that reap forgotten sessions. [Docs](https://getsockguard.com/docs/configuration) |
-| **Health, Watchdog + Readiness** | `/health`, an optional Docker socket watchdog, systemd `sd_notify` and a `/ready` probe that checks the daemon answers. [Docs](https://getsockguard.com/docs/observability) |
+| **Health, Watchdog + Readiness** | `/health`, a built-in image healthcheck, an optional Docker socket watchdog, systemd `sd_notify` and a `/ready` probe that checks the daemon answers. [Docs](https://getsockguard.com/docs/observability) |
 | **Upstream Request Timeout** | `upstream.request_timeout` (default `60s`) bounds each request so a hung daemon returns an error, not a hang. Streaming endpoints are exempt. [Docs](https://getsockguard.com/docs/configuration) |
 | **Prometheus Metrics** | Opt-in `/metrics` endpoint with request, deny, latency, throttle, reload and watchdog series. [Docs](https://getsockguard.com/docs/observability) |
 | **Trace/Log Correlation** | Logs the trace ID, parent ID and sampled flag from W3C `traceparent`, with optional OTLP/HTTP span export. [Docs](https://getsockguard.com/docs/observability) |
@@ -295,9 +302,9 @@ Most existing socket proxies stop at method/path or regex filtering. Tecnativa g
 
 <h2 align="center" id="supported-profiles">Supported Profiles</h2>
 
-### Bundled presets (34)
+### Bundled presets (48)
 
-[drydock](app/configs/drydock.yaml) · [drydock with self-update](app/configs/drydock-with-selfupdate.yaml) · [drydock with compose](app/configs/drydock-with-compose.yaml) · [drydock with build](app/configs/drydock-with-build.yaml) · [drydock with mediated build](app/configs/drydock-with-mediated-build.yaml) · [Portwing](app/configs/portwing.yaml) · [Portwing with exec](app/configs/portwing-with-exec.yaml) · [Portwing with compose](app/configs/portwing-with-compose.yaml) · [Portwing with build](app/configs/portwing-with-build.yaml) · [Portwing with mediated build](app/configs/portwing-with-mediated-build.yaml) · [Traefik](app/configs/traefik.yaml) · [Portainer](app/configs/portainer.yaml) · [Watchtower](app/configs/watchtower.yaml) · [Homepage](app/configs/homepage.yaml) · [Homarr](app/configs/homarr.yaml) · [Diun](app/configs/diun.yaml) · [Autoheal](app/configs/autoheal.yaml) · [read-only](app/configs/readonly.yaml) · [Podman read-only](app/configs/podman-readonly.yaml) · [CIS Docker Benchmark](app/configs/cis-docker-benchmark.yaml) · [GitHub Actions self-hosted runner](app/configs/github-actions-runner.yaml) · [GitLab Runner](app/configs/gitlab-runner.yaml) · [Dozzle](app/configs/dozzle.yaml) · [Dozzle with actions](app/configs/dozzle-with-actions.yaml) · [Dozzle with shell](app/configs/dozzle-with-shell.yaml) · [Uptime Kuma](app/configs/uptime-kuma.yaml) · [Beszel](app/configs/beszel.yaml) · [Arcane](app/configs/arcane.yaml) · [Arcane with management](app/configs/arcane-with-management.yaml) · [Dockge](app/configs/dockge.yaml) · [Komodo](app/configs/komodo.yaml) · [Komodo with deploy](app/configs/komodo-with-deploy.yaml) · [Jenkins](app/configs/jenkins.yaml) · [Woodpecker CI](app/configs/woodpecker.yaml)
+[drydock](app/configs/drydock.yaml) · [drydock with self-update](app/configs/drydock-with-selfupdate.yaml) · [drydock with compose](app/configs/drydock-with-compose.yaml) · [drydock with build](app/configs/drydock-with-build.yaml) · [drydock with mediated build](app/configs/drydock-with-mediated-build.yaml) · [Portwing](app/configs/portwing.yaml) · [Portwing with exec](app/configs/portwing-with-exec.yaml) · [Portwing with compose](app/configs/portwing-with-compose.yaml) · [Portwing with build](app/configs/portwing-with-build.yaml) · [Portwing with mediated build](app/configs/portwing-with-mediated-build.yaml) · [Traefik](app/configs/traefik.yaml) · [caddy-docker-proxy](app/configs/caddy-docker-proxy.yaml) · [TSDProxy](app/configs/tsdproxy.yaml) · [Portainer](app/configs/portainer.yaml) · [Watchtower](app/configs/watchtower.yaml) · [Homepage](app/configs/homepage.yaml) · [Glance](app/configs/glance.yaml) · [Homarr](app/configs/homarr.yaml) · [Diun](app/configs/diun.yaml) · [WUD](app/configs/wud.yaml) · [docker-volume-backup](app/configs/docker-volume-backup.yaml) · [Ofelia](app/configs/ofelia.yaml) · [Autoheal](app/configs/autoheal.yaml) · [read-only](app/configs/readonly.yaml) · [Podman read-only](app/configs/podman-readonly.yaml) · [CIS Docker Benchmark](app/configs/cis-docker-benchmark.yaml) · [GitHub Actions self-hosted runner](app/configs/github-actions-runner.yaml) · [GitLab Runner](app/configs/gitlab-runner.yaml) · [Dozzle](app/configs/dozzle.yaml) · [Dozzle with actions](app/configs/dozzle-with-actions.yaml) · [Dozzle with shell](app/configs/dozzle-with-shell.yaml) · [Vector](app/configs/vector.yaml) · [CrowdSec](app/configs/crowdsec.yaml) · [Telegraf](app/configs/telegraf.yaml) · [Netdata](app/configs/netdata.yaml) · [Uptime Kuma](app/configs/uptime-kuma.yaml) · [Beszel](app/configs/beszel.yaml) · [Arcane](app/configs/arcane.yaml) · [Arcane with management](app/configs/arcane-with-management.yaml) · [Dockhand and Hawser](app/configs/dockhand.yaml) · [Docker MCP server](app/configs/docker-mcp.yaml) · [Nextcloud HaRP](app/configs/nextcloud-harp.yaml) · [authentik](app/configs/authentik.yaml) · [Dockge](app/configs/dockge.yaml) · [Komodo](app/configs/komodo.yaml) · [Komodo with deploy](app/configs/komodo-with-deploy.yaml) · [Jenkins](app/configs/jenkins.yaml) · [Woodpecker CI](app/configs/woodpecker.yaml)
 
 Portwing and Portwing with exec run against the live consumer in CI through the tri-tool harness. The base Dozzle preset passed all seven hosted checks against Sockguard 3.0.0. Uptime Kuma, Beszel, read-only Arcane and Dockge passed local and CI checks. CI also exercised Komodo monitoring, Jenkins inbound agents and the Woodpecker Docker backend. The per-preset table gives the tested versions and workflows. [Consumer conformance status](https://getsockguard.com/docs/presets#consumer-conformance-status)
 
@@ -315,7 +322,13 @@ Bind-mount grants use exact daemon-host paths. List each trusted source and keep
 its path and ancestors under operator control on each eligible host. See the
 [host path grant requirements](https://getsockguard.com/docs/security#host-path-grants).
 
-Rules can cover method/path filters, body-aware write inspection, declarative admission mutation (fail-closed label injection and image remapping), read-side redaction and visibility, per-client profile selection, rate limits, concurrency caps, owner-label isolation, rollout modes, hot reload, signed policy bundles, and admin validation.
+Rules can cover method/path filters, body-aware write inspection, declarative admission mutation (fail-closed label injection, image and bind-source remapping, and forced container settings), read-side redaction and visibility, per-client profile selection, rate limits, concurrency caps, owner-label isolation, rollout modes, hot reload, signed policy bundles, and admin validation.
+
+Use [resource ceilings](https://getsockguard.com/docs/configuration#resource-ceilings)
+to require bounded memory, CPU and PID limits on container creates, permitted
+updates and Swarm service writes. Configure create and update separately.
+The same policy can cap container memory plus swap and client-supplied log
+buffer sizes where the API supports them.
 
 <hr>
 
@@ -325,7 +338,7 @@ Rules can cover method/path filters, body-aware write inspection, declarative ad
 <details>
 <summary><strong>How does Sockguard compare to other Docker socket proxies?</strong></summary>
 
-How we stack up against other Docker socket proxies. Versions checked 2026-12-09: Tecnativa `docker-socket-proxy` v0.6.0, LinuxServer `docker-socket-proxy` 3.4.9-r0-ls109, wollomatic `socket-proxy` 1.14.0, 11notes `docker-socket-proxy` v2.2.0, hectorm `cetusguard` v1.2.1, `yorvolabs/yorvogate` v0.5.0. Each claim was read from that release's source or README on that date; later upstream releases can change it.
+How we stack up against other Docker socket proxies. Versions checked 2026-12-25: Tecnativa `docker-socket-proxy` v0.6.0, LinuxServer `docker-socket-proxy` 3.4.10-r0-ls110, wollomatic `socket-proxy` 1.14.0, 11notes `docker-socket-proxy` v2.2.0, hectorm `cetusguard` v1.2.1, `yorvolabs/yorvogate` v0.5.3. Each claim was read from that release's source or README on that date; later upstream releases can change it.
 
 | Feature | Tecnativa | LinuxServer | wollomatic | 11notes | CetusGuard | YorvoGate | **Sockguard** |
 |---------|:---------:|:-----------:|:----------:|:-------:|:----------:|:----------:|:-------------:|
@@ -335,23 +348,26 @@ How we stack up against other Docker socket proxies. Versions checked 2026-12-09
 | Query-string rule matching | ❌ | ❌ | ❌ | ❌ | ✅ (regex over the sorted query, v1.2.0) | ✅ (per-endpoint query parameter allowlist, any other refused) | ✅ (match.query per key, exact or * values) |
 | Per-client policies | ❌ | ❌ | Partial (IP/hostname + labels) | ❌ | ❌ | ✅ (scopes by token, client certificate or own socket, optional peer user) | ✅ (CIDR + labels + cert selectors incl. SPKI + unix peer + header credentials) |
 | Resource owner labels | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ (per-scope owner label and name prefixes) | ✅ (workload + control plane) |
-| Remote TCP mTLS (listener) | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ (TLS 1.3, mTLS required off loopback) | ✅ (TLS 1.3) |
+| Remote TCP mTLS (listener) | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ (TLS 1.3, mTLS required off loopback unless plaintext is acknowledged) | ✅ (TLS 1.3) |
 | Remote daemon upstream (TLS) | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ (upstream must be a unix socket) | ✅ (active/passive failover) |
 | Read-side visibility / redaction | ❌ | ❌ | ❌ | Partial (targets 7 risky GETs; the image-export pattern misses both real shapes; its image-inspect misfire, [11notes #12](https://github.com/11notes/docker-socket-proxy/issues/12), was fixed in v2.1.6) | ❌ | Partial (lists limited to the scope's own objects; info and version are allow-lists) | ✅ (visibility + protected JSON redaction) |
 | Structured access logs | ❌ | ❌ | ✅ (JSON option) | ❌ | ❌ | ✅ (JSON decisions with request ID) | ✅ (request + trace correlation) |
 | Dedicated audit log schema | ❌ | ❌ | ❌ | ❌ | ❌ | Partial (versioned JSON log schema, machine-readable refusal codes with per-field problems, no separate audit log) | ✅ (opt-in, JSON schema + reason codes) |
 | Prometheus metrics | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ (admin listener, loopback or unix socket) | ✅ (opt-in, socket-proxy metrics) |
-| Active upstream watchdog | ❌ | ❌ | ✅ | ❌ | ❌ | Partial (readiness check pings Docker, at most once a second) | ✅ (opt-in watchdog; /health answers by default) |
+| Active upstream watchdog | ❌ | ❌ | ✅ | Partial (checks Docker every 10 s and logs changes, v2.2.0) | ❌ | Partial (readiness check pings Docker, at most once a second) | ✅ (opt-in watchdog; /health answers by default) |
 | Trace/log correlation | ❌ | ❌ | ❌ | ❌ | ❌ | Partial (forwards traceparent to Docker, logs carry a request ID) | ✅ (W3C traceparent) |
 | YAML config | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | Tecnativa env compat | N/A | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Rate limits / concurrency caps | ❌ | ❌ | ❌ | ❌ | ❌ | Partial (per-scope in-flight request and connection limits, no rate limit over time) | ✅ (per-profile token-bucket + global priority gate) |
-| Rollout modes (enforce / warn / audit) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ (none documented at v0.5.0) | ✅ (per-profile shadow + would_deny audit) |
+| Rollout modes (enforce / warn / audit) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ (none documented at v0.5.3) | ✅ (per-profile shadow + would_deny audit) |
 | Operator approval of held requests | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ (bounded scope policy, single-use approvals, Unix admin socket, signed webhook) | ✅ (opt-in: hold rules, digest-bound single-use approvals, approve-and-remember rule suggestions, signed notify-only webhook, CLI) |
 | Signed policy bundles | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ (releases are cosign-signed, policy bundles are not documented) | ✅ (cosign keyed + keyless, Rekor inclusion) |
 | Container image trust | ❌ | ❌ | ❌ | ❌ | ❌ | Partial (pull registry and platform allowlists, image load name checks, no signature verification documented) | ✅ (cosign keyed + keyless, enforce / warn) |
 | Podman native libpod API | ❌ | ✅ | Via manual regex | ❌ | ✅ | ❌ (not documented, certified for Docker Engine 29 only) | ✅ (default-deny /libpod coverage incl. pod lifecycle) |
 | Multiple main listeners | ❌ | ❌ | ❌ | ✅ (Unix + TCP) | ✅ | ✅ (trusted and scoped listeners, unix or TCP) | ✅ (Unix and/or TCP, listener-scoped TLS + profiles) |
+| Resource ceilings (memory / CPU / PIDs) | ❌ | ❌ | ❌ | ❌ (creates are refused) | ❌ | Partial (memory and PIDs on scoped listeners, no CPU cap) | ✅ (opt-in: memory, CPU and PIDs on creates, updates and Swarm services) |
+| Image pull platform allowlist | ❌ | ❌ | ❌ (rules match the path only) | ❌ (pulls are refused) | ✅ (regex on the query) | ✅ (host platform plus a list, scoped listeners) | ✅ (opt-in: allowed_platforms) |
+| Container healthcheck | ❌ | ❌ | Partial (bundled binary, off by default) | ✅ (checks its own socket, not Docker) | ❌ | Partial (health endpoints on the admin listener) | ✅ (built into the image, checks Docker through /health) |
 | Hot-reload + admin API | ❌ | ❌ | ❌ | ❌ | ❌ | Partial (SIGHUP reload and scope rescan, monitoring and Unix-socket approvals on the admin listener) | ✅ (opt-in, fsnotify/SIGHUP, validate endpoint, policy version) |
 
 `11notes/docker-socket-proxy` takes a deliberately narrow stance: it allows most Docker API reads, targets seven sensitive GET surfaces for blocking (its image-export pattern matches neither real export shape, and the same style of pattern misfired on image inspect in [11notes #12](https://github.com/11notes/docker-socket-proxy/issues/12), fixed in v2.1.6), and refuses writes by default. Its opt-in `SOCKET_PROXY_CONTAINERS_ONLY` mode (v2.2.0) instead allows only container start and stop and refuses reads. Sockguard instead starts from a configurable default deny, offers finer-grained redaction/visibility, and can authorize inspected writes. `hectorm/cetusguard` is the closest in spirit: default-deny regex rules (matched against the path, or the path plus a sorted query when the pattern contains `\?`, since v1.2.0) plus frontend/backend mTLS, native libpod families, and multiple frontend addresses. Sockguard is stronger on request-body inspection, per-client profiles, ownership, read filtering, metrics, hot reload, and health-checked upstream failover; v1.6.0 closed the libpod and multi-listener gaps that were CetusGuard's remaining advantages. `yorvolabs/yorvogate` decodes request bodies into Docker Engine types, scopes each client to a Compose project by credential header, dedicated socket or client certificate, and checks a per-scope query allowlist. Its v0.5.0 release adds single-use approvals through a Unix admin socket for requests within a second, wider policy. It also adds signed webhook notifications and scope expiry with optional cleanup of owned objects. YorvoGate uses a Unix-socket upstream and certifies Docker Engine 29. See [Versions, scope and sources](https://www.getsockguard.com/compare/yorvogate) for the releases behind this comparison. [YorvoGate v0.5.0 release notes](https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.0). The [docs comparison guide](https://getsockguard.com/docs/comparison) links the feature matrix, migration guidance and tested client workflows. The full evidence and resulting priorities are in the [roadmap](https://getsockguard.com/docs/roadmap).
@@ -448,12 +464,12 @@ Bundled presets and ready-to-run compose stacks are summarized in [Supported Pro
 
 <h2 align="center" id="cli">CLI</h2>
 
-The container image is the supported install path; see the [getting-started guide](https://getsockguard.com/docs/getting-started). Native binaries are also attached to each [GitHub release](https://github.com/CodesWhat/sockguard/releases), with cosign signatures you can verify. Linux archives include riscv64; the container image is amd64 and arm64 only because its base image has no riscv64 build.
+The container image is the supported install path; see the [getting-started guide](https://getsockguard.com/docs/getting-started). Native binaries are also attached to each [GitHub release](https://github.com/CodesWhat/sockguard/releases), with cosign signatures you can verify. Archives are published for Linux on amd64, arm64 and riscv64, and for Darwin on amd64 and arm64. The container image is amd64, arm64 and arm/v7. It has no riscv64 build, and the binary archives have no arm/v7 build. The arm/v7 image is tested in CI under emulation, not on real hardware.
 
 Kubernetes users get a Helm chart as a signed OCI artifact for stable releases from the current line, starting with v3.0.0:
 
 ```bash
-helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.17
+helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.6.0
 ```
 
 See [Helm in the getting-started guide](https://getsockguard.com/docs/getting-started#helm) and [chart verification](https://getsockguard.com/docs/verification#verifying-the-helm-chart).
@@ -465,9 +481,11 @@ sockguard validate --strict -c sockguard.yaml       # Also fail on unrecognized 
 sockguard match -c sockguard.yaml -X GET --path /v1.45/containers/json
                                                     # Dry-run a single request through the rules
 sockguard verify -c sockguard.yaml                  # Deployment preflight
+sockguard healthcheck                               # Is the running proxy answering? (image HEALTHCHECK)
 sockguard report -o markdown                        # CIS Docker Benchmark v1.6.0 configuration report
-sockguard tls bootstrap --server-name HOST --client NAME
+sockguard tls bootstrap --dir /etc/sockguard/tls --server-name HOST --client NAME
                                                     # Create a CA, server cert and client certs plus the listen.tls config
+sockguard policy from-env                           # Print the YAML config for Tecnativa/LinuxServer variables
 sockguard policy suggest --from access.log          # Suggest allow rules for policy misses in warn/audit logs
 sockguard version                                   # Print version
 ```
@@ -575,8 +593,8 @@ See the [docs roadmap](https://www.getsockguard.com/docs/roadmap) for compatibil
 | **v3.5.2** ✅ | Security hardening | Closes gaps found in a whole-app review: old API versions on service create and update, Swarm rollback under image trust, shared network namespaces, IPv6 link-local callers, config loss during hot reload, `ADD` URLs in builds, classic build `networkmode`, lowercase HTTP methods and container attach on hidden containers. Adds a `probes.mode` Helm value. |
 | **v3.5.3** ✅ | Address normalization and Podman stream timeouts | `DOCKER_HOST` and upstream endpoint addresses normalize to a form that parses back to itself, which fixes zoned IPv6 hosts, and Podman `follow` and `stream` timeout parsing no longer cuts a log stream at the request deadline. |
 | **v3.5.4** ✅ | Watchdog, metrics and buffer pooling | A very large `WATCHDOG_USEC` no longer wraps the systemd watchdog interval negative, metrics label values with invalid UTF-8 are emitted with U+FFFD, and the reverse proxy reuses its response copy buffers through a pool. |
-| **v3.5.5** ✅ | Podman and ownership hardening | Podman builds gate the SBOM scanner parameters, the native Podman container create enforces `require_no_new_privileges`, `require_drop_all_capabilities`, `required_labels` and `deny_selinux_label_override` and refuses `cgroups_mode` and `seccomp_policy` values that skip a configured limit, and owner isolation covers named volumes in a create's `Volumes` map, cluster volumes, volume labels and delete races. Adds `allowed_secrets` and `ownership.implicit_volumes: create`. Only 3.5.x gets security fixes. |
-| **v3.5.6** ✅ | Route table and ownership hardening | Owner isolation, visibility and redaction read container, network, volume, image and exec names the way Docker and Podman route them, so names with slashes are checked whole. The filter refuses paths with ASCII control characters. The native Podman create checks `mounts` volumes and honors `deny_namespace_path_mode`, and `require_internal_networks` and the first deny reason match the Docker-compatible create. Request metrics and the stream and hijack classes read one route table. The `gitlab-runner` preset runs under owner isolation, and `ownership.implicit_volume_names` limits which missing volumes get created. Only 3.5.x gets security fixes. |
+| **v3.5.5** ✅ | Podman and ownership hardening | Podman builds gate the SBOM scanner parameters, the native Podman container create enforces `require_no_new_privileges`, `require_drop_all_capabilities`, `required_labels` and `deny_selinux_label_override` and refuses `cgroups_mode` and `seccomp_policy` values that skip a configured limit, and owner isolation covers named volumes in a create's `Volumes` map, cluster volumes, volume labels and delete races. Adds `allowed_secrets` and `ownership.implicit_volumes: create`. Retires the lines before 3.5.x. |
+| **v3.5.6** ✅ | Route table and ownership hardening | Owner isolation, visibility and redaction read container, network, volume, image and exec names the way Docker and Podman route them, so names with slashes are checked whole. The filter refuses paths with ASCII control characters. The native Podman create checks `mounts` volumes and honors `deny_namespace_path_mode`, and `require_internal_networks` and the first deny reason match the Docker-compatible create. Request metrics and the stream and hijack classes read one route table. The `gitlab-runner` preset runs under owner isolation, and `ownership.implicit_volume_names` limits which missing volumes get created. |
 | **v3.5.7** ✅ | Build base images and CI | `request_body.build.restrict_base_images_to_image_pull` holds every image a Dockerfile and a build request name to the `image_pull` registry allowlist, and the official `docker/dockerfile` frontend is accepted on a stable tag or digest. Compliance report evidence lines say whether each is met. The chart image pin reaches the development branch through a reviewed PR, pull requests get a benchmark regression gate, and the nightly fuzz run fits the shared runner pool. |
 | **v3.5.8** ✅ | Parser and policy tests | Adds eight parser fuzz targets and mutation regression tests for admission, ownership, config, proxying and response filtering. |
 | **v3.5.9** ✅ | Helm mTLS and policy evidence | Mounts existing listener and client CA Secrets, adds a health-only probe, hardens BuildKit operation records, and reports AppArmor and SELinux policy evidence. |
@@ -588,6 +606,7 @@ See the [docs roadmap](https://www.getsockguard.com/docs/roadmap) for compatibil
 | **v3.5.14** ✅ | Podman build security fix | Gates Podman build secrets that leave the build context and C preprocessor flags behind `insecure_allow_body_blind_writes`. |
 | **v3.5.13** ✅ | Build-parameter security fix | Refuses attestation build arguments that run an image, on mediated and classic builds. Refuses registry pushes and gates daemon-host writes on the classic and Podman `/build` paths. |
 | **v3.5.12** ✅ | Deployment setup guide | Explains preflight and readiness checks, restarts after policy edits, and which requests qualify for policy suggestions. |
+| **v3.6.0** ✅ | Over-limit approvals and forced settings | An `over_limit` block holds a create past a capability, image or resource limit for an operator. `set_container_fields` forces the user, network, security options and more on Docker and Podman creates. New limits cover subnets, container names, log destinations, pull platforms and Swarm addresses. Adds 14 presets, an image healthcheck, `linux/arm/v7`, `sockguard policy from-env` and published output schemas. |
 | **v3.1** | Security Hardening | Mutation-test hardening covers admission, ownership, bounded parsing and runtime limits, including OCI archives, drive-letter mounts, denial formatting and engine-specific CPU and profile policies. The [November 6 whole-suite run](https://github.com/CodesWhat/sockguard/actions/runs/42288257125) measured 97.9821% test efficacy across all 43 packages at the source tree merged as `7dbc523f`, exceeding the unchanged 97.8% target; timeouts are counted separately. |
 | **v2.4.0** ✅ | BuildKit Compatibility | Local Dockerfile builds with Buildx v0.33.0 and v0.38.0 are verified against Docker 29.5.2. The built-in compiler is mediated under the existing policy and owner checks; arbitrary daemon frontend images, attestations and filesystem-loaded nested builds remain denied. See the [docs roadmap](https://getsockguard.com/docs/roadmap#shipped-in-v240) |
 | **v2.4.1** ✅ | Exec Target Protection & CA Refresh | Protected container labels block Docker and Podman exec create/start, including in the proxy itself. Exec-create pins the inspected ID; the CA bundle is refreshed and published-image Grype no longer sets up a builder. |

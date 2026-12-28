@@ -566,6 +566,9 @@ func (r ResponseConfig) MaxBufferedBodyBytes() int64 {
 
 // RequestBodyConfig configures request-body inspection policies.
 type RequestBodyConfig struct {
+	// ContainerNames limits the names a container answers to on a shared
+	// network, on every Docker and libpod route that can set one.
+	ContainerNames        ContainerNamesRequestBodyConfig        `mapstructure:"container_names"`
 	ContainerCreate       ContainerCreateRequestBodyConfig       `mapstructure:"container_create"`
 	LibpodContainerCreate LibpodContainerCreateRequestBodyConfig `mapstructure:"libpod_container_create"`
 	// Exec configures body inspection for BOTH the Docker-compat exec
@@ -625,6 +628,18 @@ type RequestBodyConfig struct {
 	LibpodSecret  SecretRequestBodyConfig  `mapstructure:"libpod_secret"`
 }
 
+// ContainerNamesRequestBodyConfig limits the names a client's containers
+// answer to on a shared network, so a client can't pose as another service.
+type ContainerNamesRequestBodyConfig struct {
+	// Allowed lists globs. When set, every name, hostname and network alias a
+	// request sets on a container, pod or swarm service has to match one, and
+	// routes whose names can't be read (libpod restore, quadlet install, play
+	// kube, builds on a named network) are refused. A glob covers the whole
+	// name, "*" stays inside one dot-separated label, and letter case is
+	// ignored. A request that sets no name still passes. Empty changes nothing.
+	Allowed []string `mapstructure:"allowed"`
+}
+
 // ContainerRemoveRequestBodyConfig configures query inspection for
 // DELETE /containers/{id} and Podman's DELETE /libpod/containers/{id}. Docker
 // treats any force, v, or link value other than an empty string, 0, no,
@@ -646,7 +661,8 @@ type ContainerRemoveRequestBodyConfig struct {
 type LibpodPlayKubeRequestBodyConfig struct {
 	// AllowedLogDrivers allowlists the logDriver query parameter and
 	// AllowedLogEndpointOptions lists the destination options logOptions may
-	// carry. Same semantics as the container_create fields. Default off.
+	// carry, as a name or name=value. Same semantics as the container_create
+	// fields. Default off.
 	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
 	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
 }
@@ -743,6 +759,17 @@ type ContainerCreateRequestBodyConfig struct {
 	// line and no deny. Matching ignores letter case. Default empty.
 	AllowedUnknownFields []string `mapstructure:"allowed_unknown_fields"`
 
+	// MaxMemoryBytes caps memory in bytes. Zero disables this ceiling.
+	MaxMemoryBytes int64 `mapstructure:"max_memory_bytes"`
+	// MaxMemorySwapBytes caps combined memory and swap in bytes. Zero disables this ceiling.
+	MaxMemorySwapBytes int64 `mapstructure:"max_memory_swap_bytes"`
+	// MaxPids caps the process count. Zero disables this ceiling.
+	MaxPids int64 `mapstructure:"max_pids"`
+	// MaxNanoCPUs caps CPU time in billionths of a CPU. Zero disables this ceiling.
+	MaxNanoCPUs int64 `mapstructure:"max_nano_cpus"`
+	// MaxLogBufferBytes caps the non-blocking log buffer in bytes. Zero disables this ceiling.
+	MaxLogBufferBytes int64 `mapstructure:"max_log_buffer_bytes"`
+
 	RequireNoNewPrivileges     bool     `mapstructure:"require_no_new_privileges"`
 	RequireNonRootUser         bool     `mapstructure:"require_non_root_user"`
 	RequireNumericUser         bool     `mapstructure:"require_numeric_user"`
@@ -826,7 +853,8 @@ type ContainerCreateRequestBodyConfig struct {
 	// allowed. While it is set, the log destination options (syslog-address,
 	// gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint,
 	// awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions
-	// lists them. allow_log_path stays a separate gate.
+	// lists them: a bare name allows any value, name=value only that exact
+	// value. allow_log_path stays a separate gate.
 	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
 	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
 
@@ -969,6 +997,17 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	RequireCPULimitHard    bool `mapstructure:"require_cpu_limit_hard"`
 	RequirePidsLimit       bool `mapstructure:"require_pids_limit"`
 
+	// MaxMemoryBytes caps memory in bytes. Zero disables this ceiling.
+	MaxMemoryBytes int64 `mapstructure:"max_memory_bytes"`
+	// MaxMemorySwapBytes caps combined memory and swap in bytes. Zero disables this ceiling.
+	MaxMemorySwapBytes int64 `mapstructure:"max_memory_swap_bytes"`
+	// MaxPids caps the process count. Zero disables this ceiling.
+	MaxPids int64 `mapstructure:"max_pids"`
+	// MaxNanoCPUs caps CPU time in billionths of a CPU. Zero disables this ceiling.
+	MaxNanoCPUs int64 `mapstructure:"max_nano_cpus"`
+	// MaxLogBufferBytes caps the non-blocking log buffer in bytes. Zero disables this ceiling.
+	MaxLogBufferBytes int64 `mapstructure:"max_log_buffer_bytes"`
+
 	AllowSysctls bool `mapstructure:"allow_sysctls"`
 
 	ImageTrust ImageTrustConfig `mapstructure:"image_trust"`
@@ -995,7 +1034,8 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// allowed. While it is set, the log destination options (syslog-address,
 	// gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint,
 	// awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions
-	// lists them. allow_log_path stays a separate gate.
+	// lists them: a bare name allows any value, name=value only that exact
+	// value. allow_log_path stays a separate gate.
 	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
 	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
 
@@ -1178,6 +1218,10 @@ type ImagePullRequestBodyConfig struct {
 	AllowAllRegistries bool     `mapstructure:"allow_all_registries"`
 	AllowOfficial      bool     `mapstructure:"allow_official"`
 	AllowedRegistries  []string `mapstructure:"allowed_registries"`
+	// AllowedPlatforms is the os/arch[/variant] list a pull may name, on
+	// POST /images/create and POST /libpod/images/pull. Empty checks nothing.
+	// It isn't read by build, service, plugin or container create policies.
+	AllowedPlatforms []string `mapstructure:"allowed_platforms"`
 }
 
 // ImagePushRequestBodyConfig configures the registry allowlist for image,
@@ -1250,6 +1294,19 @@ type ContainerUpdateRequestBodyConfig struct {
 	RequireCPULimit        bool `mapstructure:"require_cpu_limit"`
 	RequireCPULimitHard    bool `mapstructure:"require_cpu_limit_hard"`
 	RequirePidsLimit       bool `mapstructure:"require_pids_limit"`
+
+	// MaxMemoryBytes caps memory in bytes. Zero disables this ceiling.
+	// Applies to the effective state when allow_resource_updates is true.
+	MaxMemoryBytes int64 `mapstructure:"max_memory_bytes"`
+	// MaxMemorySwapBytes caps combined memory and swap in bytes. Zero disables this ceiling.
+	// Applies to the effective state when allow_resource_updates is true.
+	MaxMemorySwapBytes int64 `mapstructure:"max_memory_swap_bytes"`
+	// MaxPids caps the process count. Zero disables this ceiling.
+	// Applies to the effective state when allow_resource_updates is true.
+	MaxPids int64 `mapstructure:"max_pids"`
+	// MaxNanoCPUs caps CPU time in billionths of a CPU. Zero disables this ceiling.
+	// Applies to the effective state when allow_resource_updates is true.
+	MaxNanoCPUs int64 `mapstructure:"max_nano_cpus"`
 }
 
 // ContainerArchiveRequestBodyConfig configures inspection for
@@ -1267,6 +1324,11 @@ type ImageLoadRequestBodyConfig struct {
 	AllowOfficial      bool     `mapstructure:"allow_official"`
 	AllowedRegistries  []string `mapstructure:"allowed_registries"`
 	AllowUntagged      bool     `mapstructure:"allow_untagged"`
+	// MaxBodyBytes caps the archive as sent. Zero uses the 512 MiB default.
+	MaxBodyBytes int64 `mapstructure:"max_body_bytes"`
+	// MaxDecompressedBytes caps a gzip archive after decompression, and the
+	// logical size of an OCI archive's blobs. Zero uses the 2 GiB default.
+	MaxDecompressedBytes int64 `mapstructure:"max_decompressed_bytes"`
 }
 
 // VolumeRequestBodyConfig configures inspection for POST /volumes/create and
@@ -1308,6 +1370,12 @@ type NetworkRequestBodyConfig struct {
 	AllowIPAMOptions       bool `mapstructure:"allow_ipam_options"`
 	AllowDriverOptions     bool `mapstructure:"allow_driver_options"`
 	AllowEndpointConfig    bool `mapstructure:"allow_endpoint_config"`
+	// AllowedSubnets lists CIDRs for network create. When set, every IPAM
+	// config entry (libpod: subnets entry) needs a subnet inside one of them,
+	// with its gateway, IP range, auxiliary addresses and lease range inside
+	// that subnet, and allow_custom_ipam_config is not consulted. A create
+	// with no address config still passes. Empty changes nothing.
+	AllowedSubnets []string `mapstructure:"allowed_subnets"`
 	// EndpointConfig narrows allow_endpoint_config into independent per-field
 	// gates (#186) — see EndpointConfigRequestBodyConfig's doc comment for
 	// the field mapping and precedence rules. Only consulted when
@@ -1460,12 +1528,22 @@ type ServiceRequestBodyConfig struct {
 	RequireCPULimit     bool `mapstructure:"require_cpu_limit"`
 	RequireCPULimitHard bool `mapstructure:"require_cpu_limit_hard"`
 
+	// MaxMemoryBytes caps memory in bytes. Zero disables this ceiling.
+	MaxMemoryBytes int64 `mapstructure:"max_memory_bytes"`
+	// MaxPids caps the process count. Zero disables this ceiling.
+	MaxPids int64 `mapstructure:"max_pids"`
+	// MaxNanoCPUs caps CPU time in billionths of a CPU. Zero disables this ceiling.
+	MaxNanoCPUs int64 `mapstructure:"max_nano_cpus"`
+	// MaxLogBufferBytes caps the non-blocking log buffer in bytes. Zero disables this ceiling.
+	MaxLogBufferBytes int64 `mapstructure:"max_log_buffer_bytes"`
+
 	// AllowedLogDrivers is an opt-in allowlist for TaskTemplate.LogDriver. Empty, the default,
 	// enforces nothing. An empty driver selects the daemon default and is always
 	// allowed. While it is set, the log destination options (syslog-address,
 	// gelf-address, fluentd-address, loki-url, splunk-url, awslogs-endpoint,
 	// awslogs-credentials-endpoint) are refused unless AllowedLogEndpointOptions
-	// lists them. allow_log_path stays a separate gate.
+	// lists them: a bare name allows any value, name=value only that exact
+	// value. allow_log_path stays a separate gate.
 	AllowedLogDrivers         []string `mapstructure:"allowed_log_drivers"`
 	AllowedLogEndpointOptions []string `mapstructure:"allowed_log_endpoint_options"`
 
@@ -1501,6 +1579,20 @@ type SwarmRequestBodyConfig struct {
 	AllowAutoLockManagers         bool     `mapstructure:"allow_auto_lock_managers"`
 	AllowSigningCAUpdate          bool     `mapstructure:"allow_signing_ca_update"`
 	AllowUnlock                   bool     `mapstructure:"allow_unlock"`
+	AllowDefaultAddrPool          bool     `mapstructure:"allow_default_addr_pool"`
+	// AllowedListenAddrs, AllowedAdvertiseAddrs, AllowedDataPathAddrs and
+	// AllowedDataPathPorts limit what POST /swarm/init and /swarm/join may
+	// choose for this node. Listen and advertise entries are an IP address or
+	// interface name with an optional port (2377 when omitted); data path
+	// entries take no port. The port list applies to init, the only route that
+	// takes one. A data path address that's omitted is checked as the
+	// advertise address, and an omitted advertise address as whatever the
+	// listen address gives it. A data path port of 0 or none is checked as
+	// 4789. What the daemon picks itself passes. Default empty: no restriction.
+	AllowedListenAddrs    []string `mapstructure:"allowed_listen_addrs"`
+	AllowedAdvertiseAddrs []string `mapstructure:"allowed_advertise_addrs"`
+	AllowedDataPathAddrs  []string `mapstructure:"allowed_data_path_addrs"`
+	AllowedDataPathPorts  []int    `mapstructure:"allowed_data_path_ports"`
 }
 
 // NodeRequestBodyConfig configures inspection for POST /nodes/*/update.
@@ -1749,9 +1841,14 @@ type BuildkitUploadRequestBodyConfig struct {
 
 // ClientsConfig configures coarse per-client access controls.
 type ClientsConfig struct {
-	AllowedCIDRs              []string                                   `mapstructure:"allowed_cidrs"`
-	ContainerLabels           ClientContainerLabelsConfig                `mapstructure:"container_labels"`
-	DefaultProfile            string                                     `mapstructure:"default_profile"`
+	AllowedCIDRs    []string                    `mapstructure:"allowed_cidrs"`
+	ContainerLabels ClientContainerLabelsConfig `mapstructure:"container_labels"`
+	DefaultProfile  string                      `mapstructure:"default_profile"`
+	// EndStreamsWithCredential ends the open streams a header credential
+	// admitted when that credential expires or a reload removes it: follows,
+	// events, waits, attach, exec, builds and BuildKit tunnels. Transfers and
+	// changes run to completion. Off by default.
+	EndStreamsWithCredential  bool                                       `mapstructure:"end_streams_with_credential"`
 	SourceIPProfiles          []ClientSourceIPProfileAssignmentConfig    `mapstructure:"source_ip_profiles"`
 	ClientCertificateProfiles []ClientCertificateProfileAssignmentConfig `mapstructure:"client_certificate_profiles"`
 	UnixPeerProfiles          []ClientUnixPeerProfileAssignmentConfig    `mapstructure:"unix_peer_profiles"`
@@ -1933,6 +2030,12 @@ type ConcurrencyConfig struct {
 // ClientProfileResponseConfig configures per-profile visibility control on
 // Docker read endpoints.
 type ClientProfileResponseConfig struct {
+	// DenyVerbosity overrides response.deny_verbosity for the refusals made
+	// after this profile is selected: "minimal", "code" or "verbose". Unset or
+	// empty inherits the root value, and a set value can raise or lower the
+	// detail. The --deny-verbosity flag and SOCKGUARD_RESPONSE_DENY_VERBOSITY
+	// set the root value only, so this still wins over them.
+	DenyVerbosity         string   `mapstructure:"deny_verbosity"`
 	VisibleResourceLabels []string `mapstructure:"visible_resource_labels"`
 	// NamePatterns is a per-profile glob pattern list matched against container
 	// names and image short names. See ResponseConfig.NamePatterns.
@@ -2472,8 +2575,8 @@ type MutationsConfig struct {
 }
 
 // MutationRuleConfig is one declarative admission-mutation rule. Exactly one
-// of InjectLabels/RemapImage/RemapBindSource must be set; validate.go enforces this and the
-// remaining bounds (rule/label counts, key/value sizes, surface/action
+// of InjectLabels/RemapImage/RemapBindSource/SetContainerFields must be set;
+// validate.go enforces this and the remaining bounds (rule/label counts, key/value sizes, surface/action
 // compatibility, overlap rejection, owner-label-key reservation).
 type MutationRuleConfig struct {
 	// ID uniquely identifies the rule for logging/audit correlation.
@@ -2495,6 +2598,47 @@ type MutationRuleConfig struct {
 	// sources, for Docker-out-of-Docker runners. Mutually exclusive with
 	// InjectLabels and RemapImage.
 	RemapBindSource *BindSourceRemapMutationConfig `mapstructure:"remap_bind_source"`
+	// SetContainerFields overwrites container create settings. Mutually
+	// exclusive with InjectLabels, RemapImage and RemapBindSource.
+	SetContainerFields *ContainerFieldsMutationConfig `mapstructure:"set_container_fields"`
+}
+
+// ContainerFieldsMutationConfig overwrites the listed settings on container
+// create, whatever the client sent. An unset key is left as the client sent
+// it, and at least one must be set. Valid on the container_create and
+// libpod_container_create surfaces. On libpod the values are written to the
+// matching SpecGenerator fields, and one that has no libpod form is refused at
+// load.
+type ContainerFieldsMutationConfig struct {
+	// User replaces the top-level User.
+	User *string `mapstructure:"user"`
+	// NetworkMode replaces HostConfig.NetworkMode and drops every
+	// NetworkingConfig.EndpointsConfig entry with another name.
+	NetworkMode *string `mapstructure:"network_mode"`
+	// SecurityOpt replaces HostConfig.SecurityOpt. An empty list clears it,
+	// which is different from leaving it unset.
+	SecurityOpt []string `mapstructure:"security_opt"`
+	// RestartPolicy replaces HostConfig.RestartPolicy.
+	RestartPolicy *ContainerRestartPolicyMutationConfig `mapstructure:"restart_policy"`
+	// LogConfig replaces HostConfig.LogConfig.
+	LogConfig *ContainerLogMutationConfig `mapstructure:"log_config"`
+	// CgroupParent replaces HostConfig.CgroupParent.
+	CgroupParent *string `mapstructure:"cgroup_parent"`
+}
+
+// ContainerRestartPolicyMutationConfig is a whole restart policy. Name is
+// "no", "always", "unless-stopped" or "on-failure"; MaximumRetryCount goes
+// with "on-failure" only.
+type ContainerRestartPolicyMutationConfig struct {
+	Name              string `mapstructure:"name"`
+	MaximumRetryCount int    `mapstructure:"maximum_retry_count"`
+}
+
+// ContainerLogMutationConfig is a whole log configuration. Option names in
+// Config keep the letter case written.
+type ContainerLogMutationConfig struct {
+	Type   string            `mapstructure:"type"`
+	Config map[string]string `mapstructure:"config"`
 }
 
 // BindSourceRemapMutationConfig rewrites a bind-mount source from the path a
@@ -2530,6 +2674,29 @@ type RuleConfig struct {
 	Match  MatchConfig `mapstructure:"match"`
 	Action string      `mapstructure:"action"`
 	Reason string      `mapstructure:"reason"`
+	// OverLimit optionally asks an operator about a container create that the
+	// request_body limits refuse and these wider values pass. It needs
+	// approvals.enabled and is only supported on an allow or hold rule for
+	// POST /containers/create or POST /libpod/containers/create.
+	OverLimit *OverLimitConfig `mapstructure:"over_limit"`
+}
+
+// OverLimitConfig is the wider values a rule's over_limit block asks an
+// operator about. Lists add to the request_body list and numbers replace its
+// ceiling.
+type OverLimitConfig struct {
+	// AllowedCapabilities adds Linux capabilities to allowed_capabilities.
+	AllowedCapabilities []string `mapstructure:"allowed_capabilities"`
+	// AllowedImages adds image references to a non-empty allowed_images.
+	AllowedImages []string `mapstructure:"allowed_images"`
+	// MaxMemoryBytes replaces max_memory_bytes and must be above it.
+	MaxMemoryBytes *int64 `mapstructure:"max_memory_bytes"`
+	// MaxMemorySwapBytes replaces max_memory_swap_bytes and must be above it.
+	MaxMemorySwapBytes *int64 `mapstructure:"max_memory_swap_bytes"`
+	// MaxPids replaces max_pids and must be above it.
+	MaxPids *int64 `mapstructure:"max_pids"`
+	// MaxNanoCPUs replaces max_nano_cpus and must be above it.
+	MaxNanoCPUs *int64 `mapstructure:"max_nano_cpus"`
 }
 
 // MatchConfig represents the match criteria for a rule.
@@ -2539,9 +2706,17 @@ type MatchConfig struct {
 	// Query optionally constrains the request query string. The rule matches
 	// only when every listed key is present and every occurrence of it equals
 	// one of its patterns (exact text, or "*" for any run of characters).
-	// Keys not listed are unconstrained. A query that does not parse never
-	// satisfies an allow rule and always satisfies a deny rule.
+	// Keys not listed are unconstrained unless query_keys is set. A query that
+	// does not parse never satisfies an allow rule and always satisfies a deny
+	// rule.
 	Query map[string][]string `mapstructure:"query"`
+	// QueryKeys optionally closes the request query on an allow rule: the rule
+	// matches only when every parameter name in the query is listed here or is
+	// a key of query. It does not require any of them to be present. Names are
+	// literal, compared exactly after URL decoding. Unset (or null) leaves
+	// unlisted parameters alone, while an empty list allows none beyond the
+	// keys of query. Deny and hold rules refuse it.
+	QueryKeys []string `mapstructure:"query_keys"`
 	// Body optionally constrains the request body. The rule matches only when
 	// the body is a JSON object whose named top-level fields each carry a value
 	// matching one of their patterns (exact text, or "*" for any run of

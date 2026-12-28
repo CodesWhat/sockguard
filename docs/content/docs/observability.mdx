@@ -100,6 +100,7 @@ all default to `false`, so existing deployments stay quiet until you opt in.
 | `sockguard_upstream_readiness_checks_total`  | counter   | `result`                                                | `result` ∈ `{ready, unreachable}`. One per readiness probe interval; `unreachable` covers transport errors and non-2xx API responses. |
 | `sockguard_throttle_requests_total`          | counter   | `profile`, `reason_code`, `mode`                        | Throttle denials. `reason_code` ∈ `{rate_limit_exceeded, concurrency_cap, stream_cap, priority_floor}`. `mode` ∈ `{enforce, warn, audit}`. |
 | `sockguard_client_credential_authentications_total` | counter | `profile`, `credential_id` | Requests authenticated by a client header credential. Both labels come from config, never from a request, and only a verified credential is counted, so the series set is bounded by the credentials you configure. A credential that was never presented has no series. Failures are not counted here: they appear in `sockguard_http_denied_requests_total` by `reason_code` (`client_credential_*`), with no credential id label. |
+| `sockguard_client_credential_ended_streams_total` | counter | `profile`, `credential_id`, `reason` | Open streams ended because their header credential expired or was removed. `reason` is `expired` or `removed`. Only with `clients.end_streams_with_credential`. |
 | `sockguard_client_credential_expiry_timestamp_seconds` | gauge | `profile`, `credential_id` | Unix time a configured header credential expires. Absent for a credential with no expiry. Published at startup and replaced after each successful reload, so a removed credential stops being exported. Alert on `sockguard_client_credential_expiry_timestamp_seconds - time() < 7 * 86400`. |
 | `sockguard_inflight_requests`                | gauge     | `profile`                                               | In-flight count for profiles with `max_inflight` configured. Reflects real concurrency, including `warn`/`audit`-mode requests that would have been denied. |
 | `sockguard_otlp_spans_exported_total`        | counter   | —                                                       | Spans the collector accepted. Only emitted when `otlp.enabled` and `metrics.enabled` are both true. |
@@ -108,6 +109,14 @@ all default to `false`, so existing deployments stay quiet until you opt in.
 | `sockguard_policy_version`                   | gauge     | —                                                       | Monotonic policy generation counter. Ticks once at startup and once per successful hot reload. Matches the `version` field in `GET /admin/policy/version`. |
 | `sockguard_config_reload_total`              | counter   | `result`                                                | Hot-reload outcomes. `result` ∈ `{ok, reject_load, reject_validation, reject_immutable, reject_signature, reject_compat}`. |
 | `sockguard_config_reload_last_success_timestamp_seconds` | gauge | —                                          | Unix timestamp of the last successful reload. Omitted from scrape output until the first successful reload. |
+| `sockguard_approval_requests_total`          | counter   | `outcome`, `profile`                                    | Requests that met a [hold rule](/approvals). `outcome` ∈ `{requested, deduplicated, approved, denied, expired, canceled, consumed, stale, queue_full, rate_limited, not_holdable}`. |
+| `sockguard_approvals_pending`                | gauge     | `profile`                                               | Asks waiting for an operator decision. |
+| `sockguard_approval_grants_unused`           | gauge     | none                                                    | Approvals no retry has claimed yet. |
+| `sockguard_approval_waiters`                 | gauge     | none                                                    | Connections currently blocked waiting on an ask. |
+| `sockguard_approval_decision_seconds`        | histogram | none                                                    | Time an ask waited for an operator to approve or deny it. Buckets: `1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600` seconds. |
+| `sockguard_approval_webhook_total`           | counter   | `result`                                                | Webhook notifications for new asks. `result` ∈ `{sent, failed, dropped}`. |
+
+The `sockguard_approval*` series are only emitted when `approvals.enabled` and `metrics.enabled` are both true.
 
 ### Label cardinality
 
@@ -151,22 +160,27 @@ refusals use `owner_request_invalid` in ownership and
 service-write guards use `request_body_ambiguous`. Other families are client ACL (`client_ip_not_allowed`,
 `client_credential_missing`, `client_credential_malformed`, `client_credential_unknown`,
 `client_credential_mismatch`, `client_credential_expired`,
+`client_credential_removed`,
 `client_credential_transport_not_allowed`, `client_credential_throttled`,
 `client_label_policy_denied_request`, `client_label_acl_delegation_denied`, ...), exec sessions (`exec_session_not_admitted`,
 an exec start or resize for a session the opt-in `exec_sessions` registry did not
 admit under the calling profile), ownership (`owner_*`), visibility
 (`visibility_*`), resource limits (`resource_limit_*`), request mutation
 (`mutation_*`), throttling (`rate_limit_exceeded`, `concurrency_cap`,
-`priority_floor`), request framing (`request_target_not_rooted`,
+`stream_cap`, `priority_floor`), request framing (`request_target_not_rooted`,
 `request_form_body_refused`), the admin
 endpoints (`admin_*`), and upstream failures
 (`upstream_socket_unreachable`, `upstream_request_timeout`,
 `upstream_response_rejected_by_policy`). A denial that carries no code at all
 is exported as `reason_code="unknown"`. New codes are added as new guards land
 and follow the same naming scheme, so alert on prefixes rather than pinning the
-full set.
+full set. [Stability](/stability) lists what doesn't change within a major
+version, including metric names and labels.
 
-With `response.deny_verbosity: verbose`, most denial responses carry the same
+### Denial reason codes
+
+With `response.deny_verbosity: code` or `verbose`, set at the root or on a
+client profile, most denial responses carry the same
 code. A JSON refusal body Sockguard
 writes has a `reason_code` field holding the exact string the access and audit
 logs record as `reason_code` for that request, so a client can match a refusal
@@ -176,24 +190,30 @@ denials, body-inspection refusals (including the 413 and 400 paths), rate and
 concurrency limits, client ACL denials, approval-hold refusals, and the other
 ownership and visibility refusals include it.
 
-Three kinds of refusal don't carry it, because a code would name the guard or
-the cause the body is built to hide. The logs keep the code in each case:
+A missing `reason_code` is normal, so don't treat it as an error. Branch on the
+HTTP status first, use `reason_code` or `reason` when the body has one, and
+otherwise treat the request as refused without a stated cause. An operator can
+still find the cause in the logs by the request's ID, method and path. The field
+is missing in these cases:
 
-- The visibility guard's 404 for a hidden resource. A hidden resource and an
-  absent one get the same body, byte for byte, so a client can't use the
-  response to learn that a name exists. The log still records
-  `visibility_policy_hid_resource` or `visibility_resource_not_found`.
-- Client header credential failures. Their body is the same for every failure
-  cause, and the specific `client_credential_*` code appears only in the logs.
 - Every denial under `response.deny_verbosity: minimal`, which is the default.
-  A code names the guard that refused the request, and `minimal` exists so a
-  denied caller can't learn that. No refusal body carries `reason_code` in this
-  mode, whichever guard wrote it: filter rules and request-body inspection,
-  ownership, visibility, client ACL, rate and concurrency limits, approval
-  holds and the BuildKit tunnel refusal. The access log, audit log and metrics
-  keep the code. The rate-limit and approval-hold bodies keep their `reason`
-  field, which is part of their contract. Set `verbose` while authoring rules to
-  get the code back in the body.
+  A profile's `response.deny_verbosity` overrides the root value for the
+  refusals made after that profile is selected. A code names the guard that
+  refused the request, and `minimal` exists so a denied caller can't learn
+  that. No refusal body carries `reason_code` in this mode, whichever guard
+  wrote it. The access log, audit log and metrics keep the code. The throttle
+  and approval-hold bodies keep their `reason` field, which is part of their
+  contract. Set `code` to get the code back in the body, or `verbose` while
+  authoring rules to get the reason too.
+- The visibility guard's 404 for a hidden resource, at any verbosity. A hidden
+  resource and an absent one get the same body, byte for byte, so a client can't
+  use the response to learn that a name exists. The log still records
+  `visibility_policy_hid_resource` or `visibility_resource_not_found`.
+- Client header credential failures, both the 401 and the 429 for too many
+  failures. The body is the same for every cause, and the specific
+  `client_credential_*` code appears only in the logs.
+- Upstream errors on upgraded connections (attach and exec start), BuildKit
+  tunnel upgrade errors, and most admin endpoint errors. These never carry it.
 
 ```json
 {
@@ -218,9 +238,94 @@ the cause the body is built to hide. The logs keep the code in each case:
 | `upstream_socket_unreachable` | Default code for proxy errors, including failed connections and client cancellation. |
 | `upstream_request_timeout` | The upstream request exceeded its deadline. |
 
-The mediated BuildKit tunnel has its own `buildkit_*` reason codes, but they
-only appear on the `buildkit_rpc` audit event, not on these metrics: a mediated
-gRPC call is not a separate HTTP request.
+The mediated BuildKit tunnel has its own `buildkit_*` reason codes. A gRPC call
+inside the tunnel isn't a separate HTTP request, so its code only appears on
+`buildkit_rpc` application log lines, not on these metrics or in the audit log.
+The exception is `buildkit_tunnel_unmediated`: it refuses the `POST /session` or
+`POST /grpc` request itself with a `403`, so it does show up in both. The
+`buildkit_rpc` lines
+have the message `buildkit gRPC call routed` and `event: buildkit_rpc`. Denied
+calls log at INFO and allowed calls at DEBUG.
+
+## Refusal bodies
+
+Every JSON body Sockguard writes to refuse a request, or to say it couldn't
+complete one, matches
+[`refusal.schema.json`](https://getsockguard.com/schema/refusal.schema.json).
+Only `message` is always there. Ignore fields you don't know.
+
+| Field | Type | When it's there |
+| --- | --- | --- |
+| `message` | string | Always. Docker clients read it. Don't match on the wording. |
+| `reason_code` | string | See [Denial reason codes](#denial-reason-codes) for when it's missing. The set is open: new codes get added. |
+| `reason` | string | Throttle and approval-hold refusals, as a code from a closed set. Verbose rule and body-inspection refusals, as free text. A body with `method` is the free-text kind. |
+| `method` | string | Verbose rule and body-inspection refusals. |
+| `path` | string | Verbose rule and body-inspection refusals, with sensitive segments redacted. |
+| `retry_after_seconds` | integer | Rate-limit refusals. Other 429s can send only a `Retry-After` header. |
+| `approval.id` | string | Approval-hold refusals about a specific hold. |
+| `approval.state` | string | With `approval.id`: `pending`, `approved`, `denied`, `consumed`, `expired` or `canceled`. |
+| `approval.expires` | string | RFC 3339, with `reason: approval_pending`. That includes `state: approved` when the approval landed just after the wait ended. |
+
+The schema doesn't cover mediated BuildKit refusals, which are gRPC statuses,
+image pull progress lines, which are Docker's stream, error bodies passed
+through from the daemon, or admin validate and diff results.
+
+## Access log lines
+
+With `log.format: json`, each access log line matches
+[`access-log.schema.json`](https://getsockguard.com/schema/access-log.schema.json).
+The `msg` is `request`, `request_denied` or `request_would_deny`. The
+application log shares the stream and its other lines aren't covered, so select
+by `msg` first. The `text` format has no schema.
+
+| Field | Type | When it's there |
+| --- | --- | --- |
+| `time`, `level`, `msg` | string | Always. `level` is `INFO` or `WARN`. |
+| `method`, `path` | string | Always. `path` is the URL-decoded path, before policy normalization. |
+| `normalized_path` | string | Always. Empty when the request was answered before rule evaluation. |
+| `decision` | string | Always: `allow`, `deny`, `would_deny`, or empty when the request was answered before rule evaluation and wasn't refused. |
+| `rule` | integer | Always. The matched rule, counting from 0, or `-1` when no rule matched, including a request answered before rule evaluation. |
+| `status`, `bytes`, `latency_ms` | number | Always. |
+| `client` | string | Always. The remote address, or `unix` when there is none. |
+| `reason_code`, `reason` | string | When the decision has one. |
+| `request_id`, `client_request_id` | string | The assigned id, and the `X-Request-Id` the client sent. |
+| `listener_name`, `profile`, `client_credential_id` | string | When known. |
+| `rollout_mode` | string | Profiles in `warn` or `audit` mode. |
+| `peer_uid`, `peer_gid`, `peer_pid` | integer | Unix socket peers. `peer_pid` needs a visible process. |
+| `approval_id` | string | Requests held for operator approval. |
+| `trace_id`, `trace_span_id`, `trace_parent_id`, `trace_sampled` | string, boolean | See [Trace and log correlation](#trace-and-log-correlation). |
+| `response_interrupted` | boolean | The response was aborted. |
+| `mutation_rule_ids`, `mutation_changed` | string, boolean | Requests a mutation rule evaluated. |
+| `resource_policy_*` | string, boolean | Requests the resource limit guard evaluated: `evaluated`, `kind`, `operation`, `source`, `requirements`, `result`, `state_lookup` and, on a violation, `violation`. |
+
+## Audit events
+
+Each line of the audit log matches
+[`audit-event.schema.json`](https://getsockguard.com/schema/audit-event.schema.json).
+`event_type` is `http_request` for a request, or `approval` for one step in the
+life of a [held request](/approvals). Both carry the same required keys, so on an
+`approval` event many are empty or zero: `raw_path`, `decision`, `reason_code`,
+the `trace_*` and `transport_*` strings, `status` and `ownership`.
+
+| Field | Type | When it's there |
+| --- | --- | --- |
+| `event_type`, `timestamp`, `method`, `normalized_path` | string | Always. |
+| `request_id`, `client_request_id` | string | Always, possibly empty. |
+| `trace_id`, `trace_parent_id`, `trace_span_id` | string | Always, possibly empty. |
+| `trace_sampled` | boolean | Always. |
+| `raw_path`, `decision`, `reason_code`, `reason` | string | Always, possibly empty. `decision` is `allow`, `deny`, `would_deny` or empty. |
+| `matched_rule` | integer | Always. The matched rule, counting from 0, or `-1` when no rule matched, including a request answered before rule evaluation. |
+| `selected_profile` | string | Always, possibly empty. |
+| `status` | integer | Always. |
+| `actor_remote_addr`, `actor_source_ip` | string | Always, possibly empty. On an approval event they name the operator. |
+| `transport_listener`, `transport_scheme`, `transport_protocol` | string | Always, possibly empty. |
+| `ownership` | object | Always: `enabled`, `owner`, `label_key`, `ownership_scope`. |
+| `listener_name`, `rollout_mode`, `approval_id` | string | When set. |
+| `actor_credential_id`, `actor_client_cert_sha256` | string | Header credential requests. |
+| `actor_peer_uid`, `actor_peer_gid`, `actor_peer_pid` | integer | Unix socket peers. |
+| `resource_policy`, `mutation` | object | When the resource limit guard or a mutation rule evaluated the request. |
+| `response_interrupted` | boolean | The response was aborted. |
+| `approval` | object | `approval` events only: `step`, `request_fingerprint`, `render_sha256` and details of the step. `approval.rule` counts from 1. |
 
 ## Example scrape config
 
@@ -431,6 +536,24 @@ that gap:
 - When `metrics.enabled` is also true, Sockguard exports
   `sockguard_upstream_api_up` (gauge) and
   `sockguard_upstream_readiness_checks_total{result=...}` (counter).
+
+Both endpoints answer with the body described by
+[`health.schema.json`](https://getsockguard.com/schema/health.schema.json):
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `status` | string | `healthy` (HTTP 200) or `unhealthy` (HTTP 503). |
+| `upstream` | string | `connected` from `/health`, `ready` from `/ready`, `unreachable` from either, or `checking` before the first probe finishes. |
+| `error` | string | Only when unhealthy: `upstream unreachable`, `listener not serving` or `upstream check in progress`. |
+| `version` | string | Sockguard version. |
+| `uptime_seconds` | integer | Whole seconds since start. |
+| `listeners` | array | Always present, possibly empty. |
+| `listeners[].name` | string | Configured listener name. |
+| `listeners[].role` | string | `main`, `admin` or `health`. |
+| `listeners[].network` | string | `unix` or `tcp`. |
+| `listeners[].state` | string | `bound`, `serving`, `draining`, `failed` or `stopped`. |
+
+The health-only listener answers with a status code and no body.
 
 `/health` (and the watchdog) remain your **liveness** signal — "the process is
 up and the socket is dialable." `/ready` is your **readiness** signal — "the

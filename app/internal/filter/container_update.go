@@ -41,6 +41,10 @@ type ContainerUpdateOptions struct {
 	RequireCPULimit        bool
 	RequireCPULimitHard    bool
 	RequirePidsLimit       bool
+	MaxMemoryBytes         int64
+	MaxMemorySwapBytes     int64
+	MaxNanoCPUs            int64
+	MaxPids                int64
 }
 
 type containerUpdatePolicy struct {

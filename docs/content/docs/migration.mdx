@@ -1,6 +1,6 @@
 ---
 title: Migration
-description: Upgrade to Sockguard v3.5 or migrate from another Docker socket proxy.
+description: Upgrade Sockguard or migrate from another Docker socket proxy.
 ---
 
 ## Per-profile owners (experimental)
@@ -17,11 +17,12 @@ Owner-scoped creates use bounded in-process create-name locks, including single-
 
 | Line | Availability | Upgrade guidance |
 | --- | --- | --- |
-| v3.5.12 | Current stable | Select the `3.5.12` image or Go tag. Review the TLS settings below if upgrading from v2. |
-| v3.4.1 | End of life | Upgrade to 3.5 for security fixes. |
-| v3.3.2 | End of life | Upgrade to 3.5 for security fixes. |
-| v3.2.0 | End of life | Upgrade to 3.5 for security fixes. |
-| v3.0.0 | End of life | Upgrade to 3.5 for security fixes. |
+| v3.6.0 | Current stable | Select the `3.6.0` image or Go tag. Read [Upgrading to v3.6](#upgrading-to-v36) from v3.5, and the TLS settings below from v2. |
+| v3.5.17 | End of life | Upgrade to 3.6 for security fixes. |
+| v3.4.1 | End of life | Upgrade to 3.6 for security fixes. |
+| v3.3.2 | End of life | Upgrade to 3.6 for security fixes. |
+| v3.2.0 | End of life | Upgrade to 3.6 for security fixes. |
+| v3.0.0 | End of life | Upgrade to 3.6 for security fixes. |
 | v2.4.10 | End of life | Upgrade to v3 for security fixes. |
 | v2.3.3 | End of life | The last v2.3 patch. Upgrade to v3 for security fixes. |
 | v2.2.11 | End of life | The last v2.2 patch. Upgrade to v3 for security fixes. |
@@ -74,11 +75,56 @@ CHANGELOG. Built-in Buildx Dockerfile builds now use the mediated gateway;
 see [Security](/security#standard-buildx-dockerfile-builds). Unix container-label
 identity remains a documented limit; use distinct UID/GID client profiles.
 
+## Upgrading to v3.6
+
+v3.6 refuses some config files that v3.5 loaded, mostly ones where a setting
+was silently dropped or read differently from one start to the next. Check
+yours with the v3.6 binary or image before you switch:
+
+```bash
+sockguard validate --strict --config sockguard.yaml
+```
+
+These no longer load:
+
+- a second YAML document in the file, or content after the first one ends
+- the same setting written twice, in two letter cases or both nested and dotted
+- dotted keys that reach into a list, `mutations`, `approvals` or `otlp.headers`
+- an empty string or a boolean for a number, a fraction for a whole number, and
+  a number too large for its setting
+- a plain value where a block belongs, such as `health: 5`, or a stray `-` under
+  a map
+- unknown keys or empty lists in the entries that assign clients to profiles
+
+Some requests and outputs change too:
+
+- The image now has a healthcheck, so a container can show as `unhealthy`, for
+  example when Sockguard can't reach the Docker socket. Swarm and autoheal tools
+  may restart it. See [Container
+  Healthcheck](/configuration#container-healthcheck) to turn it off.
+- The Drydock, Portwing, Portainer and Watchtower presets, and the `ci` profile
+  in `multi-listener.yaml`, now refuse a create that unmasks system paths, or adds its own masked or read-only ones.
+- `docker swarm init --default-addr-pool` needs
+  `request_body.swarm.allow_default_addr_pool: true`, and so does a subnet size
+  other than 24.
+- `routes` on a Podman network create needs
+  `libpod_network.allow_custom_ipam_config: true`.
+- User IDs above 2147483647 are refused where a non-root user is required.
+- `SOCKGUARD_*` variables that name a whole block or something inside a list
+  are ignored with a warning.
+- The rule number in access logs, audit logs and traces is `-1` when no rule
+  was evaluated. It used to be `0`, which is the first rule.
+- Injected label names keep their letter case, so `Owner.Id` is no longer
+  written as `owner.id`.
+
+The [changelog](https://github.com/CodesWhat/sockguard/blob/main/CHANGELOG.md)
+has the full list.
+
 ## From Sockguard v2 to v3
 
 [v3.0.0](https://github.com/CodesWhat/sockguard/releases/tag/v3.0.0) promotes
 v3.0.0-rc.11 unchanged in behavior. It combines the compatibility and hardening work, including v2.4.5 through v2.4.10 security fixes and Go 1.27.4, with the TLS removals below.
-For current security fixes, migrate to 3.5.
+For current security fixes, migrate to 3.6.
 
 All v2 release lines retain their accepted settings.
 Before upgrading to v3:
@@ -99,11 +145,11 @@ Docker environment's existing plaintext behavior when neither TLS variable is
 set. The opaque BuildKit acknowledgment remains accepted; its removal target is
 still undecided.
 
-Select `ghcr.io/codeswhat/sockguard:3.5.12` (or `latest`), download a platform
+Select `ghcr.io/codeswhat/sockguard:3.6.0` (or `latest`), download a platform
 binary from the release, or install with Go 1.27:
 
 ```bash
-go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.5.12
+go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.6.0
 ```
 
 The v3 module is `github.com/codeswhat/sockguard/v3`. Go consumers must
@@ -347,6 +393,16 @@ The five sections below were checked against these upstream versions on 2026-12-
 
 ## From Tecnativa/docker-socket-proxy
 
+To move straight to a config file, put your old variables in `old.env` and print the equivalent YAML:
+
+```bash
+docker run --rm --env-file old.env ghcr.io/codeswhat/sockguard policy from-env > sockguard.yaml
+```
+
+This needs v3.6.0 or later. An older image has no `from-env` command and writes the `policy` help text into the file instead.
+
+Review the file, mount it at `/etc/sockguard/sockguard.yaml`, then remove the old variables. The command reads only the environment. `SOCKGUARD_*` variables aren't converted and still apply over the file. With `GRPC` or `SESSION` on and `SOCKGUARD_REQUEST_BODY_BUILDKIT_*` variables that configure BuildKit mediation, the command prints nothing and exits 1, because the file's tunnel setting can't be combined with them. Unset them for the conversion, or move those settings into the file by hand in place of that setting. Where the rules need an acknowledgment to start, such as `insecure_allow_read_exfiltration` for `CONTAINERS=1`, the file has it commented out, with a comment on what it permits, and the command says so on stderr. Sockguard won't start on that file, as it wouldn't on the variables alone, until you uncomment the line or narrow the rules. With no compat variables set, the command prints nothing and exits 1.
+
 Sockguard accepts the current Tecnativa environment-variable surface, including section vars, `ALLOW_RESTARTS`, `SOCKET_PATH`, and `LOG_LEVEL`.
 
 Compatibility mode only generates rules while the effective ruleset is still the built-in default. The check is on the rules themselves, not on whether you supplied a config file, so an explicit `rules:` block that happens to be byte-identical to the default still activates it. That's why a drop-in works untouched: the config the image ships at `/etc/sockguard/sockguard.yaml` is literally the default. Write a ruleset that differs from it and every section var and `ALLOW_*` stops generating anything at all, with no error; `SOCKET_PATH` and `LOG_LEVEL` keep applying either way.
@@ -414,7 +470,13 @@ rules:
 
 ## From LinuxServer/socket-proxy
 
-Same process as Tecnativa: set the env vars you already have and sockguard generates the rules. LinuxServer's image has a few semantics Tecnativa's doesn't, so sockguard reads your environment in one of two flavors.
+To get a config file instead, run [`sockguard policy from-env`](#from-tecnativadocker-socket-proxy) on your old variables, with v3.6.0 or later:
+
+```bash
+docker run --rm --env-file old.env ghcr.io/codeswhat/sockguard policy from-env > sockguard.yaml
+```
+
+To keep the variables, the process is the same as Tecnativa: set the env vars you already have and sockguard generates the rules. LinuxServer's image has a few semantics Tecnativa's doesn't, so sockguard reads your environment in one of two flavors.
 
 ### Which flavor you get
 
@@ -455,7 +517,7 @@ None of these select the LinuxServer flavor.
 
 ## From wollomatic/socket-proxy
 
-wollomatic already does more than a basic path gate: regex allowlists per method, IP or hostname admission, per-container label allowlists, optional bind-mount restrictions, JSON logging, active upstream watchdog checks, and a filtered unix-socket endpoint. Sockguard's migration story is mostly direct: body policy, named profiles, mTLS selectors, owner isolation, Prometheus metrics, trace/log correlation, and read-side visibility are the main upgrades; hostname admission maps best to mTLS DNS/URI selectors, CIDRs, unix peers, or container labels.
+wollomatic already does more than a basic path gate: regex allowlists per method, IP or hostname admission, per-container label allowlists, optional bind-mount restrictions, JSON logging, active upstream watchdog checks, and a filtered unix-socket endpoint. Sockguard's migration story is mostly direct: body policy, named profiles, mTLS selectors, owner isolation, Prometheus metrics, trace/log correlation, and read-side visibility are the main upgrades; hostname admission has no direct equivalent, and [a fixed address does the same job](#replacing-hostname-admission).
 
 | wollomatic | sockguard |
 |-----------|-----------|
@@ -463,7 +525,7 @@ wollomatic already does more than a basic path gate: regex allowlists per method
 | `-allowGET "^/(v[0-9.]+/)?events$"` | `{ method: GET, path: "/events" }` |
 | `-allowPOST "^/(v[0-9.]+/)?containers/[a-z0-9]+/start$"` | `{ method: POST, path: "/containers/*/start" }` |
 | `-allowfrom=172.18.0.0/16` | `clients.allowed_cidrs: ["172.18.0.0/16"]` |
-| `-allowfrom=traefik` (hostname admission) | `clients.allowed_cidrs` with the caller's IP, or `clients.container_labels` for name-based resolution. For cryptographic caller identity, `clients.client_certificate_profiles` (mTLS) or `clients.unix_peer_profiles` are a stronger upgrade. |
+| `-allowfrom=traefik` (hostname admission) | `clients.allowed_cidrs` with a fixed address for the caller. See [Replacing hostname admission](#replacing-hostname-admission). |
 | `socket-proxy.allow.get=.*` | `clients.container_labels: { enabled: true, label_prefix: "socket-proxy.allow." }`, and rewrite the label **value** to `socket-proxy.allow.get=/**`. Only the label key's prefix is reusable. Wollomatic label values are regexes; Sockguard reads them as globs, so `.*` is a literal dot followed by one segment and matches no real path. Every comma-separated path in a label must start with `/`, and a container carrying one that does not is refused rather than partly honored. The prefix has a default; `enabled` does not, and label ACLs stay off until you set it. |
 | `-allowbindmountfrom=/srv/data,/var/log` | `request_body.container_create.allowed_bind_mounts: ["/srv/data", "/var/log"]` |
 | `-proxysocketendpoint=/tmp/filtered.sock` | `listen.socket: /tmp/filtered.sock` |
@@ -477,6 +539,50 @@ Key differences:
 - YAML config instead of CLI flags
 - Auto-anchoring built in (no need for `^` and `$`)
 - Wollomatic already supports hostname allowlists and a filtered unix-socket endpoint today; Sockguard is stronger on exec/pull/build inspection, named profiles, ownership isolation, and visibility-controlled reads
+
+### Replacing hostname admission
+
+Sockguard doesn't admit clients by DNS name. Give the caller a fixed address on
+a network only it and Sockguard share, and allow that address:
+
+```yaml filename="compose.yaml"
+services:
+  sockguard:
+    image: ghcr.io/codeswhat/sockguard:3
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./sockguard.yaml:/etc/sockguard/sockguard.yaml:ro
+    networks: [docker-api]
+
+  traefik:
+    image: traefik:v3
+    networks:
+      docker-api:
+        ipv4_address: 172.30.0.10
+
+networks:
+  docker-api:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/28
+```
+
+```yaml filename="sockguard.yaml"
+clients:
+  allowed_cidrs: ["172.30.0.10/32"]
+```
+
+Traefik needs its public network as well. The Sockguard listener settings are
+the same as for any other TCP client.
+
+`clients.container_labels` doesn't look a caller up by name either. It reads
+allow labels from whichever container the source address belongs to.
+
+An address is only as good as the network it's on, and so is a hostname. If
+other workloads share the network, identify the caller with a client
+certificate, a header credential or a unix socket peer instead. See
+[Per-client ACLs and profiles](/configuration#per-client-acls-and-profiles).
 
 ## From 11notes/docker-socket-proxy
 

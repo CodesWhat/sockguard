@@ -750,7 +750,8 @@ func TestContainerCreatePolicyInspectNamespacePathNeedsTheHostGate(t *testing.T)
 
 		t.Run(field.jsonField+"/a value that only contains ns:", func(t *testing.T) {
 			body := fmt.Sprintf(`{"HostConfig":{%q:"xns:/proc/1/ns/x"}}`, field.jsonField)
-			if reason := inspect(t, ContainerCreateOptions{}, body); reason != "" {
+			// As a NetworkMode this names the network "xns" with an option.
+			if reason := inspect(t, ContainerCreateOptions{AllowEndpointConfig: true}, body); reason != "" {
 				t.Fatalf("inspect() reason = %q, want empty", reason)
 			}
 		})
@@ -2994,7 +2995,7 @@ func TestIsNonRootUserEdgeCases(t *testing.T) {
 		{"signed +0 with group is root", "+0:0", false},
 		{"signed zero-padded +00 is root", "+00", false},
 		{"signed +1000 is non-root", "+1000", true},
-		{"overflow is a name", "99999999999999999999", true},
+		{"oversized number is refused", "99999999999999999999", false},
 		{"non-root name", "nobody", true},
 		{"non-root uid", "1000", true},
 		{"user:group form non-root", "1000:1000", true},

@@ -58,6 +58,7 @@ const FUZZERS = [
   ["FuzzCompileRule", "./internal/filter/"],
   ["FuzzBuild", "./internal/filter/"],
   ["FuzzContainerCreate", "./internal/filter/"],
+  ["FuzzOverLimitForwardsNothingUnapproved", "./internal/filter/"],
   ["FuzzExec", "./internal/filter/"],
   ["FuzzImagePull", "./internal/filter/"],
   ["FuzzVolume", "./internal/filter/"],
@@ -80,6 +81,7 @@ const FUZZERS = [
   ["FuzzDecode", "./internal/dockerfilters/"],
   ["FuzzProxyHeadersAndBody", "./internal/proxy/"],
   ["FuzzHijackHeadersAndBody", "./internal/proxy/"],
+  ["FuzzPolicyFromEnv", "./internal/cmd/"],
   ["FuzzPathRoutingDifferential", "./internal/differential/"],
   ["FuzzVisibilityFilter", "./internal/visibility/"],
   ["FuzzLibpodPathIdentifiers", "./internal/visibility/"],
@@ -1003,7 +1005,7 @@ function stepRunScript(yamlText, stepName) {
   return body.join("\n");
 }
 
-test("release publisher signs and verifies each image repository once", () => {
+test("release publisher signs and verifies each image repository once with its own signed claim", () => {
   const raw = fs.readFileSync(
     path.join(ROOT, ".github", "workflows", "release-from-tag.yml"),
     "utf8",
@@ -1035,7 +1037,7 @@ test("release publisher signs and verifies each image repository once", () => {
     const record = path.join(tmp, "calls.txt");
     fs.writeFileSync(
       path.join(bin, "cosign"),
-      `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${record}"\n`,
+      `#!/usr/bin/env bash\n{ printf '%s\\t' "$@"; printf '\\n'; } >> "${record}"\n`,
       { mode: 0o755 },
     );
     fs.writeFileSync(path.join(bin, "sleep"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
@@ -1056,58 +1058,185 @@ test("release publisher signs and verifies each image repository once", () => {
         },
       });
       assert.equal(result.status, 0, `${step}: ${result.stderr}`);
-      const calls = fs.readFileSync(record, "utf8").trim().split("\n");
+      const calls = fs
+        .readFileSync(record, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => line.trimEnd().split("\t"));
       if (mode === "sign") {
-        assert.equal(calls.length, 1, "one cosign sign call");
-        const args = calls[0].split(" ");
-        assert.deepEqual(args.slice(0, 2), ["sign", "--yes"]);
-        assert.deepEqual(args.slice(2), expected);
+        assert.deepEqual(
+          calls,
+          expected.map((ref) => [
+            "sign",
+            "--yes",
+            "-a",
+            `docker-reference=${ref.split("@")[0]}`,
+            ref,
+          ]),
+        );
       } else {
-        const refs = calls.map((c) => c.split(" ").at(-1));
-        assert.deepEqual(refs, expected);
-        assert.ok(calls.every((c) => c.startsWith("verify ")));
+        assert.deepEqual(
+          calls.map((args) => args.at(-1)),
+          expected,
+        );
+        assert.ok(calls.every(([command]) => command === "verify"));
       }
     }
-    // Retry: a fake cosign that fails the first N sign calls.
+    // A transient failure on the second repository must only retry that repository.
     const flaky = path.join(tmp, "flaky-bin");
     fs.mkdirSync(flaky);
-    const counter = path.join(tmp, "count.txt");
-    fs.writeFileSync(path.join(flaky, "sleep"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+    const delays = path.join(tmp, "delays.txt");
+    fs.writeFileSync(
+      path.join(flaky, "sleep"),
+      `#!/usr/bin/env bash\nprintf '%s\\n' "$1" >> "${delays}"\n`,
+      { mode: 0o755 },
+    );
     fs.writeFileSync(
       path.join(flaky, "cosign"),
       [
         "#!/usr/bin/env bash",
-        `echo x >> "${counter}"`,
-        `n=$(wc -l < "${counter}")`,
-        'if [ "$n" -le "$FAKE_COSIGN_FAIL_SIGNS" ]; then exit 1; fi',
+        `printf '%s\\n' "$5" >> "${record}"`,
+        'if [ "$5" = "$FAKE_COSIGN_FAIL_REF" ]; then',
+        `  n=$(grep -cFx -- "$5" "${record}")`,
+        '  if [ "$n" -le "$FAKE_COSIGN_FAIL_SIGNS" ]; then exit 1; fi',
+        "fi",
         "",
       ].join("\n"),
       { mode: 0o755 },
     );
-    for (const [fails, wantStatus, wantCalls] of [
-      [1, 0, 2],
-      [3, 1, 3],
+    const [firstRef, flakyRef, ...remainingRefs] = expected;
+    for (const [fails, wantStatus, wantRefs, wantDelays] of [
+      [1, 0, [firstRef, flakyRef, flakyRef, ...remainingRefs], ["30"]],
+      [3, 1, [firstRef, flakyRef, flakyRef, flakyRef], ["30", "60"]],
     ]) {
-      fs.rmSync(counter, { force: true });
-      const r = spawnSync("bash", [path.join(tmp, "sign.sh")], {
+      fs.rmSync(record, { force: true });
+      fs.rmSync(delays, { force: true });
+      const result = spawnSync("bash", [path.join(tmp, "sign.sh")], {
         encoding: "utf8",
         env: {
           PATH: `${flaky}:${process.env.PATH}`,
           DIGEST: digest,
           TAGS: tags,
+          FAKE_COSIGN_FAIL_REF: flakyRef,
           FAKE_COSIGN_FAIL_SIGNS: String(fails),
         },
       });
-      const calls = fs.readFileSync(counter, "utf8").trim().split("\n").length;
-      assert.equal(r.status === 0 ? 0 : 1, wantStatus, `fail ${fails}: ${r.stderr}`);
-      assert.equal(calls, wantCalls, `fail ${fails}: sign call count`);
-      if (wantStatus !== 0) assert.match(r.stdout, /cosign sign failed after 3 attempts/u);
+      assert.equal(result.status, wantStatus, result.stderr);
+      assert.deepEqual(fs.readFileSync(record, "utf8").trim().split("\n"), wantRefs);
+      assert.deepEqual(fs.readFileSync(delays, "utf8").trim().split("\n"), wantDelays);
+      if (wantStatus !== 0) {
+        assert.ok(result.stdout.includes(`cosign sign failed after 3 attempts for ${flakyRef}`));
+      }
     }
     const empty = spawnSync("bash", [path.join(tmp, "sign.sh")], {
       encoding: "utf8",
       env: { PATH: `${bin}:${process.env.PATH}`, DIGEST: digest, TAGS: "" },
     });
     assert.notEqual(empty.status, 0, "empty tag set must fail");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("release publisher bounds Docker Hub signature visibility retries", () => {
+  const raw = fs.readFileSync(
+    path.join(ROOT, ".github", "workflows", "release-from-tag.yml"),
+    "utf8",
+  );
+  const digest = `sha256:${"a".repeat(64)}`;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "release-signature-lag-"));
+  try {
+    const bin = path.join(tmp, "bin");
+    const script = path.join(tmp, "verify.sh");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(script, stepRunScript(raw, "Verify container image signatures"));
+    for (const [name, lines] of [
+      [
+        "cosign",
+        [
+          'printf \'%s\\n\' "$*" >> "$FAKE_CALLS"',
+          'elapsed=$(cat "$FAKE_CLOCK")',
+          "if (( elapsed >= AVAILABLE_AT )); then exit 0; fi",
+          'printf \'%s\\n\' "$((elapsed + VERIFY_DURATION))" > "$FAKE_CLOCK"',
+          "printf '%s\\n' \"$VERIFY_ERROR\" >&2",
+          "exit 1",
+        ],
+      ],
+      [
+        "sleep",
+        [
+          'printf \'%s\\n\' "$1" >> "$FAKE_SLEEPS"',
+          'elapsed=$(cat "$FAKE_CLOCK")',
+          'printf \'%s\\n\' "$((elapsed + $1))" > "$FAKE_CLOCK"',
+        ],
+      ],
+      ["date", ['cat "$FAKE_CLOCK"']],
+    ]) {
+      fs.writeFileSync(path.join(bin, name), `#!/usr/bin/env bash\n${lines.join("\n")}\n`, {
+        mode: 0o755,
+      });
+    }
+
+    const callsPath = path.join(tmp, "calls.txt");
+    const sleepsPath = path.join(tmp, "sleeps.txt");
+    const clockPath = path.join(tmp, "clock.txt");
+    const missing = "Error: no signatures found";
+    const invalid = "Error: certificate identity did not match";
+    for (const [registry, error, availableAt, duration, wantStatus, wantWait] of [
+      ["docker.io", missing, 420, 0, 0, 470],
+      ["docker.io", missing, 999, 0, 1, 600],
+      ["docker.io", missing, 999, 25, 1, 400],
+      ["docker.io", invalid, 999, 0, 1, 20],
+      ["quay.io", missing, 999, 0, 1, 20],
+    ]) {
+      fs.writeFileSync(callsPath, "");
+      fs.writeFileSync(sleepsPath, "");
+      fs.writeFileSync(clockPath, "0\n");
+      const repo = `${registry}/codeswhat/sockguard`;
+      const result = spawnSync("bash", [script], {
+        encoding: "utf8",
+        timeout: 5000,
+        env: {
+          PATH: `${bin}:${process.env.PATH}`,
+          DIGEST: digest,
+          TAGS: `${repo}:3.5.12`,
+          GITHUB_REPOSITORY: "CodesWhat/sockguard",
+          FAKE_CALLS: callsPath,
+          FAKE_SLEEPS: sleepsPath,
+          FAKE_CLOCK: clockPath,
+          AVAILABLE_AT: String(availableAt),
+          VERIFY_ERROR: error,
+          VERIFY_DURATION: String(duration),
+        },
+      });
+      const context = `${registry}, ${error}, available at ${availableAt}s, ${duration}s per check`;
+      assert.equal(result.status, wantStatus, `${context}: ${result.stderr}`);
+      const calls = fs.readFileSync(callsPath, "utf8").trim().split("\n");
+      const sleeps = fs.readFileSync(sleepsPath, "utf8").trim().split("\n").map(Number);
+      assert.equal(
+        sleeps.reduce((sum, delay) => sum + delay, 0),
+        wantWait,
+        context,
+      );
+      assert.equal(calls.length, sleeps.length + 1, context);
+      const args = [
+        "verify",
+        "--certificate-identity-regexp",
+        "^https://github.com/CodesWhat/sockguard/.github/workflows/release-from-tag.yml@refs/tags/.+$",
+        "--certificate-oidc-issuer",
+        "https://token.actions.githubusercontent.com",
+        `${repo}@${digest}`,
+      ].join(" ");
+      assert.ok(
+        calls.every((call) => call === args),
+        context,
+      );
+      if (wantStatus !== 0)
+        assert.ok(
+          result.stdout.includes(`Cosign verification failed for ${repo}@${digest}`),
+          context,
+        );
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -1215,4 +1344,124 @@ test("published-image Grype scan has no Buildx setup and a bounded retrying dige
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+const IMAGE_PLATFORMS = ["linux/amd64", "linux/arm64", "linux/arm/v7"];
+const PLATFORM_SCANS = [
+  ["release-from-tag.yml", "Release: Grype Scan (Published Image"],
+  ["security-grype.yml", "Security: Grype Scan (Published Release Image"],
+];
+
+function publishedScanJob(file, jobName) {
+  const lines = fs.readFileSync(path.join(ROOT, ".github", "workflows", file), "utf8").split("\n");
+  const start = lines.findIndex((l) => l.includes(`name: "${jobName}`));
+  assert.notEqual(start, -1, `${file}: published-image Grype job not found`);
+  const next = lines.findIndex((l, i) => i > start && /^ {2}[A-Za-z0-9_-]+:\s*$/u.test(l));
+  return lines.slice(start, next === -1 ? lines.length : next).join("\n");
+}
+
+// Runs a job's digest step against a fake `docker` that prints this index.
+function resolveDigest(job, platform, manifests) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "platform-digest-"));
+  try {
+    fs.writeFileSync(path.join(tmp, "index.json"), JSON.stringify({ manifests }));
+    fs.writeFileSync(
+      path.join(tmp, "docker"),
+      `#!/usr/bin/env bash\nif [ "$2" = "version" ]; then exit 0; fi\ncat "${tmp}/index.json"\n`,
+      { mode: 0o755 },
+    );
+    const script = path.join(tmp, "digest.sh");
+    fs.writeFileSync(script, stepRunScript(job, "Resolve platform-specific digest"));
+    const out = path.join(tmp, "out.txt");
+    fs.writeFileSync(out, "");
+    const r = spawnSync("bash", [script], {
+      encoding: "utf8",
+      env: {
+        PATH: `${tmp}:${process.env.PATH}`,
+        IMAGE_REF: "ghcr.io/codeswhat/sockguard:9.9.9",
+        IMAGE_TAG: "9.9.9",
+        GITHUB_REPOSITORY: "CodesWhat/sockguard",
+        PLATFORM: platform,
+        GITHUB_OUTPUT: out,
+      },
+    });
+    return { status: r.status, stdout: r.stdout, output: fs.readFileSync(out, "utf8").trim() };
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+const entry = (letter, architecture, variant) => ({
+  digest: `sha256:${letter.repeat(64)}`,
+  platform: { os: "linux", architecture, ...(variant ? { variant } : {}) },
+});
+// arm64 carries v8 here, and an arm/v6 entry sits ahead of v7, so matching on
+// architecture or variant alone picks the wrong manifest.
+const INDEX = [
+  entry("a", "amd64"),
+  entry("b", "arm64", "v8"),
+  entry("c", "arm", "v6"),
+  entry("d", "arm", "v7"),
+  { digest: `sha256:${"e".repeat(64)}`, platform: { os: "unknown", architecture: "unknown" } },
+];
+
+test("the release publishes and scans the same image platforms", () => {
+  const release = fs.readFileSync(
+    path.join(ROOT, ".github", "workflows", "release-from-tag.yml"),
+    "utf8",
+  );
+  assert.equal(/^ {2}DOCKER_PLATFORMS: (.+)$/mu.exec(release)?.[1], IMAGE_PLATFORMS.join(","));
+  for (const [file, jobName] of PLATFORM_SCANS) {
+    const matrix = [...publishedScanJob(file, jobName).matchAll(/^ {10}- platform: (\S+)$/gmu)];
+    assert.deepEqual(
+      matrix.map((m) => m[1]),
+      IMAGE_PLATFORMS,
+      file,
+    );
+  }
+});
+
+test("published-image scans resolve each platform to its own manifest", () => {
+  for (const [file, jobName] of PLATFORM_SCANS) {
+    const job = publishedScanJob(file, jobName);
+    for (const [platform, letter] of [
+      ["linux/amd64", "a"],
+      ["linux/arm64", "b"],
+      ["linux/arm/v7", "d"],
+    ]) {
+      const r = resolveDigest(job, platform, INDEX);
+      assert.equal(r.status, 0, `${file} ${platform}: ${r.stdout}`);
+      assert.equal(
+        r.output,
+        `ref=ghcr.io/codeswhat/sockguard@sha256:${letter.repeat(64)}`,
+        `${file} ${platform}`,
+      );
+    }
+  }
+});
+
+test("a missing platform fails the scan, except arm/v7 on an already published release", () => {
+  for (const [file, jobName] of PLATFORM_SCANS) {
+    const job = publishedScanJob(file, jobName);
+    for (const platform of IMAGE_PLATFORMS) {
+      const without = INDEX.filter(
+        (m) =>
+          `${m.platform.os}/${m.platform.architecture}` !==
+          platform.split("/").slice(0, 2).join("/"),
+      );
+      const r = resolveDigest(job, platform, without);
+      const skips = file === "security-grype.yml" && platform === "linux/arm/v7";
+      assert.equal(r.status === 0, skips, `${file} ${platform}: ${r.stdout}`);
+      assert.equal(r.output, "", `${file} ${platform} must not emit a ref`);
+      assert.match(
+        r.stdout,
+        skips ? /^::notice::.*skipping/mu : /^::error::No manifest found/mu,
+        `${file} ${platform}`,
+      );
+    }
+  }
+  // With no ref there's nothing for the scanner or the SARIF upload to run on.
+  const job = publishedScanJob(...PLATFORM_SCANS[1]);
+  assert.match(job, /^ {8}if: steps\.platform_digest\.outputs\.ref != ''$/mu);
+  assert.match(job, /^ {8}if: always\(\) && steps\.grype\.outcome != 'skipped' && /mu);
 });

@@ -67,18 +67,25 @@ var controls = []Control{
 		boolCheck("container_create.allow_host_network", false, func(rb *config.RequestBodyConfig) bool { return cc(rb).AllowHostNetwork }),
 	)},
 	{ID: "5.10", Title: "Memory usage limited", Category: CategoryEnforced, Evaluate: bodyControl(nil,
-		boolCheck("container_create.require_memory_limit", true, func(rb *config.RequestBodyConfig) bool { return cc(rb).RequireMemoryLimit }),
+		withAlternatives(
+			boolCheck("container_create.require_memory_limit", true, func(rb *config.RequestBodyConfig) bool { return cc(rb).RequireMemoryLimit }),
+			positiveCeilingCheck("container_create.max_memory_bytes", func(rb *config.RequestBodyConfig) int64 { return cc(rb).MaxMemoryBytes }),
+			positiveCeilingCheck("container_create.max_memory_swap_bytes", func(rb *config.RequestBodyConfig) int64 { return cc(rb).MaxMemorySwapBytes }),
+		),
 	)},
 	{ID: "5.11", Title: "CPU priority set", Category: CategoryEnforced, Evaluate: bodyControl(
 		[]string{"Either require_cpu_limit or require_cpu_limit_hard satisfies this control."},
-		check{
-			path:     "container_create.require_cpu_limit",
-			expected: "true (require_cpu_limit or require_cpu_limit_hard)",
-			eval: func(rb *config.RequestBodyConfig) (bool, string) {
-				v := cc(rb).RequireCPULimit
-				return v || cc(rb).RequireCPULimitHard, boolStr(v)
+		withAlternatives(
+			check{
+				path:     "container_create.require_cpu_limit",
+				expected: "true (require_cpu_limit or require_cpu_limit_hard)",
+				eval: func(rb *config.RequestBodyConfig) (bool, string) {
+					v := cc(rb).RequireCPULimit
+					return v || cc(rb).RequireCPULimitHard, boolStr(v)
+				},
 			},
-		},
+			positiveCeilingCheck("container_create.max_nano_cpus", func(rb *config.RequestBodyConfig) int64 { return cc(rb).MaxNanoCPUs }),
+		),
 		check{
 			path:          "container_create.require_cpu_limit_hard",
 			expected:      "true (require_cpu_limit or require_cpu_limit_hard)",
@@ -156,7 +163,10 @@ var controls = []Control{
 		boolCheck("container_create.require_no_new_privileges", true, func(rb *config.RequestBodyConfig) bool { return cc(rb).RequireNoNewPrivileges }),
 	)},
 	{ID: "5.28", Title: "PIDs cgroup limit used", Category: CategoryEnforced, Evaluate: bodyControl(nil,
-		boolCheck("container_create.require_pids_limit", true, func(rb *config.RequestBodyConfig) bool { return cc(rb).RequirePidsLimit }),
+		withAlternatives(
+			boolCheck("container_create.require_pids_limit", true, func(rb *config.RequestBodyConfig) bool { return cc(rb).RequirePidsLimit }),
+			positiveCeilingCheck("container_create.max_pids", func(rb *config.RequestBodyConfig) int64 { return cc(rb).MaxPids }),
+		),
 	)},
 	{ID: "5.29", Title: "Default bridge network not used", Category: CategoryEnforced, Evaluate: bodyControl([]string{optInNote,
 		"The list must not name the default bridge for this control to hold."},

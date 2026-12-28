@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	requestfilter "github.com/codeswhat/sockguard/v3/app/internal/filter"
+	"github.com/codeswhat/sockguard/v3/app/internal/logopt"
 	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
@@ -306,7 +307,7 @@ func (f *Filter) modifyContainerInspect(resp *http.Response) error {
 		if err := redactNestedValueIfPresent(payload, "Config", "Secrets", []any{}); err != nil {
 			return rejectResponse(err)
 		}
-		if err := redactOptionMap(payload, "HostConfig", "LogConfig", "Config"); err != nil {
+		if err := redactLogOptionMap(payload, "HostConfig", "LogConfig", "Config"); err != nil {
 			return rejectResponse(err)
 		}
 	}
@@ -348,6 +349,13 @@ func (f *Filter) modifyContainerInspect(resp *http.Response) error {
 		} {
 			redactStringField(payload, key)
 		}
+		// Podman's native inspect repeats the log file's path here. Docker's
+		// LogConfig has no Path.
+		logConfig, _, err := nestedMapValue(payload, "HostConfig", "LogConfig")
+		if err != nil {
+			return rejectResponse(err)
+		}
+		redactStringField(logConfig, "Path")
 		if err := redactGraphDriverData(payload); err != nil {
 			return rejectResponse(err)
 		}
@@ -671,6 +679,26 @@ func redactOptionMap(payload map[string]any, path ...string) error {
 		return err
 	}
 	for key := range options {
+		options[key] = redactedValue
+	}
+	return nil
+}
+
+// replayableLogOptions names the log driver options whose values pass through
+// redact_sensitive_data. The list is shared with the approval page.
+var replayableLogOptions = logopt.Replayable
+
+// redactLogOptionMap masks log driver option values except the string values
+// of replayableLogOptions. A missing or null object is preserved.
+func redactLogOptionMap(payload map[string]any, path ...string) error {
+	options, found, err := nestedMapValue(payload, path...)
+	if err != nil || !found {
+		return err
+	}
+	for key, value := range options {
+		if _, isString := value.(string); isString && replayableLogOptions[key] {
+			continue
+		}
 		options[key] = redactedValue
 	}
 	return nil
@@ -1255,7 +1283,7 @@ func (f *Filter) redactContainerSpec(containerSpec map[string]any) error {
 
 func (f *Filter) redactSwarmTaskSpec(taskSpec map[string]any) error {
 	if f.opts.RedactSensitiveData {
-		if err := redactOptionMap(taskSpec, "LogDriver", "Options"); err != nil {
+		if err := redactLogOptionMap(taskSpec, "LogDriver", "Options"); err != nil {
 			return err
 		}
 	}

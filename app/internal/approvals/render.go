@@ -16,6 +16,9 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/logopt"
+	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
 // Rendering bounds (design note, section 10). A request that does not fit is
@@ -42,7 +45,7 @@ const (
 	// begins with the marker.
 	leavesMarker = "--- leaves ---"
 
-	redactedEnvValue = "<hidden>"
+	redactedValue = "<hidden>"
 )
 
 // ErrNotRenderable is returned, wrapped in a *RenderError, for a request the
@@ -79,6 +82,9 @@ const (
 	ReasonValueTooLong  = "value_too_long"
 	ReasonInvalidQuery  = "invalid_query"
 	ReasonTooLarge      = "too_large"
+	// ReasonUnshowableAddress is a log destination the operator can't be
+	// shown without also being shown a credential.
+	ReasonUnshowableAddress = "unshowable_address"
 )
 
 // RenderInput is what the operator is shown for one ask. It carries no id or
@@ -91,11 +97,14 @@ type RenderInput struct {
 	Principal string
 	// Source is the client address as the proxy saw it.
 	Source string
-	// Rule is the 1-based number of the matched hold rule and Reason its
+	// Rule is the 1-based number of the matched rule and Reason its
 	// configured reason, if any.
 	Rule   int
 	Reason string
-	Method string
+	// OverLimit is set for a request the profile's limits refused and the
+	// rule's over_limit block passed.
+	OverLimit *OverLimit
+	Method    string
 	// Path is the normalized path the rules matched. RawPath is the path as
 	// received and is shown only when it differs.
 	Path    string
@@ -115,6 +124,28 @@ type RenderInput struct {
 	// and a name can be re-pointed between the ask and the retry, so the
 	// operator is shown the ID the approval is bound to.
 	ExecContainerID string
+}
+
+// OverLimit is what the operator is told about a request past a limit.
+type OverLimit struct {
+	// Refusal is the reason the normal limits refused the request.
+	Refusal string
+	// Limits is every limit the request is past.
+	Limits []Limit
+}
+
+// Limit is one over_limit key the request is past.
+type Limit struct {
+	Key string
+	// Entries are what the request asks a list key for that the normal list
+	// lacks.
+	Entries []string
+	// Requested is what the request asks of a numeric key, Normal the
+	// profile's ceiling and Allowed the rule's.
+	Requested, Normal, Allowed int64
+	// DefaultSwap is set for a memory and swap total the request doesn't
+	// name, which the daemon takes to be twice the memory limit.
+	DefaultSwap bool
 }
 
 // Flag is one typed highlight. It is a reading aid: the leaf listing is the
@@ -204,6 +235,11 @@ func Render(in RenderInput) (Rendering, error) {
 		return out, err
 	}
 	b.WriteString("rule: " + strconv.Itoa(in.Rule) + " reason: " + reason + "\n")
+	if in.OverLimit != nil {
+		if err := writeOverLimit(&b, in.OverLimit); err != nil {
+			return out, err
+		}
+	}
 
 	method, err := quoteBounded("method", in.Method, MaxRenderValueBytes)
 	if err != nil {
@@ -241,6 +277,17 @@ func Render(in RenderInput) (Rendering, error) {
 			v, err := quoteBounded("query value", p[1], MaxRenderValueBytes)
 			if err != nil {
 				return out, err
+			}
+			// The original value is bounded first, so hiding it never lets
+			// an oversized one through.
+			shown := queryValue(in.Path, p[0], p[1])
+			if takesLogOptionsQuery(in.Method, in.Path) && strings.EqualFold(p[0], "logOptions") {
+				if shown, err = queryLogOption(p[1]); err != nil {
+					return out, err
+				}
+			}
+			if shown != p[1] {
+				v = strconv.QuoteToASCII(shown)
 			}
 			b.WriteString("  " + k + " = " + v + "\n")
 		}
@@ -281,6 +328,9 @@ func Render(in RenderInput) (Rendering, error) {
 	}
 
 	flags := riskFlags(in.Method, in.Path, tree)
+	if in.OverLimit != nil {
+		flags = append(flags, Flag{Code: FlagOverLimit, Detail: "past the normal limits of this client"})
+	}
 	if len(flags) == 0 {
 		b.WriteString("flags: none\n")
 	} else {
@@ -304,6 +354,35 @@ func Render(in RenderInput) (Rendering, error) {
 	out.Leaves = len(leaves)
 	out.ZeroLeaves = zero
 	return out, nil
+}
+
+// writeOverLimit writes the over_limit section of the summary tier.
+func writeOverLimit(b *strings.Builder, over *OverLimit) error {
+	refusal, err := quoteBounded("refusal reason", over.Refusal, MaxRenderValueBytes)
+	if err != nil {
+		return err
+	}
+	b.WriteString("over limit: the normal limits refuse this request\n  refused: " + refusal + "\n")
+	b.WriteString("  past the normal limits:\n")
+	for _, limit := range over.Limits {
+		if len(limit.Entries) == 0 {
+			asks := "requests " + strconv.FormatInt(limit.Requested, 10)
+			if limit.DefaultSwap {
+				asks = "requests no swap value, so memory plus swap is twice the memory limit, " + strconv.FormatInt(limit.Requested, 10)
+			}
+			b.WriteString("    " + limit.Key + ": " + asks + ", normal limit " + strconv.FormatInt(limit.Normal, 10) +
+				", this rule allows " + strconv.FormatInt(limit.Allowed, 10) + "\n")
+			continue
+		}
+		quoted := make([]string, len(limit.Entries))
+		for i, entry := range limit.Entries {
+			if quoted[i], err = quoteBounded(limit.Key, entry, MaxRenderValueBytes); err != nil {
+				return err
+			}
+		}
+		b.WriteString("    " + limit.Key + ": requests " + strings.Join(quoted, ", ") + ", not in the normal list\n")
+	}
+	return nil
 }
 
 // quoteBounded escapes s to ASCII with Go %+q rules, so control characters,
@@ -348,6 +427,64 @@ func queryPairs(raw string) ([][2]string, error) {
 		}
 	}
 	return pairs, nil
+}
+
+// queryValue returns the text shown for one query pair. dockerode clients
+// repeat the whole create body in the query string, where the engine ignores
+// it, so environment values are hidden there as they are in the body. A
+// TaskTemplate is one JSON value that can hold them, so all of it is hidden,
+// and so is one that can hold log options.
+func queryValue(path, key, value string) string {
+	if !carriesEnvBody(path) {
+		return value
+	}
+	switch {
+	case strings.EqualFold(key, "TaskTemplate"), strings.EqualFold(key, "log_configuration"):
+		return redactedValue
+	case strings.EqualFold(key, "HostConfig"):
+		if value != "" && mayHoldLogConfig(value) {
+			return redactedValue
+		}
+	case strings.EqualFold(key, "Env"):
+		if t := strings.TrimSpace(value); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
+			return redactedValue
+		}
+		if name, _, ok := strings.Cut(value, "="); ok {
+			return name + "=" + redactedValue
+		}
+	}
+	return value
+}
+
+// mayHoldLogConfig reports whether a HostConfig query value has a LogConfig,
+// or can't be read to rule one out.
+func mayHoldLogConfig(value string) bool {
+	dec := json.NewDecoder(strings.NewReader(value))
+	tree, err := parseJSON(dec, 0)
+	host, ok := tree.(*jsonObject)
+	if err != nil || !ok {
+		return true
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return true
+	}
+	_, found := host.get("LogConfig")
+	return found
+}
+
+// carriesEnvBody reports whether path takes a body with environment values:
+// container create, exec create, commit, and service create and update.
+func carriesEnvBody(path string) bool {
+	segs := strings.Split(strings.Trim(path, "/"), "/")
+	n := len(segs)
+	if n >= 2 && segs[n-1] == "create" {
+		return segs[n-2] == "containers" || segs[n-2] == "services"
+	}
+	if segs[n-1] == "commit" {
+		return true
+	}
+	return n >= 3 && (segs[n-3] == "containers" && segs[n-1] == "exec" ||
+		segs[n-3] == "services" && segs[n-1] == "update")
 }
 
 // headerNames lists the canonical, escaped names of the headers that are
@@ -424,7 +561,7 @@ func readBody(body []byte) (tree any, leaves []leaf, zero int, err error) {
 	}
 
 	w := leafWalk{}
-	if err := w.walk(tree, envNone); err != nil {
+	if err := w.walk(tree, redactNone); err != nil {
 		return nil, nil, 0, err
 	}
 	return tree, w.leaves, w.zero, nil
@@ -518,16 +655,25 @@ type pathSeg struct {
 	isIdx bool
 }
 
-// envMode says how the walk redacts the values below an environment field.
-type envMode int
+// redactMode says how the walk redacts the values below an environment field
+// or a log driver's options.
+type redactMode int
 
 const (
-	envNone envMode = iota
+	redactNone redactMode = iota
 	// envList is Docker's Env, a list of NAME=value strings: the name stays,
 	// the value is hidden.
 	envList
 	// envMap hides every string value in an environment map.
 	envMap
+	// logOptions is a log driver's options object: each value is judged by its
+	// option name.
+	logOptions
+	// logAddress is an option naming where logs go. Credentials an address can
+	// carry are hidden.
+	logAddress
+	// logHidden hides every value below it.
+	logHidden
 )
 
 type leafWalk struct {
@@ -544,9 +690,9 @@ type leafWalk struct {
 // list). A key called env anywhere else, such as a network named env, is
 // ordinary data and is shown. Maps at recognized locations hide string values
 // even when a different entry has an invalid type.
-func (w *leafWalk) envModeFor(key string, v any) envMode {
+func (w *leafWalk) envModeFor(key string, v any) redactMode {
 	if !strings.EqualFold(key, "Env") || !w.atEnvParent() {
-		return envNone
+		return redactNone
 	}
 	switch v.(type) {
 	case []any:
@@ -554,7 +700,104 @@ func (w *leafWalk) envModeFor(key string, v any) envMode {
 	case *jsonObject:
 		return envMap
 	}
-	return envNone
+	return redactNone
+}
+
+// logModeFor picks the redaction of a log driver's options object, by position
+// like envModeFor: HostConfig.LogConfig.Config of a container create,
+// TaskTemplate.LogDriver.Options of a service spec, log_configuration.options
+// of a libpod create and TaskDefaults.LogDriver.Options of a swarm spec, which
+// /swarm/init nests under Spec. Anything there that isn't an object is hidden.
+func (w *leafWalk) logModeFor(key string, v any) redactMode {
+	var found bool
+	switch {
+	case strings.EqualFold(key, "Config"):
+		found = w.at("HostConfig", "LogConfig")
+	case strings.EqualFold(key, "Options"):
+		found = w.at("log_configuration") || w.at("TaskTemplate", "LogDriver") ||
+			w.at("TaskDefaults", "LogDriver") || w.at("Spec", "TaskDefaults", "LogDriver")
+	}
+	if !found {
+		return redactNone
+	}
+	if _, ok := v.(*jsonObject); ok {
+		return logOptions
+	}
+	return logHidden
+}
+
+// at reports whether the walk is inside exactly these object keys.
+func (w *leafWalk) at(keys ...string) bool {
+	return slices.EqualFunc(w.stack, keys, func(s pathSeg, key string) bool {
+		return !s.isIdx && strings.EqualFold(s.key, key)
+	})
+}
+
+// logOptionMode judges one log option. Only a string under a known name is
+// shown, and an unknown name is assumed to hold a credential. Names match
+// exactly, as dockerd reads them, except those Podman reads lowercased that
+// decide where logs go: driver, path and the address options.
+func logOptionMode(key string, v any) redactMode {
+	if _, ok := v.(string); ok {
+		name := logopt.OptionName(key)
+		switch {
+		case logopt.IsAddressOption(name) || name == logopt.CredentialsEndpointOption:
+			return logAddress
+		// Podman's driver override and log file.
+		case name == "driver" || name == "path":
+			return redactNone
+		case logopt.Replayable[key] || approvalLogOptions[key]:
+			return redactNone
+		}
+	}
+	return logHidden
+}
+
+// shownLogAddress is logopt.ShownAddress, refusing the request when the
+// destination can't be shown.
+func shownLogAddress(key, value string) (string, error) {
+	shown, ok := logopt.ShownAddress(key, value)
+	if !ok {
+		return "", notRenderable(ReasonUnshowableAddress, "the %s log option holds an address that can't be shown safely", logopt.OptionName(key))
+	}
+	return shown, nil
+}
+
+// queryLogOption applies the body's log option rules to one key=value entry of
+// a logOptions query parameter.
+func queryLogOption(option string) (string, error) {
+	key, value, ok := strings.Cut(option, "=")
+	if !ok {
+		return option, nil
+	}
+	switch logOptionMode(key, value) {
+	case redactNone:
+		return option, nil
+	case logAddress:
+		shown, err := shownLogAddress(key, value)
+		return key + "=" + shown, err
+	}
+	return key + "=" + redactedValue, nil
+}
+
+// takesLogOptionsQuery reports whether the request is Podman's kube play, which
+// takes log options in the query.
+func takesLogOptionsQuery(method, path string) bool {
+	m, ok := route.Lookup(method, path)
+	return ok && m.Class().Hook == route.HookLibpodPlayKube
+}
+
+// approvalLogOptions are the options an approver needs to judge where logs go.
+// None holds a credential. They are shown here on top of logopt.Replayable,
+// which keeps locations out of inspect responses.
+var approvalLogOptions = map[string]bool{
+	"awslogs-region": true, "awslogs-group": true, "awslogs-stream": true,
+	"awslogs-create-group": true, "awslogs-create-stream": true,
+	"gcp-project": true, "gcp-meta-zone": true, "gcp-meta-name": true, "gcp-meta-id": true,
+	"splunk-index": true, "splunk-source": true, "splunk-sourcetype": true,
+	"splunk-capath": true, "splunk-caname": true,
+	"syslog-tls-ca-cert": true, "syslog-tls-cert": true, "syslog-tls-key": true,
+	"loki-tls-ca-file": true, "loki-tls-cert-file": true, "loki-tls-key-file": true,
 }
 
 // atEnvParent reports whether the walk is at the root, or at
@@ -574,7 +817,7 @@ func (w *leafWalk) atEnvParent() bool {
 	return false
 }
 
-func (w *leafWalk) walk(v any, mode envMode) error {
+func (w *leafWalk) walk(v any, mode redactMode) error {
 	switch t := v.(type) {
 	case *jsonObject:
 		if len(t.keys) == 0 {
@@ -582,8 +825,13 @@ func (w *leafWalk) walk(v any, mode envMode) error {
 		}
 		for i, k := range t.keys {
 			child := mode
-			if child == envNone {
-				child = w.envModeFor(k, t.vals[i])
+			switch mode {
+			case redactNone:
+				if child = w.envModeFor(k, t.vals[i]); child == redactNone {
+					child = w.logModeFor(k, t.vals[i])
+				}
+			case logOptions:
+				child = logOptionMode(k, t.vals[i])
 			}
 			w.stack = append(w.stack, pathSeg{key: k})
 			err := w.walk(t.vals[i], child)
@@ -607,20 +855,35 @@ func (w *leafWalk) walk(v any, mode envMode) error {
 	case nil:
 		return w.emit("null", true)
 	case bool:
+		if mode == logHidden {
+			return w.emit(strconv.QuoteToASCII(redactedValue), false)
+		}
 		return w.emit(strconv.FormatBool(t), !t)
 	case json.Number:
+		if mode == logHidden {
+			return w.emit(strconv.QuoteToASCII(redactedValue), false)
+		}
 		if len(t) > MaxRenderValueBytes {
 			return notRenderable(ReasonValueTooLong, "a number is %d bytes long", len(t))
 		}
 		return w.emit(string(t), numberIsZero(string(t)))
 	case string:
-		if mode == envMap {
-			return w.emit(strconv.QuoteToASCII(redactedEnvValue), t == "")
+		if mode == envMap || mode == logHidden {
+			return w.emit(strconv.QuoteToASCII(redactedValue), t == "")
 		}
-		if mode == envList {
+		switch mode {
+		case envList:
 			if name, _, ok := strings.Cut(t, "="); ok {
-				t = name + "=" + redactedEnvValue
+				t = name + "=" + redactedValue
 			}
+		case logAddress:
+			// logAddress is only set for the value of an option, so the
+			// last segment is its name.
+			shown, err := shownLogAddress(w.stack[len(w.stack)-1].key, t)
+			if err != nil {
+				return err
+			}
+			t = shown
 		}
 		q, err := quoteBounded("a value", t, MaxRenderValueBytes)
 		if err != nil {

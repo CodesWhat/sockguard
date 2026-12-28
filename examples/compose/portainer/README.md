@@ -10,6 +10,7 @@
 |---|---|
 | sockguard: `read_only`, `cap_drop: ALL`, `no-new-privileges` | Enabled |
 | No raw socket in Portainer container | Yes — named volume unix socket |
+| [Temporary storage for uploads](https://getsockguard.com/docs/configuration#temporary-storage-for-uploads) | `sockguard-tmp` volume at `/tmp`, used while image loads, container archives and plugins are inspected |
 | Structured audit log | Yes — every API call logged |
 | Container create inspection | Yes — blocks privileged/host-network by default |
 | Exec write guard | Disabled — `insecure_allow_body_blind_writes: true` required for Portainer exec |

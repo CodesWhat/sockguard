@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/logopt"
 	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
@@ -325,4 +326,13 @@ func FuzzLogDriverPolicy(f *testing.F) {
 		req.URL.RawQuery = rawQuery
 		_, _ = newLibpodPlayKubePolicy(LibpodPlayKubeOptions{AllowedLogDrivers: []string{"json-file"}}).inspect(nil, req, "/libpod/play/kube")
 	})
+}
+
+// The approval page has to show where each destination option sends the logs.
+func TestLogEndpointOptionsAreShownAsAddresses(t *testing.T) {
+	for _, name := range LogEndpointOptionKeys() {
+		if !logopt.IsAddressOption(name) && name != logopt.CredentialsEndpointOption {
+			t.Errorf("%s is a log destination the approval page does not treat as an address", name)
+		}
+	}
 }

@@ -39,7 +39,7 @@ func FuzzImageLoad(f *testing.F) {
 	})
 
 	f.Fuzz(func(t *testing.T, body []byte) {
-		body = truncateParserFuzzBytes(body, maxImageLoadBodyBytes+1024)
+		body = truncateParserFuzzBytes(body, int(DefaultImageLoadMaxBodyBytes)+1024)
 
 		fuzzVerdictOracle(t, "image load", body, func(b []byte) (string, error) {
 			req := httptest.NewRequest(http.MethodPost, "/images/load", bytes.NewReader(b))

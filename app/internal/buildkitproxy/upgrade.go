@@ -2,6 +2,7 @@ package buildkitproxy
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -181,17 +182,21 @@ func dialDaemonH2C(ctx context.Context, dialer Dialer, path string, header http.
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
+	// The deadline bounds the handshake, but canceling ctx doesn't reach a
+	// blocked read or write. Closing the connection does.
+	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopCancel()
 
 	if err := req.Write(conn); err != nil {
 		_ = conn.Close()
-		return nil, nil, fmt.Errorf("buildkitproxy: write daemon upgrade request: %w", err)
+		return nil, nil, fmt.Errorf("buildkitproxy: write daemon upgrade request: %w", cmp.Or(ctx.Err(), err))
 	}
 
 	br := bufio.NewReaderSize(conn, 64<<10)
 	resp, err := http.ReadResponse(br, req)
 	if err != nil {
 		_ = conn.Close()
-		return nil, nil, fmt.Errorf("buildkitproxy: read daemon upgrade response: %w", err)
+		return nil, nil, fmt.Errorf("buildkitproxy: read daemon upgrade response: %w", cmp.Or(ctx.Err(), err))
 	}
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		_ = resp.Body.Close()
@@ -214,6 +219,13 @@ func dialDaemonH2C(ctx context.Context, dialer Dialer, path string, header http.
 	// bridge itself owns idle/read timeouts on the live tunnel (see
 	// bridge.go's use of Limits.IdleTimeout/ReadIdleTimeout).
 	_ = conn.SetDeadline(time.Time{})
+
+	// false means ctx was canceled and the connection is closed or closing.
+	if !stopCancel() {
+		_ = resp.Body.Close()
+		_ = conn.Close()
+		return nil, nil, fmt.Errorf("buildkitproxy: daemon upgrade: %w", ctx.Err())
+	}
 
 	return &bufferedConn{Conn: conn, r: br}, resp, nil
 }

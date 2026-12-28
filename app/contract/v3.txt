@@ -1,0 +1,1104 @@
+# sockguard v3 contract: names that stay for the whole major version. See
+# docs/content/docs/stability.mdx. One fact per line, sorted by byte:
+#   command <path>
+#   exit <code> <meaning>
+#   flag <command> --<name> <type> [-<shorthand>]   (root) is sockguard itself
+#   metric <name> <type> [<label>,...]
+#   reason_code <code>
+#   removed <line> -- <reason>   a line dropped for a security reason
+#   schema <file under website/public/schema>
+#   schema_field <file>[#<$defs entry>] <property path> <type>[|<type>...] required|optional|element
+#   schema_value <file>[#<$defs entry>] <property path> <JSON value>
+# In a property path, [] is an array item and * a map value; element marks
+# their type. A type of any means the schema doesn't limit it.
+# sockguard.schema.json is config input, so only its top-level keys are listed.
+# To update it, run from app/:
+#   go test ./internal/contract; go test ./internal/cmd -run Contract
+# and add or remove the lines they print. Adding is fine. CI refuses to drop a
+# line that the newest release in CHANGELOG.md shipped unless a removed entry
+# records why, and within a major version that's only for security.
+command approvals
+command approvals approve
+command approvals deny
+command approvals list
+command approvals show
+command credential
+command credential hash
+command credential new
+command frontend
+command healthcheck
+command match
+command policy
+command policy from-env
+command policy suggest
+command report
+command serve
+command tls
+command tls bootstrap
+command validate
+command verify
+command version
+exit 0 success
+exit 1 error
+flag (root) --config string -c
+flag (root) --policy-bundle-trust-config string
+flag approvals --address string
+flag approvals --config string -c
+flag approvals --policy-bundle-trust-config string
+flag approvals --socket string
+flag approvals --tls-ca string
+flag approvals --tls-cert string
+flag approvals --tls-key string
+flag approvals --tls-server-name string
+flag approvals approve --address string
+flag approvals approve --config string -c
+flag approvals approve --note string
+flag approvals approve --out string
+flag approvals approve --policy-bundle-trust-config string
+flag approvals approve --remember bool
+flag approvals approve --socket string
+flag approvals approve --tls-ca string
+flag approvals approve --tls-cert string
+flag approvals approve --tls-key string
+flag approvals approve --tls-server-name string
+flag approvals approve --yes bool
+flag approvals deny --address string
+flag approvals deny --config string -c
+flag approvals deny --note string
+flag approvals deny --policy-bundle-trust-config string
+flag approvals deny --socket string
+flag approvals deny --tls-ca string
+flag approvals deny --tls-cert string
+flag approvals deny --tls-key string
+flag approvals deny --tls-server-name string
+flag approvals list --address string
+flag approvals list --all bool
+flag approvals list --config string -c
+flag approvals list --json bool
+flag approvals list --policy-bundle-trust-config string
+flag approvals list --socket string
+flag approvals list --tls-ca string
+flag approvals list --tls-cert string
+flag approvals list --tls-key string
+flag approvals list --tls-server-name string
+flag approvals show --address string
+flag approvals show --config string -c
+flag approvals show --json bool
+flag approvals show --policy-bundle-trust-config string
+flag approvals show --socket string
+flag approvals show --tls-ca string
+flag approvals show --tls-cert string
+flag approvals show --tls-key string
+flag approvals show --tls-server-name string
+flag credential --config string -c
+flag credential --policy-bundle-trust-config string
+flag credential hash --config string -c
+flag credential hash --policy-bundle-trust-config string
+flag credential new --config string -c
+flag credential new --expires string
+flag credential new --format string
+flag credential new --id string
+flag credential new --no-expiry bool
+flag credential new --out string
+flag credential new --policy-bundle-trust-config string
+flag credential new --profile string
+flag credential new --valid-for string
+flag frontend --config string -c
+flag frontend --host string
+flag frontend --operations-file string
+flag frontend --opt stringArray
+flag frontend --output-image string
+flag frontend --policy-bundle-trust-config string
+flag frontend --runtime-context string
+flag frontend --tls-ca string
+flag frontend --tls-cert string
+flag frontend --tls-key string
+flag healthcheck --config string -c
+flag healthcheck --health-probe-address string
+flag healthcheck --listen-socket string
+flag healthcheck --policy-bundle-trust-config string
+flag healthcheck --timeout duration
+flag match --body string
+flag match --body-file string
+flag match --config string -c
+flag match --method string -X
+flag match --output string -o
+flag match --path string
+flag match --policy-bundle-trust-config string
+flag match --profile string
+flag match --source-ip string
+flag policy --config string -c
+flag policy --policy-bundle-trust-config string
+flag policy from-env --config string -c
+flag policy from-env --policy-bundle-trust-config string
+flag policy suggest --config string -c
+flag policy suggest --from string
+flag policy suggest --policy-bundle-trust-config string
+flag report --config string -c
+flag report --output string -o
+flag report --policy-bundle-trust-config string
+flag serve --config string -c
+flag serve --deny-verbosity string
+flag serve --health-probe-address string
+flag serve --listen-socket string
+flag serve --log-format string
+flag serve --log-level string
+flag serve --policy-bundle-trust-config string
+flag serve --upstream-socket string
+flag tls --config string -c
+flag tls --policy-bundle-trust-config string
+flag tls bootstrap --client stringSlice
+flag tls bootstrap --config string -c
+flag tls bootstrap --dir string
+flag tls bootstrap --force bool
+flag tls bootstrap --policy-bundle-trust-config string
+flag tls bootstrap --server-name stringSlice
+flag validate --config string -c
+flag validate --policy-bundle-trust-config string
+flag validate --strict bool
+flag verify --config string -c
+flag verify --json bool
+flag verify --listen-socket string
+flag verify --policy-bundle-trust-config string
+flag verify --upstream-socket string
+flag version --config string -c
+flag version --output string -o
+flag version --policy-bundle-trust-config string
+metric sockguard_approval_decision_seconds histogram
+metric sockguard_approval_grants_unused gauge
+metric sockguard_approval_requests_total counter outcome,profile
+metric sockguard_approval_waiters gauge
+metric sockguard_approval_webhook_total counter result
+metric sockguard_approvals_pending gauge profile
+metric sockguard_build_info gauge build_date,commit,go_version,version
+metric sockguard_client_credential_authentications_total counter credential_id,profile
+metric sockguard_client_credential_ended_streams_total counter credential_id,profile,reason
+metric sockguard_client_credential_expiry_timestamp_seconds gauge credential_id,profile
+metric sockguard_config_reload_last_success_timestamp_seconds gauge
+metric sockguard_config_reload_total counter result
+metric sockguard_http_denied_requests_total counter listener,mode,profile,reason_code,route
+metric sockguard_http_request_duration_seconds histogram decision,listener,method,profile,route
+metric sockguard_http_requests_active gauge
+metric sockguard_http_requests_total counter decision,listener,method,profile,route,status
+metric sockguard_inflight_requests gauge profile
+metric sockguard_listener_up gauge listener,network,role
+metric sockguard_otlp_export_requests_total counter result
+metric sockguard_otlp_spans_dropped_total counter reason
+metric sockguard_otlp_spans_exported_total counter
+metric sockguard_policy_version gauge
+metric sockguard_start_time_seconds gauge
+metric sockguard_throttle_requests_total counter mode,profile,reason_code
+metric sockguard_upstream_api_up gauge
+metric sockguard_upstream_readiness_checks_total counter result
+metric sockguard_upstream_socket_up gauge
+metric sockguard_upstream_watchdog_checks_total counter result
+reason_code admin_approval_audit_unavailable
+reason_code admin_approval_bad_body
+reason_code admin_approval_bad_decision
+reason_code admin_approval_bad_note
+reason_code admin_approval_bad_state
+reason_code admin_approval_closed
+reason_code admin_approval_content_type
+reason_code admin_approval_cross_site
+reason_code admin_approval_error
+reason_code admin_approval_invalid
+reason_code admin_approval_not_found
+reason_code admin_approval_not_pending
+reason_code admin_approval_seen_mismatch
+reason_code admin_approval_seen_required
+reason_code admin_approval_unidentified
+reason_code admin_body_read_timeout
+reason_code admin_body_too_large
+reason_code admin_method_not_allowed
+reason_code admin_policy_version_unavailable
+reason_code admin_unknown_path
+reason_code admin_validation_failed
+reason_code approval_cancelled
+reason_code approval_denied
+reason_code approval_expired
+reason_code approval_not_holdable
+reason_code approval_pending
+reason_code approval_queue_full
+reason_code approval_rate_limited
+reason_code approval_stale
+reason_code approved_by_operator
+reason_code audit_unavailable
+reason_code buildkit_build_denied_under_ownership
+reason_code buildkit_byte_limit_exceeded
+reason_code buildkit_credential_call_limit_exceeded
+reason_code buildkit_file_limit_exceeded
+reason_code buildkit_image_owner_denied
+reason_code buildkit_internal_error
+reason_code buildkit_invalid_ref
+reason_code buildkit_invalid_session
+reason_code buildkit_message_too_large
+reason_code buildkit_method_denied
+reason_code buildkit_path_rejected
+reason_code buildkit_policy_denied
+reason_code buildkit_protocol_error
+reason_code buildkit_ref_limit_exceeded
+reason_code buildkit_ref_not_owned
+reason_code buildkit_response_filter_failed
+reason_code buildkit_schema_drift
+reason_code buildkit_schema_unsupported
+reason_code buildkit_session_limit_exceeded
+reason_code buildkit_session_mismatch
+reason_code buildkit_tunnel_unmediated
+reason_code buildkit_upload_key_limit_exceeded
+reason_code buildkit_upload_token_invalid
+reason_code client_acl_misconfigured
+reason_code client_credential_expired
+reason_code client_credential_malformed
+reason_code client_credential_mismatch
+reason_code client_credential_missing
+reason_code client_credential_removed
+reason_code client_credential_throttled
+reason_code client_credential_transport_not_allowed
+reason_code client_credential_unknown
+reason_code client_identity_lookup_failed
+reason_code client_ip_not_allowed
+reason_code client_label_acl_delegation_denied
+reason_code client_label_acl_evaluation_failed
+reason_code client_label_acl_link_local_unresolved
+reason_code client_label_acl_lookup_failed
+reason_code client_label_policy_denied_request
+reason_code client_policy_profile_unresolved
+reason_code client_profile_config_invalid
+reason_code concurrency_cap
+reason_code container_create_unknown_field
+reason_code decision_not_committed
+reason_code exec_session_not_admitted
+reason_code image_store_reference
+reason_code listener_config_missing
+reason_code listener_identity_missing
+reason_code listener_profile_not_allowed
+reason_code matched_allow_rule
+reason_code matched_deny_rule
+reason_code matched_hold_rule
+reason_code mutation_apply_failed
+reason_code mutation_postcondition_failed
+reason_code mutation_request_invalid
+reason_code mutation_request_too_large
+reason_code network_not_internal
+reason_code no_matching_allow_rule
+reason_code non_canonical_method
+reason_code owner_filter_key_invalid
+reason_code owner_libpod_artifact_add_unscopeable
+reason_code owner_libpod_artifact_extract_unscopeable
+reason_code owner_libpod_artifact_json_unscopeable
+reason_code owner_libpod_artifact_list_unscopeable
+reason_code owner_libpod_artifact_local_add_unscopeable
+reason_code owner_libpod_artifact_pull_unscopeable
+reason_code owner_libpod_artifact_push_unscopeable
+reason_code owner_libpod_artifact_remove_one_unscopeable
+reason_code owner_libpod_artifact_remove_unscopeable
+reason_code owner_libpod_autoupdate_unscopeable
+reason_code owner_libpod_container_stats_unscopeable
+reason_code owner_libpod_data_usage_unscopeable
+reason_code owner_libpod_generate_kube_unscopeable
+reason_code owner_libpod_generate_systemd_unscopeable
+reason_code owner_libpod_kube_down_unscopeable
+reason_code owner_libpod_kube_generate_unscopeable
+reason_code owner_libpod_manifest_exists_unscopeable
+reason_code owner_libpod_manifest_json_unscopeable
+reason_code owner_libpod_manifest_write_unscopeable
+reason_code owner_libpod_pod_prune_unscopeable
+reason_code owner_libpod_pod_stats_unscopeable
+reason_code owner_libpod_quadlet_exists_unscopeable
+reason_code owner_libpod_quadlet_file_unscopeable
+reason_code owner_libpod_quadlet_list_unscopeable
+reason_code owner_libpod_quadlet_remove_unscopeable
+reason_code owner_libpod_quadlet_write_unscopeable
+reason_code owner_libpod_secret_list_unscopeable
+reason_code owner_libpod_show_mounted_unscopeable
+reason_code owner_libpod_system_check_unscopeable
+reason_code owner_libpod_system_prune_unscopeable
+reason_code owner_libpod_volume_rename_unscopeable
+reason_code owner_membership_lookup_budget_exceeded
+reason_code owner_name_lock_capacity
+reason_code owner_name_lock_timeout
+reason_code owner_network_attachments_filter_failed
+reason_code owner_not_modified_unfilterable
+reason_code owner_podman_secret_list_unscopeable
+reason_code owner_podman_volume_filter_unscopeable
+reason_code owner_policy_denied_access
+reason_code owner_policy_lookup_failed
+reason_code owner_request_body_timeout
+reason_code owner_request_invalid
+reason_code owner_response_filter_failed
+reason_code owner_response_too_large
+reason_code owner_volume_executor_missing
+reason_code path_control_character
+reason_code priority_floor
+reason_code rate_limit_exceeded
+reason_code read_exfiltration_acknowledgment_required
+reason_code request_body_ambiguous
+reason_code request_body_inspection_failed
+reason_code request_body_policy_denied
+reason_code request_body_spool_unavailable
+reason_code request_body_too_large
+reason_code request_form_body_refused
+reason_code request_target_not_rooted
+reason_code resource_limit_policy_denied
+reason_code resource_limit_policy_lookup_failed
+reason_code resource_limit_policy_state_changed
+reason_code resource_limit_request_invalid
+reason_code resource_limit_target_not_found
+reason_code stale_digest
+reason_code stream_cap
+reason_code unknown
+reason_code upstream_path_rejected
+reason_code upstream_request_timeout
+reason_code upstream_response_rejected_by_policy
+reason_code upstream_response_too_large
+reason_code upstream_socket_unreachable
+reason_code visibility_create_body_timeout
+reason_code visibility_create_body_unreadable
+reason_code visibility_events_malformed
+reason_code visibility_events_too_large
+reason_code visibility_events_unfilterable
+reason_code visibility_filter_invalid
+reason_code visibility_filter_key_invalid
+reason_code visibility_identity_unavailable
+reason_code visibility_image_export_unscopeable
+reason_code visibility_libpod_artifact_extract_unscopeable
+reason_code visibility_libpod_artifact_json_unscopeable
+reason_code visibility_libpod_artifact_list_unscopeable
+reason_code visibility_libpod_container_stats_unscopeable
+reason_code visibility_libpod_data_usage_unscopeable
+reason_code visibility_libpod_events_unscopeable
+reason_code visibility_libpod_generate_kube_unscopeable
+reason_code visibility_libpod_generate_systemd_unscopeable
+reason_code visibility_libpod_kube_generate_unscopeable
+reason_code visibility_libpod_manifest_exists_unscopeable
+reason_code visibility_libpod_manifest_json_unscopeable
+reason_code visibility_libpod_pod_stats_unscopeable
+reason_code visibility_libpod_quadlet_exists_unscopeable
+reason_code visibility_libpod_quadlet_file_unscopeable
+reason_code visibility_libpod_quadlet_list_unscopeable
+reason_code visibility_libpod_secret_list_unscopeable
+reason_code visibility_libpod_show_mounted_unscopeable
+reason_code visibility_membership_lookup_budget_exceeded
+reason_code visibility_not_modified_unfilterable
+reason_code visibility_podman_events_unscopeable
+reason_code visibility_podman_secret_list_unscopeable
+reason_code visibility_podman_volume_filter_unscopeable
+reason_code visibility_policy_hid_resource
+reason_code visibility_policy_lookup_failed
+reason_code visibility_policy_misconfigured
+reason_code visibility_profile_unresolved
+reason_code visibility_resource_missing
+reason_code visibility_resource_not_found
+reason_code visibility_response_too_large
+reason_code visibility_swarm_labels_unscopeable
+schema access-log.schema.json
+schema admin-api.schema.json
+schema approval-webhook.schema.json
+schema approvals-api.schema.json
+schema audit-event.schema.json
+schema credential.schema.json
+schema health.schema.json
+schema match.schema.json
+schema refusal.schema.json
+schema report.schema.json
+schema sockguard.schema.json
+schema verify.schema.json
+schema version.schema.json
+schema_field access-log.schema.json approval_id string optional
+schema_field access-log.schema.json bytes integer required
+schema_field access-log.schema.json client string required
+schema_field access-log.schema.json client_credential_id string optional
+schema_field access-log.schema.json client_request_id string optional
+schema_field access-log.schema.json decision string required
+schema_field access-log.schema.json latency_ms number required
+schema_field access-log.schema.json level string required
+schema_field access-log.schema.json listener_name string optional
+schema_field access-log.schema.json method string required
+schema_field access-log.schema.json msg string required
+schema_field access-log.schema.json mutation_changed boolean optional
+schema_field access-log.schema.json mutation_rule_ids string optional
+schema_field access-log.schema.json normalized_path string required
+schema_field access-log.schema.json path string required
+schema_field access-log.schema.json peer_gid integer optional
+schema_field access-log.schema.json peer_pid integer optional
+schema_field access-log.schema.json peer_uid integer optional
+schema_field access-log.schema.json profile string optional
+schema_field access-log.schema.json reason string optional
+schema_field access-log.schema.json reason_code string optional
+schema_field access-log.schema.json request_id string optional
+schema_field access-log.schema.json resource_policy_evaluated boolean optional
+schema_field access-log.schema.json resource_policy_kind string optional
+schema_field access-log.schema.json resource_policy_operation string optional
+schema_field access-log.schema.json resource_policy_requirements string optional
+schema_field access-log.schema.json resource_policy_result string optional
+schema_field access-log.schema.json resource_policy_source string optional
+schema_field access-log.schema.json resource_policy_state_lookup boolean optional
+schema_field access-log.schema.json resource_policy_violation string optional
+schema_field access-log.schema.json response_interrupted boolean optional
+schema_field access-log.schema.json rollout_mode string optional
+schema_field access-log.schema.json rule integer required
+schema_field access-log.schema.json status integer required
+schema_field access-log.schema.json time string required
+schema_field access-log.schema.json trace_id string optional
+schema_field access-log.schema.json trace_parent_id string optional
+schema_field access-log.schema.json trace_sampled boolean optional
+schema_field access-log.schema.json trace_span_id string optional
+schema_field admin-api.schema.json#policy_diff base_version integer optional
+schema_field admin-api.schema.json#policy_diff changed boolean required
+schema_field admin-api.schema.json#policy_diff changes array required
+schema_field admin-api.schema.json#policy_diff changes[] object element
+schema_field admin-api.schema.json#policy_diff changes[].kind string required
+schema_field admin-api.schema.json#policy_diff changes[].path string required
+schema_field admin-api.schema.json#policy_diff error string optional
+schema_field admin-api.schema.json#policy_diff ok boolean required
+schema_field admin-api.schema.json#policy_diff restart_required boolean required
+schema_field admin-api.schema.json#policy_diff unknown_keys integer optional
+schema_field admin-api.schema.json#policy_diff validation string optional
+schema_field admin-api.schema.json#policy_version bundle_digest string optional
+schema_field admin-api.schema.json#policy_version bundle_signer string optional
+schema_field admin-api.schema.json#policy_version bundle_source string optional
+schema_field admin-api.schema.json#policy_version compat_active boolean required
+schema_field admin-api.schema.json#policy_version config_sha256 string optional
+schema_field admin-api.schema.json#policy_version loaded_at string required
+schema_field admin-api.schema.json#policy_version profiles integer required
+schema_field admin-api.schema.json#policy_version rules integer required
+schema_field admin-api.schema.json#policy_version source string required
+schema_field admin-api.schema.json#policy_version version integer required
+schema_field admin-api.schema.json#validate compat_active boolean optional
+schema_field admin-api.schema.json#validate errors array optional
+schema_field admin-api.schema.json#validate errors[] string element
+schema_field admin-api.schema.json#validate ok boolean required
+schema_field admin-api.schema.json#validate profiles integer optional
+schema_field admin-api.schema.json#validate rules integer optional
+schema_field approval-webhook.schema.json approval object required
+schema_field approval-webhook.schema.json approval.created string required
+schema_field approval-webhook.schema.json approval.expires string required
+schema_field approval-webhook.schema.json approval.id string required
+schema_field approval-webhook.schema.json approval.listener string optional
+schema_field approval-webhook.schema.json approval.method string optional
+schema_field approval-webhook.schema.json approval.path string optional
+schema_field approval-webhook.schema.json approval.principal string optional
+schema_field approval-webhook.schema.json approval.profile string required
+schema_field approval-webhook.schema.json approval.risk_flags array required
+schema_field approval-webhook.schema.json approval.risk_flags[] string element
+schema_field approval-webhook.schema.json approval.rule integer optional
+schema_field approval-webhook.schema.json event string required
+schema_field approval-webhook.schema.json sent_at string required
+schema_field approvals-api.schema.json#approval approver string optional
+schema_field approvals-api.schema.json#approval created string required
+schema_field approvals-api.schema.json#approval decided string optional
+schema_field approvals-api.schema.json#approval expires string required
+schema_field approvals-api.schema.json#approval id string required
+schema_field approvals-api.schema.json#approval listener string optional
+schema_field approvals-api.schema.json#approval method string optional
+schema_field approvals-api.schema.json#approval note string optional
+schema_field approvals-api.schema.json#approval over_limit boolean optional
+schema_field approvals-api.schema.json#approval path string optional
+schema_field approvals-api.schema.json#approval principal string optional
+schema_field approvals-api.schema.json#approval profile string required
+schema_field approvals-api.schema.json#approval risk_flags array required
+schema_field approvals-api.schema.json#approval risk_flags[] string element
+schema_field approvals-api.schema.json#approval rule integer optional
+schema_field approvals-api.schema.json#approval state string required
+schema_field approvals-api.schema.json#decision approver string optional
+schema_field approvals-api.schema.json#decision created string required
+schema_field approvals-api.schema.json#decision decided string optional
+schema_field approvals-api.schema.json#decision expires string required
+schema_field approvals-api.schema.json#decision id string required
+schema_field approvals-api.schema.json#decision listener string optional
+schema_field approvals-api.schema.json#decision method string optional
+schema_field approvals-api.schema.json#decision note string optional
+schema_field approvals-api.schema.json#decision over_limit boolean optional
+schema_field approvals-api.schema.json#decision path string optional
+schema_field approvals-api.schema.json#decision principal string optional
+schema_field approvals-api.schema.json#decision profile string required
+schema_field approvals-api.schema.json#decision risk_flags array required
+schema_field approvals-api.schema.json#decision risk_flags[] string element
+schema_field approvals-api.schema.json#decision rule integer optional
+schema_field approvals-api.schema.json#decision state string required
+schema_field approvals-api.schema.json#decision suggestion object optional
+schema_field approvals-api.schema.json#decision suggestion.reason string optional
+schema_field approvals-api.schema.json#decision suggestion.snippet string optional
+schema_field approvals-api.schema.json#detail approver string optional
+schema_field approvals-api.schema.json#detail created string required
+schema_field approvals-api.schema.json#detail decided string optional
+schema_field approvals-api.schema.json#detail expires string required
+schema_field approvals-api.schema.json#detail id string required
+schema_field approvals-api.schema.json#detail listener string optional
+schema_field approvals-api.schema.json#detail method string optional
+schema_field approvals-api.schema.json#detail note string optional
+schema_field approvals-api.schema.json#detail over_limit boolean optional
+schema_field approvals-api.schema.json#detail path string optional
+schema_field approvals-api.schema.json#detail principal string optional
+schema_field approvals-api.schema.json#detail profile string required
+schema_field approvals-api.schema.json#detail render string required
+schema_field approvals-api.schema.json#detail render_sha256 string required
+schema_field approvals-api.schema.json#detail risk_flags array required
+schema_field approvals-api.schema.json#detail risk_flags[] string element
+schema_field approvals-api.schema.json#detail rule integer optional
+schema_field approvals-api.schema.json#detail state string required
+schema_field approvals-api.schema.json#list approvals array required
+schema_field approvals-api.schema.json#list approvals[] object element
+schema_field approvals-api.schema.json#list approvals[].approver string optional
+schema_field approvals-api.schema.json#list approvals[].created string required
+schema_field approvals-api.schema.json#list approvals[].decided string optional
+schema_field approvals-api.schema.json#list approvals[].expires string required
+schema_field approvals-api.schema.json#list approvals[].id string required
+schema_field approvals-api.schema.json#list approvals[].listener string optional
+schema_field approvals-api.schema.json#list approvals[].method string optional
+schema_field approvals-api.schema.json#list approvals[].note string optional
+schema_field approvals-api.schema.json#list approvals[].over_limit boolean optional
+schema_field approvals-api.schema.json#list approvals[].path string optional
+schema_field approvals-api.schema.json#list approvals[].principal string optional
+schema_field approvals-api.schema.json#list approvals[].profile string required
+schema_field approvals-api.schema.json#list approvals[].risk_flags array required
+schema_field approvals-api.schema.json#list approvals[].risk_flags[] string element
+schema_field approvals-api.schema.json#list approvals[].rule integer optional
+schema_field approvals-api.schema.json#list approvals[].state string required
+schema_field approvals-api.schema.json#suggestion reason string optional
+schema_field approvals-api.schema.json#suggestion snippet string optional
+schema_field audit-event.schema.json actor_client_cert_sha256 string optional
+schema_field audit-event.schema.json actor_credential_id string optional
+schema_field audit-event.schema.json actor_peer_gid integer optional
+schema_field audit-event.schema.json actor_peer_pid integer optional
+schema_field audit-event.schema.json actor_peer_uid integer optional
+schema_field audit-event.schema.json actor_remote_addr string required
+schema_field audit-event.schema.json actor_source_ip string required
+schema_field audit-event.schema.json approval object optional
+schema_field audit-event.schema.json approval.approver object optional
+schema_field audit-event.schema.json approval.approver.cert_sha256 string optional
+schema_field audit-event.schema.json approval.approver.cert_subject string optional
+schema_field audit-event.schema.json approval.approver.kind string required
+schema_field audit-event.schema.json approval.client_principal string optional
+schema_field audit-event.schema.json approval.note string optional
+schema_field audit-event.schema.json approval.origin_request_id string optional
+schema_field audit-event.schema.json approval.over_limit boolean optional
+schema_field audit-event.schema.json approval.policy_version integer optional
+schema_field audit-event.schema.json approval.reason string optional
+schema_field audit-event.schema.json approval.remember boolean optional
+schema_field audit-event.schema.json approval.render_sha256 string required
+schema_field audit-event.schema.json approval.request_fingerprint string required
+schema_field audit-event.schema.json approval.risk_flags array optional
+schema_field audit-event.schema.json approval.risk_flags[] string element
+schema_field audit-event.schema.json approval.rule integer optional
+schema_field audit-event.schema.json approval.step string required
+schema_field audit-event.schema.json approval.suggested_path string optional
+schema_field audit-event.schema.json approval_id string optional
+schema_field audit-event.schema.json client_request_id string required
+schema_field audit-event.schema.json decision string required
+schema_field audit-event.schema.json event_type string required
+schema_field audit-event.schema.json listener_name string optional
+schema_field audit-event.schema.json matched_rule integer required
+schema_field audit-event.schema.json method string required
+schema_field audit-event.schema.json mutation object optional
+schema_field audit-event.schema.json mutation.actual_changed boolean required
+schema_field audit-event.schema.json mutation.rules array optional
+schema_field audit-event.schema.json mutation.rules[] object element
+schema_field audit-event.schema.json mutation.rules[].id string required
+schema_field audit-event.schema.json mutation.rules[].mode string required
+schema_field audit-event.schema.json mutation.rules[].outcome string required
+schema_field audit-event.schema.json mutation.rules[].type string required
+schema_field audit-event.schema.json normalized_path string required
+schema_field audit-event.schema.json ownership object required
+schema_field audit-event.schema.json ownership.enabled boolean required
+schema_field audit-event.schema.json ownership.label_key string required
+schema_field audit-event.schema.json ownership.owner string required
+schema_field audit-event.schema.json ownership.ownership_scope string required
+schema_field audit-event.schema.json raw_path string required
+schema_field audit-event.schema.json reason string required
+schema_field audit-event.schema.json reason_code string required
+schema_field audit-event.schema.json request_id string required
+schema_field audit-event.schema.json resource_policy object optional
+schema_field audit-event.schema.json resource_policy.kind string optional
+schema_field audit-event.schema.json resource_policy.operation string optional
+schema_field audit-event.schema.json resource_policy.requirements string optional
+schema_field audit-event.schema.json resource_policy.result string optional
+schema_field audit-event.schema.json resource_policy.state_lookup boolean optional
+schema_field audit-event.schema.json resource_policy.state_source string optional
+schema_field audit-event.schema.json resource_policy.violation string optional
+schema_field audit-event.schema.json response_interrupted boolean optional
+schema_field audit-event.schema.json rollout_mode string optional
+schema_field audit-event.schema.json selected_profile string required
+schema_field audit-event.schema.json status integer required
+schema_field audit-event.schema.json timestamp string required
+schema_field audit-event.schema.json trace_id string required
+schema_field audit-event.schema.json trace_parent_id string required
+schema_field audit-event.schema.json trace_sampled boolean required
+schema_field audit-event.schema.json trace_span_id string required
+schema_field audit-event.schema.json transport_listener string required
+schema_field audit-event.schema.json transport_protocol string required
+schema_field audit-event.schema.json transport_scheme string required
+schema_field credential.schema.json credential string optional
+schema_field credential.schema.json expires null|string required
+schema_field credential.schema.json file string optional
+schema_field credential.schema.json id string required
+schema_field credential.schema.json sha256 string required
+schema_field health.schema.json error string optional
+schema_field health.schema.json listeners array required
+schema_field health.schema.json listeners[] object element
+schema_field health.schema.json listeners[].name string required
+schema_field health.schema.json listeners[].network string required
+schema_field health.schema.json listeners[].role string required
+schema_field health.schema.json listeners[].state string required
+schema_field health.schema.json status string required
+schema_field health.schema.json upstream string required
+schema_field health.schema.json uptime_seconds integer required
+schema_field health.schema.json version string required
+schema_field match.schema.json body object optional
+schema_field match.schema.json body.decision string required
+schema_field match.schema.json body.hard boolean optional
+schema_field match.schema.json body.not_evaluated array optional
+schema_field match.schema.json body.not_evaluated[] string element
+schema_field match.schema.json body.note string optional
+schema_field match.schema.json body.reason string optional
+schema_field match.schema.json body.reason_code string optional
+schema_field match.schema.json body.source string required
+schema_field match.schema.json body.status integer optional
+schema_field match.schema.json compat_mode boolean optional
+schema_field match.schema.json config string required
+schema_field match.schema.json decision string required
+schema_field match.schema.json matched_rule object optional
+schema_field match.schema.json matched_rule.action string required
+schema_field match.schema.json matched_rule.body object optional
+schema_field match.schema.json matched_rule.body.* array element
+schema_field match.schema.json matched_rule.body.*[] string element
+schema_field match.schema.json matched_rule.body_matched boolean optional
+schema_field match.schema.json matched_rule.body_unreadable boolean optional
+schema_field match.schema.json matched_rule.index integer required
+schema_field match.schema.json matched_rule.method string required
+schema_field match.schema.json matched_rule.path string required
+schema_field match.schema.json matched_rule.query object optional
+schema_field match.schema.json matched_rule.query.* array element
+schema_field match.schema.json matched_rule.query.*[] string element
+schema_field match.schema.json matched_rule.query_keys array optional
+schema_field match.schema.json matched_rule.query_keys[] string element
+schema_field match.schema.json matched_rule.query_matched boolean optional
+schema_field match.schema.json matched_rule.query_parse_error boolean optional
+schema_field match.schema.json matched_rule.reason string optional
+schema_field match.schema.json method string required
+schema_field match.schema.json normalized_path string required
+schema_field match.schema.json not_inspected array required
+schema_field match.schema.json not_inspected[] string element
+schema_field match.schema.json over_limit object optional
+schema_field match.schema.json over_limit.exceeded array required
+schema_field match.schema.json over_limit.exceeded[] string element
+schema_field match.schema.json over_limit.held boolean required
+schema_field match.schema.json over_limit.refused string required
+schema_field match.schema.json ownership object optional
+schema_field match.schema.json ownership.all_owners boolean optional
+schema_field match.schema.json ownership.allow_cross_owner_namespace_sharing boolean required
+schema_field match.schema.json ownership.allow_unowned_images boolean required
+schema_field match.schema.json ownership.owner string optional
+schema_field match.schema.json ownership.source string required
+schema_field match.schema.json pass_through boolean optional
+schema_field match.schema.json path string required
+schema_field match.schema.json query string optional
+schema_field match.schema.json reason string optional
+schema_field match.schema.json reason_code string optional
+schema_field match.schema.json request_body string optional
+schema_field match.schema.json response object optional
+schema_field match.schema.json response.profile_visibility object optional
+schema_field match.schema.json response.profile_visibility.image_patterns array optional
+schema_field match.schema.json response.profile_visibility.image_patterns[] string element
+schema_field match.schema.json response.profile_visibility.name_patterns array optional
+schema_field match.schema.json response.profile_visibility.name_patterns[] string element
+schema_field match.schema.json response.profile_visibility.visible_networks array optional
+schema_field match.schema.json response.profile_visibility.visible_networks[] string element
+schema_field match.schema.json response.profile_visibility.visible_resource_labels array optional
+schema_field match.schema.json response.profile_visibility.visible_resource_labels[] string element
+schema_field match.schema.json response.redaction object required
+schema_field match.schema.json response.redaction.container_env boolean required
+schema_field match.schema.json response.redaction.host_topology boolean required
+schema_field match.schema.json response.redaction.mount_paths boolean required
+schema_field match.schema.json response.redaction.network_topology boolean required
+schema_field match.schema.json response.redaction.sensitive_data boolean required
+schema_field match.schema.json response.root_visibility object optional
+schema_field match.schema.json response.root_visibility.image_patterns array optional
+schema_field match.schema.json response.root_visibility.image_patterns[] string element
+schema_field match.schema.json response.root_visibility.name_patterns array optional
+schema_field match.schema.json response.root_visibility.name_patterns[] string element
+schema_field match.schema.json response.root_visibility.visible_networks array optional
+schema_field match.schema.json response.root_visibility.visible_networks[] string element
+schema_field match.schema.json response.root_visibility.visible_resource_labels array optional
+schema_field match.schema.json response.root_visibility.visible_resource_labels[] string element
+schema_field match.schema.json response.visibility_note string optional
+schema_field match.schema.json rollout_mode string optional
+schema_field match.schema.json selection object optional
+schema_field match.schema.json selection.profile string optional
+schema_field match.schema.json selection.source_ip string optional
+schema_field match.schema.json selection.strategy string required
+schema_field match.schema.json skipped_rules array optional
+schema_field match.schema.json skipped_rules[] object element
+schema_field match.schema.json skipped_rules[].index integer required
+schema_field match.schema.json skipped_rules[].query_parse_error boolean optional
+schema_field match.schema.json skipped_rules[].unlisted_query_keys array optional
+schema_field match.schema.json skipped_rules[].unlisted_query_keys[] string element
+schema_field refusal.schema.json approval object optional
+schema_field refusal.schema.json approval.expires string optional
+schema_field refusal.schema.json approval.id string required
+schema_field refusal.schema.json approval.state string required
+schema_field refusal.schema.json message string required
+schema_field refusal.schema.json method string optional
+schema_field refusal.schema.json path string optional
+schema_field refusal.schema.json reason string optional
+schema_field refusal.schema.json reason_code string optional
+schema_field refusal.schema.json retry_after_seconds integer optional
+schema_field report.schema.json benchmark string required
+schema_field report.schema.json config_sha256 string required
+schema_field report.schema.json controls array required
+schema_field report.schema.json controls[] object element
+schema_field report.schema.json controls[].category string required
+schema_field report.schema.json controls[].evidence array required
+schema_field report.schema.json controls[].evidence[] object element
+schema_field report.schema.json controls[].evidence[].expected string required
+schema_field report.schema.json controls[].evidence[].informational boolean optional
+schema_field report.schema.json controls[].evidence[].met boolean optional
+schema_field report.schema.json controls[].evidence[].observed string required
+schema_field report.schema.json controls[].evidence[].path string required
+schema_field report.schema.json controls[].id string required
+schema_field report.schema.json controls[].notes array required
+schema_field report.schema.json controls[].notes[] string element
+schema_field report.schema.json controls[].status string required
+schema_field report.schema.json controls[].title string required
+schema_field report.schema.json disclaimer string required
+schema_field report.schema.json notes array required
+schema_field report.schema.json notes[] string element
+schema_field report.schema.json sockguard_version string required
+schema_field report.schema.json summary object required
+schema_field report.schema.json summary.always_on integer required
+schema_field report.schema.json summary.configured integer required
+schema_field report.schema.json summary.needs_evidence integer required
+schema_field report.schema.json summary.not_configured integer required
+schema_field report.schema.json summary.outside_scope integer required
+schema_field report.schema.json summary.partial integer required
+schema_field report.schema.json summary.total integer required
+schema_field sockguard.schema.json admin null|object optional
+schema_field sockguard.schema.json approvals null|object optional
+schema_field sockguard.schema.json clients null|object optional
+schema_field sockguard.schema.json exec_sessions null|object optional
+schema_field sockguard.schema.json health null|object optional
+schema_field sockguard.schema.json insecure_accept_opaque_buildkit_tunnels boolean|null optional
+schema_field sockguard.schema.json insecure_allow_body_blind_writes boolean|null optional
+schema_field sockguard.schema.json insecure_allow_read_exfiltration boolean|null optional
+schema_field sockguard.schema.json listen null|object optional
+schema_field sockguard.schema.json listeners array|null optional
+schema_field sockguard.schema.json log null|object optional
+schema_field sockguard.schema.json metrics null|object optional
+schema_field sockguard.schema.json mutations null|object optional
+schema_field sockguard.schema.json otlp null|object optional
+schema_field sockguard.schema.json ownership null|object optional
+schema_field sockguard.schema.json policy_bundle null|object optional
+schema_field sockguard.schema.json reload null|object optional
+schema_field sockguard.schema.json request_body null|object optional
+schema_field sockguard.schema.json response null|object optional
+schema_field sockguard.schema.json rules array|null optional
+schema_field sockguard.schema.json server null|object optional
+schema_field sockguard.schema.json upstream null|object optional
+schema_field verify.schema.json checks array required
+schema_field verify.schema.json checks[] object element
+schema_field verify.schema.json checks[].detail string required
+schema_field verify.schema.json checks[].name string required
+schema_field verify.schema.json checks[].status string required
+schema_field verify.schema.json config string required
+schema_field verify.schema.json status string required
+schema_field verify.schema.json version string required
+schema_field version.schema.json built string required
+schema_field version.schema.json commit string required
+schema_field version.schema.json go string required
+schema_field version.schema.json version string required
+schema_value access-log.schema.json decision ""
+schema_value access-log.schema.json decision "allow"
+schema_value access-log.schema.json decision "deny"
+schema_value access-log.schema.json decision "would_deny"
+schema_value access-log.schema.json level "INFO"
+schema_value access-log.schema.json level "WARN"
+schema_value access-log.schema.json msg "request"
+schema_value access-log.schema.json msg "request_denied"
+schema_value access-log.schema.json msg "request_would_deny"
+schema_value access-log.schema.json resource_policy_kind "container"
+schema_value access-log.schema.json resource_policy_kind "service"
+schema_value access-log.schema.json rollout_mode "audit"
+schema_value access-log.schema.json rollout_mode "warn"
+schema_value admin-api.schema.json#policy_diff changes[].kind "added"
+schema_value admin-api.schema.json#policy_diff changes[].kind "modified"
+schema_value admin-api.schema.json#policy_diff changes[].kind "removed"
+schema_value admin-api.schema.json#policy_diff validation "structural"
+schema_value admin-api.schema.json#policy_version source "reload"
+schema_value admin-api.schema.json#policy_version source "startup"
+schema_value approval-webhook.schema.json approval.risk_flags[] "bind_mount"
+schema_value approval-webhook.schema.json approval.risk_flags[] "cap_add"
+schema_value approval-webhook.schema.json approval.risk_flags[] "clears_default_paths"
+schema_value approval-webhook.schema.json approval.risk_flags[] "container_namespace_join"
+schema_value approval-webhook.schema.json approval.risk_flags[] "device_requests"
+schema_value approval-webhook.schema.json approval.risk_flags[] "devices"
+schema_value approval-webhook.schema.json approval.risk_flags[] "host_cgroupns"
+schema_value approval-webhook.schema.json approval.risk_flags[] "host_ipc"
+schema_value approval-webhook.schema.json approval.risk_flags[] "host_network"
+schema_value approval-webhook.schema.json approval.risk_flags[] "host_pid"
+schema_value approval-webhook.schema.json approval.risk_flags[] "host_userns"
+schema_value approval-webhook.schema.json approval.risk_flags[] "host_uts"
+schema_value approval-webhook.schema.json approval.risk_flags[] "memory_unlimited"
+schema_value approval-webhook.schema.json approval.risk_flags[] "mount"
+schema_value approval-webhook.schema.json approval.risk_flags[] "over_limit"
+schema_value approval-webhook.schema.json approval.risk_flags[] "pids_unlimited"
+schema_value approval-webhook.schema.json approval.risk_flags[] "privileged"
+schema_value approval-webhook.schema.json approval.risk_flags[] "published_ports"
+schema_value approval-webhook.schema.json approval.risk_flags[] "runtime"
+schema_value approval-webhook.schema.json approval.risk_flags[] "security_opt"
+schema_value approval-webhook.schema.json approval.risk_flags[] "stdin"
+schema_value approval-webhook.schema.json approval.risk_flags[] "tty"
+schema_value approval-webhook.schema.json approval.risk_flags[] "user"
+schema_value approval-webhook.schema.json approval.risk_flags[] "volume_mount"
+schema_value approval-webhook.schema.json approval.risk_flags[] "volumes_from"
+schema_value approval-webhook.schema.json event "approval.requested"
+schema_value approvals-api.schema.json#approval risk_flags[] "bind_mount"
+schema_value approvals-api.schema.json#approval risk_flags[] "cap_add"
+schema_value approvals-api.schema.json#approval risk_flags[] "clears_default_paths"
+schema_value approvals-api.schema.json#approval risk_flags[] "container_namespace_join"
+schema_value approvals-api.schema.json#approval risk_flags[] "device_requests"
+schema_value approvals-api.schema.json#approval risk_flags[] "devices"
+schema_value approvals-api.schema.json#approval risk_flags[] "host_cgroupns"
+schema_value approvals-api.schema.json#approval risk_flags[] "host_ipc"
+schema_value approvals-api.schema.json#approval risk_flags[] "host_network"
+schema_value approvals-api.schema.json#approval risk_flags[] "host_pid"
+schema_value approvals-api.schema.json#approval risk_flags[] "host_userns"
+schema_value approvals-api.schema.json#approval risk_flags[] "host_uts"
+schema_value approvals-api.schema.json#approval risk_flags[] "memory_unlimited"
+schema_value approvals-api.schema.json#approval risk_flags[] "mount"
+schema_value approvals-api.schema.json#approval risk_flags[] "over_limit"
+schema_value approvals-api.schema.json#approval risk_flags[] "pids_unlimited"
+schema_value approvals-api.schema.json#approval risk_flags[] "privileged"
+schema_value approvals-api.schema.json#approval risk_flags[] "published_ports"
+schema_value approvals-api.schema.json#approval risk_flags[] "runtime"
+schema_value approvals-api.schema.json#approval risk_flags[] "security_opt"
+schema_value approvals-api.schema.json#approval risk_flags[] "stdin"
+schema_value approvals-api.schema.json#approval risk_flags[] "tty"
+schema_value approvals-api.schema.json#approval risk_flags[] "user"
+schema_value approvals-api.schema.json#approval risk_flags[] "volume_mount"
+schema_value approvals-api.schema.json#approval risk_flags[] "volumes_from"
+schema_value approvals-api.schema.json#approval state "approved"
+schema_value approvals-api.schema.json#approval state "canceled"
+schema_value approvals-api.schema.json#approval state "consumed"
+schema_value approvals-api.schema.json#approval state "denied"
+schema_value approvals-api.schema.json#approval state "expired"
+schema_value approvals-api.schema.json#approval state "pending"
+schema_value approvals-api.schema.json#decision risk_flags[] "bind_mount"
+schema_value approvals-api.schema.json#decision risk_flags[] "cap_add"
+schema_value approvals-api.schema.json#decision risk_flags[] "clears_default_paths"
+schema_value approvals-api.schema.json#decision risk_flags[] "container_namespace_join"
+schema_value approvals-api.schema.json#decision risk_flags[] "device_requests"
+schema_value approvals-api.schema.json#decision risk_flags[] "devices"
+schema_value approvals-api.schema.json#decision risk_flags[] "host_cgroupns"
+schema_value approvals-api.schema.json#decision risk_flags[] "host_ipc"
+schema_value approvals-api.schema.json#decision risk_flags[] "host_network"
+schema_value approvals-api.schema.json#decision risk_flags[] "host_pid"
+schema_value approvals-api.schema.json#decision risk_flags[] "host_userns"
+schema_value approvals-api.schema.json#decision risk_flags[] "host_uts"
+schema_value approvals-api.schema.json#decision risk_flags[] "memory_unlimited"
+schema_value approvals-api.schema.json#decision risk_flags[] "mount"
+schema_value approvals-api.schema.json#decision risk_flags[] "over_limit"
+schema_value approvals-api.schema.json#decision risk_flags[] "pids_unlimited"
+schema_value approvals-api.schema.json#decision risk_flags[] "privileged"
+schema_value approvals-api.schema.json#decision risk_flags[] "published_ports"
+schema_value approvals-api.schema.json#decision risk_flags[] "runtime"
+schema_value approvals-api.schema.json#decision risk_flags[] "security_opt"
+schema_value approvals-api.schema.json#decision risk_flags[] "stdin"
+schema_value approvals-api.schema.json#decision risk_flags[] "tty"
+schema_value approvals-api.schema.json#decision risk_flags[] "user"
+schema_value approvals-api.schema.json#decision risk_flags[] "volume_mount"
+schema_value approvals-api.schema.json#decision risk_flags[] "volumes_from"
+schema_value approvals-api.schema.json#decision state "approved"
+schema_value approvals-api.schema.json#decision state "canceled"
+schema_value approvals-api.schema.json#decision state "consumed"
+schema_value approvals-api.schema.json#decision state "denied"
+schema_value approvals-api.schema.json#decision state "expired"
+schema_value approvals-api.schema.json#decision state "pending"
+schema_value approvals-api.schema.json#detail risk_flags[] "bind_mount"
+schema_value approvals-api.schema.json#detail risk_flags[] "cap_add"
+schema_value approvals-api.schema.json#detail risk_flags[] "clears_default_paths"
+schema_value approvals-api.schema.json#detail risk_flags[] "container_namespace_join"
+schema_value approvals-api.schema.json#detail risk_flags[] "device_requests"
+schema_value approvals-api.schema.json#detail risk_flags[] "devices"
+schema_value approvals-api.schema.json#detail risk_flags[] "host_cgroupns"
+schema_value approvals-api.schema.json#detail risk_flags[] "host_ipc"
+schema_value approvals-api.schema.json#detail risk_flags[] "host_network"
+schema_value approvals-api.schema.json#detail risk_flags[] "host_pid"
+schema_value approvals-api.schema.json#detail risk_flags[] "host_userns"
+schema_value approvals-api.schema.json#detail risk_flags[] "host_uts"
+schema_value approvals-api.schema.json#detail risk_flags[] "memory_unlimited"
+schema_value approvals-api.schema.json#detail risk_flags[] "mount"
+schema_value approvals-api.schema.json#detail risk_flags[] "over_limit"
+schema_value approvals-api.schema.json#detail risk_flags[] "pids_unlimited"
+schema_value approvals-api.schema.json#detail risk_flags[] "privileged"
+schema_value approvals-api.schema.json#detail risk_flags[] "published_ports"
+schema_value approvals-api.schema.json#detail risk_flags[] "runtime"
+schema_value approvals-api.schema.json#detail risk_flags[] "security_opt"
+schema_value approvals-api.schema.json#detail risk_flags[] "stdin"
+schema_value approvals-api.schema.json#detail risk_flags[] "tty"
+schema_value approvals-api.schema.json#detail risk_flags[] "user"
+schema_value approvals-api.schema.json#detail risk_flags[] "volume_mount"
+schema_value approvals-api.schema.json#detail risk_flags[] "volumes_from"
+schema_value approvals-api.schema.json#detail state "approved"
+schema_value approvals-api.schema.json#detail state "canceled"
+schema_value approvals-api.schema.json#detail state "consumed"
+schema_value approvals-api.schema.json#detail state "denied"
+schema_value approvals-api.schema.json#detail state "expired"
+schema_value approvals-api.schema.json#detail state "pending"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "bind_mount"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "cap_add"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "clears_default_paths"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "container_namespace_join"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "device_requests"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "devices"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "host_cgroupns"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "host_ipc"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "host_network"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "host_pid"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "host_userns"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "host_uts"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "memory_unlimited"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "mount"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "over_limit"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "pids_unlimited"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "privileged"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "published_ports"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "runtime"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "security_opt"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "stdin"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "tty"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "user"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "volume_mount"
+schema_value approvals-api.schema.json#list approvals[].risk_flags[] "volumes_from"
+schema_value approvals-api.schema.json#list approvals[].state "approved"
+schema_value approvals-api.schema.json#list approvals[].state "canceled"
+schema_value approvals-api.schema.json#list approvals[].state "consumed"
+schema_value approvals-api.schema.json#list approvals[].state "denied"
+schema_value approvals-api.schema.json#list approvals[].state "expired"
+schema_value approvals-api.schema.json#list approvals[].state "pending"
+schema_value audit-event.schema.json approval.risk_flags[] "bind_mount"
+schema_value audit-event.schema.json approval.risk_flags[] "cap_add"
+schema_value audit-event.schema.json approval.risk_flags[] "clears_default_paths"
+schema_value audit-event.schema.json approval.risk_flags[] "container_namespace_join"
+schema_value audit-event.schema.json approval.risk_flags[] "device_requests"
+schema_value audit-event.schema.json approval.risk_flags[] "devices"
+schema_value audit-event.schema.json approval.risk_flags[] "host_cgroupns"
+schema_value audit-event.schema.json approval.risk_flags[] "host_ipc"
+schema_value audit-event.schema.json approval.risk_flags[] "host_network"
+schema_value audit-event.schema.json approval.risk_flags[] "host_pid"
+schema_value audit-event.schema.json approval.risk_flags[] "host_userns"
+schema_value audit-event.schema.json approval.risk_flags[] "host_uts"
+schema_value audit-event.schema.json approval.risk_flags[] "memory_unlimited"
+schema_value audit-event.schema.json approval.risk_flags[] "mount"
+schema_value audit-event.schema.json approval.risk_flags[] "over_limit"
+schema_value audit-event.schema.json approval.risk_flags[] "pids_unlimited"
+schema_value audit-event.schema.json approval.risk_flags[] "privileged"
+schema_value audit-event.schema.json approval.risk_flags[] "published_ports"
+schema_value audit-event.schema.json approval.risk_flags[] "runtime"
+schema_value audit-event.schema.json approval.risk_flags[] "security_opt"
+schema_value audit-event.schema.json approval.risk_flags[] "stdin"
+schema_value audit-event.schema.json approval.risk_flags[] "tty"
+schema_value audit-event.schema.json approval.risk_flags[] "user"
+schema_value audit-event.schema.json approval.risk_flags[] "volume_mount"
+schema_value audit-event.schema.json approval.risk_flags[] "volumes_from"
+schema_value audit-event.schema.json approval.step "approve_attempted"
+schema_value audit-event.schema.json approval.step "approve_failed"
+schema_value audit-event.schema.json approval.step "approved"
+schema_value audit-event.schema.json approval.step "canceled"
+schema_value audit-event.schema.json approval.step "consumed"
+schema_value audit-event.schema.json approval.step "denied"
+schema_value audit-event.schema.json approval.step "expired"
+schema_value audit-event.schema.json approval.step "requested"
+schema_value audit-event.schema.json approval.step "rule_suggested"
+schema_value audit-event.schema.json approval.step "viewed"
+schema_value audit-event.schema.json decision ""
+schema_value audit-event.schema.json decision "allow"
+schema_value audit-event.schema.json decision "deny"
+schema_value audit-event.schema.json decision "would_deny"
+schema_value audit-event.schema.json event_type "approval"
+schema_value audit-event.schema.json event_type "http_request"
+schema_value audit-event.schema.json mutation.rules[].mode "audit"
+schema_value audit-event.schema.json mutation.rules[].mode "enforce"
+schema_value audit-event.schema.json mutation.rules[].mode "warn"
+schema_value audit-event.schema.json mutation.rules[].outcome "applied"
+schema_value audit-event.schema.json mutation.rules[].outcome "failed"
+schema_value audit-event.schema.json mutation.rules[].outcome "noop"
+schema_value audit-event.schema.json mutation.rules[].outcome "would_apply"
+schema_value audit-event.schema.json mutation.rules[].outcome "would_noop"
+schema_value audit-event.schema.json resource_policy.kind "container"
+schema_value audit-event.schema.json resource_policy.kind "service"
+schema_value audit-event.schema.json rollout_mode "audit"
+schema_value audit-event.schema.json rollout_mode "enforce"
+schema_value audit-event.schema.json rollout_mode "warn"
+schema_value health.schema.json error "listener not serving"
+schema_value health.schema.json error "upstream check in progress"
+schema_value health.schema.json error "upstream unreachable"
+schema_value health.schema.json listeners[].network "tcp"
+schema_value health.schema.json listeners[].network "unix"
+schema_value health.schema.json listeners[].role "admin"
+schema_value health.schema.json listeners[].role "health"
+schema_value health.schema.json listeners[].role "main"
+schema_value health.schema.json listeners[].state "bound"
+schema_value health.schema.json listeners[].state "draining"
+schema_value health.schema.json listeners[].state "failed"
+schema_value health.schema.json listeners[].state "serving"
+schema_value health.schema.json listeners[].state "stopped"
+schema_value health.schema.json status "healthy"
+schema_value health.schema.json status "unhealthy"
+schema_value health.schema.json upstream "checking"
+schema_value health.schema.json upstream "connected"
+schema_value health.schema.json upstream "ready"
+schema_value health.schema.json upstream "unreachable"
+schema_value match.schema.json body.decision "allow"
+schema_value match.schema.json body.decision "deny"
+schema_value match.schema.json body.decision "not_inspected"
+schema_value match.schema.json body.decision "skipped"
+schema_value match.schema.json decision "allow"
+schema_value match.schema.json decision "deny"
+schema_value match.schema.json matched_rule.action "allow"
+schema_value match.schema.json matched_rule.action "deny"
+schema_value match.schema.json matched_rule.action "hold"
+schema_value match.schema.json reason_code "matched_hold_rule"
+schema_value match.schema.json rollout_mode "audit"
+schema_value match.schema.json rollout_mode "enforce"
+schema_value match.schema.json rollout_mode "warn"
+schema_value match.schema.json selection.strategy "default_profile"
+schema_value match.schema.json selection.strategy "explicit_profile"
+schema_value match.schema.json selection.strategy "none"
+schema_value match.schema.json selection.strategy "source_ip"
+schema_value refusal.schema.json approval.state "approved"
+schema_value refusal.schema.json approval.state "canceled"
+schema_value refusal.schema.json approval.state "consumed"
+schema_value refusal.schema.json approval.state "denied"
+schema_value refusal.schema.json approval.state "expired"
+schema_value refusal.schema.json approval.state "pending"
+schema_value refusal.schema.json reason "approval_cancelled"
+schema_value refusal.schema.json reason "approval_denied"
+schema_value refusal.schema.json reason "approval_expired"
+schema_value refusal.schema.json reason "approval_not_holdable"
+schema_value refusal.schema.json reason "approval_pending"
+schema_value refusal.schema.json reason "approval_queue_full"
+schema_value refusal.schema.json reason "approval_rate_limited"
+schema_value refusal.schema.json reason "approval_stale"
+schema_value refusal.schema.json reason "concurrency_cap"
+schema_value refusal.schema.json reason "priority_floor"
+schema_value refusal.schema.json reason "rate_limit_exceeded"
+schema_value refusal.schema.json reason "stream_cap"
+schema_value report.schema.json controls[].category "enforced"
+schema_value report.schema.json controls[].category "influenced"
+schema_value report.schema.json controls[].category "outside_scope"
+schema_value report.schema.json controls[].status "always_on"
+schema_value report.schema.json controls[].status "configured"
+schema_value report.schema.json controls[].status "needs_evidence"
+schema_value report.schema.json controls[].status "not_configured"
+schema_value report.schema.json controls[].status "outside_scope"
+schema_value report.schema.json controls[].status "partial"
+schema_value verify.schema.json checks[].name "config"
+schema_value verify.schema.json checks[].name "image-trust"
+schema_value verify.schema.json checks[].name "listener"
+schema_value verify.schema.json checks[].name "tls"
+schema_value verify.schema.json checks[].name "upstream"
+schema_value verify.schema.json checks[].status "fail"
+schema_value verify.schema.json checks[].status "ok"
+schema_value verify.schema.json checks[].status "skip"
+schema_value verify.schema.json status "fail"
+schema_value verify.schema.json status "ok"

@@ -76,6 +76,25 @@ describe("rendered Helm security context", () => {
   });
 });
 
+describe("Helm temporary storage", () => {
+  it("mounts an unlimited emptyDir at /tmp by default", () => {
+    const daemonSet = renderChart();
+
+    assert.match(indentedBlock(daemonSet, "volumeMounts", 10), /name: tmp\s+mountPath: \/tmp$/mu);
+    assert.match(indentedBlock(daemonSet, "volumes", 6), /name: tmp\s+emptyDir: \{\}$/mu);
+    assert.doesNotMatch(daemonSet, /sizeLimit/u);
+  });
+
+  it("applies the size limit when one is set", () => {
+    const daemonSet = renderChart(["--set", "tmpVolume.sizeLimit=4Gi"]);
+
+    assert.match(
+      indentedBlock(daemonSet, "volumes", 6),
+      /name: tmp\s+emptyDir:\s+sizeLimit: "4Gi"$/mu,
+    );
+  });
+});
+
 describe("Helm listener TLS files", () => {
   it("leaves the default deployment without TLS Secret mounts", () => {
     const daemonSet = renderChart();

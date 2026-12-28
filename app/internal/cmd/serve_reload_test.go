@@ -18,6 +18,7 @@ import (
 
 	"github.com/codeswhat/sockguard/v3/app/internal/admin"
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/credentialstream"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/metrics"
 	"github.com/codeswhat/sockguard/v3/app/internal/reload"
@@ -50,7 +51,7 @@ func newReloadCoordinatorFixture(t *testing.T, initial *config.Config) *reloadCo
 	}
 
 	registry := metrics.NewRegistry()
-	runtime := &serveRuntime{metrics: registry}
+	runtime := &serveRuntime{metrics: registry, credentialStreams: credentialstream.NewStore()}
 	versioner := admin.NewPolicyVersioner()
 
 	deps := newServeTestDeps()

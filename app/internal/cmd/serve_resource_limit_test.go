@@ -117,7 +117,7 @@ func TestResourceLimitRequireWarningFiresExactlyOnce(t *testing.T) {
 	}}
 	warnResourceLimitRequireOnce(&cfg, collector.Logger(), once)
 
-	const message = "request_body.container_update (default policy and/or one or more client profiles) has a require_* resource-limit flag enabled while allow_resource_updates is false: the flag is currently a no-op there — the existing blanket deny of resource-control fields already blocks every resource update, so set allow_resource_updates: true to activate the require_* check, or drop the require_* flag to avoid confusion"
+	const message = "request_body.container_update has resource requirements or ceilings while allow_resource_updates is false in the default policy or a client profile. Resource updates are already denied there."
 	if got := len(collector.FindMessage(message)); got != 1 {
 		t.Fatalf("warning count = %d, want exactly 1; records: %#v", got, collector.Records())
 	}
@@ -132,6 +132,11 @@ func TestResourceLimitRequireWarningCoversDefaultAndProfiles(t *testing.T) {
 		{
 			name:      "no requirements",
 			configure: func(*config.Config) {},
+		},
+		{
+			name:      "ceiling with gate closed",
+			configure: func(cfg *config.Config) { cfg.RequestBody.ContainerUpdate.MaxPids = 100 },
+			wantWarn:  true,
 		},
 		{
 			name: "default gate open",
@@ -184,6 +189,10 @@ func TestCompileClientProfilesMapsResourceLimitRequirements(t *testing.T) {
 		RequestBody: config.RequestBodyConfig{
 			ContainerUpdate: config.ContainerUpdateRequestBodyConfig{
 				AllowResourceUpdates: true,
+				MaxPids:              32,
+				MaxNanoCPUs:          500_000_000,
+				MaxMemoryBytes:       1024,
+				MaxMemorySwapBytes:   2048,
 				RequireMemoryLimit:   true,
 				RequireCPULimit:      true,
 				RequireCPULimitHard:  true,
@@ -205,6 +214,9 @@ func TestCompileClientProfilesMapsResourceLimitRequirements(t *testing.T) {
 		t.Fatalf("profiles = %#v, missing strict", profiles)
 	}
 	cu := policy.ContainerUpdate
+	if cu.MaxPids != 32 || cu.MaxNanoCPUs != 500000000 || cu.MaxMemoryBytes != 1024 || cu.MaxMemorySwapBytes != 2048 {
+		t.Fatalf("profile lost ceilings: %+v", cu)
+	}
 	svc := policy.Service
 	if !cu.AllowResourceUpdates || !cu.RequireMemoryLimit || !cu.RequireCPULimit || !cu.RequireCPULimitHard || !cu.RequirePidsLimit || !svc.RequireCPULimit || !svc.RequireCPULimitHard {
 		t.Fatalf("compiled profile mapping incomplete: container_update=%+v service=%+v", cu, svc)

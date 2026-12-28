@@ -39,7 +39,8 @@ const (
 // ResponseWriter; tests and non-access-log callers can also pass it through
 // request context via WithMeta.
 type RequestMeta struct {
-	Decision   string
+	Decision string
+	// Rule is the 0-based index of the matched rule, or NoRule.
 	Rule       int
 	Reason     string
 	ReasonCode string
@@ -125,6 +126,15 @@ type RequestMeta struct {
 	HijackedStatus int
 }
 
+// NoRule is RequestMeta.Rule when no rule matched, including when the request
+// was answered before rule evaluation. 0 names the first rule.
+const NoRule = -1
+
+// NewRequestMeta returns metadata with no rule matched.
+func NewRequestMeta() *RequestMeta {
+	return &RequestMeta{Rule: NoRule}
+}
+
 // SetHijackedStatus records the status of a response the proxy wrote directly
 // to a hijacked connection, so the access log, audit log, metrics and trace
 // span report it instead of the wrapper's initial 200. A nil meta or a
@@ -201,7 +211,7 @@ type requestMetaCarrier interface {
 
 var requestMetaPool = sync.Pool{
 	New: func() any {
-		return &RequestMeta{}
+		return NewRequestMeta()
 	},
 }
 
@@ -383,21 +393,61 @@ func SetWouldDenyWithCode(w http.ResponseWriter, r *http.Request, reasonCode, re
 	setDecisionWithCode(w, r, DecisionWouldDeny, reasonCode, reason, normalize)
 }
 
+// denyBodies is what one request's denial bodies may carry. It's shared by
+// pointer, so a profile selected further down the chain also reaches writers
+// that hold an earlier *http.Request.
+type denyBodies struct {
+	omitReasonCode bool
+	// root is omitReasonCode before any profile is selected, and for a profile
+	// that isn't in profiles.
+	root bool
+	// profiles holds omitReasonCode for the client profiles that differ from
+	// the root value. Nil when none does.
+	profiles map[string]bool
+}
+
 // MinimalDenyBodiesMiddleware stamps the resolved deny_response_verbosity on
 // every request once, early in the chain. When minimal is true, BodyReasonCode
 // and ReasonCodeForRequest return "" for the rest of the request, so no denial
 // body carries a reason_code. The access log, audit log and metrics read
-// RequestMeta directly and keep the code. With minimal false it passes the
-// request through untouched.
-func MinimalDenyBodiesMiddleware(minimal bool) func(http.Handler) http.Handler {
+// RequestMeta directly and keep the code.
+//
+// profiles lists the client profiles whose own setting differs: true omits the
+// code for them, false keeps it. SelectDenyBodyProfile applies one once the
+// request's profile is known. With minimal false and no such profile the
+// request passes through untouched.
+func MinimalDenyBodiesMiddleware(minimal bool, profiles map[string]bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		if !minimal {
+		if !minimal && len(profiles) == 0 {
 			return next
 		}
+		// Without profile settings nothing writes to the state, so every
+		// request can share it.
+		shared := &denyBodies{omitReasonCode: minimal}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKeyMinimalDenyBody, true)))
+			state := shared
+			if len(profiles) > 0 {
+				state = &denyBodies{omitReasonCode: minimal, root: minimal, profiles: profiles}
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKeyMinimalDenyBody, state)))
 		})
 	}
+}
+
+// SelectDenyBodyProfile applies the selected client profile's deny verbosity to
+// the rest of the request. Call it on the request's own goroutine, before the
+// request is handed on.
+func SelectDenyBodyProfile(r *http.Request, profile string) {
+	state, _ := r.Context().Value(contextKeyMinimalDenyBody).(*denyBodies)
+	// State without profiles is shared between requests, so it's never written.
+	if state == nil || len(state.profiles) == 0 {
+		return
+	}
+	omit, ok := state.profiles[profile]
+	if !ok {
+		omit = state.root
+	}
+	state.omitReasonCode = omit
 }
 
 // MinimalDenyBody reports whether denial bodies on this request must omit
@@ -406,8 +456,8 @@ func MinimalDenyBody(r *http.Request) bool {
 	if r == nil {
 		return false
 	}
-	minimal, _ := r.Context().Value(contextKeyMinimalDenyBody).(bool)
-	return minimal
+	state, _ := r.Context().Value(contextKeyMinimalDenyBody).(*denyBodies)
+	return state != nil && state.omitReasonCode
 }
 
 // BodyReasonCode returns code for a client-facing denial body, or "" when the
@@ -464,7 +514,7 @@ func (m *RequestMeta) SetNormPath(method, normPath string) {
 func getRequestMeta() *RequestMeta {
 	meta, _ := requestMetaPool.Get().(*RequestMeta)
 	if meta == nil {
-		return &RequestMeta{}
+		return NewRequestMeta()
 	}
 	return meta
 }
@@ -475,7 +525,7 @@ func putRequestMeta(meta *RequestMeta) {
 	}
 	putResourcePolicyMeta(meta.ResourcePolicy)
 	PutMutationRecord(meta.Mutation)
-	*meta = RequestMeta{}
+	*meta = RequestMeta{Rule: NoRule}
 	requestMetaPool.Put(meta)
 }
 

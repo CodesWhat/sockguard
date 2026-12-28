@@ -3,10 +3,13 @@ package filter
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
 	"math"
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/systempaths"
 )
 
 // create_intent.go holds createIntent, the shape-neutral form of a container
@@ -318,11 +321,13 @@ type secIntent struct {
 	// SeccompPolicy is libpod's seccomp_policy. Compat has none.
 	SeccompPolicy   string
 	WritableCgroups bool
-	// PathsOverridden is compat's MaskedPaths or ReadonlyPaths being present,
-	// which replaces the daemon's default sets. It is part of
-	// SystemPathsUnconfined, kept apart because compat refuses it with its own
-	// reason, after the SecurityOpt entries.
-	PathsOverridden bool
+	// RefusedPathsField and RefusedPaths are compat's MaskedPaths or
+	// ReadonlyPaths list that package systempaths refuses: the field name and
+	// why. The field is empty otherwise. That is part of SystemPathsUnconfined,
+	// kept apart because compat refuses it with its own reason, after the
+	// SecurityOpt entries.
+	RefusedPathsField string
+	RefusedPaths      systempaths.Refusal
 	// Order is compat's SecurityOpt entries the gates act on, in the order the
 	// body lists them. The gates deny the first entry that breaks a rule, so
 	// the order across seccomp, apparmor, label, systempaths and
@@ -449,6 +454,7 @@ type endpointIntent struct {
 	StaticPrefix bool
 	LinkLocalIPs []string
 	HasMAC       bool
+	HasDNSNames  bool
 	Aliases      []string
 	Links        []string
 	DriverOpts   int
@@ -507,14 +513,18 @@ type createIntent struct {
 	CapDrop []string
 	Sec     secIntent
 
-	User           string
-	ReadonlyRootfs bool
-	Res            resIntent
-	Scalars        scalarsIntent
+	User             string
+	ReadonlyRootfs   bool
+	Res              resIntent
+	ceilingResources []resIntent
+	Scalars          scalarsIntent
 
 	Endpoints []endpointIntent
-	Ports     []portIntent
-	Nets      []string
+	// ModeEndpoint holds the endpoint settings a compat NetworkMode carries
+	// after the network name. It stays out of Endpoints, whose names are unique.
+	ModeEndpoint endpointIntent
+	Ports        []portIntent
+	Nets         []string
 
 	// NetCNI is libpod's cni_networks, which the typed request doesn't carry
 	// (naming it would make it a known root field), so the exposure guard sets
@@ -952,6 +962,25 @@ func lowerCompatConfinement(req *containerCreateRequest, it *createIntent) {
 	lowerCompatSecurity(&req.HostConfig, it)
 }
 
+// lowerCompatSystemPaths records the first of MaskedPaths and ReadonlyPaths
+// that replaces a daemon default set with a list compat refuses. A nil field was
+// absent or JSON null, which the daemon fills with its own defaults.
+func lowerCompatSystemPaths(h *containerCreateHostConfig, sec *secIntent) {
+	if h.MaskedPaths != nil {
+		if refusal, refused := systempaths.CheckMasked(*h.MaskedPaths); refused {
+			sec.RefusedPathsField, sec.RefusedPaths = "MaskedPaths", refusal
+		}
+	}
+	if sec.RefusedPathsField == "" && h.ReadonlyPaths != nil {
+		if refusal, refused := systempaths.CheckReadonly(*h.ReadonlyPaths); refused {
+			sec.RefusedPathsField, sec.RefusedPaths = "ReadonlyPaths", refusal
+		}
+	}
+	if sec.RefusedPathsField != "" {
+		sec.SystemPathsUnconfined = true
+	}
+}
+
 // lowerCompatSecurity folds HostConfig.SecurityOpt, MaskedPaths and
 // ReadonlyPaths into Sec. A seccomp= or apparmor= entry is a profile, label=
 // is an SELinux option, and no-new-privileges follows the same reading
@@ -990,10 +1019,7 @@ func lowerCompatSecurity(h *containerCreateHostConfig, it *createIntent) {
 			}
 		}
 	}
-	if h.MaskedPaths != nil || h.ReadonlyPaths != nil {
-		sec.SystemPathsUnconfined = true
-		sec.PathsOverridden = true
-	}
+	lowerCompatSystemPaths(h, sec)
 	sec.NoNewPrivs = compatNoNewPrivs(h.SecurityOpt)
 }
 
@@ -1036,6 +1062,38 @@ func lowerCompatEndpoints(req *containerCreateRequest, it *createIntent) {
 		it.Endpoints = append(it.Endpoints, endpoint)
 	}
 	slices.SortFunc(it.Endpoints, compareEndpoints)
+	lowerNetworkModeOptions(req.HostConfig.NetworkMode, &it.ModeEndpoint)
+}
+
+// lowerNetworkModeOptions reads the endpoint settings Podman's compat create
+// takes after a network name, such as "net:ip=10.0.0.5,alias=web" (Podman
+// 6.2.1, pkg/specgen/namespaces.go parseBridgeNetworkOptions). A key it doesn't
+// know becomes a driver option there, so one does here too. pasta and
+// slirp4netns options are something else, see HostStackReason.
+func lowerNetworkModeOptions(mode string, out *endpointIntent) {
+	name, options, _ := strings.Cut(mode, ":")
+	// A namespace path in any case needs the host gate, which is wider.
+	if options == "" || isNamespacePathMode(mode) {
+		return
+	}
+	// Podman compares these exactly, so "Pasta" is a network's name.
+	switch name {
+	case "container", "pasta", "slirp4netns":
+		return
+	}
+	for option := range strings.SplitSeq(options, ",") {
+		key, value, _ := strings.Cut(option, "=")
+		switch key {
+		case "ip", "ip6":
+			out.StaticIPs = append(out.StaticIPs, value)
+		case "mac":
+			out.HasMAC = true
+		case "alias":
+			out.Aliases = append(out.Aliases, value)
+		default:
+			out.DriverOpts++
+		}
+	}
 }
 
 // lowerCompatNetworks lowers NetworkMode's network name and the endpoint
@@ -1101,6 +1159,7 @@ func (it *createIntent) lowerCompatEndpoint(ep *networkEndpointConfig, out *endp
 	out.StaticPrefix = ep.IPPrefixLen != 0 || ep.GlobalIPv6PrefixLen != 0
 	out.HasMAC = strings.TrimSpace(ep.MacAddress) != ""
 	out.Aliases = ep.Aliases
+	out.HasDNSNames = len(ep.DNSNames) > 0
 	out.Links = ep.Links
 	out.DriverOpts = len(ep.DriverOpts)
 	out.GwPriority = ep.GwPriority
@@ -1177,16 +1236,49 @@ func lowerLibpodNames(req *libpodContainerCreateRequest, it *createIntent) {
 func lowerLibpodResources(req *libpodContainerCreateRequest, it *createIntent) {
 	limits := overlayLibpodCreateUnified(req.ResourceLimits, req.Unified)
 	it.pidsBuf = limits.Pids.Limit
-	it.Res = resIntent{
+	it.Res = libpodResourceIntent(limits, req.CgroupsMode, &it.pidsBuf)
+}
+
+func libpodResourceIntent(limits libpodResourceLimits, cgroupsMode string, pids *int64) resIntent {
+	return resIntent{
 		Mem:       limits.Memory.Limit,
 		Swap:      limits.Memory.Swap,
 		CPUQuota:  limits.CPU.Quota,
 		CPUPeriod: clampUint64(limits.CPU.Period),
 		CPUShares: clampUint64(limits.CPU.Shares),
-		Pids:      &it.pidsBuf,
+		Pids:      pids,
 
-		CgroupsMode: req.CgroupsMode,
+		CgroupsMode: cgroupsMode,
 	}
+}
+
+func lowerLibpodCeilingResources(req *libpodContainerCreateRequest, it *createIntent) {
+	base := req.ResourceLimits
+	native := normalizeLibpodCeilingResources(base, base.Unified)
+	it.ceilingResources = append(it.ceilingResources, libpodResourceIntent(native, req.CgroupsMode, &native.Pids.Limit))
+	if len(req.Unified) == 0 {
+		return
+	}
+
+	// The native API forwards resource_limits.unified to the runtime. Bound
+	// the historical top-level form as well, without relying on it for a limit
+	// that is absent from the runtime's resource payload.
+	unified := make(map[string]string, len(base.Unified)+len(req.Unified))
+	maps.Copy(unified, base.Unified)
+	maps.Copy(unified, req.Unified)
+	withTopLevel := normalizeLibpodCeilingResources(base, unified)
+	it.ceilingResources = append(it.ceilingResources, libpodResourceIntent(withTopLevel, req.CgroupsMode, &withTopLevel.Pids.Limit))
+}
+
+func normalizeLibpodCeilingResources(base libpodResourceLimits, unified map[string]string) libpodResourceLimits {
+	limits := overlayLibpodCreateUnified(base, unified)
+	limits.Memory.Swap = nativeCombinedLimit(base.Memory, limits.Memory.Limit, unified)
+	if value, ok := unified["cpu.max"]; ok {
+		quota, period := nativeCPUCeiling(value, clampUint64(base.CPU.Period))
+		limits.CPU.Quota = quota
+		limits.CPU.Period = uint64(max(period, 0)) // #nosec G115 -- period is nonnegative.
+	}
+	return limits
 }
 
 // lenientString decodes a JSON string and leaves anything else empty, so a

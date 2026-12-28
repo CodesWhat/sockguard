@@ -47,8 +47,10 @@ func LogEndpointOptionKeys() []string {
 // way an empty Runtime is under allowed_runtimes: the operator chose that
 // default. Its options are still checked.
 type logDriverPolicy struct {
-	drivers  []string
-	endpoint map[string]struct{}
+	drivers []string
+	// endpoint maps a listed destination option to the exact values it may
+	// hold. A nil slice is a bare name, which allows any value.
+	endpoint map[string][]string
 }
 
 func newLogDriverPolicy(drivers, endpointOptions []string) logDriverPolicy {
@@ -61,10 +63,19 @@ func newLogDriverPolicy(drivers, endpointOptions []string) logDriverPolicy {
 		p.drivers = append(p.drivers, driver)
 	}
 	if len(endpointOptions) > 0 {
-		p.endpoint = make(map[string]struct{}, len(endpointOptions))
-		for _, key := range endpointOptions {
-			if name := logOptionName(key); name != "" {
-				p.endpoint[name] = struct{}{}
+		p.endpoint = make(map[string][]string, len(endpointOptions))
+		for _, entry := range endpointOptions {
+			name := logOptionName(entry)
+			if name == "" {
+				continue
+			}
+			_, value, valued := strings.Cut(entry, "=")
+			values, listed := p.endpoint[name]
+			switch {
+			case !valued:
+				p.endpoint[name] = nil
+			case !listed || values != nil:
+				p.endpoint[name] = append(values, value)
 			}
 		}
 	}
@@ -126,8 +137,14 @@ func (p logDriverPolicy) denyArgsReason(subject, driver string, args []string) s
 			if _, endpoint := logEndpointOptionKeys[lowered]; !endpoint {
 				continue
 			}
-			if _, listed := p.endpoint[lowered]; !listed {
+			values, listed := p.endpoint[lowered]
+			if !listed {
 				return fmt.Sprintf("%s denied: log option %q sets a log destination and is not allowed (see allowed_log_endpoint_options)", subject, lowered)
+			}
+			// Neither the client's value nor the listed ones are repeated:
+			// a destination address can carry credentials.
+			if values != nil && !slices.Contains(values, rest) {
+				return fmt.Sprintf("%s denied: log option %q has a value that is not allowed (see allowed_log_endpoint_options)", subject, lowered)
 			}
 		}
 	}

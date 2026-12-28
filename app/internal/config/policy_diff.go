@@ -5,6 +5,15 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/codeswhat/sockguard/v3/app/internal/logopt"
+)
+
+// The kinds a PolicyChange reports.
+const (
+	PolicyChangeAdded    = "added"
+	PolicyChangeRemoved  = "removed"
+	PolicyChangeModified = "modified"
 )
 
 // PolicyChange identifies a structural change without disclosing either value.
@@ -24,9 +33,9 @@ func PolicyChanges(active, candidate *Config) []PolicyChange {
 		if before.Kind() == reflect.Pointer {
 			if before.IsNil() || after.IsNil() {
 				if before.IsNil() != after.IsNil() {
-					kind := "added"
+					kind := PolicyChangeAdded
 					if after.IsNil() {
-						kind = "removed"
+						kind = PolicyChangeRemoved
 					}
 					changes = append(changes, PolicyChange{prefix, kind})
 				}
@@ -59,12 +68,24 @@ func PolicyChanges(active, candidate *Config) []PolicyChange {
 				walk(fieldPath, before.Field(i), after.Field(i))
 			}
 		case reflect.Slice, reflect.Array:
+			// Unset and [] differ for query_keys and security_opt, and
+			// neither has an element for the walk below to report.
+			emptyDiffers := strings.HasSuffix(prefix, ".match.query_keys") ||
+				strings.HasSuffix(prefix, ".set_container_fields.security_opt")
+			if emptyDiffers && before.IsNil() != after.IsNil() {
+				kind := PolicyChangeAdded
+				if after.IsNil() {
+					kind = PolicyChangeRemoved
+				}
+				changes = append(changes, PolicyChange{prefix, kind})
+				return
+			}
 			for i := 0; i < max(before.Len(), after.Len()); i++ {
 				itemPath := fmt.Sprintf("%s[%d]", prefix, i)
 				if i >= before.Len() {
-					changes = append(changes, PolicyChange{itemPath, "added"})
+					changes = append(changes, PolicyChange{itemPath, PolicyChangeAdded})
 				} else if i >= after.Len() {
-					changes = append(changes, PolicyChange{itemPath, "removed"})
+					changes = append(changes, PolicyChange{itemPath, PolicyChangeRemoved})
 				} else {
 					walk(itemPath, before.Index(i), after.Index(i))
 				}
@@ -74,11 +95,11 @@ func PolicyChanges(active, candidate *Config) []PolicyChange {
 				return
 			}
 			if !reflect.DeepEqual(before.Interface(), after.Interface()) {
-				changes = append(changes, PolicyChange{prefix, "modified"})
+				changes = append(changes, PolicyChange{prefix, PolicyChangeModified})
 			}
 		default:
 			if !reflect.DeepEqual(before.Interface(), after.Interface()) {
-				changes = append(changes, PolicyChange{prefix, "modified"})
+				changes = append(changes, PolicyChange{prefix, PolicyChangeModified})
 			}
 		}
 	}
@@ -100,7 +121,9 @@ func PolicyChanges(active, candidate *Config) []PolicyChange {
 // Names are kept, so adding or removing an entry still shows as a change; a
 // changed value does not.
 //
-// Today that is the OTLP exporter headers, whose values are credentials. The
+// Today that is the OTLP exporter headers, the log driver options a
+// set_container_fields rule writes, which can hold a driver's credentials, and
+// the userinfo and query of an allowed log destination. The
 // input is not modified. Internal reload keeps comparing the full config, since
 // a changed credential there must still be rejected as needing a restart.
 func AdminProjection(cfg *Config) *Config {
@@ -115,5 +138,56 @@ func AdminProjection(cfg *Config) *Config {
 		}
 		projected.OTLP.Headers = headers
 	}
+	projected.Mutations.Rules = redactedLogOptions(cfg.Mutations.Rules)
+	redactLogDestinations(&projected.RequestBody)
+	projected.Clients.Profiles = slices.Clone(cfg.Clients.Profiles)
+	for i := range projected.Clients.Profiles {
+		redactLogDestinations(&projected.Clients.Profiles[i].RequestBody)
+	}
 	return &projected
+}
+
+// redactLogDestinations gives body copies of its allowed_log_endpoint_options
+// lists that show each destination as the approval page does, so a changed host
+// still counts as a change and a changed credential doesn't.
+func redactLogDestinations(body *RequestBodyConfig) {
+	for _, list := range []*[]string{
+		&body.ContainerCreate.AllowedLogEndpointOptions,
+		&body.LibpodContainerCreate.AllowedLogEndpointOptions,
+		&body.Service.AllowedLogEndpointOptions,
+		&body.LibpodPlayKube.AllowedLogEndpointOptions,
+	} {
+		*list = slices.Clone(*list)
+		for i, entry := range *list {
+			name, value, valued := strings.Cut(entry, "=")
+			if !valued {
+				continue
+			}
+			shown, ok := logopt.ShownAddress(name, value)
+			if !ok {
+				shown = "<redacted>"
+			}
+			(*list)[i] = name + "=" + shown
+		}
+	}
+}
+
+// redactedLogOptions returns rules with every set_container_fields log option
+// value replaced. Rules that set none are shared with the input.
+func redactedLogOptions(rules []MutationRuleConfig) []MutationRuleConfig {
+	redacted := slices.Clone(rules)
+	for i, rule := range redacted {
+		if rule.SetContainerFields == nil || rule.SetContainerFields.LogConfig == nil || rule.SetContainerFields.LogConfig.Config == nil {
+			continue
+		}
+		fields := *rule.SetContainerFields
+		logConfig := *fields.LogConfig
+		logConfig.Config = make(map[string]string, len(fields.LogConfig.Config))
+		for name := range fields.LogConfig.Config {
+			logConfig.Config[name] = "<redacted>"
+		}
+		fields.LogConfig = &logConfig
+		redacted[i].SetContainerFields = &fields
+	}
+	return redacted
 }

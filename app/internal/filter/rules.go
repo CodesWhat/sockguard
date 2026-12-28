@@ -53,10 +53,20 @@ type Rule struct {
 	// Query constrains the request query: every key must be present and every
 	// occurrence of it must match one of its patterns. See CompiledRule.matchesQuery.
 	Query map[string][]string
+	// QueryKeys, when non-nil, closes the request query on an allow rule: every
+	// parameter name in it has to be listed here or be a key of Query. Names
+	// compare exactly, after URL decoding. Nil leaves unlisted names alone; an
+	// empty non-nil list allows none beyond Query's. CompileRule rejects it on
+	// any other Action.
+	QueryKeys []string
 	// Body constrains the request body: it must be a JSON object carrying each
 	// named top-level field with a value matching one of its patterns. See
 	// CompiledRule.matchesBody.
 	Body map[string][]string
+	// OverLimit, on an allow or hold rule, holds a create the profile's limits
+	// refuse when it passes with these wider ones. CompileRule rejects it on a
+	// plain deny.
+	OverLimit *OverLimit
 }
 
 type httpMethodMask uint16
@@ -95,7 +105,11 @@ type CompiledRule struct {
 	segmentPatterns []string
 	pattern         *regexp.Regexp
 	query           []queryConstraint
-	body            []bodyConstraint
+	// closedQuery is set for a rule with query_keys, and allowedKeys then
+	// holds every parameter name the request may carry.
+	closedQuery bool
+	allowedKeys map[string]struct{}
+	body        []bodyConstraint
 	// Action is returned when this rule matches.
 	Action Action
 	// Reason is attached to the decision metadata when this rule matches.
@@ -107,6 +121,8 @@ type CompiledRule struct {
 	// matches when its query or body cannot be evaluated, exactly as a deny
 	// rule does, and nothing can dodge it with an unreadable request.
 	Hold bool
+	// OverLimit is the rule's over_limit block, or nil.
+	OverLimit *OverLimit
 }
 
 // ProjectHoldToAllow returns rules with every hold rule read as an allow rule.
@@ -189,6 +205,9 @@ func CompileRule(r Rule) (*CompiledRule, error) {
 	if r.Hold && r.Action != ActionDeny {
 		return nil, errors.New("a hold rule must carry the deny action")
 	}
+	if r.OverLimit != nil && !r.Hold && r.Action != ActionAllow {
+		return nil, errors.New("over_limit is only supported on an allow or hold rule")
+	}
 	var methodMask httpMethodMask
 	var unknownMethods []string
 	matchAllMethods := false
@@ -214,6 +233,17 @@ func CompileRule(r Rule) (*CompiledRule, error) {
 	if err != nil {
 		return nil, err
 	}
+	closedQuery := r.QueryKeys != nil
+	var allowedKeys map[string]struct{}
+	if closedQuery {
+		if r.Action != ActionAllow {
+			return nil, errors.New("query_keys is only supported on an allow rule; put it on the allow rule")
+		}
+		if err := ValidateQueryKeys(r.QueryKeys, r.Query); err != nil {
+			return nil, err
+		}
+		allowedKeys = compileAllowedKeys(r.QueryKeys, r.Query)
+	}
 	body, err := compileBodyConstraints(r.Body)
 	if err != nil {
 		return nil, err
@@ -221,6 +251,8 @@ func CompileRule(r Rule) (*CompiledRule, error) {
 
 	cr := &CompiledRule{
 		query:           query,
+		closedQuery:     closedQuery,
+		allowedKeys:     allowedKeys,
 		body:            body,
 		methodMask:      methodMask,
 		unknownMethods:  unknownMethods,
@@ -230,6 +262,7 @@ func CompileRule(r Rule) (*CompiledRule, error) {
 		Reason:          r.Reason,
 		Index:           r.Index,
 		Hold:            r.Hold,
+		OverLimit:       r.OverLimit,
 	}
 
 	// The four fast paths compare bytes; the regex compares runes. Those agree

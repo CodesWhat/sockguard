@@ -5,7 +5,7 @@ package config
 var (
 	logLevels       = []string{"debug", "info", "warn", "error"}
 	logFormats      = []string{"json", "text"}
-	denyVerbosities = []string{"minimal", "verbose"}
+	denyVerbosities = []string{"minimal", "code", "verbose"}
 	ruleActions     = []string{"allow", "deny", RuleActionHold}
 	imageTrustModes = []string{"off", "warn", "enforce"}
 )

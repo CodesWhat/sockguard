@@ -1,0 +1,429 @@
+{
+  "$id": "https://getsockguard.com/schema/audit-event.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "properties": {
+        "event_type": {
+          "const": "http_request"
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "approval"
+        }
+      },
+      "required": [
+        "approval",
+        "approval_id"
+      ]
+    }
+  ],
+  "description": "One line of the audit log. Every event carries the same required keys, so on an approval event many of them are empty or zero: branch on event_type first. Ignore fields you don't know. Generated from app/internal/logging; do not edit by hand.",
+  "properties": {
+    "actor_client_cert_sha256": {
+      "description": "SHA-256 of the verified client certificate, recorded when a header credential selected the profile on a mutual TLS connection.",
+      "type": "string"
+    },
+    "actor_credential_id": {
+      "description": "Public id of the header credential that authenticated the request.",
+      "type": "string"
+    },
+    "actor_peer_gid": {
+      "description": "Unix peer group id.",
+      "type": "integer"
+    },
+    "actor_peer_pid": {
+      "description": "Unix peer process id, when the kernel reports one.",
+      "type": "integer"
+    },
+    "actor_peer_uid": {
+      "description": "Unix peer user id.",
+      "type": "integer"
+    },
+    "actor_remote_addr": {
+      "description": "Remote address of the caller. On an approval event, of the operator, or empty.",
+      "type": "string"
+    },
+    "actor_source_ip": {
+      "description": "IP of actor_remote_addr, or empty when it has none.",
+      "type": "string"
+    },
+    "approval": {
+      "description": "Set on approval events only.",
+      "properties": {
+        "approver": {
+          "properties": {
+            "cert_sha256": {
+              "type": "string"
+            },
+            "cert_subject": {
+              "type": "string"
+            },
+            "kind": {
+              "description": "unix_peer or mtls.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        "client_principal": {
+          "description": "Client principal of the held request.",
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "origin_request_id": {
+          "description": "Request id of the held request.",
+          "type": "string"
+        },
+        "over_limit": {
+          "description": "True when the request was held under the rule's over_limit block. Absent otherwise.",
+          "type": "boolean"
+        },
+        "policy_version": {
+          "description": "Policy version the request was held under.",
+          "type": "integer"
+        },
+        "reason": {
+          "description": "Why an attempt failed or an approval was canceled, such as stale_digest, decision_not_committed or audit_unavailable.",
+          "type": "string"
+        },
+        "remember": {
+          "type": "boolean"
+        },
+        "render_sha256": {
+          "description": "SHA-256 of the rendering the operator is shown.",
+          "type": "string"
+        },
+        "request_fingerprint": {
+          "description": "Keyed digest of the held request. The key lasts as long as the process.",
+          "type": "string"
+        },
+        "risk_flags": {
+          "description": "Risk flags found in the request.",
+          "items": {
+            "enum": [
+              "privileged",
+              "cap_add",
+              "bind_mount",
+              "volume_mount",
+              "mount",
+              "devices",
+              "device_requests",
+              "host_network",
+              "host_pid",
+              "host_ipc",
+              "host_uts",
+              "host_userns",
+              "host_cgroupns",
+              "container_namespace_join",
+              "security_opt",
+              "user",
+              "published_ports",
+              "runtime",
+              "volumes_from",
+              "memory_unlimited",
+              "pids_unlimited",
+              "tty",
+              "stdin",
+              "clears_default_paths",
+              "over_limit"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rule": {
+          "description": "Number of the rule that asked, counting from 1. matched_rule is the same rule counting from 0.",
+          "type": "integer"
+        },
+        "step": {
+          "enum": [
+            "requested",
+            "viewed",
+            "approve_attempted",
+            "approve_failed",
+            "approved",
+            "denied",
+            "expired",
+            "canceled",
+            "consumed",
+            "rule_suggested"
+          ],
+          "type": "string"
+        },
+        "suggested_path": {
+          "description": "Path of the suggested rule, on rule_suggested.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "step",
+        "request_fingerprint",
+        "render_sha256"
+      ],
+      "type": "object"
+    },
+    "approval_id": {
+      "description": "The operator approval this event belongs to.",
+      "type": "string"
+    },
+    "client_request_id": {
+      "description": "The X-Request-Id the client sent, or empty.",
+      "type": "string"
+    },
+    "decision": {
+      "description": "Empty on approval events and on requests answered before rule evaluation that weren't refused.",
+      "enum": [
+        "",
+        "allow",
+        "deny",
+        "would_deny"
+      ],
+      "type": "string"
+    },
+    "event_type": {
+      "description": "http_request for a request, approval for one step in the life of a held request.",
+      "enum": [
+        "http_request",
+        "approval"
+      ],
+      "type": "string"
+    },
+    "listener_name": {
+      "description": "Configured listener name.",
+      "type": "string"
+    },
+    "matched_rule": {
+      "description": "Index of the rule that matched, counting from 0, or -1 when no rule matched, including requests answered before rule evaluation.",
+      "type": "integer"
+    },
+    "method": {
+      "description": "HTTP method.",
+      "type": "string"
+    },
+    "mutation": {
+      "description": "Admission mutation rules evaluated against the request.",
+      "properties": {
+        "actual_changed": {
+          "description": "An enforce rule rewrote the forwarded body.",
+          "type": "boolean"
+        },
+        "rules": {
+          "items": {
+            "properties": {
+              "id": {
+                "description": "Configured rule id.",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "enforce",
+                  "warn",
+                  "audit"
+                ],
+                "type": "string"
+              },
+              "outcome": {
+                "enum": [
+                  "applied",
+                  "noop",
+                  "would_apply",
+                  "would_noop",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "type": {
+                "description": "Kind of mutation, such as inject_labels or set_container_fields.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "mode",
+              "outcome"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "actual_changed"
+      ],
+      "type": "object"
+    },
+    "normalized_path": {
+      "description": "Path the policy matched.",
+      "type": "string"
+    },
+    "ownership": {
+      "description": "Owner isolation applied to the request. All zero values on approval events.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "label_key": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "ownership_scope": {
+          "description": "owner when owner scoping applies, all when the profile lifted it, empty when ownership is off.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "owner",
+        "label_key",
+        "ownership_scope"
+      ],
+      "type": "object"
+    },
+    "raw_path": {
+      "description": "URL-decoded request path, before policy normalization. Empty on approval events.",
+      "type": "string"
+    },
+    "reason": {
+      "description": "Free text. Don't match on the wording.",
+      "type": "string"
+    },
+    "reason_code": {
+      "description": "Stable code for the decision, or empty. New codes get added.",
+      "type": "string"
+    },
+    "request_id": {
+      "description": "The request id sockguard assigned. On an approval event, the id of the admin request that caused the step, or of the held request when there was none.",
+      "type": "string"
+    },
+    "resource_policy": {
+      "description": "Outcome of the resource limit guard, when it evaluated the request.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "container",
+            "service"
+          ],
+          "type": "string"
+        },
+        "operation": {
+          "description": "create, update, manual_rollback or automatic_rollback.",
+          "type": "string"
+        },
+        "requirements": {
+          "description": "Comma-separated requirement classes that were active.",
+          "type": "string"
+        },
+        "result": {
+          "description": "allow, deny, would_deny, invalid, lookup_failed or state_changed.",
+          "type": "string"
+        },
+        "state_lookup": {
+          "description": "The guard asked the daemon for the current state.",
+          "type": "boolean"
+        },
+        "state_source": {
+          "description": "Where the validated values came from: request, effective_state, previous_spec or current_spec.",
+          "type": "string"
+        },
+        "violation": {
+          "description": "The requirement class that failed.",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "response_interrupted": {
+      "description": "The response was aborted. The daemon may already have acted on the request.",
+      "type": "boolean"
+    },
+    "rollout_mode": {
+      "description": "Rollout mode of the profile, when one was set on the request.",
+      "enum": [
+        "enforce",
+        "warn",
+        "audit"
+      ],
+      "type": "string"
+    },
+    "selected_profile": {
+      "description": "Client profile, or empty.",
+      "type": "string"
+    },
+    "status": {
+      "description": "HTTP status sent to the client. 0 on approval events, and on an interrupted response that had sent nothing.",
+      "type": "integer"
+    },
+    "timestamp": {
+      "description": "When the event was built, RFC 3339 in UTC with up to nanoseconds.",
+      "type": "string"
+    },
+    "trace_id": {
+      "description": "W3C trace id. Empty on approval events.",
+      "type": "string"
+    },
+    "trace_parent_id": {
+      "description": "Span id of the incoming traceparent, or empty.",
+      "type": "string"
+    },
+    "trace_sampled": {
+      "description": "Whether the incoming trace was sampled.",
+      "type": "boolean"
+    },
+    "trace_span_id": {
+      "description": "Span id of sockguard's span. Empty on approval events.",
+      "type": "string"
+    },
+    "transport_listener": {
+      "description": "unix or tcp. Empty on approval events.",
+      "type": "string"
+    },
+    "transport_protocol": {
+      "description": "HTTP protocol version. Empty on approval events.",
+      "type": "string"
+    },
+    "transport_scheme": {
+      "description": "http or https. Empty on approval events.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "event_type",
+    "timestamp",
+    "request_id",
+    "client_request_id",
+    "trace_id",
+    "trace_parent_id",
+    "trace_span_id",
+    "trace_sampled",
+    "method",
+    "raw_path",
+    "normalized_path",
+    "decision",
+    "reason_code",
+    "reason",
+    "matched_rule",
+    "selected_profile",
+    "status",
+    "actor_remote_addr",
+    "actor_source_ip",
+    "transport_listener",
+    "transport_scheme",
+    "transport_protocol",
+    "ownership"
+  ],
+  "title": "Sockguard audit event",
+  "type": "object"
+}

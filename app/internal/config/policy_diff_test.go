@@ -138,6 +138,88 @@ func TestAdminProjectionMasksSecretValuesOnly(t *testing.T) {
 	}
 }
 
+func TestAdminProjectionMasksForcedLogOptionValues(t *testing.T) {
+	t.Parallel()
+	mk := func(options map[string]string) *Config {
+		c := Defaults()
+		user := "1000"
+		c.Mutations.Rules = []MutationRuleConfig{
+			{ID: "user", SetContainerFields: &ContainerFieldsMutationConfig{User: &user}},
+			{ID: "logs", SetContainerFields: &ContainerFieldsMutationConfig{User: &user, LogConfig: &ContainerLogMutationConfig{Type: "splunk", Config: options}}},
+		}
+		return &c
+	}
+	cfg := mk(map[string]string{"splunk-token": "s3cret"})
+	got := AdminProjection(cfg)
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "s3cret") {
+		t.Fatalf("projection still carries the option value: %s", raw)
+	}
+	logs := got.Mutations.Rules[1].SetContainerFields
+	if logs.LogConfig.Type != "splunk" || *logs.User != "1000" || len(logs.LogConfig.Config) != 1 {
+		t.Fatalf("projection dropped a non-secret field: %+v", logs)
+	}
+	if cfg.Mutations.Rules[1].SetContainerFields.LogConfig.Config["splunk-token"] != "s3cret" {
+		t.Fatal("projection modified its input")
+	}
+	if changes := PolicyChanges(got, AdminProjection(mk(map[string]string{"splunk-token": "guess"}))); len(changes) != 0 {
+		t.Fatalf("a changed option value shows as %v", changes)
+	}
+	if changes := PolicyChanges(got, AdminProjection(mk(map[string]string{"splunk-url": "x"}))); len(changes) == 0 {
+		t.Fatal("a changed option name must show")
+	}
+}
+
+func TestAdminProjectionMasksLogDestinationCredentials(t *testing.T) {
+	t.Parallel()
+	for name, list := range map[string]func(*RequestBodyConfig) *[]string{
+		"container_create":        func(b *RequestBodyConfig) *[]string { return &b.ContainerCreate.AllowedLogEndpointOptions },
+		"libpod_container_create": func(b *RequestBodyConfig) *[]string { return &b.LibpodContainerCreate.AllowedLogEndpointOptions },
+		"service":                 func(b *RequestBodyConfig) *[]string { return &b.Service.AllowedLogEndpointOptions },
+		"libpod_play_kube":        func(b *RequestBodyConfig) *[]string { return &b.LibpodPlayKube.AllowedLogEndpointOptions },
+	} {
+		for _, inProfile := range []bool{false, true} {
+			mk := func(entry string) *Config {
+				c := Defaults()
+				c.Clients.Profiles = []ClientProfileConfig{{Name: "agent"}}
+				body := &c.RequestBody
+				if inProfile {
+					body = &c.Clients.Profiles[0].RequestBody
+				}
+				*list(body) = []string{"gelf-address", entry}
+				return &c
+			}
+			cfg := mk("splunk-url=https://user:s3cret@logs.internal/?k=s3cret")
+			got := AdminProjection(cfg)
+			raw, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(raw), "s3cret") || !strings.Contains(string(raw), "logs.internal") {
+				t.Errorf("%s, profile %t: projection carries the credential or lost the host: %s", name, inProfile, raw)
+			}
+			if raw, _ := json.Marshal(cfg); !strings.Contains(string(raw), "user:s3cret@") {
+				t.Errorf("%s, profile %t: projection modified its input", name, inProfile)
+			}
+			if changes := PolicyChanges(got, AdminProjection(mk("splunk-url=https://user:guess@logs.internal/?k=guess"))); len(changes) != 0 {
+				t.Errorf("%s, profile %t: a changed credential shows as %v", name, inProfile, changes)
+			}
+			for _, other := range []string{"splunk-url=https://user:s3cret@other.internal/?k=s3cret", "splunk-url"} {
+				if changes := PolicyChanges(got, AdminProjection(mk(other))); len(changes) == 0 {
+					t.Errorf("%s, profile %t: %q must show as a change", name, inProfile, other)
+				}
+			}
+			// An address that can't be shown safely hides whole.
+			if changes := PolicyChanges(AdminProjection(mk("syslog-address=udp://h/@a")), AdminProjection(mk("syslog-address=udp://h/@b"))); len(changes) != 0 {
+				t.Errorf("%s, profile %t: an unshowable address shows as %v", name, inProfile, changes)
+			}
+		}
+	}
+}
+
 func TestPolicyChangesOverProjectionIgnoreHeaderValuesButNotNames(t *testing.T) {
 	t.Parallel()
 	mk := func(h map[string]string) *Config {

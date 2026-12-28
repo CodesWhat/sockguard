@@ -52,6 +52,21 @@ func TestPolicyDiffHTTPBoundary(t *testing.T) {
 	}
 }
 
+func TestPolicyDiffSendsAnEmptyChangesArray(t *testing.T) {
+	cfg := config.Defaults()
+	h := NewPolicyDiffInterceptor(PolicyDiffOptions{
+		Path: "/diff", Source: func() *PolicySnapshot { return &PolicySnapshot{Config: &cfg} },
+		Compare: func([]byte, *PolicySnapshot) PolicyDiffResponse {
+			return PolicyDiffResponse{Error: "candidate configuration failed validation"}
+		},
+	})(http.NotFoundHandler())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/diff", nil))
+	if rec.Code != 422 || !strings.Contains(rec.Body.String(), `"changes":[]`) {
+		t.Fatalf("unexpected response: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestPolicyDiffFailsClosedWithoutPublishedConfig(t *testing.T) {
 	for _, tt := range []struct {
 		name string

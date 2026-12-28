@@ -758,13 +758,16 @@ func TestLibpodImageLoadDoesNotFallbackWhenOCIInspectionIsUnprovable(t *testing.
 			archive: func(t *testing.T) []byte {
 				manifest := []byte(fmt.Sprintf(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:%x","size":%d},"layers":[]}`, configDigest, len(config)))
 				manifestDigest := sha256.Sum256(manifest)
-				missingDigest := strings.Repeat("a", 64)
-				nested := []byte(fmt.Sprintf(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%x","size":%d,"platform":{"architecture":"amd64","os":"linux"}},{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":1,"platform":{"architecture":"arm64","os":"linux"}}]}`, manifestDigest, len(manifest), missingDigest))
+				// Held by the archive, but its config isn't.
+				broken := []byte(fmt.Sprintf(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:%s","size":1},"layers":[]}`, strings.Repeat("a", 64)))
+				brokenDigest := sha256.Sum256(broken)
+				nested := []byte(fmt.Sprintf(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%x","size":%d,"platform":{"architecture":"amd64","os":"linux"}},{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%x","size":%d,"platform":{"architecture":"arm64","os":"linux"}}]}`, manifestDigest, len(manifest), brokenDigest, len(broken)))
 				nestedDigest := sha256.Sum256(nested)
 				index := fmt.Sprintf(`{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.index.v1+json","digest":"sha256:%x","size":%d,"annotations":{"org.opencontainers.image.ref.name":%q}}]}`, nestedDigest, len(nested), allowedReference)
 				return mustMixedOCIImageLoadTar(t, index,
 					containerArchiveTestEntry{name: fmt.Sprintf("blobs/sha256/%x", configDigest), body: string(config)},
 					containerArchiveTestEntry{name: fmt.Sprintf("blobs/sha256/%x", manifestDigest), body: string(manifest)},
+					containerArchiveTestEntry{name: fmt.Sprintf("blobs/sha256/%x", brokenDigest), body: string(broken)},
 					containerArchiveTestEntry{name: fmt.Sprintf("blobs/sha256/%x", nestedDigest), body: string(nested)},
 				)
 			},

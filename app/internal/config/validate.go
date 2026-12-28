@@ -1,7 +1,9 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
@@ -106,6 +108,7 @@ func validateBasic(cfg *Config, mode validateMode) []string {
 	errs = append(errs, validateRequestBody(cfg)...)
 	errs = append(errs, validateMutationsConfig(cfg)...)
 	errs = append(errs, validateRules(cfg)...)
+	errs = append(errs, validateOverLimits(cfg)...)
 	return errs
 }
 
@@ -716,6 +719,7 @@ func validateRules(cfg *Config) []string {
 			errs = append(errs, versionPrefixRuleError(fmt.Sprintf("rule %d", i+1), r.Match.Path))
 		}
 		errs = append(errs, validateRuleQuery(fmt.Sprintf("rule %d: match.query", i+1), r.Match.Query)...)
+		errs = append(errs, validateRuleQueryKeys(fmt.Sprintf("rule %d: match.query_keys", i+1), r)...)
 		errs = append(errs, validateRuleBody(fmt.Sprintf("rule %d: match.body", i+1), r.Match.Body)...)
 		if !slices.Contains(ruleActions, r.Action) {
 			errs = append(errs, fmt.Sprintf("rule %d: %s", i+1, enumValueError("action", r.Action, ruleActions...)))
@@ -767,6 +771,21 @@ func validateRuleQuery(field string, query map[string][]string) []string {
 		}
 	}
 	return errs
+}
+
+// validateRuleQueryKeys checks a rule's match.query_keys list. field is the
+// already prefixed path of the list. An empty list counts as set.
+func validateRuleQueryKeys(field string, r RuleConfig) []string {
+	if r.Match.QueryKeys == nil {
+		return nil
+	}
+	if r.Action != string(filter.ActionAllow) {
+		return []string{field + " is only supported on an allow rule; put it on the allow rule"}
+	}
+	if err := filter.ValidateQueryKeys(r.Match.QueryKeys, r.Match.Query); err != nil {
+		return []string{field + ": " + err.Error()}
+	}
+	return nil
 }
 
 // validateRuleBody checks a rule's match.body map. Both engines bind a JSON
@@ -1259,6 +1278,7 @@ func validateMutationsConfig(cfg *Config) []string {
 	var imageEntries []mutationImageOverlapEntry
 	var labelClaims []mutationLabelClaim
 	var bindEntries []mutationBindOverlapEntry
+	var fieldClaims []mutationFieldClaim
 
 	for i, rule := range rules {
 		prefix := fmt.Sprintf("mutations.rules[%d]", i)
@@ -1289,18 +1309,25 @@ func validateMutationsConfig(cfg *Config) []string {
 		errs = append(errs, validateMutationSurfaces(prefix, rule.Surfaces)...)
 
 		blocks := 0
-		for _, set := range []bool{rule.InjectLabels != nil, rule.RemapImage != nil, rule.RemapBindSource != nil} {
+		for _, set := range []bool{rule.InjectLabels != nil, rule.RemapImage != nil, rule.RemapBindSource != nil, rule.SetContainerFields != nil} {
 			if set {
 				blocks++
 			}
 		}
+		const oneBlock = "%s: exactly one of inject_labels, remap_image, remap_bind_source or set_container_fields is required, got %s"
 		switch {
 		case blocks == 2:
-			errs = append(errs, fmt.Sprintf("%s: exactly one of inject_labels, remap_image or remap_bind_source is required, got both", prefix))
-		case blocks > 2:
-			errs = append(errs, fmt.Sprintf("%s: exactly one of inject_labels, remap_image or remap_bind_source is required, got all three", prefix))
+			errs = append(errs, fmt.Sprintf(oneBlock, prefix, "both"))
+		case blocks == 3:
+			errs = append(errs, fmt.Sprintf(oneBlock, prefix, "all three"))
+		case blocks > 3:
+			errs = append(errs, fmt.Sprintf(oneBlock, prefix, "all four"))
 		case blocks == 0:
-			errs = append(errs, fmt.Sprintf("%s: exactly one of inject_labels, remap_image or remap_bind_source is required, got neither", prefix))
+			errs = append(errs, fmt.Sprintf(oneBlock, prefix, "neither"))
+		case rule.SetContainerFields != nil:
+			fieldErrs, claims := validateMutationSetContainerFields(prefix, rule, len(holdRuleSites(cfg)) > 0)
+			errs = append(errs, fieldErrs...)
+			fieldClaims = append(fieldClaims, claims...)
 		case rule.RemapBindSource != nil:
 			bindErrs, entry := validateMutationRemapBindSource(prefix, rule)
 			errs = append(errs, bindErrs...)
@@ -1329,6 +1356,7 @@ func validateMutationsConfig(cfg *Config) []string {
 	errs = append(errs, validateMutationLabelOverlaps(labelClaims)...)
 	errs = append(errs, validateMutationImageOverlaps(imageEntries)...)
 	errs = append(errs, validateMutationBindOverlaps(bindEntries)...)
+	errs = append(errs, validateMutationFieldOverlaps(fieldClaims)...)
 
 	return errs
 }
@@ -2085,6 +2113,9 @@ func validateClientProfile(index int, profile ClientProfileConfig, profilesByNam
 		errs = append(errs, fmt.Sprintf("%s.mode must be one of enforce|warn|audit, got %q", prefix, profile.Mode))
 	}
 
+	if v := profile.Response.DenyVerbosity; v != "" && !slices.Contains(denyVerbosities, v) {
+		errs = append(errs, enumValueError(prefix+".response.deny_verbosity", v, denyVerbosities...))
+	}
 	errs = append(errs, validateVisibleResourceLabels(prefix+".response.visible_resource_labels", profile.Response.VisibleResourceLabels, reservedLabelKey)...)
 	errs = append(errs, validateVisibleNetworks(prefix+".response.visible_networks", profile.Response.VisibleNetworks)...)
 	errs = append(errs, validateRequestBodyConfig(prefix+".request_body", profile.RequestBody)...)
@@ -2108,6 +2139,8 @@ func validateLimitsConfig(prefix string, cfg LimitsConfig) []string {
 
 	if cfg.Rate != nil {
 		ratePfx := prefix + ".rate"
+		errs = append(errs, checkFinite(ratePfx+".tokens_per_second", cfg.Rate.TokensPerSecond)...)
+		errs = append(errs, checkFinite(ratePfx+".burst", cfg.Rate.Burst)...)
 		if cfg.Rate.TokensPerSecond <= 0 {
 			errs = append(errs, fmt.Sprintf("%s.tokens_per_second must be > 0, got %v", ratePfx, cfg.Rate.TokensPerSecond))
 		}
@@ -2156,6 +2189,15 @@ func validateLimitsConfig(prefix string, cfg LimitsConfig) []string {
 	return errs
 }
 
+// checkFinite refuses NaN and the infinities. NaN compares false with
+// everything, so no range check catches it.
+func checkFinite(name string, v float64) []string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return []string{fmt.Sprintf("%s must be a finite number, got %v", name, v)}
+	}
+	return nil
+}
+
 // validateEndpointCosts checks per-entry path/method/cost rules and confirms
 // each cost is <= effectiveBurst (a cost greater than burst is permanently
 // un-satisfiable, so we fail closed at startup rather than let the limiter
@@ -2172,6 +2214,7 @@ func validateEndpointCosts(prefix string, costs []EndpointCostConfig, effectiveB
 				errs = append(errs, fmt.Sprintf("%s.path %q is not a valid glob: %v", entryPfx, ec.Path, err))
 			}
 		}
+		errs = append(errs, checkFinite(entryPfx+".cost", ec.Cost)...)
 		if ec.Cost < 1 {
 			errs = append(errs, fmt.Sprintf("%s.cost must be >= 1, got %v", entryPfx, ec.Cost))
 		}
@@ -2189,7 +2232,7 @@ func validateEndpointCosts(prefix string, costs []EndpointCostConfig, effectiveB
 }
 
 func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
-	var errs []string
+	errs := validateContainerNames(prefix, cfg.ContainerNames.Allowed)
 	for i, control := range cfg.Build.AllowedPodmanControls {
 		if !filter.KnownPodmanBuildControl(control) {
 			errs = append(errs, fmt.Sprintf("%s.request_body.build.allowed_podman_controls[%d] is not a supported control", prefix, i))
@@ -2202,15 +2245,20 @@ func validateRequestBodyConfig(prefix string, cfg RequestBodyConfig) []string {
 	errs = append(errs, validateContainerCreateConfig(prefix, cfg.ContainerCreate)...)
 	errs = append(errs, validateLibpodContainerCreateConfig(prefix, cfg.LibpodContainerCreate)...)
 	errs = append(errs, validateMemorySwapRequiresMemoryLimit(prefix+".container_update", cfg.ContainerUpdate.RequireMemorySwapLimit, cfg.ContainerUpdate.RequireMemoryLimit)...)
+	cu := cfg.ContainerUpdate
+	errs = append(errs, validateResourceCeilings(prefix+".container_update", cu.MaxMemoryBytes, cu.MaxMemorySwapBytes, cu.MaxPids, cu.MaxNanoCPUs, 0)...)
 	errs = append(errs, validateExecConfig(prefix, cfg.Exec)...)
 	errs = append(errs, validateImagePullConfig(prefix, cfg.ImagePull)...)
 	errs = append(errs, validateImagePushConfig(prefix, cfg.ImagePush)...)
+	errs = append(errs, validateImageLoadConfig(prefix, cfg.ImageLoad)...)
 	errs = append(errs, validateServiceConfig(prefix, cfg.Service)...)
 	errs = append(errs, validateSwarmConfig(prefix, cfg.Swarm)...)
 	errs = append(errs, validatePluginConfig(prefix, cfg.Plugin)...)
 	errs = append(errs, validateLibpodPodCreateConfig(prefix, cfg.LibpodPodCreate)...)
 	errs = append(errs, validateLogDriverEntries(prefix, "libpod_play_kube", cfg.LibpodPlayKube.AllowedLogDrivers, cfg.LibpodPlayKube.AllowedLogEndpointOptions)...)
 	errs = append(errs, validateBuildkitConfig(prefix, cfg.Buildkit)...)
+	errs = append(errs, validateAllowedSubnets(prefix, "network", cfg.Network.AllowedSubnets)...)
+	errs = append(errs, validateAllowedSubnets(prefix, "libpod_network", cfg.LibpodNetwork.AllowedSubnets)...)
 	if cfg.LibpodNetwork.RequireInternalNetworks {
 		errs = append(errs, prefix+".libpod_network.require_internal_networks is not supported: set it on network or container_create, which also hold the libpod create route and refuse the libpod connect route")
 	}
@@ -2317,16 +2365,61 @@ func validateNetworkExposureEntries(prefix, block string, hostIPs, networks []st
 
 // validateLogDriverEntries flags empty or whitespace-padded entries in a
 // block's allowed_log_drivers and allowed_log_endpoint_options. Driver names
-// are compared exactly, so padding can never match.
+// are compared exactly, so padding can never match. An endpoint option entry
+// is a name or name=value, and no message repeats a value, which can carry
+// credentials.
 func validateLogDriverEntries(prefix, block string, drivers, endpointOptions []string) []string {
 	errs := validateBuildkitOpaqueEntries(prefix, block+".allowed_log_drivers", drivers)
-	errs = append(errs, validateBuildkitOpaqueEntries(prefix, block+".allowed_log_endpoint_options", endpointOptions)...)
+	field := prefix + "." + block + ".allowed_log_endpoint_options"
 	known := filter.LogEndpointOptionKeys()
-	for _, option := range endpointOptions {
-		if option != strings.TrimSpace(option) || option == "" || slices.Contains(known, option) {
-			continue
+	bare, valued := map[string]bool{}, map[string]bool{}
+	for i, entry := range endpointOptions {
+		name, value, hasValue := strings.Cut(entry, "=")
+		switch {
+		case entry == "" || entry != strings.TrimSpace(entry):
+			errs = append(errs, fmt.Sprintf("%s entries must be non-empty values with no leading/trailing whitespace, got one at [%d]", field, i))
+		case !slices.Contains(known, name):
+			errs = append(errs, fmt.Sprintf("%s entry %q is not a log destination option; valid entries: %s", field, name, strings.Join(known, ", ")))
+		case !hasValue:
+			bare[name] = true
+		case value == "":
+			errs = append(errs, fmt.Sprintf("%s entry %q has an empty value", field, name))
+		default:
+			valued[name] = true
 		}
-		errs = append(errs, fmt.Sprintf("%s.%s.allowed_log_endpoint_options entry %q is not a log destination option; valid entries: %s", prefix, block, option, strings.Join(known, ", ")))
+	}
+	for _, name := range known {
+		if bare[name] && valued[name] {
+			errs = append(errs, fmt.Sprintf("%s: %q is listed both with and without a value; the bare name allows any value, so remove one form", field, name))
+		}
+	}
+	return errs
+}
+
+// validateAllowedSubnets flags an allowed_subnets entry that isn't a CIDR
+// with its host bits clear. IPv4-mapped IPv6 is refused, as it is on a request.
+func validateAllowedSubnets(prefix, block string, subnets []string) []string {
+	var errs []string
+	for i, entry := range subnets {
+		subnet, err := netip.ParsePrefix(entry)
+		switch {
+		case err != nil || subnet.Addr().Is4In6():
+			errs = append(errs, fmt.Sprintf("%s.%s.allowed_subnets[%d] must be a CIDR such as 10.20.0.0/16, got %q", prefix, block, i, entry))
+		case subnet != subnet.Masked():
+			errs = append(errs, fmt.Sprintf("%s.%s.allowed_subnets[%d] %q has host bits set; write %s", prefix, block, i, entry, subnet.Masked()))
+		}
+	}
+	return errs
+}
+
+// validateContainerNames flags a container_names.allowed glob that no name
+// could match, so a typo doesn't quietly refuse everything.
+func validateContainerNames(prefix string, patterns []string) []string {
+	var errs []string
+	for i, pattern := range patterns {
+		if !filter.ValidContainerNamePattern(pattern) {
+			errs = append(errs, fmt.Sprintf(`%s.container_names.allowed[%d] must be a name or glob of ASCII letters, digits, "_", "-" and "*", in labels separated by ".", got %q`, prefix, i, pattern))
+		}
 	}
 	return errs
 }
@@ -2535,6 +2628,7 @@ func validateVolumeDriverEntries(prefix, entries string, drivers []string) []str
 
 func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBodyConfig) []string {
 	var errs []string
+	errs = append(errs, validateResourceCeilings(prefix+".container_create", cfg.MaxMemoryBytes, cfg.MaxMemorySwapBytes, cfg.MaxPids, cfg.MaxNanoCPUs, cfg.MaxLogBufferBytes)...)
 	errs = append(errs, validateVolumeDriverEntries(prefix, "container_create.allowed_volume_drivers", cfg.AllowedVolumeDrivers)...)
 	errs = append(errs, validateUnknownFields(prefix+".container_create.unknown_fields", cfg.UnknownFields)...)
 	errs = append(errs, validateAllowedUnknownFields(prefix+".container_create.allowed_unknown_fields", cfg.AllowedUnknownFields, filter.CheckContainerCreateAllowedUnknownField)...)
@@ -2591,6 +2685,7 @@ func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBody
 // equivalent's allowed_namespace_sharing_containers.
 func validateLibpodContainerCreateConfig(prefix string, cfg LibpodContainerCreateRequestBodyConfig) []string {
 	var errs []string
+	errs = append(errs, validateResourceCeilings(prefix+".libpod_container_create", cfg.MaxMemoryBytes, cfg.MaxMemorySwapBytes, cfg.MaxPids, cfg.MaxNanoCPUs, cfg.MaxLogBufferBytes)...)
 	errs = append(errs, validateUnknownFields(prefix+".libpod_container_create.unknown_fields", cfg.UnknownFields)...)
 	errs = append(errs, validateAllowedUnknownFields(prefix+".libpod_container_create.allowed_unknown_fields", cfg.AllowedUnknownFields, filter.CheckLibpodContainerCreateAllowedUnknownField)...)
 	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".libpod_container_create", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
@@ -2687,7 +2782,59 @@ func validateExecConfig(prefix string, cfg ExecRequestBodyConfig) []string {
 }
 
 func validateImagePullConfig(prefix string, cfg ImagePullRequestBodyConfig) []string {
-	return validateRegistryHostEntries(prefix, "image_pull.allowed_registries", cfg.AllowedRegistries)
+	errs := validateRegistryHostEntries(prefix, "image_pull.allowed_registries", cfg.AllowedRegistries)
+	return append(errs, validatePlatformEntries(prefix, "image_pull.allowed_platforms", cfg.AllowedPlatforms)...)
+}
+
+// validateImageLoadConfig bounds request_body.image_load's two size limits.
+// Zero means the default. An uncompressed archive counts against both, so the
+// effective decompressed limit can't be under the effective body limit.
+func validateImageLoadConfig(prefix string, cfg ImageLoadRequestBodyConfig) []string {
+	var errs []string
+	for _, limit := range []struct {
+		key            string
+		value, ceiling int64
+	}{
+		{"max_body_bytes", cfg.MaxBodyBytes, filter.MaxImageLoadBodyBytesCeiling},
+		{"max_decompressed_bytes", cfg.MaxDecompressedBytes, filter.MaxImageLoadDecompressedBytesCeiling},
+	} {
+		if limit.value < 0 || limit.value > limit.ceiling {
+			errs = append(errs, fmt.Sprintf("%s.image_load.%s must be from 0 (use the default) to %d, got %d", prefix, limit.key, limit.ceiling, limit.value))
+		}
+	}
+	if len(errs) > 0 {
+		return errs
+	}
+	body := cmp.Or(cfg.MaxBodyBytes, filter.DefaultImageLoadMaxBodyBytes)
+	decompressed := cmp.Or(cfg.MaxDecompressedBytes, filter.DefaultImageLoadMaxDecompressedBytes)
+	if decompressed < body {
+		errs = append(errs, fmt.Sprintf("%[1]s.image_load.max_decompressed_bytes is %[2]d, under the %[3]d of %[1]s.image_load.max_body_bytes: raise max_decompressed_bytes to at least %[3]d, or lower max_body_bytes", prefix, decompressed, body))
+	}
+	return errs
+}
+
+// validatePlatformEntries refuses a platform entry that doesn't name an OS and
+// an architecture, a wildcard, and two entries that normalise to one platform.
+func validatePlatformEntries(prefix, entries string, platforms []string) []string {
+	var errs []string
+	seen := make(map[string]struct{}, len(platforms))
+	for i, entry := range platforms {
+		canonical, ok := filter.CanonicalImagePlatform(entry)
+		switch {
+		case strings.TrimSpace(entry) == "":
+			errs = append(errs, fmt.Sprintf("%s.%s entry %d is empty", prefix, entries, i+1))
+		case strings.Contains(entry, "*"):
+			errs = append(errs, fmt.Sprintf("%s.%s entry %d: wildcards aren't supported, list each platform, got %q", prefix, entries, i+1, entry))
+		case !ok:
+			errs = append(errs, fmt.Sprintf("%s.%s entries must be os/arch or os/arch/variant (for example linux/arm64), got %q", prefix, entries, entry))
+		default:
+			if _, dup := seen[canonical]; dup {
+				errs = append(errs, fmt.Sprintf("%s.%s entry %d (%q) names the same platform as an earlier entry", prefix, entries, i+1, entry))
+			}
+			seen[canonical] = struct{}{}
+		}
+	}
+	return errs
 }
 
 // validateImagePushConfig checks request_body.image_push. Aliases are single
@@ -2744,6 +2891,7 @@ func validateImagePushConfig(prefix string, cfg ImagePushRequestBodyConfig) []st
 
 func validateServiceConfig(prefix string, cfg ServiceRequestBodyConfig) []string {
 	var errs []string
+	errs = append(errs, validateResourceCeilings(prefix+".service", cfg.MaxMemoryBytes, 0, cfg.MaxPids, cfg.MaxNanoCPUs, cfg.MaxLogBufferBytes)...)
 	errs = append(errs, validateNumericUserRequiresNonRoot(prefix+".service", cfg.RequireNumericUser, cfg.RequireNonRootUser)...)
 	errs = append(errs, validateCreateImageAllowlist(prefix+".service.allowed_images", cfg.AllowedImages)...)
 	errs = append(errs, validateHostMountGrants(prefix, "service.allowed_bind_mounts", cfg.AllowedBindMounts)...)
@@ -2761,6 +2909,26 @@ func validateSwarmConfig(prefix string, cfg SwarmRequestBodyConfig) []string {
 			continue
 		}
 		errs = append(errs, fmt.Sprintf("%s.swarm.allowed_join_remote_addrs entries must be bare host[:port] values, got %q", prefix, remoteAddr))
+	}
+	for _, list := range []struct {
+		key, form string
+		entries   []string
+		valid     func(string) bool
+	}{
+		{"allowed_listen_addrs", "IP address or interface name with an optional port", cfg.AllowedListenAddrs, filter.ValidSwarmListenAddr},
+		{"allowed_advertise_addrs", "IP address (not 0.0.0.0 or ::) or interface name with an optional port", cfg.AllowedAdvertiseAddrs, filter.ValidSwarmAdvertiseAddr},
+		{"allowed_data_path_addrs", "IP address (not 0.0.0.0 or ::) or interface name without a port", cfg.AllowedDataPathAddrs, filter.ValidSwarmDataPathAddr},
+	} {
+		for _, entry := range list.entries {
+			if !list.valid(entry) {
+				errs = append(errs, fmt.Sprintf("%s.swarm.%s entries must be an %s, got %q", prefix, list.key, list.form, entry))
+			}
+		}
+	}
+	for _, port := range cfg.AllowedDataPathPorts {
+		if port < filter.MinSwarmDataPathPort || port > filter.MaxSwarmDataPathPort {
+			errs = append(errs, fmt.Sprintf("%s.swarm.allowed_data_path_ports entries must be between %d and %d, got %d", prefix, filter.MinSwarmDataPathPort, filter.MaxSwarmDataPathPort, port))
+		}
 	}
 	return errs
 }
@@ -2802,6 +2970,7 @@ func validateRuleConfigs(rules []RuleConfig, prefix string) []string {
 			errs = append(errs, versionPrefixRuleError(rulePrefix, r.Match.Path))
 		}
 		errs = append(errs, validateRuleQuery(rulePrefix+".match.query", r.Match.Query)...)
+		errs = append(errs, validateRuleQueryKeys(rulePrefix+".match.query_keys", r)...)
 		errs = append(errs, validateRuleBody(rulePrefix+".match.body", r.Match.Body)...)
 		if !slices.Contains(ruleActions, r.Action) {
 			errs = append(errs, fmt.Sprintf("%s %s", rulePrefix, enumValueError("action", r.Action, ruleActions...)))
@@ -3156,14 +3325,14 @@ func validateExecSessions(c ExecSessionsConfig) []string {
 }
 
 // validateOTLP checks the otlp.* block. A disabled block is not validated
-// beyond its types. The ca_file readability check is skipped in structural
+// beyond its types and a finite sample_ratio. The ca_file readability check is skipped in structural
 // mode, which never touches the filesystem.
 func validateOTLP(cfg *Config, mode validateMode) []string {
 	o := cfg.OTLP
+	errs := checkFinite("otlp.sample_ratio", o.SampleRatio)
 	if !o.Enabled {
-		return nil
+		return errs
 	}
-	var errs []string
 	// Error messages never echo the endpoint or header values: both can carry
 	// secrets (userinfo, query keys).
 	if u, err := url.Parse(o.Endpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {

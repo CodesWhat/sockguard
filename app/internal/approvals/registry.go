@@ -146,8 +146,11 @@ type Info struct {
 	RequestID string
 	Method    string
 	Path      string
-	// Rule is the 1-based number of the hold rule that matched.
+	// Rule is the 1-based number of the rule that asked.
 	Rule int
+	// OverLimit marks a request the profile's limits refused and the rule's
+	// over_limit block passed.
+	OverLimit bool
 	// PolicyVersion is the policy generation of the chain that made the ask.
 	// The audit record names it, so a decision that lands after a reload still
 	// reports the policy the operator was shown, not the one now active.

@@ -1,0 +1,93 @@
+{
+  "$id": "https://getsockguard.com/schema/refusal.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "required": [
+        "method"
+      ]
+    },
+    {
+      "properties": {
+        "reason": {
+          "enum": [
+            "rate_limit_exceeded",
+            "concurrency_cap",
+            "priority_floor",
+            "stream_cap",
+            "approval_pending",
+            "approval_denied",
+            "approval_expired",
+            "approval_cancelled",
+            "approval_queue_full",
+            "approval_rate_limited",
+            "approval_not_holdable",
+            "approval_stale"
+          ]
+        }
+      }
+    }
+  ],
+  "description": "The JSON body of a request sockguard refuses or can't complete. Only message is always present, so branch on the HTTP status first, then reason_code or reason when they're there. Ignore fields you don't know. Not covered: mediated BuildKit refusals, which are gRPC statuses; image pull progress lines, which are Docker's stream; error bodies passed through from the daemon; and the admin validate and diff results. Generated from app/internal; do not edit by hand.",
+  "properties": {
+    "approval": {
+      "description": "Approval identifies the hold this refusal is about, when there is one.",
+      "properties": {
+        "expires": {
+          "description": "Expires is when the hold lapses, in RFC 3339. It's sent with reason approval_pending.",
+          "type": "string"
+        },
+        "id": {
+          "description": "ID names the hold for an operator.",
+          "type": "string"
+        },
+        "state": {
+          "description": "State is the hold's state when the refusal was written.",
+          "enum": [
+            "pending",
+            "approved",
+            "denied",
+            "consumed",
+            "expired",
+            "canceled"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "state"
+      ],
+      "type": "object"
+    },
+    "message": {
+      "description": "Message is the human-readable refusal, in the field Docker clients read. Its wording isn't stable, so don't match on it.",
+      "type": "string"
+    },
+    "method": {
+      "description": "Method is the refused request's method. Verbose deny verbosity only.",
+      "type": "string"
+    },
+    "path": {
+      "description": "Path is the refused request's path, with sensitive segments redacted. Verbose deny verbosity only.",
+      "type": "string"
+    },
+    "reason": {
+      "description": "Reason is free text when method is present (a verbose rule or body-inspection refusal). Without method, as on a throttle or approval-hold refusal, reason is one of a closed set of codes.",
+      "type": "string"
+    },
+    "reason_code": {
+      "description": "ReasonCode is the stable machine-readable code the access and audit logs record for the same request. It's an open set: new codes get added and there's no central registry, so accept one you don't know. It's absent under the default minimal deny verbosity and on some refusals at every verbosity.",
+      "type": "string"
+    },
+    "retry_after_seconds": {
+      "description": "RetryAfterSeconds is how long to wait before retrying a rate-limit refusal.",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "message"
+  ],
+  "title": "Sockguard refusal body",
+  "type": "object"
+}

@@ -2,28 +2,32 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/spf13/viper"
 )
 
 // restoreCaseSensitiveKeys parses the YAML once and restores every map whose
-// keys are data rather than schema: match.query and match.body keys and
-// allowed_device_requests[].options keys.
-func restoreCaseSensitiveKeys(cfg *Config, data []byte) {
+// keys are data rather than schema: match.query and match.body keys,
+// allowed_device_requests[].options keys and inject_labels.labels keys.
+func restoreCaseSensitiveKeys(cfg *Config, data []byte) error {
 	if len(data) == 0 {
-		return
+		return nil
 	}
 	codec, err := viper.NewCodecRegistry().Decoder("yaml")
 	if err != nil {
-		return
+		return nil
 	}
 	raw := make(map[string]any)
 	if err := codec.Decode(data, raw); err != nil {
-		return
+		return nil
 	}
+	// The same shape the decode saw, so entries line up by position.
+	wrapSingleEntries(raw)
 	restoreRuleMatchKeys(cfg, raw)
 	restoreDeviceRequestOptionKeys(cfg, raw)
+	return restoreMutationLabelKeys(cfg, raw)
 }
 
 // restoreRuleMatchKeys puts the original letter case back on match.query and
@@ -40,42 +44,56 @@ func restoreCaseSensitiveKeys(cfg *Config, data []byte) {
 // Anything the raw document does not describe in the expected shape is left as
 // Viper decoded it; validation then sees the same value it always would.
 func restoreRuleMatchKeys(cfg *Config, raw map[string]any) {
-	restoreRuleListMatchKeys(cfg.Rules, rawKey(raw, "rules"))
-	clients, _ := rawKey(raw, "clients").(map[string]any)
-	profiles, _ := rawKey(clients, "profiles").([]any)
+	restoreRuleListMatchKeys(cfg.Rules, valueAtConfigPath(raw, "rules"))
+	profiles := asEntries(valueAtConfigPath(raw, "clients.profiles"))
 	for i := range cfg.Clients.Profiles {
 		if i >= len(profiles) {
 			break
 		}
-		profile, _ := profiles[i].(map[string]any)
+		profile := rawMap(profiles[i])
 		restoreRuleListMatchKeys(cfg.Clients.Profiles[i].Rules, rawKey(profile, "rules"))
 	}
 }
 
 func restoreRuleListMatchKeys(rules []RuleConfig, rawRules any) {
-	list, ok := rawRules.([]any)
-	if !ok || len(list) != len(rules) {
+	list := asEntries(rawRules)
+	if len(list) != len(rules) {
 		return
 	}
 	for i := range rules {
 		if len(rules[i].Match.Query) == 0 && len(rules[i].Match.Body) == 0 {
 			continue
 		}
-		rule, _ := list[i].(map[string]any)
-		match, _ := rawKey(rule, "match").(map[string]any)
+		rule := rawMap(list[i])
+		match := rawMap(rawKey(rule, "match"))
 		if len(rules[i].Match.Query) > 0 {
-			query, _ := rawKey(match, "query").(map[string]any)
+			query := rawMap(rawKey(match, "query"))
 			if restored, ok := rawMatchValueConstraints(query); ok {
 				rules[i].Match.Query = restored
 			}
 		}
 		if len(rules[i].Match.Body) > 0 {
-			body, _ := rawKey(match, "body").(map[string]any)
+			body := rawMap(rawKey(match, "body"))
 			if restored, ok := rawMatchValueConstraints(body); ok {
 				rules[i].Match.Body = restored
 			}
 		}
 	}
+}
+
+// rawMap reads value the way the weak decoder reads a map: keys that aren't
+// strings count, and a list of maps is merged, the later ones winning.
+func rawMap(value any) map[string]any {
+	if fields, ok := stringKeyed(value); ok {
+		return fields
+	}
+	items, _ := value.([]any)
+	merged := map[string]any{}
+	for _, item := range items {
+		fields, _ := stringKeyed(item)
+		maps.Copy(merged, fields)
+	}
+	return merged
 }
 
 // rawKey looks up a schema key the way Viper does, ignoring letter case. The

@@ -143,6 +143,8 @@ spec:
             - name: config
               mountPath: /etc/sockguard
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
             {{- if $listenerTLS.secretName }}
             - name: listener-tls
               mountPath: /etc/sockguard-listener-tls
@@ -169,6 +171,13 @@ spec:
         - name: config
           configMap:
             name: {{ include "sockguard.fullname" . }}
+        - name: tmp
+          {{- with (.Values.tmpVolume | default dict).sizeLimit }}
+          emptyDir:
+            sizeLimit: {{ . | quote }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
         {{- if $listenerTLS.secretName }}
         - name: listener-tls
           secret:

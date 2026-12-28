@@ -2,6 +2,7 @@ package filter
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -12,8 +13,8 @@ import (
 )
 
 // mutation.go implements fail-closed declarative admission mutations
-// (#151): a bounded set of config-driven label-injection and image-remap
-// rules applied to a request body before the corresponding
+// (#151): a bounded set of config-driven label-injection, image-remap,
+// bind-source-remap and container-field rules applied to a request body before the corresponding
 // container_create/service body inspector, image-trust verification, and
 // ownership stamping run. See middleware.go's compileRuntimePolicy for the
 // registration order this depends on: the two mutation entries are placed
@@ -41,7 +42,7 @@ const maxMutationBodyBytes = 1 << 20 // 1 MiB
 const (
 	mutationSurfaceContainerCreate = "container_create"
 	// mutationSurfaceLibpodContainerCreate is POST /libpod/containers/create,
-	// which only remap_bind_source applies to.
+	// which remap_bind_source and set_container_fields apply to.
 	mutationSurfaceLibpodContainerCreate = "libpod_container_create"
 	mutationSurfaceServiceCreate         = "service_create"
 	mutationSurfaceServiceUpdate         = "service_update"
@@ -75,8 +76,9 @@ type MutationOptions struct {
 }
 
 // MutationRuleOptions is one compiled-from-config declarative admission
-// rule: exactly one of InjectLabels/RemapImage is expected to be set —
-// config validation enforces this before it ever reaches the filter package.
+// rule: exactly one of InjectLabels/RemapImage/RemapBindSource/
+// SetContainerFields is expected to be set — config validation enforces this
+// before it ever reaches the filter package.
 type MutationRuleOptions struct {
 	ID           string
 	Mode         string // "enforce" | "warn" | "audit"; empty defaults to "enforce"
@@ -85,6 +87,9 @@ type MutationRuleOptions struct {
 	RemapImage   *ImageRemapMutationOptions
 	// RemapBindSource rewrites a bind-mount source prefix. See mutation_bind.go.
 	RemapBindSource *BindSourceRemapMutationOptions
+	// SetContainerFields overwrites container create settings. See
+	// mutation_fields.go.
+	SetContainerFields *ContainerFieldsMutationOptions
 }
 
 // InjectLabelsMutationOptions unconditionally sets/replaces the configured
@@ -100,7 +105,7 @@ type ImageRemapMutationOptions struct {
 	To    string
 }
 
-// mutationRuleKind discriminates the two mutation operations. Kept as an
+// mutationRuleKind discriminates the mutation operations. Kept as an
 // unexported int (rather than reusing a string) so compiledMutationRule's
 // switch is exhaustive-checkable; String() renders the audit/log vocabulary.
 type mutationRuleKind int
@@ -109,6 +114,7 @@ const (
 	mutationRuleInjectLabels mutationRuleKind = iota
 	mutationRuleRemapImage
 	mutationRuleRemapBindSource
+	mutationRuleSetContainerFields
 )
 
 func (k mutationRuleKind) String() string {
@@ -117,6 +123,8 @@ func (k mutationRuleKind) String() string {
 		return "remap_image"
 	case mutationRuleRemapBindSource:
 		return "remap_bind_source"
+	case mutationRuleSetContainerFields:
+		return "set_container_fields"
 	default:
 		return "inject_labels"
 	}
@@ -135,6 +143,8 @@ type compiledMutationRule struct {
 
 	bindFrom string
 	bindTo   string
+
+	fields ContainerFieldsMutationOptions
 }
 
 // mutationEngine is the compiled, immutable form of MutationOptions,
@@ -171,8 +181,11 @@ func newMutationEngine(opts MutationOptions) *mutationEngine {
 			cr.kind = mutationRuleRemapBindSource
 			cr.bindFrom = r.RemapBindSource.From
 			cr.bindTo = r.RemapBindSource.To
+		case r.SetContainerFields != nil:
+			cr.kind = mutationRuleSetContainerFields
+			cr.fields = *r.SetContainerFields
 		default:
-			// Config validation guarantees exactly one of the three blocks is
+			// Config validation guarantees exactly one of the four blocks is
 			// set before this ever runs; skip defensively rather than panic
 			// if that invariant is ever violated by a future caller (e.g. a
 			// test constructing MutationOptions directly).
@@ -324,10 +337,15 @@ func (p mutationPolicy) inspectRules(logger *slog.Logger, r *http.Request, norma
 			outcome, applyErr := applyMutationRule(actual, surface, rule)
 			if applyErr != nil {
 				logRequestError(logger, r, slog.LevelDebug, "admission mutation rule failed to apply; denying", nil)
+				why := "could not be applied"
+				var refusal mutationRefusal
+				if errors.As(applyErr, &refusal) {
+					why = refusal.Error()
+				}
 				return "", newRequestRejectionErrorWithCode(
 					http.StatusBadRequest,
 					reasonCodeMutationApplyFailed,
-					fmt.Sprintf("%s denied: admission mutation rule %q could not be applied", surface, rule.id),
+					fmt.Sprintf("%s denied: admission mutation rule %q %s", surface, rule.id, why),
 				)
 			}
 			if outcome == mutationOutcomeApplied {
@@ -424,6 +442,8 @@ func applyMutationRule(doc map[string]any, surface string, rule compiledMutation
 		return applyRemapImage(doc, surface, rule)
 	case mutationRuleRemapBindSource:
 		return applyRemapBindSource(doc, surface, rule)
+	case mutationRuleSetContainerFields:
+		return applySetContainerFields(doc, surface, rule.fields)
 	default:
 		return mutationOutcomeNoop, nil
 	}

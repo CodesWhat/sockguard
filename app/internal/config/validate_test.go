@@ -744,7 +744,7 @@ func TestValidateInvalidDenyResponseVerbosity(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for invalid deny response verbosity")
 	}
-	if !strings.Contains(err.Error(), `response.deny_verbosity must be minimal or verbose, got "chatty"`) {
+	if !strings.Contains(err.Error(), `response.deny_verbosity must be minimal, code, or verbose, got "chatty"`) {
 		t.Errorf("error should use normalized response.deny_verbosity phrasing, got: %v", err)
 	}
 }
@@ -1087,6 +1087,48 @@ func TestValidateRejectsInvalidPluginRegistryAllowlistEntry(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "request_body.plugin.allowed_registries") {
 		t.Fatalf("expected request_body.plugin.allowed_registries in error, got: %v", err)
+	}
+}
+
+func TestValidateSwarmAddressAllowlists(t *testing.T) {
+	cfg := Defaults()
+	cfg.RequestBody.Swarm.AllowedListenAddrs = []string{"0.0.0.0:2377", "[::]:2377"}
+	cfg.RequestBody.Swarm.AllowedAdvertiseAddrs = []string{"eth0"}
+	cfg.RequestBody.Swarm.AllowedDataPathAddrs = []string{"fd00::1"}
+	cfg.RequestBody.Swarm.AllowedDataPathPorts = []int{1024, 49151}
+	if err := Validate(&cfg); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+
+	cfg.RequestBody.Swarm.AllowedListenAddrs = []string{"0.0.0.0:http"}
+	cfg.RequestBody.Swarm.AllowedAdvertiseAddrs = []string{""}
+	cfg.RequestBody.Swarm.AllowedDataPathAddrs = []string{"10.0.0.10:2377"}
+	cfg.RequestBody.Swarm.AllowedDataPathPorts = []int{0, 1023, 49152}
+	err := Validate(&cfg)
+	if err == nil {
+		t.Fatal("expected errors for unusable swarm address entries")
+	}
+	for _, want := range []string{
+		`request_body.swarm.allowed_listen_addrs entries must be an IP address or interface name with an optional port, got "0.0.0.0:http"`,
+		`request_body.swarm.allowed_advertise_addrs entries must be`,
+		`request_body.swarm.allowed_data_path_addrs entries must be an IP address (not 0.0.0.0 or ::) or interface name without a port, got "10.0.0.10:2377"`,
+		"request_body.swarm.allowed_data_path_ports entries must be between 1024 and 49151, got 0",
+		"got 1023",
+		"got 49152",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %v, want it to contain %q", err, want)
+		}
+	}
+
+	for _, entry := range []string{"0.0.0.0", "::", "eth*", "10.0.0.256", "010.0.0.1"} {
+		cfg := Defaults()
+		cfg.RequestBody.Swarm.AllowedAdvertiseAddrs = []string{entry}
+		cfg.RequestBody.Swarm.AllowedDataPathAddrs = []string{entry}
+		err := Validate(&cfg)
+		if err == nil || !strings.Contains(err.Error(), "allowed_advertise_addrs") || !strings.Contains(err.Error(), "allowed_data_path_addrs") {
+			t.Errorf("Validate(%q) error = %v, want both lists refused", entry, err)
+		}
 	}
 }
 

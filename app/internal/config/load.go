@@ -49,7 +49,7 @@ func LoadWithDataRequired(configPath string) (*Config, []byte, error) {
 
 func loadWithData(configPath string, required bool) (*Config, []byte, error) {
 	var fileData []byte
-	v := viper.New()
+	v := newEnvViper()
 
 	// Full config precedence across the serve path is:
 	// 1. CLI flags (applied later in internal/cmd/serve.go via applyFlagOverrides)
@@ -78,15 +78,15 @@ func loadWithData(configPath string, required bool) (*Config, []byte, error) {
 			if err != nil {
 				return nil, nil, err
 			}
+			if err := checkEntryLists(raw); err != nil {
+				return nil, nil, err
+			}
+			wrapSingleEntries(raw)
 			if err := v.MergeConfigMap(raw); err != nil {
 				return nil, nil, err
 			}
 		}
 	}
-
-	v.SetEnvPrefix("SOCKGUARD")
-	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
-	v.AutomaticEnv()
 
 	if err := rejectRemovedUpstreamTLS(v); err != nil {
 		return nil, nil, err
@@ -94,7 +94,7 @@ func loadWithData(configPath string, required bool) (*Config, []byte, error) {
 
 	var cfg Config
 	var expiry headerCredentialExpiryTracker
-	if err := v.Unmarshal(&cfg, expiry.decoderOption()); err != nil {
+	if err := v.Unmarshal(&cfg, expiry.decoderOption(), strictResourceCeilingsDecoder, intRangeDecoder); err != nil {
 		return nil, nil, err
 	}
 	expiry.apply(&cfg)
@@ -102,11 +102,13 @@ func loadWithData(configPath string, required bool) (*Config, []byte, error) {
 		return nil, nil, err
 	}
 
-	restoreCaseSensitiveKeys(&cfg, fileData)
-
 	applyCompatEnvAliases(&cfg)
 
 	if err := decodeMutationsStrict(v, &cfg); err != nil {
+		return nil, nil, err
+	}
+	// After the strict decode, which replaces cfg.Mutations.
+	if err := restoreCaseSensitiveKeys(&cfg, fileData); err != nil {
 		return nil, nil, err
 	}
 	if err := checkApprovalsStrict(v); err != nil {
@@ -161,14 +163,11 @@ var legacyListenKeys = []string{
 // registerDefaults' leaf registrations (which would make every key
 // unconditionally "set") cannot mask the answer.
 func explicitLegacyListenFile(fileData []byte) bool {
-	pv := viper.New()
+	pv := newEnvViper()
 	if fileData != nil {
 		pv.SetConfigType("yaml")
 		_ = pv.ReadConfig(bytes.NewReader(fileData))
 	}
-	pv.SetEnvPrefix("SOCKGUARD")
-	pv.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
-	pv.AutomaticEnv()
 	return explicitLegacyListenSet(pv)
 }
 
@@ -266,17 +265,22 @@ type endpointConfigPresenceDocument struct {
 // the zero provenance: that answer reads as "nothing was written", which would
 // turn a profile's explicit allow_aliases: false back into the default true.
 func explicitEndpointConfigFile(fileData []byte) (endpointConfigProvenance, error) {
-	pv := viper.New()
+	// No variable reaches inside a profile, so the profiles are read from the
+	// file alone.
+	provenance, err := explicitEndpointConfigBytes(fileData)
+	if err != nil {
+		return endpointConfigProvenance{}, err
+	}
+	pv := newEnvViper()
 	if fileData != nil {
 		pv.SetConfigType("yaml")
 		if err := pv.ReadConfig(bytes.NewReader(fileData)); err != nil {
 			return endpointConfigProvenance{}, fmt.Errorf("read endpoint_config provenance: %w", err)
 		}
 	}
-	pv.SetEnvPrefix("SOCKGUARD")
-	pv.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
-	pv.AutomaticEnv()
-	return endpointConfigProvenanceFor(pv)
+	provenance.network = explicitKeysSet(pv, networkEndpointConfigKeys)
+	provenance.libpodNetwork = explicitKeysSet(pv, libpodNetworkEndpointConfigKeys)
+	return provenance, nil
 }
 
 // explicitEndpointConfigBytes is explicitEndpointConfigFile's LoadBytes
@@ -286,9 +290,15 @@ func explicitEndpointConfigFile(fileData []byte) (endpointConfigProvenance, erro
 // Like the file variant it returns decode failures instead of the zero value.
 func explicitEndpointConfigBytes(data []byte) (endpointConfigProvenance, error) {
 	pv := viper.New()
-	pv.SetConfigType("yaml")
 	if len(data) > 0 {
-		if err := pv.ReadConfig(bytes.NewReader(data)); err != nil {
+		raw, err := decodeConfigYAML(data)
+		if err == nil {
+			// The shape the decode saw, so a profile written as one map
+			// keeps its nulls as a list entry does.
+			wrapSingleEntries(raw)
+			err = pv.MergeConfigMap(raw)
+		}
+		if err != nil {
 			return endpointConfigProvenance{}, fmt.Errorf("read endpoint_config provenance: %w", err)
 		}
 	}
@@ -370,7 +380,7 @@ func explicitKeysSet(pv *viper.Viper, keys []string) bool {
 
 // decodeMutationsStrict re-decodes the mutations subtree with a strict
 // mapstructure.DecoderConfig — ErrorUnused true, WeaklyTypedInput false, no
-// decode hook — overwriting the lenient Config-wide decode's cfg.Mutations.
+// coercing decode hook — overwriting the lenient Config-wide decode's cfg.Mutations.
 // Every other block in this schema tolerates unknown keys and weak/YAML
 // type coercion for backward compatibility; mutations does not, because a
 // declarative admission-mutation rule that silently ignores a typo'd key or
@@ -381,7 +391,7 @@ func decodeMutationsStrict(v *viper.Viper, cfg *Config) error {
 	strict := func(c *mapstructure.DecoderConfig) {
 		c.ErrorUnused = true
 		c.WeaklyTypedInput = false
-		c.DecodeHook = nil
+		c.DecodeHook = rejectFractionalInt
 	}
 
 	var mutations MutationsConfig
@@ -390,6 +400,16 @@ func decodeMutationsStrict(v *viper.Viper, cfg *Config) error {
 	}
 	cfg.Mutations = mutations
 	return nil
+}
+
+// rejectFractionalInt is the strict decodes' only hook. Without it a number
+// like 2.5 is truncated into an integer field.
+func rejectFractionalInt(from, to reflect.Type, data any) (any, error) {
+	integer := to.Kind() == reflect.Int || to.Kind() == reflect.Int64
+	if integer && (from.Kind() == reflect.Float32 || from.Kind() == reflect.Float64) {
+		return nil, fmt.Errorf("expected an integer, got a fractional or floating-point value")
+	}
+	return data, nil
 }
 
 // checkApprovalsStrict checks the approvals subtree with the same strict
@@ -405,13 +425,7 @@ func checkApprovalsStrict(v *viper.Viper) error {
 	strict := func(c *mapstructure.DecoderConfig) {
 		c.ErrorUnused = true
 		c.WeaklyTypedInput = false
-		c.DecodeHook = func(from, to reflect.Type, data any) (any, error) {
-			integer := to.Kind() == reflect.Int || to.Kind() == reflect.Int64
-			if integer && (from.Kind() == reflect.Float32 || from.Kind() == reflect.Float64) {
-				return nil, fmt.Errorf("expected an integer, got a fractional or floating-point value")
-			}
-			return data, nil
-		}
+		c.DecodeHook = rejectFractionalInt
 	}
 
 	var approvals ApprovalsConfig
@@ -533,6 +547,10 @@ func LoadBytes(data []byte) (*Config, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := checkEntryLists(raw); err != nil {
+			return nil, err
+		}
+		wrapSingleEntries(raw)
 		if err := v.MergeConfigMap(raw); err != nil {
 			return nil, err
 		}
@@ -544,14 +562,15 @@ func LoadBytes(data []byte) (*Config, error) {
 
 	var cfg Config
 	var expiry headerCredentialExpiryTracker
-	if err := v.Unmarshal(&cfg, expiry.decoderOption()); err != nil {
+	if err := v.Unmarshal(&cfg, expiry.decoderOption(), strictResourceCeilingsDecoder, intRangeDecoder); err != nil {
 		return nil, err
 	}
 	expiry.apply(&cfg)
 
-	restoreCaseSensitiveKeys(&cfg, data)
-
 	if err := decodeMutationsStrict(v, &cfg); err != nil {
+		return nil, err
+	}
+	if err := restoreCaseSensitiveKeys(&cfg, data); err != nil {
 		return nil, err
 	}
 	if err := checkApprovalsStrict(v); err != nil {

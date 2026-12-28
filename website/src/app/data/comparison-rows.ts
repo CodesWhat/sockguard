@@ -80,7 +80,7 @@ export const comparisonRows: ComparisonRow[] = [
     wollomatic: "No",
     elevenNotes: "No",
     cetusguard: "Yes",
-    yorvogate: "Yes (TLS 1.3, mTLS required off loopback)",
+    yorvogate: "Yes (TLS 1.3, mTLS required off loopback unless plaintext is acknowledged)",
     sockguard: "Yes (TLS 1.3)",
   },
   {
@@ -141,7 +141,7 @@ export const comparisonRows: ComparisonRow[] = [
     tecnativa: "No",
     linuxserver: "No",
     wollomatic: "Yes",
-    elevenNotes: "No",
+    elevenNotes: "Partial (checks Docker every 10 s and logs changes, v2.2.0)",
     cetusguard: "No",
     yorvogate: "Partial (readiness check pings Docker, at most once a second)",
     sockguard: "Yes (opt-in watchdog; /health answers by default)",
@@ -194,7 +194,7 @@ export const comparisonRows: ComparisonRow[] = [
     wollomatic: "No",
     elevenNotes: "No",
     cetusguard: "No",
-    yorvogate: "No (none documented at v0.5.0)",
+    yorvogate: "No (none documented at v0.5.3)",
     sockguard: "Yes (per-profile shadow + would_deny audit)",
   },
   {
@@ -249,6 +249,36 @@ export const comparisonRows: ComparisonRow[] = [
     cetusguard: "Yes",
     yorvogate: "Yes (trusted and scoped listeners, unix or TCP)",
     sockguard: "Yes (Unix and/or TCP, listener-scoped TLS + profiles)",
+  },
+  {
+    feature: "Resource ceilings (memory / CPU / PIDs)",
+    tecnativa: "No",
+    linuxserver: "No",
+    wollomatic: "No",
+    elevenNotes: "No (creates are refused)",
+    cetusguard: "No",
+    yorvogate: "Partial (memory and PIDs on scoped listeners, no CPU cap)",
+    sockguard: "Yes (opt-in: memory, CPU and PIDs on creates, updates and Swarm services)",
+  },
+  {
+    feature: "Image pull platform allowlist",
+    tecnativa: "No",
+    linuxserver: "No",
+    wollomatic: "No (rules match the path only)",
+    elevenNotes: "No (pulls are refused)",
+    cetusguard: "Yes (regex on the query)",
+    yorvogate: "Yes (host platform plus a list, scoped listeners)",
+    sockguard: "Yes (opt-in: allowed_platforms)",
+  },
+  {
+    feature: "Container healthcheck",
+    tecnativa: "No",
+    linuxserver: "No",
+    wollomatic: "Partial (bundled binary, off by default)",
+    elevenNotes: "Yes (checks its own socket, not Docker)",
+    cetusguard: "No",
+    yorvogate: "Partial (health endpoints on the admin listener)",
+    sockguard: "Yes (built into the image, checks Docker through /health)",
   },
   {
     feature: "Hot-reload + admin API",
@@ -351,15 +381,15 @@ export const PROJECT_HEALTH: Record<
 // This is the one "versions checked" date the site shows. README.md carries
 // the same line for the same check; page-data.test.mjs fails if the two stop
 // agreeing, so bump this and the README together.
-export const COMPETITOR_VERSIONS_CHECKED_AT = "2026-12-09";
+export const COMPETITOR_VERSIONS_CHECKED_AT = "2026-12-25";
 
 export const COMPETITOR_VERSIONS: Record<Exclude<ComparisonTool, "sockguard">, string> = {
   tecnativa: "v0.6.0",
-  linuxserver: "3.4.9-r0-ls109",
+  linuxserver: "3.4.10-r0-ls110",
   wollomatic: "1.14.0",
   elevenNotes: "v2.2.0",
   cetusguard: "v1.2.1",
-  yorvogate: "v0.5.0",
+  yorvogate: "v0.5.3",
 };
 
 // The landing-page teaser: six rows, three rivals. `label` is the shorter

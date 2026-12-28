@@ -94,6 +94,13 @@ type ServiceOptions struct {
 	RequireCPULimit     bool
 	RequireCPULimitHard bool
 
+	// ResourceLimitGuard uses these per-task ceilings for the submitted spec
+	// and any stored spec a rollback would reactivate. Zero disables a ceiling.
+	MaxMemoryBytes    int64
+	MaxPids           int64
+	MaxNanoCPUs       int64
+	MaxLogBufferBytes int64
+
 	// NetworkExposure holds the opt-in published-port and network gates. They
 	// run in the resource-limit guard, which can ask the daemon what a network
 	// reference resolves to. Zero value: unrestricted.

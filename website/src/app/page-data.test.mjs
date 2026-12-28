@@ -50,7 +50,7 @@ test("website features live in extracted data modules", () => {
 });
 
 test("website comparison rows live in extracted data modules", () => {
-  assert.equal(comparisonRows.length, 24);
+  assert.equal(comparisonRows.length, 27);
 
   const requestBodyRow = comparisonRows.find((row) => row.feature === "Request body inspection");
   assert.ok(requestBodyRow);
@@ -130,6 +130,8 @@ test("opt-in Sockguard capabilities are labelled opt-in", () => {
     "Dedicated audit log schema",
     "Prometheus metrics",
     "Active upstream watchdog",
+    "Resource ceilings (memory / CPU / PIDs)",
+    "Image pull platform allowlist",
     "Hot-reload + admin API",
   ]) {
     const row = comparisonRows.find((candidate) => candidate.feature === feature);

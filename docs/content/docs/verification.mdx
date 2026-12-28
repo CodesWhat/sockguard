@@ -101,6 +101,27 @@ cosign verify \
 # image: ghcr.io/codeswhat/sockguard@sha256:...
 ```
 
+## Using the OpenVEX file
+
+`sockguard.openvex.json` tells scanners that Sockguard isn't affected by two
+advisories, GO-2026-4610 and GO-2026-5932, because the vulnerable packages
+aren't in the binary. Pass it to Grype to apply those statements:
+
+```bash
+grype ghcr.io/codeswhat/sockguard:<TAG> --vex sockguard.openvex.json
+```
+
+Images from v3.6.0 on also carry the file as a signed
+attestation. Verify it with the same identity and issuer as the image:
+
+```bash
+cosign verify-attestation \
+  --type openvex \
+  --certificate-identity-regexp '^https://github.com/CodesWhat/sockguard/.github/workflows/release-from-tag.yml@refs/tags/.+$' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  ghcr.io/codeswhat/sockguard:<TAG>
+```
+
 ## Verifying the Helm chart
 
 From v3.0.0, stable releases also publish the Helm chart to
@@ -203,8 +224,9 @@ missing `v`). They're easy to confuse, so check which file you have
 before picking a command.
 
 Archives are published for Linux on amd64, arm64 and riscv64, and for Darwin on
-amd64 and arm64. The container image is amd64 and arm64 only, because its base
-image (Chainguard `static`) has no riscv64 build.
+amd64 and arm64. The container image is amd64, arm64 and arm/v7. It has no
+riscv64 build, and the binary archives have no arm/v7 build. The arm/v7 image is
+tested in CI under emulation, not on real hardware.
 
 Each per-platform archive ships its own `.sigstore.json` bundle, and so
 does `checksums.txt`. Verify a single archive directly:

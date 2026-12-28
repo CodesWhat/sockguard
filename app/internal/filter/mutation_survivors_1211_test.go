@@ -175,7 +175,7 @@ func TestMutationSurvivors1211OverlayUnifiedMergesPersistedAndPatch(t *testing.T
 				}
 			}()
 			var effective containerCreateHostConfig
-			overlayLibpodContainerUpdateResources(&effective, libpodContainerUpdateResourcePatch{Unified: tt.patch}, tt.persisted)
+			overlayLibpodContainerUpdateResources(&effective, libpodContainerUpdateResourcePatch{Unified: tt.patch}, tt.persisted, ContainerUpdateOptions{})
 			if effective.Memory != tt.wantMem {
 				t.Errorf("Memory = %d, want %d", effective.Memory, tt.wantMem)
 			}

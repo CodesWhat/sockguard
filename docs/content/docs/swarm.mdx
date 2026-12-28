@@ -44,7 +44,7 @@ stack works unchanged.
 ```yaml filename="sockguard-stack.yml"
 services:
   sockguard:
-    image: codeswhat/sockguard:3.5.12   # pin a release tag, not latest
+    image: codeswhat/sockguard:3.6.0    # pin a release tag, not latest
     command: ["serve", "-c", "/etc/sockguard/sockguard.yaml"]
     # Primary group = the group that owns /var/run/docker.sock on the managers.
     user: "65532:${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock on every manager}"
@@ -130,6 +130,8 @@ What each choice is for:
   service VIP are routed to a manager that still has one. Use `start-first`
   only if the published or host port is not bound on the node.
 
+Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](/configuration#temporary-storage-for-uploads). A read-only container has none.
+
 ## Policy file
 
 The listener takes its certificates from the swarm secrets, and the rules
@@ -210,8 +212,10 @@ Notes on the rules:
   carry a version.
 - Check a file offline with `sockguard validate -c sockguard.yaml --strict`. It
   opens the certificate files, so run it where they exist, or point a copy at
-  local paths. `sockguard verify` is the runtime counterpart and works as a
-  container healthcheck. See [CLI Commands](/getting-started#cli-commands).
+  local paths. `sockguard verify` is the runtime counterpart. The image's own
+  [container healthcheck](/configuration#container-healthcheck) only opens a
+  connection to a mutual TLS listener. See
+  [CLI Commands](/getting-started#cli-commands).
 
 ## Reaching sockguard from consumers
 
@@ -281,6 +285,11 @@ log-driver allowlists and CPU limit requirements. The full list is in
 [Configuration](/configuration#request-body-policy-reference). Image trust
 (`image_trust`) verifies the service's `ContainerSpec` image too.
 
+[Resource ceilings](/configuration#resource-ceilings) can require finite memory,
+CPU and PID limits on each task, including tasks restored on rollback. A log
+buffer ceiling caps client options. Keep bounded logging defaults on every
+eligible worker.
+
 Two practical points for CLI users:
 
 - **`require_no_new_privileges` rejects every service the Docker CLI creates.**
@@ -297,7 +306,9 @@ rotation, autolock and signing-CA changes unless the matching `allow_*` key is
 set, `POST /swarm/join` needs `allowed_join_remote_addrs`, `unlock` is denied
 by default, and `POST /nodes/*/update` blocks role, availability, name and
 label changes unless `request_body.node` allows them. None of those routes is
-in the example above. The details are in [Security](/security).
+in the example above. The details are in [Security](/security). You can also
+limit the [addresses a node may choose](/configuration#swarm-node-addresses) on
+`init` and `join`.
 
 ## What was verified
 

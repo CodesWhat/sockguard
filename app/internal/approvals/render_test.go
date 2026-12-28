@@ -8,11 +8,14 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 var updateGolden = flag.Bool("update", false, "rewrite the golden rendering files")
@@ -745,8 +748,8 @@ func TestRouteKind(t *testing.T) {
 		"/v1.45/containers/abc/start":         "",
 		"/v1.45/containers/create/extra":      "",
 		"/v1.45/exec/abc/start":               "",
-		"/libpod/containers/create":           "",
-		"/v5.0.0/libpod/containers/create":    "",
+		"/libpod/containers/create":           libpodContainerCreateRoute,
+		"/v5.0.0/libpod/containers/create":    libpodContainerCreateRoute,
 		"/versions/containers/create":         "",
 		"/v1.45/containers/abc/exec/trailing": "",
 		"/containers/app/web/exec":            execCreateRoute,
@@ -767,6 +770,7 @@ func FuzzRenderRequest(f *testing.F) {
 		"", "{}", "[]", "null", dockerRunBody, composeBody, execBody,
 		`{"a":1,"A":2}`, `{"Env":["A=1"]}`, `{"k":"\u202e\u001b[2J"}`, `{"a":[[[[[1]]]]]}`,
 		`{"HostConfig":{"Privileged":true,"Binds":["/:/h"]}}`, "\xff\xfe", `{"a":1e999999}`,
+		"udp://evil.example:12201/@", "https://user:12/pw@logs.example", "tcp://u@h:1/p?q==#f",
 	} {
 		f.Add([]byte(body), "/v1.45/containers/create", "a=1&b=%zz", "X-Registry-Auth")
 	}
@@ -774,6 +778,7 @@ func FuzzRenderRequest(f *testing.F) {
 	f.Add([]byte(""), "/images/create", "fromImage=a%00b", "")
 
 	f.Fuzz(func(t *testing.T, body []byte, path, rawQuery, header string) {
+		assertLogHostShown(t, body)
 		in := renderInput(path, rawQuery, "")
 		in.Body = body
 		in.RawPath = path + "/"
@@ -827,6 +832,35 @@ func FuzzRenderRequest(f *testing.F) {
 			}
 		}
 	})
+}
+
+// assertLogHostShown reads the fuzzed bytes as a log address: a request that
+// renders shows the host of any address that parses.
+func assertLogHostShown(t *testing.T, address []byte) {
+	t.Helper()
+	if !utf8.Valid(address) || len(address) > 128 {
+		return
+	}
+	u, err := url.Parse(string(address))
+	if err != nil || u.Host == "" {
+		return
+	}
+	_, rest, _ := strings.Cut(string(address), "://")
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		rest = rest[:end]
+	}
+	rest = rest[strings.LastIndex(rest, "@")+1:]
+	text, err := renderLogOption(t, "syslog-address", string(address))
+	if err != nil {
+		return
+	}
+	shown := func(host string) bool {
+		q := strconv.QuoteToASCII(host)
+		return strings.Contains(text, q[1:len(q)-1])
+	}
+	if !shown(u.Host) && !shown(rest) {
+		t.Fatalf("%q: the rendering hides the host:\n%s", address, text)
+	}
 }
 
 // envelopePrefixes are the only shapes a line before the leaf marker may take.
@@ -963,9 +997,37 @@ func TestRenderEmptyMaskedAndReadonlyPathsAreShownAndFlagged(t *testing.T) {
 			}
 		})
 	}
-	got, _ := renderText(t, "/v1.45/containers/create", `{"HostConfig":{"MaskedPaths":["/proc/kcore"]}}`)
-	if hasFlag(got.Flags, FlagClearsPaths) {
-		t.Fatalf("a non-empty list must not be flagged: %v", got.Flags)
+}
+
+func TestRenderFlagsSystemPathListsThePolicyRefuses(t *testing.T) {
+	const masked = `"/proc/asound","/proc/acpi","/proc/kcore","/proc/keys","/proc/latency_stats",` +
+		`"/proc/timer_list","/proc/timer_stats","/proc/sched_debug","/proc/scsi","/sys/firmware"`
+	const readonly = `"/proc/bus","/proc/fs","/proc/irq","/proc/sys","/proc/sysrq-trigger"`
+	for name, tc := range map[string]struct{ host, want string }{
+		"default lists":      {`"MaskedPaths":[` + masked + `],"ReadonlyPaths":[` + readonly + `]`, ""},
+		"extra readonly":     {`"ReadonlyPaths":["/",` + readonly + `]`, `ReadonlyPaths has an entry that isn't a Docker default: "/"`},
+		"null lists":         {`"MaskedPaths":null,"ReadonlyPaths":null`, ""},
+		"masked dropped":     {`"MaskedPaths":["/proc/kcore"]`, "MaskedPaths is missing the default path /proc/asound"},
+		"readonly dropped":   {`"ReadonlyPaths":["/proc/sys"]`, "ReadonlyPaths is missing the default path /proc/bus"},
+		"custom masked path": {`"MaskedPaths":["/dev",` + masked + `]`, `MaskedPaths has an entry that isn't a Docker default: "/dev"`},
+		"null masked entry":  {`"MaskedPaths":[null,` + masked + `]`, `MaskedPaths has an entry that isn't a Docker default: ""`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, _ := renderText(t, "/v1.45/containers/create", `{"HostConfig":{`+tc.host+`}}`)
+			var details []string
+			for _, f := range got.Flags {
+				if f.Code == FlagClearsPaths {
+					details = append(details, f.Detail)
+				}
+			}
+			var want []string
+			if tc.want != "" {
+				want = []string{tc.want}
+			}
+			if !slices.Equal(details, want) {
+				t.Fatalf("details = %q, want %q", details, want)
+			}
+		})
 	}
 }
 
@@ -1173,5 +1235,29 @@ func TestRenderAppliesForwardingQueryLimit(t *testing.T) {
 	var re *RenderError
 	if !errors.As(err, &re) || re.Reason != ReasonInvalidQuery {
 		t.Fatalf("err = %v, want invalid query", err)
+	}
+}
+
+func TestLibpodCreateFlagsAddedCapabilities(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"image":"x","cap_add":["NET_ADMIN","SYS_TIME"]}`: `"NET_ADMIN", "SYS_TIME"`,
+		`{"image":"x","CAP_ADD":["NET_ADMIN"]}`:            `"NET_ADMIN"`,
+		`{"image":"x","cap_add":[]}`:                       "",
+		`{"image":"x","HostConfig":{"CapAdd":["X"]}}`:      "",
+	} {
+		got, err := Render(RenderInput{Rule: 1, Method: "POST", Path: "/libpod/containers/create", Body: []byte(body)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var detail string
+		for _, flag := range got.Flags {
+			if flag.Code != FlagCapAdd {
+				t.Errorf("%s: unexpected flag %+v", body, flag)
+			}
+			detail = flag.Detail
+		}
+		if detail != want {
+			t.Errorf("%s: cap_add = %q, want %q", body, detail, want)
+		}
 	}
 }

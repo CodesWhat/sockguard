@@ -1,12 +1,18 @@
 package filter
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerfileinspect"
+	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/route"
 )
 
@@ -128,4 +134,102 @@ func jsonNamesImageStore(value any) bool {
 		}
 	}
 	return false
+}
+
+// passThroughStoreRejection checks the body of a denied request that a warn or
+// audit rollout is about to forward. The inspectors may not have read it: a
+// deny rule skips them, and some denials come before the image names. A body
+// over the inspection limit is forwarded unchecked, as those modes do for any
+// inspector.
+func passThroughStoreRejection(logger *slog.Logger, w http.ResponseWriter, r *http.Request, normPath string) *requestRejectionError {
+	hook := requestHook(logging.MetaForRequest(w, r), r.Method, normPath)
+	if m, ok := route.Lookup(r.Method, normPath); ok && m.Entry().Hook == route.HookLibpodManifest {
+		// A POST to a nested name ending in /push has the push hook.
+		hook = route.HookLibpodManifest
+	}
+	switch hook {
+	case route.HookContainerCreate, route.HookLibpodContainerCreate, route.HookLibpodPodCreate, route.HookLibpodManifest:
+	default:
+		return nil
+	}
+	if r.Body == nil || r.Body == http.NoBody {
+		return nil
+	}
+	rc := http.NewResponseController(w)
+	if err := rc.SetReadDeadline(time.Now().Add(bodyReadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		logger.Debug("filter: slowloris read deadline not applied", "error", err)
+	}
+	named, err := bodyNamesImageStore(r, hook)
+	if clearErr := rc.SetReadDeadline(time.Time{}); clearErr != nil && !errors.Is(clearErr, http.ErrNotSupported) {
+		logger.Error("filter: failed to clear slowloris read deadline", "error", clearErr)
+	}
+	if err != nil {
+		logRequestError(logger, r, slog.LevelError, "failed to read a request body for image store names", err)
+		return &requestRejectionError{status: http.StatusForbidden, reasonCode: reasonCodeRequestBodyInspectionFailed, reason: "request denied: the body could not be checked for image store paths"}
+	}
+	if !named {
+		return nil
+	}
+	return &requestRejectionError{status: http.StatusForbidden, reasonCode: reasonCodeImageStoreReference, reason: "request denied: " + imageStoreReferenceReason}
+}
+
+func bodyNamesImageStore(r *http.Request, hook route.Hook) (bool, error) {
+	var body []byte
+	var err error
+	if hook == route.HookLibpodManifest && r.Method == http.MethodPut {
+		// The body comes back with an error about its keys.
+		var uploads bool
+		if body, uploads, err = readLibpodManifestBody(r); len(body) > 0 {
+			err = nil
+		}
+		if uploads && string(body) == unreadManifestBody {
+			// Podman can act on a first part that doesn't end.
+			return false, errUnreadManifestBody
+		}
+	} else {
+		body, err = readBoundedBodyUnchecked(r, maxContainerCreateBodyBytes)
+	}
+	if isBodyTooLargeError(err) {
+		return false, nil
+	}
+	if err != nil || len(body) == 0 {
+		return false, err
+	}
+	if rejectAmbiguousBodyKeys(body) != nil {
+		return anywhereNamesImageStore(body), nil
+	}
+	var names []string
+	switch hook {
+	case route.HookContainerCreate:
+		req := acquireContainerCreateRequest()
+		defer releaseContainerCreateRequest(req)
+		err = decodePolicySubsetJSON(body, req)
+		names = compatImageNames(req)
+	case route.HookLibpodContainerCreate:
+		var req libpodContainerCreateRequest
+		err = decodePolicySubsetJSON(body, &req)
+		names = append(imageVolumeSources(req.ImageVolumes), req.Image)
+	case route.HookLibpodPodCreate:
+		var req libpodPodCreateRequest
+		err = decodePolicySubsetJSON(body, &req)
+		names = append(imageVolumeSources(req.ImageVolumes), req.InfraImage)
+	default:
+		var req libpodManifestRequest
+		err = json.Unmarshal(body, &req)
+		names = append(req.Images, req.Subject, req.ArtifactSubject)
+	}
+	if err != nil {
+		// Podman may still read what doesn't decode here, so look anywhere.
+		return anywhereNamesImageStore(body), nil
+	}
+	return slices.ContainsFunc(names, namesImageStore), nil
+}
+
+var errUnreadManifestBody = errors.New("the first part of the multipart body can't be read")
+
+// anywhereNamesImageStore looks at every string in a body's first JSON value.
+// Podman and dockerd stop reading there too, so what follows it is ignored.
+func anywhereNamesImageStore(body []byte) bool {
+	var decoded any
+	return json.NewDecoder(bytes.NewReader(body)).Decode(&decoded) == nil && jsonNamesImageStore(decoded)
 }

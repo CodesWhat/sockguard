@@ -88,6 +88,9 @@ func decodeConfigYAML(data []byte) (map[string]any, error) {
 	if err := codec.Decode(data, raw); err != nil {
 		return nil, err
 	}
+	if err := checkSingleDocument(data); err != nil {
+		return nil, err
+	}
 	if bytes.Equal(data, readable) {
 		return raw, nil
 	}

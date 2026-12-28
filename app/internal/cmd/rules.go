@@ -99,14 +99,16 @@ func compileConfiguredRules(rules []config.RuleConfig) ([]*filter.CompiledRule, 
 	compiled := make([]*filter.CompiledRule, 0, len(rules))
 	for i, rule := range rules {
 		spec := filter.Rule{
-			Methods: splitMethods(rule.Match.Method),
-			Pattern: rule.Match.Path,
-			Action:  ruleFilterAction(rule.Action),
-			Hold:    rule.Action == config.RuleActionHold,
-			Reason:  rule.Reason,
-			Index:   i,
-			Query:   rule.Match.Query,
-			Body:    rule.Match.Body,
+			Methods:   splitMethods(rule.Match.Method),
+			Pattern:   rule.Match.Path,
+			Action:    ruleFilterAction(rule.Action),
+			Hold:      rule.Action == config.RuleActionHold,
+			Reason:    rule.Reason,
+			Index:     i,
+			Query:     rule.Match.Query,
+			QueryKeys: rule.Match.QueryKeys,
+			Body:      rule.Match.Body,
+			OverLimit: rule.OverLimit.ToFilter(),
 		}
 
 		compiledRule, err := compileFilterRule(spec)
@@ -562,9 +564,11 @@ func compileClientProfiles(cfg *config.Config) (map[string]filter.Policy, error)
 		if err := validateBuildkitTunnelRulesForPolicy(profile.Name, cfg.InsecureAcceptOpaqueBuildkitTunnels, profile.RequestBody.Buildkit.ToPolicy(profile.RequestBody.Build).Configured(), "", compiledRules); err != nil {
 			return nil, err
 		}
+		policy := compileRequestBodyPolicy(cfg, profile.RequestBody)
+		policy.DenyResponseVerbosity = filter.ParseDenyResponseVerbosity(denyVerbosityFor(cfg, profile))
 		profiles[profile.Name] = filter.Policy{
 			Rules:        compiledRules,
-			PolicyConfig: compileRequestBodyPolicy(cfg, profile.RequestBody),
+			PolicyConfig: policy,
 		}
 	}
 	return profiles, nil

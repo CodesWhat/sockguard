@@ -130,7 +130,10 @@ func TestReachabilityCandidateRunesBoundaries(t *testing.T) {
 // program has exactly want instructions.
 func literalPatternWithInstructions(t *testing.T, want int) string {
 	t.Helper()
-	for n := 1; n <= want+8; n++ {
+	// Each literal character is about one instruction, so step by the
+	// difference instead of compiling every length up to want.
+	n := 1
+	for range 8 {
 		pattern := "/z" + strings.Repeat("a", n)
 		machine, err := compileCatalogRuleMachine(pattern, "allow")
 		if err != nil {
@@ -139,6 +142,7 @@ func literalPatternWithInstructions(t *testing.T, want int) string {
 		if len(machine.program.Inst) == want {
 			return pattern
 		}
+		n = max(1, n+want-len(machine.program.Inst))
 	}
 	t.Fatalf("no literal pattern compiles to exactly %d instructions", want)
 	return ""

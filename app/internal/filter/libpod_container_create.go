@@ -124,6 +124,11 @@ type LibpodContainerCreateOptions struct {
 	// satisfy it — mirrors ContainerCreateOptions.RequireCPULimitHard.
 	RequireCPULimitHard bool
 	RequirePidsLimit    bool
+	MaxMemoryBytes      int64
+	MaxMemorySwapBytes  int64
+	MaxPids             int64
+	MaxNanoCPUs         int64
+	MaxLogBufferBytes   int64
 
 	AllowSysctls bool
 
@@ -246,6 +251,11 @@ type LibpodContainerCreateOptions struct {
 }
 
 type libpodContainerCreatePolicy struct {
+	// wider is containerCreatePolicy.wider for the libpod create.
+	wider *createLimits
+	// operatorCgroupParent is the libpod spelling of the same-named
+	// containerCreatePolicy field.
+	operatorCgroupParent     string
 	allowEndpointConfig      bool
 	endpointConfig           EndpointConfigOptions
 	launch                   createLaunchPolicy
@@ -294,6 +304,7 @@ type libpodContainerCreatePolicy struct {
 	requireCPULimit        bool
 	requireCPULimitHard    bool
 	requirePidsLimit       bool
+	ceilings               resourceCeilings
 
 	allowSysctls bool
 
@@ -341,6 +352,10 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 	}
 
 	p := libpodContainerCreatePolicy{
+		ceilings: resourceCeilings{
+			memoryBytes: opts.MaxMemoryBytes, memorySwapBytes: opts.MaxMemorySwapBytes,
+			pids: opts.MaxPids, nanoCPUs: opts.MaxNanoCPUs, logBufferBytes: opts.MaxLogBufferBytes,
+		},
 		allowedImages:                     newCreateImageAllowlist(opts.AllowedImages),
 		launch:                            newCreateLaunchPolicy(opts.AllowedCommands, opts.AllowedEntrypoints, opts.AllowedEnvVars, opts.DeniedEnvVars, opts.AllowedEnvValues),
 		allowPrivileged:                   opts.AllowPrivileged,
@@ -417,6 +432,13 @@ func newLibpodContainerCreatePolicy(opts LibpodContainerCreateOptions) libpodCon
 	return p
 }
 
+// acceptingCgroupParent is containerCreatePolicy.acceptingCgroupParent for the
+// libpod create.
+func (p libpodContainerCreatePolicy) acceptingCgroupParent(parent string) libpodContainerCreatePolicy {
+	p.operatorCgroupParent = parent
+	return p
+}
+
 // The libpod inspector's dimensions, in createDimOrder. The endpoints are
 // lowered between the two stages, so a body an earlier check denies never pays
 // for a large networks map. Libpod reads no mounts lazily, so the first two
@@ -460,20 +482,23 @@ func (p libpodContainerCreatePolicy) inspect(logger *slog.Logger, r *http.Reques
 	lowerLibpodDeviceAccess(&createReq, it)
 	lowerLibpodMountAccess(&createReq, it)
 	lowerLibpodScalars(&createReq, it)
+	if hasCreateResourceCeilings(policy.ceilings) {
+		lowerLibpodCeilingResources(&createReq, it)
+	}
 	lowerLibpodNetworkMode(&createReq, it)
 	lowerLibpodSecrets(&createReq, it)
 	// Libpod's mount rules read no daemon state today, so an error here is a
 	// dimension that started to. Fail closed on it, as the compat inspector does.
-	if reason, err := evaluateStages(r.Context(), it, &policy, libpodStages[0:2]); err != nil {
+	if reason, dim, err := evaluateStages(r.Context(), it, &policy, libpodStages[0:2]); err != nil {
 		return "", bindPropagationLookupFailure(logger, r, "libpod container create", err)
 	} else if reason != "" {
-		return reason, nil
+		return reason, overLimitRefusal(p.wider, it, &policy, dim)
 	}
 	lowerLibpodEndpoints(&createReq, it)
-	if reason, err := evaluateStages(r.Context(), it, &policy, libpodStages[2:3]); err != nil {
+	if reason, dim, err := evaluateStages(r.Context(), it, &policy, libpodStages[2:3]); err != nil {
 		return "", bindPropagationLookupFailure(logger, r, "libpod container create", err)
 	} else if reason != "" {
-		return reason, nil
+		return reason, overLimitRefusal(p.wider, it, &policy, dim)
 	}
 	return pinVerifiedImage(logger, r, p.imageTrust(), "libpod container create", createReq.Image, body, rewriteLibpodJSONImageField)
 }

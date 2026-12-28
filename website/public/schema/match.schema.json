@@ -1,0 +1,427 @@
+{
+  "$id": "https://getsockguard.com/schema/match.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The output of sockguard match -o json. Ignore fields you don't know. Generated from app/internal/cmd; do not edit by hand.",
+  "properties": {
+    "body": {
+      "description": "Set with --body-file.",
+      "properties": {
+        "decision": {
+          "description": "not_inspected when no inspector ran, skipped when the rules already denied.",
+          "enum": [
+            "allow",
+            "deny",
+            "not_inspected",
+            "skipped"
+          ],
+          "type": "string"
+        },
+        "hard": {
+          "description": "The denial holds in warn and audit modes too. Absent when false.",
+          "type": "boolean"
+        },
+        "not_evaluated": {
+          "description": "Checks that need a live daemon or registry. Text for a person.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "note": {
+          "description": "Text for a person.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Free text, on deny.",
+          "type": "string"
+        },
+        "reason_code": {
+          "description": "Stable code, on deny. New codes get added.",
+          "type": "string"
+        },
+        "source": {
+          "description": "The --body-file path, or stdin.",
+          "type": "string"
+        },
+        "status": {
+          "description": "HTTP status the proxy would send, on deny.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source",
+        "decision"
+      ],
+      "type": "object"
+    },
+    "compat_mode": {
+      "description": "Tecnativa compatibility rules are in effect. Absent when false.",
+      "type": "boolean"
+    },
+    "config": {
+      "description": "Config file path.",
+      "type": "string"
+    },
+    "decision": {
+      "description": "What the policy decides.",
+      "enum": [
+        "allow",
+        "deny"
+      ],
+      "type": "string"
+    },
+    "matched_rule": {
+      "description": "The rule that decided. Absent when none matched.",
+      "properties": {
+        "action": {
+          "description": "The rule's action.",
+          "enum": [
+            "allow",
+            "deny",
+            "hold"
+          ],
+          "type": "string"
+        },
+        "body": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "The rule's match.body.",
+          "type": "object"
+        },
+        "body_matched": {
+          "description": "Absent when false.",
+          "type": "boolean"
+        },
+        "body_unreadable": {
+          "description": "The body couldn't be read and the rule matched fail-closed. Absent when false.",
+          "type": "boolean"
+        },
+        "index": {
+          "description": "Rule number, counting from 1.",
+          "type": "integer"
+        },
+        "method": {
+          "description": "The rule's match.method.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The rule's match.path.",
+          "type": "string"
+        },
+        "query": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "The rule's match.query.",
+          "type": "object"
+        },
+        "query_keys": {
+          "description": "The rule's match.query_keys. An empty list is [], an unset one is absent.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "query_matched": {
+          "description": "Absent when false.",
+          "type": "boolean"
+        },
+        "query_parse_error": {
+          "description": "The query didn't parse and a deny rule matched fail-closed. Absent when false.",
+          "type": "boolean"
+        },
+        "reason": {
+          "description": "The rule's reason.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "method",
+        "path",
+        "action"
+      ],
+      "type": "object"
+    },
+    "method": {
+      "description": "HTTP method, uppercased.",
+      "type": "string"
+    },
+    "normalized_path": {
+      "description": "Path the rules matched.",
+      "type": "string"
+    },
+    "not_inspected": {
+      "description": "What this offline run didn't look at. Text for a person.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "over_limit": {
+      "description": "Present when --body-file holds a create the normal limits refuse and the matched rule's over_limit block passes.",
+      "properties": {
+        "exceeded": {
+          "description": "Every over_limit key the request is past, not only the one the refusal names.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "held": {
+          "description": "The proxy would hold the create for an operator. Always true when present.",
+          "type": "boolean"
+        },
+        "refused": {
+          "description": "Why the normal limits refuse it. Free text, don't match on the wording.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "held",
+        "refused",
+        "exceeded"
+      ],
+      "type": "object"
+    },
+    "ownership": {
+      "description": "Ownership settings of the rule set, read from config.",
+      "properties": {
+        "all_owners": {
+          "description": "Absent when false.",
+          "type": "boolean"
+        },
+        "allow_cross_owner_namespace_sharing": {
+          "type": "boolean"
+        },
+        "allow_unowned_images": {
+          "type": "boolean"
+        },
+        "owner": {
+          "description": "Absent when ownership is off.",
+          "type": "string"
+        },
+        "source": {
+          "description": "root, or profile followed by its name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "allow_unowned_images",
+        "allow_cross_owner_namespace_sharing"
+      ],
+      "type": "object"
+    },
+    "pass_through": {
+      "description": "The denial would still reach Docker. Absent when false.",
+      "type": "boolean"
+    },
+    "path": {
+      "description": "Path as given, without its query.",
+      "type": "string"
+    },
+    "query": {
+      "description": "Query string as given.",
+      "type": "string"
+    },
+    "reason": {
+      "description": "Free text. Don't match on the wording.",
+      "type": "string"
+    },
+    "reason_code": {
+      "description": "Set when a hold rule decided the request.",
+      "enum": [
+        "matched_hold_rule"
+      ],
+      "type": "string"
+    },
+    "request_body": {
+      "description": "The --body argument, trimmed. It repeats what you passed, secrets included.",
+      "type": "string"
+    },
+    "response": {
+      "description": "Response policy of the rule set, read from config.",
+      "properties": {
+        "profile_visibility": {
+          "description": "Profile visibility lists, when set.",
+          "properties": {
+            "image_patterns": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name_patterns": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "visible_networks": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "visible_resource_labels": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "redaction": {
+          "description": "Effective redaction switches.",
+          "properties": {
+            "container_env": {
+              "type": "boolean"
+            },
+            "host_topology": {
+              "type": "boolean"
+            },
+            "mount_paths": {
+              "type": "boolean"
+            },
+            "network_topology": {
+              "type": "boolean"
+            },
+            "sensitive_data": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "container_env",
+            "mount_paths",
+            "network_topology",
+            "sensitive_data",
+            "host_topology"
+          ],
+          "type": "object"
+        },
+        "root_visibility": {
+          "description": "Root visibility lists, when set.",
+          "properties": {
+            "image_patterns": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name_patterns": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "visible_networks": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "visible_resource_labels": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "visibility_note": {
+          "description": "Text for a person.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "redaction"
+      ],
+      "type": "object"
+    },
+    "rollout_mode": {
+      "description": "Mode of the selected profile. Absent for the root rules.",
+      "enum": [
+        "enforce",
+        "warn",
+        "audit"
+      ],
+      "type": "string"
+    },
+    "selection": {
+      "description": "Which rule set ran.",
+      "properties": {
+        "profile": {
+          "description": "Absent when the root rules ran.",
+          "type": "string"
+        },
+        "source_ip": {
+          "description": "The --source-ip address.",
+          "type": "string"
+        },
+        "strategy": {
+          "description": "How the rule set was chosen.",
+          "enum": [
+            "none",
+            "explicit_profile",
+            "source_ip",
+            "default_profile"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "strategy"
+      ],
+      "type": "object"
+    },
+    "skipped_rules": {
+      "description": "Rules passed over because of their query_keys.",
+      "items": {
+        "properties": {
+          "index": {
+            "description": "Rule number, counting from 1.",
+            "type": "integer"
+          },
+          "query_parse_error": {
+            "description": "The query didn't parse. Absent when false.",
+            "type": "boolean"
+          },
+          "unlisted_query_keys": {
+            "description": "Parameter names the rule doesn't allow.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "index"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "config",
+    "method",
+    "path",
+    "normalized_path",
+    "decision",
+    "not_inspected"
+  ],
+  "title": "Sockguard match result",
+  "type": "object"
+}

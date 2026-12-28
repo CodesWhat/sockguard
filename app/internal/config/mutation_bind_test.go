@@ -98,7 +98,7 @@ func TestValidateMutationBlockExclusivityAndSurfaceCompat(t *testing.T) {
 		rule := bindRule("a", "/builds", "/srv/a", "container_create")
 		rule.RemapImage = validRemapConfig()
 		cfg.Mutations.Rules = []MutationRuleConfig{rule}
-		assertValidationErrorContains(t, &cfg, "exactly one of inject_labels, remap_image or remap_bind_source")
+		assertValidationErrorContains(t, &cfg, "exactly one of inject_labels, remap_image, remap_bind_source or set_container_fields")
 	})
 	t.Run("inject_labels on libpod", func(t *testing.T) {
 		cfg := Defaults()

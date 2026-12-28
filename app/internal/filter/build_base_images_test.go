@@ -374,6 +374,23 @@ func TestBuildRestrictBaseImagesRefusesLocalBuildEvenWithBlindWrites(t *testing.
 	}
 }
 
+// Blind writes skip the general multipart refusal, so the base image
+// restriction has to refuse these itself.
+func TestBuildRestrictBaseImagesRefusesMultipartEvenWithBlindWrites(t *testing.T) {
+	t.Parallel()
+	opts := baseImageBuildOptions(true)
+	opts.AllowBlindWrites = true
+	const boundary = "--x\r\n\r\nFROM evil.example/app\r\n--x--\r\n"
+	for _, contentType := range []string{"multipart/form-data; boundary=x", " Multipart/Mixed; boundary=x"} {
+		for _, path := range []string{"/build", "/libpod/build"} {
+			reason := inspectBaseImageBuild(t, opts, path, contentType, []byte(boundary))
+			if !strings.Contains(reason, "restrict_base_images_to_image_pull") {
+				t.Errorf("%s %q: reason = %q, want the multipart refusal", path, contentType, reason)
+			}
+		}
+	}
+}
+
 func TestBuildkitPolicyRefusesTunnelsWhenBaseImagesRestricted(t *testing.T) {
 	t.Parallel()
 	for _, path := range []string{"/session", "/grpc", "/moby.buildkit.v1.Control/Solve"} {

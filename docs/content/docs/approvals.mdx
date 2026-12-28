@@ -80,8 +80,9 @@ refused at startup the same way an allow rule is. See
 ```
 
 `reason` is always present and is the field to read. `reason_code` holds the
-same string, but only under `response.deny_verbosity: verbose`: like every other
-refusal body, `minimal` (the default) leaves it out. Docker CLI and docker-py show the `message` and
+same string, but only under `response.deny_verbosity: code` or `verbose`, set at
+the root or on the client's profile: like every other refusal body, `minimal`
+(the default) leaves it out. Docker CLI and docker-py show the `message` and
 ignore the other fields. Keep
 `approvals.wait` under the client's own timeout. The default 30 seconds is below
 docker-py's 60 second default and the Docker CLI sets no timeout on these calls
@@ -95,7 +96,7 @@ Other answers a held request can get:
 | `approval_expired` | Nobody answered within `ask_ttl`. |
 | `approval_cancelled` | A policy reload or shutdown canceled the hold. Run the command again. |
 | `approval_stale` | The request, or the policy that held it, changed after it was held. Ask again. |
-| `approval_not_holdable` | The request can't be shown to an operator in full, so it is refused without an ask. |
+| `approval_not_holdable` | The request can't be shown to an operator in full, so it is refused without an ask. A request [past a limit](#ask-only-past-a-limit) gets its normal refusal instead. |
 | `429` | The profile is over `max_pending` open asks or `max_new_per_hour` new ones, or the registry is at its global cap of 256 pending asks and 512 entries. `Retry-After` says when to try again. |
 
 Streams, hijacked requests, tar bodies, encoded bodies, bodies that aren't JSON,
@@ -105,6 +106,107 @@ in this release.
 `sockguard validate` and `sockguard serve` at startup warn when a `hold` rule
 matches only streaming or upgrade routes in the known Docker and Podman API
 catalog. The warning identifies the rule and leaves its policy unchanged.
+
+## Ask only past a limit
+
+A `hold` rule asks about every request it matches. An `over_limit` block asks
+only about a container create that the client's normal limits refuse. Put it on
+an `allow` rule, and a create inside the limits goes through with nobody asked,
+while one past them waits for an operator.
+
+```yaml filename="sockguard.yaml"
+request_body:
+  container_create:
+    allowed_images: ["ghcr.io/acme/app:1"]
+    max_memory_bytes: 536870912
+    max_pids: 128
+
+rules:
+  - match: { method: POST, path: "/containers/create" }
+    action: allow
+    reason: "creates past the limits need a human"
+    over_limit:
+      allowed_images: ["ghcr.io/acme/debug:1"]
+      allowed_capabilities: ["NET_ADMIN"]
+      max_memory_bytes: 8589934592
+      max_pids: 4096
+  - match: { method: "*", path: "/**" }
+    action: deny
+```
+
+| Key | What it does |
+| --- | --- |
+| `allowed_capabilities` | Adds to `allowed_capabilities`. |
+| `allowed_images` | Adds to `allowed_images`. |
+| `max_memory_bytes`, `max_memory_swap_bytes`, `max_pids`, `max_nano_cpus` | Replaces the ceiling with a higher one. |
+
+Those six keys are all there is. Privileged mode, host namespaces, binds,
+devices, seccomp, sysctls and runtimes can't be approved this way. Only a
+refusal about one of the six keys can turn into an ask. A failed image
+signature check, a missing `require_*_limit` value or any other refusal is
+final. Image signature checks, mutations and every other check still apply to
+the held request. A value the create leaves out can't pass a ceiling, wider or
+not, except `MemorySwap` on a Docker create, which Docker reads as twice the
+memory limit.
+
+The block goes on a rule for `POST /containers/create` or
+`POST /libpod/containers/create`, written as that literal path. It's checked
+against `request_body.container_create` for the first and
+`request_body.libpod_container_create` for the second, in the profile the rule
+belongs to. A profile inherits none of the root `request_body`. Startup is
+refused when:
+
+- `approvals.enabled` is off, or the rule is a `deny` rule or any other route.
+- The block is empty.
+- A number isn't above the profile's ceiling, or the profile sets no ceiling.
+- `allowed_images` is set while the profile's list is empty, which already
+  allows any image.
+- `allowed_capabilities` is set while the profile allows all capabilities, or an
+  entry is `ALL`.
+- A list entry is one the profile already allows. Capability names ignore case
+  and the `CAP_` prefix. Image references are compared as written.
+- `max_memory_bytes` can never apply, because the combined memory and swap
+  ceiling is no higher than the profile's memory ceiling. Raise
+  `max_memory_swap_bytes` in the block too.
+
+On an `allow` rule a request is decided like this:
+
+1. It passes the normal limits, so it is forwarded.
+2. It is past one of the six keys, and passes again with the `over_limit`
+   values, so it is held for an operator.
+3. Otherwise, or if it can't be held, the client gets the first refusal, with
+   the same reason, code and status as without the block.
+
+On an `allow` rule, a create past a limit never gets `approval_not_holdable`. A
+`hold` rule checks that it can show a request to an operator before it looks at
+any limit, so there a create with an encoded body, trailers or a body over
+`approvals.max_body_bytes` gets `approval_not_holdable` as usual. On a `hold`
+rule a request inside the limits is held as usual, and one past them is held if
+the `over_limit` values pass it.
+
+A full queue or a spent hourly budget gives a create past a limit the normal
+refusal, not a `429`. A refusal says nothing about the wider values. Being held
+does tell the client its request is within them.
+
+The operator sees the reason the normal limits gave and every limit the request
+is past, not only the one that reason names, inside the rendering they approve:
+
+```text
+over limit: the normal limits refuse this request
+  refused: "container create denied: capability \"NET_ADMIN\" is not in the allowed list"
+  past the normal limits:
+    allowed_capabilities: requests "NET_ADMIN", not in the normal list
+    max_pids: requests 900, normal limit 128, this rule allows 4096
+```
+
+The ask carries the `over_limit` risk flag and `over_limit: true`. An approval
+given for a request inside the limits can't be used for one past them, or the
+other way round: the retry gets `approval_stale`. Under a `warn` or `audit`
+rollout mode nobody is asked and the refusal is logged as `would_deny`.
+
+`sockguard match --body-file` says when a sample create would be held this way
+and lists the keys it is past. `sockguard validate` shows which rules have the
+block.
 
 ## What binds an approval
 
@@ -140,10 +242,15 @@ sockguard approvals deny 0a1b2c3d --note "not from CI"
 | `approvals approve <id> [--note s] [--remember [--out file]] [--yes]` | Fetches the ask, prints it, asks `y/N`, then approves. With `--remember` it also prints a rule suggestion. |
 | `approvals deny <id> [--note s]` | Denies the ask. |
 
+`--json` prints the admin API's response. `list` fits `$defs/list` and `show`
+fits `$defs/detail` in
+[`approvals-api.schema.json`](https://getsockguard.com/schema/approvals-api.schema.json).
+The body of a decision made over the admin API is `$defs/decision`.
+
 An id can be given as any unique prefix of at least eight characters. A prefix
 that matches more than one ask is refused, and a prefix only looks at live
 entries: pending asks and decided ones still held in memory. The registry keeps
-up to 64 retired consumed, expired or cancelled asks, accessible by full id.
+up to 64 retired consumed, expired or canceled asks, accessible by full id.
 Denied asks are removed when `ask_ttl` expires.
 
 `approve` always fetches the ask and prints the rendering before it does
@@ -189,6 +296,13 @@ rules:
     reason: "suggested from an approved hold"
 ```
 
+A request held [past a limit](#ask-only-past-a-limit) gets no suggestion,
+because an allow rule runs into the same limit. Raise it in
+`request_body.container_create` or `libpod_container_create` instead. A request
+inside the limits that a `hold` rule with `over_limit` held still gets one, with
+a warning that the new `allow` rule doesn't carry the block: placed above the
+`hold` rule, it refuses creates past a limit instead of asking about them.
+
 The rule takes the request's method and its normalized path. Names stay
 literal and long hex ids become `*`, the same way `policy suggest` does it.
 Query and body constraints are copied from the hold rule in your config. Nothing
@@ -233,11 +347,42 @@ many leaves have zero values. Sockguard refuses the rendering if the request
 has more than 256 leaves, a path over 256 bytes, a value over 512 bytes, more
 than 32 KiB of output, a repeated or case-variant key, or a malformed query.
 
-Container create and exec create also get risk flags: privileged, added
+Docker container create and exec create also get risk flags: privileged, added
 capabilities, host binds and mounts with their mode, devices, host namespaces,
 security options, user, published ports, runtime, volumes-from, unlimited memory
-or pids, tty and stdin. `Env` values show as `NAME=<hidden>`. Header values are
-never shown. Commands are shown in full.
+or pids, tty and stdin. A Podman create through `/libpod` gets only the added
+capabilities flag (and `over_limit`), so read its leaves. `Env` values show as `NAME=<hidden>`. That includes the
+copy some clients repeat in the query string, where a service's `TaskTemplate`
+is hidden whole. Header values are never shown. Commands are shown in full.
+
+Log driver options can hold credentials, so a value shows as `<hidden>` unless
+the option's name is known not to carry one. That applies to container create,
+a service's `TaskTemplate`, a swarm spec's `TaskDefaults` and Podman's
+`log_configuration`, whether the client sent the option or a
+[`set_container_fields`](/configuration#forced-container-settings) rule
+forced it. It also applies to each `logOptions` entry of Podman's
+`/libpod/play/kube` and `/libpod/kube/play`. Option names are always listed.
+Rotation and delivery settings, regions, groups, streams, indexes, sources and
+TLS file paths are shown, and so are `driver` and `path` in any letter case,
+which Podman reads as the log driver and the host log file.
+
+Addresses such as `splunk-url` and `syslog-address` show their scheme, host,
+port and path, with userinfo, query values and any fragment hidden. A secret
+written into an address's path is shown. The exception is
+`awslogs-credentials-endpoint`, which dockerd appends to
+`http://169.254.170.2`: you see the resulting scheme, host and port, and the
+path is hidden.
+
+A request whose log address can't be shown safely is refused as not renderable
+and is never held. That covers an address with no scheme that isn't a plain
+host and port (`fluentd-address` is read as `tcp://`, as dockerd does), an `@`
+that could belong to a password or to the path, such as
+`udp://logs.example/@`, and an address split by an `=` in the option's name. A
+`set_container_fields` rule in `enforce` mode that forces such an address is
+rejected when the config loads, if any rule holds requests.
+
+In the query string of a create or update, `log_configuration` is hidden whole,
+and so is a `HostConfig` that has a `LogConfig`.
 
 ## Webhook notification
 
@@ -279,6 +424,20 @@ The body is JSON with the envelope and risk flags and no request values:
 
 Fetch the full rendering with `sockguard approvals show <id>`. The receiver
 needs nothing else to find the ask.
+
+The body matches
+[`approval-webhook.schema.json`](https://getsockguard.com/schema/approval-webhook.schema.json).
+Ignore fields you don't know.
+
+| Field | Type | When it's there |
+| --- | --- | --- |
+| `event` | string | Always `approval.requested`. |
+| `sent_at` | string | Always. RFC 3339. |
+| `approval.id`, `approval.profile` | string | Always. |
+| `approval.listener`, `approval.principal`, `approval.method`, `approval.path` | string | When known. |
+| `approval.rule` | integer | The rule that asked, counting from 1. The audit event's `matched_rule` is the same rule counting from 0. |
+| `approval.risk_flags` | array of strings | Always, possibly empty. |
+| `approval.created`, `approval.expires` | string | Always. RFC 3339. |
 
 `path` comes from the client request, so receivers should treat it as untrusted
 text. Sockguard cuts it to 512 bytes on a UTF-8 boundary.
@@ -352,7 +511,7 @@ The access log gains `approval_id`, and these metrics are added:
 
 - The registry lives in memory. A restart drops every ask and unused approval,
   and clients ask again.
-- The registry keeps up to 64 retired consumed, expired or cancelled asks by
+- The registry keeps up to 64 retired consumed, expired or canceled asks by
   full id. Denials are removed at `ask_ttl`.
 - The webhook is a single signed post per new ask, with no retry and no chat
   formatting. A receiver that is down misses the notification, and operators

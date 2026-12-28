@@ -122,7 +122,7 @@ describe("go-test-changed.sh", () => {
     ]);
   });
 
-  it("race-tests only the changed packages and lists them", () => {
+  it("tests only the changed packages and lists them", () => {
     const result = run();
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stderr, /packages:\n {2}\.\/internal\/a\n/);

@@ -11,7 +11,7 @@ import (
 )
 
 // TestImageLoadGzipBombExceedingDecompressedLimitIsDenied builds a gzip stream
-// whose decompressed content exceeds maxImageLoadDecompressedBytes and asserts
+// whose decompressed content exceeds the decompressed limit and asserts
 // that the inspector returns a denial reason (not a hard error) matching
 // errImageLoadDecompressedTooLarge.
 //
@@ -19,20 +19,14 @@ import (
 // that the full decompressed payload is never resident in memory — only the
 // (small) compressed bytes are buffered.
 //
-// maxImageLoadDecompressedBytes is overridden to a few KiB for the duration of
-// this test so the payload the guard trips on stays tiny (production still
-// defaults to 2 GiB). This test mutates package state and cannot run in
-// parallel with other tests that read maxImageLoadDecompressedBytes.
+// MaxDecompressedBytes is set to a few KiB so the payload the guard trips on
+// stays tiny (the default is 2 GiB).
 func TestImageLoadGzipBombExceedingDecompressedLimitIsDenied(t *testing.T) {
 	const testLimit = 4 << 10 // 4 KiB — small enough to build instantly
-	original := maxImageLoadDecompressedBytes
-	maxImageLoadDecompressedBytes = testLimit
-	t.Cleanup(func() { maxImageLoadDecompressedBytes = original })
-
 	// We need to produce a gzip-wrapped tar that, when decompressed, exceeds
-	// maxImageLoadDecompressedBytes. Because compress/gzip at default level
+	// the limit. Because compress/gzip at default level
 	// compresses a stream of zeros by ~1000:1 or better, writing
-	// (maxImageLoadDecompressedBytes + 1) zeros still produces a gzip blob far
+	// (testLimit + 1) zeros still produces a gzip blob far
 	// smaller than the decompressed target. We stream via pipe so the payload
 	// is never fully resident in memory regardless of size.
 	const decompressedTarget = testLimit + 1 // one byte past the limit
@@ -96,6 +90,8 @@ func TestImageLoadGzipBombExceedingDecompressedLimitIsDenied(t *testing.T) {
 	reason, err := newImageLoadPolicy(ImageLoadOptions{
 		AllowAllRegistries: true,
 		AllowUntagged:      true,
+
+		MaxDecompressedBytes: testLimit,
 	}).inspect(nil, req, "/images/load")
 
 	if err != nil {

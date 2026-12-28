@@ -144,8 +144,7 @@ func rejectImageStoreNames(subject string, names ...string) error {
 // denyUnreadBody returns reason, which a rollout mode may let through, unless
 // the body it is about could name an image store.
 func denyUnreadBody(subject, reason string, body []byte) (string, error) {
-	var decoded any
-	if json.Unmarshal(body, &decoded) == nil && jsonNamesImageStore(decoded) {
+	if anywhereNamesImageStore(body) {
 		return "", rejectImageStoreNames(subject, storageTransportPrefix+"[")
 	}
 	return reason, nil
@@ -261,6 +260,10 @@ func (p libpodManifestPolicy) denyReason(subject string, names []string) (string
 	return "", nil
 }
 
+// unreadManifestBody stands in for a multipart body whose first part can't be
+// read. It isn't JSON, so the body is refused.
+const unreadManifestBody = "?"
+
 // readLibpodManifestBody returns the JSON of a manifest write and leaves the
 // body as it was. On a PUT, Podman reads a multipart body's first part as the
 // JSON and the rest as artifact files, which can be of any size, so only the
@@ -269,7 +272,10 @@ func (p libpodManifestPolicy) denyReason(subject string, names []string) (string
 func readLibpodManifestBody(r *http.Request) (body []byte, uploads bool, err error) {
 	mediaType, params, parseErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if r.Method != http.MethodPut || parseErr != nil || mediaType != "multipart/form-data" && mediaType != "multipart/mixed" || params["boundary"] == "" {
-		body, err = readBoundedBody(r, maxLibpodManifestBodyBytes)
+		body, err = readBoundedBodyUnchecked(r, maxLibpodManifestBodyBytes)
+		if err == nil {
+			err = rejectAmbiguousBodyKeys(body)
+		}
 		return body, false, err
 	}
 	if r.Body == nil {
@@ -282,11 +288,11 @@ func readLibpodManifestBody(r *http.Request) (body []byte, uploads bool, err err
 	}
 	part, err := multipart.NewReader(bytes.NewReader(front), params["boundary"]).NextPart()
 	if err != nil {
-		return []byte("?"), true, nil //nolint:nilerr // refused as a body that can't be inspected
+		return []byte(unreadManifestBody), true, nil //nolint:nilerr // refused as a body that can't be inspected
 	}
 	body, err = io.ReadAll(part)
 	if err != nil {
-		return []byte("?"), true, nil //nolint:nilerr // same
+		return []byte(unreadManifestBody), true, nil //nolint:nilerr // same
 	}
 	return body, true, rejectAmbiguousBodyKeys(body)
 }

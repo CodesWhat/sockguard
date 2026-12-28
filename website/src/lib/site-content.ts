@@ -657,7 +657,7 @@ export const roadmap: Milestone[] = [
     items: [
       "Gates the Podman build SBOM scanner parameters and makes the native Podman container create enforce the same hardening checks as the Docker-compatible create",
       "Extends owner isolation to named volumes in a create's Volumes map, cluster volumes, volume labels and delete races, and adds ownership.implicit_volumes: create",
-      "Retires the 3.4.x, 3.3.x, 3.2.x and 3.0.x lines, so only 3.5.x gets security fixes",
+      "Retires the 3.4.x, 3.3.x, 3.2.x and 3.0.x lines",
     ],
   },
   {
@@ -784,6 +784,18 @@ export const roadmap: Milestone[] = [
     items: [
       "Limits what a create can mount at /proc, and with which options",
       "Refuses writable cgroup mounts and two more runtime annotations",
+    ],
+  },
+  {
+    version: "v3.6.0",
+    title: "Over-limit approvals",
+    emoji: "✋",
+    status: "released",
+    items: [
+      "Holds a create that goes past a limit for an operator instead of refusing it",
+      "Forces the user, network mode, security options and more on Docker and Podman creates",
+      "Limits subnets, container names, log destinations and Swarm addresses",
+      "Adds 14 presets, an image healthcheck and a linux/arm/v7 image",
     ],
   },
 ];

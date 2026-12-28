@@ -1,6 +1,6 @@
 ---
 title: Presets
-description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, Portainer, Watchtower, Homepage, Homarr, Diun, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
+description: Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, caddy-docker-proxy, TSDProxy, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, WUD, docker-volume-backup, Ofelia, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Vector, CrowdSec, Telegraf, Netdata, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, authentik, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
 ---
 
 Sockguard ships with ready-made config presets for common Docker consumers. All presets are bundled in the container image at `/etc/sockguard/`.
@@ -18,6 +18,10 @@ A preset's rules are only as good as the call list they were written from, so ea
 |---|---|---|
 | `dozzle` | Consumer-tested | `scripts/dozzle-conformance/` against the published Dozzle v11.5.0 image. The local run used Sockguard 2.4.3. Hosted CI passed all seven base-preset assertions against Sockguard 3.0.0, including the Dozzle inventory, log reads, route-drift check and denied writes. [Hosted conformance report](https://github.com/CodesWhat/sockguard/actions/runs/47462246526) |
 | `dozzle-with-actions`, `dozzle-with-shell` | Unit-pinned | Dozzle v11.5.0. The harness runs the base `dozzle` preset only, so the action and shell paths are not exercised live |
+| `vector` | Unit-pinned | Vector v0.64.0 docker_logs source (bollard 0.20.2). Calls /events, container list, inspect and logs. A one-off live run on Docker 29.9.1 followed a container's log with no refused calls. |
+| `crowdsec` | Unit-pinned | CrowdSec v1.8.3 docker acquisition (moby/client v0.6.3), read from source. Calls ping, /info, /events, container list, inspect and logs. A one-off live run on Docker 29.9.1 read a container's log with no refused calls. |
+| `telegraf` | Unit-pinned | Telegraf v1.41.0 inputs.docker (moby/client v0.6.3), read from source. Calls ping, /info, container list, inspect and stats. A one-off live run on Docker 29.9.1 collected container metrics with no refused calls. The Swarm, disk usage and log opt-ins weren't run. |
+| `netdata` | Unit-pinned | Netdata v2.13.1 go.d docker collector (moby/client) and cgroup-name helper. Calls ping, /info, image list, container list and inspect. A one-off live run on Docker 29.9.1 had no refused calls. Swarm wasn't run. |
 | `portwing`, `portwing-with-exec` | Consumer-tested | `scripts/tri-tool-conformance/`, run by `Quality: Tri-Tool Conformance` with published sockguard, Portwing and drydock images. It runs the tri-tool bundle's copies of the two presets, which a config test keeps in line with `app/configs/`. Portwing's own traffic covers its handshake and inventory polling. The events, logs, lifecycle and exec assertions are sent by the harness straight through the socket, so Portwing never issues an exec itself |
 | `portwing-with-compose` | Unit-pinned | The tri-tool harness does not run this variant. Also run through the integration suite against a real dockerd |
 | `portwing-with-build` | Policy-pinned | Run through the integration suite against a real dockerd, plus the container-remove query controls. No call-surface test and no live Portwing |
@@ -28,15 +32,25 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `beszel` | Consumer-tested | Beszel agent v0.21.2. The harness verifies a test container's CPU and memory stats over the agent's SSH transport. The network list returns HTTP 403 |
 | `arcane` | Consumer-tested | Arcane v3.1.1. The harness verifies the read-only container inventory. The Swarm endpoint returns HTTP 403 |
 | `arcane-with-management` | Unit-pinned | Arcane v3.1.1. The read-only smoke test did not exercise management |
+| `dockhand` | Unit-pinned | Dockhand v1.0.62 and Hawser v0.2.54. Tests cover Docker requests for monitoring. A one-off live run on Docker 29.9.1 with Dockhand v1.0.62 completed the container, image, volume, network, stats and log reads and got a 403 on the process list, exec and restart. Hawser wasn't run. |
+| `docker-mcp` | Unit-pinned | mcp-server-docker v0.3.0 with docker-py 7.1.0. Tests cover the requests its tools make. A manual run on Docker 29.9.1 completed every read tool and got a 403 on every write tool except build, which it didn't run. |
+| `nextcloud-harp` | Unit-pinned | Nextcloud HaRP v0.4.8 and AppAPI v35.0.4. Tests cover the requests both make to install, run and remove an ExApp. A one-off live run with the published HaRP v0.4.8 on Docker 29.9.1 pulled, created, started, stopped and removed the `nextcloud/test-deploy` ExApp and installed its certificates. A host-network ExApp, a bind mount and a pull from outside `ghcr.io` were refused through HaRP, and other containers, other exec commands and privileged creates were refused on port 24000. AppAPI wasn't run; HaRP's endpoints were called directly. |
+| `authentik` | Unit-pinned | authentik 2026.11.1 managed Docker outposts (docker-py). Calls ping, /version, /info, container list and inspect, image pull and inspect, and container create, start, restart, kill and remove. A one-off live run on Docker 29.9.1 created a proxy outpost, reconciled it twice without replacing it and deleted it. Restart was read from source, not run. |
 | `dockge` | Consumer-tested | Dockge 1.5.0. The harness uses the bundled Compose to deploy and remove an owner-labeled stack. The Swarm endpoint returns HTTP 403. The call-surface tests use Docker Compose v5.8.0 |
 | `komodo` | Consumer-tested | Komodo Core and Periphery v2.3.4. The hosted monitoring check verifies container inventory through Periphery and a 403 on the Swarm endpoint. [CI run](https://github.com/CodesWhat/sockguard/actions/runs/47458250221) |
 | `komodo-with-deploy` | Unit-pinned | Komodo Periphery v2.3.4. The monitoring workflow exercises the base preset |
 | `jenkins` | Consumer-tested | Jenkins Docker plugin `1337.v3ca_fd1b_b_25ef`. The hosted check runs a freestyle job and verifies that the plugin starts and removes its inbound agent through Sockguard. The Swarm endpoint returns 403. [CI run](https://github.com/CodesWhat/sockguard/actions/runs/47460178912) |
 | `woodpecker` | Consumer-tested | Woodpecker v3.21.0. The Docker backend check runs two steps through the Woodpecker CLI and verifies workspace sharing and cleanup. The image list returns 403. Forge and agent scheduling are outside this check. [CI run](https://github.com/CodesWhat/sockguard/actions/runs/47459843732) |
+| `glance` | Unit-pinned | Glance v0.8.8 docker-containers widget. Only calls GET /containers/json. A one-off live run on Docker 29.9.1 showed the container list with no refused calls. |
 | `homarr` | Unit-pinned | Homarr v1.76.2, not yet tested against a live Homarr |
 | `traefik` | Unit-pinned | Traefik v3.7.12, not yet tested against a live Traefik |
+| `caddy-docker-proxy` | Unit-pinned | caddy-docker-proxy v2.13.1 (moby/client v0.5.0), read from source. Calls ping, /info, /events, container list and inspect, network list and inspect, and Swarm service, task and config reads. A one-off live run on Docker 29.9.1 served a labelled container with no refused calls. Swarm wasn't run. |
+| `tsdproxy` | Unit-pinned | TSDProxy v2.3.4 (moby/client v0.4.1), read from source. Calls ping, network list, /events, container list and inspect, and Swarm service inspect as an opt-in. A one-off live run on Docker 29.9.1 found a labelled container and followed its restart with no refused calls. It had no Tailscale login, so no proxy came up. Swarm wasn't run. |
 | `watchtower` | Unit-pinned | Watchtower v1.21.2 (nicholas-fedor) and containrrr v1.7.1, not yet tested against a live Watchtower |
 | `diun` | Unit-pinned | Read from the crazy-max/diun default branch with no version pinned, not yet tested against a live Diun |
+| `wud` | Unit-pinned | WUD 9.11.0 (dockerode 5.0.1), read from source. Watch only: ping, /events, container list and inspect, image inspect, and Swarm service, node and info reads as an opt-in. A one-off live run on Docker 29.9.1 checked a container's image with no refused calls. Swarm wasn't run. |
+| `docker-volume-backup` | Unit-pinned | docker-volume-backup v2.52.0 (moby/client v0.6.3), read from source. Ping, /info, container and service list, stop and start, and exec as an opt-in. A one-off live run on Docker 29.9.1 stopped and restarted a labelled container around a backup, with and without the exec opt-in, with no refused calls. Swarm wasn't run. |
+| `ofelia` | Unit-pinned | Ofelia v0.3.23 (go-dockerclient 1.12.4), read from source. job-exec only: container list, /version and exec, with the 0.4.0 beta reads as an opt-in. A one-off live run on Docker 29.9.1 ran a listed job and got a 403 on an unlisted one. The 0.4.0 betas weren't run. |
 | `homepage` | Unit-pinned | Read from the gethomepage/homepage default branch with no version pinned, not yet tested against a live Homepage |
 | `portainer` | Policy-pinned | Only the inspect-output passthrough and the container-remove query controls are tested. There is no call-surface test and no live Portainer |
 | `github-actions-runner`, `gitlab-runner`, `cis-docker-benchmark` | Policy-pinned | Run through the integration suite against a real dockerd, not against a live runner or the benchmark scanner. The GitHub Actions and GitLab runner presets also run under `ownership.implicit_volumes: create`; unit tests pin that a missing named volume is created with the owner label and a volume held by another owner is refused, and no live runner has exercised either |
@@ -77,6 +91,13 @@ Optimized for the [drydock](https://github.com/CodesWhat/drydock) container upda
 # presets inherit this; re-enable them only if the consumer never replays inspect
 # output back into a create body.
 ```
+
+Container creates are refused (`deny_unconfined_system_paths`) when they set
+`systempaths=unconfined`, leave a required default path out of `MaskedPaths` or
+`ReadonlyPaths`, or add a custom extra masked or read-only path, here and in the four
+`drydock-with-*` presets.
+A recreate that replays Docker's own lists still passes, but a container created
+with its own lists can't be recreated through these presets.
 
 ## Drydock with Self-Update (`drydock-with-selfupdate.yaml`)
 
@@ -243,6 +264,13 @@ any remote Docker agent that needs lifecycle control, image pull, and event stre
 # controller. The runner and CIS presets use deny_verbosity: minimal instead.
 ```
 
+Container creates are refused (`deny_unconfined_system_paths`) when they set
+`systempaths=unconfined`, leave a required default path out of `MaskedPaths` or
+`ReadonlyPaths`, or add a custom extra masked or read-only path, here and in the four
+`portwing-with-*` presets.
+A recreate that replays Docker's own lists still passes, but a container created
+with its own lists can't be recreated through these presets.
+
 ## Portwing with Exec (`portwing-with-exec.yaml`)
 
 Extends the Portwing preset with exec support for interactive terminal access through
@@ -384,6 +412,37 @@ and the acknowledgment itself.
 
 The preset sets `response.redact_network_topology: false` because Traefik routes to container IPs, so blanked addresses would leave it with nothing to route to.
 
+## caddy-docker-proxy (`caddy-docker-proxy.yaml`)
+
+Read-only access for [caddy-docker-proxy](https://github.com/lucaslorentz/caddy-docker-proxy), which builds a Caddyfile from Docker labels.
+
+**Use for:** caddy-docker-proxy on a single engine or a Swarm manager.
+
+It allows `/_ping`, `/info`, `/events`, the container list and inspect, the network list and inspect, and the Swarm service and task lists. Everything else is denied. caddy-docker-proxy won't start if both `HEAD` and `GET /_ping` are refused.
+
+The preset sets `response.redact_network_topology: false`. caddy-docker-proxy takes upstreams from container and Swarm task addresses. If they're blanked, your sites get no upstream and there's no error. Env and mount redaction stay on. Labels aren't redacted.
+
+Caddyfile text kept in Swarm configs is off by default. Without it, a Swarm setup logs a `/configs` error each cycle and leaves that text out. To turn it on, copy the preset and make both changes:
+
+- Uncomment the two rules for `/configs` and `/configs/*`.
+- Uncomment `redact_sensitive_data: false`. With only the rules, config data is blanked and the text is silently dropped.
+
+This shows the client the contents of every Swarm config, not only the ones with your label prefix. It also turns off sensitive-value redaction on its other reads.
+
+## TSDProxy (`tsdproxy.yaml`)
+
+Read-only access for [TSDProxy](https://github.com/almeidapaulopt/tsdproxy), which publishes labelled containers on a Tailscale network.
+
+**Use for:** TSDProxy reaching containers through their published ports.
+
+It allows `/_ping`, the network list, `/events`, and the container list and inspect. Everything else is denied. TSDProxy never writes to Docker. If `/events` is refused, you'll likely get no proxies at all.
+
+Default redaction stays on. With `tryDockerInternalNetwork: false`, the default, targets are `targetHostname` plus the published port. You'll only see a startup warning that the default bridge network has no IPAM config.
+
+If you set `tryDockerInternalNetwork: true` or label a container `tsdproxy.autodetect=true`, copy the preset and uncomment the `response` block with `redact_network_topology: false`. TSDProxy probes container IPs and gateways in that mode. While they're blanked, it falls back to `targetHostname` and there's no API error.
+
+For containers that belong to a Swarm service, uncomment the `/services/*` rule. Without it, TSDProxy only writes a debug log, the published ports are missing, and a proxy can get a wrong target.
+
 ## Portainer (`portainer.yaml`)
 
 Full Docker API access for Portainer management UI.
@@ -406,6 +465,10 @@ Full Docker API access for Portainer management UI.
 Portainer's cleanup path uses force removal and anonymous-volume removal, so
 both controls are enabled. Docker's legacy link-removal mode stays denied.
 
+Container create allows the stock `runc` runtime, which Docker's inspect output
+names and Recreate sends back, and rejects other explicit runtimes. Add yours to
+`request_body.container_create.allowed_runtimes` if your containers use one.
+
 The preset sets `response.redact_mount_paths`, `redact_container_env`, and
 `redact_network_topology` to `false`. Portainer's container Recreate inspects
 the container and replays the result into container create, and it disconnects
@@ -418,6 +481,12 @@ and network addresses in inspect output. The preset already sets
 `insecure_allow_read_exfiltration`, so this is mostly not new exposure.
 Operators who don't use Recreate or Duplicate can turn the three redactions
 back on.
+
+Container creates are refused (`deny_unconfined_system_paths`) when they set
+`systempaths=unconfined`, leave a required default path out of `MaskedPaths` or
+`ReadonlyPaths`, or add a custom extra masked or read-only path.
+A recreate that replays Docker's own lists still passes, but a container created
+with its own lists can't be recreated through this preset.
 
 ## Watchtower (`watchtower.yaml`)
 
@@ -478,6 +547,12 @@ drydock presets it also turns off the mount-path, container-env and
 network-topology redactions, because Watchtower recreates containers from the
 inspect payload it just read; `redact_sensitive_data` stays on.
 
+Container creates are refused (`deny_unconfined_system_paths`) when they set
+`systempaths=unconfined`, leave a required default path out of `MaskedPaths` or
+`ReadonlyPaths`, or add a custom extra masked or read-only path.
+A recreate that replays Docker's own lists still passes, but a container created
+with its own lists can't be recreated through this preset.
+
 ## Homepage (`homepage.yaml`)
 
 Read-only access for the [Homepage](https://gethomepage.dev) dashboard.
@@ -496,6 +571,21 @@ Every allowed path is a named list, inspect or stats endpoint rather than a
 `insecure_allow_read_exfiltration: true`. A client that genuinely needs
 `GET /containers/*/logs` or `GET /containers/*/archive` has to add that rule
 and the acknowledgment itself.
+
+## Glance (`glance.yaml`)
+
+Read-only access for the [Glance](https://github.com/glanceapp/glance) dashboard.
+
+**Use for:** Glance's docker-containers widget.
+
+```yaml
+# Allows: GET container list, plus GET/HEAD /_ping
+# Denies: every other Docker API route
+```
+
+The widget only calls the container list endpoint. Glance doesn't ping, but
+`/_ping` is allowed so you can test the socket by hand. This preset needs no
+`insecure_allow_read_exfiltration` opt-in.
 
 ## Homarr (`homarr.yaml`)
 
@@ -604,6 +694,58 @@ and the exec allowlist does not cover it, so it stays denied and the tab fails
 with a refusal. Dozzle never calls exec inspect, so `GET /exec/{id}/json` stays
 denied.
 
+## Vector (`vector.yaml`)
+
+Read-only log collection for [Vector](https://vector.dev)'s `docker_logs` source.
+
+**Use for:** Vector shipping container logs from the Docker API, and nothing else.
+
+It allows `/events`, the container list, and per-container inspect and logs. `/_ping` is also allowed so you can test the socket by hand. Everything else is denied.
+
+The preset sets `insecure_allow_read_exfiltration` because Vector reads container logs, and logs can carry secrets.
+
+## CrowdSec (`crowdsec.yaml`)
+
+Read-only log collection for [CrowdSec](https://www.crowdsec.net)'s docker acquisition datasource.
+
+**Use for:** CrowdSec reading container logs from the Docker API, and nothing else.
+
+It allows `/_ping`, `/info`, `/events`, the container list, and per-container inspect and logs. Everything else is denied. CrowdSec won't start if `/info` is refused.
+
+The preset sets `insecure_allow_read_exfiltration` because CrowdSec reads container logs, and logs can carry secrets. Default response redaction stays on.
+
+On a Swarm manager, CrowdSec also reads services if your acquisition sets `service_name`, `service_id`, their `_regexp` forms or `use_service_labels`. Those reads are off by default, and in that setup CrowdSec stops at startup without them. Either remove those options, or copy the preset and uncomment the three rules for `/services`, `/services/*` and `/services/*/logs`. They sit above the final deny rule. This exposes the logs of your Swarm services.
+
+## Telegraf (`telegraf.yaml`)
+
+Read-only Docker metrics for [Telegraf](https://github.com/influxdata/telegraf)'s `inputs.docker` plugin.
+
+**Use for:** Telegraf collecting daemon and container metrics from the Docker API.
+
+With the default config it allows `/_ping`, `/info`, the container list, and per-container inspect and stats. Everything else is denied. Telegraf won't start if `/_ping` or `/info` is refused.
+
+Three more reads are off by default. To turn one on, copy the preset and uncomment its block:
+
+- `gather_services = true` needs `/services` and `/tasks`.
+- `storage_objects` needs `/system/df`.
+- `inputs.docker_log` needs `/containers/*/logs`. Also uncomment `insecure_allow_read_exfiltration: true`, because logs can carry secrets.
+
+Default response redaction stays on and empties container env. The `tag_env` option then emits no tags, with no error. No other metric or tag is affected. Container labels aren't redacted and still become tags.
+
+## Netdata (`netdata.yaml`)
+
+Read-only Docker monitoring for [Netdata](https://github.com/netdata/netdata).
+
+**Use for:** Netdata's go.d docker collector, and the helper that names containers in its cgroup charts.
+
+It allows `/_ping`, `/info`, the image list, and the container list and inspect. Everything else is denied.
+
+Set `DOCKER_HOST` in Netdata to Sockguard's socket. The cgroup-name helper reads it too, and without the helper the charts show 12-character container IDs.
+
+The helper runs as the unprivileged `netdata` user (UID and GID 201 in the image), so an owner-only `0600` socket leaves containers unnamed. Copy the preset and uncomment the `listen` block to serve a `0660` socket owned by group 201. `socket_gid` can only be set in the config file, not as an environment variable. Sockguard must be in that group too (`group_add`), and the group must be able to enter the socket's directory.
+
+Default response redaction stays on and empties container env. That only affects names built from `NOMAD_*` variables on Nomad.
+
 ## Uptime Kuma (`uptime-kuma.yaml`)
 
 Least-privilege access for [Uptime Kuma](https://github.com/louislam/uptime-kuma)'s Docker Container monitor.
@@ -679,9 +821,18 @@ those, use [Arcane with management](#arcane-with-management-arcane-with-manageme
 
 ## Arcane with management (`arcane-with-management.yaml`)
 
-Bounded write access for [Arcane](https://github.com/getarcaneapp/arcane): everything `arcane.yaml` allows, plus container actions, image pulls, the updater and compose projects.
+Bounded write access for [Arcane](https://github.com/getarcaneapp/arcane): everything `arcane.yaml` allows, plus container actions, image pulls and compose projects.
 
-**Use for:** Arcane starting, stopping, restarting and removing containers, pulling images, running the image updater, and deploying compose projects.
+**Use for:** Arcane starting, stopping, restarting and removing containers, pulling images, and deploying compose projects.
+
+Updating a standalone container through Arcane's updater is refused by default.
+The updater replays inspect output into container create, and Sockguard redacts
+that output. See [standalone updates](#standalone-updates-opt-in) for the opt-in.
+
+Keep Arcane's updater off containers started with `--rm`, with or without the
+opt-in, by labeling them `com.getarcaneapp.arcane.updater=false`. The updater
+stops the container, Docker removes it, Sockguard refuses the wait call that
+follows, and nothing recreates it. Don't update one by hand either.
 
 ```yaml
 # Allows: everything in arcane.yaml
@@ -698,12 +849,15 @@ Derived from Arcane v3.1.1 (`backend/internal/container/service.go`,
 `request_body.container_create`: privileged mode, host network, PID, IPC,
 user and cgroup namespaces, `container:<id>` and `ns:<path>` namespace joins,
 devices, capability additions, sysctls, unconfined seccomp and AppArmor,
-unmasked system paths (`systempaths=unconfined`, `MaskedPaths` or
-`ReadonlyPaths` overrides), SELinux disable, and published ports are refused. Bind mounts are refused outside
-`allowed_bind_mounts`, which ships with the placeholder `/opt/arcane/projects`;
-replace it with the host paths your projects mount. The updater and redeploys
-recreate a container with its original mounts, so a container that binds a
-path outside the list can't be updated until you add it.
+unmasked system paths (`systempaths=unconfined`, a required default path left
+out of `MaskedPaths` or `ReadonlyPaths`, or a custom extra masked or read-only
+path, so a container with its own lists can't be recreated here), SELinux
+disable, and published ports are refused. Bind sources not listed in
+`allowed_bind_mounts` are refused. It ships with the placeholder
+`/opt/arcane/projects`; replace it with the host paths your projects mount.
+Entries match exactly, so a listed directory doesn't cover its subdirectories.
+A project that binds a path that isn't listed can't be deployed until you add
+it.
 
 Stop and restart requests carrying a `signal` query are denied, since Arcane sends none. The Engine API honors `?signal=` on both routes, so without the guard they would deliver arbitrary signals (a kill, or a `SIGSTOP` freeze), which the preset otherwise denies.
 
@@ -718,6 +872,218 @@ network. Image pulls accept any registry. Arcane can still run any image with
 any command, so restrict who can reach the proxy socket and who can log in to
 Arcane. Terminal and exec, kill and pause, image removal, volume removal and
 prunes are unsupported and refused. Swarm and Podman are untested.
+
+### Standalone updates (opt-in)
+
+To let Arcane's updater recreate a standalone container, uncomment all three
+pieces in the preset:
+
+```yaml
+response:
+  redact_container_env: false
+  redact_mount_paths: false
+  redact_network_topology: false
+request_body:
+  container_create:
+    allowed_runtimes:
+      - runc
+  network:
+    endpoint_config:
+      allow_mac_pinning: true
+```
+
+All are needed together, including all three redaction keys. With `runc`
+allowed, leaving a key out can drop env, static IPs, DNS servers or extra hosts
+without an error. The third piece is there because the updater replays the
+running container's MAC address.
+
+What it costs:
+
+- Arcane can read env values (secrets included), host paths, network
+  addresses, network driver options and DNS settings of the containers,
+  networks and volumes carrying its label.
+- Arcane can read env values, layer paths and build history of every image not
+  labeled for another owner. `ownership.allow_unowned_images: false` would also
+  break image pulls and updates, so it isn't a way around this.
+- `/info` shows swarm node addresses and address pools.
+- Arcane can set a MAC address of its choosing on any endpoint it creates or
+  connects.
+- Arcane can choose `runc` even if the daemon defaults to a sandboxed runtime
+  such as gVisor. Leave the opt-in off on those hosts.
+
+`redact_sensitive_data` stays on, so don't update a container this way if its
+log driver needs an address, group, region or credential (`syslog`, `awslogs`
+and similar). The new container gets `<redacted>` in their place.
+
+These are still refused: published ports, bind sources not listed in
+`allowed_bind_mounts` (entries match exactly), named or anonymous volumes
+without the owner label (including those Docker creates for an image's
+`VOLUME`), static IP addresses, extra hosts, links, endpoint driver options,
+gateway priority, and every other create gate above.
+
+## Dockhand and Hawser (`dockhand.yaml`)
+
+Use this preset to monitor Docker from [Dockhand](https://github.com/Finsys/dockhand/tree/v1.0.62)
+directly or through [Hawser](https://github.com/Finsys/hawser/tree/v0.2.54).
+You can browse containers, images, networks and volumes, follow events and
+container logs, and check resource usage. Anyone with access to this socket
+can read logs and image history, which may contain secrets.
+
+Follow [Using a Preset](#using-a-preset) with `/etc/sockguard/dockhand.yaml`.
+Mount the shared socket volume at `/var/run/sockguard` in the client on the
+Docker host. For a local connection, set the socket path in Dockhand's
+environment to `/var/run/sockguard/sockguard.sock`. For a remote connection,
+set `DOCKER_SOCKET=/var/run/sockguard/sockguard.sock` in Hawser. Only Sockguard
+needs the daemon socket. The proxy socket defaults to owner-only access.
+
+The image creates `/var/run/sockguard` with mode `0700` and UID `65532`.
+A client running as another non-root UID needs permission to traverse that
+directory as well as access to the socket. Before starting either container,
+provision a dedicated directory owned by UID `65532` and a shared group with
+mode `0710`. Bind-mount it at `/var/run/sockguard` in both containers instead
+of using the example's named volume. Add the shared GID to both containers
+with `group_add`, keeping the Docker socket group on Sockguard alone.
+Set [`listen.socket_gid`](/configuration) to the shared GID and
+`listen.socket_mode` to `"0660"` in Sockguard.
+
+The process list, terminal, file browser and Swarm views are outside this
+preset. Docker writes are denied, including restarts and stack deployments.
+The policy covers Docker API calls through Sockguard. It doesn't control
+Hawser's own endpoints or access to files mounted in the agent.
+
+## Docker MCP Server (`docker-mcp.yaml`)
+
+Use this preset to let an AI assistant look at Docker through
+[mcp-server-docker](https://github.com/ckreiling/mcp-server-docker/tree/v0.3.0)
+without letting it change anything. The model can list containers, images,
+networks and volumes, and read container logs and stats. The logs, labels and
+healthcheck output all reach the model, so keep secrets out of them.
+
+The server still offers its write tools, and Sockguard refuses the Docker
+requests they make. The assistant sees a failed tool call without the reason,
+which is in Sockguard's access log.
+
+Follow [Using a Preset](#using-a-preset) with `/etc/sockguard/docker-mcp.yaml`,
+then point the server's `DOCKER_HOST` at the proxy socket.
+[MCP servers](/ai-agents#mcp-servers) has a complete setup, along with what to
+consider before you allow any writes.
+
+## Nextcloud HaRP (`nextcloud-harp.yaml`)
+
+Use this preset to limit what [HaRP](https://github.com/nextcloud/HaRP/tree/v0.4.8)
+can do with Docker when Nextcloud's AppAPI deploys ExApps through it. It covers
+image pulls, install, start, stop, removal, logs and certificate installation
+for containers named `nc_app_*`.
+
+HaRP needs to see Sockguard's socket at `/var/run/docker.sock`, in place of the
+daemon socket. HaRP runs as root, so it can open Sockguard's owner-only socket.
+Share the socket's directory through a named volume and remove HaRP's
+`docker.sock` volume:
+
+```yaml filename="docker-compose.yml"
+services:
+  sockguard:
+    image: codeswhat/sockguard:latest
+    restart: unless-stopped
+    group_add:
+      - "${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - sockguard-harp-socket:/var/run/sockguard
+    environment:
+      - SOCKGUARD_LISTEN_SOCKET=/var/run/sockguard/sockguard.sock
+    command: ["serve", "-c", "/etc/sockguard/nextcloud-harp.yaml"]
+
+  appapi-harp:
+    # Keep the rest of your HaRP service, without its docker.sock volume.
+    volumes:
+      - sockguard-harp-socket:/run/sockguard
+    entrypoint: ["sh", "-c", "until [ -S /run/sockguard/sockguard.sock ]; do sleep 1; done; ln -sfn /run/sockguard/sockguard.sock /var/run/docker.sock && exec start.sh"]
+
+volumes:
+  sockguard-harp-socket:
+```
+
+It's a link rather than a mounted socket file because Sockguard creates a new
+socket when it restarts. A file mount keeps pointing at the old one, and HaRP
+answers 502 until it's restarted too. The entrypoint also waits for the socket,
+because HaRP only sets up its Docker connection if the socket exists at startup.
+
+HaRP refuses nothing on its own loopback port 24000, which leads straight to
+this socket. The preset limits what that port can do.
+
+To opt in to more, copy the preset, uncomment what you need and mount your copy:
+
+- **Host network**, for a deploy daemon registered with `net=host`.
+- **GPUs**, with the CUDA or ROCm block.
+- **Bind mounts**, for ExApps deployed with `--mount`. Remove the empty `allowed_bind_mounts: []` above the block, or Sockguard rejects the duplicate key.
+- **Other registries** besides `ghcr.io`, under `image_pull`.
+- **Owner isolation**, described below.
+
+[Owner isolation](/configuration#owner-label-isolation), the `ownership` block,
+stops a container create from using existing volumes and user-defined networks
+that aren't labeled for HaRP. Sockguard labels every container and volume HaRP creates, and HaRP can only
+use the ones with that label. It has two costs. ExApps you already deployed and
+their volumes have no label, so HaRP gets a 403 on them. A user-defined ExApp
+network must be recreated with the label, because Docker can't add one to an
+existing network. The `bridge` and `host` networks need no label.
+
+```yaml filename="docker-compose.yml"
+networks:
+  # The network your ExApps join, as set in the AppAPI deploy daemon.
+  nextcloud:
+    name: nextcloud
+    labels:
+      com.sockguard.owner: nextcloud-harp
+```
+
+What to know before you use it:
+
+- By default, a container create can mount any named volume on the host,
+  including Nextcloud's own, and join any Docker network, including the one your
+  database uses. Owner isolation closes this.
+- HaRP can manage every `nc_app_*` container and volume, and a container create
+  can use any image already on the host.
+- The exec list fixes the command line, not the program behind it. HaRP can
+  upload files anywhere in an ExApp container, including over those programs.
+- HaRP can only start an exec it created through this Sockguard. Exec inspect
+  isn't tied to `nc_app_*` containers, but it needs the full exec ID, and the
+  preset never returns one for another container.
+- Image removal is refused.
+
+This preset doesn't cover the older Docker Socket Proxy deploy daemon. AppAPI
+34 deprecated it, and it's
+[removed for Nextcloud 36](https://github.com/nextcloud/app_api/pull/1209).
+
+## authentik (`authentik.yaml`)
+
+Access for [authentik](https://github.com/goauthentik/authentik) to run managed Docker outposts.
+
+**Use for:** outposts that authentik deploys on Docker. The embedded outpost needs no Docker access, so it needs no preset.
+
+It allows `/_ping`, `/version`, `/info`, the container list and inspect, image pull and inspect, and container create, start, restart, kill and remove. Images are pulled from `ghcr.io` only. A restart or kill that names a signal is refused, and everything else is denied.
+
+[Owner isolation](/configuration#owner-label-isolation) is on, so authentik can only list, inspect or change containers labeled `com.sockguard.owner=authentik`. Sockguard adds that label on create. That leaves you with a few steps:
+
+- Create the network set in the outpost's `docker_network` with the label, or the create gets a 403.
+- Delete outposts that were created before Sockguard. They have no label, and authentik recreates them.
+- If two authentik installs share a Docker host, give each its own `ownership.owner` and label their networks to match. With the same owner, each can read and change the other's outposts.
+- To change `ownership.owner` later, stop authentik, delete its outposts, and remove and recreate the network with the new label, since Docker can't relabel an existing one. Then restart Sockguard and authentik, which recreates the outposts. The new owner can't manage anything that carries the old label.
+
+```yaml filename="docker-compose.yml"
+networks:
+  # The network set in the outpost's docker_network.
+  authentik:
+    name: authentik
+    labels:
+      com.sockguard.owner: authentik
+```
+
+The preset sets `response.redact_container_env: false`. authentik compares the outpost's env, and with it blanked it kills and recreates the outpost on every reconcile. The other redactions stay on. This also shows the env and legacy build commands of any image it inspects that has no owner label, so keep secrets out of both.
+
+The authentik worker runs as UID and GID 1000, so it can't open an owner-only `0600` socket. Copy the preset and uncomment the `listen` block to serve a `0660` socket owned by group 1000. `socket_gid` can only be set in the config file, not as an environment variable. Sockguard must be in that group too (`group_add`), and the group must be able to enter the socket's directory.
+
+Before it creates an outpost, authentik looks up two names that don't exist and gets a 404 for each. That's normal. The outpost publishes ports by default (`docker_map_ports`), so published ports are allowed. A create can use any image already on the host.
 
 ## Dockge (`dockge.yaml`)
 
@@ -744,7 +1110,10 @@ from Dockge 1.5.0 (`backend/stack.ts`) and Docker Compose v5.8.0
 creates and scopes Dockge to resources carrying the label, container-create
 inspection stays on its defaults (no privileged containers, host namespaces,
 extra capabilities or devices) and also refuses `seccomp=unconfined`,
-`apparmor=unconfined`, `systempaths=unconfined` and SELinux disable, so a
+`apparmor=unconfined`, `systempaths=unconfined` and SELinux disable, plus a
+required default path left out of `MaskedPaths` or `ReadonlyPaths` and any
+custom extra masked or read-only path (so a container with its own lists can't
+be recreated here), so a
 stack's `security_opt` can't strip those protections, and bind mounts are limited to `/opt/stacks`
 (match it to `DOCKGE_STACKS_DIR`). Logs are the exfiltration route Dockge
 needs, so the preset sets `insecure_allow_read_exfiltration: true`. Compose
@@ -816,7 +1185,10 @@ container from it. Container-create inspection stays at its defaults, which
 refuse privileged containers, host network, PID, IPC and user namespaces, extra
 capabilities and devices, and the preset also sets `restrict_namespace_sharing`
 to deny `container:<ref>` joins and refuses `seccomp=unconfined`,
-`apparmor=unconfined`, `systempaths=unconfined` and SELinux disable. Bind mounts are limited to `/etc/komodo`
+`apparmor=unconfined`, `systempaths=unconfined` and SELinux disable. A required
+default path left out of `MaskedPaths` or `ReadonlyPaths` and any custom extra
+masked or read-only path are refused too, so a container with its own lists can't
+be recreated here. Bind mounts are limited to `/etc/komodo`
 (Periphery's root directory), network and volume creates keep the default driver
 allowlist.
 
@@ -873,6 +1245,52 @@ and Network IDs and `NetworkMode` are not redacted, so Diun decodes the
 container list without errors. Diun doesn't read container addresses. Set
 `response.redact_network_topology: false` if you want them.
 
+## WUD (`wud.yaml`)
+
+Watch-only access for [WUD](https://github.com/getwud/wud) (What's Up Docker).
+
+**Use for:** WUD watching containers and sending notifications. Not for WUD updating them.
+
+It allows `/_ping`, `/events`, the container list and inspect, and image inspect. Everything else is denied. Default redaction stays on and blanks nothing that watching reads. Notification triggers work because they don't use the socket.
+
+For the Swarm watcher (`WUD_WATCHER_SWARM_*`), copy the preset and uncomment the three rules for `/services`, `/nodes` and `/info`.
+
+The `docker` and `dockercompose` update triggers aren't supported. They rebuild each container from its inspect response. With default redaction, the new container would lose the env you set, and a port bound to `127.0.0.1` would be published on `0.0.0.0`. The preset refuses the image pull, so an update stops with nothing changed.
+
+## docker-volume-backup (`docker-volume-backup.yaml`)
+
+Access for [offen/docker-volume-backup](https://github.com/offen/docker-volume-backup) to stop labelled containers during a backup and start them again.
+
+**Use for:** `docker-volume-backup.stop-during-backup` on plain containers, and command labels through the exec opt-in.
+
+It allows `/_ping`, `/info`, the container list, the Swarm service list, and container stop and start. Every run lists containers and reads `/info`. On a Swarm manager it also lists services, and a refusal there aborts the run. Everything else is denied. Backing up volumes and sending notifications make no Docker calls, and a plain backup with no labels needs no socket at all.
+
+Stop and start work on any container, not only labelled ones. To narrow them, set `ownership.owner` for [owner label isolation](/configuration#owner-label-isolation). Stop, start and exec are then refused on any container that doesn't carry that owner label, and lists are filtered to it. `response.visible_resource_labels` only limits reads.
+
+Allow stop and start both or neither. If start is refused, the containers stay stopped.
+
+For command labels such as `docker-volume-backup.archive-pre`, copy the preset, uncomment the `request_body.exec` block and the three exec rules, and list each command's argv in `allowed_commands`. The block allows only `COMMAND_RUNTIME_ARCHIVE_FILEPATH`, the one variable docker-volume-backup sends.
+
+If a command label is set and its command is refused, the run fails. A refused `archive-pre` means no archive is made. A refused `archive-post` means the archive never reaches your storage.
+
+Stopping or scaling Swarm services isn't supported. It inspects the service and posts the whole spec back, which would erase the service's env with default redaction. Remove the stop label from Swarm services and their containers. With it, every run fails and makes no backup.
+
+## Ofelia (`ofelia.yaml`)
+
+Access for [Ofelia](https://github.com/mcuadros/ofelia) to run `job-exec` jobs in running containers.
+
+**Use for:** `job-exec` and `job-local` jobs.
+
+It allows `/_ping`, the container list, `/version`, and exec create, start and inspect. Everything else is denied. Exec is limited to the commands in `request_body.exec.allowed_commands`. The preset ships with a placeholder that matches no real job, so jobs won't run until you replace it with your commands. The list can't be empty, or Sockguard won't start. `allow_root_user` is on because Ofelia runs jobs as root unless told otherwise.
+
+Every exec with an environment variable is refused, because a variable such as `BASH_ENV` or `LD_PRELOAD` can run other code ahead of a listed command. If your jobs set `environment`, put those names in `allowed_env_vars` and remove `denied_env_vars`.
+
+The allowlist limits which commands run, not which containers they run in. Containers labeled `com.sockguard.exec=deny` are always refused, and [owner label isolation](/configuration#owner-label-isolation) narrows the rest.
+
+`job-run` and `job-service-run` aren't supported. A container that labels itself `ofelia.service=true` can define a job with any image and bind mounts. `job-local` makes no Docker calls.
+
+For the 0.4.0 betas, uncomment the rules for `/info`, `/events` and container inspect. The inspect rule lets Ofelia read any container.
+
 ## Autoheal (`autoheal.yaml`)
 
 Minimal access for [docker-autoheal](https://github.com/willfarrell/docker-autoheal).
@@ -894,8 +1312,10 @@ socket access to spawn `jobs.*.container` + `jobs.*.services` containers.
 **Use for:** self-hosted GitHub Actions runners that handle untrusted
 workflows (i.e. anything from a fork PR or a low-trust org member).
 Container creates are also refused when they set `systempaths=unconfined`,
-override `MaskedPaths` or `ReadonlyPaths`, or disable SELinux
-(`deny_unconfined_system_paths`, `deny_selinux_disable`).
+leave a required default path out of `MaskedPaths` or `ReadonlyPaths`, add a
+custom extra masked or read-only path, or disable SELinux
+(`deny_unconfined_system_paths`, `deny_selinux_disable`). A container created
+with its own lists can't be recreated through this preset.
 
 ```yaml
 # Allows: container lifecycle, exec, attach, log streaming (GET /containers/*/logs),
@@ -931,8 +1351,10 @@ to inject job steps.
 The runner sends no `ps_args` on `GET /containers/*/top`, so a request that
 carries one is denied. `ps_args` reaches the host's `ps`, and its `e` flag
 prints each process's environment, which would undo env redaction. Container
-creates are also refused when they set `systempaths=unconfined`, override
-`MaskedPaths` or `ReadonlyPaths`, or disable SELinux.
+creates are also refused when they set `systempaths=unconfined`, leave a required
+default path out of `MaskedPaths` or `ReadonlyPaths`, add a custom extra masked
+or read-only path, or disable SELinux. A container created with its own lists
+can't be recreated through this preset.
 
 ```yaml
 # Allows: container lifecycle, exec, attach, log streaming (GET /containers/*/logs),
@@ -986,7 +1408,7 @@ Least-privilege access for the Jenkins [Docker plugin](https://plugins.jenkins.i
 # Denies: every other Docker API route
 ```
 
-Derived from jenkinsci/docker-plugin `1337.v3ca_fd1b_b_25ef`. Container create is bounded by `request_body.container_create`: the image must exactly match an entry in `allowed_images` (replace the shipped `jenkins/inbound-agent` entry with your own, fully qualified), and privileged mode, host namespaces, bind mounts, devices, capability additions, sysctls, unconfined seccomp and AppArmor, unmasked system paths, SELinux disable, published ports, and joining another container's namespaces are all refused. `ownership.owner` scopes list, inspect, stop and remove to containers created through the proxy, and force and anonymous-volume removal are allowed because the plugin uses both. Stop requests carrying a `signal` query are denied, since the plugin sends none and the Engine API would otherwise let them deliver arbitrary signals. If the template names a custom Docker network, provision that network with the preset owner label before scheduling builds. The example preset uses `com.sockguard.owner=jenkins`.
+Derived from jenkinsci/docker-plugin `1337.v3ca_fd1b_b_25ef`. Container create is bounded by `request_body.container_create`: the image must exactly match an entry in `allowed_images` (replace the shipped `jenkins/inbound-agent` entry with your own, fully qualified), and privileged mode, host namespaces, bind mounts, devices, capability additions, sysctls, unconfined seccomp and AppArmor, unmasked system paths (including a required default path left out of `MaskedPaths` or `ReadonlyPaths`, or a custom extra masked or read-only path, so a container with its own lists can't be recreated here), SELinux disable, published ports, and joining another container's namespaces are all refused. `ownership.owner` scopes list, inspect, stop and remove to containers created through the proxy, and force and anonymous-volume removal are allowed because the plugin uses both. Stop requests carrying a `signal` query are denied, since the plugin sends none and the Engine API would otherwise let them deliver arbitrary signals. If the template names a custom Docker network, provision that network with the preset owner label before scheduling builds. The example preset uses `com.sockguard.owner=jenkins`.
 
 Not supported, and refused: the Attach connector (exec and archive copy), the SSH connector (archive copy and published ports), the plugin's log read on disconnect, template options that need host mounts or `--volumes-from`, and docker-workflow's `docker.image().inside()` and `docker.build()`, which run the `docker` CLI with host bind mounts, exec and top. Anyone who can edit an agent template can still run the allowed image with any command and environment; pin images by digest and restrict who can configure clouds and templates. See the [compose example](https://github.com/CodesWhat/sockguard/tree/main/examples/compose/jenkins).
 
@@ -1012,7 +1434,7 @@ Unsupported, and refused by the proxy:
 - Privileged steps, including admin-trusted plugins that set `privileged: true` (docker-in-docker, buildx).
 - Host bind mounts from a trusted repo's `volumes:` and from `WOODPECKER_BACKEND_DOCKER_VOLUMES`, until you add narrow `allowed_bind_mounts` entries.
 - `WOODPECKER_BACKEND_DOCKER_NETWORK`, because the agent does not own a pre-existing network.
-- `extra_hosts`, devices, added capabilities, sysctls, unmasked system paths (`systempaths=unconfined`, `MaskedPaths` or `ReadonlyPaths` overrides), SELinux disable and published ports.
+- `extra_hosts`, devices, added capabilities, sysctls, unmasked system paths (`systempaths=unconfined`, a required default path left out of `MaskedPaths` or `ReadonlyPaths`, or a custom extra masked or read-only path, so a container with its own lists can't be recreated here), SELinux disable and published ports.
 - The kubernetes and local backends (they do not use the Docker socket), and Windows engines and Podman (untested).
 
 Residual risk: steps still run arbitrary images and commands from every pipeline the agent accepts, as root unless a step sets `user`, with outbound network access. Sockguard stops them reaching the host or another owner's resources, it does not make an untrusted pipeline safe. Restrict the proxy socket to the agent process.
@@ -1025,8 +1447,10 @@ Section 5 (Container Runtime) controls.
 
 **Use for:** any deployment that has to evidence CIS posture — every
 non-compliant `docker run` is rejected at the API boundary with `403`
-before dockerd executes it. Unmasked system paths (`systempaths=unconfined`,
-`MaskedPaths` or `ReadonlyPaths` overrides) and SELinux disable are refused too.
+before dockerd executes it. Unmasked system paths (`systempaths=unconfined`, a
+required default path left out of `MaskedPaths` or `ReadonlyPaths`, or a custom
+extra masked or read-only path, so a container with its own lists can't be
+recreated here) and SELinux disable are refused too.
 
 ```yaml
 # Enforces CIS 5.3, 5.4, 5.5, 5.9, 5.10, 5.11, 5.12, 5.15, 5.16, 5.17,
@@ -1122,7 +1546,7 @@ binds container-local TCP and never writes into the volume the example mounts.
 Sockguard also runs as UID 65532, so it can't open a stock `0660 root:docker`
 socket without `group_add`.
 
-All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 37
+All preset configs are bundled in the image at `/etc/sockguard/`. Three of the 51
 files there aren't workload presets: `sockguard.yaml` is the default config the
 container loads when no `-c` is given, and `discovery.yaml` and
 `multi-listener.yaml` are covered in [Configuration](/configuration).

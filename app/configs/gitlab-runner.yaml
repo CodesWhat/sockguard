@@ -192,8 +192,10 @@ request_body:
     # profile can pin it via allowed_seccomp_profiles; unconfined stays denied.
     deny_unconfined_seccomp: true
     deny_unconfined_apparmor: true
-    # Unmasked system paths (systempaths=unconfined, MaskedPaths and
-    # ReadonlyPaths overrides) and SELinux disable expose host /proc and /sys.
+    # Unmasked system paths (systempaths=unconfined, a required default path
+    # missing from MaskedPaths or ReadonlyPaths, or a custom extra masked or
+    # read-only path, so a container with its own lists can't be recreated here)
+    # and SELinux disable expose host /proc and /sys.
     deny_unconfined_system_paths: true
     deny_selinux_disable: true
 

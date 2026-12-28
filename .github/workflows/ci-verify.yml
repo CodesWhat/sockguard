@@ -48,7 +48,7 @@ jobs:
     steps:
       # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: audit
           disable-sudo: true
@@ -231,7 +231,7 @@ jobs:
     steps:
       # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: audit
 
@@ -299,7 +299,7 @@ jobs:
         goarch: [amd64, arm64]
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: audit
           disable-sudo: true
@@ -322,6 +322,50 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: bash scripts/ci/go-reproducible.sh
 
+  # Releases ship a linux/arm/v7 image, where int is 32 bits. 386 runs the tests
+  # natively on the runner, and vet type-checks the arm build the image ships.
+  # Not a required context, so it doesn't block a PR, but a release needs the
+  # whole CI run to pass.
+  go-32bit:
+    name: "Go 32-bit (386 tests, arm vet)"
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Test as GOARCH=386
+        env:
+          GOARCH: "386"
+          CGO_ENABLED: "0"
+        run: go test ./...
+
+      - name: Vet as linux/arm/v7
+        env:
+          GOOS: linux
+          GOARCH: arm
+          GOARM: "7"
+          CGO_ENABLED: "0"
+        run: go vet ./...
+
   # One iteration of every benchmark (-benchtime=1x, unit tests skipped), so a
   # policy change that breaks a benchmark's setup or warmup fails the PR instead
   # of surfacing in quality-go-bench-monthly.yml weeks later. Same package set
@@ -338,7 +382,7 @@ jobs:
     steps:
       # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: audit
           disable-sudo: true
@@ -372,7 +416,7 @@ jobs:
       contents: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: audit
           disable-sudo: true
@@ -444,10 +488,10 @@ jobs:
     # `--user 1001` is the runner uid, per Playwright's CI docs, so Firefox
     # doesn't refuse a root-owned HOME.
     container:
-      image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
+      image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
       options: --user 1001
     env:
-      PLAYWRIGHT_IMAGE_VERSION: 1.64.1
+      PLAYWRIGHT_IMAGE_VERSION: 1.66.0
     permissions:
       contents: read
     steps:
@@ -456,7 +500,7 @@ jobs:
       # step is a no-op here. It stays so the job keeps the same shape as its
       # siblings and the workflow policy tests keep seeing one on every job.
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: audit
 
@@ -466,7 +510,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -483,6 +527,10 @@ jobs:
           locked=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")
           if [ "$locked" != "$PLAYWRIGHT_IMAGE_VERSION" ]; then
             echo "::error::package-lock.json pins playwright-core $locked but the job image is Playwright $PLAYWRIGHT_IMAGE_VERSION. Update the container image tag and PLAYWRIGHT_IMAGE_VERSION together."
+            exit 1
+          fi
+          if ! grep -qF "image: mcr.microsoft.com/playwright:v${PLAYWRIGHT_IMAGE_VERSION}-" .github/workflows/ci-verify.yml; then
+            echo "::error::PLAYWRIGHT_IMAGE_VERSION is $PLAYWRIGHT_IMAGE_VERSION but the job's container image is another version. Update the image tag and digest too."
             exit 1
           fi
 
@@ -522,7 +570,7 @@ jobs:
       contents: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: audit
           disable-sudo-and-containers: true
@@ -546,7 +594,7 @@ jobs:
     steps:
       # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: audit
           disable-sudo-and-containers: true
@@ -558,6 +606,12 @@ jobs:
 
       - name: Run shellcheck
         run: ./scripts/ci/shellcheck.sh
+
+      # The names operators build on (app/contract/vN.txt) can't lose a line
+      # that the newest stable release in CHANGELOG.md shipped. It runs in this
+      # job because a branch rule requires it, so a failure blocks the merge.
+      - name: Compare the contract file to the last stable release
+        run: node scripts/verify-contract-frozen.mjs --fetch
 
   codeql:
     name: "CodeQL Analysis"
@@ -577,7 +631,7 @@ jobs:
       # and drydock (the org's own harden-runner precedent) keeps its CodeQL
       # job on audit for the same reason. Revisit in stage 2.
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: audit
 
@@ -587,7 +641,7 @@ jobs:
           persist-credentials: false
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
         with:
           languages: actions, go, javascript-typescript
           queries: security-and-quality
@@ -603,7 +657,7 @@ jobs:
         working-directory: app
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
 
   dependency-review:
     name: "Dependency Review"
@@ -620,7 +674,7 @@ jobs:
     steps:
       # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: audit
           disable-sudo-and-containers: true
@@ -658,7 +712,7 @@ jobs:
     steps:
       # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: audit
           disable-sudo-and-containers: true
@@ -710,7 +764,7 @@ jobs:
       # GitHub-release binary fetch, none of which resolve to a single
       # documented endpoint set. Revisit in stage 2.
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: audit
 
@@ -720,7 +774,7 @@ jobs:
           persist-credentials: false
 
       - name: Lint workflow files
-        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7  # v2.2.0
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816  # v2.3.0
 
   commit-message:
     name: "Commit Message"
@@ -731,7 +785,7 @@ jobs:
     steps:
       # Audit mode: block mode intermittently refused allow-listed hosts on hosted runners (DEP-19). Release workflows keep block.
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: audit
           disable-sudo-and-containers: true
@@ -792,6 +846,70 @@ jobs:
             exit 1
           fi
 
+  # Starts the arm/v7 image under QEMU user emulation, which isn't the same as
+  # running it on ARM hardware. Its own job, so a flaky emulator can't fail the
+  # required "Docker Build" context. It doesn't block a PR, but a release needs
+  # the whole CI run to pass.
+  docker-armv7:
+    name: "Docker Build (arm/v7, QEMU)"
+    needs: changes
+    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+    permissions:
+      contents: read
+    steps:
+      # Audit for the same reason as "Docker Build": the base-image pull can
+      # land on any of Chainguard's CDN endpoints.
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to Docker Hub
+        if: ${{ env.DOCKERHUB_LOGIN == 'true' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+        with:
+          platforms: arm
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Build (arm/v7)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          platforms: linux/arm/v7
+          push: false
+          load: true
+          tags: sockguard:ci-armv7
+          build-args: VERSION=ci
+          cache-from: type=gha,scope=armv7
+          cache-to: type=gha,mode=max,scope=armv7
+
+      - name: Start the image under emulation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect --format '{{.Architecture}}/{{.Variant}}' sockguard:ci-armv7)" = "arm/v7"
+          docker run --rm --platform linux/arm/v7 sockguard:ci-armv7 version
+          # As the image's default user, against a preset it ships.
+          docker run --rm --platform linux/arm/v7 sockguard:ci-armv7 \
+            validate -c /etc/sockguard/drydock.yaml
+
   docker:
     name: "Docker Build"
     needs: changes
@@ -814,7 +932,7 @@ jobs:
       # Chainguard's CDN endpoints — not a fixed set. Same reasoning as
       # security-grype.yml's grype-image job. Revisit in stage 2.
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
         with:
           egress-policy: audit
 
@@ -837,7 +955,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # Single-arch build to verify Dockerfile builds correctly.
-      # Multi-arch (amd64 + arm64) is handled by the release workflow.
+      # Multi-arch (amd64, arm64 and arm/v7) is handled by the release workflow.
       - name: Build (single-arch)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
@@ -868,7 +986,7 @@ jobs:
       - name: Upload Grype SARIF to code scanning
         # Code scanning uploads require GHAS, not available on free private repos.
         if: always() && github.event.repository.visibility == 'public'
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
         with:
           sarif_file: ${{ steps.grype.outputs.sarif }}
           category: grype-image

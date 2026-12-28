@@ -34,13 +34,16 @@ type approvalsAdminEnv struct {
 	auditBuf    *bytes.Buffer
 }
 
-func newApprovalsAdminEnv(t *testing.T) *approvalsAdminEnv {
+func newApprovalsAdminEnv(t *testing.T, edit ...func(*config.Config)) *approvalsAdminEnv {
 	t.Helper()
 	cfg := approvalsTestConfig(t)
 	cfg.Approvals.Wait = "0s"
 	cfg.Admin.Enabled = true
 	cfg.Admin.Listen.Socket = shortSocketPath(t, "approvals-admin")
 	cfg.Log.Audit.Enabled = true
+	for _, f := range edit {
+		f(&cfg)
+	}
 
 	deps := newServeTestDeps()
 	runtime, err := newServeRuntime(&cfg, newDiscardLogger(), deps)

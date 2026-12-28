@@ -3244,8 +3244,8 @@ func TestMutateJSONBodyPreservesLargeIntegers(t *testing.T) {
 	// mutate-and-re-encode pass, even though ownership itself only writes
 	// the Labels object.
 	const (
-		bigMemory = 9007199254740993 // 2^53 + 1, smallest integer float64 loses
-		bigSwap   = 9223372036854775800
+		bigMemory int64 = 9007199254740993 // 2^53 + 1, smallest integer float64 loses
+		bigSwap   int64 = 9223372036854775800
 	)
 	bodyIn := fmt.Sprintf(
 		`{"Image":"busybox","HostConfig":{"Memory":%d,"MemorySwap":%d}}`,

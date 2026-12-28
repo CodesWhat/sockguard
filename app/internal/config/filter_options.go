@@ -50,6 +50,7 @@ func (c RequestBodyConfig) ToFilterOptions() filter.PolicyConfig {
 	libpodContainerCreate.EndpointConfig = libpodNetwork.EndpointConfig
 
 	return filter.PolicyConfig{
+		ContainerNames:        filter.ContainerNameOptions{Allowed: c.ContainerNames.Allowed},
 		ContainerCreate:       containerCreate,
 		LibpodContainerCreate: libpodContainerCreate,
 		Exec:                  c.Exec.ToFilterOptions(),
@@ -154,6 +155,11 @@ func (c ContainerCreateRequestBodyConfig) ToFilterOptions() filter.ContainerCrea
 		AllowedCapabilities:               c.AllowedCapabilities,
 		RequireMemoryLimit:                c.RequireMemoryLimit,
 		RequireMemorySwapLimit:            c.RequireMemorySwapLimit,
+		MaxMemoryBytes:                    c.MaxMemoryBytes,
+		MaxMemorySwapBytes:                c.MaxMemorySwapBytes,
+		MaxPids:                           c.MaxPids,
+		MaxNanoCPUs:                       c.MaxNanoCPUs,
+		MaxLogBufferBytes:                 c.MaxLogBufferBytes,
 		RequireCPULimit:                   c.RequireCPULimit,
 		RequireCPULimitHard:               c.RequireCPULimitHard,
 		RequirePidsLimit:                  c.RequirePidsLimit,
@@ -228,6 +234,11 @@ func (c LibpodContainerCreateRequestBodyConfig) ToFilterOptions() filter.LibpodC
 		RequireReadonlyRootfs:             c.RequireReadonlyRootfs,
 		RequireMemoryLimit:                c.RequireMemoryLimit,
 		RequireMemorySwapLimit:            c.RequireMemorySwapLimit,
+		MaxMemoryBytes:                    c.MaxMemoryBytes,
+		MaxMemorySwapBytes:                c.MaxMemorySwapBytes,
+		MaxPids:                           c.MaxPids,
+		MaxNanoCPUs:                       c.MaxNanoCPUs,
+		MaxLogBufferBytes:                 c.MaxLogBufferBytes,
 		RequireCPULimit:                   c.RequireCPULimit,
 		RequireCPULimitHard:               c.RequireCPULimitHard,
 		RequirePidsLimit:                  c.RequirePidsLimit,
@@ -305,6 +316,7 @@ func (c ImagePullRequestBodyConfig) ToFilterOptions() filter.ImagePullOptions {
 		AllowAllRegistries: c.AllowAllRegistries,
 		AllowOfficial:      c.AllowOfficial,
 		AllowedRegistries:  c.AllowedRegistries,
+		AllowedPlatforms:   c.AllowedPlatforms,
 	}
 }
 
@@ -346,6 +358,10 @@ func (c ContainerUpdateRequestBodyConfig) ToFilterOptions() filter.ContainerUpda
 		AllowRestartPolicy:     c.AllowRestartPolicy,
 		RequireMemoryLimit:     c.RequireMemoryLimit,
 		RequireMemorySwapLimit: c.RequireMemorySwapLimit,
+		MaxMemoryBytes:         c.MaxMemoryBytes,
+		MaxMemorySwapBytes:     c.MaxMemorySwapBytes,
+		MaxPids:                c.MaxPids,
+		MaxNanoCPUs:            c.MaxNanoCPUs,
 		RequireCPULimit:        c.RequireCPULimit,
 		RequireCPULimitHard:    c.RequireCPULimitHard,
 		RequirePidsLimit:       c.RequirePidsLimit,
@@ -367,6 +383,9 @@ func (c ImageLoadRequestBodyConfig) ToFilterOptions() filter.ImageLoadOptions {
 		AllowOfficial:      c.AllowOfficial,
 		AllowedRegistries:  c.AllowedRegistries,
 		AllowUntagged:      c.AllowUntagged,
+
+		MaxBodyBytes:         c.MaxBodyBytes,
+		MaxDecompressedBytes: c.MaxDecompressedBytes,
 	}
 }
 
@@ -392,6 +411,7 @@ func (c NetworkRequestBodyConfig) ToFilterOptions() filter.NetworkOptions {
 		AllowIPAMOptions:       c.AllowIPAMOptions,
 		AllowDriverOptions:     c.AllowDriverOptions,
 		AllowEndpointConfig:    c.AllowEndpointConfig,
+		AllowedSubnets:         c.AllowedSubnets,
 		EndpointConfig:         c.EndpointConfig.ToFilterOptions(),
 		AllowDisconnectForce:   c.AllowDisconnectForce,
 		AllowDisableIPv4:       c.AllowDisableIPv4,
@@ -454,6 +474,10 @@ func (c ServiceRequestBodyConfig) ToFilterOptions() filter.ServiceOptions {
 		DenySelinuxDisable:         c.DenySelinuxDisable,
 		DenySelinuxLabelOverride:   c.DenySelinuxLabelOverride,
 		ImageTrust:                 c.ImageTrust.toFilterOptions(),
+		MaxMemoryBytes:             c.MaxMemoryBytes,
+		MaxPids:                    c.MaxPids,
+		MaxNanoCPUs:                c.MaxNanoCPUs,
+		MaxLogBufferBytes:          c.MaxLogBufferBytes,
 		RequireCPULimit:            c.RequireCPULimit,
 		RequireCPULimitHard:        c.RequireCPULimitHard,
 		AllowedLogDrivers:          c.AllowedLogDrivers,
@@ -473,6 +497,11 @@ func (c SwarmRequestBodyConfig) ToFilterOptions() filter.SwarmOptions {
 		AllowAutoLockManagers:         c.AllowAutoLockManagers,
 		AllowSigningCAUpdate:          c.AllowSigningCAUpdate,
 		AllowUnlock:                   c.AllowUnlock,
+		AllowDefaultAddrPool:          c.AllowDefaultAddrPool,
+		AllowedListenAddrs:            c.AllowedListenAddrs,
+		AllowedAdvertiseAddrs:         c.AllowedAdvertiseAddrs,
+		AllowedDataPathAddrs:          c.AllowedDataPathAddrs,
+		AllowedDataPathPorts:          c.AllowedDataPathPorts,
 	}
 }
 
@@ -543,9 +572,31 @@ func (c MutationsConfig) ToFilterOptions() filter.MutationOptions {
 				To:   r.RemapBindSource.To,
 			}
 		}
+		if r.SetContainerFields != nil {
+			opt.SetContainerFields = r.SetContainerFields.toFilterOptions()
+		}
 		rules = append(rules, opt)
 	}
 	return filter.MutationOptions{Rules: rules}
+}
+
+func (c ContainerFieldsMutationConfig) toFilterOptions() *filter.ContainerFieldsMutationOptions {
+	opts := &filter.ContainerFieldsMutationOptions{
+		User:         c.User,
+		NetworkMode:  c.NetworkMode,
+		SecurityOpt:  c.SecurityOpt,
+		CgroupParent: c.CgroupParent,
+	}
+	if c.RestartPolicy != nil {
+		opts.RestartPolicy = &filter.RestartPolicyMutationOptions{
+			Name:              c.RestartPolicy.Name,
+			MaximumRetryCount: c.RestartPolicy.MaximumRetryCount,
+		}
+	}
+	if c.LogConfig != nil {
+		opts.LogConfig = &filter.LogConfigMutationOptions{Type: c.LogConfig.Type, Config: c.LogConfig.Config}
+	}
+	return opts
 }
 
 // toFilterAllowedDeviceRequests converts config AllowedDeviceRequest slices to
@@ -568,4 +619,25 @@ func toFilterAllowedDeviceRequests(entries []AllowedDeviceRequest) []filter.Allo
 		})
 	}
 	return out
+}
+
+// ToFilter converts a rule's over_limit block. A nil block stays nil.
+func (c *OverLimitConfig) ToFilter() *filter.OverLimit {
+	if c == nil {
+		return nil
+	}
+	number := func(n *int64) int64 {
+		if n == nil {
+			return 0
+		}
+		return *n
+	}
+	return &filter.OverLimit{
+		AllowedCapabilities: c.AllowedCapabilities,
+		AllowedImages:       c.AllowedImages,
+		MaxMemoryBytes:      number(c.MaxMemoryBytes),
+		MaxMemorySwapBytes:  number(c.MaxMemorySwapBytes),
+		MaxPids:             number(c.MaxPids),
+		MaxNanoCPUs:         number(c.MaxNanoCPUs),
+	}
 }

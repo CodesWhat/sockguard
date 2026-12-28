@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http"
 	"path"
 	"slices"
@@ -160,6 +161,11 @@ type ContainerCreateOptions struct {
 	// it. Independent of RequireCPULimit — see hasHardCPULimit.
 	RequireCPULimitHard     bool
 	RequirePidsLimit        bool
+	MaxMemoryBytes          int64
+	MaxMemorySwapBytes      int64
+	MaxPids                 int64
+	MaxNanoCPUs             int64
+	MaxLogBufferBytes       int64
 	AllowedSeccompProfiles  []string
 	DenyUnconfinedSeccomp   bool
 	AllowedAppArmorProfiles []string
@@ -228,9 +234,13 @@ type ContainerCreateOptions struct {
 	DenySelinuxLabelOverride bool
 
 	// DenyUnconfinedSystemPaths prevents systempaths=unconfined in SecurityOpt
-	// AND rejects any request that supplies MaskedPaths or ReadonlyPaths, empty
-	// or not (the direct-API equivalent of systempaths=unconfined). Default false
-	// for backward-compatibility.
+	// AND rejects a MaskedPaths or ReadonlyPaths list that leaves out a required
+	// default path (the direct-API equivalent of systempaths=unconfined). Each
+	// field is judged on its own, and absent or null takes the daemon's
+	// defaults, so a recreate can replay inspect output. Either list may hold
+	// only Docker's defaults: custom extra masked or read-only paths are
+	// refused, so a container created with its own lists can't be recreated.
+	// See package systempaths. Default false for backward-compatibility.
 	DenyUnconfinedSystemPaths bool
 
 	// ImageTrust configures cosign-backed signature verification.
@@ -319,6 +329,9 @@ type ContainerCreateOptions struct {
 }
 
 type containerCreatePolicy struct {
+	// wider is set on the copy that serves the first pass of a rule with
+	// over_limit: a refusal over one of its keys is then reported as one.
+	wider                    *createLimits
 	launch                   createLaunchPolicy
 	allowedImages            createImageAllowlist
 	allowPrivileged          bool
@@ -334,6 +347,9 @@ type containerCreatePolicy struct {
 	allowDeviceCgroupRules   bool
 	allowedGroupAdd          map[string]struct{}
 	allowedExtraHosts        []extraHostEntry
+	// operatorCgroupParent is set by compileRuntimePolicy from the mutation
+	// rules, not from request_body.container_create.
+	operatorCgroupParent     string
 	allowedDeviceCgroupRules []string
 
 	denyNegativeOomScoreAdj bool
@@ -352,6 +368,7 @@ type containerCreatePolicy struct {
 	requireCPULimit                   bool
 	requireCPULimitHard               bool
 	requirePidsLimit                  bool
+	ceilings                          resourceCeilings
 	allowedSeccompProfiles            []string
 	denyUnconfinedSeccomp             bool
 	allowedAppArmorProfiles           []string
@@ -436,6 +453,10 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 	}
 
 	p := containerCreatePolicy{
+		ceilings: resourceCeilings{
+			memoryBytes: opts.MaxMemoryBytes, memorySwapBytes: opts.MaxMemorySwapBytes,
+			pids: opts.MaxPids, nanoCPUs: opts.MaxNanoCPUs, logBufferBytes: opts.MaxLogBufferBytes,
+		},
 		allowedImages:                     newCreateImageAllowlist(opts.AllowedImages),
 		launch:                            newCreateLaunchPolicy(opts.AllowedCommands, opts.AllowedEntrypoints, opts.AllowedEnvVars, opts.DeniedEnvVars, opts.AllowedEnvValues),
 		allowPrivileged:                   opts.AllowPrivileged,
@@ -513,6 +534,13 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 	return p
 }
 
+// acceptingCgroupParent returns p accepting parent, the exact cgroup parent an
+// enforce mutation rule writes.
+func (p containerCreatePolicy) acceptingCgroupParent(parent string) containerCreatePolicy {
+	p.operatorCgroupParent = parent
+	return p
+}
+
 // imageTrustFields holds the constructed cosign verification machinery shared
 // by the container-create and service inspectors.
 type imageTrustFields struct {
@@ -571,18 +599,23 @@ func buildImageTrustFields(opts ImageTrustOptions, allowedImages []string) image
 		return f
 	}
 	f.verifier = v
-	f.registry = newImagePullPolicy(ImagePullOptions{
-		AllowAllRegistries: opts.AllowAllRegistries,
-		AllowOfficial:      opts.AllowOfficial,
-		AllowedRegistries:  trustDialAllowlist(opts.AllowedRegistries, allowedImages),
-	})
-	f.fetcher = imagefetch.NewGuardedFetcher(trustDialAllowlist(opts.AllowedRegistries, allowedImages))
+	f.scope(opts, allowedImages)
 	f.cfg = cfg
 	f.timeout = cfg.VerifyTimeout
 	if f.timeout == 0 {
 		f.timeout = imagetrust.VerifyTimeout
 	}
 	return f
+}
+
+// scope sets the registries signature discovery may contact for allowedImages.
+func (f *imageTrustFields) scope(opts ImageTrustOptions, allowedImages []string) {
+	f.registry = newImagePullPolicy(ImagePullOptions{
+		AllowAllRegistries: opts.AllowAllRegistries,
+		AllowOfficial:      opts.AllowOfficial,
+		AllowedRegistries:  trustDialAllowlist(opts.AllowedRegistries, allowedImages),
+	})
+	f.fetcher = imagefetch.NewGuardedFetcher(trustDialAllowlist(opts.AllowedRegistries, allowedImages))
 }
 
 // verifyImageTrust fetches and verifies the cosign signatures for imageRef under
@@ -1533,22 +1566,22 @@ func (p containerCreatePolicy) inspect(logger *slog.Logger, r *http.Request, nor
 	lowerCompatConfinement(createReq, it)
 	lowerCompatDevices(createReq, it)
 	lowerCompatScalars(createReq, it)
-	if reason, err := evaluateStages(r.Context(), it, &policy, compatStages[0:1]); err != nil {
+	if reason, dim, err := evaluateStages(r.Context(), it, &policy, compatStages[0:1]); err != nil {
 		return "", bindPropagationLookupFailure(logger, r, "container create", err)
 	} else if reason != "" {
-		return reason, nil
+		return reason, overLimitRefusal(p.wider, it, &policy, dim)
 	}
 	lowerCompatMountAccess(createReq, it)
-	if reason, err := evaluateStages(r.Context(), it, &policy, compatStages[1:2]); err != nil {
+	if reason, dim, err := evaluateStages(r.Context(), it, &policy, compatStages[1:2]); err != nil {
 		return "", bindPropagationLookupFailure(logger, r, "container create", err)
 	} else if reason != "" {
-		return reason, nil
+		return reason, overLimitRefusal(p.wider, it, &policy, dim)
 	}
 	lowerCompatEndpoints(createReq, it)
-	if reason, err := evaluateStages(r.Context(), it, &policy, compatStages[2:3]); err != nil {
+	if reason, dim, err := evaluateStages(r.Context(), it, &policy, compatStages[2:3]); err != nil {
 		return "", bindPropagationLookupFailure(logger, r, "container create", err)
 	} else if reason != "" {
-		return reason, nil
+		return reason, overLimitRefusal(p.wider, it, &policy, dim)
 	}
 	return pinVerifiedImage(logger, r, p.imageTrust(), "container create", createReq.Image, body, rewriteJSONImageField)
 }
@@ -1607,13 +1640,13 @@ func readCreateBody(r *http.Request, subject string) ([]byte, error) {
 
 // evaluateStages runs each dimension group in order and stops at the first
 // verdict or error.
-func evaluateStages(ctx context.Context, it *createIntent, p *createPolicy, stages [][]createDim) (string, error) {
+func evaluateStages(ctx context.Context, it *createIntent, p *createPolicy, stages [][]createDim) (string, createDim, error) {
 	for _, dims := range stages {
-		if reason, _, err := evaluateCtx(ctx, it, p, dims); err != nil || reason != "" {
-			return reason, err
+		if reason, dim, err := evaluateCtx(ctx, it, p, dims); err != nil || reason != "" {
+			return reason, dim, err
 		}
 	}
-	return "", nil
+	return "", 0, nil
 }
 
 // pinVerifiedImage verifies the create's image against the trust policy when
@@ -2167,7 +2200,7 @@ func resourceLimitDenyReason(hostConfig containerCreateHostConfig, requireMemory
 	// MemorySwap is memory plus swap. -1 is unlimited swap, which makes the
 	// memory bound meaningless. 0 means the daemon default of 2x Memory, and a
 	// positive value below Memory is rejected by the daemon, so only -1 is
-	// denied here. Sockguard has no max-memory setting to compare against.
+	// denied by this required-limit check. The ceiling policy checks the effective total.
 	if requireMemory && requireMemorySwap && hostConfig.MemorySwap < 0 {
 		return fmt.Sprintf("%s denied: unlimited swap is not allowed when a memory limit is required (set HostConfig.MemorySwap to 0 or a positive value, not -1)", subject), "memory_swap"
 	}
@@ -2305,18 +2338,30 @@ func isNumericID(id string) bool {
 	return err == nil
 }
 
-// isNumericRootUID reports whether userPart is the numeric UID 0. It parses
-// with strconv.Atoi on purpose: dockerd and Podman resolve Config.User and exec
-// User through moby/sys/user, whose parseNumeric is strconv.Atoi. That accepts
-// a sign prefix and zero padding, so "+0", "-0", "00", and "+00" all run as
-// root. ParseUint rejects the sign and let "+0" past require_non_root_user and
-// allow_root_user:false. A value Atoi rejects (overflow, "abc") is a name to the
-// engines too and goes through the image's passwd lookup. Sockguard doesn't
-// read that file, so a name other than "root" is accepted as non-root even
-// though the image could map it to UID 0.
+// isNumericRootUID reports whether userPart is a number the non-root gates have
+// to refuse: UID 0, or a value outside the signed 32-bit range. It parses signed
+// decimal on purpose: dockerd and Podman resolve Config.User and exec User
+// through moby/sys/user, whose parseNumeric is strconv.Atoi. That accepts a sign
+// prefix and zero padding, so "+0", "-0", "00", and "+00" all run as root.
+// ParseUint rejects the sign and let "+0" past require_non_root_user and
+// allow_root_user:false.
+//
+// The parse is 64-bit, not Atoi: a 32-bit Sockguard can sit in front of a 64-bit
+// daemon, and its Atoi would read a large UID as an ordinary non-root name. Both
+// builds refuse a UID above 2^31-1. So do engines on moby/sys/user 0.4.1 and
+// later. Those on 0.4.0 accept one when the image's passwd lists it, and
+// 4294967296 then runs as UID 0.
+//
+// Anything else that isn't a number is a name to the engines and goes through
+// the image's passwd lookup. Sockguard doesn't read that file, so a name other
+// than "root" is accepted as non-root even though the image could map it to UID
+// 0.
 func isNumericRootUID(userPart string) bool {
-	n, err := strconv.Atoi(userPart)
-	return err == nil && n == 0
+	n, err := strconv.ParseInt(userPart, 10, 64)
+	if errors.Is(err, strconv.ErrRange) {
+		return true
+	}
+	return err == nil && (n == 0 || n < math.MinInt32 || n > math.MaxInt32)
 }
 
 // capDropContainsAll returns true when CapDrop includes the literal "ALL"

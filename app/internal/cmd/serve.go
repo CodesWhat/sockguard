@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -28,6 +29,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproxy"
 	"github.com/codeswhat/sockguard/v3/app/internal/clientacl"
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/credentialstream"
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerclient"
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/headercredential"
@@ -76,13 +78,18 @@ DOCKER_TLS. Configure tls.ca_file or set DOCKER_TLS_VERIFY=1.`,
 
 func init() {
 	rootCmd.AddCommand(serveCmd)
+	registerServeFlags(serveCmd)
+}
 
-	serveCmd.Flags().String("listen-socket", "", "proxy socket path (overrides config)")
-	serveCmd.Flags().String("health-probe-address", "", "listen for HTTP health probes only on this TCP address")
-	serveCmd.Flags().String("upstream-socket", "", "Docker socket path (overrides config)")
-	serveCmd.Flags().String("log-level", "", "log level (overrides config)")
-	serveCmd.Flags().String("log-format", "", "log format (overrides config)")
-	serveCmd.Flags().String("deny-verbosity", "", "deny response verbosity: verbose or minimal (overrides config)")
+// registerServeFlags adds serve's own flags. healthcheck registers them on a
+// fresh command to read the running proxy's arguments.
+func registerServeFlags(cmd *cobra.Command) {
+	cmd.Flags().String("listen-socket", "", "proxy socket path (overrides config)")
+	cmd.Flags().String("health-probe-address", "", "listen for HTTP health probes only on this TCP address")
+	cmd.Flags().String("upstream-socket", "", "Docker socket path (overrides config)")
+	cmd.Flags().String("log-level", "", "log level (overrides config)")
+	cmd.Flags().String("log-format", "", "log format (overrides config)")
+	cmd.Flags().String("deny-verbosity", "", "deny response verbosity: minimal, code or verbose (overrides the root config value)")
 }
 
 func runServe(cmd *cobra.Command, args []string) error {
@@ -232,6 +239,8 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 	warnIfProfileDisablesRedaction(cfg, logger)
 	warnIfQueryDenyRules(cfg, logger)
 	warnIfPingNotAllowed(cfg, logger)
+	warnIfTempStorageUnwritable(cfg, logger)
+	warnIfSetContainerFieldsSkipsLibpod(cfg, logger)
 	warnIfApprovalsWithoutAudit(cfg, logger)
 	warnIfMainListenerPlaintext(cfg, logger)
 	warnIfHeaderCredentialsExpiring(cfg, logger, time.Now())
@@ -290,6 +299,7 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 		Runtime:     runtime,
 		Versioner:   versioner,
 	})
+	applyHeaderCredentialStreams(cfg, runtime.credentialStreams)
 	swappable := reload.NewSwappableHandler(handler)
 	coordinator := newReloadCoordinator(reloadCoordinatorParams{
 		RootCtx:                   cmd.Context(),
@@ -566,7 +576,7 @@ func buildInitialPolicySnapshot(deps *serveDeps, cfg *config.Config, rules []*fi
 		Rules:        len(rules),
 		Profiles:     len(cfg.Clients.Profiles),
 		CompatActive: compatActive,
-		Source:       "startup",
+		Source:       admin.PolicySourceStartup,
 		ConfigSHA256: policyConfigHash(cfg),
 	}
 	if bundleResult != nil {
@@ -794,6 +804,10 @@ type serveRuntime struct {
 	// rebuilt on reload, and a limiter that lived in it would hand a guessing
 	// client a fresh budget every time the config changed.
 	credentialLimiter *clientacl.CredentialFailureLimiter
+	// credentialStreams is the live state of the header credentials that can
+	// open a stream. Process-scoped so a reload can end the streams an earlier
+	// chain admitted.
+	credentialStreams *credentialstream.Store
 }
 
 func newServeRuntime(cfg *config.Config, logger *slog.Logger, deps *serveDeps) (*serveRuntime, error) {
@@ -803,6 +817,7 @@ func newServeRuntime(cfg *config.Config, logger *slog.Logger, deps *serveDeps) (
 	}
 	runtime.execSessions = newExecSessionRegistry(cfg)
 	runtime.credentialLimiter = clientacl.NewCredentialFailureLimiter(nil)
+	runtime.credentialStreams = credentialstream.NewStore()
 	if cfg.OTLP.Enabled {
 		exporter, err := newOTLPExporter(cfg.OTLP)
 		if err != nil {
@@ -1095,7 +1110,7 @@ func buildServeHandlerLayersWithRuntime(b serveHandlerBuild) ([]serveHandlerLaye
 		// -> hijack -> proxy — ownership decides before any resource-state
 		// lookup, and the guard still runs before hijack/proxy for every
 		// request ownership allowed.
-		namedServeHandlerLayer("withResourceLimitGuard", withResourceLimitGuard(cfg, resolver, logger, clientProfiles)),
+		namedServeHandlerLayer("withResourceLimitGuard", withResourceLimitGuard(cfg, resolver, logger, clientProfiles, runtimeUpstreamFlavor(runtime) == upstreamflavor.Podman)),
 		namedServeHandlerLayer("withOwnership", withOwnership(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime), runtime.ownerNameLocks, b.volumeExecutor)),
 		namedServeHandlerLayer("withVisibility", withVisibility(cfg, resolver, logger, runtimeUpstreamCapabilities(runtime))),
 		namedServeHandlerLayer("withFilter", withFilterRuntime(cfg, resolver, logger, rules, clientProfiles, runtimeUpstreamFlavor(runtime), runtimeCgroupV1Func(runtime), runtimeUpstreamCapabilities(runtime).ProbedDocker, runtime.execSessions, approvalFilterOptions(cfg, runtime, runtimeUpstreamFlavor(runtime), b.ApprovalEpoch, b.approvalPolicyVersion()))),
@@ -1636,9 +1651,16 @@ func warnUnknownConfigKeys(logger *slog.Logger, path string, data []byte) {
 	}
 	keys, err := config.UnknownKeysBytes(data)
 	if err != nil {
+		warnUnknownKeysUnchecked(logger, path, err)
 		return
 	}
 	logUnknownKeys(logger, path, keys)
+}
+
+// warnUnknownKeysUnchecked says that the unknown-key check didn't run, so that
+// no warnings isn't read as no unknown keys.
+func warnUnknownKeysUnchecked(logger *slog.Logger, path string, err error) {
+	logger.Warn("could not check for unrecognized configuration keys", "file", path, "error", err)
 }
 
 // logUnknownKeys logs at most maxUnknownKeyWarnings keys, then one summary.
@@ -1841,8 +1863,12 @@ func withClientACLIdentity(cfg *config.Config, res *upstream.Resolver, logger *s
 	opts.HeaderCredentials.RejectWhenEmpty = keepHeaderCredentialAdmission
 	if runtime != nil {
 		opts.HeaderCredentials.Limiter = runtime.credentialLimiter
+		opts.HeaderCredentials.Streams = runtime.credentialStreams
 		if registry := runtime.metrics; registry != nil {
 			opts.HeaderCredentials.OnAuthenticated = registry.ObserveClientCredentialAuthentication
+			opts.HeaderCredentials.OnStreamEnded = func(profile, credentialID string, cause credentialstream.Cause) {
+				registry.ObserveClientCredentialStreamEnded(profile, credentialID, string(cause))
+			}
 		}
 	}
 	return clientacl.MiddlewareWithRoundTripper(upstreamResolverFor(res, cfg), logger, opts)
@@ -2223,9 +2249,26 @@ func withRequestID() func(http.Handler) http.Handler {
 
 // withDenyBodyVerbosity stamps the resolved response.deny_verbosity once so
 // every denial body writer drops reason_code under minimal. It sits just inside
-// the credential carrier, ahead of every layer that can deny.
+// the credential carrier, ahead of every layer that can deny. A client
+// profile's own value takes over when clientacl selects the profile.
 func withDenyBodyVerbosity(cfg *config.Config) func(http.Handler) http.Handler {
-	return logging.MinimalDenyBodiesMiddleware(filter.ParseDenyResponseVerbosity(cfg.Response.DenyVerbosity) == filter.DenyResponseVerbosityMinimal)
+	omits := func(value string) bool {
+		return filter.ParseDenyResponseVerbosity(value) == filter.DenyResponseVerbosityMinimal
+	}
+	root := omits(cfg.Response.DenyVerbosity)
+	profiles := make(map[string]bool)
+	for _, profile := range cfg.Clients.Profiles {
+		if omit := omits(denyVerbosityFor(cfg, profile)); omit != root {
+			profiles[profile.Name] = omit
+		}
+	}
+	return logging.MinimalDenyBodiesMiddleware(root, profiles)
+}
+
+// denyVerbosityFor is the deny verbosity for requests a client profile serves:
+// its own value, or the root's when it sets none.
+func denyVerbosityFor(cfg *config.Config, profile config.ClientProfileConfig) string {
+	return cmp.Or(profile.Response.DenyVerbosity, cfg.Response.DenyVerbosity)
 }
 
 func withTraceContext() func(http.Handler) http.Handler {
@@ -2304,10 +2347,11 @@ func servePolicyConfig(cfg *config.Config, res *upstream.Resolver) filter.Policy
 // PolicyConfig/profile map/ResolveProfile wiring servePolicyConfig and
 // clientProfiles already provide to withFilter, plus two runtime inspectors
 // (container/service state GETs) issued through the shared upstream resolver.
-func withResourceLimitGuard(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, clientProfiles map[string]filter.Policy) func(http.Handler) http.Handler {
+func withResourceLimitGuard(cfg *config.Config, res *upstream.Resolver, logger *slog.Logger, clientProfiles map[string]filter.Policy, podman bool) func(http.Handler) http.Handler {
 	warnIfResourceLimitRequireWithoutAllowResourceUpdates(cfg, logger)
 	rt := upstreamResolverFor(res, cfg)
 	return filter.ResourceLimitGuardWithOptions(logger, filter.ResourceLimitGuardOptions{
+		PodmanUpstream:           podman,
 		PolicyConfig:             servePolicyConfig(cfg, res),
 		Profiles:                 clientProfiles,
 		ResolveProfile:           clientacl.RequestProfile,
@@ -2352,7 +2396,7 @@ func warnResourceLimitRequireOnce(cfg *config.Config, logger *slog.Logger, once 
 		return
 	}
 	once.Do(func() {
-		logger.Warn("request_body.container_update (default policy and/or one or more client profiles) has a require_* resource-limit flag enabled while allow_resource_updates is false: the flag is currently a no-op there — the existing blanket deny of resource-control fields already blocks every resource update, so set allow_resource_updates: true to activate the require_* check, or drop the require_* flag to avoid confusion")
+		logger.Warn("request_body.container_update has resource requirements or ceilings while allow_resource_updates is false in the default policy or a client profile. Resource updates are already denied there.")
 	})
 }
 
@@ -2360,7 +2404,8 @@ func resourceLimitRequireWithoutGate(cu config.ContainerUpdateRequestBodyConfig)
 	if cu.AllowResourceUpdates {
 		return false
 	}
-	return cu.RequireMemoryLimit || cu.RequireMemorySwapLimit || cu.RequireCPULimit || cu.RequireCPULimitHard || cu.RequirePidsLimit
+	return cu.RequireMemoryLimit || cu.RequireMemorySwapLimit || cu.RequireCPULimit || cu.RequireCPULimitHard || cu.RequirePidsLimit ||
+		cu.MaxMemoryBytes > 0 || cu.MaxMemorySwapBytes > 0 || cu.MaxNanoCPUs > 0 || cu.MaxPids > 0
 }
 
 func serveClientACLOptions(cfg *config.Config) clientacl.Options {

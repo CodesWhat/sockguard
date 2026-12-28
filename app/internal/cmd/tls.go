@@ -11,8 +11,11 @@ import (
 )
 
 var tlsCmd = &cobra.Command{
-	Use:   "tls",
-	Short: "TLS provisioning helpers",
+	Use:          "tls",
+	Short:        "TLS provisioning helpers",
+	Args:         cobra.NoArgs,
+	RunE:         printCommandHelp,
+	SilenceUsage: true,
 }
 
 var (

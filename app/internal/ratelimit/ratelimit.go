@@ -9,6 +9,7 @@
 package ratelimit
 
 import (
+	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -236,9 +237,11 @@ func (b *bucket) AllowN(cost float64) (ok bool, retryAfter int) {
 		// deficitFP and tpsFP both carry ×packedFracScale, so the quotient is
 		// in seconds.
 		deficitFP := costFP - newTokenFP
-		// #nosec G115 -- burst <= 65535 bounds the seconds quotient to int range.
-		retrySeconds := int((deficitFP + b.tpsFP - 1) / b.tpsFP) //nolint:gosec // G115: bounded seconds quotient fits int
-		return false, retrySeconds
+		// A very slow rate with a large cost waits longer than a 32-bit int
+		// holds, so the quotient is capped before the conversion.
+		retrySeconds := min((deficitFP+b.tpsFP-1)/b.tpsFP, math.MaxInt32)
+		// #nosec G115 -- capped at math.MaxInt32 above.
+		return false, int(retrySeconds) //nolint:gosec // G115: capped at math.MaxInt32
 	}
 
 	// Exhausted retries under extreme contention — deny conservatively.

@@ -1,9 +1,9 @@
 {
-  "description": "Field names of the Docker Engine API container create body, taken from the moby swagger at moby_commit. root_fields are the keys of the POST /containers/create body root (ContainerConfig's properties, plus HostConfig and NetworkingConfig). host_config_fields are the keys of HostConfig (Resources' properties, plus HostConfig's own). Read by app/internal/filter/container_create_fields_test.go, which fails when a field here is in neither the create structs nor containerCreateInertFields, and by the monthly quality-api-version-watch.yml workflow, which re-derives it from upstream. Regenerate with scripts/update-create-fields.py.",
+  "description": "Field names of the Docker Engine API container create body, taken from moby's api/openapi.yaml at moby_commit. root_fields are the keys of the POST /containers/create body root (ContainerConfig's properties, plus HostConfig and NetworkingConfig). host_config_fields are the keys of HostConfig (Resources' properties, plus HostConfig's own). Read by app/internal/filter/container_create_fields_test.go, which fails when a field here is in neither the create structs nor containerCreateInertFields, and by the monthly quality-api-version-watch.yml workflow, which re-derives it from upstream. Regenerate with scripts/update-create-fields.py.",
   "moby_commit": "54cd494d0b39abfc7a958fcc876f706271f8b909",
   "api_version": "1.57",
   "recorded": "2026-12-09",
-  "fetch": "https://raw.githubusercontent.com/moby/moby/54cd494d0b39abfc7a958fcc876f706271f8b909/api/swagger.yaml",
+  "fetch": "https://raw.githubusercontent.com/moby/moby/54cd494d0b39abfc7a958fcc876f706271f8b909/api/openapi.yaml",
   "root_fields": [
     "ArgsEscaped",
     "AttachStderr",

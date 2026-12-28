@@ -1,0 +1,47 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/CodesWhat/sockguard/blob/main/sockguard.openvex.json",
+  "author": "CodesWhat",
+  "role": "Vendor",
+  "timestamp": "2026-12-25T00:00:00Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "GO-2026-4610",
+        "aliases": ["CVE-2025-15558", "GHSA-p436-gjf2-799p"]
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sockguard",
+          "subcomponents": [{ "@id": "pkg:golang/github.com/docker/cli" }]
+        },
+        {
+          "@id": "pkg:golang/github.com/codeswhat/sockguard/v3",
+          "subcomponents": [{ "@id": "pkg:golang/github.com/docker/cli" }]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The flaw is in cli-plugins/manager on Windows. The Sockguard binary includes only docker/cli's config packages."
+    },
+    {
+      "vulnerability": {
+        "name": "GO-2026-5932"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sockguard",
+          "subcomponents": [{ "@id": "pkg:golang/golang.org/x/crypto" }]
+        },
+        {
+          "@id": "pkg:golang/github.com/codeswhat/sockguard/v3",
+          "subcomponents": [{ "@id": "pkg:golang/golang.org/x/crypto" }]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The advisory covers the openpgp packages. The Sockguard binary includes none of them."
+    }
+  ]
+}

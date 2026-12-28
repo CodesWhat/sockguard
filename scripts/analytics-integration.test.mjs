@@ -141,7 +141,15 @@ test("all approved Sockguard marketing CTA families have exact annotations", () 
   assert.match(hero, /ctaId="docs_root" placement="hero"/u);
   assert.match(comparison, /ctaId="github_repository"\s+placement="comparison"/u);
   assert.match(comparison, /ctaId="docs_root" placement="comparison"/u);
-  assert.match(getStarted, /captureCta\(pathname, `install_\$\{id\}`, "get_started"\)/u);
+  assert.match(getStarted, /captureCta\(pathname, "install_tab", "get_started"\)/u);
+  assert.match(
+    getStarted,
+    /<Quick onCopy=\{\(\) => captureCta\(pathname, "install_quick", "get_started"\)\} \/>/u,
+  );
+  assert.match(
+    getStarted,
+    /<ComposeFile onCopy=\{\(\) => captureCta\(pathname, "install_secure", "get_started"\)\} \/>/u,
+  );
   assert.match(getStarted, /ctaId="docs_root"\s+placement="get_started"/u);
   assert.match(footer, /ctaId: "docs_root"/u);
   assert.match(footer, /ctaId: "github_repository"/u);

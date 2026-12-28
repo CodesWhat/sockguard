@@ -19,9 +19,9 @@ const maxLibpodNetworkBodyBytes = 1 << 20 // 1 MiB
 // IPAM object (subnets/options are top-level fields), and no
 // Attachable/Ingress/ConfigOnly/ConfigFrom/Scope/EnableIPv4 concept at
 // all — libpod networks predate and are independent of Docker's swarm mode.
-// Subnets is decoded as raw messages only to detect presence (custom static
-// IPAM config); its element shape is irrelevant to the gates below and
-// deliberately not modeled. Kept as its own decode struct — never made
+// Subnets is decoded as raw messages: without allowed_subnets only presence
+// matters (custom static IPAM config), and with it each element is decoded as
+// libpodSubnetEntry. Kept as its own decode struct — never made
 // "smart" for both shapes — per the design doc's C6/agreed-core guidance.
 //
 // Fields on the reused NetworkRequestBodyConfig with no libpod analog
@@ -40,6 +40,10 @@ type libpodNetworkCreateRequest struct {
 	Options     map[string]string `json:"options"`
 	IPAMOptions map[string]string `json:"ipam_options"`
 	Subnets     []json.RawMessage `json:"subnets"`
+	// Routes is types.Network's `routes`, the static routes every attached
+	// container gets. Presence is all that's read: allow_custom_ipam_config
+	// covers them, with or without allowed_subnets.
+	Routes []json.RawMessage `json:"routes"`
 	// NetworkInterface is types.Network's `network_interface`: the host
 	// network device backing this network — for macvlan/ipvlan the parent
 	// NIC (Podman's docs call it the driver-option equivalent of `parent`),
@@ -394,8 +398,17 @@ func (p networkPolicy) inspectLibpodCreate(logger *slog.Logger, r *http.Request,
 	if !p.allowDriverOptions && strings.TrimSpace(req.NetworkInterface) != "" {
 		return "libpod network create denied: network interface selection is not allowed", nil
 	}
-	if !p.allowCustomIPAMConfig && len(req.Subnets) > 0 {
+	if p.allowedSubnets.enabled {
+		for _, entry := range req.Subnets {
+			if reason := p.allowedSubnets.denyLibpodSubnetReason(entry); reason != "" {
+				return reason, nil
+			}
+		}
+	} else if !p.allowCustomIPAMConfig && len(req.Subnets) > 0 {
 		return "libpod network create denied: custom subnet configuration is not allowed", nil
+	}
+	if !p.allowCustomIPAMConfig && len(req.Routes) > 0 {
+		return "libpod network create denied: custom routes are not allowed", nil
 	}
 	if !p.allowIPAMOptions && len(req.IPAMOptions) > 0 {
 		return "libpod network create denied: IPAM options are not allowed", nil

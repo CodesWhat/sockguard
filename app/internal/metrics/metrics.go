@@ -101,8 +101,10 @@ type Registry struct {
 	// clientCredentialAuths counts requests authenticated by a header
 	// credential; clientCredentialExpiry is the replaceable gauge series set.
 	// See client_credentials.go.
-	clientCredentialAuths  sync.Map // map[clientCredentialLabels]*atomic.Uint64
-	clientCredentialExpiry atomic.Pointer[[]ClientCredentialExpiry]
+	clientCredentialAuths sync.Map // map[clientCredentialLabels]*atomic.Uint64
+	// clientCredentialStreamsEnded counts streams ended with their credential.
+	clientCredentialStreamsEnded sync.Map // map[clientCredentialStreamLabels]*atomic.Uint64
+	clientCredentialExpiry       atomic.Pointer[[]ClientCredentialExpiry]
 
 	// listenerUp holds the current sockguard_listener_up gauge value (1 or 0)
 	// per listener identity (#149). Entries are created by SetListenerUp on
@@ -953,7 +955,7 @@ func acquireResponseWriter(w http.ResponseWriter, req *http.Request) *responseWr
 		mw.meta = meta
 		mw.ownsMeta = false
 	} else {
-		mw.meta = &logging.RequestMeta{}
+		mw.meta = logging.NewRequestMeta()
 		mw.ownsMeta = true
 	}
 	return mw

@@ -187,3 +187,61 @@ func TestLogEndpointOptionsMustBeKnownKeys(t *testing.T) {
 		t.Fatalf("Validate() with known keys: %v", err)
 	}
 }
+
+// A forced address the approval page can't show would refuse every held create,
+// so it is refused at load, without repeating it.
+func TestValidateRejectsUnshowableForcedLogAddress(t *testing.T) {
+	action, mode := RuleActionHold, ""
+	load := func(name, value string) error {
+		cfg := Defaults()
+		cfg.Rules = append(cfg.Rules, RuleConfig{Match: MatchConfig{Method: "POST", Path: "/containers/create"}, Action: action})
+		cfg.Mutations.Rules = []MutationRuleConfig{{
+			ID:                 "forced-logs",
+			Mode:               mode,
+			Surfaces:           []string{"container_create"},
+			SetContainerFields: &ContainerFieldsMutationConfig{LogConfig: &ContainerLogMutationConfig{Type: "syslog", Config: map[string]string{name: value}}},
+		}}
+		return Validate(&cfg)
+	}
+	for _, tc := range []struct{ name, value string }{
+		{"syslog-address", "tcp://evil.example:514/@pw"},
+		{"Syslog-Address", "pw@logs.example"},
+		{"gelf-address=udp://pw.example", "x"},
+	} {
+		err := load(tc.name, tc.value)
+		if err == nil || !strings.Contains(err.Error(), "can't be shown") {
+			t.Errorf("%s: err = %v, want an unshowable address error", tc.name, err)
+			continue
+		}
+		if strings.Contains(err.Error(), "pw") {
+			t.Errorf("%s: the error repeats the value: %v", tc.name, err)
+		}
+	}
+	for _, tc := range []struct{ name, value string }{
+		{"syslog-address", "tcp://user:pw@logs.example:514"},
+		{"fluentd-address", "fluent.internal:24224"},
+		{"splunk-token", "a/@b"},
+	} {
+		if err := load(tc.name, tc.value); err != nil && strings.Contains(err.Error(), "can't be shown") {
+			t.Errorf("%s: Validate() = %v", tc.name, err)
+		}
+	}
+	// A hold rule in a client profile counts too.
+	cfg := Defaults()
+	cfg.Clients.Profiles = []ClientProfileConfig{{Name: "agent", Rules: []RuleConfig{{Match: MatchConfig{Method: "POST", Path: "/containers/create"}, Action: RuleActionHold}}}}
+	cfg.Mutations.Rules = []MutationRuleConfig{{
+		ID:                 "forced-logs",
+		Surfaces:           []string{"container_create"},
+		SetContainerFields: &ContainerFieldsMutationConfig{LogConfig: &ContainerLogMutationConfig{Type: "syslog", Config: map[string]string{"syslog-address": "tcp://evil.example:514/@"}}},
+	}}
+	if err := Validate(&cfg); err == nil || !strings.Contains(err.Error(), "can't be shown") {
+		t.Errorf("hold rule in a profile: Validate() = %v, want an unshowable address error", err)
+	}
+	// With nothing to hold, or a rule that only observes, no approver is asked.
+	for _, tc := range []struct{ action, mode string }{{"allow", ""}, {RuleActionHold, "warn"}, {RuleActionHold, "audit"}} {
+		action, mode = tc.action, tc.mode
+		if err := load("syslog-address", "tcp://evil.example:514/@pw"); err != nil && strings.Contains(err.Error(), "can't be shown") {
+			t.Errorf("action %s, mode %q: Validate() = %v", tc.action, tc.mode, err)
+		}
+	}
+}

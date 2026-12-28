@@ -2,7 +2,7 @@
 set -euo pipefail
 # Pre-push Go tests scoped to the packages this branch changed.
 #
-#   go-test-changed.sh           race-test the changed packages
+#   go-test-changed.sh           test the changed packages
 #   go-test-changed.sh --list    print the changed packages (one per line,
 #                                relative to app/, e.g. ./internal/filter)
 #                                and run nothing; the pre-push fuzz smoke
@@ -11,8 +11,9 @@ set -euo pipefail
 #                                exits 1 when no base can be resolved (the
 #                                pre-push snapshot skip fails open on that)
 #
-# CI's Go Test job (scripts/ci/go-test.sh) still runs the full race suite and
-# the production coverage floor; this script is the laptop-side subset.
+# CI's required Go Test job (scripts/ci/go-test.sh) runs the full race suite and
+# the production coverage floor. This script is the laptop-side subset. It runs
+# without -race, because race builds keep a second full set of build cache.
 #
 # Base: $SOCKGUARD_PREPUSH_BASE when set, otherwise the origin/dev/* or
 # origin/main ref whose merge-base with HEAD is the fewest commits behind HEAD.
@@ -78,7 +79,7 @@ run_all() {
     exit 0
   fi
   cd "${module_directory}"
-  exec go test -race -count=1 ./...
+  exec go test -count=1 ./...
 }
 
 [ -n "${merge_base}" ] || run_all "no usable base ref (set SOCKGUARD_PREPUSH_BASE)"
@@ -176,7 +177,7 @@ if [ -n "${buildable}" ]; then
   echo "go-test-changed: packages:" >&2
   printf '%s\n' "${buildable}" | sed 's/^/  /' >&2
   # shellcheck disable=SC2086 # newline-separated package list, word-split on purpose
-  go test -race -count=1 ${buildable}
+  go test -count=1 ${buildable}
 else
   echo "go-test-changed: no Go package changes since ${base_ref}" >&2
 fi

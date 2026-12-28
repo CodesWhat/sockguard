@@ -395,6 +395,8 @@ func (c *reloadCoordinator) reload() {
 	warnIfCreateAllowedWithResponseRedaction(newCfg, c.logger)
 	warnIfProfileDisablesRedaction(newCfg, c.logger)
 	warnIfQueryDenyRules(newCfg, c.logger)
+	warnIfTempStorageUnwritable(newCfg, c.logger)
+	warnIfSetContainerFieldsSkipsLibpod(newCfg, c.logger)
 	warnIfHeaderCredentialsExpiring(newCfg, c.logger, time.Now())
 
 	// buildRateLimitMiddleware constructs a brand-new sampler and Limiter
@@ -437,6 +439,11 @@ func (c *reloadCoordinator) reload() {
 	// The approval epoch moves first. Activating it cancels every ask and
 	// unused approval the old chain made, so no approval granted under the old
 	// policy can be consumed once the new chain is the one clients reach.
+	//
+	// Credential streams move before the swap too: a request the old chain
+	// verified just now finds its removed credential marked, and the new chain
+	// never reads an expiry the old config set.
+	applyHeaderCredentialStreams(newCfg, c.runtime.credentialStreams)
 	swapAfterApprovalEpoch(c.runtime, approvalEpoch, c.logger, func() { c.swappable.Swap(newHandler) })
 	if newAdminHandler != nil {
 		c.adminSwappable.Swap(newAdminHandler)
@@ -472,7 +479,7 @@ func (c *reloadCoordinator) reload() {
 			Rules:        len(newRules),
 			Profiles:     len(newCfg.Clients.Profiles),
 			CompatActive: compatActive,
-			Source:       "reload",
+			Source:       admin.PolicySourceReload,
 			ConfigSHA256: policyConfigHash(newCfg),
 		}
 		if bundleResult != nil {

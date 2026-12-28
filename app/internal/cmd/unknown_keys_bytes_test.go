@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -89,28 +88,38 @@ func TestValidateCapsUnknownKeysAndReadsOnce(t *testing.T) {
 	}
 }
 
-func TestValidateDetectionErrorDoesNotFailValidation(t *testing.T) {
+// A variable over a value of the wrong type loads, but the file alone doesn't
+// decode, so its keys can't be checked.
+func TestValidateReportsAnUnknownKeyCheckThatDidNotRun(t *testing.T) {
 	clearSockguardEnv(t)
-	oldCfg, oldLoad, oldStrict := cfgFile, validateLoadConfig, validateStrict
-	cfgFile, validateStrict = filepath.Join(t.TempDir(), "sockguard.yaml"), false
-	if err := os.WriteFile(cfgFile, []byte("rules: []\n"), 0o600); err != nil {
+	t.Setenv("SOCKGUARD_OTLP_QUEUE_SIZE", "5")
+	oldCfg, oldStrict := cfgFile, validateStrict
+	cfgFile = filepath.Join(t.TempDir(), "sockguard.yaml")
+	if err := os.WriteFile(cfgFile, []byte("otlp: {queue_size: s3cret}\ntypo: 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cfgFile, validateLoadConfig, validateStrict = oldCfg, oldLoad, oldStrict })
+	t.Cleanup(func() { cfgFile, validateStrict = oldCfg, oldStrict })
 
-	validateLoadConfig = func(string) (*config.Config, []byte, error) {
-		cfg, err := config.Load("")
-		return cfg, []byte("rules: [:"), err // unparseable for the detector
-	}
-	var out bytes.Buffer
-	command := &cobra.Command{Use: "validate"}
-	command.SetOut(&out)
-	command.SetErr(io.Discard)
-	if err := runValidate(command, nil); err != nil {
-		t.Fatalf("detection error must not fail validation: %v", err)
-	}
-	if !strings.Contains(out.String(), "validation passed") {
-		t.Fatalf("expected validation passed:\n%s", out.String())
+	for _, strict := range []bool{false, true} {
+		validateStrict = strict
+		var out, errOut bytes.Buffer
+		command := &cobra.Command{Use: "validate"}
+		command.SetOut(&out)
+		command.SetErr(&errOut)
+		err := runValidate(command, nil)
+
+		if !strings.Contains(errOut.String(), "could not check for unrecognized configuration keys") {
+			t.Errorf("strict=%v: no warning:\n%s", strict, errOut.String())
+		}
+		if strings.Contains(errOut.String(), "s3cret") {
+			t.Errorf("strict=%v: printed the value:\n%s", strict, errOut.String())
+		}
+		switch {
+		case !strict && (err != nil || !strings.Contains(out.String(), "validation passed")):
+			t.Errorf("validate: %v\n%s", err, out.String())
+		case strict && (err == nil || !strings.Contains(err.Error(), "could not check for unrecognized configuration keys (--strict)")):
+			t.Errorf("validate --strict error = %v, want the check refused", err)
+		}
 	}
 }
 

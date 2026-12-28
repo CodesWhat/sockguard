@@ -1,0 +1,179 @@
+{
+  "$defs": {
+    "policy_diff": {
+      "description": "POST admin.policy_diff_path: 200 when ok, 422 when not.",
+      "properties": {
+        "base_version": {
+          "description": "Generation the candidate was compared with. Absent on failure.",
+          "type": "integer"
+        },
+        "changed": {
+          "description": "The candidate differs from the active policy. False on failure.",
+          "type": "boolean"
+        },
+        "changes": {
+          "description": "Changed config paths, sorted. Values are never included. Empty on failure.",
+          "items": {
+            "properties": {
+              "kind": {
+                "description": "What happened at that path.",
+                "enum": [
+                  "added",
+                  "removed",
+                  "modified"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "description": "Dotted config path, with list positions as indices.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "kind"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "error": {
+          "description": "Why the candidate could not be compared. Don't match on the wording.",
+          "type": "string"
+        },
+        "ok": {
+          "description": "Whether the candidate could be compared.",
+          "type": "boolean"
+        },
+        "restart_required": {
+          "description": "A changed setting can't be reloaded. False on failure.",
+          "type": "boolean"
+        },
+        "unknown_keys": {
+          "description": "Ignored configuration keys. Absent when 0.",
+          "type": "integer"
+        },
+        "validation": {
+          "description": "How far the candidate was checked. Absent on failure.",
+          "enum": [
+            "structural"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "changed",
+        "changes",
+        "restart_required"
+      ],
+      "type": "object"
+    },
+    "policy_version": {
+      "description": "GET admin.policy_version_path: 200.",
+      "properties": {
+        "bundle_digest": {
+          "description": "SHA-256 of the verified YAML bytes. Absent without policy_bundle.",
+          "type": "string"
+        },
+        "bundle_signer": {
+          "description": "keyed:<spki-fingerprint> or keyless:<issuer>:<san>. Absent without policy_bundle.",
+          "type": "string"
+        },
+        "bundle_source": {
+          "description": "Filename of the policy bundle. Absent without policy_bundle.",
+          "type": "string"
+        },
+        "compat_active": {
+          "description": "Tecnativa compatibility rules are in effect.",
+          "type": "boolean"
+        },
+        "config_sha256": {
+          "description": "SHA-256 of the effective config's JSON encoding, without header and log option values.",
+          "type": "string"
+        },
+        "loaded_at": {
+          "description": "When this generation became active.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "profiles": {
+          "description": "Client profiles.",
+          "type": "integer"
+        },
+        "rules": {
+          "description": "Compiled top-level rules in the active policy.",
+          "type": "integer"
+        },
+        "source": {
+          "description": "How this generation was loaded.",
+          "enum": [
+            "startup",
+            "reload"
+          ],
+          "type": "string"
+        },
+        "version": {
+          "description": "Policy generation, counting from 1.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "loaded_at",
+        "rules",
+        "profiles",
+        "compat_active",
+        "source"
+      ],
+      "type": "object"
+    },
+    "validate": {
+      "description": "POST admin.path, the validate endpoint: 200 when ok, 422 when not.",
+      "properties": {
+        "compat_active": {
+          "description": "Tecnativa compatibility variables added rules. Absent when false.",
+          "type": "boolean"
+        },
+        "errors": {
+          "description": "The validator's own messages, on failure. Don't match on the wording.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ok": {
+          "description": "Whether the candidate parsed, validated and compiled.",
+          "type": "boolean"
+        },
+        "profiles": {
+          "description": "Client profiles. Absent when 0.",
+          "type": "integer"
+        },
+        "rules": {
+          "description": "Compiled top-level rules. Absent when 0.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://getsockguard.com/schema/admin-api.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/validate"
+    },
+    {
+      "$ref": "#/$defs/policy_version"
+    },
+    {
+      "$ref": "#/$defs/policy_diff"
+    }
+  ],
+  "description": "Result bodies of the validate, policy version and policy diff endpoints. Point at the $defs entry for the endpoint you call: validate, policy_version or policy_diff. Refusals such as 405 or 413 use refusal.schema.json. Ignore fields you don't know. Generated from app/internal/admin; do not edit by hand.",
+  "title": "Sockguard admin API responses"
+}

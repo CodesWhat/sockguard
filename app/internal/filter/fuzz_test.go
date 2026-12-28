@@ -1,10 +1,12 @@
 package filter
 
 import (
+	"maps"
 	"net/http"
 	"net/url"
 	pathpkg "path"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -746,6 +748,7 @@ func FuzzCompileRule(f *testing.F) {
 		}
 
 		assertQueryConstraintOracle(t, pathSeed)
+		assertQueryKeysOracle(t, pathSeed)
 	})
 }
 
@@ -938,4 +941,35 @@ func isASCII(s string) bool {
 		}
 	}
 	return true
+}
+
+// assertQueryKeysOracle is FuzzCompileRule's verdict oracle for
+// match.query_keys, reading the seed as a raw query string. A rule listing
+// nothing matches only a query that parses and names nothing; a rule listing
+// exactly the names the query carries matches it.
+func assertQueryKeysOracle(t *testing.T, raw string) {
+	t.Helper()
+
+	values, parseErr := url.ParseQuery(raw)
+	matches := func(keys []string) bool {
+		rule, err := CompileRule(Rule{Methods: []string{"*"}, Pattern: "/x", Action: ActionAllow, QueryKeys: keys})
+		if err != nil {
+			return false
+		}
+		_, index, _ := Evaluate([]*CompiledRule{rule}, &http.Request{Method: "GET", URL: &url.URL{Path: "/x", RawQuery: raw}})
+		return index == 0
+	}
+	if got, want := matches([]string{}), parseErr == nil && len(values) == 0; got != want {
+		t.Fatalf("closed rule with no names on %q: matched = %v, want %v", raw, got, want)
+	}
+	names := slices.Sorted(maps.Keys(values))
+	if ValidateQueryKeys(names, nil) != nil {
+		return
+	}
+	if names == nil {
+		names = []string{}
+	}
+	if got, want := matches(names), parseErr == nil; got != want {
+		t.Fatalf("rule listing every name of %q: matched = %v, want %v", raw, got, want)
+	}
 }
