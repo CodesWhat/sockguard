@@ -1317,6 +1317,7 @@ func runServeAndCaptureBanner(t *testing.T, adminEnabled bool) string {
 	unsetEnvForTest(t, "DOCKER_HOST")
 
 	deps := newServeTestDeps()
+	deps.isTerminal = func(io.Writer) bool { return true }
 	deps.loadConfig = func(string) (*config.Config, error) {
 		cfg := testServeConfig()
 		cfg.Admin.Enabled = adminEnabled

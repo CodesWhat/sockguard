@@ -222,7 +222,7 @@ func TestServeSignedModeWarnsOnlyFromVerifiedBytes(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "stop") {
 		t.Fatalf("runServeWithDeps() error = %v, want stop", err)
 	}
-	if !strings.Contains(stderr, "key=verified_junk") {
+	if !strings.Contains(stderr, `"key":"verified_junk"`) {
 		t.Fatalf("expected warning from verified bytes:\n%s", stderr)
 	}
 	if strings.Contains(stderr, "candidate_junk") {
@@ -256,7 +256,7 @@ func TestServeUnsignedWarnsOnLoadedBytes(t *testing.T) {
 	if err := runServeWithDeps(cmd, nil, deps); !errors.Is(err, stop) {
 		t.Fatalf("error = %v, want stop", err)
 	}
-	if loads != 1 || strings.Count(errBuf.String(), "key=loaded_junk") != 1 {
+	if loads != 1 || strings.Count(errBuf.String(), `"key":"loaded_junk"`) != 1 {
 		t.Fatalf("loads=%d stderr:\n%s", loads, errBuf.String())
 	}
 }

@@ -73,6 +73,7 @@ Configuration sources (highest precedence first):
 
 V3 removes upstream.endpoints[].insecure_skip_tls_verify and unverified
 DOCKER_TLS. Configure tls.ca_file or set DOCKER_TLS_VERIFY=1.`,
+	Args: noStrayArgs,
 	RunE: runServe,
 }
 
@@ -109,6 +110,15 @@ func loadConfigAndData(deps *serveDeps, path string) (*config.Config, []byte, er
 	return cfg, nil, err
 }
 
+// newBootstrapLogger writes startup diagnostics to w in the given log format.
+// It never opens a configured output.
+func newBootstrapLogger(w io.Writer, format string) *slog.Logger {
+	if format == "json" {
+		return slog.New(slog.NewJSONHandler(w, nil))
+	}
+	return slog.New(slog.NewTextHandler(w, nil))
+}
+
 func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error {
 	if err := requireExplicitConfigFile(cmd, cfgFile); err != nil {
 		return fmt.Errorf("config preflight: %w", err)
@@ -122,17 +132,23 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 		return fmt.Errorf("apply flag overrides: %w", err)
 	}
 
-	// Startup diagnostics before policy verification and validation always go
-	// to stderr. Opening a path requested by an unverified or invalid config
-	// would let that config create or truncate arbitrary files before the
-	// process rejects it.
-	bootstrapLogger := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), nil))
-	warnUnknownEnvVars(bootstrapLogger, cfgFile, os.Environ())
-
 	trustPath := policyBundleTrustConfigPath(cmd)
 	var bundleVerifier policybundle.Verifier
 	var bundleResult *policybundle.VerifyResult
 	signedMode := trustPath != ""
+
+	// Startup diagnostics before policy verification and validation always go
+	// to stderr. Opening a path requested by an unverified or invalid config
+	// would let that config create or truncate arbitrary files before the
+	// process rejects it. They take the configured format, except that a
+	// signed policy's file isn't trusted until the bundle verifies.
+	bootstrapFormat := cfg.Log.Format
+	if signedMode {
+		bootstrapFormat = "text"
+	}
+	bootstrapLogger := newBootstrapLogger(cmd.ErrOrStderr(), bootstrapFormat)
+	warnUnknownEnvVars(bootstrapLogger, cfgFile, os.Environ())
+
 	if !signedMode {
 		// Unsigned: warn on the same bytes that were just loaded.
 		warnUnknownConfigKeys(bootstrapLogger, cfgFile, loadedBytes)
@@ -159,6 +175,7 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 		if err != nil {
 			return fmt.Errorf("policy bundle: %w", err)
 		}
+		bootstrapLogger = newBootstrapLogger(cmd.ErrOrStderr(), signedCfg.Log.Format)
 		// Only verified bytes are ever inspected; the unverified candidate
 		// file is never re-read for this warning.
 		warnUnknownConfigKeys(bootstrapLogger, cfgFile, verifiedBytes)
@@ -179,7 +196,7 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 
 	rules, err := deps.validateRules(cfg)
 	if err != nil {
-		return fmt.Errorf("config validation: %w", err)
+		return wrapOnce("config validation", err)
 	}
 
 	var probeAddress string
@@ -231,6 +248,9 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 				fmt.Fprintf(cmd.ErrOrStderr(), "failed to close audit log output: %v\n", closeErr)
 			}
 		}()
+	}
+	if cfg.FileNotFound() {
+		logger.Warn("config file "+defaultsNotice, "config", cfgFile)
 	}
 	warnIfDefaultProfileExcluded(cfg, logger)
 	warnIfRulesMatchNoKnownRoute(cfg, logger)
@@ -406,20 +426,27 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 	if adminMember != nil {
 		bannerLines = append(bannerLines, "admin "+adminListenerAddr(cfg))
 	}
-	banner.Render(cmd.ErrOrStderr(), banner.Info{
-		Listeners: bannerLines,
-		Upstream:  upstreamName,
-		Rules:     len(cfg.Rules),
-		LogFormat: cfg.Log.Format,
-		LogLevel:  cfg.Log.Level,
-		AccessLog: cfg.Log.AccessLog,
-	})
+	// The banner is for a person. In a pipe it would break up a JSON log, and
+	// "sockguard started" below carries what it says.
+	if deps.isTerminal(cmd.ErrOrStderr()) {
+		banner.Render(cmd.ErrOrStderr(), banner.Info{
+			Listeners: bannerLines,
+			Upstream:  upstreamName,
+			Rules:     len(cfg.Rules),
+			LogFormat: cfg.Log.Format,
+			LogLevel:  cfg.Log.Level,
+			AccessLog: cfg.Log.AccessLog,
+		})
+	}
 	logger.Info("sockguard started",
 		"version", version.Version,
+		"commit", version.Commit,
 		"listeners", bannerLines,
 		"upstream", upstreamName,
 		"rules", len(cfg.Rules),
 		"log_level", cfg.Log.Level,
+		"log_format", cfg.Log.Format,
+		"access_log", cfg.Log.AccessLog,
 		"upstream_request_timeout", upstreamRequestTimeoutLogValue(cfg),
 	)
 

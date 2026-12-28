@@ -76,6 +76,7 @@ type Report struct {
 	Benchmark        string          `json:"benchmark"`
 	SockguardVersion string          `json:"sockguard_version"`
 	ConfigSHA256     string          `json:"config_sha256"`
+	ConfigNotFound   bool            `json:"config_not_found"`
 	Disclaimer       string          `json:"disclaimer"`
 	Summary          Summary         `json:"summary"`
 	Notes            []string        `json:"notes"`

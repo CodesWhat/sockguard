@@ -30,6 +30,8 @@ Names inside `match.query`, `match.body`, device `options` and
 
 ## YAML Config (recommended)
 
+Sockguard reads `/etc/sockguard/sockguard.yaml` unless you pass `-c` (`--config`). If there's no file at that default path, it runs on the built-in defaults plus your environment variables and says so: `validate`, `verify`, `match` and `report` print the path with `not found, using built-in defaults` (`report` prints it to stderr, because the report itself carries no paths), `serve` logs `config file not found, using built-in defaults`, and the JSON output of `match`, `verify` and `report` has `config_not_found: true`. A path you pass with `-c` must exist, and a file that exists but can't be read is an error in every case. `serve` and `verify` take no arguments, so name the file with `-c`, not on its own.
+
 ```yaml filename="sockguard.yaml"
 listen:
   address: 127.0.0.1:2375
@@ -611,9 +613,9 @@ A `200` from `health.path` is healthy. `/health` returns `503` when the Docker s
 
 A check against a main listener goes through the access log, so you'll see one line every 30 seconds (a `request_denied` warning if a client rule refuses it). To avoid both that and the client rules, start with `serve --health-probe-address 127.0.0.1:9080`. That listener only reports health and isn't access logged.
 
-The command reads the config file each time it runs. Listeners and `health` settings are fixed until Sockguard restarts, so the file can stop matching the running proxy. If the file changed after Sockguard started, a `200` is still healthy. A `503`, or a timeout after connecting, is still unhealthy. Any other failure, including one to connect, exits 0 with `not checked`. If the file can't be read or parsed, the check exits 0 and says why, because the running proxy isn't affected by it. It also exits 0 with `not checked` when it isn't allowed to open the unix socket, or when it can't read the `serve` arguments (as with `pid: host`) and the address it guessed won't connect. When you pass `--config`, `--listen-socket` or `--health-probe-address` to `healthcheck` yourself, it uses those instead and a config error exits 1.
+The command reads the config file each time it runs. Listeners and `health` settings are fixed until Sockguard restarts, so the file can stop matching the running proxy. If the file changed after Sockguard started, a `200` is still healthy. A `503`, or a timeout after connecting, is still unhealthy. Any other failure, including one to connect, exits 0 with a line that starts `not checked:`. If the file can't be read or parsed, the check exits 0 and says why, because the running proxy isn't affected by it. It also prints `not checked:` and exits 0 when it isn't allowed to open the unix socket, or when it can't read the `serve` arguments (as with `pid: host`) and the address it guessed won't connect. When you pass `--config`, `--listen-socket` or `--health-probe-address` to `healthcheck` yourself, it uses those instead and a config error exits 1.
 
-A `not checked` result counts as healthy. If another service needs certainty, give the healthcheck its flags. Those cases then fail. It doesn't read `serve`'s flags in that mode, so use the flag that matches your setup. For a unix socket:
+A `not checked:` result counts as healthy. If another service needs certainty, give the healthcheck its flags. Those cases then fail. It doesn't read `serve`'s flags in that mode, so use the flag that matches your setup. For a unix socket:
 
 ```yaml filename="docker-compose.yml"
 services:
@@ -2349,6 +2351,10 @@ The feature uses `github.com/sigstore/sigstore-go`, the same verification stack
 as container image trust (`request_body.container_create.image_trust`).
 
 ## Logging And Audit
+
+At startup, `serve` writes warnings to stderr in the `log.format` you set. In signed-policy mode they stay in text until the bundle verifies. The startup banner prints only when stderr is a terminal. Either way the `sockguard started` log line has the version, commit, listeners, upstream, rule count and log settings.
+
+If a command fails while running, it prints the error without the usage text. A mistyped flag or argument prints the error and a line pointing to `--help`.
 
 Sockguard has two operator-facing logging streams:
 

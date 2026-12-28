@@ -7,6 +7,10 @@
       "description": "Benchmark release the control table mirrors.",
       "type": "string"
     },
+    "config_not_found": {
+      "description": "No file was found at the config path, so the report describes the built-in defaults.",
+      "type": "boolean"
+    },
     "config_sha256": {
       "description": "SHA-256 of the config file bytes.",
       "type": "string"
@@ -152,6 +156,7 @@
     "benchmark",
     "sockguard_version",
     "config_sha256",
+    "config_not_found",
     "disclaimer",
     "summary",
     "notes",

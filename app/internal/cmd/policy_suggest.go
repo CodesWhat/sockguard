@@ -79,7 +79,9 @@ func init() {
 }
 
 type suggestStats struct {
-	Lines        int
+	Lines int
+	// Records counts the lines that could be read as sockguard log records.
+	Records      int
 	WouldDeny    int
 	Skipped      int
 	ExplicitDeny int
@@ -99,6 +101,8 @@ type suggestOutcome int
 
 const (
 	suggestNotWouldDeny suggestOutcome = iota
+	// suggestNotRecord isn't a sockguard log record at all.
+	suggestNotRecord
 	suggestRuleOK
 	// suggestUnsafe is a rule-layer miss whose method or path can't be turned
 	// into a safe rule.
@@ -141,6 +145,9 @@ func runPolicySuggest(cmd *cobra.Command, _ []string) error {
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "read %d lines, %d would-deny, %d suggested rules, %d skipped, %d explicit deny, %d other layer\n",
 		stats.Lines, stats.WouldDeny, len(rules), stats.Skipped, stats.ExplicitDeny, stats.OtherLayer)
+	if stats.Records == 0 {
+		fmt.Fprintln(cmd.ErrOrStderr(), "warning: no line could be read as a log record. This doesn't look like a sockguard JSON log (log.format: json).")
+	}
 	return nil
 }
 
@@ -168,7 +175,9 @@ func collectSuggestions(r io.Reader) ([]suggestRule, suggestStats, error) {
 
 		if tooLong {
 			stats.Skipped++
-		} else if key, outcome := parseSuggestLine(line); outcome != suggestNotWouldDeny {
+		} else if key, outcome := parseSuggestLine(line); outcome == suggestNotRecord {
+			stats.Skipped++
+		} else if stats.Records++; outcome != suggestNotWouldDeny {
 			stats.WouldDeny++
 			switch outcome {
 			case suggestRuleOK:
@@ -241,8 +250,8 @@ func parseSuggestLine(line []byte) (key suggestKey, outcome suggestOutcome) {
 		ReasonCode string `json:"reason_code"`
 		Profile    string `json:"profile"`
 	}
-	if err := json.Unmarshal(line, &rec); err != nil {
-		return key, suggestNotWouldDeny
+	if err := json.Unmarshal(line, &rec); err != nil || (rec.Msg == "" && rec.Decision == "") {
+		return key, suggestNotRecord
 	}
 	if rec.Msg != suggestMsgWouldDeny && rec.Decision != logging.DecisionWouldDeny {
 		return key, suggestNotWouldDeny

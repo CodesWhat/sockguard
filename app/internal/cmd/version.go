@@ -48,7 +48,7 @@ func runVersion(cmd *cobra.Command, args []string) error {
 		enc.SetEscapeHTML(false)
 		return enc.Encode(versionInfo{version.Version, version.Commit, version.BuildDate, runtime.Version()})
 	default:
-		return fmt.Errorf("unknown output format %q (want text or json)", versionOutput)
+		return usageErrorf("unknown output format %q (want text or json)", versionOutput)
 	}
 }
 

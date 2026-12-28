@@ -121,7 +121,7 @@ the config entry for a credential, or to hash one you generated yourself:
 // --no-expiry=<credential>, or as an unknown flag name, would otherwise be
 // echoed to stderr and into any log that captures it.
 func redactCredentialFlagError(_ *cobra.Command, _ error) error {
-	return errors.New("invalid flag: a flag was unknown, had a malformed value or was missing its value (flag values are never printed); run the command with --help for usage")
+	return usageErrorf("invalid flag: a flag was unknown, had a malformed value or was missing its value (flag values are never printed)")
 }
 
 // credentialPathMarker is the prefix every credential carries. An --out path
@@ -156,20 +156,20 @@ type credentialJSON struct {
 
 func runCredentialNew(cmd *cobra.Command, opts credentialNewOptions) error {
 	if err := validateCredentialProfile(opts.profile); err != nil {
-		return err
+		return usageError{err}
 	}
 	if opts.format != credentialFormatText && opts.format != credentialFormatJSON {
-		return fmt.Errorf("--format must be %q or %q", credentialFormatText, credentialFormatJSON)
+		return usageErrorf("--format must be %q or %q", credentialFormatText, credentialFormatJSON)
 	}
 	flags := cmd.Flags()
 	// A supplied but empty --out would otherwise fall back to printing the
 	// credential on stdout, the one place the caller asked it not to go.
 	if flags.Changed("out") && strings.TrimSpace(opts.out) == "" {
-		return errors.New("--out was given an empty path; name a file or leave --out off to print to stdout")
+		return usageErrorf("--out was given an empty path; name a file or leave --out off to print to stdout")
 	}
 	expiry, err := resolveCredentialExpiry(opts, flags.Changed("valid-for"), flags.Changed("expires"), credentialNow())
 	if err != nil {
-		return err
+		return usageError{err}
 	}
 
 	id := opts.id
@@ -178,7 +178,7 @@ func runCredentialNew(cmd *cobra.Command, opts credentialNewOptions) error {
 			return err
 		}
 	} else if !headercredential.ValidID(id) {
-		return fmt.Errorf("--id is not a valid credential id (lowercase letters, digits and hyphens, 1 to %d characters, starting and ending with a letter or digit)", headercredential.MaxIDLen)
+		return usageErrorf("--id is not a valid credential id (lowercase letters, digits and hyphens, 1 to %d characters, starting and ending with a letter or digit)", headercredential.MaxIDLen)
 	}
 
 	// Check the destination before generating, so a refused path costs nothing.
