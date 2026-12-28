@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stop printing the usage text after a runtime error. A mistyped flag or argument now prints the error and a line pointing to `--help`.
 - Say what to do when the Docker socket is missing, and stop repeating words such as `config validation` in error messages.
 - `policy suggest` counts lines that aren't log records as skipped, and warns when none of the input is a sockguard JSON log.
+- Correct the Compose and migration examples, including the socket group lookup on hosts that use a symlink. The setup page now has copy buttons for the commands and configuration files.
 - Build the image from source with Podman 4.9, the version on Ubuntu 24.04. It failed in v3.6.0 with an attempt to pull `runtime-amd64`. The published images weren't affected.
 - The Watchtower, Drydock, Portwing and Portainer presets can recreate containers on cgroup v1 hosts such as Synology. Sockguard refused the new container because it replays `CgroupnsMode: "host"`, and Watchtower had already removed the old one by then. The presets now set `allow_host_cgroupns_on_cgroup_v1: true`, which has no effect on cgroup v2. It also stays off now when a cgroup v1 daemon is set to `default-cgroupns-mode: private`. Arcane's standalone updates opt-in includes it too. If you use a copy of a preset, set it in yours.
 
