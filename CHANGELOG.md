@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Split the configuration reference into seven guides. Existing section bookmarks take you to the corresponding section in its new guide.
+
 - CLI output now spells Unix socket addresses as `unix:///path/to/socket`. Running `sockguard` without a subcommand still starts the proxy, as the help now explains.
 
 - `serve` and `verify` now refuse positional arguments, which `serve` used to ignore. If a script or service passes the config file on its own, change it to `-c <file>`.

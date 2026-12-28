@@ -1,6 +1,7 @@
 import defaultMdxComponents from "fumadocs-ui/mdx";
 import { DocsBody, DocsDescription, DocsPage, DocsTitle, EditOnGitHub } from "fumadocs-ui/page";
 import { notFound } from "next/navigation";
+import { ConfigurationFragmentRedirect } from "@/components/configuration-fragment-redirect";
 import { BASE_URL, GITHUB_URL, SITE_CONFIG } from "@/lib/site-config";
 import { getDocsPage, source } from "@/lib/source";
 
@@ -30,6 +31,7 @@ export default async function Page(props: { params: Promise<{ slug?: string[] }>
       <DocsDescription className="desc">{page.data.description}</DocsDescription>
       <DocsBody>
         <MDX components={defaultMdxComponents} />
+        {params.slug?.join("/") === "configuration" && <ConfigurationFragmentRedirect />}
       </DocsBody>
     </DocsPage>
   );

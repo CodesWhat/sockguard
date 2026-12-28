@@ -265,7 +265,7 @@ export function GetStarted() {
           Set APP_IMAGE to your client image. Run the client as UID 65532 or root to access the
           filtered socket. Before you allow builds, image loads or <code>docker cp</code>, add{" "}
           <TrackedLink
-            href="/docs/configuration#temporary-storage-for-uploads"
+            href="/docs/request-body-policy#temporary-storage-for-uploads"
             ctaId="docs_root"
             placement="get_started"
           >

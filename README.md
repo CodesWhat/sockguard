@@ -75,7 +75,7 @@ This is a separate project from [Buildkite's Sockguard](https://github.com/build
 | Website | [getsockguard.com](https://getsockguard.com/) |
 | Docs | [getsockguard.com/docs](https://getsockguard.com/docs) |
 | Getting Started | [Getting Started](https://getsockguard.com/docs/getting-started) |
-| Configuration | [Configuration](https://getsockguard.com/docs/configuration) |
+| Configuration | [Configuration guides](https://getsockguard.com/docs/configuration), [request body settings](https://getsockguard.com/docs/request-body-policy), [environment variables](https://getsockguard.com/docs/environment) |
 | Multi-Host | [Multi-Host](https://getsockguard.com/docs/multi-host) |
 | Swarm Manager Nodes | [Swarm Manager Nodes](https://getsockguard.com/docs/swarm) |
 | Presets | [Presets](https://getsockguard.com/docs/presets) |
@@ -165,7 +165,7 @@ The examples in this README already opt into the container-level controls sockgu
 - `cap_drop: [ALL]`
 - `security_opt: ["no-new-privileges:true"]`
 
-Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](https://getsockguard.com/docs/configuration#temporary-storage-for-uploads). A read-only container has none.
+Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](https://getsockguard.com/docs/request-body-policy#temporary-storage-for-uploads). A read-only container has none.
 
 On Linux, one common pattern is:
 
@@ -279,7 +279,7 @@ Most existing socket proxies stop at method/path or regex filtering. Tecnativa g
 | **Safe Inspect Strategy** | Visibility checks share a short-lived cache, while ownership checks always inspect current Docker state. [Docs](https://getsockguard.com/docs/security) |
 | **Request Inspection** | Checks the bodies and queries of create, exec, build, pull, swarm and plugin writes before the daemon sees them. [Docs](https://getsockguard.com/docs/security) |
 | **Protected exec targets** | In enforce mode, containers labeled `com.sockguard.exec=deny` refuse exec create and start. [Docs](https://getsockguard.com/docs/security) |
-| **Image Trust** | Require a keyed or keyless signature on container and Swarm service images. Sockguard accepts classic cosign signatures and Cosign 3 bundles that sign the repository and digest. [Signing example](https://getsockguard.com/docs/configuration#image-signatures) |
+| **Image Trust** | Require a keyed or keyless signature on container and Swarm service images. Sockguard accepts classic cosign signatures and Cosign 3 bundles that sign the repository and digest. [Signing example](https://getsockguard.com/docs/request-body-policy#image-signatures) |
 | **Owner Label Isolation** | Stamps owner labels on supported creates and, depending on ownership scope and rollout mode, denies access to resources owned by anyone else. [Docs](https://getsockguard.com/docs/security) |
 | **Visibility-Controlled Reads** | Redacts sensitive metadata by default and hides resources from list and inspect per client. [Docs](https://getsockguard.com/docs/security) |
 | **Body-Blind Write Guardrail** | Startup validation, and some request-time checks, refuse routes Sockguard can't inspect until you set `insecure_allow_body_blind_writes`. [Docs](https://getsockguard.com/docs/security) |
@@ -324,7 +324,7 @@ its path and ancestors under operator control on each eligible host. See the
 
 Rules can cover method/path filters, body-aware write inspection, declarative admission mutation (fail-closed label injection, image and bind-source remapping, and forced container settings), read-side redaction and visibility, per-client profile selection, rate limits, concurrency caps, owner-label isolation, rollout modes, hot reload, signed policy bundles, and admin validation.
 
-Use [resource ceilings](https://getsockguard.com/docs/configuration#resource-ceilings)
+Use [resource ceilings](https://getsockguard.com/docs/request-body-policy#resource-ceilings)
 to require bounded memory, CPU and PID limits on container creates, permitted
 updates and Swarm service writes. Configure create and update separately.
 The same policy can cap container memory plus swap and client-supplied log

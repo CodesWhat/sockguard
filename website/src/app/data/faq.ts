@@ -28,7 +28,7 @@ export const faqItems: Array<{
     question: "Does Sockguard inspect request bodies?",
     answer:
       "Yes. For example, you can let a client create containers while blocking privileged mode and limiting which host paths it can mount.",
-    links: [{ label: "Configure request checks", href: "/docs/configuration" }],
+    links: [{ label: "Configure request checks", href: "/docs/request-body-policy" }],
   },
   {
     question: "Can Sockguard listen over TCP, and is remote access secure?",

@@ -1057,7 +1057,7 @@ To opt in to more, copy the preset, uncomment what you need and mount your copy:
 - **Other registries** besides `ghcr.io`, under `image_pull`.
 - **Owner isolation**, described below.
 
-[Owner isolation](/configuration#owner-label-isolation), the `ownership` block,
+[Owner isolation](/ownership-and-mutations#owner-label-isolation), the `ownership` block,
 stops a container create from using existing volumes and user-defined networks
 that aren't labeled for HaRP. Sockguard labels every container and volume HaRP creates, and HaRP can only
 use the ones with that label. It has two costs. ExApps you already deployed and
@@ -1100,7 +1100,7 @@ Access for [authentik](https://github.com/goauthentik/authentik) to run managed 
 
 It allows `/_ping`, `/version`, `/info`, the container list and inspect, image pull and inspect, and container create, start, restart, kill and remove. Images are pulled from `ghcr.io` only. A restart or kill that names a signal is refused, and everything else is denied.
 
-[Owner isolation](/configuration#owner-label-isolation) is on, so authentik can only list, inspect or change containers labeled `com.sockguard.owner=authentik`. Sockguard adds that label on create. That leaves you with a few steps:
+[Owner isolation](/ownership-and-mutations#owner-label-isolation) is on, so authentik can only list, inspect or change containers labeled `com.sockguard.owner=authentik`. Sockguard adds that label on create. That leaves you with a few steps:
 
 - Create the network set in the outpost's `docker_network` with the label, or the create gets a 403.
 - Delete outposts that were created before Sockguard. They have no label, and authentik recreates them.
@@ -1302,7 +1302,7 @@ Access for [offen/docker-volume-backup](https://github.com/offen/docker-volume-b
 
 It allows `/_ping`, `/info`, the container list, the Swarm service list, and container stop and start. Every run lists containers and reads `/info`. On a Swarm manager it also lists services, and a refusal there aborts the run. Everything else is denied. Backing up volumes and sending notifications make no Docker calls, and a plain backup with no labels needs no socket at all.
 
-Stop and start work on any container, not only labelled ones. To narrow them, set `ownership.owner` for [owner label isolation](/configuration#owner-label-isolation). Stop, start and exec are then refused on any container that doesn't carry that owner label, and lists are filtered to it. `response.visible_resource_labels` only limits reads.
+Stop and start work on any container, not only labelled ones. To narrow them, set `ownership.owner` for [owner label isolation](/ownership-and-mutations#owner-label-isolation). Stop, start and exec are then refused on any container that doesn't carry that owner label, and lists are filtered to it. `response.visible_resource_labels` only limits reads.
 
 Allow stop and start both or neither. If start is refused, the containers stay stopped.
 
@@ -1322,7 +1322,7 @@ It allows `/_ping`, the container list, `/version`, and exec create, start and i
 
 Every exec with an environment variable is refused, because a variable such as `BASH_ENV` or `LD_PRELOAD` can run other code ahead of a listed command. If your jobs set `environment`, put those names in `allowed_env_vars` and remove `denied_env_vars`.
 
-The allowlist limits which commands run, not which containers they run in. Containers labeled `com.sockguard.exec=deny` are always refused, and [owner label isolation](/configuration#owner-label-isolation) narrows the rest.
+The allowlist limits which commands run, not which containers they run in. Containers labeled `com.sockguard.exec=deny` are always refused, and [owner label isolation](/ownership-and-mutations#owner-label-isolation) narrows the rest.
 
 `job-run` and `job-service-run` aren't supported. A container that labels itself `ofelia.service=true` can define a job with any image and bind mounts. `job-local` makes no Docker calls.
 

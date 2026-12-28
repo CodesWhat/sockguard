@@ -209,7 +209,7 @@ Before switching the image tag, validate the current configuration with `sockgua
 
 **`Links` and `DriverOpts` have no granular gate.** Neither field is covered by any `endpoint_config.allow_*` option, on either `POST /networks/*/connect` or `POST /containers/create`'s `NetworkingConfig.EndpointsConfig`. They remain denied under the granular block regardless of which other fields you enable. A workflow that needs either must keep `allow_endpoint_config: true` and accept whole-object access instead of narrowing to `endpoint_config`.
 
-See [Configuration](/configuration#request-body-policy-reference) for the full field mapping.
+See [Configuration](/request-body-policy#request-body-policy-reference) for the full field mapping.
 
 ### Migrating off `insecure_accept_opaque_buildkit_tunnels` (#185)
 
@@ -504,7 +504,7 @@ Because the guards come first, they beat a granular allow too: with `ALLOW_PAUSE
 | `LIBPOD_CONTAINERS`, `_EVENTS`, `_EXEC`, `_GENERATE`, `_IMAGES`, `_INFO`, `_MANIFESTS`, `_NETWORKS`, `_PLAY`, `_PODS`, `_SECRETS`, `_SYSTEM`, `_VOLUMES` | `/libpod/<section>/**` (`/libpod/events` and `/libpod/info` exactly). Off by default. `GET,HEAD` unless `POST=1`. |
 | `LOG_LEVEL`, `SOCKET_PATH` | Map as covered above |
 
-The Tecnativa-style `ALLOW_CREATE`, `ALLOW_DELETE`, `ALLOW_EXEC`, `ALLOW_KILL` and `ALLOW_PRUNE` still work in either flavor. [Granular Operations](/configuration#granular-operations-linuxserver-compatible) and [LinuxServer flavor](/configuration#linuxserver-flavor) list the rules each one generates. In the LinuxServer flavor, exec create still needs `EXEC=1` because that guard comes first, so `ALLOW_EXEC=1` alone won't open it. `EXEC=1` also doesn't open `/containers/*/exec` by itself, as in LinuxServer: that path needs `CONTAINERS=1` too, and exec request bodies are still inspected.
+The Tecnativa-style `ALLOW_CREATE`, `ALLOW_DELETE`, `ALLOW_EXEC`, `ALLOW_KILL` and `ALLOW_PRUNE` still work in either flavor. [Granular Operations](/environment#granular-operations-linuxserver-compatible) and [LinuxServer flavor](/environment#linuxserver-flavor) list the rules each one generates. In the LinuxServer flavor, exec create still needs `EXEC=1` because that guard comes first, so `ALLOW_EXEC=1` alone won't open it. `EXEC=1` also doesn't open `/containers/*/exec` by itself, as in LinuxServer: that path needs `CONTAINERS=1` too, and exec request bodies are still inspected.
 
 The libpod sections get the same startup checks as their Docker twins. `LIBPOD_CONTAINERS=1`, `LIBPOD_IMAGES=1` and `LIBPOD_GENERATE=1` need `insecure_allow_read_exfiltration`, and `LIBPOD_PLAY=1` with `POST=1` needs `insecure_allow_body_blind_writes`. `GET /libpod/containers/*/healthcheck` runs the container's healthcheck command, so the generated rules deny it unless `EXEC` is enabled. Container create, build and the other body-inspected libpod writes are inspected exactly as they are on a hand-written rule.
 
@@ -621,7 +621,7 @@ allow labels from whichever container the source address belongs to.
 An address is only as good as the network it's on, and so is a hostname. If
 other workloads share the network, identify the caller with a client
 certificate, a header credential or a unix socket peer instead. See
-[Per-client ACLs and profiles](/configuration#per-client-acls-and-profiles).
+[Per-client ACLs and profiles](/client-access#per-client-acls-and-profiles).
 
 ## From 11notes/docker-socket-proxy
 

@@ -108,8 +108,10 @@ test("metrics docs distinguish UNKNOWN and OTHER method fallbacks", () => {
   );
 });
 
+const configurationReference = () => ["configuration", "container-policy", "engine-writes", "request-body-policy", "client-access", "ownership-and-mutations", "rule-matching", "environment"].map((slug) => read(`docs/content/docs/${slug}.mdx`)).join("\n");
+
 test("libpod container risk catalogs name every guarded endpoint", () => {
-  const configuration = read("docs/content/docs/configuration.mdx").replaceAll(/\s+/gu, " ");
+  const configuration = configurationReference().replaceAll(/\s+/gu, " ");
   const security = read("docs/content/docs/security.mdx").replaceAll(/\s+/gu, " ");
   const podman = read("docs/content/docs/podman.mdx").replaceAll(/\s+/gu, " ");
 
@@ -174,7 +176,7 @@ test("read-exfiltration docs credit the load-time audit, not the request-time ga
   const documents = [
     [
       "configuration reference",
-      read("docs/content/docs/configuration.mdx"),
+      configurationReference(),
       /the warning names an evaluator-confirmed concrete path where it has one, and otherwise the catalog spelling/u,
     ],
     ["changelog", read("CHANGELOG.md"), /the warning names the concrete reachable path/u],
@@ -225,7 +227,7 @@ test("release docs distinguish candidate, current stable and maintenance sources
 });
 
 test("signed-policy docs distinguish keyed and keyless startup requirements", () => {
-  const configuration = read("docs/content/docs/configuration.mdx").replaceAll(/\s+/gu, " ");
+  const configuration = configurationReference().replaceAll(/\s+/gu, " ");
   const migration = read("docs/content/docs/migration.mdx").replaceAll(/\s+/gu, " ");
   const security = read("docs/content/docs/security.mdx").replaceAll(/\s+/gu, " ");
   const websiteFeatures = read("website/src/app/data/features.ts").replaceAll(/\s+/gu, " ");

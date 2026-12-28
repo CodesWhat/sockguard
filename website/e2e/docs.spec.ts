@@ -1,6 +1,27 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 
+test.describe("legacy configuration fragments", () => {
+  for (const [fragment, guide] of [
+    ["resource-ceilings", "request-body-policy"],
+    ["rule-matching", "rule-matching"],
+  ]) {
+    test(`opens the guide for a bookmarked #${fragment} link`, async ({ page }) => {
+      await page.goto(`/docs/configuration?from=bookmark#${fragment}`);
+      await expect(page).toHaveURL(`/docs/${guide}?from=bookmark#${fragment}`);
+      await expect(page.locator(`[id="${fragment}"]`)).toHaveCount(1);
+    });
+  }
+
+  test("follows a legacy fragment set on the configuration page", async ({ page }) => {
+    await page.goto("/docs/configuration");
+    await page.evaluate(() => {
+      window.location.hash = "rule-matching";
+    });
+    await expect(page).toHaveURL("/docs/rule-matching#rule-matching");
+  });
+});
+
 test.describe("docs search", () => {
   test("opens with the keyboard shortcut, finds a page and closes", async ({
     page,

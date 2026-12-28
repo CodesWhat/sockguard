@@ -34,6 +34,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
     ...[
       "getting-started",
       "configuration",
+      "container-policy",
+      "engine-writes",
+      "request-body-policy",
+      "client-access",
+      "ownership-and-mutations",
+      "rule-matching",
+      "environment",
       "frontend-runner",
       "multi-host",
       "swarm",
