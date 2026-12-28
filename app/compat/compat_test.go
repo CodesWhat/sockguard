@@ -12,13 +12,13 @@ import (
 	"strings"
 	"testing"
 
-	dtypes "github.com/docker/docker/api/types"
-	dcontainer "github.com/docker/docker/api/types/container"
-	dimage "github.com/docker/docker/api/types/image"
-	dnetwork "github.com/docker/docker/api/types/network"
-	dswarm "github.com/docker/docker/api/types/swarm"
-	dsystem "github.com/docker/docker/api/types/system"
-	dvolume "github.com/docker/docker/api/types/volume"
+	dtypes "github.com/codeswhat/sockguard/v3/app/compat/internal/dockerv28/types"
+	dcontainer "github.com/codeswhat/sockguard/v3/app/compat/internal/dockerv28/types/container"
+	dimage "github.com/codeswhat/sockguard/v3/app/compat/internal/dockerv28/types/image"
+	dnetwork "github.com/codeswhat/sockguard/v3/app/compat/internal/dockerv28/types/network"
+	dswarm "github.com/codeswhat/sockguard/v3/app/compat/internal/dockerv28/types/swarm"
+	dsystem "github.com/codeswhat/sockguard/v3/app/compat/internal/dockerv28/types/system"
+	dvolume "github.com/codeswhat/sockguard/v3/app/compat/internal/dockerv28/types/volume"
 	mcommon "github.com/moby/moby/api/types/common"
 	mcontainer "github.com/moby/moby/api/types/container"
 	mimage "github.com/moby/moby/api/types/image"
@@ -151,13 +151,13 @@ func generate(t *testing.T, ep endpoint, typ reflect.Type) []byte {
 // has netip.Addr, so it is only a valid body for docker v28. The moby/api
 // fixture is strict enough for both libraries.
 func decodeTargets(ep endpoint, source string) map[string]reflect.Type {
-	if source == "docker/docker" {
-		return map[string]reflect.Type{"docker/docker": ep.types.docker}
+	if source == "docker v28" {
+		return map[string]reflect.Type{"docker v28": ep.types.docker}
 	}
 	if ep.ownLibOnly {
 		return map[string]reflect.Type{"moby/api": ep.types.moby}
 	}
-	return map[string]reflect.Type{"moby/api": ep.types.moby, "docker/docker": ep.types.docker}
+	return map[string]reflect.Type{"moby/api": ep.types.moby, "docker v28": ep.types.docker}
 }
 
 func decodeInto(body []byte, typ reflect.Type) error {
@@ -211,7 +211,7 @@ type sources struct {
 }
 
 func fixtureSources(ep endpoint) []sources {
-	return []sources{{"moby/api", ep.types.moby}, {"docker/docker", ep.types.docker}}
+	return []sources{{"moby/api", ep.types.moby}, {"docker v28", ep.types.docker}}
 }
 
 // TestRedactedResponsesDecodeIntoClientTypes drives the response filter over

@@ -170,6 +170,10 @@ test("Gosec scans canonical app packages with audited suppressions", () => {
 
   const packages = goList(["./app/..."]).trim().split("\n").filter(Boolean);
   assert.ok(packages.length > 0, "Gosec target must resolve at least one canonical package");
+  assert.ok(
+    !packages.some((name) => name.includes("/app/compat")),
+    "app/compat is its own module, so Gosec's target must not reach it",
+  );
 
   const generated = execFileSync("git", ["ls-files", "app"], {
     cwd: repoRoot,
@@ -178,7 +182,7 @@ test("Gosec scans canonical app packages with audited suppressions", () => {
   })
     .trim()
     .split("\n")
-    .filter((path) => path.endsWith(".go"))
+    .filter((path) => path.endsWith(".go") && !path.startsWith("app/compat/"))
     .filter((path) => /^\/\/ Code generated .* DO NOT EDIT\.$/m.test(read(path)));
   assert.equal(generated.length, 14, "approved generated-file inventory changed");
   for (const path of generated) {
