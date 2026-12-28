@@ -67,10 +67,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The startup and reload warning that `set_container_fields` doesn't cover `POST /libpod/containers/create` no longer fires for a profile that no listener's `allowed_profiles` admits, or for top-level rules when no listener admits unprofiled clients.
-- Apply `deny_unconfined_system_paths` to `proc` and `sysfs` entries in `mounts` on Podman's native container and pod creates, and require `ro` on a `cgroup` or `cgroup2` entry, which may only add `nosuid`, `nodev`, `noexec` or `relatime`.
-- Limit the options a create can set for the container's `/proc` (`procfs_opts`, or `proc-opts` in the security options) to `hidepid=`, `gid=`, `subset=`, `ro`, `rw`, `nosuid`, `nodev`, `noexec` and `relatime`.
-- Refuse a bind, volume, image volume, overlay or tmpfs at `/proc` in a container or pod create, including `-v /proc:/proc`. A Podman `mounts` entry there must have type `proc`. A bind of the host's `/proc` to another path, such as `/host/proc`, isn't affected.
-- `allow_runtime_annotations` now also covers `org.systemd.property.*` and `org.criu.config` on both create routes. They're refused unless it's on.
 - Flag added capabilities (`cap_add`) on an approval ask for a Podman `/libpod/containers/create`, as a Docker create already is.
 - Correct the wollomatic migration guide: `clients.container_labels` doesn't admit a caller by name. It shows a fixed address in place of hostname admission.
 - Refuse a config with content after its first YAML document. Sockguard read only the first document, so a space before the first key, or a second `---` document, silently dropped the rest, and `validate --strict` could pass with the built-in default rules.
@@ -120,6 +116,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Set a login mode for Drydock in the README quick start and publish its UI on loopback. A new install refused every login without it.
 - Refuse links in a container archive upload whose place in the archive changes where they point: a hard link to a symlink, a symlink written through another symlink, and a target such as `dir/../file`. `allow_escaping_links` allows them.
 - Refuse a Podman build secret whose file isn't in the uploaded build context, instead of leaving Podman to report it.
+
+## [3.5.17] - 2026-12-28
+
+### Security
+
+- Limit the options a create can set for the container's `/proc` (`procfs_opts`, or `proc-opts` in the security options) to `hidepid=`, `gid=`, `subset=`, `ro`, `rw`, `nosuid`, `nodev`, `noexec` and `relatime`.
+- Refuse a bind, volume, image volume, overlay or tmpfs at `/proc` in a container or pod create, including `-v /proc:/proc`. A Podman `mounts` entry there must have type `proc`. A bind of the host's `/proc` to another path, such as `/host/proc`, isn't affected.
+- Apply `deny_unconfined_system_paths` to `proc` and `sysfs` entries in `mounts` on Podman's native container and pod creates, and require `ro` on a `cgroup` or `cgroup2` entry, which may only add `nosuid`, `nodev`, `noexec` or `relatime`.
+- `allow_runtime_annotations` now also covers `org.systemd.property.*` and `org.criu.config` on both create routes. They're refused unless it's on.
 
 ## [3.5.16] - 2026-12-25
 
