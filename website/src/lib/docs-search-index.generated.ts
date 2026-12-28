@@ -315,6 +315,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [16,"From Sockguard v2.1 to v2.2","from-sockguard-v21-to-v22"],
   [16,"Upgrading to v2.3","upgrading-to-v23"],
   [16,"Upgrading to v2.4","upgrading-to-v24"],
+  [16,"Upgrading to v3.6","upgrading-to-v36"],
   [16,"From Sockguard v2 to v3","from-sockguard-v2-to-v3"],
   [16,"What v3 includes","what-v3-includes"],
   [16,"Deprecation schedule","deprecation-schedule"],

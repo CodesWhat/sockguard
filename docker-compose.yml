@@ -25,7 +25,7 @@ services:
 
   # Example: drydock using sockguard as its socket proxy
   drydock:
-    image: codeswhat/drydock:latest@sha256:a4f85f4aebc8c5bca92e03b2bad9317c8e5e88bead944b11d9c6920e8b97d552
+    image: codeswhat/drydock:latest@sha256:38cef392a9918257d5678eb5dcb79d78c71f19bd36f9dfde216ee2300ce6cccc
     container_name: drydock
     depends_on:
       - sockguard

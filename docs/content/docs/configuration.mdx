@@ -590,7 +590,7 @@ An allowed path is trusted without a look at its value, so list only fields you 
 
 ## Container Healthcheck
 
-Images released after v3.5.16 declare a `HEALTHCHECK` that runs `sockguard healthcheck`, so `docker compose up --wait` and `depends_on` with `condition: service_healthy` work even though the image has no shell. The command exits 0 when the proxy answers and 1 when it doesn't, within 3 seconds (`--timeout` changes that).
+Images from v3.6.0 on declare a `HEALTHCHECK` that runs `sockguard healthcheck`, so `docker compose up --wait` and `depends_on` with `condition: service_healthy` work even though the image has no shell. The command exits 0 when the proxy answers and 1 when it doesn't, within 3 seconds (`--timeout` changes that).
 
 ```yaml filename="docker-compose.yml"
 services:
