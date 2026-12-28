@@ -1176,6 +1176,12 @@
     max-width: 26em;
     margin: 12px 0;
   }
+  .fnote {
+    font-size: 12px;
+    color: var(--tx-sec);
+    max-width: 80ch;
+    margin: 0 0 18px;
+  }
   .icons {
     display: flex;
     gap: 8px;
