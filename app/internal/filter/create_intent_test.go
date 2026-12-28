@@ -244,6 +244,7 @@ const (
 // row, on a row that no longer differs, and on a row with no reason.
 var intentShapeDifferences = map[intentDiffKey]string{
 	{"bind-allowed", "Mounts"}:                diffBindOptions,
+	{"proc-other-mount", "Mounts"}:            "Libpod names a source for a tmpfs mount and HostConfig.Tmpfs has none.",
 	{"bind-host-etc", "Mounts"}:               diffBindOptions,
 	{"bind-mounts-form", "Mounts"}:            diffBindOptions,
 	{"bind-propagation-default", "Mounts"}:    diffBindOptions,

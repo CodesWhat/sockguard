@@ -267,6 +267,7 @@ var parityCorpus = []parityPair{
 	{name: "storage-opts", compat: `{"HostConfig":{"StorageOpt":{"size":"1G"}}}`, libpod: `{"storage_opts":{"size":"1G"}}`, knobs: []string{"storage-opts-allow", "storage-opts-deny"}},
 	{name: "annotations-run-oci", compat: `{"HostConfig":{"Annotations":{"run.oci.keep_original_groups":"1"}}}`, libpod: `{"annotations":{"run.oci.keep_original_groups":"1"}}`, knobs: []string{"allow-annotations"}},
 	{name: "proc-options", compat: `{"HostConfig":{"SecurityOpt":["no-new-privileges:true","proc-opts=hidepid=2,exec"]}}`, libpod: `{"procfs_opts":["hidepid=2","exec"]}`},
+	{name: "proc-other-mount", compat: `{"HostConfig":{"Tmpfs":{"/proc":"noexec,nosuid,nodev"}}}`, libpod: `{"mounts":[{"destination":"/proc","type":"tmpfs","source":"tmpfs","options":["noexec","nosuid","nodev"]}]}`},
 	{name: "proc-options-plain", compat: `{"HostConfig":{"SecurityOpt":["no-new-privileges:true","proc-opts=hidepid=2,nosuid"]}}`, libpod: `{"procfs_opts":["hidepid=2","nosuid"]}`},
 	{name: "annotations-plain", compat: `{"HostConfig":{"Annotations":{"team":"a"}}}`, libpod: `{"annotations":{"team":"a"}}`},
 	{name: "annotations-podman-acted", compat: `{"HostConfig":{"Annotations":{"io.podman.annotations.autoremove":"TRUE"}}}`, libpod: `{"annotations":{"io.podman.annotations.autoremove":"TRUE"}}`, knobs: []string{"allow-annotations"}},

@@ -43,6 +43,14 @@ func (p libpodPodCreatePolicy) denyInheritedFieldsReason(ctx context.Context, re
 	}, []createDim{dimBindPropagation}); reason != "" {
 		return podCreateReason(reason)
 	}
+	// A member can set the options of the /proc mount it inherits.
+	if reason := p.container.mountReason(ctx, &libpodContainerCreateRequest{
+		Mounts:         req.Mounts,
+		Volumes:        req.Volumes,
+		OverlayVolumes: req.OverlayVolumes,
+	}, []createDim{dimProcOptions}); reason != "" {
+		return podCreateReason(reason)
+	}
 	if len(req.Devices) > 0 {
 		if reason := p.devicesReason(req.Devices); reason != "" {
 			return podCreateReason(reason)

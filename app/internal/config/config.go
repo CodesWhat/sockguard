@@ -838,9 +838,9 @@ type ContainerCreateRequestBodyConfig struct {
 	// alone or ahead of an "=". Podman writes the container's output to that
 	// path on the daemon host. dockerd has no such option. Default false.
 	AllowLogPath bool `mapstructure:"allow_log_path"`
-	// AllowRuntimeAnnotations permits HostConfig.Annotations keys under
-	// run.oci. or org.systemd.property. and org.criu.config, which switch OCI
-	// runtime behavior on, and the three
+	// AllowRuntimeAnnotations permits org.criu.config and any
+	// HostConfig.Annotations key that starts with run.oci. or
+	// org.systemd.property., which switch OCI runtime behavior on, and the three
 	// io.podman.annotations. keys Podman acts on (cid-file, autoremove,
 	// autoremove-image). Podman maps HostConfig.Annotations into the
 	// container's annotations, and removes the cid-file path when the
@@ -1104,9 +1104,9 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// container_create.deny_negative_oom_score_adj. Default false.
 	DenyNegativeOomScoreAdj bool `mapstructure:"deny_negative_oom_score_adj"`
 
-	// AllowRuntimeAnnotations permits "annotations" keys under run.oci. or
-	// org.systemd.property. and org.criu.config, which switch OCI runtime
-	// behavior on. Other annotation keys, including the
+	// AllowRuntimeAnnotations permits org.criu.config and any "annotations"
+	// key that starts with run.oci. or org.systemd.property., which switch
+	// OCI runtime behavior on. Other annotation keys, including the
 	// io.podman.annotations. markers podman-remote sends, are not gated.
 	// Default false.
 	AllowRuntimeAnnotations bool `mapstructure:"allow_runtime_annotations"`

@@ -96,7 +96,8 @@ const (
 	// SecurityOpt entry is part of dimSecurityOpt.
 	dimSystemPaths
 	// dimProcOptions is the option list for /proc: compat's proc-opts
-	// SecurityOpt entry and libpod's procfs_opts.
+	// SecurityOpt entry and libpod's procfs_opts. It also refuses any other
+	// kind of mount at /proc.
 	dimProcOptions
 	// dimNoNewPrivs is require_no_new_privileges.
 	dimNoNewPrivs

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"path"
 	"slices"
 	"strings"
 )
@@ -310,12 +311,31 @@ func procOptionAllowed(option string) bool {
 }
 
 // evalProcOptions refuses an option for /proc that procOptionAllowed doesn't
-// list.
+// list, and any mount at /proc other than libpod's own proc type, so the
+// options only ever apply to a proc mount.
 func evalProcOptions(it *createIntent, p *createPolicy) string {
-	if !it.Sec.ProcOptRefused {
-		return ""
+	prefix := createTemplates(p).prefix
+	if it.Sec.ProcOptRefused {
+		return procOptionDenyReason(it.Sec.RefusedProcOpt, prefix)
 	}
-	return procOptionDenyReason(it.Sec.RefusedProcOpt, createTemplates(p).prefix)
+	for i := range it.Mounts {
+		m := &it.Mounts[i]
+		if !isProcDest(m) || (p.shape == createShapeLibpod && m.Kind == mountOther && m.Type == "proc") {
+			continue
+		}
+		return prefix + " denied: only a proc mount is allowed at /proc"
+	}
+	return ""
+}
+
+// isProcDest reports whether a mount lands on /proc. A HostConfig.Tmpfs key can
+// carry options after a colon on a Podman upstream.
+func isProcDest(m *mountIntent) bool {
+	dest := m.Dest
+	if m.Origin == createOriginTmpfs {
+		dest, _, _ = strings.Cut(dest, ":")
+	}
+	return strings.Contains(dest, "proc") && path.Clean("/"+strings.TrimSpace(dest)) == "/proc"
 }
 
 func procOptionDenyReason(option, subject string) string {

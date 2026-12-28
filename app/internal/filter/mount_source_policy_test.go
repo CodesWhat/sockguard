@@ -79,6 +79,47 @@ func TestProcOptionsAreAnAllowlist(t *testing.T) {
 	}
 }
 
+func TestOnlyAProcMountIsAllowedAtProc(t *testing.T) {
+	allow := PolicyConfig{
+		ContainerCreate:       ContainerCreateOptions{AllowAllCapabilities: true, AllowedBindMounts: []string{"/srv"}},
+		LibpodContainerCreate: LibpodContainerCreateOptions{AllowedBindMounts: []string{"/srv"}},
+	}
+	for _, tc := range []struct {
+		dest   string
+		denied bool
+	}{
+		{"/proc", true}, {"/proc/", true}, {"//proc", true}, {"/x/../proc", true},
+		{"/host/proc", false}, {"/proc2", false}, {"/data", false},
+	} {
+		t.Run(tc.dest, func(t *testing.T) {
+			dest := strconv.Quote(tc.dest)
+			for _, body := range []string{
+				`{"HostConfig":{"Binds":["/srv:` + tc.dest + `:ro"]}}`,
+				`{"HostConfig":{"Binds":["data:` + tc.dest + `"]}}`,
+				`{"HostConfig":{"Tmpfs":{` + dest + `:"noexec,nosuid,nodev"}}}`,
+				`{"HostConfig":{"Mounts":[{"Type":"bind","Source":"/srv","Target":` + dest + `,"ReadOnly":true}]}}`,
+				`{"HostConfig":{"Mounts":[{"Type":"volume","Source":"data","Target":` + dest + `}]}}`,
+				`{"Volumes":{` + dest + `:{}}}`,
+			} {
+				assertFilterCreateRoundTrip(t, "/v1.47/containers/create", body, allow, tc.denied)
+			}
+			for _, fields := range []string{
+				`"mounts":[{"type":"cgroup","source":"cgroup","destination":` + dest + `,"options":["ro"]}]`,
+				`"mounts":[{"type":"tmpfs","source":"tmpfs","destination":` + dest + `,"options":["noexec","nosuid","nodev"]}]`,
+				`"mounts":[{"type":"bind","source":"/srv","destination":` + dest + `,"options":["ro"]}]`,
+				`"volumes":[{"Name":"data","Dest":` + dest + `,"Options":["ro"]}]`,
+				`"overlay_volumes":[{"source":"/srv","destination":` + dest + `}]`,
+			} {
+				assertFilterCreateRoundTrip(t, "/v5.0.0/libpod/containers/create", `{"systemd":"false",`+fields+`}`, allow, tc.denied)
+				assertFilterCreateRoundTrip(t, "/v5.0.0/libpod/pods/create", `{"name":"p",`+fields+`}`, allow, tc.denied)
+			}
+			proc := `"mounts":[{"type":"proc","source":"proc","destination":` + dest + `,"options":["nosuid"]}]`
+			assertFilterCreateRoundTrip(t, "/v5.0.0/libpod/containers/create", `{"systemd":"false",`+proc+`}`, allow, false)
+			assertFilterCreateRoundTrip(t, "/v5.0.0/libpod/pods/create", `{"name":"p",`+proc+`}`, allow, false)
+		})
+	}
+}
+
 func TestLibpodSystemdPropertyAnnotationIsDenied(t *testing.T) {
 	const body = `{"systemd":"false","annotations":{"org.systemd.property.Slice":"'other.slice'"}}`
 	assertFilterCreateRoundTrip(t, "/libpod/containers/create", body, PolicyConfig{}, true)
