@@ -2906,7 +2906,20 @@ func validateServiceConfig(prefix string, cfg ServiceRequestBodyConfig) []string
 	errs = append(errs, validateLogDriverEntries(prefix, "service", cfg.AllowedLogDrivers, cfg.AllowedLogEndpointOptions)...)
 	errs = append(errs, validateBindPropagationEntries(prefix, "service", cfg.AllowedBindPropagation)...)
 	errs = append(errs, validateNetworkExposureEntries(prefix, "service", cfg.AllowedPortHostIPs, cfg.AllowedNetworks)...)
+	errs = append(errs, validateServiceImageTrust(prefix, cfg)...)
 	return errs
+}
+
+// validateServiceImageTrust checks service.image_trust. Its registry scope is
+// not the container surfaces': the service policy takes it from the service
+// block's own registry fields, and ignores both the scope fields inside
+// image_trust and allowed_images.
+func validateServiceImageTrust(prefix string, cfg ServiceRequestBodyConfig) []string {
+	var scopeErrs []string
+	if !cfg.AllowAllRegistries && !cfg.AllowOfficial && len(cfg.AllowedRegistries) == 0 {
+		scopeErrs = []string{fmt.Sprintf("%s.service: allow_all_registries, allow_official, or allowed_registries is required when image_trust.mode is not off (service image trust takes its registry scope from these, not from image_trust or allowed_images)", prefix)}
+	}
+	return validateImageTrustBlock(prefix+".service.image_trust", cfg.ImageTrust, scopeErrs)
 }
 
 func validateSwarmConfig(prefix string, cfg SwarmRequestBodyConfig) []string {
@@ -3133,7 +3146,25 @@ func validPluginCapability(value string) bool {
 	return strings.TrimSpace(value) != ""
 }
 
+// validateImageTrustConfig checks the image_trust block of a container create
+// surface, which carries its own registry scope.
 func validateImageTrustConfig(prefix string, cfg ImageTrustConfig, allowedImages []string) []string {
+	var scopeErrs []string
+	// Signature discovery contacts the registry the client's image reference
+	// names, so it must be scoped. An exact allowed_images list already pins
+	// the registry of every reference.
+	if len(allowedImages) == 0 && !cfg.AllowAllRegistries && !cfg.AllowOfficial && len(cfg.AllowedRegistries) == 0 {
+		scopeErrs = append(scopeErrs,
+			prefix+": allow_all_registries, allow_official, or allowed_registries is required when mode is not off so signature discovery cannot be pointed at arbitrary hosts (for example allowed_registries: [ghcr.io], or pin exact images with allowed_images: [ghcr.io/org/app:1.0])",
+		)
+	}
+	scopeErrs = append(scopeErrs, validateRegistryHostEntries(prefix, "allowed_registries", cfg.AllowedRegistries)...)
+	return validateImageTrustBlock(prefix, cfg, scopeErrs)
+}
+
+// validateImageTrustBlock checks what every image_trust block shares. scopeErrs
+// is the caller's registry scope verdict, which only counts when the block is on.
+func validateImageTrustBlock(prefix string, cfg ImageTrustConfig, scopeErrs []string) []string {
 	if cfg.Mode == "" || cfg.Mode == "off" {
 		// nothing to validate when feature is disabled
 		return nil
@@ -3150,15 +3181,7 @@ func validateImageTrustConfig(prefix string, cfg ImageTrustConfig, allowedImages
 		)
 	}
 
-	// Signature discovery contacts the registry the client's image reference
-	// names, so it must be scoped. An exact allowed_images list already pins
-	// the registry of every reference.
-	if len(allowedImages) == 0 && !cfg.AllowAllRegistries && !cfg.AllowOfficial && len(cfg.AllowedRegistries) == 0 {
-		errs = append(errs,
-			prefix+": allow_all_registries, allow_official, or allowed_registries is required when mode is not off so signature discovery cannot be pointed at arbitrary hosts (for example allowed_registries: [ghcr.io], or pin exact images with allowed_images: [ghcr.io/org/app:1.0])",
-		)
-	}
-	errs = append(errs, validateRegistryHostEntries(prefix, "allowed_registries", cfg.AllowedRegistries)...)
+	errs = append(errs, scopeErrs...)
 
 	keys := make([]signingKeyEntry, len(cfg.AllowedSigningKeys))
 	for i, k := range cfg.AllowedSigningKeys {
@@ -3199,27 +3222,21 @@ func imageTrustSigningKeyErrors(prefix string, body RequestBodyConfig) []string 
 	for _, surface := range []struct {
 		name  string
 		trust ImageTrustConfig
-		// blankReported marks the surfaces validateImageTrustConfig covers,
-		// which already refuses a blank pem.
-		blankReported bool
 	}{
-		{"container_create", body.ContainerCreate.ImageTrust, true},
-		{"libpod_container_create", body.LibpodContainerCreate.ImageTrust, true},
-		{"service", body.Service.ImageTrust, false},
+		{"container_create", body.ContainerCreate.ImageTrust},
+		{"libpod_container_create", body.LibpodContainerCreate.ImageTrust},
+		{"service", body.Service.ImageTrust},
 	} {
 		if surface.trust.Mode == "" || surface.trust.Mode == "off" {
 			continue
 		}
 		for i, key := range surface.trust.AllowedSigningKeys {
-			field := fmt.Sprintf("%s.%s.image_trust.allowed_signing_keys[%d]", prefix, surface.name, i)
+			// validateImageTrustBlock already refuses a blank pem.
 			if strings.TrimSpace(key.PEM) == "" {
-				if !surface.blankReported {
-					errs = append(errs, requiredFieldError(field+".pem"))
-				}
 				continue
 			}
 			if _, _, err := sigverify.CompileKey(key.PEM); err != nil {
-				errs = append(errs, fmt.Sprintf("%s: %v", field, err))
+				errs = append(errs, fmt.Sprintf("%s.%s.image_trust.allowed_signing_keys[%d]: %v", prefix, surface.name, i, err))
 			}
 		}
 	}

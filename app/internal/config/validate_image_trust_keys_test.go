@@ -81,7 +81,10 @@ func TestValidateImageTrustSigningKeys(t *testing.T) {
 					for _, key := range tt.keys {
 						trust.AllowedSigningKeys = append(trust.AllowedSigningKeys, SigningKeyConfig{PEM: key})
 					}
-					surface.set(scope.body(&cfg), trust)
+					body := scope.body(&cfg)
+					surface.set(body, trust)
+					// Service image trust takes its registry scope from here.
+					body.Service.AllowedRegistries = []string{"ghcr.io"}
 
 					for mode, validate := range map[string]func(*Config) error{"full": Validate, "structural": ValidateStructural} {
 						err := validate(&cfg)
@@ -98,7 +101,7 @@ func TestValidateImageTrustSigningKeys(t *testing.T) {
 						// A profile's blank pem keeps the index path of the
 						// existing required-field check.
 						path := scope.path
-						if tt.name == "blank key" && surface.name != "service" && scope.name == "profile" {
+						if tt.name == "blank key" && scope.name == "profile" {
 							path = "clients.profiles[0].request_body"
 						}
 						want := path + "." + surface.name + ".image_trust.allowed_signing_keys" + tt.wantSuffix
