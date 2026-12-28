@@ -1664,12 +1664,14 @@ assert_remote_update_trigger() {
   #      1.5.2 refuses it 404 "trigger not found"; 1.6.x gets one step
   #      further and refuses it 400 "No update available for this
   #      container", which still means it accepted the request shape.
+  #      Later releases check the registry themselves, so they can also
+  #      refuse it 409 "Trigger not matched by container label".
   #      There is no topology in this bundle where updates flow: drydock's
   #      watch-now delegates registry checks to the Portwing agent, whose
   #      watcher endpoint answers 501 "registry checking is performed by
   #      the Drydock controller" (portwing
-  #      internal/adapter/drydock/routes.go), so updateAvailable can never
-  #      flip either. A malformed body is a different 400, "Invalid trigger
+  #      internal/adapter/drydock/routes.go). Older releases therefore never
+  #      see an update. A malformed body is a different 400, "Invalid trigger
   #      request body" -- reading the body rather than the bare status is
   #      what keeps that distinction, and what proves the request shape is
   #      right.
@@ -1679,8 +1681,8 @@ assert_remote_update_trigger() {
   # sockguard-mediated inventory sync (presence), and a correctly-shaped
   # trigger invocation reaches drydock's trigger API and is refused, as
   # unconfigured (404 "trigger not found") or as having nothing to update
-  # (400 "no update available") -- the documented boundary for the audited
-  # bundle. Both accepted refusals are matched on the response BODY, not on
+  # (400 "no update available") or as not labelled for updates (409) -- the
+  # documented boundary for the audited bundle. All three are matched on the response BODY, not on
   # the status alone: a wrong trigger URL also answers 404, so a bare-status
   # check would let this assertion pass while testing nothing, which is the
   # exact shape of the bug that hid in the store poll above. A 2xx means an
@@ -1854,6 +1856,20 @@ assert_remote_update_trigger() {
         record_result "$name" FAIL "trigger invocation was refused 400 -- the request shape regressed (want 404 'trigger not found' or 400 'no update available'); body: $(head -c 300 "${SCRATCH_DIR}/trigger-response.json" 2>/dev/null)"
       fi
       ;;
+    409)
+      # The 400 above only happens while drydock hasn't checked the registry
+      # yet. Once it has, the old sentinel image has an update, so drydock gets
+      # one step further and refuses because the container has no
+      # dd.action.include label. Which one a run sees is timing (400 in run
+      # 52236631710, 409 in run 52237188593, same images). Match the body, since
+      # a 409 for an update already queued would mean one was accepted.
+      if jq -e '(.error // "") | test("^trigger not matched by container label"; "i")' \
+        "${SCRATCH_DIR}/trigger-response.json" >/dev/null 2>&1; then
+        record_result "$name" PASS "sentinel synced into drydock's store through sockguard-mediated Portwing polling; a correctly-shaped trigger invocation was refused because the sentinel isn't labelled for updates (409) -- the audited bundle's documented boundary"
+      else
+        record_result "$name" FAIL "trigger invocation returned 409 but not drydock's missing-label refusal; body: $(head -c 300 "${SCRATCH_DIR}/trigger-response.json" 2>/dev/null)"
+      fi
+      ;;
     *)
       # 501 used to sit in the accepting arm alongside 404, unvalidated. No
       # row has ever returned it: the 2026-08-20 run recorded 404 on
@@ -1862,7 +1878,7 @@ assert_remote_update_trigger() {
       # different service from the drydock:3000 API this posts to. Failing
       # here prints the status and body, so a real 501 becomes a pinnable
       # fact rather than a silent pass on a status nobody has observed.
-      record_result "$name" FAIL "trigger invocation returned ${trigger_status} (body: $(head -c 300 "${SCRATCH_DIR}/trigger-response.json" 2>/dev/null)), want 404 'trigger not found' or 400 'no update available'"
+      record_result "$name" FAIL "trigger invocation returned ${trigger_status} (body: $(head -c 300 "${SCRATCH_DIR}/trigger-response.json" 2>/dev/null)), want 404 'trigger not found', 400 'no update available' or 409 'trigger not matched by container label'"
       ;;
   esac
 }
