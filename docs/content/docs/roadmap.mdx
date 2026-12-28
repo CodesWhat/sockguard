@@ -370,7 +370,7 @@ not a published v3.1 release or a statement-coverage score.
 | Podman builds | The SBOM scanner query parameters (`sbom-*`) on `/build` and `/libpod/build` are gated. The scanner command and image need `allow_run_instructions` and an `allowed_podman_controls` grant, and the output parameters need `insecure_allow_body_blind_writes`. |
 | Podman create | The native container create enforces `require_no_new_privileges`, `require_drop_all_capabilities`, `required_labels` and `deny_selinux_label_override`, refuses `cgroups_mode` and `seccomp_policy` values that skip a configured limit or profile, applies the endpoint rules to the `Networks` map, and takes `allowed_secrets`. |
 | Ownership | Named volumes in a create's `Volumes` map, cluster volumes, volume labels and delete races are owner-checked. `ownership.implicit_volumes: create` lets a create name a volume that doesn't exist yet, and the `github-actions-runner` preset uses it. |
-| Support | Only the 3.5.x line gets security fixes. 3.4.x, 3.3.x, 3.2.x and 3.0.x are retired. |
+| Support | From this release, only the 3.5.x line got security fixes, until v3.6.0 replaced it. 3.4.x, 3.3.x, 3.2.x and 3.0.x are retired. |
 | Watchdog | The systemd watchdog settings are parsed the way `sd_watchdog_enabled()` does. |
 
 ## Shipped in v3.5.6
@@ -402,7 +402,7 @@ not a published v3.1 release or a statement-coverage score.
 | Output schemas | Published JSON Schemas for [refusal bodies](https://getsockguard.com/schema/refusal.schema.json), [`/health` and `/ready`](https://getsockguard.com/schema/health.schema.json), [audit events](https://getsockguard.com/schema/audit-event.schema.json), [JSON access log lines](https://getsockguard.com/schema/access-log.schema.json), the [approval webhook](https://getsockguard.com/schema/approval-webhook.schema.json), the [admin API](https://getsockguard.com/schema/admin-api.schema.json) and [approvals API](https://getsockguard.com/schema/approvals-api.schema.json) responses, and the JSON output of [`match`](https://getsockguard.com/schema/match.schema.json), [`verify`](https://getsockguard.com/schema/verify.schema.json), [`report`](https://getsockguard.com/schema/report.schema.json), [`credential new`](https://getsockguard.com/schema/credential.schema.json) and [`version`](https://getsockguard.com/schema/version.schema.json). |
 | Presets | Nextcloud HaRP, Docker MCP server, Dockhand, Glance, Vector, CrowdSec, Telegraf, caddy-docker-proxy, WUD, docker-volume-backup, Ofelia, TSDProxy, Netdata and authentik. |
 | Setup | `sockguard policy from-env` prints the config that matches Tecnativa or LinuxServer variables. The image has a healthcheck and a `linux/arm/v7` build. |
-| Stability | Reason codes, metric names, commands and published schemas stay stable within a major version, and CI checks it. |
+| Stability | Reason codes, metric names, commands and published schemas stay stable within a major version, except for security removals, which the changelog lists. CI checks it. |
 
 ## Shipped in v3.5.17
 

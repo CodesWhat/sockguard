@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [3.6.0] - 2026-12-28
 
-v3.6.0 promotes v3.6.0-rc.1 unchanged in behavior. It can hold a create that goes past a limit for an operator, force container settings on Docker and Podman creates, and limit networks, container names, log destinations and Swarm addresses. It also adds 14 presets, an image healthcheck, a `linux/arm/v7` image, `sockguard policy from-env` and JSON Schemas for its output. Some config files that v3.5 loaded are now refused, so read [Upgrading to v3.6](https://getsockguard.com/docs/migration#upgrading-to-v36) first. The 3.5.x line is retired and gets no more security fixes. The candidate's notes follow below.
+v3.6.0 promotes v3.6.0-rc.1 unchanged in behavior. It can hold a create that goes past a limit for an operator, force container settings on Docker and Podman creates, and limit networks, container names, log destinations and Swarm addresses. It also adds 14 presets, an image healthcheck, a `linux/arm/v7` image, `sockguard policy from-env` and JSON Schemas for its output. Some config files that v3.5 loaded are now refused, so read [Upgrading to v3.6](https://getsockguard.com/docs/migration#upgrading-to-v36) first. The 3.5.x line is retired and gets no more security fixes. The full list of changes is in the [v3.6.0-rc.1 notes](https://github.com/CodesWhat/sockguard/releases/tag/v3.6.0-rc.1).
 
 ## [3.6.0-rc.1] - 2026-12-28
 
