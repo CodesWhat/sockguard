@@ -157,7 +157,7 @@ func fuzzReleasedSixOrNewer(version string) bool {
 }
 
 // FuzzProbeInfo drives a hostile GET /info answer through the two probes that
-// read it. Both fail closed: ProbeCgroupVersion yields only "1" or "2" and
+// read it. Both fail closed: ProbeCgroup yields only version "1" or "2" and
 // ProbeDockerRootDir only an absolute path, each exactly what the daemon sent,
 // and an error never carries a value. A body that decodes to something else is
 // an error, not a guess.
@@ -171,6 +171,9 @@ func FuzzProbeInfo(f *testing.F) {
 	f.Add(uint8(0), []byte(`{"CgroupVersion":2,"CgroupVersion":"2","DockerRootDir":false,"DockerRootDir":"/x"}`))
 	f.Add(uint8(0), []byte(`{"cgroupversion":"1","dockerrootdir":"/x"}`))
 	f.Add(uint8(0), []byte(`{"CgroupVersion":"2"} trailing`))
+	f.Add(uint8(0), []byte(`{"CgroupVersion":"1","SecurityOptions":["name=cgroupns"]}`))
+	f.Add(uint8(0), []byte(`{"CgroupVersion":"1","SecurityOptions":["name=seccomp,profile=default",null]}`))
+	f.Add(uint8(0), []byte(`{"CgroupVersion":"1","SecurityOptions":{}}`))
 	f.Add(uint8(0), []byte(`[]`))
 	f.Add(uint8(0), []byte(`null`))
 	f.Add(uint8(0), []byte(``))
@@ -183,22 +186,33 @@ func FuzzProbeInfo(f *testing.F) {
 		status := fuzzStatuses[int(statusIdx)%len(fuzzStatuses)]
 		client := fuzzClient(status, "", body)
 
-		version, err := ProbeCgroupVersion(context.Background(), client)
+		info, err := ProbeCgroup(context.Background(), client)
 		if err != nil {
-			if version != "" {
-				t.Fatalf("ProbeCgroupVersion(%q) = %q with error %v", body, version, err)
+			if info != (CgroupInfo{}) {
+				t.Fatalf("ProbeCgroup(%q) = %+v with error %v", body, info, err)
 			}
 		} else {
-			if version != "1" && version != "2" {
-				t.Fatalf("ProbeCgroupVersion(%q) = %q, want 1 or 2", body, version)
+			if info.Version != "1" && info.Version != "2" {
+				t.Fatalf("ProbeCgroup(%q) version = %q, want 1 or 2", body, info.Version)
 			}
 			if status != http.StatusOK {
-				t.Fatalf("ProbeCgroupVersion accepted HTTP %d", status)
+				t.Fatalf("ProbeCgroup accepted HTTP %d", status)
 			}
-			var payload struct{ CgroupVersion json.RawMessage }
+			var payload struct{ CgroupVersion, SecurityOptions json.RawMessage }
 			var want string
-			if json.Unmarshal(body, &payload) != nil || json.Unmarshal(payload.CgroupVersion, &want) != nil || want != version {
-				t.Fatalf("ProbeCgroupVersion(%q) = %q, which the body does not carry", body, version)
+			if json.Unmarshal(body, &payload) != nil || json.Unmarshal(payload.CgroupVersion, &want) != nil || want != info.Version {
+				t.Fatalf("ProbeCgroup(%q) version = %q, which the body does not carry", body, info.Version)
+			}
+			var options []string
+			if len(payload.SecurityOptions) > 0 && json.Unmarshal(payload.SecurityOptions, &options) != nil {
+				t.Fatalf("ProbeCgroup(%q) accepted malformed SecurityOptions", body)
+			}
+			private := false
+			for _, option := range options {
+				private = private || strings.Contains(","+option+",", ",name=cgroupns,")
+			}
+			if info.PrivateDefault != private {
+				t.Fatalf("ProbeCgroup(%q) PrivateDefault = %v, want %v", body, info.PrivateDefault, private)
 			}
 		}
 

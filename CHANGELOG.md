@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Build the image from source with Podman 4.9, the version on Ubuntu 24.04. It failed in v3.6.0 with an attempt to pull `runtime-amd64`. The published images weren't affected.
+- The Watchtower, Drydock, Portwing and Portainer presets can recreate containers on cgroup v1 hosts such as Synology. Sockguard refused the new container because it replays `CgroupnsMode: "host"`, and Watchtower had already removed the old one by then. The presets now set `allow_host_cgroupns_on_cgroup_v1: true`, which has no effect on cgroup v2. It also stays off now when a cgroup v1 daemon is set to `default-cgroupns-mode: private`. Arcane's standalone updates opt-in includes it too. If you use a copy of a preset, set it in yours.
 
 ### Changed
 

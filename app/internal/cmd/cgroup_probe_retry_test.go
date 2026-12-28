@@ -20,7 +20,7 @@ type fakeCgroupProber struct {
 	onCall   func(n int64)
 }
 
-func (f *fakeCgroupProber) probe(_ context.Context, _ http.RoundTripper, _ upstream.Endpoint) cgroupProbeOutcome {
+func (f *fakeCgroupProber) probe(_ context.Context, _ http.RoundTripper, _ upstream.Endpoint, _ *string) cgroupProbeOutcome {
 	n := f.calls.Add(1)
 	if f.onCall != nil {
 		f.onCall(n)
@@ -120,8 +120,8 @@ func TestCgroupV1TrackerRefreshRetryVerdict(t *testing.T) {
 		wantV1    bool
 	}{
 		{"probe error asks for retry", cgroupProbeFailed, true, false},
-		{"clean not-v1 is final", cgroupProbeNotV1, false, false},
-		{"v1 opens the gate", cgroupProbeV1, false, true},
+		{"clean not-v1 is final", cgroupProbeNotEligible, false, false},
+		{"v1 opens the gate", cgroupProbeEligible, false, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -143,7 +143,7 @@ func TestCgroupV1TrackerRefreshRetryVerdict(t *testing.T) {
 func TestCgroupV1TrackerTransientFailureRecoversBeforeTick(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := &fakeCgroupProber{outcomes: []cgroupProbeOutcome{cgroupProbeFailed, cgroupProbeFailed, cgroupProbeV1}}
+		f := &fakeCgroupProber{outcomes: []cgroupProbeOutcome{cgroupProbeFailed, cgroupProbeFailed, cgroupProbeEligible}}
 		tracker := newSyntheticProbeTracker(f, 5*time.Millisecond, 20*time.Millisecond)
 		stop, _ := runSyntheticTracker(tracker, time.Hour)
 		defer stop()
@@ -175,7 +175,7 @@ func TestCgroupV1TrackerTransientFailureRecoversBeforeTick(t *testing.T) {
 func TestCgroupV1TrackerNotV1IsNotRetried(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := &fakeCgroupProber{outcomes: []cgroupProbeOutcome{cgroupProbeNotV1}}
+		f := &fakeCgroupProber{outcomes: []cgroupProbeOutcome{cgroupProbeNotEligible}}
 		tracker := newSyntheticProbeTracker(f, 5*time.Millisecond, 20*time.Millisecond)
 		stop, _ := runSyntheticTracker(tracker, time.Hour)
 		defer stop()
@@ -268,7 +268,7 @@ func TestCgroupV1TrackerPersistentFailureStopsRetrying(t *testing.T) {
 // that probe's late v1 answer, and no retry follows.
 func TestCgroupV1TrackerUnwantedMidProbeStaysClosed(t *testing.T) {
 	t.Parallel()
-	f := &fakeCgroupProber{outcomes: []cgroupProbeOutcome{cgroupProbeV1}}
+	f := &fakeCgroupProber{outcomes: []cgroupProbeOutcome{cgroupProbeEligible}}
 	tracker := newFakeProbeTracker(t, f)
 	f.onCall = func(int64) { tracker.setWanted(false) }
 	if retry := tracker.refresh(t.Context()); retry {
@@ -319,7 +319,7 @@ func TestCgroupV1TrackerCancelStopsRetry(t *testing.T) {
 // A reload that enables the option while /info errors kicks the run loop, which
 // retries on its backoff and opens the gate long before the regular tick.
 func TestReloadCgroupProbeFailureRetriesBeforeTick(t *testing.T) {
-	f := &fakeCgroupProber{outcomes: []cgroupProbeOutcome{cgroupProbeFailed, cgroupProbeV1}}
+	f := &fakeCgroupProber{outcomes: []cgroupProbeOutcome{cgroupProbeFailed, cgroupProbeEligible}}
 	tracker := newFakeProbeTracker(t, f)
 	tracker.seed(false, false)
 
