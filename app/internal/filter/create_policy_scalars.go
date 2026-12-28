@@ -391,6 +391,13 @@ func volumeDriverDenyReason(allowed map[string]struct{}, name, subject, field st
 // gates.
 const runtimeAnnotationPrefix = "run.oci."
 
+// systemdPropertyAnnotationPrefix keys become properties of the container's
+// systemd scope in both crun and runc.
+const systemdPropertyAnnotationPrefix = "org.systemd.property."
+
+// criuConfigAnnotation sets the CRIU config file runc uses.
+const criuConfigAnnotation = "org.criu.config"
+
 // podmanActedAnnotations are the io.podman.annotations.* keys Podman acts on
 // instead of only reading back. cid-file names a host path Podman removes
 // with os.Remove when the container is removed, and autoremove and
@@ -406,7 +413,8 @@ var podmanActedAnnotations = [...]string{
 // runtimeAnnotationsDenyReason is the shared annotation gate. The native
 // SpecGenerator.Annotations and the Docker-compat HostConfig.Annotations both
 // end up in the same Podman container annotations, so both are held to it. A
-// key is refused when it starts with runtimeAnnotationPrefix in any letter
+// key is refused when it starts with runtimeAnnotationPrefix or
+// systemdPropertyAnnotationPrefix, or is criuConfigAnnotation, in any letter
 // case, so a spelling the runtime would not act on is refused too, and keys
 // are checked in sorted order so the reason is stable.
 //
@@ -425,7 +433,7 @@ func runtimeAnnotationsDenyReason(annotations map[string]string, allow, dockerUp
 	slices.Sort(keys)
 	for _, key := range keys {
 		folded := strings.ToLower(strings.TrimSpace(key))
-		if strings.HasPrefix(folded, runtimeAnnotationPrefix) || (!dockerUpstream && slices.Contains(podmanActedAnnotations[:], folded)) {
+		if strings.HasPrefix(folded, runtimeAnnotationPrefix) || strings.HasPrefix(folded, systemdPropertyAnnotationPrefix) || folded == criuConfigAnnotation || (!dockerUpstream && slices.Contains(podmanActedAnnotations[:], folded)) {
 			return fmt.Sprintf("%s denied: runtime annotation %q is not allowed (set allow_runtime_annotations: true)", subject, key)
 		}
 	}

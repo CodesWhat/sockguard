@@ -839,7 +839,8 @@ type ContainerCreateRequestBodyConfig struct {
 	// path on the daemon host. dockerd has no such option. Default false.
 	AllowLogPath bool `mapstructure:"allow_log_path"`
 	// AllowRuntimeAnnotations permits HostConfig.Annotations keys under
-	// run.oci., which switch OCI runtime behavior on, and the three
+	// run.oci. or org.systemd.property. and org.criu.config, which switch OCI
+	// runtime behavior on, and the three
 	// io.podman.annotations. keys Podman acts on (cid-file, autoremove,
 	// autoremove-image). Podman maps HostConfig.Annotations into the
 	// container's annotations, and removes the cid-file path when the
@@ -1068,7 +1069,8 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// AllowedRuntimes, AllowDeviceCgroupRules, AllowedDeviceCgroupRules,
 	// AllowDeviceRequests and DenyUnconfinedSystemPaths are the libpod
 	// spellings of the same-named container_create fields, gating
-	// oci_runtime, device_cgroup_rule, gpus and unmask. Defaults match the
+	// oci_runtime, device_cgroup_rule, gpus and unmask. The last one also
+	// covers proc and sysfs mounts entries. Defaults match the
 	// Docker side: runtimes, cgroup rules and gpus denied, unmask allowed.
 	AllowedRuntimes           []string `mapstructure:"allowed_runtimes"`
 	AllowDeviceCgroupRules    bool     `mapstructure:"allow_device_cgroup_rules"`
@@ -1102,8 +1104,9 @@ type LibpodContainerCreateRequestBodyConfig struct {
 	// container_create.deny_negative_oom_score_adj. Default false.
 	DenyNegativeOomScoreAdj bool `mapstructure:"deny_negative_oom_score_adj"`
 
-	// AllowRuntimeAnnotations permits "annotations" keys under run.oci., which
-	// switch OCI runtime behavior on. Other annotation keys, including the
+	// AllowRuntimeAnnotations permits "annotations" keys under run.oci. or
+	// org.systemd.property. and org.criu.config, which switch OCI runtime
+	// behavior on. Other annotation keys, including the
 	// io.podman.annotations. markers podman-remote sends, are not gated.
 	// Default false.
 	AllowRuntimeAnnotations bool `mapstructure:"allow_runtime_annotations"`

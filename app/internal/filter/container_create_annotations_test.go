@@ -32,6 +32,11 @@ func TestContainerCreateRuntimeAnnotations(t *testing.T) {
 		{"known docker upstream still refuses run.oci in another case", ContainerCreateOptions{DockerUpstream: true}, `{"HostConfig":{"Annotations":{"Run.OCI.Handler":"wasm"}}}`, deny("Run.OCI.Handler")},
 		{"known docker upstream passes harmless metadata", ContainerCreateOptions{DockerUpstream: true}, `{"HostConfig":{"Annotations":{"team":"a"}}}`, ""},
 		{"known docker upstream with opt-in allows run.oci", ContainerCreateOptions{DockerUpstream: true, AllowRuntimeAnnotations: true}, `{"HostConfig":{"Annotations":{"run.oci.seccomp_bpf_data":"x"}}}`, ""},
+		{"systemd property", ContainerCreateOptions{DockerUpstream: true}, `{"HostConfig":{"Annotations":{"org.systemd.property.Slice":"'a.slice'"}}}`, deny("org.systemd.property.Slice")},
+		{"systemd property in another case", ContainerCreateOptions{}, `{"HostConfig":{"Annotations":{"Org.Systemd.Property.TasksMax":"1"}}}`, deny("Org.Systemd.Property.TasksMax")},
+		{"criu config", ContainerCreateOptions{DockerUpstream: true}, `{"HostConfig":{"Annotations":{"org.criu.config":"/etc/x"}}}`, deny("org.criu.config")},
+		{"systemd key that isn't a property", ContainerCreateOptions{}, `{"HostConfig":{"Annotations":{"org.systemd.unit":"a"}}}`, ""},
+		{"systemd property with opt-in", ContainerCreateOptions{AllowRuntimeAnnotations: true}, `{"HostConfig":{"Annotations":{"org.systemd.property.Slice":"'a.slice'"}}}`, ""},
 		{"podman upstream is gated", ContainerCreateOptions{PodmanUpstream: true}, `{"HostConfig":{"Annotations":{"run.oci.handler":"wasm"}}}`, deny("run.oci.handler")},
 	}
 	for _, tt := range tests {

@@ -25,6 +25,39 @@ func TestNativeMountTypesCannotBypassHostPathPolicy(t *testing.T) {
 	}
 }
 
+func TestLibpodSystemMountsFollowTheMaskedPathGate(t *testing.T) {
+	gated := PolicyConfig{LibpodContainerCreate: LibpodContainerCreateOptions{DenyUnconfinedSystemPaths: true}}
+	for _, tc := range []struct {
+		mount              string
+		denied, deniedGate bool
+	}{
+		{`{"type":"proc","source":"proc","destination":"/p"}`, false, true},
+		{`{"type":"proc","source":"proc","destination":"/p","options":["ro"]}`, false, true},
+		{`{"type":"sysfs","source":"sysfs","destination":"/s","options":["rw"]}`, false, true},
+		{`{"type":"cgroup","source":"cgroup","destination":"/c"}`, true, true},
+		{`{"type":"cgroup2","source":"cgroup","destination":"/c","options":["rw"]}`, true, true},
+		{`{"type":"cgroup","source":"cgroup","destination":"/c","options":["ro","rw"]}`, true, true},
+		{`{"type":"cgroup","source":"cgroup","destination":"/c","options":["ro","nosuid"]}`, false, false},
+		{`{"type":"mqueue","source":"mqueue","destination":"/q"}`, false, false},
+		{`{"type":"Proc","source":"proc","destination":"/p"}`, true, true},
+	} {
+		t.Run(tc.mount, func(t *testing.T) {
+			body := `{"systemd":"false","mounts":[` + tc.mount + `]}`
+			assertFilterCreateRoundTrip(t, "/v5.0.0/libpod/containers/create", body, PolicyConfig{}, tc.denied)
+			assertFilterCreateRoundTrip(t, "/v5.0.0/libpod/containers/create", body, gated, tc.deniedGate)
+			pod := `{"name":"p","mounts":[` + tc.mount + `]}`
+			assertFilterCreateRoundTrip(t, "/v5.0.0/libpod/pods/create", pod, PolicyConfig{}, tc.denied)
+			assertFilterCreateRoundTrip(t, "/v5.0.0/libpod/pods/create", pod, gated, tc.deniedGate)
+		})
+	}
+}
+
+func TestLibpodSystemdPropertyAnnotationIsDenied(t *testing.T) {
+	const body = `{"systemd":"false","annotations":{"org.systemd.property.Slice":"'other.slice'"}}`
+	assertFilterCreateRoundTrip(t, "/libpod/containers/create", body, PolicyConfig{}, true)
+	assertFilterCreateRoundTrip(t, "/libpod/containers/create", body, PolicyConfig{LibpodContainerCreate: LibpodContainerCreateOptions{AllowRuntimeAnnotations: true}}, false)
+}
+
 func TestMountSourceMutationDeniedByDefault(t *testing.T) {
 	for _, body := range []string{
 		`{"HostConfig":{"Binds":["/srv/data:/d:U"]}}`,

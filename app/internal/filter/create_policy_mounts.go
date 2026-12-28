@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"slices"
 	"strings"
 )
 
@@ -260,7 +261,16 @@ func libpodMountReason(p *createPolicy, m *mountIntent) string {
 	}
 	if m.Kind != mountBind {
 		switch m.Type {
-		case "tmpfs", "ramfs", "proc", "sysfs", "devpts", "mqueue", "cgroup", "cgroup2":
+		case "cgroup", "cgroup2":
+			// Matches the writable-cgroups refusal on the Docker create.
+			if !slices.Contains(m.Options, "ro") || slices.Contains(m.Options, "rw") {
+				return fmt.Sprintf("libpod container create denied: a %s mount must have the ro option and no rw option", m.Type)
+			}
+		case "proc", "sysfs":
+			if p.denyUnconfinedPaths {
+				return fmt.Sprintf("libpod container create denied: a %s mount is not allowed with deny_unconfined_system_paths", m.Type)
+			}
+		case "tmpfs", "ramfs", "devpts", "mqueue":
 		default:
 			return fmt.Sprintf("libpod container create denied: mount type %q is not supported; use a constrained bind or overlay_volumes mount", m.Type)
 		}
