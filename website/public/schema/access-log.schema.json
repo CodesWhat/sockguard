@@ -153,7 +153,7 @@
       "type": "string"
     },
     "rule": {
-      "description": "Index of the rule that matched, counting from 0, or -1 when no rule matched. It is also 0 when the request was answered before rule evaluation, so read it with reason_code.",
+      "description": "Index of the rule that matched, counting from 0, or -1 when no rule matched, including requests answered before rule evaluation.",
       "type": "integer"
     },
     "status": {

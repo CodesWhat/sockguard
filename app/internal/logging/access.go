@@ -39,7 +39,8 @@ const (
 // ResponseWriter; tests and non-access-log callers can also pass it through
 // request context via WithMeta.
 type RequestMeta struct {
-	Decision   string
+	Decision string
+	// Rule is the 0-based index of the matched rule, or NoRule.
 	Rule       int
 	Reason     string
 	ReasonCode string
@@ -125,6 +126,15 @@ type RequestMeta struct {
 	HijackedStatus int
 }
 
+// NoRule is RequestMeta.Rule when no rule matched, including when the request
+// was answered before rule evaluation. 0 names the first rule.
+const NoRule = -1
+
+// NewRequestMeta returns metadata with no rule matched.
+func NewRequestMeta() *RequestMeta {
+	return &RequestMeta{Rule: NoRule}
+}
+
 // SetHijackedStatus records the status of a response the proxy wrote directly
 // to a hijacked connection, so the access log, audit log, metrics and trace
 // span report it instead of the wrapper's initial 200. A nil meta or a
@@ -201,7 +211,7 @@ type requestMetaCarrier interface {
 
 var requestMetaPool = sync.Pool{
 	New: func() any {
-		return &RequestMeta{}
+		return NewRequestMeta()
 	},
 }
 
@@ -504,7 +514,7 @@ func (m *RequestMeta) SetNormPath(method, normPath string) {
 func getRequestMeta() *RequestMeta {
 	meta, _ := requestMetaPool.Get().(*RequestMeta)
 	if meta == nil {
-		return &RequestMeta{}
+		return NewRequestMeta()
 	}
 	return meta
 }
@@ -515,7 +525,7 @@ func putRequestMeta(meta *RequestMeta) {
 	}
 	putResourcePolicyMeta(meta.ResourcePolicy)
 	PutMutationRecord(meta.Mutation)
-	*meta = RequestMeta{}
+	*meta = RequestMeta{Rule: NoRule}
 	requestMetaPool.Put(meta)
 }
 

@@ -39,7 +39,7 @@ var accessLogDocs = map[string]string{
 	"peer_pid":                     "Unix peer process id, when the kernel reports one.",
 	"normalized_path":              "Path the policy matched. Empty when the request was answered before rule evaluation.",
 	"decision":                     "Empty on requests answered before rule evaluation that weren't refused.",
-	"rule":                         "Index of the rule that matched, counting from 0, or -1 when no rule matched. It is also 0 when the request was answered before rule evaluation, so read it with reason_code.",
+	"rule":                         "Index of the rule that matched, counting from 0, or -1 when no rule matched, including requests answered before rule evaluation.",
 	"profile":                      "Client profile.",
 	"client_credential_id":         "Public id of the header credential that authenticated the request.",
 	"rollout_mode":                 "Present when the profile is in warn or audit mode.",

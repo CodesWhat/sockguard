@@ -30,6 +30,7 @@ func TestOverLimitTrustFailureInsideTheLimitsNeverAsks(t *testing.T) {
 	for _, status := range []int{http.StatusNotFound, http.StatusServiceUnavailable} {
 		for _, hold := range []bool{false, true} {
 			t.Run(http.StatusText(status), func(t *testing.T) {
+				t.Parallel() // most of the time goes on registry retries
 				host, requests := countingRegistry(t, status)
 				image := host + "/acme/app:1"
 				trusted := func(c *holdHarnessConfig) {

@@ -562,6 +562,21 @@ func TestGetRequestMetaReturnsUsableMeta(t *testing.T) {
 	putRequestMeta(meta)
 }
 
+func TestUnmatchedRequestMetaNamesNoRule(t *testing.T) {
+	if got := getRequestMeta().Rule; got != NoRule {
+		t.Errorf("pooled Rule = %d, want %d", got, NoRule)
+	}
+
+	var parked *RequestMeta
+	handler := TraceContextMiddleware()(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		parked = Meta(r.Context())
+	}))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/_ping", nil))
+	if parked == nil || parked.Rule != NoRule {
+		t.Errorf("trace meta = %#v, want Rule %d", parked, NoRule)
+	}
+}
+
 func TestPutRequestMetaResetsFields(t *testing.T) {
 	meta := &RequestMeta{
 		Decision: "deny",
@@ -579,8 +594,8 @@ func TestPutRequestMetaResetsFields(t *testing.T) {
 
 	putRequestMeta(meta)
 
-	if !reflect.DeepEqual(*meta, RequestMeta{}) {
-		t.Fatalf("meta after put = %#v, want zero value", *meta)
+	if !reflect.DeepEqual(*meta, RequestMeta{Rule: NoRule}) {
+		t.Fatalf("meta after put = %#v, want reset value", *meta)
 	}
 }
 
