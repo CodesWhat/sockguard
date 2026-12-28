@@ -786,4 +786,16 @@ export const roadmap: Milestone[] = [
       "Refuses writable cgroup mounts and two more runtime annotations",
     ],
   },
+  {
+    version: "v3.6.0",
+    title: "Over-limit approvals",
+    emoji: "✋",
+    status: "released",
+    items: [
+      "Holds a create that goes past a limit for an operator instead of refusing it",
+      "Forces the user, network mode, security options and more on Docker and Podman creates",
+      "Limits subnets, container names, log destinations and Swarm addresses",
+      "Adds 14 presets, an image healthcheck and a linux/arm/v7 image",
+    ],
+  },
 ];

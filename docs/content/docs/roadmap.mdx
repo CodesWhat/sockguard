@@ -3,9 +3,9 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.5 is the current stable feature line, with v3.5.17 the latest release.
-The setup guide explains how to check readiness after running `sockguard verify` and how to load client rules before connecting workloads. See the [migration guide](/migration) before upgrading.
-Only the 3.5.x line gets security fixes. The 3.4.x, 3.3.x, 3.2.x and 3.0.x lines are retired, so upgrade to 3.5.
+Sockguard v3.6 is the current stable feature line, with v3.6.0 the latest release.
+It can hold a create that goes past a limit for an operator, force container settings, and limit more of what a client can choose. Read [Upgrading to v3.6](/migration#upgrading-to-v36) before you switch.
+Only the 3.6.x line gets security fixes. The 3.5.x, 3.4.x, 3.3.x, 3.2.x and 3.0.x lines are retired, so upgrade to 3.6.
 
 <details className="release-summary">
 <summary>v2.3 release summary</summary>
@@ -391,6 +391,19 @@ not a published v3.1 release or a statement-coverage score.
 | Reports | Compliance report evidence lines say whether each one is met, and which ones are informational. |
 | Release and CI | The chart image pin reaches the development branch through a reviewed PR, pull requests get a benchmark regression gate, the nightly fuzz run fits the shared runner pool and takes a `fuzzers` dispatch input, and new fuzz targets cover more parsers and decoders. |
 
+## Shipped in v3.6.0
+
+| Track | What landed |
+| --- | --- |
+| Over-limit approvals | An `over_limit` block on a container create rule holds a create past a capability, image or resource limit for an operator instead of refusing it. See [Operator Approvals](/approvals#ask-only-past-a-limit). |
+| Forced settings | The `set_container_fields` mutation overwrites the user, network mode, security options, restart policy, log configuration or cgroup parent on Docker and Podman creates. |
+| New limits | Allowlists for network subnets, container names and aliases, exact log destinations, image pull platforms, rule query parameters and Swarm listen and advertise addresses, plus resource ceilings for containers and services. |
+| Refusal detail | `response.deny_verbosity: code` returns the message and the `reason_code`, without the rule or the reason. `clients.profiles[].response.deny_verbosity` sets the level per client. |
+| Output schemas | Published JSON Schemas for [refusal bodies](https://getsockguard.com/schema/refusal.schema.json), [`/health` and `/ready`](https://getsockguard.com/schema/health.schema.json), [audit events](https://getsockguard.com/schema/audit-event.schema.json), [JSON access log lines](https://getsockguard.com/schema/access-log.schema.json), the [approval webhook](https://getsockguard.com/schema/approval-webhook.schema.json), the [admin API](https://getsockguard.com/schema/admin-api.schema.json) and [approvals API](https://getsockguard.com/schema/approvals-api.schema.json) responses, and the JSON output of [`match`](https://getsockguard.com/schema/match.schema.json), [`verify`](https://getsockguard.com/schema/verify.schema.json), [`report`](https://getsockguard.com/schema/report.schema.json), [`credential new`](https://getsockguard.com/schema/credential.schema.json) and [`version`](https://getsockguard.com/schema/version.schema.json). |
+| Presets | Nextcloud HaRP, Docker MCP server, Dockhand, Glance, Vector, CrowdSec, Telegraf, caddy-docker-proxy, WUD, docker-volume-backup, Ofelia, TSDProxy, Netdata and authentik. |
+| Setup | `sockguard policy from-env` prints the config that matches Tecnativa or LinuxServer variables. The image has a healthcheck and a `linux/arm/v7` build. |
+| Stability | Reason codes, metric names, commands and published schemas stay stable within a major version, and CI checks it. |
+
 ## Shipped in v3.5.17
 
 Sockguard limits what a container or pod create can mount at `/proc`, and the options it can set there. Cgroup mounts on Podman's own create must be read-only, `deny_unconfined_system_paths` covers `proc` and `sysfs` mounts, and `allow_runtime_annotations` covers `org.systemd.property.*` and `org.criu.config`.
@@ -444,16 +457,6 @@ See the CHANGELOG for the full list.
 - Mutation regression tests cover admission, ownership, config validation, proxying and response filtering.
 
 See the CHANGELOG for the full list.
-
-## Next release
-
-On the development branch, not in a release yet.
-
-| Track | What landed |
-| --- | --- |
-| Over-limit approvals | An `over_limit` block on a container create rule holds a create past a capability, image or resource limit for an operator instead of refusing it. See [Operator Approvals](/approvals#ask-only-past-a-limit). |
-| Refusal detail | `response.deny_verbosity: code` returns the message and the `reason_code`, without the rule or the reason. `clients.profiles[].response.deny_verbosity` sets the level per client. |
-| Output schemas | Published JSON Schemas for [refusal bodies](https://getsockguard.com/schema/refusal.schema.json), [`/health` and `/ready`](https://getsockguard.com/schema/health.schema.json), [audit events](https://getsockguard.com/schema/audit-event.schema.json), [JSON access log lines](https://getsockguard.com/schema/access-log.schema.json), the [approval webhook](https://getsockguard.com/schema/approval-webhook.schema.json), the [admin API](https://getsockguard.com/schema/admin-api.schema.json) and [approvals API](https://getsockguard.com/schema/approvals-api.schema.json) responses, and the JSON output of [`match`](https://getsockguard.com/schema/match.schema.json), [`verify`](https://getsockguard.com/schema/verify.schema.json), [`report`](https://getsockguard.com/schema/report.schema.json), [`credential new`](https://getsockguard.com/schema/credential.schema.json) and [`version`](https://getsockguard.com/schema/version.schema.json). |
 
 ## Project scope
 

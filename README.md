@@ -47,7 +47,7 @@ CodesWhat develops and maintains Sockguard at [getsockguard.com](https://www.get
 This is a separate project from [Buildkite's Sockguard](https://github.com/buildkite/sockguard), which was archived in 2021.
 
 > [!NOTE]
-> **v3.5.17 is the latest stable release.** It's a security release, mainly for anyone who lets clients create containers on Podman. It limits what a create can mount at `/proc` and how. On Docker it refuses mounts at `/proc` and two more runtime annotations. Only the 3.5.x line gets security fixes. See [CHANGELOG.md](CHANGELOG.md) for the release notes.
+> **v3.6.0 is the latest stable release.** It can hold a create that goes past a limit for an operator, force container settings, and limit networks, container names and Swarm addresses. It also adds 14 presets. Some config files that v3.5 loaded are now refused, so read [Upgrading to v3.6](https://getsockguard.com/docs/migration#upgrading-to-v36) first. Only the 3.6.x line gets security fixes. See [CHANGELOG.md](CHANGELOG.md) for the release notes.
 
 <h2 align="center">Contents</h2>
 
@@ -469,7 +469,7 @@ The container image is the supported install path; see the [getting-started guid
 Kubernetes users get a Helm chart as a signed OCI artifact for stable releases from the current line, starting with v3.0.0:
 
 ```bash
-helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.5.17
+helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.6.0
 ```
 
 See [Helm in the getting-started guide](https://getsockguard.com/docs/getting-started#helm) and [chart verification](https://getsockguard.com/docs/verification#verifying-the-helm-chart).
@@ -602,6 +602,7 @@ See the [docs roadmap](https://www.getsockguard.com/docs/roadmap) for compatibil
 | **v3.5.11** ✅ | Setup and CLI validation | Corrects socket permissions and policy setup guidance and folds older release details. `validate`, `match` and `version` reject unexpected positional arguments. |
 | **v3.5.16** ✅ | Build security fix | Refuses build contexts whose links swap out the inspected Dockerfile, on Docker and Podman. Podman build secrets must be regular files at the top of the context, unless `insecure_allow_body_blind_writes` is set. |
 | **v3.5.17** ✅ | Container create checks | Limits mounts at `/proc` and their options, cgroup mounts, and the `org.systemd.property.*` and `org.criu.config` annotations. |
+| **v3.6.0** ✅ | Over-limit approvals and forced settings | An `over_limit` block holds a create past a capability, image or resource limit for an operator. `set_container_fields` forces the user, network, security options and more on Docker and Podman creates. New limits cover subnets, container names, log destinations, pull platforms and Swarm addresses. Adds 14 presets, an image healthcheck, `linux/arm/v7`, `sockguard policy from-env` and published output schemas. |
 | **v3.5.15** ✅ | Podman image security fix | Refuses image names that open an image store on the daemon host, and gates builds that read an image from it behind `insecure_allow_body_blind_writes`. |
 | **v3.5.14** ✅ | Podman build security fix | Gates Podman build secrets that leave the build context and C preprocessor flags behind `insecure_allow_body_blind_writes`. |
 | **v3.5.13** ✅ | Build-parameter security fix | Refuses attestation build arguments that run an image, on mediated and classic builds. Refuses registry pushes and gates daemon-host writes on the classic and Podman `/build` paths. |
