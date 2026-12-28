@@ -776,4 +776,14 @@ export const roadmap: Milestone[] = [
       "Refuses Podman build secrets that reach files on the daemon host",
     ],
   },
+  {
+    version: "v3.5.17",
+    title: "Container create checks",
+    emoji: "🔒",
+    status: "released",
+    items: [
+      "Limits what a create can mount at /proc, and with which options",
+      "Refuses writable cgroup mounts and two more runtime annotations",
+    ],
+  },
 ];
