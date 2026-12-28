@@ -101,8 +101,8 @@ Some requests and outputs change too:
   example when Sockguard can't reach the Docker socket. Swarm and autoheal tools
   may restart it. See [Container
   Healthcheck](/configuration#container-healthcheck) to turn it off.
-- The Drydock, Portwing, Portainer and Watchtower presets now refuse a create
-  that unmasks system paths, or adds its own masked or read-only ones.
+- The Drydock, Portwing, Portainer and Watchtower presets, and the `ci` profile
+  in `multi-listener.yaml`, now refuse a create that unmasks system paths, or adds its own masked or read-only ones.
 - `docker swarm init --default-addr-pool` needs
   `request_body.swarm.allow_default_addr_pool: true`, and so does a subnet size
   other than 24.
