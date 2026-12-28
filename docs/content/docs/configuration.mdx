@@ -2424,8 +2424,8 @@ option and may only add `nosuid`, `nodev`, `noexec` or `relatime`.
 
 Options for the container's `/proc` (`procfs_opts`, or a `proc-opts` security
 option) are limited to `hidepid=`, `gid=`, `subset=`, `ro`, `rw`, `nosuid`,
-`nodev`, `noexec` and `relatime`. Nothing else can be mounted at `/proc`: a bind,
-volume or tmpfs there is refused, while `/host/proc` and other paths work as
+`nodev`, `noexec` and `relatime`. A bind, volume, image volume, overlay or tmpfs
+at `/proc` is refused, while `/host/proc` and other paths work as
 before.
 
 CDI `DeviceRequests` with raw host-device paths also require `allowed_devices`

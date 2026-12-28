@@ -1485,10 +1485,13 @@ func lowerLibpodMounts(req *libpodContainerCreateRequest, it *createIntent) {
 			Origin:  createOriginVolumes,
 		})
 	}
-	// Each image volume mounts another image's filesystem. Only the count is
-	// read, so the entries carry no source.
-	for range req.ImageVolumes {
-		it.Mounts = append(it.Mounts, mountIntent{Kind: mountImage, Origin: createOriginImageVolumes})
+	// Each image volume mounts another image's filesystem. Only the count and
+	// the destination are read, so the entries carry no source. One that
+	// doesn't decode has no destination, and Podman refuses the body.
+	for _, raw := range req.ImageVolumes {
+		var volume struct{ Destination string }
+		_ = json.Unmarshal(raw, &volume)
+		it.Mounts = append(it.Mounts, mountIntent{Kind: mountImage, Dest: volume.Destination, Origin: createOriginImageVolumes})
 	}
 }
 
