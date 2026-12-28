@@ -2,7 +2,7 @@
 # Copy of app/configs/jenkins.yaml; embedded here so the compose stack
 # is self-contained. Update both files together if you change rules.
 #
-# Sockguard — Jenkins Docker Plugin Preset
+# Sockguard Jenkins Docker Plugin Preset
 #
 # Least-privilege access for the Jenkins Docker plugin (docker-plugin) when
 # it provisions agent containers with the Inbound (JNLP) connector. Jenkins

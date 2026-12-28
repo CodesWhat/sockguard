@@ -670,10 +670,10 @@ func TestRunServeWarnsOnUnknownEnvVar(t *testing.T) {
 	}
 
 	log := errOut.String()
-	if !strings.Contains(log, "var=SOCKGUARD_LISTEN_SOCKT") {
+	if !strings.Contains(log, `"var":"SOCKGUARD_LISTEN_SOCKT"`) {
 		t.Fatalf("serve startup did not name the unknown variable; stderr: %q", log)
 	}
-	if !strings.Contains(log, "did_you_mean=SOCKGUARD_LISTEN_SOCKET") {
+	if !strings.Contains(log, `"did_you_mean":"SOCKGUARD_LISTEN_SOCKET"`) {
 		t.Fatalf("serve startup warning carried no suggestion; stderr: %q", log)
 	}
 }

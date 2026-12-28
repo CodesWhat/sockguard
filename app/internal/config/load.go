@@ -25,6 +25,7 @@ func ReadFile(path string) ([]byte, error) {
 
 // Load reads config from the given YAML file path, applies env var overrides,
 // and returns the merged Config. A missing file is OK; parse errors are not.
+// FileNotFound on the result says which of the two happened.
 func Load(configPath string) (*Config, error) {
 	cfg, _, err := LoadWithData(configPath)
 	return cfg, err
@@ -49,6 +50,7 @@ func LoadWithDataRequired(configPath string) (*Config, []byte, error) {
 
 func loadWithData(configPath string, required bool) (*Config, []byte, error) {
 	var fileData []byte
+	fileNotFound := false
 	v := newEnvViper()
 
 	// Full config precedence across the serve path is:
@@ -69,6 +71,7 @@ func loadWithData(configPath string, required bool) (*Config, []byte, error) {
 		if err != nil {
 			if os.IsNotExist(err) && !required {
 				// File doesn't exist — that's fine, use defaults
+				fileNotFound = true
 			} else {
 				return nil, nil, err
 			}
@@ -119,6 +122,7 @@ func loadWithData(configPath string, required bool) (*Config, []byte, error) {
 		cfg.Rules = defaults.Rules
 	}
 
+	cfg.fileNotFound = fileNotFound
 	cfg.explicitLegacyListen = explicitLegacyListenFile(fileData)
 	endpointProvenance, err := explicitEndpointConfigFile(fileData)
 	if err != nil {

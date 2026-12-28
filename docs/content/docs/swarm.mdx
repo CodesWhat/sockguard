@@ -44,7 +44,7 @@ stack works unchanged.
 ```yaml filename="sockguard-stack.yml"
 services:
   sockguard:
-    image: codeswhat/sockguard:3.6.0    # pin a release tag, not latest
+    image: codeswhat/sockguard:3.6.1    # pin a release tag, not latest
     command: ["serve", "-c", "/etc/sockguard/sockguard.yaml"]
     # Primary group = the group that owns /var/run/docker.sock on the managers.
     user: "65532:${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock on every manager}"
@@ -97,7 +97,7 @@ networks:
 Deploy it from a manager:
 
 ```bash
-export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)
+export DOCKER_SOCK_GID=$(stat -Lc '%g' /var/run/docker.sock)
 docker stack deploy -c sockguard-stack.yml sockguard
 ```
 
@@ -130,7 +130,7 @@ What each choice is for:
   service VIP are routed to a manager that still has one. Use `start-first`
   only if the published or host port is not bound on the node.
 
-Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](/configuration#temporary-storage-for-uploads). A read-only container has none.
+Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](/request-body-policy#temporary-storage-for-uploads). A read-only container has none.
 
 ## Policy file
 
@@ -233,7 +233,7 @@ docker service ls
 The server certificate must list the name the client dials (`sockguard`,
 `tasks.sockguard`, or an IP SAN). The client certificate is checked against the
 `listen.tls` selectors, here `dns_names: [deployer]`. See
-[Configuration](/configuration#mtls-client-selectors) for `common_names`,
+[Configuration](/client-access#mtls-client-selectors) for `common_names`,
 `uri_sans` and key pins.
 
 Consumers outside the cluster can use a published port in `host` mode on each
@@ -282,10 +282,10 @@ Opt-in rails mirror the container-create ones: `require_non_root_user`,
 `require_drop_all_capabilities`, seccomp, AppArmor and SELinux denials,
 `allowed_registries`, `allowed_images`, published-port and network allowlists,
 log-driver allowlists and CPU limit requirements. The full list is in
-[Configuration](/configuration#request-body-policy-reference). Image trust
+[Configuration](/request-body-policy#request-body-policy-reference). Image trust
 (`image_trust`) verifies the service's `ContainerSpec` image too.
 
-[Resource ceilings](/configuration#resource-ceilings) can require finite memory,
+[Resource ceilings](/request-body-policy#resource-ceilings) can require finite memory,
 CPU and PID limits on each task, including tasks restored on rollback. A log
 buffer ceiling caps client options. Keep bounded logging defaults on every
 eligible worker.
@@ -307,14 +307,14 @@ set, `POST /swarm/join` needs `allowed_join_remote_addrs`, `unlock` is denied
 by default, and `POST /nodes/*/update` blocks role, availability, name and
 label changes unless `request_body.node` allows them. None of those routes is
 in the example above. The details are in [Security](/security). You can also
-limit the [addresses a node may choose](/configuration#swarm-node-addresses) on
+limit the [addresses a node may choose](/request-body-policy#swarm-node-addresses) on
 `init` and `join`.
 
 ## What was verified
 
 Checked against a live Swarm on a throwaway single-node cluster (Docker Engine
-29.9.1, API 1.56) running the stable `codeswhat/sockguard` release (2.4.9) as a
-global service constrained to managers:
+29.9.1, API 1.56) running `codeswhat/sockguard` 2.4.9, the stable release at the
+time, as a global service constrained to managers. These are 2.4.9 results:
 
 - The service starts with the bind-mounted socket, the swarm config at
   `/etc/sockguard/sockguard.yaml`, the three swarm secrets, `user:
@@ -340,7 +340,7 @@ live run used host networking with the same listener and policy. The overlay
 network, service VIP and `tasks.sockguard` DNS names, multi-manager behaviour,
 the rolling update and the host-mode published port were not exercised.
 
-The live run used the stable 2.4.9 image. The configuration on this page also
+The live run used the 2.4.9 image. The configuration on this page also
 passes `sockguard validate --strict` built from the current v3 tree, but a v3
 image was not run on the swarm.
 

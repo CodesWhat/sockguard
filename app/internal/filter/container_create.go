@@ -176,9 +176,10 @@ type ContainerCreateOptions struct {
 	// only while UpstreamCgroupV1 is true. Ignored when AllowHostCgroupNS is
 	// already set.
 	AllowHostCgroupNSOnCgroupV1 bool
-	// UpstreamCgroupV1 is set by the serve layer from the startup GET /info
-	// probe: true only when every upstream endpoint reported CgroupVersion
-	// "1". It is not a config key.
+	// UpstreamCgroupV1 is set by the serve layer from its GET /info probe:
+	// true only when every upstream endpoint reported CgroupVersion "1" with
+	// "host" as the default cgroup namespace mode. A daemon defaulting to
+	// private stays closed. It is not a config key.
 	UpstreamCgroupV1 bool
 	// UpstreamCgroupV1Func, when set, is read on every container create in
 	// place of UpstreamCgroupV1 so the serve layer can refresh the probe result

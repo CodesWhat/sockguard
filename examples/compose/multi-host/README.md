@@ -9,12 +9,12 @@
 | Control | Status |
 |---|---|
 | sockguard: `read_only`, `cap_drop: ALL`, `no-new-privileges` | Enabled |
-| Remote daemon credentials (certs) never reach downstream containers | Yes — certs mounted into sockguard only |
+| Remote daemon credentials (certs) never reach downstream containers | Yes: certs mounted into sockguard only |
 | Exec denied | Yes |
 | Build denied | Yes |
-| Raw log/archive streams denied | Yes — no `GET /containers/*/logs` or `/export` rules |
-| mTLS to remote daemon | Yes — ca/cert/key required in `./certs/` |
-| Failover to standby on health failure | Yes — `health_interval: 5s`, `health_timeout: 2s` |
+| Raw log/archive streams denied | Yes: no `GET /containers/*/logs` or `/export` rules |
+| mTLS to remote daemon | Yes: ca/cert/key required in `./certs/` |
+| Failover to standby on health failure | Yes: `health_interval: 5s`, `health_timeout: 2s` |
 
 ## Failover semantics
 
@@ -23,9 +23,9 @@ The `upstream.endpoints` list is an **ordered active/passive failover set**, not
 ## Usage
 
 1. Drop your TLS certificates into `./certs/`:
-   - `ca.pem` — CA that signed the daemon's server cert
-   - `cert.pem` — client cert (must be trusted by the daemon)
-   - `key.pem` — private key for the client cert
+   - `ca.pem`: CA that signed the daemon's server cert
+   - `cert.pem`: client cert (must be trusted by the daemon)
+   - `key.pem`: private key for the client cert
 
 2. Replace `dockerd-primary` and `dockerd-standby` in `sockguard.yaml` with real hostnames or IP addresses.
 

@@ -79,7 +79,9 @@ func init() {
 }
 
 type suggestStats struct {
-	Lines        int
+	Lines int
+	// Records counts the lines that could be read as sockguard log records.
+	Records      int
 	WouldDeny    int
 	Skipped      int
 	ExplicitDeny int
@@ -99,6 +101,8 @@ type suggestOutcome int
 
 const (
 	suggestNotWouldDeny suggestOutcome = iota
+	// suggestNotRecord isn't a sockguard log record at all.
+	suggestNotRecord
 	suggestRuleOK
 	// suggestUnsafe is a rule-layer miss whose method or path can't be turned
 	// into a safe rule.
@@ -141,6 +145,9 @@ func runPolicySuggest(cmd *cobra.Command, _ []string) error {
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "read %d lines, %d would-deny, %d suggested rules, %d skipped, %d explicit deny, %d other layer\n",
 		stats.Lines, stats.WouldDeny, len(rules), stats.Skipped, stats.ExplicitDeny, stats.OtherLayer)
+	if stats.Records == 0 {
+		fmt.Fprintln(cmd.ErrOrStderr(), "warning: no line could be read as a log record. This doesn't look like a sockguard JSON log (log.format: json).")
+	}
 	return nil
 }
 
@@ -168,7 +175,9 @@ func collectSuggestions(r io.Reader) ([]suggestRule, suggestStats, error) {
 
 		if tooLong {
 			stats.Skipped++
-		} else if key, outcome := parseSuggestLine(line); outcome != suggestNotWouldDeny {
+		} else if key, outcome := parseSuggestLine(line); outcome == suggestNotRecord {
+			stats.Skipped++
+		} else if stats.Records++; outcome != suggestNotWouldDeny {
 			stats.WouldDeny++
 			switch outcome {
 			case suggestRuleOK:
@@ -236,16 +245,28 @@ func parseSuggestLine(line []byte) (key suggestKey, outcome suggestOutcome) {
 	var rec struct {
 		Msg        string `json:"msg"`
 		Method     string `json:"method"`
+		RawPath    string `json:"path"`
 		Path       string `json:"normalized_path"`
 		Decision   string `json:"decision"`
 		ReasonCode string `json:"reason_code"`
 		Profile    string `json:"profile"`
 	}
 	if err := json.Unmarshal(line, &rec); err != nil {
-		return key, suggestNotWouldDeny
+		return key, suggestNotRecord
 	}
 	if rec.Msg != suggestMsgWouldDeny && rec.Decision != logging.DecisionWouldDeny {
-		return key, suggestNotWouldDeny
+		switch rec.Msg {
+		case "sockguard started", "sockguard stopped", "request_denied":
+			return key, suggestNotWouldDeny
+		case "request":
+			if rec.Method != "" && (rec.RawPath != "" || rec.Path != "") {
+				return key, suggestNotWouldDeny
+			}
+		}
+		if rec.Method != "" && rec.Path != "" && (rec.Decision == "allow" || rec.Decision == logging.DecisionDeny) {
+			return key, suggestNotWouldDeny
+		}
+		return key, suggestNotRecord
 	}
 	switch rec.ReasonCode {
 	case filter.ReasonCodeNoMatchingAllowRule:

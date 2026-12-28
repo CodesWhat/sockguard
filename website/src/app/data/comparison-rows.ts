@@ -328,6 +328,22 @@ export function toComparisonCell(value: string): ComparisonCell {
   return "partial";
 }
 
+// The per-tool pages compare things that aren't capabilities too ("YAML config",
+// "Newer"), so a cell only gets a state when its own text says one. Anything
+// else gets null and no icon.
+export function cellState(value: string): ComparisonCell | null {
+  if (/^(yes\b|full \()/i.test(value)) {
+    return "yes";
+  }
+  if (/^(no\b|none\b)/i.test(value)) {
+    return "no";
+  }
+  if (/^(partial\b|limited \(|read-only by default \()/i.test(value)) {
+    return "partial";
+  }
+  return null;
+}
+
 export function comparisonCell(feature: string, tool: ComparisonTool): ComparisonCell {
   const row = comparisonRows.find((candidate) => candidate.feature === feature);
   if (!row) {

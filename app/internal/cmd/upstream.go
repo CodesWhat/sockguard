@@ -226,8 +226,8 @@ func resolveUpstreamCapabilities(ctx context.Context, deps *serveDeps, cfg *conf
 		allProbedDocker = allProbedDocker && observed.ProbedDocker
 		conjunctiveVolumes = conjunctiveVolumes && observed.Flavor == upstreamflavor.Podman && observed.PodmanConjunctiveVolumeFilters
 		if cgroupV1 {
-			outcome := probeEndpointCgroup(ctx, deps, rt, ep, logger)
-			cgroupV1 = outcome == cgroupProbeV1
+			outcome := probeEndpointCgroup(ctx, deps, rt, ep, logger, nil)
+			cgroupV1 = outcome == cgroupProbeEligible
 			cgroupV1ProbeFailed = outcome == cgroupProbeFailed
 		}
 	}
@@ -260,33 +260,55 @@ func cgroupV1OptInConfigured(cfg *config.Config) bool {
 	return false
 }
 
-// cgroupProbeOutcome separates "the daemon answered and is not v1" (final)
-// from "the probe itself failed" (worth retrying shortly).
+// cgroupProbeOutcome separates "the daemon answered and is not eligible"
+// (final) from "the probe itself failed" (worth retrying shortly).
 type cgroupProbeOutcome int
 
 const (
-	cgroupProbeNotV1 cgroupProbeOutcome = iota
-	cgroupProbeV1
+	// cgroupProbeNotEligible is a daemon that answered and is not cgroup v1,
+	// or is v1 but defaults to a private cgroup namespace.
+	cgroupProbeNotEligible cgroupProbeOutcome = iota
+	cgroupProbeEligible
 	cgroupProbeFailed
 )
 
-func probeEndpointCgroup(ctx context.Context, deps *serveDeps, rt http.RoundTripper, ep upstream.Endpoint, logger *slog.Logger) cgroupProbeOutcome {
-	if deps.probeCgroupVersion == nil {
-		logger.Warn("cgroup version probe unavailable; allow_host_cgroupns_on_cgroup_v1 stays closed", "endpoint", ep.String())
-		return cgroupProbeNotV1
+// reportCgroupProbe logs why an endpoint keeps the gate closed. last, when
+// non-nil, holds the endpoint's previous report: a repeat drops to Debug. nil
+// (the startup probe) always logs at level.
+func reportCgroupProbe(ctx context.Context, logger *slog.Logger, last *string, level slog.Level, msg string, args ...any) {
+	if last != nil {
+		if *last == msg {
+			level = slog.LevelDebug
+		}
+		*last = msg
+	}
+	logger.Log(ctx, level, msg, args...)
+}
+
+func probeEndpointCgroup(ctx context.Context, deps *serveDeps, rt http.RoundTripper, ep upstream.Endpoint, logger *slog.Logger, last *string) cgroupProbeOutcome {
+	if deps.probeCgroup == nil {
+		reportCgroupProbe(ctx, logger, last, slog.LevelWarn, "cgroup version probe unavailable; allow_host_cgroupns_on_cgroup_v1 stays closed", "endpoint", ep.String())
+		return cgroupProbeNotEligible
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, upstreamflavor.DetectTimeout)
 	defer cancel()
-	version, err := deps.probeCgroupVersion(probeCtx, dockerclient.NewWithRoundTripper(rt))
+	info, err := deps.probeCgroup(probeCtx, dockerclient.NewWithRoundTripper(rt))
 	if err != nil {
-		logger.Warn("cgroup version probe failed; allow_host_cgroupns_on_cgroup_v1 stays closed", "error", err, "endpoint", ep.String())
+		reportCgroupProbe(ctx, logger, last, slog.LevelWarn, "cgroup version probe failed; allow_host_cgroupns_on_cgroup_v1 stays closed", "error", err, "endpoint", ep.String())
 		return cgroupProbeFailed
 	}
-	if version != "1" {
-		logger.Info("upstream endpoint is not cgroup v1; allow_host_cgroupns_on_cgroup_v1 stays closed", "cgroup_version", version, "endpoint", ep.String())
-		return cgroupProbeNotV1
+	if info.Version != "1" {
+		reportCgroupProbe(ctx, logger, last, slog.LevelInfo, "upstream endpoint is not cgroup v1; allow_host_cgroupns_on_cgroup_v1 stays closed", "cgroup_version", info.Version, "endpoint", ep.String())
+		return cgroupProbeNotEligible
 	}
-	return cgroupProbeV1
+	if info.PrivateDefault {
+		reportCgroupProbe(ctx, logger, last, slog.LevelInfo, "private is this daemon's default cgroup namespace mode; allow_host_cgroupns_on_cgroup_v1 stays closed", "cgroup_version", info.Version, "endpoint", ep.String())
+		return cgroupProbeNotEligible
+	}
+	if last != nil {
+		*last = ""
+	}
+	return cgroupProbeEligible
 }
 
 // describeEndpointFlavors renders each endpoint's address alongside its
@@ -349,14 +371,25 @@ func runtimeUpstreamFlavor(runtime *serveRuntime) upstreamflavor.Flavor {
 // serve-time fallback and is intentionally not reflected here.
 func upstreamDisplayFromConfig(cfg *config.Config) string {
 	eps := cfg.Upstream.Endpoints
-	switch len(eps) {
-	case 0:
-		return cfg.Upstream.Socket
-	case 1:
-		return eps[0].Address
-	default:
-		return fmt.Sprintf("%s (+%d failover)", eps[0].Address, len(eps)-1)
+	if len(eps) == 0 {
+		return "unix://" + cfg.Upstream.Socket
 	}
+	address := eps[0].Address
+	if !strings.Contains(address, "://") {
+		address = "unix://" + address
+	}
+	if len(eps) > 1 {
+		return fmt.Sprintf("%s (+%d failover)", address, len(eps)-1)
+	}
+	return address
+}
+
+func upstreamDisplay(res *upstream.Resolver) string {
+	label := upstreamLabel(res)
+	if eps := res.Endpoints(); len(eps) > 0 && eps[0].Network == "unix" && eps[0].Name == eps[0].Address {
+		return "unix://" + label
+	}
+	return label
 }
 
 // upstreamLabel is the short identifier used in health logs/metrics for the

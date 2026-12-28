@@ -118,6 +118,10 @@ type Config struct {
 	InsecureAllowBodyBlindWrites  bool               `mapstructure:"insecure_allow_body_blind_writes"`
 	InsecureAllowReadExfiltration bool               `mapstructure:"insecure_allow_read_exfiltration"`
 
+	// fileNotFound is set by a load that found no file at its path and fell
+	// back to the built-in defaults.
+	fileNotFound bool
+
 	// explicitLegacyListen records whether the legacy listen.* fields were
 	// set explicitly — a YAML key, a SOCKGUARD_LISTEN_* environment
 	// variable, or the --listen-socket CLI flag — as opposed to left at
@@ -797,9 +801,10 @@ type ContainerCreateRequestBodyConfig struct {
 	AllowHostCgroupNS       bool     `mapstructure:"allow_host_cgroupns"`
 	// AllowHostCgroupNSOnCgroupV1 allows HostConfig.CgroupnsMode=host (not
 	// ns:<path>) only when the upstream daemon reports CgroupVersion "1" in
-	// GET /info, read once at startup from every endpoint. On cgroup v1 "host"
-	// is the daemon default that docker inspect reports and recreate tools
-	// replay. Unknown or mixed versions deny. Default false.
+	// GET /info, probed at startup and refreshed from every endpoint. On cgroup
+	// v1 "host" is the daemon default that docker inspect reports and recreate
+	// tools replay. A daemon defaulting to private stays closed, as do unknown
+	// or mixed versions. Default false.
 	AllowHostCgroupNSOnCgroupV1 bool `mapstructure:"allow_host_cgroupns_on_cgroup_v1"`
 	// RestrictNamespaceSharing gates HostConfig.NetworkMode/PidMode/IpcMode/
 	// UTSMode/UsernsMode/CgroupnsMode values of the form "container:<ref>"
@@ -1445,7 +1450,7 @@ type EndpointConfigRequestBodyConfig struct {
 	// EndpointConfig and container-create's deprecated top-level MacAddress
 	// field. Default false.
 	AllowMACPinning bool `mapstructure:"allow_mac_pinning"`
-	// AllowGwPriority permits GwPriority (Engine API 1.55+, which network
+	// AllowGwPriority permits GwPriority (Engine API 1.48+, which network
 	// provides the container's default gateway when attached to more than
 	// one). Default false.
 	AllowGwPriority bool `mapstructure:"allow_gw_priority"`
@@ -2725,6 +2730,10 @@ type MatchConfig struct {
 	// always satisfies a deny rule.
 	Body map[string][]string `mapstructure:"body"`
 }
+
+// FileNotFound reports that the load found no file at its path, so this config
+// is the built-in defaults plus any environment overrides.
+func (c *Config) FileNotFound() bool { return c != nil && c.fileNotFound }
 
 // Defaults returns a Config with sensible defaults.
 //

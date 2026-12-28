@@ -2,6 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import { type KeyboardEvent, type ReactNode, useState } from "react";
+import { CopyButton } from "@/components/copy-button";
 import { Icon, type IconName } from "@/components/icon";
 import { TrackedLink } from "@/components/tracked-link";
 import { captureCta } from "@/lib/analytics";
@@ -24,6 +25,7 @@ function Quick({ onCopy }: { onCopy: () => void }) {
       <div className="lab">
         <Icon name="terminal-window" />
         Quick start · docker run
+        <CopyButton label="docker run command" onCopied={onCopy} />
       </div>
       <pre>
         <code>
@@ -49,6 +51,7 @@ function ComposeFile({ onCopy }: { onCopy: () => void }) {
       <div className="lab">
         <Icon name="terminal-window" />
         docker-compose.yml · template
+        <CopyButton label="docker-compose.yml" onCopied={onCopy} />
       </div>
       <pre>
         <code>
@@ -124,6 +127,7 @@ function PolicyFile() {
       <div className="lab">
         <Icon name="file-code" />
         sockguard.yaml
+        <CopyButton label="sockguard.yaml" />
       </div>
       <pre>
         <code>
@@ -140,6 +144,50 @@ function PolicyFile() {
           <K>action</K>: <V>allow</V>
         </code>
       </pre>
+    </div>
+  );
+}
+
+const SOCKET_GID: { platform: string; note: string; command: string }[] = [
+  {
+    platform: "Docker Engine on Linux",
+    note: "",
+    command: "export DOCKER_SOCK_GID=$(stat -Lc '%g' /var/run/docker.sock)",
+  },
+  {
+    platform: "Docker Desktop for Linux",
+    note: "The host CLI uses ~/.docker/desktop/docker.sock. This reads the group of the socket these examples mount inside the VM.",
+    command:
+      "export DOCKER_SOCK_GID=$(docker --context desktop-linux run --rm --network none --user 65532:65532 -v /var/run/docker.sock:/var/run/docker.sock:ro busybox:1.37 stat -c '%g' /var/run/docker.sock)",
+  },
+  {
+    platform: "Docker Desktop on macOS",
+    note: "First turn on “Allow the default Docker socket to be used” in Settings > Advanced.",
+    command: "export DOCKER_SOCK_GID=$(stat -Lf '%g' /var/run/docker.sock)",
+  },
+];
+
+function SocketGroup() {
+  return (
+    <div className="gid">
+      <p className="note">
+        Set DOCKER_SOCK_GID to the group of your Docker socket. Run the command for your platform.
+      </p>
+      {SOCKET_GID.map(({ platform, note, command }) => (
+        <div key={platform}>
+          {note ? <p className="note">{note}</p> : null}
+          <div className="code cmd">
+            <div className="lab">
+              <Icon name="terminal-window" />
+              {platform}
+              <CopyButton label={`command for ${platform}`} />
+            </div>
+            <pre>
+              <code>{command}</code>
+            </pre>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -185,20 +233,7 @@ export function GetStarted() {
           </button>
         ))}
       </div>
-      <p className="note">
-        With Docker Engine on Linux, run{" "}
-        <code>export DOCKER_SOCK_GID=$(stat -Lc &apos;%g&apos; /var/run/docker.sock)</code>. Docker
-        Desktop for Linux uses <code>~/.docker/desktop/docker.sock</code> for the host CLI. To read
-        the group of the socket these examples mount inside the VM, run{" "}
-        <code>
-          export DOCKER_SOCK_GID=$(docker --context desktop-linux run --rm --network none --user
-          65532:65532 -v /var/run/docker.sock:/var/run/docker.sock:ro busybox:1.37 stat -c
-          &apos;%g&apos; /var/run/docker.sock)
-        </code>
-        . On macOS with Docker Desktop, enable “Allow the default Docker socket to be used” in
-        Settings &gt; Advanced, then run{" "}
-        <code>export DOCKER_SOCK_GID=$(stat -Lf &apos;%g&apos; /var/run/docker.sock)</code>.
-      </p>
+      <SocketGroup />
       <noscript>
         <style>{"#panel-secure[hidden]{display:block;margin-top:24px}"}</style>
       </noscript>
@@ -230,7 +265,7 @@ export function GetStarted() {
           Set APP_IMAGE to your client image. Run the client as UID 65532 or root to access the
           filtered socket. Before you allow builds, image loads or <code>docker cp</code>, add{" "}
           <TrackedLink
-            href="/docs/configuration#temporary-storage-for-uploads"
+            href="/docs/request-body-policy#temporary-storage-for-uploads"
             ctaId="docs_root"
             placement="get_started"
           >

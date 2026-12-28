@@ -22,7 +22,7 @@ export const features: Feature[] = [
     icon: "magnifying-glass",
     title: "Request Body Inspection",
     description:
-      "We parse container, image, build, volume, network, secret, config, service, swarm, node, and plugin writes to block privileged or host-namespace workloads, non-allowlisted mounts/devices, unsafe controls, archive writes, and tar imports. Native Podman builds add fail-closed primary/additional-context, host-mount, and resource-usage host-file handling on top of the shared classic-build policy. Bounded inspectors reject oversized bodies with 413 and enforce a 30-second read deadline through logging and metrics.",
+      "Let a client create containers without letting it mount your entire host. You can also restrict exec commands, image sources and build settings.",
     category: "security",
   },
   {
@@ -71,7 +71,7 @@ export const features: Feature[] = [
     icon: "file-code",
     title: "YAML Configuration",
     description:
-      "We use declarative YAML rules with glob patterns, first-match-wins evaluation, and 48 bundled workload presets (drydock, drydock with build, drydock with mediated build, drydock with self-update, drydock with compose, Traefik, caddy-docker-proxy, TSDProxy, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, WUD, docker-volume-backup, Ofelia, Autoheal, read-only, Podman read-only, CIS Docker Benchmark, GitHub Actions self-hosted runner, GitLab Runner, Portwing, Portwing with exec, Portwing with build, Portwing with mediated build, Portwing with compose, Dozzle, Dozzle with actions, Dozzle with shell, Vector, CrowdSec, Telegraf, Netdata, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, Docker MCP server, Nextcloud HaRP, authentik, Dockge, Komodo, Komodo with deploy, Jenkins, Woodpecker CI) plus the default config.",
+      "Start with one of 48 bundled workload presets, then edit the YAML to allow just the routes it needs. Rules run in order and the first match wins.",
     category: "control",
   },
   {
@@ -99,7 +99,7 @@ export const features: Feature[] = [
     icon: "package",
     title: "Container Image Trust",
     description:
-      "Verify cosign signatures on a container's image before `POST /containers/create` reaches the daemon. Keyed and keyless trust is configurable per client profile, with redirect-safe registry response limits, direct-manifest signature references, no alternate payload URLs, bounded signature fan-out, and aggregate payload budgets. Legal media-type parameters remain compatible. `enforce` denies unsigned or wrong-signer images; `warn` logs the failure and forwards the request.",
+      "Choose which signers to trust for each client. Warn mode logs signature failures so you can check your policy before you start blocking containers.",
     category: "security",
   },
   {

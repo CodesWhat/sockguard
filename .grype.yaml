@@ -1,20 +1,6 @@
-# Grype configuration — false-positive suppressions for the dependency scan.
+# Grype configuration for false-positive suppressions in the dependency scan.
 #
-# Each ignore rule below is a vetted false positive, not a silenced real risk.
-# sockguard.openvex.json covers false positives in the shipped image.
-# govulncheck (build-graph reachability) and gosec/CodeQL still run with no
-# suppressions. The rule below hides every advisory for that one module, only
-# at that one path.
-ignore:
-  # github.com/docker/docker is imported only by the test-only app/compat module,
-  # for its v28 API data types (the compat suite decodes sockguard's filtered
-  # responses into them). It runs no daemon code, is never linked into the
-  # shipped binary (app/compat is its own module, excluded from the Docker build
-  # context), and the module has no patched release: it ends at v28.5.2 and moby
-  # moved to github.com/moby/moby/*. Scoped by location so a docker/docker
-  # dependency anywhere else still fails the scan. Same reasoning as the Qlty
-  # triage and the dependency-review allow list for that module.
-  - package:
-      name: github.com/docker/docker
-      type: go-module
-      location: "**/app/compat/go.mod"
+# There are no ignore rules. Add one only for a vetted false positive, never to
+# silence a real risk. sockguard.openvex.json covers false positives in the
+# shipped image.
+ignore: []

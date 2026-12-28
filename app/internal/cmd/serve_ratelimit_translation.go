@@ -46,7 +46,7 @@ func warnAssignedProfilesWithoutLimits(cfg *config.Config, limitedProfiles map[s
 			"client profile is assigned to callers but has no rate or concurrency limits configured",
 			slog.String("profile", name),
 			slog.String("recommendation",
-				"add clients.profiles[...].limits.rate, .concurrency, or .priority — or remove the assignment if unlimited access is intended"),
+				"add clients.profiles[...].limits.rate, .concurrency, or .priority, or remove the assignment if unlimited access is intended"),
 		)
 	}
 }

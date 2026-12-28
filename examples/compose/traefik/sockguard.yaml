@@ -1,4 +1,4 @@
-# Sockguard config for Traefik — strict GET-only, no read-exfil opt-in.
+# Sockguard config for Traefik: strict GET-only, no read-exfil opt-in.
 #
 # The rule set matches the bundled traefik preset (app/configs/traefik.yaml),
 # which was narrowed to these same named paths and no longer carries
@@ -36,13 +36,13 @@ rules:
   - match: { method: GET, path: "/events" }
     action: allow
 
-  # Container reads — list + inspect only, no logs/archive/export/attach
+  # Container reads: list + inspect only, no logs/archive/export/attach
   - match: { method: GET, path: "/containers/json" }
     action: allow
   - match: { method: GET, path: "/containers/*/json" }
     action: allow
 
-  # Network reads — list only
+  # Network reads: list only
   - match: { method: GET, path: "/networks" }
     action: allow
 
@@ -57,11 +57,11 @@ rules:
   # (listTasks is the else branch of `if dData.ExtraConf.LBSwarm`, and the
   # traefik.docker.lbswarm label defaults to false). Without this rule the
   # inspect fails, parseTasks returns an error, listTasks skips the task,
-  # and the service ends up with no endpoints. Node list stays denied —
+  # and the service ends up with no endpoints. Node list stays denied:
   # traefik never calls NodeList.
   - match: { method: GET, path: "/nodes/*" }
     action: allow
 
   - match: { method: "*", path: "/**" }
     action: deny
-    reason: "not allowed by traefik preset — read-only access only"
+    reason: "not allowed by traefik preset: read-only access only"

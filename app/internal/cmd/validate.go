@@ -76,13 +76,21 @@ func runValidate(cmd *cobra.Command, args []string) error {
 
 	compatActive := config.ApplyCompat(cfg, discardLogger)
 
+	// A failure prints no header, so it says here what was being checked.
+	fail := func() {
+		if cfg.FileNotFound() {
+			fmt.Fprintf(errOut, "  %s  %s\n", stderrP.Dim("Config  "), describeConfig(cfgFile, true))
+		}
+		printValidationFailure(errOut, stderrP)
+	}
+
 	compiled, err := newServeDeps().validateRules(cfg)
 	if err != nil {
-		printValidationFailure(errOut, stderrP)
+		fail()
 		return err
 	}
 	if _, _, err := resolveUpstreamSpecs(cfg, os.LookupEnv, discardLogger); err != nil {
-		printValidationFailure(errOut, stderrP)
+		fail()
 		return err
 	}
 	warnLogger := slog.New(slog.NewTextHandler(errOut, nil))
@@ -112,7 +120,7 @@ func runValidate(cmd *cobra.Command, args []string) error {
 }
 
 func printHeader(out io.Writer, p *ui.Printer, cfg *config.Config, compatActive bool) {
-	fmt.Fprintf(out, "  %s  %s\n", p.Dim("Config  "), cfgFile)
+	fmt.Fprintf(out, "  %s  %s\n", p.Dim("Config  "), describeConfig(cfgFile, cfg.FileNotFound()))
 	fmt.Fprintf(out, "  %s  %s\n", p.Dim("Listen  "), listenerAddr(cfg))
 	fmt.Fprintf(out, "  %s  %s\n", p.Dim("Upstream"), upstreamDisplayFromConfig(cfg))
 	if compatActive {

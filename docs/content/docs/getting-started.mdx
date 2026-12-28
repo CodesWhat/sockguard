@@ -62,14 +62,14 @@ Sockguard runs as UID 65532 (Chainguard `nonroot`) inside the container.
 Set `DOCKER_SOCK_GID` before starting Compose, or replace `<docker-socket-gid>` in the `docker run` command with the numeric group ID.
 
 - For Docker Engine on Linux, run `export DOCKER_SOCK_GID=$(stat -Lc '%g' /var/run/docker.sock)`.
-- Docker Desktop for Linux exposes `~/.docker/desktop/docker.sock` to the host CLI. Read the group from the mount as Sockguard sees it in the VM with `export DOCKER_SOCK_GID=$(docker --context desktop-linux run --rm --network none --user 65532:65532 -v /var/run/docker.sock:/var/run/docker.sock:ro busybox:1.37 stat -c '%g' /var/run/docker.sock)`.
+- Docker Desktop for Linux exposes `~/.docker/desktop/docker.sock` to the host CLI. Read the group from the mount as Sockguard sees it in the VM with `export DOCKER_SOCK_GID=$(docker --context desktop-linux run --rm --network none --user 65532:65532 -v /var/run/docker.sock:/var/run/docker.sock:ro busybox:1.37 stat -Lc '%g' /var/run/docker.sock)`.
 - For Docker Desktop on macOS, enable “Allow the default Docker socket to be used” in Settings > Advanced, then run `export DOCKER_SOCK_GID=$(stat -Lf '%g' /var/run/docker.sock)`.
 
 The hardening knobs that matter in practice are
 `--read-only`, `--cap-drop=ALL`, `--security-opt no-new-privileges:true`, and
 your runtime's seccomp/AppArmor/SELinux defaults.
 
-Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](/configuration#temporary-storage-for-uploads). A read-only container has none.
+Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](/request-body-policy#temporary-storage-for-uploads). A read-only container has none.
 
 The filtered socket and its named-volume directory are owner-only and owned by UID/GID 65532. A non-root consumer of that socket must also use UID 65532; root consumers can connect as well. If an application must keep another UID, run Sockguard with that matching UID against a pre-owned bind-mounted directory, set `listen.socket_mode: "0660"` with an explicit `listen.socket_gid` so a named group can reach the socket in a directory it can enter, or use an authenticated TCP listener. `0600` and `0660` are the only modes Sockguard accepts, and `0660` without `socket_gid` is rejected, so a group-shared socket is always a deliberate choice rather than a default.
 
@@ -78,10 +78,10 @@ The filtered socket and its named-volume directory are owner-only and owned by U
 From v3.0.0, stable releases from the current line publish their Helm chart to GitHub Container Registry as a signed OCI artifact. Chart version, app version and release tag are the same number, and the chart's default image reference is pinned to that release's multi-arch image digest.
 
 ```bash
-helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.6.0
+helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.6.1
 ```
 
-Replace `3.6.0` with the release you want. Release candidates and patches from maintenance branches do not publish a chart; for those, install from the `chart/sockguard` directory of the matching tag. The chart does not grant Docker socket access beyond what its values configure, so review `helm show values oci://ghcr.io/codeswhat/charts/sockguard --version 3.6.0` and set an explicit policy before installing. To check the chart's signature first, see [Verifying the Helm chart](/verification#verifying-the-helm-chart).
+Replace `3.6.1` with the release you want. Release candidates and patches from maintenance branches do not publish a chart; for those, install from the `chart/sockguard` directory of the matching tag. The chart does not grant Docker socket access beyond what its values configure, so review `helm show values oci://ghcr.io/codeswhat/charts/sockguard --version 3.6.1` and set an explicit policy before installing. To check the chart's signature first, see [Verifying the Helm chart](/verification#verifying-the-helm-chart).
 
 For mutual TLS, set `listenerTLS.secretName` to an existing TLS Secret in
 the release namespace and `listenerTLS.clientCASecretName` to a Secret
@@ -108,16 +108,20 @@ Download from [GitHub Releases](https://github.com/CodesWhat/sockguard/releases)
 sockguard serve -c /etc/sockguard/sockguard.yaml
 ```
 
-This guide uses a unix socket because it is the simplest secure deployment. If you expose Sockguard on non-loopback TCP, configure `listen.tls` for mutual TLS. Plaintext remote TCP requires the two-flag legacy opt-in — both `SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true` and `SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true`.
+If `serve` reports that the upstream socket isn't found, mount the Docker socket
+at the path it names, or point `--upstream-socket` (or `upstream.socket`) at
+yours.
 
-### v3
+This guide uses a unix socket because it is the simplest secure deployment. If you expose Sockguard on non-loopback TCP, configure `listen.tls` for mutual TLS. Plaintext remote TCP requires the two-flag legacy opt-in: both `SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true` and `SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true`.
 
-[v3.6.0](https://github.com/CodesWhat/sockguard/releases/tag/v3.6.0) is the
-latest stable release. Pull `ghcr.io/codeswhat/sockguard:3.6.0` or the `latest`
+### Latest release and go install
+
+[v3.6.1](https://github.com/CodesWhat/sockguard/releases/tag/v3.6.1) is the
+latest stable release. Pull `ghcr.io/codeswhat/sockguard:3.6.1` or the `latest`
 tag, download a platform binary from the release, or install with Go 1.27:
 
 ```bash
-go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.6.0
+go install github.com/codeswhat/sockguard/v3/app/cmd/sockguard@v3.6.1
 ```
 
 Go consumers must use `/v3` imports; v2 tags retain `/v2`. See the
@@ -141,8 +145,9 @@ services:
         condition: service_healthy
     volumes:
       - sockguard-socket:/var/run/sockguard:ro
-    environment:
-      - DOCKER_HOST=unix:///var/run/sockguard/sockguard.sock
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.endpoint=unix:///var/run/sockguard/sockguard.sock"
 ```
 
 `service_healthy` waits for the image's built-in healthcheck. See [Container Healthcheck](/configuration#container-healthcheck) for what it checks and how to turn it off. The condition needs an image with the healthcheck. Remove it if you turn the check off, or if you go back to a release before v3.6.0.
@@ -212,7 +217,9 @@ a shared directory for the listener and set `--host` to the socket's host path.
 `sockguard match` reads the same config, applies the same path
 normalization as the running proxy, and reports the decision in
 text (default) or JSON (`-o json`). Use it to sanity-check a
-ruleset before any traffic hits the proxy. The JSON output is described by
+ruleset before any traffic hits the proxy. If there's no file at the default
+config path, `match`, `validate` and `verify` print `not found, using built-in
+defaults` next to the path. The JSON output is described by
 [`match.schema.json`](https://getsockguard.com/schema/match.schema.json).
 
 To see what a client profile would do, add `--profile NAME`, or `--source-ip IP`
@@ -255,14 +262,14 @@ config the way `serve` does (flags, environment, file) and reports five checks:
 | `config` | Loads and validates the effective config, without touching the filesystem paths it names. |
 | `upstream` | Builds the upstream endpoints (loading their TLS material), runs the same reachability probe `serve` runs at startup, asks the Docker API through the same probe that powers `/ready`, and resolves the engine flavor. |
 | `listener` | Attempts `GET <health.path>` against each configured listener. |
-| `tls` | Opens the cert, key, and client CA that each mutual-TLS listener names — the filesystem half of validation that `POST /admin/validate` deliberately skips. |
+| `tls` | Opens the cert, key, and client CA that each mutual-TLS listener names. That's the filesystem half of validation that `POST /admin/validate` deliberately skips. |
 | `image-trust` | Reports whether image trust is configured and, when it uses keyless identities, whether the Sigstore trust root loads. |
 
 Each check reports `ok`, `fail`, or `skip`. A listener probe can report
 `skip` if the listener is unreachable or requires a mutual TLS client
 certificate. An HTTP response other than 200 fails the probe. A `skip`
 doesn't change the exit code, so verify can succeed before Sockguard starts.
-Any `fail` exits non-zero. Add `--json` for a machine-readable report, described
+Any `fail` exits non-zero. Add `-o json` or `--json` for a machine-readable report, described
 by
 [`verify.schema.json`](https://getsockguard.com/schema/verify.schema.json).
 `--listen-socket` and `--upstream-socket` override the config the same
@@ -302,6 +309,10 @@ root `rules:` list. It never writes a config file and nothing it prints is
 active until you copy it in, so treat every rule as a suggestion that needs
 review. Each rule carries a comment saying so, and write methods are flagged.
 
+Lines that aren't sockguard log records are counted as skipped. If none of the
+input can be read as a record, a warning on stderr says it doesn't look like a
+sockguard JSON log, so check that the proxy ran with `log.format: json`.
+
 What it will and won't include:
 
 - Only the method and the normalized path are read. Query strings, headers,
@@ -325,7 +336,7 @@ them, and place them before your final deny. A summary line goes to stderr.
 
 ## Next Steps
 
-- [Configuration](/configuration) — YAML config and environment variables
-- [Presets](/presets) — Ready-made configs for drydock, Traefik, and more
+- [Configuration](/configuration): YAML config and environment variables
+- [Presets](/presets): Ready-made configs for drydock, Traefik, and more
 - [AI Coding Agents](/ai-agents): Give an agent or CI job Docker access without the host
-- [Migration](/migration) — Migrate from Tecnativa or LinuxServer
+- [Migration](/migration): Migrate from Tecnativa or LinuxServer

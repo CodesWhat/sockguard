@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -69,7 +70,8 @@ It runs five checks and prints one line each with ok, fail, or skip. A skip is
 a check that does not apply (an opt-in feature that is off, a listener that is
 not up) and does not affect the exit code; any fail exits non-zero.
 
-Use --json for a machine-readable report.`,
+Use -o json for a machine-readable report.`,
+	Args: noStrayArgs,
 	RunE: runVerify,
 	// A failing check is a report, not a usage error, so the failure must not
 	// bury the per-check lines under the usage string.
@@ -80,6 +82,7 @@ func init() {
 	rootCmd.AddCommand(verifyCmd)
 
 	verifyCmd.Flags().BoolVar(&verifyJSONOutput, "json", false, "emit the report as JSON instead of one line per check")
+	addOutputFormatFlag(verifyCmd)
 	// The two serve flags that change what verify probes. The remaining serve
 	// overrides (log level/format, deny verbosity) select behavior verify does
 	// not exercise, so registering them here would imply a check that is not run.
@@ -96,10 +99,11 @@ type verifyCheck struct {
 
 // verifyReport is the whole report, and the --json document.
 type verifyReport struct {
-	Config  string        `json:"config"`
-	Version string        `json:"version"`
-	Status  string        `json:"status"`
-	Checks  []verifyCheck `json:"checks"`
+	Config         string        `json:"config"`
+	ConfigNotFound bool          `json:"config_not_found"`
+	Version        string        `json:"version"`
+	Status         string        `json:"status"`
+	Checks         []verifyCheck `json:"checks"`
 }
 
 func verifyResult(name, status, detail string) verifyCheck {
@@ -111,10 +115,14 @@ func runVerify(cmd *cobra.Command, args []string) error {
 }
 
 func runVerifyWithDeps(cmd *cobra.Command, deps *serveDeps) error {
+	format, err := resolveOutputFormat(cmd, "json", legacyJSONFormat(verifyJSONOutput))
+	if err != nil {
+		return err
+	}
 	report := buildVerifyReport(cmd, deps)
 
 	out := cmd.OutOrStdout()
-	if verifyJSONOutput {
+	if format == outputJSON {
 		encoder := json.NewEncoder(out)
 		encoder.SetIndent("", "  ")
 		if err := encoder.Encode(report); err != nil {
@@ -136,7 +144,7 @@ func runVerifyWithDeps(cmd *cobra.Command, deps *serveDeps) error {
 func buildVerifyReport(cmd *cobra.Command, deps *serveDeps) verifyReport {
 	report := verifyReport{Config: cfgFile, Version: version.Version}
 
-	cfg, configCheck := verifyLoadConfig(cmd, deps)
+	cfg, configCheck := verifyLoadConfig(cmd, deps, &report.ConfigNotFound)
 	report.Checks = append(report.Checks, configCheck)
 
 	if cfg == nil {
@@ -191,7 +199,7 @@ func countVerifyFailures(checks []verifyCheck) int {
 // file-touching half of validation is the tls check below, so a config whose
 // rules are fine but whose certificate is missing reports one ok and one fail
 // rather than a single opaque failure.
-func verifyLoadConfig(cmd *cobra.Command, deps *serveDeps) (*config.Config, verifyCheck) {
+func verifyLoadConfig(cmd *cobra.Command, deps *serveDeps, notFound *bool) (*config.Config, verifyCheck) {
 	if err := requireExplicitConfigFile(cmd, cfgFile); err != nil {
 		return nil, verifyResult(verifyCheckNameConfig, verifyStatusFail, fmt.Sprintf("config preflight: %v", err))
 	}
@@ -200,6 +208,7 @@ func verifyLoadConfig(cmd *cobra.Command, deps *serveDeps) (*config.Config, veri
 	if err != nil {
 		return nil, verifyResult(verifyCheckNameConfig, verifyStatusFail, fmt.Sprintf("config load: %v", err))
 	}
+	*notFound = cfg.FileNotFound()
 	if err := applyFlagOverrides(cmd, cfg); err != nil {
 		return nil, verifyResult(verifyCheckNameConfig, verifyStatusFail, fmt.Sprintf("apply flag overrides: %v", err))
 	}
@@ -208,10 +217,14 @@ func verifyLoadConfig(cmd *cobra.Command, deps *serveDeps) (*config.Config, veri
 
 	compiled, err := validateAndCompileRulesStructural(cfg)
 	if err != nil {
-		return nil, verifyResult(verifyCheckNameConfig, verifyStatusFail, fmt.Sprintf("config validation: %v", err))
+		return nil, verifyResult(verifyCheckNameConfig, verifyStatusFail, wrapOnce("config validation", err).Error())
 	}
 
-	detail := fmt.Sprintf("%s loaded, %d rules, %d client profiles", cfgFile, len(compiled), len(cfg.Clients.Profiles))
+	source := cfgFile + " loaded"
+	if cfg.FileNotFound() {
+		source = describeConfig(cfgFile, true)
+	}
+	detail := fmt.Sprintf("%s, %d rules, %d client profiles", source, len(compiled), len(cfg.Clients.Profiles))
 	if compatActive {
 		detail += ", tecnativa compatibility active"
 	}
@@ -230,7 +243,7 @@ func verifyUpstreamCheck(ctx context.Context, deps *serveDeps, cfg *config.Confi
 	if err != nil {
 		return verifyResult(verifyCheckNameUpstream, verifyStatusFail, fmt.Sprintf("upstream endpoint: %v", err))
 	}
-	label := upstreamLabel(resolver)
+	label := upstreamDisplay(resolver)
 
 	if legacySocket {
 		err = deps.verifyUpstreamReachable(cfg.Upstream.Socket, discardLogger)
@@ -240,6 +253,10 @@ func verifyUpstreamCheck(ctx context.Context, deps *serveDeps, cfg *config.Confi
 		cancel()
 	}
 	if err != nil {
+		var missing *missingUpstreamSocketError
+		if errors.As(err, &missing) {
+			return verifyResult(verifyCheckNameUpstream, verifyStatusFail, missing.Error())
+		}
 		return verifyResult(verifyCheckNameUpstream, verifyStatusFail, fmt.Sprintf("%s is not reachable: %v", label, err))
 	}
 
@@ -252,7 +269,7 @@ func verifyUpstreamCheck(ctx context.Context, deps *serveDeps, cfg *config.Confi
 
 	flavor, err := resolveUpstreamFlavor(ctx, deps, cfg, resolver, discardLogger)
 	if err != nil {
-		return verifyResult(verifyCheckNameUpstream, verifyStatusFail, fmt.Sprintf("upstream flavor: %v", err))
+		return verifyResult(verifyCheckNameUpstream, verifyStatusFail, wrapOnce("upstream flavor", err).Error())
 	}
 
 	return verifyResult(verifyCheckNameUpstream, verifyStatusOK,
@@ -294,9 +311,9 @@ func verifyProbeListener(ctx context.Context, deps *serveDeps, listener config.L
 	switch {
 	case listener.Socket != "":
 		if _, err := deps.statPath(listener.Socket); err != nil {
-			return verifyStatusSkip, fmt.Sprintf("%s: unix:%s is not present, so the listener is not up", listener.Name, listener.Socket)
+			return verifyStatusSkip, fmt.Sprintf("%s: unix://%s is not present, so the listener is not up", listener.Name, listener.Socket)
 		}
-		network, address, display = "unix", listener.Socket, "unix:"+listener.Socket
+		network, address, display = "unix", listener.Socket, "unix://"+listener.Socket
 	case listener.Address == "":
 		return verifyStatusSkip, fmt.Sprintf("%s: neither socket nor address is configured", listener.Name)
 	case listener.TLS.Complete():
@@ -326,7 +343,7 @@ func verifyProbeListener(ctx context.Context, deps *serveDeps, listener config.L
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return verifyStatusSkip, fmt.Sprintf("%s: %s is not answering, so the listener is not up (%v)", listener.Name, display, err)
+		return verifyStatusSkip, fmt.Sprintf("%s: %s is not answering, so the listener is not up (%v)", listener.Name, display, listenerRequestError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, resp.Body)

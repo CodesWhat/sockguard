@@ -321,6 +321,64 @@ html {
   line-height: 1.65;
 }
 
+/* The code surface is dark in both modes, so the copy button and title take the
+   code text colors, not the page's muted color (1.7:1 on light mode's blocks). */
+#nd-page figure.shiki {
+  --color-fd-muted-foreground: var(--code-dim);
+  --color-fd-accent-foreground: var(--code-fg);
+  --color-fd-accent: color-mix(in srgb, var(--code-fg) 12%, transparent);
+}
+
+/* No height cap: a nested scroller cut long blocks off mid-line. */
+#nd-page figure.shiki > div[tabindex] {
+  max-height: none;
+}
+
+/* On phones the floating copy button sat on the command, so give it its own row. */
+@media (max-width: 767px) {
+  #nd-page figure.shiki > div.absolute {
+    position: static;
+    display: flex;
+    justify-content: flex-end;
+    padding: 4px 6px 0;
+  }
+  #nd-page figure.shiki > div.absolute + div {
+    padding-top: 4px;
+  }
+}
+
+/* Blockquotes are notes here, not quotations. */
+#nd-page .prose blockquote {
+  font-style: normal;
+  font-weight: 400;
+  quotes: none;
+  color: var(--dd-text);
+  background: var(--dd-bg-card);
+  border: 1px solid var(--dd-border-strong);
+  border-inline-start: 3px solid var(--dd-primary);
+  border-radius: var(--r-lg);
+  padding: 12px 16px;
+}
+#nd-page .prose blockquote p::before,
+#nd-page .prose blockquote p::after {
+  content: none;
+}
+#nd-page .prose blockquote > :first-child {
+  margin-top: 0;
+}
+#nd-page .prose blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* One skip link: the one in layout.tsx comes before the header, so it stays. */
+#nd-docs-layout a[href="#nd-page"] {
+  display: none;
+}
+/* The skip link's target takes focus; it isn't a control, so no ring. */
+#nd-page:focus {
+  outline: none;
+}
+
 /* Tables: scroll inside their own box, never widen the page */
 #nd-page .prose :where(div:has(> table)) {
   max-width: 100%;

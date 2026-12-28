@@ -29,12 +29,12 @@ The hub's container log view calls `GET /containers/{id}/logs`, which sockguard 
 
 ## Usage
 
-Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -c '%g'`; macOS: `stat -f '%g'`), and the three values from the hub's "Add system" dialog:
+Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -Lc '%g'`; macOS: `stat -Lf '%g'`), and the three values from the hub's "Add system" dialog:
 
 ```bash
 case "$(uname -s)" in
-  Linux) export DOCKER_SOCK_GID="$(stat -c '%g' /var/run/docker.sock)" ;;
-  Darwin) export DOCKER_SOCK_GID="$(stat -f '%g' /var/run/docker.sock)" ;;
+  Linux) export DOCKER_SOCK_GID="$(stat -Lc '%g' /var/run/docker.sock)" ;;
+  Darwin) export DOCKER_SOCK_GID="$(stat -Lf '%g' /var/run/docker.sock)" ;;
   *) echo "Unsupported host OS" >&2; exit 1 ;;
 esac
 export BESZEL_KEY="<hub public key>"

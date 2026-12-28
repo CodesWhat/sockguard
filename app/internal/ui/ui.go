@@ -65,6 +65,11 @@ func detectColor(w io.Writer) bool {
 	if v, ok := os.LookupEnv("FORCE_COLOR"); ok && v != "" {
 		return true
 	}
+	return IsTerminal(w)
+}
+
+// IsTerminal reports whether w is a file open on a character device.
+func IsTerminal(w io.Writer) bool {
 	f, ok := w.(*os.File)
 	if !ok {
 		return false

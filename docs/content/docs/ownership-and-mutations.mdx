@@ -1,0 +1,235 @@
+---
+title: Ownership and mutations
+description: Isolate resources by owner and apply changes to requests before forwarding them.
+---
+
+## Owner Label Isolation
+
+Setting `ownership.owner` turns on per-proxy resource ownership isolation. Sockguard will:
+
+- Add `ownership.label_key=ownership.owner` to `POST /containers/create`, `/networks/create`, `/volumes/create`, `/services/create`, `/services/*/update`, `/secrets/create`, `/configs/create`, `/nodes/*/update`, and `/swarm/update`
+- Stamp service writes at both `Labels` and `TaskTemplate.ContainerSpec.Labels` so downstream tasks inherit the same owner identity
+- Refuse builds while ownership is active, in every rollout mode and before ownership mutation or inspection: Docker `POST /build`, the BuildKit `Control/Solve` RPC on the mediated `/grpc` path, and Podman's `/build`, `/libpod/build`, and `/libpod/local/build`. Build sources are not owner-checked, so a build could otherwise copy another owner's local image and relabel it as the caller's. Use an instance without `ownership.owner` for builds until sources are authorized
+- Inject `label=<owner>` filters into list, prune, and events requests, including `/services`, `/tasks`, `/secrets`, `/configs`, and `/nodes` (`node.label=<owner>` there), so responses only reveal resources owned by this proxy instance
+- Inspect target resources on individual `GET`, `POST`, `PUT`, and `DELETE` paths and deny cross-owner access to owned containers, images, networks, volumes, services, tasks, secrets, configs, nodes, and swarm state
+- Resolve every `container:<ref>` namespace-sharing target on `POST /containers/create` (`HostConfig.NetworkMode`/`PidMode`/`IpcMode`/`UTSMode`/`UsernsMode`/`CgroupnsMode`) and deny the request if that container belongs to a different owner
+- Authorize resources embedded in workload payloads before forwarding them: container `Image`, named `HostConfig.Binds`/volume mounts, custom `NetworkMode`, and every `NetworkingConfig.EndpointsConfig` network; `HostConfig.Mounts` entries of `Type: image` (checked as images, and refused outright on Podman or an upstream not identified as Docker); plus service `ContainerSpec.Image`, named volume mounts, secrets, configs, and attached networks (both the top-level `Networks` and `TaskTemplate.Networks`)
+
+`POST /volumes/create` and `POST /libpod/volumes/create` are checked against an existing volume of the same name: a name another owner or nobody holds is denied, because the daemon would answer with that volume's labels, driver and options. The created volume's own owner label is also read back from the response before it is released, which covers a concurrent create of the same name.
+
+`POST /libpod/networks/create` gets the same two checks. With `ignoreIfExists=true` Podman answers a create over an existing network with that network, so a name another owner or nobody holds is denied before the daemon is asked, and the created network's own owner label is read back from the response before it is released. The response then goes through network topology redaction like an inspect.
+
+Visibility checks reuse a bounded, short-lived singleflight cache, so concurrent reads of the same resource share one inspect. Ownership authorization always performs a fresh Docker inspect. It deliberately does not reuse the short-lived visibility cache because Docker names and image tags are mutable: after a delete/recreate or retag, a cached positive label result could otherwise authorize a different resource. Repeated references inside one payload are deduplicated before inspection.
+
+Docker reuses words such as `create`, `prune`, and `json` for collection actions, but those words are also legal resource names. Ownership path classification is method-aware and reserves a word only for the exact method and path that performs the collection action. A resource action such as `POST /containers/create/start` still treats `create` as the container identifier and applies the normal owner check. Docker container routes take the whole name before the action suffix, because dockerd accepts slash-bearing names (a legacy `HostConfig.Links` entry registers `/A/x` as an alias of the linked container): `POST /containers/A/x/stop` is authorized as container `A/x`, not `A`. The source container of each `HostConfig.Links` entry on `POST /containers/create` is authorized like any other referenced container. Podman's own routes keep their single-segment names. A service volume mount source or network target that holds a SwarmKit template (`{{`) is refused under non-admin ownership, because SwarmKit expands it after the literal text was authorized. Under `scope: all`, service creates and updates can use these templates. Owner stamps and the service-name lock still apply.
+
+Unlabeled nodes and swarm state are denied on reads once ownership is enabled. They can still be claimed through `POST /nodes/*/update` and `POST /swarm/update`, where Sockguard stamps the current owner label into the outgoing update body before forwarding it to Docker. `GET /swarm/unlockkey` and `POST /swarm/leave` (including `force=1`) are owner-checked against the swarm's label like a swarm inspect, so an unlabeled or foreign swarm is denied and only `POST /swarm/update` can claim it.
+
+`allow_unowned_images` defaults to `true` so shared base images that Docker can inspect but that lack the ownership label can still be referenced by a container or service. A labeled image owned by somebody else is always denied, and an image reference that Docker cannot resolve is not treated as “unlabeled.” Set the option to `false` in tighter multi-tenant setups. The option also covers the reference an image retag creates: `POST /images/{name}/tag` and `POST /libpod/images/{name}/tag` are denied when `repo` and `tag` name a reference another owner's image holds, and a reference held by an unlabeled image can be repointed only while this option is `true`. The same holds for every other route that names an image: a commit's `repo` and `tag`, a build's `t`, an import, a load and a pull. With the option `false`, an owner cannot build, load or pull over a tag an unlabeled image currently holds, which includes refreshing an image it pulled earlier unless that image carries its owner label. Unlabeled or unresolved volumes, networks, secrets, and configs remain untrusted; create those resources through their owner-stamping endpoints before referencing them from a workload.
+
+**`allow_cross_owner_namespace_sharing` defaults to `false`.** Joining another container's network/PID/IPC namespace via `container:<id>` shares that container's sockets, process visibility, and `/dev/shm`. That is a full cross-tenant compromise, strictly worse than the access ownership already gates on every other endpoint. As of v1.5, sockguard denies a `container:<ref>` target that belongs to a different owner by default whenever `ownership.owner` is set; same-owner refs still pass, but an unlabeled target is treated as untrusted and denied too (consistent with every other container-targeting ownership check), so only a same-owner join is allowed by default. This is a genuine behavior change for the narrow case of an `ownership.owner` deployment that was already relying on cross-owner `container:` sharing. Set `allow_cross_owner_namespace_sharing: true` to restore the old unchecked behavior. This check is independent of the filter-tier `restrict_namespace_sharing` knob described above: it runs whenever `ownership.owner` is configured, regardless of whether `restrict_namespace_sharing` is enabled.
+
+**`implicit_volumes` defaults to `deny`.** A container create that mounts a named volume nothing holds yet (`HostConfig.Binds` entries like `cache:/cache`, `HostConfig.Mounts` entries with `Type: volume`, on a Podman upstream the `name:/dst` keys of the top-level `Volumes` map, or the `volumes` list of a libpod container or pod create) is refused with a 404, because ownership can't resolve the reference. Docker would have created that volume on the spot, unlabeled, and some clients rely on that. GitHub Actions runners are one. Set `implicit_volumes: create` to have sockguard make the volume instead. It can be set at the root and overridden per client profile, and `SOCKGUARD_OWNERSHIP_IMPLICIT_VOLUMES` sets the root value.
+
+With `create`, a missing volume is created through the upstream's volume create (`POST /volumes/create`, or `POST /libpod/volumes/create` for a libpod request) with the owner label in `Labels`. The call carries the API version prefix of the request that triggered it. Creation is the last step before the request is forwarded: it runs in the handler directly in front of the proxy, after every check on the container create, including the guards that sit between ownership and the proxy, so a request refused before the volume plan runs leaves no volume behind. Once the plan is running, a failure part way keeps the volumes already created (see below). A guard that returns early or panics leaves the plan unrun and forwards nothing. The plan runs once and its outcome is kept, so a plan that failed stays failed. A check at the proxy hand-off refuses a request with a 500 when its plan never ran or failed, whatever the chain in front of it looks like. The rest of the rules don't change:
+
+- `implicit_volume_names` limits which missing names get created. It is a list of globs matched against the whole name, where `*` matches any run of characters and nothing else is special, for example `["runner-*", "cache"]`. Unset or empty keeps the default of any valid name. With a list set, a missing name that matches no entry is not created and gets the same 404 `deny` gives, and so does the rest of that container create, with nothing created for it. This is what closes most of the name-squatting gap: without it any caller that reaches the socket can claim an unused name such as `postgres-data` by naming it in a bind or mount. The list applies on every path that creates implicitly: `Binds`, `Mounts`, the Podman top-level `Volumes` map, and libpod container and pod creates. Volumes that already exist skip the list and keep the owner checks, and `POST /volumes/create` isn't limited by it, so a name outside the list can still be created through the volume API. It can be set at the root and overridden per client profile; a profile's list replaces the root list, and an explicit empty list lifts the root restriction for that profile. Entries are volume-name globs (letters, digits, `.`, `-`, `_` and `*`), and a list is refused at startup when the effective `implicit_volumes` isn't `create`. `SOCKGUARD_OWNERSHIP_IMPLICIT_VOLUME_NAMES` sets the root list.
+- A volume that already exists is checked as before. One with another owner's label, or with no owner label, is still refused with a 403, and nothing is created.
+- Host path binds, bind mounts and anonymous volumes aren't named volumes and are untouched. A source that isn't a valid volume name, such as `./data`, keeps the 404. Names are taken byte for byte as the client sent them and are never trimmed, so a name with leading or trailing whitespace keeps the 404 too.
+- A bind whose mode includes `nocreate` (`cache:/cache:ro,nocreate`) is not created either and keeps the 404.
+- Labels from `Mounts[].VolumeOptions.Labels` are passed on, with the owner label winning over any value the client set for the owner key. That holds with `implicit_volumes` off too: on every container create and service create, an owner label key in a mount's `VolumeOptions.Labels` is rewritten to the caller's own value, so an anonymous volume or a volume the daemon creates for a mount can't be attributed to another owner. Label keys are case-sensitive, so only the exact configured key counts.
+- A mount is checked against the local volume store only. On a Swarm manager a volume lookup falls back to a cluster volume when no local volume has the name, but a container mount never binds one, so a cluster volume counts as missing for a mount: denied with a 404, or created locally with `create`.
+- Sockguard creates the volume on its own account, outside the request body rules, and a `local` volume with `type=none`, `o=bind` and a `device` is a host path bind mount that `allowed_bind_mounts` never saw. So when a volume would have to be created, a mount that sets `VolumeOptions.DriverConfig` with a driver other than `local` or with any driver options, a libpod `volumes` entry that carries `Options`, and a create that sets `HostConfig.VolumeDriver` to something other than `local` are all refused with a 403. Create such a volume through `POST /volumes/create`, where the volume body rules apply, and reference it by name afterward. A mount that names an existing volume ignores these options as it does without the setting.
+- A profile with `scope: all` doesn't get this: it skips the reference checks, so Docker creates the volume as it always did.
+
+The race between "the volume is missing" and "Docker creates it" is closed in layers:
+
+- Sockguard holds the same per-name lock a `POST /volumes/create` takes for every volume name the create references, from the check until the response is finished, so another client of this instance can't create the same name in between. Volume lock names are lowercased, so `Cache` and `cache` share one lock. Each request that may create a volume also takes one instance-wide volume write key, always before the names.
+- `DELETE /volumes/{name}`, `DELETE /libpod/volumes/{name}` and `PUT /volumes/{name}` take the name's lock, and `POST /volumes/prune` and `POST /libpod/volumes/prune` take the volume write key, so a delete or prune can't remove a freshly created volume before the container create that uses it is forwarded. This is unconditional: every request takes these locks in the last handler before the proxy, whatever its profile or ownership settings, and the lock set belongs to the process, so it is shared across config reloads. A client that writes to the upstream socket directly is out of scope: it already owns the daemon.
+- With ownership on, a volume delete or update is owner-checked before its name lock is taken, so the check runs again once the lock is held and before the request is forwarded. A volume that now carries another owner's label is refused with a 403, and one that is gone with a 404. That keeps a delete queued behind another write to the name from removing a volume a different owner created in between.
+- Sockguard doesn't trust its earlier look at the volume. Docker answers a volume create over an existing name with the stored volume, so sockguard reads the owner label out of the create response and refuses the container create with a 403 unless it is this owner's. Podman's native create answers an existing name with an error instead, so after a failed create sockguard inspects the volume again and accepts it only if it carries this owner's label. If the volume isn't there, the request is refused with a 502 and nothing is forwarded.
+- There is no rollback. A success response from the daemon can't prove this request made the volume, so deleting on a later failure could delete someone else's. If one volume in a batch can't be created, the ones created before it stay, owned and empty, and the next create naming them uses them. So does a volume created for a request that then fails upstream.
+
+**Owner isolation and visibility policy also cover the libpod (Podman-native) surface (#148).** `POST /libpod/containers/create`, `/pods/create`, `/networks/create`, and `/volumes/create` get the owner label stamped into their `labels` field (libpod's own lowercase convention, except `/libpod/volumes/create` which serializes `Labels` capitalized, because Podman's `VolumeCreateOptions` carries no JSON tag on that field); `/libpod/secrets/create` has no JSON body (the body is the raw secret payload), so the label is stamped into its `labels` query parameter instead, a JSON-encoded map, the same way a build's `labels` is. Pods have no Docker-compat equivalent, so they get a dedicated `KindLibpodPod` resource kind with its own list/inspect owner-filtering and visibility coverage; every other libpod list and inspect/action path (containers, networks, volumes, secrets) is owner-filtered and visibility-filtered too, so switching a client from Docker-compat to libpod-native paths is not a way around isolation. Cross-owner pod membership is denied on both sides of the relationship: `POST /libpod/pods/create` joining another owner's host namespaces, and `POST /libpod/containers/create` targeting another owner's pod (`SpecGenerator.pod`), reusing the same `container:<ref>` namespace-sharing and embedded-resource-reference checks described above, extended to libpod's `{"nsmode":"container","value":"<ref>"}` namespace shape. Denial reasons for libpod-family requests are prefixed `libpod`, matching the convention the libpod body inspectors already use.
+
+### Per-profile ownership
+
+**Experimental.** `clients.profiles[].ownership` gives each client profile its own owner, so several consumers can share one Sockguard and each sees and acts only on its own containers, volumes, networks, secrets and images. The root `ownership` block still serves every request that matches no profile.
+
+```yaml
+ownership:
+  label_key: com.sockguard.owner   # one key per instance, root only
+clients:
+  unix_peer_profiles:
+    - profile: app-a
+      uids: [1001]
+    - profile: app-b
+      uids: [1002]
+  profiles:
+    - name: app-a
+      ownership: { owner: app-a }
+      rules: [...]
+    - name: app-b
+      ownership: { owner: app-b, allow_unowned_images: true }
+      rules: [...]
+```
+
+- `owner`, `allow_unowned_images`, `allow_cross_owner_namespace_sharing`, `implicit_volumes` and `implicit_volume_names` override the root values for the requests the profile serves. Anything left unset inherits the root value. `owner: ""` on a profile is refused; omit the key to inherit.
+- `label_key` is not allowed on a profile. A per-profile key would let one profile stamp resources another profile's filter never reads.
+- The owner is fixed when the profile is resolved, before ownership runs. Create stamping, list filtering, inspect checks, the image pull check, `system/df` narrowing, the Podman secret and volume filters and the BuildKit image policy all use that request's owner. A reload rebuilds them, so a changed owner applies to the next request.
+- The same refusals apply to every owned profile: builds, the unscopeable libpod reads and writes, and the other endpoints the single-owner mode refuses. Body and path rules still apply per profile as usual.
+- The audit event's `ownership` object carries the effective `owner` and an `ownership_scope` of `owner` or `all`. At startup Sockguard logs each profile that has its own owner or lifts scoping.
+
+**A per-profile owner is only as strong as the way the profile is selected.** `clients.header_credential_profiles`, `clients.client_certificate_profiles` and `clients.unix_peer_profiles` are strong selectors. `clients.source_ip_profiles` is weak, since any container on a shared bridge can take an address the assignment allows and a userland proxy can make traffic arrive from the gateway address, and so is `clients.default_profile`, which every unmatched client gets. Config load refuses a profile whose effective owner differs from `ownership.owner` when a weak selector can reach it. Set `ownership.insecure_allow_weak_owner_selection: true` to accept that risk. `clients.container_labels` does not select a profile, and a listener's `allowed_profiles` is an admission check after selection, so neither changes this rule.
+
+**`scope: all`** lifts owner scoping for a profile, for an admin consumer such as Portainer:
+
+```yaml
+clients:
+  unix_peer_profiles:
+    - profile: admin
+      uids: [0]
+  profiles:
+    - name: admin
+      ownership: { owner: admin, scope: all }
+      rules: [...]
+```
+
+- Lists are not narrowed and the profile can inspect, change and delete any owner's resources, including unowned ones. No owner check is made on resources a request names or references.
+- Creates are still stamped with the profile's effective owner, so `scope: all` needs an owner on the profile or the root. An inherited root owner counts.
+- Body and path rules, the build refusals and every other policy gate still apply. This lifts the owner check only. Request shapes whose create destinations cannot be parsed remain refused, including repository-wide image pulls; use an explicit tag or digest. Profile names must not have leading or trailing whitespace.
+- A profile with `scope: all` must not be reachable through `source_ip_profiles`, `default_profile` or `header_credential_profiles`. `insecure_allow_weak_owner_selection` does not override this.
+
+Sockguard serializes owner-scoped create-by-name requests with in-process locks keyed by resource kind and name. The lock covers container, pod, volume, network, secret, config, service and image names (image pull, retag, commit, import and load destinations), is taken before the owner check and held until the upstream response is done, and is never held across a hijacked connection. A request that cannot get a name within 10 seconds is refused with 503 (`owner_name_lock_timeout`), and one that finds the lock table full (4096 names) with 503 (`owner_name_lock_capacity`). The lock set survives hot reload, including transitions between single-owner and multiple-owner configurations. Docker Hub image aliases share one destination lock. Because an image pull holds its destination names for the whole pull, two owners pulling the same reference at once can see the second refused with 503; retry it. The locks only cover the instance they run in. Not locked: a request that names a resource it already owns while its owner deletes and another owner re-creates that name between the check and the write, and renames, which the daemon refuses on a name conflict. This feature is experimental. These locks do not make the daemon a strict tenant boundary; use separate daemons when that boundary is required. See [Owner Label Isolation](./security#layer-6-owner-label-isolation).
+
+## Admission Mutations
+
+`mutations.rules[]` declaratively injects fixed labels, remaps an image reference or bind source, or overwrites container settings on a matched request body **before** the corresponding `container_create`/`service` body inspection above runs, image-trust verification, and owner-label stamping, so the mutated bytes get the exact same downstream policy scrutiny a client-authored body would. It is a fail-closed, deliberately narrow DSL: exactly four operations (`inject_labels`, `remap_image`, `remap_bind_source`, `set_container_fields`), no JSON-patch, no arbitrary field paths, no templating.
+
+Unlike `request_body.*` and `rules`, `mutations` is **not** part of `clients.profiles`. There is a single, global mutation authority applied identically regardless of which client profile matched the request. This is a deliberate v1 scope decision, not an oversight: per-profile mutation overrides introduce a merge-order question (which profile's rule wins when both match?) that the feature does not need to answer yet.
+
+```yaml filename="sockguard.yaml"
+mutations:
+  rules:
+    - id: tag-managed-by
+      mode: enforce                      # enforce | warn | audit
+      surfaces: [container_create, service_create]
+      inject_labels:
+        labels:
+          com.sockguard.managed-by: "sockguard"
+
+    - id: pin-internal-registry
+      mode: warn                         # observe would_apply before enforcing
+      surfaces: [container_create, service_create, service_update]
+      remap_image:
+        match: prefix                    # exact | prefix
+        from: "docker.io/"
+        to: "registry.internal.example.com/"
+
+    - id: pin-internal-registry-unqualified-alpine
+      mode: warn
+      surfaces: [container_create, service_create, service_update]
+      remap_image:
+        match: exact                     # unqualified refs need one exact rule each
+        from: "alpine:3.21"
+        to: "registry.internal.example.com/alpine:3.21"
+
+    - id: runner-workspace
+      surfaces: [container_create, libpod_container_create]
+      remap_bind_source:
+        from: "/builds"                  # path the runner container sees
+        to: "/srv/runner/builds"         # path the daemon host sees
+
+    - id: agent-containers
+      surfaces: [container_create]
+      set_container_fields:
+        user: "1000:1000"
+        network_mode: agents
+        security_opt: ["no-new-privileges:true"]
+        restart_policy: { name: on-failure, maximum_retry_count: 3 }
+        log_config: { type: json-file, config: { max-size: 10m } }
+        cgroup_parent: /agents
+```
+
+`remap_image` matches the literal image string a client sent, byte for byte. It never expands Docker's own unqualified-reference conventions (no implicit `docker.io/library/` prefix, no case folding). The `pin-internal-registry` rule above only catches requests that already spell out `docker.io/...`; a request for `alpine:3.21` or `nginx:1.27` does not start with that prefix and passes through unmodified. To also pin unqualified references, add one `match: exact` rule per expected bare image, as shown in the second rule above.
+
+`mutations.rules` accepts at most 64 rules.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | `string` | Required, unique, `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Identifies the rule in logs and audit records. |
+| `mode` | `string` | `enforce` (default), `warn`, or `audit`. See [Rollout Modes](/configuration#rollout-modes) below; the same semantics apply per rule. `warn`/`audit` rules are evaluated against an independent cloned copy of the request body and never affect what is actually forwarded. |
+| `surfaces` | `[]string` | One or more of `container_create`, `libpod_container_create`, `service_create`, `service_update`. No duplicates. `libpod_container_create` (`POST /libpod/containers/create`) accepts `remap_bind_source` and `set_container_fields`. |
+| `inject_labels.labels` | `map[string]string` | Unconditionally sets/replaces these keys in the target label map(s). Label names keep the letter case you write, as Docker treats them as case-sensitive. Valid only on `container_create` (`Config.Labels`) and `service_create` (both `Labels` and `TaskTemplate.ContainerSpec.Labels`). `service_update` has no label field to mutate. Up to 32 labels per rule, 256 across all rules; keys ≤128 bytes, values ≤4096 bytes, no control characters. Keys and values must both be non-empty (whitespace-only values are rejected too). |
+| `remap_image.match` | `string` | `exact` (the whole image reference must equal `from`) or `prefix` (`from` must prefix the reference; the remainder is preserved after `to`). Matches the literal request-body string, with no `docker.io/library` alias expansion or case folding. Valid on all three surfaces. |
+| `remap_bind_source.from` / `.to` | `string` | Container-visible path prefix and the host path prefix that replaces it. Both must be absolute, clean (no trailing slash, `//`, `.` or `..`), not `/`, and free of `:`, `,`, control characters and NUL. Valid only on `container_create` and `libpod_container_create`. |
+| `remap_image.from` / `.to` | `string` | ≤4096 bytes, no control characters. For `match: exact`, both must parse as valid image references. |
+| `set_container_fields.user` | `string` | Replaces `User`. Non-empty, no whitespace. |
+| `set_container_fields.network_mode` | `string` | Replaces `HostConfig.NetworkMode` and drops every `NetworkingConfig.EndpointsConfig` entry with another name. Non-empty, no whitespace. |
+| `set_container_fields.security_opt` | `[]string` | Replaces `HostConfig.SecurityOpt`. `[]` clears the client's list; leaving the key out keeps it. At most 32 non-empty entries. |
+| `set_container_fields.restart_policy` | `object` | Replaces `HostConfig.RestartPolicy`. `name` is `no`, `always`, `unless-stopped` or `on-failure`. `maximum_retry_count` is 0 or more and only goes with `on-failure`. |
+| `set_container_fields.log_config` | `object` | Replaces `HostConfig.LogConfig`. `type` is required; `config` holds at most 32 options, and option names keep the letter case you write. |
+| `set_container_fields.cgroup_parent` | `string` | Replaces `HostConfig.CgroupParent`. Non-empty, no `..` component. |
+
+Exactly one of `inject_labels`/`remap_image`/`remap_bind_source`/`set_container_fields` is required per rule. A rule that unconditionally injects the ownership label key (when `ownership.owner` is configured) is rejected at config load, since that key must stay under sockguard's exclusive control. Two rules that could both match the same label key or overlapping image `from` pattern on the same surface are also rejected at config load, because which rule would win is otherwise silently order-dependent. The same goes for two `set_container_fields` rules that set the same field.
+
+### Forced container settings
+
+`set_container_fields` overwrites settings on `POST /containers/create` and Podman's `POST /libpod/containers/create`, for clients such as agents or CI jobs that shouldn't choose them. Every key is optional and at least one is required. A configured value replaces whatever the client sent, including `null` or nothing, and keys you leave out aren't touched. Lists and objects are replaced whole, never merged. `HostConfig` is created when it's missing, and a request where it isn't an object is denied with `mutation_apply_failed`. Strings are at most 4096 bytes with no control characters. It's valid on the `container_create` and `libpod_container_create` surfaces, and one rule can list both. The field names in the table above are Docker's; the [libpod mapping](/ownership-and-mutations#forced-settings-on-podmans-native-create) is below.
+
+- **Forced values are still checked.** The rewrite runs before the container-create inspector, image trust and ownership, so forcing `network_mode: host` without `allow_host_network` denies every create, and a forced log driver has to pass `allowed_log_drivers`. The one exception is `cgroup_parent`: a client can't choose a cgroup parent, but the exact value an `enforce` rule sets is accepted.
+- **Networks.** A container joins every network listed in `NetworkingConfig.EndpointsConfig`, whatever its network mode says, so forcing `network_mode` removes the other entries. An entry named exactly like the forced network keeps its aliases and addresses but loses its `NetworkID`, which Docker would join instead.
+- **`match.body` sees the client's body.** Rules are matched before the rewrite, so a rule that requires a certain `User` is judged on what the client sent, not on the forced value.
+- **Log option secrets.** A forced `log_config` ends up in the container, so a client that can inspect it can read the options unless `response.redact_sensitive_data` is on, which is the default. The admin policy diff and `config_sha256` ignore changes to option values, because comparing them would let an admin peer guess a secret. A held create's [approval page](/approvals#what-you-review) lists the forced options but hides values that can hold a credential. A forced address that the page couldn't show, such as `tcp://logs.example/@`, is rejected when the config loads if the rule is enforced and any rule holds requests. `bundle_digest` still depends on them, because it covers the whole signed config file, so keep the admin listener to people who may know the secret.
+- **`--rm`.** Docker refuses auto-remove together with a restart policy, so forcing `restart_policy` to anything but `no` makes those requests fail.
+- **Create only.** Later requests can change the same things, so limit them too:
+  - `docker exec --user` picks its own user: pin it with `request_body.exec.allowed_users`.
+  - `POST /containers/*/update` (`POST /libpod/containers/*/update` on Podman) can change the restart policy, and on Podman the health settings that restart a container: leave `request_body.container_update.allow_restart_policy` at `false`, or don't allow the routes in `rules`.
+  - `POST /networks/*/connect` and `POST /libpod/networks/*/connect` add a network: deny them in `rules`.
+  - Swarm services aren't containers created through this route, so no setting here applies to them.
+- **List both surfaces.** A rule without `libpod_container_create` leaves `POST /libpod/containers/create` with the client's settings. Add the surface or deny the route in `rules`; Sockguard warns at startup and on reload, naming the settings, when an `enforce` rule forces one that no `enforce` rule forces on `libpod_container_create` and a client can reach that route, including through a `warn` or `audit` profile.
+- **Rollout.** `mode: audit` or `warn` records `would_apply` without changing the body.
+
+### Forced settings on Podman's native create
+
+On `libpod_container_create` the same keys are written to the fields Podman reads, and each value is read the way the `podman` CLI reads the matching flag.
+
+| Key | Fields written |
+| --- | --- |
+| `user` | `user` |
+| `cgroup_parent` | `cgroup_parent` |
+| `restart_policy` | `restart_policy`, and `restart_tries` for `on-failure` with a count. Any other `restart_tries` the client sent is removed. |
+| `log_config` | `log_configuration` as a whole: `driver` from `type`, the `path` and `max-size` options as `path` and `size`, and every other option in `options`. A `path` or `size` the client sent is gone unless you set it. Sizes are decimal, so `10m` is 10,000,000 bytes. |
+| `network_mode` | `netns`, plus `Networks` for a network name and `network_options` for `pasta:` or `slirp4netns:` options |
+| `security_opt` | `no_new_privileges`, `selinux_opts`, `apparmor_profile`, `seccomp_profile_path`, `mask`, `unmask`, `procfs_opts` and the matching `io.podman.annotations.*` entries |
+
+- **Networks.** `network_mode` takes `none`, `host`, `private` (or `default`), `bridge`, `slirp4netns`, `pasta`, `container:<id>`, `ns:<path>` or one network name. `cni_networks`, the client's `network_options` and every other `Networks` entry are removed. The forced network's own entry keeps the client's static IPs, MAC address, aliases and options, and `request_body.libpod_network` still decides whether those are allowed. For `bridge` that entry is the one named `default`. `private` and `default` keep no entry, so a static IP, MAC address or alias the client put there is dropped: rootless Podman runs these modes as `pasta` or `slirp4netns`, and refuses a create that names a network with them.
+- **Health restarts.** Podman can restart a container from its health settings without reading the restart policy, so while `restart_policy` is set, `health_check_on_failure_action` is removed when it's `3` (restart), and `Retries` is removed from `startupHealthConfig`. The other health settings stay. The startup check then keeps running until it succeeds instead of restarting the container after that many failures. Podman's Docker-compatible create can't set either one.
+- **Security options.** The list replaces all of those fields, including `seccomp_profile`, `seccomp_policy` and `label_nested`, which are removed. `[]` clears them all. The accepted forms are `apparmor=`, `label=`, `seccomp=` (a path or `unconfined`), `mask=`, `unmask=`, `proc-opts=`, `systempaths=unconfined` and `no-new-privileges`, with `=` or `:` as the separator.
+- **Refused at load.** A rule that lists this surface doesn't load with a value it can't express: `network_mode: pod`, a network with `:options`, a comma-separated list of networks, `label=nested`, an inline seccomp profile, any other `security_opt` form, a `mask` or `unmask` path that isn't absolute (`unmask=ALL` is fine), a `driver` log option or a `max-size` that isn't a size.
+- **Pods.** A container that joins a pod takes the pod's SELinux labels on top of its own, so while an `enforce` rule sets `security_opt`, a create with `pod` is denied with `mutation_apply_failed`. `warn` and `audit` rules record `failed` and forward it. The other forced settings hold inside a pod: Podman uses the pod's network, restart policy and cgroup parent only when the create doesn't name one.
+- **Not covered.** These create containers without this body, so deny them in `rules` if clients mustn't pick these settings there: `POST /libpod/pods/create`, `POST /libpod/play/kube` and its alias `POST /libpod/kube/play`, `POST /libpod/containers/{name}/restore` with `import`, and `POST /libpod/quadlets`. All but the pod create are also refused at load unless `insecure_allow_body_blind_writes` is `true`.
+- **Names.** Podman resolves a user name inside the container, where the client's image, mounts or `passwd_entry` decide what it means. Force a numeric `uid:gid` if the ID matters.
+
+### Bind-source rewrite for Docker-out-of-Docker runners
+
+A CI runner that talks to the host daemon through Sockguard names bind sources by the path it sees (`/builds`), but the daemon resolves them on the host (`/srv/runner/builds`). `remap_bind_source` rewrites the matching prefix so the runner can keep using its own paths. It rewrites `HostConfig.Binds` entries and `HostConfig.Mounts` entries of `Type: bind` on `container_create`, and on `libpod_container_create` the `mounts` entries Podman treats as host binds (`type: bind`, or `bind`/`rbind` in `options`), every `overlay_volumes[].source`, and the `upperdir=` and `workdir=` options of an `overlay_volumes[]` entry or a `volumes[]` entry. Target and options in a `Binds` entry are preserved.
+
+The rewrite runs before the container-create inspector, so the rewritten host path goes through `allowed_bind_mounts` and every other check exactly as a client-written path would. Allowlist the **host** path (`/srv/runner/builds`); allowlisting only the container-visible path does not admit the rewritten request. The rewrite never grants anything the allowlist would refuse.
+
+- **Boundaries.** A source matches on path components: `from: /builds` matches `/builds` and `/builds/job1`, never `/builds2`. The source is cleaned first (`//`, `/./`, trailing `/`), and the rewritten result is `to` plus the remainder.
+- **Traversal.** A source that matches the rule (before or after cleaning) and carries a `..` component, or a control character, is denied with `mutation_apply_failed` instead of being rewritten, so `/builds/../../etc` cannot step out of the mapped tree.
+- **Untouched sources.** Named volumes, anonymous volumes, relative paths and any source that does not match are left as sent and judged by the downstream inspector, so owner-label volume scoping is unchanged.
+- **Config checks.** Two rules whose `from` paths overlap are rejected, as is any rule whose `to` overlaps any rule's `from`, so a source is rewritten at most once and never depends on rule order.
+- **Not covered.** The match is lexical. Sockguard does not resolve symlinks, so the host directory a rule maps to must not contain links pointing outside it. Four host-path fields are never rewritten, and the allowlist judges each as the client wrote it, so a path that only exists in the runner's view is refused there rather than remapped:
+  - libpod `rootfs` (and `init_path`) is checked against `allowed_bind_mounts`. It names the container's whole root filesystem, so a runner path is better refused than guessed at.
+  - Volume driver `device` options (`DriverConfig.Options` on a Docker `volume` mount, `volume-opt=device=` on a libpod `volumes[]` entry, `POST /volumes/create` and `POST /libpod/volumes/create`) are checked by the local-driver bind-device rule, which refuses a host path outside `allowed_bind_mounts`.
+  - Docker `Config.Volumes` keys are container-side destinations, not host paths, so there is nothing to rewrite.
+  - Overlay directories are only rewritten when the option is spelled the way Podman reads it (a case-sensitive `upperdir` or `workdir` prefix, value after the first `=`). The check that follows covers every other spelling and still refuses a comma or backslash in the rewritten path.
+- **Rollout.** `mode: audit` or `warn` records `would_apply` without changing the body.
+
+The `mutations` block uses a stricter config decode than the rest of this schema: unknown keys and YAML type-coercion (e.g. an unquoted `id: 0` silently becoming the string `"0"`) are both load-time errors here, not silently accepted.
+
+`approvals` rejects unknown keys and type coercion too. Entries in `clients.source_ip_profiles`, `clients.client_certificate_profiles`, `clients.unix_peer_profiles` and `clients.header_credential_profiles` (including `credentials[]`) reject unknown keys.
+
+The rest of the YAML schema tolerates unknown keys: a typo or a key that was removed from the schema still loads. `sockguard validate` logs a warning for each unrecognized key and still reports `validation passed`, and `sockguard validate --strict` exits non-zero instead. Check key names against this reference after editing a config.

@@ -118,8 +118,8 @@ export function Capabilities() {
         <span aria-live="polite">
           {visible.length} of {features.length} capabilities
         </span>
-        <span aria-hidden="true">
-          <kbd>↑↓</kbd> navigate &nbsp; <kbd>esc</kbd> close
+        <span className="keys" aria-hidden="true">
+          <kbd>↑↓</kbd> navigate &nbsp; <kbd>esc</kbd> clear
         </span>
       </div>
     </search>

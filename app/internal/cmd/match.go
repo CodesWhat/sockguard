@@ -2,12 +2,10 @@ package cmd
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 
@@ -43,6 +41,7 @@ var matchCmd = &cobra.Command{
 
 type matchResult struct {
 	Config         string `json:"config"`
+	ConfigNotFound bool   `json:"config_not_found"`
 	Method         string `json:"method"`
 	Path           string `json:"path"`
 	Query          string `json:"query,omitempty"`
@@ -127,53 +126,48 @@ func init() {
 func runMatch(cmd *cobra.Command, args []string) error {
 	output := strings.ToLower(strings.TrimSpace(matchOutput))
 	if output != matchOutputText && output != matchOutputJSON {
-		return fmt.Errorf("unsupported output format %q (must be text or json)", matchOutput)
+		return usageErrorf("unsupported output format %q (must be text or json)", matchOutput)
 	}
 
 	method := strings.ToUpper(strings.TrimSpace(matchMethod))
 	path := strings.TrimSpace(matchPath)
 	if method == "" {
-		return fmt.Errorf("method is required")
+		return usageErrorf("method is required")
 	}
 	if path == "" {
-		return fmt.Errorf("path is required")
+		return usageErrorf("path is required")
 	}
 	// Rule evaluation and body inspection must use the same sample.
 	if strings.TrimSpace(matchBodyArg) != "" && strings.TrimSpace(matchBodyFile) != "" {
-		return errors.New("use only one of --body and --body-file")
+		return usageErrorf("use only one of --body and --body-file")
 	}
 	// Real HTTP request paths are always absolute. Reject paths that
 	// don't start with "/" so users don't accidentally run a match
 	// against a half-written input and get a misleading default-deny
 	// result that looks authoritative.
 	if !strings.HasPrefix(path, "/") {
-		return fmt.Errorf("path must start with %q", "/")
+		return usageErrorf("path must start with %q", "/")
 	}
 
 	if err := requireExplicitConfigFile(cmd, cfgFile); err != nil {
 		return fmt.Errorf("config preflight: %w", err)
 	}
 
-	// config.Load treats a missing file as "use defaults" to keep the
-	// serve path flexible, but match is a check tool: if the user
-	// pointed us at a file that doesn't exist, evaluating against the
-	// built-in defaults would silently answer the wrong question.
-	if cfgFile != "" {
-		if _, err := os.Stat(cfgFile); err != nil {
-			return fmt.Errorf("config file: %w", err)
-		}
-	}
-
 	cfg, err := config.Load(cfgFile)
 	if err != nil {
 		return fmt.Errorf("config load: %w", err)
+	}
+	// A selected path that vanished after the preflight must not be answered
+	// from the built-in defaults.
+	if cfg.FileNotFound() && configFlagChanged(cmd) {
+		return fmt.Errorf("config load: config file %q could not be read", cfgFile)
 	}
 
 	compatActive := config.ApplyCompat(cfg, discardLogger)
 
 	compiled, err := validateAndCompileRules(cfg)
 	if err != nil {
-		return fmt.Errorf("config validation: %w", err)
+		return wrapOnce("config validation", err)
 	}
 
 	// A request target carries its query after the first "?", so split it off
@@ -190,10 +184,10 @@ func runMatch(cmd *cobra.Command, args []string) error {
 	if strings.TrimSpace(matchBodyArg) != "" {
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(matchBodyArg), &fields); err != nil {
-			return fmt.Errorf("body must be a JSON object: %w", err)
+			return usageErrorf("body must be a JSON object: %w", err)
 		}
 		if fields == nil {
-			return errors.New("body must be a JSON object, not null")
+			return usageErrorf("body must be a JSON object, not null")
 		}
 		bodyReader = io.NopCloser(strings.NewReader(matchBodyArg))
 	}
@@ -221,7 +215,7 @@ func runMatch(cmd *cobra.Command, args []string) error {
 	if profile != nil {
 		profilePolicies, err := compileClientProfiles(cfg)
 		if err != nil {
-			return fmt.Errorf("config validation: %w", err)
+			return wrapOnce("config validation", err)
 		}
 		rules, ruleConfigs = profilePolicies[profile.Name].Rules, profile.Rules
 		policyConfig = profilePolicies[profile.Name].PolicyConfig
@@ -263,6 +257,7 @@ func runMatch(cmd *cobra.Command, args []string) error {
 
 	result := matchResult{
 		Config:         cfgFile,
+		ConfigNotFound: cfg.FileNotFound(),
 		Method:         method,
 		Path:           path,
 		Query:          rawQuery,
@@ -338,7 +333,7 @@ func writeMatchText(w io.Writer, result matchResult) {
 	// visible width and break alignment when colors are enabled.
 	label := func(s string) string { return p.Dim(fmt.Sprintf("%-16s", s)) }
 
-	fmt.Fprintf(w, "%s %s\n", label("Config:"), result.Config)
+	fmt.Fprintf(w, "%s %s\n", label("Config:"), describeConfig(result.Config, result.ConfigNotFound))
 	fmt.Fprintf(w, "%s %s\n", label("Method:"), result.Method)
 	fmt.Fprintf(w, "%s %s\n", label("Path:"), result.Path)
 	if result.Query != "" {

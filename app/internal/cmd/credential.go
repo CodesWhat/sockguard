@@ -25,9 +25,6 @@ import (
 var credentialNow = time.Now
 
 const (
-	credentialFormatText = "text"
-	credentialFormatJSON = "json"
-
 	// credentialMaxValidDays keeps --valid-for arithmetic far from overflow
 	// and is longer than any credential should live.
 	credentialMaxValidDays = 36500
@@ -81,7 +78,7 @@ or a Go duration (720h). --expires takes an RFC 3339 time with an offset
 
 --out FILE writes the credential to FILE (mode 0600, created exclusively, in a
 directory that group and others cannot access) and keeps it off stdout.
---format json prints id, sha256, expires and the credential for scripts.`,
+-o json prints id, sha256, expires and the credential for scripts.`,
 		Args: credentialNoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runCredentialNew(cmd, opts)
@@ -95,7 +92,8 @@ directory that group and others cannot access) and keeps it off stdout.
 	f.StringVar(&opts.expires, "expires", "", "expiry as an RFC 3339 time with an offset")
 	f.BoolVar(&opts.noExpiry, "no-expiry", false, "issue a credential that never expires")
 	f.StringVar(&opts.out, "out", "", "write the credential to this file (0600, exclusive) instead of stdout")
-	f.StringVar(&opts.format, "format", credentialFormatText, "output format: text or json")
+	f.StringVar(&opts.format, "format", outputText, "output format: text or json")
+	addOutputFormatFlag(cmd)
 	_ = cmd.MarkFlagRequired("profile")
 	return cmd
 }
@@ -121,7 +119,7 @@ the config entry for a credential, or to hash one you generated yourself:
 // --no-expiry=<credential>, or as an unknown flag name, would otherwise be
 // echoed to stderr and into any log that captures it.
 func redactCredentialFlagError(_ *cobra.Command, _ error) error {
-	return errors.New("invalid flag: a flag was unknown, had a malformed value or was missing its value (flag values are never printed); run the command with --help for usage")
+	return usageErrorf("invalid flag: a flag was unknown, had a malformed value or was missing its value (flag values are never printed)")
 }
 
 // credentialPathMarker is the prefix every credential carries. An --out path
@@ -156,20 +154,21 @@ type credentialJSON struct {
 
 func runCredentialNew(cmd *cobra.Command, opts credentialNewOptions) error {
 	if err := validateCredentialProfile(opts.profile); err != nil {
-		return err
+		return usageError{err}
 	}
-	if opts.format != credentialFormatText && opts.format != credentialFormatJSON {
-		return fmt.Errorf("--format must be %q or %q", credentialFormatText, credentialFormatJSON)
+	format, err := resolveOutputFormat(cmd, "format", opts.format)
+	if err != nil {
+		return err
 	}
 	flags := cmd.Flags()
 	// A supplied but empty --out would otherwise fall back to printing the
 	// credential on stdout, the one place the caller asked it not to go.
 	if flags.Changed("out") && strings.TrimSpace(opts.out) == "" {
-		return errors.New("--out was given an empty path; name a file or leave --out off to print to stdout")
+		return usageErrorf("--out was given an empty path; name a file or leave --out off to print to stdout")
 	}
 	expiry, err := resolveCredentialExpiry(opts, flags.Changed("valid-for"), flags.Changed("expires"), credentialNow())
 	if err != nil {
-		return err
+		return usageError{err}
 	}
 
 	id := opts.id
@@ -178,7 +177,7 @@ func runCredentialNew(cmd *cobra.Command, opts credentialNewOptions) error {
 			return err
 		}
 	} else if !headercredential.ValidID(id) {
-		return fmt.Errorf("--id is not a valid credential id (lowercase letters, digits and hyphens, 1 to %d characters, starting and ending with a letter or digit)", headercredential.MaxIDLen)
+		return usageErrorf("--id is not a valid credential id (lowercase letters, digits and hyphens, 1 to %d characters, starting and ending with a letter or digit)", headercredential.MaxIDLen)
 	}
 
 	// Check the destination before generating, so a refused path costs nothing.
@@ -205,7 +204,7 @@ func runCredentialNew(cmd *cobra.Command, opts credentialNewOptions) error {
 		expires = &s
 	}
 	stdout := cmd.OutOrStdout()
-	if opts.format == credentialFormatJSON {
+	if format == outputJSON {
 		doc := credentialJSON{ID: id, SHA256: cred.DigestHex(), Expires: expires}
 		if out != nil {
 			doc.File = out.path

@@ -45,6 +45,10 @@
       "description": "Config file path.",
       "type": "string"
     },
+    "config_not_found": {
+      "description": "No file was found at that path, so the built-in defaults were checked.",
+      "type": "boolean"
+    },
     "status": {
       "description": "fail when any check failed.",
       "enum": [
@@ -60,6 +64,7 @@
   },
   "required": [
     "config",
+    "config_not_found",
     "version",
     "status",
     "checks"

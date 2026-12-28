@@ -1,6 +1,6 @@
 # examples/compose/tri-tool/docker-compose.edge-exec.yml
 #
-# Sockguard + Portwing + drydock — the tri-tool topology in Edge Mode with
+# Sockguard + Portwing + drydock: the tri-tool topology in Edge Mode with
 # exec enabled, for hosts that can't accept inbound controller connections
 # (NAT, firewalled) and still want drydock-driven interactive exec sessions.
 #
@@ -9,17 +9,17 @@
 #      app/configs/portwing-with-exec.yaml) instead of sockguard.yaml, so
 #      POST /containers/*/exec and friends aren't denied at the proxy.
 #   2. Portwing dials OUT to drydock over a WebSocket (DRYDOCK_URL +
-#      PRIVATE_KEY_FILE) instead of drydock polling IN over HTTP — no
+#      PRIVATE_KEY_FILE) instead of drydock polling IN over HTTP: no
 #      TOKEN_FILE, no published Portwing port. Authentication is Ed25519
 #      public-key challenge-response, not the shared-secret model Standard
 #      Mode uses.
-#   3. drydock needs no DD_AGENT_PORTWING_* variables at all — it's the
+#   3. drydock needs no DD_AGENT_PORTWING_* variables at all: it's the
 #      WebSocket server, not the poller. It just needs Portwing's public key
 #      registered before the agent connects; DD_PORTWING_AUTHORIZED_KEYS
 #      preloads it from a mounted file at startup.
 #
 # Exec-denial reasons (privileged exec, non-allowlisted commands, etc.) show
-# up in drydock's controller-side errors, not silently as empty output — see
+# up in drydock's controller-side errors, not silently as empty output. See
 # the README for what to expect there.
 #
 # drydock's Portwing edge endpoint is enabled by default and stable as of
@@ -29,7 +29,7 @@
 #
 # Generate Portwing's Ed25519 keypair and drydock's exec-preset socket GID
 # before starting:
-#   export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)  # macOS: stat -f '%g'
+#   export DOCKER_SOCK_GID=$(stat -Lc '%g' /var/run/docker.sock)  # macOS: stat -Lf '%g'
 #   umask 077   # keygen -pub-from refuses a group/world-readable private key
 #   portwing keygen -comment "tri-tool-edge-host" > portwing_ed25519.pem
 #   portwing keygen -pub-from portwing_ed25519.pem -comment "tri-tool-edge-host" >> portwing_authorized_keys
@@ -40,7 +40,7 @@
 # PRIVATE_KEY_FILE. The second re-derives the complete `authorized_keys`-format
 # public-key line from that private key and appends it to
 # ./portwing_authorized_keys so DD_PORTWING_AUTHORIZED_KEYS can preload it
-# into drydock — see the README for the full step-by-step.
+# into drydock. See the README for the full step-by-step.
 #
 # Hardening mirrors docker-compose.yml and portwing's own
 # examples/docker-compose.edge-with-exec.yml: non-root UID 65532,
@@ -49,12 +49,12 @@
 # reason documented in docker-compose.yml.
 #
 # SOCKGUARD_IMAGE (full image reference, not just a tag) overrides the
-# sockguard image the same way it does in docker-compose.yml — see that
+# sockguard image the same way it does in docker-compose.yml. See that
 # file's header comment.
 
 services:
   sockguard:
-    image: "${SOCKGUARD_IMAGE:-codeswhat/sockguard:3.6.0}"
+    image: "${SOCKGUARD_IMAGE:-codeswhat/sockguard:3.6.1}"
     restart: unless-stopped
     read_only: true
     cap_drop:
@@ -110,7 +110,7 @@ services:
       - drydock-store:/store
       - ./portwing_authorized_keys:/etc/drydock/portwing_authorized_keys:ro
     environment:
-      # Pure aggregator — drydock has no Docker socket of its own in this
+      # Pure aggregator: drydock has no Docker socket of its own in this
       # stack; every container fact comes from Portwing over the edge tunnel.
       - DD_LOCAL_WATCHER=false
       # Local demo only: the UI is bound to loopback above. Configure Basic

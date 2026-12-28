@@ -9,20 +9,20 @@
 | Control | Status |
 |---|---|
 | sockguard: `read_only`, `cap_drop: ALL`, `no-new-privileges` | Enabled |
-| No raw socket in Portainer container | Yes — named volume unix socket |
+| No raw socket in Portainer container | Yes: named volume unix socket |
 | [Temporary storage for uploads](https://getsockguard.com/docs/configuration#temporary-storage-for-uploads) | `sockguard-tmp` volume at `/tmp`, used while image loads, container archives and plugins are inspected |
-| Structured audit log | Yes — every API call logged |
-| Container create inspection | Yes — blocks privileged/host-network by default |
-| Exec write guard | Disabled — `insecure_allow_body_blind_writes: true` required for Portainer exec |
-| Raw log/archive streams | Enabled — `insecure_allow_read_exfiltration: true` required for Portainer log viewer |
-| Near-full Docker API access | Yes — Portainer proxies the full API |
+| Structured audit log | Yes: every API call logged |
+| Container create inspection | Yes: blocks privileged/host-network by default |
+| Exec write guard | Disabled: `insecure_allow_body_blind_writes: true` required for Portainer exec |
+| Raw log/archive streams | Enabled: `insecure_allow_read_exfiltration: true` required for Portainer log viewer |
+| Near-full Docker API access | Yes: Portainer proxies the full API |
 
 ## Usage
 
-Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -c '%g'`; macOS: `stat -f '%g'`):
+Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -Lc '%g'`; macOS: `stat -Lf '%g'`):
 
 ```bash
-export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)  # macOS: stat -f '%g'
+export DOCKER_SOCK_GID=$(stat -Lc '%g' /var/run/docker.sock)  # macOS: stat -Lf '%g'
 docker compose up -d
 # Portainer UI: http://localhost:9000
 ```

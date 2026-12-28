@@ -1,6 +1,6 @@
 # examples/compose/gitlab-runner/docker-compose.yml
 #
-# Sockguard + GitLab Runner (Docker Executor) — unix-socket mode, gitlab-runner preset.
+# Sockguard + GitLab Runner (Docker Executor): unix-socket mode, gitlab-runner preset.
 # Sockguard writes a filtered unix socket into a shared named volume;
 # gitlab-runner reads that socket rather than mounting /var/run/docker.sock.
 #

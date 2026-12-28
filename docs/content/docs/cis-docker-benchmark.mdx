@@ -1,6 +1,6 @@
 ---
 title: CIS Docker Benchmark
-description: How sockguard's container_create body inspection maps to the inspectable subset of the CIS Docker Benchmark v1.6.0 — and the cis-docker-benchmark.yaml preset that turns it on.
+description: How sockguard's container_create body inspection maps to the inspectable subset of the CIS Docker Benchmark v1.6.0, and the cis-docker-benchmark.yaml preset that turns it on.
 ---
 
 The [CIS Docker Benchmark v1.6.0](https://www.cisecurity.org/benchmark/docker)
@@ -44,11 +44,11 @@ steps below use.
 
 Sockguard runs as UID 65532 inside the container, so replace
 `<docker-socket-gid>` with the numeric group owner of the host socket
-(`stat -c '%g' /var/run/docker.sock` on Linux, `stat -f '%g'` on macOS).
+(`stat -Lc '%g' /var/run/docker.sock` on Linux, `stat -Lf '%g'` on macOS).
 Without it the container can't open a stock `0660 root:docker` socket.
 
-A workload that violates any of the mapped controls gets a `403` with
-the deny reason naming the specific knob:
+A workload that violates any of the mapped controls gets a `403`. The body is
+generic:
 
 ```json
 {
@@ -56,9 +56,9 @@ the deny reason naming the specific knob:
 }
 ```
 
-(The preset uses `deny_verbosity: minimal` so the response never echoes
-the violating field; the structured access log in
-[Observability](/observability) records the full deny reason.)
+The preset uses `deny_verbosity: minimal`, so the response never names the
+violating field. The access log's `reason` says which check refused the request.
+See [Observability](/observability).
 
 ## What sockguard enforces
 
@@ -88,14 +88,14 @@ the violating field; the structured access log in
 | **5.30** | Host user namespace not shared | `allow_host_userns: false`: rejects `UsernsMode: "host"` |
 
 > **CPU priority vs. a hard cap.** CIS 5.11 only requires that *some* CPU
-> constraint be set — `CpuShares` (a relative scheduling weight) satisfies
+> constraint be set. `CpuShares` (a relative scheduling weight) satisfies
 > it just as well as `NanoCpus` or `CpuQuota` (an absolute CFS budget). This
 > preset intentionally leaves `require_cpu_limit_hard: false`: enabling it
 > would reject `CpuShares`-only containers that are still fully CIS 5.11
 > compliant. If your threat model cares about bounding *how much* CPU a
-> container can consume — not just that a priority was set — add
+> container can consume (not just that a priority was set), add
 > `require_cpu_limit_hard: true` on top of this preset; see
-> [Configuration → Container-create body inspection](/configuration#container-create-body-inspection)
+> [Configuration → Container-create body inspection](/environment#container-create-body-inspection)
 > for the distinction.
 
 The preset wires every row above to its CIS-compliant default, except the opt-in
@@ -109,7 +109,7 @@ from the benchmark.
 
 | CIS control | Description | How sockguard contributes |
 |---|---|---|
-| **2.6** | TLS authentication for Docker daemon | mTLS on the sockguard TCP listener (see [Configuration → mTLS](/configuration#mtls-client-selectors)) replaces direct daemon TLS for in-cluster consumers |
+| **2.6** | TLS authentication for Docker daemon | mTLS on the sockguard TCP listener (see [Configuration → mTLS](/client-access#mtls-client-selectors)) replaces direct daemon TLS for in-cluster consumers |
 | **4.5** | Content trust for Docker | `request_body.container_create.image_trust.mode: enforce` verifies cosign signatures on image references before the create reaches the daemon |
 | **5.1** | AppArmor profile enabled where applicable | `deny_unconfined_apparmor: true` refuses an explicit unconfined profile. Check AppArmor support and each running container's effective profile on the host |
 | **5.2** | SELinux security options set where applicable | `deny_selinux_disable: true` refuses requests to turn off SELinux labeling. Check SELinux state, policy and running container labels on the host |
@@ -143,13 +143,17 @@ daemon.
 
 ## Verifying the posture
 
-A two-step verification per workload:
+A two-step verification per workload. The quick start keeps the socket in the
+`sockguard-socket` volume, so run `curl` in a container that mounts it:
 
 1. **Negative test.** Try to run a non-compliant container through
    sockguard. It must come back `403`:
 
    ```bash
-   curl -X POST --unix-socket /var/run/sockguard/sockguard.sock \
+   docker run --rm --network none --user 65532:65532 \
+     -v sockguard-socket:/var/run/sockguard:ro \
+     curlimages/curl:8.23.0 \
+     -i -X POST --unix-socket /var/run/sockguard/sockguard.sock \
      -H 'Content-Type: application/json' \
      -d '{"Image":"alpine","HostConfig":{"Privileged":true}}' \
      http://localhost/containers/create
@@ -160,7 +164,10 @@ A two-step verification per workload:
    the usual `201`:
 
    ```bash
-   curl -X POST --unix-socket /var/run/sockguard/sockguard.sock \
+   docker run --rm --network none --user 65532:65532 \
+     -v sockguard-socket:/var/run/sockguard:ro \
+     curlimages/curl:8.23.0 \
+     -i -X POST --unix-socket /var/run/sockguard/sockguard.sock \
      -H 'Content-Type: application/json' \
      -d '{
            "Image":"alpine",
@@ -183,7 +190,7 @@ evidence that the CIS posture is live, not just documented.
 
 ## Customizing the preset
 
-The preset's body-inspection block is intentionally verbose — every CIS-
+The preset's body-inspection block is intentionally verbose. Every CIS-
 mapped knob is set explicitly even when the value equals the secure
 default. Editing the file is therefore the canonical place to record
 *why* your deployment diverges from CIS:
@@ -192,7 +199,7 @@ default. Editing the file is therefore the canonical place to record
 request_body:
   container_create:
     # CIS 5.5: production workload needs /srv/data mounted. Diverges
-    # from the benchmark intentionally — approved 2026-05-20 by
+    # from the benchmark intentionally, approved 2026-05-20 by
     # security.
     allowed_bind_mounts:
       - "/srv/data"

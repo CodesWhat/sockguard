@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
+	"github.com/codeswhat/sockguard/v3/app/internal/testhelp"
 )
 
 // switchableCgroupDaemon answers GET /info with whatever status and body are
@@ -237,5 +239,79 @@ func TestCgroupV1TrackerLogsOnlyResultTransitions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The refresh loop logs an endpoint's closed-gate report at its own level only
+// when it differs from the previous refresh; repeats drop to Debug.
+func TestCgroupV1TrackerDemotesRepeatedReports(t *testing.T) {
+	t.Parallel()
+	const (
+		notV1   = "upstream endpoint is not cgroup v1; allow_host_cgroupns_on_cgroup_v1 stays closed"
+		failed  = "cgroup version probe failed; allow_host_cgroupns_on_cgroup_v1 stays closed"
+		private = "private is this daemon's default cgroup namespace mode; allow_host_cgroupns_on_cgroup_v1 stays closed"
+		broken  = `not json`
+		privacy = `{"CgroupVersion":"1","SecurityOptions":["name=cgroupns"]}`
+	)
+	d := newSwitchableCgroupDaemon(t, cgroupInfoV2)
+	logger, collector := flavorTestLogger()
+	tracker := newCgroupV1Tracker(newServeDeps(), multiEndpointResolver(t, d.addr), logger)
+	tracker.seed(true, false)
+	seen := 0
+	for _, step := range []struct {
+		name, body, msg string
+		level           slog.Level
+		reenable        bool
+	}{
+		{name: "first v2", body: cgroupInfoV2, msg: notV1, level: slog.LevelInfo},
+		{name: "repeat v2", body: cgroupInfoV2, msg: notV1, level: slog.LevelDebug},
+		{name: "first failure", body: broken, msg: failed, level: slog.LevelWarn},
+		{name: "repeat failure", body: broken, msg: failed, level: slog.LevelDebug},
+		{name: "back to v2", body: cgroupInfoV2, msg: notV1, level: slog.LevelInfo},
+		{name: "failure again", body: broken, msg: failed, level: slog.LevelWarn},
+		{name: "eligible", body: cgroupInfoV1},
+		{name: "failure after eligible", body: broken, msg: failed, level: slog.LevelWarn},
+		{name: "private default", body: privacy, msg: private, level: slog.LevelInfo},
+		{name: "repeat private default", body: privacy, msg: private, level: slog.LevelDebug},
+		{name: "option re-enabled", body: privacy, msg: private, level: slog.LevelInfo, reenable: true},
+	} {
+		d.body.Store(step.body)
+		if step.reenable {
+			tracker.setWanted(false)
+			tracker.setWanted(true)
+		}
+		tracker.refresh(t.Context())
+		var reports []testhelp.LogRecord
+		for _, record := range collector.Records() {
+			if record.Message == notV1 || record.Message == failed || record.Message == private {
+				reports = append(reports, record)
+			}
+		}
+		if step.msg == "" {
+			if len(reports) != seen {
+				t.Fatalf("%s: logged %d new reports, want none", step.name, len(reports)-seen)
+			}
+			continue
+		}
+		if len(reports) != seen+1 {
+			t.Fatalf("%s: logged %d new reports, want 1", step.name, len(reports)-seen)
+		}
+		seen++
+		if got := reports[seen-1]; got.Message != step.msg || got.Level != step.level {
+			t.Fatalf("%s: logged %v %q, want %v %q", step.name, got.Level, got.Message, step.level, step.msg)
+		}
+	}
+}
+
+// The startup probe passes no previous report, so it never demotes.
+func TestReportCgroupProbeStartupAlwaysLogs(t *testing.T) {
+	t.Parallel()
+	logger, collector := flavorTestLogger()
+	for range 2 {
+		reportCgroupProbe(t.Context(), logger, nil, slog.LevelWarn, "closed")
+	}
+	records := collector.FindMessage("closed")
+	if len(records) != 2 || records[0].Level != slog.LevelWarn || records[1].Level != slog.LevelWarn {
+		t.Fatalf("startup reports = %v, want two warnings", records)
 	}
 }

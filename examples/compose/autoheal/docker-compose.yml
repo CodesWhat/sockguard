@@ -1,6 +1,6 @@
 # examples/compose/autoheal/docker-compose.yml
 #
-# Sockguard + Autoheal — unix-socket mode, restart-only autoheal preset.
+# Sockguard + Autoheal: unix-socket mode, restart-only autoheal preset.
 # Sockguard writes a filtered unix socket into a shared named volume;
 # Autoheal talks to that socket (DOCKER_SOCK) instead of /var/run/docker.sock.
 #

@@ -6,6 +6,7 @@ import { roadmap } from "../lib/site-content.ts";
 import {
   COMPETITOR_VERSIONS,
   COMPETITOR_VERSIONS_CHECKED_AT,
+  cellState,
   comparisonCell,
   comparisonRows,
   MATRIX_FEATURES,
@@ -475,4 +476,52 @@ test("the codeswhat.com backlink is in the site footers, the README and the hero
   // The hero install CTA targets the get-started section, which must exist.
   assert.ok(read("../components/hero.tsx").includes('href="#get-started"'));
   assert.ok(read("./page.tsx").includes('id="get-started"'));
+});
+
+test("per-tool page cells only get a state when their text says one", () => {
+  assert.equal(cellState("Yes (regex)"), "yes");
+  assert.equal(cellState("Full (visibility rules + JSON field redaction)"), "yes");
+  assert.equal(cellState("Partial (bind mounts only)"), "partial");
+  assert.equal(cellState("Limited (blocks writes by default)"), "partial");
+  assert.equal(cellState("Read-only by default (opt-in containers-only mode)"), "partial");
+  assert.equal(cellState("No"), "no");
+  assert.equal(cellState("No (upstream must be a unix socket)"), "no");
+  for (const value of ["YAML config", "Full YAML config", "Newer", "Growing", "Configurable"]) {
+    assert.equal(cellState(value), null, value);
+  }
+});
+
+test("every migration guide link names a heading on the migration page", () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const headings = read("../../../docs/content/docs/migration.mdx")
+    .split("\n")
+    .filter((line) => line.startsWith("## "))
+    .map((line) =>
+      line
+        .slice(3)
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N} _-]/gu, "")
+        .replaceAll(" ", "-"),
+    );
+  const dir = new URL("../lib/comparison-route-data/", import.meta.url);
+  let linked = 0;
+  for (const name of readdirSync(dir).filter((file) => file.endsWith(".tsx"))) {
+    const anchor = readFileSync(new URL(name, dir), "utf8").match(
+      /migrationGuide: "([^"]+)"/u,
+    )?.[1];
+    if (!anchor) continue;
+    assert.ok(headings.includes(anchor), `${name} links to a missing heading: ${anchor}`);
+    linked += 1;
+  }
+  assert.equal(linked, 5);
+});
+
+test("the home comparison says how the tools differ and when they were checked", () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+  assert.ok(
+    read("./page.tsx").includes(
+      'sub="How Sockguard differs from Tecnativa, CetusGuard and wollomatic."',
+    ),
+  );
+  assert.ok(read("../components/compare-section.tsx").includes("<VersionsChecked />"));
 });

@@ -9,20 +9,20 @@ This example applies the CIS Docker Benchmark v1.6.0 controls that Sockguard can
 | Control | Status |
 |---|---|
 | sockguard: `read_only`, `cap_drop: ALL`, `no-new-privileges` | Enabled |
-| CIS 5.4 — no privileged containers | Enforced |
-| CIS 5.9, 5.15–5.16 — no host net/PID/IPC | Enforced |
-| CIS 5.3 — kernel capability allowlist + drop ALL | Enforced |
-| CIS 5.22 — no `docker exec --privileged` | Enforced |
-| CIS 5.25 — no-new-privileges required | Enforced |
-| CIS 5.12 — read-only root FS required | Enforced |
-| Bind mounts denied by default | Yes — add paths to `allowed_bind_mounts` when the workload requires |
+| CIS 5.4: no privileged containers | Enforced |
+| CIS 5.9, 5.15–5.16: no host net/PID/IPC | Enforced |
+| CIS 5.3: kernel capability allowlist + drop ALL | Enforced |
+| CIS 5.22: no `docker exec --privileged` | Enforced |
+| CIS 5.25: no-new-privileges required | Enforced |
+| CIS 5.12: read-only root FS required | Enforced |
+| Bind mounts denied by default | Yes: add paths to `allowed_bind_mounts` when the workload requires |
 
 ## Usage
 
-Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -c '%g'`; macOS: `stat -f '%g'`):
+Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -Lc '%g'`; macOS: `stat -Lf '%g'`):
 
 ```bash
-export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)  # macOS: stat -f '%g'
+export DOCKER_SOCK_GID=$(stat -Lc '%g' /var/run/docker.sock)  # macOS: stat -Lf '%g'
 docker compose up -d
 ```
 
@@ -76,11 +76,11 @@ This satisfies every inspectable CIS Section 5 control the preset enforces and p
 If you prefer to hit the socket directly from the host rather than via `exec`:
 
 ```bash
-# Allowed — basic container list
+# Allowed: basic container list
 curl --unix-socket /var/run/sockguard/sockguard.sock \
   http://localhost/containers/json
 
-# Blocked — exec endpoint (denied by rule)
+# Blocked: exec endpoint (denied by rule)
 curl --unix-socket /var/run/sockguard/sockguard.sock \
   -X POST http://localhost/containers/my-container/exec
 ```
@@ -89,7 +89,7 @@ The named volume socket path on the host is typically visible under the Docker v
 
 ## Customizing the gate
 
-Any deviation from the preset — loosening a control because a workload genuinely requires it — should be a **single-line diff** against `sockguard.yaml`. That diff is your audit trail: reviewers can see exactly which CIS control was relaxed, which value it was changed to, and when (via `git log`).
+Any deviation from the preset (loosening a control because a workload genuinely requires it) should be a **single-line diff** against `sockguard.yaml`. That diff is your audit trail: reviewers can see exactly which CIS control was relaxed, which value it was changed to, and when (via `git log`).
 
 Examples of compliant deviations:
 
@@ -110,11 +110,11 @@ image_trust:
       subject_pattern: '^https://github\.com/your-org/.+$'
 ```
 
-Do **not** flip `allow_privileged`, `allow_host_network`, `allow_host_pid`, or `allow_host_ipc` to `true` without a change-management review — those undo the core Section 5 controls this preset is designed to evidence.
+Do **not** flip `allow_privileged`, `allow_host_network`, `allow_host_pid`, or `allow_host_ipc` to `true` without a change-management review. Those undo the core Section 5 controls this preset is designed to evidence.
 
 ## Beyond Section 5
 
-The full CIS Docker Benchmark covers daemon configuration (Section 2), Docker files (Section 4), image hygiene, and swarm security — areas that sockguard cannot enforce at the API boundary. See the docs page for the complete control mapping, companion checks for non-inspectable controls, and guidance on combining this preset with image-trust enforcement:
+The full CIS Docker Benchmark covers daemon configuration (Section 2), Docker files (Section 4), image hygiene, and swarm security. These are areas that sockguard cannot enforce at the API boundary. See the docs page for the complete control mapping, companion checks for non-inspectable controls, and guidance on combining this preset with image-trust enforcement:
 
 [docs/content/docs/cis-docker-benchmark.mdx](../../../docs/content/docs/cis-docker-benchmark.mdx)
 

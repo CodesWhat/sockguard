@@ -1,4 +1,4 @@
-# Sockguard — Homarr Preset
+# Sockguard Homarr Preset
 #
 # Optimized for Homarr dashboard with container management.
 # Allows: container list, inspect, stats, logs, start/stop/restart/remove.

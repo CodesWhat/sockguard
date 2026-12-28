@@ -23,7 +23,7 @@ eye|Full Read-Side Redaction|11notes targets 7 risky GET endpoints, but its imag
 users|Per-Client Policies|11notes applies the same mode to every caller, read-only or containers-only. Sockguard assigns different policies per CIDR range, Docker label, TLS certificate selector, or Unix peer credential.
 fingerprint|Container Image Trust|Sockguard enforces image signatures at deployment time, blocking container or swarm-service creates whose images aren't signed or don't match a trusted digest. 11notes has no image-trust layer.
 key|Signed Policy Bundles|Sockguard verifies policy files with cosign keyed or keyless signatures and Rekor inclusion. Policy tampering is caught before any request is evaluated.
-activity|Prometheus Metrics|Sockguard exports socket-proxy request metrics, deny counts, and latency histograms. 11notes has no observability layer beyond container logs.
+activity|Prometheus Metrics|Sockguard exports socket-proxy request metrics, deny counts, and latency histograms. 11notes has no metrics. Its watchdog checks Docker every 10 seconds and logs changes.
 `,
   highlightIconMap: {
     shield: "shield-check",
@@ -61,6 +61,8 @@ activity|Prometheus Metrics|Sockguard exports socket-proxy request metrics, deny
       controlled writes, with per-client policies, signed bundles, and image trust verification.
     </p>
   ),
+  highlightsSubheading: "Where Sockguard goes further than 11notes.",
+  migrationGuide: "from-11notesdocker-socket-proxy",
   migrationTitle: "Coming from 11notes?",
   migrationDescription:
     "Start with Sockguard's read-only preset, explicitly allow only the reads your client needs, then open write operations with rules scoped to trusted profiles. Unlike 11notes' fixed allow-most-reads policy, Sockguard requires you to choose the permitted surface.",

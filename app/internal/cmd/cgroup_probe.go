@@ -20,8 +20,8 @@ const cgroupV1RefreshInterval = 5 * time.Minute
 // cgroupV1Tracker owns the live "every upstream endpoint is cgroup v1" answer
 // the container-create policy reads per request. It is process-scoped, shared
 // by every handler chain generation, and fails closed: the answer is true only
-// right after a full probe in which every endpoint reported CgroupVersion "1".
-// A nil tracker always answers false.
+// right after a full probe in which every endpoint reported CgroupVersion "1"
+// and no private default cgroup namespace. A nil tracker always answers false.
 type cgroupV1Tracker struct {
 	deps   *serveDeps
 	logger *slog.Logger
@@ -34,6 +34,12 @@ type cgroupV1Tracker struct {
 	// result of a later one.
 	mu     sync.Mutex
 	kickCh chan struct{}
+	// lastReport holds each endpoint's previous report, by index, so the loop
+	// only repeats it at Debug. Guarded by mu.
+	lastReport map[int]string
+	// forget asks the next refresh to drop lastReport, set when the option is
+	// switched on so that probe logs normally.
+	forget atomic.Bool
 
 	// probe and the retry bounds are fields so tests can drive them.
 	probe     cgroupEndpointProber
@@ -53,13 +59,14 @@ const (
 	cgroupV1RetryMax  = 30 * time.Second
 )
 
-// cgroupEndpointProber probes one endpoint's cgroup version.
-type cgroupEndpointProber func(ctx context.Context, rt http.RoundTripper, ep upstream.Endpoint) cgroupProbeOutcome
+// cgroupEndpointProber probes one endpoint's cgroup setup. last is that
+// endpoint's previous report, as reportCgroupProbe takes it.
+type cgroupEndpointProber func(ctx context.Context, rt http.RoundTripper, ep upstream.Endpoint, last *string) cgroupProbeOutcome
 
 func newCgroupV1Tracker(deps *serveDeps, res *upstream.Resolver, logger *slog.Logger) *cgroupV1Tracker {
 	t := &cgroupV1Tracker{deps: deps, res: res, logger: logger, kickCh: make(chan struct{}, 1), retryBase: cgroupV1RetryBase, retryMax: cgroupV1RetryMax}
-	t.probe = func(ctx context.Context, rt http.RoundTripper, ep upstream.Endpoint) cgroupProbeOutcome {
-		return probeEndpointCgroup(ctx, deps, rt, ep, logger)
+	t.probe = func(ctx context.Context, rt http.RoundTripper, ep upstream.Endpoint, last *string) cgroupProbeOutcome {
+		return probeEndpointCgroup(ctx, deps, rt, ep, logger, last)
 	}
 	return t
 }
@@ -111,6 +118,9 @@ func (t *cgroupV1Tracker) setWanted(wanted bool) (enabled bool) {
 			}
 		}
 		if t.state.CompareAndSwap(old, next) {
+			if wanted && !was {
+				t.forget.Store(true)
+			}
 			return wanted && !was
 		}
 	}
@@ -153,9 +163,9 @@ func (t *cgroupV1Tracker) kick() {
 
 // refresh re-probes every endpoint's GET /info and stores the result. It does
 // nothing (and sends the daemon nothing) while the option is unset. Any probe
-// failure, or any endpoint that is not v1, closes the gate. It reports whether
-// the gate is closed because a probe errored, which is the only case worth a
-// short retry; a clean "not v1" answer is final until the next tick.
+// failure, or any endpoint that is not eligible, closes the gate. It reports
+// whether the gate is closed because a probe errored, which is the only case
+// worth a short retry; a clean "not eligible" answer is final until the next tick.
 func (t *cgroupV1Tracker) refresh(ctx context.Context) (retry bool) {
 	if t == nil || !t.isWanted() {
 		return false
@@ -165,18 +175,24 @@ func (t *cgroupV1Tracker) refresh(ctx context.Context) (retry bool) {
 	if !t.isWanted() {
 		return false
 	}
+	if t.forget.Swap(false) || t.lastReport == nil {
+		t.lastReport = make(map[int]string)
+	}
 	endpoints := t.res.Endpoints()
 	v1 := len(endpoints) > 0
 	failed := false
 	for i, ep := range endpoints {
+		last := t.lastReport[i]
 		rt, err := t.res.EndpointRoundTripper(i)
 		if err != nil {
-			t.logger.Warn("cgroup version re-probe failed; allow_host_cgroupns_on_cgroup_v1 stays closed", "error", err, "endpoint", ep.String())
+			reportCgroupProbe(ctx, t.logger, &last, slog.LevelWarn, "cgroup version re-probe failed; allow_host_cgroupns_on_cgroup_v1 stays closed", "error", err, "endpoint", ep.String())
+			t.lastReport[i] = last
 			v1, failed = false, true
 			break
 		}
-		outcome := t.probe(ctx, rt, ep)
-		if outcome != cgroupProbeV1 {
+		outcome := t.probe(ctx, rt, ep, &last)
+		t.lastReport[i] = last
+		if outcome != cgroupProbeEligible {
 			v1, failed = false, outcome == cgroupProbeFailed
 			break
 		}

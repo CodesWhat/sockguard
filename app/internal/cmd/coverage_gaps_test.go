@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -558,15 +559,16 @@ func TestRunMatch_MissingConfigWithoutChangedFlag(t *testing.T) {
 	matchPath = "/_ping"
 	matchOutput = "text"
 
+	var out bytes.Buffer
 	cmd := &cobra.Command{Use: "match"}
-	cmd.SetOut(io.Discard)
+	cmd.SetOut(&out)
+	cmd.SetContext(context.Background())
 
-	err := runMatch(cmd, nil)
-	if err == nil {
-		t.Fatal("expected runMatch() to fail for missing config")
+	if err := runMatch(cmd, nil); err != nil {
+		t.Fatalf("runMatch() = %v, want the built-in defaults", err)
 	}
-	if !strings.Contains(err.Error(), "config file:") {
-		t.Fatalf("error = %v, want config file stat error", err)
+	if !strings.Contains(out.String(), cfgFile+" not found, using built-in defaults") {
+		t.Fatalf("output = %q, want the fallback named", out.String())
 	}
 }
 
@@ -721,8 +723,8 @@ func TestUpstreamDisplayFromConfig(t *testing.T) {
 		cfg := config.Defaults()
 		cfg.Upstream.Socket = "/var/run/docker.sock"
 		got := upstreamDisplayFromConfig(&cfg)
-		if got != "/var/run/docker.sock" {
-			t.Errorf("upstreamDisplayFromConfig() = %q, want %q", got, "/var/run/docker.sock")
+		if got != "unix:///var/run/docker.sock" {
+			t.Errorf("upstreamDisplayFromConfig() = %q, want %q", got, "unix:///var/run/docker.sock")
 		}
 	})
 

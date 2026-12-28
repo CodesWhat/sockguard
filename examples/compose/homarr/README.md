@@ -13,21 +13,21 @@ Homarr's Docker integration is configured with a hostname and port pair, not a s
 | Control | Status |
 |---|---|
 | sockguard: `read_only`, `cap_drop: ALL`, `no-new-privileges` | Enabled |
-| No raw socket in Homarr container | Yes — TCP to sockguard only |
-| Port 2375 exposed to host | No — compose-internal network only |
+| No raw socket in Homarr container | Yes: TCP to sockguard only |
+| Port 2375 exposed to host | No: compose-internal network only |
 | Container list, inspect, stats | Allowed |
 | Container start, stop, restart, remove | Allowed |
-| Container logs | Allowed — `insecure_allow_read_exfiltration: true` required for the log view |
+| Container logs | Allowed: `insecure_allow_read_exfiltration: true` required for the log view |
 | Create, exec, image, network, volume writes | Denied |
 
 ## Usage
 
-Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -c '%g'`; macOS: `stat -f '%g'`):
+Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -Lc '%g'`; macOS: `stat -Lf '%g'`):
 
 ```bash
 case "$(uname -s)" in
-  Linux) export DOCKER_SOCK_GID="$(stat -c '%g' /var/run/docker.sock)" ;;
-  Darwin) export DOCKER_SOCK_GID="$(stat -f '%g' /var/run/docker.sock)" ;;
+  Linux) export DOCKER_SOCK_GID="$(stat -Lc '%g' /var/run/docker.sock)" ;;
+  Darwin) export DOCKER_SOCK_GID="$(stat -Lf '%g' /var/run/docker.sock)" ;;
   *) echo "Unsupported host OS" >&2; exit 1 ;;
 esac
 export HOMARR_SECRET_ENCRYPTION_KEY="$(openssl rand -hex 32)"

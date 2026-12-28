@@ -24,6 +24,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/imagetrust"
 	"github.com/codeswhat/sockguard/v3/app/internal/logging"
 	"github.com/codeswhat/sockguard/v3/app/internal/policybundle"
+	"github.com/codeswhat/sockguard/v3/app/internal/ui"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 )
 
@@ -64,10 +65,10 @@ type serveDeps struct {
 	// about listener lifecycle stub it rather than standing up a fake daemon.
 	// It probes every endpoint, including explicit-flavor configurations.
 	probeUpstream func(context.Context, *http.Client) (upstreamflavor.Capabilities, error)
-	// probeCgroupVersion reads the daemon's CgroupVersion from GET /info. It
+	// probeCgroup reads the daemon's cgroup setup from GET /info. It
 	// only runs when a cgroup-v1 opt-in is configured. Nil is treated as
 	// "unknown" so a bare serveDeps in a test fails closed.
-	probeCgroupVersion  func(context.Context, *http.Client) (string, error)
+	probeCgroup         func(context.Context, *http.Client) (upstreamflavor.CgroupInfo, error)
 	chown               func(string, int, int) error
 	buildBundleVerifier func(config.PolicyBundleConfig) (policybundle.Verifier, error)
 	loadBundleEntity    func(string) (verify.SignedEntity, error)
@@ -76,6 +77,7 @@ type serveDeps struct {
 	shutdownServer      func(*http.Server, context.Context) error
 	removePath          func(string) error
 	now                 func() time.Time
+	isTerminal          func(io.Writer) bool
 	shutdownGracePeriod time.Duration
 	umask               func(int) int
 	umaskMu             *sync.Mutex
@@ -98,7 +100,7 @@ func newServeDeps() *serveDeps {
 		isAddrInUse:         isAddrInUse,
 		probeUnixSocket:     defaultProbeUnixSocket,
 		probeUpstream:       upstreamflavor.Probe,
-		probeCgroupVersion:  upstreamflavor.ProbeCgroupVersion,
+		probeCgroup:         upstreamflavor.ProbeCgroup,
 		chown:               os.Chown,
 		buildBundleVerifier: defaultBuildBundleVerifier,
 		loadBundleEntity:    policybundle.LoadBundle,
@@ -107,6 +109,7 @@ func newServeDeps() *serveDeps {
 		shutdownServer:      defaultServeShutdown,
 		removePath:          os.Remove,
 		now:                 time.Now,
+		isTerminal:          ui.IsTerminal,
 		shutdownGracePeriod: 30 * time.Second,
 		umask:               syscall.Umask,
 		umaskMu:             &processUmaskMu,
@@ -174,7 +177,7 @@ func (d *serveDeps) verifyUpstreamReachable(upstreamSocket string, logger *slog.
 	if err != nil {
 		switch {
 		case errors.Is(err, os.ErrNotExist):
-			return fmt.Errorf("upstream socket not found (%s): %w", upstreamSocket, err)
+			return &missingUpstreamSocketError{path: upstreamSocket, err: err}
 		case errors.Is(err, os.ErrPermission):
 			return fmt.Errorf("permission denied on upstream socket (%s): %w", upstreamSocket, err)
 		default:
@@ -186,6 +189,19 @@ func (d *serveDeps) verifyUpstreamReachable(upstreamSocket string, logger *slog.
 	}
 	return nil
 }
+
+// missingUpstreamSocketError says what to do about an upstream socket that
+// isn't there. The dial error repeats the path, so it is wrapped, not printed.
+type missingUpstreamSocketError struct {
+	path string
+	err  error
+}
+
+func (e *missingUpstreamSocketError) Error() string {
+	return fmt.Sprintf("upstream socket not found (%s). Mount the Docker socket there, or set --upstream-socket (or upstream.socket)", e.path)
+}
+
+func (e *missingUpstreamSocketError) Unwrap() error { return e.err }
 
 func (d *serveDeps) createListener(cfg *config.Config) (net.Listener, error) {
 	if cfg.Listen.Socket != "" {

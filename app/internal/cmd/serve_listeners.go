@@ -432,11 +432,11 @@ func networkFor(listen config.ListenConfig) inbound.Network {
 	return inbound.NetworkTCP
 }
 
-// listenerAddrFor renders a human-readable "unix:<path>" / "tcp://<addr>"
+// listenerAddrFor renders a human-readable "unix://<path>" / "tcp://<addr>"
 // string for one effective listener entry, for logs and the startup banner.
 func listenerAddrFor(listen config.ListenConfig) string {
 	if listen.Socket != "" {
-		return "unix:" + listen.Socket
+		return "unix://" + listen.Socket
 	}
 	return "tcp://" + listen.Address
 }
@@ -633,7 +633,7 @@ func shutdownMainListeners(ctx context.Context, deps *serveDeps, members []*list
 }
 
 // bannerListenerLines renders one banner.Info.Listeners entry per bound main
-// listener in bind order, matching the "name unix:<path>" / "name
+// listener in bind order, matching the "name unix://<path>" / "name
 // tcp://<addr>" shape documented on banner.Info.Listeners.
 func bannerListenerLines(members []*listenerMember, effective []config.ListenerConfig) []string {
 	byName := make(map[string]config.ListenerConfig, len(effective))

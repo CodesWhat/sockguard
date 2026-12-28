@@ -13,22 +13,22 @@ Watchtower's `DOCKER_HOST` environment variable accepts `unix://` paths, but the
 | Control | Status |
 |---|---|
 | sockguard: `read_only`, `cap_drop: ALL`, `no-new-privileges` | Enabled |
-| No raw socket in Watchtower container | Yes — TCP to sockguard only |
-| Port 2375 exposed to host | No — compose-internal network only |
-| Exec command allowlist | Disabled — `insecure_allow_body_blind_writes: true` acknowledges arbitrary lifecycle hooks |
-| Raw log/archive/image-export streams | Denied — no read-exfiltration acknowledgment |
+| No raw socket in Watchtower container | Yes: TCP to sockguard only |
+| Port 2375 exposed to host | No: compose-internal network only |
+| Exec command allowlist | Disabled: `insecure_allow_body_blind_writes: true` acknowledges arbitrary lifecycle hooks |
+| Raw log/archive/image-export streams | Denied: no read-exfiltration acknowledgment |
 | Image pulls | All registries allowed (Watchtower tracks arbitrary images) |
-| Image list | Denied — Watchtower v1.21.2 inspects images directly |
+| Image list | Denied: Watchtower v1.21.2 inspects images directly |
 | Recreated endpoint settings | Copied addressing and a user-configured MAC allowed; links and driver options denied |
 
 ## Usage
 
-Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -c '%g'`; macOS: `stat -f '%g'`):
+Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -Lc '%g'`; macOS: `stat -Lf '%g'`):
 
 ```bash
 case "$(uname -s)" in
-  Linux) export DOCKER_SOCK_GID="$(stat -c '%g' /var/run/docker.sock)" ;;
-  Darwin) export DOCKER_SOCK_GID="$(stat -f '%g' /var/run/docker.sock)" ;;
+  Linux) export DOCKER_SOCK_GID="$(stat -Lc '%g' /var/run/docker.sock)" ;;
+  Darwin) export DOCKER_SOCK_GID="$(stat -Lf '%g' /var/run/docker.sock)" ;;
   *) echo "Unsupported host OS" >&2; exit 1 ;;
 esac
 docker compose up -d

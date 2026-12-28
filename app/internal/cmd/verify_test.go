@@ -684,3 +684,14 @@ func TestWriteVerifyTextReportsAFailingVerdict(t *testing.T) {
 		t.Errorf("a failing report must not print the passing verdict\noutput:\n%s", stdout)
 	}
 }
+
+func TestVerifyShowsSocketInsteadOfPlaceholderURL(t *testing.T) {
+	path := shortSocketPath(t, "verify-inactive")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	status, detail := verifyProbeListener(t.Context(), newServeTestDeps(), config.ListenerConfig{Name: "local", Socket: path}, "/health")
+	if status != verifyStatusSkip || !strings.Contains(detail, "unix://"+path) || strings.Contains(detail, "http://") {
+		t.Fatalf("expected a skipped probe with the real socket, got %s: %s", status, detail)
+	}
+}

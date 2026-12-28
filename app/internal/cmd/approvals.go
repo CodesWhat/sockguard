@@ -128,6 +128,10 @@ func (c *approvalsCLI) listCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			format, err := resolveOutputFormat(cmd, "json", legacyJSONFormat(asJSON))
+			if err != nil {
+				return err
+			}
 			client, err := c.client(cmd)
 			if err != nil {
 				return err
@@ -140,7 +144,7 @@ func (c *approvalsCLI) listCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if asJSON {
+			if format == outputJSON {
 				return writeIndentedJSON(cmd.OutOrStdout(), body)
 			}
 			var list struct {
@@ -154,6 +158,7 @@ func (c *approvalsCLI) listCommand() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "include decided approvals still held in memory")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the admin API's JSON")
+	addOutputFormatFlag(cmd)
 	return cmd
 }
 
@@ -162,9 +167,13 @@ func (c *approvalsCLI) showCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          "show <id>",
 		Short:        "Print one held request in full",
-		Args:         cobra.ExactArgs(1),
+		Args:         oneApprovalID,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			format, err := resolveOutputFormat(cmd, "json", legacyJSONFormat(asJSON))
+			if err != nil {
+				return err
+			}
 			client, err := c.client(cmd)
 			if err != nil {
 				return err
@@ -177,7 +186,7 @@ func (c *approvalsCLI) showCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if asJSON {
+			if format == outputJSON {
 				return writeIndentedJSON(cmd.OutOrStdout(), body)
 			}
 			detail, err := decodeApprovalDetail(body)
@@ -188,7 +197,15 @@ func (c *approvalsCLI) showCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the admin API's JSON")
+	addOutputFormatFlag(cmd)
 	return cmd
+}
+
+func oneApprovalID(cmd *cobra.Command, args []string) error {
+	if len(args) != 1 {
+		return usageErrorf("%s needs one approval ID. Run 'sockguard approvals list' to find it", cmd.CommandPath())
+	}
+	return nil
 }
 
 func (c *approvalsCLI) approveCommand() *cobra.Command {
@@ -210,11 +227,11 @@ review. It changes no policy and sockguard writes no config. The retry that
 uses this approval (within approvals.grant_ttl) is forwarded once, and a later
 identical request is held again until you edit your config and reload. --out
 appends the suggestion to a file on this machine.`,
-		Args:         cobra.ExactArgs(1),
+		Args:         oneApprovalID,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if outFile != "" && !remember {
-				return errors.New("--out needs --remember")
+				return usageErrorf("--out needs --remember")
 			}
 			client, err := c.client(cmd)
 			if err != nil {
@@ -368,7 +385,7 @@ func (c *approvalsCLI) denyCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          "deny <id>",
 		Short:        "Deny a held request",
-		Args:         cobra.ExactArgs(1),
+		Args:         oneApprovalID,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := c.client(cmd)
@@ -470,7 +487,7 @@ func writeApprovalsTable(w io.Writer, list []approvalView, all bool, now time.Ti
 		}
 		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s %s\t%s\t%s\n",
 			shortID(termSafe(a.ID, false)), termSafe(a.State, false), termSafe(a.Profile, false),
-			termSafe(a.Method, false), termSafe(a.Path, false), flags, relativeTime(a.Expires, now)); err != nil {
+			termSafe(a.Method, false), termSafe(a.Path, false), flags, pendingApprovalExpiry(a.State, a.Expires, now)); err != nil {
 			return err
 		}
 	}
@@ -480,7 +497,7 @@ func writeApprovalsTable(w io.Writer, list []approvalView, all bool, now time.Ti
 func writeApprovalDetail(output io.Writer, d approvalDetailView, now time.Time) error {
 	w := &stickyWriter{w: output}
 	fmt.Fprintf(w, "approval %s  %s  profile %s\n", termSafe(d.ID, false), termSafe(d.State, false), termSafe(d.Profile, false))
-	fmt.Fprintf(w, "expires  %s\n", relativeTime(d.Expires, now))
+	fmt.Fprintf(w, "expires  %s\n", pendingApprovalExpiry(d.State, d.Expires, now))
 	if d.Approver != "" {
 		fmt.Fprintf(w, "decided by %s\n", termSafe(d.Approver, false))
 	}
@@ -494,6 +511,13 @@ func writeApprovalDetail(output io.Writer, d approvalDetailView, now time.Time) 
 		fmt.Fprintln(w)
 	}
 	return w.err
+}
+
+func pendingApprovalExpiry(state string, expires, now time.Time) string {
+	if state != "pending" {
+		return "-"
+	}
+	return relativeTime(expires, now)
 }
 
 func relativeTime(t, now time.Time) string {
@@ -571,7 +595,7 @@ func (c *approvalsCLI) client(cmd *cobra.Command) (*approvalsClient, error) {
 	var tlsCfg *tls.Config
 	switch {
 	case c.socket != "":
-		network, address, display = "unix", c.socket, "unix:"+c.socket
+		network, address, display = "unix", c.socket, "unix://"+c.socket
 	case c.address != "":
 		network, address, display = "tcp", c.address, "tcp://"+c.address
 	default:
@@ -619,7 +643,7 @@ func adminEndpointFromConfig(cfg *config.Config) (network, address, display stri
 	case !cfg.Admin.Enabled || !cfg.Admin.Listen.Configured():
 		return "", "", "", errors.New("the config has no dedicated admin listener (admin.enabled and admin.listen). Set one, or pass --socket or --address")
 	case cfg.Admin.Listen.Socket != "":
-		return "unix", cfg.Admin.Listen.Socket, "unix:" + cfg.Admin.Listen.Socket, nil
+		return "unix", cfg.Admin.Listen.Socket, "unix://" + cfg.Admin.Listen.Socket, nil
 	default:
 		return "tcp", cfg.Admin.Listen.Address, "tcp://" + cfg.Admin.Listen.Address, nil
 	}
@@ -661,6 +685,15 @@ func (c *approvalsCLI) clientTLS(address string) (*tls.Config, error) {
 	return cfg, nil
 }
 
+// The HTTP host is a placeholder. The dialer connects to the listener instead.
+func listenerRequestError(err error) error {
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) {
+		return requestErr.Err
+	}
+	return err
+}
+
 // call sends one request and returns the body of a 2xx answer. Anything else
 // becomes an error that carries the server's message.
 func (c *approvalsClient) call(ctx context.Context, method, target string, body []byte) ([]byte, error) {
@@ -677,7 +710,7 @@ func (c *approvalsClient) call(ctx context.Context, method, target string, body 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("reach the admin listener at %s: %w", c.display, err)
+		return nil, fmt.Errorf("reach the admin listener at %s: %w", c.display, listenerRequestError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, approvalsMaxResponse+1))

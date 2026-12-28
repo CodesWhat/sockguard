@@ -63,13 +63,14 @@ layers|Rollout Modes|Sockguard's per-profile rollout modes (enforce / warn / aud
         request body inspection, per-client certificate selectors, signed policy bundles, and
         Prometheus metrics
       </strong>
-      . Sockguard now ships remote daemon TLS too, with health-checked active/passive failover
-      across redundant endpoints, which CetusGuard doesn&apos;t have.
+      . Both can reach a remote daemon over TLS. Sockguard also fails over between endpoints when a
+      health check fails.
     </p>
   ),
+  migrationGuide: "from-hectormcetusguard",
   migrationTitle: "Coming from CetusGuard?",
   migrationDescription:
-    "Your regex path rules translate into Sockguard's glob rule blocks, since Sockguard matches paths with a glob dialect compiled to specialised matchers, literal, match-all, trailing-deep or per-segment, with regex only as the fallback, rather than with operator-supplied regex, and your mTLS keypairs carry over. Sockguard's listener requires TLS 1.3 where CetusGuard accepted TLS 1.2, so upgrade any client that can't negotiate 1.3 before cutover. Then swap the image and enable body inspection and per-client profiles at your own pace.",
+    "Your regex path rules translate into Sockguard's glob rule blocks, and your mTLS keypairs carry over. Sockguard's listener requires TLS 1.3 where CetusGuard accepted TLS 1.2, so upgrade any client that can't negotiate 1.3 before cutover. Then swap the image and enable body inspection and per-client profiles at your own pace.",
   jsonLdName: "CetusGuard alternative: Sockguard vs CetusGuard",
   jsonLdDescription: "Sockguard as a CetusGuard alternative.",
 } satisfies ComparisonRouteRawConfig;

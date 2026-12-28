@@ -75,6 +75,7 @@ flag approvals list --address string
 flag approvals list --all bool
 flag approvals list --config string -c
 flag approvals list --json bool
+flag approvals list --output string -o
 flag approvals list --policy-bundle-trust-config string
 flag approvals list --socket string
 flag approvals list --tls-ca string
@@ -84,6 +85,7 @@ flag approvals list --tls-server-name string
 flag approvals show --address string
 flag approvals show --config string -c
 flag approvals show --json bool
+flag approvals show --output string -o
 flag approvals show --policy-bundle-trust-config string
 flag approvals show --socket string
 flag approvals show --tls-ca string
@@ -100,6 +102,7 @@ flag credential new --format string
 flag credential new --id string
 flag credential new --no-expiry bool
 flag credential new --out string
+flag credential new --output string -o
 flag credential new --policy-bundle-trust-config string
 flag credential new --profile string
 flag credential new --valid-for string
@@ -159,6 +162,7 @@ flag validate --strict bool
 flag verify --config string -c
 flag verify --json bool
 flag verify --listen-socket string
+flag verify --output string -o
 flag verify --policy-bundle-trust-config string
 flag verify --upstream-socket string
 flag version --config string -c
@@ -656,6 +660,7 @@ schema_field match.schema.json body.source string required
 schema_field match.schema.json body.status integer optional
 schema_field match.schema.json compat_mode boolean optional
 schema_field match.schema.json config string required
+schema_field match.schema.json config_not_found boolean required
 schema_field match.schema.json decision string required
 schema_field match.schema.json matched_rule object optional
 schema_field match.schema.json matched_rule.action string required
@@ -744,6 +749,7 @@ schema_field refusal.schema.json reason string optional
 schema_field refusal.schema.json reason_code string optional
 schema_field refusal.schema.json retry_after_seconds integer optional
 schema_field report.schema.json benchmark string required
+schema_field report.schema.json config_not_found boolean required
 schema_field report.schema.json config_sha256 string required
 schema_field report.schema.json controls array required
 schema_field report.schema.json controls[] object element
@@ -800,6 +806,7 @@ schema_field verify.schema.json checks[].detail string required
 schema_field verify.schema.json checks[].name string required
 schema_field verify.schema.json checks[].status string required
 schema_field verify.schema.json config string required
+schema_field verify.schema.json config_not_found boolean required
 schema_field verify.schema.json status string required
 schema_field verify.schema.json version string required
 schema_field version.schema.json built string required

@@ -195,7 +195,7 @@ func compatBuildkitTunnelOrigin(cfg *config.Config) string {
 	if profileConfiguresBuildkitMediation(cfg) {
 		return "these rules came from the GRPC/SESSION Tecnativa compat env vars rather than the config file, and compat did not set " +
 			"insecure_accept_opaque_buildkit_tunnels because a client profile configures request_body.buildkit and the two are " +
-			"mutually exclusive — a profile policy cannot mediate top-level rules, which apply to every client that matches no " +
+			"mutually exclusive. A profile policy cannot mediate top-level rules, which apply to every client that matches no " +
 			"profile, so " + cure
 	}
 
@@ -314,15 +314,15 @@ func validateBuildkitTunnelRulesForPolicy(scope string, insecure, buildkitConfig
 	if scope == "" {
 		if compatOrigin != "" {
 			return fmt.Errorf(
-				"rules allow the opaque BuildKit session/gRPC tunnel (POST /session, POST /grpc, or a moby.buildkit.v1.Control method path) — "+
-					"these streams carry secrets, SSH agent forwarding, and file sync that sockguard cannot inspect or bound once opened; %s: %s",
+				"rules allow the opaque BuildKit session/gRPC tunnel (POST /session, POST /grpc, or a moby.buildkit.v1.Control method path). "+
+					"These streams carry secrets, SSH agent forwarding, and file sync that sockguard cannot inspect or bound once opened; %s: %s",
 				compatOrigin,
 				strings.Join(exposed, ", "),
 			)
 		}
 		return fmt.Errorf(
-			"rules allow the opaque BuildKit session/gRPC tunnel (POST /session, POST /grpc, or a moby.buildkit.v1.Control method path) — "+
-				"these streams carry secrets, SSH agent forwarding, and file sync that sockguard cannot inspect or bound once opened; "+
+			"rules allow the opaque BuildKit session/gRPC tunnel (POST /session, POST /grpc, or a moby.buildkit.v1.Control method path). "+
+				"These streams carry secrets, SSH agent forwarding, and file sync that sockguard cannot inspect or bound once opened; "+
 				"set insecure_accept_opaque_buildkit_tunnels=true to acknowledge this risk, or configure request_body.buildkit (issue #185) "+
 				"to admit them under sockguard's BuildKit gRPC mediation policy instead: %s",
 			strings.Join(exposed, ", "),

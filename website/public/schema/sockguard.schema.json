@@ -876,7 +876,7 @@
           "type": ["boolean", "null"]
         },
         "allow_host_cgroupns_on_cgroup_v1": {
-          "description": "AllowHostCgroupNSOnCgroupV1 allows HostConfig.CgroupnsMode=host (not ns:<path>) only when the upstream daemon reports CgroupVersion \"1\" in GET /info, read once at startup from every endpoint. On cgroup v1 \"host\" is the daemon default that docker inspect reports and recreate tools replay. Unknown or mixed versions deny. Default false.",
+          "description": "AllowHostCgroupNSOnCgroupV1 allows HostConfig.CgroupnsMode=host (not ns:<path>) only when the upstream daemon reports CgroupVersion \"1\" in GET /info, probed at startup and refreshed from every endpoint. On cgroup v1 \"host\" is the daemon default that docker inspect reports and recreate tools replay. A daemon defaulting to private stays closed, as do unknown or mixed versions. Default false.",
           "type": ["boolean", "null"]
         },
         "allow_host_ipc": {
@@ -1349,7 +1349,7 @@
           "type": ["boolean", "null"]
         },
         "allow_gw_priority": {
-          "description": "AllowGwPriority permits GwPriority (Engine API 1.55+, which network provides the container's default gateway when attached to more than one). Default false.",
+          "description": "AllowGwPriority permits GwPriority (Engine API 1.48+, which network provides the container's default gateway when attached to more than one). Default false.",
           "type": ["boolean", "null"]
         },
         "allow_link_local_ips": {

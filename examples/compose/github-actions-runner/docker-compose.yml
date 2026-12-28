@@ -1,6 +1,6 @@
 # examples/compose/github-actions-runner/docker-compose.yml
 #
-# Sockguard + GitHub Actions self-hosted runner — unix-socket mode,
+# Sockguard + GitHub Actions self-hosted runner: unix-socket mode,
 # github-actions-runner preset.
 # Sockguard writes a filtered unix socket into a shared named volume;
 # the runner reads that socket rather than mounting /var/run/docker.sock.

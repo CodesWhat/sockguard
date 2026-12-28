@@ -228,6 +228,18 @@ The `sockguard approvals` commands talk to the admin listener. They read
 `admin.listen` from `--config`, or you point them at it with `--socket` or
 `--address`.
 
+In a container deployment the admin socket is usually inside the container, so
+run the CLI there:
+
+```bash
+docker compose exec sockguard /sockguard approvals list
+```
+
+The bare `sockguard approvals` form, used in the examples below, works when the
+shell you're in has the `sockguard` binary, can read the config (or you pass
+`--socket` or `--address`) and can reach the admin listener. That includes a
+host install and a shell on the same machine as the socket.
+
 ```bash
 sockguard approvals list
 sockguard approvals show 0a1b2c3d
@@ -242,7 +254,8 @@ sockguard approvals deny 0a1b2c3d --note "not from CI"
 | `approvals approve <id> [--note s] [--remember [--out file]] [--yes]` | Fetches the ask, prints it, asks `y/N`, then approves. With `--remember` it also prints a rule suggestion. |
 | `approvals deny <id> [--note s]` | Denies the ask. |
 
-`--json` prints the admin API's response. `list` fits `$defs/list` and `show`
+Only pending requests show an expiry countdown in the text output.
+`-o json` or `--json` prints the admin API's response. `list` fits `$defs/list` and `show`
 fits `$defs/detail` in
 [`approvals-api.schema.json`](https://getsockguard.com/schema/approvals-api.schema.json).
 The body of a decision made over the admin API is `$defs/decision`.
@@ -359,7 +372,7 @@ Log driver options can hold credentials, so a value shows as `<hidden>` unless
 the option's name is known not to carry one. That applies to container create,
 a service's `TaskTemplate`, a swarm spec's `TaskDefaults` and Podman's
 `log_configuration`, whether the client sent the option or a
-[`set_container_fields`](/configuration#forced-container-settings) rule
+[`set_container_fields`](/ownership-and-mutations#forced-container-settings) rule
 forced it. It also applies to each `logOptions` entry of Podman's
 `/libpod/play/kube` and `/libpod/kube/play`. Option names are always listed.
 Rotation and delivery settings, regions, groups, streams, indexes, sources and
