@@ -359,10 +359,9 @@ type createPolicy struct {
 	// always false there.
 	allowHost [createNSCount]bool
 	// hostCgroupOnV1 opens the cgroup host gate while every upstream is
-	// confirmed cgroup v1. On a cgroup v1 daemon "host" is the default cgroup
-	// namespace mode and docker inspect reports it, so a recreate tool
-	// replaying it asks for nothing new. It only opens while every upstream
-	// endpoint is confirmed; unknown stays denied. Compat only.
+	// confirmed cgroup v1 defaulting to "host". docker inspect then reports
+	// "host", so a recreate tool replaying it asks for nothing new. A daemon
+	// defaulting to private stays closed, as does unknown. Compat only.
 	hostCgroupOnV1       bool
 	upstreamCgroupV1     bool
 	upstreamCgroupV1Func func() bool

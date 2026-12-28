@@ -8,13 +8,14 @@ import (
 	"testing"
 )
 
-func TestProbeCgroupVersion(t *testing.T) {
+func TestProbeCgroup(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string
 		status  int
 		body    string
 		want    string
+		private bool
 		wantErr string
 	}{
 		{name: "v1", status: http.StatusOK, body: `{"CgroupVersion":"1","CgroupDriver":"cgroupfs"}`, want: "1"},
@@ -23,6 +24,13 @@ func TestProbeCgroupVersion(t *testing.T) {
 		{name: "numeric", status: http.StatusOK, body: `{"CgroupVersion":1}`, wantErr: "no string CgroupVersion"},
 		{name: "unrecognized", status: http.StatusOK, body: `{"CgroupVersion":"3"}`, wantErr: "unrecognized"},
 		{name: "empty", status: http.StatusOK, body: `{"CgroupVersion":""}`, wantErr: "unrecognized"},
+		{name: "v1 with cgroupns", status: http.StatusOK, body: `{"CgroupVersion":"1","SecurityOptions":["name=seccomp,profile=default","name=cgroupns"]}`, want: "1", private: true},
+		{name: "v1 with cgroupns among fields", status: http.StatusOK, body: `{"CgroupVersion":"1","SecurityOptions":["name=cgroupns,x=y"]}`, want: "1", private: true},
+		{name: "v1 other options", status: http.StatusOK, body: `{"CgroupVersion":"1","SecurityOptions":["name=seccomp,profile=default","name=cgroupnsx"]}`, want: "1"},
+		{name: "v1 null options", status: http.StatusOK, body: `{"CgroupVersion":"1","SecurityOptions":null}`, want: "1"},
+		{name: "v1 string options", status: http.StatusOK, body: `{"CgroupVersion":"1","SecurityOptions":"name=cgroupns"}`, wantErr: "SecurityOptions"},
+		{name: "v1 non-string option", status: http.StatusOK, body: `{"CgroupVersion":"1","SecurityOptions":[1]}`, wantErr: "SecurityOptions"},
+		{name: "v2 with cgroupns", status: http.StatusOK, body: `{"CgroupVersion":"2","SecurityOptions":["name=cgroupns"]}`, want: "2", private: true},
 		{name: "bad json", status: http.StatusOK, body: `{`, wantErr: "decode"},
 		{name: "http error", status: http.StatusInternalServerError, body: `{"CgroupVersion":"1"}`, wantErr: "HTTP 500"},
 		{name: "oversized", status: http.StatusOK, body: `{"x":"` + strings.Repeat("a", maxInfoBodyBytes) + `"}`, wantErr: "exceeds"},
@@ -38,26 +46,26 @@ func TestProbeCgroupVersion(t *testing.T) {
 				_, _ = w.Write([]byte(tt.body))
 			}))
 			defer srv.Close()
-			got, err := ProbeCgroupVersion(context.Background(), rewriteClient(srv))
+			got, err := ProbeCgroup(context.Background(), rewriteClient(srv))
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
 				}
-				if got != "" {
-					t.Fatalf("version = %q on error, want empty", got)
+				if got != (CgroupInfo{}) {
+					t.Fatalf("info = %+v on error, want zero", got)
 				}
 				return
 			}
-			if err != nil || got != tt.want {
-				t.Fatalf("ProbeCgroupVersion() = %q, %v, want %q", got, err, tt.want)
+			if want := (CgroupInfo{Version: tt.want, PrivateDefault: tt.private}); err != nil || got != want {
+				t.Fatalf("ProbeCgroup() = %+v, %v, want %+v", got, err, want)
 			}
 		})
 	}
 }
 
-func TestProbeCgroupVersionNilClient(t *testing.T) {
+func TestProbeCgroupNilClient(t *testing.T) {
 	t.Parallel()
-	if _, err := ProbeCgroupVersion(context.Background(), nil); err == nil {
+	if _, err := ProbeCgroup(context.Background(), nil); err == nil {
 		t.Fatal("error = nil, want one for a nil client")
 	}
 }
@@ -76,7 +84,7 @@ type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestProbeCgroupVersionAtResponseLimit(t *testing.T) {
+func TestProbeCgroupAtResponseLimit(t *testing.T) {
 	t.Parallel()
 	const document = `{"CgroupVersion":"1"}`
 	for _, tt := range []struct {
@@ -92,15 +100,15 @@ func TestProbeCgroupVersionAtResponseLimit(t *testing.T) {
 			body := document + strings.Repeat(" ", tt.size-len(document))
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
 			defer srv.Close()
-			version, err := ProbeCgroupVersion(t.Context(), rewriteClient(srv))
+			info, err := ProbeCgroup(t.Context(), rewriteClient(srv))
 			if tt.wantErr {
-				if err == nil || version != "" || !strings.Contains(err.Error(), "exceeds") {
-					t.Fatalf("probe=(%q,%v), want size refusal", version, err)
+				if err == nil || info.Version != "" || !strings.Contains(err.Error(), "exceeds") {
+					t.Fatalf("probe=(%+v,%v), want size refusal", info, err)
 				}
 				return
 			}
-			if err != nil || version != "1" {
-				t.Fatalf("probe=(%q,%v), want cgroup v1", version, err)
+			if err != nil || info.Version != "1" {
+				t.Fatalf("probe=(%+v,%v), want cgroup v1", info, err)
 			}
 		})
 	}

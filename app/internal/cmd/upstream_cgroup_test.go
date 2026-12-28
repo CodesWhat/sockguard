@@ -100,7 +100,7 @@ func TestResolveUpstreamCapabilitiesCgroupV1NilProbeFailsClosed(t *testing.T) {
 	t.Parallel()
 	addr, _ := cgroupDaemon(t, http.StatusOK, `{"CgroupVersion":"1"}`)
 	deps := newServeDeps()
-	deps.probeCgroupVersion = nil
+	deps.probeCgroup = nil
 	logger, _ := flavorTestLogger()
 	caps, err := resolveUpstreamCapabilities(t.Context(), deps, cgroupTestConfig(true), multiEndpointResolver(t, addr), logger)
 	if err != nil || caps.CgroupV1 {
@@ -156,11 +156,11 @@ func TestStartupCgroupProbeFailureStartsRetry(t *testing.T) {
 	addr, _ := cgroupDaemon(t, http.StatusOK, `{"CgroupVersion":"1"}`)
 	var calls atomic.Int64
 	deps := newServeDeps()
-	deps.probeCgroupVersion = func(context.Context, *http.Client) (string, error) {
+	deps.probeCgroup = func(context.Context, *http.Client) (upstreamflavor.CgroupInfo, error) {
 		if calls.Add(1) == 1 {
-			return "", errors.New("transient /info failure")
+			return upstreamflavor.CgroupInfo{}, errors.New("transient /info failure")
 		}
-		return "1", nil
+		return upstreamflavor.CgroupInfo{Version: "1"}, nil
 	}
 	logger, _ := flavorTestLogger()
 	res := multiEndpointResolver(t, addr)
@@ -192,5 +192,49 @@ func TestStartupCgroupNotV1DoesNotRetry(t *testing.T) {
 	caps, err := resolveUpstreamCapabilities(t.Context(), newServeDeps(), cgroupTestConfig(true), multiEndpointResolver(t, addr), logger)
 	if err != nil || caps.CgroupV1 || caps.CgroupV1ProbeFailed {
 		t.Fatalf("caps = %+v, err = %v, want closed gate with no probe failure", caps, err)
+	}
+}
+
+// A cgroup v1 daemon that defaults to a private cgroup namespace keeps the gate
+// closed, and it is an answer, not a failure to retry.
+func TestCgroupPrivateDefaultKeepsGateClosed(t *testing.T) {
+	t.Parallel()
+	const (
+		host    = `{"CgroupVersion":"1","SecurityOptions":["name=seccomp,profile=default"]}`
+		private = `{"CgroupVersion":"1","SecurityOptions":["name=seccomp,profile=default","name=cgroupns"]}`
+	)
+	for _, tt := range []struct {
+		name  string
+		infos []string
+	}{
+		{name: "single private", infos: []string{private}},
+		{name: "ordinary then private", infos: []string{host, private}},
+		{name: "private then ordinary", infos: []string{private, host}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var addrs []string
+			for _, body := range tt.infos {
+				addr, _ := cgroupDaemon(t, http.StatusOK, body)
+				addrs = append(addrs, addr)
+			}
+			logger, collector := flavorTestLogger()
+			res := multiEndpointResolver(t, addrs...)
+			caps, err := resolveUpstreamCapabilities(t.Context(), newServeDeps(), cgroupTestConfig(true), res, logger)
+			if err != nil || caps.CgroupV1 || caps.CgroupV1ProbeFailed {
+				t.Fatalf("caps = %+v, err = %v, want closed gate with no probe failure", caps, err)
+			}
+			tracker := newCgroupV1Tracker(newServeDeps(), res, logger)
+			tracker.seed(true, true)
+			if tracker.refresh(t.Context()) {
+				t.Fatal("a private default must not be retried")
+			}
+			if tracker.isV1() {
+				t.Fatal("a private default must close the gate")
+			}
+			if len(collector.FindMessage("private is this daemon's default cgroup namespace mode; allow_host_cgroupns_on_cgroup_v1 stays closed")) == 0 {
+				t.Fatal("private default was not logged")
+			}
+		})
 	}
 }

@@ -17,8 +17,9 @@ import (
 type Capabilities struct {
 	Flavor                         Flavor
 	PodmanConjunctiveVolumeFilters bool
-	// CgroupV1 is true only when GET /info reported CgroupVersion "1" on
-	// every upstream endpoint. Unknown, unprobed and mixed all stay false.
+	// CgroupV1 is true only when GET /info reported CgroupVersion "1", with no
+	// private default cgroup namespace, on every upstream endpoint. Unknown,
+	// unprobed and mixed all stay false.
 	CgroupV1 bool
 	// CgroupV1ProbeFailed is set when a cgroup version probe errored (as
 	// opposed to answering that the daemon is not v1), so the caller can start

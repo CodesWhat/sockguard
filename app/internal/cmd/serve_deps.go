@@ -64,10 +64,10 @@ type serveDeps struct {
 	// about listener lifecycle stub it rather than standing up a fake daemon.
 	// It probes every endpoint, including explicit-flavor configurations.
 	probeUpstream func(context.Context, *http.Client) (upstreamflavor.Capabilities, error)
-	// probeCgroupVersion reads the daemon's CgroupVersion from GET /info. It
+	// probeCgroup reads the daemon's cgroup setup from GET /info. It
 	// only runs when a cgroup-v1 opt-in is configured. Nil is treated as
 	// "unknown" so a bare serveDeps in a test fails closed.
-	probeCgroupVersion  func(context.Context, *http.Client) (string, error)
+	probeCgroup         func(context.Context, *http.Client) (upstreamflavor.CgroupInfo, error)
 	chown               func(string, int, int) error
 	buildBundleVerifier func(config.PolicyBundleConfig) (policybundle.Verifier, error)
 	loadBundleEntity    func(string) (verify.SignedEntity, error)
@@ -98,7 +98,7 @@ func newServeDeps() *serveDeps {
 		isAddrInUse:         isAddrInUse,
 		probeUnixSocket:     defaultProbeUnixSocket,
 		probeUpstream:       upstreamflavor.Probe,
-		probeCgroupVersion:  upstreamflavor.ProbeCgroupVersion,
+		probeCgroup:         upstreamflavor.ProbeCgroup,
 		chown:               os.Chown,
 		buildBundleVerifier: defaultBuildBundleVerifier,
 		loadBundleEntity:    policybundle.LoadBundle,
