@@ -1424,6 +1424,7 @@
     --term-red: #ff7b86;
     --term-green: #98c379;
     --term-amber: #e5c07b;
+    --term-cyan: #56b6c2;
     --term-prompt: var(--code-key);
     --beak: var(--code-key);
   }
@@ -1510,11 +1511,11 @@
     overflow-wrap: anywhere;
     min-height: 1.55em;
   }
-  .tl.art {
-    white-space: pre;
-    overflow-wrap: normal;
-    font-family: Menlo, "DejaVu Sans Mono", "Courier New", monospace;
-    line-height: 1.05;
+  .tl.art img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
   }
   .tl.cmd {
     margin-top: 8px;
@@ -1534,6 +1535,21 @@
   .tl.note,
   .tl .dim {
     color: var(--code-dim);
+  }
+  .tl .sgr-bold {
+    font-weight: 700;
+  }
+  .tl .sgr-dim {
+    color: var(--code-dim);
+  }
+  .tl .sgr-red {
+    color: var(--term-red);
+  }
+  .tl .sgr-green {
+    color: var(--term-green);
+  }
+  .tl .sgr-cyan {
+    color: var(--term-cyan);
   }
   .tl .jv {
     color: var(--code-val);
