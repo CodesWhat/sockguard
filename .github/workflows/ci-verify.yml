@@ -403,11 +403,12 @@ jobs:
         run: go test -run='^$' -bench=. -benchmem -benchtime=1x -timeout=10m ./...
 
   # Decodes the response filter's redacted output into the real Docker client
-  # types (moby/api and docker/docker). app/compat is its own module so those
-  # libraries never join the proxy's dependency graph. Deliberately not gated
-  # on `changes`: a docs-only PR runs it in about a minute, and a job that
-  # always reports can be made a required context later (a skipped job also
-  # satisfies the ruleset, but this one has no reason to skip).
+  # types (moby/api, plus a copy of the docker v28 API types). app/compat is its
+  # own module so those types never join the proxy's dependency graph.
+  # Deliberately not gated on `changes`: a docs-only PR runs it in about a
+  # minute, and a job that always reports can be made a required context later
+  # (a skipped job also satisfies the ruleset, but this one has no reason to
+  # skip).
   client-compat:
     name: "Client Compat (real Docker types)"
     runs-on: ubuntu-24.04
@@ -686,12 +687,6 @@ jobs:
 
       - name: Dependency Review
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
-        with:
-          # Daemon-side advisories against github.com/docker/docker, which has no
-          # patched release (the module ends at v28.5.2; moby moved to new paths).
-          # Only the test-only app/compat module imports it, for its API data
-          # types, and runs no daemon code. Same IDs as the Qlty triage there.
-          allow-ghsas: GHSA-x86f-5xw2-fm2r, GHSA-rg2x-37c3-w2rh, GHSA-pxq6-2prw-chj9, GHSA-vp62-88p7-qqf5
 
   gitleaks:
     name: "Gitleaks"
