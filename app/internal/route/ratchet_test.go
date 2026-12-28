@@ -23,18 +23,19 @@ var adHocAllowlist = map[string]struct {
 	count  int
 	reason string
 }{
-	"internal/buildkitrunner/run.go":       {3, "nonroute: buildkit gRPC method paths on the runner side, not Docker API routes"},
-	"internal/cmd/rule_reachability.go":    {2, "nonroute: compares a configured rule glob (the /** glob), not a request path"},
-	"internal/config/compat.go":            {1, "nonroute: matches the Tecnativa compat rule pattern string for linuxserver exec"},
-	"internal/filter/build.go":             {1, "nonroute: matches the // in a docker:// image transport reference on a Podman build tag, not a request path"},
-	"internal/filter/inspect_hook.go":      {1, "nonroute: buildkit gRPC service prefix inside the buildkit inspector, not a Docker API route"},
-	"internal/filter/rules.go":             {2, "nonroute: compares a configured rule glob (the /** glob), not a request path"},
-	"internal/filter/tmpfs_options.go":     {2, "nonroute: compares a container tmpfs destination (/dev), not a request path"},
-	"internal/apipath/apipath.go":          {1, "fallback: apipath owns the pre-table node-update predicate; route parity test pins it to the table"},
-	"internal/apipath/hijack.go":           {1, "fallback: apipath owns the pre-table exec-start predicate; route parity test pins it to the table"},
-	"internal/filter/middleware.go":        {2, "pending: secrets prefix and swarm unlockkey check in the response-capture gate"},
-	"internal/ownership/unrouted_paths.go": {11, "fallback: the unrouted-path resolver for paths the table has no row for"},
-	"internal/responsefilter/filter.go":    {1, "nonroute: compares a bind-mount host path value (//), not a request path"},
+	"internal/buildkitrunner/run.go":          {3, "nonroute: buildkit gRPC method paths on the runner side, not Docker API routes"},
+	"internal/cmd/rule_reachability.go":       {2, "nonroute: compares a configured rule glob (the /** glob), not a request path"},
+	"internal/config/compat.go":               {1, "nonroute: matches the Tecnativa compat rule pattern string for linuxserver exec"},
+	"internal/filter/build.go":                {1, "nonroute: matches the // in a docker:// image transport reference on a Podman build tag, not a request path"},
+	"internal/filter/create_policy_mounts.go": {1, "nonroute: compares a container mount destination (/proc), not a request path"},
+	"internal/filter/inspect_hook.go":         {1, "nonroute: buildkit gRPC service prefix inside the buildkit inspector, not a Docker API route"},
+	"internal/filter/rules.go":                {2, "nonroute: compares a configured rule glob (the /** glob), not a request path"},
+	"internal/filter/tmpfs_options.go":        {2, "nonroute: compares a container tmpfs destination (/dev), not a request path"},
+	"internal/apipath/apipath.go":             {1, "fallback: apipath owns the pre-table node-update predicate; route parity test pins it to the table"},
+	"internal/apipath/hijack.go":              {1, "fallback: apipath owns the pre-table exec-start predicate; route parity test pins it to the table"},
+	"internal/filter/middleware.go":           {2, "pending: secrets prefix and swarm unlockkey check in the response-capture gate"},
+	"internal/ownership/unrouted_paths.go":    {11, "fallback: the unrouted-path resolver for paths the table has no row for"},
+	"internal/responsefilter/filter.go":       {1, "nonroute: compares a bind-mount host path value (//), not a request path"},
 }
 
 // ratchetSkipDirs are the directories the ratchet does not read. The route

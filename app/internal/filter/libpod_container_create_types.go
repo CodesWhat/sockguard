@@ -178,6 +178,7 @@ type libpodContainerCreateRequest struct {
 	DeviceCgroupRule []libpodDeviceCgroupRule `json:"device_cgroup_rule"`
 	GPUs             []string                 `json:"gpus"`
 	Unmask           []string                 `json:"unmask"`
+	ProcfsOpts       []string                 `json:"procfs_opts"`
 
 	// Unified is SpecGenerator's "unified" map: raw cgroup v2 controller
 	// knobs Podman writes into the container's cgroup. See

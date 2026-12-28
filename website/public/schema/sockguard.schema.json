@@ -887,7 +887,7 @@
           "type": ["boolean", "null"]
         },
         "allow_runtime_annotations": {
-          "description": "AllowRuntimeAnnotations permits HostConfig.Annotations keys under run.oci., which switch OCI runtime behavior on, and the three io.podman.annotations. keys Podman acts on (cid-file, autoremove, autoremove-image). Podman maps HostConfig.Annotations into the container's annotations, and removes the cid-file path when the container is removed. Applies to a Podman upstream and to one that is not known to be Docker. Other annotation keys pass. Default false.",
+          "description": "AllowRuntimeAnnotations permits org.criu.config and any HostConfig.Annotations key that starts with run.oci. or org.systemd.property., which switch OCI runtime behavior on, and the three io.podman.annotations. keys Podman acts on (cid-file, autoremove, autoremove-image). Podman maps HostConfig.Annotations into the container's annotations, and removes the cid-file path when the container is removed. Applies to a Podman upstream and to one that is not known to be Docker. Other annotation keys pass. Default false.",
           "type": ["boolean", "null"]
         },
         "allow_storage_opts": {
@@ -1642,7 +1642,7 @@
           "type": ["boolean", "null"]
         },
         "allow_runtime_annotations": {
-          "description": "AllowRuntimeAnnotations permits \"annotations\" keys under run.oci., which switch OCI runtime behavior on. Other annotation keys, including the io.podman.annotations. markers podman-remote sends, are not gated. Default false.",
+          "description": "AllowRuntimeAnnotations permits org.criu.config and any \"annotations\" key that starts with run.oci. or org.systemd.property., which switch OCI runtime behavior on. Other annotation keys, including the io.podman.annotations. markers podman-remote sends, are not gated. Default false.",
           "type": ["boolean", "null"]
         },
         "allow_storage_opts": {
@@ -1798,7 +1798,7 @@
           "type": ["array", "null"]
         },
         "allowed_runtimes": {
-          "description": "AllowedRuntimes, AllowDeviceCgroupRules, AllowedDeviceCgroupRules, AllowDeviceRequests and DenyUnconfinedSystemPaths are the libpod spellings of the same-named container_create fields, gating oci_runtime, device_cgroup_rule, gpus and unmask. Defaults match the Docker side: runtimes, cgroup rules and gpus denied, unmask allowed.",
+          "description": "AllowedRuntimes, AllowDeviceCgroupRules, AllowedDeviceCgroupRules, AllowDeviceRequests and DenyUnconfinedSystemPaths are the libpod spellings of the same-named container_create fields, gating oci_runtime, device_cgroup_rule, gpus and unmask. The last one also covers proc and sysfs mounts entries. Defaults match the Docker side: runtimes, cgroup rules and gpus denied, unmask allowed.",
           "items": {
             "type": ["string", "null"]
           },
