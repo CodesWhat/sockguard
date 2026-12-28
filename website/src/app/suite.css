@@ -1515,6 +1515,9 @@
     display: block;
     max-width: 100%;
     height: auto;
+    /* .term-body's height less its padding, so the whole logo is in view */
+    max-height: 352px;
+    object-fit: contain;
     margin: 0 auto;
   }
   .tl.cmd {
@@ -1679,6 +1682,9 @@
       height: 320px;
       max-height: 320px;
       font-size: 12px;
+    }
+    .tl.art img {
+      max-height: 292px;
     }
     .tcmd {
       font-size: 12px;
