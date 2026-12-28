@@ -123,12 +123,7 @@ export type AnalyticsCtaId =
   | "install_quick"
   | "install_secure";
 export type AnalyticsCtaPlacement =
-  | "header"
-  | "hero"
-  | "comparison"
-  | "get_started"
-  | "footer"
-  | "star_history";
+  "header" | "hero" | "comparison" | "get_started" | "footer" | "star_history";
 
 type CaptureProperties = Record<string, unknown>;
 

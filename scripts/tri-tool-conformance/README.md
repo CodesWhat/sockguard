@@ -129,15 +129,17 @@ sentinel containers and negative-auth-probe containers) via an `EXIT` trap.
    names one) with the required `{id: <drydock container id>}` body — the
    shape pinned from drydock's `app/api/trigger.ts` (#211). Every row
    passes only on the documented refusal: the audited bundle configures no
-   docker update trigger in drydock, and the published pair cannot compute
-   update candidates in this topology anyway (drydock's watch-now delegates
+   docker update trigger in drydock, and older pairs cannot compute
+   update candidates in this topology anyway (their watch-now delegates
    registry checks to the Portwing agent, whose watcher endpoint answers
    `501` expecting controller-side checking). drydock 1.5.2 refuses with
    `404` `{"error":"Remote update trigger <name> not found"}` (the middle is
    the agent-qualified trigger name, so the match is on `trigger ... not
    found` rather than a literal string); 1.6.x gets one step further and refuses with
    `400` "No update available for this container", which still means it
-   accepted the request shape. **Both accepted refusals are matched on the
+   accepted the request shape. Later releases check the registry from the
+   controller, so once that has run they refuse with `409` "Trigger not
+   matched by container label" instead. **All three refusals are matched on the
    response body, not on the status alone** — a wrong trigger URL also
    answers `404`, so a bare-status check would pass while testing nothing,
    which is the same shape as the bug that hid in the store poll. A `2xx` —
@@ -232,6 +234,7 @@ fixture with 7 real access-log-shaped lines (6 already in the manifest, 1
 deliberately absent: `GET /containers/*/attach`, which no preset ever
 allows and which isn't one of assertion 10's probe shapes either), one
 access-log-shaped line with `normalized_path` missing entirely, one
+healthcheck line from the image itself that must be skipped, one
 non-access-log line (`msg: startup`), one bare-string JSON value (valid
 JSON, not an object), and one line that isn't JSON at all. A correct run
 produces exactly 6 route shapes and isolates exactly the one unknown route,
@@ -302,8 +305,9 @@ failure modes those runs exposed:
   swallowing both. And the update flow itself is bounded by the audited
   bundle: no docker update trigger is configured in drydock
   (correctly-shaped invocations are refused on every version, 404 "trigger
-  not found" on 1.5.2 and 400 "No update available for this container" on
-  1.6.x), and the published pair cannot
+  not found" on 1.5.2, 400 "No update available for this container" from
+  1.6.x, and 409 "Trigger not matched by container label" once a later
+  release has checked the registry), and the 1.6.x pair cannot
   flag `updateAvailable` in this topology at all — drydock's watch-now
   delegates registry checking to the Portwing agent
   (`Error watching on agent: Request failed with status code 501`), while

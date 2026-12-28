@@ -83,6 +83,8 @@ def shape_path:
   | select(type == "object")
   | select(.msg == "request" or .msg == "request_denied" or .msg == "request_would_deny")
   | select(.method != null and .normalized_path != null)
+  # The image's own healthcheck, answered before any rule. No tool sent it.
+  | select((.msg == "request" and .path == "/health" and .normalized_path == "") | not)
   | { method: .method, path: (.normalized_path | shape_path) }
 ]
 | unique
