@@ -9,9 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Refuse a bad `image_trust` signing key when the config loads. Malformed PEM or a weak Ed25519 key used to start fine and then deny every covered create with a 403. `validate`, `verify`, `serve` and reload now name the key that's wrong, so fix or remove it before you upgrade.
-- `policy suggest` no longer counts Sockguard's own startup and application log lines as skipped. A healthy log now reports 0 skipped, and lines that aren't log records are still counted.
-- Refuse a broken `service.image_trust` block when the config loads. A bad mode, no keys or keyless entries, a bad keyless entry, a bad `verify_timeout`, a blank `pem` or no registry scope used to start fine and then deny service writes with a 403. The registry scope for services is `service.allow_all_registries`, `service.allow_official` or `service.allowed_registries`.
+- Check `image_trust` signing keys when the config loads. With malformed PEM or a weak Ed25519 key, an enforcing rollout got a 403 on every covered create, while a `warn` or `audit` rollout let the requests through and only logged them. Now the config doesn't load in any rollout mode, even if no rule reaches the block. Fix or remove the key before you upgrade.
+- Check `service.image_trust` the same way: a bad mode, no keys or keyless entries, a bad keyless entry, a bad `verify_timeout`, a blank `pem` or no registry setting. An enforcing rollout got a 403 on service creates and updates, while `warn` and `audit` only logged them. Now the config doesn't load in any rollout mode, even if no rule reaches the block. Fix or remove the block before you upgrade.
+- Service image trust takes its registries from `service.allow_all_registries`, `service.allow_official` or `service.allowed_registries`. `allow_official` defaults to `true` only in the top-level `request_body`, so a client profile that uses service image trust needs its own registry setting.
+- Check keyless `subject_pattern` in `image_trust` and `policy_bundle` the way it's compiled at runtime. Patterns such as `\Qci@acme.com`, or one ending in an escaped space, used to pass `validate` and then fail.
+- `policy suggest` no longer counts Sockguard's own startup and application log lines as skipped.
 
 ## [3.6.1] - 2026-12-28
 
