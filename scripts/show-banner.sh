@@ -14,6 +14,7 @@ tmp="$(mktemp -d /tmp/sg.XXXXXX)"
 stub=""
 proxy=""
 
+# shellcheck disable=SC2317,SC2329 # invoked indirectly by the EXIT trap
 cleanup() {
   for pid in $proxy $stub; do
     kill "$pid" 2>/dev/null || true
@@ -42,7 +43,10 @@ for _ in $(seq 50); do
   [ -S "$tmp/docker.sock" ] && break
   sleep 0.1
 done
-[ -S "$tmp/docker.sock" ] || { echo "stub upstream did not start" >&2; exit 1; }
+[ -S "$tmp/docker.sock" ] || {
+  echo "stub upstream did not start" >&2
+  exit 1
+}
 
 "$tmp/sockguard" serve -c "$tmp/discovery.yaml" &
 proxy=$!
