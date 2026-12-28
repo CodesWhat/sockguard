@@ -15,7 +15,7 @@
 #      own, undocumented-outside-their-repos internal APIs).
 #
 #   2. A fast Portwing inventory poll (DD_POLL_INTERVAL). Portwing has no
-#      Docker-events subscription — its container inventory refreshes once
+#      Docker-events subscription: its container inventory refreshes once
 #      at startup and then on a fixed tick that defaults to 300s
 #      (portwing internal/config/config.go). The remote-update-trigger
 #      assertion creates its sentinel container mid-run and waits at most
@@ -25,7 +25,7 @@
 #      removing an unrelated polling cadence as the limiting factor.
 #
 # Beyond those, this file intentionally does NOT touch anything in the base
-# bundle — the two audited compose files stay exactly as documentation-grade
+# bundle. The two audited compose files stay exactly as documentation-grade
 # and human-runnable as before. `docker compose up` without this overlay
 # never starts the probe service.
 

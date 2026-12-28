@@ -1,4 +1,4 @@
-# Sockguard config for Watchtower — mirrors the shipped watchtower preset.
+# Sockguard config for Watchtower: mirrors the shipped watchtower preset.
 # Copy of app/configs/watchtower.yaml; embedded here so the compose stack
 # is self-contained. Update both files together if you change rules.
 #

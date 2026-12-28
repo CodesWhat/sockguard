@@ -1,4 +1,4 @@
-# Sockguard — CIS Docker Benchmark Preset
+# Sockguard CIS Docker Benchmark Preset
 #
 # Aligns container_create body inspection with the inspectable subset of
 # the CIS Docker Benchmark v1.6.0 Section 5 (Container Runtime) controls.
@@ -40,7 +40,7 @@ log:
   format: json
   access_log: true
 
-# Audit logging belongs on for CIS posture — Section 1 of the benchmark
+# Audit logging belongs on for CIS posture: Section 1 of the benchmark
 # expects every Docker action to be traceable. The audit log already
 # captures every denied request with its rule + reason; access_log
 # captures the allowed ones.
@@ -49,31 +49,31 @@ health:
   path: /health
 
 # Container-create body inspection: every "require_*" knob ON, every
-# "allow_*" knob explicitly OFF (the secure default — re-stated here so
+# "allow_*" knob explicitly OFF (the secure default: re-stated here so
 # operators editing this file can see the full posture without consulting
 # config.go).
 request_body:
   container_create:
-    # CIS 5.4 — privileged containers
+    # CIS 5.4: privileged containers
     allow_privileged: false
-    # CIS 5.9, 5.15, 5.16 — host namespaces
+    # CIS 5.9, 5.15, 5.16: host namespaces
     allow_host_network: false
     allow_host_pid: false
     allow_host_ipc: false
-    # CIS 5.30 — host user namespace
+    # CIS 5.30: host user namespace
     allow_host_userns: false
-    # Defense-in-depth (no dedicated CIS control) — host cgroup namespace
+    # Defense-in-depth (no dedicated CIS control): host cgroup namespace
     allow_host_cgroupns: false
-    # CIS 5.5 — sensitive host directories. Default-empty allowlist =
+    # CIS 5.5: sensitive host directories. Default-empty allowlist =
     # bind mounts denied. Add entries here (e.g. "/srv/data:/data") for
     # the specific paths your workload truly needs.
     allowed_bind_mounts: []
-    # CIS 5.19 — mount propagation. shared and rshared let a mount made in
+    # CIS 5.19: mount propagation. shared and rshared let a mount made in
     # the container propagate back to the host. The slave modes stay
     # allowed: dockerd forces rslave on a bind whose source is inside its
     # data root.
     allowed_bind_propagation: [private, rprivate, slave, rslave]
-    # CIS 5.17 — host devices. allow_all_devices off + empty allowlist
+    # CIS 5.17: host devices. allow_all_devices off + empty allowlist
     # means HostConfig.Devices must be empty. DeviceRequests (GPU etc.)
     # similarly off; populate allowed_device_requests if a workload
     # genuinely needs hardware access.
@@ -83,7 +83,7 @@ request_body:
     allowed_device_requests: []
     allow_device_cgroup_rules: false
     allowed_device_cgroup_rules: []
-    # CIS 5.3 — capabilities. allow_all_capabilities off means CapAdd
+    # CIS 5.3: capabilities. allow_all_capabilities off means CapAdd
     # entries must be in the allowlist below. Empty allowlist = no
     # capability additions. require_drop_all_capabilities requires the
     # workload to drop everything first (CapDrop: ["ALL"]). Together
@@ -91,19 +91,19 @@ request_body:
     allow_all_capabilities: false
     allowed_capabilities: []
     require_drop_all_capabilities: true
-    # CIS 5.25 — no_new_privileges flag must be set.
+    # CIS 5.25: no_new_privileges flag must be set.
     require_no_new_privileges: true
-    # CIS 5.12 — read-only root filesystem.
+    # CIS 5.12: read-only root filesystem.
     require_readonly_rootfs: true
-    # CIS 5.10, 5.11, 5.28 — resource limits.
+    # CIS 5.10, 5.11, 5.28: resource limits.
     require_memory_limit: true
     require_cpu_limit: true
     require_pids_limit: true
-    # CIS 5.21 — seccomp. deny_unconfined_seccomp blocks
+    # CIS 5.21: seccomp. deny_unconfined_seccomp blocks
     # SecurityOpt: ["seccomp=unconfined"]. Operators can pin a specific
     # profile via allowed_seccomp_profiles if they ship one.
     deny_unconfined_seccomp: true
-    # CIS 5.1 — refuse explicit AppArmor bypasses in create requests.
+    # CIS 5.1: refuse explicit AppArmor bypasses in create requests.
     # Verify the effective profile separately on the host.
     deny_unconfined_apparmor: true
     # Unmasked system paths (systempaths=unconfined, a required default path
@@ -111,7 +111,7 @@ request_body:
     # read-only path, so a container with its own lists can't be recreated here)
     # and SELinux disable expose host /proc and /sys.
     deny_unconfined_system_paths: true
-    # CIS 5.2 — refuse requests that disable SELinux labeling.
+    # CIS 5.2: refuse requests that disable SELinux labeling.
     deny_selinux_disable: true
     # Sysctls: rare in CIS-aligned deployments. Off by default; flip
     # only if you allowlist the specific sysctls your workload needs.
@@ -125,7 +125,7 @@ request_body:
 
   # Exec body inspection: when exec is needed (this preset denies it
   # by rule below, but if you allow it, these settings apply to CIS
-  # 5.22 / 5.23 — no privileged exec, no root exec).
+  # 5.22 / 5.23: no privileged exec, no root exec).
   exec:
     allow_privileged: false
     # allow_root_user: false denies any exec whose User resolves to root
@@ -133,7 +133,7 @@ request_body:
     # enforcement, also pin the permitted argv with allowed_commands.
     allow_root_user: false
 
-# Admission mutations (opt-in, off by default — no mutations.rules means
+# Admission mutations (opt-in, off by default: no mutations.rules means
 # zero behavior change). A rule can inject fixed labels or remap an image
 # reference on a matched container_create/service body BEFORE the
 # request_body.container_create inspection above runs, so the mutated
@@ -175,7 +175,7 @@ rules:
     action: allow
 
   # Container reads. Process-list top, logs, archive, attach, and export
-  # are deliberately omitted — CIS does not require them and they bypass the
+  # are deliberately omitted: CIS does not require them and they bypass the
   # response-redaction layer (Section 5 has no specific control, but
   # the principle of least privilege from Section 1 applies).
   - match: { method: GET, path: "/containers/json" }
@@ -205,7 +205,7 @@ rules:
   - match: { method: DELETE, path: "/containers/*" }
     action: allow
 
-  # Image reads — list / inspect / history only. /images/get and
+  # Image reads: list / inspect / history only. /images/get and
   # /images/*/get (raw tarball exfil) are intentionally left denied.
   - match: { method: GET, path: "/images/json" }
     action: allow
@@ -228,12 +228,12 @@ rules:
   - match: { method: GET, path: "/volumes/*" }
     action: allow
 
-  # Events — needed for orchestrators to react to container state.
+  # Events: needed for orchestrators to react to container state.
   - match: { method: GET, path: "/events" }
     action: allow
 
   # Default deny. The benchmark explicitly excludes exec (CIS 5.22 /
-  # 5.23 — exec adds runtime privileges that re-open the same risks
+  # 5.23: exec adds runtime privileges that re-open the same risks
   # the container_create gate closed), build (5.x mostly image-level),
   # swarm management, secrets, configs, plugins, raw archive/log/
   # attach streams, and the daemon socket commit path. Operators that

@@ -1,7 +1,7 @@
-# Sockguard config for GitLab Runner (Docker Executor) — mirrors the shipped
+# Sockguard config for GitLab Runner (Docker Executor): mirrors the shipped
 # gitlab-runner preset. This is a copy of app/configs/gitlab-runner.yaml;
 # embedded here so the compose stack is self-contained. No overlay is needed
-# for the common case — the preset is purpose-built for the Docker executor's
+# for the common case: the preset is purpose-built for the Docker executor's
 # API surface. Update both files together if you change rules.
 
 upstream:
@@ -77,7 +77,7 @@ ownership:
 
 # Exec without pinned AllowedCommands requires insecure_allow_body_blind_writes;
 # log/attach streaming requires insecure_allow_read_exfiltration. Mirrors
-# app/configs/gitlab-runner.yaml — keep both flags in sync with it.
+# app/configs/gitlab-runner.yaml. Keep both flags in sync with it.
 insecure_allow_body_blind_writes: true
 insecure_allow_read_exfiltration: true
 
@@ -99,7 +99,7 @@ request_body:
     allow_force: true
     allow_remove_volumes: true
   container_create:
-    # Privileged containers are rejected unconditionally — see security note
+    # Privileged containers are rejected unconditionally. See security note
     # above. Remove this line only after reading that note carefully.
     allow_privileged: false
 
@@ -149,7 +149,7 @@ request_body:
     # no_new_privileges: enforce across all job containers.
     require_no_new_privileges: true
 
-    # Resource limits: not enforced here — GitLab runner's own resource limit
+    # Resource limits are not enforced here. GitLab runner's own resource limit
     # configuration in config.toml is the authoritative gate. Flip these to
     # true if you want sockguard to independently verify every container
     # request carries explicit limits.
@@ -165,7 +165,7 @@ request_body:
       mode: "off"
 
   exec:
-    # The runner injects job steps via exec — this is the primary execution
+    # The runner injects job steps via exec. This is the primary execution
     # mechanism of the Docker executor and must remain allowed. Privileged exec
     # is still denied; the runner never requests it in normal operation.
     allow_privileged: false
@@ -178,7 +178,7 @@ request_body:
     allow_all_registries: true
 
 rules:
-  # Ping, version, info — runner polls these at startup and during job prep.
+  # Ping, version, info: runner polls these at startup and during job prep.
   - match: { method: GET, path: "/_ping" }
     action: allow
   - match: { method: HEAD, path: "/_ping" }
@@ -188,12 +188,12 @@ rules:
   - match: { method: GET, path: "/info" }
     action: allow
 
-  # Events — runner monitors container state transitions to detect job
+  # Events: runner monitors container state transitions to detect job
   # container exits and service container readiness.
   - match: { method: GET, path: "/events" }
     action: allow
 
-  # Container reads — list, inspect, logs, stats. The runner streams job
+  # Container reads: list, inspect, logs, stats. The runner streams job
   # output via /containers/*/logs and /containers/*/attach.
   - match: { method: GET, path: "/containers/json" }
     action: allow
@@ -214,12 +214,12 @@ rules:
   - match: { method: GET, path: "/containers/*/changes" }
     action: allow
 
-  # Container creation — spawns build, service, and helper containers. Body
+  # Container creation: spawns build, service, and helper containers. Body
   # is inspected by the container_create block above.
   - match: { method: POST, path: "/containers/create" }
     action: allow
 
-  # Container lifecycle — start, stop, kill, wait, remove.
+  # Container lifecycle: start, stop, kill, wait, remove.
   - match: { method: POST, path: "/containers/*/start" }
     action: allow
   - match: { method: POST, path: "/containers/*/stop" }
@@ -231,11 +231,11 @@ rules:
   - match: { method: DELETE, path: "/containers/*" }
     action: allow
 
-  # Attach — log streaming for live job output.
+  # Attach: log streaming for live job output.
   - match: { method: POST, path: "/containers/*/attach" }
     action: allow
 
-  # Exec — job-step injection. Creates exec instance, starts it, inspects
+  # Exec: job-step injection. Creates exec instance, starts it, inspects
   # exit code. Body inspection configured in the exec block above.
   - match: { method: POST, path: "/containers/*/exec" }
     action: allow
@@ -244,7 +244,7 @@ rules:
   - match: { method: GET, path: "/exec/*/json" }
     action: allow
 
-  # Image reads — list, inspect, history.
+  # Image reads: list, inspect, history.
   - match: { method: GET, path: "/images/json" }
     action: allow
   - match: { method: GET, path: "/images/**/json" }
@@ -252,17 +252,17 @@ rules:
   - match: { method: GET, path: "/images/**/history" }
     action: allow
 
-  # Image pull — pulls job images and the helper image.
+  # Image pull: pulls job images and the helper image.
   - match: { method: POST, path: "/images/create" }
     action: allow
 
-  # Image remove — the runner would prune job images after each pipeline, but
+  # Image remove: the runner would prune job images after each pipeline, but
   # ownership refuses every Docker-compat image delete (see Limits above), so
   # this rule is allowed and the request still gets a 403.
   - match: { method: DELETE, path: "/images/**" }
     action: allow
 
-  # Network lifecycle — per-job network create/delete/connect/disconnect.
+  # Network lifecycle: per-job network create/delete/connect/disconnect.
   - match: { method: GET, path: "/networks" }
     action: allow
   - match: { method: GET, path: "/networks/*" }
@@ -276,7 +276,7 @@ rules:
   - match: { method: POST, path: "/networks/*/disconnect" }
     action: allow
 
-  # Volume reads + lifecycle — cache and builds volumes.
+  # Volume reads + lifecycle: cache and builds volumes.
   - match: { method: GET, path: "/volumes" }
     action: allow
   - match: { method: GET, path: "/volumes/*" }

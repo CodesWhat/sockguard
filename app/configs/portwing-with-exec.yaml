@@ -1,14 +1,14 @@
-# Sockguard — Portwing with Exec Preset
+# Sockguard Portwing with Exec Preset
 #
 # Extends the portwing preset with exec support for interactive terminal access
 # through the Portwing agent (e.g. terminal-over-websocket or drydock-driven
 # exec sessions in Portwing's edge mode).
 #
 # Allows: everything in portwing.yaml plus:
-#         POST /containers/{id}/exec — create an exec instance
-#         POST /exec/{id}/start      — start the exec (raw HTTP/1.1 upgrade)
-#         POST /exec/{id}/resize     — resize the PTY
-#         GET  /exec/{id}/json       — inspect exec state and exit code
+#         POST /containers/{id}/exec: create an exec instance
+#         POST /exec/{id}/start: start the exec (raw HTTP/1.1 upgrade)
+#         POST /exec/{id}/resize: resize the PTY
+#         GET  /exec/{id}/json: inspect exec state and exit code
 #
 # Exec body inspection: allow_privileged is disabled. allow_root_user is
 # enabled because most container workloads run as root and the caller
@@ -21,7 +21,7 @@
 # allowed_commands is non-empty. Interactive sessions cannot be pinned to a
 # fixed command argv, so the flag acknowledges that risk explicitly.
 # The allow_privileged: false / allow_root_user enforcement layer still
-# applies — it gates on the inspect payload, not on argv prefix matching.
+# applies. It gates on the inspect payload, not on argv prefix matching.
 # Operators who can constrain exec to known commands should instead replace
 # allow_root_user with an allowed_commands list (see drydock-with-selfupdate.yaml
 # for the pinned-command pattern) and drop insecure_allow_body_blind_writes.
@@ -53,10 +53,10 @@ health:
   enabled: true
   path: /health
 
-# Response redaction — all three disabled for the drydock passthrough topology.
+# Response redaction: all three disabled for the drydock passthrough topology.
 # See portwing.yaml header for standalone-mode guidance.
 #
-# deny_verbosity: verbose — detailed denial reasons flow to portwing/drydock
+# deny_verbosity: verbose: detailed denial reasons flow to portwing/drydock
 # for operator-visible errors (portwing reads the reason field as of the
 # release after 0.8.1). The denial consumer in this topology is the trusted
 # Portwing agent / drydock controller, not an untrusted caller, so surfacing
@@ -112,10 +112,10 @@ rules:
   - match: { method: GET, path: "/events" }
     action: allow
 
-  # Container reads — list, inspect, stats, top, changes, and logs.
+  # Container reads: list, inspect, stats, top, changes, and logs.
   # /containers/*/logs is required by Portwing's GetContainerLogs().
   # /containers/*/archive, /containers/*/export, and /containers/*/attach
-  # are intentionally omitted — bulk-data exfiltration paths Portwing does not use.
+  # are intentionally omitted: bulk-data exfiltration paths Portwing does not use.
   - match: { method: GET, path: "/containers/json" }
     action: allow
   - match: { method: GET, path: "/containers/*/json" }
@@ -157,7 +157,7 @@ rules:
   - match: { method: POST, path: "/containers/create" }
     action: allow
 
-  # Exec — body-inspected per request_body.exec above.
+  # Exec: body-inspected per request_body.exec above.
   # POST /exec/*/start triggers a raw HTTP/1.1 protocol upgrade (Connection:
   # Upgrade, Upgrade: tcp); sockguard passes the upgrade through on this path.
   # POST /exec/*/resize adjusts the PTY dimensions for interactive terminals.
@@ -170,7 +170,7 @@ rules:
   - match: { method: GET, path: "/exec/*/json" }
     action: allow
 
-  # Image reads — list + inspect + history.
+  # Image reads: list + inspect + history.
   - match: { method: GET, path: "/images/json" }
     action: allow
   - match: { method: GET, path: "/images/**/json" }
@@ -182,7 +182,7 @@ rules:
   - match: { method: DELETE, path: "/images/**" }
     action: allow
 
-  # Network read — list + inspect. Plus connect: drydock (behind Portwing)
+  # Network read: list + inspect. Plus connect: drydock (behind Portwing)
   # re-attaches a recreated container's extra networks via
   # POST /networks/{id}/connect. The endpoint-config policy is the default
   # (Aliases only): static IPs, MAC pinning, links, driver options and
@@ -196,7 +196,7 @@ rules:
   - match: { method: POST, path: "/networks/*/connect" }
     action: allow
 
-  # Volume read — list + inspect only.
+  # Volume read: list + inspect only.
   - match: { method: GET, path: "/volumes" }
     action: allow
   - match: { method: GET, path: "/volumes/*" }
@@ -206,7 +206,7 @@ rules:
   - match: { method: GET, path: "/distribution/**/json" }
     action: allow
 
-  # Swarm services — list + inspect.
+  # Swarm services: list + inspect.
   - match: { method: GET, path: "/services" }
     action: allow
   - match: { method: GET, path: "/services/*" }

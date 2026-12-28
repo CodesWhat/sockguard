@@ -1,8 +1,8 @@
-# Sockguard — Autoheal Preset
+# Sockguard Autoheal Preset
 #
 # Minimal access for docker-autoheal (willfarrell/docker-autoheal).
 # Allows: container list (to find unhealthy), restart (to heal).
-# This is the most restrictive write preset — only restart, nothing else.
+# This is the most restrictive write preset: only restart, nothing else.
 
 upstream:
   socket: /var/run/docker.sock

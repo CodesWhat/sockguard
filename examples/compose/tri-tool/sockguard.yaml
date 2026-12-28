@@ -1,5 +1,5 @@
 # Sockguard config for the tri-tool stack (sockguard -> Portwing -> drydock).
-# Mirrors the shipped Portwing preset — this is the same rule set as
+# Mirrors the shipped Portwing preset. This is the same rule set as
 # examples/compose/portwing/sockguard.yaml (a copy of app/configs/portwing.yaml),
 # embedded here so the compose stack is self-contained. Update all three files
 # together if you change rules.

@@ -1,6 +1,6 @@
 # examples/compose/homepage/docker-compose.yml
 #
-# Sockguard + Homepage — unix-socket mode, read-only homepage preset.
+# Sockguard + Homepage: unix-socket mode, read-only homepage preset.
 # Sockguard writes a filtered unix socket into a shared named volume;
 # Homepage reads that socket through the `socket:` entry in docker.yaml
 # instead of mounting /var/run/docker.sock.

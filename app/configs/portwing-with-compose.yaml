@@ -1,4 +1,4 @@
-# Sockguard — Portwing with Compose Preset
+# Sockguard Portwing with Compose Preset
 #
 # Extends the portwing preset with network and volume lifecycle so Portwing
 # can deploy docker-compose stacks through this proxy, not just standalone
@@ -7,9 +7,9 @@
 # create/remove its own networks and named volumes, which portwing.yaml denies.
 #
 # Allows: everything in portwing.yaml plus:
-#         POST   /networks/create       — compose creates the stack's network(s)
-#         DELETE /networks/*            — compose tears them down on `down`
-#         POST   /networks/*/connect    — a compose service attached to more
+#         POST   /networks/create: compose creates the stack's network(s)
+#         DELETE /networks/*: compose tears them down on `down`
+#         POST   /networks/*/connect: a compose service attached to more
 #                                          than one network is only carried on
 #                                          its primary network by the
 #                                          container-create body; extra
@@ -17,15 +17,15 @@
 #                                          after create, same as drydock.yaml's
 #                                          multi-network recreate flow. Note:
 #                                          portwing.yaml itself has no connect
-#                                          rule (unlike drydock.yaml) — this is
+#                                          rule (unlike drydock.yaml). This is
 #                                          new here, not carried over.
-#         POST   /networks/*/disconnect — compose detaches services before
+#         POST   /networks/*/disconnect: compose detaches services before
 #                                         removing a network
-#         POST   /volumes/create       — compose creates named volumes
-#         DELETE /volumes/*            — compose removes them on `down -v`
+#         POST   /volumes/create: compose creates named volumes
+#         DELETE /volumes/*: compose removes them on `down -v`
 #
 # Body inspection for the new endpoints reuses the same guardrails already in
-# effect for portwing.yaml's container_create/image_pull blocks — the
+# effect for portwing.yaml's container_create/image_pull blocks: the
 # network/volume create policies default to denying custom drivers and driver
 # opts (see request_body.network / request_body.volume in internal/config)
 # unless explicitly widened here, and this preset does not widen them.
@@ -34,11 +34,11 @@
 # through that same bind-mount/runtime allowlist.
 #
 # Still denied: /build, /session, /grpc. `docker compose build` / `up --build`
-# with DEFAULT settings never calls POST /build at all — it drives dockerd's
+# with DEFAULT settings never calls POST /build at all: it drives dockerd's
 # embedded BuildKit over the hijacked, unversioned POST /session and
 # POST /grpc streams instead, both denied here. Use
 # portwing-with-mediated-build.yaml if you need `--build` support with
-# BuildKit's default (no env var) transport — it layers a
+# BuildKit's default (no env var) transport: it layers a
 # request_body.buildkit mediation policy (issue #185) on top of everything in
 # this preset, inspecting Solve/Status and the Dockerfile/context FileSync
 # stream instead of hijacking the tunnel unmediated. Use portwing-with-build.yaml
@@ -50,12 +50,12 @@
 # read-exfiltration endpoint by sockguard's startup validator because logs can
 # contain secrets. insecure_allow_read_exfiltration: true below acknowledges
 # that tradeoff. The /containers/*/archive, /containers/*/export, and
-# /containers/*/attach paths are intentionally not allowed — those are the
+# /containers/*/attach paths are intentionally not allowed. Those are the
 # bulk-data exfil vectors. Operators who want to suppress log access should
 # remove the /containers/*/logs rule and the insecure_allow_read_exfiltration
 # flag and accept that GetContainerLogs() will return 403.
 #
-# Redaction posture — redact_mount_paths and redact_container_env are DISABLED
+# Redaction posture: redact_mount_paths and redact_container_env are DISABLED
 # here for the same drydock-passthrough reason documented in portwing.yaml's
 # header comment: Portwing forwards container inspect data to drydock, whose
 # update detection reads HostConfig.Binds and Config.Env to recreate
@@ -79,10 +79,10 @@ health:
   enabled: true
   path: /health
 
-# Response redaction — all three disabled for the drydock passthrough topology.
+# Response redaction: all three disabled for the drydock passthrough topology.
 # See portwing.yaml header for standalone-mode guidance.
 #
-# deny_verbosity: verbose — detailed denial reasons flow to portwing/drydock
+# deny_verbosity: verbose: detailed denial reasons flow to portwing/drydock
 # for operator-visible errors (portwing reads the reason field as of the
 # release after 0.8.1). The denial consumer in this topology is the trusted
 # Portwing agent / drydock controller, not an untrusted caller, so surfacing
@@ -99,7 +99,7 @@ response:
 # explicitly allows any registry so Portwing can track arbitrary images while still
 # denying fromSrc imports. The stock "runc" runtime is allowlisted because Portwing
 # (like drydock) recreates containers from inspect specs that carry an explicit
-# HostConfig.Runtime — without it every recreation is rejected at
+# HostConfig.Runtime: without it every recreation is rejected at
 # POST /containers/create with 403 "runtime \"runc\" is not allowlisted".
 request_body:
   container_remove:
@@ -134,10 +134,10 @@ rules:
   - match: { method: GET, path: "/events" }
     action: allow
 
-  # Container reads — list, inspect, stats, top, changes, and logs.
+  # Container reads: list, inspect, stats, top, changes, and logs.
   # /containers/*/logs is required by Portwing's GetContainerLogs() call.
   # /containers/*/archive, /containers/*/export, and /containers/*/attach
-  # are intentionally omitted — those are bulk-data exfiltration paths that
+  # are intentionally omitted. Those are bulk-data exfiltration paths that
   # Portwing does not use. insecure_allow_read_exfiltration: true (set above)
   # satisfies sockguard's startup validator for the logs path.
   - match: { method: GET, path: "/containers/json" }
@@ -181,7 +181,7 @@ rules:
   - match: { method: POST, path: "/containers/create" }
     action: allow
 
-  # Image reads — list + inspect + history. Image names can be namespaced
+  # Image reads: list + inspect + history. Image names can be namespaced
   # (linuxserver/qbittorrent:latest, ghcr.io/owner/repo:tag), so the
   # middle is matched with `**`. The trailing /json or /history segment
   # keeps the exfiltration validator happy by not matching /images/get
@@ -233,14 +233,14 @@ rules:
   - match: { method: GET, path: "/distribution/**/json" }
     action: allow
 
-  # Swarm services — list + inspect. /services/*/logs is intentionally
+  # Swarm services: list + inspect. /services/*/logs is intentionally
   # omitted to keep the exfiltration validator happy.
   - match: { method: GET, path: "/services" }
     action: allow
   - match: { method: GET, path: "/services/*" }
     action: allow
 
-  # Deny everything else — /build (see header comment above), exec, secrets,
+  # Deny everything else: /build (see header comment above), exec, secrets,
   # plugins, and raw archive/export/attach streams.
   - match: { method: "*", path: "/**" }
     action: deny

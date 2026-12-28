@@ -1,13 +1,13 @@
-# Sockguard — Drydock with Mediated BuildKit Build Preset
+# Sockguard Drydock with Mediated BuildKit Build Preset
 #
-# Extends drydock-with-compose.yaml with MEDIATED BuildKit support —
+# Extends drydock-with-compose.yaml with MEDIATED BuildKit support:
 # `docker compose build` / `up --build` run with BuildKit ENABLED (the
 # Docker CLI default; no DOCKER_BUILDKIT=0 needed). Compose drives dockerd's
 # embedded BuildKit frontend/session bridge over two hijacked, unversioned
 # streams, POST /session and POST /grpc (Engine API 1.53 deprecated both;
 # tested Buildx 0.33.0 and 0.38.0 still use them). As of issue #185's gRPC mediation
 # epic, sockguard terminates both streams as h2c and inspects every gRPC
-# message crossing them instead of hijacking the bytes verbatim — see
+# message crossing them instead of hijacking the bytes verbatim. See
 # docs/content/docs/security.mdx's "Compose / BuildKit Transport" section for
 # the full mediation model.
 #
@@ -18,7 +18,7 @@
 # specifically want the classic /build endpoint (e.g. DOCKER_BUILDKIT=0 is
 # already set in your environment for other reasons).
 #
-# request_body.buildkit below is deliberately MINIMAL — only what a plain
+# request_body.buildkit below is deliberately MINIMAL: only what a plain
 # `docker build`/`docker compose build` of a local Dockerfile against a local
 # context, tagging the result into the local image store, actually needs:
 #
@@ -33,7 +33,7 @@
 #       remotely-built image) only if you need `docker push`/`--push`.
 #   control.allow_info / allow_list_workers / allow_status
 #       Passthrough worker/version metadata (no policy-relevant fields) plus
-#       the Status RPC buildx uses to stream build progress — without
+#       the Status RPC buildx uses to stream build progress: without
 #       allow_status a mediated Solve can still complete, but buildx's own
 #       progress-reporting goroutine errors out and the build command exits
 #       non-zero even on a successful build. Status is gated on ref
@@ -45,27 +45,27 @@
 #       buildkitd at all. request_body.build.allow_run_instructions stays
 #       false below, so the synced Dockerfile still gets the same
 #       RUN-instruction hold-and-inspect scan the classic /build path
-#       applies — this is the actual safety win mediation adds over the
+#       applies. This is the actual safety win mediation adds over the
 #       opaque tunnel.
 #
 # Deliberately LEFT DENIED (secure default; widen only if you need it):
 #   request_body.build.{allow_remote_context,allow_host_network,
-#   allow_run_instructions} — all false, identical secure defaults to
+#   allow_run_instructions}: all false, identical secure defaults to
 #   drydock-with-build.yaml's classic builder policy; reused verbatim for
 #   Solve's own entitlement/frontend checks (BuildkitRequestBodyConfig.ToPolicy).
-#   session.auth — OFF. A base-image pull during a mediated Solve can
+#   session.auth: OFF. A base-image pull during a mediated Solve can
 #   require FetchToken (Docker Hub and most registries challenge even
 #   anonymous pulls for a bearer token), and Auth's realm/scope allowlists
-#   match EXACTLY, not by pattern — there is no single generic allowlist
+#   match EXACTLY, not by pattern. There is no single generic allowlist
 #   that covers arbitrary Dockerfiles' arbitrary FROM images. If your build
 #   needs registry auth that dockerd's own daemon-level credentials
 #   (`docker login` on the host, or a configured registry mirror) do not
 #   already satisfy, enable session.auth with the exact registries/realms/
 #   scopes your Dockerfiles need.
-#   session.secrets, session.ssh — OFF. Only needed for
+#   session.secrets, session.ssh: OFF. Only needed for
 #   `RUN --mount=type=secret`/`type=ssh`; enable with an exact ID allowlist
 #   if a Dockerfile uses either.
-#   session.file_send, session.upload — OFF. FileSend serves a local/tar
+#   session.file_send, session.upload: OFF. FileSend serves a local/tar
 #   export (`-o type=local`/`type=tar`, not admitted by allowed_exporters
 #   above); Upload serves a remote/stdin build context, which
 #   allow_remote_context: false already denies at the Solve level. Neither
@@ -75,8 +75,8 @@
 # Still denied: classic POST /build (use drydock-with-build.yaml if you want
 # that transport instead), and the literal
 # /moby.buildkit.v1.Control/<Method> probe path (no h2c upgrade for any
-# mediator to terminate — see filter.buildkitPolicy's doc comment).
-# insecure_accept_opaque_buildkit_tunnels is NOT set — it is deprecated and
+# mediator to terminate, see filter.buildkitPolicy's doc comment).
+# insecure_accept_opaque_buildkit_tunnels is NOT set. It is deprecated and
 # mutually exclusive with request_body.buildkit; see migration.mdx if you
 # are moving off it.
 
@@ -98,7 +98,7 @@ health:
 # its original environment. Mount-path redaction replaces sensitive HostConfig.Binds
 # sources with "<redacted>"; replaying that bind makes dockerd reject the create with 400
 # ("includes invalid characters for a local volume name"). Disable all three response
-# redactions for this preset — they are mutually exclusive with the
+# redactions for this preset. They are mutually exclusive with the
 # auto-updater use case this preset is designed for.
 response:
   redact_mount_paths: false
@@ -139,14 +139,14 @@ request_body:
   image_pull:
     allow_all_registries: true
   # Mediated BuildKit Solve reuses these three flags verbatim (see
-  # BuildkitRequestBodyConfig.ToPolicy) — same secure defaults as the classic
+  # BuildkitRequestBodyConfig.ToPolicy): same secure defaults as the classic
   # builder in drydock-with-build.yaml. Explicit false here so the deny
   # posture is visible at the call site.
   build:
     allow_remote_context: false
     allow_host_network: false
     allow_run_instructions: false
-  # Mediated BuildKit gRPC policy (issue #185) — see header comment above for
+  # Mediated BuildKit gRPC policy (issue #185). See header comment above for
   # the full rationale behind each admitted/denied field.
   buildkit:
     control:
@@ -176,7 +176,7 @@ rules:
   - match: { method: GET, path: "/events" }
     action: allow
 
-  # Container reads — narrow set drydock needs (list + inspect + stats).
+  # Container reads: narrow set drydock needs (list + inspect + stats).
   # Deliberately omits /containers/*/logs, /archive, /export, /attach to
   # keep the exfiltration validator happy.
   - match: { method: GET, path: "/containers/json" }
@@ -210,7 +210,7 @@ rules:
   - match: { method: POST, path: "/containers/create" }
     action: allow
 
-  # Image reads — list + inspect + history. Image names can be namespaced
+  # Image reads: list + inspect + history. Image names can be namespaced
   # (linuxserver/qbittorrent:latest, ghcr.io/owner/repo:tag), so the
   # middle is matched with `**`. The trailing /json or /history segment
   # keeps the exfiltration validator happy by not matching /images/get
@@ -226,7 +226,7 @@ rules:
   - match: { method: DELETE, path: "/images/**" }
     action: allow
 
-  # Mediated BuildKit tunnel only — see header comment. Classic /build and
+  # Mediated BuildKit tunnel only. See header comment. Classic /build and
   # the literal /moby.buildkit.v1.Control/<Method> probe path stay denied by
   # the catch-all rule below.
   - match: { method: POST, path: "/session" }
@@ -237,7 +237,7 @@ rules:
   # Network read + lifecycle. list/inspect/connect carried over from
   # drydock.yaml (connect: when the recreated container belongs to more than
   # one network, drydock attaches the extra networks via
-  # POST /networks/{id}/connect — the create body only carries the first
+  # POST /networks/{id}/connect: the create body only carries the first
   # network). create/delete/disconnect are new here so compose can own its
   # stack network's full lifecycle.
   #
@@ -252,10 +252,10 @@ rules:
   # allow_link_local_ips / allow_mac_pinning / allow_gw_priority) an operator
   # can enable individually for recreated containers that need one but not
   # the others. Endpoint DriverOpts (e.g. macvlan with a pinned address) and
-  # Links have no granular gate at all — recreated containers that need
+  # Links have no granular gate at all: recreated containers that need
   # either must set request_body.network.allow_endpoint_config: true here
   # instead, which admits every endpoint field at once (and is mutually
-  # exclusive with endpoint_config — see Configuration docs), or the
+  # exclusive with endpoint_config, see Configuration docs), or the
   # connect/create call for that network is denied. On drydock >=1.5.3 a
   # denial fails the update and drydock rolls back to the old container
   # (best-effort: if the rollback itself fails, drydock records it in its
@@ -292,14 +292,14 @@ rules:
   - match: { method: GET, path: "/distribution/**/json" }
     action: allow
 
-  # Swarm services — list + inspect. /services/*/logs is intentionally
+  # Swarm services: list + inspect. /services/*/logs is intentionally
   # omitted to keep the exfiltration validator happy.
   - match: { method: GET, path: "/services" }
     action: allow
   - match: { method: GET, path: "/services/*" }
     action: allow
 
-  # Deny everything else — including classic /build and the literal
+  # Deny everything else, including classic /build and the literal
   # /moby.buildkit.v1.Control/<Method> probe path (see header comment).
   - match: { method: "*", path: "/**" }
     action: deny

@@ -1,4 +1,4 @@
-# Sockguard config for Homarr — mirrors the shipped homarr preset.
+# Sockguard config for Homarr: mirrors the shipped homarr preset.
 # Copy of app/configs/homarr.yaml; embedded here so the compose stack
 # is self-contained. Update both files together if you change rules.
 #

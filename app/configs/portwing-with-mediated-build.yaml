@@ -1,13 +1,13 @@
-# Sockguard — Portwing with Mediated BuildKit Build Preset
+# Sockguard Portwing with Mediated BuildKit Build Preset
 #
-# Extends portwing-with-compose.yaml with MEDIATED BuildKit support —
+# Extends portwing-with-compose.yaml with MEDIATED BuildKit support:
 # `docker compose build` / `up --build` run with BuildKit ENABLED (the
 # Docker CLI default; no DOCKER_BUILDKIT=0 needed). Compose drives dockerd's
 # embedded BuildKit frontend/session bridge over two hijacked, unversioned
 # streams, POST /session and POST /grpc (Engine API 1.53 deprecated both;
 # tested Buildx 0.33.0 and 0.38.0 still use them). As of issue #185's gRPC mediation
 # epic, sockguard terminates both streams as h2c and inspects every gRPC
-# message crossing them instead of hijacking the bytes verbatim — see
+# message crossing them instead of hijacking the bytes verbatim. See
 # docs/content/docs/security.mdx's "Compose / BuildKit Transport" section for
 # the full mediation model.
 #
@@ -18,31 +18,31 @@
 # you specifically want the classic /build endpoint (e.g. DOCKER_BUILDKIT=0
 # is already set in your environment for other reasons).
 #
-# request_body.buildkit below is deliberately MINIMAL — see
+# request_body.buildkit below is deliberately MINIMAL. See
 # drydock-with-mediated-build.yaml's header comment for the full per-field
 # rationale (identical policy, reused verbatim here): control.solve.allow
 # plus allow_frontend_gateway and image/moby exporters for local tag/load, control.allow_info /
 # allow_list_workers / allow_status for worker metadata and ref-owned build
-# progress, and session.file_sync.allow — REQUIRED to get the Dockerfile and
+# progress, and session.file_sync.allow: REQUIRED to get the Dockerfile and
 # build context to buildkitd at all, still subject to the same
 # RUN-instruction hold-and-inspect scan as classic /build since
 # request_body.build.allow_run_instructions stays false below.
 #
 # Deliberately LEFT DENIED (secure default; widen only if you need it):
 # request_body.build's three flags, session.auth/secrets/ssh/file_send/
-# upload — same rationale as drydock-with-mediated-build.yaml. In
+# upload: same rationale as drydock-with-mediated-build.yaml. In
 # particular, session.auth is OFF: a base-image pull can require FetchToken
 # even for anonymous/public registries, and its realm/scope allowlists match
 # EXACTLY, not by pattern, so there is no single generic allowlist that
-# covers arbitrary Dockerfiles' arbitrary FROM images — widen it with the
+# covers arbitrary Dockerfiles' arbitrary FROM images. Widen it with the
 # exact registries/realms/scopes your Dockerfiles need if dockerd's own
 # daemon-level credentials don't already cover the pull.
 #
 # Still denied: classic POST /build (use portwing-with-build.yaml if you want
 # that transport instead), and the literal
 # /moby.buildkit.v1.Control/<Method> probe path (no h2c upgrade for any
-# mediator to terminate — see filter.buildkitPolicy's doc comment).
-# insecure_accept_opaque_buildkit_tunnels is NOT set — it is deprecated and
+# mediator to terminate, see filter.buildkitPolicy's doc comment).
+# insecure_accept_opaque_buildkit_tunnels is NOT set. It is deprecated and
 # mutually exclusive with request_body.buildkit; see migration.mdx if you
 # are moving off it.
 #
@@ -64,10 +64,10 @@ health:
   enabled: true
   path: /health
 
-# Response redaction — all three disabled for the drydock passthrough topology.
+# Response redaction: all three disabled for the drydock passthrough topology.
 # See portwing.yaml header for standalone-mode guidance.
 #
-# deny_verbosity: verbose — detailed denial reasons flow to portwing/drydock
+# deny_verbosity: verbose: detailed denial reasons flow to portwing/drydock
 # for operator-visible errors (portwing reads the reason field as of the
 # release after 0.8.1). The denial consumer in this topology is the trusted
 # Portwing agent / drydock controller, not an untrusted caller, so surfacing
@@ -84,7 +84,7 @@ response:
 # explicitly allows any registry so Portwing can track arbitrary images while still
 # denying fromSrc imports. The stock "runc" runtime is allowlisted because Portwing
 # (like drydock) recreates containers from inspect specs that carry an explicit
-# HostConfig.Runtime — without it every recreation is rejected at
+# HostConfig.Runtime: without it every recreation is rejected at
 # POST /containers/create with 403 "runtime \"runc\" is not allowlisted".
 request_body:
   container_remove:
@@ -106,14 +106,14 @@ request_body:
   image_pull:
     allow_all_registries: true
   # Mediated BuildKit Solve reuses these three flags verbatim (see
-  # BuildkitRequestBodyConfig.ToPolicy) — same secure defaults as the classic
+  # BuildkitRequestBodyConfig.ToPolicy): same secure defaults as the classic
   # builder in portwing-with-build.yaml. Explicit false here so the deny
   # posture is visible at the call site.
   build:
     allow_remote_context: false
     allow_host_network: false
     allow_run_instructions: false
-  # Mediated BuildKit gRPC policy (issue #185) — see header comment above for
+  # Mediated BuildKit gRPC policy (issue #185). See header comment above for
   # the full rationale behind each admitted/denied field.
   buildkit:
     control:
@@ -143,10 +143,10 @@ rules:
   - match: { method: GET, path: "/events" }
     action: allow
 
-  # Container reads — list, inspect, stats, top, changes, and logs.
+  # Container reads: list, inspect, stats, top, changes, and logs.
   # /containers/*/logs is required by Portwing's GetContainerLogs() call.
   # /containers/*/archive, /containers/*/export, and /containers/*/attach
-  # are intentionally omitted — those are bulk-data exfiltration paths that
+  # are intentionally omitted. Those are bulk-data exfiltration paths that
   # Portwing does not use. insecure_allow_read_exfiltration: true (set above)
   # satisfies sockguard's startup validator for the logs path.
   - match: { method: GET, path: "/containers/json" }
@@ -190,7 +190,7 @@ rules:
   - match: { method: POST, path: "/containers/create" }
     action: allow
 
-  # Image reads — list + inspect + history. Image names can be namespaced
+  # Image reads: list + inspect + history. Image names can be namespaced
   # (linuxserver/qbittorrent:latest, ghcr.io/owner/repo:tag), so the
   # middle is matched with `**`. The trailing /json or /history segment
   # keeps the exfiltration validator happy by not matching /images/get
@@ -206,7 +206,7 @@ rules:
   - match: { method: DELETE, path: "/images/**" }
     action: allow
 
-  # Mediated BuildKit tunnel only — see header comment. Classic /build and
+  # Mediated BuildKit tunnel only. See header comment. Classic /build and
   # the literal /moby.buildkit.v1.Control/<Method> probe path stay denied by
   # the catch-all rule below.
   - match: { method: POST, path: "/session" }
@@ -250,14 +250,14 @@ rules:
   - match: { method: GET, path: "/distribution/**/json" }
     action: allow
 
-  # Swarm services — list + inspect. /services/*/logs is intentionally
+  # Swarm services: list + inspect. /services/*/logs is intentionally
   # omitted to keep the exfiltration validator happy.
   - match: { method: GET, path: "/services" }
     action: allow
   - match: { method: GET, path: "/services/*" }
     action: allow
 
-  # Deny everything else — including classic /build and the literal
+  # Deny everything else, including classic /build and the literal
   # /moby.buildkit.v1.Control/<Method> probe path (see header comment), plus
   # exec, secrets, plugins, and raw archive/export/attach streams.
   - match: { method: "*", path: "/**" }

@@ -1,18 +1,18 @@
 # examples/compose/cis-docker-benchmark/docker-compose.yml
 #
-# Sockguard + CIS Docker Benchmark Gate — generic admission gate for any
+# Sockguard + CIS Docker Benchmark Gate: generic admission gate for any
 # downstream Docker consumer.
 #
 # Every container the downstream tries to create must satisfy CIS Docker
-# Benchmark v1.6.0 Section 5 (Container Runtime) inspectable controls —
+# Benchmark v1.6.0 Section 5 (Container Runtime) inspectable controls:
 # no privileged flag, no host namespaces, no arbitrary bind mounts,
 # capabilities must be dropped, read-only rootfs required, resource limits
-# required — or sockguard returns 403 BEFORE dockerd executes the request.
+# required, or sockguard returns 403 BEFORE dockerd executes the request.
 #
 # The `your-app` service is a placeholder using the official Docker CLI
 # image. Replace it with your real downstream consumer. It exists so you
 # can run `docker compose exec your-app docker run ...` to verify the gate
-# interactively — see the README for the verification recipe.
+# interactively. See the README for the verification recipe.
 
 services:
   sockguard:

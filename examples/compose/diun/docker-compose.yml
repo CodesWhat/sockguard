@@ -1,6 +1,6 @@
 # examples/compose/diun/docker-compose.yml
 #
-# Sockguard + Diun — unix-socket mode, read-only diun preset.
+# Sockguard + Diun: unix-socket mode, read-only diun preset.
 # Sockguard writes a filtered unix socket into a shared named volume;
 # Diun's Docker provider reads that socket instead of /var/run/docker.sock.
 #

@@ -13,7 +13,7 @@
 #
 # Allows exactly the endpoints Traefik calls on Podman: container list + inspect,
 # the event stream, and ping/version. Verified against traefik
-# v3.7.12 pkg/provider/docker — pdocker.go (ServerVersion, Events,
+# v3.7.12 pkg/provider/docker: pdocker.go (ServerVersion, Events,
 # ContainerList), shared.go (ContainerInspect), pswarm.go (ServiceList,
 # NetworkList, TaskList, NodeInspect).
 #
@@ -60,7 +60,7 @@ rules:
   - match: { method: GET, path: "/events" }
     action: allow
 
-  # Container reads — list + inspect only. A single "*" matches one path
+  # Container reads: list + inspect only. A single "*" matches one path
   # segment, so the container-ID position cannot absorb a trailing
   # /archive, /export, /logs or /attach.
   - match: { method: GET, path: "/containers/json" }

@@ -1,6 +1,6 @@
 # examples/compose/portwing/docker-compose.yml
 #
-# Sockguard + Portwing — unix-socket mode, portwing preset.
+# Sockguard + Portwing: unix-socket mode, portwing preset.
 # Sockguard writes a filtered unix socket into a shared named volume;
 # Portwing reads that socket rather than mounting /var/run/docker.sock.
 #

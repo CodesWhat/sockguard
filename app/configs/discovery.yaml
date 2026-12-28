@@ -1,4 +1,4 @@
-# Sockguard — Discovery Preset
+# Sockguard Discovery Preset
 #
 # A deny-everything policy running in `mode: audit`, for the "I don't know
 # what this client actually needs" workflow: point sockguard at a real

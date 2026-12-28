@@ -1,6 +1,6 @@
 # Sockguard config for the tri-tool stack's Edge Mode + exec variant
 # (sockguard -> Portwing [edge] -> drydock). Mirrors the shipped Portwing
-# exec preset — this is the same rule set as app/configs/portwing-with-exec.yaml,
+# exec preset. This is the same rule set as app/configs/portwing-with-exec.yaml,
 # embedded here so the compose stack is self-contained. Update all three files
 # together if you change rules.
 #

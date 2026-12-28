@@ -1,10 +1,10 @@
-# Sockguard config for Autoheal — mirrors the shipped autoheal preset.
+# Sockguard config for Autoheal: mirrors the shipped autoheal preset.
 # Copy of app/configs/autoheal.yaml; embedded here so the compose stack
 # is self-contained. Update both files together if you change rules.
 #
 # Minimal access for docker-autoheal (willfarrell/docker-autoheal).
 # Allows: container list (to find unhealthy), restart (to heal).
-# This is the most restrictive write preset — only restart, nothing else.
+# This is the most restrictive write preset: only restart, nothing else.
 
 upstream:
   socket: /var/run/docker.sock

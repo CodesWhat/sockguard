@@ -1,4 +1,4 @@
-# Sockguard — Read-Only Preset
+# Sockguard Read-Only Preset
 #
 # Allows GET access to all Docker API endpoints except the WebSocket attach
 # route, which carries input to the container.
@@ -22,7 +22,7 @@ health:
 insecure_allow_read_exfiltration: true
 
 rules:
-  # Docker's /_ping supports HEAD — allow it explicitly
+  # Docker's /_ping supports HEAD: allow it explicitly
   - match: { method: HEAD, path: "/_ping" }
     action: allow
 
