@@ -3,13 +3,21 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.6 is the current stable feature line, with v3.6.0 the latest release.
+Sockguard v3.6 is the current stable feature line, with v3.6.1 the latest release.
 It can hold a create that goes past a limit for an operator, force container settings, and limit more of what a client can choose. Read [Upgrading to v3.6](/migration#upgrading-to-v36) before you switch.
 Only the 3.6.x line gets security fixes. The 3.5.x, 3.4.x, 3.3.x, 3.2.x and 3.0.x lines are retired, so upgrade to 3.6.
 
 ## Planned work
 
-The next patch focuses on clearer startup messages, configuration examples and compatibility with older Podman builders and cgroup v1 hosts. Check the [release notes](https://github.com/CodesWhat/sockguard/releases) before relying on a change.
+No feature release is scheduled yet. Fixes go into the next v3.6 patch, and the [release notes](https://github.com/CodesWhat/sockguard/releases) list what each one changes.
+
+## Shipped in v3.6.1
+
+The Watchtower, Drydock, Portwing and Portainer presets can recreate containers on cgroup v1 hosts such as Synology. If you use a copy of one, set [`allow_host_cgroupns_on_cgroup_v1`](/container-policy) to `true` in yours. The image also builds from source with Podman 4.9.
+
+The command line says which config it's using, keeps JSON logs clean at startup and takes `-o json` on more commands. `serve` and `verify` refuse a config file passed as a bare argument, so use `-c <file>`.
+
+The configuration reference is split into seven guides, and old section links still work.
 
 ## Shipped in v3.6.0
 

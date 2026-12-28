@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.1] - 2026-12-28
+
+v3.6.1 fixes the updater presets on cgroup v1 hosts, builds from source with Podman 4.9 again, and makes the command line say what it's doing. If a script or service runs `serve` or `verify` with the config file as a bare argument, change it to `-c <file>` before you upgrade.
+
 ### Added
 
 - Use `-o json` with `verify`, `approvals list`, `approvals show` and `credential new`. Their existing flags still work.
@@ -16,7 +20,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tls bootstrap` now prints a deny rule for each client. The old snippet left the rules empty, so validation failed.
 - Only pending approvals show a countdown. Missing arguments now name the approval ID or frontend argument you need.
 - `verify` and `approvals` show the configured listener when a connection fails. The placeholder HTTP hostname no longer appears in the error.
-
 - Say when there's no file at the default config path. `validate`, `verify`, `match`, `report` and `serve` now print `not found, using built-in defaults`, and the JSON output of `match`, `verify` and `report` has a new `config_not_found` field. `match` no longer fails in that case. A missing `-c` path still fails.
 - Print the startup banner only when stderr is a terminal, and write `serve`'s startup warnings in your log format, so a JSON log stays JSON. The `sockguard started` line now includes the commit, log format and access log setting.
 - Stop printing the usage text after a runtime error. A mistyped flag or argument now prints the error and a line pointing to `--help`.
@@ -29,9 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Split the configuration reference into seven guides. Existing section bookmarks take you to the corresponding section in its new guide.
-
 - CLI output now spells Unix socket addresses as `unix:///path/to/socket`. Running `sockguard` without a subcommand still starts the proxy, as the help now explains.
-
 - `serve` and `verify` now refuse positional arguments, which `serve` used to ignore. If a script or service passes the config file on its own, change it to `-c <file>`.
 - `healthcheck` starts its line with `not checked:` instead of `healthy:` when it couldn't check. The exit code is still 0. If you match on the text, update the match.
 - Updates the signature verification libraries (sigstore, sigstore-go and go-tuf). Malformed or weak Ed25519 keys and signatures are now refused, and a config that lists such a key doesn't load.
