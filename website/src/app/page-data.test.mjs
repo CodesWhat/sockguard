@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { hostname } from "node:os";
 import test from "node:test";
 import { SITE_CONFIG } from "../lib/site-config.ts";
 import { roadmap } from "../lib/site-content.ts";
@@ -392,10 +391,11 @@ test("recorded terminal build metadata agrees with its startup output", () => {
   const startup = output.find((line) => line.includes("(commit "));
   assert.ok(
     startup.startsWith(
-      `  sockguard ${TERMINAL.version}  (commit ${TERMINAL.commit}, built ${TERMINAL.date}T`,
+      `  sockguard ${TERMINAL.version}  (commit ${TERMINAL.commit}, built ${TERMINAL.built}T`,
     ),
     startup,
   );
+  assert.ok(TERMINAL.date >= TERMINAL.built, "recorded before the binary was built");
   const started = output.find((line) => line.includes('"msg":"sockguard started"'));
   assert.equal(JSON.parse(started).version, TERMINAL.version);
 });
@@ -414,7 +414,6 @@ test("recorded terminal shows the real logo and nothing local", () => {
 
   const data = JSON.stringify(TERMINAL);
   assert.doesNotMatch(data, /\/Users\/|\/home\/|\/var\/folders\/|\.local\b/u);
-  assert.ok(!data.includes(hostname()), "recording contains this machine's hostname");
 });
 
 test("faqItems data is valid", () => {

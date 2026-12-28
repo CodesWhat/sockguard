@@ -13,6 +13,7 @@ export const TERMINAL = {
   version: "3.5.16",
   commit: "efee20d",
   date: "2026-12-28",
+  built: "2026-12-28",
   scenes: [
     {
       id: "audit",
@@ -1797,5 +1798,6 @@ export const TERMINAL = {
   version: string;
   commit: string;
   date: string;
+  built: string;
   scenes: TerminalScene[];
 };

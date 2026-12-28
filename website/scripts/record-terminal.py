@@ -26,6 +26,7 @@ import sys
 import tempfile
 import termios
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -106,11 +107,15 @@ def serve(work, env):
     lines = []
     terminal = Terminal(lines)
     proc = terminal.start(["sockguard", "serve", "-c", "discovery.yaml"], work, env)
-    drain(
-        [terminal],
-        quiet=1.5,
-        until=lambda: any('"sockguard started"' in line for line in lines),
-    )
+    try:
+        drain(
+            [terminal],
+            quiet=1.5,
+            until=lambda: any('"sockguard started"' in line for line in lines),
+        )
+    except BaseException:
+        stop(proc, terminal)
+        raise
     return proc, terminal, lines
 
 
@@ -119,7 +124,11 @@ def run(command, work, env, lines, server=None):
     client = Terminal(lines)
     proc = client.start(["/bin/sh", "-c", command], work, env)
     watched = [client] + ([server] if server else [])
-    drain(watched, until=lambda: proc.poll() is not None)
+    try:
+        drain(watched, until=lambda: proc.poll() is not None)
+    except BaseException:
+        stop(proc, client)
+        raise
     client.flush()
     client.close()
     if proc.returncode != 0:
@@ -292,6 +301,7 @@ as {
   version: string;
   commit: string;
   date: string;
+  built: string;
   scenes: TerminalScene[];
 };
 """
@@ -462,12 +472,13 @@ def main():
         "product": "sockguard",
         "version": found[1],
         "commit": found[2],
-        "date": found[3],
+        "date": datetime.now(timezone.utc).date().isoformat(),
+        "built": found[3],
         "scenes": scenes,
     }
     text = f"{HEADER}export const TERMINAL = {ts(data)} {TYPE}"
     for private in (str(Path.home()), socket.gethostname()):
-        if private in text:
+        if re.search(rf"(?<![\w-]){re.escape(private)}(?![\w-])", text):
             raise SystemExit(f"recording contains {private!r}")
     DATA.write_text(text)
     LOGO.write_text(svg)

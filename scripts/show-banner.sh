@@ -48,7 +48,11 @@ done
   exit 1
 }
 
-"$tmp/sockguard" serve -c "$tmp/discovery.yaml" &
+# A clean environment, so DOCKER_HOST or a SOCKGUARD_* variable can't point it at
+# a real daemon. Only what decides the colors is passed on.
+env -i PATH="$PATH" HOME="$tmp" TERM="${TERM:-dumb}" COLORTERM="${COLORTERM:-}" \
+  NO_COLOR="${NO_COLOR:-}" FORCE_COLOR="${FORCE_COLOR:-}" \
+  "$tmp/sockguard" serve -c "$tmp/discovery.yaml" &
 proxy=$!
 sleep 2
 if kill -0 "$proxy" 2>/dev/null; then
