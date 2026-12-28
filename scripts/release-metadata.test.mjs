@@ -108,7 +108,19 @@ test("metrics docs distinguish UNKNOWN and OTHER method fallbacks", () => {
   );
 });
 
-const configurationReference = () => ["configuration", "container-policy", "engine-writes", "request-body-policy", "client-access", "ownership-and-mutations", "rule-matching", "environment"].map((slug) => read(`docs/content/docs/${slug}.mdx`)).join("\n");
+const configurationReference = () =>
+  [
+    "configuration",
+    "container-policy",
+    "engine-writes",
+    "request-body-policy",
+    "client-access",
+    "ownership-and-mutations",
+    "rule-matching",
+    "environment",
+  ]
+    .map((slug) => read(`docs/content/docs/${slug}.mdx`))
+    .join("\n");
 
 test("libpod container risk catalogs name every guarded endpoint", () => {
   const configuration = configurationReference().replaceAll(/\s+/gu, " ");
