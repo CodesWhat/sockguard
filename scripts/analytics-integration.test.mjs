@@ -169,18 +169,23 @@ test("all approved Sockguard docs CTA families have exact annotations", () => {
 });
 
 test("both footers tell visitors what analytics records", () => {
+  const visitorHash =
+    "To count daily visitors, PostHog hashes your IP address and browser's user agent with a salt that changes every day, and doesn't keep either one with the event.";
   const optOut =
     "There are no analytics cookies, and nothing's sent if your browser has Do Not Track or Global Privacy Control turned on.";
   const recorded = {
     website:
-      "This site uses PostHog analytics to record page views and exits (with the referring domain and any campaign tags in the address), page speed, install tab switches, install command copies and clicks on some docs, GitHub and Discord links, each with the page path and your browser's user agent.",
-    docs: "This site uses PostHog analytics to record page views and exits (with the referring domain and any campaign tags in the address), page speed and clicks on some docs and GitHub links, each with the page path and your browser's user agent.",
+      "This site uses PostHog analytics to record page views and exits (with the referring domain and any campaign tags in the address), page speed, install tab switches, install command copies and clicks on some docs, GitHub and Discord links, each with the page path.",
+    docs: "This site uses PostHog analytics to record page views and exits (with the referring domain and any campaign tags in the address), page speed and clicks on some docs and GitHub links, each with the page path.",
   };
 
   for (const [workspace, sentence] of Object.entries(recorded)) {
     const footer = source(`${workspace}/src/components/footer.tsx`)
       .replaceAll("&apos;", "'")
       .replace(/\s+/gu, " ");
-    assert.ok(footer.includes(`${sentence} ${optOut}`), `${workspace} footer notice`);
+    assert.ok(
+      footer.includes(`${sentence} ${visitorHash} ${optOut}`),
+      `${workspace} footer notice`,
+    );
   }
 });
