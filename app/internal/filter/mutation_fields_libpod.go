@@ -116,9 +116,19 @@ func (s *libpodSecurity) add(option string) error {
 		}
 		s.selinux = append(s.selinux, value)
 	case "mask":
-		s.mask = append(s.mask, strings.Split(value, ":")...)
+		// Podman logs and skips a relative mask path, and a relative unmask
+		// entry matches nothing.
+		paths := strings.Split(value, ":")
+		if slices.ContainsFunc(paths, isRelativePath) {
+			return errors.New("mask takes absolute paths")
+		}
+		s.mask = append(s.mask, paths...)
 	case "unmask":
-		s.unmask = append(s.unmask, strings.Split(value, ":")...)
+		paths := strings.Split(value, ":")
+		if slices.ContainsFunc(paths, func(p string) bool { return isRelativePath(p) && !strings.EqualFold(p, "all") }) {
+			return errors.New("unmask takes absolute paths or ALL")
+		}
+		s.unmask = append(s.unmask, paths...)
 	case "proc-opts":
 		s.procOpts = strings.Split(value, ",")
 	case "systempaths":
@@ -131,6 +141,8 @@ func (s *libpodSecurity) add(option string) error {
 	}
 	return nil
 }
+
+func isRelativePath(p string) bool { return !strings.HasPrefix(p, "/") }
 
 // libpodLogSize matches the sizes Podman's units.FromHumanSize takes for
 // max-size. Its multipliers are decimal.

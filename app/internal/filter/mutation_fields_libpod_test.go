@@ -202,7 +202,7 @@ func TestLibpodFieldChecks(t *testing.T) {
 			t.Errorf("network mode %q accepted", mode)
 		}
 	}
-	for _, option := range []string{"apparmor", "apparmor=", "seccomp={\"defaultAction\":\"x\"}", "label=nested", "systempaths=all", "no-new-privileges=maybe", "writable-cgroups=true", "mask"} {
+	for _, option := range []string{"mask=proc/kcore", "mask=/a:b", "mask=/a:", "mask=ALL", "unmask=proc/*", "unmask=/a:b", "unmask=*", "apparmor", "apparmor=", "seccomp={\"defaultAction\":\"x\"}", "label=nested", "systempaths=all", "no-new-privileges=maybe", "writable-cgroups=true", "mask"} {
 		if CheckLibpodSecurityOpt(option) == nil {
 			t.Errorf("security option %q accepted", option)
 		}
@@ -213,6 +213,11 @@ func TestLibpodFieldChecks(t *testing.T) {
 	} {
 		if CheckLibpodLogConfig(LogConfigMutationOptions{Type: "k8s-file", Config: config}) == nil {
 			t.Errorf("log config %v accepted", config)
+		}
+	}
+	for _, option := range []string{"mask=/a:/b", "unmask=ALL", "unmask=all", "unmask=/proc/*:/sys/fs/cgroup"} {
+		if err := CheckLibpodSecurityOpt(option); err != nil {
+			t.Errorf("security option %q refused: %v", option, err)
 		}
 	}
 	for value, want := range map[string]int64{"10": 10, "10b": 10, "1.5k": 1500, "2 MiB": 2000000, "1gb": 1000000000} {
