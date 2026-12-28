@@ -174,12 +174,12 @@ Give the server its own profile, credential and owner, the same way as the codin
 
 Some calls you don't want to allow all the time or deny all the time. The example holds image pulls: the agent can only start from images it's already seen unless a person says yes. A `hold` rule pauses the request, and the body inspectors still run first, so a request the policy refuses outright never reaches a person. Registries are checked as well, so the agent can't be approved into pulling from one you didn't list.
 
-Holds need an admin listener and `approvals.enabled`, both in the example. An operator then works the queue from the CLI:
+Holds need an admin listener and `approvals.enabled`, both in the example. The admin socket only exists inside the container, so an operator works the queue with the CLI in there:
 
 ```bash
-sockguard approvals list
-sockguard approvals show 0a1b2c3d
-sockguard approvals approve 0a1b2c3d --note "ticket 4521"
+docker compose exec sockguard /sockguard approvals list
+docker compose exec sockguard /sockguard approvals show 0a1b2c3d
+docker compose exec sockguard /sockguard approvals approve 0a1b2c3d --note "ticket 4521"
 ```
 
 `approve` prints the request and asks `y/N` first. Container create and exec create also show risk flags, and `Env` values show as `NAME=<hidden>`. Set `approvals.webhook` and sockguard posts a signed notification for each new ask, so you hear about it without polling. The webhook can't approve anything. Keep the admin socket away from the agent: never mount it into the agent's container. The full flow, the audit trail and the limits are in [Operator Approvals](/approvals).

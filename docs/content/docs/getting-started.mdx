@@ -62,7 +62,7 @@ Sockguard runs as UID 65532 (Chainguard `nonroot`) inside the container.
 Set `DOCKER_SOCK_GID` before starting Compose, or replace `<docker-socket-gid>` in the `docker run` command with the numeric group ID.
 
 - For Docker Engine on Linux, run `export DOCKER_SOCK_GID=$(stat -Lc '%g' /var/run/docker.sock)`.
-- Docker Desktop for Linux exposes `~/.docker/desktop/docker.sock` to the host CLI. Read the group from the mount as Sockguard sees it in the VM with `export DOCKER_SOCK_GID=$(docker --context desktop-linux run --rm --network none --user 65532:65532 -v /var/run/docker.sock:/var/run/docker.sock:ro busybox:1.37 stat -c '%g' /var/run/docker.sock)`.
+- Docker Desktop for Linux exposes `~/.docker/desktop/docker.sock` to the host CLI. Read the group from the mount as Sockguard sees it in the VM with `export DOCKER_SOCK_GID=$(docker --context desktop-linux run --rm --network none --user 65532:65532 -v /var/run/docker.sock:/var/run/docker.sock:ro busybox:1.37 stat -Lc '%g' /var/run/docker.sock)`.
 - For Docker Desktop on macOS, enable “Allow the default Docker socket to be used” in Settings > Advanced, then run `export DOCKER_SOCK_GID=$(stat -Lf '%g' /var/run/docker.sock)`.
 
 The hardening knobs that matter in practice are
@@ -112,9 +112,9 @@ If `serve` reports that the upstream socket isn't found, mount the Docker socket
 at the path it names, or point `--upstream-socket` (or `upstream.socket`) at
 yours.
 
-This guide uses a unix socket because it is the simplest secure deployment. If you expose Sockguard on non-loopback TCP, configure `listen.tls` for mutual TLS. Plaintext remote TCP requires the two-flag legacy opt-in — both `SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true` and `SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true`.
+This guide uses a unix socket because it is the simplest secure deployment. If you expose Sockguard on non-loopback TCP, configure `listen.tls` for mutual TLS. Plaintext remote TCP requires the two-flag legacy opt-in: both `SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true` and `SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true`.
 
-### v3
+### Latest release and go install
 
 [v3.6.0](https://github.com/CodesWhat/sockguard/releases/tag/v3.6.0) is the
 latest stable release. Pull `ghcr.io/codeswhat/sockguard:3.6.0` or the `latest`
@@ -145,8 +145,9 @@ services:
         condition: service_healthy
     volumes:
       - sockguard-socket:/var/run/sockguard:ro
-    environment:
-      - DOCKER_HOST=unix:///var/run/sockguard/sockguard.sock
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.endpoint=unix:///var/run/sockguard/sockguard.sock"
 ```
 
 `service_healthy` waits for the image's built-in healthcheck. See [Container Healthcheck](/configuration#container-healthcheck) for what it checks and how to turn it off. The condition needs an image with the healthcheck. Remove it if you turn the check off, or if you go back to a release before v3.6.0.
@@ -261,7 +262,7 @@ config the way `serve` does (flags, environment, file) and reports five checks:
 | `config` | Loads and validates the effective config, without touching the filesystem paths it names. |
 | `upstream` | Builds the upstream endpoints (loading their TLS material), runs the same reachability probe `serve` runs at startup, asks the Docker API through the same probe that powers `/ready`, and resolves the engine flavor. |
 | `listener` | Attempts `GET <health.path>` against each configured listener. |
-| `tls` | Opens the cert, key, and client CA that each mutual-TLS listener names — the filesystem half of validation that `POST /admin/validate` deliberately skips. |
+| `tls` | Opens the cert, key, and client CA that each mutual-TLS listener names. That's the filesystem half of validation that `POST /admin/validate` deliberately skips. |
 | `image-trust` | Reports whether image trust is configured and, when it uses keyless identities, whether the Sigstore trust root loads. |
 
 Each check reports `ok`, `fail`, or `skip`. A listener probe can report
@@ -335,7 +336,7 @@ them, and place them before your final deny. A summary line goes to stderr.
 
 ## Next Steps
 
-- [Configuration](/configuration) — YAML config and environment variables
-- [Presets](/presets) — Ready-made configs for drydock, Traefik, and more
+- [Configuration](/configuration): YAML config and environment variables
+- [Presets](/presets): Ready-made configs for drydock, Traefik, and more
 - [AI Coding Agents](/ai-agents): Give an agent or CI job Docker access without the host
-- [Migration](/migration) — Migrate from Tecnativa or LinuxServer
+- [Migration](/migration): Migrate from Tecnativa or LinuxServer

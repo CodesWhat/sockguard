@@ -3,25 +3,25 @@ title: Observability
 description: Prometheus metrics, the active upstream watchdog, the Docker API readiness probe, and W3C trace correlation. Wire Sockguard into Prometheus, Grafana, and your existing tracing pipeline, with opt-in OTLP trace export.
 ---
 
-Sockguard exposes four observability surfaces, all opt-in or always-on with zero
+Sockguard exposes five observability surfaces, all opt-in or always-on with zero
 external dependencies:
 
-1. **Prometheus `/metrics`** — request counters, deny counters, latency
+1. **Prometheus `/metrics`**: request counters, deny counters, latency
    histograms, active-request gauge, build/start gauges, and watchdog state.
    Opt-in via `metrics.enabled`.
-2. **Active upstream watchdog** — periodically dials the Docker socket, logs
+2. **Active upstream watchdog**: periodically dials the Docker socket, logs
    reachable/unreachable transitions, exports state via `/health` and metrics.
    Opt-in via `health.watchdog.enabled`.
-3. **Readiness probe** — periodically issues a real `GET /containers/json`
+3. **Readiness probe**: periodically issues a real `GET /containers/json`
    against the Docker API and serves the result at `/ready`, catching a daemon
    that accepts connections but no longer answers. Opt-in via
    `health.readiness.enabled`.
-4. **Trace/log correlation** — preserves valid W3C `traceparent` context or
+4. **Trace/log correlation**: preserves valid W3C `traceparent` context or
    generates a fresh local trace, forwards a proxy-local span ID to Docker,
    and tags access, audit, and upstream-error logs with `trace_id`,
    `trace_span_id`, `trace_parent_id`, and `trace_sampled`. Always on, no
    knob, no OTLP dependency.
-5. **OTLP trace export** — opt-in. Sends one span per proxied request to an
+5. **OTLP trace export**: opt-in. Sends one span per proxied request to an
    OTLP/HTTP collector as JSON. Opt-in via `otlp.enabled`. See
    [Opt-in OTLP trace export](#opt-in-otlp-trace-export).
 
@@ -88,27 +88,27 @@ all default to `false`, so existing deployments stay quiet until you opt in.
 | Metric                                       | Type      | Labels                                                  | Notes                                                                                              |
 | -------------------------------------------- | --------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `sockguard_build_info`                       | gauge     | `version`, `commit`, `build_date`, `go_version`         | Constant `1`. Use for version panels and Grafana annotations.                                      |
-| `sockguard_start_time_seconds`               | gauge     | —                                                       | Unix epoch when the metrics registry was created. Use for `time() - sockguard_start_time_seconds`. |
+| `sockguard_start_time_seconds`               | gauge     | none                                                    | Unix epoch when the metrics registry was created. Use for `time() - sockguard_start_time_seconds`. |
 | `sockguard_http_requests_total`              | counter   | `decision`, `listener`, `method`, `profile`, `route`, `status` | One per completed request. `decision` ∈ `{allow, deny, would_deny, error}`. Method is a finite enum described below. |
 | `sockguard_http_denied_requests_total`       | counter   | `listener`, `mode`, `profile`, `reason_code`, `route`   | Only deny-decision rows. `mode` ∈ `{enforce, warn, audit}`. Use for policy-violation alerts. Rule index is in the structured audit log (`matched_rule` field). |
 | `sockguard_http_request_duration_seconds`    | histogram | `decision`, `listener`, `method`, `profile`, `route`    | Buckets: `0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10` seconds.                        |
-| `sockguard_http_requests_active`             | gauge     | —                                                       | Currently in-flight requests. Spikes during streaming endpoints (logs/attach/events).              |
+| `sockguard_http_requests_active`             | gauge     | none                                                    | Currently in-flight requests. Spikes during streaming endpoints (logs/attach/events).              |
 | `sockguard_listener_up`                      | gauge     | `listener`, `role`, `network`                           | `1` the listener is serving. Every configured listener is pre-registered at `0` while the group is bound but not yet published, flips to `1` when the bind barrier releases, and returns to `0` on shutdown or a fatal serve error, so `0` means bound-not-serving, stopped, or failed. The series is never removed, so a stopped listener stays visibly down rather than vanishing from scrape output. |
-| `sockguard_upstream_socket_up`               | gauge     | —                                                       | `1` reachable, `0` unreachable. Only emitted when `health.watchdog.enabled` is true.               |
+| `sockguard_upstream_socket_up`               | gauge     | none                                                    | `1` reachable, `0` unreachable. Only emitted when `health.watchdog.enabled` is true.               |
 | `sockguard_upstream_watchdog_checks_total`   | counter   | `result`                                                | `result` ∈ `{connected, unreachable}`. Increments every interval; ratio is your error budget.      |
-| `sockguard_upstream_api_up`                  | gauge     | —                                                       | `1` the Docker API answered the readiness probe, `0` it did not. Only emitted when `health.readiness.enabled` is true. |
+| `sockguard_upstream_api_up`                  | gauge     | none                                                    | `1` the Docker API answered the readiness probe, `0` it did not. Only emitted when `health.readiness.enabled` is true. |
 | `sockguard_upstream_readiness_checks_total`  | counter   | `result`                                                | `result` ∈ `{ready, unreachable}`. One per readiness probe interval; `unreachable` covers transport errors and non-2xx API responses. |
 | `sockguard_throttle_requests_total`          | counter   | `profile`, `reason_code`, `mode`                        | Throttle denials. `reason_code` ∈ `{rate_limit_exceeded, concurrency_cap, stream_cap, priority_floor}`. `mode` ∈ `{enforce, warn, audit}`. |
 | `sockguard_client_credential_authentications_total` | counter | `profile`, `credential_id` | Requests authenticated by a client header credential. Both labels come from config, never from a request, and only a verified credential is counted, so the series set is bounded by the credentials you configure. A credential that was never presented has no series. Failures are not counted here: they appear in `sockguard_http_denied_requests_total` by `reason_code` (`client_credential_*`), with no credential id label. |
 | `sockguard_client_credential_ended_streams_total` | counter | `profile`, `credential_id`, `reason` | Open streams ended because their header credential expired or was removed. `reason` is `expired` or `removed`. Only with `clients.end_streams_with_credential`. |
 | `sockguard_client_credential_expiry_timestamp_seconds` | gauge | `profile`, `credential_id` | Unix time a configured header credential expires. Absent for a credential with no expiry. Published at startup and replaced after each successful reload, so a removed credential stops being exported. Alert on `sockguard_client_credential_expiry_timestamp_seconds - time() < 7 * 86400`. |
 | `sockguard_inflight_requests`                | gauge     | `profile`                                               | In-flight count for profiles with `max_inflight` configured. Reflects real concurrency, including `warn`/`audit`-mode requests that would have been denied. |
-| `sockguard_otlp_spans_exported_total`        | counter   | —                                                       | Spans the collector accepted. Only emitted when `otlp.enabled` and `metrics.enabled` are both true. |
+| `sockguard_otlp_spans_exported_total`        | counter   | none                                                    | Spans the collector accepted. Only emitted when `otlp.enabled` and `metrics.enabled` are both true. |
 | `sockguard_otlp_spans_dropped_total`         | counter   | `reason`                                                | `reason` ∈ `{queue_full, export_failed, shutdown}`. Only emitted with the OTLP exporter on.        |
 | `sockguard_otlp_export_requests_total`       | counter   | `result`                                                | `result` ∈ `{success, retryable_error, permanent_error}`. One per HTTP attempt, retries included.  |
-| `sockguard_policy_version`                   | gauge     | —                                                       | Monotonic policy generation counter. Ticks once at startup and once per successful hot reload. Matches the `version` field in `GET /admin/policy/version`. |
+| `sockguard_policy_version`                   | gauge     | none                                                    | Monotonic policy generation counter. Ticks once at startup and once per successful hot reload. Matches the `version` field in `GET /admin/policy/version`. |
 | `sockguard_config_reload_total`              | counter   | `result`                                                | Hot-reload outcomes. `result` ∈ `{ok, reject_load, reject_validation, reject_immutable, reject_signature, reject_compat}`. |
-| `sockguard_config_reload_last_success_timestamp_seconds` | gauge | —                                          | Unix timestamp of the last successful reload. Omitted from scrape output until the first successful reload. |
+| `sockguard_config_reload_last_success_timestamp_seconds` | gauge | none                                       | Unix timestamp of the last successful reload. Omitted from scrape output until the first successful reload. |
 | `sockguard_approval_requests_total`          | counter   | `outcome`, `profile`                                    | Requests that met a [hold rule](/approvals). `outcome` ∈ `{requested, deduplicated, approved, denied, expired, canceled, consumed, stale, queue_full, rate_limited, not_holdable}`. |
 | `sockguard_approvals_pending`                | gauge     | `profile`                                               | Asks waiting for an operator decision. |
 | `sockguard_approval_grants_unused`           | gauge     | none                                                    | Approvals no retry has claimed yet. |
@@ -375,7 +375,7 @@ sum by (reason_code) (rate(sockguard_http_denied_requests_total[5m]))
 ```
 
 A sustained increase in `matched_deny_rule` usually means a client started
-making API calls that the policy was never expected to allow — investigate
+making API calls that the policy was never expected to allow. Investigate
 before relaxing the rule.
 
 **95th-percentile latency by route:**
@@ -404,7 +404,7 @@ if it currently reads `up=1`.
 sockguard_upstream_api_up == 0 and sockguard_upstream_socket_up == 1
 ```
 
-The socket is dialable but the Docker API is not answering the readiness probe —
+The socket is dialable but the Docker API is not answering the readiness probe,
 the wedged-daemon case `/health` alone cannot see. Wire it to Alertmanager with
 `for: 30s`.
 
@@ -436,7 +436,7 @@ changes(sockguard_policy_version[10m])
 ```
 
 A value of `0` over the expected reload window means a SIGHUP or fsnotify
-event did not produce a successful reload — check
+event did not produce a successful reload. Check
 `sockguard_config_reload_total{result!="ok"}`.
 
 **Reload rejection breakdown:**
@@ -460,8 +460,8 @@ served the verdict already on hand rather than queueing behind it, so the answer
 is at most 2 seconds stale and, however much traffic arrives, only ever one
 request at a time is waiting on the upstream. A failed check is cached for just
 100ms, so a recovery shows up almost immediately. (In the one case where a
-check is in flight and none has ever completed — concurrent requests at
-startup — the ones that did not start it are answered `503` with
+check is in flight and none has ever completed, meaning concurrent requests at
+startup, the ones that did not start it are answered `503` with
 `{"status":"unhealthy","upstream":"checking"}`.) Nothing probes on a schedule,
 though, so an upstream that goes away while nothing is asking goes unnoticed
 until the next request. Enabling the watchdog flips Sockguard to active
@@ -520,7 +520,7 @@ NotifyAccess=main
 
 ## Readiness probe
 
-The watchdog *dials* the upstream socket — a liveness signal that only proves
+The watchdog *dials* the upstream socket, a liveness signal that only proves
 the socket accepts connections. That misses the failure mode where the daemon
 keeps accepting connections (so the dial and `/_ping` stay green) while request
 handling has wedged and `GET /containers/json` hangs. The readiness probe closes
@@ -531,8 +531,8 @@ that gap:
   `health.readiness.timeout`.
 - `/ready` (default path; `health.readiness.path`) returns the latest result.
   Answering: HTTP 200, `{"status":"healthy","upstream":"ready",...}`. Wedged or
-  unreachable: HTTP 503, `{"status":"unhealthy","upstream":"unreachable",...}` —
-  any transport error or non-2xx API response counts as unready.
+  unreachable: HTTP 503, `{"status":"unhealthy","upstream":"unreachable",...}`.
+  Any transport error or non-2xx API response counts as unready.
 - When `metrics.enabled` is also true, Sockguard exports
   `sockguard_upstream_api_up` (gauge) and
   `sockguard_upstream_readiness_checks_total{result=...}` (counter).
@@ -555,15 +555,15 @@ Both endpoints answer with the body described by
 
 The health-only listener answers with a status code and no body.
 
-`/health` (and the watchdog) remain your **liveness** signal — "the process is
-up and the socket is dialable." `/ready` is your **readiness** signal — "the
+`/health` (and the watchdog) remain your **liveness** signal: "the process is
+up and the socket is dialable." `/ready` is your **readiness** signal: "the
 daemon is actually answering the API." In Kubernetes, point a liveness probe at
 `/health` and a readiness probe at `/ready` so a wedged daemon drains the pod
 from the Service endpoints (stop sending it traffic) without triggering a
 restart loop. Behind a load balancer, route the backend health check to
 `/ready` for the same reason.
 
-The `health.*` block — readiness included — is immutable across hot reload, so
+The `health.*` block (readiness included) is immutable across hot reload, so
 changing the probe path, interval, or timeout requires a restart.
 
 ## Trace and log correlation
@@ -571,7 +571,7 @@ changing the probe path, interval, or timeout requires a restart.
 Sockguard implements just enough of the W3C
 [Trace Context](https://www.w3.org/TR/trace-context/) spec to correlate logs
 with whatever upstream tracing system you already run. There is no config
-knob and no required dependency — Sockguard reads the `traceparent` header on
+knob and no required dependency. Sockguard reads the `traceparent` header on
 the way in and writes one on the way out. Exporting spans is a separate,
 opt-in feature: see [Opt-in OTLP trace export](#opt-in-otlp-trace-export).
 
@@ -730,9 +730,9 @@ covered by the main chain's spans.
   `sockguard_upstream_api_up == 0 and sockguard_upstream_socket_up == 1 for 30s`.
 - Send Sockguard's structured logs to your existing log pipeline; the
   `trace_id` field joins them to whatever tracing system the caller uses.
-- If the same listener serves clients and Prometheus, gate the metrics path
-  with `clients.allowed_cidrs` so a misbehaving caller can't poll your
-  cardinality budget into oblivion.
+- `clients.allowed_cidrs` covers a whole listener, not just `/metrics`. If you
+  set it, include your API clients as well as your scraper, or they're locked
+  out.
 - Enable `admin.enabled: true` and configure a dedicated `admin.listen.socket`
   to get `GET /admin/policy/version` without exposing admin endpoints to
   containers that have socket access. The `sockguard_policy_version` gauge gives

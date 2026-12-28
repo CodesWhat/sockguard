@@ -9,8 +9,8 @@
 | Control | Status |
 |---|---|
 | sockguard: `read_only`, `cap_drop: ALL`, `no-new-privileges` | Enabled |
-| No raw socket in Diun container | Yes — named volume unix socket |
-| Writes | None — every non-GET/HEAD is denied |
+| No raw socket in Diun container | Yes: named volume unix socket |
+| Writes | None: every non-GET/HEAD is denied |
 | Allowed calls | `/_ping`, `/version`, `GET /containers/json`, image inspect |
 | Container inspect, image list, logs, archive | Denied |
 | Network topology redaction | On (default). Container addresses read as type-valid empty values; `NetworkMode` and network IDs are not redacted, and Diun decodes the list cleanly. Set `response.redact_network_topology: false` if you need real addresses |
@@ -18,12 +18,12 @@
 
 ## Usage
 
-Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -c '%g'`; macOS: `stat -f '%g'`):
+Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -Lc '%g'`; macOS: `stat -Lf '%g'`):
 
 ```bash
 case "$(uname -s)" in
-  Linux) export DOCKER_SOCK_GID="$(stat -c '%g' /var/run/docker.sock)" ;;
-  Darwin) export DOCKER_SOCK_GID="$(stat -f '%g' /var/run/docker.sock)" ;;
+  Linux) export DOCKER_SOCK_GID="$(stat -Lc '%g' /var/run/docker.sock)" ;;
+  Darwin) export DOCKER_SOCK_GID="$(stat -Lf '%g' /var/run/docker.sock)" ;;
   *) echo "Unsupported host OS" >&2; exit 1 ;;
 esac
 docker compose up -d

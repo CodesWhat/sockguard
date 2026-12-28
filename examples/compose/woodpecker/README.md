@@ -21,12 +21,12 @@ Derived from Woodpecker v3.21.0 (`pipeline/backend/docker/docker.go` and `conver
 
 ## Usage
 
-1. Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -c '%g'`; macOS: `stat -f '%g'`), plus your server address and agent secret:
+1. Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -Lc '%g'`; macOS: `stat -Lf '%g'`), plus your server address and agent secret:
 
    ```bash
    case "$(uname -s)" in
-     Linux) docker_sock_gid="$(stat -c '%g' /var/run/docker.sock)" ;;
-     Darwin) docker_sock_gid="$(stat -f '%g' /var/run/docker.sock)" ;;
+     Linux) docker_sock_gid="$(stat -Lc '%g' /var/run/docker.sock)" ;;
+     Darwin) docker_sock_gid="$(stat -Lf '%g' /var/run/docker.sock)" ;;
      *) echo "Unsupported host OS" >&2; exit 1 ;;
    esac
    {

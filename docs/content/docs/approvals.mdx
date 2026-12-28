@@ -228,6 +228,18 @@ The `sockguard approvals` commands talk to the admin listener. They read
 `admin.listen` from `--config`, or you point them at it with `--socket` or
 `--address`.
 
+In a container deployment the admin socket is usually inside the container, so
+run the CLI there:
+
+```bash
+docker compose exec sockguard /sockguard approvals list
+```
+
+The bare `sockguard approvals` form, used in the examples below, works when the
+shell you're in has the `sockguard` binary, can read the config (or you pass
+`--socket` or `--address`) and can reach the admin listener. That includes a
+host install and a shell on the same machine as the socket.
+
 ```bash
 sockguard approvals list
 sockguard approvals show 0a1b2c3d

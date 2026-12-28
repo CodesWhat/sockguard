@@ -9,19 +9,19 @@
 | Control | Status |
 |---|---|
 | sockguard: `read_only`, `cap_drop: ALL`, `no-new-privileges` | Enabled |
-| No raw socket in Autoheal container | Yes — named volume unix socket |
+| No raw socket in Autoheal container | Yes: named volume unix socket |
 | Container list and inspect | Allowed |
-| Container restart | Allowed — the only write |
+| Container restart | Allowed: the only write |
 | Create, exec, start, stop, delete, image and network calls | Denied |
 
 ## Usage
 
-Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -c '%g'`; macOS: `stat -f '%g'`):
+Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -Lc '%g'`; macOS: `stat -Lf '%g'`):
 
 ```bash
 case "$(uname -s)" in
-  Linux) export DOCKER_SOCK_GID="$(stat -c '%g' /var/run/docker.sock)" ;;
-  Darwin) export DOCKER_SOCK_GID="$(stat -f '%g' /var/run/docker.sock)" ;;
+  Linux) export DOCKER_SOCK_GID="$(stat -Lc '%g' /var/run/docker.sock)" ;;
+  Darwin) export DOCKER_SOCK_GID="$(stat -Lf '%g' /var/run/docker.sock)" ;;
   *) echo "Unsupported host OS" >&2; exit 1 ;;
 esac
 docker compose up -d

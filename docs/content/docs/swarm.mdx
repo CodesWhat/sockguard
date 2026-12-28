@@ -97,7 +97,7 @@ networks:
 Deploy it from a manager:
 
 ```bash
-export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)
+export DOCKER_SOCK_GID=$(stat -Lc '%g' /var/run/docker.sock)
 docker stack deploy -c sockguard-stack.yml sockguard
 ```
 
@@ -313,8 +313,8 @@ limit the [addresses a node may choose](/configuration#swarm-node-addresses) on
 ## What was verified
 
 Checked against a live Swarm on a throwaway single-node cluster (Docker Engine
-29.9.1, API 1.56) running the stable `codeswhat/sockguard` release (2.4.9) as a
-global service constrained to managers:
+29.9.1, API 1.56) running `codeswhat/sockguard` 2.4.9, the stable release at the
+time, as a global service constrained to managers. These are 2.4.9 results:
 
 - The service starts with the bind-mounted socket, the swarm config at
   `/etc/sockguard/sockguard.yaml`, the three swarm secrets, `user:
@@ -340,7 +340,7 @@ live run used host networking with the same listener and policy. The overlay
 network, service VIP and `tasks.sockguard` DNS names, multi-manager behaviour,
 the rolling update and the host-mode published port were not exercised.
 
-The live run used the stable 2.4.9 image. The configuration on this page also
+The live run used the 2.4.9 image. The configuration on this page also
 passes `sockguard validate --strict` built from the current v3 tree, but a v3
 image was not run on the swarm.
 
