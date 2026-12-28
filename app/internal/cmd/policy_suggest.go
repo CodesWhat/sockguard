@@ -238,11 +238,20 @@ func readBoundedLine(br *bufio.Reader, max int) (line []byte, tooLong bool, err 
 	}
 }
 
+func nonEmptyString(v any) bool {
+	s, ok := v.(string)
+	return ok && s != ""
+}
+
 // parseSuggestLine decodes only the fields the suggestion needs. Only a
 // would-deny whose reason_code is no_matching_allow_rule can become a rule: an
 // allowlist rather than a denylist, so a guard added later fails safe.
 func parseSuggestLine(line []byte) (key suggestKey, outcome suggestOutcome) {
 	var rec struct {
+		// Time and Level only mark a line as a log record. They're untyped so
+		// an odd value can't stop a would-deny from being read.
+		Time       any    `json:"time"`
+		Level      any    `json:"level"`
 		Msg        string `json:"msg"`
 		Method     string `json:"method"`
 		RawPath    string `json:"path"`
@@ -264,6 +273,10 @@ func parseSuggestLine(line []byte) (key suggestKey, outcome suggestOutcome) {
 			}
 		}
 		if rec.Method != "" && rec.Path != "" && (rec.Decision == "allow" || rec.Decision == logging.DecisionDeny) {
+			return key, suggestNotWouldDeny
+		}
+		// Startup warnings and other application lines are records too.
+		if nonEmptyString(rec.Time) && nonEmptyString(rec.Level) && rec.Msg != "" {
 			return key, suggestNotWouldDeny
 		}
 		return key, suggestNotRecord

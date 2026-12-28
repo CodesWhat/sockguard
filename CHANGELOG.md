@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Refuse a bad `image_trust` signing key when the config loads. Malformed PEM or a weak Ed25519 key used to start fine and then deny every covered create with a 403. `validate`, `verify`, `serve` and reload now name the key that's wrong, so fix or remove it before you upgrade.
+- `policy suggest` no longer counts Sockguard's own startup and application log lines as skipped. A healthy log now reports 0 skipped, and lines that aren't log records are still counted.
 
 ## [3.6.1] - 2026-12-28
 
