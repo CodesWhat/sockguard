@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"path"
+	"slices"
 	"strings"
 )
 
@@ -260,7 +262,16 @@ func libpodMountReason(p *createPolicy, m *mountIntent) string {
 	}
 	if m.Kind != mountBind {
 		switch m.Type {
-		case "tmpfs", "ramfs", "proc", "sysfs", "devpts", "mqueue", "cgroup", "cgroup2":
+		case "cgroup", "cgroup2":
+			// Matches the writable-cgroups refusal on the Docker create.
+			if !readOnlyMountOptions(m.Options) {
+				return fmt.Sprintf("libpod container create denied: a %s mount needs ro and may only add nosuid, nodev, noexec or relatime", m.Type)
+			}
+		case "proc", "sysfs":
+			if p.denyUnconfinedPaths {
+				return fmt.Sprintf("libpod container create denied: a %s mount is not allowed with deny_unconfined_system_paths", m.Type)
+			}
+		case "tmpfs", "ramfs", "devpts", "mqueue":
 		default:
 			return fmt.Sprintf("libpod container create denied: mount type %q is not supported; use a constrained bind or overlay_volumes mount", m.Type)
 		}
@@ -273,6 +284,62 @@ func libpodMountReason(p *createPolicy, m *mountIntent) string {
 		return ""
 	}
 	return fmt.Sprintf("libpod container create denied: bind mount source %q is noncanonical or not allowlisted", m.Source)
+}
+
+// readOnlyMountOptions reports whether options has ro and otherwise only
+// options that keep it read-only.
+func readOnlyMountOptions(options []string) bool {
+	for _, option := range options {
+		switch option {
+		case "ro", "nosuid", "nodev", "noexec", "relatime":
+		default:
+			return false
+		}
+	}
+	return slices.Contains(options, "ro")
+}
+
+// procOptionAllowed reports whether option is a plain mount flag or a procfs
+// option, the only ones a create may set for the container's /proc mount.
+func procOptionAllowed(option string) bool {
+	switch option {
+	case "ro", "rw", "nosuid", "nodev", "noexec", "relatime":
+		return true
+	}
+	key, value, _ := strings.Cut(option, "=")
+	return (key == "hidepid" || key == "gid" || key == "subset") && value != "" && !strings.Contains(value, ",")
+}
+
+// evalProcOptions refuses an option for /proc that procOptionAllowed doesn't
+// list, and any mount at /proc other than libpod's own proc type, so the
+// options only ever apply to a proc mount.
+func evalProcOptions(it *createIntent, p *createPolicy) string {
+	prefix := createTemplates(p).prefix
+	if it.Sec.ProcOptRefused {
+		return procOptionDenyReason(it.Sec.RefusedProcOpt, prefix)
+	}
+	for i := range it.Mounts {
+		m := &it.Mounts[i]
+		if !isProcDest(m) || (p.shape == createShapeLibpod && m.Kind == mountOther && m.Type == "proc") {
+			continue
+		}
+		return prefix + " denied: only a proc mount is allowed at /proc"
+	}
+	return ""
+}
+
+// isProcDest reports whether a mount lands on /proc. A HostConfig.Tmpfs key can
+// carry options after a colon on a Podman upstream.
+func isProcDest(m *mountIntent) bool {
+	dest := m.Dest
+	if m.Origin == createOriginTmpfs {
+		dest, _, _ = strings.Cut(dest, ":")
+	}
+	return strings.Contains(dest, "proc") && path.Clean("/"+strings.TrimSpace(dest)) == "/proc"
+}
+
+func procOptionDenyReason(option, subject string) string {
+	return fmt.Sprintf("%s denied: proc option %q is not allowed", subject, option)
 }
 
 // evalOverlayVolumes holds every overlay_volumes source, and every upper and

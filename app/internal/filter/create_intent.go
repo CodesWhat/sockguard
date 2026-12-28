@@ -311,6 +311,10 @@ type secIntent struct {
 	SELinux               []string
 	NoNewPrivs            triState
 	SystemPathsUnconfined bool
+	// ProcOptRefused is set when an option for the container's /proc mount
+	// isn't an allowed one, and RefusedProcOpt is the first of those.
+	ProcOptRefused bool
+	RefusedProcOpt string
 	// SeccompPolicy is libpod's seccomp_policy. Compat has none.
 	SeccompPolicy   string
 	WritableCgroups bool
@@ -973,6 +977,10 @@ func lowerCompatSecurity(h *containerCreateHostConfig, it *createIntent) {
 		case "label":
 			sec.Order = append(sec.Order, secRef{Kind: secRefLabel, Idx: len(sec.SELinux)})
 			sec.SELinux = append(sec.SELinux, value)
+		case "proc-opts":
+			for option := range strings.SplitSeq(value, ",") {
+				sec.addProcOption(option)
+			}
 		case "systempaths":
 			// Lowered, not folded: ToLower maps U+0130 to "i", which EqualFold
 			// doesn't, and the gate has always matched on the lowered value.
@@ -1507,6 +1515,16 @@ func lowerLibpodSecurity(req *libpodContainerCreateRequest, it *createIntent) {
 		sec.NoNewPrivs = triTrue
 	}
 	sec.SystemPathsUnconfined = len(req.Unmask) > 0
+	for _, option := range req.ProcfsOpts {
+		sec.addProcOption(option)
+	}
+}
+
+// addProcOption records option if it is the first refused one.
+func (sec *secIntent) addProcOption(option string) {
+	if !sec.ProcOptRefused && !procOptionAllowed(option) {
+		sec.ProcOptRefused, sec.RefusedProcOpt = true, option
+	}
 }
 
 // lowerLibpodNetworks lowers the network namespace, the pod join and the

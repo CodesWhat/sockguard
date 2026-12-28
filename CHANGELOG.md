@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Limit the options a create can set for the container's `/proc` (`procfs_opts`, or `proc-opts` in the security options) to `hidepid=`, `gid=`, `subset=`, `ro`, `rw`, `nosuid`, `nodev`, `noexec` and `relatime`.
+- Refuse a bind, volume, overlay or tmpfs at `/proc` in a container or pod create, including `-v /proc:/proc`. A Podman `mounts` entry there must have type `proc`. A bind of the host's `/proc` to another path, such as `/host/proc`, isn't affected.
+- Apply `deny_unconfined_system_paths` to `proc` and `sysfs` entries in `mounts` on Podman's native container and pod creates, and require `ro` on a `cgroup` or `cgroup2` entry, which may only add `nosuid`, `nodev`, `noexec` or `relatime`.
+- `allow_runtime_annotations` now also covers `org.systemd.property.*` and `org.criu.config` on both create routes. They're refused unless it's on.
+
 ## [3.5.16] - 2026-12-25
 
 ### Security

@@ -43,6 +43,14 @@ func (p libpodPodCreatePolicy) denyInheritedFieldsReason(ctx context.Context, re
 	}, []createDim{dimBindPropagation}); reason != "" {
 		return podCreateReason(reason)
 	}
+	// A member can set the options of the /proc mount it inherits.
+	if reason := p.container.mountReason(ctx, &libpodContainerCreateRequest{
+		Mounts:         req.Mounts,
+		Volumes:        req.Volumes,
+		OverlayVolumes: req.OverlayVolumes,
+	}, []createDim{dimProcOptions}); reason != "" {
+		return podCreateReason(reason)
+	}
 	if len(req.Devices) > 0 {
 		if reason := p.devicesReason(req.Devices); reason != "" {
 			return podCreateReason(reason)
@@ -115,9 +123,9 @@ func (p libpodPodCreatePolicy) denyInheritedVolumesReason(req libpodPodCreateReq
 // denySecurityOptReason maps the pod's security_opt strings, the CLI
 // --security-opt spelling, onto the container create gates for the fields
 // they set: seccomp= onto the seccomp gate, apparmor= onto the AppArmor gate,
-// label= onto the SELinux gate and unmask= onto the unconfined system paths
-// gate. Podman accepts "key=value" and the older "key:value" for these. An
-// entry for any other option (no-new-privileges, proc-opts, ...) is not a
+// label= onto the SELinux gate, unmask= onto the unconfined system paths gate
+// and proc-opts= onto the /proc option list. Podman accepts "key=value" and the older "key:value" for these. An
+// entry for any other option (no-new-privileges, ...) is not a
 // confinement the container gates cover and passes.
 func (p libpodPodCreatePolicy) denySecurityOptReason(opts []string, noInfra bool) string {
 	seccompSet, apparmorSet := false, false
@@ -140,6 +148,12 @@ func (p libpodPodCreatePolicy) denySecurityOptReason(opts []string, noInfra bool
 		case "label":
 			if reason := p.selinuxReason(value); reason != "" {
 				return reason
+			}
+		case "proc-opts":
+			for option := range strings.SplitSeq(value, ",") {
+				if !procOptionAllowed(option) {
+					return procOptionDenyReason(option, "libpod container create")
+				}
 			}
 		case "systempaths":
 			// systempaths=unconfined is Podman's spelling of unmask=ALL.
