@@ -2352,7 +2352,9 @@ as container image trust (`request_body.container_create.image_trust`).
 
 ## Logging And Audit
 
-At startup, `serve` writes warnings to stderr in the `log.format` you set. In signed-policy mode they stay in text until the bundle verifies. The startup banner prints only when stderr is a terminal. Either way the `sockguard started` log line has the version, commit, listeners, upstream, rule count and log settings.
+During bootstrap, `serve` sends warnings to stderr in the configured log format, including any `--log-format` override. In signed-policy mode, bootstrap warnings use text until the bundle verifies. Later startup warnings and operational logs go to `log.output`.
+
+The startup banner prints only when stderr is a terminal. At `info` or `debug`, the `sockguard started` log entry includes the version, commit, listeners, upstream, rule count and log settings.
 
 If a command fails while running, it prints the error without the usage text. A mistyped flag or argument prints the error and a line pointing to `--help`.
 

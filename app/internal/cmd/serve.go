@@ -175,13 +175,13 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 		if err != nil {
 			return fmt.Errorf("policy bundle: %w", err)
 		}
+		if err := applyFlagOverrides(cmd, signedCfg); err != nil {
+			return fmt.Errorf("apply flag overrides: %w", err)
+		}
 		bootstrapLogger = newBootstrapLogger(cmd.ErrOrStderr(), signedCfg.Log.Format)
 		// Only verified bytes are ever inspected; the unverified candidate
 		// file is never re-read for this warning.
 		warnUnknownConfigKeys(bootstrapLogger, cfgFile, verifiedBytes)
-		if err := applyFlagOverrides(cmd, signedCfg); err != nil {
-			return fmt.Errorf("apply flag overrides: %w", err)
-		}
 		cfg = signedCfg
 	}
 

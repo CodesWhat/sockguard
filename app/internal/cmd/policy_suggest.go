@@ -245,16 +245,28 @@ func parseSuggestLine(line []byte) (key suggestKey, outcome suggestOutcome) {
 	var rec struct {
 		Msg        string `json:"msg"`
 		Method     string `json:"method"`
+		RawPath    string `json:"path"`
 		Path       string `json:"normalized_path"`
 		Decision   string `json:"decision"`
 		ReasonCode string `json:"reason_code"`
 		Profile    string `json:"profile"`
 	}
-	if err := json.Unmarshal(line, &rec); err != nil || (rec.Msg == "" && rec.Decision == "") {
+	if err := json.Unmarshal(line, &rec); err != nil {
 		return key, suggestNotRecord
 	}
 	if rec.Msg != suggestMsgWouldDeny && rec.Decision != logging.DecisionWouldDeny {
-		return key, suggestNotWouldDeny
+		switch rec.Msg {
+		case "sockguard started", "sockguard stopped", "request_denied":
+			return key, suggestNotWouldDeny
+		case "request":
+			if rec.Method != "" && (rec.RawPath != "" || rec.Path != "") {
+				return key, suggestNotWouldDeny
+			}
+		}
+		if rec.Method != "" && rec.Path != "" && (rec.Decision == "allow" || rec.Decision == logging.DecisionDeny) {
+			return key, suggestNotWouldDeny
+		}
+		return key, suggestNotRecord
 	}
 	switch rec.ReasonCode {
 	case filter.ReasonCodeNoMatchingAllowRule:

@@ -339,7 +339,8 @@ func TestPolicySuggestWarnsOnAForeignFile(t *testing.T) {
 		{name: "not json and foreign json", input: "not json\n{\"a\":1}\n", skipped: "2 skipped", warns: true},
 		{name: "text log", input: "time=x level=WARN msg=request_would_deny\n", skipped: "1 skipped", warns: true},
 		{name: "empty", input: "", skipped: "0 skipped", warns: true},
-		{name: "one record", input: "junk\n{\"msg\":\"request\",\"decision\":\"allow\"}\n", skipped: "1 skipped"},
+		{name: "foreign JSON message", input: "{\"msg\":\"database started\"}\n", skipped: "1 skipped", warns: true},
+		{name: "app log and access log", input: "{\"msg\":\"database started\"}\n{\"msg\":\"request\",\"method\":\"GET\",\"path\":\"/_ping\"}\n", skipped: "1 skipped"},
 		{name: "only records", input: "{\"msg\":\"sockguard started\"}\n", skipped: "0 skipped"},
 	}
 	for _, tt := range tests {
@@ -381,7 +382,7 @@ func serveAndStop(t *testing.T, defaultPath string, terminal bool) string {
 	cfgFile = defaultPath
 	t.Cleanup(func() { cfgFile = oldCfgFile })
 
-	var stderr bytes.Buffer
+	var stderr syncLogBuffer
 	deps := newServeTestDeps()
 	deps.isTerminal = func(io.Writer) bool { return terminal }
 	deps.loadConfigData = config.LoadWithData
@@ -450,7 +451,7 @@ func TestServeTextFormatKeepsTextStartupWarnings(t *testing.T) {
 
 func TestSignedServeStaysOnTextUntilVerified(t *testing.T) {
 	t.Setenv("SOCKGUARD_LISTEN_SOCKT", "/run/typo.sock")
-	stderr, _ := signedServeFixture(t, errors.New("bad signature"))
+	stderr, _ := signedServeFixture(t, errors.New("bad signature"), "")
 	if !strings.Contains(stderr, "var=SOCKGUARD_LISTEN_SOCKT") {
 		t.Errorf("want a text warning before verification:\n%s", stderr)
 	}
