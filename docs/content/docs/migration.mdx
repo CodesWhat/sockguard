@@ -1,6 +1,6 @@
 ---
 title: Migration
-description: Upgrade to Sockguard v3.5 or migrate from another Docker socket proxy.
+description: Upgrade Sockguard or migrate from another Docker socket proxy.
 ---
 
 ## Per-profile owners (experimental)
@@ -89,12 +89,20 @@ These no longer load:
 - a second YAML document in the file, or content after the first one ends
 - the same setting written twice, in two letter cases or both nested and dotted
 - dotted keys that reach into a list, `mutations`, `approvals` or `otlp.headers`
-- a blank or a boolean for a number, a fraction for a whole number, and a
-  number too large for its setting
-- unknown keys in the entries that assign clients to profiles
+- an empty string or a boolean for a number, a fraction for a whole number, and
+  a number too large for its setting
+- a plain value where a block belongs, such as `health: 5`, or a stray `-` under
+  a map
+- unknown keys or empty lists in the entries that assign clients to profiles
 
 Some requests and outputs change too:
 
+- The image now has a healthcheck, so a container can show as `unhealthy`, for
+  example when Sockguard can't reach the Docker socket. Swarm and autoheal tools
+  may restart it. See [Container
+  Healthcheck](/configuration#container-healthcheck) to turn it off.
+- The Drydock, Portwing, Portainer and Watchtower presets now refuse a create
+  that unmasks system paths, or adds its own masked or read-only ones.
 - `docker swarm init --default-addr-pool` needs
   `request_body.swarm.allow_default_addr_pool: true`, and so does a subnet size
   other than 24.
