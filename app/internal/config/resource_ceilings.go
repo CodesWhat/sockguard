@@ -67,6 +67,7 @@ func strictResourceCeilingsDecoder(c *mapstructure.DecoderConfig) {
 // check here: the weak decoder parses them at the field's own width.
 func intRangeDecoder(c *mapstructure.DecoderConfig) {
 	hook := func(from, to reflect.Value) (any, error) {
+		from = splitIntegerList(from, to)
 		if err := checkNumber(from, to); err != nil {
 			return nil, err
 		}
@@ -101,6 +102,21 @@ func intRangeDecoder(c *mapstructure.DecoderConfig) {
 		return
 	}
 	c.DecodeHook = mapstructure.ComposeDecodeHookFunc(hook, c.DecodeHook)
+}
+
+// splitIntegerList splits an environment override for a list of integers and
+// trims each entry. String lists are trimmed where they're used, but " 5001"
+// doesn't parse as a number.
+func splitIntegerList(from, to reflect.Value) reflect.Value {
+	text, ok := from.Interface().(string)
+	if !ok || text == "" || to.Kind() != reflect.Slice || to.Type().Elem().Kind() < reflect.Int || to.Type().Elem().Kind() > reflect.Uint64 {
+		return from
+	}
+	var items []any
+	for item := range strings.SplitSeq(text, ",") {
+		items = append(items, strings.TrimSpace(item))
+	}
+	return reflect.ValueOf(items)
 }
 
 // checkIntegerRange returns an error for a number in from that to can't hold.

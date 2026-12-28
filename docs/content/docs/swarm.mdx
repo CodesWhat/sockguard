@@ -306,7 +306,9 @@ rotation, autolock and signing-CA changes unless the matching `allow_*` key is
 set, `POST /swarm/join` needs `allowed_join_remote_addrs`, `unlock` is denied
 by default, and `POST /nodes/*/update` blocks role, availability, name and
 label changes unless `request_body.node` allows them. None of those routes is
-in the example above. The details are in [Security](/security).
+in the example above. The details are in [Security](/security). You can also
+limit the [addresses a node may choose](/configuration#swarm-node-addresses) on
+`init` and `join`.
 
 ## What was verified
 

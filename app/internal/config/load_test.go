@@ -474,6 +474,10 @@ request_body:
     allow_external_ca: true
     allowed_join_remote_addrs:
       - manager.internal:2377
+    allowed_listen_addrs: ["0.0.0.0:2377"]
+    allowed_advertise_addrs: ["eth0"]
+    allowed_data_path_addrs: ["10.0.0.10"]
+    allowed_data_path_ports: [5000]
     allow_token_rotation: true
     allow_manager_unlock_key_rotation: true
     allow_auto_lock_managers: true
@@ -649,6 +653,11 @@ rules:
 	}
 	if got := cfg.RequestBody.Swarm.AllowedJoinRemoteAddrs; len(got) != 1 || got[0] != "manager.internal:2377" {
 		t.Errorf("RequestBody.Swarm.AllowedJoinRemoteAddrs = %#v, want [manager.internal:2377]", got)
+	}
+	wantSwarmAddrs := []any{[]string{"0.0.0.0:2377"}, []string{"eth0"}, []string{"10.0.0.10"}, []int{5000}}
+	gotSwarm := cfg.RequestBody.Swarm
+	if got := []any{gotSwarm.AllowedListenAddrs, gotSwarm.AllowedAdvertiseAddrs, gotSwarm.AllowedDataPathAddrs, gotSwarm.AllowedDataPathPorts}; !reflect.DeepEqual(got, wantSwarmAddrs) {
+		t.Errorf("RequestBody.Swarm address allowlists = %#v, want %#v", got, wantSwarmAddrs)
 	}
 	if !cfg.RequestBody.Swarm.AllowTokenRotation {
 		t.Errorf("RequestBody.Swarm.AllowTokenRotation = %v, want true", cfg.RequestBody.Swarm.AllowTokenRotation)
@@ -969,6 +978,8 @@ func TestLoadEnvOverrides(t *testing.T) {
 	t.Setenv("SOCKGUARD_REQUEST_BODY_CONTAINER_REMOVE_ALLOW_REMOVE_LINKS", "true")
 	t.Setenv("SOCKGUARD_REQUEST_BODY_NETWORK_ALLOW_ENDPOINT_CONFIG", "true")
 	t.Setenv("SOCKGUARD_REQUEST_BODY_SWARM_ALLOW_UNLOCK", "true")
+	t.Setenv("SOCKGUARD_REQUEST_BODY_SWARM_ALLOWED_LISTEN_ADDRS", "0.0.0.0:2377,eth0")
+	t.Setenv("SOCKGUARD_REQUEST_BODY_SWARM_ALLOWED_DATA_PATH_PORTS", "5000, 5001")
 	t.Setenv("SOCKGUARD_OWNERSHIP_OWNER", "ci-job-456")
 	t.Setenv("SOCKGUARD_OWNERSHIP_LABEL_KEY", "com.example.owner")
 	t.Setenv("SOCKGUARD_OWNERSHIP_ALLOW_UNOWNED_IMAGES", "false")
@@ -1067,6 +1078,12 @@ func TestLoadEnvOverrides(t *testing.T) {
 	}
 	if !cfg.RequestBody.Network.AllowEndpointConfig {
 		t.Errorf("RequestBody.Network.AllowEndpointConfig = %v, want true", cfg.RequestBody.Network.AllowEndpointConfig)
+	}
+	if got := cfg.RequestBody.Swarm.AllowedListenAddrs; !reflect.DeepEqual(got, []string{"0.0.0.0:2377", "eth0"}) {
+		t.Errorf("RequestBody.Swarm.AllowedListenAddrs = %#v", got)
+	}
+	if got := cfg.RequestBody.Swarm.AllowedDataPathPorts; !reflect.DeepEqual(got, []int{5000, 5001}) {
+		t.Errorf("RequestBody.Swarm.AllowedDataPathPorts = %#v", got)
 	}
 	if !cfg.RequestBody.Swarm.AllowUnlock {
 		t.Errorf("RequestBody.Swarm.AllowUnlock = %v, want true", cfg.RequestBody.Swarm.AllowUnlock)

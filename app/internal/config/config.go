@@ -1577,6 +1577,19 @@ type SwarmRequestBodyConfig struct {
 	AllowSigningCAUpdate          bool     `mapstructure:"allow_signing_ca_update"`
 	AllowUnlock                   bool     `mapstructure:"allow_unlock"`
 	AllowDefaultAddrPool          bool     `mapstructure:"allow_default_addr_pool"`
+	// AllowedListenAddrs, AllowedAdvertiseAddrs, AllowedDataPathAddrs and
+	// AllowedDataPathPorts limit what POST /swarm/init and /swarm/join may
+	// choose for this node. Listen and advertise entries are an IP address or
+	// interface name with an optional port (2377 when omitted); data path
+	// entries take no port. The port list applies to init, the only route that
+	// takes one. A data path address that's omitted is checked as the
+	// advertise address, and an omitted advertise address as whatever the
+	// listen address gives it. A data path port of 0 or none is checked as
+	// 4789. What the daemon picks itself passes. Default empty: no restriction.
+	AllowedListenAddrs    []string `mapstructure:"allowed_listen_addrs"`
+	AllowedAdvertiseAddrs []string `mapstructure:"allowed_advertise_addrs"`
+	AllowedDataPathAddrs  []string `mapstructure:"allowed_data_path_addrs"`
+	AllowedDataPathPorts  []int    `mapstructure:"allowed_data_path_ports"`
 }
 
 // NodeRequestBodyConfig configures inspection for POST /nodes/*/update.
