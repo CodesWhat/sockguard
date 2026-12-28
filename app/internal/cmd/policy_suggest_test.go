@@ -281,8 +281,20 @@ func TestCollectSuggestionsApplicationLines(t *testing.T) {
 				`{"time":"","level":"INFO","msg":"empty time"}`,
 				`{` + at + `"level":"","msg":"empty level"}`,
 				`{"time":1,"level":30,"msg":"other logger"}`,
+				`{` + at + `"level":"info","msg":"lowercase level"}`,
+				`{` + at + `"level":"WARNING","msg":"not a slog level"}`,
 			},
-			wantSkipped: 8,
+			wantSkipped: 10,
+		},
+		{
+			name: "every slog level",
+			lines: []string{
+				`{` + at + `"level":"DEBUG","msg":"a"}`,
+				`{` + at + `"level":"INFO","msg":"b"}`,
+				`{` + at + `"level":"WARN","msg":"c"}`,
+				`{` + at + `"level":"ERROR","msg":"d"}`,
+			},
+			wantRecords: 4,
 		},
 	}
 	for _, tt := range tests {
@@ -304,5 +316,22 @@ func TestParseSuggestLineWouldDenyWithRecordFields(t *testing.T) {
 	line := `{"time":"2026-12-28T10:00:00Z","level":"INFO","msg":"request_would_deny","method":"GET","normalized_path":"/info","reason_code":"no_matching_allow_rule"}`
 	if _, outcome := parseSuggestLine([]byte(line)); outcome != suggestRuleOK {
 		t.Fatalf("outcome = %d, want suggestRuleOK", outcome)
+	}
+}
+
+// Another program's JSON log has the same keys, but it isn't sockguard's.
+func TestPolicySuggestWarnsOnDockerdLog(t *testing.T) {
+	rootCmd.SetIn(strings.NewReader(
+		`{"level":"info","msg":"API listen on /var/run/docker.sock","time":"2026-12-28T10:00:00.000000000Z"}` + "\n" +
+			`{"level":"warning","msg":"Could not find a bridge network","time":"2026-12-28T10:00:01.000000000Z"}` + "\n"))
+	t.Cleanup(func() { rootCmd.SetIn(nil) })
+	_, stderr, err := executeRootCommand(t, "policy", "suggest", "--from", "-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"2 skipped", "This doesn't look like a sockguard JSON log"} {
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("stderr = %q, want substring %q", stderr, want)
+		}
 	}
 }

@@ -238,9 +238,18 @@ func readBoundedLine(br *bufio.Reader, max int) (line []byte, tooLong bool, err 
 	}
 }
 
-func nonEmptyString(v any) bool {
-	s, ok := v.(string)
-	return ok && s != ""
+// isLogRecord reports whether a line has the time, level and msg sockguard's
+// logger writes. The level spellings are slog's own, which keeps out other
+// JSON logs that have the same three keys, such as dockerd's "info".
+func isLogRecord(logTime, level any, msg string) bool {
+	if s, ok := logTime.(string); !ok || s == "" || msg == "" {
+		return false
+	}
+	switch level {
+	case "DEBUG", "INFO", "WARN", "ERROR":
+		return true
+	}
+	return false
 }
 
 // parseSuggestLine decodes only the fields the suggestion needs. Only a
@@ -276,7 +285,7 @@ func parseSuggestLine(line []byte) (key suggestKey, outcome suggestOutcome) {
 			return key, suggestNotWouldDeny
 		}
 		// Startup warnings and other application lines are records too.
-		if nonEmptyString(rec.Time) && nonEmptyString(rec.Level) && rec.Msg != "" {
+		if isLogRecord(rec.Time, rec.Level, rec.Msg) {
 			return key, suggestNotWouldDeny
 		}
 		return key, suggestNotRecord
