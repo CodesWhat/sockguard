@@ -248,6 +248,11 @@ func applyLibpodContainerFields(doc map[string]any, fields ContainerFieldsMutati
 		} else if dropFoldedValues(doc, "restart_tries") {
 			changed = true
 		}
+		wrote, err := dropLibpodHealthRestarts(doc)
+		if err != nil {
+			return false, fmt.Errorf("set_container_fields: %w", err)
+		}
+		changed = changed || wrote
 	}
 	if fields.LogConfig != nil {
 		value, err := libpodLogConfigurationValue(*fields.LogConfig)
@@ -269,6 +274,35 @@ func applyLibpodContainerFields(doc map[string]any, fields ContainerFieldsMutati
 			return false, fmt.Errorf("set_container_fields: %w", err)
 		}
 		changed = changed || wrote
+	}
+	return changed, nil
+}
+
+// libpodOnFailureRestart is define.HealthCheckOnFailureActionRestart. The field
+// is a plain int, so this number is the only spelling Podman decodes to it.
+const libpodOnFailureRestart = json.Number("3")
+
+// dropLibpodHealthRestarts removes the two health settings that restart a
+// container whatever restart_policy says: the on-failure action "restart"
+// (shouldRestart in libpod/container_internal.go) and a startup probe's retry
+// limit (incrementStartupHCFailureCounter in libpod/healthcheck.go). Without a
+// limit the startup probe keeps running until it succeeds.
+func dropLibpodHealthRestarts(doc map[string]any) (bool, error) {
+	changed := false
+	for key, value := range doc {
+		switch {
+		case strings.EqualFold(key, "health_check_on_failure_action"):
+			if value == libpodOnFailureRestart {
+				delete(doc, key)
+				changed = true
+			}
+		case strings.EqualFold(key, "startupHealthConfig") && value != nil:
+			probe, ok := value.(map[string]any)
+			if !ok {
+				return false, errors.New("startupHealthConfig must be an object")
+			}
+			changed = dropFoldedValues(probe, "Retries") || changed
+		}
 	}
 	return changed, nil
 }

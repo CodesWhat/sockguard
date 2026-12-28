@@ -390,6 +390,7 @@ func FuzzMutationRoundTrip(f *testing.F) {
 		[]byte(`{"Items":[{"Name":"a","Name":"b"}]}`),
 		[]byte(`{"user":"root","hostconfig":{"networkMode":"host"},"NetworkingConfig":{"EndpointsConfig":{"bridge":{}}}}`),
 		[]byte("{\"U\u017fer\":\"0\",\"netn\u017f\":{\"nsmode\":\"host\"},\"Networ\u212as\":{\"other\":{}},\"CNI_Networks\":[\"a\"],\"Restart_Tries\":4,\"label_nested\":true,\"mask\":[\"/a\"]}"),
+		[]byte(`{"Health_Check_On_Failure_Action":3,"healthconfig":{"Test":["CMD","true"]},"StartupHealthConfig":{"retries":2,"successes":1}}`),
 	}
 	for _, seed := range seeds {
 		f.Add(seed)
@@ -467,6 +468,10 @@ func fuzzLibpodContainerFields(t *testing.T, body []byte) {
 		Unmask           []string            `json:"unmask"`
 		ProcOpts         []string            `json:"procfs_opts"`
 		LabelNested      *bool               `json:"label_nested"`
+		OnFailureAction  int                 `json:"health_check_on_failure_action"`
+		StartupHealth    *struct {
+			Retries int
+		} `json:"startupHealthConfig"`
 	}
 	if err := json.Unmarshal(final, &got); err != nil {
 		return
@@ -482,7 +487,8 @@ func fuzzLibpodContainerFields(t *testing.T, body []byte) {
 		got.SeccompProfile == "" && got.SeccompPath == "" &&
 		(got.SeccompPolicy == "" || got.SeccompPolicy == "default") &&
 		len(got.Mask) == 0 && len(got.Unmask) == 0 && len(got.ProcOpts) == 0 &&
-		(got.LabelNested == nil || !*got.LabelNested)
+		(got.LabelNested == nil || !*got.LabelNested) &&
+		got.OnFailureAction != 3 && (got.StartupHealth == nil || got.StartupHealth.Retries == 0)
 	if !forced {
 		t.Fatalf("forced values don't hold\ninput: %q\nfinal: %q", body, final)
 	}

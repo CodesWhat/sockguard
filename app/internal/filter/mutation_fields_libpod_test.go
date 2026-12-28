@@ -100,6 +100,52 @@ func TestSetContainerFieldsLibpodPerField(t *testing.T) {
 	}
 }
 
+// The on-failure action "restart" and a startup probe's retry limit restart a
+// container whatever its restart policy says, so a forced policy removes them.
+func TestSetContainerFieldsLibpodHealthRestarts(t *testing.T) {
+	forced := ContainerFieldsMutationOptions{RestartPolicy: &RestartPolicyMutationOptions{Name: "no"}}
+	user := "1000"
+	for _, tc := range []struct {
+		name   string
+		fields ContainerFieldsMutationOptions
+		body   string
+		want   string
+	}{
+		{"on-failure restart", forced,
+			`{"restart_policy":"no","health_check_on_failure_action":3,"healthconfig":{"Test":["CMD","true"],"Retries":2}}`,
+			`{"restart_policy":"no","healthconfig":{"Test":["CMD","true"],"Retries":2}}`},
+		{"other spelling", forced,
+			`{"restart_policy":"no","Health_Check_On_Failure_Action":3}`,
+			`{"restart_policy":"no"}`},
+		{"startup retries", forced,
+			`{"restart_policy":"no","StartupHealthConfig":{"Test":["CMD","true"],"retries":2,"Successes":1}}`,
+			`{"restart_policy":"no","StartupHealthConfig":{"Test":["CMD","true"],"Successes":1}}`},
+		{"negative startup retries", forced,
+			`{"restart_policy":"no","startupHealthConfig":{"Retries":-1}}`,
+			`{"restart_policy":"no","startupHealthConfig":{}}`},
+		{"other actions", forced,
+			`{"restart_policy":"no","health_check_on_failure_action":4,"startupHealthConfig":{"Retries":0}}`, ""},
+		{"null probe", forced, `{"restart_policy":"no","startupHealthConfig":null}`, ""},
+		{"restart policy not forced", ContainerFieldsMutationOptions{User: &user},
+			`{"user":"1000","health_check_on_failure_action":3,"startupHealthConfig":{"Retries":2}}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outcome, doc, err := applyLibpodFields(t, tc.fields, tc.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, wantOutcome := tc.want, mutationOutcomeApplied
+			if want == "" {
+				want, wantOutcome = tc.body, mutationOutcomeNoop
+			}
+			if outcome != wantOutcome {
+				t.Fatalf("outcome = %q, want %q", outcome, wantOutcome)
+			}
+			assertDocument(t, doc, want)
+		})
+	}
+}
+
 // What the Podman CLI sends for a field it leaves at its default is left alone.
 func TestSetContainerFieldsLibpodNoop(t *testing.T) {
 	network := "bridge"
@@ -137,6 +183,7 @@ func TestSetContainerFieldsLibpodUnusableShape(t *testing.T) {
 		body   string
 	}{
 		{"networks array", ContainerFieldsMutationOptions{NetworkMode: &network}, `{"Networks":["a"]}`},
+		{"startup probe array", ContainerFieldsMutationOptions{RestartPolicy: &RestartPolicyMutationOptions{Name: "no"}}, `{"startupHealthConfig":["a"]}`},
 		{"annotations array", ContainerFieldsMutationOptions{SecurityOpt: []string{}}, `{"annotations":["a"]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
