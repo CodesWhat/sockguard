@@ -225,14 +225,14 @@ run_self_test() {
     return 1
   }
 
-  # The fixture (testdata/access-log-fixture.jsonl) has 11 lines: 7 real
+  # The fixture (testdata/access-log-fixture.jsonl) has 12 lines: 7 real
   # access-log lines (5 allowed + 2 denied -- POST /build IS in
   # known-routes.json, while GET /containers/*/attach deliberately is NOT:
   # attach is never allowed by any preset and was never added as an
   # expected-denial-probe shape either), 1
   # access-log-shaped line with normalized_path missing entirely, 1
-  # non-access-log line (msg=startup), 1 bare-string JSON value (valid JSON,
-  # not an object), and 1 line that isn't JSON at all. The three malformed/
+  # healthcheck line that must be skipped, 1 non-access-log line (msg=startup),
+  # 1 bare-string JSON value (valid JSON, not an object), and 1 line that isn't JSON at all. The three malformed/
   # partial lines prove tolerance (see below); a correct normalizer still
   # yields exactly 6 unique {method,path} shapes from the 7 real lines. The
   # single- and multi-segment image references deliberately collapse to the
