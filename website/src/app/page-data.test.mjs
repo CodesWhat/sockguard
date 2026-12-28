@@ -385,16 +385,35 @@ test("CLI demo keeps release-specific provenance explicitly illustrative", () =>
   });
 });
 
-test("recorded terminal preserves the audit capture's build metadata", () => {
-  assert.equal(TERMINAL.version, "2.4.2");
-  assert.equal(TERMINAL.commit, "f3a332f");
-  assert.equal(TERMINAL.date, "2026-11-01");
-
+test("recorded terminal build metadata agrees with its startup output", () => {
   const audit = TERMINAL.scenes.find((scene) => scene.id === "audit");
   const output = audit.events.filter((event) => event.k === "out").map((event) => event.s);
-  assert.ok(output.includes("  sockguard 2.4.2  (commit f3a332f, built 2026-11-01, go1.27.3)"));
-  const startup = output.find((line) => line.includes('"msg":"sockguard started"'));
-  assert.equal(JSON.parse(startup).version, TERMINAL.version);
+  const startup = output.find((line) => line.includes("(commit "));
+  assert.ok(
+    startup.startsWith(
+      `  sockguard ${TERMINAL.version}  (commit ${TERMINAL.commit}, built ${TERMINAL.built}T`,
+    ),
+    startup,
+  );
+  assert.ok(TERMINAL.date >= TERMINAL.built, "recorded before the binary was built");
+  const started = output.find((line) => line.includes('"msg":"sockguard started"'));
+  assert.equal(JSON.parse(started).version, TERMINAL.version);
+});
+
+test("recorded terminal shows the real logo and nothing local", () => {
+  const events = TERMINAL.scenes.flatMap((scene) => scene.events);
+  const art = events.filter((event) => event.k === "art");
+  assert.equal(art.length, 1);
+  const svg = readFileSync(new URL(`../../public${art[0].src}`, import.meta.url), "utf8");
+  assert.ok(svg.includes(`viewBox="0 0 ${art[0].cols} ${art[0].rows * 2}"`));
+
+  for (const event of events) {
+    assert.doesNotMatch(event.s ?? "", /[░▒▓]/u, "fallback art is left in the recording");
+    if (event.runs) assert.equal(event.runs.map((run) => run.t).join(""), event.s);
+  }
+
+  const data = JSON.stringify(TERMINAL);
+  assert.doesNotMatch(data, /\/Users\/|\/home\/|\/var\/folders\/|\.local\b/u);
 });
 
 test("faqItems data is valid", () => {
