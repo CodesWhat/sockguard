@@ -599,6 +599,7 @@ func fromLibpodPolicy(p *libpodContainerCreatePolicy) createPolicy {
 	cp.allowEnvHost = p.allowEnvHost
 	cp.allowSystemd = p.allowSystemdMode
 	cp.allowIDMappings = p.allowCustomIDMappings
+	cp.operatorCgroupParent = p.operatorCgroupParent
 	return cp
 }
 

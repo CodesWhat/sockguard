@@ -45,7 +45,18 @@ type LogConfigMutationOptions struct {
 // NetworkingConfig.EndpointsConfig entry attaches one. A forced network mode
 // therefore drops each entry that isn't named exactly like it.
 func applySetContainerFields(doc map[string]any, surface string, fields ContainerFieldsMutationOptions) (string, error) {
-	if surface != mutationSurfaceContainerCreate {
+	switch surface {
+	case mutationSurfaceContainerCreate:
+	case mutationSurfaceLibpodContainerCreate:
+		changed, err := applyLibpodContainerFields(doc, fields)
+		if err != nil {
+			return "", err
+		}
+		if changed {
+			return mutationOutcomeApplied, nil
+		}
+		return mutationOutcomeNoop, nil
+	default:
 		return mutationOutcomeNoop, nil
 	}
 
@@ -81,9 +92,9 @@ func applySetContainerFields(doc map[string]any, surface string, fields Containe
 }
 
 // enforcedCgroupParent is the cgroup parent an enforce rule writes on every
-// Docker container create, or "" when none does.
-func (e *mutationEngine) enforcedCgroupParent() string {
-	for _, rule := range e.rulesFor(mutationSurfaceContainerCreate) {
+// create on surface, or "" when none does.
+func (e *mutationEngine) enforcedCgroupParent(surface string) string {
+	for _, rule := range e.rulesFor(surface) {
 		if rule.kind == mutationRuleSetContainerFields && rule.mode == "enforce" && rule.fields.CgroupParent != nil {
 			return *rule.fields.CgroupParent
 		}

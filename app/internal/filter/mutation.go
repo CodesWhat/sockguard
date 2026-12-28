@@ -2,6 +2,7 @@ package filter
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -41,7 +42,7 @@ const maxMutationBodyBytes = 1 << 20 // 1 MiB
 const (
 	mutationSurfaceContainerCreate = "container_create"
 	// mutationSurfaceLibpodContainerCreate is POST /libpod/containers/create,
-	// which only remap_bind_source applies to.
+	// which remap_bind_source and set_container_fields apply to.
 	mutationSurfaceLibpodContainerCreate = "libpod_container_create"
 	mutationSurfaceServiceCreate         = "service_create"
 	mutationSurfaceServiceUpdate         = "service_update"
@@ -336,10 +337,15 @@ func (p mutationPolicy) inspectRules(logger *slog.Logger, r *http.Request, norma
 			outcome, applyErr := applyMutationRule(actual, surface, rule)
 			if applyErr != nil {
 				logRequestError(logger, r, slog.LevelDebug, "admission mutation rule failed to apply; denying", nil)
+				why := "could not be applied"
+				var refusal mutationRefusal
+				if errors.As(applyErr, &refusal) {
+					why = refusal.Error()
+				}
 				return "", newRequestRejectionErrorWithCode(
 					http.StatusBadRequest,
 					reasonCodeMutationApplyFailed,
-					fmt.Sprintf("%s denied: admission mutation rule %q could not be applied", surface, rule.id),
+					fmt.Sprintf("%s denied: admission mutation rule %q %s", surface, rule.id, why),
 				)
 			}
 			if outcome == mutationOutcomeApplied {

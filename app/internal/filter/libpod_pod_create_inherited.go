@@ -48,6 +48,7 @@ func (p libpodPodCreatePolicy) denyInheritedFieldsReason(ctx context.Context, re
 		Mounts:         req.Mounts,
 		Volumes:        req.Volumes,
 		OverlayVolumes: req.OverlayVolumes,
+		ImageVolumes:   req.ImageVolumes,
 	}, []createDim{dimProcOptions}); reason != "" {
 		return podCreateReason(reason)
 	}

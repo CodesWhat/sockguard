@@ -109,6 +109,7 @@ func TestOnlyAProcMountIsAllowedAtProc(t *testing.T) {
 				`"mounts":[{"type":"bind","source":"/srv","destination":` + dest + `,"options":["ro"]}]`,
 				`"volumes":[{"Name":"data","Dest":` + dest + `,"Options":["ro"]}]`,
 				`"overlay_volumes":[{"source":"/srv","destination":` + dest + `}]`,
+				`"image_volumes":[{"Source":"alpine","Destination":` + dest + `}]`,
 			} {
 				assertFilterCreateRoundTrip(t, "/v5.0.0/libpod/containers/create", `{"systemd":"false",`+fields+`}`, allow, tc.denied)
 				assertFilterCreateRoundTrip(t, "/v5.0.0/libpod/pods/create", `{"name":"p",`+fields+`}`, allow, tc.denied)

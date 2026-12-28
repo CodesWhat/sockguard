@@ -84,6 +84,48 @@ func TestSetContainerFieldsLibpodWarning(t *testing.T) {
 		})
 	}
 
+	covered := rule("agents", "enforce")
+	covered.Surfaces = []string{"container_create", "libpod_container_create"}
+	var quiet bytes.Buffer
+	cfg := &config.Config{Rules: []config.RuleConfig{libpod}}
+	cfg.Mutations.Rules = []config.MutationRuleConfig{covered}
+	warnIfSetContainerFieldsSkipsLibpod(cfg, slog.New(slog.NewTextHandler(&quiet, nil)))
+	if quiet.Len() != 0 {
+		t.Fatalf("warned for a rule that covers libpod: %s", quiet.String())
+	}
+
+	// Only the settings no libpod enforce rule forces are named.
+	network, parent := "agents", "/agents"
+	compatOnly := rule("compat", "enforce")
+	compatOnly.SetContainerFields = &config.ContainerFieldsMutationConfig{User: &user, NetworkMode: &network, SecurityOpt: []string{}}
+	native := rule("native", "enforce")
+	native.Surfaces = []string{"libpod_container_create"}
+	for _, tc := range []struct {
+		name   string
+		mode   string
+		native config.ContainerFieldsMutationConfig
+		want   string
+	}{
+		{"all covered", "enforce", config.ContainerFieldsMutationConfig{User: &user, NetworkMode: &network, SecurityOpt: []string{"no-new-privileges"}}, ""},
+		{"partly covered", "enforce", config.ContainerFieldsMutationConfig{User: &user, CgroupParent: &parent}, `fields="network_mode, security_opt"`},
+		{"warn mode covers nothing", "warn", config.ContainerFieldsMutationConfig{User: &user}, `fields="network_mode, security_opt, user"`},
+	} {
+		native.Mode, native.SetContainerFields = tc.mode, &tc.native
+		var got bytes.Buffer
+		cfg := &config.Config{Rules: []config.RuleConfig{libpod}}
+		cfg.Mutations.Rules = []config.MutationRuleConfig{compatOnly, native}
+		warnIfSetContainerFieldsSkipsLibpod(cfg, slog.New(slog.NewTextHandler(&got, nil)))
+		if tc.want == "" {
+			if got.Len() != 0 {
+				t.Fatalf("%s: unexpected warning: %s", tc.name, got.String())
+			}
+			continue
+		}
+		if !strings.Contains(got.String(), tc.want) || !strings.Contains(got.String(), "mutation_rules=compat") {
+			t.Fatalf("%s: warning = %q", tc.name, got.String())
+		}
+	}
+
 	var out bytes.Buffer
 	warnIfSetContainerFieldsSkipsLibpod(&config.Config{Rules: []config.RuleConfig{libpod}}, slog.New(slog.NewTextHandler(&out, nil)))
 	if out.Len() != 0 {

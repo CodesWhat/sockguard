@@ -1762,7 +1762,7 @@ mutations:
 | --- | --- | --- |
 | `id` | `string` | Required, unique, `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Identifies the rule in logs and audit records. |
 | `mode` | `string` | `enforce` (default), `warn`, or `audit` — see [Rollout Modes](#rollout-modes) below; the same semantics apply per rule. `warn`/`audit` rules are evaluated against an independent cloned copy of the request body and never affect what is actually forwarded. |
-| `surfaces` | `[]string` | One or more of `container_create`, `libpod_container_create`, `service_create`, `service_update`. No duplicates. `libpod_container_create` (`POST /libpod/containers/create`) accepts only `remap_bind_source`. |
+| `surfaces` | `[]string` | One or more of `container_create`, `libpod_container_create`, `service_create`, `service_update`. No duplicates. `libpod_container_create` (`POST /libpod/containers/create`) accepts `remap_bind_source` and `set_container_fields`. |
 | `inject_labels.labels` | `map[string]string` | Unconditionally sets/replaces these keys in the target label map(s). Label names keep the letter case you write, as Docker treats them as case-sensitive. Valid only on `container_create` (`Config.Labels`) and `service_create` (both `Labels` and `TaskTemplate.ContainerSpec.Labels`) — `service_update` has no label field to mutate. Up to 32 labels per rule, 256 across all rules; keys ≤128 bytes, values ≤4096 bytes, no control characters. Keys and values must both be non-empty (whitespace-only values are rejected too). |
 | `remap_image.match` | `string` | `exact` (the whole image reference must equal `from`) or `prefix` (`from` must prefix the reference; the remainder is preserved after `to`). Matches the literal request-body string — no `docker.io/library` alias expansion or case folding. Valid on all three surfaces. |
 | `remap_bind_source.from` / `.to` | `string` | Container-visible path prefix and the host path prefix that replaces it. Both must be absolute, clean (no trailing slash, `//`, `.` or `..`), not `/`, and free of `:`, `,`, control characters and NUL. Valid only on `container_create` and `libpod_container_create`. |
@@ -1779,7 +1779,7 @@ Exactly one of `inject_labels`/`remap_image`/`remap_bind_source`/`set_container_
 
 ### Forced container settings
 
-`set_container_fields` overwrites settings on `POST /containers/create`, for clients such as agents or CI jobs that shouldn't choose them. Every key is optional and at least one is required. A configured value replaces whatever the client sent, including `null` or nothing, and keys you leave out aren't touched. Lists and objects are replaced whole, never merged. `HostConfig` is created when it's missing, and a request where it isn't an object is denied with `mutation_apply_failed`. Strings are at most 4096 bytes with no control characters. It's valid on the `container_create` surface only.
+`set_container_fields` overwrites settings on `POST /containers/create` and Podman's `POST /libpod/containers/create`, for clients such as agents or CI jobs that shouldn't choose them. Every key is optional and at least one is required. A configured value replaces whatever the client sent, including `null` or nothing, and keys you leave out aren't touched. Lists and objects are replaced whole, never merged. `HostConfig` is created when it's missing, and a request where it isn't an object is denied with `mutation_apply_failed`. Strings are at most 4096 bytes with no control characters. It's valid on the `container_create` and `libpod_container_create` surfaces, and one rule can list both. The field names in the table above are Docker's; the [libpod mapping](#forced-settings-on-podmans-native-create) is below.
 
 - **Forced values are still checked.** The rewrite runs before the container-create inspector, image trust and ownership, so forcing `network_mode: host` without `allow_host_network` denies every create, and a forced log driver has to pass `allowed_log_drivers`. The one exception is `cgroup_parent`: a client can't choose a cgroup parent, but the exact value an `enforce` rule sets is accepted.
 - **Networks.** A container joins every network listed in `NetworkingConfig.EndpointsConfig`, whatever its network mode says, so forcing `network_mode` removes the other entries. An entry named exactly like the forced network keeps its aliases and addresses but loses its `NetworkID`, which Docker would join instead.
@@ -1788,11 +1788,32 @@ Exactly one of `inject_labels`/`remap_image`/`remap_bind_source`/`set_container_
 - **`--rm`.** Docker refuses auto-remove together with a restart policy, so forcing `restart_policy` to anything but `no` makes those requests fail.
 - **Create only.** Later requests can change the same things, so limit them too:
   - `docker exec --user` picks its own user: pin it with `request_body.exec.allowed_users`.
-  - `POST /containers/*/update` can change the restart policy: leave `request_body.container_update.allow_restart_policy` at `false`, or don't allow the route in `rules`.
-  - `POST /networks/*/connect` adds a network: deny it in `rules`.
+  - `POST /containers/*/update` (`POST /libpod/containers/*/update` on Podman) can change the restart policy, and on Podman the health settings that restart a container: leave `request_body.container_update.allow_restart_policy` at `false`, or don't allow the routes in `rules`.
+  - `POST /networks/*/connect` and `POST /libpod/networks/*/connect` add a network: deny them in `rules`.
   - Swarm services aren't containers created through this route, so no setting here applies to them.
-- **Podman's native route isn't covered.** `POST /libpod/containers/create` keeps the client's settings. Deny it in `rules`; Sockguard warns at startup and on reload when an `enforce` rule exists and a client can reach that route, including through a `warn` or `audit` profile.
+- **List both surfaces.** A rule without `libpod_container_create` leaves `POST /libpod/containers/create` with the client's settings. Add the surface or deny the route in `rules`; Sockguard warns at startup and on reload, naming the settings, when an `enforce` rule forces one that no `enforce` rule forces on `libpod_container_create` and a client can reach that route, including through a `warn` or `audit` profile.
 - **Rollout.** `mode: audit` or `warn` records `would_apply` without changing the body.
+
+### Forced settings on Podman's native create
+
+On `libpod_container_create` the same keys are written to the fields Podman reads, and each value is read the way the `podman` CLI reads the matching flag.
+
+| Key | Fields written |
+| --- | --- |
+| `user` | `user` |
+| `cgroup_parent` | `cgroup_parent` |
+| `restart_policy` | `restart_policy`, and `restart_tries` for `on-failure` with a count. Any other `restart_tries` the client sent is removed. |
+| `log_config` | `log_configuration` as a whole: `driver` from `type`, the `path` and `max-size` options as `path` and `size`, and every other option in `options`. A `path` or `size` the client sent is gone unless you set it. Sizes are decimal, so `10m` is 10,000,000 bytes. |
+| `network_mode` | `netns`, plus `Networks` for a network name and `network_options` for `pasta:` or `slirp4netns:` options |
+| `security_opt` | `no_new_privileges`, `selinux_opts`, `apparmor_profile`, `seccomp_profile_path`, `mask`, `unmask`, `procfs_opts` and the matching `io.podman.annotations.*` entries |
+
+- **Networks.** `network_mode` takes `none`, `host`, `private` (or `default`), `bridge`, `slirp4netns`, `pasta`, `container:<id>`, `ns:<path>` or one network name. `cni_networks`, the client's `network_options` and every other `Networks` entry are removed. The forced network's own entry keeps the client's static IPs, MAC address, aliases and options, and `request_body.libpod_network` still decides whether those are allowed. For `bridge` that entry is the one named `default`. `private` and `default` keep no entry, so a static IP, MAC address or alias the client put there is dropped: rootless Podman runs these modes as `pasta` or `slirp4netns`, and refuses a create that names a network with them.
+- **Health restarts.** Podman can restart a container from its health settings without reading the restart policy, so while `restart_policy` is set, `health_check_on_failure_action` is removed when it's `3` (restart), and `Retries` is removed from `startupHealthConfig`. The other health settings stay. The startup check then keeps running until it succeeds instead of restarting the container after that many failures. Podman's Docker-compatible create can't set either one.
+- **Security options.** The list replaces all of those fields, including `seccomp_profile`, `seccomp_policy` and `label_nested`, which are removed. `[]` clears them all. The accepted forms are `apparmor=`, `label=`, `seccomp=` (a path or `unconfined`), `mask=`, `unmask=`, `proc-opts=`, `systempaths=unconfined` and `no-new-privileges`, with `=` or `:` as the separator.
+- **Refused at load.** A rule that lists this surface doesn't load with a value it can't express: `network_mode: pod`, a network with `:options`, a comma-separated list of networks, `label=nested`, an inline seccomp profile, any other `security_opt` form, a `mask` or `unmask` path that isn't absolute (`unmask=ALL` is fine), a `driver` log option or a `max-size` that isn't a size.
+- **Pods.** A container that joins a pod takes the pod's SELinux labels on top of its own, so while an `enforce` rule sets `security_opt`, a create with `pod` is denied with `mutation_apply_failed`. `warn` and `audit` rules record `failed` and forward it. The other forced settings hold inside a pod: Podman uses the pod's network, restart policy and cgroup parent only when the create doesn't name one.
+- **Not covered.** These create containers without this body, so deny them in `rules` if clients mustn't pick these settings there: `POST /libpod/pods/create`, `POST /libpod/play/kube` and its alias `POST /libpod/kube/play`, `POST /libpod/containers/{name}/restore` with `import`, and `POST /libpod/quadlets`. All but the pod create are also refused at load unless `insecure_allow_body_blind_writes` is `true`.
+- **Names.** Podman resolves a user name inside the container, where the client's image, mounts or `passwd_entry` decide what it means. Force a numeric `uid:gid` if the ID matters.
 
 ### Bind-source rewrite for Docker-out-of-Docker runners
 
@@ -2403,8 +2424,8 @@ option and may only add `nosuid`, `nodev`, `noexec` or `relatime`.
 
 Options for the container's `/proc` (`procfs_opts`, or a `proc-opts` security
 option) are limited to `hidepid=`, `gid=`, `subset=`, `ro`, `rw`, `nosuid`,
-`nodev`, `noexec` and `relatime`. Nothing else can be mounted at `/proc`: a bind,
-volume or tmpfs there is refused, while `/host/proc` and other paths work as
+`nodev`, `noexec` and `relatime`. A bind, volume, image volume, overlay or tmpfs
+at `/proc` is refused, while `/host/proc` and other paths work as
 before.
 
 CDI `DeviceRequests` with raw host-device paths also require `allowed_devices`

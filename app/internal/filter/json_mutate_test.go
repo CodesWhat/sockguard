@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -388,6 +389,8 @@ func FuzzMutationRoundTrip(f *testing.F) {
 		[]byte(`{"Image":"alpine:3.21","Image":"busybox"}`),
 		[]byte(`{"Items":[{"Name":"a","Name":"b"}]}`),
 		[]byte(`{"user":"root","hostconfig":{"networkMode":"host"},"NetworkingConfig":{"EndpointsConfig":{"bridge":{}}}}`),
+		[]byte("{\"U\u017fer\":\"0\",\"netn\u017f\":{\"nsmode\":\"host\"},\"Networ\u212as\":{\"other\":{}},\"CNI_Networks\":[\"a\"],\"Restart_Tries\":4,\"label_nested\":true,\"mask\":[\"/a\"]}"),
+		[]byte(`{"Health_Check_On_Failure_Action":3,"healthconfig":{"Test":["CMD","true"]},"StartupHealthConfig":{"retries":2,"successes":1}}`),
 	}
 	for _, seed := range seeds {
 		f.Add(seed)
@@ -424,5 +427,69 @@ func FuzzMutationRoundTrip(f *testing.F) {
 		if err := RejectDuplicateCaseVariantJSONKeys(final); err != nil {
 			t.Fatalf("forwardable document retained folded ambiguity: %v\ninput: %q\nfinal: %q", err, body, final)
 		}
+		fuzzLibpodContainerFields(t, body)
 	})
+}
+
+// fuzzLibpodContainerFields checks that whatever an enforce rule forwards for a
+// libpod create decodes, the way Podman decodes it, to the forced values.
+func fuzzLibpodContainerFields(t *testing.T, body []byte) {
+	t.Helper()
+	doc, err := parseMutationDocument(body, mutationMaxNodes(len(body)))
+	if err != nil {
+		return
+	}
+	if _, err := applySetContainerFields(doc, mutationSurfaceLibpodContainerCreate, allContainerFields()); err != nil {
+		return
+	}
+	final, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("forwardable document failed to marshal: %v", err)
+	}
+	// The tags are SpecGenerator's. A decode error means Podman refuses the
+	// create, but every field it could fill must still hold the forced value.
+	var got struct {
+		User             string            `json:"user"`
+		CgroupParent     string            `json:"cgroup_parent"`
+		RestartPolicy    string            `json:"restart_policy"`
+		RestartRetries   *uint             `json:"restart_tries"`
+		LogConfiguration map[string]any    `json:"log_configuration"`
+		NetNS            map[string]string `json:"netns"`
+		Networks         map[string]json.RawMessage
+		CNINetworks      []string            `json:"cni_networks"`
+		NetworkOptions   map[string][]string `json:"network_options"`
+		NoNewPrivileges  *bool               `json:"no_new_privileges"`
+		SelinuxOpts      []string            `json:"selinux_opts"`
+		ApparmorProfile  string              `json:"apparmor_profile"`
+		SeccompProfile   string              `json:"seccomp_profile"`
+		SeccompPath      string              `json:"seccomp_profile_path"`
+		SeccompPolicy    string              `json:"seccomp_policy"`
+		Mask             []string            `json:"mask"`
+		Unmask           []string            `json:"unmask"`
+		ProcOpts         []string            `json:"procfs_opts"`
+		LabelNested      *bool               `json:"label_nested"`
+		OnFailureAction  int                 `json:"health_check_on_failure_action"`
+		StartupHealth    *struct {
+			Retries int
+		} `json:"startupHealthConfig"`
+	}
+	if err := json.Unmarshal(final, &got); err != nil {
+		return
+	}
+	forced := got.User == "1000:1000" && got.CgroupParent == "/agents" &&
+		got.RestartPolicy == "on-failure" && got.RestartRetries != nil && *got.RestartRetries == 3 &&
+		reflect.DeepEqual(got.LogConfiguration, map[string]any{"driver": "json-file", "size": float64(10000000)}) &&
+		reflect.DeepEqual(got.NetNS, map[string]string{"nsmode": "bridge"}) &&
+		len(got.Networks) == 1 && got.Networks["agents"] != nil &&
+		len(got.CNINetworks) == 0 && len(got.NetworkOptions) == 0 &&
+		got.NoNewPrivileges != nil && *got.NoNewPrivileges &&
+		len(got.SelinuxOpts) == 0 && got.ApparmorProfile == "" &&
+		got.SeccompProfile == "" && got.SeccompPath == "" &&
+		(got.SeccompPolicy == "" || got.SeccompPolicy == "default") &&
+		len(got.Mask) == 0 && len(got.Unmask) == 0 && len(got.ProcOpts) == 0 &&
+		(got.LabelNested == nil || !*got.LabelNested) &&
+		got.OnFailureAction != 3 && (got.StartupHealth == nil || got.StartupHealth.Retries == 0)
+	if !forced {
+		t.Fatalf("forced values don't hold\ninput: %q\nfinal: %q", body, final)
+	}
 }

@@ -2605,8 +2605,10 @@ type MutationRuleConfig struct {
 
 // ContainerFieldsMutationConfig overwrites the listed settings on container
 // create, whatever the client sent. An unset key is left as the client sent
-// it, and at least one must be set. Valid on the container_create surface
-// only.
+// it, and at least one must be set. Valid on the container_create and
+// libpod_container_create surfaces. On libpod the values are written to the
+// matching SpecGenerator fields, and one that has no libpod form is refused at
+// load.
 type ContainerFieldsMutationConfig struct {
 	// User replaces the top-level User.
 	User *string `mapstructure:"user"`
