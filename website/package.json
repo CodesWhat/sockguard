@@ -18,7 +18,7 @@
     "next": "16.5.1",
     "next-themes": "^0.4.6",
     "postcss": "^8.5.24",
-    "posthog-js": "1.457.14",
+    "posthog-js": "1.458.10",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "tailwind-merge": "^3.6.0",
@@ -26,9 +26,9 @@
   },
   "devDependencies": {
     "@playwright/test": "1.64.1",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/react": "19.3.3",
-    "lighthouse": "13.7.0",
+    "lighthouse": "13.8.0",
     "typescript": "7.0.2"
   },
   "overrides": {
