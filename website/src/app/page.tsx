@@ -148,7 +148,7 @@ export default function Home() {
           stack
           eyebrow={`Why ${SITE_CONFIG.name}`}
           title="How we compare"
-          sub="A quick look at what we support that Tecnativa, CetusGuard, and wollomatic don't."
+          sub="How Sockguard differs from Tecnativa, CetusGuard and wollomatic."
         >
           <CompareTeaser />
         </Section>

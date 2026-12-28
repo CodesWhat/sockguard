@@ -183,8 +183,8 @@ for the exact option scopes and the additional tmpfs and ownership restrictions.
 ## Deprecation schedule
 
 The [deprecation ledger](/deprecations) records accepted versions, replacements
-and removal targets. The TLS settings below remain accepted throughout v2.x;
-their removal is scheduled for v3.0.0. The opaque BuildKit acknowledgment has an
+and removal targets. The TLS settings below were accepted throughout v2.x
+and were removed in v3.0.0. The opaque BuildKit acknowledgment has an
 undecided future-major removal target. Docker Engine endpoint deprecations don't
 by themselves remove a Sockguard setting.
 
@@ -199,21 +199,21 @@ v1.5 keeps the v1.x YAML, CLI, environment-variable, admin API, and Prometheus m
 
 The other v1.5 policy additions are opt-in: `restrict_namespace_sharing`, `allowed_namespace_sharing_containers`, `deny_namespace_path_mode`, `require_cpu_limit_hard`, and exec `allowed_env_vars`/`denied_env_vars`/`allowed_env_values`. See [Configuration](/configuration) for their exact semantics and defaults. The bundled Drydock self-update preset now value-pins its loopback finalize callback at port 3000; if Drydock uses a different server port, update that exact preset value before deployment.
 
-Before switching the image tag, validate the current configuration with `sockguard validate --config /etc/sockguard/sockguard.yaml` or the admin listener's `POST /admin/validate`. Deployments using macvlan/static-IP recreation should pay particular attention to the granular endpoint-config gates — `endpoint_config.allow_static_addressing`, `allow_link_local_ips`, `allow_mac_pinning`, and `allow_gw_priority` — which cover recreation's actual needs individually; `request_body.network.allow_endpoint_config` remains the whole-object escape hatch for DriverOpts/Links recreation, which have no granular gate of their own. The bundled drydock presets document that compatibility case inline.
+Before switching the image tag, validate the current configuration with `sockguard validate --config /etc/sockguard/sockguard.yaml` or the admin listener's `POST /admin/validate`. Deployments using macvlan/static-IP recreation should pay particular attention to the granular endpoint-config gates (`endpoint_config.allow_static_addressing`, `allow_link_local_ips`, `allow_mac_pinning`, and `allow_gw_priority`), which cover recreation's actual needs individually; `request_body.network.allow_endpoint_config` remains the whole-object escape hatch for DriverOpts/Links recreation, which have no granular gate of their own. The bundled drydock presets document that compatibility case inline.
 
 ## From Sockguard v1.6 to v1.7
 
 ### `allow_endpoint_config` can now be narrowed to per-field gates (#186)
 
-`request_body.network.allow_endpoint_config: true` still admits every `EndpointSettings` field exactly as before — no existing configuration needs to change. New deployments that only need one or two of those fields (Compose `Aliases` plus a static IP, say, but not MAC pinning) can opt into the narrower `request_body.network.endpoint_config` block instead: `allow_static_addressing`, `allow_link_local_ips`, `allow_mac_pinning`, and `allow_gw_priority` each gate one field independently and default to `false`; `allow_aliases` defaults to `true` to preserve the existing unconditional-allow behavior for Compose aliases. `endpoint_config` is only consulted when `allow_endpoint_config` is `false` — setting both is a load-time validation error, since the legacy flag already admits everything the granular block could.
+`request_body.network.allow_endpoint_config: true` still admits every `EndpointSettings` field exactly as before. No existing configuration needs to change. New deployments that only need one or two of those fields (Compose `Aliases` plus a static IP, say, but not MAC pinning) can opt into the narrower `request_body.network.endpoint_config` block instead: `allow_static_addressing`, `allow_link_local_ips`, `allow_mac_pinning`, and `allow_gw_priority` each gate one field independently and default to `false`; `allow_aliases` defaults to `true` to preserve the existing unconditional-allow behavior for Compose aliases. `endpoint_config` is only consulted when `allow_endpoint_config` is `false`. Setting both is a load-time validation error, since the legacy flag already admits everything the granular block could.
 
-**`Links` and `DriverOpts` have no granular gate.** Neither field is covered by any `endpoint_config.allow_*` option, on either `POST /networks/*/connect` or `POST /containers/create`'s `NetworkingConfig.EndpointsConfig` — they remain denied under the granular block regardless of which other fields you enable. A workflow that needs either must keep `allow_endpoint_config: true` and accept whole-object access instead of narrowing to `endpoint_config`.
+**`Links` and `DriverOpts` have no granular gate.** Neither field is covered by any `endpoint_config.allow_*` option, on either `POST /networks/*/connect` or `POST /containers/create`'s `NetworkingConfig.EndpointsConfig`. They remain denied under the granular block regardless of which other fields you enable. A workflow that needs either must keep `allow_endpoint_config: true` and accept whole-object access instead of narrowing to `endpoint_config`.
 
 See [Configuration](/configuration#request-body-policy-reference) for the full field mapping.
 
 ### Migrating off `insecure_accept_opaque_buildkit_tunnels` (#185)
 
-`insecure_accept_opaque_buildkit_tunnels: true` is now **deprecated**: it still works — existing configs that set it keep running unchanged — but setting it logs a startup warning, and the flag will be removed in a future major release. Full BuildKit gRPC mediation (issue #185) supersedes it: `request_body.buildkit` inspects the `Control/Solve`/`Status` RPCs and the session `Auth`/`Secrets`/`SSH`/`FileSync`/`FileSend`/`Upload` callbacks per gRPC message, instead of admitting the whole `POST /session`/`POST /grpc` tunnel with zero inspection. The two are mutually exclusive — a config setting both fails validation with an error naming the conflict.
+`insecure_accept_opaque_buildkit_tunnels: true` is now **deprecated**: it still works (existing configs that set it keep running unchanged), but setting it logs a startup warning, and the flag will be removed in a future major release. Full BuildKit gRPC mediation (issue #185) supersedes it: `request_body.buildkit` inspects the `Control/Solve`/`Status` RPCs and the session `Auth`/`Secrets`/`SSH`/`FileSync`/`FileSend`/`Upload` callbacks per gRPC message, instead of admitting the whole `POST /session`/`POST /grpc` tunnel with zero inspection. The two are mutually exclusive: a config setting both fails validation with an error naming the conflict.
 
 To migrate, replace the acknowledgment with a `request_body.buildkit` policy scoped to what your Dockerfiles actually need. This is the minimum for a plain `docker build`/`docker compose build` of a local Dockerfile and context, tagging the result into the local image store (no push, no secrets, no remote context):
 
@@ -239,11 +239,11 @@ To migrate, replace the acknowledgment with a `request_body.buildkit` policy sco
      action: allow
 ```
 
-The rules admitting `POST /session` and `POST /grpc` don't change — only which acknowledgment or policy satisfies sockguard's startup admission check for those two rules changes. Widen from that minimum only as needed:
+The rules admitting `POST /session` and `POST /grpc` don't change. Only which acknowledgment or policy satisfies sockguard's startup admission check for those two rules changes. Widen from that minimum only as needed:
 
 - `docker push` / `--push`: add the destination registry hosts to `control.solve.allowed_exporter_registries`.
 - `RUN --mount=type=secret` / `type=ssh`: enable `session.secrets` / `session.ssh` with an exact ID allowlist.
-- Base-image pulls that need registry auth (most public registries included — Docker Hub issues anonymous pull tokens too — unless the daemon's own credentials already cover it): enable `session.auth` with the exact `allowed_registries` / `allowed_realms` / `allowed_scopes` your Dockerfiles need; these match exactly, not by pattern, so there's no single generic value that covers arbitrary images.
+- Base-image pulls that need registry auth (most public registries included, since Docker Hub issues anonymous pull tokens too, unless the daemon's own credentials already cover it): enable `session.auth` with the exact `allowed_registries` / `allowed_realms` / `allowed_scopes` your Dockerfiles need; these match exactly, not by pattern, so there's no single generic value that covers arbitrary images.
 - A remote (git/HTTP) build context: set `request_body.build.allow_remote_context: true`. A stdin or remote context that BuildKit streams back over the session also needs `session.upload.allow: true`.
 - `-o type=local` / `-o type=tar` output: add `local` / `tar` to `control.solve.allowed_exporters` **and** set `session.file_send.allow: true`. The exporter allowlist is empty by default and denies both.
 
@@ -421,6 +421,9 @@ Replace the image, and add the socket's group. Sockguard runs as UID 65532, so i
      volumes:
        - /var/run/docker.sock:/var/run/docker.sock:ro
      environment:
++      - SOCKGUARD_LISTEN_ADDRESS=0.0.0.0:2375
++      - SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true
++      - SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true
 +      - SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION=true
        - CONTAINERS=1
        - POST=0
@@ -428,7 +431,7 @@ Replace the image, and add the socket's group. Sockguard runs as UID 65532, so i
 
 The acknowledgement is required, not optional. `CONTAINERS=1` generates `allow GET,HEAD /containers/**`, and that admits `GET /containers/*/top`, `/archive`, `/export`, `/logs`, and `/attach/ws`, so without `SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION=true` Sockguard exits 1 at startup with an error naming those endpoints. `IMAGES=1`, `SERVICES=1`, and `TASKS=1` open the same class of surface. Unlike `GRPC=1`/`SESSION=1`, which auto-set their own acknowledgement when nothing else mediates that tunnel, compatibility mode never sets this one for you: the whole point is that a section-wide read grant should be a decision you made. Drop the acknowledgement once you move to YAML and allow only the list/inspect endpoints you actually need.
 
-One other difference from Tecnativa in that diff: Sockguard binds loopback `127.0.0.1:2375` by default rather than all interfaces, so a proxy other Compose services talk to over TCP also needs `SOCKGUARD_LISTEN_ADDRESS` plus both plaintext-TCP acknowledgements, or `SOCKGUARD_LISTEN_SOCKET` and a shared socket volume. See [Getting Started](/getting-started) for either block in full.
+The listen settings are in the diff because Sockguard binds loopback `127.0.0.1:2375` by default, while Tecnativa listens on all interfaces. Without them, other Compose services can't reach the proxy. Both plaintext-TCP acknowledgements mean anyone who can reach port 2375 can use the API without TLS or a client certificate, so don't publish the port. To use a shared socket volume instead, see [Getting Started](/getting-started).
 
 A third difference is a real permission change, not just a behavior parity gap: Sockguard's granular `ALLOW_*` vars (`ALLOW_START`, `ALLOW_STOP`, `ALLOW_RESTARTS`, and the rest) are honored independently of `POST`. Real Tecnativa's `haproxy.cfg` denies any non-GET request before it ever reaches the `ALLOW_*` rules, so `ALLOW_RESTARTS=1 POST=0` on Tecnativa grants nothing. The same combination on Sockguard grants working restart access. Audit your `ALLOW_*` settings before cutover if you were relying on `POST=0` to blanket-deny them.
 
@@ -532,7 +535,7 @@ wollomatic already does more than a basic path gate: regex allowlists per method
 
 Key differences:
 
-- Sockguard auto-strips API version prefixes — no need for `(v[0-9.]+/)?` in patterns
+- Sockguard auto-strips API version prefixes, so there's no need for `(v[0-9.]+/)?` in patterns
 - Glob patterns (`*`, `**`) instead of regex, in rule paths and in container-label values alike. A wollomatic regex copied across unchanged is read as a glob, so translate it: `.*` becomes `/**`, `^/containers/.*$` becomes `/containers/**`
 - That last translation is a slight widening, not an exact match: `^/containers/.*$` requires the literal `/containers/` to appear, so it does not match the bare path `/containers`, while sockguard's `/containers/**` does match `/containers` on its own, with nothing after the trailing slash
 - Every path, in a rule and in a label, must start with `/`
@@ -549,14 +552,28 @@ a network only it and Sockguard share, and allow that address:
 services:
   sockguard:
     image: ghcr.io/codeswhat/sockguard:3
+    group_add:
+      - "${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./sockguard.yaml:/etc/sockguard/sockguard.yaml:ro
+    environment:
+      - SOCKGUARD_LISTEN_ADDRESS=0.0.0.0:2375
+      - SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true
+      - SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true
     networks: [docker-api]
 
   traefik:
     image: traefik:v3
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.endpoint=tcp://sockguard:2375"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+    ports:
+      - "80:80"
     networks:
+      default: {}
       docker-api:
         ipv4_address: 172.30.0.10
 
@@ -571,10 +588,32 @@ networks:
 ```yaml filename="sockguard.yaml"
 clients:
   allowed_cidrs: ["172.30.0.10/32"]
+
+response:
+  redact_network_topology: false
+
+rules:
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+  - match: { method: GET, path: "/version" }
+    action: allow
+  - match: { method: GET, path: "/events" }
+    action: allow
+  - match: { method: GET, path: "/containers/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/json" }
+    action: allow
+  - match: { method: GET, path: "/networks" }
+    action: allow
+  - match: { method: "*", path: "/**" }
+    action: deny
 ```
 
-Traefik needs its public network as well. The Sockguard listener settings are
-the same as for any other TCP client.
+The two `SOCKGUARD_LISTEN_INSECURE_ALLOW_*` settings turn off TLS and client
+authentication, so the CIDR list and the private network are what keep other
+clients out. Don't publish port 2375.
 
 `clients.container_labels` doesn't look a caller up by name either. It reads
 allow labels from whichever container the source address belongs to.
@@ -632,7 +671,7 @@ Once migrated, tighten the broad `GET /**` allow into the specific list/inspect 
 
 ## From hectorm/cetusguard
 
-CetusGuard is the closest in spirit to Sockguard — a zero-dependency, default-deny proxy with method + path rules. Its rules use a `METHOD[,METHOD] PATTERN` grammar with regex patterns and `%VARIABLE%` placeholders; Sockguard expresses the same intent as YAML glob rules:
+CetusGuard is the closest in spirit to Sockguard: a zero-dependency, default-deny proxy with method + path rules. Its rules use a `METHOD[,METHOD] PATTERN` grammar with regex patterns and `%VARIABLE%` placeholders; Sockguard expresses the same intent as YAML glob rules:
 
 | CetusGuard rule | Sockguard rule |
 |-----------------|----------------|
@@ -644,19 +683,19 @@ CetusGuard is the closest in spirit to Sockguard — a zero-dependency, default-
 
 | CetusGuard | Sockguard |
 |------------|-----------|
-| `-frontend-addr` / `CETUSGUARD_FRONTEND_ADDR` | `listen.address` (TCP) or `listen.socket` (unix) — repeat the flag for multiple frontends and it maps to Sockguard's `listeners:` array, where each entry also needs a unique `name` and a non-empty `allowed_profiles` (see [Multiple Listeners](/configuration#multiple-listeners)), not the singular `listen:` block |
+| `-frontend-addr` / `CETUSGUARD_FRONTEND_ADDR` | `listen.address` (TCP) or `listen.socket` (unix). Repeat the flag for multiple frontends and it maps to Sockguard's `listeners:` array, where each entry also needs a unique `name` and a non-empty `allowed_profiles` (see [Multiple Listeners](/configuration#multiple-listeners)), not the singular `listen:` block |
 | `-backend-addr` / `CETUSGUARD_BACKEND_ADDR` | `upstream.socket` |
 | `-frontend-tls-cert` / `-frontend-tls-key` | `listen.tls.cert_file` / `listen.tls.key_file` |
 | `-frontend-tls-cacert` | `listen.tls.client_ca_file` (enables mTLS) |
 | `-backend-tls-cacert` / `-backend-tls-cert` / `-backend-tls-key` | `upstream.endpoints[].tls.ca_file` / `cert_file` / `key_file` |
 | `-rules` / `-rules-file` / `CETUSGUARD_RULES*` | The YAML `rules:` block |
 | `-log-level` / `CETUSGUARD_LOG_LEVEL` | `log.level` |
-| builtin `/_ping`, `/info`, `/version` rules | Allow them explicitly — Sockguard has no implicit allows |
+| builtin `/_ping`, `/info`, `/version` rules | Allow them explicitly. Sockguard has no implicit allows |
 
 Key differences:
 
 - Sockguard auto-strips Docker API version prefixes (`/v1.45/…`) before matching, so patterns never account for them
 - Glob patterns (`*`, `**`) with auto-anchoring instead of regex
 - CetusGuard filters on method + path, plus the query string when a rule's regex contains `\?` (v1.2.0); Sockguard's `match.query` constrains parameters by key instead of by regex, and Sockguard adds request-body inspection, named per-client profiles, owner isolation, read-side visibility/redaction, rate limits, and metrics on top
-- Both tools support remote daemon upstreams; Sockguard uses `upstream.endpoints` (YAML) or the `DOCKER_HOST`/`DOCKER_TLS`/`DOCKER_TLS_VERIFY`/`DOCKER_CERT_PATH` drop-in — see [Remote Upstreams & Failover](/multi-host) for the full guide.
+- Both tools support remote daemon upstreams; Sockguard uses `upstream.endpoints` (YAML) or the `DOCKER_HOST`/`DOCKER_TLS`/`DOCKER_TLS_VERIFY`/`DOCKER_CERT_PATH` drop-in. See [Remote Upstreams & Failover](/multi-host) for the full guide.
 - Sockguard's listener enforces a TLS 1.3 floor with no override; CetusGuard's frontend and backend both floor at TLS 1.2. Reused mTLS keypairs still work, but a client that never negotiates above TLS 1.2 needs upgrading before cutover, or the handshake fails.

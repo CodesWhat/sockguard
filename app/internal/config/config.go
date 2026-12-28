@@ -1450,7 +1450,7 @@ type EndpointConfigRequestBodyConfig struct {
 	// EndpointConfig and container-create's deprecated top-level MacAddress
 	// field. Default false.
 	AllowMACPinning bool `mapstructure:"allow_mac_pinning"`
-	// AllowGwPriority permits GwPriority (Engine API 1.55+, which network
+	// AllowGwPriority permits GwPriority (Engine API 1.48+, which network
 	// provides the container's default gateway when attached to more than
 	// one). Default false.
 	AllowGwPriority bool `mapstructure:"allow_gw_priority"`

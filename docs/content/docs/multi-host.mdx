@@ -7,9 +7,9 @@ By default sockguard reaches Docker through a local unix socket. The `upstream.e
 
 ## When to use this
 
-- **Single remote daemon** — Docker runs on a different host than sockguard (a build host, a CI worker, a remote VM). You want mTLS between them so the daemon API is not exposed as plaintext on the wire.
-- **HA / redundancy** — you have two daemon hosts behind keepalived or a Swarm manager HA pair and want sockguard to stay healthy when one goes down.
-- **`docker -H tcp://…` migration** — you already have `DOCKER_HOST` / `DOCKER_TLS` / `DOCKER_TLS_VERIFY` / `DOCKER_CERT_PATH` set and want zero-config drop-in (see [DOCKER_* environment drop-in](#docker_-environment-drop-in) below).
+- **Single remote daemon**: Docker runs on a different host than sockguard (a build host, a CI worker, a remote VM). You want mTLS between them so the daemon API is not exposed as plaintext on the wire.
+- **HA / redundancy**: you have redundant paths to one daemon or Swarm cluster, such as a pair of Swarm managers, and want Sockguard to stay healthy when one goes down. Independent Docker hosts don't qualify. See [Same-daemon constraint](#same-daemon-constraint).
+- **`docker -H tcp://…` migration**: you already have `DOCKER_HOST` / `DOCKER_TLS` / `DOCKER_TLS_VERIFY` / `DOCKER_CERT_PATH` set and want zero-config drop-in (see [DOCKER_* environment drop-in](#docker_-environment-drop-in) below).
 
 ## Single remote daemon (TCP + mTLS)
 
@@ -27,7 +27,7 @@ upstream:
 
 `ca_file` is the CA that issued the daemon's TLS certificate. `cert_file` / `key_file` are the client keypair the daemon uses to authenticate sockguard. This mirrors the standard Docker mTLS setup (`dockerd --tlsverify`).
 
-Sockguard's upstream TLS client floors at **TLS 1.2** when dialing a daemon — not the TLS 1.3 minimum the inbound listener enforces. The looser floor is deliberate: it keeps sockguard compatible with daemons (and the OS TLS stacks behind them) that don't yet negotiate TLS 1.3, while the listener — the side you control and expose to clients — stays at 1.3. Both sides still negotiate the highest version both peers support, so a modern daemon connects over 1.3 regardless.
+Sockguard's upstream TLS client floors at **TLS 1.2** when dialing a daemon, not the TLS 1.3 minimum the inbound listener enforces. The looser floor is deliberate: it keeps sockguard compatible with daemons (and the OS TLS stacks behind them) that don't yet negotiate TLS 1.3, while the listener (the side you control and expose to clients) stays at 1.3. Both sides still negotiate the highest version both peers support, so a modern daemon connects over 1.3 regardless.
 
 When `endpoints` is non-empty, `upstream.socket` is ignored. You cannot mix a local socket fallback with remote endpoints.
 
@@ -70,18 +70,18 @@ upstream:
 
 ### How failover works
 
-- **Active endpoint** — each new request selects the first known-healthy endpoint in list order. `dockerd-a` wins when both are healthy. Policy lookups, forwarding and stream upgrades for that request use the same endpoint, even if the active selection changes during the request.
-- **Health probe** — sockguard dials each endpoint on the `health_interval` (TCP connect + TLS handshake for TLS endpoints). A probe that times out or is refused marks that endpoint unhealthy.
-- **On dial failure during a request** — the selected endpoint is demoted immediately. The in-flight request fails and the client sees an error. The next request routes to the next healthy endpoint.
-- **No automatic retry** — the failing request is not retried. Docker writes are not idempotent, so a silent retry after a connection drop could execute an operation twice. Callers are expected to retry if the operation is safe to repeat.
-- **Recovery** — a demoted endpoint is re-probed on the health interval. Once it passes, it resumes its position in the priority order.
+- **Active endpoint**: each new request selects the first known-healthy endpoint in list order. `dockerd-a` wins when both are healthy. Policy lookups, forwarding and stream upgrades for that request use the same endpoint, even if the active selection changes during the request.
+- **Health probe**: sockguard dials each endpoint on the `health_interval` (TCP connect + TLS handshake for TLS endpoints). A probe that times out or is refused marks that endpoint unhealthy.
+- **On dial failure during a request**: the selected endpoint is demoted immediately. The in-flight request fails and the client sees an error. The next request routes to the next healthy endpoint.
+- **No automatic retry**: the failing request is not retried. Docker writes are not idempotent, so a silent retry after a connection drop could execute an operation twice. Callers are expected to retry if the operation is safe to repeat.
+- **Recovery**: a demoted endpoint is re-probed on the health interval. Once it passes, it resumes its position in the priority order.
 
-> **Set `health_interval` to a negative value to disable continuous probing.** Sockguard will still detect failures at request time, but will not issue background health probes. Useful when probe traffic to the daemon is undesirable (metered links, audit-heavy environments). One probe still runs at startup regardless — the resolver seeds every endpoint's health state once before the loop checks the interval — so the active endpoint is chosen from real probe results rather than from list order alone. Only the *recurring* probes are suppressed.
+> **Set `health_interval` to a negative value to disable continuous probing.** Sockguard will still detect failures at request time, but will not issue background health probes. Useful when probe traffic to the daemon is undesirable (metered links, audit-heavy environments). One probe still runs at startup regardless (the resolver seeds every endpoint's health state once before the loop checks the interval), so the active endpoint is chosen from real probe results rather than from list order alone. Only the *recurring* probes are suppressed.
 
 ## Same-daemon constraint
 
 <Callout type="warn">
-All endpoints in the list MUST point to the same logical Docker daemon or Swarm cluster. This is active/passive redundancy — not load balancing or fan-out across different daemons.
+All endpoints in the list MUST point to the same logical Docker daemon or Swarm cluster. This is active/passive redundancy, not load balancing or fan-out across different daemons.
 
 Local containers, exec sessions, volumes and BuildKit sessions stay with their daemon. A Swarm manager failover can leave those resources unavailable on the next request. A BuildKit workflow spanning multiple requests must use the same configured upstream entry. Start the workflow again if failover changes that entry, even when both entries address the same engine.
 
@@ -103,7 +103,7 @@ upstream:
       insecure_allow_plain_tcp: true
 ```
 
-`insecure_allow_plain_tcp: true` permits a `tcp://` endpoint with no TLS material at all. The Docker API is sent in plaintext — any host on the path can read or inject requests. Only use this on a private, trusted network with no external exposure. The flag mirrors the same acknowledgment on the listener side (`listen.insecure_allow_plain_tcp`).
+`insecure_allow_plain_tcp: true` permits a `tcp://` endpoint with no TLS material at all. The Docker API is sent in plaintext, so any host on the path can read or inject requests. Only use this on a private, trusted network with no external exposure. The flag mirrors the same acknowledgment on the listener side (`listen.insecure_allow_plain_tcp`).
 
 ### v2 only: skip server certificate verification
 
@@ -147,7 +147,7 @@ Sockguard follows the Docker CLI's presence semantics: an empty or unset TLS var
 
 When TLS is enabled, the certificate directory is `DOCKER_CERT_PATH` when non-empty, otherwise `DOCKER_CONFIG` when non-empty, otherwise `~/.docker`. `ca.pem` is required and replaces the system root pool. `cert.pem` and `key.pem` are optional as a pair. This is the same lookup the Docker CLI applies, including when no explicit certificate path is set.
 
-A verified-TLS or plaintext Docker CLI setup works with zero YAML changes — just point sockguard at the same env vars your client uses. To override any of these, set `upstream.endpoints` in YAML, which takes precedence over the environment.
+A verified-TLS or plaintext Docker CLI setup works with zero YAML changes. Just point sockguard at the same env vars your client uses. To override any of these, set `upstream.endpoints` in YAML, which takes precedence over the environment.
 
 ## Reload immutability
 
@@ -191,11 +191,11 @@ upstream:
     health_timeout: "2s"     # empty = 2s default
 ```
 
-Per-endpoint fields inside `endpoints` cannot be set via environment variable — list types require YAML. The failover timing fields have env-var equivalents:
+Per-endpoint fields inside `endpoints` cannot be set via environment variable, because list types require YAML. The failover timing fields have env-var equivalents:
 
 | Variable | YAML field | Default | Description |
 |---|---|---|---|
-| `SOCKGUARD_UPSTREAM_REQUEST_TIMEOUT` | `upstream.request_timeout` | `"60s"` | Total per-request deadline. Set `off` (or `""`) to disable — prefer `off` via env var since an explicitly empty value is treated as unset. Reload-mutable. |
+| `SOCKGUARD_UPSTREAM_REQUEST_TIMEOUT` | `upstream.request_timeout` | `"60s"` | Total per-request deadline. Set `off` (or `""`) to disable. Prefer `off` via env var since an explicitly empty value is treated as unset. Reload-mutable. |
 | `SOCKGUARD_UPSTREAM_HIJACK_INACTIVITY_TIMEOUT` | `upstream.hijack_inactivity_timeout` | `"10m"` | Connection-wide idle deadline for hijacked attach/exec-start streams. Must be a positive duration; no `off` spelling. Reload-mutable. |
 | `SOCKGUARD_UPSTREAM_FLAVOR` | `upstream.flavor` | `auto` | Which engine is behind the upstream: `auto`, `docker`, or `podman`. Every mode probes each endpoint at startup; explicit values can resolve an unidentified engine, but Docker cannot override positive Podman identity. Reload-immutable. See [Configuration](/configuration#yaml-config-recommended). |
 | `SOCKGUARD_UPSTREAM_FAILOVER_HEALTH_INTERVAL` | `upstream.failover.health_interval` | `""` (resolver default: 5s) | Background probe interval per endpoint. Empty uses the 5s resolver default; negative disables probing. |

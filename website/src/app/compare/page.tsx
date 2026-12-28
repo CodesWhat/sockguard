@@ -106,8 +106,8 @@ export default function ComparePage() {
               Sockguard vs Alternatives
             </h1>
             <p className="cp-sub">
-              We built Sockguard to go further than any existing Docker socket proxy. Click any tool
-              to see exactly how we compare.
+              Compare what each proxy inspects and controls. Choose a tool for a side-by-side
+              comparison.
             </p>
           </div>
         </section>

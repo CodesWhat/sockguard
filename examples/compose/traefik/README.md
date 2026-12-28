@@ -9,17 +9,17 @@
 | Control | Status |
 |---|---|
 | sockguard: `read_only`, `cap_drop: ALL`, `no-new-privileges` | Enabled |
-| No raw socket in Traefik container | Yes — named volume unix socket |
+| No raw socket in Traefik container | Yes: named volume unix socket |
 | GET-only (no write access) | Yes |
-| Raw log/archive/export streams denied | Yes — no `insecure_allow_read_exfiltration` |
-| Matches bundled preset | Yes — same narrowly enumerated paths |
+| Raw log/archive/export streams denied | Yes: no `insecure_allow_read_exfiltration` |
+| Matches bundled preset | Yes: same narrowly enumerated paths |
 
 ## Usage
 
-Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -c '%g'`; macOS: `stat -f '%g'`):
+Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -Lc '%g'`; macOS: `stat -Lf '%g'`):
 
 ```bash
-export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)  # macOS: stat -f '%g'
+export DOCKER_SOCK_GID=$(stat -Lc '%g' /var/run/docker.sock)  # macOS: stat -Lf '%g'
 docker compose up -d
 ```
 

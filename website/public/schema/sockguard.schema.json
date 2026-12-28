@@ -1349,7 +1349,7 @@
           "type": ["boolean", "null"]
         },
         "allow_gw_priority": {
-          "description": "AllowGwPriority permits GwPriority (Engine API 1.55+, which network provides the container's default gateway when attached to more than one). Default false.",
+          "description": "AllowGwPriority permits GwPriority (Engine API 1.48+, which network provides the container's default gateway when attached to more than one). Default false.",
           "type": ["boolean", "null"]
         },
         "allow_link_local_ips": {

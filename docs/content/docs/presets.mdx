@@ -5,7 +5,36 @@ description: Ready-made sockguard configs for drydock, drydock with self-update,
 
 Sockguard ships with ready-made config presets for common Docker consumers. All presets are bundled in the container image at `/etc/sockguard/`.
 
+## Choose a preset
+
+Start with the narrowest preset that covers the job. The names below are filenames without `.yaml`. Check the individual sections for optional permissions and client settings.
+
+| Client | Preset | Key permissions |
+| --- | --- | --- |
+| Drydock or Portwing | `drydock`, `portwing` | Start with the base policy. For Compose, choose the corresponding `-with-compose` variant. |
+| Drydock or Portwing builds | `-with-build` or `-with-mediated-build` | Choose the first for the classic builder or the second for BuildKit. |
+| Drydock self-update or Portwing exec | `drydock-with-selfupdate`, `portwing-with-exec` | Add the exec calls used by the update helper. |
+| Traefik, Caddy or TSDProxy | `traefik`, `caddy-docker-proxy`, `tsdproxy` | Read routing and container information for service discovery. |
+| Homepage, Glance or Homarr | `homepage`, `glance`, `homarr` | Read container information for dashboard widgets. |
+| Dozzle | `dozzle`, `dozzle-with-actions`, `dozzle-with-shell` | Start with logs. Choose actions for start, stop and restart, or shell for interactive exec. |
+| Vector or CrowdSec | `vector`, `crowdsec` | Read container logs. |
+| Telegraf, Netdata, Uptime Kuma or Beszel | `telegraf`, `netdata`, `uptime-kuma`, `beszel` | Read the status or metrics each monitor needs. |
+| Arcane or Komodo | `arcane`, `komodo` | For writes, review `arcane-with-management` or `komodo-with-deploy` first. |
+| Dockhand, including Hawser | `dockhand` | Monitor containers. |
+| Docker MCP Server | `docker-mcp` | Read inventory, logs and stats. Treat the output as data shared with the model. |
+| Nextcloud HaRP or authentik | `nextcloud-harp`, `authentik` | Manage ExApps or Docker outposts. |
+| Dockge or Portainer | `dockge`, `portainer` | Deploy Compose stacks with Dockge. Portainer needs broad administrative access. |
+| Diun or WUD | `diun`, `wud` | Check for updates without replacing containers. |
+| Watchtower or Autoheal | `watchtower`, `autoheal` | Recreate containers for updates or restart unhealthy containers. |
+| docker-volume-backup or Ofelia | `docker-volume-backup`, `ofelia` | Stop and start containers for backups or run scheduled exec jobs. |
+| CI runners | `github-actions-runner`, `gitlab-runner`, `jenkins`, `woodpecker` | Create and clean up job containers. Check each preset’s limits on mounts and privileges. |
+| General read access | `readonly`, `podman-readonly` | Read Docker resources or use the Podman variant for native libpod routes. |
+| CIS checks | `cis-docker-benchmark` | Enforce selected container runtime controls on creation. |
+
 ## Consumer conformance status
+
+<details className="release-summary">
+<summary>Test results by preset</summary>
 
 A preset's rules are only as good as the call list they were written from, so each one carries a status for how that list was checked.
 
@@ -60,6 +89,8 @@ A preset's rules are only as good as the call list they were written from, so ea
 
 The Uptime Kuma, Beszel, Arcane and Dockge local smoke tests ran on Docker Engine 29.9.1 on December 4, 2026, using the published Sockguard 3.0.0 image and the development branch's example policies. Each smoke test checks the workflow and denial listed in the table. The Dozzle harness also checks for unreviewed routes.
 
+</details>
+
 ## Drydock (`drydock.yaml`)
 
 Optimized for the [drydock](https://github.com/CodesWhat/drydock) container update manager.
@@ -72,7 +103,7 @@ Optimized for the [drydock](https://github.com/CodesWhat/drydock) container upda
 # Allows: image read, pull, remove
 # Allows: network read + connect, volume read, distribution, Swarm service reads
 # Denies: exec, build, swarm writes, secrets, plugins, raw archive/export/logs/attach streams
-# container-create bodies are inspected by default — add host bind-mount sources to
+# container-create bodies are inspected by default. Add host bind-mount sources to
 # request_body.container_create.allowed_bind_mounts if your updates require them.
 # image pulls are inspected too; this preset explicitly allows arbitrary registries
 # while still denying image imports via fromSrc
@@ -82,7 +113,7 @@ Optimized for the [drydock](https://github.com/CodesWhat/drydock) container upda
 # anonymous-volume and legacy-link deletion denied
 # the stock "runc" runtime is allowlisted (request_body.container_create.allowed_runtimes)
 # because drydock recreates containers from their inspect spec, which usually carries an
-# explicit HostConfig.Runtime — without it every update would 403 at /containers/create
+# explicit HostConfig.Runtime. Without it every update would 403 at /containers/create
 # Three response redactions are off: redact_mount_paths, redact_container_env
 # and redact_network_topology. redact_sensitive_data stays on, at its default.
 # Drydock recreates a container from its own
@@ -132,14 +163,14 @@ path and you need the finalize callback to complete cleanly.
 # port 3000; update the exact value if you configure a different server port
 ```
 
-Without this preset (using drydock.yaml), the self-update still completes — the
-old container is renamed, the new one starts — but the finalize callback exec is
+Without this preset (using drydock.yaml), the self-update still completes (the
+old container is renamed, the new one starts), but the finalize callback exec is
 denied and drydock logs the failure. Use this preset to get a clean finalize.
 
 ## Drydock with Compose (`drydock-with-compose.yaml`)
 
 Extends the drydock preset with the network and volume lifecycle a
-`docker compose` stack needs — the same gap `portwing-with-compose.yaml`
+`docker compose` stack needs, the same gap `portwing-with-compose.yaml`
 closes for Portwing.
 
 **Use for:** drydock deployments that recreate a `docker-compose.yml` stack
@@ -149,13 +180,13 @@ through this proxy, not just a single standalone container.
 # Extends drydock.yaml with:
 # Allows: POST /networks/create, DELETE /networks/*, POST /networks/*/disconnect
 #         POST /volumes/create, DELETE /volumes/*
-# (POST /networks/*/connect is already allowed by drydock.yaml — untouched)
+# (POST /networks/*/connect is already allowed by drydock.yaml, untouched)
 # Body inspection for the new endpoints reuses drydock.yaml's existing
 # network/volume create guardrails (deny custom drivers/driver opts by default)
 # Container removal additionally permits Compose's force and anonymous-volume
 # cleanup controls; legacy link deletion stays denied
 # Still denied: /build, /session, /grpc. `docker compose build` / `up --build`
-# with default settings never calls POST /build at all — it drives dockerd's
+# with default settings never calls POST /build at all. It drives dockerd's
 # embedded BuildKit over the hijacked, unversioned /session and /grpc streams
 # instead, both denied here. Use drydock-with-mediated-build.yaml if you want
 # `--build` support with BuildKit's default (no env var) transport, fully
@@ -179,16 +210,16 @@ Extends `drydock-with-compose.yaml` with **classic builder only** support for
 inspect build requests rather than blanket-deny them.
 
 **Use for:** drydock-managed compose stacks that build images locally instead
-of only pulling pre-built ones — with the caveat that the client must run with
+of only pulling pre-built ones, with the caveat that the client must run with
 `DOCKER_BUILDKIT=0` set (see below).
 
 ```yaml
 # Extends drydock-with-compose.yaml with:
-# Allows: POST /build — classic builder only, request_body.build left at its
+# Allows: POST /build (classic builder only), request_body.build left at its
 #         secure defaults (allow_remote_context/allow_host_network/
 #         allow_run_instructions all false)
 # Still denies: /session, /grpc, and any moby.buildkit.v1.Control method path
-# — this preset does not open either endpoint, no insecure_accept_opaque_
+# because this preset does not open either endpoint, no insecure_accept_opaque_
 # buildkit_tunnels acknowledgment (now deprecated) and no request_body.buildkit
 # mediation policy. THIS FAILURE IS INTENTIONAL: modern Buildx defaults to
 # BuildKit, so a default `docker compose build` against this preset still
@@ -200,7 +231,7 @@ of only pulling pre-built ones — with the caveat that the client must run with
 
 ## Drydock with Mediated Build (`drydock-with-mediated-build.yaml`)
 
-Extends `drydock-with-compose.yaml` with **mediated BuildKit** support —
+Extends `drydock-with-compose.yaml` with **mediated BuildKit** support:
 `docker compose build` / `up --build` run with BuildKit enabled (the Docker
 CLI default, no `DOCKER_BUILDKIT=0` needed). Sockguard terminates the
 `POST /session`/`POST /grpc` tunnel as h2c and inspects every gRPC message
@@ -212,10 +243,10 @@ this preset's classic-builder sibling gets for `/build`.
 
 ```yaml
 # Extends drydock-with-compose.yaml with:
-# Allows: POST /session, POST /grpc — mediated only; request_body.buildkit
+# Allows: POST /session, POST /grpc (mediated only); request_body.buildkit
 #         admits Control.Solve (an "image"-typed exporter, no push registry
 #         allowlisted), Control.Info/ListWorkers/Status (worker metadata and
-#         ref-owned build progress), and Session.FileSync (REQUIRED — this is
+#         ref-owned build progress), and Session.FileSync (REQUIRED: this is
 #         how the Dockerfile and context reach buildkitd; still subject to
 #         the same RUN-instruction hold-and-inspect scan classic /build gets,
 #         since allow_run_instructions stays false)
@@ -223,13 +254,13 @@ this preset's classic-builder sibling gets for `/build`.
 # (allow_remote_context/allow_host_network/allow_run_instructions all false),
 # reused verbatim for Solve's own entitlement/frontend checks
 # Left denied by default (widen only if you need it): session.auth (base-image
-# pulls needing registry auth — exact realm/scope match, no generic default
+# pulls needing registry auth: exact realm/scope match, no generic default
 # covers arbitrary Dockerfiles), session.secrets/ssh (RUN --mount=type=secret/
 # ssh), session.file_send/upload (local/tar export, remote/stdin context)
 # Still denies: classic POST /build (use drydock-with-build.yaml instead) and
 # the literal /moby.buildkit.v1.Control/<Method> probe path (no h2c upgrade
 # for any mediator to terminate)
-# insecure_accept_opaque_buildkit_tunnels is NOT set — it is deprecated and
+# insecure_accept_opaque_buildkit_tunnels is NOT set. It is deprecated and
 # mutually exclusive with request_body.buildkit
 ```
 
@@ -250,13 +281,13 @@ any remote Docker agent that needs lifecycle control, image pull, and event stre
 #         can re-attach extra networks on recreate), volume read, distribution,
 #         Swarm service reads
 # Denies: exec, build, swarm writes, secrets, plugins, raw archive/export/attach streams
-# insecure_allow_read_exfiltration=true — required because GET /containers/*/logs and
+# insecure_allow_read_exfiltration=true, required because GET /containers/*/logs and
 # GET /containers/*/top are allowed (Portwing's GetContainerLogs() and process view); logs can
 # carry secrets and top returns process command lines. Drop those rules and this
 # flag to harden. top requests carrying ps_args are denied, because ps_args reaches the
 # host's ps and its `e` flag prints each process's environment. /containers/*/archive, /export, /attach stay denied (bulk-exfil paths).
 # Response redactions disabled (redact_mount_paths=false, redact_container_env=false,
-# redact_network_topology=false) — required for drydock passthrough topology so
+# redact_network_topology=false), required for drydock passthrough topology so
 # inspect data forwarded to drydock is not corrupted by "<redacted>" placeholders
 # Standalone operators not paired with drydock can re-enable all three redactions
 # deny_verbosity: verbose returns detailed denial reasons to the caller.
@@ -286,7 +317,7 @@ drydock edge mode exec calls).
 # Exec body inspection: allow_privileged=false, allow_root_user=true
 # (most container workloads run as root; set false + use allowed_commands for
 # non-root or command-pinned deployments)
-# insecure_allow_body_blind_writes=true — interactive exec can't be pinned to a fixed argv,
+# insecure_allow_body_blind_writes=true, because interactive exec can't be pinned to a fixed argv,
 # so the body-blind-write guard is bypassed; the allow_privileged/allow_root_user layer still
 # applies. insecure_allow_read_exfiltration=true is inherited from portwing.yaml for the
 # GET /containers/*/logs rule (see the Portwing section above).
@@ -312,7 +343,7 @@ plain container orchestration.
 # Container removal additionally permits Compose's force and anonymous-volume
 # cleanup controls; legacy link deletion stays denied
 # Still denied: /build, /session, /grpc. `docker compose build` / `up --build`
-# with default settings never calls POST /build at all — it drives dockerd's
+# with default settings never calls POST /build at all. It drives dockerd's
 # embedded BuildKit over the hijacked, unversioned /session and /grpc streams
 # instead, both denied here. Use portwing-with-mediated-build.yaml if you want
 # `--build` support with BuildKit's default (no env var) transport, fully
@@ -322,7 +353,7 @@ plain container orchestration.
 # Transport section of the security model docs for the full breakdown.
 # insecure_allow_read_exfiltration=true is inherited from portwing.yaml for the
 # GET /containers/*/logs rule (see the Portwing section above)
-# Exec is denied, same as portwing.yaml — combine with portwing-with-exec.yaml's
+# Exec is denied, same as portwing.yaml. Combine with portwing-with-exec.yaml's
 # request_body.exec block by hand if you need both compose deploys and exec
 ```
 
@@ -332,16 +363,16 @@ Extends `portwing-with-compose.yaml` with **classic builder only** support
 for `docker compose build` / `up --build`.
 
 **Use for:** Portwing-managed compose stacks that build images locally
-instead of only pulling pre-built ones — with the caveat that the client must
+instead of only pulling pre-built ones, with the caveat that the client must
 run with `DOCKER_BUILDKIT=0` set (see below).
 
 ```yaml
 # Extends portwing-with-compose.yaml with:
-# Allows: POST /build — classic builder only, request_body.build left at its
+# Allows: POST /build (classic builder only), request_body.build left at its
 #         secure defaults (allow_remote_context/allow_host_network/
 #         allow_run_instructions all false)
 # Still denies: /session, /grpc, and any moby.buildkit.v1.Control method path
-# — this preset does not open either endpoint, no insecure_accept_opaque_
+# because this preset does not open either endpoint, no insecure_accept_opaque_
 # buildkit_tunnels acknowledgment (now deprecated) and no request_body.buildkit
 # mediation policy. THIS FAILURE IS INTENTIONAL: modern Buildx defaults to
 # BuildKit, so a default `docker compose build` against this preset still
@@ -355,7 +386,7 @@ run with `DOCKER_BUILDKIT=0` set (see below).
 
 ## Portwing with Mediated Build (`portwing-with-mediated-build.yaml`)
 
-Extends `portwing-with-compose.yaml` with **mediated BuildKit** support —
+Extends `portwing-with-compose.yaml` with **mediated BuildKit** support:
 `docker compose build` / `up --build` run with BuildKit enabled (the Docker
 CLI default, no `DOCKER_BUILDKIT=0` needed). Sockguard terminates the
 `POST /session`/`POST /grpc` tunnel as h2c and inspects every gRPC message
@@ -367,10 +398,10 @@ this preset's classic-builder sibling gets for `/build`.
 
 ```yaml
 # Extends portwing-with-compose.yaml with:
-# Allows: POST /session, POST /grpc — mediated only; request_body.buildkit
+# Allows: POST /session, POST /grpc (mediated only); request_body.buildkit
 #         admits Control.Solve (an "image"-typed exporter, no push registry
 #         allowlisted), Control.Info/ListWorkers/Status (worker metadata and
-#         ref-owned build progress), and Session.FileSync (REQUIRED — this is
+#         ref-owned build progress), and Session.FileSync (REQUIRED: this is
 #         how the Dockerfile and context reach buildkitd; still subject to
 #         the same RUN-instruction hold-and-inspect scan classic /build gets,
 #         since allow_run_instructions stays false)
@@ -378,7 +409,7 @@ this preset's classic-builder sibling gets for `/build`.
 # (allow_remote_context/allow_host_network/allow_run_instructions all false),
 # reused verbatim for Solve's own entitlement/frontend checks
 # Left denied by default (widen only if you need it): session.auth (base-image
-# pulls needing registry auth — exact realm/scope match, no generic default
+# pulls needing registry auth: exact realm/scope match, no generic default
 # covers arbitrary Dockerfiles), session.secrets/ssh (RUN --mount=type=secret/
 # ssh), session.file_send/upload (local/tar export, remote/stdin context)
 # Still denies: classic POST /build (use portwing-with-build.yaml instead) and
@@ -386,7 +417,7 @@ this preset's classic-builder sibling gets for `/build`.
 # for any mediator to terminate)
 # insecure_allow_read_exfiltration=true is inherited from portwing.yaml for the
 # GET /containers/*/logs rule (see the Portwing section above)
-# insecure_accept_opaque_buildkit_tunnels is NOT set — it is deprecated and
+# insecure_accept_opaque_buildkit_tunnels is NOT set. It is deprecated and
 # mutually exclusive with request_body.buildkit
 ```
 
@@ -1307,7 +1338,7 @@ Minimal access for [docker-autoheal](https://github.com/willfarrell/docker-autoh
 # Allows: GET /containers/json and GET /containers/*/json (autoheal reads health
 #         status from inspect, not from the list), POST /containers/*/restart
 # Allows: /_ping (GET and HEAD), GET /version, GET /events (a live stream)
-# Denies: everything else — the most restrictive write preset
+# Denies: everything else (the most restrictive write preset)
 ```
 
 ## GitHub Actions Self-Hosted Runner (`github-actions-runner.yaml`)
@@ -1329,15 +1360,15 @@ with its own lists can't be recreated through this preset.
 # Denies: privileged containers, privileged exec, host namespace sharing, bind mounts,
 #         capability additions, build, swarm, secrets, plugins,
 #         raw tarball export (/containers/*/export, /images/*/get)
-# insecure_allow_body_blind_writes=true — exec argv is not command-pinned (workflow steps are
-# arbitrary); only privileged exec is denied. insecure_allow_read_exfiltration=true — the runner
+# insecure_allow_body_blind_writes=true, since exec argv is not command-pinned (workflow steps are
+# arbitrary); only privileged exec is denied. insecure_allow_read_exfiltration=true, since the runner
 # streams job output via the logs and attach APIs. Gate the proxy socket to the runner process
 # via clients.unix_peer_profiles or clients.allowed_cidrs to bound both.
 ```
 
 The preset enforces what a workflow can *do* once admitted. Pair it
 with `clients.allowed_cidrs` (TCP listener) or `clients.unix_peer_profiles`
-(unix listener) to authenticate which process is connecting — sockguard
+(unix listener) to authenticate which process is connecting. Sockguard
 on its own does not know which runner identity is on the other end. The runner
 cleans up with `docker rm --force`, so force removal is enabled; anonymous-volume
 and legacy-link deletion stay denied.
@@ -1370,8 +1401,8 @@ can't be recreated through this preset.
 # Denies: privileged containers (even if config.toml asks for them), privileged exec,
 #         host namespace sharing, bind mounts, capability additions, build, swarm,
 #         secrets, plugins, raw tarball export (/containers/*/export, /images/*/get)
-# insecure_allow_body_blind_writes=true — exec argv is not command-pinned; the runner injects
-# arbitrary job-step commands. insecure_allow_read_exfiltration=true — job trace output streams
+# insecure_allow_body_blind_writes=true, since exec argv is not command-pinned; the runner injects
+# arbitrary job-step commands. insecure_allow_read_exfiltration=true, since job trace output streams
 # via the logs and attach APIs. Gate the proxy socket to the runner via clients.unix_peer_profiles
 # or clients.allowed_cidrs to bound both.
 ```
@@ -1451,7 +1482,7 @@ Turns sockguard into an admission gate for the inspectable subset of
 the [CIS Docker Benchmark v1.6.0](https://www.cisecurity.org/benchmark/docker)
 Section 5 (Container Runtime) controls.
 
-**Use for:** any deployment that has to evidence CIS posture — every
+**Use for:** any deployment that has to evidence CIS posture. Every
 non-compliant `docker run` is rejected at the API boundary with `403`
 before dockerd executes it. Unmasked system paths (`systempaths=unconfined`, a
 required default path left out of `MaskedPaths` or `ReadonlyPaths`, or a custom
@@ -1460,7 +1491,7 @@ recreated here) and SELinux disable are refused too.
 
 ```yaml
 # Enforces CIS 5.3, 5.4, 5.5, 5.9, 5.10, 5.11, 5.12, 5.15, 5.16, 5.17,
-#          5.21, 5.22, 5.23, 5.25, 5.28, 5.30
+#          5.19, 5.20, 5.21, 5.22, 5.23, 5.24, 5.25, 5.28, 5.30
 # 5.31 needs deployment evidence that workloads use the proxy socket
 # without mounting the Docker socket.
 # Allows:  container/image/network/volume reads, container lifecycle
@@ -1492,8 +1523,8 @@ A rule of your own that allows the route logs a startup warning naming it.
 
 ## Podman Read-Only (`podman-readonly.yaml`)
 
-Read-only monitoring posture covering both of Podman's API surfaces — the
-Docker-compat `/vN.NN/...` paths and the native `/libpod/...` paths — in one
+Read-only monitoring posture covering both of Podman's API surfaces (the
+Docker-compat `/vN.NN/...` paths and the native `/libpod/...` paths) in one
 file. See the [Podman guide](/podman) for the full routing model.
 
 **Use for:** dashboards and monitoring tools watching a Podman host.
@@ -1501,7 +1532,7 @@ file. See the [Podman guide](/podman) for the full routing model.
 ```yaml
 # Allows: GET list/inspect/stats/top/changes on containers; list/inspect
 #         (+ history on the Docker-compat side) on images; list/inspect
-#         only on networks, volumes, secrets — plus pod list/inspect/stats
+#         only on networks, volumes, secrets, plus pod list/inspect/stats
 #         (libpod only) and health/version/info/events, on both surfaces
 # Denies: all writes on both surfaces, including libpod-only writes
 #         (pod create, play/kube); archive/export/logs/attach/get/push
@@ -1544,6 +1575,9 @@ services:
     environment:
       - SOCKGUARD_LISTEN_SOCKET=/var/run/sockguard/sockguard.sock
     command: ["serve", "-c", "/etc/sockguard/drydock.yaml"]
+
+volumes:
+  sockguard-socket:
 ```
 
 Neither addition is optional. No preset sets `listen.socket` and the default is

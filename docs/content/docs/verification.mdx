@@ -5,8 +5,8 @@ description: Verify signatures and reproduce Sockguard Go binaries from pinned s
 
 Every sockguard release is signed with [cosign](https://github.com/sigstore/cosign)
 using GitHub Actions OIDC keyless signing. Before running a sockguard
-image in production, verify it against the expected signing identity —
-this is the only reliable way to be sure you're running a binary we
+image in production, verify it against the expected signing identity.
+This is the only reliable way to be sure you're running a binary we
 actually published.
 
 ## What cosign verifies
@@ -34,7 +34,7 @@ The signing identity is the full GitHub Actions workflow reference:
   `https://token.actions.githubusercontent.com`
 
 If either value differs from what cosign finds in the signature, the
-image was not produced by our release pipeline — **do not run it**.
+image was not produced by our release pipeline, so **do not run it**.
 
 ## Prerequisites
 
@@ -83,7 +83,7 @@ match the expected identity.
 ## Pinning by digest
 
 For reproducible deployments, prefer verifying and pulling by SHA256
-digest rather than by tag — a tag can be re-pointed, a digest cannot.
+digest rather than by tag. A tag can be re-pointed, a digest cannot.
 
 ```bash
 # Resolve the current digest for a tag
@@ -169,7 +169,7 @@ supply-chain compromise until proven otherwise:
 - Try the verification again with a fresh registry pull; a stale
   cached manifest can sometimes produce confusing errors.
 - If the identity or issuer values differ from the ones published
-  here, stop — open a private security advisory via the process in
+  here, stop. Open a private security advisory via the process in
   [`SECURITY.md`](https://github.com/CodesWhat/sockguard/blob/main/SECURITY.md)
   so we can investigate.
 
@@ -277,7 +277,7 @@ carry neither an SBOM nor a signature.
 
 ## Reproducible Go binaries
 
-Starting with the v2.4 development line, unsigned Go binaries have deterministic
+Starting with v2.4.0, unsigned Go binaries have deterministic
 build inputs. This applies to the binary bytes, not to tar/deb/rpm packages,
 container images, SBOMs, provenance records or signing bundles. Existing releases
 with wall-clock build dates aren't covered retroactively. Signature verification
@@ -291,10 +291,10 @@ procedure. It defaults to committed `HEAD`, Linux/amd64 and the exact tag's vers
 bash scripts/ci/go-reproducible.sh
 ```
 
-For a particular release, pass its tag. For example, once v2.4.0 is published:
+For a particular release, pass its tag. For example, for v3.6.0:
 
 ```bash
-GOOS=linux GOARCH=amd64 bash scripts/ci/go-reproducible.sh v2.4.0
+GOOS=linux GOARCH=amd64 bash scripts/ci/go-reproducible.sh v3.6.0
 ```
 
 The script exports the same committed tree into two different directories, uses
@@ -305,9 +305,8 @@ download cache isn't an independent supply-chain verification. The linker packag
 is derived from that exported tree's module declaration, so the v3 procedure also
 rebuilds v2.4 refs with their `/v2` version package.
 
-The [GoReleaser configuration](https://github.com/CodesWhat/sockguard/blob/dev/v2.4/app/.goreleaser.yaml)
-defines the v2.4 contract; the [v3 configuration](https://github.com/CodesWhat/sockguard/blob/v3.0.0/app/.goreleaser.yaml)
-uses the corresponding `/v3` linker package. Both and the reproduction command use `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`,
+The [GoReleaser configuration](https://github.com/CodesWhat/sockguard/blob/v3.6.0/app/.goreleaser.yaml)
+defines the build contract. It and the reproduction command use `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`,
 `-s -w`, and explicit version, full source commit and UTC commit-time metadata.
 `BuildDate` now means the source commit date, not the release workflow's start time.
 AMD64 uses `GOAMD64=v1`; ARM64 uses `GOARM64=v8.0`. The procedure clears ambient Go

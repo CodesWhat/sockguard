@@ -1,6 +1,6 @@
 ---
 title: Admin API
-description: Sockguard's optional admin endpoints — config validation, policy comparison and generation introspection. Deploy on a dedicated listener to keep admin traffic off the Docker-API data plane.
+description: Sockguard's optional admin endpoints (config validation, policy comparison and generation introspection). Deploy on a dedicated listener to keep admin traffic off the Docker-API data plane.
 ---
 
 Sockguard exposes opt-in admin endpoints: `POST /admin/validate` runs a
@@ -24,14 +24,14 @@ admin:
 The endpoints share the `admin.enabled` gate. When disabled, Sockguard never
 wires the admin layers into the handler chain, so a request to an admin path
 falls through to the normal rule evaluator and is denied per the active
-policy — `403` default-deny (`no_matching_allow_rule`) unless some other rule
+policy: `403` default-deny (`no_matching_allow_rule`) unless some other rule
 happens to match the path first. A call that carries a form `Content-Type`, as
 `curl --data-binary` does, gets the `400` form-body refusal instead (see
 [CI gate usage](#ci-gate-usage)).
 
 ## Dedicated admin listener (recommended)
 
-By default, admin endpoints share the main data listener — the same socket that
+By default, admin endpoints share the main data listener, the same socket that
 forwards traffic to Docker. This is convenient for single-socket deployments but
 means any container with socket access can reach the admin API alongside the
 Docker API.
@@ -103,7 +103,7 @@ fatal: the process exits with a wrapped `admin server error` so a misconfigured
 dedicated control plane is never silently lost.
 
 The `admin.*` block (including `admin.listen.*`) is **immutable across hot
-reload** — changing listener binding or TLS material requires a process restart.
+reload**. Changing listener binding or TLS material requires a process restart.
 
 ## POST /admin/validate
 
@@ -340,6 +340,9 @@ The `sockguard_policy_version` Prometheus gauge mirrors the same counter, so
 
 ### Confirming a reload took effect
 
+`SIGHUP` only reloads when `reload.enabled: true` is set. Without it, `SIGHUP`
+stops Sockguard.
+
 ```bash
 # Before promoting the new config:
 curl -s http://sockguard:2375/admin/policy/version | jq .version
@@ -353,7 +356,7 @@ curl -s http://sockguard:2375/admin/policy/version | jq .version
 # → 4
 ```
 
-A stable version after a SIGHUP means the reload was rejected — check
+A stable version after a SIGHUP means the reload was rejected. Check
 `sockguard_config_reload_total{result!="ok"}` and the structured logs for the
 rejection reason.
 

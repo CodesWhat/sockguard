@@ -13,6 +13,8 @@ export default async function Page(props: { params: Promise<{ slug?: string[] }>
 
   return (
     <DocsPage
+      // Focusable so the skip link moves focus here, not just the scroll position.
+      tabIndex={-1}
       toc={page.data.toc}
       full={page.data.full}
       footer={{

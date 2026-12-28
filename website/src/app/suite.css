@@ -599,6 +599,11 @@
     color: var(--tx-sec);
     border: 1px solid var(--dd-border-strong);
   }
+  @media (pointer: coarse) {
+    .pal-f .keys {
+      display: none;
+    }
+  }
   .pal ul {
     list-style: none;
     margin: 0;
@@ -725,6 +730,37 @@
     text-transform: uppercase;
     font-weight: 600;
     color: var(--code-dim);
+  }
+  .code .lab .copy {
+    margin-left: auto;
+    flex: none;
+    min-width: 72px;
+    padding: 4px 8px;
+    border: 1px solid var(--code-dim);
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--code-fg);
+    font: 600 12px / 1.4 var(--mono);
+    letter-spacing: 0;
+    text-transform: none;
+    cursor: pointer;
+  }
+  .code .lab .copy:hover {
+    background: color-mix(in srgb, var(--code-fg) 12%, transparent);
+  }
+  .code.cmd pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .gid > div {
+    margin-top: 12px;
+  }
+  .gid > div .note {
+    margin: 0 0 6px;
+  }
+  .gid + noscript + [role="tabpanel"],
+  .gid ~ [role="tabpanel"] {
+    margin-top: 16px;
   }
   .code pre {
     margin: 0;
@@ -2355,14 +2391,17 @@
     height: 18px;
     margin-top: 2px;
   }
-  .cmp.vs td .v.good .ic {
+  .cmp.vs td .v.s-yes .ic {
     color: var(--tx-success);
   }
-  .cmp.vs td .v.gap .ic {
+  .cmp.vs td .v.s-partial .ic {
     color: var(--tx-warning);
   }
-  .cmp.vs td .v.tie .ic {
-    color: var(--tx-neutral);
+  .cmp.vs td .v.s-no .ic {
+    color: var(--tx-danger);
+  }
+  .cmp.vs td .v.good > span:last-child {
+    font-weight: 700;
   }
   .cmp td .chip .ic,
   .cmp.vs td .v .chip .ic {

@@ -145,12 +145,12 @@ services:
 For all three Compose examples, set `DOCKER_SOCK_GID` to the numeric group of the Docker socket.
 
 - For Docker Engine on Linux, run `export DOCKER_SOCK_GID=$(stat -Lc '%g' /var/run/docker.sock)`.
-- Docker Desktop for Linux exposes `~/.docker/desktop/docker.sock` to the host CLI. Read the group from the mount as Sockguard sees it in the VM with `export DOCKER_SOCK_GID=$(docker --context desktop-linux run --rm --network none --user 65532:65532 -v /var/run/docker.sock:/var/run/docker.sock:ro busybox:1.37 stat -c '%g' /var/run/docker.sock)`.
+- Docker Desktop for Linux exposes `~/.docker/desktop/docker.sock` to the host CLI. Read the group from the mount as Sockguard sees it in the VM with `export DOCKER_SOCK_GID=$(docker --context desktop-linux run --rm --network none --user 65532:65532 -v /var/run/docker.sock:/var/run/docker.sock:ro busybox:1.37 stat -Lc '%g' /var/run/docker.sock)`.
 - For Docker Desktop on macOS, enable “Allow the default Docker socket to be used” in Settings > Advanced, then run `export DOCKER_SOCK_GID=$(stat -Lf '%g' /var/run/docker.sock)`.
 
 By default sockguard listens on loopback TCP `127.0.0.1:2375`, not on all interfaces. Non-loopback TCP now requires mutual TLS via `listen.tls` by default.
 
-The compose example above opts into **legacy plaintext TCP** so migration from `tecnativa/docker-socket-proxy` and `linuxserver/socket-proxy` still works on a private Docker network. A non-loopback plaintext listener requires **two** deliberate acknowledgments — `SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true` (unencrypted transport) and `SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true` (any host that can reach the port can impersonate a client) — so a single fat-fingered flag cannot expose it. It also opts into `SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION=true` because broad `CONTAINERS=1` / `IMAGES=1` compatibility includes container process-list, raw archive/export, and log/attach streaming endpoints. Do not publish that plaintext listener to the host or Internet, and remove the read-exfil opt-in once you migrate to tighter YAML list/inspect rules.
+The compose example above opts into **legacy plaintext TCP** so migration from `tecnativa/docker-socket-proxy` and `linuxserver/socket-proxy` still works on a private Docker network. A non-loopback plaintext listener requires **two** deliberate acknowledgments, `SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true` (unencrypted transport) and `SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true` (any host that can reach the port can impersonate a client), so a single fat-fingered flag cannot expose it. It also opts into `SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION=true` because broad `CONTAINERS=1` / `IMAGES=1` compatibility includes container process-list, raw archive/export, and log/attach streaming endpoints. Do not publish that plaintext listener to the host or Internet, and remove the read-exfil opt-in once you migrate to tighter YAML list/inspect rules.
 
 If you run sockguard directly on a host, keep `SOCKGUARD_LISTEN_ADDRESS=127.0.0.1:2375`, configure `listen.tls` for remote TCP, or switch to `SOCKGUARD_LISTEN_SOCKET` to avoid a network listener entirely.
 
@@ -425,7 +425,7 @@ rules:
 
 Trailing `/**` matches both the base path and any deeper path. For example, `/containers/**` matches `/containers` and `/containers/abc/json`.
 
-Multiple independently scoped listeners are also supported — replace `listen:` with a `listeners:` list (unix socket and/or mTLS TCP, any combination), each entry naming which `clients.profiles` it admits via `allowed_profiles`:
+Multiple independently scoped listeners are also supported. Replace `listen:` with a `listeners:` list (unix socket and/or mTLS TCP, any combination), each entry naming which `clients.profiles` it admits via `allowed_profiles`:
 
 ```yaml
 listeners:
@@ -439,7 +439,7 @@ listeners:
     allowed_profiles: [ops]
 ```
 
-A client resolved to a profile outside the listener it connected on's `allowed_profiles` is denied, even if the base policy would otherwise allow it — see [`configs/multi-listener.yaml`](app/configs/multi-listener.yaml) for a complete working example and the [configuration reference](https://getsockguard.com/docs/configuration) for the full schema and reload semantics.
+A client resolved to a profile outside the listener it connected on's `allowed_profiles` is denied, even if the base policy would otherwise allow it. See [`configs/multi-listener.yaml`](app/configs/multi-listener.yaml) for a complete working example and the [configuration reference](https://getsockguard.com/docs/configuration) for the full schema and reload semantics.
 
 `upstream.flavor` names the engine behind the socket: `auto` (the default), `docker`, or `podman`. Every mode probes `GET /version` once per configured endpoint before listeners bind. Engine components and a `Server: Libpod/...` header identify Podman. `auto` fails startup on a failed or unrecognized probe or a mixed-engine failover set. An explicit flavor remains a fallback for a proxy that cannot identify its engine, but `docker` is rejected when any endpoint positively identifies Podman. This protects event filtering and Podman's extra `localhost/` image-name interpretation from a contradictory override.
 
@@ -453,10 +453,10 @@ Sockguard checks destructive query options on `DELETE /containers/**`. It inspec
 
 Beyond these essentials, every knob is documented in full on the docs site rather than duplicated here:
 
-- **[Configuration reference](https://getsockguard.com/docs/configuration)** — full YAML schema, request-body inspection, mTLS client selectors, per-client ACLs and profiles, rate limiting and concurrency caps, owner-label isolation, rollout modes, hot-reload, signed policy bundles, `insecure_*` opt-ins, response redaction, and config precedence (CLI flags > env vars > config file > defaults).
-- **[Admin API](https://getsockguard.com/docs/admin)** — the `POST /admin/validate` CI gate and `GET /admin/policy/version`.
-- **[Observability](https://getsockguard.com/docs/observability)** — Prometheus metrics, access/audit log fields, and trace/log correlation.
-- **[Security model](https://getsockguard.com/docs/security)** — the defense-in-depth layers and known limitations.
+- **[Configuration reference](https://getsockguard.com/docs/configuration)**: full YAML schema, request-body inspection, mTLS client selectors, per-client ACLs and profiles, rate limiting and concurrency caps, owner-label isolation, rollout modes, hot-reload, signed policy bundles, `insecure_*` opt-ins, response redaction, and config precedence (CLI flags > env vars > config file > defaults).
+- **[Admin API](https://getsockguard.com/docs/admin)**: the `POST /admin/validate` CI gate and `GET /admin/policy/version`.
+- **[Observability](https://getsockguard.com/docs/observability)**: Prometheus metrics, access/audit log fields, and trace/log correlation.
+- **[Security model](https://getsockguard.com/docs/security)**: the defense-in-depth layers and known limitations.
 
 Bundled presets and ready-to-run compose stacks are summarized in [Supported Profiles](#supported-profiles).
 
@@ -490,7 +490,7 @@ sockguard policy suggest --from access.log          # Suggest allow rules for po
 sockguard version                                   # Print version
 ```
 
-`sockguard match` is the offline rule-evaluation probe — point it
+`sockguard match` is the offline rule-evaluation probe. Point it
 at a config and a `<method, path>` and it prints which rule fires,
 what the normalized path looks like, and the reason (if any), so
 you can sanity-check a ruleset before any traffic hits the proxy.
@@ -534,7 +534,7 @@ and require HTTP 200 from the running deployment's readiness endpoint
 <details>
 <summary><strong>Migrating from Tecnativa or LinuxServer socket proxies</strong></summary>
 
-Replace the image — your current Tecnativa env surface maps over directly, with two explicit security acknowledgements for the non-loopback plaintext TCP listener plus a third for broad process-list, archive/export, or log/attach streaming parity:
+Replace the image. Your current Tecnativa env surface maps over directly, with two explicit security acknowledgements for the non-loopback plaintext TCP listener plus a third for broad process-list, archive/export, or log/attach streaming parity:
 
 ```diff
  services:
@@ -561,112 +561,29 @@ LinuxServer's socket-proxy env surface is already Tecnativa-compatible for the b
 
 <h2 align="center" id="roadmap">Roadmap</h2>
 
-<details>
-<summary><strong>Version themes & highlights</strong></summary>
+Start with the [migration guide](https://www.getsockguard.com/docs/migration) before upgrading. The [roadmap](https://www.getsockguard.com/docs/roadmap) covers planned work and supported workflows. For individual patches and security fixes, see the [changelog](CHANGELOG.md).
 
-Check the [migration guide](https://www.getsockguard.com/docs/migration) before upgrading.
-See the [docs roadmap](https://www.getsockguard.com/docs/roadmap) for compatibility details and the [changelog](CHANGELOG.md) for individual releases.
-
-| Version | Theme | Highlights |
-| --- | --- | --- |
-| **v1.0.0** ✅ | Public Proxy Contract | Default-deny proxy with glob path rules and Tecnativa env compatibility, Unix socket and mTLS TCP transport, body inspection across every Docker write surface, container privilege enforcement, per-client policy profiles with `enforce` / `warn` / `audit` rollout modes, read-side visibility filtering, per-client rate limits, Prometheus `/metrics`, `POST /admin/validate` and hot reload with cosign-signed policy bundles |
-| **v1.1.0** ✅ | Image Trust & Security Audit | End-to-end cosign image trust (keyed and keyless, digest-pinned forwarding, also applied to swarm service create/update), 21-finding security audit with plugin, BuildKit `# syntax=` and gzip-bomb bypasses closed, new `allowed_runtimes` allowlist, CodeQL `actions` analysis |
-| **v1.2.0** ✅ | Operational Resilience | Opt-in readiness probe (`health.readiness.*`, default `/ready`), opt-in `upstream.request_timeout` that turns a hung body into a `504`, `sockguard_upstream_api_up` gauge and readiness counter, `drydock` preset allowlisting the stock `runc` runtime, Go `1.26.4` |
-| **v1.3.0** ✅ | Swarm Posture Parity & Admin Hardening | Service create/update enforces the container-create identity and privilege rails (`require_non_root_user`, `require_no_new_privileges`, `require_readonly_rootfs`, `require_drop_all_capabilities`), zero-padded-UID root bypass sealed, wide-open admin listener is a validation error, `413` for oversized bodies, native multi-arch cross-compiles |
-| **v1.4.x** ✅ | Remote Upstreams & Failover | `upstream.endpoints[]` failover set with per-endpoint mTLS and connect-level health probes, `DOCKER_HOST`-style resolution, SecurityOpt SELinux/seccomp/AppArmor rails for container and service create, fail-closed plugin inspection, scanner remediation in v1.4.4 |
-| **v1.5.x** ✅ | Safer Defaults & Namespace Hardening | `upstream.request_timeout` defaults to `60s`, `restrict_namespace_sharing` and `deny_namespace_path_mode`, `require_cpu_limit_hard`, exec environment policy (`allowed_env_vars` / `denied_env_vars`), endpoint-config parity on create, compose presets (15 to 17), Helm pod-level security context |
-| **v1.6.0** ✅ | Multiple Listeners, Admission Mutation & Podman | Multiple listeners with listener-scoped TLS and profiles ([#149](https://github.com/CodesWhat/sockguard/issues/149)), fail-closed admission mutation for mandatory labels and image remapping ([#151](https://github.com/CodesWhat/sockguard/issues/151)), memory/CPU/PIDs resource parity on container update and Swarm services ([#152](https://github.com/CodesWhat/sockguard/issues/152)), Docker Engine API 1.55 validation ([#153](https://github.com/CodesWhat/sockguard/issues/153)), native `/libpod` default-deny coverage ([#148](https://github.com/CodesWhat/sockguard/issues/148)), published three-tool conformance matrix ([#150](https://github.com/CodesWhat/sockguard/issues/150)) |
-| **v1.7.x** ✅ | BuildKit gRPC Mediation | Full mediation of the hijacked `POST /session` / `POST /grpc` tunnel in six phases ([#185](https://github.com/CodesWhat/sockguard/issues/185)), per-field `request_body.network.endpoint_config.*` gates ([#186](https://github.com/CodesWhat/sockguard/issues/186)), `insecure_accept_opaque_buildkit_tunnels` deprecated |
-| **v2.0.0** ✅ | Signed-Policy Integrity & Native Podman Builds | Out-of-band bootstrap trust for signed policy bundles that stays pinned across reload, `/libpod/build` context, host-control and Dockerfile `RUN` constraints, BuildKit caller identity from verified certificates or Unix peer credentials, atomic Solve admission, finite metric label cardinality, sigstore-bundle-only release blobs |
-| **v2.1.0** ✅ | Native libpod Write Inspection & Owner Isolation | Copy-into-container, update, restore, checkpoint and mount inspected on the libpod routes, owner isolation fails closed with `404` / `403` / `502` across the prune family, commit and image export/removal, process-list reads need the read-exfiltration acknowledgment, read-side redaction reaches libpod inspect, volume reads and network topology |
-| **v2.2.x** ✅ | Volume-Mount Containment & Read-Side Redaction | `local` volume driver `type`/`o`/`device` options held to `allowed_bind_mounts` on container create and Swarm mounts, `PUT /volumes/{name}` inspection, request-target guard, redaction that survives gzip, `HEAD`, `304` and image inspect, `sockguard verify`, `server.shutdown_grace`, rootless `match.path` rejected, fewer per-request allocations. Security patches 2.2.1 to 2.2.10 cover Podman/libpod create and body-key hardening, compat create host paths, Dockerfile directive, line-assembly and heredoc forms, a Go toolchain rebuild, owner-isolation image naming, form-body refusal and pod infra PID-file refusal The 2.2.11 patch also closes `BUILDKIT_SYNTAX` argument overrides on restricted classic and mediated builds. |
-| **v2.2.11** | Maintenance | Security fixes for native Podman hosts files and restricted frontend overrides, Go 1.27.3 certificate-verification remediation, dependency/CI updates, a compatible Gosec action and isolated static docs builds |
-| **v2.3.x** ✅ | BuildKit Frontend Mediation & Go Module v2 | Promotes `v2.3.0-rc.9` after a four-hour soak, a TLS scan and tri-tool conformance, and relicenses Sockguard MIT (2.2.x and earlier remain Apache-2.0). Raw LLB ExecOps are approved individually through `request_body.buildkit.control.solve.allowed_exec_digests`, and with `control.solve.allow_frontend_gateway` on, each iterative LLB Solve from a third-party frontend is mediated under the root build's policy while the `sockguard frontend` companion runner executes a pinned compiler image in an isolated Docker container ([frontend runner guide](https://getsockguard.com/docs/frontend-runner)). Interactive container/process RPCs and daemon-resolved nested gateway builds stay denied, and BuildKit job refs and callback session IDs are scoped by client and profile. The module declares `github.com/codeswhat/sockguard/v2`, so `go install github.com/codeswhat/sockguard/v2/app/cmd/sockguard@latest` resolves to the v2 line; Docker, deb and rpm installs are unchanged (Homebrew distribution was retired in v3). Also on the line: legacy `HostConfig.Tmpfs` held to `allow_tmpfs_privileged_options`, the remote-context grant required for raw LLB remote sources, the reserved `BUILDKIT_SYNTAX` frontend override rejected on restricted Dockerfile builds, OCI image loads bounded by cumulative logical blob size, and object-shaped secret `Driver` selection behind `allow_custom_drivers`. Security patch 2.3.1 refuses a client-supplied container log path on compat and native create unless `allow_log_path` is on. Security patch 2.3.2 tightens Podman filter scoping under ownership and visibility and keeps a client's own `label` filters under ownership. 2.3.3 republishes it with signed container images |
-| **v2.4.0** ✅ | Image Admission & Policy Usability | Promotes `v2.4.0-rc.3` unchanged: exact `allowed_images` policies for Docker/Podman container create and Swarm service create/update, with per-client lists and rollout modes. Also implemented: startup/validate warnings for unknown routes and opt-in environment/command/entrypoint policies for Docker/Podman create, including legacy Docker command strings and safe pooled decoding. Container-create string arrays are checked independently for each request, including null elements. Reproducible binary builds are documented and compared in CI; the formal-spec decision is recorded. Native Podman mount-type checks, explicit mount-source mutation grants, CDI host-device checks and classic-build frontend-override checks are also implemented. Owner-aware BuildKit image exports and explicit Podman RUN-control/private-network checks are implemented too; Docker-native build options retain their existing behavior; Podman numeric OCI isolation modes keep their grant and private-network checks. Unix container-label identity remains a documented limit; use UID/GID profiles. |
-| **v3.0.0** ✅ | Verified TLS & Security Hardening | Promotes `v3.0.0-rc.11` unchanged in behavior: the reviewed compatibility and hardening work, including the v2.4.5 through v2.4.10 security fixes and Go 1.27.4. It rejects the deprecated endpoint skip-verification key and unverified Docker TLS fallback, uses the `/v3` Go module, refuses owner-scoped Podman builds and tightens image-history redaction. |
-| **v3.2.0** ✅ | Per-profile owners (experimental) and operator approvals | Operator approval of held requests: a `hold` rule waits for a person, who reviews the redacted request and approves it from `sockguard approvals` on the dedicated admin listener, and the approval is bound to the exact request, single use, audited and re-decided before it forwards. Separate owner identities per validated client profile, strongly selected admin scope with create stamps and service-template support, and bounded create-name serialization. Shared-daemon isolation retains documented lookup/use and external-writer limits. |
-| **v3.3.1** ✅ | Nested grant refusal | Security patch: config validation refuses `allowed_bind_mounts` grants where one path is an ancestor of another, at startup and on hot reload. Grant sibling paths instead. |
-| **v3.3.0** ✅ | Bind propagation policy | Opt-in `allowed_bind_propagation` on container, libpod and service create (and per client profile) checks each bind's mount propagation, including Podman pod create. Rule reachability now flags every quadlet unit file read. |
-| **v3.4.0** ✅ | Approve and remember, signed approvals webhook | `sockguard approvals approve --remember` approves the one request and returns a rule suggestion, and the new `approvals.webhook` block makes one best-effort, signed, notify-only post for each new approval ask, with no retry and no queue when 4 posts are already in flight. |
-| **v3.5.0** ✅ | Create-body gates and denial reason codes | Opt-in `unknown_fields` (`allow`, `warn`, `deny`) on Docker and libpod container create for body keys no gate reads, `require_memory_swap_limit`, `deny_negative_oom_score_adj`, `allow_storage_opts` and `allowed_volume_drivers`, and a `reason_code` field on most denial responses that follows `response.deny_verbosity`. |
-| **v3.5.1** ✅ | Config schema and internal-network gate | A published JSON Schema for the YAML config file, `allowed_unknown_fields` for the create `unknown_fields` walk, and opt-in `require_internal_networks` on container create, network connect and builds. Builds with Go 1.27.5 and golang.org/x/net 0.64.0. |
-| **v3.5.2** ✅ | Security hardening | Closes gaps found in a whole-app review: old API versions on service create and update, Swarm rollback under image trust, shared network namespaces, IPv6 link-local callers, config loss during hot reload, `ADD` URLs in builds, classic build `networkmode`, lowercase HTTP methods and container attach on hidden containers. Adds a `probes.mode` Helm value. |
-| **v3.5.3** ✅ | Address normalization and Podman stream timeouts | `DOCKER_HOST` and upstream endpoint addresses normalize to a form that parses back to itself, which fixes zoned IPv6 hosts, and Podman `follow` and `stream` timeout parsing no longer cuts a log stream at the request deadline. |
-| **v3.5.4** ✅ | Watchdog, metrics and buffer pooling | A very large `WATCHDOG_USEC` no longer wraps the systemd watchdog interval negative, metrics label values with invalid UTF-8 are emitted with U+FFFD, and the reverse proxy reuses its response copy buffers through a pool. |
-| **v3.5.5** ✅ | Podman and ownership hardening | Podman builds gate the SBOM scanner parameters, the native Podman container create enforces `require_no_new_privileges`, `require_drop_all_capabilities`, `required_labels` and `deny_selinux_label_override` and refuses `cgroups_mode` and `seccomp_policy` values that skip a configured limit, and owner isolation covers named volumes in a create's `Volumes` map, cluster volumes, volume labels and delete races. Adds `allowed_secrets` and `ownership.implicit_volumes: create`. Retires the lines before 3.5.x. |
-| **v3.5.6** ✅ | Route table and ownership hardening | Owner isolation, visibility and redaction read container, network, volume, image and exec names the way Docker and Podman route them, so names with slashes are checked whole. The filter refuses paths with ASCII control characters. The native Podman create checks `mounts` volumes and honors `deny_namespace_path_mode`, and `require_internal_networks` and the first deny reason match the Docker-compatible create. Request metrics and the stream and hijack classes read one route table. The `gitlab-runner` preset runs under owner isolation, and `ownership.implicit_volume_names` limits which missing volumes get created. |
-| **v3.5.7** ✅ | Build base images and CI | `request_body.build.restrict_base_images_to_image_pull` holds every image a Dockerfile and a build request name to the `image_pull` registry allowlist, and the official `docker/dockerfile` frontend is accepted on a stable tag or digest. Compliance report evidence lines say whether each is met. The chart image pin reaches the development branch through a reviewed PR, pull requests get a benchmark regression gate, and the nightly fuzz run fits the shared runner pool. |
-| **v3.5.8** ✅ | Parser and policy tests | Adds eight parser fuzz targets and mutation regression tests for admission, ownership, config, proxying and response filtering. |
-| **v3.5.9** ✅ | Helm mTLS and policy evidence | Mounts existing listener and client CA Secrets, adds a health-only probe, hardens BuildKit operation records, and reports AppArmor and SELinux policy evidence. |
-| **v3.5.10** ✅ | Website and docs | Clarifies request body inspection and limits analytics to the public site. |
-| **v3.5.11** ✅ | Setup and CLI validation | Corrects socket permissions and policy setup guidance and folds older release details. `validate`, `match` and `version` reject unexpected positional arguments. |
-| **v3.5.16** ✅ | Build security fix | Refuses build contexts whose links swap out the inspected Dockerfile, on Docker and Podman. Podman build secrets must be regular files at the top of the context, unless `insecure_allow_body_blind_writes` is set. |
-| **v3.5.17** ✅ | Container create checks | Limits mounts at `/proc` and their options, cgroup mounts, and the `org.systemd.property.*` and `org.criu.config` annotations. |
-| **v3.5.15** ✅ | Podman image security fix | Refuses image names that open an image store on the daemon host, and gates builds that read an image from it behind `insecure_allow_body_blind_writes`. |
-| **v3.5.14** ✅ | Podman build security fix | Gates Podman build secrets that leave the build context and C preprocessor flags behind `insecure_allow_body_blind_writes`. |
-| **v3.5.13** ✅ | Build-parameter security fix | Refuses attestation build arguments that run an image, on mediated and classic builds. Refuses registry pushes and gates daemon-host writes on the classic and Podman `/build` paths. |
-| **v3.5.12** ✅ | Deployment setup guide | Explains preflight and readiness checks, restarts after policy edits, and which requests qualify for policy suggestions. |
-| **v3.6.0** ✅ | Over-limit approvals and forced settings | An `over_limit` block holds a create past a capability, image or resource limit for an operator. `set_container_fields` forces the user, network, security options and more on Docker and Podman creates. New limits cover subnets, container names, log destinations, pull platforms and Swarm addresses. Adds 14 presets, an image healthcheck, `linux/arm/v7`, `sockguard policy from-env` and published output schemas. |
-| **v3.1** | Security Hardening | Mutation-test hardening covers admission, ownership, bounded parsing and runtime limits, including OCI archives, drive-letter mounts, denial formatting and engine-specific CPU and profile policies. The [November 6 whole-suite run](https://github.com/CodesWhat/sockguard/actions/runs/42288257125) measured 97.9821% test efficacy across all 43 packages at the source tree merged as `7dbc523f`, exceeding the unchanged 97.8% target; timeouts are counted separately. |
-| **v2.4.0** ✅ | BuildKit Compatibility | Local Dockerfile builds with Buildx v0.33.0 and v0.38.0 are verified against Docker 29.5.2. The built-in compiler is mediated under the existing policy and owner checks; arbitrary daemon frontend images, attestations and filesystem-loaded nested builds remain denied. See the [docs roadmap](https://getsockguard.com/docs/roadmap#shipped-in-v240) |
-| **v2.4.1** ✅ | Exec Target Protection & CA Refresh | Protected container labels block Docker and Podman exec create/start, including in the proxy itself. Exec-create pins the inspected ID; the CA bundle is refreshed and published-image Grype no longer sets up a builder. |
-| **v2.4.2** ✅ | Podman Isolation & Release Reliability | Engine identity checks, version-aware volume filter scoping, unscoped native-route refusals, bounded CI retries and protected maintenance chart pins. |
-| **v2.4.3** ✅ | Session Cleanup & Pattern Validation | Completed hijacked sessions are dropped from the listener tracker, incomplete keyless subject patterns are rejected, and Podman nightly CI tracks Fedora major tags. |
-| **v2.4.4** ✅ | Client Compatibility & libpod Hardening | Redaction placeholders no longer break typed Docker clients, preset gaps for Portainer, watchtower and portwing are closed, slow stop and prune calls get the right timeouts, and libpod create bypasses and inspect leaks are closed. |
-| **v2.4.5** ✅ | Signed Root UID Fix | A numeric user with a sign prefix such as `+0` is now treated as root, closing the `allow_root_user: false` and `require_non_root_user` bypass on Docker and Podman. |
-| **v2.4.6** ✅ | zstd Decoder Security Fix | Updates the compression dependency to fix GO-2026-6865 / CVE-2026-116591, a panic on malformed zstd input. |
-| **v2.4.7** ✅ | OpenTelemetry and Go Security Fixes | Updates OpenTelemetry to 1.47.0 for GHSA-q7gw-24fr-5p69 and builds with Go 1.27.4 for GO-2026-6859. |
-| **v2.4.8** ✅ | Security Backports | Backports request-filter, owner-isolation, audit-log and shutdown security fixes, and fixes random Buildx build failures. |
-| **v2.4.9** ✅ | Owner Isolation Fix | Owner isolation now refuses Podman's libpod manifest list writes and the Podman 6.2 volume rename route, which had no owner check. |
-| **v2.4.10** ✅ | Host Mount Policy | Requires an exact grant for each host mount source. Review existing host-backed resources after upgrading. |
-| **Shipped** | Release egress | Release cutting and publication use per-job network egress allowlists. |
-| **Shipped** | Policy assembly | Live and offline evaluation share request-body policy translation. Targeted mutation testing continues as part of maintenance. |
-| **Shipped** | CIS evidence | The compliance report and runnable policy example distinguish configured controls from evidence that must come from the deployment. |
-
-</details>
-
-<details>
-<summary>Earlier compatibility and test notes</summary>
-
-Ordinary Docker requests use the same upstream HTTP authority as metadata checks and upgraded connections.
-
-Policies that allow Podman volume export, artifact extraction, or systemd unit generation require `insecure_allow_read_exfiltration: true`.
-
-Docker container and Swarm workload responses mask volume driver settings under mount-path or sensitive-data redaction. Sensitive-data redaction also masks logging driver settings.
-
-v3.0.0 promotes v3.0.0-rc.11 unchanged in behavior, after candidate validation: conformance, TLS/security checks and a 4-hour exact-source soak, plus final release checks. It combines the compatibility and completed hardening work. Owner isolation refuses native, Docker-compatible and daemon-host Podman builds in every rollout mode because base-image archive imports can replace names even with `pullpolicy=never`. Since rc.9, Docker builds and BuildKit solves are refused under owner isolation too, because build sources are not owner-checked yet. The docs compiler's indirect magic-string dependency is updated to 1.4.5 after the 14-day release-age window. Builds use Go 1.27.4 for the standard-library HTTP/1 header-race advisory GO-2026-6859. Builds also link OpenTelemetry 1.47.0 for GHSA-q7gw-24fr-5p69. Static site builds use Next.js 16.4.5 for GHSA-vc7v-qv4w-wrv8 and GHSA-mfr8-8qww-v76h. CI also carries the age-eligible Docker login/setup, CodeQL, Cosign and consistent Harden Runner updates across local workflows from the dependency queue. All five Grype scanner calls use v0.121.0, whose release installer stops on an archive checksum mismatch. Environment redaction hides complete build-argument-prefixed history entries because their command boundary can be ambiguous; ordinary RUN history remains visible. CI checks the shared socket through a UID/GID 65532 consumer and disables container access in six jobs that do not use Docker. The shared offline scanner retains a documented, source-bound runner-access exception. Service host-network regressions cover top-level and nested network fields on both create and update, including the explicit opt-in. The Watchtower preset note distinguishes environment clearing from bind-source redaction. Configuration references distinguish archive-label and destination ownership checks, tiny priority caps, route-specific secret visibility and layer-specific refusal codes. Ownership callbacks reject repeated raw JSON control keys in every rollout mode before inspecting or rewriting the body. Chart publication compares the published package with the locally built files before signing an adopted version. The migration guide covers the move from v2 to v3. Development checks reject emoji commit subjects and workflow names, including block headers with trailing whitespace, preserve the same-repository promotion restriction, detect CR-only conflict markers, compare the full `ultra` fuzz suite and drain negative-auth probe logs. Service signature-discovery regressions verify that unrestricted registry scope still blocks unlisted private addresses. Registry address checks remove IPv6 zones before classifying destinations, including redirects. The 2.4.x line received security fixes through the v3.0 release cycle. Maintenance releases preserve the current global latest channels. Native API integration CI covers Podman 5 and 6 as well as the distro rootful/rootless jobs, with a live daemon version check and a settled-socket check for each major. Successful socket probes leave permissions untouched so a rebind resets the success streak. An explicitly configured missing engine socket fails the integration run instead of silently skipping it. Native CI preserves failed test status while collecting its result artifacts. Image-history conformance loads a local fixture and checks ENV/ARG redaction through both the Docker-compatible and native APIs. Bounded-file regressions cover zero-byte lookahead and preservation of read errors when close also fails. Inline tmpfs volume regressions cover privilege refusals and the explicit opt-in.
-
-Owner-scoped Podman network deletion on native and Docker-compatible routes requires the canonical network name so the engine's in-use check applies. Image volumes require an inspect that resolves to the same full config ID, rejecting mutable manifest-list aliases.
-
-Image-build and image-load ownership tests cover the exact supported name budgets as well as overflow. Build-context tests also reject an empty zstd skippable frame at its exact eight-byte header boundary. Named-profile engine-flavor tests require the profile to authorize each request and check Podman refusal reasons. gRPC error header tests cover UTF-8 byte escaping. Gateway tests cover build reference and file path length limits. FileSync regressions check that data is released at the exact retained-frame overhead cap.
-
-Network-topology redaction clears task host-IP metadata and `ns:` host namespace paths while preserving ordinary network selectors. Empty ordinary attach responses retain normal hop-by-hop header stripping. Rate-limit eviction regressions cover exact refill times and millisecond-clock wrap without waiting on wall time.
-
-Lifecycle test failure paths cancel resolvers, finish bridge teardown and join request and limiter workers. Runner regressions cover prompt session-failure cancellation, frontend process failures after Return, configured upgrade authorities and default HTTP/HTTPS ports. The session-failure fixture permits canceled control-request reads after injecting the failure and still requires prompt propagation to the runner. Subprocess tests retain inherited output pipes after command exit and verify bounded cleanup for frontend, inspect and pull commands. Gateway regressions cover scratch-result validation, independent sibling build completion, forwarded image owner-label stamping and the distinction between policy-denial abuse and solve quotas. Mutation regressions cover empty mount options before overlay directory restrictions. Route-analysis tests cover the exact instruction budgets for known-route diagnostics and body-sensitive rule reachability, plus exact shared search budgets for states, transitions and work. Reachability tests also cover long container names outside the preferred witness characters and valid Unicode identifiers around the surrogate block and at the maximum scalar value. Route-language tests include the minimum scalar as a conservative analysis case and verify closure membership and monotonic work accounting. Capability tests check that startup logs agree with verified Podman volume-filter support. The published-image identity harness explicitly opts its private test agent into HTTP enrollment for Portwing 1.2. Graceful tunnel disconnects return without a fault. Denial diagnostics identify the active image-mount policy and consistently order forbidden overlay paths. Pull checks accept owned stored short names and remove computed foreign names found through reported image IDs after a name lookup misses.
-
-OCI image-load ownership checks refuse ambiguous index/manifest config shapes and retain the unreferenced-blob check for blob paths ending in `.json`. Inline-volume privilege tests cover default and explicit driver selection. Replay-client redaction warnings consider assigned profiles, explain the global settings and run before a validated reload becomes active. Unknown-key diagnostics retain null and empty-map keys, including under strict validation, while preserving known empty values and Viper key normalization. Registry signature discovery checks shared, reserved, documentation, translated IPv4 and local-use NAT64 destinations before dialing, and bypasses environment proxies so redirects stay inside the address guard. Container and Swarm signature discovery use the registries named by their exact image and registry allowlists.
-
-Mutation regressions also cover native named-volume bind options, native and Swarm tmpfs privilege checks, pods without image volumes under an image allowlist, and saturation of unsigned resource limits.
-
-Pull progress checks parse the final line even without a newline and retain exact-limit and split-chunk size bounds. HTTP status boundary tests keep post-checks and tag restoration within successful responses. Pull regressions cover reported-ID and pre-pull snapshot count boundaries, plus digest-only pulls of bare repository names. Native integration tests probe network-name and manifest-list ID stability against the live engine.
-
-Response-topology regressions reject malformed Swarm address pools on direct and nested cluster responses. Canonical network and image-volume ownership checks cover their exact inspect-response byte limits. Container-create tests keep resource kinds distinct when image and pod names match, and check Docker reserved network names against the configured engine flavor. Secret replacement tests permit a new name that matches only another secret’s ID prefix while refusing an exact foreign-owned name.
-
-Native Podman network label decoding accepts only JSON whitespace around inspect objects and arrays, and rejects form feed and Unicode whitespace, with the original failing fuzz input retained as a regression seed. The gRPC frame fuzzer bounds allocations on its unlimited-parser lane while retaining malformed-header and configured-limit rejection coverage.
-
-CLI tests remove their temporary changelog files and release-history repositories when each test finishes. Deployment verification tests preserve command cancellation during live probe checks. Create-policy validation tests check list entry positions for Docker-compatible and native Podman policies. The reload polling regression waits for the event loop to take its initial file snapshot before changing the watched file. Image-trust tests verify that key-based policies initialize without a keyless trust-root download. Cgroup migration tests check the gate state and transition warnings, including quiet repeated probes. The startup retry regression uses the production refresh-loop starter and live runtime callback. Readiness tests verify successful probes reach the metrics endpoint. Runtime concurrency tests use the configured engine flavor for streaming top requests.
-
-The v3 development line carries the published v2.4.6 compression dependency fix for GO-2026-6865 / CVE-2026-116591, the v2.4.7 OpenTelemetry and Go toolchain fixes, and the v2.4.8, v2.4.9 and v2.4.10 security backports.
-
-HTTP/2 capability tests distinguish an exact HTTP status prefix from incomplete or unrelated replies.
-
-The frontend runner waits within a bounded cleanup deadline for Docker to confirm its container is absent, including when automatic removal is already in progress. A timed-out inspection remains a verification error even when an earlier query found the container.
-
-Maintenance patches advance a floating major image tag only from that major's newest minor line recorded in `SECURITY.md`. A 2.4 patch can keep `:2` current after v3 ships, while an older minor cannot move a major tag backward.
-
-Added in 2.2.11: native Podman container and pod creates refuse caller-selected hosts-file paths. The default, `image` and `none` selectors remain allowed.
-
-</details>
+| Release line | What changed |
+| --- | --- |
+| **v3.6** | Hold over-limit requests for approval, enforce container settings and limit network subnets, names and log destinations. |
+| v3.5 | Control unknown fields on container creation and identify denials by reason code. |
+| v3.4 | Save an approved request as a suggested rule and receive signed approval notifications. |
+| v3.3 | Limit bind propagation and reject overlapping mount grants. |
+| v3.2 | Review held requests and try per-profile owners. |
+| v3.0 | Verify TLS connections and enforce exact host mount grants. |
+| v2.4 | Restrict images by name, protect exec targets and check local Buildx builds. |
+| v2.3 | Run pinned BuildKit frontends through the proxy. The project moved to the MIT license. |
+| v2.2 | Restrict volume mounts and redact sensitive fields on reads. |
+| v2.1 | Inspect native Podman writes and isolate resources by owner. |
+| v2.0 | Pin signed-policy trust separately from the policy and inspect native Podman builds. |
+| v1.7 | Inspect BuildKit sessions and gRPC calls. |
+| v1.6 | Configure multiple listeners, change requests by policy and connect to Podman. |
+| v1.5 | Limit namespace sharing and set a default upstream timeout. |
+| v1.4 | Connect to remote daemons and switch to a backup if the primary fails. |
+| v1.3 | Apply container privilege checks to Swarm services. |
+| v1.2 | Probe daemon readiness and limit upstream request time. |
+| v1.1 | Verify container image signatures. |
+| v1.0 | Filter Docker requests by method and path with default-deny rules and Tecnativa compatibility. |
 
 <hr>
 
@@ -725,9 +642,9 @@ Every release image on GHCR, Docker Hub and Quay.io is cosign-signed via GitHub 
 
 <table>
   <tr><th>Tool</th><th>Role</th></tr>
-  <tr><td><a href="https://github.com/CodesWhat/drydock"><b>drydock</b></a></td><td>Container update monitoring — web UI and notification engine</td></tr>
-  <tr><td><a href="https://github.com/CodesWhat/portwing"><b>portwing</b></a></td><td>Remote Docker agent — secure socket-level access from Drydock or standalone</td></tr>
-  <tr><td><b>sockguard</b></td><td>Docker socket proxy — default-deny allowlist filter protecting the socket</td></tr>
+  <tr><td><a href="https://github.com/CodesWhat/drydock"><b>drydock</b></a></td><td>Container update monitoring with a web UI and notification engine</td></tr>
+  <tr><td><a href="https://github.com/CodesWhat/portwing"><b>portwing</b></a></td><td>Remote Docker agent with secure socket-level access from Drydock or standalone</td></tr>
+  <tr><td><b>sockguard</b></td><td>Docker socket proxy: a default-deny allowlist filter protecting the socket</td></tr>
 </table>
 
 These three tools are designed to layer: sockguard filters the socket, portwing exposes it remotely, and drydock monitors and acts on container state.

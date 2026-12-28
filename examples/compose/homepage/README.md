@@ -9,20 +9,20 @@
 | Control | Status |
 |---|---|
 | sockguard: `read_only`, `cap_drop: ALL`, `no-new-privileges` | Enabled |
-| No raw socket in Homepage container | Yes — named volume unix socket |
-| Writes | None — every non-GET is denied |
+| No raw socket in Homepage container | Yes: named volume unix socket |
+| Writes | None: every non-GET is denied |
 | Container list, inspect, stats | Allowed |
 | Swarm service/task reads | Allowed (`/services`, `/services/*`, `/tasks`) |
-| Logs, archive, export, attach | Denied — no read-exfiltration acknowledgment needed |
+| Logs, archive, export, attach | Denied: no read-exfiltration acknowledgment needed |
 
 ## Usage
 
-Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -c '%g'`; macOS: `stat -f '%g'`):
+Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -Lc '%g'`; macOS: `stat -Lf '%g'`):
 
 ```bash
 case "$(uname -s)" in
-  Linux) export DOCKER_SOCK_GID="$(stat -c '%g' /var/run/docker.sock)" ;;
-  Darwin) export DOCKER_SOCK_GID="$(stat -f '%g' /var/run/docker.sock)" ;;
+  Linux) export DOCKER_SOCK_GID="$(stat -Lc '%g' /var/run/docker.sock)" ;;
+  Darwin) export DOCKER_SOCK_GID="$(stat -Lf '%g' /var/run/docker.sock)" ;;
   *) echo "Unsupported host OS" >&2; exit 1 ;;
 esac
 docker compose up -d

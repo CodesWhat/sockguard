@@ -35,7 +35,7 @@ type EndpointConfigOptions struct {
 	// EndpointConfig and container-create's deprecated top-level MacAddress
 	// field (see evalRootMAC in create_policy_scalars.go). Default false.
 	AllowMACPinning bool
-	// AllowGwPriority permits GwPriority (Engine API 1.55+). Default false.
+	// AllowGwPriority permits GwPriority (Engine API 1.48+). Default false.
 	AllowGwPriority bool
 	// DenyAliases denies Aliases when true. Inverted polarity (unlike every
 	// other field here) so a zero-value EndpointConfigOptions reproduces the
@@ -278,7 +278,7 @@ type networkEndpointConfig struct {
 	GlobalIPv6PrefixLen int                        `json:"GlobalIPv6PrefixLen"`
 	MacAddress          string                     `json:"MacAddress"`
 	DriverOpts          map[string]any             `json:"DriverOpts"`
-	// GwPriority (Engine API 1.45+) selects which network provides the
+	// GwPriority (Engine API 1.48+) selects which network provides the
 	// container's default gateway when it is attached to more than one.
 	// Gated by the same allow_endpoint_config posture as the other
 	// endpoint-config fields — see denyEndpointConfigReason.

@@ -10,14 +10,14 @@
 |---|---|
 | sockguard: `read_only`, `cap_drop: ALL`, `no-new-privileges` | Enabled |
 | Portwing: `read_only`, `cap_drop: ALL`, `no-new-privileges`, explicit non-root `user` | Enabled |
-| No raw socket in Portwing container | Yes — named volume unix socket |
-| Portwing API auth | Required — `TOKEN_FILE` reads a generated token from a Docker secret, not hardcoded |
+| No raw socket in Portwing container | Yes: named volume unix socket |
+| Portwing API auth | Required: `TOKEN_FILE` reads a generated token from a Docker secret, not hardcoded |
 | Exec denied | Yes |
 | Build denied | Yes |
 | Log streaming allowed; raw archive/export/attach denied | `insecure_allow_read_exfiltration: true` (required for Portwing's `GetContainerLogs()`; `/containers/*/archive`, `/export`, `/attach` stay denied) |
 | Image pulls | All registries allowed (Portwing tracks arbitrary images) |
 | Bind mounts on container create | Denied unless you add paths to `allowed_bind_mounts` |
-| Response redaction (env, mounts, network topology) | Disabled — required for drydock passthrough topology |
+| Response redaction (env, mounts, network topology) | Disabled: required for drydock passthrough topology |
 
 ## Redaction note
 
@@ -34,10 +34,10 @@ response:
 
 ## Usage
 
-Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -c '%g'`; macOS: `stat -f '%g'`), and generate a Portwing API auth token:
+Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -Lc '%g'`; macOS: `stat -Lf '%g'`), and generate a Portwing API auth token:
 
 ```bash
-export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)  # macOS: stat -f '%g'
+export DOCKER_SOCK_GID=$(stat -Lc '%g' /var/run/docker.sock)  # macOS: stat -Lf '%g'
 openssl rand -hex 32 > portwing_token.txt
 sudo chown 65532:65532 portwing_token.txt && sudo chmod 0400 portwing_token.txt
 docker compose up -d

@@ -11,24 +11,24 @@ Drydock runs as UID 1000, so it can't open sockguard's owner-only unix socket (U
 | Control | Status |
 |---|---|
 | sockguard: `read_only`, `cap_drop: ALL`, `no-new-privileges` | Enabled |
-| No raw socket in drydock container | Yes — TCP to sockguard |
+| No raw socket in drydock container | Yes: TCP to sockguard |
 | sockguard port published to the host | No |
-| TLS or client authentication on the listener | No — private compose network only |
+| TLS or client authentication on the listener | No: private compose network only |
 | drydock UI authentication | Anonymous, loopback only (`DD_ANONYMOUS_AUTH_CONFIRM=true`). Set up Basic Auth or OIDC before exposing it |
 | Exec denied | Yes |
 | Build denied | Yes |
-| Raw log/archive streams denied | Yes — no `insecure_allow_read_exfiltration` |
+| Raw log/archive streams denied | Yes: no `insecure_allow_read_exfiltration` |
 | Image pulls | All registries allowed (drydock tracks arbitrary images) |
 | Bind mounts on container create | Denied unless you add paths to `allowed_bind_mounts` |
 
 ## Usage
 
-Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -c '%g'`; macOS: `stat -f '%g'`):
+Set the Docker socket's group GID so sockguard can open `/var/run/docker.sock` (Linux: `stat -Lc '%g'`; macOS: `stat -Lf '%g'`):
 
 ```bash
 case "$(uname -s)" in
-  Linux) export DOCKER_SOCK_GID="$(stat -c '%g' /var/run/docker.sock)" ;;
-  Darwin) export DOCKER_SOCK_GID="$(stat -f '%g' /var/run/docker.sock)" ;;
+  Linux) export DOCKER_SOCK_GID="$(stat -Lc '%g' /var/run/docker.sock)" ;;
+  Darwin) export DOCKER_SOCK_GID="$(stat -Lf '%g' /var/run/docker.sock)" ;;
   *) echo "Unsupported host OS" >&2; exit 1 ;;
 esac
 docker compose up -d

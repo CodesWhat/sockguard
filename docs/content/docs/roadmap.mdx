@@ -7,389 +7,9 @@ Sockguard v3.6 is the current stable feature line, with v3.6.0 the latest releas
 It can hold a create that goes past a limit for an operator, force container settings, and limit more of what a client can choose. Read [Upgrading to v3.6](/migration#upgrading-to-v36) before you switch.
 Only the 3.6.x line gets security fixes. The 3.5.x, 3.4.x, 3.3.x, 3.2.x and 3.0.x lines are retired, so upgrade to 3.6.
 
-<details className="release-summary">
-<summary>v2.3 release summary</summary>
+## Planned work
 
-The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
-release under the MIT license; 2.2.x and earlier remain Apache-2.0. v2.3.1 is a
-security patch that refuses a client-supplied container log path. v2.3.2 is a
-security patch that tightens Podman filter scoping under ownership and
-visibility. v2.3.3 republishes it with signed container images.
-
-</details>
-
-<details className="release-summary">
-<summary>v2.2 release summary</summary>
-
-The v2.2 line, whose final release is v2.2.11, shipped as follows. v2.2.0 closed the volume-mount and read-side gaps that survived
-v2.1.0 and added the operator-facing checks that were missing around them;
-v2.2.1 is a security patch on that line, closing a raw block-device,
-pseudo-filesystem or `overlay` lower/upper/work-dir mount through the
-`local` volume driver, a literal-`*` segment slipping past a deny glob,
-byte-identical duplicate JSON keys, and a `502` on gzip-compressed bodies
-in the visibility and owner-isolation filters. v2.2.2 is a second security
-patch, refusing form-encoded request bodies that could replace the query
-parameters sockguard had evaluated and closing two owner-isolation gaps on
-image push and image retag. v2.2.3 is a third security patch: owner
-isolation now checks the image names that commit, build, import, pull and
-load assign, so a client can no longer take a name from another owner's
-image (an untagged pull such as `docker pull -a` is refused under owner
-isolation), and it closes filter gaps around `fromImage` beside `fromSrc`,
-Podman's compat `/build` controls, owner-label stripping on Podman builds,
-the distribution endpoint and the registry allowlist, and a spooled request
-body left on disk after a later layer denied it. v2.2.4 is a fourth
-security patch: Podman build `RUN` inspection now follows the Containerfile
-default and every `dockerfile` file, refuses remote, absolute and `.in`
-values, symlink and duplicate tar entries and compressed bodies, and Podman
-query-parameter ambiguity, libpod container, pod and kube removal, the secret a libpod create replaces under owner isolation, and libpod secret driver
-options are gated, while `warn` and `audit` profiles forward the body they
-refused. v2.2.5 is a fifth security patch: on a Podman upstream, a namespace
-joined by path now needs the same `allow_host_*` gate as `host`, under owner
-isolation a libpod container or pod create is checked against the secrets,
-volumes, networks, containers and image volumes it names, and `secret_env`
-and ID-shaped secret references are refused. v2.2.6 is a sixth security
-patch: a request body that repeats a key or spells one with U+0130, U+017F
-or U+212A is refused, a native Podman container create is held to
-`allowed_bind_mounts` for `rootfs`, overlays and `init_path` and refuses
-relative bind sources outright, and pod and container creates in a host UTS, cgroup, PID, IPC or
-user namespace need their own `allow_host_*` option. v2.2.7 is a seventh
-security patch: on a Podman upstream, a Docker-compatible container create
-is held to `allowed_bind_mounts` for relative, empty, drive-letter and
-comma-injected mount fields, and the RUN gate recognises syntax directives
-written as `//` or JSON and RUN instructions that BuildKit assembles across
-continuations differently than Sockguard did. v2.2.8 is an eighth security
-patch: it rebuilds with Go 1.27.2 and `golang.org/x/net` 0.60.0 to clear six
-Go advisories published on 2026-10-08 in `net/http` and `crypto/tls`, with no
-change to Sockguard's own behaviour. v2.2.9 is a ninth security patch: with
-`allow_run_instructions` off, a `COPY`, `ADD` or `ONBUILD` heredoc the RUN gate
-can't follow now refuses the build, and the gate reads carriage returns,
-doubled escapes, the `# escape=` directive and the JSON syntax directive the way
-BuildKit and Podman's builder each do. v2.2.10 is a tenth security patch:
-native Podman pod create refuses any nonempty `infra_conmon_pid_file`,
-matching the container-create `conmon_pid_file` refusal and preventing a
-caller-selected host PID-file write. v2.2.11 closes native Podman hosts-file
-selection and restricted-build frontend overrides. This roadmap describes
-direction and priorities, not promises about dates. A feature is available only after the release notes say
-it has shipped.
-
-</details>
-
-## Shipped in v2.3.3
-
-The release pipeline retries image signing, so the container images are signed
-again. The proxy code is the same as v2.3.2.
-
-## Shipped in v2.3.2
-
-Podman filter scoping is tighter under owner isolation and visibility: volume
-list and prune accept only `label` filters, filter keys containing `=` are
-refused, and `POST /libpod/system/prune` is refused under owner isolation.
-Ownership no longer drops a client's own `label` filters on list and prune
-endpoints, which Docker Compose relies on. `go-jose` and `golang.org/x/net` are
-updated. See the [changelog](https://github.com/CodesWhat/sockguard/blob/main/CHANGELOG.md)
-for the full list.
-
-## Shipped in v2.3.1
-
-Compat and native container create refuse a client-supplied log path unless
-`allow_log_path` is on. Podman wrote the container log to a host path the
-client named, a file that `allowed_bind_mounts` never saw. The option is off by
-default in both `request_body.container_create` and
-`request_body.libpod_container_create`. A create that names no path is
-unaffected. See the [changelog](https://github.com/CodesWhat/sockguard/blob/main/CHANGELOG.md)
-for the refused fields and the Podman behavior that was confirmed.
-
-## Shipped in v2.3.0
-
-The general BuildKit gRPC mediation foundation shipped under
-[issue #185](https://github.com/CodesWhat/sockguard/issues/185). v2.3.0
-extends it with selective raw-LLB and external frontend mediation, and moves
-the Go module to its v2 major-version path.
-
-| Track | Delivered |
-|---|---|
-| BuildKit RUN-instruction coverage | Raw-LLB ExecOps can be individually approved with `control.solve.allowed_exec_digests`. External frontend gateway Solves are mediated under the root build's policy, and the pinned companion runner executes the compiler outside the daemon. Unknown operations, opaque in-daemon frontends, interactive execution and daemon-resolved nested builds remain denied while RUN is restricted. Build refs and callback session IDs are scoped by client and profile |
-| Go module major-version path | The module declares `github.com/codeswhat/sockguard/v2`, with migrated imports, release linker flags and 11 regenerated BuildKit descriptors, so `go install github.com/codeswhat/sockguard/v2/app/cmd/sockguard@latest` resolves to the v2 line. Existing v2.2 tags retain their original metadata; Docker, Homebrew (retired in v3), deb and rpm installs are unchanged |
-| License | Sockguard is MIT licensed from this release. Releases up to and including 2.2.x remain available under Apache-2.0 |
-| Carried fixes | Everything shipped on 2.2.x through 2.2.11 is on the v2.3 line |
-
-The release promotes `2.3.0-rc.9`. Its four-hour soak ran against a mock
-daemon with zero request errors across 253 million requests, the TLS scan
-found only TLS 1.3, and tri-tool conformance passed with no failures. The
-soak does not validate real BuildKit workloads.
-
-## Shipped in v2.2.11
-
-Native Podman container `base_hosts_file` and pod `hostsFile` accept only
-empty, `image` or `none`. Custom host paths are refused on both routes;
-the daemon's configured default and image-based hosts files remain usable.
-The guard follows the configured rollout mode and is covered on direct and
-versioned requests. The same patch refuses BUILDKIT_SYNTAX overrides on restricted classic and mediated builds, rebuilds with Go 1.27.3 for GO-2026-6809, and refreshes dependencies. Building from source now requires Go 1.27.
-
-## Shipped in v2.2.10
-
-Native Podman pod creation refuses `infra_conmon_pid_file`, matching the
-existing container-create refusal of `conmon_pid_file`. A caller can no
-longer select the host file conmon writes the infra container's PID to.
-Ordinary pod creation is unchanged. The fix has unit and middleware
-regressions on direct and versioned routes. Podman behavior is established
-from source and a client-only request capture, not a live-daemon reproduction.
-
-## Shipped in v2.2.0
-
-| Track | Delivered |
-|---|---|
-| Volume-driver bind containment | The `local` driver's `type`/`o`/`device` options can no longer bind-mount a host path past `allowed_bind_mounts`, on container create or on a Swarm service mount |
-| Volume write inspection | `PUT /volumes/{name}` is inspected instead of being an unread write, so an allow rule on it no longer forwards a body nothing reads |
-| Request-target guard | A request target that is not a rooted path no longer reaches rule evaluation, and a `/**` catch-all no longer allows one |
-| Read-side redaction | Survives gzip encoding, `HEAD`, `304` revalidation and image inspect, and stops parsing a body the active options cannot rewrite |
-| Operator checks | `sockguard verify` checks a loaded config against the daemon it will actually talk to, `server.shutdown_grace` replaces the hardcoded 30s drain, and a `SOCKGUARD_*` variable matching no configuration key warns at startup |
-| Rootless rule patterns rejected | A `match.path` without a leading `/` now fails config validation instead of loading and matching every rooted path; breaking for any config that used that spelling |
-| Per-request allocations | Route metric labels, the `/health` cache, visibility label injection, owner-label mutation, `POST /containers/create` decoding and query-string parsing stop repeating work on every request |
-
-## Shipped in v2.1.0
-
-| Track | Delivered |
-|---|---|
-| Native libpod write inspection | Copy-into-container, container-update, restore, checkpoint, mount, and the gated image-write surface are inspected on the same terms as their Docker-compat twins |
-| Owner isolation fail-closed | An unresolved target answers `404`, a foreign one `403`, and an inspect failure `502`, forwarding none of them, across the libpod prune family, container commit, and image export/removal |
-| Ownership-scoped prune & commit | The libpod prune family is owner-scoped and container commit is owner-checked, with the resulting image labeled so it stays visible to later ownership checks |
-| Process-list read acknowledgment | Container and pod process-list reads now require the read-exfiltration acknowledgment |
-| Read-side redaction | Reaches libpod container inspect, volume reads, and network topology; `showsecret=true` no longer hands back a plaintext secret |
-
-## Shipped in v2.0.0
-
-| Track | Delivered |
-|---|---|
-| Signed-policy integrity | Bootstrap trust is selected out of band, cannot share authority with the signed candidate or rotatable signature object, stays pinned across reload, and rejects unsigned compatibility-rule mutation |
-| Native Podman builds | `/libpod/build` constrains primary and additional contexts, host-facing controls, host networking, Dockerfile `RUN`, and owner labeling on direct and versioned paths |
-| BuildKit isolation | Caller identity comes from verified certificates or Unix peer credentials where available, session state is correlated by principal, profile, and session, Solve admission is atomic, and upgrade handshakes are bounded |
-| Proxy hardening | Socket cleanup is inode-owned, method-aware resource routing covers keyword names, generated response errors clear stale representation headers, inspected bodies retain deadlines through logging and metrics, and request metric labels have finite cardinality |
-| Release surfaces | README, docs, website, Helm metadata, verification assets, and migration guidance agree on v2.0.0; release blobs use sigstore bundles only and published metadata is read back before the release succeeds |
-
-## Shipped in v2.4.10
-
-- Host mount sources now require exact grants for container, volume, pod, service and plugin requests. Stored Swarm service mounts are checked again on rollback, and upstream policy lookups stay on the daemon that forwards the request. Review existing host-backed resources after upgrading.
-
-## Shipped in v2.4.9
-
-- Owner isolation refuses the libpod manifest list writes (`POST /libpod/manifests/create`, and `POST`, `PUT` and `DELETE /libpod/manifests/{name}` with `/add`, `/push` and `/registry/{destination}`) and `POST /libpod/volumes/{name}/rename` (Podman 6.2). They had no owner check.
-
-## Shipped in v2.4.8
-
-v2.4.8 backports security fixes and a Buildx fix to the v2.4 line.
-
-- A reloaded `clients.allowed_cidrs` now applies to the dedicated admin listener.
-- Container create refuses the `writable-cgroups` security option, and inline seccomp profiles are gated under `deny_unconfined_seccomp`.
-- Service create and update resolve host-network targets by ID, prefix or name, and refuse Go template expressions (`{{`) in bind sources and volume driver options.
-- Container create refuses top-level `HostConfig` and `Resources` fields, `HostConfig.Links`, and runtime annotations unless `allow_runtime_annotations` is set.
-- Network connect and disconnect match the whole name. Builds are refused under `ownership.owner`, and owner checks cover `swarm/leave`, `swarm/unlockkey`, `Type: image` mounts, `TaskTemplate.Networks` and volume create.
-- Shutdown waits for hijacked exec and attach handlers before closing the audit sinks.
-- A mediated Buildx build no longer fails at random with "this ref does not belong to an admitted Solve".
-
-## Shipped in v2.4.7
-
-- OpenTelemetry 1.47.0 fixes the attribute value length limit bypass in GHSA-q7gw-24fr-5p69 / CVE-2026-128085. The affected tracing path has not been demonstrated in Sockguard.
-- Go 1.27.4 fixes GO-2026-6859 / CVE-2026-97054, a net/http header race that can crash an HTTP/1 server.
-
-## Shipped in v2.4.6
-
-The application and Docker client compatibility modules use
-`github.com/klauspost/compress` 1.20.2 to fix
-[GO-2026-6865](https://pkg.go.dev/vuln/GO-2026-6865). Malformed zstd frames
-previously could cause the dependency to panic during decoding.
-
-## Shipped in v2.4.5
-
-A numeric user with a sign prefix such as `+0`, `-0` or `+0:0` is now treated as root. dockerd and Podman parse the user with `strconv.Atoi`, which accepts a sign, while the filter did not, so `request_body.exec.allow_root_user: false` and `require_non_root_user` could be bypassed to run as UID 0 on Docker and Podman.
-
-## Shipped in v2.4.4
-
-Redaction placeholders no longer break typed Docker clients: IP and MAC address fields and byte fields come back as empty strings instead of `<redacted>`, and the Traefik preset turns network-topology redaction off. The Portainer preset stops redacting inspect output so Recreate works, visibility `image_patterns` match the image name on inspect, and the watchtower and portwing presets gain the kill, disconnect and network-connect rules they were missing. Slow container stop, restart, prune and `/system/df` calls are no longer cut at the upstream timeouts, and 429 bodies carry a `message`. libpod container create now gates `host_device_list`, `resource_limits.devices`, `volumes_from` and the other fields Docker create refuses, and libpod inspect no longer returns `CreateCommand` or `Secrets`. A `Client Compat (real Docker types)` CI job decodes filtered output into the real moby and docker types.
-
-## Shipped in v2.4.3
-
-Completed attach, exec and BuildKit sessions are dropped from the listener's hijacked-connection tracker when their handler closes them; live sessions are still closed on shutdown. Keyless `subject_pattern` values must be a complete regexp on their own, so `a)|(b` no longer defeats the full-match anchor. Go coverage uploads to Codecov without gating merges, the Podman 5/6 nightly tracks Fedora major tags, and the Podman and governance docs are corrected.
-
-## Shipped in v2.4.2
-
-Every startup mode probes each upstream endpoint. Docker declarations cannot override positive Podman identity, and version probes do not follow redirects. Volume lists under owner or label-based visibility isolation, and volume prune under owner isolation, allow non-label filters on Docker. Podman requires every endpoint to positively report a released version of 6.0.0 or later; old, unknown and prerelease Podman versions remain restricted. Visibility isolation does not scope volume prune.
-
-Owner and visibility isolation refuse native systemd generation until compound pod/container references can be checked. Owner isolation also refuses Quadlet installation/batch removal and artifact batch removal, in enforce, warn and audit modes. CI now enforces the production coverage floor locally, bounds and retries network operations, and uses the reviewed shared Ubuntu 26.04 workflows. Older supported maintenance releases preserve global latest channels and send chart pins through protected review.
-
-## Shipped in v2.4.1
-
-Protected container labels refuse Docker and Podman exec create/start in enforce mode. The official Sockguard image carries `com.sockguard.exec=deny`; exec-create pins the inspected container ID. The static image refreshes its CA certificate bundle, and the published-image Grype job uses the runner's existing Buildx plugin with bounded digest lookup retries.
-
-## Shipped in v2.4.0
-
-v2.4.0 promotes `2.4.0-rc.3` unchanged in behavior. It includes exact image allowlists for Docker/Podman container create and Swarm
-service create/update, advisory startup/validate warnings for rules matching no
-known Engine/libpod route, and opt-in create environment/command/entrypoint policy.
-See the [configuration reference](/configuration#container-launch-fields).
-
-The [reproducible-build procedure](/verification#reproducible-go-binaries) compares
-independent binary builds in CI for all four supported targets. The
-[formal-spec decision](/security#policy-specification-decision) retains executable
-policy tests and records when a separate model should be reconsidered.
-
-Unix container-label identity is closed as a documented limit, with no PID/cgroup
-inference enabled. Unix clients can use distinct host-visible UID/GID profiles;
-the [security decision](/security#unix-container-label-identity) explains the
-requirements for a future implementation.
-
-The line also ships native Podman mount-type and source-mutation controls,
-CDI host-device checks, classic-build frontend-override refusal, owner-aware
-BuildKit image exports, and explicit Podman RUN-control/private-network checks.
-Docker-native build options retain their existing behavior.
-
-Local Dockerfile builds with Buildx v0.33.0 and v0.38.0 are verified against
-Docker 29.5.2, including owner stamping, foreign-target preservation and
-restricted RUN/syntax refusal. Exact legacy exporter copies are inspected
-alongside their modern representation. The built-in Dockerfile gateway is
-mediated with syntax delegation disabled; arbitrary daemon frontend images,
-attestations and filesystem-loaded nested BuildOps remain denied. The Docker
-integration suite exercises the supported workflow with provenance disabled.
-See [Security](/security#standard-buildx-dockerfile-builds).
-
-## Shipped in v3.0.0
-
-v3.0.0 promotes [v3.0.0-rc.11](https://github.com/CodesWhat/sockguard/releases/tag/v3.0.0-rc.11)
-unchanged in behavior, after candidate validation: conformance against the published
-image, TLS/security checks and a four-hour exact-source soak. It carries the combined
-compatibility/hardening work and the v2.4.5 through v2.4.10 security fixes. The insecure endpoint
-TLS setting and unverified `DOCKER_TLS` fallback deprecated in v2.1 are rejected.
-The [deprecation ledger](/deprecations) owns the exact contracts. All v2 lines
-retain those settings; the opaque BuildKit acknowledgment's removal version
-remains undecided.
-
-The module, imports, generated BuildKit descriptor options and release linker
-flags use `github.com/codeswhat/sockguard/v3`. The tag guard checks the module
-major; reproduction derives its linker package from the requested source.
-Release routing targets `dev/v3.0`. See
-[migration](/migration#from-sockguard-v2-to-v3) for image and Go installation
-commands and TLS configuration changes.
-
-The release includes the completed hardening work, the v2.4.5 through v2.4.10
-security fixes and Go 1.27.4. It includes owner-scoped Podman build refusals and
-complete build-argument history redaction. The v2.4 line received security
-fixes through the v3.0 release cycle.
-
-## v3.1 development validation
-
-The [November 6 mutation run](https://github.com/CodesWhat/sockguard/actions/runs/42288257125)
-completed all 43 packages at the source tree merged as `7dbc523f`. Its test
-efficacy was 97.9821%, above the unchanged 97.8% target: 6,361 killed and 131
-surviving mutants. The report also records 2,219 uncovered mutants and 62
-timeouts; timeouts are separate from kills. This is development-branch evidence,
-not a published v3.1 release or a statement-coverage score.
-
-## Shipped in v3.2.0
-
-| Track | What landed |
-| --- | --- |
-| Client presets | Dozzle, Dozzle with actions, Dozzle with shell, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockge, Komodo, Komodo with deploy, Jenkins and Woodpecker. |
-| GPU and CDI grants | Exact device grants with `device_ids`, `count`, `max_count` and `options`. |
-| Mutations | `mutations.rules[].remap_bind_source`. |
-| Operator approvals | `action: hold` rules, the `approvals` config block, the `sockguard approvals` CLI and the approval endpoints on the dedicated admin listener. See [Operator Approvals](/approvals). Approve and remember returns a rule suggestion when one can be generated for the current policy, and activates nothing. A signed notification webhook for new asks is included, with best-effort delivery. |
-| Exec | `exec.allowed_users`. |
-| Security hardening | Identity pinning by inspected ID for visibility- and owner-approved requests, `response.visible_networks` narrowing networks, new read-exfiltration catalog entries, a health-check pin to `allowed_commands`/`allowed_entrypoints` on container create (`CMD-SHELL` denied), the BuildKit tunnel gate in warn and audit rollout, and an exec `WorkingDir` denial when `allowed_commands` is set (breaking for clients that set it). See the [CHANGELOG](https://github.com/CodesWhat/sockguard/blob/main/CHANGELOG.md). |
-| Health and systemd | `health.watchdog.exit_after` and `sd_notify`. |
-| CLI | `sockguard tls bootstrap`, `sockguard match --profile/--source-ip/--body-file`, and `sockguard policy suggest --from`. |
-| Rootless Podman | The Quadlet kit with a Traefik example. |
-| Distribution | Homebrew cask retired. macOS binaries stay in the release archives. |
-
-## Shipped in v3.3.0
-
-| Track | What landed |
-| --- | --- |
-| Bind propagation | Opt-in `allowed_bind_propagation` on container, libpod and service create (and per client profile) checks each bind's mount propagation, including Podman pod create. `sockguard report` evaluates CIS 5.19 against it. |
-| Rule reachability | Rules exposing any quadlet unit file read are flagged. |
-
-## Shipped in v3.3.1
-
-| Track | What landed |
-| --- | --- |
-| Nested grants | Config validation refuses host path grants where one is an ancestor of another, in the global `request_body` block and every client profile, at startup and on hot reload. A client that can write the ancestor could redirect the nested grant with a symlink. Grant sibling paths instead. |
-
-## Shipped in v3.4.0
-
-| Track | What landed |
-| --- | --- |
-| Operator approvals | `sockguard approvals approve --remember` approves the one request and returns a rule suggestion in the `policy suggest` format when one can be generated for the current policy. |
-| Approvals webhook | The `approvals.webhook` block makes one best-effort, signed, notify-only post for each new approval ask, with no retry and no queue when 4 posts are already in flight. |
-
-## Shipped in v3.5.0
-
-| Track | What landed |
-| --- | --- |
-| Create-body gates | `unknown_fields` on `container_create` and `libpod_container_create` (`allow`, `warn` or `deny`) for body keys no gate reads. Opt-in `require_memory_swap_limit`, `deny_negative_oom_score_adj`, `allow_storage_opts` and `allowed_volume_drivers`. |
-| Denial reason codes | Most denial bodies carry a `reason_code` matching the access and audit logs. The default `response.deny_verbosity: minimal` drops it from every body; `verbose` returns it. |
-| Docs | An AI Coding Agents guide for giving a coding agent or CI job Docker access through sockguard. |
-
-## Shipped in v3.5.1
-
-| Track | What landed |
-| --- | --- |
-| Config schema | A JSON Schema for the YAML config file at `https://getsockguard.com/schema/sockguard.schema.json`, checked against every bundled preset and example. |
-| Unknown fields | `allowed_unknown_fields` on `container_create` and `libpod_container_create` lists dotted paths the `unknown_fields` walk treats as known. |
-| Internal networks | Opt-in `require_internal_networks` on container create, network connect and builds, for sandboxing AI coding agents. |
-| Security | Builds with Go 1.27.5 and golang.org/x/net 0.64.0 for GO-2026-7051 and GO-2026-7052. |
-
-## Shipped in v3.5.2
-
-| Track | What landed |
-| --- | --- |
-| Service and Swarm | Service create and update on an API version too old to carry `CapabilityDrop` or `NoNewPrivileges` is refused. A Swarm service rollback is refused while `service.image_trust` is in `enforce` mode. |
-| Network namespaces and callers | A container or pod create that joins another network namespace is refused for callers under container-label ACLs unless their grants cover every method and path. A request from an IPv6 link-local address that does not resolve to a container is denied when container-label ACLs are on. |
-| Builds | With `allow_remote_context` off, a build refuses a Dockerfile `ADD` of a URL, git remote or unproven local path. A scheme-less git context counts as remote. A classic build's `networkmode` is held to `container_create.allowed_networks` and `restrict_namespace_sharing`. |
-| Requests | A method that is a case variant of a standard HTTP method is refused with reason code `non_canonical_method`. Attach, including libpod attach, hides a container that a visibility policy hides. |
-| Hot reload | A briefly missing config file no longer swaps in the default policy. Updates delivered through a Kubernetes ConfigMap or Secret volume now trigger a reload. |
-| Helm | A `probes.mode` value for TLS and mutual TLS listeners, byte-for-byte config mounting, and chart verification that installs by the digest it verified. |
-| Timeouts | Podman manifest list pushes, commit and play kube are exempt from the upstream request and response header timeouts. |
-
-## Shipped in v3.5.3
-
-| Track | What landed |
-| --- | --- |
-| Addresses | `DOCKER_HOST` and upstream endpoint addresses normalize to a form that parses back to the same address. A zoned IPv6 host keeps its zone written as `%25`. A stray `%`, a non-ASCII zone, a query or a fragment is refused at startup. |
-| Timeouts | The `follow` and `stream` request timeout exemption on Podman routes exempts a request only when every decoder that could serve it reads a stream, so a Podman log stream is no longer cut at the request deadline. |
-
-## Shipped in v3.5.4
-
-| Track | What landed |
-| --- | --- |
-| Watchdog | A `WATCHDOG_USEC` of about 9.2e15 or more no longer makes the watchdog interval wrap negative. The interval is halved before conversion and a period too long for a `time.Duration` saturates at the longest one. |
-| Metrics | Label values with invalid UTF-8 are emitted with U+FFFD in place of the bad bytes, so a scrape no longer fails to parse. |
-| Performance | The reverse proxy reuses its 32KB response copy buffers through a pool, cutting per-request allocation on a 4 MiB body from about 40.4 KB to about 7.7 KB. |
-
-## Shipped in v3.5.5
-
-| Track | What landed |
-| --- | --- |
-| Podman builds | The SBOM scanner query parameters (`sbom-*`) on `/build` and `/libpod/build` are gated. The scanner command and image need `allow_run_instructions` and an `allowed_podman_controls` grant, and the output parameters need `insecure_allow_body_blind_writes`. |
-| Podman create | The native container create enforces `require_no_new_privileges`, `require_drop_all_capabilities`, `required_labels` and `deny_selinux_label_override`, refuses `cgroups_mode` and `seccomp_policy` values that skip a configured limit or profile, applies the endpoint rules to the `Networks` map, and takes `allowed_secrets`. |
-| Ownership | Named volumes in a create's `Volumes` map, cluster volumes, volume labels and delete races are owner-checked. `ownership.implicit_volumes: create` lets a create name a volume that doesn't exist yet, and the `github-actions-runner` preset uses it. |
-| Support | From this release, only the 3.5.x line got security fixes, until v3.6.0 replaced it. 3.4.x, 3.3.x, 3.2.x and 3.0.x are retired. |
-| Watchdog | The systemd watchdog settings are parsed the way `sd_watchdog_enabled()` does. |
-
-## Shipped in v3.5.6
-
-| Track | What landed |
-| --- | --- |
-| Security | Owner isolation, visibility and redaction read container, network, volume, image and exec names the way Docker and Podman route them, so names with slashes are checked whole. A libpod network named `exists` gets the visibility inspect filter. The filter refuses any path with an ASCII control character, in every rollout mode. |
-| Podman create | The native container and pod creates check the volume a `mounts` entry names in `source`, and the container create honors `deny_namespace_path_mode`. `require_internal_networks` and `allowed_apparmor_profiles` behave as they do on the Docker-compatible create, and both creates report the same first deny reason. |
-| Route table | The metrics `route` label, the `http.route` span attribute, and the stream, hijack, approvals and ping routes come from one route table. Podman-only routes no longer match as native routes without the `/libpod` prefix, and `POST /build/cancel` has its own row. |
-| Runner ownership | The `gitlab-runner` preset runs under owner isolation with `ownership.implicit_volumes: create`. `ownership.implicit_volume_names` limits which missing volumes that creates. |
-| Validation | `sockguard validate` and startup warn when a rule admits the daemon profiling routes or a BuildKit gRPC method other than `Solve`. |
-
-## Shipped in v3.5.7
-
-| Track | What landed |
-| --- | --- |
-| Build base images | `request_body.build.restrict_base_images_to_image_pull` holds every image the Dockerfile and the build request name to the `image_pull` registry allowlist. The official `docker/dockerfile` frontend is accepted on a stable tag or digest when it passes the same allowlist. |
-| Reports | Compliance report evidence lines say whether each one is met, and which ones are informational. |
-| Release and CI | The chart image pin reaches the development branch through a reviewed PR, pull requests get a benchmark regression gate, the nightly fuzz run fits the shared runner pool and takes a `fuzzers` dispatch input, and new fuzz targets cover more parsers and decoders. |
+The next patch focuses on clearer startup messages, configuration examples and compatibility with older Podman builders and cgroup v1 hosts. Check the [release notes](https://github.com/CodesWhat/sockguard/releases) before relying on a change.
 
 ## Shipped in v3.6.0
 
@@ -456,66 +76,391 @@ See the CHANGELOG for the full list.
 - Eight fuzz targets cover Docker inspect decoders, upstream probes, BuildKit relay and operation records, request middleware and scoped image responses.
 - Mutation regression tests cover admission, ownership, config validation, proxying and response filtering.
 
-See the CHANGELOG for the full list.
+## Shipped in v3.5.7
 
-## Project scope
+| Track | What landed |
+| --- | --- |
+| Build base images | `request_body.build.restrict_base_images_to_image_pull` holds every image the Dockerfile and the build request name to the `image_pull` registry allowlist. The official `docker/dockerfile` frontend is accepted on a stable tag or digest when it passes the same allowlist. |
+| Reports | Compliance report evidence lines say whether each one is met, and which ones are informational. |
+| Release and CI | The chart image pin reaches the development branch through a reviewed PR, pull requests get a benchmark regression gate, the nightly fuzz run fits the shared runner pool and takes a `fuzzers` dispatch input, and new fuzz targets cover more parsers and decoders. |
 
-Live and offline policy evaluation share static request-body policy assembly.
-The offline body matcher reports skipped exec and Swarm node label lookups and
-identifies checks that used the default engine settings. The
-[CIS Docker Benchmark guide](/cis-docker-benchmark) and
-[compliance report](/compliance-report) describe the supported controls and the
-evidence that still needs to come from the deployment. Mutation testing
-continues on the scheduled quality workflow.
+## Shipped in v3.5.6
 
-Release cutting and publication already use per-job network egress allowlists.
-The v3.5.8 publisher ran with those rules for signatures, images, provenance,
-and the Helm chart. [v3.5.8 publisher](https://github.com/CodesWhat/sockguard/actions/runs/50078650265)
+| Track | What landed |
+| --- | --- |
+| Security | Owner isolation, visibility and redaction read container, network, volume, image and exec names the way Docker and Podman route them, so names with slashes are checked whole. A libpod network named `exists` gets the visibility inspect filter. The filter refuses any path with an ASCII control character, in every rollout mode. |
+| Podman create | The native container and pod creates check the volume a `mounts` entry names in `source`, and the container create honors `deny_namespace_path_mode`. `require_internal_networks` and `allowed_apparmor_profiles` behave as they do on the Docker-compatible create, and both creates report the same first deny reason. |
+| Route table | The metrics `route` label, the `http.route` span attribute, and the stream, hijack, approvals and ping routes come from one route table. Podman-only routes no longer match as native routes without the `/libpod` prefix, and `POST /build/cancel` has its own row. |
+| Runner ownership | The `gitlab-runner` preset runs under owner isolation with `ownership.implicit_volumes: create`. `ownership.implicit_volume_names` limits which missing volumes that creates. |
+| Validation | `sockguard validate` and startup warn when a rule admits the daemon profiling routes or a BuildKit gRPC method other than `Solve`. |
 
-The project does not plan to become a scheduler, container runtime, secrets
-manager, or general host firewall. Named rule-path aliases were dropped.
-OPA/Rego, WASM, and Go plugin support remain unscheduled. Each would extend
-the trusted computing base and needs a concrete policy requirement.
+## Shipped in v3.5.5
+
+| Track | What landed |
+| --- | --- |
+| Podman builds | The SBOM scanner query parameters (`sbom-*`) on `/build` and `/libpod/build` are gated. The scanner command and image need `allow_run_instructions` and an `allowed_podman_controls` grant, and the output parameters need `insecure_allow_body_blind_writes`. |
+| Podman create | The native container create enforces `require_no_new_privileges`, `require_drop_all_capabilities`, `required_labels` and `deny_selinux_label_override`, refuses `cgroups_mode` and `seccomp_policy` values that skip a configured limit or profile, applies the endpoint rules to the `Networks` map, and takes `allowed_secrets`. |
+| Ownership | Named volumes in a create's `Volumes` map, cluster volumes, volume labels and delete races are owner-checked. `ownership.implicit_volumes: create` lets a create name a volume that doesn't exist yet, and the `github-actions-runner` preset uses it. |
+| Support | From this release, only the 3.5.x line got security fixes, until v3.6.0 replaced it. 3.4.x, 3.3.x, 3.2.x and 3.0.x are retired. |
+| Watchdog | The systemd watchdog settings are parsed the way `sd_watchdog_enabled()` does. |
+
+## Shipped in v3.5.4
+
+| Track | What landed |
+| --- | --- |
+| Watchdog | A `WATCHDOG_USEC` of about 9.2e15 or more no longer makes the watchdog interval wrap negative. The interval is halved before conversion and a period too long for a `time.Duration` saturates at the longest one. |
+| Metrics | Label values with invalid UTF-8 are emitted with U+FFFD in place of the bad bytes, so a scrape no longer fails to parse. |
+| Performance | The reverse proxy reuses its 32KB response copy buffers through a pool, cutting per-request allocation on a 4 MiB body from about 40.4 KB to about 7.7 KB. |
+
+## Shipped in v3.5.3
+
+| Track | What landed |
+| --- | --- |
+| Addresses | `DOCKER_HOST` and upstream endpoint addresses normalize to a form that parses back to the same address. A zoned IPv6 host keeps its zone written as `%25`. A stray `%`, a non-ASCII zone, a query or a fragment is refused at startup. |
+| Timeouts | The `follow` and `stream` request timeout exemption on Podman routes exempts a request only when every decoder that could serve it reads a stream, so a Podman log stream is no longer cut at the request deadline. |
+
+## Shipped in v3.5.2
+
+| Track | What landed |
+| --- | --- |
+| Service and Swarm | Service create and update on an API version too old to carry `CapabilityDrop` or `NoNewPrivileges` is refused. A Swarm service rollback is refused while `service.image_trust` is in `enforce` mode. |
+| Network namespaces and callers | A container or pod create that joins another network namespace is refused for callers under container-label ACLs unless their grants cover every method and path. A request from an IPv6 link-local address that does not resolve to a container is denied when container-label ACLs are on. |
+| Builds | With `allow_remote_context` off, a build refuses a Dockerfile `ADD` of a URL, git remote or unproven local path. A scheme-less git context counts as remote. A classic build's `networkmode` is held to `container_create.allowed_networks` and `restrict_namespace_sharing`. |
+| Requests | A method that is a case variant of a standard HTTP method is refused with reason code `non_canonical_method`. Attach, including libpod attach, hides a container that a visibility policy hides. |
+| Hot reload | A briefly missing config file no longer swaps in the default policy. Updates delivered through a Kubernetes ConfigMap or Secret volume now trigger a reload. |
+| Helm | A `probes.mode` value for TLS and mutual TLS listeners, byte-for-byte config mounting, and chart verification that installs by the digest it verified. |
+| Timeouts | Podman manifest list pushes, commit and play kube are exempt from the upstream request and response header timeouts. |
+
+## Shipped in v3.5.1
+
+| Track | What landed |
+| --- | --- |
+| Config schema | A JSON Schema for the YAML config file at `https://getsockguard.com/schema/sockguard.schema.json`, checked against every bundled preset and example. |
+| Unknown fields | `allowed_unknown_fields` on `container_create` and `libpod_container_create` lists dotted paths the `unknown_fields` walk treats as known. |
+| Internal networks | Opt-in `require_internal_networks` on container create, network connect and builds, for sandboxing AI coding agents. |
+| Security | Builds with Go 1.27.5 and golang.org/x/net 0.64.0 for GO-2026-7051 and GO-2026-7052. |
+
+## Shipped in v3.5.0
+
+| Track | What landed |
+| --- | --- |
+| Create-body gates | `unknown_fields` on `container_create` and `libpod_container_create` (`allow`, `warn` or `deny`) for body keys no gate reads. Opt-in `require_memory_swap_limit`, `deny_negative_oom_score_adj`, `allow_storage_opts` and `allowed_volume_drivers`. |
+| Denial reason codes | Most denial bodies carry a `reason_code` matching the access and audit logs. The default `response.deny_verbosity: minimal` drops it from every body; `verbose` returns it. |
+| Docs | An AI Coding Agents guide for giving a coding agent or CI job Docker access through sockguard. |
+
+## Shipped in v3.4.0
+
+| Track | What landed |
+| --- | --- |
+| Operator approvals | `sockguard approvals approve --remember` approves the one request and returns a rule suggestion in the `policy suggest` format when one can be generated for the current policy. |
+| Approvals webhook | The `approvals.webhook` block makes one best-effort, signed, notify-only post for each new approval ask, with no retry and no queue when 4 posts are already in flight. |
+
+## Shipped in v3.3.1
+
+| Track | What landed |
+| --- | --- |
+| Nested grants | Config validation refuses host path grants where one is an ancestor of another, in the global `request_body` block and every client profile, at startup and on hot reload. A client that can write the ancestor could redirect the nested grant with a symlink. Grant sibling paths instead. |
+
+## Shipped in v3.3.0
+
+| Track | What landed |
+| --- | --- |
+| Bind propagation | Opt-in `allowed_bind_propagation` on container, libpod and service create (and per client profile) checks each bind's mount propagation, including Podman pod create. `sockguard report` evaluates CIS 5.19 against it. |
+| Rule reachability | Rules exposing any quadlet unit file read are flagged. |
+
+## Shipped in v3.2.0
+
+| Track | What landed |
+| --- | --- |
+| Client presets | Dozzle, Dozzle with actions, Dozzle with shell, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockge, Komodo, Komodo with deploy, Jenkins and Woodpecker. |
+| GPU and CDI grants | Exact device grants with `device_ids`, `count`, `max_count` and `options`. |
+| Mutations | `mutations.rules[].remap_bind_source`. |
+| Operator approvals | `action: hold` rules, the `approvals` config block, the `sockguard approvals` CLI and the approval endpoints on the dedicated admin listener. See [Operator Approvals](/approvals). Approve and remember returns a rule suggestion when one can be generated for the current policy, and activates nothing. A signed notification webhook for new asks is included, with best-effort delivery. |
+| Exec | `exec.allowed_users`. |
+| Security hardening | Identity pinning by inspected ID for visibility- and owner-approved requests, `response.visible_networks` narrowing networks, new read-exfiltration catalog entries, a health-check pin to `allowed_commands`/`allowed_entrypoints` on container create (`CMD-SHELL` denied), the BuildKit tunnel gate in warn and audit rollout, and an exec `WorkingDir` denial when `allowed_commands` is set (breaking for clients that set it). See the [CHANGELOG](https://github.com/CodesWhat/sockguard/blob/main/CHANGELOG.md). |
+| Health and systemd | `health.watchdog.exit_after` and `sd_notify`. |
+| CLI | `sockguard tls bootstrap`, `sockguard match --profile/--source-ip/--body-file`, and `sockguard policy suggest --from`. |
+| Rootless Podman | The Quadlet kit with a Traefik example. |
+| Distribution | Homebrew cask retired. macOS binaries stay in the release archives. |
+
+## Shipped in v3.0.0
+
+v3.0.0 promotes [v3.0.0-rc.11](https://github.com/CodesWhat/sockguard/releases/tag/v3.0.0-rc.11)
+unchanged in behavior, after candidate validation: conformance against the published
+image, TLS/security checks and a four-hour exact-source soak. It carries the combined
+compatibility/hardening work and the v2.4.5 through v2.4.10 security fixes. The insecure endpoint
+TLS setting and unverified `DOCKER_TLS` fallback deprecated in v2.1 are rejected.
+The [deprecation ledger](/deprecations) owns the exact contracts. All v2 lines
+retain those settings; the opaque BuildKit acknowledgment's removal version
+remains undecided.
+
+The module, imports, generated BuildKit descriptor options and release linker
+flags use `github.com/codeswhat/sockguard/v3`. The tag guard checks the module
+major; reproduction derives its linker package from the requested source.
+Release routing targets `dev/v3.0`. See
+[migration](/migration#from-sockguard-v2-to-v3) for image and Go installation
+commands and TLS configuration changes.
+
+The release includes the completed hardening work, the v2.4.5 through v2.4.10
+security fixes and Go 1.27.4. It includes owner-scoped Podman build refusals and
+complete build-argument history redaction. The v2.4 line received security
+fixes through the v3.0 release cycle.
+
+## Shipped in v2.4.10
+
+- Host mount sources now require exact grants for container, volume, pod, service and plugin requests. Stored Swarm service mounts are checked again on rollback, and upstream policy lookups stay on the daemon that forwards the request. Review existing host-backed resources after upgrading.
+
+## Shipped in v2.4.9
+
+- Owner isolation refuses the libpod manifest list writes (`POST /libpod/manifests/create`, and `POST`, `PUT` and `DELETE /libpod/manifests/{name}` with `/add`, `/push` and `/registry/{destination}`) and `POST /libpod/volumes/{name}/rename` (Podman 6.2). They had no owner check.
+
+## Shipped in v2.4.8
+
+v2.4.8 backports security fixes and a Buildx fix to the v2.4 line.
+
+- A reloaded `clients.allowed_cidrs` now applies to the dedicated admin listener.
+- Container create refuses the `writable-cgroups` security option, and inline seccomp profiles are gated under `deny_unconfined_seccomp`.
+- Service create and update resolve host-network targets by ID, prefix or name, and refuse Go template expressions (`{{`) in bind sources and volume driver options.
+- Container create refuses top-level `HostConfig` and `Resources` fields, `HostConfig.Links`, and runtime annotations unless `allow_runtime_annotations` is set.
+- Network connect and disconnect match the whole name. Builds are refused under `ownership.owner`, and owner checks cover `swarm/leave`, `swarm/unlockkey`, `Type: image` mounts, `TaskTemplate.Networks` and volume create.
+- Shutdown waits for hijacked exec and attach handlers before closing the audit sinks.
+- A mediated Buildx build no longer fails at random with "this ref does not belong to an admitted Solve".
+
+## Shipped in v2.4.7
+
+- OpenTelemetry 1.47.0 fixes the attribute value length limit bypass in GHSA-q7gw-24fr-5p69 / CVE-2026-128085. The affected tracing path has not been demonstrated in Sockguard.
+- Go 1.27.4 fixes GO-2026-6859 / CVE-2026-97054, a net/http header race that can crash an HTTP/1 server.
+
+## Shipped in v2.4.6
+
+The application and Docker client compatibility modules use
+`github.com/klauspost/compress` 1.20.2 to fix
+[GO-2026-6865](https://pkg.go.dev/vuln/GO-2026-6865). Malformed zstd frames
+previously could cause the dependency to panic during decoding.
+
+## Shipped in v2.4.5
+
+A numeric user with a sign prefix such as `+0`, `-0` or `+0:0` is now treated as root. dockerd and Podman parse the user with `strconv.Atoi`, which accepts a sign, while the filter did not, so `request_body.exec.allow_root_user: false` and `require_non_root_user` could be bypassed to run as UID 0 on Docker and Podman.
+
+## Shipped in v2.4.4
+
+Redaction placeholders no longer break typed Docker clients: IP and MAC address fields and byte fields come back as empty strings instead of `<redacted>`, and the Traefik preset turns network-topology redaction off. The Portainer preset stops redacting inspect output so Recreate works, visibility `image_patterns` match the image name on inspect, and the watchtower and portwing presets gain the kill, disconnect and network-connect rules they were missing. Slow container stop, restart, prune and `/system/df` calls are no longer cut at the upstream timeouts, and 429 bodies carry a `message`. libpod container create now gates `host_device_list`, `resource_limits.devices`, `volumes_from` and the other fields Docker create refuses, and libpod inspect no longer returns `CreateCommand` or `Secrets`. A `Client Compat (real Docker types)` CI job decodes filtered output into the real moby and docker types.
+
+## Shipped in v2.4.3
+
+Completed attach, exec and BuildKit sessions are dropped from the listener's hijacked-connection tracker when their handler closes them; live sessions are still closed on shutdown. Keyless `subject_pattern` values must be a complete regexp on their own, so `a)|(b` no longer defeats the full-match anchor. Go coverage uploads to Codecov without gating merges, the Podman 5/6 nightly tracks Fedora major tags, and the Podman and governance docs are corrected.
+
+## Shipped in v2.4.2
+
+Every startup mode probes each upstream endpoint. Docker declarations cannot override positive Podman identity, and version probes do not follow redirects. Volume lists under owner or label-based visibility isolation, and volume prune under owner isolation, allow non-label filters on Docker. Podman requires every endpoint to positively report a released version of 6.0.0 or later; old, unknown and prerelease Podman versions remain restricted. Visibility isolation does not scope volume prune.
+
+Owner and visibility isolation refuse native systemd generation until compound pod/container references can be checked. Owner isolation also refuses Quadlet installation/batch removal and artifact batch removal, in enforce, warn and audit modes. CI now enforces the production coverage floor locally, bounds and retries network operations, and uses the reviewed shared Ubuntu 26.04 workflows. Older supported maintenance releases preserve global latest channels and send chart pins through protected review.
+
+## Shipped in v2.4.1
+
+Protected container labels refuse Docker and Podman exec create/start in enforce mode. The official Sockguard image carries `com.sockguard.exec=deny`; exec-create pins the inspected container ID. The static image refreshes its CA certificate bundle, and the published-image Grype job uses the runner's existing Buildx plugin with bounded digest lookup retries.
+
+## Shipped in v2.4.0
+
+v2.4.0 promotes `2.4.0-rc.3` unchanged in behavior. It includes exact image allowlists for Docker/Podman container create and Swarm
+service create/update, advisory startup/validate warnings for rules matching no
+known Engine/libpod route, and opt-in create environment/command/entrypoint policy.
+See the [configuration reference](/configuration#container-launch-fields).
+
+The [reproducible-build procedure](/verification#reproducible-go-binaries) compares
+independent binary builds in CI for all four supported targets. The
+policy contract stays in [executable tests](/security#test-evidence), not a separate
+formal model.
+
+Unix container-label identity is closed as a documented limit, with no PID/cgroup
+inference enabled. Unix clients can use distinct host-visible UID/GID profiles;
+the [security guide](/security#unix-container-label-identity) explains why.
+
+The line also ships native Podman mount-type and source-mutation controls,
+CDI host-device checks, classic-build frontend-override refusal, owner-aware
+BuildKit image exports, and explicit Podman RUN-control/private-network checks.
+Docker-native build options retain their existing behavior.
+
+Local Dockerfile builds with Buildx v0.33.0 and v0.38.0 are verified against
+Docker 29.5.2, including owner stamping, foreign-target preservation and
+restricted RUN/syntax refusal. Exact legacy exporter copies are inspected
+alongside their modern representation. The built-in Dockerfile gateway is
+mediated with syntax delegation disabled; arbitrary daemon frontend images,
+attestations and filesystem-loaded nested BuildOps remain denied. The Docker
+integration suite exercises the supported workflow with provenance disabled.
+See [Security](/security#standard-buildx-dockerfile-builds).
+
+<details className="release-summary">
+<summary>v2.3 release summary</summary>
+
+The v2.3 line shipped as follows. v2.3.0 promotes `2.3.0-rc.9` unchanged in behavior and is the first
+release under the MIT license; 2.2.x and earlier remain Apache-2.0. v2.3.1 is a
+security patch that refuses a client-supplied container log path. v2.3.2 is a
+security patch that tightens Podman filter scoping under ownership and
+visibility. v2.3.3 republishes it with signed container images.
+
+</details>
+
+## Shipped in v2.3.3
+
+The release pipeline retries image signing, so the container images are signed
+again. The proxy code is the same as v2.3.2.
+
+## Shipped in v2.3.2
+
+Podman filter scoping is tighter under owner isolation and visibility: volume
+list and prune accept only `label` filters, filter keys containing `=` are
+refused, and `POST /libpod/system/prune` is refused under owner isolation.
+Ownership no longer drops a client's own `label` filters on list and prune
+endpoints, which Docker Compose relies on. `go-jose` and `golang.org/x/net` are
+updated. See the [changelog](https://github.com/CodesWhat/sockguard/blob/main/CHANGELOG.md)
+for the full list.
+
+## Shipped in v2.3.1
+
+Compat and native container create refuse a client-supplied log path unless
+`allow_log_path` is on. Podman wrote the container log to a host path the
+client named, a file that `allowed_bind_mounts` never saw. The option is off by
+default in both `request_body.container_create` and
+`request_body.libpod_container_create`. A create that names no path is
+unaffected. See the [changelog](https://github.com/CodesWhat/sockguard/blob/main/CHANGELOG.md)
+for the refused fields and the Podman behavior that was confirmed.
+
+## Shipped in v2.3.0
+
+The general BuildKit gRPC mediation foundation shipped under
+[issue #185](https://github.com/CodesWhat/sockguard/issues/185). v2.3.0
+extends it with selective raw-LLB and external frontend mediation, and moves
+the Go module to its v2 major-version path.
+
+| Track | Delivered |
+|---|---|
+| BuildKit RUN-instruction coverage | Raw-LLB ExecOps can be individually approved with `control.solve.allowed_exec_digests`. External frontend gateway Solves are mediated under the root build's policy, and the pinned companion runner executes the compiler outside the daemon. Unknown operations, opaque in-daemon frontends, interactive execution and daemon-resolved nested builds remain denied while RUN is restricted. Build refs and callback session IDs are scoped by client and profile |
+| Go module major-version path | The module declares `github.com/codeswhat/sockguard/v2`, with migrated imports, release linker flags and 11 regenerated BuildKit descriptors, so `go install github.com/codeswhat/sockguard/v2/app/cmd/sockguard@latest` resolves to the v2 line. Existing v2.2 tags retain their original metadata; Docker, Homebrew (retired in v3), deb and rpm installs are unchanged |
+| License | Sockguard is MIT licensed from this release. Releases up to and including 2.2.x remain available under Apache-2.0 |
+| Carried fixes | Everything shipped on 2.2.x through 2.2.11 is on the v2.3 line |
+
+The release promotes `2.3.0-rc.9`. Its four-hour soak ran against a mock
+daemon with zero request errors across 253 million requests, the TLS scan
+found only TLS 1.3, and tri-tool conformance passed with no failures. The
+soak does not validate real BuildKit workloads.
+
+<details className="release-summary">
+<summary>v2.2 release summary</summary>
+
+The v2.2 line, whose final release is v2.2.11, shipped as follows. v2.2.0 closed the volume-mount and read-side gaps that survived
+v2.1.0 and added the operator-facing checks that were missing around them;
+v2.2.1 is a security patch on that line, closing a raw block-device,
+pseudo-filesystem or `overlay` lower/upper/work-dir mount through the
+`local` volume driver, a literal-`*` segment slipping past a deny glob,
+byte-identical duplicate JSON keys, and a `502` on gzip-compressed bodies
+in the visibility and owner-isolation filters. v2.2.2 is a second security
+patch, refusing form-encoded request bodies that could replace the query
+parameters sockguard had evaluated and closing two owner-isolation gaps on
+image push and image retag. v2.2.3 is a third security patch: owner
+isolation now checks the image names that commit, build, import, pull and
+load assign, so a client can no longer take a name from another owner's
+image (an untagged pull such as `docker pull -a` is refused under owner
+isolation), and it closes filter gaps around `fromImage` beside `fromSrc`,
+Podman's compat `/build` controls, owner-label stripping on Podman builds,
+the distribution endpoint and the registry allowlist, and a spooled request
+body left on disk after a later layer denied it. v2.2.4 is a fourth
+security patch: Podman build `RUN` inspection now follows the Containerfile
+default and every `dockerfile` file, refuses remote, absolute and `.in`
+values, symlink and duplicate tar entries and compressed bodies, and Podman
+query-parameter ambiguity, libpod container, pod and kube removal, the secret a libpod create replaces under owner isolation, and libpod secret driver
+options are gated, while `warn` and `audit` profiles forward the body they
+refused. v2.2.5 is a fifth security patch: on a Podman upstream, a namespace
+joined by path now needs the same `allow_host_*` gate as `host`, under owner
+isolation a libpod container or pod create is checked against the secrets,
+volumes, networks, containers and image volumes it names, and `secret_env`
+and ID-shaped secret references are refused. v2.2.6 is a sixth security
+patch: a request body that repeats a key or spells one with U+0130, U+017F
+or U+212A is refused, a native Podman container create is held to
+`allowed_bind_mounts` for `rootfs`, overlays and `init_path` and refuses
+relative bind sources outright, and pod and container creates in a host UTS, cgroup, PID, IPC or
+user namespace need their own `allow_host_*` option. v2.2.7 is a seventh
+security patch: on a Podman upstream, a Docker-compatible container create
+is held to `allowed_bind_mounts` for relative, empty, drive-letter and
+comma-injected mount fields, and the RUN gate recognises syntax directives
+written as `//` or JSON and RUN instructions that BuildKit assembles across
+continuations differently than Sockguard did. v2.2.8 is an eighth security
+patch: it rebuilds with Go 1.27.2 and `golang.org/x/net` 0.60.0 to clear six
+Go advisories published on 2026-10-08 in `net/http` and `crypto/tls`, with no
+change to Sockguard's own behaviour. v2.2.9 is a ninth security patch: with
+`allow_run_instructions` off, a `COPY`, `ADD` or `ONBUILD` heredoc the RUN gate
+can't follow now refuses the build, and the gate reads carriage returns,
+doubled escapes, the `# escape=` directive and the JSON syntax directive the way
+BuildKit and Podman's builder each do. v2.2.10 is a tenth security patch:
+native Podman pod create refuses any nonempty `infra_conmon_pid_file`,
+matching the container-create `conmon_pid_file` refusal and preventing a
+caller-selected host PID-file write. v2.2.11 closes native Podman hosts-file
+selection and restricted-build frontend overrides. This roadmap describes
+direction and priorities, not promises about dates. A feature is available only after the release notes say
+it has shipped.
+
+</details>
+
+## Shipped in v2.2.11
+
+Native Podman container `base_hosts_file` and pod `hostsFile` accept only
+empty, `image` or `none`. Custom host paths are refused on both routes;
+the daemon's configured default and image-based hosts files remain usable.
+The guard follows the configured rollout mode and is covered on direct and
+versioned requests. The same patch refuses BUILDKIT_SYNTAX overrides on restricted classic and mediated builds, rebuilds with Go 1.27.3 for GO-2026-6809, and refreshes dependencies. Building from source now requires Go 1.27.
+
+## Shipped in v2.2.10
+
+Native Podman pod creation refuses `infra_conmon_pid_file`, matching the
+existing container-create refusal of `conmon_pid_file`. A caller can no
+longer select the host file conmon writes the infra container's PID to.
+Ordinary pod creation is unchanged. The fix has unit and middleware
+regressions on direct and versioned routes. Podman behavior is established
+from source and a client-only request capture, not a live-daemon reproduction.
+
+## Shipped in v2.2.0
+
+| Track | Delivered |
+|---|---|
+| Volume-driver bind containment | The `local` driver's `type`/`o`/`device` options can no longer bind-mount a host path past `allowed_bind_mounts`, on container create or on a Swarm service mount |
+| Volume write inspection | `PUT /volumes/{name}` is inspected instead of being an unread write, so an allow rule on it no longer forwards a body nothing reads |
+| Request-target guard | A request target that is not a rooted path no longer reaches rule evaluation, and a `/**` catch-all no longer allows one |
+| Read-side redaction | Survives gzip encoding, `HEAD`, `304` revalidation and image inspect, and stops parsing a body the active options cannot rewrite |
+| Operator checks | `sockguard verify` checks a loaded config against the daemon it will actually talk to, `server.shutdown_grace` replaces the hardcoded 30s drain, and a `SOCKGUARD_*` variable matching no configuration key warns at startup |
+| Rootless rule patterns rejected | A `match.path` without a leading `/` now fails config validation instead of loading and matching every rooted path; breaking for any config that used that spelling |
+| Per-request allocations | Route metric labels, the `/health` cache, visibility label injection, owner-label mutation, `POST /containers/create` decoding and query-string parsing stop repeating work on every request |
+
+## Shipped in v2.1.0
+
+| Track | Delivered |
+|---|---|
+| Native libpod write inspection | Copy-into-container, container-update, restore, checkpoint, mount, and the gated image-write surface are inspected on the same terms as their Docker-compat twins |
+| Owner isolation fail-closed | An unresolved target answers `404`, a foreign one `403`, and an inspect failure `502`, forwarding none of them, across the libpod prune family, container commit, and image export/removal |
+| Ownership-scoped prune & commit | The libpod prune family is owner-scoped and container commit is owner-checked, with the resulting image labeled so it stays visible to later ownership checks |
+| Process-list read acknowledgment | Container and pod process-list reads now require the read-exfiltration acknowledgment |
+| Read-side redaction | Reaches libpod container inspect, volume reads, and network topology; `showsecret=true` no longer hands back a plaintext secret |
+
+## Shipped in v2.0.0
+
+| Track | Delivered |
+|---|---|
+| Signed-policy integrity | Bootstrap trust is selected out of band, cannot share authority with the signed candidate or rotatable signature object, stays pinned across reload, and rejects unsigned compatibility-rule mutation |
+| Native Podman builds | `/libpod/build` constrains primary and additional contexts, host-facing controls, host networking, Dockerfile `RUN`, and owner labeling on direct and versioned paths |
+| BuildKit isolation | Caller identity comes from verified certificates or Unix peer credentials where available, session state is correlated by principal, profile, and session, Solve admission is atomic, and upgrade handshakes are bounded |
+| Proxy hardening | Socket cleanup is inode-owned, method-aware resource routing covers keyword names, generated response errors clear stale representation headers, inspected bodies retain deadlines through logging and metrics, and request metric labels have finite cardinality |
+| Release surfaces | README, docs, website, Helm metadata, verification assets, and migration guidance agree on v2.0.0; release blobs use sigstore bundles only and published metadata is read back before the release succeeds |
 
 ## Shipped in v1.7
 
-Sockguard v1.7.5, the final release in the v1.7 line, shipped on 2026-08-23,
-promoting the `1.7.5-rc.1` security candidate to stable: the Swarm
-host-network deny now covers `TaskTemplate.Networks`, three build-time
-RUN-instruction gate bypasses are closed, cross-owner attestations access and
-two stale identity caches are closed, image-trust verification rejects
-cross-repository signature transplants, and Grype scans the published
-multi-arch image per platform. Earlier in the line: the v1.7.2 tag's publish
-run died signing `checksums.txt` against cosign v3's new bundle-format
-defaults, so it shipped no artifacts, release, or images; v1.7.3 fixed the
-signing flags and carried v1.7.2's content, and v1.7.4 added the committed
-first-party star chart and the daily main-is-released monitor.
-The v1.7 line added:
+Sockguard began inspecting BuildKit sessions and gRPC calls, including file transfers, secrets and SSH forwarding. The mediated build presets use these checks. Network policies also gained separate controls for static addresses, aliases, MAC addresses and gateway priority.
 
-- BuildKit gRPC mediation: fail-closed policy enforcement over the previously
-  opaque `/session`/`/grpc` BuildKit tunnel across six phases — schema and
-  policy foundation, h2c termination and stream routing, per-message
-  Solve/Status mediation and ref ownership, credential session mediation for
-  Auth/Secrets/SSH, FileSync/FileSend/Upload stream mediation, and fuzzing plus
-  mediated-build presets — replacing the opt-in opaque-tunnel acknowledgment;
-- `request_body.network.endpoint_config` per-field gates, narrowing
-  `allow_endpoint_config` from one broad switch to independent controls for
-  static addressing, link-local IPs, MAC pinning, gateway priority, and
-  aliases;
-- four PR-gate gaps closed: Dependency Review, Gitleaks secret scanning, and
-  Actionlint workflow linting all now run and block on every PR, and Grype
-  image scanning moved into the required Docker Build job;
-- per-platform release archives now cosign-signed and SLSA build
-  provenance-attested, closing the gap where only the source tarball carried a
-  signature; and
-- conformance-matrix and release-tooling fixes: the tri-tool matrix's
-  store-sync poll and current-release resolution, the lockfile-dedupe pre-push
-  hook, and the release-cut workflow's CI gate timeout.
+See the [changelog](https://github.com/CodesWhat/sockguard/blob/main/CHANGELOG.md) for patch releases and earlier versions.
 
-The complete evidence is in the
-[v1.7.0 GitHub milestone](https://github.com/CodesWhat/sockguard/milestone/2),
-[CHANGELOG](https://github.com/CodesWhat/sockguard/blob/main/CHANGELOG.md), and
-repository release history.
+## Project scope
+
+Sockguard controls access to a container engine. Scheduling, secret management and host firewall rules belong outside the proxy. OPA, WASM and Go plugins have no scheduled release.
+
+See the [CIS Docker Benchmark guide](/cis-docker-benchmark) and [compliance report](/compliance-report) for the checks Sockguard can perform and the evidence you need from your deployment.
 
 ## Compatibility boundary
 

@@ -1,11 +1,11 @@
 ---
 title: Podman
-description: Running sockguard in front of a Podman socket — the Docker-compat and native libpod API surfaces, which request_body.* keys govern which endpoint, the uninspected play/kube blind-write surface, ownership/visibility coverage, and current limitations.
+description: Running sockguard in front of a Podman socket. Covers the Docker-compat and native libpod API surfaces, which request_body.* keys govern which endpoint, the uninspected play/kube blind-write surface, ownership/visibility coverage, and current limitations.
 ---
 
 Podman's `podman system service` exposes a single socket that speaks **two**
 API families at once: a Docker-compatible surface at `/vN.NN/...` and its own
-native surface at `/libpod/...`. Sockguard proxies both from one instance —
+native surface at `/libpod/...`. Sockguard proxies both from one instance:
 point `upstream.socket` at the Podman socket instead of Docker's, and every
 existing rule, preset, and inspector that targets the Docker-compat paths
 keeps working unchanged. The `/libpod/...` surface gets its own,
@@ -22,25 +22,17 @@ upstream:
 
 | Surface | Path shape | Inspectors | Notes |
 |---|---|---|---|
-| **Docker-compat** | `/vN.NN/containers/create`, `/vN.NN/images/json`, ... | The existing Docker inspectors (`request_body.container_create`, `request_body.exec`, `request_body.volume`, etc.) apply unchanged | Podman implements enough of the Engine API that most Docker clients — Compose, Portainer, drydock, Portwing — work against it without modification |
+| **Docker-compat** | `/vN.NN/containers/create`, `/vN.NN/images/json`, ... | The existing Docker inspectors (`request_body.container_create`, `request_body.exec`, `request_body.volume`, etc.) apply unchanged | Podman implements enough of the Engine API that most Docker clients (Compose, Portainer, drydock, Portwing) work against it without modification |
 | **libpod-native** | `/vN.NN/libpod/containers/create`, `/vN.NN/libpod/pods/json`, ... | A parallel set of `libpod_*`-prefixed inspectors, plus `request_body.exec` shared with the Docker-compat exec paths | Podman's own CLI (`podman create`, `podman pod create`, `podman-py`) and any client written against libpod's own OpenAPI spec use this surface |
 
-Routing between the two is **structural**, not a body-shape guess: every
-libpod matcher requires an exact `/libpod/` path prefix, and Docker-compat
-matchers are untouched by the libpod additions — zero diffs to the existing
-Docker conformance tests was an explicit acceptance gate for this work. That
-matters because the two surfaces use **incompatible top-level body shapes**
-for the same conceptual operation. `POST /containers/create`'s
-`HostConfig.Privileged`/`NetworkMode`/`PidMode` nested object has no relation
-to `POST /libpod/containers/create`'s top-level `privileged`/`netns`/`pidns`
-fields (Podman's SpecGenerator shape). A Docker-shaped decoder reading a
-libpod body sees all-zero values everywhere and would read as "safe" —
-exactly the fail-open failure mode sockguard avoids by keeping routing
-path-exclusive and never falling back from one inspector to the other.
+The path selects the inspector. Only routes under `/libpod/` use Podman's native
+request format. A Docker create puts settings under `HostConfig`, while a
+native Podman create puts `privileged`, `netns` and `pidns` at the top level.
+Sockguard never falls back to the other decoder, which could miss those fields.
 
 A client can use either surface interchangeably against the same Podman
-daemon — for example, `podman create` over libpod and a Compose client over
-Docker-compat, at the same time, through the same sockguard instance — and
+daemon. For example, `podman create` over libpod and a Compose client over
+Docker-compat, at the same time, through the same sockguard instance, and
 each request is gated by the inspector for the surface it actually arrived
 on.
 
@@ -48,25 +40,25 @@ on.
 
 | libpod endpoint | Config key | Notes |
 |---|---|---|
-| `POST /libpod/containers/create` | `request_body.libpod_container_create` | Podman's native SpecGenerator create body. Field names mirror `container_create` where the semantics map across (privileged, host netns/pidns/ipcns/userns/cgroupns, bind-mount/device allowlists, capabilities, seccomp/AppArmor, `image_trust`), plus three libpod-only gates: `allow_host_uts`, `allow_systemd_mode` and `allow_custom_id_mappings`. The six host namespace gates cover `nsmode` `host` and `path`; see [Namespace Modes and the Host Gates](#namespace-modes-and-the-host-gates). The host-filesystem fields `rootfs`, `overlay_volumes` sources, overlay `upperdir`/`workdir` options and `init_path` are held to `allowed_bind_mounts`, a `mounts` bind source has to be an absolute path, and `conmon_pid_file` is refused outright, and a log path (`log_configuration.path`, or a `healthLogDestination` directory) needs `allow_log_path`. `base_hosts_file` accepts only empty, `image` or `none`; see [Host-Filesystem Fields on a Native Create](#host-filesystem-fields-on-a-native-create). A non-empty `unified` map (raw cgroup v2 settings) needs `allow_unified_cgroup_settings`, and `env_host: true` (inherit the daemon's environment) needs `allow_env_host`; both default to deny. A non-empty `storage_opts` map needs `allow_storage_opts`, and an `annotations` key under `run.oci.`, or `io.podman.annotations.cid-file`, `.autoremove` or `.autoremove-image` (matched in any letter case), which Podman acts on (runtime switches, removing a host file, removing the container or its image), needs `allow_runtime_annotations`. Both default to deny; other annotation keys pass, including the other `io.podman.annotations.` markers podman-remote sends on ordinary creates. A non-empty `pod` is denied while `restrict_namespace_sharing` is on. `r_limits` is not gated, like the Docker-compat `Ulimits`, and when ownership isolation is enabled `pod` and `dependencyContainers` are also owner-checked. |
+| `POST /libpod/containers/create` | `request_body.libpod_container_create` | Checks the native SpecGenerator fields. See [namespace restrictions](#namespace-modes-and-the-host-gates), [host paths](#host-filesystem-fields-on-a-native-create) and [additional create controls](#native-create-and-update-controls). |
 | `POST /libpod/pods/create` | `request_body.libpod_pod_create` | Pods have no Docker-compat equivalent. Covers the pod's five namespaces, each with `nsmode` `host` or `path` behind its own gate (`allow_host_network` for `netns`, `allow_host_pid` for `pidns`, `allow_host_ipc` for `ipcns`, `allow_host_userns` for `userns`, `allow_host_uts` for `utsns`), shared PID namespace (`allow_shared_pid_namespace`), and the infra image's registry (`allowed_infra_image_registries`). `infra_conmon_pid_file` is refused outright, like a container create's `conmon_pid_file`. The fields the infra container and the pod's members inherit follow the `request_body.libpod_container_create` block, not a second set of lists: `mounts` against `allowed_bind_mounts`, `pod_devices` against `allowed_devices` and `allow_all_devices`, `sysctl` against `allow_sysctls`, `idmappings` against `allow_custom_id_mappings`, `overlay_volumes` and the overlay directories in `volumes` options against `allowed_bind_mounts`, `volumes_from` and `cgroup_parent` (refused, as on a container), `resource_limits` device rules (the `require_*_limit` options are not applied to a pod, which is an optional cgroup parent; its member containers are checked on container create), image volumes and image mounts while `allowed_images` is set, `security_opt` (`seccomp=`, `apparmor=`, `label=`, `unmask=` and `systempaths=unconfined`) against the seccomp, AppArmor, SELinux and unconfined-system-paths options (a pod that names no seccomp or AppArmor profile is checked as the `default` entry of those allowlists, except with `no_infra`, which has no infra container), and a namespace joined with `nsmode` `container` against `restrict_namespace_sharing`. `hostsFile` accepts only empty, `image` or `none`; see [Host-Filesystem Fields on a Native Create](#host-filesystem-fields-on-a-native-create). |
 | `POST /libpod/build` | `request_body.build`, shared with Docker `POST /build` | Covers primary remote contexts, URL/image `additionalbuildcontexts`, `networkmode=host`, and Dockerfiles containing `RUN`, read from `Containerfile` and `Dockerfile` or from every file a JSON-array `dockerfile` names. Host/local/multipart and resource-usage host-file controls require the global blind-write acknowledgment. Direct and version-prefixed requests use the same tar/gzip bounds and body-sensitive startup validation as Docker's classic builder. |
-| `POST /libpod/containers/{name}/exec`, `POST /libpod/exec/{id}/start` | `request_body.exec` — **shared with Docker-compat** | libpod exec bodies use Docker's own field names on the wire, so there is deliberately no separate `libpod_exec` block. One `allowed_commands`/`allow_privileged`/`allow_root_user`/env-var policy governs exec on both surfaces, so nothing can be configured for one path family and forgotten for the other. |
-| `PUT /libpod/containers/{name}/archive` | `request_body.container_archive` — **shared with Docker-compat** | Podman routes this and Docker's `PUT /containers/{name}/archive` to a single `compat.Archive` handler, so one matcher covers both spellings. The inspector requires one nonempty, unambiguous `path`, matches Podman's case-insensitive field name, refuses relative targets when `allowed_paths` is configured because Podman resolves them against the container WorkingDir, and refuses a nonempty or ambiguous `rename` because Podman applies that transformation after reading the tar headers. `allowed_paths`, `allow_setid`, `allow_device_nodes` and `allow_escaping_links` otherwise apply identically on either path. |
-| `POST /libpod/containers/{name}/update` | `request_body.container_update` — **shared with Docker-compat** | The same `allow_*` gates as the Docker-compat update, read against libpod's own shape rather than Docker's. The body is `UpdateEntities`, whose embedded OCI `specs.LinuxResources` flattens to root-level `memory`/`cpu`/`pids`/`blockIO`/`devices`/`unified` instead of Docker's PascalCase, there is no `HostConfig`/`Resources` nesting, and the restart policy arrives in the `restartPolicy`/`restartRetries` **query string** rather than the body — so `allow_restart_policy` is enforced against the query here, with the key folded and every repeated value checked, because Podman decodes it with gorilla/schema. `devices` rides `allow_all_devices`; the OCI resource keys, the per-device IO throttles (`DeviceReadBPs` and friends) and `r_limits` ride `allow_resource_updates`; `health_on_failure`, `no_healthcheck` and `health_startup_retries` ride `allow_restart_policy`, since all three configure what the daemon does to the container on its own initiative. `allow_privileged` and `allow_capabilities` are inert on this path: `UpdateEntities` has no field for either, so a container cannot be made privileged through it. `health_cmd` and `health_startup_cmd`, `Env`/`UnsetEnv`, and `health_log_destination` are refused outright. Health timing and log-retention fields can create high-frequency checks or infinite daemon logs, so they require the global `insecure_allow_body_blind_writes: true` acknowledgment; the outright denials stay in force even with that acknowledgment. The opt-in `require_memory_limit`, `require_cpu_limit`, `require_cpu_limit_hard`, and `require_pids_limit` ratchets also cover this native path after ownership, applying Podman's partial lowercase resource overlay and explicit-zero clears to the inspected current state. An `UpdateEntities` root key sockguard does not recognize is **allowed**, not denied. Podman discards a body field its own build does not define, so deny-on-unknown would refuse working requests on the first Podman minor that adds a field — including fields Podman itself ignores — while buying nothing, since a key this build cannot name is a key it cannot gate either. The trade is that somebody has to notice when the upstream body grows, so the field set the gates were reviewed against is pinned in `app/testdata/podman-api/update-entities-root-fields.json`: a test fails when that snapshot and the gate lists disagree in either direction, a monthly CI job re-derives the snapshot from Podman's own source and fails when upstream has grown a field, and at runtime an unrecognized root key is named in a debug-level log line. |
-| `DELETE /libpod/containers/{name}` | `request_body.container_remove`, **shared with Docker-compat** | Podman serves this and Docker's `DELETE /containers/{name}` from one `compat.RemoveContainer` handler, which reads a different set of flags on each. `allow_force` gates `force` on both. On this path the handler takes the volumes flag from `volumes`, not `v`, so `allow_remove_volumes` gates `volumes`, and also `v`, which the route's API docs list and Podman 5.8.6 ignores. `depend` is behind `allow_remove_volumes` too: it removes every container that depends on the one named, and when that one is a pod's infra container or a kube service container it removes the pod, whose containers' anonymous volumes Podman deletes whatever `volumes` says. `depend` never stops a running workload container, since the dependents are removed with the request's own `force`. A pod's infra container can be stopped, but only once every workload container in the pod is already stopped. With `allow_remove_volumes` off, that means `podman --remote rm --all` (which always sends `depend`) and the cleanup podman-remote sends after `run --rm` (`volumes=true`) are refused. For `run --rm`, Podman's own exit cleanup still removes the container and its volumes server-side, so the visible effect is an error line from the client. Turn on `allow_remove_volumes` for clients that use them. `timeout` and `ignore` aren't gated, and `link` isn't read here. Each flag is read once under its exact lowercase spelling, the same as on the compat path. |
+| `POST /libpod/containers/{name}/exec`, `POST /libpod/exec/{id}/start` | `request_body.exec` (**shared with Docker-compat**) | libpod exec bodies use Docker's own field names on the wire, so there is deliberately no separate `libpod_exec` block. One `allowed_commands`/`allow_privileged`/`allow_root_user`/env-var policy governs exec on both surfaces, so nothing can be configured for one path family and forgotten for the other. |
+| `PUT /libpod/containers/{name}/archive` | `request_body.container_archive` (**shared with Docker-compat**) | Podman routes this and Docker's `PUT /containers/{name}/archive` to a single `compat.Archive` handler, so one matcher covers both spellings. The inspector requires one nonempty, unambiguous `path`, matches Podman's case-insensitive field name, refuses relative targets when `allowed_paths` is configured because Podman resolves them against the container WorkingDir, and refuses a nonempty or ambiguous `rename` because Podman applies that transformation after reading the tar headers. `allowed_paths`, `allow_setid`, `allow_device_nodes` and `allow_escaping_links` otherwise apply identically on either path. |
+| `POST /libpod/containers/{name}/update` | `request_body.container_update` (**shared with Docker-compat**) | Checks resource changes in the body and restart settings in the query. [Native update controls](#native-create-and-update-controls) explains the limits and unsupported fields. |
+| `DELETE /libpod/containers/{name}` | `request_body.container_remove`, **shared with Docker-compat** | `allow_force` controls `force`. Removing volumes or dependents requires `allow_remove_volumes`. This includes `volumes`, `v` and `depend`, so `podman --remote rm --all` and client cleanup after `run --rm` can be refused. Server-side exit cleanup still runs. |
 | `DELETE /libpod/pods/{name}` | `request_body.container_remove` | Removing a pod removes every container in it, and once they're gone Podman deletes the anonymous volumes of all of them. No parameter keeps the volumes, so every pod removal needs `allow_remove_volumes`, the same step `depend` needs on the container route. Without `force`, Podman refuses the removal if a workload container is running or paused, though the stopped ones are still removed. `force` stops the running ones, so it needs `allow_force` as well. With `allow_remove_volumes` off, that means `podman --remote pod rm` is refused. Turn on `allow_remove_volumes` for clients that remove pods, and `allow_force` for ones that send `pod rm --force`. `timeout` isn't gated. `force` is read once under its exact lowercase spelling, and podman-remote sends `force=false` on every removal. Owner isolation checks the pod the path names. |
 | `POST /libpod/pods/prune` | `request_body.container_remove` | Prune removes every pod whose containers are all stopped, and Podman deletes the anonymous volumes of all their containers with it. No parameter keeps them, so the route needs `allow_remove_volumes`, the same step pod removal needs. It never forces, so `allow_force` isn't read. Under owner isolation the route is refused outright (see below), so this gate is the one that applies without it. |
 | `DELETE /libpod/play/kube`, `DELETE /libpod/kube/play` | `request_body.container_remove` | Kube down, which Podman serves from one handler under both spellings. It stops every pod the YAML in the request body names and force-removes them whatever the query says, so it stops their running containers and deletes their anonymous volumes. Every request needs both `allow_force` and `allow_remove_volumes`. Its `force` parameter also deletes the named volumes the YAML lists (PersistentVolumeClaims, and the volumes behind ConfigMap and Secret mounts), which is covered once `allow_remove_volumes` is open. It deletes the secrets the YAML names whatever `force` says, and no remove gate covers secrets. Sockguard doesn't parse the YAML, so opening both gates lets the client delete any pod or secret it can name, and with `force` any named volume that isn't in use. For the same reason owner isolation refuses kube down outright; see Ownership and Visibility Coverage below. |
 | `POST /libpod/volumes/create` | `request_body.libpod_volume` | Reuses the `volume` config shape, decoded against libpod's wire format (driver options live under `Options`, not `DriverOpts`). |
-| `POST /libpod/networks/create` | `request_body.libpod_network` | Reuses the `network` config shape, decoded against libpod's wire format (snake_case fields, no swarm/ingress/attachable/config-only concepts — libpod predates and is independent of Docker's swarm mode). `allowed_subnets` here holds `subnets` entries to the listed CIDRs; a create with none still passes and Podman picks one. |
-| `POST /libpod/networks/{name}/connect` | `request_body.libpod_network` — same `allow_endpoint_config`/`endpoint_config` gates as `network` | Podman's `libpod.Connect` handler decodes `entities.NetworkConnectOptions`, which is `container` plus an *embedded, untagged* `PerNetworkOptions` — so the endpoint fields are top-level and snake_case (`static_ips`, `static_mac`, `aliases`, `options`) and Docker's `{"EndpointConfig":{...}}` never appears. Sockguard reads that shape and runs it through the same gate as `POST /networks/{id}/connect`: `static_ips` is governed by `allow_static_addressing`, `static_mac` by `allow_mac_pinning`, `aliases` by `allow_aliases`, and `options` (the libpod analog of `DriverOpts`) is fail-closed under anything but `allow_endpoint_config: true`. `static_mac` is decoded exactly like Podman's `HardwareAddr.UnmarshalJSON`: a conventional MAC string, a base64 string, and a JSON byte array such as `[82,84,0,28,46,70]` all set the same policy field, while malformed or out-of-range forms fail closed. `interface_name` is not gated — it names an interface inside the container's own netns and has no Docker analog. `allow_link_local_ips` and `allow_gw_priority` have no libpod analog and never fire here. |
+| `POST /libpod/networks/create` | `request_body.libpod_network` | Reuses the `network` config shape, decoded against libpod's wire format (snake_case fields, no swarm/ingress/attachable/config-only concepts, because libpod predates and is independent of Docker's swarm mode). `allowed_subnets` here holds `subnets` entries to the listed CIDRs; a create with none still passes and Podman picks one. |
+| `POST /libpod/networks/{name}/connect` | `request_body.libpod_network` (same `allow_endpoint_config`/`endpoint_config` gates as `network`) | Podman's `libpod.Connect` handler decodes `entities.NetworkConnectOptions`, which is `container` plus an *embedded, untagged* `PerNetworkOptions`, so the endpoint fields are top-level and snake_case (`static_ips`, `static_mac`, `aliases`, `options`) and Docker's `{"EndpointConfig":{...}}` never appears. Sockguard reads that shape and runs it through the same gate as `POST /networks/{id}/connect`: `static_ips` is governed by `allow_static_addressing`, `static_mac` by `allow_mac_pinning`, `aliases` by `allow_aliases`, and `options` (the libpod analog of `DriverOpts`) is fail-closed under anything but `allow_endpoint_config: true`. `static_mac` is decoded exactly like Podman's `HardwareAddr.UnmarshalJSON`: a conventional MAC string, a base64 string, and a JSON byte array such as `[82,84,0,28,46,70]` all set the same policy field, while malformed or out-of-range forms fail closed. `interface_name` is not gated. It names an interface inside the container's own netns and has no Docker analog. `allow_link_local_ips` and `allow_gw_priority` have no libpod analog and never fire here. |
 | `POST /libpod/networks/{name}/disconnect` | `request_body.libpod_network.allow_disconnect_force` | The one libpod network route Podman registers straight onto the Docker-compat handler (`compat.Disconnect`), so the body really is Docker's `{"Container","Force"}` and the same gate applies unchanged. |
-| `POST /libpod/networks/{name}/update` | `request_body.libpod_network.allow_dns_servers` | Netavark-only, with no Docker analog at any Engine API version: it rewrites an existing network's DNS resolvers, so every container **already attached** starts resolving names through whatever the caller supplied. Default deny. Both directions are gated — adding a resolver redirects, removing one can redirect by omission — and a body that changes no resolver passes. The same knob gates `network_dns_servers` on `POST /libpod/networks/create`, so it governs the whole per-network resolver surface rather than half of it. Note the two spellings are different on the wire: update decodes `entities.NetworkUpdateOptions` (`adddnsservers`/`removednsservers`, run together), create decodes `types.Network` (`network_dns_servers`, snake_case). The snake_case `add_dns_servers` belongs to an internal type Podman never parses from a request. |
-| `POST /libpod/images/pull` | `request_body.image_pull` — **shared with Docker-compat** | Podman's native image pull, the counterpart of Docker's `POST /images/create`. One registry allowlist (`allowed_registries`/`allow_official`/`allow_all_registries`) governs both surfaces, so nothing can be configured for one API family and forgotten for the other. The reference arrives in `reference` (not Docker's `fromImage`/`tag`), Podman reads the key in any case and keeps the last value, so Sockguard refuses a request that repeats `reference` or spells it in another case. A `docker://` transport prefix is accepted and stripped before matching the host. A pull carrying no usable `reference` is denied unless `allow_all_registries: true`. `allow_imports` does not apply here; libpod imports are a separate route (`POST /libpod/images/import`). With `allowed_platforms` set, `OS`, `Arch` and `Variant` are checked too: `OS` and `Arch` have to be named together, `Variant` is optional, and a request naming none of them is allowed. |
-| `POST /libpod/images/load` | `request_body.image_load` — **shared with Docker-compat** | Podman's native image load. Verified against Podman v5.8.1: the route takes no query parameters and the whole request body is the archive. Docker `manifest.json` `RepoTags` and byte-exact OCI `index.json` effective names are checked against the same registry allowlist; `io.containerd.image.name` takes precedence over `org.opencontainers.image.ref.name`, matching Podman. Bare names are treated as `localhost/...`, and SHA-256, SHA-384, and SHA-512 OCI graphs are inspected. Sockguard mirrors Podman's permissive OCI metadata reader: advisory `oci-layout`, top-level schema-version, and descriptor media-type omissions do not disguise a loadable OCI image. If both OCI and Docker controls are present, both reference sets must be inspectable and pass policy because Podman can reject malformed config or layer content after metadata inspection and then fall back from OCI to Docker. An `index.json` that names no single image is the exception: Podman's oci-archive transport gives up before it reads any name and falls back to the Docker archive. A multi-manifest index is still checked for the names its annotations carry, because a containerd-store dockerd imports each descriptor and records them on the Docker-compat route; a missing or undecodable index carries none, so those loads are judged on `manifest.json` alone. Canonically duplicate controls, malformed mixed-format controls, and outer archive symlink or hardlink entries fail closed. `allow_untagged` applies only to genuinely untagged entries. Not to be confused with `POST /libpod/local/images/load`, below. |
-| `POST /libpod/images/import` | `request_body.image_pull.allow_imports` — **shared with Docker-compat** | The libpod counterpart of the import that rides on Docker's `POST /images/create?fromSrc=`, gated by the same `allow_imports` flag, which is `false` by default. Every request to the path is an import: with an effective `URL` query parameter the daemon fetches the tarball from an address the caller chose, and without one it reads the tarball from the request body. Body-form imports are spooled through a 512 MiB cap and, under `enforce`, return `413 Payload Too Large` before Podman sees an oversized stream. Under `warn` or `audit` the oversized stream is logged and forwarded whole, so Podman sees it. URL imports retain the coarse flag and do not read or spool a request body. |
-| `POST /libpod/secrets/create` | `request_body.libpod_secret` | Reuses the `secret` config shape. libpod reads `driver` and `driveropts` from the query string, not a JSON body, so this inspector never uses `r.Body` — only the query-param path is exercised. `driver=file`, which podman-remote sends on every create because it's the containers.conf default, passes like an empty `driver`. Any `driveropts` needs `allow_custom_drivers`, because Podman hands them to the default driver too, and the file driver's `path` option is the directory on the daemon host the secret data is written to. |
+| `POST /libpod/networks/{name}/update` | `request_body.libpod_network.allow_dns_servers` | Netavark-only, with no Docker analog at any Engine API version: it rewrites an existing network's DNS resolvers, so every container **already attached** starts resolving names through whatever the caller supplied. Default deny. Both directions are gated (adding a resolver redirects, removing one can redirect by omission), and a body that changes no resolver passes. The same knob gates `network_dns_servers` on `POST /libpod/networks/create`, so it governs the whole per-network resolver surface rather than half of it. Note the two spellings are different on the wire: update decodes `entities.NetworkUpdateOptions` (`adddnsservers`/`removednsservers`, run together), create decodes `types.Network` (`network_dns_servers`, snake_case). The snake_case `add_dns_servers` belongs to an internal type Podman never parses from a request. |
+| `POST /libpod/images/pull` | `request_body.image_pull` (**shared with Docker-compat**) | Podman's native image pull, the counterpart of Docker's `POST /images/create`. One registry allowlist (`allowed_registries`/`allow_official`/`allow_all_registries`) governs both surfaces, so nothing can be configured for one API family and forgotten for the other. The reference arrives in `reference` (not Docker's `fromImage`/`tag`), Podman reads the key in any case and keeps the last value, so Sockguard refuses a request that repeats `reference` or spells it in another case. A `docker://` transport prefix is accepted and stripped before matching the host. A pull carrying no usable `reference` is denied unless `allow_all_registries: true`. `allow_imports` does not apply here; libpod imports are a separate route (`POST /libpod/images/import`). With `allowed_platforms` set, `OS`, `Arch` and `Variant` are checked too: `OS` and `Arch` have to be named together, `Variant` is optional, and a request naming none of them is allowed. |
+| `POST /libpod/images/load` | `request_body.image_load` (**shared with Docker-compat**) | Checks registry names in Docker and OCI archives. Bare names resolve under `localhost/`. Mixed archives must pass both checks when both formats carry names. `allow_untagged` applies only to genuinely untagged entries. See also [archive checks](#native-image-load). |
+| `POST /libpod/images/import` | `request_body.image_pull.allow_imports` (**shared with Docker-compat**) | The libpod counterpart of the import that rides on Docker's `POST /images/create?fromSrc=`, gated by the same `allow_imports` flag, which is `false` by default. Every request to the path is an import: with an effective `URL` query parameter the daemon fetches the tarball from an address the caller chose, and without one it reads the tarball from the request body. Body-form imports are spooled through a 512 MiB cap and, under `enforce`, return `413 Payload Too Large` before Podman sees an oversized stream. Under `warn` or `audit` the oversized stream is logged and forwarded whole, so Podman sees it. URL imports retain the coarse flag and do not read or spool a request body. |
+| `POST /libpod/secrets/create` | `request_body.libpod_secret` | Reuses the `secret` config shape. libpod reads `driver` and `driveropts` from the query string, not a JSON body, so this inspector never uses `r.Body`. Only the query-param path is exercised. `driver=file`, which podman-remote sends on every create because it's the containers.conf default, passes like an empty `driver`. Any `driveropts` needs `allow_custom_drivers`, because Podman hands them to the default driver too, and the file driver's `path` option is the directory on the daemon host the secret data is written to. |
 
 Set [resource ceilings](/configuration#resource-ceilings) separately for native
 container creates (`libpod_container_create`) and allowed container resource
@@ -85,6 +77,32 @@ a pod's shared network. While the list is set, restore, quadlet install, play
 kube, builds that join a named network through `nsoptions`, and unknown keys in a
 native per-network object are refused. See
 [Container names on shared networks](/configuration#container-names-on-shared-networks).
+
+### Native create and update controls
+
+On create, the following fields need an explicit grant.
+
+| Field | Required setting |
+| --- | --- |
+| Nonempty `unified` | `allow_unified_cgroup_settings` |
+| `env_host: true` | `allow_env_host` |
+| Nonempty `storage_opts` | `allow_storage_opts` |
+| Annotations under `run.oci.`, or `io.podman.annotations.cid-file`, `.autoremove` and `.autoremove-image`, regardless of case | `allow_runtime_annotations` |
+
+With `restrict_namespace_sharing` enabled, a nonempty `pod` is refused. Owner isolation also checks `pod` and `dependencyContainers`. The create policy leaves `r_limits` unrestricted.
+
+On update, Podman reads resource fields at the top level. The following checks use the Docker-compatible `container_update` policy.
+
+- `allow_all_devices` covers `devices`. `allow_resource_updates` covers resource fields such as `memory`, `cpu`, `pids`, `blockIO`, `unified`, per-device I/O limits and `r_limits`. Required memory, CPU and PID limits apply to the resulting state, including explicit zeroes that clear a value.
+- `allow_restart_policy` covers every occurrence of the `restartPolicy` and `restartRetries` query parameters, plus `health_on_failure`, `no_healthcheck` and `health_startup_retries`.
+- Sockguard refuses `health_cmd`, `health_startup_cmd`, `Env`, `UnsetEnv` and `health_log_destination` even with blind writes enabled. Health timing and log retention changes require `insecure_allow_body_blind_writes`.
+- Podman cannot change privileged mode or capabilities through this endpoint. Sockguard permits unknown top-level update fields and logs their names at debug level.
+
+### Native image load
+
+The request body is the archive. Sockguard checks Docker `manifest.json` tags and OCI `index.json` names. For OCI, `io.containerd.image.name` takes precedence over `org.opencontainers.image.ref.name`. SHA-256, SHA-384 and SHA-512 graphs are supported.
+
+Podman can fall back from OCI to Docker. If the OCI index is absent or unreadable, only the Docker manifest supplies names. A multi-manifest index still contributes its annotated names. Sockguard refuses duplicate control files, malformed mixed-format controls and outer archive links. The separate `/libpod/local/images/load` route reads from the daemon host.
 
 ## Namespace Modes and the Host Gates
 
@@ -485,7 +503,7 @@ field, and the infra container is built from an image.
 alias), `POST /libpod/kube/apply`, kube down (`DELETE /libpod/play/kube` and
 its `DELETE /libpod/kube/play` alias), `POST /libpod/quadlets` (quadlet
 install), and `POST`/`PUT /libpod/manifests/*` have
-**no** request-body inspector in this release — full Kubernetes-YAML/PodSpec
+**no** request-body inspector in this release, because full Kubernetes-YAML/PodSpec
 modeling is out of scope for this release. Admitting any of them requires the same
 `insecure_allow_body_blind_writes: true` acknowledgment that covers
 uninspected exec, exactly like every other body-bearing write sockguard
@@ -539,7 +557,7 @@ acknowledgment above is still required, and a log driver named inside the YAML
 is not seen.
 
 Treat `play/kube` with more caution than a typical blind write. A single
-request can carry a **multi-container, multi-pod** Kubernetes manifest —
+request can carry a **multi-container, multi-pod** Kubernetes manifest:
 one allowed call can provision an arbitrary number of privileged containers
 from a document sockguard never parses. That is a materially larger blast
 radius than the single-container blind writes the acknowledgment flag
@@ -556,7 +574,7 @@ than inspected.
 `POST /libpod/local/build` and `POST /libpod/local/images/load` are Podman's
 "local API": the build context (`localcontextdir`) and the image archive
 (`path`) are **absolute paths on the daemon host**, both required, and
-Podman v5.8.1 validates them only as absolute-and-exists — there is no
+Podman v5.8.1 validates them only as absolute-and-exists. There is no
 sandbox root. A client that can call either one reads the daemon's
 filesystem through a directory it names itself. `request_body.build`'s
 `RUN`-instruction scan and `request_body.image_load`'s `RepoTags` check both
@@ -574,8 +592,8 @@ and each one crosses a boundary sockguard otherwise holds: outbound it moves
 a local image to a host the caller names, which is an image push without a
 registry to allowlist, and inbound it materializes a local image from a
 remote one, which `request_body.image_pull`'s registry allowlist never sees.
-An unrecognized connection name is not refused — Podman turns it into a
-literal `ssh://<name>` — so the destination really is arbitrary. It is
+An unrecognized connection name is not refused. Podman turns it into a
+literal `ssh://<name>`, so the destination really is arbitrary. It is
 listed in **both** acknowledgment catalogs, so opening it needs
 `insecure_allow_body_blind_writes: true` *and*
 `insecure_allow_read_exfiltration: true`, one per direction. There is no
@@ -584,7 +602,7 @@ narrower policy for it; see Known Limitations.
 `POST /libpod/containers/{name}/restore` belongs in the blind-write category
 too. With `?import=1` Podman reads the whole request body as a CRIU checkpoint
 archive and **creates a container from it**, so one allowed call provisions a
-container whose spec — privileged, mounts, capabilities, devices — travels
+container whose spec (privileged, mounts, capabilities, devices) travels
 inside a gzipped tar as `spec.dump` and never passes through `containers/create`
 on either surface. The `?pod` parameter also joins the restored container to a
 pod, and under owner isolation that pod is looked up like the `pod` of a create: another owner's pod is a `403`, and a repeated or re-cased `pod` parameter is refused. Nothing in Sockguard reads that archive, so an allow rule for the path
@@ -605,10 +623,10 @@ every Docker-compat exfiltration surface, plus the libpod-only entries below:
 - `GET /libpod/images/export`, `GET /libpod/images/*/get`,
   `POST /libpod/images/*/push`
 - `POST /libpod/manifests/*/registry/*` and the deprecated backward-compat
-  `POST /libpod/manifests/*/push` — writes at the API layer, but they push
+  `POST /libpod/manifests/*/push`: writes at the API layer, but they push
   local manifest content to a caller-selected registry, the same
   exfiltration shape as an image push
-- `POST /libpod/artifacts/*/push` — sends a local artifact's content to a
+- `POST /libpod/artifacts/*/push`: sends a local artifact's content to a
   registry the caller picks, the same shape as the image and manifest
   pushes. A rule that allows it needs the acknowledgment; validation refuses
   the rule without it, and the startup warning names the route once it's
@@ -625,24 +643,24 @@ denied because Podman resolves it through `registries.conf`, which sockguard
 cannot read. Podman's Docker-compatible `POST /images/*/push` on a Podman
 upstream is held to the same rule for an unqualified name.
 
-- `POST /libpod/images/scp/*` — transfers a local image to another host
+- `POST /libpod/images/scp/*`: transfers a local image to another host
   over SSH, to a destination the caller picks. It is also in the blind-write
   catalog because the same call can pull an image *in* from a remote host;
   see the section above
-- `GET /libpod/generate/kube` — despite the "generate" name, Podman
+- `GET /libpod/generate/kube`: despite the "generate" name, Podman
   registers this as a `GET` that dumps an existing pod's or container's
   definition to YAML, which can include environment variables and other
   resource data. It is a read/export surface, not a write, so it lives in
   this catalog rather than the blind-write one above. Under owner isolation
   or a visibility policy it (and its alias `GET /libpod/kube/generate`) is
   refused outright, because the names it resolves carry no owner check.
-- `POST /libpod/containers/*/checkpoint` — a `POST`, but with `?export=1`
+- `POST /libpod/containers/*/checkpoint`: a `POST`, but with `?export=1`
   the response body is a tar.gz of the container's CRIU checkpoint: the
   process memory dump plus root-filesystem changes, so every secret the
   container held in memory. Its handler reads only the query string and
   never a request body, so there is nothing for a request-body inspector to
   check and it is gated here instead.
-- `GET /libpod/containers/*/healthcheck` — a `GET`, but Podman runs the
+- `GET /libpod/containers/*/healthcheck`: a `GET`, but Podman runs the
   container's own configured healthcheck command inside the container to
   answer it, so a read-only rule reaches a command execution. It isn't in the
   exfiltration catalog and nothing is refused. Startup logs a warning naming
@@ -660,12 +678,12 @@ upstream is held to the same rule for an unqualified name.
   from that deny. It reads the whole greedy name after
   `/libpod/containers/`, so on the nested path above it looks up `a/b`, which
   no owner holds, and refuses it. It no longer checks only `a`.
-- `POST /libpod/containers/*/mount` — mounts the container's root filesystem
+- `POST /libpod/containers/*/mount`: mounts the container's root filesystem
   on the daemon host and returns that path. It reads neither a query nor a
   body. The response does not carry file contents, so this is not an
   equivalent of `GET .../archive`; it is gated on the disclosure of the
   storage driver's layout and the container-id-to-path mapping.
-- `GET /libpod/containers/showmounted` — returns that mapping for every
+- `GET /libpod/containers/showmounted`: returns that mapping for every
   mounted container in one response, keyed by container ID. Two behaviours,
   and which one you get depends entirely on what else is configured. With
   owner isolation or a visibility policy active, the proxy answers `403`
@@ -703,7 +721,7 @@ same way they cover Docker-compat:
 - `POST /libpod/containers/create`, `POST /libpod/pods/create`,
   `POST /libpod/networks/create`, and `POST /libpod/volumes/create` get the
   configured owner label injected into their (lowercase-keyed) `labels`
-  field. `POST /libpod/volumes/create` is the one exception — Podman's
+  field. `POST /libpod/volumes/create` is the one exception, because Podman's
   `VolumeCreateOptions` carries no JSON tag on its labels field, so it
   serializes as capitalized `Labels` and is stamped accordingly.
 - Podman reads query keys in any letter case and keeps the last value of a
@@ -1005,7 +1023,7 @@ same way they cover Docker-compat:
 - `GET /libpod/containers/stats` and `GET /libpod/pods/stats` are refused the
   same way, new in v2.1. Both are collection endpoints rather than per-resource
   ones: a request that names nothing reports every running container or pod on
-  the host, by design rather than by omission — Podman's own
+  the host, by design rather than by omission. Podman's own
   `ValidatePodStatsOptions` sets `all` when nothing is given, "if nothing's
   specified get all running pods". Neither accepts a `filters` parameter, so a
   label filter has nothing to attach to, and their records carry container and
@@ -1091,7 +1109,7 @@ same way they cover Docker-compat:
   relationship: `POST /libpod/pods/create` requests that join another
   owner's namespaces are denied, and `POST /libpod/containers/create`
   requests that target another owner's pod (`SpecGenerator.pod`) are
-  denied — the same `container:<ref>` namespace-sharing checks
+  denied, using the same `container:<ref>` namespace-sharing checks
   Docker-compat create already applies, extended to libpod's uniform
   `{"nsmode":"container","value":"<ref>"}` namespace object and
   `pod`/`infra_image` fields.
@@ -1161,12 +1179,12 @@ handler runs. Where they don't, the libpod field names are pinned separately:
 
 | libpod read | Option | What is redacted |
 |---|---|---|
-| `GET /libpod/containers/{id}/json` | `redact_container_env`, `redact_mount_paths`, `redact_network_topology`, `redact_sensitive_data` | `Config.Env`; `Config.CreateCommand`, the whole `podman run` command line with every `-e` value and `-v` host path in it, under `redact_container_env` or `redact_mount_paths`; `Config.Secrets` under `redact_sensitive_data`; `Mounts[].Source`, `HostConfig.Binds`, the daemon storage paths `LogPath`, `HostConfig.LogConfig.Path` and every value under `GraphDriver.Data`, and the native host paths `Rootfs`, `ResolvConfPath`, `HostnamePath`, `HostsPath`, `StaticDir`, `OCIConfigPath`, `ConmonPidFile`, and `PidFile`; `HostConfig.NetworkMode`, the `NetworkSettings` address block and each `Networks` entry — the remaining fields use Docker's json tags, plus libpod's own `AdditionalMACAddresses` list, which has no compat counterpart |
+| `GET /libpod/containers/{id}/json` | `redact_container_env`, `redact_mount_paths`, `redact_network_topology`, `redact_sensitive_data` | `Config.Env`; `Config.CreateCommand`, the whole `podman run` command line with every `-e` value and `-v` host path in it, under `redact_container_env` or `redact_mount_paths`; `Config.Secrets` under `redact_sensitive_data`; `Mounts[].Source`, `HostConfig.Binds`, the daemon storage paths `LogPath`, `HostConfig.LogConfig.Path` and every value under `GraphDriver.Data`, and the native host paths `Rootfs`, `ResolvConfPath`, `HostnamePath`, `HostsPath`, `StaticDir`, `OCIConfigPath`, `ConmonPidFile`, and `PidFile`; `HostConfig.NetworkMode`, the `NetworkSettings` address block and each `Networks` entry. The remaining fields use Docker's json tags, plus libpod's own `AdditionalMACAddresses` list, which has no compat counterpart |
 | `GET /libpod/pods/{id}/json` | `redact_container_env`, `redact_mount_paths`, `redact_network_topology` | `libpod/define.InspectPodData`, which is not a renamed container body. `CreateCommand`, the `podman pod create` command line with every `-e` value and `-v` host path, is cleared to `[]` under `redact_container_env` or `redact_mount_paths`. Under `redact_mount_paths`: `Source` on every entry of the lowercase `mounts` array, `PathOnHost` on the lowercase `devices` array, and `InfraConfig.HostsFile`. Under `redact_network_topology`, in the infra container's `InfraConfig` (which has no json tags, so it keeps Go names): `PortBindings` host bind addresses become the unspecified address, `StaticIP` and `StaticMAC` become `""`, and `DNSServer`, `DNSSearch` and `HostAdd` become `[]`. `Networks` and `NetworkOptions` name networks rather than addresses and stay, like the `NetworkSettings.Networks` keys on container inspect. A present field of an unexpected type is refused rather than passed through. |
-| `GET /libpod/images/{name}/json` | `redact_container_env`, `redact_mount_paths` | `Config.Env` and every value under `GraphDriver.Data`. `*libimage.ImageData`'s `Config` field is `*ociv1.ImageConfig`, whose `Env` carries the identical json tag Docker's compat handler uses, and its `GraphDriver` field is the same `{Name, Data}` shape container inspect redacts, so the same handler runs on both routes. There is no `Mounts`, `HostConfig`, or `NetworkSettings` on this shape, so `redact_network_topology` has nothing to do here. The list route `GET /libpod/images/json` is unaffected — `ImageSummary` has neither field |
+| `GET /libpod/images/{name}/json` | `redact_container_env`, `redact_mount_paths` | `Config.Env` and every value under `GraphDriver.Data`. `*libimage.ImageData`'s `Config` field is `*ociv1.ImageConfig`, whose `Env` carries the identical json tag Docker's compat handler uses, and its `GraphDriver` field is the same `{Name, Data}` shape container inspect redacts, so the same handler runs on both routes. There is no `Mounts`, `HostConfig`, or `NetworkSettings` on this shape, so `redact_network_topology` has nothing to do here. The list route `GET /libpod/images/json` is unaffected, because `ImageSummary` has neither field |
 | `GET /libpod/volumes/json`, `GET /libpod/volumes/{name}/json` | `redact_mount_paths`, `redact_sensitive_data` | `Mountpoint` under `redact_mount_paths`; every value in the driver `Options` map (keys stay) under either option. The list body is a bare array, not Docker's `{"Volumes": [...]}` envelope |
 | `GET /libpod/networks/json`, `GET /libpod/networks/{id}/json`, `GET /libpod/networks/{id}` | `redact_network_topology` | Podman v4 and later: `subnets`, `routes`, `network_dns_servers`, `network_interface`, and inspect's `containers` map. Podman v2.2.1-v3.4.4: the raw CNI plugin's host `bridge` or macvlan `master`; plugin-level and IPAM-nested `dns.nameservers`, `dns.domain`, and `dns.search`; plus IPAM `routes`, `ranges`, static `addresses`, and backward-compatible flat `subnet`, `gateway`, `rangeStart`, and `rangeEnd`. List's top-level and per-plugin `Bytes` fields are removed because they are base64 copies of the complete raw conflist/plugin and would retain the same topology |
-| `GET /libpod/secrets/json`, `GET /libpod/secrets/{name}/json` | `redact_sensitive_data` | `SecretData`, the plaintext Podman returns for `?showsecret=true`. It is a top-level field, not the `Spec.Data` Docker uses — Podman's `Spec` has no `Data` at all. The redactor still covers the list route, but owner isolation and visibility refuse that route before a response exists to rewrite; the redaction is what a deployment running neither layer gets |
+| `GET /libpod/secrets/json`, `GET /libpod/secrets/{name}/json` | `redact_sensitive_data` | `SecretData`, the plaintext Podman returns for `?showsecret=true`. It is a top-level field, not the `Spec.Data` Docker uses, because Podman's `Spec` has no `Data` at all. The redactor still covers the list route, but owner isolation and visibility refuse that route before a response exists to rewrite; the redaction is what a deployment running neither layer gets |
 
 Three things are deliberately left alone. Modern `ipam_options` and legacy
 `plugins[].ipam.type` name the allocator, not an address; the former maps onto
@@ -1178,7 +1196,7 @@ internal resolvers or domains, so they are the only DNS subfields retained;
 keys are removed at either nesting level. This matches the modern contract's
 selective treatment of `network_dns_servers`. And on container inspect,
 `HostConfig.Mounts`, `MaskedPaths` and `ReadonlyPaths` simply do not exist on
-the libpod shape — Podman folds every mount into `Binds` — so those rewrites
+the libpod shape (Podman folds every mount into `Binds`), so those rewrites
 have nothing to act on rather than being skipped.
 
 Network inspect is reached on two paths and returns two envelopes, and both
@@ -1204,7 +1222,7 @@ redaction. A malformed plugin, interface name, IPAM topology field, range, or
 
 Sockguard strips the Docker API version prefix (`/v1.45/`) before matching
 rules, same as it always has. Podman's own clients send their **full daemon
-semver** as that prefix — three parts (`/v5.0.0/`, `/v4.9.3/`), not Docker's
+semver** as that prefix: three parts (`/v5.0.0/`, `/v4.9.3/`), not Docker's
 one-or-two-part form (`/v1.45/`), so the path normalizer
 doesn't count dot-separated groups at all. It takes `/v`, one digit, then any
 run of alphanumerics, `.` and `-` up to the next `/`, which is Podman's own
@@ -1212,8 +1230,8 @@ run of alphanumerics, `.` and `-` up to the next `/`, which is Podman's own
 (`/v5.8.1-dev/`, `/v5.8.1-rc1/`) alongside Docker's `/v1.45/`.
 `/v5.0.0/libpod/containers/json`, `/v5.8.1-dev/libpod/containers/json`,
 and `/libpod/containers/json` normalize to the identical rule-matching path.
-This is transparent — you never configure or reference the version prefix
-yourself — but it is worth knowing if you are reading raw access logs: the
+This is transparent: you never configure or reference the version prefix
+yourself, but it is worth knowing if you are reading raw access logs: the
 `path` field carries the client's original version-prefixed request, while
 `normalized_path` carries the post-strip form rules actually matched
 against.
@@ -1221,30 +1239,30 @@ against.
 ## Rootful vs. Rootless
 
 Podman runs two distinct deployment shapes, and sockguard works the same
-way against either — only `upstream.socket` changes:
+way against either. Only `upstream.socket` changes:
 
-- **Rootful** — `sudo podman system service` on a well-known root-owned
+- **Rootful**: `sudo podman system service` on a well-known root-owned
   socket, conventionally `/run/podman/podman.sock`. This is the shape most
   sockguard deployments run behind: a root-owned socket bind-mounted into
   sockguard's container, mirroring how the Docker suite points at
   `/var/run/docker.sock`.
-- **Rootless** — a per-user `podman system service` on the invoking user's
+- **Rootless**: a per-user `podman system service` on the invoking user's
   `$XDG_RUNTIME_DIR`, conventionally `$XDG_RUNTIME_DIR/podman/podman.sock`
   (commonly `/run/user/<uid>/podman/podman.sock`). Requires a usable
   `newuidmap`/`newgidmap` and `/etc/subuid`/`/etc/subgid` range for the
   invoking user.
 
 Sockguard does **not** auto-detect which mode a given socket is running in,
-and does not need to — the wire protocol is identical either way. One
+and does not need to, because the wire protocol is identical either way. One
 caveat worth documenting rather than silently living with: the practical
 blast radius of a gate like `allow_privileged` or `allow_host_userns`
 differs between the two modes even though sockguard enforces the identical
 default (deny) against both. A "privileged" rootless container is still
 confined by the outer rootless user namespace; the same flag on a rootful
 daemon grants genuine host-level privilege. Sockguard's policy surface
-treats both requests identically by design — it has no way to know which
+treats both requests identically by design. It has no way to know which
 mode the socket it's proxying is running in, and the safer assumption is
-the rootful one — so don't read an `allow_privileged: true` rootless
+the rootful one, so don't read an `allow_privileged: true` rootless
 deployment as equivalently risky to the same setting against a rootful one,
 or vice versa; the setting name is the same, the ceiling it grants is not.
 
@@ -1254,7 +1272,7 @@ For a rootless systemd setup, see [Rootless Podman and Quadlet](/rootless-quadle
 
 The [`podman-readonly.yaml`](https://github.com/CodesWhat/sockguard/blob/main/app/configs/podman-readonly.yaml)
 preset ships a read-only monitoring posture covering both surfaces in one
-file — list/inspect/stats/top/changes for containers, list/inspect for pods
+file: list/inspect/stats/top/changes for containers, list/inspect for pods
 (libpod only), images, networks and volumes, per-secret inspect, plus
 health/version/info/events. It retains top for process monitoring, so both the
 Docker-compatible and native libpod routes require
@@ -1267,7 +1285,7 @@ per-rule, so anything you add to this preset later that the exfiltration
 catalog covers, container logs being the obvious one, is admitted without a
 fresh startup refusal to warn you. Every other exfiltration-gated endpoint is
 excluded: archive, export, logs, attach, image `get`, and image push on both
-surfaces, plus the libpod-only exfiltration surfaces alongside them —
+surfaces, plus the libpod-only exfiltration surfaces alongside them:
 mounted-container inventory (`showmounted`), `generate/kube`, and manifest
 pushes, none of which have a Docker-compat counterpart. The preset allows no
 writes at all, so it never needs `insecure_allow_body_blind_writes`. See
@@ -1292,27 +1310,27 @@ on.
 **Deferred past this release** (see the [roadmap](/roadmap) for where these
 land):
 
-- Full body modeling for `play/kube` and `kube/apply` — these stay behind
+- Full body modeling for `play/kube` and `kube/apply`: these stay behind
   the blind-write acknowledgment described above rather than getting a real
   inspector. (`generate/kube` is not part of this list: it is a `GET`
   read-exfiltration endpoint gated by
   `insecure_allow_read_exfiltration`, and refused under either isolation
   layer, as described earlier.)
 - Narrower policy for `POST /libpod/local/build`,
-  `POST /libpod/local/images/load`, and `POST /libpod/images/scp/*` — all
+  `POST /libpod/local/images/load`, and `POST /libpod/images/scp/*`: all
   three name their input outside the request (a daemon-host path, or an SSH
   destination), so there is no body for an inspector to model and they stay
   behind the acknowledgments described above. Constraining them would mean
   policy over host paths and SSH destinations, which is a different kind of
   rule than anything `request_body.*` expresses today; no shipped preset
   allows any of them.
-- Body modeling for `POST /libpod/containers/*/restore` — the CRIU
+- Body modeling for `POST /libpod/containers/*/restore`: the CRIU
   checkpoint archive it accepts under `?import=1` is a gzipped tar carrying
   the container's OCI spec, and inspecting it means unpacking that archive
   and running `spec.dump` through the create gates. It stays behind the
   blind-write acknowledgment instead.
 - Query-parameter policy for `POST /libpod/containers/*/checkpoint` and
-  `POST /libpod/containers/*/mount` — both are gated wholesale by
+  `POST /libpod/containers/*/mount`: both are gated wholesale by
   `insecure_allow_read_exfiltration` rather than by a narrower control, such
   as admitting a checkpoint only when `export` is unset. Neither reads a
   request body, so a request-body inspector is not the shape of that fix.
@@ -1321,11 +1339,11 @@ land):
   `request_body.exec.allowed_commands`. Routing them through the exec
   allowlist is the better long-run answer; refusing is the fail-closed
   placeholder until it exists.
-- Manifest-list write inspection — expected to land alongside future
+- Manifest-list write inspection: expected to land alongside future
   image-trust work, since manifest lists are a registry-content concern.
-- Rootful/rootless auto-detection — documented above as a semantic caveat
+- Rootful/rootless auto-detection: documented above as a semantic caveat
   instead of an enforced distinction.
-- Range-overlap analysis for `idmappings` — `allow_custom_id_mappings` is a
+- Range-overlap analysis for `idmappings`: `allow_custom_id_mappings` is a
   blunt allow/deny gate for this release, not a range-aware check.
 - Response redaction for `GET /libpod/info`. Every field the `/info`
   redactors rewrite is a Docker Engine field Podman does not have: there is
@@ -1343,7 +1361,7 @@ land):
 - Response redaction for `GET /libpod/system/df`. Podman's native disk-usage
   report has no field for any redactor to act on and no label for any owner or
   visibility selector to match, so it is refused with a `403` under isolation
-  rather than filtered — see the bullet in
+  rather than filtered. See the bullet in
   [Ownership and Visibility Coverage](#ownership-and-visibility-coverage)
   above. It is named here so the response-redaction picture is complete: this
   is the one libpod read where the answer is a refusal instead of a rewrite,
@@ -1374,7 +1392,7 @@ land):
   cannot safely scope that list. `GET /libpod/secrets/{name}/json` names one
   secret and both isolation layers resolve it normally. See the route-specific
   coverage above before enabling a whole-list rule.
-- Tecnativa-flavor env-var compatibility for the libpod surface — the
+- Tecnativa-flavor env-var compatibility for the libpod surface: the
   Tecnativa-style `CONTAINERS=1`/`POST=0` compat env vars only generate rules
   against Docker-compat paths (`/containers/**`, and similar), never
   `/libpod/...`. The LinuxServer flavor, selected by any `LIBPOD_*` or
@@ -1415,7 +1433,7 @@ land):
   stays allowed. Podman's own API docs mark it "DEPRECATED. This endpoint will
   be removed with the next major release. Please use `/libpod/containers/stats`
   instead", so the only scopeable spelling is the one upstream intends to
-  delete — worth knowing before you build a dashboard on it. Pods have no
+  delete, which is worth knowing before you build a dashboard on it. Pods have no
   equivalent at all: Podman registers no per-pod stats route, so pod stats is
   all-or-nothing.
 
@@ -1510,11 +1528,11 @@ land):
   passes `dns_enabled`, `internal`, `ipv6_enabled` and `routes` through
   uninspected, and `POST /libpod/networks/{name}/connect` passes
   `interface_name`. These are modeled as deliberate omissions rather than
-  oversights — each either has no Docker analog for the shared gate to reuse
-  or carries no host-side privilege — but "the libpod network write surface
+  oversights. Each either has no Docker analog for the shared gate to reuse
+  or carries no host-side privilege, but "the libpod network write surface
   is inspected" means every endpoint is routed at an inspector, not that
   every field in it is gated.
-- **v3.1:** Sockguard requires explicit tmpfs protections on Podman. On Podman v5.5.2, a plain empty-option `HostConfig.Tmpfs` outside `/dev` remains executable: the engine adds `nosuid,nodev`, but not `noexec`. With `allow_tmpfs_privileged_options` off, Sockguard now refuses a Podman tmpfs that doesn't carry the bare option `noexec`; a `/dev` tmpfs, which gets no default options, needs `noexec,nosuid,nodev`. Podman adds `nosuid,nodev` itself elsewhere. That covers `HostConfig.Tmpfs` (judged on the options Podman reads: the key segment after a colon, otherwise the value up to its first colon) and the native `mounts[]` array, so `podman run --tmpfs /run` is refused until it becomes `--tmpfs /run:noexec`, and `exec=0` or `noexec=1` don't count. Podman's compat handler forwards only the size and mode of a `HostConfig.Mounts` tmpfs entry and drops its `TmpfsOptions.Options`, so that entry is refused outright; use `HostConfig.Tmpfs`. A native `image_volume_mode: "tmpfs"` is refused as well. Tokens such as `suid=1` and `dev=true` read as enabling. Set `allow_tmpfs_privileged_options: true` (`request_body.libpod_container_create.allow_tmpfs_privileged_options` for the native route) to opt out, permitting executable tmpfs mounts. A Docker upstream is unchanged, because dockerd already mounts a tmpfs `noexec,nosuid,nodev`.
+- **3.0.0:** Sockguard requires explicit tmpfs protections on Podman. On Podman v5.5.2, a plain empty-option `HostConfig.Tmpfs` outside `/dev` remains executable: the engine adds `nosuid,nodev`, but not `noexec`. With `allow_tmpfs_privileged_options` off, Sockguard now refuses a Podman tmpfs that doesn't carry the bare option `noexec`; a `/dev` tmpfs, which gets no default options, needs `noexec,nosuid,nodev`. Podman adds `nosuid,nodev` itself elsewhere. That covers `HostConfig.Tmpfs` (judged on the options Podman reads: the key segment after a colon, otherwise the value up to its first colon) and the native `mounts[]` array, so `podman run --tmpfs /run` is refused until it becomes `--tmpfs /run:noexec`, and `exec=0` or `noexec=1` don't count. Podman's compat handler forwards only the size and mode of a `HostConfig.Mounts` tmpfs entry and drops its `TmpfsOptions.Options`, so that entry is refused outright; use `HostConfig.Tmpfs`. A native `image_volume_mode: "tmpfs"` is refused as well. Tokens such as `suid=1` and `dev=true` read as enabling. Set `allow_tmpfs_privileged_options: true` (`request_body.libpod_container_create.allow_tmpfs_privileged_options` for the native route) to opt out, permitting executable tmpfs mounts. A Docker upstream is unchanged, because dockerd already mounts a tmpfs `noexec,nosuid,nodev`.
 
 ### Native operations without an isolation model
 

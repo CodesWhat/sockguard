@@ -87,6 +87,7 @@ users|Scope Isolation|YorvoGate documents per-scope in-flight request, connectio
       </details>
     </>
   ),
+  highlightsSubheading: "How Sockguard and YorvoGate differ.",
   migrationTitle: "Coming from YorvoGate?",
   migrationDescription:
     "There's no automatic translation. A YorvoGate scope (token hash, owner label, name prefixes) maps to a Sockguard client profile with an owner label, and its trusted-listener endpoint groups map to rule blocks. Sockguard's policy model is rule lists, so expect to rewrite the scope files by hand and to start from a bundled preset. YorvoGate documents Docker Engine 29 as its only certified major, so check your daemon version on either side.",

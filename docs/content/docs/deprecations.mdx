@@ -20,33 +20,19 @@ for CA and optional client-certificate configuration.
 `GRPC`/`SESSION` compatibility variables currently generate the opaque BuildKit
 acknowledgment unless a mediation policy is configured. Their replacement and
 validation behavior must be decided alongside that acknowledgment's removal.
-An exact removal version hasn't been chosen; this isn't an additional v3.0.0
-promise.
+An exact removal version hasn't been chosen. It wasn't removed in v3.0.0.
 
-## v3.0.0 removal checklist
+## Removed in v3.0.0
 
-The TLS removals are included in
+The TLS removals are in
 [v3.0.0](https://github.com/CodesWhat/sockguard/releases/tag/v3.0.0).
-The v2.4 line keeps the v2 behavior. The implementation covers these contracts:
+The v2.4 line keeps the v2 behavior.
 
-- Reject the deprecated endpoint skip-verification setting with migration
-  guidance. Continue to validate verified TLS and per-endpoint CA/client certs.
-- Reject the unverified `DOCKER_TLS` fallback, preserving verified
-  `DOCKER_TLS_VERIFY` precedence and certificate-directory behavior.
-- Test startup, config validation, environment resolution, reload behavior,
-  Unix/plain TCP endpoints and verified TLS through the complete server chain.
-- Update warnings, configuration reference, migration examples, CLI help,
-  README and breaking-change release notes together.
-- Make an explicit version decision before including opaque BuildKit removal.
-  Test its legacy `GRPC`/`SESSION` compatibility behavior if it joins this release.
+v3 rejects the endpoint key even when its value is `false` or `null`, and
+rejects the unverified Docker fallback before it reads any certificate files.
+Startup, CLI validation and config reload report migration guidance. A rejected
+reload leaves the active policy running. If you're on v2, you can migrate the
+settings before you upgrade.
 
-The v3 implementation rejects the endpoint key even when its value is `false`
-or `null`, and rejects the unverified Docker fallback before reading any
-certificate files. Startup, CLI validation and config reload report migration
-guidance; a rejected reload leaves the active policy running. v2 operators can
-migrate now without changing their v2 compatibility contract.
-
-v3.0.0 uses the `/v3` Go module path, including imports, generated descriptor
-options and build contracts. It promoted rc.11 after candidate validation:
-conformance, TLS/security checks and a 4-hour exact-source soak. See the
+v3.0.0 uses the `/v3` Go module path. See the
 [v3 migration guide](/migration#from-sockguard-v2-to-v3) for installation.

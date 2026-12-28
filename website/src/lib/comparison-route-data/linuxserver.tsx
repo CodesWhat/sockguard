@@ -64,6 +64,7 @@ eye|Read-Side Redaction|Sockguard can redact sensitive fields from GET responses
       in a lean Go binary.
     </p>
   ),
+  migrationGuide: "from-linuxserversocket-proxy",
   migrationTitle: "Coming from LinuxServer?",
   migrationDescription:
     "Translate your ENV var allow-list to Sockguard YAML rules once. Sockguard mounts the same socket, speaks the same Docker API, and drops into your compose stack as a one-line service swap, then you can enable body inspection and per-client profiles at your own pace.",
