@@ -38,7 +38,10 @@ func parseLibpodNetworkMode(mode string) (libpodNetworkChoice, error) {
 	case mode == "pod":
 		return libpodNetworkChoice{}, errors.New(`"pod" takes the network from a pod the client chooses`)
 	case mode == "" || mode == libpodDefaultNetworkName || mode == "private":
-		return libpodNetworkChoice{nsmode: "private", keep: libpodDefaultNetworkName}, nil
+		// Rootless Podman turns private into slirp4netns or pasta, and then
+		// refuses any Networks entry (CompleteSpec and Validate in
+		// pkg/specgen), so none is kept.
+		return libpodNetworkChoice{nsmode: "private"}, nil
 	case mode == "bridge":
 		return libpodNetworkChoice{nsmode: "bridge", keep: libpodDefaultNetworkName}, nil
 	case mode == "none" || mode == "host":
