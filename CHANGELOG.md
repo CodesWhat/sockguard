@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Refuse a bad `image_trust` signing key when the config loads. Malformed PEM or a weak Ed25519 key used to start fine and then deny every covered create with a 403. `validate`, `verify`, `serve` and reload now name the key that's wrong, so fix or remove it before you upgrade.
+
 ## [3.6.1] - 2026-12-28
 
 v3.6.1 fixes the updater presets on cgroup v1 hosts, builds from source with Podman 4.9 again, and makes the command line say what it's doing. If a script or service runs `serve` or `verify` with the config file as a bare argument, change it to `-c <file>` before you upgrade.

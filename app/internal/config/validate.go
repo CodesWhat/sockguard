@@ -20,6 +20,7 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/filter"
 	"github.com/codeswhat/sockguard/v3/app/internal/glob"
 	"github.com/codeswhat/sockguard/v3/app/internal/pkipin"
+	"github.com/codeswhat/sockguard/v3/app/internal/sigverify"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstream"
 	"github.com/codeswhat/sockguard/v3/app/internal/upstreamflavor"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -1114,6 +1115,7 @@ func validateRequestBody(cfg *Config) []string {
 	errs = append(errs, validateNetworkEndpointConfig(cfg)...)
 	errs = append(errs, validateBuildkitAckMutualExclusion(cfg)...)
 	errs = append(errs, validateClientsConfig(cfg)...)
+	errs = append(errs, validateImageTrustSigningKeys(cfg)...)
 	errs = append(errs, validateNestedHostMountGrants(cfg)...)
 	if cfg.OwnershipActive() && cfg.Ownership.LabelKey == "" {
 		errs = append(errs, requiredWhenError("ownership.label_key", "ownership.owner or a client profile ownership.owner is set"))
@@ -2503,6 +2505,15 @@ func hostMountGrantSources(prefix string, rb RequestBodyConfig) []hostMountGrant
 	return out
 }
 
+// namedProfilePath is the config path of a client profile by name, or by index
+// when it has no name.
+func namedProfilePath(index int, name string) string {
+	if name = strings.TrimSpace(name); name != "" {
+		return fmt.Sprintf("clients.profiles[%s]", name)
+	}
+	return fmt.Sprintf("clients.profiles[%d]", index)
+}
+
 // validateNestedHostMountGrants refuses any config where one host-path grant
 // is a strict ancestor of another, across the union of every allowed_bind_mounts
 // list in the global request_body block and in every client profile. Sockguard
@@ -2516,11 +2527,7 @@ func hostMountGrantSources(prefix string, rb RequestBodyConfig) []hostMountGrant
 func validateNestedHostMountGrants(cfg *Config) []string {
 	grants := hostMountGrantSources("request_body", cfg.RequestBody)
 	for i, profile := range cfg.Clients.Profiles {
-		label := fmt.Sprintf("clients.profiles[%d]", i)
-		if name := strings.TrimSpace(profile.Name); name != "" {
-			label = fmt.Sprintf("clients.profiles[%s]", name)
-		}
-		grants = append(grants, hostMountGrantSources(label+".request_body", profile.RequestBody)...)
+		grants = append(grants, hostMountGrantSources(namedProfilePath(i, profile.Name)+".request_body", profile.RequestBody)...)
 	}
 
 	// First source wins as the representative for a path that appears in
@@ -3172,6 +3179,50 @@ func validateImageTrustConfig(prefix string, cfg ImageTrustConfig, allowedImages
 		}
 	}
 
+	return errs
+}
+
+// validateImageTrustSigningKeys compiles every signing key of every switched-on
+// image_trust block with the compiler the runtime uses, so a key it would refuse
+// fails the load instead of denying each covered create. It only parses the key
+// text, so it is safe under ValidateStructural, and its errors never carry it.
+func validateImageTrustSigningKeys(cfg *Config) []string {
+	errs := imageTrustSigningKeyErrors("request_body", cfg.RequestBody)
+	for i, profile := range cfg.Clients.Profiles {
+		errs = append(errs, imageTrustSigningKeyErrors(namedProfilePath(i, profile.Name)+".request_body", profile.RequestBody)...)
+	}
+	return errs
+}
+
+func imageTrustSigningKeyErrors(prefix string, body RequestBodyConfig) []string {
+	var errs []string
+	for _, surface := range []struct {
+		name  string
+		trust ImageTrustConfig
+		// blankReported marks the surfaces validateImageTrustConfig covers,
+		// which already refuses a blank pem.
+		blankReported bool
+	}{
+		{"container_create", body.ContainerCreate.ImageTrust, true},
+		{"libpod_container_create", body.LibpodContainerCreate.ImageTrust, true},
+		{"service", body.Service.ImageTrust, false},
+	} {
+		if surface.trust.Mode == "" || surface.trust.Mode == "off" {
+			continue
+		}
+		for i, key := range surface.trust.AllowedSigningKeys {
+			field := fmt.Sprintf("%s.%s.image_trust.allowed_signing_keys[%d]", prefix, surface.name, i)
+			if strings.TrimSpace(key.PEM) == "" {
+				if !surface.blankReported {
+					errs = append(errs, requiredFieldError(field+".pem"))
+				}
+				continue
+			}
+			if _, _, err := sigverify.CompileKey(key.PEM); err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", field, err))
+			}
+		}
+	}
 	return errs
 }
 
