@@ -39,7 +39,7 @@ The example is detached-only. Attach streams container output the same way logs 
 - `require_memory_limit` and `require_pids_limit`, so a runaway job can't take the machine down with it.
 - `allowed_bind_mounts` set to the project directory and nothing else.
 
-Two things about bind mounts catch people out. The entries are paths on the daemon's host, not paths inside the agent's container, and each entry grants that exact path. A mount of `/srv/projects/webapp/src` needs its own entry, and config validation refuses an entry that is an ancestor of another, so you list siblings instead. See [Host path grants](/security#host-path-grants) and the [request body reference](/configuration#request-body-policy-reference).
+Two things about bind mounts catch people out. The entries are paths on the daemon's host, not paths inside the agent's container, and each entry grants that exact path. A mount of `/srv/projects/webapp/src` needs its own entry, and config validation refuses an entry that is an ancestor of another, so you list siblings instead. See [Host path grants](/security#host-path-grants) and the [request body reference](/request-body-policy#request-body-policy-reference).
 
 ### Keep containers off the internet
 
@@ -62,13 +62,13 @@ clients:
 
 The agent then has to name that network: `docker run --network agent-sandbox ...`. A create with no `NetworkMode`, even when it lists endpoints, or one that names `bridge`, `host` or another container's network, is refused with the reason code `network_not_internal`, and `none` still passes. Either setting turns on both the create check and the check on `POST /networks/{id}/connect`, so a connect after create can't add a network with egress. Setting both, as above, is just for clarity.
 
-It covers the Docker create, connect and build routes. A build has to pass `networkmode=none` or name an internal network, so have the agent run `docker build --network none` (or `docker buildx build --network none`). A build with no `networkmode` runs on the default network, which has egress, so it's refused. BuildKit builds over `/session` and `/grpc` are held to the same rule: the Dockerfile solve needs `force-network-mode=none`, which `--network none` sends, raw build steps can't have network access, and the `network.host` entitlement is refused. A `# syntax=` frontend, set by a Dockerfile directive or a `BUILDKIT_SYNTAX` build argument, is refused while the option is on, even if the profile allows RUN instructions, because an external frontend can't be held to no network. The profile needs `request_body.buildkit` mediation for that, because the opaque tunnel acknowledgment can't hold a build to no network and is refused while the option is on. While it's on, sockguard refuses these outright and says the option doesn't cover them: libpod container create, network connect, pod create, play kube, restore, quadlet install and build, and `POST /services/create` and `/services/{id}/update`. The check and the create are separate requests, so a profile that can also delete and create networks could swap a name from an internal network to one with egress in between. Don't give a sandbox profile network create or delete on non-internal networks. The full rules are in the [request body reference](/configuration#request-body-policy-reference).
+It covers the Docker create, connect and build routes. A build has to pass `networkmode=none` or name an internal network, so have the agent run `docker build --network none` (or `docker buildx build --network none`). A build with no `networkmode` runs on the default network, which has egress, so it's refused. BuildKit builds over `/session` and `/grpc` are held to the same rule: the Dockerfile solve needs `force-network-mode=none`, which `--network none` sends, raw build steps can't have network access, and the `network.host` entitlement is refused. A `# syntax=` frontend, set by a Dockerfile directive or a `BUILDKIT_SYNTAX` build argument, is refused while the option is on, even if the profile allows RUN instructions, because an external frontend can't be held to no network. The profile needs `request_body.buildkit` mediation for that, because the opaque tunnel acknowledgment can't hold a build to no network and is refused while the option is on. While it's on, sockguard refuses these outright and says the option doesn't cover them: libpod container create, network connect, pod create, play kube, restore, quadlet install and build, and `POST /services/create` and `/services/{id}/update`. The check and the create are separate requests, so a profile that can also delete and create networks could swap a name from an internal network to one with egress in between. Don't give a sandbox profile network create or delete on non-internal networks. The full rules are in the [request body reference](/request-body-policy#request-body-policy-reference).
 
 ### Owner isolation
 
 Set a per-profile `ownership.owner` and sockguard stamps every container, network and volume the agent creates with an owner label. Lists are filtered to that label, and inspect, start, stop, exec and delete are refused on anything carrying another owner's label. The agent sees and touches only what it made, so it can't reach your database container or another agent's work.
 
-Builds are refused while ownership is on, so the profile has no `POST /build`. Use a separate instance with no owner if the agent has to build images. The details are in [Owner Label Isolation](/configuration#owner-label-isolation).
+Builds are refused while ownership is on, so the profile has no `POST /build`. Use a separate instance with no owner if the agent has to build images. The details are in [Owner Label Isolation](/ownership-and-mutations#owner-label-isolation).
 
 A per-profile owner is only as strong as the way the profile is selected. A header credential is a strong selector. A source IP or the default profile isn't, and config validation refuses an owner that differs from the root one when a weak selector can reach the profile.
 
@@ -84,7 +84,7 @@ One consequence: an agent that copies `docker inspect` output into a new `create
 
 ### Optional rate limits
 
-`limits.rate` puts a token bucket on the profile. The example allows a sustained 20 requests a second with bursts of 40. It won't stop a malicious agent, but it does stop a looping one from hammering the daemon. There's also a `limits.concurrency` cap if you want to bound simultaneous requests. See [Rate Limiting and Concurrency Caps](/configuration#rate-limiting-and-concurrency-caps).
+`limits.rate` puts a token bucket on the profile. The example allows a sustained 20 requests a second with bursts of 40. It won't stop a malicious agent, but it does stop a looping one from hammering the daemon. There's also a `limits.concurrency` cap if you want to bound simultaneous requests. See [Rate Limiting and Concurrency Caps](/client-access#rate-limiting-and-concurrency-caps).
 
 ### One credential per agent, with an expiry
 
@@ -94,7 +94,7 @@ Give each agent its own header credential. Sockguard stores only a SHA-256 of it
 sockguard credential new --profile coding-agent --valid-for 90d --out ./agent-credential
 ```
 
-The command prints the YAML entry for `clients.header_credential_profiles` and the Docker CLI setting that presents the credential. It never edits your config. Putting `header_credentials: required` on the listener means a request with no credential is refused rather than falling through to a weaker selector. Credentials are only accepted on a unix socket or a TLS connection, which is why the example uses a socket. Rotation is two credentials on one entry: add the new one, move the agent over, remove the old one. See [Header Credential Profiles](/configuration#header-credential-profiles).
+The command prints the YAML entry for `clients.header_credential_profiles` and the Docker CLI setting that presents the credential. It never edits your config. Putting `header_credentials: required` on the listener means a request with no credential is refused rather than falling through to a weaker selector. Credentials are only accepted on a unix socket or a TLS connection, which is why the example uses a socket. Rotation is two credentials on one entry: add the new one, move the agent over, remove the old one. See [Header Credential Profiles](/client-access#header-credential-profiles).
 
 ## MCP servers
 
@@ -165,7 +165,7 @@ Other Docker MCP servers can use the same preset if they only need these reads. 
 
 ### Before you allow writes
 
-Give the server its own profile, credential and owner, the same way as the coding agent above, and add only the routes you need. Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](/configuration#temporary-storage-for-uploads). A read-only container has none. Two things are specific to mcp-server-docker v0.3.0:
+Give the server its own profile, credential and owner, the same way as the coding agent above, and add only the routes you need. Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](/request-body-policy#temporary-storage-for-uploads). A read-only container has none. Two things are specific to mcp-server-docker v0.3.0:
 
 - Its create and run tools have no options for memory limits, PID limits, dropped capabilities or `no-new-privileges`. A profile that requires any of those refuses every container the server tries to create. Turning the requirements off means accepting containers without them.
 - `recreate_container` stops and removes the old container before it creates the new one. If the profile allows stop and remove but refuses the create, the old container is already gone. Leave out `DELETE /containers/*` unless creates work too.

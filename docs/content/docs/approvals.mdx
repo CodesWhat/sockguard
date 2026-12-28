@@ -372,7 +372,7 @@ Log driver options can hold credentials, so a value shows as `<hidden>` unless
 the option's name is known not to carry one. That applies to container create,
 a service's `TaskTemplate`, a swarm spec's `TaskDefaults` and Podman's
 `log_configuration`, whether the client sent the option or a
-[`set_container_fields`](/configuration#forced-container-settings) rule
+[`set_container_fields`](/ownership-and-mutations#forced-container-settings) rule
 forced it. It also applies to each `logOptions` entry of Podman's
 `/libpod/play/kube` and `/libpod/kube/play`. Option names are always listed.
 Rotation and delivery settings, regions, groups, streams, indexes, sources and

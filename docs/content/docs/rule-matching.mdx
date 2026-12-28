@@ -1,0 +1,477 @@
+---
+title: Rule matching
+description: Match paths, methods, queries and request bodies. Review holds and over-limit approvals.
+---
+
+## Rule Matching
+
+Rules are evaluated in order. **First match wins.** If no rule matches, the request is denied.
+
+### Hold rules
+
+A rule's `action` is `allow`, `deny` or `hold`. A `hold` rule matches the same way a `deny` rule does (including the fail-closed handling of a `match.query` or `match.body` constraint it can't evaluate), and the request is held for an operator instead of refused (see [Operator Approvals](/approvals)). An approval overrides the hold rule's verdict and nothing else: body inspection, ownership, visibility, mutation and rate-limit gates still apply to the request.
+
+- A hold rule needs `approvals.enabled: true`, and `approvals.enabled` needs `admin.enabled: true` with a dedicated `admin.listen`: a unix socket, or a TCP address with complete mutual TLS and none of the `insecure_*` flags. In-band or plaintext admin is a validation error, and `admin.path`, `admin.policy_version_path` and `admin.policy_diff_path` must not equal or sit under `/admin/approvals`.
+- The startup safety checks treat a hold rule as an allow rule. A hold on a body-blind write, a read-exfiltration route or the BuildKit tunnel needs the same acknowledgment an allow rule needs.
+- Under a `warn` or `audit` [rollout mode](/configuration#rollout-modes) a hold rule is a would-deny, logged with `matched_hold_rule`, and the request is forwarded.
+- `approvals.*` is reload-immutable. Hold rules themselves reload like any other rule.
+
+### Over-limit approvals
+
+An `allow` or `hold` rule for `POST /containers/create` or
+`POST /libpod/containers/create` can carry an `over_limit` block. A create that
+the profile's limits refuse, and that passes with the block's values, is held
+for an operator instead of refused. The block takes `allowed_capabilities`,
+`allowed_images`, `max_memory_bytes`, `max_memory_swap_bytes`, `max_pids` and
+`max_nano_cpus`, and needs `approvals.enabled: true`. It works on root rules and
+on client profile rules. See [Ask only past a limit](/approvals#ask-only-past-a-limit).
+
+### Mount source changes and native mount types
+
+**v2.4:** `request_body.container_create.allow_mount_source_mutation`
+and `request_body.libpod_container_create.allow_mount_source_mutation` default to
+`false`, including inside client profiles. Podman's `U` (recursive chown) and
+`z`/`Z` (SELinux relabel) modify the daemon's mount source, so an allowed source
+path or a device-request grant doesn't authorize these side effects. Set this
+option to `true` only for clients permitted to change source ownership or labels.
+It covers compat bind/volume specs and native mounts, overlay volumes and named
+volumes. The exact native `tmpfs` type with `U` only sets mount uid/gid and doesn't
+require the grant. The grant never expands `allowed_bind_mounts`.
+
+Native `bind`/`rbind` mount options enforce `allowed_bind_mounts` regardless of
+the mount type. Unmodeled native filesystem/device types, including raw `overlay`
+and `ext4`, are refused. Use constrained `bind` or `overlay_volumes` entries.
+Virtual tmpfs, ramfs, devpts and mqueue mounts remain supported. So are proc and
+sysfs, unless `deny_unconfined_system_paths` is on. A cgroup mount needs the `ro`
+option and may only add `nosuid`, `nodev`, `noexec` or `relatime`.
+
+Options for the container's `/proc` (`procfs_opts`, or a `proc-opts` security
+option) are limited to `hidepid=`, `gid=`, `subset=`, `ro`, `rw`, `nosuid`,
+`nodev`, `noexec` and `relatime`. A bind, volume, image volume, overlay or tmpfs
+at `/proc` is refused, while `/host/proc` and other paths work as
+before.
+
+CDI `DeviceRequests` with raw host-device paths also require `allowed_devices`
+(or `allow_all_devices`), even with `allow_device_requests: true`. Qualified CDI
+names such as `nvidia.com/gpu=all` still use the driver/capability grant.
+
+### Exact GPU and CDI grants
+
+`allow_device_requests` and a bare `allowed_device_requests` entry grant a whole
+driver. To grant specific devices, pin them. Everything below is an exact,
+case-sensitive, byte-for-byte match with no trimming and no globbing, and
+anything that does not match is denied.
+
+- `container_create.allowed_device_requests[].device_ids` lists the device IDs
+  an entry grants, for example CDI names such as `nvidia.com/gpu=0`. Every ID in
+  the request must be listed, so `nvidia.com/gpu=all` is not implied by
+  `nvidia.com/gpu=0`. A request with no IDs, or with a non-zero `Count` next to
+  its IDs (Docker rejects that combination), is refused by an entry that sets
+  `device_ids`. An entry without `device_ids`, `max_count` or `count` keeps its
+  old behavior and accepts any IDs. An entry that sets `max_count` or `count`
+  (other than `-1`) without `device_ids` refuses any request that names
+  DeviceIDs, because a count can't bound them: the daemon uses the IDs when
+  `Count` is 0, and one ID such as `all` can name every device. Grant named
+  devices with `device_ids`.
+- `container_create.allowed_device_requests[].count` requires the request
+  `Count` to equal it exactly (`-1` for all devices). `max_count` stays a
+  ceiling; set both and both apply. Any negative request `Count` is treated as
+  all devices (the daemon does the same for every value below zero, not only
+  `-1`), so it is only allowed when `max_count` is `-1`.
+- `container_create.allowed_device_requests[].options` lists the only
+  `Options` entries a request may carry. Each request key and value must equal
+  a listed pair, so an option the grant did not name is denied. A request with
+  no `Options` still matches, and an entry without `options` keeps its old
+  behavior and accepts any. Config load rejects an empty or padded key.
+- `libpod_container_create.allowed_gpus` lists the exact `gpus` strings a
+  libpod create may carry. `all` is just another string and has to be listed.
+- `libpod_container_create.allowed_cdi_devices` lists the exact fully qualified
+  CDI names (`vendor/class=name`) a libpod `devices` entry may name. A
+  qualified name is matched whole, so a colon inside it is not read as a
+  host-path suffix. `allowed_devices` grants host paths only and never a CDI
+  name. Config load rejects a non-qualified entry.
+
+A libpod `gpus` entry is a single string with no options field, so
+`allowed_gpus` already refuses a value carrying extra settings. A Docker-compatible
+create sent to Podman goes through `container_create`, so `options` applies there.
+
+Example, one NVIDIA GPU and nothing else. A CDI client names the one qualified
+device, and a classic nvidia-runtime client asks for exactly one GPU with the
+`gpu` capability and only the `visible: "0"` option:
+
+```yaml
+request_body:
+  container_create:
+    allowed_device_requests:
+      - driver: cdi
+        device_ids: ["nvidia.com/gpu=0"]
+      - driver: nvidia
+        count: 1
+        allowed_capabilities:
+          - ["gpu"]
+        options:
+          visible: "0"
+  libpod_container_create:
+    allowed_gpus: ["nvidia.com/gpu=0"]
+```
+
+`nvidia.com/gpu=all`, a second GPU, `count: -1` and any other option are denied.
+The YAML above is the one the config tests load.
+
+`allow_device_requests: true` (either block) and `allow_all_devices` stay the
+blanket opt-ins and skip these lists, so existing configs behave as before. Swarm
+`POST /services/create` and `/services/{id}/update` have no device-request field
+to match; a service reaches GPUs only through generic resources and runtime
+settings the other service gates already cover.
+
+Classic build `buildargs` cannot contain `BUILDKIT_SYNTAX` while
+`request_body.build.allow_run_instructions` is false: a selected frontend cannot
+be constrained by scanning the submitted Dockerfile. This applies to both Docker
+and Podman build routes.
+
+The `RUN` gate reads the Dockerfile text the client submits, including its own
+`ONBUILD RUN` lines. It does not resolve the base image: an `ONBUILD` trigger
+stored in a `FROM` image's config is added by the builder when that image is
+built on, and Sockguard never reads image configs for build admission. With
+`allow_run_instructions: false`, a base image that carries an `ONBUILD RUN`
+trigger can still execute it inside the builder. The execution is confined to
+the builder's workload, the same place `RUN` would have run. Control it by
+choosing the base images: build with `pull` off, pull reviewed images first
+through the checked `POST /images/create`, and pin them by digest, since a tag
+does not say what triggers an image carries.
+
+### Podman RUN build controls
+
+**v2.4:** on a Podman upstream, when `request_body.build.allow_run_instructions` is true,
+`request_body.build.allowed_podman_controls` grants specific query controls on
+both `/build` and native `/libpod/build`. The list defaults to empty and works
+inside client profiles and through
+`SOCKGUARD_REQUEST_BODY_BUILD_ALLOWED_PODMAN_CONTROLS` (comma-separated names).
+Allowed names are `nsoptions`, `addcaps`, `devices`, `securityopt`, `seccomp`,
+`apparmor`, `labelopts`, `idmappingoptions`, `groupadd`, `cgroupparent`, `ulimits`,
+`shmsize`, `dnsservers`, `dnssearch`, `dnsoptions`, `from`, `extrahosts`,
+`isolation`, `sbom-scanner-command` and `sbom-scanner-image`. Unknown names are configuration errors; case-variant or repeated
+query keys are refused. Each grant permits that control's values, so give it only
+to a builder trusted to choose those values. These grants don't affect BuildKit
+gRPC mediation or bypass existing host-path/blind-write gates.
+
+Podman's SBOM scanner parameters are gated on a Podman upstream (and always on
+`/libpod/build`). `sbom-scanner-command` and `sbom-scanner-image` start a
+container and run commands in it, so they are refused unless
+`allow_run_instructions` is true and the matching control is granted above. The
+`sbom-output` and `sbom-purl-output` write to daemon-host paths, and
+`sbom-image-output` and `sbom-image-purl-output` write a file into the built
+image. All four require `insecure_allow_body_blind_writes`. `sbom-merge-strategy` only picks
+how SBOM documents are merged and needs neither permission. Keys are matched in any letter
+case, and any other `sbom-` key is refused. Docker upstreams ignore these parameters.
+
+Two more Podman build parameters require `insecure_allow_body_blind_writes`. A `secrets` entry
+needs it when its `src`, or its `id` when it has no `src` or `env`, is an absolute path or climbs
+out of the build context, because Podman could then move or read a file on the daemon host. Any `cppflags` value needs it, because Podman passes the flags to the C preprocessor on
+the daemon host. Malformed or repeated values are refused either way. Secrets that stay inside
+the build context work without it.
+
+Podman's default RUN network is the host network. With `allow_host_network:
+false`, a Podman build must include a private network namespace, for example
+`nsoptions=[{"Name":"network","Host":false}]` (URL-encode the JSON in HTTP).
+This private-network-only form doesn't require an `nsoptions` grant. A host
+namespace, namespace path, missing network namespace or chroot isolation is
+refused regardless of other control grants. `networkmode=none` alone doesn't
+satisfy this check. Docker upstreams retain Docker's network defaults.
+Podman's numeric isolation modes `0` (default), `1` (OCI) and `3` (rootless OCI)
+pass this check with an explicit private namespace and an `isolation` grant.
+Mode `2` is chroot and stays refused when host networking is denied.
+
+### BuildKit image ownership
+
+**v2.4:** with `ownership.owner` configured, mediated image exporters
+check every destination name before assigning it. Existing foreign-owned names
+are denied; unowned names follow `ownership.allow_unowned_images`. Names are
+checked against current daemon state, with the same preflight race limitation as
+other image-name checks. Dynamic `name=*` and unknown exporter types are refused.
+
+Built-in Dockerfile solves force the built-in compiler and stamp the owner label,
+overriding caller labels. Explicit `BUILDKIT_SYNTAX` arguments are refused and
+Dockerfile syntax delegation is disabled for this path. External compilers must
+use the mediated frontend workflow, whose final image configs are stamped before
+Return. Single-reference results need a base image config; multi-reference
+results need a platform index and a config for every indexed platform.
+
+Raw LLB image/OCI/Docker exports require a supplied base `containerimage.config`
+attribute so the proxy can stamp it. Raw legacy `moby` image-store exports are
+refused because older Docker stores ignore those attributes. Local/tar filesystem
+exports remain available under their own grants. None of these controls make an
+opaque, unmediated tunnel owner-safe.
+
+### Container launch fields
+
+Requires v2.4.
+
+`request_body.container_create` and `request_body.libpod_container_create` accept
+`allowed_commands`, `allowed_entrypoints`, `allowed_env_vars`, `denied_env_vars`,
+and `allowed_env_values`. Each is empty by default, preserving existing behavior.
+These settings also work inside client profiles and use the existing body-policy
+rollout modes. They apply to container creation, not Swarm services or later execs.
+
+```yaml
+request_body:
+  container_create:
+    allowed_commands: [["/app/server", "--config", "/etc/app/**"]]
+    allowed_entrypoints: [["/app/init"]]
+    allowed_env_vars: ["MODE", "LOG_LEVEL"]
+    denied_env_vars: ["LD_PRELOAD", "LD_LIBRARY_PATH"]
+    allowed_env_values: ["MODE=production", "LOG_LEVEL=info", "LOG_LEVEL=warn"]
+```
+
+Command and entrypoint entries are argument vectors. Argument count must match,
+and each argument uses Sockguard's anchored glob syntax (`*` excludes `/`, `**`
+includes it). They aren't shell expressions. A non-empty list requires an explicit
+matching vector in the request; omitted, null and empty vectors are denied because
+Sockguard doesn't resolve inherited image commands. An empty list imposes no check
+on that field. Pin both lists when both parts of the launch command matter.
+
+Environment names match exactly and case-sensitively. Denied names win over
+allowed names. `allowed_env_values` pins only the named variables to exact
+`NAME=VALUE` entries; it doesn't require their presence. Every duplicate Docker
+`Env` entry is checked. Values and command arguments aren't included in denials.
+Don't put secrets in `allowed_env_values`. The admin policy diff and
+`config_sha256` don't redact its entries: neither shows a value, but a changed
+entry shows up in both, so anyone who can read them can check a guess.
+These checks cover request-supplied environment, not defaults inherited from the
+image or daemon. Use trusted, digest-pinned images to control inherited defaults.
+
+Docker uses `Cmd`, `Entrypoint` and an `Env` string array. Legacy Docker string-form
+`Cmd`/`Entrypoint` values are checked as a single argument, without shell splitting. Native Podman uses
+`command`, `entrypoint` and an `env` string map. When any environment policy is
+active, native `env_host`, `httpproxy`, `secret_env` and `envmerge` additions are
+refused because their values can't be checked from the request. Set host/proxy
+imports to false and leave secret/merge additions empty. Ordinary image and daemon
+defaults remain outside this request-field policy.
+
+A health check is a second process the daemon runs inside the container on a timer,
+so while `allowed_commands` or `allowed_entrypoints` is set the request's health
+check is held to the same pin: Docker `Config.Healthcheck.Test` and native
+`healthconfig.Test` and `startupHealthConfig.Test`. An absent or empty test (the
+image's own check), the exact `["NONE"]`, and an exec-form `["CMD", ...]` whose
+arguments match an `allowed_commands` entry pass. `CMD-SHELL` and any other form
+are denied, since Sockguard can't model the shell string.
+
+### Exec working directory
+
+While `request_body.exec.allowed_commands` is set, an exec create that sets
+`WorkingDir` is denied. A relative script path or `./tool` in an allowlisted argv
+resolves against the exec's working directory, so letting the client choose it
+would let the approved argv run a different file. Leave `WorkingDir` unset and
+the exec starts in the container's own working directory. Docker's exec inspect
+does not report the working directory or environment, so the start-time re-check
+can't verify either for a session that wasn't created through this proxy under
+the same policy; keep exec creation and start behind the same profile, or turn
+on `exec_sessions.enabled` to have Sockguard refuse a start for any session it
+did not admit under the calling profile.
+
+### Symbolic users
+
+`require_non_root_user` and `request_body.exec.allow_root_user: false` compare the
+requested user to root by name and by numeric UID 0. A name other than `root`
+is accepted as non-root, because the account database that maps names to UIDs
+lives inside the image or container and Sockguard doesn't read it, so an image
+that maps another name to UID 0 would still run as root. By default that stays
+the behavior. Where it matters, turn on strict numeric mode:
+
+```yaml
+request_body:
+  container_create:
+    require_non_root_user: true
+    require_numeric_user: true   # Config.User must be uid or uid:gid
+  libpod_container_create:
+    require_non_root_user: true
+    require_numeric_user: true   # same for the libpod "user" field
+  service:
+    require_non_root_user: true
+    require_numeric_user: true   # same for ContainerSpec.User
+  exec:
+    allow_root_user: false
+    require_numeric_user: true   # exec User must be uid or uid:gid
+```
+
+With `require_numeric_user` on, a create (container, libpod or service) that
+passes `require_non_root_user` must also carry a `User` of plain decimal digits,
+optionally followed by `:` and a plain numeric gid. Names, a named group
+(`1000:staff`), signs, padding or whitespace, a third `:` field and ids above
+`4294967295` are denied with a reason naming the field, for example
+`container create denied: Config.User must be a numeric uid[:gid] when
+require_numeric_user is set`. A root `User` and an unset `User` keep their
+existing `non-root user is required` reason. The create rails only run under
+`require_non_root_user`, so `validate` rejects `require_numeric_user` without it.
+
+For exec, `request_body.exec.require_numeric_user` applies wherever
+`allow_root_user: false` or `allowed_users` would judge the `User` by name, on
+create and on the exec-start re-check. It denies a non-numeric `User` with
+`exec denied: exec User must be a numeric uid[:gid] when require_numeric_user is
+set`, after the existing root and allowlist reasons. An unset `User` is left to
+those two checks. Because the start re-check reads the `User` Docker stored, an
+exec created without a `User` in a container whose `Config.User` is a name is
+denied at start. With `allow_root_user: true` and no `allowed_users` nothing
+judges the name, so `validate` rejects the setting there, and it rejects an
+`allowed_users` entry that isn't numeric (or the empty string) while the setting
+is on.
+
+Keep `allowed_images` pinned to images you've checked either way. Strict mode
+stops a client from naming an account the image may map to UID 0. It doesn't
+read the image's account database.
+
+### Rules that match no known route
+
+Requires v2.4. At startup and during `sockguard validate`,
+Sockguard warns when a global or profile rule's HTTP methods and glob path
+cannot match any route in its committed Engine/Podman catalog. Both allow and
+deny rules are checked. The diagnostic names the config index, action, method
+and path. It does not reject the configuration, remove the rule, or change
+first-match evaluation. This detects endpoint typos and method mismatches;
+it does not report rules shadowed by an earlier rule.
+
+Checks run offline with bounded regular-language intersection, including
+arbitrary resource names rather than a few sample IDs. If the analysis exceeds
+its budget, it suppresses the warning for that rule rather than declaring it
+unreachable. Upstream extensions and newer API routes can cause an advisory
+warning until the catalog is updated. Provenance is embedded in
+`app/internal/route/known_api_routes.json`; maintainers refresh it with
+`python3 scripts/update-route-catalog.py`, reviewing the pinned source revisions
+and generated diff. Docker routes come from moby's router files with their
+parameter grammar as moby registers it (`{name:.*}` is greedy, a bare `{id}` is one
+segment); Podman's compat routes keep Podman's own spelling. The catalog is pinned to Engine API 1.57 (`docker-v29.10.0`)
+and Podman 6.2.0 (`v6.2.0`), including the libpod manifests subrouter routes. BuildKit RPC entries come from the vendored definitions and
+method registry. Podman stubs explicitly returning unsupported are excluded.
+
+### Rule sets without `GET /_ping`
+
+At startup and during `sockguard validate`, Sockguard warns when the default
+rules or a client profile do not allow `GET /_ping`. The Docker CLI and SDKs
+ping the daemon before most calls (the CLI tries `HEAD` and falls back to
+`GET`, docker-py uses `GET`), so a custom profile that forgets the rule makes
+every client see an unreachable daemon instead of a policy denial. Add both
+allow rules:
+
+```yaml
+rules:
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+```
+
+The warning names the rule set (`rules` or `clients.profiles[<name>].rules`).
+It is not a configuration error, empty rule sets are skipped, and the top-level
+rules are skipped when `clients.default_profile` makes them unreachable. A
+`HEAD`-only rule set is reported because docker-py needs `GET`; a `GET`-only
+one is not, since the CLI falls back to it. Hot reload does not repeat the
+warning.
+
+### Path Patterns
+
+| Pattern | Matches | Does Not Match |
+|---------|---------|----------------|
+| `/containers/json` | `/containers/json`, `/v1.45/containers/json` | `/containers/abc` |
+| `/containers/*` | `/containers/json`, `/containers/abc123` | `/containers/abc/start` |
+| `/containers/**` | `/containers/json`, `/containers/abc/start`, `/containers/abc/logs/stream` | `/images/json` |
+| `/**` | Everything | Nothing |
+
+Every pattern must start with `/`. Config validation rejects one that does not, naming the rule and the rooted spelling to write instead. The two ways a rootless pattern goes wrong are why it is the shape that is refused rather than the outcome. A rootless single-star pattern (`containers/*`, `*/json`, a bare `*`) matches nothing: request paths are always rooted and `*` stops at a `/`, so the rule silently never fires. A rootless pattern carrying `**` goes the other way, because `**` spans any sequence including the leading slash: `**` on its own is a catch-all, `**/json` matches `/containers/json`, and `*/**` matches everything. Neither is what the spelling suggests. Use `/**`, not `**`, for a catch-all. The same rule and the same reasoning apply to container-label ACL paths, which are refused in `clientacl` because they never reach config validation.
+
+A trailing slash is a real, empty final segment, not punctuation: a pattern matches only a path with exactly as many `/`-separated segments as the pattern spends, so `/containers/*` matches `/containers/abc` but not `/containers/abc/`, and `/*/*/*` matches `/a/b/`. On every Docker route this is invisible, because canonicalization strips the trailing slash before matching. The one place it shows is Podman's image-SCP route, where Sockguard matches the path gorilla/mux actually routes on, trailing slash included. See the [Podman guide](/podman). `**` is unaffected either way, since it already spans any number of segments including an empty one.
+
+Before rule evaluation, Sockguard canonicalizes the request path: it strips any `/vN.NN/` Docker API version prefix (Podman's own `/vN.N.N[-suffix]/` semver prefixes included), percent-decodes the path (so `%2F`, `%2E`, and mixed-case escapes cannot smuggle separators past a literal allowlist), and resolves `.` / `..` segments via `path.Clean`. A request for `/v1.45/containers/%2e%2e/images/json` therefore matches as `/images/json`. Because the path is decoded before matching, a rule whose `match.path` contains a literal `%` could never match a real request. Such a pattern is rejected at config validation rather than silently never firing. The same applies to a `match.path` that itself begins with a version prefix (e.g. `/v1.45/containers/json`): it can never match the already-stripped request path, so config validation rejects it too, naming the offending rule and pattern. Write the pattern without the `/vN...` prefix.
+
+### Methods
+
+- Exact: `GET`, `POST`, `PUT`, `DELETE`, `HEAD`
+- Wildcard: `*` matches any method
+
+### Query Constraints
+
+A rule can also constrain the request's query string with `match.query`. It maps a parameter name to the values the rule accepts, and it works the same way in the top-level `rules` and in a client profile's `rules`.
+
+```yaml
+rules:
+  - match: { method: POST, path: "/containers/*/kill", query: { signal: ["USR1", "SIGUSR1"] } }
+    action: allow
+  - match: { method: "*", path: "/**" }
+    action: deny
+```
+
+That allows `POST /containers/abc/kill?signal=USR1` and denies a kill with any other signal. A rule with `query` matches only when the method and path match and every listed parameter passes:
+
+- The parameter has to be present. `kill` with no `signal` at all does not match the rule above, so it falls through to the next rule.
+- Allow and deny rules read repeats differently. An allow rule narrows, so every occurrence of the parameter has to match one of its values. `signal=USR1&signal=KILL` does not match an allow rule for `USR1`, because the second occurrence matches nothing in the list. A deny rule widens, so it matches when any occurrence matches one of its values. `signal=USR1&signal=KILL` hits a deny rule for `KILL`. Either way, a repeated key can't carry a second value past the check.
+- Parameters you don't list are not checked, unless the rule sets [`query_keys`](/rule-matching#closing-the-query).
+- Letter case in names: every spelling of the name counts as an occurrence, because Podman reads some parameters case-insensitively. Next to `signal=USR1`, an allow rule also has to match `Signal=KILL`, and a deny rule for `KILL` matches it. An allow rule additionally needs at least one occurrence spelled exactly like the key, because Docker reads names case-sensitively: `Signal=USR1` alone does not satisfy `signal`, while `signal=USR1&SIGNAL=USR1` does. A deny rule counts any spelling as present. Values are compared after normal URL decoding, so `signal=%55SR1` is `USR1`.
+
+A value is either exact text or a glob where `*` stands for any run of characters, including none, and nothing else is special. Unlike a path pattern, `*` here also crosses `/`. An empty string (`""`) matches only an empty value, as in `?name=` or a bare `?name`.
+
+If the query string can't be parsed (bad percent-encoding, or a `;` separator), Sockguard doesn't guess. An allow rule with `query` does not match, and a deny rule with `query` does. Rules without `query` ignore the query string entirely, as before.
+
+Use `query` on allow rules, not deny rules. An allow rule is an allowlist: anything it doesn't list falls through to the next rule, so a differently spelled value can't slip past it. A deny rule only matches the spellings you wrote, and the daemon normalizes values before acting on them. `signal=kill` and `signal=9` both send KILL, so they dodge a deny on `KILL`, and `force=1`, `force=yes` and `force=%20true` all mean true, so they dodge a deny on `true`. Sockguard logs a warning for each deny rule with `query` at startup, on reload and in `sockguard validate`. To block a value, allow the values you want with `query` and let the default deny catch the rest.
+
+Rollout modes work as they always did. `query` only changes whether a rule matches, so a request that fails a constraint is denied, or would-deny under `warn` and `audit`, like any other unmatched request. A hot reload recompiles the constraints with the rest of the rules.
+
+Config validation rejects an empty parameter name, a parameter with no values, values or names that contain control characters, and two names that differ only in letter case (`signal` and `Signal`). The startup checks that look for exposed endpoints (`insecure_allow_read_exfiltration`, the blind-write and BuildKit tunnel acknowledgments) treat a rule with `query` as reachable, since they probe paths and can't know which query a client will send. A `query` deny doesn't hide an allow from those checks for the same reason. `sockguard match` accepts a query on `--path` (for example `/containers/abc/kill?signal=USR1`) and `sockguard validate` lists each rule's constraints after its path.
+
+#### Closing the query
+
+`match.query_keys` is a list of parameter names on an allow rule. When it's set, the rule matches only if every name in the request's query is in `query_keys` or is a key of the same rule's `query`. Otherwise the rule doesn't match and evaluation moves on to the next rule.
+
+```yaml
+rules:
+  - match: { method: POST, path: "/containers/*/kill", query: { signal: ["USR1"] }, query_keys: [] }
+    action: allow
+  - match: { method: GET, path: "/containers/json", query_keys: [all, limit, filters] }
+    action: allow
+  - match: { method: "*", path: "/**" }
+    action: deny
+```
+
+The first rule admits `kill?signal=USR1` and nothing with another parameter beside it. The second admits a container list using any of `all`, `limit` and `filters`, including none of them.
+
+- `query_keys` never requires a parameter to be present. `query` still does.
+- Leaving `query_keys` out (or setting it to null) keeps the default, where unlisted parameters are ignored. An empty list allows no name beyond the keys of `query`, so with no `query` the request can't carry any parameter.
+- Names are compared exactly, after URL decoding. `Signal` isn't `signal`, so `signal=USR1&Signal=USR1` doesn't match the first rule. An empty name (`?=x`) is an unlisted name. A bare `?` or a trailing `&` carries no name.
+- A query string that can't be parsed never matches.
+- Repeating a listed parameter is fine. Values are still `query`'s job.
+- Names are literal. There are no wildcards, and a name containing `*` is refused.
+
+Falling through isn't a deny by itself. A later, broader allow rule for the same method and path admits the request the closed rule passed over.
+
+Config validation refuses `query_keys` on a deny or hold rule (put it on the allow rule), empty names, names with control characters, repeated names, and names that differ only in letter case from another entry or from a `query` key. Naming a `query` key in `query_keys` as well is allowed. The startup checks for exposed endpoints treat a rule with `query_keys` as reachable, as they do one with `query`. `sockguard validate` lists the names after the rule's path, and `sockguard match` says which parameter kept a rule from matching.
+
+### Body Constraints
+
+A rule can also constrain the request body with `match.body`. It maps a top-level JSON field name to the values the rule accepts. It works the same way in the top-level `rules` and in a client profile's `rules`.
+
+```yaml
+rules:
+  - match: { method: POST, path: "/libpod/containers/create", body: { name: ["team-app-*"] } }
+    action: allow
+  - match: { method: "*", path: "/**" }
+    action: deny
+```
+
+That allows a create naming itself `team-app-…` and denies one naming anything else. Name-scoped route rules like `POST /libpod/containers/team-app-*/exec/create` then enforce: a client cannot create outside its own prefix and reach the result by name. Forcing the field is half the value. Podman's own CLI sends `"name": ""` whenever `--name` is absent, so the common case would carry no name to scope. The Docker-compatible create names its container in the query string instead of the body, so scope `POST /containers/create` with `match.query`, not `body`.
+
+A rule with `body` matches only when the method and path match and every listed field passes:
+
+- The field has to be present, with a value matching one of its patterns. A create that names nothing does not match the rule above, so it falls through to the next rule.
+- Fields you don't list are not checked.
+- Only the top level of the JSON object is addressed. There is no nested path syntax.
+- The matcher resolves a field name case-insensitively, the way the engines' decoders bind it: `Name` and `NAME` satisfy `name` exactly as they set the same field at the engine. A body carrying two spellings of one name is unreadable rather than guessed at, like a body that fails the parity scan the inspectors run.
+
+Values use the `match.query` dialect: exact text, or a glob where `*` is any run of characters and nothing else is special. Values are JSON strings. Patterns are compared against a string field's decoded value, so `""` is the empty string. A `null` counts as the field being absent, and a number, boolean, array or object has no string value to compare, so it never passes a pattern. The engines agree: a field typed as a string in the daemon's own structs 400s when the body spells it any other way, and Podman treats `null` as leaving the field unset.
+
+A body that is not a JSON object (empty, `null`, or larger than 1 MiB), or one whose keys the engines could read two ways, repeated in one spelling or spelled so their decoders disagree at any depth, is not guessed at. An allow rule with `body` does not match it, and a deny rule with `body` does: that is the posture a query that doesn't parse already has. The ambiguity test is the strict form of the `json_key_parity` scan the inspectors run, so the matcher reads a body no more permissively than the gates beside it.
+
+The body is read only when a rule carrying `match.body` already matches the request's method and path. A policy that never uses the constraint pays nothing for it. The bytes are handed back unchanged, so inspectors and the daemon still read the body the client sent. Form-encoded and multipart bodies stay refused on the routes that guard them. The body is therefore never a second reading of the parameters `match.query` checks.
+
+Use `body` on allow rules rather than deny rules, for the reason `query` has. A deny rule only matches the spellings it lists, so a client sending the same thing another way dodges it. Sockguard warns for each deny rule with `body` at startup, on reload and in `sockguard validate`.
+
+Rollout modes work as they always did. `body` only changes whether a rule matches. A request that fails a constraint is denied, or would-deny under `warn` and `audit`, like any other unmatched request. A hot reload recompiles the constraints with the rest of the rules.
+
+Config validation rejects an empty field name, a field with no patterns, names or patterns that contain control characters, and two field names that differ only in letter case, which is as ambiguous here as it is for `query`. The startup checks for exposed endpoints treat a rule with `body` as reachable. Those checks probe paths, and they cannot know which body a client will send. A `body` deny therefore hides no allow from them. `sockguard match` takes a JSON object on `--body` and reports which constraints held, from the same body reading that decided the request; `--body` and `--body-file` are mutually exclusive, because one request carries one body and the two flags feed it to different layers. `sockguard validate` lists every rule's constraints after its path, in the top-level listing and under each client profile, as `/libpod/containers/create {name=team-app-*}`.

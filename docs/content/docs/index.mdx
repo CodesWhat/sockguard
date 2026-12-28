@@ -67,7 +67,7 @@ volumes:
   sockguard-socket:
 ```
 
-Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](/configuration#temporary-storage-for-uploads). A read-only container has none.
+Before you allow builds, image loads or `docker cp`, give Sockguard [temporary storage for uploads](/request-body-policy#temporary-storage-for-uploads). A read-only container has none.
 
 Before starting Compose, set `DOCKER_SOCK_GID` to the socket's numeric group owner (`export DOCKER_SOCK_GID=$(stat -Lc '%g' /var/run/docker.sock)` on Linux; use `stat -Lf '%g'` on macOS).
 

@@ -1,0 +1,690 @@
+---
+title: Environment variables
+description: Look up variable names, check precedence and migrate from Tecnativa or LinuxServer.
+---
+
+## Environment Variables
+
+Most YAML fields can be set via env var by prefixing with `SOCKGUARD_` and
+replacing dots with underscores (`metrics.enabled` → `SOCKGUARD_METRICS_ENABLED`).
+List-typed values accept comma-separated entries. Precedence is CLI flags >
+env vars > YAML > built-in defaults.
+
+The table below covers the most commonly used variables. Scalar and list-of-string
+fields at any nesting depth have an env-var equivalent even when they aren't
+enumerated here. Five things don't:
+
+- The `rules:` block. It's populated after unmarshal rather than from a default,
+  so there is no `SOCKGUARD_RULES`.
+- `clients.global_concurrency`, and a profile's `limits.rate` and
+  `limits.concurrency`. These are pointer blocks that stay absent unless the YAML
+  declares them, and binding them would turn "absent" into "present but empty".
+- `listen.socket_uid` and `listen.socket_gid`, and the admin listener's copies of
+  them. They're pointer ints so that an omitted value is distinguishable from UID
+  or GID 0, and the same absent-vs-empty rule applies. Set them in YAML.
+- Anything inside a list entry, because the list itself is the leaf. That covers
+  `rules[]`, `listeners[]`, `upstream.endpoints[]`, `mutations.rules[]`,
+  `clients.profiles[]` and the `clients.*_profiles` assignment lists,
+  `request_body.container_create.allowed_device_requests[]`,
+  `request_body.image_push.registry_aliases[]`, and every
+  `allowed_signing_keys` / `allowed_keyless` list. A list written as a single map
+  is no different: a variable naming a field inside it, such as
+  `SOCKGUARD_CLIENTS_PROFILES_MODE`, is ignored and reported as unrecognized.
+  Set these in YAML, without dotted keys: `listeners.socket: ...` doesn't load,
+  and neither does `tls.client_ca_file: ...` inside a single listener map.
+- A header inside `otlp.headers`. Set the headers in YAML.
+
+A variable names one setting, never a block. `SOCKGUARD_OTLP`,
+`SOCKGUARD_CLIENTS` or `SOCKGUARD_REQUEST_BODY_EXEC` changes nothing and is
+reported as unrecognized.
+
+Rows marked *(YAML-only)* below are those cases.
+
+A `SOCKGUARD_*` variable that binds to no config key is read by nothing, and
+without a warning that silence looks exactly like a setting that took effect.
+`sockguard serve` and `sockguard validate` both check the environment at
+startup and log one line per unrecognized variable, naming it and, when the
+spelling is within a couple of characters of a real one, the variable you
+probably meant:
+
+```text
+level=WARN msg="ignoring unrecognized SOCKGUARD_* environment variable: it maps to no configuration key, so the setting it looks like it carries is still at its config-file or default value" var=SOCKGUARD_LISTEN_SOCKT did_you_mean=SOCKGUARD_LISTEN_SOCKET
+```
+
+Only the name is logged, never the value, since a typo lands on a variable
+holding a credential as easily as on one holding a socket path. The warning is
+advisory and never fails startup: a variable nothing reads cannot make a config
+invalid.
+
+Recognized means your configuration could actually bind it, which is the schema
+plus whatever your YAML declares, rather than a fixed list. So a variable for
+one of the four YAML-only cases above is reported unless the file declares the
+block it sits in, because declaring it is what puts the key where an env var
+can reach it. Tecnativa compatibility variables (`CONTAINERS`, `POST`,
+`ALLOW_START`, `SOCKET_PATH`, `LOG_LEVEL`) carry no `SOCKGUARD_` prefix and are
+never flagged.
+
+### Listener and upstream
+
+| Variable                                       | YAML field                            | Default                         | Description                                                                                                  |
+| ---------------------------------------------- | ------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `SOCKGUARD_LISTEN_ADDRESS`                     | `listen.address`                      | `127.0.0.1:2375`                | TCP listener address. Loopback is allowed plaintext; non-loopback requires `listen.tls` or the two-flag legacy opt-in. |
+| `SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP`    | `listen.insecure_allow_plain_tcp`     | `false`                         | First of two acknowledgments for plaintext non-loopback TCP (unencrypted transport). Must be paired with `insecure_allow_unauthenticated_clients`. |
+| `SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS` | `listen.insecure_allow_unauthenticated_clients` | `false`             | Second acknowledgment for plaintext non-loopback TCP (any host that can reach the port can impersonate a client). Use only on private trusted networks; never expose to the host or Internet. |
+| `SOCKGUARD_LISTEN_TLS_CERT_FILE`               | `listen.tls.cert_file`                | *(unset)*                       | Path to the listener certificate. Required to enable mTLS.                                                   |
+| `SOCKGUARD_LISTEN_TLS_KEY_FILE`                | `listen.tls.key_file`                 | *(unset)*                       | Path to the listener private key. Required to enable mTLS.                                                   |
+| `SOCKGUARD_LISTEN_TLS_CLIENT_CA_FILE`          | `listen.tls.client_ca_file`           | *(unset)*                       | CA bundle that verifies client certificates. Pair with selectors under `listen.tls` (`common_names`, `dns_names`, `ip_addresses`, `uri_sans`, `public_key_sha256_pins`) to narrow trust. |
+| `SOCKGUARD_LISTEN_SOCKET`                      | `listen.socket`                       | *(unset)*                       | Switches to a unix socket listener. Sockguard hardens the socket to mode `0600` and rejects broader modes.  |
+| `SOCKGUARD_LISTEN_SOCKET_MODE` | `listen.socket_mode` | `0600` | Permission mode for the unix socket. Only `0600`, or `0660` with `listen.socket_gid` set, is accepted. |
+| `SOCKGUARD_SERVER_SHUTDOWN_GRACE`              | `server.shutdown_grace`               | `"30s"`                         | How long to wait for in-flight requests to finish on `SIGTERM`/`SIGINT`, on both the main and admin listeners, before force-closing them (Go duration, e.g. `30s`). `0` closes immediately. Must be a non-negative duration. Reload-immutable, so a restart is required. |
+| `SOCKGUARD_UPSTREAM_SOCKET`                    | `upstream.socket`                     | `/var/run/docker.sock`          | Path to the real Docker daemon socket Sockguard proxies to.                                                  |
+| `SOCKGUARD_UPSTREAM_REQUEST_TIMEOUT`           | `upstream.request_timeout`            | `"60s"`                         | Total per-request deadline (Go duration, e.g. `30s`). Set `off` (or `""`) to disable. Prefer `off` here since an explicitly empty env var is treated as unset and falls back to the default. Finite requests over the deadline return `504`; streaming and long-lived endpoints are exempt. Reload-mutable. |
+| `SOCKGUARD_UPSTREAM_RESPONSE_HEADER_TIMEOUT`   | `upstream.response_header_timeout`    | `"30s"`                         | Wait for the daemon's response headers on ordinary requests (Go duration). Set `off` to disable. Long-lived endpoints (stop/restart, prune, `/system/df`, streams) skip it; a wedged daemon on those paths is caught by the health probe. Reload-immutable. |
+| `SOCKGUARD_UPSTREAM_FLAVOR`                    | `upstream.flavor`                     | `auto`                          | Which engine is behind the upstream: `auto`, `docker`, or `podman`. Every mode probes at startup; explicit values can resolve an unidentified engine, but Docker cannot override positive Podman identity. Reload-immutable, so a restart is required. |
+| `SOCKGUARD_UPSTREAM_HIJACK_INACTIVITY_TIMEOUT` | `upstream.hijack_inactivity_timeout`  | `"10m"`                         | Idle deadline for hijacked `docker attach`/`exec` start connections (Go duration, e.g. `10m`), refreshed on activity in either direction. No `off` spelling. Must be a positive duration. Reload-mutable. |
+| `SOCKGUARD_UPSTREAM_FAILOVER_HEALTH_INTERVAL`  | `upstream.failover.health_interval`   | `""` (resolver default: 5s)     | Background health-probe interval per endpoint. Empty uses the resolver default of 5s; a negative value disables continuous probing (failures still detected at request time). Applies only when `upstream.endpoints` is set. Reload-immutable, so a restart is required. |
+| `SOCKGUARD_UPSTREAM_FAILOVER_HEALTH_TIMEOUT`   | `upstream.failover.health_timeout`    | `""` (resolver default: 2s)     | Per-probe dial and TLS-handshake timeout. Empty uses the resolver default of 2s. Applies only when `upstream.endpoints` is set. Reload-immutable, so a restart is required. |
+
+### Logging
+
+| Variable                                       | YAML field                            | Default                         | Description                                                                                                  |
+| ---------------------------------------------- | ------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `SOCKGUARD_LOG_LEVEL`                          | `log.level`                           | `info`                          | Operational log level: `debug`, `info`, `warn`, `error`.                                                     |
+| `SOCKGUARD_LOG_FORMAT`                         | `log.format`                          | `json`                          | Operational log format: `json` or `text`.                                                                    |
+| `SOCKGUARD_LOG_OUTPUT` | `log.output` | `stderr` | Operational log sink: `stderr`, `stdout`, or a local file path. Existing regular files must be owner-only. |
+| `SOCKGUARD_LOG_ACCESS_LOG`                     | `log.access_log`                      | `true`                          | Emit one structured access-log line per request with method, path, decision, latency, and trace fields.     |
+| `SOCKGUARD_LOG_AUDIT_ENABLED`                  | `log.audit.enabled`                   | `false`                         | Emit dedicated audit events with stable schema, separate from the operational log.                           |
+| `SOCKGUARD_LOG_AUDIT_FORMAT`                   | `log.audit.format`                    | `json`                          | Audit event format. Only `json` is accepted; any other value fails validation when `log.audit.enabled` is true.                 |
+| `SOCKGUARD_LOG_AUDIT_OUTPUT`                   | `log.audit.output`                    | `stderr`                        | Audit sink: `stderr`, `stdout`, or a local file path. Existing regular files must be owner-only.           |
+
+### Health and observability
+
+For probes that cannot authenticate to the proxy listener, pass
+`sockguard serve --health-probe-address=<host:port>` with `health.enabled` on.
+This optional plaintext listener serves GET and HEAD at `health.path` and
+returns only the health status code. Bind it to an address your probe can
+reach. It does not expose the proxy, admin API, metrics or health details.
+
+| Variable                                       | YAML field                            | Default                         | Description                                                                                                  |
+| ---------------------------------------------- | ------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `SOCKGUARD_HEALTH_ENABLED`                     | `health.enabled`                      | `true`                          | Serve the `/health` liveness endpoint.                                                                       |
+| `SOCKGUARD_HEALTH_PATH`                        | `health.path`                         | `/health`                       | Health endpoint path. Must start with `/` and differ from `metrics.path` / `admin.path` when those are set.  |
+| `SOCKGUARD_HEALTH_WATCHDOG_ENABLED`            | `health.watchdog.enabled`             | `false`                         | Start an active upstream socket monitor. Logs reachable/unreachable transitions and feeds `/health`.         |
+| `SOCKGUARD_HEALTH_WATCHDOG_INTERVAL`           | `health.watchdog.interval`            | `5s`                            | Watchdog probe interval. Must be a positive Go duration; 1s–30s is typical.                                  |
+| `SOCKGUARD_HEALTH_WATCHDOG_EXIT_AFTER`         | `health.watchdog.exit_after`          | `0s`                            | Exit non-zero after the upstream is unreachable this long. `0s` never exits; requires the watchdog.         |
+| `SOCKGUARD_HEALTH_READINESS_ENABLED`           | `health.readiness.enabled`            | `false`                         | Serve the opt-in `/ready` probe that issues a real `GET /containers/json` against the Docker API.            |
+| `SOCKGUARD_HEALTH_READINESS_PATH`              | `health.readiness.path`               | `/ready`                        | Readiness endpoint path. Must start with `/` and differ from `health.path` / `metrics.path` / `admin.path`.  |
+| `SOCKGUARD_HEALTH_READINESS_INTERVAL`          | `health.readiness.interval`           | `10s`                           | Readiness probe interval. Must be a positive Go duration.                                                    |
+| `SOCKGUARD_HEALTH_READINESS_TIMEOUT`           | `health.readiness.timeout`            | `5s`                            | Per-probe deadline for the readiness API call. Must be a positive Go duration.                               |
+| `SOCKGUARD_METRICS_ENABLED`                    | `metrics.enabled`                     | `false`                         | Serve Prometheus text metrics on the proxy listener. See the [Observability page](./observability) for the full metric reference. |
+| `SOCKGUARD_METRICS_PATH`                       | `metrics.path`                        | `/metrics`                      | Scrape path. Must start with `/` and differ from `health.path` when both endpoints are enabled.              |
+| `SOCKGUARD_OTLP_ENABLED`                       | `otlp.enabled`                        | `false`                         | Export spans to an OTLP/HTTP collector. See [Observability](./observability#opt-in-otlp-trace-export).       |
+| `SOCKGUARD_OTLP_ENDPOINT`                      | `otlp.endpoint`                       | *(unset)*                       | Full collector URL including path. Required when enabled; absolute `http`/`https`, no userinfo.             |
+| `SOCKGUARD_OTLP_TIMEOUT`                       | `otlp.timeout`                        | `5s`                            | Per export request timeout. Must be a positive Go duration.                                                  |
+| `SOCKGUARD_OTLP_QUEUE_SIZE`                    | `otlp.queue_size`                     | `2048`                          | Bounded span queue, 1 to 65536. A full queue drops spans.                                                   |
+| `SOCKGUARD_OTLP_BATCH_SIZE`                    | `otlp.batch_size`                     | `256`                           | Max spans per export request, 1 to `queue_size`.                                                             |
+| `SOCKGUARD_OTLP_FLUSH_INTERVAL`                | `otlp.flush_interval`                 | `2s`                            | How long the worker waits to fill a batch. Must be a positive Go duration.                                   |
+| `SOCKGUARD_OTLP_SAMPLE_RATIO`                  | `otlp.sample_ratio`                   | `1`                             | Fraction of new root traces exported, 0 to 1.                                                                |
+| `SOCKGUARD_OTLP_SERVICE_NAME`                  | `otlp.service_name`                   | `sockguard`                     | `service.name` resource attribute.                                                                           |
+| `SOCKGUARD_OTLP_TLS_CA_FILE`                   | `otlp.tls.ca_file`                    | *(unset)*                       | Extra CA bundle for the collector.                                                                           |
+| `SOCKGUARD_OTLP_TLS_INSECURE_SKIP_VERIFY`      | `otlp.tls.insecure_skip_verify`       | `false`                         | Skip collector certificate verification. Leave off outside a lab.                                            |
+| `SOCKGUARD_EXEC_SESSIONS_ENABLED`              | `exec_sessions.enabled`               | `false`                         | Refuse exec start/resize for sessions this proxy did not admit under the same profile. See the `exec_sessions` notes above. |
+| `SOCKGUARD_EXEC_SESSIONS_TTL`                  | `exec_sessions.ttl`                   | `1h`                            | Idle lifetime of a registered session. Must be a positive Go duration.                                       |
+| `SOCKGUARD_EXEC_SESSIONS_MAX_ENTRIES`          | `exec_sessions.max_entries`           | `4096`                          | Registry bound, 1 to 1000000. The least recently used session is evicted when full.                         |
+| `SOCKGUARD_APPROVALS_ENABLED`                  | `approvals.enabled`                   | `false`                         | Allow `action: hold` rules. Requires `admin.enabled` and a dedicated `admin.listen` (unix socket or mutual TLS). |
+| `SOCKGUARD_APPROVALS_WAIT`                     | `approvals.wait`                      | `30s`                           | How long a held request waits for a decision, `0s` to `55s`. |
+| `SOCKGUARD_APPROVALS_ASK_TTL`                  | `approvals.ask_ttl`                   | `10m`                           | How long an unanswered ask stays open, `1m` to `1h`. |
+| `SOCKGUARD_APPROVALS_GRANT_TTL`                | `approvals.grant_ttl`                 | `5m`                            | How long an approval can be claimed by a retry, `30s` to `1h`. |
+| `SOCKGUARD_APPROVALS_MAX_PENDING`              | `approvals.max_pending`               | `4`                             | Open asks per profile, 1 to 16. |
+| `SOCKGUARD_APPROVALS_MAX_NEW_PER_HOUR`         | `approvals.max_new_per_hour`          | `20`                            | New asks per profile per hour, 1 to 240. |
+| `SOCKGUARD_APPROVALS_MAX_BODY_BYTES`           | `approvals.max_body_bytes`            | `65536`                         | Largest request body a hold can bind to, 1024 to 1048576. |
+| `SOCKGUARD_APPROVALS_WEBHOOK_URL`              | `approvals.webhook.url`               | (empty)                         | Receiver for new-ask notifications. `https`, or `http` on a loopback address. |
+| `SOCKGUARD_APPROVALS_WEBHOOK_SECRET_FILE`      | `approvals.webhook.secret_file`       | (empty)                         | File holding the HMAC-SHA256 key, 32 bytes or more. |
+| `SOCKGUARD_ADMIN_ENABLED`                                          | `admin.enabled`                       | `false`                         | Serve the [admin API](/admin) (validate, policy version and policy diff) on the main listener, or on `admin.listen` when set.             |
+| `SOCKGUARD_ADMIN_PATH`                         | `admin.path`                          | `/admin/validate`               | Admin endpoint path. Must start with `/` and must differ from `health.path` and `metrics.path` when enabled. |
+| `SOCKGUARD_ADMIN_POLICY_VERSION_PATH`          | `admin.policy_version_path`           | `/admin/policy/version`         | Path of the read-only policy-version endpoint. Must start with `/` and not collide with other endpoint paths. |
+| `SOCKGUARD_ADMIN_POLICY_DIFF_PATH` | `admin.policy_diff_path` | `/admin/policy/diff` | Since v3.0.0: read-only comparison against the active generation, with field paths and change kinds only. |
+| `SOCKGUARD_ADMIN_MAX_REQUEST_BYTES`            | `admin.max_request_bytes`             | `524288`                        | Hard cap on candidate-YAML body size. Bodies above this return `413`.                                        |
+| `SOCKGUARD_ADMIN_MOUNT_ON` | `admin.mount_on` | *(unset)* | Name of the listener that carries in-band `/admin/*` when two or more listeners are configured. Required in that case. |
+| `SOCKGUARD_ADMIN_LISTEN_SOCKET`                | `admin.listen.socket`                 | *(unset)*                       | Serve admin endpoints on a dedicated unix socket instead of the main listener.                               |
+| `SOCKGUARD_ADMIN_LISTEN_ADDRESS`               | `admin.listen.address`                | *(unset)*                       | Serve admin endpoints on a dedicated TCP listener (mTLS via `admin.listen.tls.*`).                           |
+| `SOCKGUARD_ADMIN_LISTEN_INSECURE_ALLOW_WIDE_OPEN` | `admin.listen.insecure_allow_wide_open` | `false`                     | Acknowledge a non-loopback plaintext admin listener with no `clients.allowed_cidrs`. Without this (or a CIDR allowlist / mTLS) such a config is a validation error. Private trusted networks only. |
+| `SOCKGUARD_RELOAD_ENABLED`                     | `reload.enabled`                      | `false`                         | Watch the config file via fsnotify and reload on SIGHUP. Enabling this changes SIGHUP from "terminate" to "reload". |
+| `SOCKGUARD_RELOAD_DEBOUNCE`                    | `reload.debounce`                     | `"250ms"`                       | Coalesce a burst of fsnotify events into a single reload. Must be a valid Go duration string `>= 0`.         |
+| `SOCKGUARD_RELOAD_POLL_INTERVAL`               | `reload.poll_interval`                | `""`                            | Opt-in stat-based fallback for inotify-unreliable filesystems (Synology btrfs bind-mounts, some FUSE / NFS backends). Periodically re-stats the config file and fires a reload when size, mtime, or inode changes. Empty string disables polling. Must be a valid Go duration string `>= 0`. |
+
+### Response controls
+
+| Variable                                       | YAML field                            | Default                         | Description                                                                                                  |
+| ---------------------------------------------- | ------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `SOCKGUARD_RESPONSE_DENY_VERBOSITY`            | `response.deny_verbosity`             | `minimal`                       | `minimal` returns only the generic deny message. `code` adds the reason code. `verbose` echoes method, path, and reason (dev only). Sets the root value only. |
+| `SOCKGUARD_RESPONSE_REDACT_CONTAINER_ENV`      | `response.redact_container_env`       | `true`                          | Replace workload env arrays with empty arrays on container/service/task/plugin reads.                        |
+| `SOCKGUARD_RESPONSE_REDACT_MOUNT_PATHS`        | `response.redact_mount_paths`         | `true`                          | Redact mount and host-device source paths on container/volume/task/service/plugin/`/system/df` reads.        |
+| `SOCKGUARD_RESPONSE_REDACT_NETWORK_TOPOLOGY`   | `response.redact_network_topology`    | `true`                          | Redact attached addresses, published-port bind IPs (shown as `0.0.0.0`/`::`, mappings kept), swarm service VIPs and task endpoint IPs, default address pools, remote managers, and node reachability on relevant reads. IP/MAC fields read `""`, not `<redacted>`. Opaque network, endpoint, service, node and container IDs are not redacted. |
+| `SOCKGUARD_RESPONSE_REDACT_SENSITIVE_DATA`     | `response.redact_sensitive_data`      | `true`                          | Redact config payloads, swarm join/unlock and CA material, and node/swarm TLS metadata.                      |
+| `SOCKGUARD_RESPONSE_REDACT_HOST_TOPOLOGY`      | `response.redact_host_topology`       | `false`                         | Redact `GET /info` container-runtime plumbing fields (`Containerd`, `FirewallBackend`, `DiscoveredDevices`, `NRI`). Opt-in.  |
+| `SOCKGUARD_RESPONSE_ALLOW_ATTESTATION_STATEMENTS` | `response.allow_attestation_statements` | `false`                    | Allow a truthy `statement` query on `GET /images/{name}/attestations` to return full content. Empty, `0`, `no`, `false`, and `none` are false; every other non-empty value is true. |
+| `SOCKGUARD_RESPONSE_MAX_BUFFERED_BODY`         | `response.max_buffered_body`          | `8MiB`                          | Largest upstream response body Sockguard will buffer to filter or redact (container and image lists, inspect bodies, `/system/df`). Size string (`32MiB`, `512KiB`, `1GiB`) or a byte count; between `1MiB` and `256MiB`. Applied on hot reload. See [Large hosts and the buffered body limit](/environment#large-hosts-and-the-buffered-body-limit). |
+
+#### Large hosts and the buffered body limit
+
+Response filtering reads the whole upstream body before it can rewrite it, so
+Sockguard caps what it will buffer. The default is `8MiB`. A host with thousands
+of containers or images can produce a `GET /containers/json` or
+`GET /images/json` larger than that, and the request used to fail with a 502.
+The limit is now `response.max_buffered_body`:
+
+```yaml
+response:
+  max_buffered_body: 32MiB
+```
+
+It takes a size string with a binary unit (`KiB`, `MiB`, `GiB`; case-insensitive)
+or a plain byte count, and must be between `1MiB` and `256MiB`. Decimal units
+such as `MB` are rejected rather than guessed. The ceiling exists because every
+buffered body lives in memory, and several can be in flight at once, so size the
+limit against the memory you are willing to give the proxy times your expected
+concurrent list calls. The same limit covers the visibility and owner-isolation
+list filters, `GET /system/df`, and metadata lookups for ownership, visibility,
+client ACLs, and resource limits. Ownership lookups for canonical networks,
+exact secrets and pinned images also keep their 1 MiB upper bound. It also bounds decompressed bytes
+when an intermediary compresses a response.
+
+A response over the limit is still refused, fail-closed, with `502 Bad Gateway`.
+The Docker-style `{"message": ...}` body now says why instead of a bare
+rejection: `upstream response too large to filter: it exceeds
+response.max_buffered_body (8MiB); raise that setting (maximum 256MiB) to filter
+responses this size`. The audit reason code is `upstream_response_too_large`
+(`visibility_response_too_large` and `owner_response_too_large` from those two
+layers). A hot reload applies a changed value to the requests after it; an
+invalid value rejects the reload like any other validation error.
+
+### Insecure opt-ins
+
+These flags loosen Sockguard's defaults. Do not enable them without an explicit
+operational reason and a plan to revisit.
+
+| Variable                                       | YAML field                            | Default                         | Description                                                                                                  |
+| ---------------------------------------------- | ------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `SOCKGUARD_INSECURE_ALLOW_BODY_BLIND_WRITES`   | `insecure_allow_body_blind_writes`    | `false`                         | Allow controls Sockguard cannot inspect narrowly, including arbitrary exec without an allowlist, plugin set without allowed prefixes, Podman build host/local/multipart or resource-usage file controls, and the documented uninspected libpod writes. |
+| `SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION`   | `insecure_allow_read_exfiltration`    | `false`                         | Allow rules that match container or pod process-list, raw archive/export, log/attach, image-tarball-get, or image/plugin registry-push endpoints. Top accepts caller-selected `ps_args` and returns process arguments without response redaction; native container and pod top can also stream. The legacy option name includes “read,” but outbound pushes also read local artifact content and can exfiltrate it. Tighten the rules instead whenever possible. |
+| `SOCKGUARD_INSECURE_ACCEPT_OPAQUE_BUILDKIT_TUNNELS` | `insecure_accept_opaque_buildkit_tunnels` | `false`                 | **Deprecated**: allow rules that match `POST /session`, `POST /grpc`, or a `moby.buildkit.v1.Control` method path with zero inspection. Setting this to `true` now logs a startup deprecation warning. Prefer `request_body.buildkit` (issue #185) for full per-message mediation of the same endpoints, or the classic-builder (`DOCKER_BUILDKIT=0` + `POST /build`) presets. Mutually exclusive with `request_body.buildkit`. |
+
+### Container-create body inspection
+
+`POST /containers/create` is inspected by default; bodies that violate any of
+the gates below are denied before the request reaches Docker.
+
+| Variable                                                              | YAML field                                                | Default | Description                                                                          |
+| --------------------------------------------------------------------- | --------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------ |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_IMAGES` | `request_body.container_create.allowed_images` | *empty* | Opt-in exact fully qualified image references; empty adds no restriction. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_PRIVILEGED`            | `request_body.container_create.allow_privileged`          | `false` | Allow `HostConfig.Privileged=true`.                                                  |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_HOST_NETWORK`          | `request_body.container_create.allow_host_network`        | `false` | Allow `HostConfig.NetworkMode=host` and `ns:<path>`.                                 |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_HOST_PID`              | `request_body.container_create.allow_host_pid`            | `false` | Allow `HostConfig.PidMode=host` and `ns:<path>`.                                     |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_HOST_IPC`              | `request_body.container_create.allow_host_ipc`            | `false` | Allow `HostConfig.IpcMode=host` and `ns:<path>`.                                     |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_BIND_MOUNTS`         | `request_body.container_create.allowed_bind_mounts`       | *empty* | Comma-separated exact host paths allowed as bind sources, including the `device` of a local-driver volume whose options request a bind, and the `upperdir`/`workdir` options a Podman upstream reads from a `Binds` entry. A `Volumes` key with a `:/` in it, which a Podman upstream would read as a bind, is held to the same list. Named volumes are otherwise always allowed. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_MOUNT_SOURCE_MUTATION` | `request_body.container_create.allow_mount_source_mutation` | `false` | **v2.4:** permit Podman U/z/Z source ownership/relabel changes, including named volumes; source path grants remain independent. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_ALL_DEVICES`           | `request_body.container_create.allow_all_devices`         | `false` | Allow any `HostConfig.Devices` host path. Prefer the allowlist below instead.        |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_DEVICES`             | `request_body.container_create.allowed_devices`           | *empty* | Comma-separated host device paths allowed for `HostConfig.Devices`.                  |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_GROUP_ADD` | `request_body.container_create.allowed_group_add` | *empty* | Comma-separated canonical numeric gids that `HostConfig.GroupAdd` members must match exactly. Names, leading zeros, signs, spaces and values above `4294967295` are denied, and a bad entry fails startup. Empty denies any `GroupAdd`. Example: `44,995`. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_EXTRA_HOSTS` | `request_body.container_create.allowed_extra_hosts` | *empty* | Comma-separated `host:address` entries that `HostConfig.ExtraHosts` members must match. The host may use `*` globs, the address is an IP or `host-gateway` and is matched exactly. Empty denies any `ExtraHosts`. Example: `host.docker.internal:host-gateway`. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_DEVICE_REQUESTS`       | `request_body.container_create.allow_device_requests`     | `false` | Escape hatch for device-request driver/capability checks. CDI raw host paths still require `allowed_devices` or `allow_all_devices`. Prefer `allowed_device_requests` for least-privilege access. |
+| *(YAML-only)*                                                         | `request_body.container_create.allowed_device_requests`   | *empty* | Structured `HostConfig.DeviceRequests` allowlist. Each entry has `driver` (required), `allowed_capabilities` (list of capability sets; request sets must each be a subset of at least one), optional `max_count` (`-1` = all devices), optional exact `count`, optional exact `device_ids`, and optional exact `options` entries; see [Exact GPU and CDI grants](/rule-matching#exact-gpu-and-cdi-grants). Empty = deny all (default). Not settable via env var due to nested structure; configure in YAML. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_DEVICE_CGROUP_RULES`          | `request_body.container_create.allow_device_cgroup_rules`         | `false`  | Allow all `HostConfig.DeviceCgroupRules` without inspection. Prefer `allowed_device_cgroup_rules` for least-privilege access.   |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_DEVICE_CGROUP_RULES`        | `request_body.container_create.allowed_device_cgroup_rules`       | *empty*  | Comma-separated Docker cgroup rule strings (`<type> <major>:<minor> <perms>`) that `HostConfig.DeviceCgroupRules` entries must match. Wildcards (`*`) in major/minor are allowed in allowlist entries and match any value; request wildcards are only permitted when the allowlist entry also uses a wildcard at that position. Empty list = deny all (default). Example: `c 1:3 rwm,c 226:* rwm`. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_REQUIRE_NO_NEW_PRIVILEGES`   | `request_body.container_create.require_no_new_privileges` | `false` | Require `HostConfig.SecurityOpt` to include `no-new-privileges:true`.                |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_REQUIRE_NON_ROOT_USER`       | `request_body.container_create.require_non_root_user`     | `false` | Require `Config.User` to be a non-zero UID or non-root username.                     |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_REQUIRE_NUMERIC_USER`        | `request_body.container_create.require_numeric_user`      | `false` | With `require_non_root_user`, accept only a numeric `uid[:gid]` `Config.User` and deny names. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_REQUIRE_READONLY_ROOTFS`     | `request_body.container_create.require_readonly_rootfs`   | `false` | Require `HostConfig.ReadonlyRootfs=true`.                                            |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_REQUIRE_DROP_ALL_CAPABILITIES` | `request_body.container_create.require_drop_all_capabilities` | `false` | Require `HostConfig.CapDrop` to contain `"ALL"`.                                |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_ALL_CAPABILITIES`      | `request_body.container_create.allow_all_capabilities`    | `false` | Skip the `HostConfig.CapAdd` allowlist. With this off, only entries in `allowed_capabilities` are permitted. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_CAPABILITIES`        | `request_body.container_create.allowed_capabilities`      | *empty* | `HostConfig.CapAdd` allowlist (case-insensitive, optional `CAP_` prefix).            |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_REQUIRE_MEMORY_LIMIT`        | `request_body.container_create.require_memory_limit`      | `false` | Require `HostConfig.Memory > 0`.                                                     |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_REQUIRE_MEMORY_SWAP_LIMIT`   | `request_body.container_create.require_memory_swap_limit` | `false` | With `require_memory_limit`, deny `HostConfig.MemorySwap: -1` (unlimited swap). `0` stays allowed. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_DENY_NEGATIVE_OOM_SCORE_ADJ` | `request_body.container_create.deny_negative_oom_score_adj` | `false` | Deny `HostConfig.OomScoreAdj` below `0`. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_STORAGE_OPTS` | `request_body.container_create.allow_storage_opts` | `true` | Set `false` to deny a non-empty `HostConfig.StorageOpt`. The default allows it, unlike the native libpod key. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_VOLUME_DRIVERS` | `request_body.container_create.allowed_volume_drivers` | *empty* | Comma-separated volume driver names that `HostConfig.VolumeDriver` and mount `DriverConfig.Name` must match exactly. An empty name always passes, and empty checks nothing. Example: `local,nfs-vol`. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_UNKNOWN_FIELDS` | `request_body.container_create.unknown_fields` | `allow` | `allow`, `warn` or `deny`. `warn` logs the body keys no gate or inert-list entry covers, one line per request, and still allows it. `deny` refuses a create whose unknown key holds a non-zero value. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_UNKNOWN_FIELDS` | `request_body.container_create.allowed_unknown_fields` | *empty* | Comma-separated dotted paths the `unknown_fields` walk treats as known, in the form the warn line prints. Letter case is ignored. Example: `HostConfig.NewFutureField,HostConfig.Mounts[].BindOptions.Foo`. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_REQUIRE_CPU_LIMIT`           | `request_body.container_create.require_cpu_limit`         | `false` | Require one of `NanoCpus`, `CpuQuota`, `CpuPeriod`, `CpuShares` > 0.                  |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_REQUIRE_CPU_LIMIT_HARD`      | `request_body.container_create.require_cpu_limit_hard`    | `false` | Require `NanoCpus` or `CpuQuota` specifically; `CpuShares` (relative priority) does not satisfy this stricter, independent check. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_REQUIRE_PIDS_LIMIT`          | `request_body.container_create.require_pids_limit`        | `false` | Require `HostConfig.PidsLimit > 0`.                                                  |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_SECCOMP_PROFILES`    | `request_body.container_create.allowed_seccomp_profiles`  | *empty* | If non-empty, `HostConfig.SecurityOpt` `seccomp=<profile>` must be in the list. Include `default` to allow the implicit Docker default. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_DENY_UNCONFINED_SECCOMP`     | `request_body.container_create.deny_unconfined_seccomp`   | `false` | When no allowlist is set, deny `seccomp=unconfined` specifically, and any inline JSON profile (`seccomp={}`, which turns seccomp off without being spelled `unconfined`). |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_APPARMOR_PROFILES`   | `request_body.container_create.allowed_apparmor_profiles` | *empty* | If non-empty, `HostConfig.SecurityOpt` `apparmor=<profile>` must be in the list. Include `docker-default` to accept the implicit default. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_DENY_UNCONFINED_APPARMOR`    | `request_body.container_create.deny_unconfined_apparmor`  | `false` | When no allowlist is set, deny `apparmor=unconfined` specifically.                   |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_DENY_SELINUX_DISABLE`        | `request_body.container_create.deny_selinux_disable`      | `false` | Deny `label=disable` / `label:disable` SecurityOpt (turns off SELinux confinement).  |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_DENY_SELINUX_LABEL_OVERRIDE` | `request_body.container_create.deny_selinux_label_override` | `false` | Deny `label=user:`/`role:`/`type:`/`level:` SELinux context overrides.             |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_DENY_UNCONFINED_SYSTEM_PATHS`| `request_body.container_create.deny_unconfined_system_paths` | `false` | Deny `systempaths=unconfined`, a `MaskedPaths`/`ReadonlyPaths` array that leaves out a required default path (the CLI-translated direct-API form), and custom extra `MaskedPaths`/`ReadonlyPaths` entries. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_HOST_USERNS`           | `request_body.container_create.allow_host_userns`         | `false` | Allow `HostConfig.UsernsMode=host` and `ns:<path>`.                                  |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_RESTRICT_NAMESPACE_SHARING`  | `request_body.container_create.restrict_namespace_sharing` | `false` | Gate `container:<ref>` joins on `NetworkMode`/`PidMode`/`IpcMode`/`UTSMode`/`UsernsMode`/`CgroupnsMode` against `allowed_namespace_sharing_containers`, and refuse `ns:<path>` on them. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_NAMESPACE_SHARING_CONTAINERS` | `request_body.container_create.allowed_namespace_sharing_containers` | *empty* | Comma-separated container IDs/names permitted as `container:<ref>` targets when `restrict_namespace_sharing: true`. Empty denies all. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_DENY_NAMESPACE_PATH_MODE`    | `request_body.container_create.deny_namespace_path_mode`  | `false` | Deny `NetworkMode` values with an `ns:` prefix even when `allow_host_network` is on. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_SYSCTLS`              | `request_body.container_create.allow_sysctls`             | `false` | Allow a non-empty `HostConfig.Sysctls` map (kernel parameter tuning).                |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_LOG_PATH`              | `request_body.container_create.allow_log_path`            | `false` | Allow a `HostConfig.LogConfig.Config` option a Podman upstream reads as the log path: `path` in any letter case, or a key that starts `path=`. Podman writes the container's output to that path on the daemon host. dockerd has no such option. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_RUNTIME_ANNOTATIONS`   | `request_body.container_create.allow_runtime_annotations` | `false` | Allow `HostConfig.Annotations` keys under `run.oci.` and `org.systemd.property.`, `org.criu.config`, and `io.podman.annotations.cid-file`, `.autoremove` and `.autoremove-image`, which Podman acts on (`cid-file` names a host path Podman removes when the container is removed). The `run.oci.` keys are refused on every upstream, since dockerd forwards them to the OCI runtime. The Podman-only `io.podman.annotations.` keys are refused only when the upstream is not positively identified as Docker, so a pinned `upstream.flavor` counts as not identified. Other annotation keys pass. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_LOG_DRIVERS` | `request_body.container_create.allowed_log_drivers` | *empty* | Comma-separated allowlist of log drivers for `HostConfig.LogConfig.Type`. Empty enforces nothing. An empty driver always passes. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_LOG_ENDPOINT_OPTIONS` | `request_body.container_create.allowed_log_endpoint_options` | *empty* | Comma-separated destination options (`syslog-address`, `gelf-address`, `fluentd-address`, `loki-url`, `loki-proxy-url`, `splunk-url`, `awslogs-endpoint`, `awslogs-credentials-endpoint`) allowed for `HostConfig.LogConfig.Type`. Each entry is `name` or `name=value`; a value that contains a comma can only be set in YAML. Only consulted while the matching driver list is set. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_BIND_PROPAGATION` | `request_body.container_create.allowed_bind_propagation` | *empty* | Opt-in. Comma-separated propagation modes (`private`, `rprivate`, `shared`, `rshared`, `slave`, `rslave`) a bind may end up with. Empty enforces nothing. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_DENY_PUBLISHED_PORTS` | `request_body.container_create.deny_published_ports` | `false` | Opt-in. Refuse any published port (`HostConfig.PortBindings` or `PublishAllPorts`). |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_PORT_HOST_IPS` | `request_body.container_create.allowed_port_host_ips` | *empty* | Opt-in. Comma-separated IP addresses a published port may bind. An empty host IP counts as `0.0.0.0`. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_NETWORKS` | `request_body.container_create.allowed_networks` | *empty* | Opt-in. Comma-separated network names. Every network joined must resolve, through the daemon, to a listed name. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_REQUIRE_INTERNAL_NETWORKS` | `request_body.container_create.require_internal_networks` | `false` | Opt-in. Every network joined must resolve, through the daemon, to a network created with `internal: true`. Turns on the same checks as the `network` setting, holds `POST /networks/{id}/connect`, requires `POST /build` to pass `networkmode=none` or an internal network (and BuildKit solves to run with no network), and holds the libpod create to the same rule, and refuses the libpod connect, pod create, play kube, restore, quadlet and build routes and service create and update. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_RUNTIMES`            | `request_body.container_create.allowed_runtimes`          | *empty* | Comma-separated non-empty `HostConfig.Runtime` values to allow (e.g. `runsc,kata-runtime`). An empty/unset runtime field selects the daemon default and is always permitted; only an explicit alternate runtime needs an entry. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_REQUIRED_LABELS`             | `request_body.container_create.required_labels`           | *empty* | `Config.Labels` keys that must be present with a non-empty value.                    |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_IMAGE_TRUST_MODE`            | `request_body.container_create.image_trust.mode`          | `"off"` | Cosign signature verification mode: `off`, `warn`, or `enforce`. |
+| *(YAML-only)*                                                         | `request_body.container_create.image_trust.allowed_signing_keys` | *empty* | List of PEM public keys (ECDSA/RSA/ed25519) trusted to sign images. At least one key or keyless entry required when mode is not `off`. |
+| *(YAML-only)*                                                         | `request_body.container_create.image_trust.allowed_keyless` | *empty* | List of Fulcio keyless identities; each entry has `issuer` (exact OIDC URL) and `subject_pattern` (regex matched against the cert SAN). |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_IMAGE_TRUST_REQUIRE_REKOR_INCLUSION` | `request_body.container_create.image_trust.require_rekor_inclusion` | `true` | Require a Rekor transparency log entry for keyless bundles. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_IMAGE_TRUST_ALLOW_ALL_REGISTRIES` | `request_body.container_create.image_trust.allow_all_registries` | `false` | Image trust contacts the registry the client's image reference names, so it must be scoped. Permit any registry. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_IMAGE_TRUST_ALLOW_OFFICIAL` | `request_body.container_create.image_trust.allow_official` | `false` | Permit Docker Hub official images (`docker.io/library/*`) for signature discovery. |
+| *(YAML-only)* | `request_body.container_create.image_trust.allowed_registries` | *empty* | Registry hosts signature discovery may contact. Listed hosts may also resolve to private addresses; every other destination (including token realms and blob redirects) is refused at dial time if it resolves to a loopback, private, link-local or unspecified address. With `mode` `warn` or `enforce`, one of the three registry settings is required unless `allowed_images` is set (an exact image list already names the registry). A reference to any other host is denied before a request leaves the proxy. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_IMAGE_TRUST_VERIFY_TIMEOUT`  | `request_body.container_create.image_trust.verify_timeout` | `10s` | End-to-end image-trust deadline, including registry fetching, with cooperative checks around local crypto. Must be a positive Go duration string (e.g. `5s`, `30s`). |
+
+### `libpod_container_create`
+
+Podman's native `POST /libpod/containers/create` counterpart to `container_create` above. See [Request Body Policy Reference](/request-body-policy#request-body-policy-reference) for the full field-by-field mapping to libpod's SpecGenerator body shape.
+
+| Variable                                                              | YAML field                                                 | Default | Description                                                                           |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------- | ------- | -------------------------------------------------------------------------------------- |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_UNKNOWN_FIELDS` | `request_body.libpod_container_create.unknown_fields` | `allow` | `allow`, `warn` or `deny`. `warn` logs the body keys outside the SpecGenerator field set, one line per request, and still allows it. `deny` refuses a create whose unknown key holds a non-zero value. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_UNKNOWN_FIELDS` | `request_body.libpod_container_create.allowed_unknown_fields` | *empty* | Comma-separated dotted paths the `unknown_fields` walk treats as known. Letter case is ignored. Example: `mystery,mounts[].future`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_IMAGES` | `request_body.libpod_container_create.allowed_images` | *empty* | Opt-in exact fully qualified image references; empty adds no restriction. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_PRIVILEGED`      | `request_body.libpod_container_create.allow_privileged`     | `false` | Allow top-level `privileged=true`.                                                   |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_HOST_NETWORK`    | `request_body.libpod_container_create.allow_host_network`   | `false` | Allow `netns.nsmode=host` and `path`.                                                 |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_HOST_PID`        | `request_body.libpod_container_create.allow_host_pid`       | `false` | Allow `pidns.nsmode=host` and `path`.                                                 |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_HOST_IPC`        | `request_body.libpod_container_create.allow_host_ipc`       | `false` | Allow `ipcns.nsmode=host` and `path`.                                                 |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_HOST_CGROUPNS_ON_CGROUP_V1` | `request_body.container_create.allow_host_cgroupns_on_cgroup_v1` | `false` | Allow `HostConfig.CgroupnsMode=host` only when every upstream endpoint reports cgroup v1. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_HOST_USERNS`     | `request_body.libpod_container_create.allow_host_userns`    | `false` | Allow `userns.nsmode=host` and `path`.                                                |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_HOST_UTS`        | `request_body.libpod_container_create.allow_host_uts`       | `false` | Allow `utsns.nsmode=host` and `path`.                                                 |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_HOST_CGROUPNS`   | `request_body.libpod_container_create.allow_host_cgroupns`  | `false` | Allow `cgroupns.nsmode=host` and `path`.                                              |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_BIND_MOUNTS`   | `request_body.libpod_container_create.allowed_bind_mounts`  | *empty* | Comma-separated exact host paths allowed as `mounts[]` bind sources, `rootfs`, `overlay_volumes[]` sources, `init_path`, and the `upperdir`/`workdir` options of an `overlay_volumes[]` or `volumes[]` entry. A named `volumes[]` entry needs no entry of its own. A relative bind source is refused whatever the list holds. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_MOUNT_SOURCE_MUTATION` | `request_body.libpod_container_create.allow_mount_source_mutation` | `false` | **v2.4:** permit Podman U/z/Z source ownership/relabel changes, including named volumes; source path grants remain independent. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_ALL_DEVICES`     | `request_body.libpod_container_create.allow_all_devices`    | `false` | Allow any `devices[]` host path. Prefer the allowlist below instead.                 |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_DEVICES`       | `request_body.libpod_container_create.allowed_devices`      | *empty* | Comma-separated host device paths allowed for `devices[]`.                           |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_GROUP_ADD` | `request_body.libpod_container_create.allowed_group_add` | *empty* | Comma-separated canonical numeric gids allowed in `groups`; same matching as `container_create`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_EXTRA_HOSTS` | `request_body.libpod_container_create.allowed_extra_hosts` | *empty* | Comma-separated `host:address` entries allowed in `hostadd`; same matching as `container_create`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_SECRETS` | `request_body.libpod_container_create.allowed_secrets` | *empty* | Comma-separated secret names, with `*` as a glob. If non-empty, every `secrets[]` `Source` and every `secret_env` value must match one, and a malformed field is denied. Empty leaves both unrestricted. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_RESTRICT_NAMESPACE_SHARING` | `request_body.libpod_container_create.restrict_namespace_sharing` | `false` | Gate `{"nsmode":"container","value":"<ref>"}` joins on netns/pidns/ipcns/userns/utsns/cgroupns against `allowed_namespace_sharing_containers`, and refuse `nsmode=path` on them. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_NAMESPACE_SHARING_CONTAINERS` | `request_body.libpod_container_create.allowed_namespace_sharing_containers` | *empty* | Comma-separated container IDs/names permitted as `container:<ref>` targets when `restrict_namespace_sharing: true`. Empty denies all. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_ALL_CAPABILITIES` | `request_body.libpod_container_create.allow_all_capabilities` | `false` | Skip the `cap_add` allowlist. With this off, only entries in `allowed_capabilities` are permitted. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_CAPABILITIES`  | `request_body.libpod_container_create.allowed_capabilities`  | *empty* | `cap_add` allowlist (case-insensitive, optional `CAP_` prefix).                      |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_SECCOMP_PROFILES` | `request_body.libpod_container_create.allowed_seccomp_profiles` | *empty* | If non-empty, `seccomp_profile_path` must be in the list. Include `default` to allow the implicit/empty default. A non-empty list also denies `seccomp_policy: "image"`, which takes the profile from an image label the list can't check. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_DENY_UNCONFINED_SECCOMP` | `request_body.libpod_container_create.deny_unconfined_seccomp` | `false` | When no allowlist is set, deny `seccomp_profile_path=unconfined` specifically, and any non-empty `seccomp_profile`, the inline profile Podman 6.2 reads ahead of the path. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_APPARMOR_PROFILES` | `request_body.libpod_container_create.allowed_apparmor_profiles` | *empty* | If non-empty, `apparmor_profile` must be in the list.                          |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_DENY_UNCONFINED_APPARMOR` | `request_body.libpod_container_create.deny_unconfined_apparmor` | `false` | When no allowlist is set, deny `apparmor_profile=unconfined` specifically.     |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_DENY_SELINUX_DISABLE`  | `request_body.libpod_container_create.deny_selinux_disable`  | `false` | Deny `selinux_opts` containing `disable` (turns off SELinux confinement).            |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_DENY_SELINUX_LABEL_OVERRIDE` | `request_body.libpod_container_create.deny_selinux_label_override` | `false` | Deny `selinux_opts` entries other than `disable` (`type:`, `level:`, `user:`, `role:`), and `label_nested: true`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_REQUIRE_NO_NEW_PRIVILEGES` | `request_body.libpod_container_create.require_no_new_privileges` | `false` | Require `no_new_privileges` to be `true`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_REQUIRE_DROP_ALL_CAPABILITIES` | `request_body.libpod_container_create.require_drop_all_capabilities` | `false` | Require `cap_drop` to include `ALL`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_REQUIRED_LABELS` | `request_body.libpod_container_create.required_labels` | *empty* | `labels` keys that must be present with a non-empty value. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_REQUIRE_NON_ROOT_USER` | `request_body.libpod_container_create.require_non_root_user` | `false` | Require the `user` field to be a non-zero UID or non-root username.                  |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_REQUIRE_NUMERIC_USER` | `request_body.libpod_container_create.require_numeric_user` | `false` | With `require_non_root_user`, accept only a numeric `uid[:gid]` `user` and deny names. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_REQUIRE_READONLY_ROOTFS` | `request_body.libpod_container_create.require_readonly_rootfs` | `false` | Require `read_only_filesystem=true`.                                            |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_REQUIRE_MEMORY_LIMIT`  | `request_body.libpod_container_create.require_memory_limit`  | `false` | Require `resource_limits.memory.limit > 0`. While this or any other `require_*_limit` is on, `cgroups_mode` must be empty, `enabled`, `no-conmon` or `split`; `disabled` doesn't apply the limits and is denied. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_REQUIRE_MEMORY_SWAP_LIMIT` | `request_body.libpod_container_create.require_memory_swap_limit` | `false` | With `require_memory_limit`, deny `resource_limits.memory.swap: -1` (unlimited swap). `0` stays allowed. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_REQUIRE_CPU_LIMIT`     | `request_body.libpod_container_create.require_cpu_limit`     | `false` | Require any of `resource_limits.cpu.{quota,period,shares} > 0`.                      |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_REQUIRE_CPU_LIMIT_HARD` | `request_body.libpod_container_create.require_cpu_limit_hard` | `false` | Require `resource_limits.cpu.quota` specifically; `cpu.shares` (relative priority) does not satisfy this stricter, independent check. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_REQUIRE_PIDS_LIMIT`    | `request_body.libpod_container_create.require_pids_limit`    | `false` | Require `resource_limits.pids.limit > 0`.                                            |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_SYSCTLS`         | `request_body.libpod_container_create.allow_sysctls`         | `false` | Allow a non-empty `sysctl` map (kernel parameter tuning).                            |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_SYSTEMD_MODE`    | `request_body.libpod_container_create.allow_systemd_mode`    | `false` | Allow a `systemd` value other than the explicit `"false"`. SpecGenerator itself defaults `systemd` to `"true"` even when `--systemd` is never passed by the client, so leaving this off denies the common case. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_CUSTOM_ID_MAPPINGS` | `request_body.libpod_container_create.allow_custom_id_mappings` | `false` | Allow a non-default `idmappings.uidMap`/`gidMap` or `--userns=auto`. Independent of `allow_host_userns`, which covers the host user namespace, by `userns.nsmode=host` or `nsmode=path`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_LOG_PATH`        | `request_body.libpod_container_create.allow_log_path`        | `false` | Allow `log_configuration.path`, and a `healthLogDestination` other than `local` or `events_logger`. Both are host paths the daemon writes logs to. Independent of `container_create.allow_log_path`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_LOG_DRIVERS` | `request_body.libpod_container_create.allowed_log_drivers` | *empty* | Comma-separated allowlist of log drivers for `log_configuration.driver`. Empty enforces nothing. An empty driver always passes. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_LOG_ENDPOINT_OPTIONS` | `request_body.libpod_container_create.allowed_log_endpoint_options` | *empty* | Comma-separated destination options (`syslog-address`, `gelf-address`, `fluentd-address`, `loki-url`, `loki-proxy-url`, `splunk-url`, `awslogs-endpoint`, `awslogs-credentials-endpoint`) allowed for `log_configuration.driver`. Each entry is `name` or `name=value`; a value that contains a comma can only be set in YAML. Only consulted while the matching driver list is set. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_BIND_PROPAGATION` | `request_body.libpod_container_create.allowed_bind_propagation` | *empty* | Opt-in. Comma-separated propagation modes (`private`, `rprivate`, `shared`, `rshared`, `slave`, `rslave`) a bind may end up with. Empty enforces nothing. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_DENY_PUBLISHED_PORTS` | `request_body.libpod_container_create.deny_published_ports` | `false` | Opt-in. Refuse any published port (`portmappings` or `publish_image_ports`). |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_PORT_HOST_IPS` | `request_body.libpod_container_create.allowed_port_host_ips` | *empty* | Opt-in. Comma-separated IP addresses a published port may bind. An empty host IP counts as `0.0.0.0`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_NETWORKS` | `request_body.libpod_container_create.allowed_networks` | *empty* | Opt-in. Comma-separated network names. Every network joined must resolve, through the daemon, to a listed name. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_RUNTIMES`      | `request_body.libpod_container_create.allowed_runtimes`      | *empty* | Comma-separated non-empty `oci_runtime` values to allow. An empty/unset `oci_runtime` selects the daemon default and is always permitted. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_TMPFS_PRIVILEGED_OPTIONS` | `request_body.libpod_container_create.allow_tmpfs_privileged_options` | `false` | **3.0.0:** allow a native `mounts[]` entry of type `tmpfs` whose options turn on `exec`, `dev` or `suid`, or that lacks the bare `noexec` (`image_volume_mode: "tmpfs"` included). Independent of `container_create.allow_tmpfs_privileged_options`; also governs `libpod_volume` tmpfs options. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_DEVICE_CGROUP_RULES` | `request_body.libpod_container_create.allow_device_cgroup_rules` | `false` | Allow any `device_cgroup_rule` entry. Prefer the allowlist below instead. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_DEVICE_CGROUP_RULES` | `request_body.libpod_container_create.allowed_device_cgroup_rules` | *empty* | Comma-separated `<type> <major>:<minor> <perms>` rules allowed for `device_cgroup_rule`; same matching as `container_create`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_DEVICE_REQUESTS` | `request_body.libpod_container_create.allow_device_requests` | `false` | Allow any `gpus` (Podman 6+). A libpod body has no driver, count or capability sets, so the libpod form of an exact grant is `allowed_gpus` (YAML-only), with `allowed_cdi_devices` for CDI names in `devices`; see [Exact GPU and CDI grants](/rule-matching#exact-gpu-and-cdi-grants). |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_DENY_UNCONFINED_SYSTEM_PATHS` | `request_body.libpod_container_create.deny_unconfined_system_paths` | `false` | Deny a non-empty `unmask`, which clears the default masked paths like `systempaths=unconfined`, and `proc` or `sysfs` entries in `mounts`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_UNIFIED_CGROUP_SETTINGS` | `request_body.libpod_container_create.allow_unified_cgroup_settings` | `false` | Allow a non-empty `unified` map, raw cgroup v2 control values written straight into the container's cgroup. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_ENV_HOST` | `request_body.libpod_container_create.allow_env_host` | `false` | Allow `env_host: true`, which copies the Podman daemon's environment into the container. Still refused while `allowed_env_vars`, `denied_env_vars` or `allowed_env_values` is set. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_STORAGE_OPTS` | `request_body.libpod_container_create.allow_storage_opts` | `false` | Allow a non-empty `storage_opts` map, per-container storage driver options such as a rootfs size quota. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_DENY_NEGATIVE_OOM_SCORE_ADJ` | `request_body.libpod_container_create.deny_negative_oom_score_adj` | `false` | Deny an `oom_score_adj` below `0`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_RUNTIME_ANNOTATIONS` | `request_body.libpod_container_create.allow_runtime_annotations` | `false` | Allow `annotations` keys under `run.oci.` and `org.systemd.property.`, `org.criu.config`, and `io.podman.annotations.cid-file`, `.autoremove` and `.autoremove-image`, which Podman acts on. Other annotation keys, including the rest of the `io.podman.annotations.` markers podman-remote sends, are not gated. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_IMAGE_TRUST_MODE` | `request_body.libpod_container_create.image_trust.mode` | `"off"` | Cosign verification on the native `image` field: `off`, `warn`, or `enforce`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_IMAGE_TRUST_REQUIRE_REKOR_INCLUSION` | `request_body.libpod_container_create.image_trust.require_rekor_inclusion` | `true` | Require a Rekor transparency log entry for keyless bundles. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_IMAGE_TRUST_VERIFY_TIMEOUT` | `request_body.libpod_container_create.image_trust.verify_timeout` | `10s` | Positive end-to-end verification deadline, including registry fetching and local crypto checks. `allowed_signing_keys` and `allowed_keyless` remain YAML-only. |
+
+### Other request-body inspectors
+
+Comma-separated list values (`ALLOWED_*`, `ALLOWED_BIND_MOUNTS`, etc.) accept
+multiple entries via the env var; e.g.
+`SOCKGUARD_REQUEST_BODY_IMAGE_PULL_ALLOWED_REGISTRIES=ghcr.io,quay.io`.
+
+| Variable                                                       | YAML field                                              | Default | Description                                                                  |
+| -------------------------------------------------------------- | ------------------------------------------------------- | ------- | ---------------------------------------------------------------------------- |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_NAMES_ALLOWED` | `request_body.container_names.allowed` | *empty* | Opt-in. Comma-separated name globs that every container name, hostname and network alias must match, on Docker and libpod routes. See [Container names on shared networks](/request-body-policy#container-names-on-shared-networks). |
+| `SOCKGUARD_REQUEST_BODY_EXEC_ALLOW_PRIVILEGED`                 | `request_body.exec.allow_privileged`                    | `false` | Allow privileged exec sessions.                                              |
+| `SOCKGUARD_REQUEST_BODY_EXEC_ALLOW_ROOT_USER`                  | `request_body.exec.allow_root_user`                     | `false` | Allow exec sessions running as root.                                         |
+| `SOCKGUARD_REQUEST_BODY_EXEC_REQUIRE_NUMERIC_USER`             | `request_body.exec.require_numeric_user`                | `false` | Accept only a numeric `uid[:gid]` exec `User` where `allow_root_user: false` or `allowed_users` judges it; deny names. |
+| `SOCKGUARD_REQUEST_BODY_EXEC_ALLOWED_USERS`                    | `request_body.exec.allowed_users`                       | *empty* | Comma-separated exact exec `User` values. The empty entry (unset User) can only be written in YAML as `[""]`. |
+| `SOCKGUARD_REQUEST_BODY_EXEC_ALLOWED_ENV_VARS`                 | `request_body.exec.allowed_env_vars`                    | *empty* | Comma-separated allowlist of exec `Env` variable names (name-only match; empty = no restriction). |
+| `SOCKGUARD_REQUEST_BODY_EXEC_DENIED_ENV_VARS`                  | `request_body.exec.denied_env_vars`                     | *empty* | Comma-separated denylist of exec `Env` variable names; wins over the allowlist (name-only match; empty = nothing blocked). |
+| `SOCKGUARD_REQUEST_BODY_EXEC_ALLOWED_ENV_VALUES`               | `request_body.exec.allowed_env_values`                  | *empty* | Comma-separated exact `NAME=VALUE` entries for selected exec variables; values are compared but never logged. |
+| `SOCKGUARD_REQUEST_BODY_IMAGE_PULL_ALLOW_IMPORTS`              | `request_body.image_pull.allow_imports`                 | `false` | Allow Docker `fromSrc` and native Podman image imports.                      |
+| `SOCKGUARD_REQUEST_BODY_IMAGE_PULL_ALLOW_ALL_REGISTRIES`       | `request_body.image_pull.allow_all_registries`          | `false` | Allow image pulls from any registry. Prefer `ALLOWED_REGISTRIES` instead.    |
+| `SOCKGUARD_REQUEST_BODY_IMAGE_PULL_ALLOW_OFFICIAL`             | `request_body.image_pull.allow_official`                | `true`  | Allow Docker Hub official images (single-segment names).                     |
+| `SOCKGUARD_REQUEST_BODY_IMAGE_PULL_ALLOWED_REGISTRIES`         | `request_body.image_pull.allowed_registries`            | *empty* | Comma-separated allowed pull registries.                                     |
+| `SOCKGUARD_REQUEST_BODY_IMAGE_PULL_ALLOWED_PLATFORMS`          | `request_body.image_pull.allowed_platforms`             | *empty* | Comma-separated `os/arch[/variant]` entries a pull may name.                 |
+| `SOCKGUARD_REQUEST_BODY_IMAGE_PUSH_ALLOWED_REGISTRIES`         | `request_body.image_push.allowed_registries`            | *empty* | Comma-separated allowed push registries; setting it turns the push policy on. `registry_aliases` is YAML only. |
+| `SOCKGUARD_REQUEST_BODY_BUILD_ALLOW_REMOTE_CONTEXT`            | `request_body.build.allow_remote_context`               | `false` | Allow a primary remote build context and Podman URL/image additional contexts. |
+| `SOCKGUARD_REQUEST_BODY_BUILD_ALLOW_HOST_NETWORK`              | `request_body.build.allow_host_network`                 | `false` | Allow `POST /build` with `networkmode=host`.                                 |
+| `SOCKGUARD_REQUEST_BODY_BUILD_ALLOW_RUN_INSTRUCTIONS`          | `request_body.build.allow_run_instructions`             | `false` | Allow Dockerfiles containing `RUN` instructions.                             |
+| `SOCKGUARD_REQUEST_BODY_BUILD_RESTRICT_BASE_IMAGES_TO_IMAGE_PULL` | `request_body.build.restrict_base_images_to_image_pull` | `false` | Hold every image the Dockerfile and the request name to the `request_body.image_pull` registry allowlist. |
+| `SOCKGUARD_REQUEST_BODY_BUILD_ALLOWED_PODMAN_CONTROLS` | `request_body.build.allowed_podman_controls` | *empty* | **v2.4:** exact Podman RUN control names permitted in build queries. Private-network and blind-write checks remain independent. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_ALLOW_INFO`           | `request_body.buildkit.control.allow_info`              | `false` | Allow the `Control/Info` RPC (buildkit version metadata; the response is filtered before relay). |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_ALLOW_LIST_WORKERS`   | `request_body.buildkit.control.allow_list_workers`      | `false` | Allow the `Control/ListWorkers` RPC (worker metadata; the response is filtered to worker id, platforms and buildkit version before relay). |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_ALLOW_STATUS`         | `request_body.buildkit.control.allow_status`            | `false` | Allow the mediated `Control/Status` RPC, admitted only for a ref this same client/profile actually `Solve`d. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_SOLVE_ALLOW`          | `request_body.buildkit.control.solve.allow`             | `false` | Allow the mediated `Control/Solve` RPC, the actual build request.           |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_SOLVE_ALLOW_FRONTEND_GATEWAY` | `request_body.buildkit.control.solve.allow_frontend_gateway` | `false` | Allows mediated external frontend gateway RPCs on `/grpc` for an active, frontend-less root Solve with no definition. Also requires `control.solve.allow`. Each gateway Solve uses the root policy; does not grant unrestricted RUN or interactive container/process RPCs. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_SOLVE_ALLOWED_EXEC_DIGESTS` | `request_body.buildkit.control.solve.allowed_exec_digests` | *empty* | Comma-separated lowercase `sha256:` digests approving individual raw-LLB or external gateway ExecOps while `build.allow_run_instructions` is false. Does not grant the Solve RPC or bypass execution guards. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_SOLVE_ALLOWED_CACHE_IMPORT_TYPES` | `request_body.buildkit.control.solve.allowed_cache_import_types` | *empty* | Comma-separated `Cache.Imports[].Type` allowlist (e.g. `registry,local,gha`). Empty = deny all. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_SOLVE_ALLOWED_CACHE_EXPORT_TYPES` | `request_body.buildkit.control.solve.allowed_cache_export_types` | *empty* | Comma-separated `Cache.Exports[].Type` allowlist. Empty = deny all.          |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_SOLVE_ALLOWED_CACHE_REGISTRIES` | `request_body.buildkit.control.solve.allowed_cache_registries` | *empty* | Comma-separated registry-host allowlist for a `registry`-typed cache import/export entry's `ref` attribute. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_SOLVE_ALLOWED_EXPORTERS` | `request_body.buildkit.control.solve.allowed_exporters` | *empty* | Comma-separated `Exporters[].Type` allowlist (e.g. `image,oci,local`). Empty = deny all. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_CONTROL_SOLVE_ALLOWED_EXPORTER_REGISTRIES` | `request_body.buildkit.control.solve.allowed_exporter_registries` | *empty* | Comma-separated registry-host allowlist consulted only when an `image`- or `moby`-typed exporter's `push` attr parses `true` (`moby` is Docker's spelling of the same exporter); a plain local tag/load never checks this list. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_HEALTH`               | `request_body.buildkit.session.health`                  | `false` | Allow the passthrough `grpc.health.v1.Health/{Check,Watch}` RPCs.            |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_AUTH_ALLOW`           | `request_body.buildkit.session.auth.allow`              | `false` | Allow `moby.filesync.v1.Auth`'s `Credentials`/`FetchToken`/`GetTokenAuthority`/`VerifyTokenAuthority` RPCs, subject to the three allowlists below. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_AUTH_ALLOWED_REGISTRIES` | `request_body.buildkit.session.auth.allowed_registries` | *empty* | Comma-separated exact registry-host allowlist every `Auth` RPC's `Host` must match. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_AUTH_ALLOWED_REALMS`  | `request_body.buildkit.session.auth.allowed_realms`     | *empty* | Comma-separated exact `FetchToken` `Realm` allowlist.                        |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_AUTH_ALLOWED_SCOPES`  | `request_body.buildkit.session.auth.allowed_scopes`     | *empty* | Comma-separated exact `FetchToken` scope allowlist; every requested scope must be a member. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_SECRETS_ALLOW`        | `request_body.buildkit.session.secrets.allow`           | `false` | Allow `moby.buildkit.secrets.v1.Secrets/GetSecret`, subject to `allowed_ids`. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_SECRETS_ALLOWED_IDS`  | `request_body.buildkit.session.secrets.allowed_ids`     | *empty* | Comma-separated exact secret-ID allowlist.                                   |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_SSH_ALLOW`            | `request_body.buildkit.session.ssh.allow`               | `false` | Allow `moby.sshforward.v1.SSH`'s `CheckAgent`/`ForwardAgent` RPCs, subject to `allowed_ids`. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_SSH_ALLOWED_IDS`      | `request_body.buildkit.session.ssh.allowed_ids`         | *empty* | Comma-separated exact SSH agent-ID allowlist.                                |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_FILE_SYNC_ALLOW`      | `request_body.buildkit.session.file_sync.allow`         | `false` | Allow `moby.filesync.v1.FileSync/DiffCopy`, required to sync the Dockerfile/build context to buildkitd at all. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_FILE_SYNC_MAX_FILES`  | `request_body.buildkit.session.file_sync.max_files`     | `0`     | Cap the number of files/dirs a single `FileSync`/`DiffCopy` stream may declare. `0` uses `buildkitproxy.Limits.MaxFileSyncFiles`. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_FILE_SYNC_MAX_TOTAL_BYTES` | `request_body.buildkit.session.file_sync.max_total_bytes` | `0` | Cap cumulative bytes relayed across a `FileSync`/`DiffCopy` stream. `0` uses `buildkitproxy.Limits.MaxFileSyncTotalBytes`. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_FILE_SYNC_MAX_PATH_LENGTH` | `request_body.buildkit.session.file_sync.max_path_length` | `0` | Cap the byte length of any single file path or symlink target. `0` uses `buildkitproxy.Limits.MaxFileSyncPathLength`. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_FILE_SYNC_MAX_FILE_BYTES` | `request_body.buildkit.session.file_sync.max_file_bytes` | `0` | Cap the bytes belonging to any one file, including the Dockerfile hold-and-inspect buffer. `0` uses `buildkitproxy.Limits.MaxFileSyncFileBytes`. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_FILE_SEND_ALLOW`      | `request_body.buildkit.session.file_send.allow`         | `false` | Allow `moby.filesync.v1.FileSend/DiffCopy` (a local/tar exporter's output back to the client). Content is capped, never decoded. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_FILE_SEND_MAX_BYTES`  | `request_body.buildkit.session.file_send.max_bytes`     | `0`     | Cap cumulative bytes relayed for a `FileSend`/`DiffCopy` stream. `0` uses `buildkitproxy.Limits.MaxFileSendBytes`. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_UPLOAD_ALLOW`         | `request_body.buildkit.session.upload.allow`            | `false` | Allow `moby.upload.v1.Upload/Pull` (a remote/stdin build context), bound to a one-use token from an admitted `Solve`. |
+| `SOCKGUARD_REQUEST_BODY_BUILDKIT_SESSION_UPLOAD_MAX_BYTES`     | `request_body.buildkit.session.upload.max_bytes`        | `0`     | Cap cumulative bytes relayed for an `Upload`/`Pull` stream. `0` uses `buildkitproxy.Limits.MaxUploadBytes`. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_UPDATE_ALLOW_RESTART_POLICY` | `request_body.container_update.allow_restart_policy`    | `false` | Allow `POST /containers/*/update` to change the restart policy.              |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_UPDATE_REQUIRE_MEMORY_LIMIT`     | `request_body.container_update.require_memory_limit`    | `false` | Require an effective `HostConfig.Memory > 0` after the update merges with current state. Enforced only when `allow_resource_updates: true`. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_UPDATE_REQUIRE_MEMORY_SWAP_LIMIT` | `request_body.container_update.require_memory_swap_limit` | `false` | With `require_memory_limit`, deny an effective `MemorySwap` of `-1` (unlimited swap) after the update merges with current state. Enforced only when `allow_resource_updates: true`. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_UPDATE_REQUIRE_CPU_LIMIT`        | `request_body.container_update.require_cpu_limit`       | `false` | Require an effective CPU limit (`NanoCpus`, `CpuQuota`, `CpuPeriod`, or `CpuShares` > 0) after merge. Enforced only when `allow_resource_updates: true`. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_UPDATE_REQUIRE_CPU_LIMIT_HARD`   | `request_body.container_update.require_cpu_limit_hard`  | `false` | Require an effective `NanoCpus` or `CpuQuota` specifically; `CpuShares` alone does not satisfy this stricter check. Enforced only when `allow_resource_updates: true`. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_UPDATE_REQUIRE_PIDS_LIMIT`       | `request_body.container_update.require_pids_limit`      | `false` | Require an effective `HostConfig.PidsLimit > 0` after merge; a submitted `PidsLimit` of `0` or `-1` is an explicit clear, not a no-op. Enforced only when `allow_resource_updates: true`. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_REMOVE_ALLOW_FORCE`          | `request_body.container_remove.allow_force`             | `false` | Allow `DELETE /containers/**` and `DELETE /libpod/containers/**` to force-kill a running container before removal, `DELETE /libpod/pods/*` to send `force`, and kube down. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_REMOVE_ALLOW_REMOVE_VOLUMES` | `request_body.container_remove.allow_remove_volumes`    | `false` | Allow `DELETE /containers/**` and `DELETE /libpod/containers/**` to delete attached anonymous volumes, including libpod `depend`, and allow `DELETE /libpod/pods/*`, `POST /libpod/pods/prune` and kube down. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_REMOVE_ALLOW_REMOVE_LINKS`   | `request_body.container_remove.allow_remove_links`      | `false` | Allow Docker's legacy container-link removal mode, including slash-bearing link names. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_ARCHIVE_ALLOWED_PATHS`       | `request_body.container_archive.allowed_paths`          | *empty* | Comma-separated container paths allowed for `PUT /containers/*/archive` and `PUT /libpod/containers/*/archive`.     |
+| `SOCKGUARD_REQUEST_BODY_IMAGE_LOAD_ALLOW_UNTAGGED`             | `request_body.image_load.allow_untagged`                | `false` | Allow Docker or OCI load archives containing untagged images.                |
+| `SOCKGUARD_REQUEST_BODY_IMAGE_LOAD_MAX_BODY_BYTES`             | `request_body.image_load.max_body_bytes`                | `0` | Largest image load archive as sent. `0` means 512 MiB; the highest is 3 GiB. |
+| `SOCKGUARD_REQUEST_BODY_IMAGE_LOAD_MAX_DECOMPRESSED_BYTES`     | `request_body.image_load.max_decompressed_bytes`        | `0` | Largest decompressed or OCI logical size of an image load. `0` means 2 GiB; the highest is 64 GiB. |
+| `SOCKGUARD_REQUEST_BODY_VOLUME_ALLOW_DRIVER_OPTS`              | `request_body.volume.allow_driver_opts`                 | `false` | Allow `POST /volumes/create` with custom `DriverOpts`. Local-driver options that request a bind, or that name a `/dev` device under a real filesystem `type`, still have that `device` checked against `request_body.container_create.allowed_bind_mounts`. |
+| `SOCKGUARD_REQUEST_BODY_VOLUME_ALLOW_CLUSTER_VOLUME_SECRETS`   | `request_body.volume.allow_cluster_volume_secrets`      | `false` | Allow `PUT /volumes/{name}` to rewrite `Spec.Secrets`, the Swarm secrets the daemon hands to the CSI plugin. Not covered by `allow_cluster_volume_updates`. |
+| `SOCKGUARD_REQUEST_BODY_VOLUME_ALLOW_CLUSTER_VOLUME_UPDATES`   | `request_body.volume.allow_cluster_volume_updates`      | `false` | Allow `PUT /volumes/{name}` to change the rest of `Spec`: `Availability`, `Group`, `AccessMode`, `CapacityRange`, `AccessibilityRequirements`. |
+| `SOCKGUARD_REQUEST_BODY_NETWORK_ALLOW_ENDPOINT_CONFIG`         | `request_body.network.allow_endpoint_config`            | `false` | Allow endpoint static IP/MAC/links/driver options/`GwPriority` on `POST /networks/*/connect` **and** `POST /containers/create`'s `NetworkingConfig.EndpointsConfig`. Aliases are always allowed regardless of this flag. Mutually exclusive with an explicit `endpoint_config` block below (#186): setting both is a config validation error. |
+| `SOCKGUARD_REQUEST_BODY_NETWORK_ENDPOINT_CONFIG_ALLOW_STATIC_ADDRESSING` | `request_body.network.endpoint_config.allow_static_addressing` | `false` | Narrows `allow_endpoint_config` (#186): allow `IPAMConfig.IPv4Address`/`IPv6Address` and the deprecated top-level `Gateway`/`IPAddress`/`IPPrefixLen`/`IPv6Gateway`/`GlobalIPv6Address`/`GlobalIPv6PrefixLen` fields. Only consulted when `allow_endpoint_config` is false. |
+| `SOCKGUARD_REQUEST_BODY_NETWORK_ENDPOINT_CONFIG_ALLOW_LINK_LOCAL_IPS` | `request_body.network.endpoint_config.allow_link_local_ips` | `false` | Allow `IPAMConfig.LinkLocalIPs`, independent of `allow_static_addressing`. Only consulted when `allow_endpoint_config` is false. |
+| `SOCKGUARD_REQUEST_BODY_NETWORK_ENDPOINT_CONFIG_ALLOW_MAC_PINNING` | `request_body.network.endpoint_config.allow_mac_pinning` | `false` | Allow `MacAddress`, shared with `container_create`'s deprecated top-level `MacAddress` field. Only consulted when `allow_endpoint_config` is false. |
+| `SOCKGUARD_REQUEST_BODY_NETWORK_ENDPOINT_CONFIG_ALLOW_GW_PRIORITY` | `request_body.network.endpoint_config.allow_gw_priority` | `false` | Allow `GwPriority` (Engine API 1.48+). Only consulted when `allow_endpoint_config` is false. |
+| `SOCKGUARD_REQUEST_BODY_NETWORK_ENDPOINT_CONFIG_ALLOW_ALIASES` | `request_body.network.endpoint_config.allow_aliases` | `true` | Allow `Aliases`. Defaults `true` to reproduce `allow_endpoint_config`'s historical unconditional-allow behavior for Aliases; set `false` to deny them under the granular form. Only consulted when `allow_endpoint_config` is false. |
+| `SOCKGUARD_REQUEST_BODY_NETWORK_ALLOW_DISABLE_IPV4`            | `request_body.network.allow_disable_ipv4`               | `false` | Allow `POST /networks/create` with an explicit `EnableIPv4: false` (Engine API 1.48+; the field defaults to `true` when absent). |
+| `SOCKGUARD_REQUEST_BODY_NETWORK_ALLOWED_SUBNETS` | `request_body.network.allowed_subnets` | *empty* | Opt-in. Comma-separated CIDRs, with host bits clear, that every `IPAM.Config` subnet on `POST /networks/create` must lie inside. Replaces `allow_custom_ipam_config` for subnets while set. |
+| `SOCKGUARD_REQUEST_BODY_NETWORK_REQUIRE_INTERNAL_NETWORKS` | `request_body.network.require_internal_networks` | `false` | Opt-in. The network in `POST /networks/{id}/connect` must resolve, through the daemon, to a network created with `internal: true`. Also turns on the Docker container create check and the build check, and refuses the same uncovered routes as the `container_create` setting. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_TMPFS_PRIVILEGED_OPTIONS` | `request_body.container_create.allow_tmpfs_privileged_options` | `false` | Allow structured `HostConfig.Mounts[].TmpfsOptions.Options`, legacy `HostConfig.Tmpfs` options, swarm service tmpfs mounts, and local `tmpfs` volume options that re-enable `exec`, `dev`, or `suid`. Legacy flags use Docker's last-wins ordering, and `suid=1` style tokens enable. On a Podman upstream, **3.0.0** and later also refuse a tmpfs without the bare `noexec` unless this is `true`, including a plain empty-option `HostConfig.Tmpfs` which remains executable by default on Podman v5.5.2 outside `/dev`; see the [Podman page](/podman#known-limitations). |
+| `SOCKGUARD_REQUEST_BODY_SECRET_ALLOW_TEMPLATE_DRIVERS`         | `request_body.secret.allow_template_drivers`            | `false` | Allow `POST /secrets/create` with a template driver.                         |
+| `SOCKGUARD_REQUEST_BODY_CONFIG_ALLOW_TEMPLATE_DRIVERS`         | `request_body.config.allow_template_drivers`            | `false` | Allow `POST /configs/create` with a template driver.                         |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_ALLOWED_IMAGES` | `request_body.service.allowed_images` | *empty* | Opt-in exact fully qualified image references for service create/update; empty adds no restriction. |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_ALLOWED_BIND_MOUNTS`           | `request_body.service.allowed_bind_mounts`              | *empty* | Comma-separated exact host paths allowed as bind sources for `POST /services/create`. |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_REQUIRE_NON_ROOT_USER`        | `request_body.service.require_non_root_user`           | `false` | Require a non-root `ContainerSpec.User` on swarm service create/update.      |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_REQUIRE_NUMERIC_USER`         | `request_body.service.require_numeric_user`            | `false` | With `require_non_root_user`, accept only a numeric `uid[:gid]` `ContainerSpec.User` and deny names. |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_REQUIRE_NO_NEW_PRIVILEGES`    | `request_body.service.require_no_new_privileges`       | `false` | Require `ContainerSpec.Privileges.NoNewPrivileges: true` on service writes.  |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_REQUIRE_READONLY_ROOTFS`      | `request_body.service.require_readonly_rootfs`         | `false` | Require `ContainerSpec.ReadOnly: true` on service writes.                    |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_REQUIRE_DROP_ALL_CAPABILITIES`| `request_body.service.require_drop_all_capabilities`   | `false` | Require `ContainerSpec.CapabilityDrop` to include `ALL` on service writes.   |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_DENY_UNCONFINED_SECCOMP`     | `request_body.service.deny_unconfined_seccomp`          | `false` | Deny `ContainerSpec.Privileges.Seccomp.Mode: "unconfined"` on service writes. |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_DENY_CUSTOM_SECCOMP_PROFILES`| `request_body.service.deny_custom_seccomp_profiles`     | `false` | Deny `Seccomp.Mode: "custom"`, or a `Profile` blob with no `Mode` (fail-closed). |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_DENY_UNCONFINED_APPARMOR`    | `request_body.service.deny_unconfined_apparmor`         | `false` | Deny `ContainerSpec.Privileges.AppArmor.Mode: "disabled"` on service writes.  |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_DENY_SELINUX_DISABLE`        | `request_body.service.deny_selinux_disable`             | `false` | Deny `ContainerSpec.Privileges.SELinuxContext.Disable: true` on service writes. |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_DENY_SELINUX_LABEL_OVERRIDE` | `request_body.service.deny_selinux_label_override`      | `false` | Deny `SELinuxContext.{User,Role,Type,Level}` overrides on service writes.     |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_REQUIRE_CPU_LIMIT`            | `request_body.service.require_cpu_limit`                | `false` | Require `Resources.Limits.NanoCPUs > 0` on service create/update, the stored `PreviousSpec` on manual rollback, and the current `Spec` on automatic rollback. |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_REQUIRE_CPU_LIMIT_HARD`       | `request_body.service.require_cpu_limit_hard`           | `false` | Same evaluation surface as `require_cpu_limit`; kept as a separate flag for parity with `container_create`/`container_update`, since Swarm has no `CpuShares`/`CpuPeriod`-style soft limit to distinguish from a hard cap. |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_ALLOWED_LOG_DRIVERS` | `request_body.service.allowed_log_drivers` | *empty* | Comma-separated allowlist of log drivers for `TaskTemplate.LogDriver.Name`. Empty enforces nothing. An empty driver always passes. |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_ALLOWED_LOG_ENDPOINT_OPTIONS` | `request_body.service.allowed_log_endpoint_options` | *empty* | Comma-separated destination options (`syslog-address`, `gelf-address`, `fluentd-address`, `loki-url`, `loki-proxy-url`, `splunk-url`, `awslogs-endpoint`, `awslogs-credentials-endpoint`) allowed for `TaskTemplate.LogDriver.Name`. Each entry is `name` or `name=value`; a value that contains a comma can only be set in YAML. Only consulted while the matching driver list is set. |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_ALLOWED_BIND_PROPAGATION` | `request_body.service.allowed_bind_propagation` | *empty* | Opt-in. Comma-separated propagation modes (`private`, `rprivate`, `shared`, `rshared`, `slave`, `rslave`) a bind may end up with. Empty enforces nothing. |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_DENY_PUBLISHED_PORTS` | `request_body.service.deny_published_ports` | `false` | Opt-in. Refuse any published port (any `EndpointSpec.Ports` entry). |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_ALLOWED_PORT_HOST_IPS` | `request_body.service.allowed_port_host_ips` | *empty* | Opt-in. Comma-separated IP addresses a published port may bind. An empty host IP counts as `0.0.0.0`. |
+| `SOCKGUARD_REQUEST_BODY_SERVICE_ALLOWED_NETWORKS` | `request_body.service.allowed_networks` | *empty* | Opt-in. Comma-separated network names. Every network joined must resolve, through the daemon, to a listed name. |
+| `SOCKGUARD_REQUEST_BODY_SWARM_ALLOWED_JOIN_REMOTE_ADDRS`       | `request_body.swarm.allowed_join_remote_addrs`          | *empty* | Comma-separated `host:port` join targets allowed for `POST /swarm/join`.     |
+| `SOCKGUARD_REQUEST_BODY_SWARM_ALLOWED_LISTEN_ADDRS`            | `request_body.swarm.allowed_listen_addrs`               | *empty* | Comma-separated listen addresses a swarm init or join may choose.            |
+| `SOCKGUARD_REQUEST_BODY_SWARM_ALLOWED_ADVERTISE_ADDRS`         | `request_body.swarm.allowed_advertise_addrs`            | *empty* | Comma-separated advertise addresses a swarm init or join may choose.         |
+| `SOCKGUARD_REQUEST_BODY_SWARM_ALLOWED_DATA_PATH_ADDRS`         | `request_body.swarm.allowed_data_path_addrs`            | *empty* | Comma-separated data path addresses a swarm init or join may choose.         |
+| `SOCKGUARD_REQUEST_BODY_SWARM_ALLOWED_DATA_PATH_PORTS`         | `request_body.swarm.allowed_data_path_ports`            | *empty* | Comma-separated data path ports a swarm init may choose.                     |
+| `SOCKGUARD_REQUEST_BODY_NODE_ALLOWED_LABEL_KEYS`               | `request_body.node.allowed_label_keys`                  | *empty* | Comma-separated label keys allowed in `POST /nodes/*/update`.                |
+| `SOCKGUARD_REQUEST_BODY_PLUGIN_ALLOWED_SET_ENV_PREFIXES`       | `request_body.plugin.allowed_set_env_prefixes`          | *empty* | Comma-separated `KEY=` prefixes allowed for `POST /plugins/*/set`.           |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_POD_CREATE_ALLOW_HOST_NETWORK`  | `request_body.libpod_pod_create.allow_host_network`     | `false` | Allow `POST /libpod/pods/create` with a pod-level host network namespace (`netns` with `nsmode` `host` or `path`). |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_POD_CREATE_ALLOW_HOST_PID`      | `request_body.libpod_pod_create.allow_host_pid`         | `false` | Allow `POST /libpod/pods/create` with the pod in the host PID namespace (`pidns` with `nsmode` `host` or `path`). |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_POD_CREATE_ALLOW_HOST_IPC`      | `request_body.libpod_pod_create.allow_host_ipc`         | `false` | Allow `POST /libpod/pods/create` with the pod in the host IPC namespace (`ipcns` with `nsmode` `host` or `path`). |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_POD_CREATE_ALLOW_HOST_USERNS`   | `request_body.libpod_pod_create.allow_host_userns`      | `false` | Allow `POST /libpod/pods/create` with the pod in the host user namespace (`userns` with `nsmode` `host` or `path`). |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_POD_CREATE_ALLOW_HOST_UTS`      | `request_body.libpod_pod_create.allow_host_uts`         | `false` | Allow `POST /libpod/pods/create` with the pod in the host UTS namespace (`utsns` with `nsmode` `host` or `path`). |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_POD_CREATE_ALLOW_SHARED_PID_NAMESPACE` | `request_body.libpod_pod_create.allow_shared_pid_namespace` | `false` | Allow `"pid"` in a pod's `shared_namespaces`.                    |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_POD_CREATE_ALLOWED_INFRA_IMAGE_REGISTRIES` | `request_body.libpod_pod_create.allowed_infra_image_registries` | *empty* | Comma-separated allowlist of registries an explicit `infra_image` may come from. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_PLAY_KUBE_ALLOWED_LOG_DRIVERS` | `request_body.libpod_play_kube.allowed_log_drivers` | *empty* | Comma-separated allowlist of log drivers for the `logDriver` query parameter of `POST /libpod/play/kube`. Empty enforces nothing. An empty driver always passes. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_PLAY_KUBE_ALLOWED_LOG_ENDPOINT_OPTIONS` | `request_body.libpod_play_kube.allowed_log_endpoint_options` | *empty* | Comma-separated destination options (`syslog-address`, `gelf-address`, `fluentd-address`, `loki-url`, `loki-proxy-url`, `splunk-url`, `awslogs-endpoint`, `awslogs-credentials-endpoint`) allowed for the `logDriver` query parameter of `POST /libpod/play/kube`. Each entry is `name` or `name=value`; a value that contains a comma can only be set in YAML. Only consulted while the matching driver list is set. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_VOLUME_ALLOW_CUSTOM_DRIVERS`    | `request_body.libpod_volume.allow_custom_drivers`       | `false` | Allow `POST /libpod/volumes/create` with a `Driver` other than `local`. Reuses the `volume` group's fields under the libpod key. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_VOLUME_ALLOW_DRIVER_OPTS`       | `request_body.libpod_volume.allow_driver_opts`          | `false` | Allow `POST /libpod/volumes/create` with a non-empty `Options` map (libpod's driver-opts field; the wire key is `Options`, not `DriverOpts`). Local-driver options that request a bind, or that name a `/dev` device under a real filesystem `type`, still have that `device` checked against `request_body.libpod_container_create.allowed_bind_mounts`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_NETWORK_ALLOW_CUSTOM_DRIVERS`   | `request_body.libpod_network.allow_custom_drivers`      | `false` | Allow `POST /libpod/networks/create` with a non-builtin `driver`. Reuses the `network` group's fields under the libpod key. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_NETWORK_ALLOW_DRIVER_OPTIONS`   | `request_body.libpod_network.allow_driver_options`      | `false` | Allow `POST /libpod/networks/create` with a non-empty `options` map or a non-empty top-level `network_interface` (the macvlan/ipvlan parent NIC, or the bridge interface name, which is Podman's equivalent of a driver-option `parent`, carried as its own field on the wire instead of nested under `options`). |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_NETWORK_ALLOW_CUSTOM_IPAM_CONFIG` | `request_body.libpod_network.allow_custom_ipam_config` | `false` | Allow `POST /libpod/networks/create` with custom static `subnets` or `routes`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_NETWORK_ALLOWED_SUBNETS` | `request_body.libpod_network.allowed_subnets` | *empty* | Opt-in. Comma-separated CIDRs that every `subnets` entry on `POST /libpod/networks/create` must lie inside. Replaces `allow_custom_ipam_config` for subnets while set. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_NETWORK_ALLOW_IPAM_OPTIONS`     | `request_body.libpod_network.allow_ipam_options`        | `false` | Allow `POST /libpod/networks/create` with a non-empty `ipam_options` map. The `network` group's `allow_swarm_scope`/`allow_ingress`/`allow_attachable`/`allow_config_only`/`allow_config_from`/`allow_custom_ipam_drivers`/`allow_disable_ipv4` fields have no libpod analog and are not consulted (libpod predates and is independent of Docker's swarm mode); `allow_endpoint_config`/`endpoint_config`/`allow_disconnect_force` are consulted, but on `POST /libpod/networks/{name}/connect` and `.../disconnect` rather than on create. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_NETWORK_ALLOW_ENDPOINT_CONFIG`  | `request_body.libpod_network.allow_endpoint_config`     | `false` | Allow every native connect endpoint option (`static_ips`, `static_mac`, `aliases`, and `options`) on `POST /libpod/networks/{name}/connect` and in the `Networks` map of `POST /libpod/containers/create`. Mutually exclusive with an explicit `request_body.libpod_network.endpoint_config` block. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_NETWORK_ENDPOINT_CONFIG_ALLOW_STATIC_ADDRESSING` | `request_body.libpod_network.endpoint_config.allow_static_addressing` | `false` | Allow native connect's `static_ips` field when `allow_endpoint_config` is false. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_NETWORK_ENDPOINT_CONFIG_ALLOW_LINK_LOCAL_IPS` | `request_body.libpod_network.endpoint_config.allow_link_local_ips` | `false` | Not consulted on native libpod connect because `PerNetworkOptions` has no link-local-IP field; retained as part of the reused `network` config shape. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_NETWORK_ENDPOINT_CONFIG_ALLOW_MAC_PINNING` | `request_body.libpod_network.endpoint_config.allow_mac_pinning` | `false` | Allow native connect's `static_mac` field when `allow_endpoint_config` is false. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_NETWORK_ENDPOINT_CONFIG_ALLOW_GW_PRIORITY` | `request_body.libpod_network.endpoint_config.allow_gw_priority` | `false` | Not consulted on native libpod connect because `PerNetworkOptions` has no gateway-priority field; retained as part of the reused `network` config shape. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_NETWORK_ENDPOINT_CONFIG_ALLOW_ALIASES` | `request_body.libpod_network.endpoint_config.allow_aliases` | `true` | Allow native connect's `aliases` field. Set `false` to deny aliases under the granular form; only consulted when `allow_endpoint_config` is false. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_NETWORK_ALLOW_DISCONNECT_FORCE` | `request_body.libpod_network.allow_disconnect_force`   | `false` | Allow `Force: true` on `POST /libpod/networks/{name}/disconnect`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_NETWORK_ALLOW_DNS_SERVERS`      | `request_body.libpod_network.allow_dns_servers`         | `false` | Allow a request to set or remove a network's own DNS resolvers: `network_dns_servers` on `POST /libpod/networks/create` and `adddnsservers`/`removednsservers` on `POST /libpod/networks/{name}/update`. Libpod-only. Docker networks have no per-network resolver field and the Engine API has no network-update route, so the `network` group never consults it. Denies by default because repointing an existing network's resolver changes what names resolve to inside every container already attached to it. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_SECRET_ALLOW_CUSTOM_DRIVERS`    | `request_body.libpod_secret.allow_custom_drivers`       | `false` | Allow `POST /libpod/secrets/create` with a `driver` query parameter other than `file`, or with a `driveropts` that names any option. libpod reads both from the query string, not a JSON body. The `secret` group's `allow_template_drivers` has no libpod analog (no template-driver concept) and is not consulted by this inspector. |
+
+### Clients and ownership
+
+| Variable                                       | YAML field                                | Default                | Description                                                                            |
+| ---------------------------------------------- | ----------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------- |
+| `SOCKGUARD_CLIENTS_ALLOWED_CIDRS`              | `clients.allowed_cidrs`                   | *empty*                | Comma-separated CIDR allowlist applied to all client transports including `/metrics`.  |
+| `SOCKGUARD_CLIENTS_DEFAULT_PROFILE` | `clients.default_profile` | *(unset)* | Profile every client that no selector matched gets. Must name a `clients.profiles` entry. |
+| `SOCKGUARD_CLIENTS_END_STREAMS_WITH_CREDENTIAL` | `clients.end_streams_with_credential` | `false` | End a credential's open streams when it expires or a reload removes it. See [Ending streams with the credential](/client-access#ending-streams-with-the-credential). |
+| `SOCKGUARD_CLIENTS_CONTAINER_LABELS_ENABLED`   | `clients.container_labels.enabled`        | `false`                | Resolve client containers' labels via the upstream Docker socket for label-driven rules. |
+| `SOCKGUARD_CLIENTS_CONTAINER_LABELS_LABEL_PREFIX` | `clients.container_labels.label_prefix` | `com.sockguard.allow.` | Label-key prefix Sockguard considers when matching container-label rules.              |
+| `SOCKGUARD_OWNERSHIP_OWNER`                    | `ownership.owner`                         | *empty*                | Owner identifier stamped onto every audit event and used for ownership-scoped rules.   |
+| `SOCKGUARD_OWNERSHIP_LABEL_KEY`                | `ownership.label_key`                     | `com.sockguard.owner`  | Label key Sockguard reads from container/image metadata to determine ownership.        |
+| `SOCKGUARD_OWNERSHIP_ALLOW_UNOWNED_IMAGES`     | `ownership.allow_unowned_images`          | `true`                 | Allow operations on images that lack the ownership label.                              |
+| `SOCKGUARD_OWNERSHIP_ALLOW_CROSS_OWNER_NAMESPACE_SHARING` | `ownership.allow_cross_owner_namespace_sharing` | `false`     | Allow `container:<ref>` namespace-sharing targets owned by a different owner (default denies them). |
+| `SOCKGUARD_OWNERSHIP_IMPLICIT_VOLUMES`         | `ownership.implicit_volumes`              | `deny`                 | `create` has sockguard create a named volume a container create references and nothing holds, stamped with the owner label. `deny` returns a 404. |
+| `SOCKGUARD_OWNERSHIP_IMPLICIT_VOLUME_NAMES`    | `ownership.implicit_volume_names`         | *empty*                | Comma-separated globs. With `implicit_volumes: create`, only a missing name matching one is created; any other missing name gets the `deny` 404. Empty allows any name. |
+| `SOCKGUARD_OWNERSHIP_INSECURE_ALLOW_WEAK_OWNER_SELECTION` | `ownership.insecure_allow_weak_owner_selection` | `false` | Experimental. Allow a client profile with its own owner to be selected by `source_ip_profiles` or `default_profile`. Never admits `scope: all` there. |
+
+`response.deny_verbosity` controls how much metadata Sockguard includes in its own `403` JSON deny responses:
+
+- `minimal` (default): returns only the generic `message`. Never echoes the request method, path, matched rule reason, or `reason_code`, and no other Sockguard refusal body carries `reason_code` either. The access log keeps the code.
+- `code`: returns `message` and `reason_code`, and nothing else that `verbose` adds. The client learns which guard refused, not the rule or anything in the policy.
+- `verbose`: returns `message`, `method`, `path` (with `/secrets/*` and `/swarm/unlockkey` paths redacted), `reason`, and `reason_code`. Intended for rule authoring and dev work only, never a production default because it can leak request details to denied callers.
+
+`clients.profiles[].response.deny_verbosity` sets the level for one profile. Leave it unset or empty and the profile inherits the root value. A set value wins in either direction, so one client can get `code` while the rest stay `minimal`, or a profile can stay `minimal` under a `verbose` root. It applies to every refusal made after the profile is selected. Requests that match no profile use the root value, and so do refusals made before a profile is selected: a malformed request target, `clients.allowed_cidrs`, client header credential failures and an unresolved profile. `--deny-verbosity` and `SOCKGUARD_RESPONSE_DENY_VERBOSITY` set the root value only. No level changes the visibility guard's `404` for a hidden resource or the credential failure body. A reload picks up a changed value.
+
+```yaml
+response:
+  deny_verbosity: minimal
+clients:
+  source_ip_profiles:
+    - profile: agent
+      cidrs: ["172.20.0.0/24"]
+  profiles:
+    - name: agent
+      response:
+        deny_verbosity: code
+      rules:
+        - match: { method: GET, path: "/containers/**" }
+          action: allow
+        - match: { method: "*", path: "/**" }
+          action: deny
+```
+
+`response.redact_container_env`, `response.redact_mount_paths`, `response.redact_network_topology`, `response.redact_sensitive_data`, and `response.redact_host_topology` control response redaction for known protected Docker JSON response shapes. The redaction layer runs on successful body-bearing 2xx responses across request methods, not only `GET 200`, and fails closed with a generic `502` if a protected successful response cannot be parsed or sanitized safely. Non-success responses, `HEAD` responses, no-body statuses, non-protected paths, and streaming endpoints (logs, attach, events) pass through untouched. Streaming-style endpoints are gated by request-side rules and the read-side exfiltration guardrail instead. The toggles:
+
+- `redact_container_env` (default `true`): replaces workload env arrays with empty arrays on container, service, task, and plugin reads. On image inspect it empties `Config.Env` and `ContainerConfig.Env` and rewrites `ContainerConfig.Cmd`, the legacy build command (`/bin/sh -c #(nop) ENV ...`), the same way history is rewritten, and on image history (`GET /images/{name}/history`, `GET /libpod/images/{name}/history`) it rewrites `ENV` and `ARG` instructions in `CreatedBy` (the `#(nop)` marker is recognised under any shell wrapper, including `/bin/bash -c` and `cmd /S /C`) to `ENV <redacted>` and `ARG <redacted>`, since those carry the same values. Build-argument-prefixed entries (`|N`, optionally after the `RUN` keyword) are replaced in full with `<redacted>`: raw argument values and command text have ambiguous boundaries. Ordinary RUN entries remain visible.
+- `redact_mount_paths` (default `true`): redacts mount and host-device source paths on container, volume, task, service, plugin, and `/system/df` reads, including `HostConfig.Devices[].PathOnHost`. In `HostConfig.Mounts` a `Source` is kept only for `volume`, `tmpfs`, `image` and `cluster` entries (a name, not a host path); `bind`, `npipe`, a missing `Type` and unknown types are redacted, and `HostConfig.MaskedPaths` and `HostConfig.ReadonlyPaths` pass through unchanged.
+- `redact_network_topology` (default `true`): redacts container, network, task, service, node, swarm, `/info`, and `/system/df` topology details such as attached addresses, published-port bind addresses (`Ports[].IP` on container list, `NetworkSettings.Ports[*][].HostIp` on container inspect; ports keep their mapping and the bind address shows as `0.0.0.0` or `::`), swarm network service VIPs and task endpoint IPs (`Services` on `GET /networks/{id}?verbose=true`), default address pool bases (`DefaultAddressPools[].Base`, `DefaultAddrPool`), remote managers, node reachability addresses, and resolver and host mappings: `HostConfig.Dns`, `DnsSearch` and `ExtraHosts` on container inspect read `[]`, and Swarm service `Spec`, `PreviousSpec` and task specs have `Hosts` and `DNSConfig` nameservers and search domains emptied (DNS options are kept). Opaque IDs and selectors (`HostConfig.NetworkMode`, network, endpoint, service, node and task container IDs) are left as the daemon sent them, because clients use them as join keys and they identify nothing a name does not already show.
+  Address fields that current Docker clients decode as typed values (`IPAddress`, `Gateway`, `IPv6Gateway`, `GlobalIPv6Address` and `MacAddress` in container `NetworkSettings` and each `Networks` entry, `LinkLocalIPv6Address` in top-level `NetworkSettings` and Podman's libpod inspect only, and service `VirtualIPs[].Addr`) are written as an empty string (`""`), which is what Docker emits for a disconnected endpoint, instead of `<redacted>`. Among the plain identifiers only `SandboxKey` and `Bridge` still read `<redacted>`; opaque IDs such as `EndpointID`, `NetworkID` and `SandboxID` pass through. Prefix lengths are zeroed and secondary address arrays are emptied. The addresses an operator or caller configured count too: an endpoint's `IPAMConfig` (`IPv4Address`, `IPv6Address`, `LinkLocalIPs`), the host bind addresses in `HostConfig.PortBindings` on container inspect, and the driver `Options` of a network, on list and inspect, where only an allowlist of behavior switches (the MTU, `enable_icc`, `enable_ip_masquerade`, the bridge gateway modes, the overlay VXLAN list, `encrypted`, and the macvlan and ipvlan modes) keeps its values and every other key, such as the bridge name, a bind address, a parent interface or a third-party driver's own setting, reads `<redacted>`.
+- `redact_sensitive_data` (default `true`): redacts config payload material, service secret/config references, cluster volume secret references (`ClusterVolume.Spec.Secrets[].Key` and `Secret`), swarm join/unlock and CA material, and node/swarm TLS metadata, plus the driver `Options` of a secret (`GET /secrets`, `GET /secrets/{id}` and the libpod secret routes), which carry the secret driver's connection settings.
+  Log driver options (`HostConfig.LogConfig.Config` on container inspect, `LogDriver.Options` on service and task reads) also read `<redacted>`, except the string values of these names, matched case-sensitively:
+  - any driver: `mode`, `max-buffer-size`, `cache-disabled`, `cache-max-size`, `cache-max-file`, `cache-compress`
+  - rotation: `max-size`, `max-file`, `compress`
+  - log metadata: `tag`, `labels`, `labels-regex`, `env`, `env-regex`
+  - fluentd: `fluentd-async`, `fluentd-async-reconnect-interval`, `fluentd-buffer-limit`, `fluentd-max-retries`, `fluentd-read-timeout`, `fluentd-request-ack`, `fluentd-retry-wait`, `fluentd-sub-second-precision`, `fluentd-write-timeout`
+  - gelf: `gelf-compression-level`, `gelf-compression-type`, `gelf-tcp-max-reconnect`, `gelf-tcp-reconnect-delay`
+  - splunk: `splunk-format`, `splunk-gzip`, `splunk-gzip-level`, `splunk-index-acknowledgment`, `splunk-insecureskipverify`, `splunk-verify-connection`
+  - syslog: `syslog-facility`, `syslog-format`, `syslog-tls-skip-verify`
+  - gcplogs: `gcp-log-cmd`
+
+  Every other option stays redacted, including addresses, URLs, paths, keys, every `awslogs-*` option and any name not listed. A client that recreates a container or updates a service from inspect output can't replay a redacted value, so for those log options it still needs `redact_sensitive_data: false` or its own copy of the value.
+- `redact_host_topology` (default `false`, opt-in): redacts `GET /info` container-runtime plumbing fields (`Containerd`, `FirewallBackend`, `DiscoveredDevices`, and `NRI`), independent of whether the daemon is in Swarm mode.
+
+Some clients read a container with inspect and replay the result into `POST /containers/create` (Portainer Recreate, drydock, watchtower). Redacted env, mount and network values are written back into the new container, so the replayed container loses data or the create is rejected. Turn `redact_container_env`, `redact_mount_paths`, and `redact_network_topology` off for those clients; the drydock, watchtower, portwing, and portainer presets already do. `serve` and `validate` log a warning naming the enabled keys when the effective rules allow `POST /containers/create` or `POST /libpod/containers/create` while any of the three is on. The warning judges each scope on the redaction it is served under: the root keys for the top-level rules, and the root keys merged with `clients.profiles[].response.redact_*` overrides for a profile.
+
+`response.allow_attestation_statements` (default `false`) is a narrower, unconditional gate rather than a redaction toggle: it controls whether `GET /images/{name}/attestations` requests that ask for the statement are denied outright rather than redacted, since the field being gated is the entire attestation statement payload, not a specific key within it. Query booleans match daemon semantics: an empty value, `0`, `no`, `false`, and `none` are false after trimming and case-folding; every other non-empty value, including `1`, `yes`, and `true`, requests the statement. The gate applies even when every redaction toggle above is left at its default.
+
+> **Security note: the redaction toggles do not cover stream bodies.** These toggles operate only on structured JSON Docker responses. Hijacked / streaming endpoints (`GET /containers/*/logs`, `POST /containers/*/attach`, `GET /services/*/logs`, `GET /events`, exec attach, image-build progress) are forwarded byte-for-byte; secrets a workload writes to its own stdout will reach an allowed caller. Gate those paths by rule, not by redaction. See [the Known Limitations section in the Security guide](/security#known-limitations) for the full caveat.
+
+## Tecnativa Compatibility
+
+For drop-in migration, sockguard accepts Tecnativa-style env vars:
+
+```bash
+CONTAINERS=1      # Allow /containers/** (GET/HEAD when POST=0)
+IMAGES=1          # Allow /images/** (GET/HEAD when POST=0)
+SERVICES=1        # Allow /services/** (GET/HEAD when POST=0)
+SECRETS=0         # Deny /secrets/**
+EVENTS=1          # Allow /events (default)
+PING=1            # Allow /_ping (default)
+VERSION=1         # Allow /version (default)
+POST=0            # Read-only mode for section vars (default)
+SOCKET_PATH=/var/run/docker.sock
+LOG_LEVEL=warning
+```
+
+Every section variable, with the path it opens. A section variable allows `GET` and `HEAD` on its path, or every method when `POST=1`. Only `PING`, `VERSION` and `EVENTS` are on by default.
+
+| Variable | Default | Path |
+| --- | --- | --- |
+| `PING` | on | `/_ping` |
+| `VERSION` | on | `/version` |
+| `EVENTS` | on | `/events` |
+| `AUTH` | off | `/auth/**` |
+| `BUILD` | off | `/build/**` |
+| `COMMIT` | off | `/commit/**` |
+| `CONFIGS` | off | `/configs/**` |
+| `CONTAINERS` | off | `/containers/**` |
+| `DISTRIBUTION` | off | `/distribution/**` |
+| `EXEC` | off | `/exec/**` and `/containers/*/exec` (the second only in Tecnativa mode) |
+| `GRPC` | off | `/grpc/**` |
+| `IMAGES` | off | `/images/**` |
+| `INFO` | off | `/info` |
+| `NETWORKS` | off | `/networks/**` |
+| `NODES` | off | `/nodes/**` |
+| `PLUGINS` | off | `/plugins/**` |
+| `SECRETS` | off | `/secrets/**` |
+| `SERVICES` | off | `/services/**` |
+| `SESSION` | off | `/session/**` |
+| `SWARM` | off | `/swarm/**` |
+| `SYSTEM` | off | `/system/**` |
+| `TASKS` | off | `/tasks/**` |
+| `VOLUMES` | off | `/volumes/**` |
+
+Compat env vars only generate rules while the effective ruleset still matches Sockguard's built-in defaults. The check is on the rules themselves, not on whether you supplied a config file, so an explicit `rules:` block that happens to be byte-identical to the default still activates it; a `rules:` block that differs from the default wins outright and no compat rules are generated.
+
+Broad compat reads such as `CONTAINERS=1`, `IMAGES=1`, or `POST=0` with section-wide `GET` access require `SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION=true` if you intentionally want process-list, raw archive/export, or log/attach streaming parity. Safer YAML configs should allow only the list/inspect endpoints a client needs.
+
+`CONTAINERS=1` with `POST=1` preserves the compatibility proxy's full
+container-write surface, including force removal, anonymous-volume removal,
+and slash-bearing legacy link removal. Move the delete rule to YAML and
+configure `request_body.container_remove` to narrow those controls.
+
+Signed-policy mode cannot safely apply unsigned rule generation after verifying
+the candidate. When `--policy-bundle-trust-config` is set, the presence of any
+section variable, `POST`, `GRPC`/`SESSION`, granular `ALLOW_*` variable, or
+LinuxServer `LIBPOD_*` variable is a startup error, even when the variable's value is false. A variable introduced
+after startup makes the next reload fail with `reject_compat`; the running
+policy stays active. Convert compatibility rules to YAML before signing.
+
+### Granular Operations (LinuxServer compatible)
+
+Granular container-write flags still work even when `POST=0`:
+
+```bash
+ALLOW_START=1      # Allow POST /containers/{id}/start
+ALLOW_STOP=1       # Allow POST /containers/{id}/stop
+ALLOW_RESTARTS=1   # Allow POST /containers/{id}/stop|restart|kill
+ALLOW_CREATE=0     # Deny POST /containers/create (default)
+ALLOW_EXEC=0       # Deny POST /containers/{id}/exec (default)
+ALLOW_PAUSE=0      # Deny POST /containers/{id}/pause (default)
+ALLOW_UNPAUSE=0    # Deny POST /containers/{id}/unpause (default)
+ALLOW_KILL=0       # Deny POST /containers/{id}/kill (default; ALLOW_RESTARTS also grants it)
+ALLOW_DELETE=0     # Deny DELETE /containers/{id} (default)
+ALLOW_PRUNE=0      # Deny POST /containers/prune (default)
+```
+
+Sockguard also accepts the legacy singular `ALLOW_RESTART=1` alias, but `ALLOW_RESTARTS` is the upstream Tecnativa/LinuxServer name.
+`ALLOW_DELETE=1` independently preserves the same historical behavior by
+allowing force removal, anonymous-volume removal, and slash-bearing legacy link
+removal as well as a bare delete. Move the rule to YAML and configure
+`request_body.container_remove` when you want those three controls separated.
+
+### LinuxServer flavor
+
+Setting any LinuxServer-only variable, to any value, switches compat to LinuxServer's semantics: `ALLOW_ARCHIVE`, `ALLOW_CHANGES`, `ALLOW_EXPORT`, `ALLOW_LOGS`, `ALLOW_TOP`, or any `LIBPOD_*` variable. Copying LinuxServer's own `ALLOW_LOGS=0` is enough. Without one of them you get the Tecnativa flavor above, unchanged. The startup log carries `flavor=tecnativa` or `flavor=linuxserver`. `TIMEOUT_CLIENT`, `TIMEOUT_SERVER` and `DISABLE_IPV6` generate no rules, log a warning, and don't select a flavor.
+
+Rules are generated in this order, first match wins:
+
+1. Deny guards, one set per guard whose variable isn't enabled. Every guard is off by default.
+2. Granular allows.
+3. Section allows.
+4. The catch-all deny.
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `ALLOW_ARCHIVE` | off | Lifts the deny on `*/archive` |
+| `ALLOW_CHANGES` | off | Lifts the deny on `*/changes` |
+| `ALLOW_EXPORT` | off | Lifts the deny on `*/export` |
+| `ALLOW_LOGS` | off | Lifts the deny on `*/logs` |
+| `ALLOW_TOP` | off | Lifts the deny on `*/top` |
+| `ALLOW_PAUSE` | off | Lifts the deny on `*/pause`, and allows `POST */pause` |
+| `EXEC` | off | Lifts the deny on `*/exec` and opens `/exec/**`. Exec create on `/containers/*/exec` also needs `CONTAINERS=1`. It also lifts the deny on `GET /libpod/containers/*/healthcheck`, because Podman runs the container's healthcheck command to answer it. |
+| `ALLOW_START`, `ALLOW_STOP`, `ALLOW_RESTARTS`, `ALLOW_UNPAUSE` | off | `POST` on the action for `/containers/*`, `/libpod/containers/*` and `/libpod/pods/*` |
+| `LIBPOD_ALLOW_START`, `_STOP`, `_RESTARTS`, `_PAUSE`, `_UNPAUSE` | off | `POST /libpod/containers/*/<action>` |
+| `LIBPOD_ALLOW_POD_START`, `_STOP`, `_RESTARTS`, `_PAUSE`, `_UNPAUSE` | off | `POST /libpod/pods/*/<action>` |
+| `LIBPOD_PING` | on | `/libpod/_ping` |
+| `LIBPOD_VERSION` | on | `/libpod/version` |
+| `LIBPOD_EVENTS`, `LIBPOD_INFO` | off | `/libpod/events`, `/libpod/info` |
+| `LIBPOD_CONTAINERS`, `_EXEC`, `_GENERATE`, `_IMAGES`, `_MANIFESTS`, `_NETWORKS`, `_PLAY`, `_PODS`, `_SECRETS`, `_SYSTEM`, `_VOLUMES` | off | `/libpod/<section>/**` |
+
+Guards are ordered ahead of every allow, so `ALLOW_PAUSE` off denies pause even when `LIBPOD_ALLOW_PAUSE=1`. That matches LinuxServer. Libpod sections use `GET,HEAD` unless `POST=1`, then all methods, and the Docker-side `ContainerRemove` relaxation for `ALLOW_DELETE` and `CONTAINERS=1` with `POST=1` stays Tecnativa-only. The libpod rules go through the same startup checks as hand-written ones: read-exfiltration and body-blind-write acknowledgments apply to the matching libpod paths, and libpod request bodies are still inspected.
+
+If compat vars are set but your `rules:` block differs from the defaults, no rules are generated and sockguard logs a warning listing the variables it ignored.
+
+## Precedence
+
+CLI flags > environment variables > config file > defaults
+
+`sockguard serve` also registers five flags that override specific config keys directly, independent of the `SOCKGUARD_*` env var precedence above:
+
+| Flag | Overrides |
+|------|-----------|
+| `--listen-socket` | `listen.socket` |
+| `--upstream-socket` | `upstream.socket` |
+| `--log-level` | `log.level` |
+| `--log-format` | `log.format` |
+| `--deny-verbosity` | `response.deny_verbosity` (`minimal`, `code` or `verbose`). Sets the root value only; a profile's own `response.deny_verbosity` still wins. |
+
+Each only takes effect when explicitly set on the command line; an unset flag leaves the config-file/env-var value in place.

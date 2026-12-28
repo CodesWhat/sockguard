@@ -1,0 +1,624 @@
+---
+title: Client access and limits
+description: Identify clients, apply profiles and limit request rates and concurrency.
+---
+
+## mTLS Client Selectors
+
+`listen.tls.client_ca_file` is the issuing trust root. To avoid trusting every leaf that CA can mint, narrow admission with one or more of the selector fields below. Different fields are ANDed; entries inside one field are ORed. An empty selector means "any verified client certificate issued by the configured CA is accepted".
+
+| Field | Type | Matches |
+| --- | --- | --- |
+| `common_names` | `[]string` | Exact CN on the verified leaf certificate |
+| `dns_names` | `[]string` | DNS SAN entries on the verified leaf |
+| `ip_addresses` | `[]string` | IP SAN entries on the verified leaf (not the TCP source IP) |
+| `uri_sans` | `[]string` | URI SAN entries on the verified leaf (for example `spiffe://...`) |
+| `public_key_sha256_pins` | `[]string` | Lowercase hex SHA-256 of the leaf `SubjectPublicKeyInfo`, optionally prefixed with `sha256:` |
+
+```yaml
+listen:
+  tls:
+    client_ca_file: /run/secrets/sockguard/client-ca.pem
+    common_names: ["portainer"]
+    dns_names: ["portainer.internal"]
+    ip_addresses: ["10.0.5.12"]
+    uri_sans: ["spiffe://sockguard.test/workload/portainer"]
+    public_key_sha256_pins:
+      - 3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b
+```
+
+Malformed selectors (invalid IPs, malformed URIs, non-hex SPKI pins, pins that are not 32 bytes) are rejected at startup. The TLS handshake fails closed with no upstream connection when a CA-issued client certificate does not match the configured allowlist.
+
+### Generating mTLS material
+
+`sockguard tls bootstrap --dir <dir> --server-name <dns-or-ip>... --client <name>...` writes the files `listen.tls` needs and prints the matching config on stdout (progress goes to stderr).
+
+| Flag | Meaning |
+| --- | --- |
+| `--dir` | Output directory. Created `0700`; an existing one looser than `0700` is refused. Files are `0600`. |
+| `--server-name` | DNS name or IP the server certificate must cover. Repeatable, at least one. |
+| `--client` | Client name, lowercase letters, digits, `.` and `-`. Becomes the certificate CommonName and only DNS SAN. Repeatable, at least one. |
+| `--force` | Reissue the server certificate and the listed clients with new keys. Never replaces the CA. |
+
+Output files: `ca.pem`, `ca-key.pem`, `server-cert.pem`, `server-key.pem`, and `client-<name>.pem` with `client-<name>-key.pem` per client. The printed snippet sets `listen.tls.cert_file`, `key_file` and `client_ca_file`, a `clients.client_certificate_profiles` entry with `common_names: [<name>]` per client, and a `clients.profiles` entry with `ownership.owner: <name>` and a final deny rule. Add allow rules above it for the requests that client needs. Rerunning is safe: it reuses the CA and valid certificates and adds new clients. A client named `X-key` is refused next to (or after) client `X`, because `X`'s key file `client-X-key.pem` is `X-key`'s certificate file, and `--force` does not override that. See [Bootstrapping mTLS material](/security#bootstrapping-mtls-material) for the identity binding.
+
+Bootstrap reuses a client certificate only when it has the requested CommonName, exactly one DNS SAN matching that name, and no IP, URI, or email SANs. If a client certificate has additional identities, use `--force` to reissue the server and listed client certificates under the existing CA.
+
+### Generating header credentials
+
+A client credential is the string `sgc1_<id>_<64 lowercase hex>`, sent in the `X-Sockguard-Credential` request header. The id is public and appears in config, logs and metrics. The 64 hex characters are 32 random bytes, and the format is fixed: a value that is not exactly this shape is never accepted, so a hashed password cannot end up in config by mistake. Sockguard stores only the lowercase hex SHA-256 of the whole string, so the credential is shown once by the generator and cannot be recovered.
+
+`sockguard credential new --profile <name> --valid-for 90d` makes one and prints it, the YAML entry for `clients.header_credential_profiles`, and the Docker CLI `HttpHeaders` setting that presents it. It never edits the config file.
+
+| Flag | Meaning |
+| --- | --- |
+| `--profile` | The `clients.profiles` entry the credential selects. Required. |
+| `--valid-for` | Lifetime from now: days (`90d`), weeks (`12w`) or a Go duration in whole seconds (`720h`). Anything else, such as `1wd` or `500ms`, is refused. |
+| `--expires` | Expiry as an RFC 3339 time with an offset, such as `2027-04-15T00:00:00Z`. Must be in the future. |
+| `--no-expiry` | A credential that never expires. |
+| `--id` | Public id, lowercase letters, digits and `-`, at most 32 characters. Default: 10 random characters. |
+| `--out` | Write the credential to a file instead of stdout. Mode `0600`, created exclusively (an existing file is never overwritten), and the directory must not be reachable by group or others. On macOS, the directory and output file must also be free of extended ACLs. |
+| `--format json` | Print `credential`, `id`, `sha256` and `expires` as JSON. With `--out` the output names the `file` and leaves the credential out. |
+
+The `-o json` (also `--format json`) output is described by
+[`credential.schema.json`](https://getsockguard.com/schema/credential.schema.json).
+Its `credential` field is the secret itself, so don't log it. `expires` is
+`null` with `--no-expiry`.
+
+Choose exactly one of `--valid-for`, `--expires` and `--no-expiry`. Sockguard's errors for invalid flag values and malformed flags omit the value. It refuses an `--out` path containing `sgc1_` before creating the file and omits that path from its error. Keep credentials out of command-line arguments. Your shell may save them in history before Sockguard runs.
+
+`sockguard credential hash` reads one credential on stdin, checks the format, and prints its id and digest without printing anything secret. Use it to find the config entry for a credential, or to hash one you built yourself: `echo "sgc1_myid_$(openssl rand -hex 32)" | sockguard credential hash`.
+
+Whatever carries the header, Sockguard removes `X-Sockguard-Credential` from every request before it reaches the access log, the audit log, OTLP export or the daemon, whether or not any profile uses it.
+
+## Header Credential Profiles
+
+`clients.header_credential_profiles` selects a client profile from a credential the client presents in the `X-Sockguard-Credential` header. It is for callers that can set a header but cannot present a client certificate or hold a distinct unix uid, such as a Docker CLI with `HttpHeaders` set. Docker CLI 29 doesn't send that header on its BuildKit connection. Where header credentials are optional, the other selectors decide those builds. On a listener with `header_credentials: required`, they're refused with `client_credential_missing`. Make credentials with `sockguard credential new` (see [Generating header credentials](/client-access#generating-header-credentials)).
+
+```yaml
+listeners:
+  - name: ci
+    socket: /var/run/sockguard-ci.sock
+    socket_mode: "0600"
+    allowed_profiles: [ci-a, ci-b]
+    header_credentials: required
+
+clients:
+  header_credential_profiles:
+    - profile: ci-a
+      credentials:
+        - id: ci-a-2027q1
+          sha256: sha256:3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b
+          expires: "2027-04-15T00:00:00Z"
+    - profile: ci-b
+      credentials:
+        - id: ci-b-main
+          sha256: 9f2c0b6f7f1c5d8a7e3b41e7c0a6d58e2b9a3f4c1d7e6b5a49382716f5e4d3c2
+```
+
+- Each entry names a `clients.profiles` entry and up to 8 credentials (4096 across the config). A credential has a public `id`, the `sha256` of the whole credential string (lowercase hex, optional `sha256:` prefix), and an optional `expires`. `expires` must be an RFC 3339 time with an explicit offset, such as `"2027-04-15T00:00:00Z"`. Use a two-digit hour, a dot for fractional seconds and an offset from -23:59 to +23:59. The CLI and config validator apply the same syntax, including when the YAML uses anchors, merge keys or dotted keys. A value that is set always counts as an expiry. Sockguard reads the `expires` text as you wrote it, and nothing else in the config is affected by that. `expires: ""` is refused (leave `expires` out, or null, for a credential that never expires), and a `!!timestamp` tag on a value that is not a timestamp fails the load. So `0001-01-01T00:00:00Z` is an expired credential, not an unexpiring one. Ids are unique across the config, and a profile may appear in more than one entry. Rotation is two credentials on one entry: add the new one, move clients over, then remove the old one.
+- Verification is one map lookup on the id and one constant-time comparison of two SHA-256 digests. An unknown id compares against a random per-process digest, so it does the same work as a known one. Nothing is cached: an expiry or a removal applies to the next request, including on a keep-alive connection.
+- A stream that's already open stays open after its credential expires or is removed, unless you set `clients.end_streams_with_credential: true`. It's off by default. See [Ending streams with the credential](/client-access#ending-streams-with-the-credential).
+- **Precedence is fail-closed and header-first.** A request that presents a credential is judged by it alone: header credential, then client certificate, then unix peer, then source IP, then `clients.default_profile`. A credential that fails never falls through to a weaker selector, and no other selector can rescue it. A request that presents none continues through the other selectors, unless the listener requires one.
+- `header_credentials` on `listen` or a `listeners[]` entry is `optional` (the default) or `required`. `required` denies a request with no credential with `client_credential_missing`, and that includes `/health`, `/ready` and `/metrics`, because identity is resolved outside them. `OPTIONS *` on a required listener returns 400 from the request-target guard before credential checks. The server's automatic `OPTIONS *` response is disabled there. A required listener needs at least one configured credential and a transport that can carry credentials. The option is reload-immutable. `admin.listen` does not support it.
+- **Credentials are accepted only on a unix socket or a TLS connection.** A credential is a bearer secret, so one sent over plaintext TCP, loopback included, is refused with `client_credential_transport_not_allowed`. If it matches a configured credential, Sockguard logs an error naming the id and saying to rotate it, because it crossed the wire in the clear. The first such line for each configured credential, with its audit event, is always emitted, even from a source that is over its failure budget. After that, each credential gets at most one per minute (an expired credential that is still configured counts the same), and the next one carries a `suppressed` count of the ones held back. Reloads preserve the cooldown and count for unchanged credentials. A held-back attempt is an ordinary denial and follows the normal per-source sampling. A process that has had no credential entries strips and ignores the header. After a reload removes the last entry, it keeps rejecting presented credentials for the rest of the process lifetime. Requests without a credential still use the other selectors on optional listeners.
+- `clients.allowed_cidrs` still runs first. A listener's `allowed_profiles` runs after the credential selects a profile and is not retried: a credential for a profile the listener does not list gets `403 listener_profile_not_allowed`. Rollout modes (`warn`, `audit`) do not soften a credential denial.
+- A header credential counts as a strong selector, so it can reach a profile with a per-profile `ownership.owner` that differs from the root. A profile with `ownership.scope: all` must not be named by any entry.
+- Every credential denial answers `401` with the body `{"message":"client credential rejected"}`, `WWW-Authenticate: Sockguard-Credential realm="sockguard"` and `Connection: close`, whatever the cause. The cause is in the logs and metrics as `reason_code`: `client_credential_missing`, `client_credential_malformed`, `client_credential_unknown`, `client_credential_mismatch`, `client_credential_expired`, `client_credential_removed` (a reload removed the credential while the request was on its way in), `client_credential_transport_not_allowed` and, from a source past its failure budget, `client_credential_throttled` (answered `429` instead, see below). The access log carries the id of the credential that selected the profile as `client_credential_id`, the audit event as `actor_credential_id`, and a failure log carries `credential_id_presented` only when the presented value has a valid id.
+- **Failed attempts are throttled per source, a valid credential never is.** Each source has a budget of 10 failures that refills at one per 6 seconds. Inside the budget a failure is the usual `401` and one audit event. Past it the answer is `429` with a `Retry-After` header, `Connection: close`, the body `{"message":"too many failed client credential attempts"}` and `reason_code` `client_credential_throttled` (the log line names the underlying `cause`), and audit events are sampled to the first per source and cause each second. Metrics count every failure. A missing credential on a `required` listener counts as a failure. A source is the listener plus the peer uid on a unix socket (the listener alone when the kernel gave no uid, never an address the client reports), or the listener plus the remote address on TCP (an IPv6 address is cut to its /64). The limiter only slows refusals: a valid credential is still verified and admitted from a source that is over budget, and nothing locks a source out, because containers behind one gateway address or one uid share a source and one tenant must not be able to lock out another. The budget lives in the process, survives a reload, and is not configurable.
+- `clients.header_credential_profiles` is reload-mutable: add, remove and expire credentials by editing the file and reloading. A reload that would leave a `required` listener with no credentials is refused. `serve`, `validate` and reload warn, by id, about credentials that have expired or expire within 7 days. A past `expires` still loads, so a restart never fails on a stale entry.
+
+### Ending streams with the credential
+
+```yaml
+clients:
+  end_streams_with_credential: true
+```
+
+With this on, a stream opened with a header credential ends when that credential expires or a reload removes it. No other selector is affected.
+
+To cut a client off at once, remove its credential and reload. Changing its `sha256` or moving it to another profile counts as removing it. A reload that changes `expires` takes effect on open streams too.
+
+- **What ends:** attach and exec, followed logs, events, streamed stats and top, container wait, builds, BuildKit `/session` and `/grpc` tunnels. A build in progress stops.
+- **What finishes:** image pull, push, load and save, container export, commit and archive copy, plugin changes, kube play, prune, stop, restart, `system df` and ordinary short requests.
+- The cutoff starts once the request is forwarded. A credential ending doesn't interrupt a build upload Sockguard is still receiving and inspecting. The build is refused once inspection finishes.
+- If the credential ends before the response starts, the client gets the same `401` as any refused credential. After that, the connection is closed or the stream is reset.
+- Sockguard logs one line for each stream it ends. The request's audit event has `reason_code` `client_credential_expired` or `client_credential_removed`, and `sockguard_client_credential_ended_streams_total` counts them with a `reason` of `expired` or `removed`.
+- A stream that was forwarded as `would_deny` (`warn` or `audit` mode) keeps its original `reason_code` in the audit event when it's ended. The log line and the counter still cover it.
+- Sockguard checks the wall clock at least once a minute, so after a suspended host or a clock change an expiry can be up to a minute late.
+- The setting reloads. A stream keeps the setting it opened with, so turning it on affects only new streams, and turning it off leaves streams opened earlier still ending with their credential.
+
+## Per-Client ACLs And Profiles
+
+`clients.allowed_cidrs` is a coarse TCP-client gate evaluated before the global rule set. Requests whose source IP is outside every configured CIDR are denied with `403` and never reach the health handler or the rule evaluator. The allowlist is hot-reloadable and applies to the dedicated admin listener as well: a successful reload swaps the main and admin chains together, and a rejected reload changes neither.
+
+When `clients.container_labels.enabled` is `true`, Sockguard resolves bridge-network callers by source IP through the Docker API and looks for per-client allow labels on the calling container. Each `clients.container_labels.label_prefix + <method>` label is interpreted as a comma-separated Sockguard glob allowlist for that HTTP method:
+
+```text
+com.sockguard.allow.get=/containers/json,/containers/*/json,/events
+com.sockguard.allow.post=/containers/*/restart
+```
+
+Every comma-separated path in a label must start with `/`, exactly as a rule's `match.path` must. Label values are globs, not regexes, and the same dialect applies: `*` stops at a `/`, `**` spans any number of segments, and `/**` is the catch-all. A path without the leading slash is refused rather than compiled, because the two families it splits into are both wrong and only one of them is obviously so. A rootless single-star path such as `containers/*` matches nothing at all, so the grant silently does nothing. A rootless path carrying `**` does the opposite: `**` alone spans every segment including the leading slash, so a label reading `com.sockguard.allow.get=**` would hand that client every `GET` the global policy allows instead of the narrow grant it looks like. Sockguard refuses the whole label set for that container, logs the offending label and path at error level, and answers `502` for its requests until the label is fixed. This is the same fail-closed path a label whose pattern cannot be compiled already takes; labels never pass through config validation, so it is the only place the shape is checked.
+
+Concurrent requests for an unresolved source address share one upstream lookup.
+Sockguard caches resolved identities and checks again on the next request after
+an unresolved lookup.
+
+**Creating workloads with label ACLs.** When a caller with label ACLs creates a Docker or libpod container or a libpod pod, Sockguard checks the ACLs that the child would receive. It combines grants from the referenced image with those in the request, with the body winning on the same label key. Each resulting grant must be covered by the caller's grants for the same method. For example, `/containers/**` covers `/containers/*/json`. A caller whose pattern is narrower must pass down a compatible grant. Unknown or malformed grants, unreadable request bodies, missing images and image inspection failures produce a `403` with reason `client_label_acl_delegation_denied`.
+
+In enforce mode, Sockguard sets the managed label `label_prefix + delegated` with the resolved creator container ID and the child's grants at create time. A child with no ACL labels, including one created by a Compose project, inherits the creator's grants. The recorded grants bound the child's label ACL even if the image tag changes during creation. A child with stored grants outside that bound returns `502`. Existing workloads and new workloads from callers without label ACLs keep their existing behavior. In warn and audit modes Sockguard leaves the create body intact and records a would-deny when delegation fails.
+
+A caller whose label ACL covers every method and path can also create a container or pod that joins another network namespace (`HostConfig.NetworkMode` of `container:<id>` or `ns:<path>`, or a libpod `netns` of mode `container` or `path`). Other callers under label ACLs receive `403` with `client_label_acl_delegation_denied`, because the child would share the target's source address and be identified as that container.
+
+A caller whose label ACL covers every method and path can use Swarm service create and update, libpod kube play, and libpod checkpoint restore. Other callers under label ACLs receive `403` on those operations because Sockguard cannot establish the created workload's grants from the request.
+
+Label grants narrow the selected profile. Sockguard returns `502` if multiple containers claim the source address with different labels. Use mTLS or Unix peer profiles when workloads need separate authenticated identities.
+
+**Unix socket limit:** container-label ACLs require a TCP listener and resolve
+callers by source IP. They do not resolve a Unix peer PID to a container, even on
+Linux. On a Unix socket, use `clients.unix_peer_profiles` with host-visible UID/GID
+assignments instead. Separate clients need distinct mapped identities; sharing a
+UID/GID does not identify distinct containers. The
+[Security guide](/security#unix-container-label-identity) explains why.
+
+Label resolution is the one client check that calls the Docker daemon, so it runs after the rate and concurrency limits rather than before them. CIDR admission and profile selection still run first, which lets the limiter key on the resolved profile. A client that has used up its quota is refused with a 429 before Sockguard makes another IP-to-container lookup. The local `/health`, `/ready` and `/metrics` endpoints are not rate limited, but a label allowlist still applies to them: a container whose labels do not grant `GET /metrics` is refused with a 403 there, as before. They also stay behind `clients.allowed_cidrs`.
+
+If you are migrating from wollomatic, set `clients.container_labels.label_prefix: socket-proxy.allow.` to keep the existing label namespace. Only the key prefix carries over: wollomatic label values are regexes, Sockguard reads them as globs, and every value has to be rewritten as a rooted glob starting with `/`. A leftover value like `socket-proxy.allow.get=.*` is not a glob Sockguard treats as a catch-all; it compiles to a literal match on the string `.*` and is refused for missing the leading slash, so requests from that container 502 until the label is rewritten. Callers that cannot be resolved by IP (for example, because they share the host network) fall through to the global rule set unchanged. The exception is an IPv6 link-local source (`fe80::/10`): the daemon does not report those addresses, so Sockguard cannot match one to a container, and it answers `403` with `client_label_acl_link_local_unresolved` instead of skipping the label ACL.
+
+> **Security note: IP-based identity is soft isolation.** IP-keyed admission (`clients.allowed_cidrs`, `clients.container_labels.enabled`, and profile `match.source_cidrs`) is adequate against configuration drift but not hard isolation against an attacker who can influence container-to-IP mapping on a shared bridge. For caller identity in the security boundary, prefer a unix socket with `clients.unix_peer_profiles` and `uids`/`gids`, because `SO_PEERCRED` cannot be spoofed. See [the Known Limitations section in the Security guide](/security#known-limitations) for the full caveat.
+>
+> **Security note: label grants assume sockguard is the only socket consumer.** Allow labels are read from the calling container, and any workload that can reach the raw Docker socket directly can create a container carrying arbitrary `label_prefix` permission labels, self-granting access the policy never approved. Label ACLs are only trustworthy when every Docker API consumer goes through sockguard; the proxy cannot detect other socket consumers, so it logs a warning stating this invariant, once per process, on the first policy build (startup or hot-reload) that has `clients.container_labels.enabled` set.
+
+Named client profiles turn one Sockguard instance into a shared control plane for multiple consumers. Root-level `rules` and `request_body` remain the fallback policy unless `clients.default_profile` points at a named profile:
+
+```yaml
+clients:
+  default_profile: readonly
+  source_ip_profiles:
+    - profile: watchtower
+      cidrs:
+        - 172.18.0.0/16
+  client_certificate_profiles:
+    - profile: portainer
+      dns_names:
+        - portainer.internal
+      spiffe_ids:
+        - spiffe://sockguard.test/workload/portainer
+      public_key_sha256_pins:
+        - 3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b
+  unix_peer_profiles:
+    - profile: readonly
+      uids:
+        - 501
+  profiles:
+    - name: readonly
+      response:
+        visible_resource_labels:
+          - com.sockguard.visible=true
+      rules:
+        - match: { method: GET, path: "/containers/json" }
+          action: allow
+        - match: { method: GET, path: "/containers/*/json" }
+          action: allow
+        - match: { method: GET, path: "/events" }
+          action: allow
+        - match: { method: "*", path: "/**" }
+          action: deny
+    - name: watchtower
+      response:
+        visible_resource_labels:
+          - com.sockguard.client=watchtower
+      request_body:
+        image_pull:
+          allow_all_registries: true
+        exec:
+          allowed_commands:
+            - ["/usr/local/bin/pre-update"]
+      rules:
+        - match: { method: GET, path: "/containers/json" }
+          action: allow
+        - match: { method: GET, path: "/containers/*/json" }
+          action: allow
+        - match: { method: POST, path: "/containers/*/exec" }
+          action: allow
+        - match: { method: POST, path: "/exec/*/start" }
+          action: allow
+        - match: { method: POST, path: "/images/create" }
+          action: allow
+        - match: { method: "*", path: "/**" }
+          action: deny
+```
+
+- `clients.source_ip_profiles` matches the caller's remote IP against CIDRs in config order.
+- `clients.client_certificate_profiles` matches the verified mTLS leaf certificate in config order. Each assignment can match `common_names`, `dns_names`, `ip_addresses`, `uri_sans`, `spiffe_ids`, and `public_key_sha256_pins`; different selector fields on the same assignment are ANDed, while entries inside one field are ORed.
+- `clients.unix_peer_profiles` matches unix-socket callers by peer `uids`, `gids`, and `pids`. Different selector fields on the same assignment are ANDed, while entries inside one field are ORed. Every entry has to be an integer. Sockguard refuses to load a blank entry, such as a stray `-`, instead of reading it as 0.
+- `clients.header_credential_profiles` matches a credential in the `X-Sockguard-Credential` header by id and SHA-256 digest. It is checked first and never falls through when a credential is presented. See [Header Credential Profiles](/client-access#header-credential-profiles).
+- Entries in these four lists, including `credentials[]`, don't accept unknown keys, and a selector in a `client_certificate_profiles` or `unix_peer_profiles` entry can't be present but empty (`null`, `""`, `[]` or `{}`). Either one could widen what the entry matches, so the config doesn't load. Remove the key or give it a value. Write the entries as YAML, since a dotted key that reaches into one, such as `clients.unix_peer_profiles.uids`, is refused too.
+- `clients.default_profile` is the fallback when no specific assignment matches.
+- Each profile has its own `rules` and `request_body` policy, so one proxy can safely host a read-only dashboard, a container updater, and an admin UI at the same time.
+- `clients.client_certificate_profiles` requires `listen.tls` mutual TLS.
+- `clients.unix_peer_profiles` requires `listen.socket`.
+- `clients.header_credential_profiles` requires a listener that accepts credentials (`listen.socket` or `listen.tls`), because plaintext TCP never does.
+- `response.visible_resource_labels` and `clients.profiles[].response.visible_resource_labels` enforce read-side visibility on labeled list/events/inspect paths plus selected service/task log paths. Network names containing a slash, container checkpoint listings, and `POST /containers/{name}/attach` and `POST /libpod/containers/{name}/attach` (with `logs=1` they replay the container's stored output), and Podman's `POST /libpod/containers/{name}/checkpoint` and `/mount` (which return a container's memory dump and daemon-host rootfs path) are checked like the other container reads. Selectors use Docker label syntax (`key` or `key=value`), are ANDed together, and profile selectors are additive with the root response selectors. When `ownership.owner` is configured, a selector may not use the ownership label key: both layers write the same `label` filter upstream, that key is proxy-enforced, and Docker's Swarm control-plane lists collapse repeated keys nondeterministically. Sockguard refuses to start on that combination. On Podman's `GET /events` and `GET /libpod/events` the daemon's filter ORs repeated label values, so Sockguard sends one label value upstream (the first selector with a value, or none when every selector is key-only) and checks every selector on each event itself, which means any number of selectors, and owner isolation together with visibility selectors, are served. The one refusal is a selector on a key Podman overwrites in event attributes (`image`, `name`, `podId`, `containerExitCode`, `oomKilled`, `execID`, `exitCode`, `network`, `error`): that request gets `403` (`visibility_podman_events_unscopeable` or `visibility_libpod_events_unscopeable`) because the stream cannot verify it.
+- `response.name_patterns` and `response.image_patterns` add glob-based selector axes that operate alongside label selectors (AND semantics across all axes). Within each axis, at least one pattern must match (OR semantics). `name_patterns` is matched against `Names[0]` with the leading `/` stripped for containers, and against each `RepoTags` short name (the part after the last `/`) for images. `image_patterns` is matched against the container's image name and against each full `RepoTags` reference for images. On container inspect, `/logs`, `/top` and `/stats` the daemon reports the image ID in the top-level `Image` field, so Sockguard matches `Config.Image` (or `ImageName` on Podman libpod) instead, the same reference the list shows, and uses `Image` only when neither is present. A container with no usable image reference stays hidden. Patterns use the same glob dialect as rule path patterns (`*` = no slash, `**` = any depth). Both knobs are supported at the per-profile level via `clients.profiles[*].response.name_patterns` / `image_patterns`. Pattern filtering buffers the upstream list response in memory under the `response.max_buffered_body` cap (`8MiB` by default, up to `256MiB`); a larger response is rejected with a `502` rather than buffered unbounded. Example: expose only traefik containers and images from a private registry to a specific client profile:
+
+  ```yaml
+  response:
+    name_patterns:
+      - "traefik"
+  clients:
+    profiles:
+      - name: registry-reader
+        response:
+          image_patterns:
+            - "ghcr.io/myorg/**"
+  ```
+
+The resolved caller identity also scopes mediated BuildKit state. Sockguard uses the verified header credential ID first, followed by the verified mTLS client certificate, kernel-supplied Unix peer credentials, or the normalized remote host. It pairs that principal with the selected profile and BuildKit session ID to correlate `/grpc` and `/session` connections even when TCP source ports differ. Clients that share a credential, profile and BuildKit session ID share the session namespace, including clients running as different Unix peers. Session, ref, and upload identifiers have a 256-byte persistence bound, each control tunnel can admit at most 256 distinct BuildKit session IDs, and unconsumed upload grants expire after one hour.
+
+`GET /events` and Podman's `GET /libpod/events` honor the name, image and network axes too. The label selectors still go to the daemon as `label` event filters, and when the policy has any of the other three axes Sockguard also parses the daemon's newline-delimited JSON stream one record at a time and drops the events the axes hide, using only what the event carries (no per-event inspect). Container events are matched on `Actor.Attributes.name` against `name_patterns` and on `Actor.Attributes.image` against `image_patterns`. A container event does not say which networks the container is on, so under `visible_networks` container events are withheld entirely and `network` events must name a listed network (exact, case-sensitive match). Image events are matched on the reference in the event, name globs on the short name and image globs on the whole reference; a reference the event gives only as an ID matches no glob. Name, image and network filters pass volume, plugin, daemon, Swarm and other event types through when they identify no container. Label selectors still apply. An event with no type, or without the name or image a glob needs, is dropped. Each allowed event is flushed on its own, so the stream stays live. A record that is not a JSON object, or is larger than 1 MiB, ends the stream (the client sees a truncated body, and the access log carries `visibility_events_malformed` or `visibility_events_too_large`), and a content-encoded stream is refused with `502` (`visibility_events_unfilterable`). On a Docker upstream a policy with only label selectors streams exactly as before, because dockerd ANDs the selectors. On Podman, only container, pod and volume events carry resource labels. A label-scoped stream can forward only those three types, and each event must match every selector. Sockguard drops all other types, including plugin and daemon events, even when they identify no container. An event of another type that identifies a container, such as a network connect or disconnect or a volume mount or unmount, is withheld from every filtered stream, because the event carries only the container's ID or name and no axis can be decided for it.
+
+For a single container or image read that combines label selectors with name
+or image patterns, Sockguard decodes both axes from one bounded upstream
+inspect response. It does not cache that result across requests. Visibility
+path matching treats write-only action words such as `create` and `prune` as
+valid resource names on `GET` and `HEAD`, so a resource cannot escape a hidden
+view because its name resembles a collection operation.
+
+- `response.visible_networks` and `clients.profiles[].response.visible_networks` add a network axis for containers. It is the first selector that is neither a Docker label nor a name/image glob: a container is visible only if it is attached to at least one listed network. Entries are exact, case-sensitive network names (no globs, no commas, no leading or trailing whitespace), the axis is ANDed with labels, `name_patterns` and `image_patterns`, and profile entries are added to the root list with duplicates dropped. Sockguard reads the attached networks from `NetworkSettings.Networks` (the keys) on Docker list, inspect and `GET /system/df` container items, and from the `Networks` array on Podman libpod list items, so it covers `/containers/json`, `/libpod/containers/json`, container inspect and every container sub-read the other axes cover (logs, stats, top, changes, export, archive, exec via its parent container, libpod `exists` and `healthcheck`), plus the containers section of `GET /system/df`. It also narrows the networks themselves: `GET /networks` lists only the networks whose exact name is listed, `GET /networks/{id}` answers `404` for any other network (a `would_deny` verdict that is forwarded under a profile in `warn` or `audit` mode), and the `Containers` map of every network shown is cut down to the containers that pass the full visibility policy, so a listed network no longer names the containers you cannot see. That membership narrowing does not depend on `visible_networks`: under any active visibility policy (label selectors, name or image patterns, or the network axis) `GET /networks`, `GET /networks/{id}`, Podman's `GET /libpod/networks/{id}/json` and a verbose Swarm inspect have their `Containers` (Podman: `containers`) map cut down the same way, and the verbose `Services` map keeps only the services that pass the label selectors, tasks and virtual IPs included. A container or service the policy cannot look up is dropped rather than shown, and a failed lookup returns `502`. Podman's native `/libpod/networks/json` and `/libpod/networks/{id}/json` are not narrowed by network name. The same policy narrows Podman pod reads: `GET /libpod/pods/{id}/json` and `GET /libpod/pods/json` blank `InfraContainerID` (`InfraId` on the list) and drop `Containers` entries for any container the policy hides, and a failed lookup returns `502`. Each container or service a network or pod response names costs one daemon lookup, and one request may spend 256 of them, shared with owner isolation and across every network or pod in a list; a response that names more is refused with a `502` (reason `visibility_membership_lookup_budget_exceeded`) before any of it is written. A container, pod, network, volume or service that the daemon cannot find now gets the same local `404` (`{"message":"resource not found"}`, reason `visibility_resource_not_found`) as one the policy hides, so the two cannot be told apart; under a profile in `warn` or `audit` mode the request is forwarded and the daemon answers. The axis does not apply to images, volumes or any other resource. It does apply to the event streams, see the next paragraph. Sockguard logs a startup warning when `visible_networks` is set without a label selector, the same as for name/image patterns, because the other list endpoints stay unrestricted. A container with no network information in the body counts as attached to nothing and stays hidden. Containers on `network_mode: host` or `none` appear under the network names `host` and `none`, so they match only if you list those names. The axis reads network names only, so it keeps working with `redact_network_topology` on. Example: let Traefik see only containers on the `proxy` network:
+
+  ```yaml
+  clients:
+    profiles:
+      - name: traefik
+        response:
+          visible_networks:
+            - proxy
+  ```
+
+- Hidden resources disappear from `GET /containers/json`, `/images/json`, `/networks`, `/volumes`, `/services`, `/tasks`, `/secrets`, `/configs`, `/nodes`, and `GET /events`, while hidden inspect/log-style targets such as `GET /services/*`, `GET /services/*/logs`, `GET /tasks/*`, `GET /tasks/*/logs`, `GET /secrets/*`, `GET /configs/*`, `GET /nodes/*`, and `GET /swarm` return `404` instead of exposing a policy-specific deny body.
+
+- `clients.profiles[].response.redact_container_env`, `redact_mount_paths`, `redact_network_topology`, `redact_sensitive_data` and `redact_host_topology` override the matching root `response.redact_*` value for the clients that profile serves. Leave a key unset and the profile inherits the root value. A set value wins in either direction, so a profile can turn a redaction off while the root keeps it on, or turn one on while the root leaves it off. Requests that match no profile use the root values. The effective setting per profile is worked out when the config loads, and a reload picks up a changed override the same way it picks up the visibility keys. Warn and audit rollout modes treat a profile's redaction exactly as they treat the root's. At startup, on `validate`, and on every successful reload, Sockguard logs one warning per profile that turns off a redaction the root enables, naming the profile and the keys. Example, where Portainer sees container env and every other client gets it redacted:
+
+  ```yaml
+  response:
+    redact_container_env: true
+  clients:
+    source_ip_profiles:
+      - profile: portainer
+        cidrs: ["172.20.0.0/24"]
+    profiles:
+      - name: portainer
+        response:
+          redact_container_env: false
+        rules:
+          - match: { method: GET, path: "/containers/**" }
+            action: allow
+  ```
+
+## Rate Limiting and Concurrency Caps
+
+Each named profile can carry a `limits` block that enforces two independent
+mechanisms. Both are per-profile and disabled by default. Omitting `limits`
+entirely (or omitting either sub-block) leaves that profile unthrottled.
+
+### Token-bucket rate limiting
+
+`limits.rate` enforces a maximum sustained request rate using a token bucket.
+The bucket refills continuously at `tokens_per_second`; its capacity is `burst`
+(peak burst size). When the bucket is empty a request is denied immediately with
+`429 Too Many Requests`, a JSON body containing `message`, `reason` and
+`retry_after_seconds`, and a `Retry-After` header. Every throttle 429 (rate,
+concurrency and priority floor) carries a `message` field, the Docker error
+contract that docker-py and the moby client read, and a `Retry-After` header.
+Concurrency and priority-floor denials send `Retry-After: 1` and omit
+`retry_after_seconds`, since capacity frees when other requests finish.
+
+`/_ping` (and `/libpod/_ping`) costs no tokens, because every Docker client
+sends one ahead of its real call and charging for it would spend budget on each
+command. It is still subject to the concurrency caps.
+
+- `tokens_per_second` (required): refill rate; must be a finite number `> 0`.
+- `burst` (optional, default `= max(1, tokens_per_second)`): bucket capacity.
+  Must be `>= tokens_per_second` and `>= 1` when explicitly set, because a
+  request costs at least one token and a smaller bucket would never admit
+  anything. Set to `0` or omit it to accept the default (no burst allowance
+  beyond one token per interval). A fractional rate such as `0.5` with `burst`
+  omitted gets a one-token bucket and admits one request every two seconds. Upper bound: `65535`.
+  The validator rejects larger values (the token bucket packs its state into a
+  single atomic word with a 16-bit integer token field). Since
+  `burst >= tokens_per_second`, the refill rate is implicitly bounded at 65535
+  tokens/second as well.
+
+This is a fragment. The wildcard allow rule admits body-blind writes, read-exfiltration endpoints and opaque BuildKit tunnels. Validating this fragment as written also requires the top-level `insecure_allow_body_blind_writes: true`, `insecure_allow_read_exfiltration: true` and `insecure_accept_opaque_buildkit_tunnels: true` acknowledgments.
+
+```yaml
+clients:
+  profiles:
+    - name: interactive-operator
+      limits:
+        rate:
+          tokens_per_second: 8
+          burst: 16          # allow short bursts; sustain at 8 req/s
+      rules:
+        - match: { method: GET, path: "/containers/**" }
+          action: allow
+        - match: { method: "*", path: "/**" }
+          action: deny
+
+    - name: ci-agent
+      limits:
+        rate:
+          tokens_per_second: 100
+          burst: 200         # CI workflows issue large list calls at startup
+      rules:
+        - match: { method: "*", path: "/**" }
+          action: allow
+```
+
+**Guidance on starting values:**
+
+| Consumer type | Suggested `tokens_per_second` | Suggested `burst` | Rationale |
+|---|---|---|---|
+| Interactive operator | `8` | `16` | Human clicks; a burst allows rapid multi-request workflows |
+| Monitoring / metrics scraper | `4` | `8` | Periodic polls; low sustained rate is sufficient |
+| CI agent | `100` | `200` | Build pipelines issue large batches at startup |
+| Read-only dashboard | `20` | `40` | Page loads trigger a handful of list calls together |
+
+### Endpoint cost weighting
+
+By default every request withdraws one token from the bucket. `limits.rate.endpoint_costs`
+lets you assign a higher per-request cost to expensive Docker operations
+(build, image pull, exec) so they consume the budget proportionally to the
+work they actually do. The base rate stays comfortable for normal traffic
+while abusive `POST /build` floods are bounded.
+
+Each entry has:
+
+- `path` (required): glob matched against the **normalized** request path
+  (Docker API version prefix is stripped). Same dialect as filter rules.
+- `methods` (optional): list of HTTP methods to restrict the rule to.
+  Case-insensitive. Empty matches all methods.
+- `cost` (required): number of tokens withdrawn on match. Must be `>= 1` and
+  `<= effective burst` (a cost greater than burst can never be satisfied;
+  startup fails closed if you misconfigure it).
+
+Rules are evaluated in declaration order; first match wins. Unmatched
+requests fall back to the default cost of `1`.
+
+This is a fragment. The wildcard allow rule admits body-blind writes, read-exfiltration endpoints and opaque BuildKit tunnels. Validating this fragment as written also requires the top-level `insecure_allow_body_blind_writes: true`, `insecure_allow_read_exfiltration: true` and `insecure_accept_opaque_buildkit_tunnels: true` acknowledgments.
+
+```yaml
+clients:
+  profiles:
+    - name: ci-agent
+      limits:
+        rate:
+          tokens_per_second: 100
+          burst: 200
+          endpoint_costs:
+            # Image pull is the single most expensive operation Docker exposes;
+            # registry round-trips can pin upstream for minutes.
+            - path: /images/create
+              methods: [POST]
+              cost: 20
+            # Build context uploads + multi-stage assembly are similarly heavy.
+            - path: /build
+              methods: [POST]
+              cost: 10
+            # Exec creation is cheap but exec start spawns a process, so tax it.
+            - path: /containers/*/exec
+              methods: [POST]
+              cost: 5
+      rules:
+        - match: { method: "*", path: "/**" }
+          action: allow
+```
+
+When a request is throttled because of its weighted cost, the structured
+audit record (sampled once per `(client, reason)` per second) carries the
+`cost` attribute alongside the existing rate-limit fields so operators can
+distinguish expensive-endpoint denials from base-rate denials.
+
+### Concurrency caps
+
+`limits.concurrency.max_inflight` caps the number of simultaneously in-flight
+requests per client. Once the cap is reached, additional requests are denied
+immediately with `429 Too Many Requests` and a `{"reason":"concurrency_cap"}`
+body. The response sends `Retry-After: 1`, and the body has no
+`retry_after_seconds`, since release timing depends on concurrent traffic.
+The cap is decremented when the response completes or the connection is
+hijacked/closed. A request that is denied as rate-limited or by policy never
+counts against the cap.
+
+```yaml
+clients:
+  profiles:
+    - name: streaming-client
+      limits:
+        concurrency:
+          max_inflight: 16   # allow up to 16 simultaneous streaming connections
+      rules:
+        - match: { method: GET, path: "/events" }
+          action: allow
+        - match: { method: "*", path: "/**" }
+          action: deny
+```
+
+#### Streams and `max_streams`
+
+Open-ended streams do not hold a `max_inflight` slot, and they skip the
+`clients.global_concurrency` gate too. The exempt operations are exactly these
+(libpod equivalents included):
+
+- `GET /events`
+- `GET /containers/{id}/logs` with `follow` on
+- `GET /containers/{id}/stats` unless `stream=0`
+- `GET /libpod/containers/stats` (Podman's collection stream) unless `stream=false`; it streams by default, and the same classification keeps it out of the request deadline
+- `POST /containers/{id}/wait`
+- `POST /containers/{id}/attach` and `GET /containers/{id}/attach/ws`
+- `POST /exec/{id}/start`
+
+Without this, a client with a handful of `docker events` or `docker logs -f`
+sessions used up its whole cap and got `429` on ordinary calls. Everything else
+keeps counting against `max_inflight` and the global gate, including `build`,
+the prune endpoints, image pull/push/load, container and image export/archive,
+`logs` without `follow`, stop/restart and `GET /system/df`. Those are finite
+and heavy, and `max_inflight` is what bounds how many run at once. Streams still
+cost rate-limit tokens.
+
+Exempting streams from `max_inflight` would otherwise let an untrusted client
+open an unbounded number of them, so they have their own cap:
+
+```yaml
+limits:
+  concurrency:
+    max_inflight: 16
+    max_streams: 32   # default; 0 disables the stream cap
+```
+
+`max_streams` counts streams per profile. Clients that share a profile, and
+callers with no resolved profile (the shared anonymous bucket), share one
+budget, and total streams are bounded per profile rather than globally. Over the
+cap the request is denied with `429` and `{"reason":"stream_cap"}`, and a
+`Retry-After: 1` header. Leave it unset for the default of `32`; `0` means
+unlimited. When only `clients.global_concurrency` is configured (a profile has
+no `concurrency` block), the default of `32` streams per profile still applies.
+Under `warn` and `audit` rollout the over-cap stream is admitted and logged as
+`would_deny`.
+
+`_anonymous` is reserved. It is the key the limiter files callers with no
+resolved profile under, so a profile named `_anonymous` is refused at startup
+rather than sharing its rate, concurrency and priority settings with every
+unassigned caller.
+
+### Combining both mechanisms
+
+Rate limiting and concurrency caps can coexist on the same profile. The rate
+check runs first; a request that passes the rate check but hits the concurrency
+cap is denied with a concurrency reason (not a rate reason). A request denied
+by either mechanism is never counted as in-flight.
+
+```yaml
+limits:
+  rate:
+    tokens_per_second: 50
+    burst: 100
+  concurrency:
+    max_inflight: 32
+```
+
+### Priority / fairness controls
+
+A noisy low-priority client can saturate the per-profile concurrency cap on
+its own profile, but it should not be able to starve unrelated higher-priority
+profiles. The system-wide priority-aware fairness gate solves this.
+
+Enable it by setting a global cap and tagging each profile with a priority
+tier:
+
+This is a fragment: each profile also needs at least one rule under `rules`, or validation fails.
+
+```yaml
+clients:
+  global_concurrency:
+    max_inflight: 100        # system-wide ceiling, shared across all profiles
+  profiles:
+    - name: admin
+      limits:
+        priority: high       # admits up to 100% of the global cap
+        concurrency:
+          max_inflight: 50
+    - name: ci
+      limits:
+        priority: normal     # admits up to 80% of the global cap (default)
+        concurrency:
+          max_inflight: 30
+    - name: scraper
+      limits:
+        priority: low        # admits up to 50% of the global cap
+        concurrency:
+          max_inflight: 20
+```
+
+Each priority tier has a hardcoded share of the global cap:
+
+| Priority | Share | Floor at `max_inflight: 100` |
+|----------|-------|------------------------------|
+| `low` | 50% | denied above 50 in-flight |
+| `normal` (default) | 80% | denied above 80 in-flight |
+| `high` | 100% | denied above 100 in-flight |
+
+Shares are rounded down but never below 1, so any positive `max_inflight` admits at least one request of every tier. Tier ordering (high before normal before low) holds with `max_inflight` of 3 or more. At 2, low and normal share the first slot, so either can deny the other; high can use the second slot. At 1, all tiers share the single slot first-come.
+
+When total in-flight crosses the floor for a request's priority, the request
+is denied with `429 Too Many Requests` and `{"reason":"priority_floor"}`.
+Per-profile concurrency caps still apply on top: a `low` profile with
+`max_inflight: 20` is bounded by both its own cap and the 50% global floor.
+
+The gate is checked before the per-profile concurrency cap, so a low-priority
+request that hits the global floor never occupies a per-profile slot. Profiles
+configured without `limits.priority` or without any `limits` block default to
+`normal`, so a single client cannot evade the gate by skipping per-profile
+configuration. `priority` is only honored when `clients.global_concurrency` is
+set; otherwise it has no effect.
+
+### Reload resets limiter state
+
+A [hot reload](/configuration#hot-reload) rebuilds the rate-limit and concurrency machinery
+from scratch, even when the change had nothing to do with `limits` or
+`global_concurrency`. The replacement chain starts empty: every client's
+consumed token-bucket quota and every in-flight concurrency count begin at
+zero, so a bucket that was nearly drained comes back full and a profile
+sitting at its `max_inflight` cap opens back up to new requests.
+
+Only the new chain starts empty. Requests already admitted when the swap
+lands keep running on the old chain and hold its concurrency slot until they
+finish, so the old and new caps overlap for the length of that drain window:
+a profile capped at `max_inflight: 20` can have up to 20 pre-swap requests
+still draining while the new chain admits another 20. The same goes for
+`clients.global_concurrency`. The overlap clears on its own as the old
+requests return.
+
+State is not carried across the old and new chains, and there is no way to
+preserve it, since a profile can change shape between reloads and there is
+no principled way to remap old counters onto a different limit. Sockguard
+logs a warning when a reload replaces a chain that actually held counters (a
+token bucket, a per-profile concurrency cap, or the global one), so this
+shows up as an expected reload side effect rather than an unexplained gap in
+your throttling data. A profile that sets only `limits.priority` has no
+counters to discard, so reloading it stays quiet.
+
+### Validation
+
+Sockguard fails at startup with a clear error if any of these invariants are
+violated (fail-closed, never silent-disable):
+
+- `limits.rate.tokens_per_second` must be `> 0`
+- `limits.rate.tokens_per_second`, `burst` and `endpoint_costs[].cost` must be finite; `.nan` and `.inf` are refused
+- `limits.rate.burst` must be `>= tokens_per_second` and `>= 1`, or `0` (default `max(1, tokens_per_second)`)
+- `limits.rate.endpoint_costs[].path` must be non-empty and compile as a valid glob
+- `limits.rate.endpoint_costs[].cost` must be `>= 1` and `<= effective burst`
+- `limits.rate.endpoint_costs[].methods[]` must not contain empty strings
+- `limits.concurrency.max_inflight` must be `> 0`
+- `limits.concurrency.max_streams` must be `>= 0` when set (`0` disables the stream cap)
+- `clients.global_concurrency.max_inflight` must be `> 0` when set
+- `limits.priority` must be one of `low`, `normal`, or `high`
+
+### Observability
+
+When Prometheus metrics are enabled (`metrics.enabled: true`), two additional
+series appear:
+
+- `sockguard_throttle_requests_total{profile, reason_code, mode}`: counter incremented on every
+  denial by this subsystem. `reason_code` is one of `rate_limit_exceeded`,
+  `concurrency_cap`, `stream_cap`, or `priority_floor`.
+- `sockguard_inflight_requests{profile}`: gauge tracking the current in-flight
+  count for profiles that have `max_inflight` configured.
+
+Audit log events for throttle denials are sampled to the first occurrence of
+each `(client, reason)` pair per second to avoid log-volume blowout under load.
+The Prometheus counters are not sampled. `priority_floor` audit records
+additionally carry `priority`, `current_global_inflight`, `priority_threshold`,
+and `global_max_inflight` so operators can attribute denials to specific tiers.
