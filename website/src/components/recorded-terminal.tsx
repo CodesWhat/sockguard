@@ -17,9 +17,8 @@ const SCENE_LABEL: Record<string, string> = {
   enforce: "flip to enforce",
 };
 
-const ART = /[▀-▟]/;
-
 type Seg = { t: string; c?: string };
+type Command = Extract<TerminalEvent, { k: "cmd" }>;
 
 // Split the unclassed segments on `re`, tagging each match with `cls`.
 function tag(segs: Seg[], re: RegExp, cls: (m: string) => string): Seg[] {
@@ -83,10 +82,20 @@ function Line({ ev, typed, caret }: { ev: TerminalEvent; typed?: number; caret?:
     );
   }
   if (ev.k === "note") return <div className="tl note">{ev.s}</div>;
-  const art = ART.test(ev.s);
+  if (ev.k === "art") {
+    // 7px per column and square half-cells; CSS only ever scales it down.
+    return (
+      <div className="tl art">
+        {/* biome-ignore lint/performance/noImgElement: a static SVG, nothing to optimize */}
+        <img src={ev.src} alt="" width={ev.cols * 7} height={ev.rows * 14} />
+      </div>
+    );
+  }
   let body: ReactNode = " ";
   if (ev.s) {
-    body = highlight(ev.s).map((seg, i) => {
+    // The binary's own styling wins; unstyled lines go through the highlighter.
+    const segs: Seg[] = ev.runs ?? highlight(ev.s);
+    body = segs.map((seg, i) => {
       const key = `${i}-${seg.t.length}`;
       return seg.c ? (
         <span key={key} className={seg.c}>
@@ -97,7 +106,7 @@ function Line({ ev, typed, caret }: { ev: TerminalEvent; typed?: number; caret?:
       );
     });
   }
-  return <div className={`tl ${art ? "art" : "out"}`}>{body}</div>;
+  return <div className="tl out">{body}</div>;
 }
 
 const sceneById = (id: string) => TERMINAL.scenes.find((s) => s.id === id) as TerminalScene;
@@ -108,7 +117,7 @@ export function RecordedTerminal() {
   const first = sceneById("audit");
   const [active, setActive] = useState(first.id);
   const [shown, setShown] = useState<TerminalEvent[]>(() => flatten([first]));
-  const [typing, setTyping] = useState<{ ev: TerminalEvent; n: number } | null>(null);
+  const [typing, setTyping] = useState<{ ev: Command; n: number } | null>(null);
   const [live, setLive] = useState("");
   const [state, setState] = useState<"idle" | "playing" | "done">("idle");
   const rootRef = useRef<HTMLDivElement>(null);
@@ -148,7 +157,7 @@ export function RecordedTerminal() {
       const ev = queue[i++];
       if (ev.k !== "cmd") {
         setShown((s) => [...s, ev]);
-        timer.current = setTimeout(step, ART.test(ev.s) ? 22 : ev.s.startsWith("{") ? 70 : 34);
+        timer.current = setTimeout(step, ev.k === "art" ? 500 : ev.s.startsWith("{") ? 70 : 34);
         return;
       }
       const speed = ev.p === "client" ? 7 : 22;
@@ -260,12 +269,15 @@ export function RecordedTerminal() {
         <summary>Provenance and redactions</summary>
         <div>
           Real output from the binary built from the v{TERMINAL.version} tag (commit{" "}
-          {TERMINAL.commit}), recorded {TERMINAL.date}. The upstream is a local stub on a unix
-          socket, not a Docker daemon, and the requests are curl through the proxy. Configs are the
-          repo&apos;s <code>discovery.yaml</code> and <code>portwing.yaml</code> with only the
-          socket paths changed to /tmp. Stdout and stderr are interleaved in arrival order. The
-          enforce scene flips <code>mode: audit</code> to <code>mode: enforce</code> and restarts;
-          its startup banner is omitted. No redactions were needed (paths are /tmp scratch).
+          {TERMINAL.commit}), recorded {TERMINAL.date} (UTC) in a pseudo-terminal, 100 columns wide
+          with truecolor on. Colors are the ones the program printed, and the logo is redrawn as an
+          image from the printed cells. The upstream is a local stub on a unix socket, not a Docker
+          daemon, and the requests are curl through the proxy. Configs are{" "}
+          <code>app/configs/discovery.yaml</code> and <code>app/configs/portwing.yaml</code> at that
+          tag, with only the socket paths in <code>discovery.yaml</code> changed to a temporary
+          directory under /tmp. Stdout and stderr appear in arrival order. The enforce scene flips{" "}
+          <code>mode: audit</code> to <code>mode: enforce</code> and restarts; its startup output is
+          omitted. No redactions were needed.
         </div>
       </details>
       <p className="sr" aria-live="polite">
