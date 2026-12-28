@@ -74,6 +74,43 @@ CHANGELOG. Built-in Buildx Dockerfile builds now use the mediated gateway;
 see [Security](/security#standard-buildx-dockerfile-builds). Unix container-label
 identity remains a documented limit; use distinct UID/GID client profiles.
 
+## Upgrading to v3.6
+
+v3.6 refuses some config files that v3.5 loaded, mostly ones where a setting
+was silently dropped or read differently from one start to the next. Check
+yours with the v3.6 binary or image before you switch:
+
+```bash
+sockguard validate --strict --config sockguard.yaml
+```
+
+These no longer load:
+
+- a second YAML document in the file, or content after the first one ends
+- the same setting written twice, in two letter cases or both nested and dotted
+- dotted keys that reach into a list, `mutations`, `approvals` or `otlp.headers`
+- a blank or a boolean for a number, a fraction for a whole number, and a
+  number too large for its setting
+- unknown keys in the entries that assign clients to profiles
+
+Some requests and outputs change too:
+
+- `docker swarm init --default-addr-pool` needs
+  `request_body.swarm.allow_default_addr_pool: true`, and so does a subnet size
+  other than 24.
+- `routes` on a Podman network create needs
+  `libpod_network.allow_custom_ipam_config: true`.
+- User IDs above 2147483647 are refused where a non-root user is required.
+- `SOCKGUARD_*` variables that name a whole block or something inside a list
+  are ignored with a warning.
+- The rule number in access logs, audit logs and traces is `-1` when no rule
+  was evaluated. It used to be `0`, which is the first rule.
+- Injected label names keep their letter case, so `Owner.Id` is no longer
+  written as `owner.id`.
+
+The [changelog](https://github.com/CodesWhat/sockguard/blob/main/CHANGELOG.md)
+has the full list.
+
 ## From Sockguard v2 to v3
 
 [v3.0.0](https://github.com/CodesWhat/sockguard/releases/tag/v3.0.0) promotes
