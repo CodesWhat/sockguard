@@ -66,7 +66,7 @@ layers|Rollout Modes|Sockguard's per-profile rollout modes (enforce / warn / aud
   migrationGuide: "from-wollomaticsocket-proxy",
   migrationTitle: "Coming from wollomatic?",
   migrationDescription:
-    "Your regex path rules translate into Sockguard's glob rule blocks. Body inspection rules replace the bind-mount filter with full coverage. The upstream watchdog is built in, and you get a /health endpoint and Prometheus metrics on top.",
+    "Rewrite your regex paths as glob patterns and move your bind-mount restrictions into the container creation policy. Test each route with sockguard match before switching clients.",
   jsonLdName: "wollomatic socket-proxy alternative: Sockguard vs wollomatic",
   jsonLdDescription: "Sockguard as a wollomatic socket-proxy alternative.",
 } satisfies ComparisonRouteRawConfig;
