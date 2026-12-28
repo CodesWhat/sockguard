@@ -8,7 +8,7 @@ image:
   # branch pins appVersion@sha256:<multi-arch manifest-list digest>; see
   # RELEASING.md's Helm chart section. Override with --set image.tag=… to
   # track a different tag.
-  tag: "3.6.0@sha256:6d8c8bc2c4443f16195816aa91a5ebcbe3a8ff03d20ce1cccb1a3817faebb7a3"
+  tag: "3.6.1@sha256:1e18d31a2f0489e6cab6a4a6a1bd5377d5e999323184c135ba6d551e72427494"
   pullPolicy: IfNotPresent
 
 # Path the liveness/readiness probes hit. Must match config.health.path below.
