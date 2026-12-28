@@ -65,6 +65,20 @@ test("parseAccessLog keeps only complete access records", () => {
   assert.equal(records[1].decision, "allow");
 });
 
+test("parseAccessLog skips only the image's own healthcheck", () => {
+  const records = parseAccessLog(
+    [
+      '{"msg":"request","method":"GET","path":"/health","normalized_path":"","status":200}',
+      '{"msg":"request_denied","method":"GET","path":"/health","normalized_path":"","status":403}',
+      '{"msg":"request","method":"GET","path":"/other","normalized_path":"","status":200}',
+    ].join("\n"),
+  );
+  assert.deepEqual(
+    records.map((r) => r.status),
+    [403, 200],
+  );
+});
+
 test("shapePath classifies IDs and collapses runs", () => {
   assert.equal(shapePath("/containers/abc123/logs"), "/containers/*/logs");
   assert.equal(shapePath("/containers/json"), "/containers/json");
