@@ -82,16 +82,21 @@ started.`,
 		fmt.Fprintln(cmd.ErrOrStderr(), healthcheckLine("unhealthy: "+err.Error()))
 		return err
 	}
+	usageFail := func(cmd *cobra.Command, err error) error {
+		err = fail(cmd, err)
+		printHelpHint(cmd)
+		return err
+	}
 	cmd.Args = func(cmd *cobra.Command, args []string) error {
 		if err := cobra.NoArgs(cmd, args); err != nil {
-			return fail(cmd, err)
+			return usageFail(cmd, err)
 		}
 		return nil
 	}
-	cmd.SetFlagErrorFunc(fail)
+	cmd.SetFlagErrorFunc(usageFail)
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		if timeout <= 0 {
-			return fail(cmd, errors.New("--timeout must be positive"))
+			return usageFail(cmd, errors.New("--timeout must be positive"))
 		}
 		ctx := cmd.Context()
 		if ctx == nil {
@@ -115,7 +120,7 @@ started.`,
 				// to start on a bad config and hot reload keeps the old one, so
 				// the running proxy is fine, and a false "unhealthy" would get
 				// the container killed.
-				fmt.Fprintln(cmd.OutOrStdout(), healthcheckLine("healthy: not checked, "+err.Error()))
+				fmt.Fprintln(cmd.OutOrStdout(), healthcheckLine("not checked: "+err.Error()))
 				return nil
 			}
 		}
@@ -124,7 +129,7 @@ started.`,
 		message, err := probeHealth(ctx, target)
 		if err != nil {
 			if reason := healthcheckUnknown(err, target, settings); !explicit && reason != "" {
-				fmt.Fprintln(cmd.OutOrStdout(), healthcheckLine("healthy: not checked, "+reason+": "+err.Error()))
+				fmt.Fprintln(cmd.OutOrStdout(), healthcheckLine("not checked: "+reason+": "+err.Error()))
 				return nil
 			}
 			return fail(cmd, err)

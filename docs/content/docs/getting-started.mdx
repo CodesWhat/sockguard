@@ -108,6 +108,10 @@ Download from [GitHub Releases](https://github.com/CodesWhat/sockguard/releases)
 sockguard serve -c /etc/sockguard/sockguard.yaml
 ```
 
+If `serve` reports that the upstream socket isn't found, mount the Docker socket
+at the path it names, or point `--upstream-socket` (or `upstream.socket`) at
+yours.
+
 This guide uses a unix socket because it is the simplest secure deployment. If you expose Sockguard on non-loopback TCP, configure `listen.tls` for mutual TLS. Plaintext remote TCP requires the two-flag legacy opt-in — both `SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true` and `SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true`.
 
 ### v3
@@ -212,7 +216,9 @@ a shared directory for the listener and set `--host` to the socket's host path.
 `sockguard match` reads the same config, applies the same path
 normalization as the running proxy, and reports the decision in
 text (default) or JSON (`-o json`). Use it to sanity-check a
-ruleset before any traffic hits the proxy. The JSON output is described by
+ruleset before any traffic hits the proxy. If there's no file at the default
+config path, `match`, `validate` and `verify` print `not found, using built-in
+defaults` next to the path. The JSON output is described by
 [`match.schema.json`](https://getsockguard.com/schema/match.schema.json).
 
 To see what a client profile would do, add `--profile NAME`, or `--source-ip IP`
@@ -301,6 +307,10 @@ traffic came from; rules from a named profile belong under that profile, not the
 root `rules:` list. It never writes a config file and nothing it prints is
 active until you copy it in, so treat every rule as a suggestion that needs
 review. Each rule carries a comment saying so, and write methods are flagged.
+
+Lines that aren't sockguard log records are counted as skipped. If none of the
+input can be read as a record, a warning on stderr says it doesn't look like a
+sockguard JSON log, so check that the proxy ran with `log.format: json`.
 
 What it will and won't include:
 

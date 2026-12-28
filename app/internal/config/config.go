@@ -118,6 +118,10 @@ type Config struct {
 	InsecureAllowBodyBlindWrites  bool               `mapstructure:"insecure_allow_body_blind_writes"`
 	InsecureAllowReadExfiltration bool               `mapstructure:"insecure_allow_read_exfiltration"`
 
+	// fileNotFound is set by a load that found no file at its path and fell
+	// back to the built-in defaults.
+	fileNotFound bool
+
 	// explicitLegacyListen records whether the legacy listen.* fields were
 	// set explicitly — a YAML key, a SOCKGUARD_LISTEN_* environment
 	// variable, or the --listen-socket CLI flag — as opposed to left at
@@ -2726,6 +2730,10 @@ type MatchConfig struct {
 	// always satisfies a deny rule.
 	Body map[string][]string `mapstructure:"body"`
 }
+
+// FileNotFound reports that the load found no file at its path, so this config
+// is the built-in defaults plus any environment overrides.
+func (c *Config) FileNotFound() bool { return c != nil && c.fileNotFound }
 
 // Defaults returns a Config with sensible defaults.
 //

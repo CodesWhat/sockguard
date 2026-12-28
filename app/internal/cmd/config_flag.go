@@ -8,6 +8,25 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// defaultsNotice follows a config path that no file was found at.
+const defaultsNotice = "not found, using built-in defaults"
+
+// describeConfig names the config a command ran with.
+func describeConfig(path string, notFound bool) string {
+	if notFound {
+		return path + " " + defaultsNotice
+	}
+	return path
+}
+
+// wrapOnce adds prefix to err unless its message already starts with it.
+func wrapOnce(prefix string, err error) error {
+	if strings.HasPrefix(err.Error(), prefix) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", prefix, err)
+}
+
 func requireExplicitConfigFile(cmd *cobra.Command, configPath string) error {
 	flag := cmd.Flag("config")
 	if flag == nil && cmd.Root() != nil {

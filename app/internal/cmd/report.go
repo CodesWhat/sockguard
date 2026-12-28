@@ -42,7 +42,7 @@ func runReport(cmd *cobra.Command, args []string) error {
 	switch output {
 	case reportOutputText, reportOutputJSON, reportOutputMarkdown:
 	default:
-		return fmt.Errorf("unsupported output format %q (must be text, json, or markdown)", reportOutput)
+		return usageErrorf("unsupported output format %q (must be text, json, or markdown)", reportOutput)
 	}
 
 	if err := requireExplicitConfigFile(cmd, cfgFile); err != nil {
@@ -69,10 +69,15 @@ func runReport(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("config load: config file %q could not be read", cfgFile)
 	}
 
+	// The report itself carries no paths, so the path goes to stderr.
+	if cfg.FileNotFound() {
+		fmt.Fprintf(cmd.ErrOrStderr(), "config file %s\n", describeConfig(cfgFile, true))
+	}
+
 	config.ApplyCompat(cfg, discardLogger)
 
 	if _, err := validateAndCompileRules(cfg); err != nil {
-		return fmt.Errorf("config validation: %w", err)
+		return wrapOnce("config validation", err)
 	}
 
 	report := compliance.Generate(cfg, data)

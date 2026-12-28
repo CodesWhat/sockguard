@@ -1353,3 +1353,27 @@ func TestLoadWithDataMissingFileStillUsesDefaults(t *testing.T) {
 		t.Fatalf("LoadWithData(\"\") error = %v", err)
 	}
 }
+
+func TestLoadRecordsAMissingFile(t *testing.T) {
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.yaml")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, path string
+		want       bool
+	}{
+		{"missing", filepath.Join(dir, "missing.yaml"), true},
+		{"empty", empty, false},
+		{"no path", "", false},
+	} {
+		cfg, err := Load(tt.path)
+		if err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		if got := cfg.FileNotFound(); got != tt.want {
+			t.Errorf("%s: FileNotFound() = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}

@@ -29,7 +29,9 @@ validation and rule compilation. It doesn't check the `DOCKER_HOST`,
 `DOCKER_TLS` or `DOCKER_TLS_VERIFY` upstream settings that `validate` checks,
 so `validate` can reject an environment that `report` accepts. An invalid config, or a `-c` path that doesn't exist or
 can't be read, exits non-zero and prints no report. Without `-c`, a missing
-default file falls back to the built-in defaults, as it does for `match`.
+default file falls back to the built-in defaults, as it does for `match`. The
+report then has `config_not_found: true` in JSON and a report note, and stderr
+names the path it looked for.
 `report` takes no positional arguments; pass the file with `-c`.
 
 A successful report does not mean `serve` will accept the config. `report`

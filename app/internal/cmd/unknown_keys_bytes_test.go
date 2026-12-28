@@ -177,7 +177,7 @@ func TestPolicyBundleReloadWarnsOnlyFromVerifiedBytes(t *testing.T) {
 	}
 }
 
-func signedServeFixture(t *testing.T, verifyErr error) (stderr string, runErr error) {
+func signedServeFixture(t *testing.T, verifyErr error, logFormat string) (stderr string, runErr error) {
 	t.Helper()
 	const trustPath = "/operator/policy-trust.yaml"
 	const candidateYAML = "policy_bundle:\n  signature_path: /candidate/cfg.bundle.json\ncandidate_junk: 1\n"
@@ -188,6 +188,11 @@ func signedServeFixture(t *testing.T, verifyErr error) (stderr string, runErr er
 	cmd.Flags().String("policy-bundle-trust-config", "", "")
 	if err := cmd.Flags().Set("policy-bundle-trust-config", trustPath); err != nil {
 		t.Fatal(err)
+	}
+	if logFormat != "" {
+		if err := cmd.Flags().Set("log-format", logFormat); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var errBuf bytes.Buffer
 	cmd.SetErr(&errBuf)
@@ -218,11 +223,11 @@ func signedServeFixture(t *testing.T, verifyErr error) (stderr string, runErr er
 }
 
 func TestServeSignedModeWarnsOnlyFromVerifiedBytes(t *testing.T) {
-	stderr, err := signedServeFixture(t, nil)
+	stderr, err := signedServeFixture(t, nil, "")
 	if err == nil || !strings.Contains(err.Error(), "stop") {
 		t.Fatalf("runServeWithDeps() error = %v, want stop", err)
 	}
-	if !strings.Contains(stderr, "key=verified_junk") {
+	if !strings.Contains(stderr, `"key":"verified_junk"`) {
 		t.Fatalf("expected warning from verified bytes:\n%s", stderr)
 	}
 	if strings.Contains(stderr, "candidate_junk") {
@@ -230,8 +235,18 @@ func TestServeSignedModeWarnsOnlyFromVerifiedBytes(t *testing.T) {
 	}
 }
 
+func TestServeSignedModeUsesLogFormatOverrideAfterVerification(t *testing.T) {
+	stderr, err := signedServeFixture(t, nil, "text")
+	if err == nil || !strings.Contains(err.Error(), "stop") {
+		t.Fatalf("runServeWithDeps() error = %v, want stop", err)
+	}
+	if !strings.Contains(stderr, "key=verified_junk") {
+		t.Fatalf("expected a text warning from verified bytes:\n%s", stderr)
+	}
+}
+
 func TestServeSignedModeFailedVerificationWarnsNothing(t *testing.T) {
-	stderr, err := signedServeFixture(t, errors.New("bad signature"))
+	stderr, err := signedServeFixture(t, errors.New("bad signature"), "")
 	if err == nil || !strings.Contains(err.Error(), "policy bundle") {
 		t.Fatalf("runServeWithDeps() error = %v, want policy bundle failure", err)
 	}
@@ -256,7 +271,7 @@ func TestServeUnsignedWarnsOnLoadedBytes(t *testing.T) {
 	if err := runServeWithDeps(cmd, nil, deps); !errors.Is(err, stop) {
 		t.Fatalf("error = %v, want stop", err)
 	}
-	if loads != 1 || strings.Count(errBuf.String(), "key=loaded_junk") != 1 {
+	if loads != 1 || strings.Count(errBuf.String(), `"key":"loaded_junk"`) != 1 {
 		t.Fatalf("loads=%d stderr:\n%s", loads, errBuf.String())
 	}
 }

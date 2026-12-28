@@ -17,6 +17,7 @@ func Generate(cfg *config.Config, configBytes []byte) Report {
 		Benchmark:        Benchmark,
 		SockguardVersion: version.Version,
 		ConfigSHA256:     hex.EncodeToString(sum[:]),
+		ConfigNotFound:   cfg.FileNotFound(),
 		Disclaimer:       Disclaimer,
 		Notes:            reportNotes(cfg),
 		Controls:         make([]ControlResult, 0, len(controls)),
@@ -57,6 +58,9 @@ func Generate(cfg *config.Config, configBytes []byte) Report {
 
 func reportNotes(cfg *config.Config) []string {
 	notes := []string{}
+	if cfg.FileNotFound() {
+		notes = append(notes, "Config file not found, using built-in defaults.")
+	}
 	if cfg.PolicyBundle.Enabled {
 		notes = append(notes, "policy_bundle.enabled is true. This report validates the config only; it does not check signed-policy startup requirements (the out-of-band trust config and the bundle signature), so serve can still refuse this config.")
 	}

@@ -9,11 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Say when there's no file at the default config path. `validate`, `verify`, `match`, `report` and `serve` now print `not found, using built-in defaults`, and the JSON output of `match`, `verify` and `report` has a new `config_not_found` field. `match` no longer fails in that case. A missing `-c` path still fails.
+- Print the startup banner only when stderr is a terminal, and write `serve`'s startup warnings in your log format, so a JSON log stays JSON. The `sockguard started` line now includes the commit, log format and access log setting.
+- Stop printing the usage text after a runtime error. A mistyped flag or argument now prints the error and a line pointing to `--help`.
+- Say what to do when the Docker socket is missing, and stop repeating words such as `config validation` in error messages.
+- `policy suggest` counts lines that aren't log records as skipped, and warns when none of the input is a sockguard JSON log.
 - Build the image from source with Podman 4.9, the version on Ubuntu 24.04. It failed in v3.6.0 with an attempt to pull `runtime-amd64`. The published images weren't affected.
 - The Watchtower, Drydock, Portwing and Portainer presets can recreate containers on cgroup v1 hosts such as Synology. Sockguard refused the new container because it replays `CgroupnsMode: "host"`, and Watchtower had already removed the old one by then. The presets now set `allow_host_cgroupns_on_cgroup_v1: true`, which has no effect on cgroup v2. It also stays off now when a cgroup v1 daemon is set to `default-cgroupns-mode: private`. Arcane's standalone updates opt-in includes it too. If you use a copy of a preset, set it in yours.
 
 ### Changed
 
+- `serve` and `verify` now refuse positional arguments, which `serve` used to ignore. If a script or service passes the config file on its own, change it to `-c <file>`.
+- `healthcheck` starts its line with `not checked:` instead of `healthy:` when it couldn't check. The exit code is still 0. If you match on the text, update the match.
 - Updates the signature verification libraries (sigstore, sigstore-go and go-tuf). Malformed or weak Ed25519 keys and signatures are now refused, and a config that lists such a key doesn't load.
 - Building the website and docs needs Node 22.15 or newer.
 

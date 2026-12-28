@@ -265,8 +265,9 @@ func TestHealthcheckStalledBodyOnNonOKIsATimeout(t *testing.T) {
 func TestHealthcheckBadInvocation(t *testing.T) {
 	for _, args := range [][]string{{"--timeout", "0s"}, {"--timeout", "soon"}, {"extra"}, {"--nope"}} {
 		_, stderr, err := runHealthcheckCLI(t, "", args...)
-		if err == nil || strings.Count(stderr, "\n") != 1 {
-			t.Errorf("%v: error = %v, stderr = %q; want one line and an error", args, err, stderr)
+		const hint = "\nRun 'sockguard healthcheck --help' for usage.\n"
+		if err == nil || strings.Count(stderr, "\n") != 2 || !strings.HasSuffix(stderr, hint) {
+			t.Errorf("%v: error = %v, stderr = %q; want one line, the help hint and an error", args, err, stderr)
 		}
 	}
 }
@@ -405,9 +406,9 @@ func TestHealthcheckContainerMode(t *testing.T) {
 		{name: "docker-init in front", argv: []string{"/sbin/docker-init", "--", "/sockguard", "--config=" + upConfig}, healthy: true, want: up},
 		{name: "probe address from args", argv: []string{"/sockguard", "serve", "-c", sickConfig, "--health-probe-address", up}, healthy: true, want: up},
 		{name: "failed probe", argv: []string{"/sockguard", "serve", "-c", sickConfig}, want: "503"},
-		{name: "broken config", argv: []string{"/sockguard", "serve", "-c", broken}, healthy: true, want: "not checked, config load"},
+		{name: "broken config", argv: []string{"/sockguard", "serve", "-c", broken}, healthy: true, want: "not checked: config load"},
 		{name: "absent explicit config", argv: []string{"/sockguard", "serve", "-c", absent}, healthy: true, want: "not checked"},
-		{name: "unparseable args", argv: []string{"/sockguard", "serve", "--nope"}, healthy: true, want: "not checked, serve arguments"},
+		{name: "unparseable args", argv: []string{"/sockguard", "serve", "--nope"}, healthy: true, want: "not checked: serve arguments"},
 		{name: "validate falls back to env", argv: []string{"/sockguard", "validate", "-c", sickConfig}, env: up, healthy: true, want: up},
 		{name: "no sockguard falls back to env", argv: []string{"/sbin/init"}, env: sick, want: "503"},
 	}
@@ -476,7 +477,7 @@ func TestHealthcheckContainerModeConnectFailure(t *testing.T) {
 	t.Cleanup(func() { close(release) })
 	missing := filepath.Join(t.TempDir(), "missing.sock")
 
-	const guessed = "not checked, serve's arguments couldn't be read"
+	const guessed = "not checked: serve's arguments couldn't be read"
 	tests := []struct {
 		name    string
 		argv    []string // nil means the command line can't be read
@@ -551,7 +552,7 @@ func TestHealthcheckSocketPermissionDenied(t *testing.T) {
 			}
 			stdout, stderr, err := runHealthcheckCLI(t, cmdline, tt.args...)
 			out := stdout + stderr
-			if (err == nil) != tt.healthy || (tt.healthy && !strings.Contains(out, "not checked, no permission")) {
+			if (err == nil) != tt.healthy || (tt.healthy && !strings.Contains(out, "not checked: no permission")) {
 				t.Fatalf("error = %v, output = %q; want healthy=%v", err, out, tt.healthy)
 			}
 		})
@@ -607,7 +608,7 @@ func TestHealthcheckConfigChangedSinceStart(t *testing.T) {
 	refused := closedAddress(t)
 	listen := func(address string) string { return "listen:\n  address: " + address + "\n" }
 
-	const notChecked = "not checked, the config file changed after sockguard started"
+	const notChecked = "not checked: the config file changed after sockguard started"
 	const (
 		before = -time.Minute // the file is newer than the process
 		after  = time.Minute  // the file is older than the process
@@ -661,7 +662,7 @@ func TestHealthcheckConfigChangedPreservedMtime(t *testing.T) {
 	root := writeProcRoot(t, "/sockguard", "serve", "-c", path)
 	writeProcStart(t, root, "sockguard", time.Now().Add(-time.Minute))
 	stdout, stderr, err := runHealthcheckCLI(t, root)
-	if err != nil || !strings.Contains(stdout, "not checked, the config file changed") {
+	if err != nil || !strings.Contains(stdout, "not checked: the config file changed") {
 		t.Fatalf("error = %v, output = %q", err, stdout+stderr)
 	}
 }

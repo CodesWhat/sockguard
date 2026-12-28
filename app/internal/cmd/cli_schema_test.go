@@ -37,6 +37,7 @@ var (
 
 var matchFieldDocs = map[string]string{
 	"matchResult.Config":         "Config file path.",
+	"matchResult.ConfigNotFound": "No file was found at that path, so the built-in defaults were used.",
 	"matchResult.Method":         "HTTP method, uppercased.",
 	"matchResult.Path":           "Path as given, without its query.",
 	"matchResult.Query":          "Query string as given.",
@@ -110,10 +111,11 @@ var versionFieldDocs = map[string]string{
 }
 
 var verifyFieldDocs = map[string]string{
-	"verifyReport.Config":  "Config file path.",
-	"verifyReport.Version": "Sockguard version.",
-	"verifyReport.Status":  "fail when any check failed.",
-	"verifyReport.Checks":  "Every check, in the order it ran.",
+	"verifyReport.Config":         "Config file path.",
+	"verifyReport.ConfigNotFound": "No file was found at that path, so the built-in defaults were checked.",
+	"verifyReport.Version":        "Sockguard version.",
+	"verifyReport.Status":         "fail when any check failed.",
+	"verifyReport.Checks":         "Every check, in the order it ran.",
 
 	"verifyCheck.Name":   "Which check.",
 	"verifyCheck.Status": "A skipped check doesn't apply and doesn't fail the run.",

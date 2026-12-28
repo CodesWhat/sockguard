@@ -214,7 +214,7 @@ appends the suggestion to a file on this machine.`,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if outFile != "" && !remember {
-				return errors.New("--out needs --remember")
+				return usageErrorf("--out needs --remember")
 			}
 			client, err := c.client(cmd)
 			if err != nil {

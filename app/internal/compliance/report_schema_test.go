@@ -28,6 +28,7 @@ var reportFieldDocs = map[string]string{
 	"Report.Benchmark":        "Benchmark release the control table mirrors.",
 	"Report.SockguardVersion": "Sockguard build that made the report.",
 	"Report.ConfigSHA256":     "SHA-256 of the config file bytes.",
+	"Report.ConfigNotFound":   "No file was found at the config path, so the report describes the built-in defaults.",
 	"Report.Disclaimer":       "What the report does and doesn't prove.",
 	"Report.Summary":          "Controls counted per status.",
 	"Report.Notes":            "Notes on the whole report.",
