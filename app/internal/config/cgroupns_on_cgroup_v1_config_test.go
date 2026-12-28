@@ -40,3 +40,32 @@ func TestAllowHostCgroupNSOnCgroupV1(t *testing.T) {
 		t.Fatal("env var did not set the option")
 	}
 }
+
+// These presets serve tools that replay a container's inspect output into a
+// create. On cgroup v1 that output carries CgroupnsMode "host", and Watchtower
+// removes the old container first, so refusing the create loses it.
+func TestRecreatePresetsAllowHostCgroupNSOnCgroupV1(t *testing.T) {
+	var presets []string
+	for _, pattern := range []string{"watchtower*.yaml", "drydock*.yaml", "portwing*.yaml", "portainer*.yaml"} {
+		matches, err := filepath.Glob(filepath.Join("..", "..", "configs", pattern))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(matches) == 0 {
+			t.Fatalf("no preset matches %s", pattern)
+		}
+		presets = append(presets, matches...)
+	}
+	for _, path := range presets {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			loaded, err := Load(path)
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			cc := loaded.RequestBody.ContainerCreate
+			if !cc.AllowHostCgroupNSOnCgroupV1 || cc.AllowHostCgroupNS {
+				t.Fatalf("OnCgroupV1 = %v, AllowHostCgroupNS = %v, want true/false", cc.AllowHostCgroupNSOnCgroupV1, cc.AllowHostCgroupNS)
+			}
+		})
+	}
+}

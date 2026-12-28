@@ -270,6 +270,10 @@ func TestPresetChainArcaneRefusesUpdaterRecreate(t *testing.T) {
 // TestPresetChainArcaneOptInUpdaterRecreate uncomments the preset's standalone
 // updates opt-in and replays a running container, MAC address included.
 func TestPresetChainArcaneOptInUpdaterRecreate(t *testing.T) {
+	// On cgroup v1 the replay also carries CgroupnsMode "host".
+	if !loadArcaneOptIn(t, arcaneOptInKeys...).RequestBody.ContainerCreate.AllowHostCgroupNSOnCgroupV1 {
+		t.Error("opt-in leaves allow_host_cgroupns_on_cgroup_v1 off")
+	}
 	status, out, body := arcaneRecreate(t, arcaneCase{}, arcaneOptIn(t, arcaneOptInKeys...))
 	if status != http.StatusCreated || body == nil {
 		t.Fatalf("create status = %d, body = %s, want 201", status, strings.TrimSpace(out))

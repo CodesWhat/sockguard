@@ -40,6 +40,11 @@ request_body:
     # ReadonlyPaths, or adds a custom extra masked or read-only path, so a
     # container created with its own lists can't be recreated through here.
     deny_unconfined_system_paths: true
+    # On cgroup v1 hosts (e.g. Synology) a recreate replays
+    # HostConfig.CgroupnsMode "host", Docker's default there. Without this the
+    # new container is refused, sometimes after the old one is gone. It has no
+    # effect unless GET /info reports CgroupVersion "1" on every upstream endpoint.
+    allow_host_cgroupns_on_cgroup_v1: true
     allowed_bind_mounts: []
     # Recreate replays inspect output, which carries HostConfig.Runtime "runc"
     # on most daemons, so allowlist it.

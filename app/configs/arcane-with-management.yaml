@@ -137,9 +137,11 @@ request_body:
     deny_published_ports: true
 
     # STANDALONE UPDATES OPT-IN, piece 2 of 3: a replayed create carries
-    # HostConfig.Runtime "runc" on most daemons.
+    # HostConfig.Runtime "runc" on most daemons, and CgroupnsMode "host" on
+    # cgroup v1 hosts (e.g. Synology). The cgroup key has no effect on others.
     # allowed_runtimes:
     #   - runc
+    # allow_host_cgroupns_on_cgroup_v1: true
 
   # STANDALONE UPDATES OPT-IN, piece 3 of 3: the updater replays the running
   # container's endpoint MAC address.
