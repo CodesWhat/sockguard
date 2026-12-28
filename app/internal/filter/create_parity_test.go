@@ -457,6 +457,8 @@ var reasonDimensions = []struct{ contains, dim string }{
 	{"ExtraHosts", "extra-hosts"},
 	{"hostadd", "extra-hosts"},
 	{"runtime annotation", "annotations"},
+	{"proc option", "proc-options"},
+	{"only a proc mount", "proc-options"},
 	{"runtime \"", "runtime"},
 	{"oom_score_adj", "oom-score"},
 	{"OomScoreAdj", "oom-score"},

@@ -130,7 +130,7 @@ request_body:
       - "c 226:* rwm" # /dev/dri/* GPU class (char major 226, any minor)
     allow_tmpfs_privileged_options: false # deny privilege-escalating tmpfs options (dev, suid, exec); on a Podman upstream also require the bare noexec on every tmpfs, and noexec,nosuid,nodev on /dev (default)
     allow_log_path: false                 # deny a HostConfig.LogConfig.Config "path" option, the file a Podman upstream writes the container's log to on the daemon host (default)
-    allow_runtime_annotations: false      # deny HostConfig.Annotations keys under run.oci. on any upstream, and io.podman.annotations.cid-file/autoremove/autoremove-image on a Podman or unprobed upstream (default)
+    allow_runtime_annotations: false      # deny org.criu.config and HostConfig.Annotations keys starting with run.oci. or org.systemd.property. on any upstream, and io.podman.annotations.cid-file/autoremove/autoremove-image on a Podman or unprobed upstream (default)
     allowed_log_drivers: []               # opt-in allowlist for HostConfig.LogConfig.Type (and a "driver" entry in Config); empty enforces nothing, an empty Type is always permitted
     allowed_log_endpoint_options: []      # with allowed_log_drivers set: destination options (syslog-address, gelf-address, fluentd-address, loki-url, loki-proxy-url, splunk-url, awslogs-endpoint, awslogs-credentials-endpoint) are refused unless listed here; `name` allows any value, `name=value` only that value
     allowed_bind_propagation: []          # opt-in: when set, every bind's propagation (named, or the daemon's default when it names none) must be listed; e.g. [private, rprivate, slave, rslave]
@@ -212,7 +212,7 @@ request_body:
     allow_device_requests: false         # allow any gpus (default: denied); skips allowed_gpus
     allowed_gpus: []                     # exact gpus entries a create may carry, e.g. ["nvidia.com/gpu=0"]
     allowed_cdi_devices: []              # exact qualified CDI names allowed in devices, e.g. ["nvidia.com/gpu=0"]
-    deny_unconfined_system_paths: false  # deny unmask, the systempaths=unconfined equivalent (default: allowed)
+    deny_unconfined_system_paths: false  # deny unmask, the systempaths=unconfined equivalent, and proc or sysfs mounts[] entries (default: allowed)
     allow_all_devices: false      # allow every devices[] host path
     allowed_devices:              # devices[] host path allowlist (the part before the first ":")
       - /dev/dri
@@ -245,7 +245,7 @@ request_body:
     allow_env_host: false                 # deny env_host: true, which copies the daemon's environment into the container (default)
     allow_storage_opts: false             # deny a non-empty storage_opts map, per-container storage driver options such as a rootfs size quota (default)
     deny_negative_oom_score_adj: false    # opt-in: deny a negative oom_score_adj, same as container_create (default off)
-    allow_runtime_annotations: false      # deny annotations keys under run.oci. and io.podman.annotations.cid-file/autoremove/autoremove-image, which Podman acts on (default)
+    allow_runtime_annotations: false      # deny org.criu.config, annotations keys starting with run.oci. or org.systemd.property., and io.podman.annotations.cid-file/autoremove/autoremove-image, which Podman acts on (default)
     image_trust:                          # cosign signature verification on the "image" field (default: off); same semantics as container_create.image_trust above
       mode: off                           # off | warn | enforce
       require_rekor_inclusion: true
@@ -2397,7 +2397,15 @@ require the grant. The grant never expands `allowed_bind_mounts`.
 Native `bind`/`rbind` mount options enforce `allowed_bind_mounts` regardless of
 the mount type. Unmodeled native filesystem/device types, including raw `overlay`
 and `ext4`, are refused. Use constrained `bind` or `overlay_volumes` entries.
-Virtual tmpfs, ramfs, proc, sysfs, devpts, mqueue and cgroup mounts remain supported.
+Virtual tmpfs, ramfs, devpts and mqueue mounts remain supported. So are proc and
+sysfs, unless `deny_unconfined_system_paths` is on. A cgroup mount needs the `ro`
+option and may only add `nosuid`, `nodev`, `noexec` or `relatime`.
+
+Options for the container's `/proc` (`procfs_opts`, or a `proc-opts` security
+option) are limited to `hidepid=`, `gid=`, `subset=`, `ro`, `rw`, `nosuid`,
+`nodev`, `noexec` and `relatime`. Nothing else can be mounted at `/proc`: a bind,
+volume or tmpfs there is refused, while `/host/proc` and other paths work as
+before.
 
 CDI `DeviceRequests` with raw host-device paths also require `allowed_devices`
 (or `allow_all_devices`), even with `allow_device_requests: true`. Qualified CDI
@@ -3095,7 +3103,7 @@ the gates below are denied before the request reaches Docker.
 | `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_DENY_NAMESPACE_PATH_MODE`    | `request_body.container_create.deny_namespace_path_mode`  | `false` | Deny `NetworkMode` values with an `ns:` prefix even when `allow_host_network` is on. |
 | `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_SYSCTLS`              | `request_body.container_create.allow_sysctls`             | `false` | Allow a non-empty `HostConfig.Sysctls` map (kernel parameter tuning).                |
 | `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_LOG_PATH`              | `request_body.container_create.allow_log_path`            | `false` | Allow a `HostConfig.LogConfig.Config` option a Podman upstream reads as the log path: `path` in any letter case, or a key that starts `path=`. Podman writes the container's output to that path on the daemon host. dockerd has no such option. |
-| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_RUNTIME_ANNOTATIONS`   | `request_body.container_create.allow_runtime_annotations` | `false` | Allow `HostConfig.Annotations` keys under `run.oci.` and `io.podman.annotations.cid-file`, `.autoremove` and `.autoremove-image`, which Podman acts on (`cid-file` names a host path Podman removes when the container is removed). The `run.oci.` keys are refused on every upstream, since dockerd forwards them to the OCI runtime. The Podman-only `io.podman.annotations.` keys are refused only when the upstream is not positively identified as Docker, so a pinned `upstream.flavor` counts as not identified. Other annotation keys pass. |
+| `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOW_RUNTIME_ANNOTATIONS`   | `request_body.container_create.allow_runtime_annotations` | `false` | Allow `HostConfig.Annotations` keys under `run.oci.` and `org.systemd.property.`, `org.criu.config`, and `io.podman.annotations.cid-file`, `.autoremove` and `.autoremove-image`, which Podman acts on (`cid-file` names a host path Podman removes when the container is removed). The `run.oci.` keys are refused on every upstream, since dockerd forwards them to the OCI runtime. The Podman-only `io.podman.annotations.` keys are refused only when the upstream is not positively identified as Docker, so a pinned `upstream.flavor` counts as not identified. Other annotation keys pass. |
 | `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_LOG_DRIVERS` | `request_body.container_create.allowed_log_drivers` | *empty* | Comma-separated allowlist of log drivers for `HostConfig.LogConfig.Type`. Empty enforces nothing. An empty driver always passes. |
 | `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_LOG_ENDPOINT_OPTIONS` | `request_body.container_create.allowed_log_endpoint_options` | *empty* | Comma-separated destination options (`syslog-address`, `gelf-address`, `fluentd-address`, `loki-url`, `loki-proxy-url`, `splunk-url`, `awslogs-endpoint`, `awslogs-credentials-endpoint`) allowed for `HostConfig.LogConfig.Type`. Each entry is `name` or `name=value`; a value that contains a comma can only be set in YAML. Only consulted while the matching driver list is set. |
 | `SOCKGUARD_REQUEST_BODY_CONTAINER_CREATE_ALLOWED_BIND_PROPAGATION` | `request_body.container_create.allowed_bind_propagation` | *empty* | Opt-in. Comma-separated propagation modes (`private`, `rprivate`, `shared`, `rshared`, `slave`, `rslave`) a bind may end up with. Empty enforces nothing. |
@@ -3174,12 +3182,12 @@ Podman's native `POST /libpod/containers/create` counterpart to `container_creat
 | `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_DEVICE_CGROUP_RULES` | `request_body.libpod_container_create.allow_device_cgroup_rules` | `false` | Allow any `device_cgroup_rule` entry. Prefer the allowlist below instead. |
 | `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOWED_DEVICE_CGROUP_RULES` | `request_body.libpod_container_create.allowed_device_cgroup_rules` | *empty* | Comma-separated `<type> <major>:<minor> <perms>` rules allowed for `device_cgroup_rule`; same matching as `container_create`. |
 | `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_DEVICE_REQUESTS` | `request_body.libpod_container_create.allow_device_requests` | `false` | Allow any `gpus` (Podman 6+). A libpod body has no driver, count or capability sets, so the libpod form of an exact grant is `allowed_gpus` (YAML-only), with `allowed_cdi_devices` for CDI names in `devices`; see [Exact GPU and CDI grants](#exact-gpu-and-cdi-grants). |
-| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_DENY_UNCONFINED_SYSTEM_PATHS` | `request_body.libpod_container_create.deny_unconfined_system_paths` | `false` | Deny a non-empty `unmask`, which clears the default masked paths like `systempaths=unconfined`. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_DENY_UNCONFINED_SYSTEM_PATHS` | `request_body.libpod_container_create.deny_unconfined_system_paths` | `false` | Deny a non-empty `unmask`, which clears the default masked paths like `systempaths=unconfined`, and `proc` or `sysfs` entries in `mounts`. |
 | `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_UNIFIED_CGROUP_SETTINGS` | `request_body.libpod_container_create.allow_unified_cgroup_settings` | `false` | Allow a non-empty `unified` map, raw cgroup v2 control values written straight into the container's cgroup. |
 | `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_ENV_HOST` | `request_body.libpod_container_create.allow_env_host` | `false` | Allow `env_host: true`, which copies the Podman daemon's environment into the container. Still refused while `allowed_env_vars`, `denied_env_vars` or `allowed_env_values` is set. |
 | `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_STORAGE_OPTS` | `request_body.libpod_container_create.allow_storage_opts` | `false` | Allow a non-empty `storage_opts` map, per-container storage driver options such as a rootfs size quota. |
 | `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_DENY_NEGATIVE_OOM_SCORE_ADJ` | `request_body.libpod_container_create.deny_negative_oom_score_adj` | `false` | Deny an `oom_score_adj` below `0`. |
-| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_RUNTIME_ANNOTATIONS` | `request_body.libpod_container_create.allow_runtime_annotations` | `false` | Allow `annotations` keys under `run.oci.` and `io.podman.annotations.cid-file`, `.autoremove` and `.autoremove-image`, which Podman acts on. Other annotation keys, including the rest of the `io.podman.annotations.` markers podman-remote sends, are not gated. |
+| `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_ALLOW_RUNTIME_ANNOTATIONS` | `request_body.libpod_container_create.allow_runtime_annotations` | `false` | Allow `annotations` keys under `run.oci.` and `org.systemd.property.`, `org.criu.config`, and `io.podman.annotations.cid-file`, `.autoremove` and `.autoremove-image`, which Podman acts on. Other annotation keys, including the rest of the `io.podman.annotations.` markers podman-remote sends, are not gated. |
 | `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_IMAGE_TRUST_MODE` | `request_body.libpod_container_create.image_trust.mode` | `"off"` | Cosign verification on the native `image` field: `off`, `warn`, or `enforce`. |
 | `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_IMAGE_TRUST_REQUIRE_REKOR_INCLUSION` | `request_body.libpod_container_create.image_trust.require_rekor_inclusion` | `true` | Require a Rekor transparency log entry for keyless bundles. |
 | `SOCKGUARD_REQUEST_BODY_LIBPOD_CONTAINER_CREATE_IMAGE_TRUST_VERIFY_TIMEOUT` | `request_body.libpod_container_create.image_trust.verify_timeout` | `10s` | Positive end-to-end verification deadline, including registry fetching and local crypto checks. `allowed_signing_keys` and `allowed_keyless` remain YAML-only. |
