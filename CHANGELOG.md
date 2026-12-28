@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.17] - 2026-12-28
+
 ### Security
 
 - Limit the options a create can set for the container's `/proc` (`procfs_opts`, or `proc-opts` in the security options) to `hidepid=`, `gid=`, `subset=`, `ro`, `rw`, `nosuid`, `nodev`, `noexec` and `relatime`.
