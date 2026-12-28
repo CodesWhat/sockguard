@@ -798,4 +798,15 @@ export const roadmap: Milestone[] = [
       "Adds 14 presets, an image healthcheck and a linux/arm/v7 image",
     ],
   },
+  {
+    version: "v3.6.1",
+    title: "Updater and command line fixes",
+    emoji: "🔧",
+    status: "released",
+    items: [
+      "Lets the updater presets recreate containers on cgroup v1 hosts such as Synology",
+      "Says which config is in use and keeps JSON logs clean at startup",
+      "Builds from source with Podman 4.9",
+    ],
+  },
 ];
