@@ -71,7 +71,7 @@ export const features: Feature[] = [
     icon: "file-code",
     title: "YAML Configuration",
     description:
-      "Start with a preset for your client, then edit the YAML to allow just the routes it needs. Rules run in order and the first match wins.",
+      "Start with one of 48 bundled workload presets, then edit the YAML to allow just the routes it needs. Rules run in order and the first match wins.",
     category: "control",
   },
   {

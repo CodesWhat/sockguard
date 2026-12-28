@@ -294,11 +294,11 @@ test("signed-policy docs distinguish keyed and keyless startup requirements", ()
   assert.match(security, /In `enforce` mode that denies the request/u);
   assert.match(security, /in `warn` mode Sockguard logs the failed discovery and forwards/u);
   assert.match(websiteFeatures, /Candidate and trust YAML stop at 16 MiB, bundles at 4 MiB/u);
-  assert.match(websiteFeatures, /redirect-safe registry response limits/u);
-  assert.match(websiteFeatures, /no alternate payload URLs/u);
-  assert.match(websiteFaq, /accepts legal manifest media-type parameters/u);
-  assert.match(websiteFaq, /cooperative verification deadline/u);
-  assert.match(websiteFaq, /non-regular inputs are refused/u);
+  assert.match(websiteFeatures, /Choose which signers to trust for each client/u);
+  assert.match(websiteFeatures, /Warn mode logs signature failures/u);
+  assert.match(websiteFaq, /verify who signed your configuration before it loads or reloads it/u);
+  assert.match(websiteFaq, /who signed a container image before Docker creates the container/u);
+  assert.match(websiteFaq, /href: "\/docs\/configuration#signed-policy-bundles"/u);
   assert.match(cisExample, /subject_pattern: '\^https:\/\/github\\\.com\/your-org\/\.\+\$'/u);
   assert.doesNotMatch(cisExample, /subject_prefix/u);
   assert.match(configuration, /Never mount or deploy the private signing key with the proxy/u);

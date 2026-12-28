@@ -5,7 +5,36 @@ description: Ready-made sockguard configs for drydock, drydock with self-update,
 
 Sockguard ships with ready-made config presets for common Docker consumers. All presets are bundled in the container image at `/etc/sockguard/`.
 
+## Choose a preset
+
+Start with the narrowest preset that covers the job. The names below are filenames without `.yaml`. Check the individual sections for optional permissions and client settings.
+
+| Client | Preset | Key permissions |
+| --- | --- | --- |
+| Drydock or Portwing | `drydock`, `portwing` | Start with the base policy. For Compose, choose the corresponding `-with-compose` variant. |
+| Drydock or Portwing builds | `-with-build` or `-with-mediated-build` | Choose the first for the classic builder or the second for BuildKit. |
+| Drydock self-update or Portwing exec | `drydock-with-selfupdate`, `portwing-with-exec` | Add the exec calls used by the update helper. |
+| Traefik, Caddy or TSDProxy | `traefik`, `caddy-docker-proxy`, `tsdproxy` | Read routing and container information for service discovery. |
+| Homepage, Glance or Homarr | `homepage`, `glance`, `homarr` | Read container information for dashboard widgets. |
+| Dozzle | `dozzle`, `dozzle-with-actions`, `dozzle-with-shell` | Start with logs. Choose actions for start, stop and restart, or shell for interactive exec. |
+| Vector or CrowdSec | `vector`, `crowdsec` | Read container logs. |
+| Telegraf, Netdata, Uptime Kuma or Beszel | `telegraf`, `netdata`, `uptime-kuma`, `beszel` | Read the status or metrics each monitor needs. |
+| Arcane or Komodo | `arcane`, `komodo` | For writes, review `arcane-with-management` or `komodo-with-deploy` first. |
+| Dockhand, including Hawser | `dockhand` | Monitor containers. |
+| Docker MCP Server | `docker-mcp` | Read inventory, logs and stats. Treat the output as data shared with the model. |
+| Nextcloud HaRP or authentik | `nextcloud-harp`, `authentik` | Manage ExApps or Docker outposts. |
+| Dockge or Portainer | `dockge`, `portainer` | Deploy Compose stacks with Dockge. Portainer needs broad administrative access. |
+| Diun or WUD | `diun`, `wud` | Check for updates without replacing containers. |
+| Watchtower or Autoheal | `watchtower`, `autoheal` | Recreate containers for updates or restart unhealthy containers. |
+| docker-volume-backup or Ofelia | `docker-volume-backup`, `ofelia` | Stop and start containers for backups or run scheduled exec jobs. |
+| CI runners | `github-actions-runner`, `gitlab-runner`, `jenkins`, `woodpecker` | Create and clean up job containers. Check each preset’s limits on mounts and privileges. |
+| General read access | `readonly`, `podman-readonly` | Read Docker resources or use the Podman variant for native libpod routes. |
+| CIS checks | `cis-docker-benchmark` | Enforce selected container runtime controls on creation. |
+
 ## Consumer conformance status
+
+<details className="release-summary">
+<summary>Test results by preset</summary>
 
 A preset's rules are only as good as the call list they were written from, so each one carries a status for how that list was checked.
 
@@ -59,6 +88,8 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `autoheal` | Consumer-tested | The published Autoheal image, pinned by digest in `scripts/preset-conformance/`, restarted a labeled unhealthy container through Sockguard's Unix socket. The unhealthy control stayed running and a stop request returned HTTP 403. Verified against Sockguard 3.0.0 on Docker Engine 29.9.1 |
 
 The Uptime Kuma, Beszel, Arcane and Dockge local smoke tests ran on Docker Engine 29.9.1 on December 4, 2026, using the published Sockguard 3.0.0 image and the development branch's example policies. Each smoke test checks the workflow and denial listed in the table. The Dozzle harness also checks for unreviewed routes.
+
+</details>
 
 ## Drydock (`drydock.yaml`)
 

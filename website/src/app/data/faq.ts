@@ -40,7 +40,9 @@ export const faqItems: Array<{
     question: "What are signed policy bundles and container image trust?",
     answer:
       "A signed policy bundle lets Sockguard verify who signed your configuration before it loads or reloads it. Image trust lets you check who signed a container image before Docker creates the container.",
-    links: [{ label: "Configure signature checks", href: "/docs/configuration" }],
+    links: [
+      { label: "Configure signature checks", href: "/docs/configuration#signed-policy-bundles" },
+    ],
   },
   {
     question: "Is Sockguard production-ready and what license does it use?",
