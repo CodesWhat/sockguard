@@ -25,9 +25,6 @@ import (
 var credentialNow = time.Now
 
 const (
-	credentialFormatText = "text"
-	credentialFormatJSON = "json"
-
 	// credentialMaxValidDays keeps --valid-for arithmetic far from overflow
 	// and is longer than any credential should live.
 	credentialMaxValidDays = 36500
@@ -81,7 +78,7 @@ or a Go duration (720h). --expires takes an RFC 3339 time with an offset
 
 --out FILE writes the credential to FILE (mode 0600, created exclusively, in a
 directory that group and others cannot access) and keeps it off stdout.
---format json prints id, sha256, expires and the credential for scripts.`,
+-o json prints id, sha256, expires and the credential for scripts.`,
 		Args: credentialNoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runCredentialNew(cmd, opts)
@@ -95,7 +92,8 @@ directory that group and others cannot access) and keeps it off stdout.
 	f.StringVar(&opts.expires, "expires", "", "expiry as an RFC 3339 time with an offset")
 	f.BoolVar(&opts.noExpiry, "no-expiry", false, "issue a credential that never expires")
 	f.StringVar(&opts.out, "out", "", "write the credential to this file (0600, exclusive) instead of stdout")
-	f.StringVar(&opts.format, "format", credentialFormatText, "output format: text or json")
+	f.StringVar(&opts.format, "format", outputText, "output format: text or json")
+	addOutputFormatFlag(cmd)
 	_ = cmd.MarkFlagRequired("profile")
 	return cmd
 }
@@ -158,8 +156,9 @@ func runCredentialNew(cmd *cobra.Command, opts credentialNewOptions) error {
 	if err := validateCredentialProfile(opts.profile); err != nil {
 		return usageError{err}
 	}
-	if opts.format != credentialFormatText && opts.format != credentialFormatJSON {
-		return usageErrorf("--format must be %q or %q", credentialFormatText, credentialFormatJSON)
+	format, err := resolveOutputFormat(cmd, "format", opts.format)
+	if err != nil {
+		return err
 	}
 	flags := cmd.Flags()
 	// A supplied but empty --out would otherwise fall back to printing the
@@ -205,7 +204,7 @@ func runCredentialNew(cmd *cobra.Command, opts credentialNewOptions) error {
 		expires = &s
 	}
 	stdout := cmd.OutOrStdout()
-	if opts.format == credentialFormatJSON {
+	if format == outputJSON {
 		doc := credentialJSON{ID: id, SHA256: cred.DigestHex(), Expires: expires}
 		if out != nil {
 			doc.File = out.path

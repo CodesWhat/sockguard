@@ -506,7 +506,8 @@ daemon as not evaluated.
 
 `sockguard tls bootstrap` writes a CA, a server certificate for `--server-name`
 and one client certificate per `--client`, then prints the matching `listen.tls`
-config, so a mutual-TLS listener doesn't need hand-run openssl.
+config and client profiles. Each profile denies all requests until you add
+allow rules above its final deny rule.
 
 `sockguard policy suggest --from <access-log>` reads JSON access logs from
 `warn` or `audit` rollout. Only would-denies with
@@ -521,8 +522,10 @@ Use `sockguard verify` as a preflight. It loads the effective config, probes
 the upstream API, checks TLS material and the keyless image-trust root when
 configured, and attempts to probe listener health. An unreachable listener
 or one that requires a mutual TLS client certificate can report `skip`
-without failing the command. Any `fail` exits non-zero. Use `--json` for
-a machine-readable report. For readiness, enable `health.readiness.enabled`
+without failing the command. Any `fail` exits non-zero. Use `-o json` for
+a machine-readable report. The same flag works with `approvals list`,
+`approvals show` and `credential new`. Existing scripts can keep using
+`--json` or, for `credential new`, `--format json`. For readiness, enable `health.readiness.enabled`
 and require HTTP 200 from the running deployment's readiness endpoint
 (`/ready` by default).
 

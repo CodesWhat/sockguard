@@ -40,4 +40,4 @@ rules:
   # Deny everything else
   - match: { method: "*", path: "/**" }
     action: deny
-    reason: "not allowed by autoheal preset — restart only"
+    reason: "not allowed by autoheal preset: restart only"

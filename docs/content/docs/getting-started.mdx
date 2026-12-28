@@ -269,7 +269,7 @@ Each check reports `ok`, `fail`, or `skip`. A listener probe can report
 `skip` if the listener is unreachable or requires a mutual TLS client
 certificate. An HTTP response other than 200 fails the probe. A `skip`
 doesn't change the exit code, so verify can succeed before Sockguard starts.
-Any `fail` exits non-zero. Add `--json` for a machine-readable report, described
+Any `fail` exits non-zero. Add `-o json` or `--json` for a machine-readable report, described
 by
 [`verify.schema.json`](https://getsockguard.com/schema/verify.schema.json).
 `--listen-socket` and `--upstream-socket` override the config the same

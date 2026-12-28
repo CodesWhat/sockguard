@@ -54,4 +54,4 @@ rules:
   # Deny everything else.
   - match: { method: "*", path: "/**" }
     action: deny
-    reason: "not allowed by vector preset — docker_logs reads only"
+    reason: "not allowed by vector preset: docker_logs reads only"

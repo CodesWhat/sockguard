@@ -43,4 +43,4 @@ rules:
   # Deny everything else.
   - match: { method: "*", path: "/**" }
     action: deny
-    reason: "not allowed by glance preset — read-only container list only"
+    reason: "not allowed by glance preset: read-only container list only"

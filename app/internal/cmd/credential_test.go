@@ -190,7 +190,7 @@ func TestCredentialNewJSONShape(t *testing.T) {
 		t.Fatalf("expires = %v, want the instant in UTC", doc["expires"])
 	}
 
-	stdout, _, err = runCredentialNewCmd(t, "--profile", "team-a", "--no-expiry", "--format", "json")
+	stdout, _, err = runCredentialNewCmd(t, "--profile", "team-a", "--no-expiry", "-o", "json")
 	if err != nil {
 		t.Fatal(err)
 	}

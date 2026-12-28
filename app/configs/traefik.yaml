@@ -79,4 +79,4 @@ rules:
   # Deny everything else
   - match: { method: "*", path: "/**" }
     action: deny
-    reason: "not allowed by traefik preset — read-only access only"
+    reason: "not allowed by traefik preset: read-only access only"

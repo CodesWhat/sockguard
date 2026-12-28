@@ -18,8 +18,8 @@ var rootCmd = &cobra.Command{
 by HTTP method and path. It inspects request bodies when a route policy
 or rule requires it.
 
-Default-deny posture ensures only explicitly allowed operations
-reach the Docker daemon.`,
+Only explicitly allowed requests reach the Docker daemon.
+Running sockguard without a subcommand starts the proxy (sockguard serve).`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Only arguments after "--" get this far.
 		if err := noStrayArgs(cmd, args); err != nil {

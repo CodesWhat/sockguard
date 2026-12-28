@@ -1220,11 +1220,11 @@ func TestPolicyConfigHash(t *testing.T) {
 }
 
 func TestAdminListenerAddr(t *testing.T) {
-	t.Run("unix socket path uses unix: prefix", func(t *testing.T) {
+	t.Run("unix socket path uses unix:// prefix", func(t *testing.T) {
 		cfg := config.Defaults()
 		cfg.Admin.Listen.Socket = "/tmp/admin.sock"
 		cfg.Admin.Listen.Address = ""
-		if got, want := adminListenerAddr(&cfg), "unix:/tmp/admin.sock"; got != want {
+		if got, want := adminListenerAddr(&cfg), "unix:///tmp/admin.sock"; got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 	})

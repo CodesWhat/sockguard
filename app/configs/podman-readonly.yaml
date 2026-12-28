@@ -180,4 +180,4 @@ rules:
   # Deny everything else — both surfaces, all writes.
   - match: { method: "*", path: "/**" }
     action: deny
-    reason: "podman read-only mode — write operations and exfiltration-gated reads are not allowed"
+    reason: "podman read-only mode: write operations and exfiltration-gated reads are not allowed"

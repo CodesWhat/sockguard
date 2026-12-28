@@ -41,7 +41,8 @@ an error unless --force, which reissues the server certificate and the listed
 clients with new keys. The CA is never replaced; move ca.pem and ca-key.pem
 aside to rotate it. Files are written all-or-nothing.
 
-The config snippet to enable mTLS is printed on stdout.`,
+The config snippet is printed on stdout. It expects a TCP listener and each
+generated client profile starts with a rule that denies all requests.`,
 	Args: cobra.NoArgs,
 	RunE: runTLSBootstrap,
 }
@@ -76,14 +77,17 @@ func runTLSBootstrap(cmd *cobra.Command, args []string) error {
 	for _, name := range res.ClientNames {
 		fmt.Fprintf(errOut, "%-9s client  %s  (%s)\n", res.Clients[name], name, res.ClientFiles[name][0])
 	}
-	writeTLSBootstrapSnippet(cmd.OutOrStdout(), res)
+	fmt.Fprintln(errOut, "Use the TLS settings on a TCP listener. Add each client's allow rules before its final deny rule.")
+	if err := writeTLSBootstrapSnippet(cmd.OutOrStdout(), res); err != nil {
+		return fmt.Errorf("certificate files are in %s, but writing the config snippet failed: %w", tlsBootstrapDir, err)
+	}
 	return nil
 }
 
-func writeTLSBootstrapSnippet(w io.Writer, res *tlsbootstrap.Result) {
+func writeTLSBootstrapSnippet(w io.Writer, res *tlsbootstrap.Result) error {
 	var b strings.Builder
 	b.WriteString("listen:\n  tls:\n")
-	fmt.Fprintf(&b, "    cert_file: %s\n    key_file: %s\n    client_ca_file: %s\n", res.ServerCert, res.ServerKey, res.CAFile)
+	fmt.Fprintf(&b, "    cert_file: %q\n    key_file: %q\n    client_ca_file: %q\n", res.ServerCert, res.ServerKey, res.CAFile)
 	b.WriteString("clients:\n  client_certificate_profiles:\n")
 	for _, name := range res.ClientNames {
 		// Quoted so YAML cannot read 007, 1e3, true or null as another scalar.
@@ -93,7 +97,10 @@ func writeTLSBootstrapSnippet(w io.Writer, res *tlsbootstrap.Result) {
 	}
 	b.WriteString("  profiles:\n")
 	for _, name := range res.ClientNames {
-		fmt.Fprintf(&b, "    - name: %q\n      ownership:\n        owner: %q\n      # add rules for this profile\n", name, name)
+		fmt.Fprintf(&b, "    - name: %q\n      ownership:\n        owner: %q\n      rules:\n", name, name)
+		b.WriteString("        # Add allow rules above this final deny rule.\n")
+		b.WriteString("        - match: { method: \"*\", path: \"/**\" }\n          action: deny\n")
 	}
-	fmt.Fprint(w, b.String())
+	_, err := io.WriteString(w, b.String())
+	return err
 }
