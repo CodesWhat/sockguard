@@ -5,6 +5,7 @@ import {
   comparisonCell,
   TEASER_FEATURES,
 } from "@/app/data/comparison-rows";
+import { VersionsChecked } from "@/components/compare-matrix";
 import { Icon } from "@/components/icon";
 import { SITE_CONFIG } from "@/lib/site-config";
 
@@ -71,6 +72,9 @@ export function CompareTeaser() {
               {CELL[v].text}
             </span>
           ))}
+        </div>
+        <div className="leg">
+          <VersionsChecked />
         </div>
       </section>
       <div className="more">

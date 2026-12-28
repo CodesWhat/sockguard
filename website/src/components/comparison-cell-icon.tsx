@@ -29,3 +29,25 @@ export function ComparisonCellIcon({ value }: { value: CellValue }) {
     </span>
   );
 }
+
+// The one legend for the three cell states, shared by /compare and the
+// per-tool pages.
+export function ComparisonLegend({ children }: { children?: React.ReactNode }) {
+  return (
+    <div className="leg">
+      <span className="yes">
+        <Icon name="check" />
+        Yes
+      </span>
+      <span className="part">
+        <Icon name="minus" />
+        Partial
+      </span>
+      <span className="chip t-danger nocase">
+        <Icon name="x" />
+        No
+      </span>
+      {children}
+    </div>
+  );
+}

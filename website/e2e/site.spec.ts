@@ -51,8 +51,15 @@ test.describe("home", () => {
   });
 });
 
-test("comparison installation link opens the canonical instructions", async ({ page }) => {
+test("comparison migration link opens that tool's section", async ({ page }) => {
   await page.goto("/compare/tecnativa");
+  await page.getByRole("link", { name: "Read the migration guide" }).click();
+  await expect(page).toHaveURL(/\/docs\/migration#from-tecnativadocker-socket-proxy$/);
+  await expect(page.locator("h2#from-tecnativadocker-socket-proxy")).toBeVisible();
+});
+
+test("comparison installation link opens the canonical instructions", async ({ page }) => {
+  await page.goto("/compare/yorvogate");
   await page.getByRole("link", { name: "Follow the installation guide" }).click();
   await expect(page).toHaveURL(/\/docs\/getting-started#installation$/);
   await expect(page.locator("h2#installation")).toBeVisible();
@@ -321,7 +328,7 @@ test("secure setup explains policy file and client requirements", async ({ page 
 test("the Linux socket command wraps on narrow screens", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto("/");
-  const command = page.locator("#get-started .note code").filter({ hasText: "desktop-linux" });
+  const command = page.locator("#get-started .code pre").filter({ hasText: "desktop-linux" });
   await expect(command).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });

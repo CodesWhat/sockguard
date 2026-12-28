@@ -8,7 +8,7 @@ import {
   MATRIX_FEATURES,
   PROJECT_HEALTH,
 } from "@/app/data/comparison-rows";
-import { ComparisonCellIcon } from "@/components/comparison-cell-icon";
+import { ComparisonCellIcon, ComparisonLegend } from "@/components/comparison-cell-icon";
 import { Icon } from "@/components/icon";
 import { SITE_CONFIG } from "@/lib/site-config";
 
@@ -45,7 +45,7 @@ function cellFor(tool: Tool, feature: (typeof MATRIX_FEATURES)[number]): Compari
   return comparisonCell(feature.row, tool.key);
 }
 
-function VersionsChecked() {
+export function VersionsChecked() {
   return (
     <>
       Versions checked {COMPETITOR_VERSIONS_CHECKED_AT}:{" "}
@@ -101,21 +101,9 @@ export function CompareMatrix() {
           </tbody>
         </table>
       </section>
-      <div className="leg">
-        <span className="yes">
-          <Icon name="check" />
-          Yes
-        </span>
-        <span className="part">
-          <Icon name="minus" />
-          Partial
-        </span>
-        <span className="chip t-danger nocase">
-          <Icon name="x" />
-          No
-        </span>
+      <ComparisonLegend>
         <span>· Click a tool for the full breakdown</span>
-      </div>
+      </ComparisonLegend>
       <div className="leg">
         <VersionsChecked />
       </div>

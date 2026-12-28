@@ -1,6 +1,11 @@
-import type { ComparisonTool } from "@/app/data/comparison-rows";
-import { COMPETITOR_VERSIONS, COMPETITOR_VERSIONS_CHECKED_AT } from "@/app/data/comparison-rows";
-import { ComparisonCellIcon } from "@/components/comparison-cell-icon";
+import {
+  COMPETITOR_VERSIONS,
+  COMPETITOR_VERSIONS_CHECKED_AT,
+  type ComparisonCell,
+  type ComparisonTool,
+  cellState,
+} from "@/app/data/comparison-rows";
+import { ComparisonCellIcon, ComparisonLegend } from "@/components/comparison-cell-icon";
 import { Icon, type IconName } from "@/components/icon";
 import { MarketingShell } from "@/components/marketing-shell";
 import { TrackedLink } from "@/components/tracked-link";
@@ -26,14 +31,14 @@ type Props = {
   heroDescription: React.ReactNode;
   comparisonData: ComparisonRow[];
   highlights: Highlight[];
+  highlightsSubheading?: string;
+  migrationGuide?: string;
   migrationTitle: string;
   migrationDescription: string;
   jsonLd: Record<string, unknown>;
 };
 
 const isNo = (value: string) => value === "No" || value === "None";
-
-type Tone = "good" | "gap" | "tie";
 
 function CompetitorCell({ row, name }: { row: ComparisonRow; name: string }) {
   if (isNo(row.competitor)) {
@@ -44,32 +49,27 @@ function CompetitorCell({ row, name }: { row: ComparisonRow; name: string }) {
       </span>
     );
   }
-  const tone: Tone = row.verdict === "competitor" ? "good" : row.verdict === "self" ? "gap" : "tie";
-  return <VerdictCell tone={tone} text={row.competitor} />;
+  return <VerdictCell text={row.competitor} stronger={row.verdict === "competitor"} />;
 }
 
-function SelfCell({ row }: { row: ComparisonRow }) {
-  const tone: Tone = row.verdict === "self" ? "good" : row.verdict === "competitor" ? "gap" : "tie";
-  return <VerdictCell tone={tone} text={row.self} />;
-}
-
-const TONE_LABEL: Record<Tone, string> = {
-  good: "Stronger: ",
-  gap: "Weaker: ",
-  tie: "On par: ",
+const STATE_ICON: Record<ComparisonCell, { icon: IconName; label: string }> = {
+  yes: { icon: "check", label: "Yes" },
+  partial: { icon: "minus", label: "Partial" },
+  no: { icon: "x", label: "No" },
 };
 
-const TONE_ICON: Record<Tone, IconName> = {
-  good: "check",
-  gap: "warning",
-  tie: "minus",
-};
-
-function VerdictCell({ tone, text }: { tone: Tone; text: string }) {
+// The icon says what the cell says (yes, partial, no). Which side is stronger
+// is a separate thing, shown by bold text.
+function VerdictCell({ text, stronger }: { text: string; stronger: boolean }) {
+  const state = cellState(text);
+  const mark = state ? STATE_ICON[state] : null;
+  // Skip the spoken label when the text already opens with the same word.
+  const label = mark && !text.startsWith(mark.label) ? `${mark.label}: ` : "";
   return (
-    <span className={`v ${tone}`}>
-      <Icon name={TONE_ICON[tone]} />
-      <span className="sr">{TONE_LABEL[tone]}</span>
+    <span className={`v${state ? ` s-${state}` : ""}${stronger ? " good" : ""}`}>
+      {mark ? <Icon name={mark.icon} /> : <span className="ic" aria-hidden="true" />}
+      {label ? <span className="sr">{label}</span> : null}
+      {stronger ? <span className="sr">Stronger: </span> : null}
       <span>{text}</span>
     </span>
   );
@@ -82,6 +82,8 @@ export function ComparisonPage({
   heroDescription,
   comparisonData,
   highlights,
+  highlightsSubheading,
+  migrationGuide,
   migrationTitle,
   migrationDescription,
   jsonLd,
@@ -150,13 +152,16 @@ export function ComparisonPage({
                           <CompetitorCell row={row} name={competitorName} />
                         </td>
                         <td className="me">
-                          <SelfCell row={row} />
+                          <VerdictCell text={row.self} stronger={row.verdict === "self"} />
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </section>
+              <ComparisonLegend>
+                <span>· Bold text is the stronger side</span>
+              </ComparisonLegend>
             </div>
             <p className="src">
               Claims on this page were checked {COMPETITOR_VERSIONS_CHECKED_AT} against{" "}
@@ -172,7 +177,9 @@ export function ComparisonPage({
               <h2 className="title" id="cmp-d">
                 Key Differentiators
               </h2>
-              <p className="sub">What we built that {competitorName} doesn&apos;t cover.</p>
+              <p className="sub">
+                {highlightsSubheading ?? `What we built that ${competitorName} doesn't cover.`}
+              </p>
             </div>
             <ul className="cards3">
               {highlights.map((item) => (
@@ -199,9 +206,16 @@ export function ComparisonPage({
               <div className="migc">
                 <h2 id="cmp-m">{migrationTitle}</h2>
                 <p>{migrationDescription}</p>
-                <a className="btn" href="/docs/getting-started#installation">
+                <a
+                  className="btn"
+                  href={
+                    migrationGuide
+                      ? `/docs/migration#${migrationGuide}`
+                      : "/docs/getting-started#installation"
+                  }
+                >
                   <Icon name="book-open" />
-                  Follow the installation guide
+                  {migrationGuide ? "Read the migration guide" : "Follow the installation guide"}
                 </a>
               </div>
             </div>

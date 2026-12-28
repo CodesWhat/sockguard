@@ -63,6 +63,7 @@ zap|Rate Limits|Sockguard's per-profile token-bucket rate limiter and global pri
       , without any SaaS layer.
     </p>
   ),
+  migrationGuide: "from-tecnativadocker-socket-proxy",
   migrationTitle: "Coming from Tecnativa?",
   migrationDescription:
     "Start with the compatible ENV allow-list, plus SOCKGUARD_INSECURE_ALLOW_READ_EXFILTRATION=true, because a broad section grant such as CONTAINERS=1 covers the archive, export, log and attach endpoints and Sockguard fails startup rather than open them without an acknowledgment. Then map it to YAML before enabling signed policies, and drop the acknowledgment once the rules no longer need it. Signed mode rejects rule-generating compatibility variables so unsigned process state cannot modify verified rules. The socket mount stays the same.",

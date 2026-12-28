@@ -34,6 +34,8 @@ export type ComparisonRouteConfig = {
   heroDescription: ReactNode;
   comparisonData: ComparisonRow[];
   highlights: Highlight[];
+  highlightsSubheading?: string;
+  migrationGuide?: string;
   migrationTitle: string;
   migrationDescription: string;
   jsonLdName: string;
@@ -145,6 +147,8 @@ export function createComparisonRoute(config: ComparisonRouteConfig) {
         heroDescription={config.heroDescription}
         comparisonData={config.comparisonData}
         highlights={config.highlights}
+        highlightsSubheading={config.highlightsSubheading}
+        migrationGuide={config.migrationGuide}
         migrationTitle={config.migrationTitle}
         migrationDescription={config.migrationDescription}
         jsonLd={buildComparisonJsonLd({
