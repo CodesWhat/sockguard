@@ -167,3 +167,20 @@ test("all approved Sockguard docs CTA families have exact annotations", () => {
   assert.match(footer, /ctaId: "github_repository"/u);
   assert.doesNotMatch(footer, /community_discord/u);
 });
+
+test("both footers tell visitors what analytics records", () => {
+  const optOut =
+    "There are no analytics cookies, and nothing's sent if your browser has Do Not Track or Global Privacy Control turned on.";
+  const recorded = {
+    website:
+      "This site uses PostHog analytics to record page views and exits (with the referring domain and any campaign tags in the address), page speed, install tab switches, install command copies and clicks on some docs, GitHub and Discord links, each with the page path and your browser's user agent.",
+    docs: "This site uses PostHog analytics to record page views and exits (with the referring domain and any campaign tags in the address), page speed and clicks on some docs and GitHub links, each with the page path and your browser's user agent.",
+  };
+
+  for (const [workspace, sentence] of Object.entries(recorded)) {
+    const footer = source(`${workspace}/src/components/footer.tsx`)
+      .replaceAll("&apos;", "'")
+      .replace(/\s+/gu, " ");
+    assert.ok(footer.includes(`${sentence} ${optOut}`), `${workspace} footer notice`);
+  }
+});

@@ -160,6 +160,13 @@ export function Footer() {
           <Column heading="Docs" links={docsLinks} />
           <Column heading="Security" links={securityLinks} />
         </div>
+        <p className="fnote">
+          This site uses PostHog analytics to record page views and exits (with the referring domain
+          and any campaign tags in the address), page speed and clicks on some docs and GitHub
+          links, each with the page path and your browser&apos;s user agent. There are no analytics
+          cookies, and nothing&apos;s sent if your browser has Do Not Track or Global Privacy
+          Control turned on.
+        </p>
         <div className="fbot">
           <span>
             &copy; {YEAR} CodesWhat. Released under the{" "}
