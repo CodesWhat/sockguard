@@ -1,4 +1,4 @@
-# Sockguard — Drydock Preset
+# Sockguard Drydock Preset
 #
 # Optimized for the drydock container update manager.
 # Allows: container lifecycle (start/stop/restart/kill/rename/update/wait/create/remove),
@@ -15,12 +15,12 @@
 # helper container ("drydock-self-update-<ts>", labeled dd.self-update.helper)
 # that reuses the same Docker socket bind and itself issues the
 # stop-old/start-new/health-poll/finalize-exec/remove-old sequence
-# (self-update-controller.ts) — it is the HELPER, not Drydock's own process,
+# (self-update-controller.ts). It is the HELPER, not Drydock's own process,
 # that calls exec. The replacement container is created through the proxy
 # carrying Drydock's own volumes, so its host path must be listed under
 # request_body.container_create.allowed_bind_mounts. The helper finalizes via
 # a `docker exec` INSIDE the new container (runFinalizeCallbackInContainer),
-# which this preset denies — the update container still starts, but Drydock's
+# which this preset denies: the update container still starts, but Drydock's
 # self-update state stays pending instead of being marked complete. For a
 # clean finalize use the drydock-with-selfupdate.yaml preset, which
 # allowlists exactly that exec argv.
@@ -43,7 +43,7 @@ health:
 # its original environment. Mount-path redaction replaces sensitive HostConfig.Binds
 # sources with "<redacted>"; replaying that bind makes dockerd reject the create with 400
 # ("includes invalid characters for a local volume name"). Disable all three response
-# redactions for this preset — they are mutually exclusive with the
+# redactions for this preset. They are mutually exclusive with the
 # auto-updater use case this preset is designed for.
 response:
   redact_mount_paths: false
@@ -96,7 +96,7 @@ rules:
   - match: { method: GET, path: "/events" }
     action: allow
 
-  # Container reads — narrow set drydock needs (list + inspect + stats).
+  # Container reads: narrow set drydock needs (list + inspect + stats).
   # Deliberately omits /containers/*/logs, /archive, /export, /attach to
   # keep the exfiltration validator happy.
   - match: { method: GET, path: "/containers/json" }
@@ -130,7 +130,7 @@ rules:
   - match: { method: POST, path: "/containers/create" }
     action: allow
 
-  # Image reads — list + inspect + history. Image names can be namespaced
+  # Image reads: list + inspect + history. Image names can be namespaced
   # (linuxserver/qbittorrent:latest, ghcr.io/owner/repo:tag), so the
   # middle is matched with `**`. The trailing /json or /history segment
   # keeps the exfiltration validator happy by not matching /images/get
@@ -146,7 +146,7 @@ rules:
   - match: { method: DELETE, path: "/images/**" }
     action: allow
 
-  # Network read — list + inspect. Plus connect: when the recreated container
+  # Network read: list + inspect. Plus connect: when the recreated container
   # belongs to more than one network, drydock attaches the extra networks via
   # POST /networks/{id}/connect (the create body only carries the first network).
   #
@@ -161,10 +161,10 @@ rules:
   # allow_link_local_ips / allow_mac_pinning / allow_gw_priority) an operator
   # can enable individually for recreated containers that need one but not
   # the others. Endpoint DriverOpts (e.g. macvlan with a pinned address) and
-  # Links have no granular gate at all — recreated containers that need
+  # Links have no granular gate at all: recreated containers that need
   # either must set request_body.network.allow_endpoint_config: true here
   # instead, which admits every endpoint field at once (and is mutually
-  # exclusive with endpoint_config — see Configuration docs), or the
+  # exclusive with endpoint_config, see Configuration docs), or the
   # connect/create call for that network is denied. On drydock >=1.5.3 a
   # denial fails the update and drydock rolls back to the old container
   # (best-effort: if the rollback itself fails, drydock records it in its
@@ -179,7 +179,7 @@ rules:
   - match: { method: POST, path: "/networks/*/connect" }
     action: allow
 
-  # Volume read — list + inspect only.
+  # Volume read: list + inspect only.
   - match: { method: GET, path: "/volumes" }
     action: allow
   - match: { method: GET, path: "/volumes/*" }
@@ -187,13 +187,13 @@ rules:
 
   # Distribution (registry digest checks for image freshness). Drydock
   # itself has no caller for this endpoint; it's granted for the wider
-  # audience this preset targets — Watchtower-class updaters that do
+  # audience this preset targets: Watchtower-class updaters that do
   # compare digests before pulling. Image references in the URL can be
   # multi-segment (registry/owner/repo:tag).
   - match: { method: GET, path: "/distribution/**/json" }
     action: allow
 
-  # Swarm services — list + inspect. /services/*/logs is intentionally
+  # Swarm services: list + inspect. /services/*/logs is intentionally
   # omitted to keep the exfiltration validator happy.
   - match: { method: GET, path: "/services" }
     action: allow

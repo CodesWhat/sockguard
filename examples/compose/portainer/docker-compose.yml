@@ -1,6 +1,6 @@
 # examples/compose/portainer/docker-compose.yml
 #
-# Sockguard + Portainer — unix-socket mode, portainer preset.
+# Sockguard + Portainer: unix-socket mode, portainer preset.
 # Sockguard writes a filtered unix socket into a shared named volume;
 # Portainer reads that socket instead of /var/run/docker.sock directly.
 #

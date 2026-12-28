@@ -340,8 +340,9 @@ func TestPolicySuggestWarnsOnAForeignFile(t *testing.T) {
 		{name: "text log", input: "time=x level=WARN msg=request_would_deny\n", skipped: "1 skipped", warns: true},
 		{name: "empty", input: "", skipped: "0 skipped", warns: true},
 		{name: "foreign JSON message", input: "{\"msg\":\"database started\"}\n", skipped: "1 skipped", warns: true},
-		{name: "app log and access log", input: "{\"msg\":\"database started\"}\n{\"msg\":\"request\",\"method\":\"GET\",\"path\":\"/_ping\"}\n", skipped: "1 skipped"},
-		{name: "only records", input: "{\"msg\":\"sockguard started\"}\n", skipped: "0 skipped"},
+		{name: "foreign and access records", input: "{\"msg\":\"database started\"}\n{\"msg\":\"request\",\"method\":\"GET\",\"path\":\"/_ping\"}\n", skipped: "1 skipped"},
+		{name: "audit record", input: "{\"method\":\"DELETE\",\"normalized_path\":\"/containers/abc\",\"decision\":\"deny\"}\n", skipped: "0 skipped"},
+		{name: "lifecycle record", input: "{\"msg\":\"sockguard started\"}\n", skipped: "0 skipped"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

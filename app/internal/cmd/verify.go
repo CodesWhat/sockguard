@@ -70,7 +70,7 @@ It runs five checks and prints one line each with ok, fail, or skip. A skip is
 a check that does not apply (an opt-in feature that is off, a listener that is
 not up) and does not affect the exit code; any fail exits non-zero.
 
-Use --json for a machine-readable report.`,
+Use -o json for a machine-readable report.`,
 	Args: noStrayArgs,
 	RunE: runVerify,
 	// A failing check is a report, not a usage error, so the failure must not
@@ -82,6 +82,7 @@ func init() {
 	rootCmd.AddCommand(verifyCmd)
 
 	verifyCmd.Flags().BoolVar(&verifyJSONOutput, "json", false, "emit the report as JSON instead of one line per check")
+	addOutputFormatFlag(verifyCmd)
 	// The two serve flags that change what verify probes. The remaining serve
 	// overrides (log level/format, deny verbosity) select behavior verify does
 	// not exercise, so registering them here would imply a check that is not run.
@@ -114,10 +115,14 @@ func runVerify(cmd *cobra.Command, args []string) error {
 }
 
 func runVerifyWithDeps(cmd *cobra.Command, deps *serveDeps) error {
+	format, err := resolveOutputFormat(cmd, "json", legacyJSONFormat(verifyJSONOutput))
+	if err != nil {
+		return err
+	}
 	report := buildVerifyReport(cmd, deps)
 
 	out := cmd.OutOrStdout()
-	if verifyJSONOutput {
+	if format == outputJSON {
 		encoder := json.NewEncoder(out)
 		encoder.SetIndent("", "  ")
 		if err := encoder.Encode(report); err != nil {
@@ -238,7 +243,7 @@ func verifyUpstreamCheck(ctx context.Context, deps *serveDeps, cfg *config.Confi
 	if err != nil {
 		return verifyResult(verifyCheckNameUpstream, verifyStatusFail, fmt.Sprintf("upstream endpoint: %v", err))
 	}
-	label := upstreamLabel(resolver)
+	label := upstreamDisplay(resolver)
 
 	if legacySocket {
 		err = deps.verifyUpstreamReachable(cfg.Upstream.Socket, discardLogger)
@@ -306,9 +311,9 @@ func verifyProbeListener(ctx context.Context, deps *serveDeps, listener config.L
 	switch {
 	case listener.Socket != "":
 		if _, err := deps.statPath(listener.Socket); err != nil {
-			return verifyStatusSkip, fmt.Sprintf("%s: unix:%s is not present, so the listener is not up", listener.Name, listener.Socket)
+			return verifyStatusSkip, fmt.Sprintf("%s: unix://%s is not present, so the listener is not up", listener.Name, listener.Socket)
 		}
-		network, address, display = "unix", listener.Socket, "unix:"+listener.Socket
+		network, address, display = "unix", listener.Socket, "unix://"+listener.Socket
 	case listener.Address == "":
 		return verifyStatusSkip, fmt.Sprintf("%s: neither socket nor address is configured", listener.Name)
 	case listener.TLS.Complete():
@@ -338,7 +343,7 @@ func verifyProbeListener(ctx context.Context, deps *serveDeps, listener config.L
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return verifyStatusSkip, fmt.Sprintf("%s: %s is not answering, so the listener is not up (%v)", listener.Name, display, err)
+		return verifyStatusSkip, fmt.Sprintf("%s: %s is not answering, so the listener is not up (%v)", listener.Name, display, listenerRequestError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, resp.Body)

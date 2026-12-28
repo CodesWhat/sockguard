@@ -723,8 +723,8 @@ func TestUpstreamDisplayFromConfig(t *testing.T) {
 		cfg := config.Defaults()
 		cfg.Upstream.Socket = "/var/run/docker.sock"
 		got := upstreamDisplayFromConfig(&cfg)
-		if got != "/var/run/docker.sock" {
-			t.Errorf("upstreamDisplayFromConfig() = %q, want %q", got, "/var/run/docker.sock")
+		if got != "unix:///var/run/docker.sock" {
+			t.Errorf("upstreamDisplayFromConfig() = %q, want %q", got, "unix:///var/run/docker.sock")
 		}
 	})
 

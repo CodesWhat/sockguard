@@ -106,7 +106,7 @@ func (p buildkitPolicy) inspect(_ *slog.Logger, r *http.Request, _ string) (stri
 	}
 	disposition := buildkitproxy.Classify(buildkitproxy.EndpointGRPC, service, method)
 	return fmt.Sprintf(
-		"request_body.buildkit is configured; a literal moby.buildkit.v1.Control method path carries no h2c upgrade for sockguard's mediator to terminate, so %s/%s is denied regardless of its own %s classification — use the mediated POST /grpc tunnel instead",
+		"request_body.buildkit is configured; a literal moby.buildkit.v1.Control method path carries no h2c upgrade for sockguard's mediator to terminate, so %s/%s is denied regardless of its own %s classification. Use the mediated POST /grpc tunnel instead",
 		service, method, disposition,
 	), nil
 }

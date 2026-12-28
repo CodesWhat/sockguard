@@ -1,4 +1,4 @@
-# Sockguard — Glance Preset
+# Sockguard Glance Preset
 #
 # Read-only access for the Glance dashboard (github.com/glanceapp/glance).
 #
@@ -43,4 +43,4 @@ rules:
   # Deny everything else.
   - match: { method: "*", path: "/**" }
     action: deny
-    reason: "not allowed by glance preset — read-only container list only"
+    reason: "not allowed by glance preset: read-only container list only"

@@ -1,17 +1,17 @@
-# Sockguard — Drydock with Self-Update Preset
+# Sockguard Drydock with Self-Update Preset
 #
 # Extends the drydock preset with the exec paths required for drydock's
 # self-update finalize flow. Use this instead of drydock.yaml when drydock
 # is configured to update itself through the sockguard proxy.
 #
 # Self-update exec flow (source: drydock/app/triggers/providers/docker/, as of
-# dev/v1.6 — SelfUpdateTransitionShared.ts + self-update-controller.ts):
+# dev/v1.6: SelfUpdateTransitionShared.ts + self-update-controller.ts):
 #   1. drydock creates the replacement container (already covered by drydock.yaml)
 #   2. drydock spawns a separate, ephemeral, AutoRemove helper container
 #      ("drydock-self-update-<ts>", labeled dd.self-update.helper) via
 #      POST /containers/create (Cmd: ['node',
 #      'dist/triggers/providers/docker/self-update-controller-entrypoint.js'])
-#      and starts it — this is a behavior change from earlier drydock releases,
+#      and starts it. This is a behavior change from earlier drydock releases,
 #      which issued the lifecycle calls from drydock's own process with no
 #      helper container
 #   3. the HELPER container (not drydock itself) issues the stop-old/start-new/
@@ -23,10 +23,10 @@
 #      POST /exec/{id}/start runs it (Detach: false, Tty: false);
 #      GET /exec/{id}/json confirms the exit code
 #   4. the finalize entrypoint POSTs an HTTP callback to drydock's internal API
-#      (DD_SELF_UPDATE_FINALIZE_URL, typically http://127.0.0.1:3000/…) — that
+#      (DD_SELF_UPDATE_FINALIZE_URL, typically http://127.0.0.1:3000/…): that
 #      call leaves the proxy, so no extra sockguard rule is needed
 #   5. the helper container's runFinalizeCallbackInContainer() call still sets
-#      no exec User field and still matches the exact pinned argv below — the
+#      no exec User field and still matches the exact pinned argv below: the
 #      allowed_commands pin and the allow_root_user note stay correct even
 #      though a different process (the helper, not drydock's own container)
 #      now issues the call
@@ -35,17 +35,17 @@
 # command argv via allowed_commands. This alone is NOT sufficient for an
 # interpreter command like "node": exec Env rides in the same request body,
 # and Node reads several env vars that change what the pinned argv actually
-# executes — NODE_OPTIONS can --require arbitrary code before the script body
+# executes: NODE_OPTIONS can --require arbitrary code before the script body
 # even runs, NODE_PATH can redirect module resolution. So allowed_env_vars
 # below pins Env to exactly the DD_SELF_UPDATE_* names drydock's
-# buildFinalizeExecEnv() sends (self-update-controller.ts) — anything else,
+# buildFinalizeExecEnv() sends (self-update-controller.ts): anything else,
 # including NODE_OPTIONS/NODE_PATH, is denied. If your drydock build uses a
 # different Node entrypoint path, update allowed_commands to match; if it
 # adds a new DD_SELF_UPDATE_* variable to buildFinalizeExecEnv(), add it here
 # too or the finalize exec will start failing closed.
 # allow_root_user must be true here: drydock's exec create body sets no User
 # field, and sockguard conservatively treats an empty exec User as root (it
-# cannot see the image's USER — Docker does not echo it into the exec
+# cannot see the image's USER: Docker does not echo it into the exec
 # ProcessConfig). With allow_root_user false the finalize exec is denied before
 # allowed_commands is ever checked. Safety is preserved by the exact-argv pin
 # plus allowed_users: [""], which pins the exec User to unset: an explicit User
@@ -53,9 +53,9 @@
 # container's own configured user.
 #
 # Expanded API surface vs. drydock.yaml:
-#   + POST /containers/{id}/exec  — create exec for finalize callback
-#   + POST /exec/{id}/start       — run the finalize entrypoint
-#   + GET  /exec/{id}/json        — inspect exit code after finalize
+#   + POST /containers/{id}/exec: create exec for finalize callback
+#   + POST /exec/{id}/start: run the finalize entrypoint
+#   + GET  /exec/{id}/json: inspect exit code after finalize
 #
 # Container bind-mounts: in socket mode drydock bind-mounts the Docker socket
 # (typically /var/run/docker.sock), and the replacement container it creates
@@ -78,7 +78,7 @@ health:
 # Drydock's update flow inspects the running container, then submits the
 # inspect payload back to dockerd via POST /containers/create. Redactions must
 # be off so HostConfig.Binds / Config.Env / NetworkSettings pass through
-# intact — same reasoning as drydock.yaml.
+# intact: same reasoning as drydock.yaml.
 response:
   redact_mount_paths: false
   redact_container_env: false
@@ -89,12 +89,12 @@ response:
 # (e.g. /var/run/docker.sock:/var/run/docker.sock), so that source path is
 # listed in allowed_bind_mounts below. If drydock reaches the daemon via TCP
 # (no local socket bind) you can set allowed_bind_mounts back to []. The
-# allowed_commands list pins the finalize exec to an EXACT argv — sockguard's
+# allowed_commands list pins the finalize exec to an EXACT argv: sockguard's
 # exec matcher requires the same token count and every token to match, so any
 # other Cmd (extra trailing args included) is denied even though the rule allows
 # POST /containers/*/exec. allowed_env_vars pins exec Env to the same narrow
 # DD_SELF_UPDATE_* set the finalize entrypoint actually reads (see the header's
-# Security tradeoff note) — an exec-create body that matches allowed_commands
+# Security tradeoff note): an exec-create body that matches allowed_commands
 # but carries an unlisted Env name (e.g. NODE_OPTIONS) is still denied.
 request_body:
   container_remove:
@@ -128,7 +128,7 @@ request_body:
     allowed_commands:
       - ["node", "dist/triggers/providers/docker/self-update-finalize-entrypoint.js"]
     # Narrow allowlist matching buildFinalizeExecEnv() in drydock's
-    # self-update-controller.ts exactly — DD_SELF_UPDATE_FINALIZE_URL/SECRET,
+    # self-update-controller.ts exactly: DD_SELF_UPDATE_FINALIZE_URL/SECRET,
     # OPERATION_ID, STATUS, and the optional PHASE/LAST_ERROR. Everything
     # else (NODE_OPTIONS, NODE_PATH, PATH, ...) is denied: the exact-argv pin
     # above only constrains Cmd, not Env, and an interpreter command's
@@ -162,7 +162,7 @@ rules:
   - match: { method: GET, path: "/events" }
     action: allow
 
-  # Container reads — narrow set drydock needs (list + inspect + stats).
+  # Container reads: narrow set drydock needs (list + inspect + stats).
   # Deliberately omits /containers/*/logs, /archive, /export, /attach to
   # keep the exfiltration validator happy.
   - match: { method: GET, path: "/containers/json" }
@@ -196,7 +196,7 @@ rules:
   - match: { method: POST, path: "/containers/create" }
     action: allow
 
-  # Exec — body-inspected per request_body.exec above. The allowed_commands
+  # Exec: body-inspected per request_body.exec above. The allowed_commands
   # list restricts exec to the finalize entrypoint only. POST /exec/*/start
   # is a raw HTTP/1.1 upgrade (Detach: false, Tty: false for the finalize path).
   - match: { method: POST, path: "/containers/*/exec" }
@@ -206,7 +206,7 @@ rules:
   - match: { method: GET, path: "/exec/*/json" }
     action: allow
 
-  # Image reads — list + inspect + history.
+  # Image reads: list + inspect + history.
   - match: { method: GET, path: "/images/json" }
     action: allow
   - match: { method: GET, path: "/images/**/json" }
@@ -218,7 +218,7 @@ rules:
   - match: { method: DELETE, path: "/images/**" }
     action: allow
 
-  # Network read — list + inspect. Plus connect: drydock attaches the recreated
+  # Network read: list + inspect. Plus connect: drydock attaches the recreated
   # container to its extra networks via POST /networks/{id}/connect when the
   # container belongs to more than one network.
   - match: { method: GET, path: "/networks" }
@@ -228,7 +228,7 @@ rules:
   - match: { method: POST, path: "/networks/*/connect" }
     action: allow
 
-  # Volume read — list + inspect only.
+  # Volume read: list + inspect only.
   - match: { method: GET, path: "/volumes" }
     action: allow
   - match: { method: GET, path: "/volumes/*" }
@@ -238,7 +238,7 @@ rules:
   - match: { method: GET, path: "/distribution/**/json" }
     action: allow
 
-  # Swarm services — list + inspect.
+  # Swarm services: list + inspect.
   - match: { method: GET, path: "/services" }
     action: allow
   - match: { method: GET, path: "/services/*" }

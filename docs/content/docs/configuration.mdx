@@ -1786,7 +1786,7 @@ Malformed selectors (invalid IPs, malformed URIs, non-hex SPKI pins, pins that a
 | `--client` | Client name, lowercase letters, digits, `.` and `-`. Becomes the certificate CommonName and only DNS SAN. Repeatable, at least one. |
 | `--force` | Reissue the server certificate and the listed clients with new keys. Never replaces the CA. |
 
-Output files: `ca.pem`, `ca-key.pem`, `server-cert.pem`, `server-key.pem`, and `client-<name>.pem` with `client-<name>-key.pem` per client. The printed snippet sets `listen.tls.cert_file`, `key_file` and `client_ca_file`, a `clients.client_certificate_profiles` entry with `common_names: [<name>]` per client, and a `clients.profiles` entry with `ownership.owner: <name>` for you to add rules to. Rerunning is safe: it reuses the CA and valid certificates and adds new clients. A client named `X-key` is refused next to (or after) client `X`, because `X`'s key file `client-X-key.pem` is `X-key`'s certificate file, and `--force` does not override that. See [Bootstrapping mTLS material](/security#bootstrapping-mtls-material) for the identity binding.
+Output files: `ca.pem`, `ca-key.pem`, `server-cert.pem`, `server-key.pem`, and `client-<name>.pem` with `client-<name>-key.pem` per client. The printed snippet sets `listen.tls.cert_file`, `key_file` and `client_ca_file`, a `clients.client_certificate_profiles` entry with `common_names: [<name>]` per client, and a `clients.profiles` entry with `ownership.owner: <name>` and a final deny rule. Add allow rules above it for the requests that client needs. Rerunning is safe: it reuses the CA and valid certificates and adds new clients. A client named `X-key` is refused next to (or after) client `X`, because `X`'s key file `client-X-key.pem` is `X-key`'s certificate file, and `--force` does not override that. See [Bootstrapping mTLS material](/security#bootstrapping-mtls-material) for the identity binding.
 
 Bootstrap reuses a client certificate only when it has the requested CommonName, exactly one DNS SAN matching that name, and no IP, URI, or email SANs. If a client certificate has additional identities, use `--force` to reissue the server and listed client certificates under the existing CA.
 
@@ -1806,7 +1806,7 @@ A client credential is the string `sgc1_<id>_<64 lowercase hex>`, sent in the `X
 | `--out` | Write the credential to a file instead of stdout. Mode `0600`, created exclusively (an existing file is never overwritten), and the directory must not be reachable by group or others. On macOS, the directory and output file must also be free of extended ACLs. |
 | `--format json` | Print `credential`, `id`, `sha256` and `expires` as JSON. With `--out` the output names the `file` and leaves the credential out. |
 
-The `--format json` output is described by
+The `-o json` (also `--format json`) output is described by
 [`credential.schema.json`](https://getsockguard.com/schema/credential.schema.json).
 Its `credential` field is the secret itself, so don't log it. `expires` is
 `null` with `--no-expiry`.

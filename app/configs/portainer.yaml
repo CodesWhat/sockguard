@@ -1,7 +1,7 @@
-# Sockguard — Portainer Preset
+# Sockguard Portainer Preset
 #
 # Full Docker API access for Portainer management UI.
-# Portainer proxies the entire Docker API — it needs everything.
+# Portainer proxies the entire Docker API: it needs everything.
 #
 # WARNING: This preset grants near-full Docker socket access.
 # Use client CIDR gates or client-container label ACLs to restrict other consumers.
@@ -126,7 +126,7 @@ rules:
   - match: { method: GET, path: "/system/**" }
     action: allow
 
-  # Build (classic builder only — POST /build), commit, auth. This does NOT
+  # Build (classic builder only: POST /build), commit, auth. This does NOT
   # cover a default `docker compose build` / Buildx build: those drive
   # dockerd's embedded BuildKit over the hijacked POST /session and
   # POST /grpc streams instead of POST /build, and both stay denied by the

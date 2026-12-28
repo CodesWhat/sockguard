@@ -1,4 +1,4 @@
-# Sockguard — Vector Preset
+# Sockguard Vector Preset
 #
 # Least-privilege access for Vector's docker_logs source
 # (github.com/vectordotdev/vector), which collects container logs.
@@ -54,4 +54,4 @@ rules:
   # Deny everything else.
   - match: { method: "*", path: "/**" }
     action: deny
-    reason: "not allowed by vector preset — docker_logs reads only"
+    reason: "not allowed by vector preset: docker_logs reads only"

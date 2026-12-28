@@ -232,8 +232,8 @@ func TestNetworkFor(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestListenerAddrFor(t *testing.T) {
-	if got := listenerAddrFor(config.ListenConfig{Socket: "/run/sockguard.sock"}); got != "unix:/run/sockguard.sock" {
-		t.Fatalf("listenerAddrFor(socket set) = %q, want %q", got, "unix:/run/sockguard.sock")
+	if got := listenerAddrFor(config.ListenConfig{Socket: "/run/sockguard.sock"}); got != "unix:///run/sockguard.sock" {
+		t.Fatalf("listenerAddrFor(socket set) = %q, want %q", got, "unix:///run/sockguard.sock")
 	}
 	if got := listenerAddrFor(config.ListenConfig{Address: "127.0.0.1:2375"}); got != "tcp://127.0.0.1:2375" {
 		t.Fatalf("listenerAddrFor(socket empty) = %q, want %q", got, "tcp://127.0.0.1:2375")

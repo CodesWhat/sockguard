@@ -1749,8 +1749,8 @@ func TestListenerAddr(t *testing.T) {
 			Address: "127.0.0.1:2375",
 		},
 	}
-	if got := listenerAddr(withSocket); got != "unix:/var/run/sockguard.sock" {
-		t.Fatalf("listenerAddr(withSocket) = %q, want %q", got, "unix:/var/run/sockguard.sock")
+	if got := listenerAddr(withSocket); got != "unix:///var/run/sockguard.sock" {
+		t.Fatalf("listenerAddr(withSocket) = %q, want %q", got, "unix:///var/run/sockguard.sock")
 	}
 
 	withTCP := &config.Config{

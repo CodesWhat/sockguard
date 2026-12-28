@@ -66,7 +66,7 @@ var serveCmd = &cobra.Command{
 Configuration sources (highest precedence first):
   1. CLI flags
   2. SOCKGUARD_* env vars (e.g. SOCKGUARD_LISTEN_SOCKET, SOCKGUARD_LOG_LEVEL)
-  3. Tecnativa-compat env vars (SOCKET_PATH, LOG_LEVEL) — accepted as aliases
+  3. Tecnativa-compat env vars (SOCKET_PATH, LOG_LEVEL) are accepted as aliases
      for backward compatibility; lower precedence than the SOCKGUARD_* form
   4. YAML config file (--config)
   5. Built-in defaults
@@ -431,7 +431,7 @@ func runServeWithDeps(cmd *cobra.Command, args []string, deps *serveDeps) error 
 	if deps.isTerminal(cmd.ErrOrStderr()) {
 		banner.Render(cmd.ErrOrStderr(), banner.Info{
 			Listeners: bannerLines,
-			Upstream:  upstreamName,
+			Upstream:  upstreamDisplay(runtime.resolver),
 			Rules:     len(cfg.Rules),
 			LogFormat: cfg.Log.Format,
 			LogLevel:  cfg.Log.Level,
@@ -1540,7 +1540,7 @@ func warnOpaqueBuildkitTunnelDeprecatedOnce(cfg *config.Config, logger *slog.Log
 		return
 	}
 	once.Do(func() {
-		logger.Warn("insecure_accept_opaque_buildkit_tunnels is deprecated: it admits POST /session and POST /grpc with zero inspection now that request_body.buildkit provides full per-message BuildKit mediation (issue #185); migrate to request_body.buildkit — this flag will be removed in a future major release")
+		logger.Warn("insecure_accept_opaque_buildkit_tunnels is deprecated: it admits POST /session and POST /grpc with zero inspection now that request_body.buildkit provides full per-message BuildKit mediation (issue #185); migrate to request_body.buildkit. This flag will be removed in a future major release")
 	})
 }
 
@@ -1741,7 +1741,7 @@ func warnIfMainListenerPlaintext(cfg *config.Config, logger *slog.Logger) {
 		if config.IsLoopbackTCPAddress(listen.Address) {
 			continue
 		}
-		logger.Warn("main listener is non-loopback plaintext TCP: Docker API traffic is unencrypted on the wire and any host that can reach the port is admitted as a client — configure mutual TLS on the listener, or bind it to loopback or a unix socket",
+		logger.Warn("main listener is non-loopback plaintext TCP: Docker API traffic is unencrypted on the wire and any host that can reach the port is admitted as a client. Configure mutual TLS on the listener, or bind it to loopback or a unix socket",
 			"listener", listener.Name,
 			"address", listen.Address,
 		)
@@ -1757,7 +1757,7 @@ func warnBodyBlindWritesOnce(cfg *config.Config, logger *slog.Logger, once *sync
 		return
 	}
 	once.Do(func() {
-		logger.Warn("insecure_allow_body_blind_writes is enabled: body-sensitive write endpoints with no request-body allowlist configured (e.g. exec with an empty allowed_commands) are reachable without that allowlist check — other configured gates (allow_privileged, allow_root_user, allowed_env_vars/denied_env_vars, allowed_join_remote_addrs, allowed_set_env_prefixes) still apply in full")
+		logger.Warn("insecure_allow_body_blind_writes is enabled: body-sensitive write endpoints with no request-body allowlist configured (e.g. exec with an empty allowed_commands) are reachable without that allowlist check. Other configured gates (allow_privileged, allow_root_user, allowed_env_vars/denied_env_vars, allowed_join_remote_addrs, allowed_set_env_prefixes) still apply in full")
 	})
 }
 
@@ -1933,7 +1933,7 @@ func warnLabelACLOnce(cfg *config.Config, logger *slog.Logger, once *sync.Once) 
 		return
 	}
 	once.Do(func() {
-		logger.Warn("container-label ACLs are enabled: label grants are only trustworthy if sockguard is the ONLY consumer of the Docker socket — any workload with raw socket access can self-grant permissions via labels",
+		logger.Warn("container-label ACLs are enabled: label grants are only trustworthy if sockguard is the ONLY consumer of the Docker socket. Any workload with raw socket access can self-grant permissions via labels",
 			"label_prefix", cfg.Clients.ContainerLabels.LabelPrefix,
 		)
 	})
@@ -2679,7 +2679,7 @@ func warnIfAdminListenerWideOpen(cfg *config.Config, logger *slog.Logger) {
 	if len(cfg.Clients.AllowedCIDRs) > 0 {
 		return
 	}
-	logger.Warn("admin listener is non-loopback plaintext TCP with no client CIDR allowlist: admin endpoints are reachable without authentication from any source IP — configure admin.listen.tls (mutual TLS) or clients.allowed_cidrs",
+	logger.Warn("admin listener is non-loopback plaintext TCP with no client CIDR allowlist: admin endpoints are reachable without authentication from any source IP. Configure admin.listen.tls (mutual TLS) or clients.allowed_cidrs",
 		"address", listen.Address,
 	)
 }
@@ -2689,7 +2689,7 @@ func warnIfAdminListenerWideOpen(cfg *config.Config, logger *slog.Logger) {
 // bound. Mirrors listenerAddr.
 func adminListenerAddr(cfg *config.Config) string {
 	if cfg.Admin.Listen.Socket != "" {
-		return "unix:" + cfg.Admin.Listen.Socket
+		return "unix://" + cfg.Admin.Listen.Socket
 	}
 	return "tcp://" + cfg.Admin.Listen.Address
 }
@@ -2826,7 +2826,7 @@ func onlyForGETPaths(paths []string, mw func(http.Handler) http.Handler) func(ht
 // listenerAddr returns a human-readable address for logging.
 func listenerAddr(cfg *config.Config) string {
 	if cfg.Listen.Socket != "" {
-		return "unix:" + cfg.Listen.Socket
+		return "unix://" + cfg.Listen.Socket
 	}
 	return "tcp://" + cfg.Listen.Address
 }

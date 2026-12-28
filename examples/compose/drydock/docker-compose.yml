@@ -1,6 +1,6 @@
 # examples/compose/drydock/docker-compose.yml
 #
-# Sockguard + drydock — private-network TCP, drydock preset.
+# Sockguard + drydock: private-network TCP, drydock preset.
 # Drydock talks to sockguard on port 2375 over the compose network instead of
 # mounting /var/run/docker.sock. Drydock runs as UID 1000, so it can't open
 # sockguard's owner-only unix socket (UID 65532). The listener is plaintext and

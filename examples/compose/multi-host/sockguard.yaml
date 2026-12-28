@@ -1,6 +1,6 @@
 # examples/compose/multi-host/sockguard.yaml
 #
-# Standalone example config — not mirroring any shipped preset in app/configs/.
+# Standalone example config: not mirroring any shipped preset in app/configs/.
 # Demonstrates the upstream.endpoints failover block for remote Docker daemons
 # over TCP+TLS. Adjust addresses, cert paths, and rules for your environment.
 #
@@ -40,7 +40,7 @@ request_body:
     deny_unconfined_system_paths: true
 
 rules:
-  # Ping and version — needed by most clients for connection setup.
+  # Ping and version: needed by most clients for connection setup.
   - match: { method: GET, path: "/_ping" }
     action: allow
   - match: { method: HEAD, path: "/_ping" }
@@ -50,11 +50,11 @@ rules:
   - match: { method: GET, path: "/info" }
     action: allow
 
-  # Events stream — read-only; required by monitoring and compose tools.
+  # Events stream: read-only; required by monitoring and compose tools.
   - match: { method: GET, path: "/events" }
     action: allow
 
-  # Containers — list, inspect, stats, changes. No process-list top, exec,
+  # Containers: list, inspect, stats, changes. No process-list top, exec,
   # or archive streams.
   - match: { method: GET, path: "/containers/json" }
     action: allow
@@ -85,7 +85,7 @@ rules:
   - match: { method: POST, path: "/containers/create" }
     action: allow
 
-  # Images — inspect, history, pull, remove. No build.
+  # Images: inspect, history, pull, remove. No build.
   - match: { method: GET, path: "/images/json" }
     action: allow
   - match: { method: GET, path: "/images/**/json" }
@@ -97,7 +97,7 @@ rules:
   - match: { method: DELETE, path: "/images/**" }
     action: allow
 
-  # Networks and volumes — read-only.
+  # Networks and volumes: read-only.
   - match: { method: GET, path: "/networks" }
     action: allow
   - match: { method: GET, path: "/networks/*" }
@@ -107,7 +107,7 @@ rules:
   - match: { method: GET, path: "/volumes/*" }
     action: allow
 
-  # Swarm service reads — for cluster-aware tooling.
+  # Swarm service reads for cluster-aware tooling.
   - match: { method: GET, path: "/services" }
     action: allow
   - match: { method: GET, path: "/services/*" }

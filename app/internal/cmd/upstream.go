@@ -371,14 +371,25 @@ func runtimeUpstreamFlavor(runtime *serveRuntime) upstreamflavor.Flavor {
 // serve-time fallback and is intentionally not reflected here.
 func upstreamDisplayFromConfig(cfg *config.Config) string {
 	eps := cfg.Upstream.Endpoints
-	switch len(eps) {
-	case 0:
-		return cfg.Upstream.Socket
-	case 1:
-		return eps[0].Address
-	default:
-		return fmt.Sprintf("%s (+%d failover)", eps[0].Address, len(eps)-1)
+	if len(eps) == 0 {
+		return "unix://" + cfg.Upstream.Socket
 	}
+	address := eps[0].Address
+	if !strings.Contains(address, "://") {
+		address = "unix://" + address
+	}
+	if len(eps) > 1 {
+		return fmt.Sprintf("%s (+%d failover)", address, len(eps)-1)
+	}
+	return address
+}
+
+func upstreamDisplay(res *upstream.Resolver) string {
+	label := upstreamLabel(res)
+	if eps := res.Endpoints(); len(eps) > 0 && eps[0].Network == "unix" && eps[0].Name == eps[0].Address {
+		return "unix://" + label
+	}
+	return label
 }
 
 // upstreamLabel is the short identifier used in health logs/metrics for the

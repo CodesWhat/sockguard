@@ -1,4 +1,4 @@
-# Sockguard config for Diun — mirrors the shipped diun preset.
+# Sockguard config for Diun: mirrors the shipped diun preset.
 # Copy of app/configs/diun.yaml; embedded here so the compose stack
 # is self-contained. Update both files together if you change rules.
 #
@@ -6,7 +6,7 @@
 #
 # Allows exactly the endpoints Diun's Docker provider calls: the connection
 # check, container list, and image inspect. Registry checks are done directly
-# by Diun, not through Docker. Verified against crazy-max/diun master —
+# by Diun, not through Docker. Verified against crazy-max/diun master:
 # pkg/docker/client.go:60 (ServerVersion), internal/provider/docker/container.go:37,46
 # (ContainerList, ImageInspect). IsLocalImage, IsDanglingImage and IsDigest
 # are pure functions over the already-fetched inspect result, not API calls.
@@ -16,7 +16,7 @@
 # Image inspect uses "**", not "*", on purpose. Docker registers the route as
 # GET /images/{name:.*}/json, and {name:.*} spans slashes, so a registry-
 # qualified image such as ghcr.io/org/app:tag arrives as
-# GET /images/ghcr.io/org/app:tag/json — five path segments. A single "*"
+# GET /images/ghcr.io/org/app:tag/json: five path segments. A single "*"
 # matches one segment and would deny every image that is not a bare
 # library name. The "**" form is still safe here because it is anchored on a
 # literal /json suffix: GET /images/get, GET /images/{name}/get and
@@ -78,4 +78,4 @@ rules:
   # Deny everything else
   - match: { method: "*", path: "/**" }
     action: deny
-    reason: "not allowed by diun preset — read-only access only"
+    reason: "not allowed by diun preset: read-only access only"

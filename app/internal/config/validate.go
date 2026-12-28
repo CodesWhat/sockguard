@@ -440,7 +440,7 @@ func plainTCPListenerErrors(label, prefix string, listen ListenConfig) []string 
 		return nil
 	}
 	return []string{fmt.Sprintf(
-		"non-loopback %s %q requires %s.tls mutual TLS configuration, or — for legacy plaintext on a private trusted network — both %s.insecure_allow_plain_tcp=true and %s.insecure_allow_unauthenticated_clients=true (one acknowledgment without the other is rejected)",
+		"non-loopback %s %q requires %s.tls mutual TLS configuration, or (for legacy plaintext on a private trusted network) both %s.insecure_allow_plain_tcp=true and %s.insecure_allow_unauthenticated_clients=true (one acknowledgment without the other is rejected)",
 		label, listen.Address, prefix, prefix, prefix,
 	)}
 }
@@ -886,7 +886,7 @@ func validEscapedLibpodImageScpRule(match MatchConfig) bool {
 // that in fact never fires is a security-relevant gap, not a style nit.
 func versionPrefixRuleError(label, pattern string) string {
 	return fmt.Sprintf(
-		"%s: match.path %q begins with an API version prefix; sockguard strips version prefixes before matching, so this pattern never matches real traffic — write the pattern without the /vN... prefix",
+		"%s: match.path %q begins with an API version prefix; sockguard strips version prefixes before matching, so this pattern never matches real traffic. Write the pattern without the /vN... prefix",
 		label, pattern,
 	)
 }
@@ -910,7 +910,7 @@ func versionPrefixRuleError(label, pattern string) string {
 // "/**" rather than "**" for a catch-all.
 func rootlessRuleError(label, pattern string) string {
 	return fmt.Sprintf(
-		"%s: match.path %q must start with '/'; sockguard matches rules against the rooted request path, so a pattern without a leading slash never matches real traffic — write it as %q",
+		"%s: match.path %q must start with '/'; sockguard matches rules against the rooted request path, so a pattern without a leading slash never matches real traffic. Write it as %q",
 		label, pattern, "/"+pattern,
 	)
 }
@@ -923,7 +923,7 @@ func rootlessRuleError(label, pattern string) string {
 // validation rather than logging a warning.
 func literalPercentRuleError(label, pattern string) string {
 	return fmt.Sprintf(
-		"%s: match.path %q contains a literal '%%'; sockguard matches the path as the daemon routes it (decoded once at the HTTP layer), so a '%%XX' here matches only a doubly-encoded request and never normal traffic — write the decoded form",
+		"%s: match.path %q contains a literal '%%'; sockguard matches the path as the daemon routes it (decoded once at the HTTP layer), so a '%%XX' here matches only a doubly-encoded request and never normal traffic. Write the decoded form",
 		label, pattern,
 	)
 }

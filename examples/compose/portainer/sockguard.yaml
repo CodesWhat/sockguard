@@ -1,4 +1,4 @@
-# Sockguard config for Portainer — mirrors the shipped portainer preset.
+# Sockguard config for Portainer: mirrors the shipped portainer preset.
 # Copy of app/configs/portainer.yaml; embedded here so the compose stack
 # is self-contained. Update both files together if you change rules.
 #

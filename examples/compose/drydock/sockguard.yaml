@@ -1,4 +1,4 @@
-# Sockguard config for drydock — mirrors the shipped drydock preset.
+# Sockguard config for drydock: mirrors the shipped drydock preset.
 # Copy of app/configs/drydock.yaml; embedded here so the compose stack
 # is self-contained. Update both files together if you change rules.
 

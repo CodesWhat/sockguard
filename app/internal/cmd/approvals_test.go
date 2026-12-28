@@ -203,14 +203,20 @@ func TestApprovalsCLIListShowDeny(t *testing.T) {
 	if err != nil || !strings.Contains(out, `"approvals"`) || !strings.Contains(out, id) {
 		t.Fatalf("list --json = %q, %v", out, err)
 	}
+	if alias, err := runApprovalsCLI(t, sock, nil, "list", "-o", "json"); err != nil || alias != out {
+		t.Fatalf("list -o json = %q, %v, want %q", alias, err, out)
+	}
 
 	out, err = runApprovalsCLI(t, sock, nil, "show", id[:10])
-	if err != nil || !strings.Contains(out, "digest") || !strings.Contains(out, "approval "+id) {
+	if err != nil || !strings.Contains(out, "digest") || !strings.Contains(out, "approval "+id) || !strings.Contains(out, "expires  in ") {
 		t.Fatalf("show = %q, %v", out, err)
 	}
 	out, err = runApprovalsCLI(t, sock, nil, "show", id, "--json")
 	if err != nil || !strings.Contains(out, `"render_sha256"`) {
 		t.Fatalf("show --json = %q, %v", out, err)
+	}
+	if alias, err := runApprovalsCLI(t, sock, nil, "show", id, "--output", "json", "--json"); err != nil || alias != out {
+		t.Fatalf("show --output json --json = %q, %v, want %q", alias, err, out)
 	}
 
 	out, err = runApprovalsCLI(t, sock, nil, "deny", id, "--note", "no")
@@ -221,11 +227,25 @@ func TestApprovalsCLIListShowDeny(t *testing.T) {
 		t.Errorf("list after deny = %q", out)
 	}
 	out, err = runApprovalsCLI(t, sock, nil, "list", "--all")
-	if err != nil || !strings.Contains(out, "denied") {
+	if err != nil || !strings.Contains(out, "denied") || !strings.HasSuffix(strings.TrimSpace(out), " -") {
 		t.Fatalf("list --all = %q, %v", out, err)
+	}
+	if out, err := runApprovalsCLI(t, sock, nil, "show", id); err != nil || !strings.Contains(out, "expires  -\n") {
+		t.Fatalf("show after deny = %q, %v", out, err)
 	}
 	if status, _ := env.hold(t); status != http.StatusForbidden {
 		t.Fatalf("retry after deny = %d, want a fresh ask", status)
+	}
+}
+
+func TestApprovalsCLIArgumentErrorsNameTheID(t *testing.T) {
+	for _, verb := range []string{"show", "approve", "deny"} {
+		for _, ids := range [][]string{nil, {"one", "two"}} {
+			_, err := runApprovalsCLI(t, "unreachable", nil, append([]string{verb}, ids...)...)
+			if err == nil || !strings.Contains(err.Error(), verb+" needs one approval ID") || !strings.Contains(err.Error(), "sockguard approvals list") {
+				t.Errorf("%s %v error = %v", verb, ids, err)
+			}
+		}
 	}
 }
 
@@ -260,7 +280,11 @@ func TestApprovalsCLIIDResolution(t *testing.T) {
 }
 
 func TestApprovalsCLIReportsUnreachableListener(t *testing.T) {
-	_, err := runApprovalsCLI(t, shortSocketPath(t, "approvals-none"), nil, "list")
+	sock := shortSocketPath(t, "approvals-none")
+	_, err := runApprovalsCLI(t, sock, nil, "list")
+	if err == nil || !strings.Contains(err.Error(), "unix://"+sock) || strings.Contains(err.Error(), "http://") {
+		t.Fatalf("expected the real socket and no placeholder URL, got %v", err)
+	}
 	if err == nil || !strings.Contains(err.Error(), "reach the admin listener") {
 		t.Fatalf("error = %v, want an unreachable-listener message", err)
 	}

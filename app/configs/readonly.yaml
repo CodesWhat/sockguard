@@ -1,4 +1,4 @@
-# Sockguard — Read-Only Preset
+# Sockguard Read-Only Preset
 #
 # Allows GET access to all Docker API endpoints except the WebSocket attach
 # route, which carries input to the container.
@@ -22,7 +22,7 @@ health:
 insecure_allow_read_exfiltration: true
 
 rules:
-  # Docker's /_ping supports HEAD — allow it explicitly
+  # Docker's /_ping supports HEAD: allow it explicitly
   - match: { method: HEAD, path: "/_ping" }
     action: allow
 
@@ -32,7 +32,7 @@ rules:
   # Logs and inspect stay readable through the GET rule below.
   - match: { method: GET, path: "/containers/**/attach/ws" }
     action: deny
-    reason: "read-only mode — attach sends input to the container"
+    reason: "read-only mode: attach sends input to the container"
 
   # Podman's GET /libpod/containers/{name}/healthcheck is a read by method
   # only: it runs the container's configured healthcheck command inside the
@@ -40,7 +40,7 @@ rules:
   # segments.
   - match: { method: GET, path: "/libpod/containers/**/healthcheck" }
     action: deny
-    reason: "read-only mode — healthcheck runs a command inside the container"
+    reason: "read-only mode: healthcheck runs a command inside the container"
 
   # Allow all read operations
   - match: { method: GET, path: "/**" }
@@ -49,4 +49,4 @@ rules:
   # Deny everything else
   - match: { method: "*", path: "/**" }
     action: deny
-    reason: "read-only mode — write operations are not allowed"
+    reason: "read-only mode: write operations are not allowed"

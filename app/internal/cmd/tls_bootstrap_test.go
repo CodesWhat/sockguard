@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -36,24 +37,47 @@ func runBootstrapCmd(t *testing.T, dir string, clients ...string) (stdout, stder
 }
 
 func TestTLSBootstrapCommandSnippetLoadsAsConfig(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "pki")
+	dir := filepath.Join(t.TempDir(), "pki # client certs")
 	out, errOut, err := runBootstrapCmd(t, dir, "alice", "bob")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"cert_file: " + filepath.Join(dir, "server-cert.pem"), "client_ca_file: " + filepath.Join(dir, "ca.pem"), `profile: "alice"`, `common_names: ["bob"]`, `owner: "bob"`} {
-		if !strings.Contains(out, want) {
-			t.Errorf("snippet missing %q:\n%s", want, out)
+	cfg, err := config.LoadBytes([]byte(out))
+	if err != nil {
+		t.Fatalf("load the generated config: %v\n%s", err, out)
+	}
+	if err := config.Validate(cfg); err != nil {
+		t.Fatalf("validate the generated config: %v\n%s", err, out)
+	}
+	if cfg.Listen.TLS.CertFile != filepath.Join(dir, "server-cert.pem") || cfg.Listen.TLS.ClientCAFile != filepath.Join(dir, "ca.pem") {
+		t.Errorf("generated TLS paths did not round trip: %+v", cfg.Listen.TLS)
+	}
+	for _, profile := range cfg.Clients.Profiles {
+		if len(profile.Rules) != 1 {
+			t.Fatalf("profile %q has %d rules, want one deny-all rule", profile.Name, len(profile.Rules))
+		}
+		rule := profile.Rules[0]
+		if rule.Match.Method != "*" || rule.Match.Path != "/**" || rule.Action != "deny" {
+			t.Errorf("profile %q rule = %+v, want a deny-all rule", profile.Name, rule)
 		}
 	}
 	if !strings.Contains(errOut, "created CA") || !strings.Contains(errOut, "created   client  alice") {
 		t.Errorf("stderr = %q", errOut)
+	}
+	if !strings.Contains(errOut, "TCP listener") || !strings.Contains(errOut, "before its final deny rule") {
+		t.Errorf("stderr lacks config instructions: %q", errOut)
 	}
 	if _, errOut, err = runBootstrapCmd(t, dir, "alice", "bob"); err != nil || !strings.Contains(errOut, "reused CA") {
 		t.Errorf("rerun err=%v stderr=%q", err, errOut)
 	}
 	if _, _, err = runBootstrapCmd(t, filepath.Join(dir, "ca.pem"), "alice"); err == nil {
 		t.Error("expected error for file path")
+	}
+}
+
+func TestTLSBootstrapSnippetReportsOutputError(t *testing.T) {
+	if err := writeTLSBootstrapSnippet(failingOut{}, &tlsbootstrap.Result{}); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("writeTLSBootstrapSnippet() error = %v, want closed pipe", err)
 	}
 }
 
@@ -224,7 +248,9 @@ func TestTLSBootstrapSnippetRoundTripsClientNames(t *testing.T) {
 				CAFile:      "/pki/ca.pem",
 			}
 			var out bytes.Buffer
-			writeTLSBootstrapSnippet(&out, res)
+			if err := writeTLSBootstrapSnippet(&out, res); err != nil {
+				t.Fatal(err)
+			}
 			cfg, err := config.LoadBytes(out.Bytes())
 			if err != nil {
 				t.Fatalf("LoadBytes: %v\n%s", err, out.String())

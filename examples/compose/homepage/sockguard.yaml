@@ -1,4 +1,4 @@
-# Sockguard config for Homepage — mirrors the shipped homepage preset.
+# Sockguard config for Homepage: mirrors the shipped homepage preset.
 # Copy of app/configs/homepage.yaml; embedded here so the compose stack
 # is self-contained. Update both files together if you change rules.
 #
@@ -6,7 +6,7 @@
 #
 # Allows exactly the endpoints Homepage calls: container list, inspect and
 # stats, plus service list/inspect and task list for Swarm deployments.
-# Verified against gethomepage/homepage main — src/utils/config/service-helpers.js
+# Verified against gethomepage/homepage main: src/utils/config/service-helpers.js
 # (listContainers, listServices), src/pages/api/docker/status/[...service].js
 # (container.inspect, getService().inspect, listTasks) and
 # src/pages/api/docker/stats/[...service].js (container.stats, listTasks).
@@ -40,7 +40,7 @@ rules:
   - match: { method: HEAD, path: "/_ping" }
     action: allow
 
-  # Container reads — list, inspect, stats. A single "*" matches one path
+  # Container reads: list, inspect, stats. A single "*" matches one path
   # segment, so the container-ID position cannot absorb a trailing
   # /archive, /export, /logs or /attach.
   - match: { method: GET, path: "/containers/json" }
@@ -50,7 +50,7 @@ rules:
   - match: { method: GET, path: "/containers/*/stats" }
     action: allow
 
-  # Swarm reads — service list + inspect, task list only
+  # Swarm reads: service list + inspect, task list only
   - match: { method: GET, path: "/services" }
     action: allow
   - match: { method: GET, path: "/services/*" }
@@ -61,4 +61,4 @@ rules:
   # Deny everything else
   - match: { method: "*", path: "/**" }
     action: deny
-    reason: "not allowed by homepage preset — read-only access only"
+    reason: "not allowed by homepage preset: read-only access only"

@@ -13,13 +13,22 @@ import (
 )
 
 func TestFrontendCommandRequiresPinnedImageAndRuntime(t *testing.T) {
-	for _, args := range [][]string{{}, {"frontend:latest"}, {"--runtime-context", "local", "frontend:latest"}} {
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "IMAGE@sha256:DIGEST"},
+		{[]string{"frontend:latest", "other:latest"}, "IMAGE@sha256:DIGEST"},
+		{[]string{"frontend:latest"}, "runtime-context"},
+		{[]string{"--runtime-context", "local", "frontend:latest"}, ""},
+	} {
 		command := newFrontendCommand()
-		command.SetArgs(args)
+		command.SetArgs(tt.args)
 		command.SetOut(&bytes.Buffer{})
 		command.SetErr(&bytes.Buffer{})
-		if err := command.Execute(); err == nil {
-			t.Fatalf("invalid command reached execution: %v", args)
+		err := command.Execute()
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Fatalf("%v: got %v, want an error containing %q", tt.args, err, tt.want)
 		}
 	}
 	command := newFrontendCommand()

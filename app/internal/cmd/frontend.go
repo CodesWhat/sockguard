@@ -21,7 +21,12 @@ Every gateway call goes to the selected Sockguard endpoint. JSONL operation
 records are written before each Solve; execution still requires server policy.
 Use --opt for frontend-specific options. Local file and credential providers
 are not attached. The container runtime context must be selected explicitly.`,
-		Args: cobra.ExactArgs(1),
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) != 1 {
+				return usageErrorf("frontend needs one image reference pinned by digest (IMAGE@sha256:DIGEST)")
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) (retErr error) {
 			opts.Image = args[0]
 			opts.Operations = cmd.OutOrStdout()
