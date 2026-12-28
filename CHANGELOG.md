@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.0-rc.1] - 2026-12-28
+
 ### Added
 
 - Add an `over_limit` block to container create rules, so a create past a capability, image, memory, swap, PID or CPU limit waits for an operator instead of being refused. It needs `approvals.enabled`, works on Docker and Podman creates, shows the operator every limit the request is past, and a request that isn't held gets the same refusal as before. Approval asks, audit records and the approvals API mark these with `over_limit`, and `sockguard match --body-file` reports them.
