@@ -46,10 +46,7 @@ jobs:
           persist-credentials: false
 
       - name: Build sockguard image
-        # The Dockerfile's last stage is FROM runtime-${TARGETARCH}. The
-        # runner's Podman 4.9 doesn't count that as using runtime-amd64, skips
-        # the stage and then tries to pull it from a registry.
-        run: podman build --skip-unused-stages=false -t localhost/sockguard:quadlet-smoke .
+        run: podman build -t localhost/sockguard:quadlet-smoke .
 
       - name: Start the user systemd manager
         run: |

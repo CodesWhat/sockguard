@@ -1,6 +1,9 @@
 # The one pin for the runtime base. Renovate follows the ARG into the FROM lines
 # that use it.
 ARG STATIC_IMAGE=cgr.dev/chainguard/static:latest@sha256:9616212efb30553fb3426d2ce6dc82ff0c0199b209052683a76401331b654b80
+# Declared before the first FROM so Podman 4.9 sees that the last stage's
+# FROM runtime-${TARGETARCH} uses one of the stages below.
+ARG TARGETARCH
 
 # --platform=$BUILDPLATFORM: the builder always runs natively and CROSS-compiles
 # for $TARGETARCH. Running the amd64 toolchain under qemu/Rosetta emulation is
