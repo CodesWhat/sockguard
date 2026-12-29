@@ -22,12 +22,18 @@ const SLUGS = new Set(readSlugs());
 
 const CALLOUT_LABELS = { info: "Note", warn: "Warning", warning: "Warning", error: "Error" };
 const FENCE_OPEN = /^[ \t>]*(`{3,}(?=[^`]*$)|~{3,})/;
-const FENCE_CLOSE = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
+const FENCE_CLOSE = /^( *)(`{3,}|~{3,})[ \t]*$/;
+const QUOTE_PREFIX = /^(?:[ \t]*> ?)*/;
 // A code span may wrap across lines but never across a blank line.
 const CODE_SPAN = /(?<![\\`])(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g;
 
 const pageUrl = (slug) => (slug === "index" ? `${BASE_URL}/docs` : `${BASE_URL}/docs/${slug}`);
 const markdownUrl = (slug) => `${BASE_URL}/docs/${slug}.md`;
+
+function splitQuote(line) {
+  const prefix = QUOTE_PREFIX.exec(line)[0];
+  return { depth: prefix.split(">").length - 1, rest: line.slice(prefix.length) };
+}
 
 // Swaps fenced blocks and code spans for placeholders so no rewrite can touch them.
 function maskCode(body, file) {
@@ -38,17 +44,31 @@ function maskCode(body, file) {
 
   for (const line of body.split("\n")) {
     if (fence) {
+      const { depth, rest } = splitQuote(line);
+      // Leaving the blockquote would end the fence early.
+      if (depth < fence.depth) break;
       fence.lines.push(line);
-      const close = FENCE_CLOSE.exec(line);
-      if (close && close[1][0] === fence.marker[0] && close[1].length >= fence.marker.length) {
+      const close = depth === fence.depth ? FENCE_CLOSE.exec(rest) : null;
+      if (
+        close &&
+        close[1].length <= fence.maxIndent &&
+        close[2][0] === fence.marker[0] &&
+        close[2].length >= fence.marker.length
+      ) {
         lines.push(`\0F${fences.push(fence.lines) - 1}\0`);
         fence = null;
       }
       continue;
     }
     const open = FENCE_OPEN.exec(line);
-    if (open) fence = { marker: open[1], lines: [line] };
-    else lines.push(line);
+    if (!open) {
+      lines.push(line);
+      continue;
+    }
+    const { depth, rest } = splitQuote(line);
+    // Three spaces past the container. A list-indented opener is its own floor.
+    const maxIndent = Math.max(3, rest.length - rest.trimStart().length);
+    fence = { marker: open[1], lines: [line], depth, maxIndent };
   }
   if (fence) throw new Error(`${file}: unclosed code fence`);
 
@@ -81,20 +101,32 @@ function markdownLink(target, slug, file) {
     : null;
   if (!docsPath) return resolved;
 
-  const page = docsPath[1] || "index";
+  const page = (docsPath[1] || "index").replace(/\.md$/, "");
   if (SLUGS.has(page)) return `${markdownUrl(page)}${url.search}${url.hash}`;
 
   const asset = join(docsPublicDir, page);
   const isAsset = existsSync(asset) && statSync(asset).isFile();
-  if (!isAsset && !/^[a-z][a-z0-9+.-]*:/i.test(target)) {
+  if (!isAsset) {
     throw new Error(`${file}: link to a docs page that doesn't exist: ${target}`);
   }
   return resolved;
 }
 
-function blockquote(attributes, content) {
-  const type = /\btype="([^"]*)"/.exec(attributes)?.[1] ?? "info";
-  const title = /\btitle="([^"]*)"/.exec(attributes)?.[1];
+// Only quoted strings can be read; an expression or any other attribute fails.
+function calloutAttributes(attributes, file) {
+  const found = {};
+  const rest = attributes.replace(
+    /(?<=^|\s)(type|title)=(?:"([^"]*)"|'([^']*)')(?=\s|$)/g,
+    (_match, name, double, single) => {
+      found[name] = double ?? single;
+      return "";
+    },
+  );
+  if (rest.trim()) throw new Error(`${file}: unsupported Callout attribute: ${rest.trim()}`);
+  return found;
+}
+
+function blockquote({ type = "info", title }, content) {
   const label = CALLOUT_LABELS[type] ?? type;
   const lines = content.replace(/^\n+|\s+$/g, "").split("\n");
   // Fence placeholders carry their indent inside the fence, so they don't count.
@@ -111,12 +143,17 @@ function blockquote(attributes, content) {
 
 export function mdxToMarkdown(body, slug, file = `${slug}.mdx`) {
   const { text, restore } = maskCode(body.replace(/\r\n/g, "\n"), file);
+  // The copies can't carry these: custom ids would break fragments, and
+  // reference definitions would skip the link rewrite.
+  const customId = /^[ \t>]*#{1,6} .*\[#[^\]\n]*\][ \t#]*$/m.exec(text);
+  if (customId) throw new Error(`${file}: custom heading id: ${customId[0].trim()}`);
+  const definition = /^[ \t>]*(?:(?:[-*+]|\d+[.)]) +)?\[[^\]\n]+\]:.*$/m.exec(text);
+  if (definition) throw new Error(`${file}: reference-style link: ${definition[0].trim()}`);
   const markdown = text
     .replace(/\{\/\*[\s\S]*?\*\/\}/g, "")
     .replace(/^import\s+(?:[^\n]*?\sfrom\s+)?["'][^"'\n]+["'];?[ \t]*$/gm, "")
-    .replace(/^(#{1,6} .*?)[ \t]*\\?\[#[^\]\n]*\][ \t]*$/gm, "$1")
     .replace(/<Callout\b([^>]*)>([\s\S]*?)<\/Callout>/g, (_match, attributes, content) =>
-      blockquote(attributes, content),
+      blockquote(calloutAttributes(attributes, file), content),
     )
     // The configuration page's guide index is raw HTML.
     .replace(/<a\b[^>]*?\shref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, "[$2]($1)")

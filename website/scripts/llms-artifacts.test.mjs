@@ -18,12 +18,14 @@ import {
 const slugs = JSON.parse(readFileSync(join(docsDir, "meta.json"), "utf8")).pages;
 const pages = readPages();
 
-// Fenced blocks with any blockquote prefix removed.
+// Fenced blocks. A quoted opener (a Callout) sheds its own prefix from each line;
+// an unquoted fence keeps every character, a literal "> " included.
 function fences(text) {
   const found = [];
   let open = null;
   for (const raw of text.split("\n")) {
-    const line = raw.replace(/^> ?/, "");
+    const prefix = open ? open.prefix : /^(?:> )*/.exec(raw)[0];
+    const line = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
     const marker = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
     if (open) {
       open.lines.push(line);
@@ -32,16 +34,49 @@ function fences(text) {
         open = null;
       }
     } else if (marker) {
-      open = { marker: marker[1], lines: [line] };
+      open = { marker: marker[1], prefix, lines: [line] };
     }
   }
   return found;
 }
 
-const prose = (text) =>
-  fences(text)
-    .reduce((rest, block) => rest.replace(block, ""), text.replace(/^> ?/gm, ""))
+const prose = (text) => {
+  const flat = text.replace(/^> ?/gm, "");
+  return fences(flat)
+    .reduce((rest, block) => rest.replace(block, ""), flat)
     .replace(/(`+)(?:(?!\n\n)[\s\S])*?\1/g, "");
+};
+
+const SITE_HOSTS = new Set(["getsockguard.com", "www.getsockguard.com"]);
+
+// Every link to the docs, parsed so the host is compared whole.
+const docsLinks = (text) =>
+  (text.match(/https?:\/\/[^\s()<>"'`\]]+/g) ?? [])
+    .map((found) => new URL(found.replace(/[.,;:]+$/, "")))
+    .filter((url) => SITE_HOSTS.has(url.hostname) && /^\/docs(\/|$)/.test(url.pathname));
+
+const htmlDocsLinks = (text) => docsLinks(text).filter((url) => !url.pathname.endsWith(".md"));
+
+// github-slugger's rules, which the docs site uses for heading anchors.
+function anchors(body) {
+  const found = new Set();
+  const flat = fences(body).reduce(
+    (rest, block) => rest.replace(block, ""),
+    body.replace(/^> ?/gm, ""),
+  );
+  for (const [, heading] of flat.matchAll(/^#{1,6} +(.+?)(?: +#+)? *$/gm)) {
+    const slug = heading
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/`|\*\*/g, "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "")
+      .replace(/ /g, "-");
+    let anchor = slug;
+    for (let n = 1; found.has(anchor); n++) anchor = `${slug}-${n}`;
+    found.add(anchor);
+  }
+  return found;
+}
 
 test("every page in meta.json gets a Markdown copy and a place in llms-full.txt", () => {
   const out = mkdtempSync(join(tmpdir(), "llms-"));
@@ -100,7 +135,7 @@ test("links, anchors, callouts and comments are converted", () => {
   const source = [
     'import { Callout } from "fumadocs-ui/components/callout";',
     "",
-    "## Title [#custom-id]",
+    "## Title",
     "{/* hidden */}",
     "[a](/admin#x) [b](./presets) [c](#here) [d](/docs/podman) [e](https://example.com/)",
     "`[f](/kept) <Kept>`",
@@ -184,8 +219,72 @@ test("a site-relative link to a missing docs page fails the build", () => {
 });
 
 test("no generated copy links to an HTML docs page", () => {
-  const html = /https?:\/\/(?:www\.)?getsockguard\.com\/docs(?![\w-]|\/[\w-]+\.md)/;
+  assert.equal(htmlDocsLinks(`[a](${BASE_URL}/docs/security#x)`).length, 1);
   for (const { slug, body } of pages) {
-    assert.doesNotMatch(prose(body), html, slug);
+    assert.deepEqual(htmlDocsLinks(prose(body)).map(String), [], slug);
+  }
+});
+
+test("a fence closes only at its own indent and quote depth", () => {
+  for (const inner of ["    ```", "> ```", "\t```"]) {
+    const source = ["```md", inner, "<Kept> [a](/nope)", "```"].join("\n");
+    assert.equal(mdxToMarkdown(source, "index"), source, inner);
+  }
+  const listed = ["1. Run:", "", "     ```sh", "     <x>", "     ```"].join("\n");
+  assert.equal(mdxToMarkdown(listed, "index"), listed);
+  assert.throws(() => mdxToMarkdown("> ```\n> a\n\n```", "index"), /unclosed code fence/);
+});
+
+test("an absolute link to a missing docs page fails the build", () => {
+  for (const target of [`${BASE_URL}/docs/nope`, "https://getsockguard.com/docs/nope.md#x"]) {
+    assert.throws(() => mdxToMarkdown(`[a](${target})`, "index"), /doesn't exist/, target);
+  }
+  for (const target of [`${BASE_URL}/docs/security.md#x`, `${BASE_URL}/docs/sockguard-logo.png`]) {
+    assert.equal(mdxToMarkdown(`[a](${target})`, "index"), `[a](${target})`, target);
+  }
+});
+
+test("Callout attributes are read in either quote style, and nothing else", () => {
+  assert.equal(
+    mdxToMarkdown("<Callout type='warn' title='Say \"no\"'>\nx\n</Callout>", "index"),
+    '> **Warning: Say "no"**\n>\n> x',
+  );
+  for (const attributes of ['type={"warn"}', "title={name}", "type=warn", "title"]) {
+    assert.throws(
+      () => mdxToMarkdown(`<Callout ${attributes}>\nx\n</Callout>`, "index"),
+      /unsupported Callout attribute/,
+      attributes,
+    );
+  }
+});
+
+test("custom heading ids fail the build and every fragment has its heading", () => {
+  for (const heading of ["## Title [#x]", "### Title \\[#x]"]) {
+    assert.throws(() => mdxToMarkdown(heading, "index"), /custom heading id/, heading);
+  }
+  const known = new Map(pages.map((page) => [page.slug, anchors(page.body)]));
+  const broken = [];
+  for (const { slug, body } of pages) {
+    for (const url of docsLinks(prose(body)).filter((link) => link.hash)) {
+      const target = url.pathname.slice("/docs/".length, -".md".length);
+      if (!known.get(target)?.has(decodeURIComponent(url.hash.slice(1)))) {
+        broken.push(`${slug} -> ${target}${url.hash}`);
+      }
+    }
+  }
+  assert.deepEqual(broken, []);
+});
+
+test("reference-style links fail the build", () => {
+  for (const source of ["[s]: /security", "> [s]: /security", "- [s]:\n  /security"]) {
+    assert.throws(() => mdxToMarkdown(source, "index"), /reference-style link/, source);
+  }
+});
+
+test("fence comparison keeps a literal quote marker", () => {
+  const fence = "```md\n> quoted\n```";
+  assert.notDeepEqual(fences(fence), fences("```md\nquoted\n```"));
+  for (const source of [fence, `<Callout>\n${fence}\n</Callout>`]) {
+    assert.deepEqual(fences(mdxToMarkdown(source, "index")), [fence]);
   }
 });
