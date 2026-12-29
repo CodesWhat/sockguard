@@ -1123,8 +1123,10 @@ func evalSystemPaths(it *createIntent, p *createPolicy) string {
 // request must match an entry by driver (exact, lowercase) and capabilities
 // (each request capability set must be a subset of at least one allowlisted
 // set), and optionally by count (max_count). An empty Driver in the request
-// is rejected as malformed. With neither a grant nor an allowlist, every
-// request is denied.
+// is rejected as malformed unless it is exactly "" and some entry sets
+// allow_empty_driver, and then only those entries can match it, under the
+// stricter rules in deviceRequestAllowed. With neither a grant nor an
+// allowlist, every request is denied.
 func evalDeviceRequests(p *createPolicy, reqs []dockerDeviceRequest) string {
 	if !p.allowAllDevices {
 		for _, req := range reqs {
@@ -1151,7 +1153,7 @@ func evalDeviceRequests(p *createPolicy, reqs []dockerDeviceRequest) string {
 	}
 	for i, req := range reqs {
 		driver := strings.ToLower(strings.TrimSpace(req.Driver))
-		if driver == "" {
+		if driver == "" && (req.Driver != "" || !slices.ContainsFunc(p.allowedDeviceRequests, func(e allowedDeviceRequestEntry) bool { return e.allowEmptyDriver })) {
 			return fmt.Sprintf("%s denied: device request %d has an empty Driver field", createTemplates(p).prefix, i)
 		}
 		if !deviceRequestAllowed(req, driver, p.allowedDeviceRequests) {

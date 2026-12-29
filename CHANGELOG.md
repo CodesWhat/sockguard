@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add `allow_empty_driver` to `container_create.allowed_device_requests[]`. `docker run --gpus all` leaves `Driver` empty, so until now only `allow_device_requests: true` let an updater recreate those containers. Set it on an entry and that entry also matches an unnamed request, with all its other limits. An unnamed request that names device IDs (`docker run --gpus device=0`) needs an entry with `device_ids`. Such an entry refuses `--gpus all`, so add it as a second entry and keep the first. The daemon picks the driver by capability, so on a host with only AMD's GPU tooling, an entry that says `nvidia` grants the AMD GPUs. Podman's Docker-compatible API only acts on `cdi` requests, so a create there goes through and the container has no GPU. If you run Podman, leave it off. It needs `allowed_capabilities` and can't be used with `driver: cdi`. The Drydock, Portwing, Portainer and Watchtower presets have a commented example and still deny GPU containers by default.
+
+### Fixed
+
+- Stop a GPU allowlist entry from granting other CDI devices. An `allowed_device_requests` entry for a named driver such as `nvidia`, without `device_ids`, accepted any device ID. Docker 29.2 and later passes an ID containing `=` straight to CDI, so a request for `vendor.com/disk=all` got through. Such an ID is now refused unless it starts with `<driver>.com/`, like `nvidia.com/gpu=0`. `nvidia.cdi` and `nvidia.runtime-hook` use `nvidia.com/`. An ID with both `=` and `,` is refused too, because NVIDIA's runtime can split it on commas. IDs without `=` work as before, and so do `cdi` entries. If you need a refused ID, list it in `device_ids`.
+
 ## [3.6.2] - 2026-12-29
 
 v3.6.2 checks more of `image_trust` when the config loads: signing keys everywhere, and the whole block for services. If you use `image_trust` or `service.image_trust`, run `sockguard validate -c <file>` with v3.6.2 before you upgrade. A broken block now stops startup, even in a `warn` or `audit` rollout.

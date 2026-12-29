@@ -283,6 +283,7 @@ request_body:
         allowed_capabilities:
           - ["gpu", "compute"]
         max_count: -1             # -1 = all devices; omit to allow any count
+        allow_empty_driver: false # true also matches an empty Driver, as sent by docker run --gpus all
       - driver: cdi
         device_ids: ["nvidia.com/gpu=0"]   # exact device IDs; every request ID must equal one byte for byte
       - driver: nvidia

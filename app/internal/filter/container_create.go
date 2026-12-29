@@ -450,6 +450,7 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 			deviceIDs:           slices.Clone(entry.DeviceIDs),
 			count:               entry.Count,
 			options:             maps.Clone(entry.Options),
+			allowEmptyDriver:    entry.AllowEmptyDriver,
 		})
 	}
 
@@ -1732,8 +1733,19 @@ func (p containerCreatePolicy) denyDeviceRequestsReason(reqs []dockerDeviceReque
 // at least one allowlist entry. The caller already computed the lowercased
 // driver string.
 func deviceRequestAllowed(req dockerDeviceRequest, driver string, allowlist []allowedDeviceRequestEntry) bool {
+	// The daemon picks the driver for an empty Driver by the first capability
+	// set that matches, and an empty set matches every GPU driver.
+	unnamed := driver == ""
+	if unnamed && slices.ContainsFunc(req.Capabilities, func(set []string) bool { return len(canonicalizeCapabilitySet(set)) == 0 }) {
+		return false
+	}
 	for _, entry := range allowlist {
-		if entry.driver != driver {
+		if entry.driver != driver && (!unnamed || !entry.allowEmptyDriver) {
+			continue
+		}
+		// The daemon hands any ID containing "=" to CDI, whatever the vendor,
+		// so an unnamed request may only name IDs an entry lists.
+		if unnamed && len(req.DeviceIDs) > 0 && len(entry.deviceIDs) == 0 {
 			continue
 		}
 		if !countAllowed(req.Count, entry.maxCount) {
@@ -1754,6 +1766,11 @@ func deviceRequestAllowed(req dockerDeviceRequest, driver string, allowlist []al
 		if !deviceIDsAllowed(req, entry.deviceIDs) {
 			continue
 		}
+		if len(entry.deviceIDs) == 0 && !unnamed && driver != "cdi" && slices.ContainsFunc(req.DeviceIDs, func(id string) bool {
+			return strings.Contains(id, "=") && (strings.Contains(id, ",") || !strings.HasPrefix(id, cdiVendorPrefix(driver)))
+		}) {
+			continue
+		}
 		if !deviceOptionsAllowed(req.Options, entry.options) {
 			continue
 		}
@@ -1765,10 +1782,22 @@ func deviceRequestAllowed(req dockerDeviceRequest, driver string, allowlist []al
 	return false
 }
 
+// cdiVendorPrefix is the start of a CDI name that belongs to a named driver.
+// moby's nvidia.cdi and nvidia.runtime-hook drivers serve nvidia.com/ devices.
+func cdiVendorPrefix(driver string) string {
+	if driver == "nvidia.cdi" || driver == "nvidia.runtime-hook" {
+		driver = "nvidia"
+	}
+	return driver + ".com/"
+}
+
 // deviceIDsAllowed enforces an entry's exact device_ids list. An entry with no
-// list places no constraint on the IDs, except that an entry bounded by
-// max_count or count (other than -1) refuses a request naming IDs, see
-// deviceRequestAllowed. With a list, the request must name at
+// list places no constraint here. deviceRequestAllowed still limits it: an
+// entry bounded by max_count or count (other than -1) refuses a request naming
+// IDs, and a named driver other than cdi only accepts an ID containing "=" when
+// it starts with that driver's cdiVendorPrefix and has no comma, because the
+// daemon hands such IDs to CDI unchanged, whatever the vendor, and NVIDIA's
+// runtime can split them on commas. With a list, the request must name at
 // least one ID, every ID must equal a listed one exactly (no trimming, no case
 // folding, no globbing), and Count must be zero: the Docker daemon rejects a
 // request carrying both, and a leftover Count could widen what a runtime hands
