@@ -64,8 +64,8 @@ func TestDockerDeviceRequestAllowEmptyDriver(t *testing.T) {
 }
 
 // TestDockerDeviceRequestEmptyDriverIsStricter pins the limits an unnamed
-// request gets on top of the entry's own, and that the same body naming the
-// driver is judged as before.
+// request gets on top of the entry's own, next to how the same body naming the
+// driver is judged.
 func TestDockerDeviceRequestEmptyDriverIsStricter(t *testing.T) {
 	const notPermitted = `container create denied: device request 0 (driver "") is not permitted by the allowlist`
 	preset := AllowedDeviceRequestEntry{Driver: "nvidia", AllowEmptyDriver: true, AllowedCapabilities: [][]string{{"gpu"}}, MaxCount: intPtr(-1)}
@@ -81,7 +81,7 @@ func TestDockerDeviceRequestEmptyDriverIsStricter(t *testing.T) {
 		unnamed bool   // whether the request is allowed with an empty Driver
 		named   bool   // and with Driver nvidia
 	}{
-		{"foreign cdi id", preset, `"Count":0,"DeviceIDs":["vendor.com/disk=all"],"Capabilities":[["gpu"]]`, false, true},
+		{"foreign cdi id", preset, `"Count":0,"DeviceIDs":["vendor.com/disk=all"],"Capabilities":[["gpu"]]`, false, false},
 		{"unlisted plain id", preset, `"Count":0,"DeviceIDs":["0"],"Capabilities":[["gpu"]]`, false, true},
 		{"listed id", pinned, `"Count":0,"DeviceIDs":["0"],"Capabilities":[["gpu"]]`, true, true},
 		{"empty set first", nvidiaCaps, `"Count":-1,"Capabilities":[[],["nvidia"]]`, false, true},
@@ -110,5 +110,40 @@ func TestDockerDeviceRequestEmptyDriverIsStricter(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestDockerDeviceRequestNamedDriverCDIIDs pins which IDs containing "=" an
+// entry without device_ids accepts, since the daemon hands those to CDI.
+func TestDockerDeviceRequestNamedDriverCDIIDs(t *testing.T) {
+	nvidia := AllowedDeviceRequestEntry{Driver: "nvidia"}
+	amd := AllowedDeviceRequestEntry{Driver: "amd"}
+	tests := []struct {
+		name   string
+		entry  AllowedDeviceRequestEntry
+		driver string
+		ids    string
+		denied bool
+	}{
+		{"foreign id", nvidia, "nvidia", `["vendor.com/disk=all"]`, true},
+		{"own vendor", nvidia, "nvidia", `["nvidia.com/gpu=0"]`, false},
+		{"index", nvidia, "nvidia", `["0"]`, false},
+		{"gpu uuid", nvidia, "nvidia", `["GPU-3a23c669-1f69-c64e-cf85-44e9b07e7a2a"]`, false},
+		{"mixed list", nvidia, "nvidia", `["nvidia.com/gpu=0","vendor.com/disk=all"]`, true},
+		{"cased vendor", nvidia, "nvidia", `["NVIDIA.com/gpu=0"]`, true},
+		{"longer vendor", nvidia, "nvidia", `["nvidia.com.evil/gpu=0"]`, true},
+		{"no class", nvidia, "nvidia", `["nvidia.com=x"]`, true},
+		{"listed foreign id", AllowedDeviceRequestEntry{Driver: "nvidia", DeviceIDs: []string{"vendor.com/disk=all"}}, "nvidia", `["vendor.com/disk=all"]`, false},
+		{"cased request driver", nvidia, "NVIDIA", `["nvidia.com/gpu=0"]`, false},
+		{"amd own vendor", amd, "amd", `["amd.com/gpu=0"]`, false},
+		{"amd other vendor", amd, "amd", `["nvidia.com/gpu=0"]`, true},
+		{"bare cdi entry", AllowedDeviceRequestEntry{Driver: "cdi"}, "cdi", `["vendor.com/disk=all"]`, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := PolicyConfig{ContainerCreate: ContainerCreateOptions{AllowedDeviceRequests: []AllowedDeviceRequestEntry{tc.entry}}}
+			body := fmt.Sprintf(`{"HostConfig":{"DeviceRequests":[{"Driver":%q,"DeviceIDs":%s}]}}`, tc.driver, tc.ids)
+			assertFilterCreateRoundTrip(t, "/containers/create", body, cfg, tc.denied)
+		})
 	}
 }

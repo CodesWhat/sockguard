@@ -67,8 +67,14 @@ anything that does not match is denied.
   the request must be listed, so `nvidia.com/gpu=all` is not implied by
   `nvidia.com/gpu=0`. A request with no IDs, or with a non-zero `Count` next to
   its IDs (Docker rejects that combination), is refused by an entry that sets
-  `device_ids`. An entry without `device_ids`, `max_count` or `count` keeps its
-  old behavior and accepts any IDs. An entry that sets `max_count` or `count`
+  `device_ids`. An entry without `device_ids`, `max_count` or `count` accepts
+  the driver's own IDs. Docker 29.2 and later hands any ID containing `=` to CDI
+  unchanged, whatever the vendor, so for a named driver other than `cdi` such an
+  ID must start with `<driver>.com/` (`nvidia.com/gpu=0` for `nvidia`,
+  `amd.com/gpu=0` for `amd`), matched byte for byte against the lowercased
+  driver. IDs without `=`, such as `0` or a GPU UUID, are accepted. To grant
+  another vendor's CDI device, list it in `device_ids`. A `cdi` entry without
+  `device_ids` still accepts any ID. An entry that sets `max_count` or `count`
   (other than `-1`) without `device_ids` refuses any request that names
   DeviceIDs, because a count can't bound them: the daemon uses the IDs when
   `Count` is 0, and one ID such as `all` can name every device. Grant named

@@ -1766,6 +1766,11 @@ func deviceRequestAllowed(req dockerDeviceRequest, driver string, allowlist []al
 		if !deviceIDsAllowed(req, entry.deviceIDs) {
 			continue
 		}
+		if len(entry.deviceIDs) == 0 && !unnamed && driver != "cdi" && slices.ContainsFunc(req.DeviceIDs, func(id string) bool {
+			return strings.Contains(id, "=") && !strings.HasPrefix(id, driver+".com/")
+		}) {
+			continue
+		}
 		if !deviceOptionsAllowed(req.Options, entry.options) {
 			continue
 		}
@@ -1778,9 +1783,11 @@ func deviceRequestAllowed(req dockerDeviceRequest, driver string, allowlist []al
 }
 
 // deviceIDsAllowed enforces an entry's exact device_ids list. An entry with no
-// list places no constraint on the IDs, except that an entry bounded by
-// max_count or count (other than -1) refuses a request naming IDs, see
-// deviceRequestAllowed. With a list, the request must name at
+// list places no constraint here. deviceRequestAllowed still limits it: an
+// entry bounded by max_count or count (other than -1) refuses a request naming
+// IDs, and a named driver other than cdi only accepts an ID containing "=" when
+// it starts with "<driver>.com/", because the daemon hands such IDs to CDI
+// unchanged, whatever the vendor. With a list, the request must name at
 // least one ID, every ID must equal a listed one exactly (no trimming, no case
 // folding, no globbing), and Count must be zero: the Docker daemon rejects a
 // request carrying both, and a leftover Count could widen what a runtime hands

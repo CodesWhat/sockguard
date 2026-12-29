@@ -65,6 +65,8 @@ func TestUpdaterPresetGPUOptIn(t *testing.T) {
 			fireDrydockCase(t, opted, presetCase{"uncommented-denies-other-driver", http.MethodPost, "/containers/create", body("amd"), false})
 			foreignCDI := `{"Image":"x","HostConfig":{"DeviceRequests":[{"Driver":"","Count":0,"DeviceIDs":["vendor.com/disk=all"],"Capabilities":[["gpu"]]}]}}`
 			fireDrydockCase(t, opted, presetCase{"uncommented-denies-foreign-cdi-id", http.MethodPost, "/containers/create", foreignCDI, false})
+			namedForeignCDI := strings.Replace(foreignCDI, `"Driver":""`, `"Driver":"nvidia"`, 1)
+			fireDrydockCase(t, opted, presetCase{"uncommented-denies-named-foreign-cdi-id", http.MethodPost, "/containers/create", namedForeignCDI, false})
 		})
 	}
 }
