@@ -147,7 +147,7 @@ func (p Policy) Allowed(endpoint Endpoint, service, rpcMethod string) bool {
 	case EndpointSession:
 		switch service {
 		case "grpc.health.v1.Health":
-			// From v0.32 buildkitd checks every client session every 5s and
+			// buildkitd checks every client session every 5s and
 			// closes it after two failures, taking secrets, SSH, auth and file
 			// transfers with it. It only asks whether the client is still
 			// there, so an admitted Solve carries this one method.

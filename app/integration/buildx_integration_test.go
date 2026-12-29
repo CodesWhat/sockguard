@@ -146,7 +146,7 @@ func TestBuildxBuiltinDockerfileRealDaemon(t *testing.T) {
 	}
 }
 
-// buildkitd (v0.32 and later) health-checks the client's session every 5s and
+// buildkitd health-checks the client's session every 5s and
 // closes it after two failures. A secret read after a step longer than that
 // needs the session alive, with session.health left off.
 func TestBuildxSessionOutlivesLongStepRealDaemon(t *testing.T) {
