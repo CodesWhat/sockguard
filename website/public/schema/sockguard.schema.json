@@ -402,7 +402,7 @@
           "description": "FileSync gates moby.filesync.v1.FileSync/DiffCopy. FileSync/TarStream has no enabling knob — see buildkitproxy.DeniedExamples."
         },
         "health": {
-          "description": "Health permits the passthrough grpc.health.v1.Health/{Check,Watch} RPCs. Default false.",
+          "description": "Health permits the passthrough grpc.health.v1.Health/{Check,Watch} RPCs. Default false. control.solve.allow admits Check on /session without it, since buildkitd closes a session that stops answering.",
           "type": ["boolean", "null"]
         },
         "secrets": {

@@ -102,6 +102,7 @@ func (b *bridge) forwardGatewayMediated(w http.ResponseWriter, r *http.Request, 
 		defer cancel()
 		stop := context.AfterFunc(r.Context(), cancel)
 		defer stop()
+		ctx = context.WithValue(ctx, inboundStreamKey{}, r.Context().Value(inboundStreamKey{}))
 		if ctx.Err() != nil || r.Context().Err() != nil {
 			b.denyGateway(w, method, deny(grpcCodePermissionDenied, "buildkit_ref_not_owned", "frontend request or build is no longer active"))
 			return

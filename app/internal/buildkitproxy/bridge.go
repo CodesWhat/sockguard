@@ -223,6 +223,9 @@ func (b *bridge) handleStream(w http.ResponseWriter, r *http.Request) {
 	// credential here, before any forwarder clones the headers upstream.
 	headercredential.Extract(r.Header)
 	headercredential.StripTrailer(r.Trailer)
+	// A forwarder may swap in a build-scoped context, so remember the stream's
+	// own one for streamCanceled.
+	r = r.WithContext(context.WithValue(r.Context(), inboundStreamKey{}, r.Context()))
 	service, method, ok := ParseGRPCPath(r.URL.Path)
 	if !ok {
 		writeGRPCStatus(w, grpcCodeUnimplemented, "malformed gRPC method path")
@@ -321,6 +324,28 @@ func (b *bridge) recordDeniedAndMaybeClose() {
 	}
 }
 
+// inboundStreamKey is the context key holding an inbound stream's own context.
+type inboundStreamKey struct{}
+
+// streamCanceled reports whether err came from the caller canceling this one
+// stream (RST_STREAM) or the tunnel already going away, and logs it at debug.
+// Either way only this stream is over: buildkitd cancels an in-flight health
+// Check when the check times out or its session ends, with other calls still
+// running on the tunnel.
+func (b *bridge) streamCanceled(r *http.Request, service, method string, err error) bool {
+	inbound, ok := r.Context().Value(inboundStreamKey{}).(context.Context)
+	if !ok {
+		inbound = r.Context()
+	}
+	if inbound.Err() == nil {
+		return false
+	}
+	b.logger.Debug("buildkit: stream canceled by its caller",
+		"error", logging.SafeString(err.Error()), "service", logging.SafeString(service), "method", logging.SafeString(method),
+		"endpoint", b.legs.endpoint.String(), "session_id", b.session.ID)
+	return true
+}
+
 // forward relays one admitted (Mediate or Passthrough) stream to the client
 // leg, preserving original request/response bytes verbatim — no protobuf
 // decode/re-encode on this path (Phase 2 scope, and still true for every
@@ -335,7 +360,8 @@ func (b *bridge) forward(w http.ResponseWriter, r *http.Request, service, method
 
 // forwardWithBody does forward's actual relay work against an explicit body
 // rather than always r.Body — see forward's doc comment for why.  A genuine
-// RoundTrip/transport failure tears the whole tunnel down (fail-closed); a
+// RoundTrip/transport failure tears the whole tunnel down (fail-closed). A
+// stream its caller canceled ends alone (see streamCanceled), and a
 // size-cap trip on either direction ends only this stream with a
 // RESOURCE_EXHAUSTED gRPC status, since an oversized single message is a
 // per-RPC condition, not evidence the connection itself is compromised.
@@ -366,6 +392,9 @@ func (b *bridge) forwardWithBody(w http.ResponseWriter, r *http.Request, service
 		if errors.Is(err, errMessageTooLarge) {
 			writeGRPCStatus(w, grpcCodeResourceExhausted, "request message exceeds sockguard's size cap")
 			b.audit(service, method, Deny, "buildkit_message_too_large")
+			return
+		}
+		if b.streamCanceled(r, service, method, err) {
 			return
 		}
 		b.logger.Warn("buildkit: forwarding stream failed; terminating tunnel",
@@ -406,6 +435,9 @@ func (b *bridge) forwardWithBody(w http.ResponseWriter, r *http.Request, service
 		writeGRPCTrailerStatus(w, grpcCodeInternal, "malformed BuildKit gRPC stream framing")
 		b.audit(service, method, Deny, "buildkit_protocol_error")
 	case copyErr != nil:
+		if b.streamCanceled(r, service, method, copyErr) {
+			return
+		}
 		b.logger.Warn("buildkit: relaying stream response failed; terminating tunnel",
 			"error", logging.SafeString(copyErr.Error()), "service", logging.SafeString(service), "method", logging.SafeString(method),
 			"endpoint", b.legs.endpoint.String(), "session_id", b.session.ID)

@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Stop mediated BuildKit builds losing their session partway through. BuildKit v0.32 and later health-checks the client's session every 5 seconds and closes it after two failures, and Sockguard refused those checks unless `request_body.buildkit.session.health` was `true`. It defaults to `false`, including in the two mediated-build presets, so a build that ran past about 10 seconds and then read a secret, forwarded SSH, asked for registry auth or moved files failed with `no active session for ...: context deadline exceeded`. `control.solve.allow` now admits that check. A cancelled call also ends only its own stream now, not the whole tunnel. On released versions, set `session.health: true` to work around it.
 - Stop a GPU allowlist entry from granting other CDI devices. An `allowed_device_requests` entry for a named driver such as `nvidia`, without `device_ids`, accepted any device ID. Docker 29.2 and later passes an ID containing `=` straight to CDI, so a request for `vendor.com/disk=all` got through. Such an ID is now refused unless it starts with `<driver>.com/`, like `nvidia.com/gpu=0`. `nvidia.cdi` and `nvidia.runtime-hook` use `nvidia.com/`. An ID with both `=` and `,` is refused too, because NVIDIA's runtime can split it on commas. IDs without `=` work as before, and so do `cdi` entries. If you need a refused ID, list it in `device_ids`.
 
 ## [3.6.2] - 2026-12-29
