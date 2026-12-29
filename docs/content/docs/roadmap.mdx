@@ -13,7 +13,7 @@ No feature release is scheduled yet. Fixes go into the next v3.6 patch, and the 
 
 ## Shipped in v3.6.2
 
-Sockguard checks `image_trust` when the config loads, for containers, Podman creates and services, and names the setting that's wrong. A broken block used to start, then refuse the writes it covered, or only log them in a `warn` or `audit` rollout. Now it stops startup in every rollout mode, so run `sockguard validate -c <file>` before you upgrade.
+Sockguard checks `image_trust` signing keys when the config loads, for containers, Podman creates and services, and names the one that's wrong. The rest of a service block is checked too, as it already was for containers. A bad key or service block used to start, then refuse the writes it covered, or only log them in a `warn` or `audit` rollout. Now it stops startup in every rollout mode, so run `sockguard validate -c <file>` before you upgrade.
 
 An empty `clients:` block beside an unknown key under `clients.global_concurrency` is refused on every start. It used to load on some starts and fail on others.
 
