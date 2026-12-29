@@ -50,6 +50,15 @@ request_body:
     allowed_bind_mounts: []
     allowed_runtimes:
       - runc
+    # GPU containers (docker run --gpus all) are refused until this is uncommented.
+    # They send an empty Driver: on a host with only AMD's GPU tooling, this
+    # entry grants the AMD GPUs even though it says nvidia.
+    # allowed_device_requests:
+    #   - driver: nvidia
+    #     allow_empty_driver: true
+    #     allowed_capabilities:
+    #       - [gpu]
+    #     max_count: -1
   image_pull:
     allow_all_registries: true
 

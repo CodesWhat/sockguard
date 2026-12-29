@@ -1179,8 +1179,11 @@ type AllowedDeviceRequest struct {
 	Options map[string]string `mapstructure:"options"`
 	// AllowEmptyDriver also matches a request whose Driver is empty, which
 	// docker run --gpus all sends. Every other limit on the entry still
-	// applies. The daemon then picks a registered driver by capability, so on
-	// a host with more than one GPU driver it may not be Driver. Requires
+	// applies, a request that names device IDs needs DeviceIDs on the entry,
+	// and an empty capability set is denied. The daemon picks the driver by
+	// capability, so on a host with only AMD's GPU tooling an entry that says
+	// nvidia grants the AMD GPUs. Podman's Docker-compatible API only acts on
+	// cdi requests, so leave this off for Podman. Requires
 	// allowed_capabilities and can't be set with driver cdi. Default false.
 	AllowEmptyDriver bool `mapstructure:"allow_empty_driver"`
 }

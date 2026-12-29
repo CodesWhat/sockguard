@@ -29,8 +29,10 @@ type AllowedDeviceRequestEntry struct {
 	// request may carry. Each request key and value must equal a listed pair
 	// byte for byte; a request with no Options still matches.
 	Options map[string]string
-	// AllowEmptyDriver also matches a request whose Driver is empty. Every
-	// other limit on the entry still applies.
+	// AllowEmptyDriver also matches a request whose Driver is exactly empty.
+	// Every other limit on the entry still applies. Such a request may name
+	// DeviceIDs only against an entry that lists DeviceIDs, and may not carry
+	// an empty capability set.
 	AllowEmptyDriver bool
 }
 

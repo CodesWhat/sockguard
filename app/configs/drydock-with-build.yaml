@@ -88,9 +88,9 @@ request_body:
     # and drydock rolls the update back. Allow the stock runtime only.
     allowed_runtimes:
       - runc
-    # GPU containers (docker run --gpus all) are refused until this block is
-    # uncommented. They send an empty Driver, so the daemon picks the driver.
-    # On a host with more than one GPU driver it may not be nvidia.
+    # GPU containers (docker run --gpus all) are refused until this is uncommented.
+    # They send an empty Driver: on a host with only AMD's GPU tooling, this
+    # entry grants the AMD GPUs even though it says nvidia.
     # allowed_device_requests:
     #   - driver: nvidia
     #     allow_empty_driver: true

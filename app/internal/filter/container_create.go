@@ -1733,8 +1733,19 @@ func (p containerCreatePolicy) denyDeviceRequestsReason(reqs []dockerDeviceReque
 // at least one allowlist entry. The caller already computed the lowercased
 // driver string.
 func deviceRequestAllowed(req dockerDeviceRequest, driver string, allowlist []allowedDeviceRequestEntry) bool {
+	// The daemon picks the driver for an empty Driver by the first capability
+	// set that matches, and an empty set matches every GPU driver.
+	unnamed := driver == ""
+	if unnamed && slices.ContainsFunc(req.Capabilities, func(set []string) bool { return len(canonicalizeCapabilitySet(set)) == 0 }) {
+		return false
+	}
 	for _, entry := range allowlist {
-		if entry.driver != driver && (driver != "" || !entry.allowEmptyDriver) {
+		if entry.driver != driver && (!unnamed || !entry.allowEmptyDriver) {
+			continue
+		}
+		// The daemon hands any ID containing "=" to CDI, whatever the vendor,
+		// so an unnamed request may only name IDs an entry lists.
+		if unnamed && len(req.DeviceIDs) > 0 && len(entry.deviceIDs) == 0 {
 			continue
 		}
 		if !countAllowed(req.Count, entry.maxCount) {

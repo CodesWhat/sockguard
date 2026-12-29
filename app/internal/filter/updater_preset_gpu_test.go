@@ -63,6 +63,8 @@ func TestUpdaterPresetGPUOptIn(t *testing.T) {
 			opted := drydockPresetHandlerFromConfig(t, cfg)
 			fireDrydockCase(t, opted, presetCase{"uncommented-allows-gpus-all", http.MethodPost, "/containers/create", body(""), true})
 			fireDrydockCase(t, opted, presetCase{"uncommented-denies-other-driver", http.MethodPost, "/containers/create", body("amd"), false})
+			foreignCDI := `{"Image":"x","HostConfig":{"DeviceRequests":[{"Driver":"","Count":0,"DeviceIDs":["vendor.com/disk=all"],"Capabilities":[["gpu"]]}]}}`
+			fireDrydockCase(t, opted, presetCase{"uncommented-denies-foreign-cdi-id", http.MethodPost, "/containers/create", foreignCDI, false})
 		})
 	}
 }

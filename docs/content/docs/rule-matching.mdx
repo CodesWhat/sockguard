@@ -87,10 +87,15 @@ anything that does not match is denied.
   `false`) lets an entry also match a request with an empty `Driver`, which is
   what `docker run --gpus all` sends unless you name one. `driver` is still
   required, and every other limit on the entry still applies. Only entries that
-  set it can match an unnamed request. The daemon then picks a registered driver
-  by capability, so on a host with more than one GPU driver it may not be the
-  one in `driver`. Config load rejects it on an entry without
-  `allowed_capabilities` or with `driver: cdi`.
+  set it can match an unnamed request, and a whitespace-only `Driver` is still
+  refused. An unnamed request that names device IDs
+  (`docker run --gpus device=0`) needs `device_ids` on the entry, and one with
+  an empty capability set is denied. The daemon picks the driver by capability,
+  so on a host with only AMD's GPU tooling, an entry that says `nvidia` grants
+  the AMD GPUs. Podman's Docker-compatible API only acts on requests whose
+  driver is `cdi`, so with the opt-in a create there goes through and the
+  container has no GPU. If you run Podman, leave it off. Config load rejects it
+  on an entry without `allowed_capabilities` or with `driver: cdi`.
 - `libpod_container_create.allowed_gpus` lists the exact `gpus` strings a
   libpod create may carry. `all` is just another string and has to be listed.
 - `libpod_container_create.allowed_cdi_devices` lists the exact fully qualified

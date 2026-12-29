@@ -2663,7 +2663,7 @@ func validateContainerCreateConfig(prefix string, cfg ContainerCreateRequestBody
 			errs = append(errs, fmt.Sprintf("%s.container_create.allowed_device_requests[%d].allow_empty_driver requires allowed_capabilities: the daemon picks the driver for an empty Driver by capability", prefix, i))
 		}
 		if entry.AllowEmptyDriver && strings.EqualFold(strings.TrimSpace(entry.Driver), "cdi") {
-			errs = append(errs, fmt.Sprintf("%s.container_create.allowed_device_requests[%d].allow_empty_driver cannot be set with driver cdi: the daemon never picks cdi for an empty Driver", prefix, i))
+			errs = append(errs, fmt.Sprintf("%s.container_create.allowed_device_requests[%d].allow_empty_driver cannot be set with driver cdi: CDI requests always name their driver", prefix, i))
 		}
 		for j, capSet := range entry.AllowedCapabilities {
 			if len(capSet) == 0 {
