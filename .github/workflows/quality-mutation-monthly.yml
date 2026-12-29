@@ -40,7 +40,7 @@ permissions:
   contents: read
 
 env:
-  GREMLINS_VERSION: v0.6.0
+  GREMLINS_VERSION: v0.9.0
 
 concurrency:
   group: mutation-testing-${{ github.workflow }}-${{ github.ref }}
@@ -321,13 +321,13 @@ jobs:
               killed=$(printf '%s' "$summary_line" | grep -oE 'Killed: [0-9]+' | grep -oE '[0-9]+' || true)
               lived=$(printf '%s' "$summary_line" | grep -oE 'Lived: [0-9]+' | grep -oE '[0-9]+' || true)
             fi
-            # A package whose tests cover no mutable line makes Gremlins print
-            # "No results to report." instead of a Killed/Lived line. That is
+            # A package with nothing to mutate makes Gremlins print
+            # "No mutants in scope" instead of a Killed/Lived line. That is
             # a complete report of zero, not a broken one: counting it keeps
             # the report set whole so the badge can still publish. Only fills
             # when no summary line was found at all, so it can never
             # overwrite counts already parsed above.
-            if [ -z "$summary_line" ] && grep -q '^No results to report' "$f"; then
+            if [ -z "$summary_line" ] && grep -q '^No mutants in scope' "$f"; then
               killed=0
               lived=0
             fi

@@ -10,7 +10,7 @@ permissions: read-all
 env:
   DOCKER_PLATFORMS: linux/amd64,linux/arm64,linux/arm/v7
   CI_VERIFY_WORKFLOW_FILE: ci-verify.yml
-  GORELEASER_VERSION: v2.18.0
+  GORELEASER_VERSION: v2.20.6
 
 concurrency:
   group: release-from-tag-${{ github.ref }}
@@ -1328,8 +1328,8 @@ jobs:
       # refused on any mismatch. Bump both together.
       - name: Install Helm
         env:
-          HELM_VERSION: v4.3.1
-          HELM_SHA256: 0403a88ae20913d11b10a2467b50087721fea7581736da6b9d3992f5357fe54b
+          HELM_VERSION: v4.3.3
+          HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
         run: |
           set -euo pipefail
           retry_network() {
@@ -1981,7 +1981,7 @@ jobs:
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
         id: grype
         with:
-          grype-version: v0.121.0
+          grype-version: v0.122.1
           image: ${{ steps.platform_digest.outputs.ref }}
           severity-cutoff: high
           fail-build: true
