@@ -1158,8 +1158,9 @@ type KeylessConfig struct {
 
 // AllowedDeviceRequest is a single entry in the allowed_device_requests allowlist.
 // Driver is required and must exactly match the request's Driver field (after
-// lowercasing). AllowedCapabilities is a list of capability-sets; the request's
-// capability sets must each be a subset of at least one allowlisted set.
+// lowercasing), except that AllowEmptyDriver also admits an empty one.
+// AllowedCapabilities is a list of capability-sets; the request's capability
+// sets must each be a subset of at least one allowlisted set.
 // MaxCount, when non-nil, bounds the request Count; -1 means "all" and is only
 // permitted when MaxCount is also -1.
 type AllowedDeviceRequest struct {
@@ -1176,6 +1177,12 @@ type AllowedDeviceRequest struct {
 	// the request may carry. Keys and values match byte for byte; any other
 	// entry is denied. A request with no Options still matches.
 	Options map[string]string `mapstructure:"options"`
+	// AllowEmptyDriver also matches a request whose Driver is empty, which
+	// docker run --gpus all sends. Every other limit on the entry still
+	// applies. The daemon then picks a registered driver by capability, so on
+	// a host with more than one GPU driver it may not be Driver. Requires
+	// allowed_capabilities and can't be set with driver cdi. Default false.
+	AllowEmptyDriver bool `mapstructure:"allow_empty_driver"`
 }
 
 // ExecRequestBodyConfig configures body inspection for exec creation/start.

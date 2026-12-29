@@ -113,6 +113,15 @@ request_body:
       - /var/run/docker.sock
     allowed_runtimes:
       - runc
+    # GPU containers (docker run --gpus all) are refused until this block is
+    # uncommented. They send an empty Driver, so the daemon picks the driver.
+    # On a host with more than one GPU driver it may not be nvidia.
+    # allowed_device_requests:
+    #   - driver: nvidia
+    #     allow_empty_driver: true
+    #     allowed_capabilities:
+    #       - [gpu]
+    #     max_count: -1
   exec:
     allow_privileged: false
     # See the allow_root_user note in the header: drydock sets no exec User and

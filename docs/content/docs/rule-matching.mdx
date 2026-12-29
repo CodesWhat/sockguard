@@ -83,6 +83,14 @@ anything that does not match is denied.
   a listed pair, so an option the grant did not name is denied. A request with
   no `Options` still matches, and an entry without `options` keeps its old
   behavior and accepts any. Config load rejects an empty or padded key.
+- `container_create.allowed_device_requests[].allow_empty_driver` (default
+  `false`) lets an entry also match a request with an empty `Driver`, which is
+  what `docker run --gpus all` sends unless you name one. `driver` is still
+  required, and every other limit on the entry still applies. Only entries that
+  set it can match an unnamed request. The daemon then picks a registered driver
+  by capability, so on a host with more than one GPU driver it may not be the
+  one in `driver`. Config load rejects it on an entry without
+  `allowed_capabilities` or with `driver: cdi`.
 - `libpod_container_create.allowed_gpus` lists the exact `gpus` strings a
   libpod create may carry. `all` is just another string and has to be listed.
 - `libpod_container_create.allowed_cdi_devices` lists the exact fully qualified

@@ -450,6 +450,7 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 			deviceIDs:           slices.Clone(entry.DeviceIDs),
 			count:               entry.Count,
 			options:             maps.Clone(entry.Options),
+			allowEmptyDriver:    entry.AllowEmptyDriver,
 		})
 	}
 
@@ -1733,7 +1734,7 @@ func (p containerCreatePolicy) denyDeviceRequestsReason(reqs []dockerDeviceReque
 // driver string.
 func deviceRequestAllowed(req dockerDeviceRequest, driver string, allowlist []allowedDeviceRequestEntry) bool {
 	for _, entry := range allowlist {
-		if entry.driver != driver {
+		if entry.driver != driver && (driver != "" || !entry.allowEmptyDriver) {
 			continue
 		}
 		if !countAllowed(req.Count, entry.maxCount) {

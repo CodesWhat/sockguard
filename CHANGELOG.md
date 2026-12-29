@@ -14,6 +14,7 @@ v3.6.2 checks more of `image_trust` when the config loads: signing keys everywhe
 ### Added
 
 - AI agents and scripts can read the docs over plain HTTP. Every docs page has a Markdown copy at `/docs/<page>.md`, `/llms-full.txt` has all of them in one file, and `/llms.txt` lists them with the JSON Schemas.
+- Add `allow_empty_driver` to `container_create.allowed_device_requests[]`. `docker run --gpus all` leaves `Driver` empty, so until now only `allow_device_requests: true` let an updater recreate those containers. Set it on an entry and that entry also matches an unnamed request, with all its other limits. The daemon then picks the driver by capability, so on a host with more than one GPU driver it may not be the one in `driver`. It needs `allowed_capabilities` and can't be used with `driver: cdi`. The Drydock, Portwing, Portainer and Watchtower presets have a commented example and still deny GPU containers by default.
 
 ### Fixed
 
