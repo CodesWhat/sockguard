@@ -5,7 +5,7 @@
 //                                            (both gitignored, run after the docs export is copied)
 //   node scripts/llms-artifacts.mjs --write  regenerate the "## Docs" section of public/llms.txt
 //   node scripts/llms-artifacts.mjs --check  exit 1 if that section is stale
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -14,6 +14,11 @@ export const BASE_URL = "https://www.getsockguard.com";
 export const docsDir = join(here, "..", "..", "docs", "content", "docs");
 export const publicDir = join(here, "..", "public");
 export const indexFile = join(publicDir, "llms.txt");
+// Files the docs app serves under /docs, so a link to one isn't a missing page.
+const docsPublicDir = join(here, "..", "..", "docs", "public");
+
+const readSlugs = (dir = docsDir) => JSON.parse(readFileSync(join(dir, "meta.json"), "utf8")).pages;
+const SLUGS = new Set(readSlugs());
 
 const CALLOUT_LABELS = { info: "Note", warn: "Warning", warning: "Warning", error: "Error" };
 const FENCE_OPEN = /^[ \t>]*(`{3,}(?=[^`]*$)|~{3,})/;
@@ -58,12 +63,33 @@ function maskCode(body, file) {
 }
 
 // Site-relative docs links resolve under /docs, the way Next's basePath serves them.
-function absoluteLink(target, slug) {
+function resolveLink(target, slug) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return target;
   if (target.startsWith("#")) return `${pageUrl(slug)}${target}`;
   if (/^\/docs(?=$|[/#?])/.test(target)) return `${BASE_URL}${target}`;
   if (target.startsWith("/")) return `${BASE_URL}/docs${target}`;
   return new URL(target, `${BASE_URL}/docs/`).href;
+}
+
+// The HTML pages answer 429 to plain fetchers, so links to a docs page go to its
+// Markdown copy. Anything else keeps its address.
+function markdownLink(target, slug, file) {
+  const resolved = resolveLink(target, slug);
+  const url = URL.parse(resolved);
+  const docsPath = /^(?:www\.)?getsockguard\.com$/.test(url?.hostname ?? "")
+    ? /^\/docs(?:\/(.*?))?\/*$/.exec(url.pathname)
+    : null;
+  if (!docsPath) return resolved;
+
+  const page = docsPath[1] || "index";
+  if (SLUGS.has(page)) return `${markdownUrl(page)}${url.search}${url.hash}`;
+
+  const asset = join(docsPublicDir, page);
+  const isAsset = existsSync(asset) && statSync(asset).isFile();
+  if (!isAsset && !/^[a-z][a-z0-9+.-]*:/i.test(target)) {
+    throw new Error(`${file}: link to a docs page that doesn't exist: ${target}`);
+  }
+  return resolved;
 }
 
 function blockquote(attributes, content) {
@@ -98,7 +124,7 @@ export function mdxToMarkdown(body, slug, file = `${slug}.mdx`) {
     .replace(/^<\/?details\b[^>]*>[ \t]*$/gm, "")
     .replace(
       /\]\(([^()\s]+)((?:\s+"[^"\n]*")?)\)/g,
-      (_match, target, title) => `](${absoluteLink(target, slug)}${title})`,
+      (_match, target, title) => `](${markdownLink(target, slug, file)}${title})`,
     )
     .replace(/\n{3,}/g, "\n\n");
 
@@ -129,7 +155,7 @@ export function parsePage(source, slug) {
 }
 
 export function readPages(dir = docsDir) {
-  const { pages } = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
+  const pages = readSlugs(dir);
   const unlisted = readdirSync(dir).filter(
     (name) => name.endsWith(".mdx") && !pages.includes(name.slice(0, -4)),
   );

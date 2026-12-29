@@ -119,12 +119,12 @@ test("links, anchors, callouts and comments are converted", () => {
     [
       "## Title",
       "",
-      `[a](${BASE_URL}/docs/admin#x) [b](${BASE_URL}/docs/presets) [c](${BASE_URL}/docs/swarm#here) [d](${BASE_URL}/docs/podman) [e](https://example.com/)`,
+      `[a](${BASE_URL}/docs/admin.md#x) [b](${BASE_URL}/docs/presets.md) [c](${BASE_URL}/docs/swarm.md#here) [d](${BASE_URL}/docs/podman.md) [e](https://example.com/)`,
       "`[f](/kept) <Kept>`",
       "",
       "> **Warning: Careful**",
       ">",
-      "> Body [g](https://www.getsockguard.com/docs/security).",
+      "> Body [g](https://www.getsockguard.com/docs/security.md).",
       ">",
       ">   ```sh",
       ">   cat <file> {x}",
@@ -136,5 +136,56 @@ test("links, anchors, callouts and comments are converted", () => {
 test("an unknown component or expression fails the build", () => {
   for (const source of ["<Tabs>\nx\n</Tabs>", "Hi <Badge />", "<>x</>", "Total: {count}"]) {
     assert.throws(() => mdxToMarkdown(source, "index"), /unsupported JSX or expression/, source);
+  }
+});
+
+test("every form of link to a docs page goes to its Markdown copy", () => {
+  const md = `${BASE_URL}/docs`;
+  for (const [target, expected] of [
+    ["/security", `${md}/security.md`],
+    ["/security#x", `${md}/security.md#x`],
+    ["/security/", `${md}/security.md`],
+    ["/security/?a=1#x", `${md}/security.md?a=1#x`],
+    ["/security?a=1", `${md}/security.md?a=1`],
+    ["/", `${md}/index.md`],
+    ["/#x", `${md}/index.md#x`],
+    ["/docs", `${md}/index.md`],
+    ["/docs/security", `${md}/security.md`],
+    ["./security#x", `${md}/security.md#x`],
+    ["security", `${md}/security.md`],
+    ["#x", `${md}/swarm.md#x`],
+    [`${md}`, `${md}/index.md`],
+    [`${md}/security#x`, `${md}/security.md#x`],
+    ["https://getsockguard.com/docs/security/", `${md}/security.md`],
+  ]) {
+    assert.equal(mdxToMarkdown(`[a](${target})`, "swarm"), `[a](${expected})`, target);
+  }
+});
+
+test("links to anything else keep their address", () => {
+  for (const target of [
+    "https://getsockguard.com/schema/verify.schema.json",
+    "https://www.getsockguard.com/compare",
+    "https://www.getsockguard.com/",
+    "https://example.com/docs/security",
+  ]) {
+    assert.equal(mdxToMarkdown(`[a](${target})`, "index"), `[a](${target})`, target);
+  }
+  assert.equal(
+    mdxToMarkdown("[a](/sockguard-logo.png)", "index"),
+    `[a](${BASE_URL}/docs/sockguard-logo.png)`,
+  );
+});
+
+test("a site-relative link to a missing docs page fails the build", () => {
+  for (const target of ["/nope", "./nope#x", "/docs/nope"]) {
+    assert.throws(() => mdxToMarkdown(`[a](${target})`, "index"), /doesn't exist/, target);
+  }
+});
+
+test("no generated copy links to an HTML docs page", () => {
+  const html = /https?:\/\/(?:www\.)?getsockguard\.com\/docs(?![\w-]|\/[\w-]+\.md)/;
+  for (const { slug, body } of pages) {
+    assert.doesNotMatch(prose(body), html, slug);
   }
 });
