@@ -99,7 +99,9 @@ anything that does not match is denied.
   refused. An unnamed request that names device IDs
   (`docker run --gpus device=0`) needs an entry with `device_ids`, and one with
   an empty capability set is denied. An entry with `device_ids` refuses
-  `--gpus all`, so keep your first entry and add a second one with `device_ids`. The daemon picks the driver by capability,
+  `--gpus all`, so keep your first entry and add a second one with
+  `allow_empty_driver`, `allowed_capabilities` and `device_ids`. The daemon
+  picks the driver by capability,
   so on a host with only AMD's GPU tooling, an entry that says `nvidia` grants
   the AMD GPUs. Podman's Docker-compatible API only acts on requests whose
   driver is `cdi`, so with the opt-in a create there goes through and the
