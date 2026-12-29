@@ -7,13 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.2] - 2026-12-29
+
+v3.6.2 checks more of `image_trust` when the config loads: signing keys everywhere, and the whole block for services. If you use `image_trust` or `service.image_trust`, run `sockguard validate -c <file>` with v3.6.2 before you upgrade. A broken block now stops startup, even in a `warn` or `audit` rollout.
+
 ### Added
 
 - AI agents and scripts can read the docs over plain HTTP. Every docs page has a Markdown copy at `/docs/<page>.md`, `/llms-full.txt` has all of them in one file, and `/llms.txt` lists them with the JSON Schemas.
 
 ### Fixed
 
-- Check `image_trust` signing keys when the config loads. With malformed PEM or a weak Ed25519 key, an enforcing rollout got a 403 on every covered create, while a `warn` or `audit` rollout let the requests through and only logged them. Now the config doesn't load in any rollout mode, even if no rule reaches the block. Fix or remove the key before you upgrade.
+- Check `image_trust` signing keys when the config loads. With malformed PEM, an unsupported key type or a weak Ed25519 key, an enforcing rollout got a 403 on every covered create, while a `warn` or `audit` rollout let the requests through and only logged them. Now the config doesn't load in any rollout mode, even if no rule reaches the block. Fix or remove the key before you upgrade.
 - Check `service.image_trust` the same way: a bad mode, no keys or keyless entries, a bad keyless entry, a bad `verify_timeout`, a blank `pem` or no registry setting. An enforcing rollout got a 403 on service creates and updates, while `warn` and `audit` only logged them. Now the config doesn't load in any rollout mode, even if no rule reaches the block. Fix or remove the block before you upgrade.
 - Service image trust takes its registries from `service.allow_all_registries`, `service.allow_official` or `service.allowed_registries`. `allow_official` defaults to `true` only in the top-level `request_body`, so a client profile that uses service image trust needs its own registry setting.
 - Check keyless `subject_pattern` in `image_trust` and `policy_bundle` the way it's compiled at runtime. Patterns such as `\Qci@acme.com`, or one ending in an escaped space, used to pass `validate` and then fail.

@@ -809,4 +809,15 @@ export const roadmap: Milestone[] = [
       "Builds from source with Podman 4.9",
     ],
   },
+  {
+    version: "v3.6.2",
+    title: "Earlier config checks",
+    emoji: "🔎",
+    status: "released",
+    items: [
+      "Refuses a broken image_trust block when the config loads, and names the setting",
+      "Gives the same answer every time for a config that loaded on some starts only",
+      "Lets AI agents read the docs as Markdown, starting from llms.txt",
+    ],
+  },
 ];
