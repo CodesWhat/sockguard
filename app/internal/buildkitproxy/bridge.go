@@ -223,9 +223,6 @@ func (b *bridge) handleStream(w http.ResponseWriter, r *http.Request) {
 	// credential here, before any forwarder clones the headers upstream.
 	headercredential.Extract(r.Header)
 	headercredential.StripTrailer(r.Trailer)
-	// A forwarder may swap in a build-scoped context, so remember the stream's
-	// own one for streamCanceled.
-	r = r.WithContext(context.WithValue(r.Context(), inboundStreamKey{}, r.Context()))
 	service, method, ok := ParseGRPCPath(r.URL.Path)
 	if !ok {
 		writeGRPCStatus(w, grpcCodeUnimplemented, "malformed gRPC method path")
@@ -324,23 +321,27 @@ func (b *bridge) recordDeniedAndMaybeClose() {
 	}
 }
 
-// inboundStreamKey is the context key holding an inbound stream's own context.
-type inboundStreamKey struct{}
-
-// streamCanceled reports whether err came from the caller canceling this one
-// stream (RST_STREAM) or the tunnel already going away, and logs it at debug.
-// Either way only this stream is over: buildkitd cancels an in-flight health
-// Check when the check times out or its session ends, with other calls still
-// running on the tunnel.
-func (b *bridge) streamCanceled(r *http.Request, service, method string, err error) bool {
-	inbound, ok := r.Context().Value(inboundStreamKey{}).(context.Context)
-	if !ok {
-		inbound = r.Context()
-	}
-	if inbound.Err() == nil {
+// streamEnded reports whether err came from this one stream ending: its caller
+// canceled it (RST_STREAM), or the frontend build it belongs to was canceled,
+// finished or ran out of time. Only this stream is over then, so the tunnel's
+// other calls keep running. buildkitd cancels an in-flight health Check this
+// way in normal use. A caller that is still listening gets a gRPC status, as a
+// trailer when responded is true.
+func (b *bridge) streamEnded(w http.ResponseWriter, r *http.Request, service, method string, responded bool, err error) bool {
+	ctxErr := r.Context().Err()
+	if ctxErr == nil {
 		return false
 	}
-	b.logger.Debug("buildkit: stream canceled by its caller",
+	code, message := grpcCodeCanceled, "BuildKit call or its build was canceled"
+	if errors.Is(ctxErr, context.DeadlineExceeded) {
+		code, message = grpcCodeDeadlineExceeded, "BuildKit call or its build ran out of time"
+	}
+	if responded {
+		writeGRPCTrailerStatus(w, code, message)
+	} else {
+		writeGRPCStatus(w, code, message)
+	}
+	b.logger.Debug("buildkit: stream ended early",
 		"error", logging.SafeString(err.Error()), "service", logging.SafeString(service), "method", logging.SafeString(method),
 		"endpoint", b.legs.endpoint.String(), "session_id", b.session.ID)
 	return true
@@ -361,7 +362,7 @@ func (b *bridge) forward(w http.ResponseWriter, r *http.Request, service, method
 // forwardWithBody does forward's actual relay work against an explicit body
 // rather than always r.Body — see forward's doc comment for why.  A genuine
 // RoundTrip/transport failure tears the whole tunnel down (fail-closed). A
-// stream its caller canceled ends alone (see streamCanceled), and a
+// stream whose own context ended goes alone (see streamEnded), and a
 // size-cap trip on either direction ends only this stream with a
 // RESOURCE_EXHAUSTED gRPC status, since an oversized single message is a
 // per-RPC condition, not evidence the connection itself is compromised.
@@ -394,7 +395,7 @@ func (b *bridge) forwardWithBody(w http.ResponseWriter, r *http.Request, service
 			b.audit(service, method, Deny, "buildkit_message_too_large")
 			return
 		}
-		if b.streamCanceled(r, service, method, err) {
+		if b.streamEnded(w, r, service, method, false, err) {
 			return
 		}
 		b.logger.Warn("buildkit: forwarding stream failed; terminating tunnel",
@@ -435,7 +436,7 @@ func (b *bridge) forwardWithBody(w http.ResponseWriter, r *http.Request, service
 		writeGRPCTrailerStatus(w, grpcCodeInternal, "malformed BuildKit gRPC stream framing")
 		b.audit(service, method, Deny, "buildkit_protocol_error")
 	case copyErr != nil:
-		if b.streamCanceled(r, service, method, copyErr) {
+		if b.streamEnded(w, r, service, method, true, copyErr) {
 			return
 		}
 		b.logger.Warn("buildkit: relaying stream response failed; terminating tunnel",

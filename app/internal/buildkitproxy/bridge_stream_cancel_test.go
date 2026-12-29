@@ -1,15 +1,19 @@
 package buildkitproxy
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproto/control"
+	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproto/filesync"
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproto/gateway"
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproto/secrets"
 )
@@ -102,26 +106,102 @@ func TestBridgeCanceledStreamLeavesTunnelOpen(t *testing.T) {
 	}
 }
 
-// A gateway call runs under its build's context, so canceling the call has to
-// be told apart by the stream's own context.
-func TestBridgeCanceledGatewayStreamLeavesTunnelOpen(t *testing.T) {
-	for _, method := range []string{"Inputs", "Ping"} {
-		t.Run(method, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
+// A frontend build's calls run under the build's context. Ending the build ends
+// those calls, and leaves the tunnel's other builds alone.
+func TestBridgeEndedGatewayBuildLeavesTunnelOpen(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		end   func(context.Context) (context.Context, context.CancelFunc)
+		wantS string
+	}{
+		{"canceled", context.WithCancel, "1"},
+		{"out of time", func(ctx context.Context) (context.Context, context.CancelFunc) {
+			return context.WithTimeout(ctx, 300*time.Millisecond)
+		}, "4"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inflight := make(chan struct{}, 1)
 			leg := gatewayLifecycleLeg(func(r *http.Request) (*http.Response, error) {
-				cancel()
+				if r.URL.Path == "/"+gatewayService+"/Inputs" {
+					inflight <- struct{}{}
+				}
 				<-r.Context().Done()
 				return nil, r.Context().Err()
 			})
-			b, _ := newGatewayLifecycleBridge(t, leg)
-			req := newFramedGRPCRequest(t, "/"+gatewayService+"/"+method, &gateway.InputsRequest{}).WithContext(ctx)
-			req.Header.Set(gatewayBuildHeader, "build")
-			b.handleStream(httptest.NewRecorder(), req)
+			b := newUnitTestBridge(t, leg)
+			b.policy.Control.Solve.Allow = true
+			b.policy.Control.Solve.AllowFrontendGateway = true
+			ctx, cancel := tc.end(context.Background())
+			defer cancel()
+			solve := newFramedGRPCRequest(t, "/moby.buildkit.v1.Control/Solve", &control.SolveRequest{Ref: "build", Session: testBuildkitSessionID}).WithContext(ctx)
+			inputs := newFramedGRPCRequest(t, "/"+gatewayService+"/Inputs", &gateway.InputsRequest{})
+			inputs.Header.Set(gatewayBuildHeader, "build")
+			solveRec, inputsRec := httptest.NewRecorder(), httptest.NewRecorder()
+			var wg sync.WaitGroup
+			wg.Go(func() { b.handleStream(solveRec, solve) })
+			wg.Go(func() { b.handleStream(inputsRec, inputs) })
+			waitSignal(t, inflight, "the frontend call to be forwarded")
+			if tc.wantS == "1" {
+				cancel()
+			}
+			wg.Wait()
 			if err := b.finalErr(); err != nil {
-				t.Fatalf("one canceled gateway stream ended the tunnel: %v", err)
+				t.Fatalf("one ended build closed the tunnel: %v", err)
+			}
+			for name, rec := range map[string]*httptest.ResponseRecorder{"Solve": solveRec, "Inputs": inputsRec} {
+				if got := rec.Header().Get("Grpc-Status"); got != tc.wantS {
+					t.Errorf("%s Grpc-Status = %q, want %s", name, got, tc.wantS)
+				}
 			}
 		})
+	}
+}
+
+// The checks on a Return only count for the build they were made against.
+func TestGatewayReturnNeedsItsOwnBuildStillActive(t *testing.T) {
+	forwarded := false
+	b, g := newGatewayLifecycleBridge(t, gatewayLifecycleLeg(func(*http.Request) (*http.Response, error) {
+		forwarded = true
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Grpc-Status": {"0"}}, Body: io.NopCloser(bytes.NewReader(grpcFrame(nil)))}, nil
+	}))
+	req := newFramedGRPCRequest(t, "/"+gatewayService+"/Return", &gateway.ReturnRequest{Result: &gateway.Result{Result: &gateway.Result_Ref{Ref: &gateway.Ref{Id: "result"}}}})
+	req.Header.Set(gatewayBuildHeader, "build")
+	req.Body = &gatewayEOFBody{ReadCloser: req.Body, atEOF: func() {
+		b.registry.endGatewayBuild(g)
+		if _, d := b.registry.beginGatewayBuild(t.Context(), b.session, "build", testBuildkitSessionID, b.policy); d != nil {
+			t.Error(d)
+		}
+	}}
+	rec := httptest.NewRecorder()
+	b.handleStream(rec, req)
+	if forwarded || rec.Header().Get("Grpc-Status") != "7" {
+		t.Fatalf("a Return outlived its build: forwarded=%v status=%q", forwarded, rec.Header().Get("Grpc-Status"))
+	}
+}
+
+// Canceling a stream doesn't take back a denial it already earned.
+func TestBridgeCanceledStreamKeepsItsDenial(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b := newUnitTestBridge(t, gatewayLifecycleLeg(func(r *http.Request) (*http.Response, error) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		cancel()
+		return nil, r.Context().Err()
+	}))
+	logs := &syncLogBuffer{}
+	b.logger = slog.New(slog.NewTextHandler(logs, nil))
+	b.legs.endpoint = EndpointSession
+	b.session = b.registry.Open(b.session.Key, EndpointSession, testBuildkitSessionID)
+	b.policy = Policy{Session: SessionPolicy{FileSend: FileSendPolicy{Allow: true}}}
+	b.limits.MaxMessageBytes = 1
+	if got := b.registry.admitSolve(b.session, testBuildkitSessionID, "ref", nil, 1, 1); got != solveAdmissionSucceeded {
+		t.Fatalf("admitSolve = %v", got)
+	}
+	req := newFramedGRPCRequest(t, "/moby.filesync.v1.FileSend/DiffCopy", &filesync.BytesMessage{Data: []byte("too long")}).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	b.handleStream(rec, req)
+	if got := rec.Header().Get("Grpc-Status"); got != "8" || !strings.Contains(logs.String(), "disposition=deny") {
+		t.Fatalf("status = %q, want the size denial kept\n%s", got, logs.String())
 	}
 }
 

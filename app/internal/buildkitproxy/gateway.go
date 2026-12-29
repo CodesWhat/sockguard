@@ -96,13 +96,18 @@ func (b *bridge) forwardGatewayMediated(w http.ResponseWriter, r *http.Request, 
 			}
 		})
 		defer stop()
+		// The body can arrive long after the build was looked up, so the checks
+		// above only count if that build is still the active one for its ref.
+		if b.registry.gatewayBuild(b.session.Key, ids[0]) != g {
+			b.denyGateway(w, method, deny(grpcCodePermissionDenied, "buildkit_ref_not_owned", "frontend build is no longer active"))
+			return
+		}
 	} else {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(g.ctx)
 		defer cancel()
 		stop := context.AfterFunc(r.Context(), cancel)
 		defer stop()
-		ctx = context.WithValue(ctx, inboundStreamKey{}, r.Context().Value(inboundStreamKey{}))
 		if ctx.Err() != nil || r.Context().Err() != nil {
 			b.denyGateway(w, method, deny(grpcCodePermissionDenied, "buildkit_ref_not_owned", "frontend request or build is no longer active"))
 			return

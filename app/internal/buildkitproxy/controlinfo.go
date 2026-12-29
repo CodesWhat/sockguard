@@ -290,7 +290,7 @@ func (b *bridge) forwardFilteredUnary(w http.ResponseWriter, r *http.Request, se
 			b.audit(service, method, Deny, "buildkit_message_too_large")
 			return
 		}
-		if b.streamCanceled(r, service, method, err) {
+		if b.streamEnded(w, r, service, method, false, err) {
 			return
 		}
 		b.logger.Warn("buildkit: forwarding stream failed; terminating tunnel",
@@ -320,7 +320,7 @@ func (b *bridge) forwardFilteredUnary(w http.ResponseWriter, r *http.Request, se
 
 	if len(frame) > 0 {
 		if _, werr := (flushWriter{w}).Write(frame); werr != nil {
-			if b.streamCanceled(r, service, method, werr) {
+			if b.streamEnded(w, r, service, method, true, werr) {
 				return
 			}
 			b.logger.Warn("buildkit: relaying stream response failed; terminating tunnel",

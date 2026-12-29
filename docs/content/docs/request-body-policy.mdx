@@ -247,7 +247,7 @@ Podman host/local/multipart and resource-usage host-file controls require the se
 
 Mediates `POST /session`/`POST /grpc` (issue #185) per gRPC message once configured. Presence, not an enabled flag, is what matters; an absent block denies both endpoints internally exactly like today, even when an outer HTTP rule allows them. `security.insecure` on `Control/Solve` is always denied with no enabling knob; `network.host`/remote build contexts/`RUN`-instruction inspection reuse the sibling `build` group's three flags verbatim rather than duplicating them here.
 
-BuildKit checks a client's session every few seconds during a build and closes it if the checks fail, so `control.solve.allow` admits `grpc.health.v1.Health/Check` on `/session` by itself. `session.health` adds `Watch` and both health methods on `/grpc`, and admits `Check` on `/session` in a policy with no `Solve`.
+BuildKit checks a client's session every few seconds during a build and closes it if the checks fail, so `control.solve.allow` admits `grpc.health.v1.Health/Check` on `/session` by itself. `session.health` adds `Check` and `Watch` on `/grpc`, and admits `Check` on `/session` in a policy with no `Solve`.
 
 Every allowlist and every `*.allow` field defaults empty/`false` (deny), the standard `request_body.*` convention; the four `file_sync`/`file_send`/`upload` byte/file/path caps default `0`, which selects `buildkitproxy.Limits`' hardcoded ceiling rather than disabling the cap. Mutually exclusive with the deprecated `insecure_accept_opaque_buildkit_tunnels`: a config setting both fails validation.
 

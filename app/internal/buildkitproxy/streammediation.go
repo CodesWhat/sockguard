@@ -306,7 +306,7 @@ func (b *bridge) forwardStreamRelay(
 		d := reqRelay.Denial()
 		// A canceled stream's body read fails like bad framing does, so only
 		// a policy or size denial still counts against the client.
-		if (d == nil || d.reasonCode == "buildkit_protocol_error") && b.streamCanceled(r, service, method, err) {
+		if (d == nil || d.reasonCode == "buildkit_protocol_error") && b.streamEnded(w, r, service, method, false, err) {
 			return
 		}
 		if d != nil {
@@ -341,7 +341,7 @@ func (b *bridge) forwardStreamRelay(
 	denial, ioErr := relayResponse(w, resp.Body)
 	// As above, cancellation reads as a framing error on the response side.
 	switch {
-	case denial != nil && denial.reasonCode == "buildkit_protocol_error" && b.streamCanceled(r, service, method, errStreamFrameProtocolError):
+	case denial != nil && denial.reasonCode == "buildkit_protocol_error" && b.streamEnded(w, r, service, method, true, errStreamFrameProtocolError):
 		return
 	case denial != nil:
 		writeGRPCTrailerStatus(w, denial.code, denial.message)
@@ -356,7 +356,7 @@ func (b *bridge) forwardStreamRelay(
 		// DeniedStreamBudget, exactly what that budget exists to bound.
 		b.recordDeniedAndMaybeClose()
 	case ioErr != nil:
-		if b.streamCanceled(r, service, method, ioErr) {
+		if b.streamEnded(w, r, service, method, true, ioErr) {
 			return
 		}
 		b.logger.Warn("buildkit: relaying stream response failed; terminating tunnel",
