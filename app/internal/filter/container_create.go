@@ -1767,7 +1767,7 @@ func deviceRequestAllowed(req dockerDeviceRequest, driver string, allowlist []al
 			continue
 		}
 		if len(entry.deviceIDs) == 0 && !unnamed && driver != "cdi" && slices.ContainsFunc(req.DeviceIDs, func(id string) bool {
-			return strings.Contains(id, "=") && !strings.HasPrefix(id, driver+".com/")
+			return strings.Contains(id, "=") && (strings.Contains(id, ",") || !strings.HasPrefix(id, cdiVendorPrefix(driver)))
 		}) {
 			continue
 		}
@@ -1782,12 +1782,22 @@ func deviceRequestAllowed(req dockerDeviceRequest, driver string, allowlist []al
 	return false
 }
 
+// cdiVendorPrefix is the start of a CDI name that belongs to a named driver.
+// moby's nvidia.cdi and nvidia.runtime-hook drivers serve nvidia.com/ devices.
+func cdiVendorPrefix(driver string) string {
+	if driver == "nvidia.cdi" || driver == "nvidia.runtime-hook" {
+		driver = "nvidia"
+	}
+	return driver + ".com/"
+}
+
 // deviceIDsAllowed enforces an entry's exact device_ids list. An entry with no
 // list places no constraint here. deviceRequestAllowed still limits it: an
 // entry bounded by max_count or count (other than -1) refuses a request naming
 // IDs, and a named driver other than cdi only accepts an ID containing "=" when
-// it starts with "<driver>.com/", because the daemon hands such IDs to CDI
-// unchanged, whatever the vendor. With a list, the request must name at
+// it starts with that driver's cdiVendorPrefix and has no comma, because the
+// daemon hands such IDs to CDI unchanged, whatever the vendor, and NVIDIA's
+// runtime can split them on commas. With a list, the request must name at
 // least one ID, every ID must equal a listed one exactly (no trimming, no case
 // folding, no globbing), and Count must be zero: the Docker daemon rejects a
 // request carrying both, and a leftover Count could widen what a runtime hands

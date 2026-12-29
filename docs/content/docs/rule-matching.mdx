@@ -72,8 +72,10 @@ anything that does not match is denied.
   unchanged, whatever the vendor, so for a named driver other than `cdi` such an
   ID must start with `<driver>.com/` (`nvidia.com/gpu=0` for `nvidia`,
   `amd.com/gpu=0` for `amd`), matched byte for byte against the lowercased
-  driver. IDs without `=`, such as `0` or a GPU UUID, are accepted. To grant
-  another vendor's CDI device, list it in `device_ids`. A `cdi` entry without
+  driver. `nvidia.cdi` and `nvidia.runtime-hook` use `nvidia.com/`. An ID with
+  both `=` and `,` is refused, because NVIDIA's runtime can split it on commas.
+  IDs without `=`, such as `0`, `0,1` or a GPU UUID, are accepted. To grant
+  an ID these rules refuse, list it in `device_ids`. A `cdi` entry without
   `device_ids` still accepts any ID. An entry that sets `max_count` or `count`
   (other than `-1`) without `device_ids` refuses any request that names
   DeviceIDs, because a count can't bound them: the daemon uses the IDs when
@@ -95,8 +97,9 @@ anything that does not match is denied.
   required, and every other limit on the entry still applies. Only entries that
   set it can match an unnamed request, and a whitespace-only `Driver` is still
   refused. An unnamed request that names device IDs
-  (`docker run --gpus device=0`) needs `device_ids` on the entry, and one with
-  an empty capability set is denied. The daemon picks the driver by capability,
+  (`docker run --gpus device=0`) needs an entry with `device_ids`, and one with
+  an empty capability set is denied. An entry with `device_ids` refuses
+  `--gpus all`, so keep your first entry and add a second one with `device_ids`. The daemon picks the driver by capability,
   so on a host with only AMD's GPU tooling, an entry that says `nvidia` grants
   the AMD GPUs. Podman's Docker-compatible API only acts on requests whose
   driver is `cdi`, so with the opt-in a create there goes through and the

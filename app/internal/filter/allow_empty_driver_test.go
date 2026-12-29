@@ -137,12 +137,44 @@ func TestDockerDeviceRequestNamedDriverCDIIDs(t *testing.T) {
 		{"cased request driver", nvidia, "NVIDIA", `["nvidia.com/gpu=0"]`, false},
 		{"amd own vendor", amd, "amd", `["amd.com/gpu=0"]`, false},
 		{"amd other vendor", amd, "amd", `["nvidia.com/gpu=0"]`, true},
+		{"hidden foreign id", nvidia, "nvidia", `["nvidia.com/gpu=0,vendor.com/disk=all"]`, true},
+		{"two own ids in one value", nvidia, "nvidia", `["nvidia.com/gpu=0,nvidia.com/gpu=1"]`, true},
+		{"index list in one value", nvidia, "nvidia", `["0,1"]`, false},
+		{"nvidia.cdi own vendor", AllowedDeviceRequestEntry{Driver: "nvidia.cdi"}, "nvidia.cdi", `["nvidia.com/gpu=0","0"]`, false},
+		{"nvidia.cdi foreign id", AllowedDeviceRequestEntry{Driver: "nvidia.cdi"}, "nvidia.cdi", `["vendor.com/disk=all"]`, true},
+		{"runtime hook own vendor", AllowedDeviceRequestEntry{Driver: "nvidia.runtime-hook"}, "nvidia.runtime-hook", `["nvidia.com/gpu=0","0"]`, false},
+		{"runtime hook foreign id", AllowedDeviceRequestEntry{Driver: "nvidia.runtime-hook"}, "nvidia.runtime-hook", `["vendor.com/disk=all"]`, true},
 		{"bare cdi entry", AllowedDeviceRequestEntry{Driver: "cdi"}, "cdi", `["vendor.com/disk=all"]`, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := PolicyConfig{ContainerCreate: ContainerCreateOptions{AllowedDeviceRequests: []AllowedDeviceRequestEntry{tc.entry}}}
 			body := fmt.Sprintf(`{"HostConfig":{"DeviceRequests":[{"Driver":%q,"DeviceIDs":%s}]}}`, tc.driver, tc.ids)
+			assertFilterCreateRoundTrip(t, "/containers/create", body, cfg, tc.denied)
+		})
+	}
+}
+
+// TestDockerDeviceRequestEmptyDriverSecondEntry pins the documented way to
+// admit both --gpus all and --gpus device=0: a second entry with device_ids.
+func TestDockerDeviceRequestEmptyDriverSecondEntry(t *testing.T) {
+	all := AllowedDeviceRequestEntry{Driver: "nvidia", AllowEmptyDriver: true, AllowedCapabilities: [][]string{{"gpu"}}, MaxCount: intPtr(-1)}
+	one := all
+	one.DeviceIDs = []string{"0"}
+	cfg := PolicyConfig{ContainerCreate: ContainerCreateOptions{AllowedDeviceRequests: []AllowedDeviceRequestEntry{all, one}}}
+	tests := []struct {
+		name   string
+		req    string
+		denied bool
+	}{
+		{"gpus all", gpusAllDeviceRequest, false},
+		{"listed device", `{"Driver":"","Count":0,"DeviceIDs":["0"],"Capabilities":[["gpu"]]}`, false},
+		{"unlisted device", `{"Driver":"","Count":0,"DeviceIDs":["1"],"Capabilities":[["gpu"]]}`, true},
+		{"foreign cdi id", `{"Driver":"","Count":0,"DeviceIDs":["vendor.com/disk=all"],"Capabilities":[["gpu"]]}`, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"HostConfig":{"DeviceRequests":[%s]}}`, tc.req)
 			assertFilterCreateRoundTrip(t, "/containers/create", body, cfg, tc.denied)
 		})
 	}
