@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.2] - 2026-12-29
+
+v3.6.2 checks `image_trust` when the config loads instead of when a request comes in. If you use `image_trust` or `service.image_trust`, run `sockguard validate -c <file>` with v3.6.2 before you upgrade. A broken block now stops startup, even in a `warn` or `audit` rollout.
+
 ### Added
 
 - AI agents and scripts can read the docs over plain HTTP. Every docs page has a Markdown copy at `/docs/<page>.md`, `/llms-full.txt` has all of them in one file, and `/llms.txt` lists them with the JSON Schemas.
