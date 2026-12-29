@@ -1753,7 +1753,8 @@ type BuildkitSolveRequestBodyConfig struct {
 // enabling knob at all — see buildkitproxy.DeniedExamples.
 type BuildkitSessionRequestBodyConfig struct {
 	// Health permits the passthrough grpc.health.v1.Health/{Check,Watch}
-	// RPCs. Default false.
+	// RPCs. Default false. control.solve.allow admits Check on /session
+	// without it, since buildkitd closes a session that stops answering.
 	Health bool `mapstructure:"health"`
 	// Auth gates moby.filesync.v1.Auth's four RPCs (Credentials,
 	// FetchToken, GetTokenAuthority, VerifyTokenAuthority) — "Auth/*" in

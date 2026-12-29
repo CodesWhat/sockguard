@@ -303,7 +303,13 @@ func (b *bridge) forwardStreamRelay(
 	// forwardWithBody and httputil.ReverseProxy's own context propagation.
 	resp, err := b.clientLeg.RoundTrip(outReq.WithContext(r.Context()))
 	if err != nil {
-		if d := reqRelay.Denial(); d != nil {
+		d := reqRelay.Denial()
+		// A canceled stream's body read fails like bad framing does, so only
+		// a policy or size denial still counts against the client.
+		if (d == nil || d.reasonCode == "buildkit_protocol_error") && b.streamEnded(w, r, service, method, false, err) {
+			return
+		}
+		if d != nil {
 			writeGRPCStatus(w, d.code, d.message)
 			b.audit(service, method, Deny, d.reasonCode)
 			b.recordDeniedAndMaybeClose()
@@ -333,7 +339,10 @@ func (b *bridge) forwardStreamRelay(
 	w.WriteHeader(resp.StatusCode)
 
 	denial, ioErr := relayResponse(w, resp.Body)
+	// As above, cancellation reads as a framing error on the response side.
 	switch {
+	case denial != nil && denial.reasonCode == "buildkit_protocol_error" && b.streamEnded(w, r, service, method, true, errStreamFrameProtocolError):
+		return
 	case denial != nil:
 		writeGRPCTrailerStatus(w, denial.code, denial.message)
 		b.audit(service, method, Deny, denial.reasonCode)
@@ -347,6 +356,9 @@ func (b *bridge) forwardStreamRelay(
 		// DeniedStreamBudget, exactly what that budget exists to bound.
 		b.recordDeniedAndMaybeClose()
 	case ioErr != nil:
+		if b.streamEnded(w, r, service, method, true, ioErr) {
+			return
+		}
 		b.logger.Warn("buildkit: relaying stream response failed; terminating tunnel",
 			"error", logging.SafeString(ioErr.Error()), "service", logging.SafeString(service), "method", logging.SafeString(method),
 			"endpoint", b.legs.endpoint.String(), "session_id", b.session.ID)

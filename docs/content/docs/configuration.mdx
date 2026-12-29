@@ -484,7 +484,7 @@ request_body:
         allowed_exporters: []               # Exporters[].Type allowlist (e.g. image, oci, local); empty = deny
         allowed_exporter_registries: []     # registry host allowlist for an "image" or "moby" exporter with push=true
     session:
-      health: false  # passthrough grpc.health.v1.Health/{Check,Watch}
+      health: false  # grpc.health.v1.Health/{Check,Watch}; Check on /session is also admitted by control.solve.allow
       auth:
         allow: false             # moby.filesync.v1.Auth (Credentials/FetchToken/GetTokenAuthority/VerifyTokenAuthority)
         allowed_registries: []   # exact registry-host allowlist

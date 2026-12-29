@@ -176,3 +176,31 @@ func TestPolicyAllowedHealthSharedAcrossEndpointNaming(t *testing.T) {
 		})
 	}
 }
+
+func TestPolicyAllowedHealthFollowsAdmittedSolve(t *testing.T) {
+	solveOnly := Policy{Control: ControlPolicy{Solve: SolvePolicy{Allow: true}}}
+	healthOnly := Policy{Session: SessionPolicy{Health: true}}
+	cases := []struct {
+		name     string
+		policy   Policy
+		endpoint Endpoint
+		method   string
+		want     bool
+	}{
+		{"solve only, session Check", solveOnly, EndpointSession, "Check", true},
+		{"health only, session Check", healthOnly, EndpointSession, "Check", true},
+		{"neither, session Check", Policy{}, EndpointSession, "Check", false},
+		{"solve only, session Watch", solveOnly, EndpointSession, "Watch", false},
+		{"health only, session Watch", healthOnly, EndpointSession, "Watch", false},
+		{"solve only, grpc Check", solveOnly, EndpointGRPC, "Check", false},
+		{"solve only, grpc Watch", solveOnly, EndpointGRPC, "Watch", false},
+		{"health only, grpc Check", healthOnly, EndpointGRPC, "Check", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.policy.Allowed(tc.endpoint, "grpc.health.v1.Health", tc.method); got != tc.want {
+				t.Fatalf("Allowed(%s, health %s) = %v, want %v", tc.endpoint, tc.method, got, tc.want)
+			}
+		})
+	}
+}
