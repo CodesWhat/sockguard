@@ -220,13 +220,13 @@ func serveRewrittenResponse(logger *slog.Logger, next http.Handler, w http.Respo
 
 	dropped, err := flush(interceptingW)
 	if fresh := responsefilter.FirstSightSystemDataUsageSections(dropped); len(fresh) > 0 {
-		logger.WarnContext(r.Context(), "owner "+what+" filter dropped unclassifiable response sections",
+		logger.WarnContext(r.Context(), "owner "+what+" filter dropped unclassifiable response sections", // #nosec G706 -- what is a fixed label chosen by this package, never request input.
 			"sections", logging.SafeString(strings.Join(fresh, ",")),
 			"note", "this build cannot classify these sections by owner, so they are hidden rather than forwarded",
 			"path", logging.SafeString(r.URL.Path))
 	}
 	if err != nil {
-		logger.ErrorContext(r.Context(), "owner "+what+" filter failed", "error", logging.SafeString(err.Error()))
+		logger.ErrorContext(r.Context(), "owner "+what+" filter failed", "error", logging.SafeString(err.Error())) // #nosec G706 -- what is a fixed label chosen by this package, never request input.
 		if !interceptingW.headerWritten {
 			reasonCode, message := reasonCodeOwnerResponseFilterFail, "owner response filter failed"
 			switch {
