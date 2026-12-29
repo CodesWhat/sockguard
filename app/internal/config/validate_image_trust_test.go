@@ -5,13 +5,11 @@ import (
 	"testing"
 )
 
-// dummyECDSAPEM is a well-formed PEM-encoded public key used by
-// validateImageTrustConfig tests that need a non-empty PEM value.
-// The validator only checks for emptiness (not PEM validity), so any
-// syntactically valid block is fine here.
+// dummyECDSAPEM is a real P-256 public key for tests that need a signing key
+// that loads. Its private half was thrown away.
 const dummyECDSAPEM = `-----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE0Q2VTG/T3z8QoKFxmVCfSWo6Lb
-W1kQy8bNQeXwT4OJAGtKk5Z9j1vUn9G3z1eUgF6Gz0lJ9TQ1mHX5MAbS3g==
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3S/M3mKkhZ00EO53KErH6OpbcRGL
+6vlEoh8VGKgodJg4JSaaWWnDvXXGESTWNeHjGOW2xQPDLDWIf4a1sD0p3Q==
 -----END PUBLIC KEY-----
 `
 

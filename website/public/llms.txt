@@ -24,6 +24,58 @@ Sockguard sits between your Docker daemon socket and any process that needs Dock
 - Audit log: structured JSON audit log with reason codes and W3C traceparent correlation
 - Active upstream watchdog: detects and reports Docker daemon unavailability via /health endpoint
 
+## Docs
+
+Every docs page as plain Markdown:
+
+- [Introduction](https://www.getsockguard.com/docs/index.md): Sockguard is a Docker socket proxy that inspects the bodies it proxies, not just the URLs.
+- [Getting Started](https://www.getsockguard.com/docs/getting-started.md): Install sockguard with Docker Compose, Docker Run, or a release binary, and point your apps at the proxy socket.
+- [Configuration](https://www.getsockguard.com/docs/configuration.md): Configure sockguard via YAML or environment variables, including listeners, TLS, request-body inspection, client profiles, ownership, and structured access plus audit logging.
+- [Container creation and removal](https://www.getsockguard.com/docs/container-policy.md): Set limits on mounts, logging, namespaces and network access for Docker and Podman containers.
+- [Exec, images and engine writes](https://www.getsockguard.com/docs/engine-writes.md): Control commands, builds, volumes, services, networks and other writes.
+- [Request body policy reference](https://www.getsockguard.com/docs/request-body-policy.md): Check the defaults and field names for each request type. Set limits on uploads, resources and images.
+- [Client access and limits](https://www.getsockguard.com/docs/client-access.md): Identify clients, apply profiles and limit request rates and concurrency.
+- [Ownership and mutations](https://www.getsockguard.com/docs/ownership-and-mutations.md): Isolate resources by owner and apply changes to requests before forwarding them.
+- [Rule matching](https://www.getsockguard.com/docs/rule-matching.md): Match paths, methods, queries and request bodies. Review holds and over-limit approvals.
+- [Environment variables](https://www.getsockguard.com/docs/environment.md): Look up variable names, check precedence and migrate from Tecnativa or LinuxServer.
+- [External frontend runner](https://www.getsockguard.com/docs/frontend-runner.md): Run a pinned BuildKit frontend with individual operation approvals through Sockguard.
+- [Remote Upstreams & Failover](https://www.getsockguard.com/docs/multi-host.md): Connect sockguard to a remote Docker daemon over TCP+mTLS, or configure two endpoints for active/passive HA failover with automatic health probing.
+- [Swarm Manager Nodes](https://www.getsockguard.com/docs/swarm.md): Run sockguard as a global service on Docker Swarm manager nodes. Stack file, socket mount, overlay network and mTLS, which presets cover Swarm reads and writes, how service create is inspected, and what was checked against a live Swarm.
+- [Presets](https://www.getsockguard.com/docs/presets.md): Ready-made sockguard configs for drydock, drydock with self-update, drydock with compose, drydock with build, drydock with mediated build, Portwing, Portwing with exec, Portwing with compose, Portwing with build, Portwing with mediated build, Traefik, caddy-docker-proxy, TSDProxy, Portainer, Watchtower, Homepage, Glance, Homarr, Diun, WUD, docker-volume-backup, Ofelia, Autoheal, GitHub Actions and GitLab runners, the CIS Docker Benchmark, read-only dashboards, Podman read-only monitoring, Dozzle, Dozzle with actions, Dozzle with shell, Vector, CrowdSec, Telegraf, Netdata, Uptime Kuma, Beszel, Arcane, Arcane with management, Dockhand with or without Hawser, the Docker MCP server, Nextcloud HaRP, authentik, Dockge, Komodo, Komodo with deploy, Jenkins, and Woodpecker CI.
+- [AI Coding Agents](https://www.getsockguard.com/docs/ai-agents.md): Give a coding agent or CI job Docker access through sockguard without handing it the host. A recommended profile, human approval for risky asks, a complete example and what sockguard can't stop.
+- [Podman](https://www.getsockguard.com/docs/podman.md): Running sockguard in front of a Podman socket. Covers the Docker-compat and native libpod API surfaces, which request_body.* keys govern which endpoint, the uninspected play/kube blind-write surface, ownership/visibility coverage, and current limitations.
+- [Rootless Podman and Quadlet](https://www.getsockguard.com/docs/rootless-quadlet.md): Run sockguard as a rootless systemd user service in front of your own Podman socket, using Quadlet units, with a read-only policy and a CI smoke test.
+- [CIS Docker Benchmark](https://www.getsockguard.com/docs/cis-docker-benchmark.md): How sockguard's container_create body inspection maps to the inspectable subset of the CIS Docker Benchmark v1.6.0, and the cis-docker-benchmark.yaml preset that turns it on.
+- [Compliance report](https://www.getsockguard.com/docs/compliance-report.md): Generate an audit-ready CIS Docker Benchmark v1.6.0 configuration report from a Sockguard config with sockguard report, as text, JSON or Markdown.
+- [Observability](https://www.getsockguard.com/docs/observability.md): Prometheus metrics, the active upstream watchdog, the Docker API readiness probe, and W3C trace correlation. Wire Sockguard into Prometheus, Grafana, and your existing tracing pipeline, with opt-in OTLP trace export.
+- [Admin API](https://www.getsockguard.com/docs/admin.md): Sockguard's optional admin endpoints (config validation, policy comparison and generation introspection). Deploy on a dedicated listener to keep admin traffic off the Docker-API data plane.
+- [Operator Approvals](https://www.getsockguard.com/docs/approvals.md): Hold a risky Docker API request until an operator reviews and approves it, from the sockguard approvals CLI or the admin API.
+- [Comparing Docker socket proxies](https://www.getsockguard.com/docs/comparison.md): Compare access controls and check compatibility before moving an existing client to Sockguard.
+- [Migration](https://www.getsockguard.com/docs/migration.md): Upgrade Sockguard or migrate from another Docker socket proxy.
+- [Stability](https://www.getsockguard.com/docs/stability.md): The reason codes, metrics, commands, flags, exit codes and schemas that stay the same within a major version of Sockguard, and what can change.
+- [Deprecations](https://www.getsockguard.com/docs/deprecations.md): Versioned replacement and removal contracts for Sockguard configuration.
+- [Roadmap](https://www.getsockguard.com/docs/roadmap.md): Sockguard releases, current support, and planned work.
+- [Security Model](https://www.getsockguard.com/docs/security.md): Sockguard's defense-in-depth model, covering transport admission, client admission, method/path filtering, request-body inspection, ownership isolation, visibility-controlled reads, and structured access plus audit logging.
+- [Artifact Verification](https://www.getsockguard.com/docs/verification.md): Verify signatures and reproduce Sockguard Go binaries from pinned source and build inputs.
+
+All pages in one file: https://www.getsockguard.com/llms-full.txt
+
+JSON Schemas:
+
+- [access-log.schema.json](https://www.getsockguard.com/schema/access-log.schema.json)
+- [admin-api.schema.json](https://www.getsockguard.com/schema/admin-api.schema.json)
+- [approval-webhook.schema.json](https://www.getsockguard.com/schema/approval-webhook.schema.json)
+- [approvals-api.schema.json](https://www.getsockguard.com/schema/approvals-api.schema.json)
+- [audit-event.schema.json](https://www.getsockguard.com/schema/audit-event.schema.json)
+- [credential.schema.json](https://www.getsockguard.com/schema/credential.schema.json)
+- [health.schema.json](https://www.getsockguard.com/schema/health.schema.json)
+- [match.schema.json](https://www.getsockguard.com/schema/match.schema.json)
+- [refusal.schema.json](https://www.getsockguard.com/schema/refusal.schema.json)
+- [report.schema.json](https://www.getsockguard.com/schema/report.schema.json)
+- [sockguard.schema.json](https://www.getsockguard.com/schema/sockguard.schema.json)
+- [verify.schema.json](https://www.getsockguard.com/schema/verify.schema.json)
+- [version.schema.json](https://www.getsockguard.com/schema/version.schema.json)
+
 ## License
 
 MIT: https://opensource.org/license/mit

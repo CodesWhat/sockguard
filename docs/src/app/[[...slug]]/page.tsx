@@ -56,6 +56,7 @@ export async function generateMetadata(props: { params: Promise<{ slug?: string[
     description: page.data.description,
     alternates: {
       canonical,
+      types: { "text/markdown": `${BASE_URL}/docs/${slugPath || "index"}.md` },
     },
     openGraph: {
       type: "article" as const,

@@ -5,8 +5,8 @@
   "scripts": {
     "dev": "node scripts/docs-search-index.mjs --check && node ../scripts/analytics-routes.mjs --check && node ../scripts/analytics-runtime.mjs --check && next dev --port 3001",
     "prebuild": "npm run build:docs-content",
-    "build": "node scripts/docs-search-index.mjs --check && node ../scripts/analytics-routes.mjs --check && node ../scripts/analytics-runtime.mjs --check && next build",
-    "build:docs-content": "(cd ../docs && npm run build) && rm -rf public/docs && mkdir -p public/docs && cp -R ../docs/out/. public/docs/",
+    "build": "node scripts/docs-search-index.mjs --check && node scripts/llms-artifacts.mjs --check && node ../scripts/analytics-routes.mjs --check && node ../scripts/analytics-runtime.mjs --check && next build",
+    "build:docs-content": "(cd ../docs && npm run build) && rm -rf public/docs && mkdir -p public/docs && cp -R ../docs/out/. public/docs/ && node scripts/llms-artifacts.mjs",
     "test": "node --test --experimental-strip-types src/**/*.test.mjs scripts/*.test.mjs",
     "test:e2e": "playwright test",
     "test:lighthouse": "node scripts/lighthouse-gate.mjs",

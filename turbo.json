@@ -12,7 +12,7 @@
     },
     "website#build": {
       "dependsOn": ["docs#build"],
-      "outputs": [".next/**", "!.next/cache/**", "out/**", "public/docs/**"]
+      "outputs": [".next/**", "!.next/cache/**", "out/**", "public/docs/**", "public/llms-full.txt"]
     },
     "lint": {
       "dependsOn": ["^build"]

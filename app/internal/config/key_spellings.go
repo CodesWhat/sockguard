@@ -16,8 +16,10 @@ import (
 // also refuses a dotted key that goes on past a setting (health.path.x), which
 // replaced or missed the setting depending on map order. The same goes for a
 // block left blank beside a dotted key into it, and for a block given a plain
-// value. Keys that no setting binds, and the names inside a map field, are left
-// alone.
+// value. A key that no setting binds is left alone, unless it goes through a
+// blank block into an optional one below it: there it turned the optional block
+// on or left it off, depending on map order. The names inside a map field are
+// left alone too.
 func checkKeySpellings(raw map[string]any) error {
 	check := keySpellings{written: map[string][][]string{}}
 	check.block(raw, reflect.TypeFor[Config](), "", nil, false)
@@ -35,7 +37,11 @@ type keySpellings struct {
 	// hollow holds the blocks outside a list entry that are left blank, and
 	// reached every setting written outside one, each with the last key to it.
 	hollow, reached [][2]string
-	errs            []error
+	// unknown holds the keys outside a list entry that bind no setting but have
+	// a value Viper keeps, each as the lowercased path it reaches and the last
+	// key to it.
+	unknown [][2]string
+	errs    []error
 }
 
 // block checks fields, read as t. Viper never splits a dotted key inside a list
@@ -49,6 +55,10 @@ func (s *keySpellings) block(fields map[string]any, t reflect.Type, at string, k
 		}
 		setting, kind, used := resolveSetting(t, segs)
 		if used == 0 {
+			if !inEntry && keptByViper(fields[key]) {
+				path := strings.ToLower(strings.TrimPrefix(at+"."+key, "."))
+				s.unknown = append(s.unknown, [2]string{path, key})
+			}
 			continue
 		}
 		setting = strings.TrimPrefix(at+"."+setting, ".")
@@ -94,8 +104,9 @@ func (s *keySpellings) block(fields map[string]any, t reflect.Type, at string, k
 	}
 }
 
-// checkHollow reports each setting written under a hollow block. Only another
-// key, written dotted, can have reached it.
+// checkHollow reports each setting written under a hollow block, and each
+// unknown key that goes through one into an optional block. Only another key,
+// written dotted, can have reached it.
 func (s *keySpellings) checkHollow() {
 	for _, block := range s.hollow {
 		for _, setting := range s.reached {
@@ -103,7 +114,53 @@ func (s *keySpellings) checkHollow() {
 				s.errs = append(s.errs, fmt.Errorf("%s: %q is blank, but %q sets %s; remove one of them", block[0], block[1], setting[1], setting[0]))
 			}
 		}
+		for _, unknown := range s.unknown {
+			if strings.HasPrefix(unknown[0], block[0]+".") && entersOptionalBlock(block[0], unknown[0]) {
+				s.errs = append(s.errs, fmt.Errorf("%s: %q is blank, but %q goes into it, as %s; remove one of them", block[0], block[1], unknown[1], unknown[0]))
+			}
+		}
 	}
+}
+
+// keptByViper reports whether Viper carries value into the decoded config. It
+// drops a null, and a map that holds nothing else.
+func keptByViper(value any) bool {
+	nested, ok := stringKeyed(value)
+	if !ok {
+		return value != nil
+	}
+	for _, held := range nested {
+		if keptByViper(held) {
+			return true
+		}
+	}
+	return false
+}
+
+// entersOptionalBlock reports whether path, which starts with block, goes on
+// into a block below it that stays nil until something is written in it.
+func entersOptionalBlock(block, path string) bool {
+	kind := reflect.TypeFor[Config]()
+	segs := strings.Split(path, ".")
+	below := strings.Count(block, ".") + 1
+	for i, seg := range segs[:len(segs)-1] {
+		field, ok := configField(kind, seg)
+		if !ok {
+			break
+		}
+		kind = field.Type
+		optional := kind.Kind() == reflect.Pointer
+		if optional {
+			kind = kind.Elem()
+		}
+		if kind.Kind() != reflect.Struct {
+			break
+		}
+		if optional && i >= below {
+			return true
+		}
+	}
+	return false
 }
 
 // compare reports a setting written both nested and dotted. Places that differ

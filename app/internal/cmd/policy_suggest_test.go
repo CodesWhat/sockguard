@@ -242,3 +242,96 @@ func TestPolicySuggestKeepsProfilesApart(t *testing.T) {
 		t.Errorf("rules not ordered by profile:\n%s", out)
 	}
 }
+
+// Sockguard's own application lines are log records, so a healthy log skips
+// nothing. Anything that isn't a record still counts as skipped.
+func TestCollectSuggestionsApplicationLines(t *testing.T) {
+	const at = `"time":"2026-12-28T10:00:00Z",`
+	tests := []struct {
+		name        string
+		lines       []string
+		wantRecords int
+		wantSkipped int
+	}{
+		{
+			name: "healthy log",
+			lines: []string{
+				`{` + at + `"level":"WARN","msg":"config file not found, using built-in defaults"}`,
+				`{` + at + `"level":"INFO","msg":"cgroup version detected","version":2}`,
+				`{` + at + `"level":"INFO","msg":"sockguard started","listen":"unix"}`,
+			},
+			wantRecords: 3,
+		},
+		{
+			name: "malformed JSON",
+			lines: []string{
+				`{` + at + `"level":"INFO","msg":"cut off`,
+				`plain text`,
+			},
+			wantSkipped: 2,
+		},
+		{
+			name: "JSON that isn't a log record",
+			lines: []string{
+				`{}`,
+				`{"msg":"hello"}`,
+				`{"level":"INFO","msg":"no time"}`,
+				`{` + at + `"msg":"no level"}`,
+				`{` + at + `"level":"INFO"}`,
+				`{"time":"","level":"INFO","msg":"empty time"}`,
+				`{` + at + `"level":"","msg":"empty level"}`,
+				`{"time":1,"level":30,"msg":"other logger"}`,
+				`{` + at + `"level":"info","msg":"lowercase level"}`,
+				`{` + at + `"level":"WARNING","msg":"not a slog level"}`,
+			},
+			wantSkipped: 10,
+		},
+		{
+			name: "every slog level",
+			lines: []string{
+				`{` + at + `"level":"DEBUG","msg":"a"}`,
+				`{` + at + `"level":"INFO","msg":"b"}`,
+				`{` + at + `"level":"WARN","msg":"c"}`,
+				`{` + at + `"level":"ERROR","msg":"d"}`,
+			},
+			wantRecords: 4,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rules, stats, err := collectSuggestions(strings.NewReader(strings.Join(tt.lines, "\n")))
+			if err != nil {
+				t.Fatalf("collectSuggestions: %v", err)
+			}
+			if len(rules) != 0 || stats.WouldDeny != 0 || stats.Records != tt.wantRecords || stats.Skipped != tt.wantSkipped {
+				t.Fatalf("rules=%d wouldDeny=%d records=%d skipped=%d, want 0, 0, %d, %d",
+					len(rules), stats.WouldDeny, stats.Records, stats.Skipped, tt.wantRecords, tt.wantSkipped)
+			}
+		})
+	}
+}
+
+// A would-deny stays a would-deny when it carries the record fields.
+func TestParseSuggestLineWouldDenyWithRecordFields(t *testing.T) {
+	line := `{"time":"2026-12-28T10:00:00Z","level":"INFO","msg":"request_would_deny","method":"GET","normalized_path":"/info","reason_code":"no_matching_allow_rule"}`
+	if _, outcome := parseSuggestLine([]byte(line)); outcome != suggestRuleOK {
+		t.Fatalf("outcome = %d, want suggestRuleOK", outcome)
+	}
+}
+
+// Another program's JSON log has the same keys, but it isn't sockguard's.
+func TestPolicySuggestWarnsOnDockerdLog(t *testing.T) {
+	rootCmd.SetIn(strings.NewReader(
+		`{"level":"info","msg":"API listen on /var/run/docker.sock","time":"2026-12-28T10:00:00.000000000Z"}` + "\n" +
+			`{"level":"warning","msg":"Could not find a bridge network","time":"2026-12-28T10:00:01.000000000Z"}` + "\n"))
+	t.Cleanup(func() { rootCmd.SetIn(nil) })
+	_, stderr, err := executeRootCommand(t, "policy", "suggest", "--from", "-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"2 skipped", "This doesn't look like a sockguard JSON log"} {
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("stderr = %q, want substring %q", stderr, want)
+		}
+	}
+}
