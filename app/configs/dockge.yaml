@@ -98,6 +98,17 @@ request_body:
   container_create:
     allowed_bind_mounts:
       - /opt/stacks
+    # GPU containers (a Compose GPU reservation) are refused until this is
+    # uncommented. Without driver: nvidia, Compose sends an empty Driver: on a
+    # host with only AMD's GPU tooling, this entry grants the AMD GPUs even
+    # though it says nvidia.
+    # allowed_device_requests:
+    #   - driver: nvidia
+    #     allow_empty_driver: true
+    #     allowed_capabilities:
+    #       - [gpu]
+    #     max_count: -1
+
     # A stack's security_opt cannot turn off seccomp, AppArmor or the /proc
     # and /sys masking, or disable SELinux labeling.
     deny_unconfined_seccomp: true

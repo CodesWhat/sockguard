@@ -132,14 +132,17 @@ with its own lists can't be recreated through these presets.
 
 GPU containers are refused too. `docker run --gpus all` records a device request
 with an empty `Driver`, so a recreate is denied until you uncomment the
-`allowed_device_requests` block in the preset. The Portwing, Portainer and
-Watchtower presets have the same block. It sets `allow_empty_driver: true`, which
-lets the daemon pick the driver by capability. On a host with only AMD's GPU
-tooling, the entry grants the AMD GPUs even though it says `nvidia`. A container
-started with `--gpus device=0` needs a second entry: copy the first and add
-`device_ids: ["0"]`. Keep the first one, because an entry with `device_ids` refuses `--gpus all`. Podman's
-Docker-compatible API only acts on `cdi` requests, so leave this off for Podman:
-the create goes through and the container has no GPU.
+`allowed_device_requests` block in the preset. The Portwing, Portainer,
+Watchtower, Dockge, Arcane with management and Komodo with deploy presets have
+the same block. It covers a Compose GPU reservation too, with or without
+`driver: nvidia`. It sets `allow_empty_driver: true`, which lets the daemon pick
+the driver by capability.
+On a host with only AMD's GPU tooling, the entry grants the AMD GPUs even though
+it says `nvidia`. A container started with `--gpus device=0` needs a second
+entry: copy the first and add `device_ids: ["0"]`. Keep the first one, because
+an entry with `device_ids` refuses `--gpus all`. Podman's Docker-compatible API
+only acts on `cdi` requests, so leave this off for Podman: the create goes
+through and the container has no GPU.
 See [Exact GPU and CDI grants](/rule-matching#exact-gpu-and-cdi-grants).
 
 ## Drydock with Self-Update (`drydock-with-selfupdate.yaml`)

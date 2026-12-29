@@ -11,9 +11,10 @@ import (
 	"github.com/codeswhat/sockguard/v3/app/internal/config"
 )
 
-// TestUpdaterPresetGPUOptIn holds every preset that recreates containers to refusing a recreate
-// of a docker run --gpus all container as shipped, and to admitting it once the
-// preset's own commented block is uncommented.
+// TestUpdaterPresetGPUOptIn holds every preset that creates or recreates user
+// containers to refusing a docker run --gpus all create as shipped, and to
+// admitting it, and a Compose GPU reservation, once the preset's own commented
+// block is uncommented.
 func TestUpdaterPresetGPUOptIn(t *testing.T) {
 	body := func(driver string) string {
 		return `{"Image":"x","HostConfig":{"DeviceRequests":[{"Driver":"` + driver + `","Count":-1,"DeviceIDs":null,"Capabilities":[["gpu"]],"Options":{}}]}}`
@@ -31,6 +32,9 @@ func TestUpdaterPresetGPUOptIn(t *testing.T) {
 		"portwing-with-mediated-build.yaml",
 		"watchtower.yaml",
 		"portainer.yaml",
+		"dockge.yaml",
+		"arcane-with-management.yaml",
+		"komodo-with-deploy.yaml",
 	} {
 		t.Run(preset, func(t *testing.T) {
 			shipped := buildDrydockPresetHandler(t, preset)
@@ -62,6 +66,8 @@ func TestUpdaterPresetGPUOptIn(t *testing.T) {
 			}
 			opted := drydockPresetHandlerFromConfig(t, cfg)
 			fireDrydockCase(t, opted, presetCase{"uncommented-allows-gpus-all", http.MethodPost, "/containers/create", body(""), true})
+			composeNvidia := `{"Image":"x","HostConfig":{"DeviceRequests":[{"Driver":"nvidia","Count":1,"Capabilities":[["gpu"]]}]}}`
+			fireDrydockCase(t, opted, presetCase{"uncommented-allows-compose-nvidia", http.MethodPost, "/containers/create", composeNvidia, true})
 			fireDrydockCase(t, opted, presetCase{"uncommented-denies-other-driver", http.MethodPost, "/containers/create", body("amd"), false})
 			foreignCDI := `{"Image":"x","HostConfig":{"DeviceRequests":[{"Driver":"","Count":0,"DeviceIDs":["vendor.com/disk=all"],"Capabilities":[["gpu"]]}]}}`
 			fireDrydockCase(t, opted, presetCase{"uncommented-denies-foreign-cdi-id", http.MethodPost, "/containers/create", foreignCDI, false})
