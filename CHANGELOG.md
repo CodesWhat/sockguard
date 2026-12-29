@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Service image trust takes its registries from `service.allow_all_registries`, `service.allow_official` or `service.allowed_registries`. `allow_official` defaults to `true` only in the top-level `request_body`, so a client profile that uses service image trust needs its own registry setting.
 - Check keyless `subject_pattern` in `image_trust` and `policy_bundle` the way it's compiled at runtime. Patterns such as `\Qci@acme.com`, or one ending in an escaped space, used to pass `validate` and then fail.
 - `policy suggest` no longer counts Sockguard's own startup and application log lines as skipped.
+- Refuse an empty `clients:` beside an unknown key that goes into `clients.global_concurrency`, such as `clients.global_concurrency.nope: 1`. The same file loaded on some starts and failed on others with `max_inflight must be > 0`. A config with one of these no longer loads.
 
 ## [3.6.1] - 2026-12-28
 

@@ -196,6 +196,73 @@ func TestLoadRefusesAHollowBlockBesideADottedKey(t *testing.T) {
 	}
 }
 
+// An unknown key under a blank block turned the optional block below it on or
+// off with map order.
+func TestLoadRefusesAHollowBlockBesideAnUnknownKey(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct{ name, keys, want string }{
+		{"map", "clients.global_concurrency: {nope: 1}", `"nope" goes into it, as clients.global_concurrency.nope`},
+		{"dotted", "clients.global_concurrency.nope: 1", `"clients.global_concurrency.nope" goes into it`},
+		{"past the unknown name", "clients.global_concurrency.nope.x: 1", `as clients.global_concurrency.nope.x`},
+		{"nested map", "clients.global_concurrency: {nope: {a: 1}}", `"nope" goes into it`},
+		{"empty list", "clients.global_concurrency: {nope: []}", `"nope" goes into it`},
+		{"dotted name", "clients.global_concurrency: {a.b: 1}", `as clients.global_concurrency.a.b`},
+		{"letter case", "Clients.Global_Concurrency: {Nope: 1}", `"Nope" goes into it`},
+		{"empty name", `"clients.global_concurrency.": 1`, `goes into it`},
+		{"blank twice", "clients.global_concurrency:\nclients.global_concurrency.nope: 1", `goes into it`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			for range 60 {
+				requireRefused(t, "clients:\n"+test.keys+"\n", `clients: "clients" is blank, but`, test.want)
+				if t.Failed() {
+					return
+				}
+			}
+		})
+	}
+}
+
+// These load the same way every time, so an unknown key stays a warning.
+func TestLoadKeepsUnknownKeys(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct{ name, body string }{
+		{"no blank block", "clients.global_concurrency.max_inflight: 1\nclients.global_concurrency.nope: 1\n"},
+		{"empty block", "clients: {}\nclients.nope: 1\n"},
+		{"other blank block", "health:\nclients.nope: 1\n"},
+		{"no optional block", "clients:\nclients.nope: 1\n"},
+		{"blank value", "clients:\nclients.global_concurrency.nope:\n"},
+		{"empty map", "clients:\nclients.global_concurrency: {nope: {}}\n"},
+		{"map of blanks", "clients:\nclients.global_concurrency: {nope: {a: }}\n"},
+		{"empty optional block", "clients:\nclients.global_concurrency: {}\n"},
+		{"blank optional block", "clients:\nclients.global_concurrency:\n"},
+		{"required block", "health:\nhealth.nope: 1\n"},
+		{"deeper required block", "request_body:\nrequest_body.exec.nope: 1\n"},
+		{"blank nested block", "request_body: {exec: }\nrequest_body.exec.nope: 1\n"},
+		{"list entry", "clients: {profiles: [{name: a, nope: 1}]}\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			var first *Config
+			for range 60 {
+				for source, cfg := range loadBoth(t, test.body) {
+					cfg.fileNotFound = false
+					if first == nil {
+						first = cfg
+					}
+					if !reflect.DeepEqual(cfg, first) {
+						t.Fatalf("%s: clients = %+v, first load %+v", source, cfg.Clients, first.Clients)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestLoadKeepsNamesThatDifferOnlyInCase(t *testing.T) {
 	t.Parallel()
 
