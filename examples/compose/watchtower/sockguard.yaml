@@ -40,8 +40,6 @@ request_body:
     # effect unless GET /info reports CgroupVersion "1" on every upstream endpoint.
     allow_host_cgroupns_on_cgroup_v1: true
     allowed_bind_mounts: []
-    allowed_runtimes:
-      - runc
     # GPU containers (docker run --gpus all) are refused until this is uncommented.
     # They send an empty Driver: on a host with only AMD's GPU tooling, this
     # entry grants the AMD GPUs even though it says nvidia.
@@ -51,6 +49,9 @@ request_body:
     #     allowed_capabilities:
     #       - [gpu]
     #     max_count: -1
+
+    allowed_runtimes:
+      - runc
   container_update:
     allow_restart_policy: true
   exec:

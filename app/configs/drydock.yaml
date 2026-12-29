@@ -71,15 +71,6 @@ request_body:
     # effect unless GET /info reports CgroupVersion "1" on every upstream endpoint.
     allow_host_cgroupns_on_cgroup_v1: true
     allowed_bind_mounts: []
-    # Drydock recreates a container from its own inspect spec, which on most
-    # daemons carries an explicit HostConfig.Runtime ("runc"). Sockguard's
-    # allowed_runtimes allowlist denies a non-empty runtime unless it is
-    # listed (an empty/unset runtime selects the daemon default and is always
-    # allowed), so without this entry every update is rejected at
-    # POST /containers/create with 403 "runtime \"runc\" is not allowlisted"
-    # and drydock rolls the update back. Allow the stock runtime only.
-    allowed_runtimes:
-      - runc
     # GPU containers (docker run --gpus all) are refused until this is uncommented.
     # They send an empty Driver: on a host with only AMD's GPU tooling, this
     # entry grants the AMD GPUs even though it says nvidia.
@@ -89,6 +80,16 @@ request_body:
     #     allowed_capabilities:
     #       - [gpu]
     #     max_count: -1
+
+    # Drydock recreates a container from its own inspect spec, which on most
+    # daemons carries an explicit HostConfig.Runtime ("runc"). Sockguard's
+    # allowed_runtimes allowlist denies a non-empty runtime unless it is
+    # listed (an empty/unset runtime selects the daemon default and is always
+    # allowed), so without this entry every update is rejected at
+    # POST /containers/create with 403 "runtime \"runc\" is not allowlisted"
+    # and drydock rolls the update back. Allow the stock runtime only.
+    allowed_runtimes:
+      - runc
   image_pull:
     allow_all_registries: true
 
