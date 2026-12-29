@@ -43,6 +43,31 @@
       "matchFileNames": ["app/compat/go.mod"],
       "matchPackageNames": ["github.com/docker/docker"],
       "allowedVersions": "<29"
+    },
+    {
+      "description": "Helm and gitleaks have a checksum beside the version that needs a hand edit, so each gets its own PR and cannot block the other tool bumps.",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["helm/helm"],
+      "groupName": "helm",
+      "groupSlug": "helm"
+    },
+    {
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["gitleaks/gitleaks"],
+      "groupName": "gitleaks",
+      "groupSlug": "gitleaks"
+    },
+    {
+      "description": "Qlty plugin bumps need their own PR and a full qlty check (see .qlty/qlty.toml).",
+      "matchFileNames": [".qlty/qlty.toml"],
+      "groupName": "qlty plugins",
+      "groupSlug": "qlty-plugins"
+    },
+    {
+      "description": "Move the protoc-gen-go pin in scripts/generate-buildkit-proto.sh with the google.golang.org/protobuf module.",
+      "matchPackageNames": ["google.golang.org/protobuf"],
+      "groupName": "protobuf",
+      "groupSlug": "protobuf"
     }
   ],
   "customManagers": [
@@ -53,6 +78,230 @@
       "matchStrings": ["PLAYWRIGHT_IMAGE_VERSION: (?<currentValue>\\d+\\.\\d+\\.\\d+)"],
       "depNameTemplate": "playwright-core",
       "datasourceTemplate": "npm"
+    },
+    {
+      "description": "GoReleaser: the tagged publisher's pin and the snapshot check must match.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/release-from-tag\\.yml$/",
+        "/^scripts/ci/go-release-check\\.sh$/"
+      ],
+      "matchStrings": [
+        "GORELEASER_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)",
+        "github\\.com/goreleaser/goreleaser/v2@(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
+      ],
+      "depNameTemplate": "github.com/goreleaser/goreleaser/v2",
+      "datasourceTemplate": "go",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "golangci-lint run by the Go Lint adapter.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^scripts/ci/go-lint\\.sh$/"],
+      "matchStrings": [
+        "golangci-lint/v2/cmd/golangci-lint@(?<currentValue>v\\d+\\.\\d+\\.\\d+) run"
+      ],
+      "depNameTemplate": "github.com/golangci/golangci-lint/v2",
+      "datasourceTemplate": "go",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "Grype used by every anchore/scan-action step.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci-verify\\.yml$/",
+        "/^\\.github/workflows/release-from-tag\\.yml$/",
+        "/^\\.github/workflows/security-grype\\.yml$/"
+      ],
+      "matchStrings": ["grype-version: (?<currentValue>v\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "anchore/grype",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "Helm in the release job and its rehearsal. Renovate cannot update HELM_SHA256: copy the new linux-amd64 value from https://get.helm.sh/helm-<version>-linux-amd64.tar.gz.sha256sum into both workflows before merging.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/release-from-tag\\.yml$/",
+        "/^\\.github/workflows/chart-publish-rehearsal\\.yml$/"
+      ],
+      "matchStrings": ["HELM_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "helm/helm",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "Gitleaks in CI. Renovate cannot update GITLEAKS_LINUX_X64_SHA256: copy the linux_x64 value from the release's checksums.txt before merging.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/ci-verify\\.yml$/"],
+      "matchStrings": ["GITLEAKS_VERSION: \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      "depNameTemplate": "gitleaks/gitleaks",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    },
+    {
+      "description": "Gremlins mutation testing.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/quality-mutation-monthly\\.yml$/"],
+      "matchStrings": ["GREMLINS_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "github.com/go-gremlins/gremlins",
+      "datasourceTemplate": "go",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "govulncheck in the weekly scan.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/security-grype\\.yml$/"],
+      "matchStrings": ["GOVULNCHECK_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "golang.org/x/vuln",
+      "datasourceTemplate": "go",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "buf used to regenerate the BuildKit protobuf bindings.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^scripts/generate-buildkit-proto\\.sh$/"],
+      "matchStrings": ["BUF_VERSION=\"(?<currentValue>v\\d+\\.\\d+\\.\\d+)\""],
+      "depNameTemplate": "github.com/bufbuild/buf",
+      "datasourceTemplate": "go",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "protoc-gen-go follows go.mod's google.golang.org/protobuf.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^scripts/generate-buildkit-proto\\.sh$/"],
+      "matchStrings": ["PROTOC_GEN_GO_VERSION=\"(?<currentValue>v\\d+\\.\\d+\\.\\d+)\""],
+      "depNameTemplate": "google.golang.org/protobuf",
+      "datasourceTemplate": "go",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "testssl.sh image pulled by the weekly scan and the local script.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/security-grype\\.yml$/",
+        "/^scripts/security-testssl\\.sh$/"
+      ],
+      "matchStrings": [
+        "drwetter/testssl\\.sh:(?<currentValue>\\d+\\.\\d+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "depNameTemplate": "drwetter/testssl.sh",
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    },
+    {
+      "description": "Go image for containerized local fuzzing.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^scripts/local-fuzz\\.sh$/"],
+      "matchStrings": ["golang:(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "golang",
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    },
+    {
+      "description": "Qlty plugin pin: actionlint.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.qlty/qlty\\.toml$/"],
+      "matchStrings": [
+        "name = \"actionlint\"\\s+(?:(?:mode = \"[a-z]+\"|#[^\\n]*)\\s+)*version = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "rhysd/actionlint",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    },
+    {
+      "description": "Qlty plugin pin: checkov.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.qlty/qlty\\.toml$/"],
+      "matchStrings": [
+        "name = \"checkov\"\\s+(?:(?:mode = \"[a-z]+\"|#[^\\n]*)\\s+)*version = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "checkov",
+      "datasourceTemplate": "pypi",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "Qlty plugin pin: dockerfmt.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.qlty/qlty\\.toml$/"],
+      "matchStrings": [
+        "name = \"dockerfmt\"\\s+(?:(?:mode = \"[a-z]+\"|#[^\\n]*)\\s+)*version = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "reteps/dockerfmt",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    },
+    {
+      "description": "Qlty plugin pin: hadolint.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.qlty/qlty\\.toml$/"],
+      "matchStrings": [
+        "name = \"hadolint\"\\s+(?:(?:mode = \"[a-z]+\"|#[^\\n]*)\\s+)*version = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "hadolint/hadolint",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    },
+    {
+      "description": "Qlty plugin pin: markdownlint.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.qlty/qlty\\.toml$/"],
+      "matchStrings": [
+        "name = \"markdownlint\"\\s+(?:(?:mode = \"[a-z]+\"|#[^\\n]*)\\s+)*version = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "markdownlint-cli",
+      "datasourceTemplate": "npm",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "Qlty plugin pin: osv-scanner.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.qlty/qlty\\.toml$/"],
+      "matchStrings": [
+        "name = \"osv-scanner\"\\s+(?:(?:mode = \"[a-z]+\"|#[^\\n]*)\\s+)*version = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "google/osv-scanner",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    },
+    {
+      "description": "Qlty plugin pin: ripgrep.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.qlty/qlty\\.toml$/"],
+      "matchStrings": [
+        "name = \"ripgrep\"\\s+(?:(?:mode = \"[a-z]+\"|#[^\\n]*)\\s+)*version = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "BurntSushi/ripgrep",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    },
+    {
+      "description": "Qlty plugin pin: trufflehog.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.qlty/qlty\\.toml$/"],
+      "matchStrings": [
+        "name = \"trufflehog\"\\s+(?:(?:mode = \"[a-z]+\"|#[^\\n]*)\\s+)*version = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "trufflesecurity/trufflehog",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    },
+    {
+      "description": "Qlty plugin pin: yamllint.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.qlty/qlty\\.toml$/"],
+      "matchStrings": [
+        "name = \"yamllint\"\\s+(?:(?:mode = \"[a-z]+\"|#[^\\n]*)\\s+)*version = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "yamllint",
+      "datasourceTemplate": "pypi",
+      "versioningTemplate": "semver"
     }
   ]
 }

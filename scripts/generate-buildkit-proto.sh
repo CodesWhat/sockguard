@@ -27,8 +27,8 @@
 #     (google/protobuf/timestamp.proto).
 set -euo pipefail
 
-PROTOC_GEN_GO_VERSION="v1.36.11" # keep in sync with go.mod's google.golang.org/protobuf
-BUF_VERSION="v1.58.0"
+PROTOC_GEN_GO_VERSION="v1.36.12" # keep in sync with go.mod's google.golang.org/protobuf
+BUF_VERSION="v1.76.0"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"

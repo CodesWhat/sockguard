@@ -27,4 +27,4 @@ if ! command -v syft >/dev/null 2>&1; then
   skip="${skip},sbom"
 fi
 
-go run github.com/goreleaser/goreleaser/v2@v2.18.0 release --snapshot --clean --skip="${skip}"
+go run github.com/goreleaser/goreleaser/v2@v2.20.6 release --snapshot --clean --skip="${skip}"
