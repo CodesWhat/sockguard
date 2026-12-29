@@ -24,6 +24,15 @@
   },
   "headers": [
     {
+      "source": "/docs/(.*).md",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "text/markdown; charset=utf-8"
+        }
+      ]
+    },
+    {
       "source": "/.well-known/security.txt",
       "headers": [
         {
