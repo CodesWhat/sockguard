@@ -355,6 +355,40 @@ func TestReloadCoordinatorRejectsNestedHostMountGrants(t *testing.T) {
 	}
 }
 
+// TestReloadCoordinatorRejectsBadImageTrustKey runs the real validator on the
+// reload path: a candidate whose image_trust signing key doesn't parse is
+// refused and the previously serving config stays live.
+func TestReloadCoordinatorRejectsBadImageTrustKey(t *testing.T) {
+	initial := config.Defaults()
+	initial.Rules = []config.RuleConfig{{Match: config.MatchConfig{Method: "GET", Path: "/x"}, Action: "allow"}}
+	f := newReloadCoordinatorFixture(t, &initial)
+	f.coordinator.deps.validateRules = validateAndCompileRules
+
+	preReloadIdentity := fmt.Sprintf("%p", f.swappable.Current())
+
+	candidate := initial
+	candidate.RequestBody.ContainerCreate.ImageTrust = config.ImageTrustConfig{
+		Mode:               "enforce",
+		AllowedRegistries:  []string{"ghcr.io"},
+		AllowedSigningKeys: []config.SigningKeyConfig{{PEM: "not-a-key"}},
+	}
+	f.loadCfg = &candidate
+	f.coordinator.reload()
+
+	if got, ok := f.reloadCount("reject_validation"); !ok || got != 1 {
+		t.Fatalf("reject_validation count = %d (found=%v), want 1", got, ok)
+	}
+	if got, ok := f.reloadCount("ok"); ok && got != 0 {
+		t.Fatalf("ok count = %d, want 0 (a bad key must not apply)", got)
+	}
+	if postReloadIdentity := fmt.Sprintf("%p", f.swappable.Current()); postReloadIdentity != preReloadIdentity {
+		t.Fatal("swappable handler changed after a rejected reload; old config must stay live")
+	}
+	if out := f.logBuf.String(); !strings.Contains(out, "request_body.container_create.image_trust.allowed_signing_keys[0]") {
+		t.Fatalf("rejection log doesn't name the bad key: %s", out)
+	}
+}
+
 func TestReloadCoordinatorFailedListenerReloadLeavesOldGenerationServing(t *testing.T) {
 	t.Parallel()
 

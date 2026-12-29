@@ -327,7 +327,7 @@ request_body:
       mode: enforce
       allowed_registries: [ghcr.io]
       allowed_signing_keys:
-        - pem: "-----BEGIN PUBLIC KEY-----\nMFkw\n-----END PUBLIC KEY-----\n"
+        - pem: "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3S/M3mKkhZ00EO53KErH6OpbcRGL\n6vlEoh8VGKgodJg4JSaaWWnDvXXGESTWNeHjGOW2xQPDLDWIf4a1sD0p3Q==\n-----END PUBLIC KEY-----\n"
 `
 			},
 			want: map[string]string{
