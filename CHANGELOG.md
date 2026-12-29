@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- AI agents and scripts can read the docs over plain HTTP. Every docs page has a Markdown copy at `/docs/<page>.md`, `/llms-full.txt` has all of them in one file, and `/llms.txt` lists them with the JSON Schemas.
+
 ### Fixed
 
 - Check `image_trust` signing keys when the config loads. With malformed PEM or a weak Ed25519 key, an enforcing rollout got a 403 on every covered create, while a `warn` or `audit` rollout let the requests through and only logged them. Now the config doesn't load in any rollout mode, even if no rule reaches the block. Fix or remove the key before you upgrade.

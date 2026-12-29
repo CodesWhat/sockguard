@@ -1,0 +1,200 @@
+// Plain-Markdown copies of the docs for agents that fetch over HTTP, built from
+// docs/content/docs/*.mdx in meta.json order.
+//
+//   node scripts/llms-artifacts.mjs          write public/docs/<slug>.md and public/llms-full.txt
+//                                            (both gitignored, run after the docs export is copied)
+//   node scripts/llms-artifacts.mjs --write  regenerate the "## Docs" section of public/llms.txt
+//   node scripts/llms-artifacts.mjs --check  exit 1 if that section is stale
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+export const BASE_URL = "https://www.getsockguard.com";
+export const docsDir = join(here, "..", "..", "docs", "content", "docs");
+export const publicDir = join(here, "..", "public");
+export const indexFile = join(publicDir, "llms.txt");
+
+const CALLOUT_LABELS = { info: "Note", warn: "Warning", warning: "Warning", error: "Error" };
+const FENCE_OPEN = /^[ \t>]*(`{3,}(?=[^`]*$)|~{3,})/;
+const FENCE_CLOSE = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
+// A code span may wrap across lines but never across a blank line.
+const CODE_SPAN = /(?<![\\`])(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g;
+
+const pageUrl = (slug) => (slug === "index" ? `${BASE_URL}/docs` : `${BASE_URL}/docs/${slug}`);
+const markdownUrl = (slug) => `${BASE_URL}/docs/${slug}.md`;
+
+// Swaps fenced blocks and code spans for placeholders so no rewrite can touch them.
+function maskCode(body, file) {
+  const fences = [];
+  const spans = [];
+  const lines = [];
+  let fence = null;
+
+  for (const line of body.split("\n")) {
+    if (fence) {
+      fence.lines.push(line);
+      const close = FENCE_CLOSE.exec(line);
+      if (close && close[1][0] === fence.marker[0] && close[1].length >= fence.marker.length) {
+        lines.push(`\0F${fences.push(fence.lines) - 1}\0`);
+        fence = null;
+      }
+      continue;
+    }
+    const open = FENCE_OPEN.exec(line);
+    if (open) fence = { marker: open[1], lines: [line] };
+    else lines.push(line);
+  }
+  if (fence) throw new Error(`${file}: unclosed code fence`);
+
+  const text = lines.join("\n").replace(CODE_SPAN, (span) => `\0C${spans.push(span) - 1}\0`);
+  const restore = (masked) =>
+    masked
+      .replace(/^(.*?)\0F(\d+)\0/gm, (_match, prefix, i) =>
+        fences[i].map((line) => `${prefix}${line}`).join("\n"),
+      )
+      .replace(/\0C(\d+)\0/g, (_match, i) => spans[i]);
+  return { text, restore };
+}
+
+// Site-relative docs links resolve under /docs, the way Next's basePath serves them.
+function absoluteLink(target, slug) {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return target;
+  if (target.startsWith("#")) return `${pageUrl(slug)}${target}`;
+  if (/^\/docs(?=$|[/#?])/.test(target)) return `${BASE_URL}${target}`;
+  if (target.startsWith("/")) return `${BASE_URL}/docs${target}`;
+  return new URL(target, `${BASE_URL}/docs/`).href;
+}
+
+function blockquote(attributes, content) {
+  const type = /\btype="([^"]*)"/.exec(attributes)?.[1] ?? "info";
+  const title = /\btitle="([^"]*)"/.exec(attributes)?.[1];
+  const label = CALLOUT_LABELS[type] ?? type;
+  const lines = content.replace(/^\n+|\s+$/g, "").split("\n");
+  // Fence placeholders carry their indent inside the fence, so they don't count.
+  const indent = Math.min(
+    ...lines
+      .filter((line) => line.trim() && !line.startsWith("\0F"))
+      .map((line) => line.length - line.trimStart().length),
+  );
+  const dedent = (line) => (line.startsWith("\0F") ? line : line.slice(indent));
+  return [`**${label}${title ? `: ${title}` : ""}**`, "", ...lines.map(dedent)]
+    .map((line) => (line.trim() ? `> ${line}` : ">"))
+    .join("\n");
+}
+
+export function mdxToMarkdown(body, slug, file = `${slug}.mdx`) {
+  const { text, restore } = maskCode(body.replace(/\r\n/g, "\n"), file);
+  const markdown = text
+    .replace(/\{\/\*[\s\S]*?\*\/\}/g, "")
+    .replace(/^import\s+(?:[^\n]*?\sfrom\s+)?["'][^"'\n]+["'];?[ \t]*$/gm, "")
+    .replace(/^(#{1,6} .*?)[ \t]*\\?\[#[^\]\n]*\][ \t]*$/gm, "$1")
+    .replace(/<Callout\b([^>]*)>([\s\S]*?)<\/Callout>/g, (_match, attributes, content) =>
+      blockquote(attributes, content),
+    )
+    // The configuration page's guide index is raw HTML.
+    .replace(/<a\b[^>]*?\shref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, "[$2]($1)")
+    .replace(/<summary>([\s\S]*?)<\/summary>/g, "**$1**")
+    .replace(/^<\/?details\b[^>]*>[ \t]*$/gm, "")
+    .replace(
+      /\]\(([^()\s]+)((?:\s+"[^"\n]*")?)\)/g,
+      (_match, target, title) => `](${absoluteLink(target, slug)}${title})`,
+    )
+    .replace(/\n{3,}/g, "\n\n");
+
+  const leak = /(?<!\\)(?:<(?![a-z][a-z0-9+.-]*:)[A-Za-z/!>][^\n>]*>?|\{[^\n}]*\}?)/i.exec(
+    markdown,
+  );
+  if (leak) throw new Error(`${file}: unsupported JSX or expression: ${leak[0]}`);
+  return restore(markdown).trim();
+}
+
+export function parsePage(source, slug) {
+  const file = `docs/content/docs/${slug}.mdx`;
+  const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(source);
+  const field = (name) =>
+    new RegExp(`^${name}:[ \\t]*(.+)$`, "m")
+      .exec(front?.[1] ?? "")?.[1]
+      .trim()
+      .replace(/^(["'])(.*)\1$/, "$2");
+  const title = field("title");
+  const description = field("description");
+  if (!title || !description) throw new Error(`${file} needs a title and a description`);
+  return {
+    slug,
+    title,
+    description,
+    body: mdxToMarkdown(source.slice(front[0].length), slug, file),
+  };
+}
+
+export function readPages(dir = docsDir) {
+  const { pages } = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
+  const unlisted = readdirSync(dir).filter(
+    (name) => name.endsWith(".mdx") && !pages.includes(name.slice(0, -4)),
+  );
+  if (unlisted.length) throw new Error(`not listed in meta.json: ${unlisted.join(", ")}`);
+  return pages.map((slug) => parsePage(readFileSync(join(dir, `${slug}.mdx`), "utf8"), slug));
+}
+
+export const renderPage = ({ title, description, body }) =>
+  `# ${title}\n\n${description}\n\n${body}\n`;
+
+export function renderFull(pages) {
+  return pages
+    .map(
+      ({ slug, title, description, body }) =>
+        `# ${title}\n\nSource: ${pageUrl(slug)}\n\n${description}\n\n${body}\n`,
+    )
+    .join("\n---\n\n");
+}
+
+export function renderIndex(current, pages, schemas) {
+  const section = [
+    "## Docs",
+    "",
+    "Every docs page as plain Markdown:",
+    "",
+    ...pages.map((p) => `- [${p.title}](${markdownUrl(p.slug)}): ${p.description}`),
+    "",
+    `All pages in one file: ${BASE_URL}/llms-full.txt`,
+    "",
+    "JSON Schemas:",
+    "",
+    ...schemas.map((name) => `- [${name}](${BASE_URL}/schema/${name})`),
+    "",
+    "",
+  ].join("\n");
+  const existing = /^## Docs\n[\s\S]*?(?=^## |(?![\s\S]))/m;
+  if (existing.test(current)) return current.replace(existing, () => section);
+  return current.replace(/^## License$/m, () => `${section}## License`);
+}
+
+export const readSchemas = () =>
+  readdirSync(join(publicDir, "schema"))
+    .filter((name) => name.endsWith(".json"))
+    .sort();
+
+export function writeArtifacts(outDir = publicDir, pages = readPages()) {
+  mkdirSync(join(outDir, "docs"), { recursive: true });
+  for (const page of pages) {
+    writeFileSync(join(outDir, "docs", `${page.slug}.md`), renderPage(page));
+  }
+  writeFileSync(join(outDir, "llms-full.txt"), renderFull(pages));
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const mode = process.argv[2];
+  if (mode === "--write" || mode === "--check") {
+    const current = readFileSync(indexFile, "utf8");
+    const next = renderIndex(current, readPages(), readSchemas());
+    if (mode === "--write") {
+      writeFileSync(indexFile, next);
+    } else if (current !== next) {
+      console.error("public/llms.txt is stale. Run: node scripts/llms-artifacts.mjs --write");
+      process.exit(1);
+    }
+  } else {
+    writeArtifacts();
+  }
+}
