@@ -10,10 +10,10 @@ export type TerminalEvent =
 export type TerminalScene = { id: string; title: string; events: TerminalEvent[] };
 export const TERMINAL = {
   product: "sockguard",
-  version: "3.6.1",
-  commit: "638361d",
-  date: "2026-12-29",
-  built: "2026-12-29",
+  version: "3.6.3",
+  commit: "4b0c346",
+  date: "2026-12-30",
+  built: "2026-12-30",
   scenes: [
     {
       id: "audit",
@@ -25,11 +25,15 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: '{"time":"2026-12-29T07:55:40.185391-05:00","level":"INFO","msg":"upstream flavor resolved","flavor":"docker","probed":true,"endpoints":1,"podman_conjunctive_volume_filters":false}',
+          s: '{"time":"2026-12-30T12:52:23.912507-05:00","level":"INFO","msg":"upstream flavor resolved","flavor":"docker","probed":true,"endpoints":1,"podman_conjunctive_volume_filters":false}',
         },
         {
           k: "out",
           s: "",
+        },
+        {
+          k: "out",
+          s: '{"time":"2026-12-30T12:52:23.914547-05:00","level":"INFO","msg":"upstream endpoint health changed","endpoint":"unix:///tmp/sg-gvzbx_vh/docker.sock","healthy":true}',
         },
         {
           k: "art",
@@ -43,7 +47,7 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: "  sockguard 3.6.1  (commit 638361d, built 2026-12-29T12:55:31Z, go1.27.5)",
+          s: "  sockguard 3.6.3  (commit 4b0c346, built 2026-12-30T17:52:16Z, go1.27.5)",
           runs: [
             {
               t: "  ",
@@ -53,10 +57,10 @@ export const TERMINAL = {
               c: "sgr-bold",
             },
             {
-              t: " 3.6.1  ",
+              t: " 3.6.3  ",
             },
             {
-              t: "(commit 638361d, built 2026-12-29T12:55:31Z, go1.27.5)",
+              t: "(commit 4b0c346, built 2026-12-30T17:52:16Z, go1.27.5)",
               c: "sgr-dim",
             },
           ],
@@ -67,7 +71,7 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: "  listen    discovery unix:///tmp/sg-a69kefgl/work/sockguard.sock",
+          s: "  listen    discovery unix:///tmp/sg-gvzbx_vh/work/sockguard.sock",
           runs: [
             {
               t: "  ",
@@ -77,13 +81,13 @@ export const TERMINAL = {
               c: "sgr-dim",
             },
             {
-              t: " discovery unix:///tmp/sg-a69kefgl/work/sockguard.sock",
+              t: " discovery unix:///tmp/sg-gvzbx_vh/work/sockguard.sock",
             },
           ],
         },
         {
           k: "out",
-          s: "  upstream  unix:///tmp/sg-a69kefgl/docker.sock",
+          s: "  upstream  unix:///tmp/sg-gvzbx_vh/docker.sock",
           runs: [
             {
               t: "  ",
@@ -93,13 +97,9 @@ export const TERMINAL = {
               c: "sgr-dim",
             },
             {
-              t: " unix:///tmp/sg-a69kefgl/docker.sock",
+              t: " unix:///tmp/sg-gvzbx_vh/docker.sock",
             },
           ],
-        },
-        {
-          k: "out",
-          s: '{"time":"2026-12-29T07:55:40.187446-05:00","level":"INFO","msg":"upstream endpoint health changed","endpoint":"unix:///tmp/sg-a69kefgl/docker.sock","healthy":true}',
         },
         {
           k: "out",
@@ -127,7 +127,7 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: '{"time":"2026-12-29T07:55:40.187906-05:00","level":"INFO","msg":"sockguard started","version":"3.6.1","commit":"638361d","listeners":["discovery unix:///tmp/sg-a69kefgl/work/sockguard.sock"],"upstream":"/tmp/sg-a69kefgl/docker.sock","rules":1,"log_level":"info","log_format":"json","access_log":true,"upstream_request_timeout":"60s"}',
+          s: '{"time":"2026-12-30T12:52:23.915199-05:00","level":"INFO","msg":"sockguard started","version":"3.6.3","commit":"4b0c346","listeners":["discovery unix:///tmp/sg-gvzbx_vh/work/sockguard.sock"],"upstream":"/tmp/sg-gvzbx_vh/docker.sock","rules":1,"log_level":"info","log_format":"json","access_log":true,"upstream_request_timeout":"60s"}',
         },
         {
           k: "cmd",
@@ -136,7 +136,7 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: '{"time":"2026-12-29T07:55:41.707562-05:00","level":"INFO","msg":"request","method":"GET","path":"/_ping","request_id":"5476e54386cafa0968015e05afab99ea","listener_name":"discovery","peer_uid":501,"peer_gid":20,"peer_pid":22009,"normalized_path":"/_ping","decision":"allow","rule":0,"profile":"discovery","rollout_mode":"audit","reason_code":"matched_allow_rule","trace_id":"a8e7336774a79fdb41ba672fcfbd39e4","trace_span_id":"7c579ec77b7ee101","trace_sampled":false,"status":200,"latency_ms":0.86,"bytes":2,"client":"unix"}',
+          s: '{"time":"2026-12-30T12:52:25.461104-05:00","level":"INFO","msg":"request","method":"GET","path":"/_ping","request_id":"c9c67e895cc946ea16fbf43f619d372d","listener_name":"discovery","peer_uid":501,"peer_gid":20,"peer_pid":97995,"normalized_path":"/_ping","decision":"allow","rule":0,"profile":"discovery","rollout_mode":"audit","reason_code":"matched_allow_rule","trace_id":"efc2914f6bece3617b9f0f74667d0870","trace_span_id":"b893a75555e9cebc","trace_sampled":false,"status":200,"latency_ms":1.054,"bytes":2,"client":"unix"}',
         },
         {
           k: "out",
@@ -144,7 +144,7 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: '{"event_type":"http_request","timestamp":"2026-12-29T12:55:41.707544Z","request_id":"5476e54386cafa0968015e05afab99ea","client_request_id":"","trace_id":"a8e7336774a79fdb41ba672fcfbd39e4","trace_parent_id":"","trace_span_id":"7c579ec77b7ee101","trace_sampled":false,"method":"GET","raw_path":"/_ping","normalized_path":"/_ping","decision":"allow","reason_code":"matched_allow_rule","reason":"","matched_rule":0,"selected_profile":"discovery","rollout_mode":"audit","status":200,"actor_remote_addr":"","actor_source_ip":"","actor_peer_uid":501,"actor_peer_gid":20,"actor_peer_pid":22009,"transport_listener":"tcp","transport_scheme":"http","transport_protocol":"HTTP/1.1","ownership":{"enabled":false,"owner":"","label_key":"com.sockguard.owner","ownership_scope":""},"listener_name":"discovery"}',
+          s: '{"event_type":"http_request","timestamp":"2026-12-30T17:52:25.46109Z","request_id":"c9c67e895cc946ea16fbf43f619d372d","client_request_id":"","trace_id":"efc2914f6bece3617b9f0f74667d0870","trace_parent_id":"","trace_span_id":"b893a75555e9cebc","trace_sampled":false,"method":"GET","raw_path":"/_ping","normalized_path":"/_ping","decision":"allow","reason_code":"matched_allow_rule","reason":"","matched_rule":0,"selected_profile":"discovery","rollout_mode":"audit","status":200,"actor_remote_addr":"","actor_source_ip":"","actor_peer_uid":501,"actor_peer_gid":20,"actor_peer_pid":97995,"transport_listener":"tcp","transport_scheme":"http","transport_protocol":"HTTP/1.1","ownership":{"enabled":false,"owner":"","label_key":"com.sockguard.owner","ownership_scope":""},"listener_name":"discovery"}',
         },
         {
           k: "cmd",
@@ -153,15 +153,15 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: '{"event_type":"http_request","timestamp":"2026-12-29T12:55:42.52892Z","request_id":"a1fc6643837234c066f37f82433d060a","client_request_id":"","trace_id":"76099357fba28234f1c3710f1be4bdae","trace_parent_id":"","trace_span_id":"e994142536308007","trace_sampled":false,"method":"GET","raw_path":"/v1.45/containers/json","normalized_path":"/containers/json","decision":"would_deny","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","matched_rule":2,"selected_profile":"discovery","rollout_mode":"audit","status":200,"actor_remote_addr":"","actor_source_ip":"","actor_peer_uid":501,"actor_peer_gid":20,"actor_peer_pid":22023,"transport_listener":"tcp","transport_scheme":"http","transport_protocol":"HTTP/1.1","ownership":{"enabled":false,"owner":"","label_key":"com.sockguard.owner","ownership_scope":""},"listener_name":"discovery"}',
+          s: '{"time":"2026-12-30T12:52:26.302183-05:00","level":"INFO","msg":"request_would_deny","method":"GET","path":"/v1.45/containers/json","request_id":"80d62fe1726fee64d04ffac256f1de6a","listener_name":"discovery","peer_uid":501,"peer_gid":20,"peer_pid":98007,"normalized_path":"/containers/json","decision":"would_deny","rule":2,"profile":"discovery","rollout_mode":"audit","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","trace_id":"ef908a789a3642ca0a7ddce4c1e1ca34","trace_span_id":"6a2864b1e902c195","trace_sampled":false,"status":200,"latency_ms":0.575,"bytes":2,"client":"unix"}',
+        },
+        {
+          k: "out",
+          s: '{"event_type":"http_request","timestamp":"2026-12-30T17:52:26.302175Z","request_id":"80d62fe1726fee64d04ffac256f1de6a","client_request_id":"","trace_id":"ef908a789a3642ca0a7ddce4c1e1ca34","trace_parent_id":"","trace_span_id":"6a2864b1e902c195","trace_sampled":false,"method":"GET","raw_path":"/v1.45/containers/json","normalized_path":"/containers/json","decision":"would_deny","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","matched_rule":2,"selected_profile":"discovery","rollout_mode":"audit","status":200,"actor_remote_addr":"","actor_source_ip":"","actor_peer_uid":501,"actor_peer_gid":20,"actor_peer_pid":98007,"transport_listener":"tcp","transport_scheme":"http","transport_protocol":"HTTP/1.1","ownership":{"enabled":false,"owner":"","label_key":"com.sockguard.owner","ownership_scope":""},"listener_name":"discovery"}',
         },
         {
           k: "out",
           s: "200",
-        },
-        {
-          k: "out",
-          s: '{"time":"2026-12-29T07:55:42.528931-05:00","level":"INFO","msg":"request_would_deny","method":"GET","path":"/v1.45/containers/json","request_id":"a1fc6643837234c066f37f82433d060a","listener_name":"discovery","peer_uid":501,"peer_gid":20,"peer_pid":22023,"normalized_path":"/containers/json","decision":"would_deny","rule":2,"profile":"discovery","rollout_mode":"audit","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","trace_id":"76099357fba28234f1c3710f1be4bdae","trace_span_id":"e994142536308007","trace_sampled":false,"status":200,"latency_ms":0.552,"bytes":2,"client":"unix"}',
         },
         {
           k: "cmd",
@@ -170,15 +170,15 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: '{"time":"2026-12-29T07:55:43.351148-05:00","level":"INFO","msg":"request_would_deny","method":"GET","path":"/containers/abc123/json","request_id":"14e5d3b16dff81e31b9d6762590429d2","listener_name":"discovery","peer_uid":501,"peer_gid":20,"peer_pid":22040,"normalized_path":"/containers/abc123/json","decision":"would_deny","rule":2,"profile":"discovery","rollout_mode":"audit","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","trace_id":"593ec20bf256dafdb415dbd212cae653","trace_span_id":"31fbf9ce123e19ca","trace_sampled":false,"status":200,"latency_ms":0.421,"bytes":2,"client":"unix"}',
+          s: '{"time":"2026-12-30T12:52:27.1222-05:00","level":"INFO","msg":"request_would_deny","method":"GET","path":"/containers/abc123/json","request_id":"511dd7e7f208ca66c54e0ed0725ff681","listener_name":"discovery","peer_uid":501,"peer_gid":20,"peer_pid":98071,"normalized_path":"/containers/abc123/json","decision":"would_deny","rule":2,"profile":"discovery","rollout_mode":"audit","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","trace_id":"581cdb9e20e49c7cc62bcb7f4f0dc573","trace_span_id":"99c08d98af42b19a","trace_sampled":false,"status":200,"latency_ms":0.329,"bytes":2,"client":"unix"}',
+        },
+        {
+          k: "out",
+          s: '{"event_type":"http_request","timestamp":"2026-12-30T17:52:27.122193Z","request_id":"511dd7e7f208ca66c54e0ed0725ff681","client_request_id":"","trace_id":"581cdb9e20e49c7cc62bcb7f4f0dc573","trace_parent_id":"","trace_span_id":"99c08d98af42b19a","trace_sampled":false,"method":"GET","raw_path":"/containers/abc123/json","normalized_path":"/containers/abc123/json","decision":"would_deny","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","matched_rule":2,"selected_profile":"discovery","rollout_mode":"audit","status":200,"actor_remote_addr":"","actor_source_ip":"","actor_peer_uid":501,"actor_peer_gid":20,"actor_peer_pid":98071,"transport_listener":"tcp","transport_scheme":"http","transport_protocol":"HTTP/1.1","ownership":{"enabled":false,"owner":"","label_key":"com.sockguard.owner","ownership_scope":""},"listener_name":"discovery"}',
         },
         {
           k: "out",
           s: "200",
-        },
-        {
-          k: "out",
-          s: '{"event_type":"http_request","timestamp":"2026-12-29T12:55:43.351142Z","request_id":"14e5d3b16dff81e31b9d6762590429d2","client_request_id":"","trace_id":"593ec20bf256dafdb415dbd212cae653","trace_parent_id":"","trace_span_id":"31fbf9ce123e19ca","trace_sampled":false,"method":"GET","raw_path":"/containers/abc123/json","normalized_path":"/containers/abc123/json","decision":"would_deny","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","matched_rule":2,"selected_profile":"discovery","rollout_mode":"audit","status":200,"actor_remote_addr":"","actor_source_ip":"","actor_peer_uid":501,"actor_peer_gid":20,"actor_peer_pid":22040,"transport_listener":"tcp","transport_scheme":"http","transport_protocol":"HTTP/1.1","ownership":{"enabled":false,"owner":"","label_key":"com.sockguard.owner","ownership_scope":""},"listener_name":"discovery"}',
         },
         {
           k: "cmd",
@@ -187,15 +187,15 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: '{"time":"2026-12-29T07:55:44.170281-05:00","level":"INFO","msg":"request_would_deny","method":"POST","path":"/containers/abc123/exec","request_id":"489a449dab2a31d6e2f6fa99e963501f","listener_name":"discovery","peer_uid":501,"peer_gid":20,"peer_pid":22044,"normalized_path":"/containers/abc123/exec","decision":"would_deny","rule":2,"profile":"discovery","rollout_mode":"audit","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","trace_id":"5ff360d97775a911a0235aa43cbab856","trace_span_id":"a3961c2d23d999cb","trace_sampled":false,"status":200,"latency_ms":0.324,"bytes":2,"client":"unix"}',
+          s: '{"time":"2026-12-30T12:52:27.945414-05:00","level":"INFO","msg":"request_would_deny","method":"POST","path":"/containers/abc123/exec","request_id":"9becb2e43ee16a3735ae67932e9f7b2b","listener_name":"discovery","peer_uid":501,"peer_gid":20,"peer_pid":98101,"normalized_path":"/containers/abc123/exec","decision":"would_deny","rule":2,"profile":"discovery","rollout_mode":"audit","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","trace_id":"813caf84225e30063ecb81fa4413d1a2","trace_span_id":"2bcb920a486e9047","trace_sampled":false,"status":200,"latency_ms":0.352,"bytes":2,"client":"unix"}',
+        },
+        {
+          k: "out",
+          s: '{"event_type":"http_request","timestamp":"2026-12-30T17:52:27.945405Z","request_id":"9becb2e43ee16a3735ae67932e9f7b2b","client_request_id":"","trace_id":"813caf84225e30063ecb81fa4413d1a2","trace_parent_id":"","trace_span_id":"2bcb920a486e9047","trace_sampled":false,"method":"POST","raw_path":"/containers/abc123/exec","normalized_path":"/containers/abc123/exec","decision":"would_deny","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","matched_rule":2,"selected_profile":"discovery","rollout_mode":"audit","status":200,"actor_remote_addr":"","actor_source_ip":"","actor_peer_uid":501,"actor_peer_gid":20,"actor_peer_pid":98101,"transport_listener":"tcp","transport_scheme":"http","transport_protocol":"HTTP/1.1","ownership":{"enabled":false,"owner":"","label_key":"com.sockguard.owner","ownership_scope":""},"listener_name":"discovery"}',
         },
         {
           k: "out",
           s: "200",
-        },
-        {
-          k: "out",
-          s: '{"event_type":"http_request","timestamp":"2026-12-29T12:55:44.170275Z","request_id":"489a449dab2a31d6e2f6fa99e963501f","client_request_id":"","trace_id":"5ff360d97775a911a0235aa43cbab856","trace_parent_id":"","trace_span_id":"a3961c2d23d999cb","trace_sampled":false,"method":"POST","raw_path":"/containers/abc123/exec","normalized_path":"/containers/abc123/exec","decision":"would_deny","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","matched_rule":2,"selected_profile":"discovery","rollout_mode":"audit","status":200,"actor_remote_addr":"","actor_source_ip":"","actor_peer_uid":501,"actor_peer_gid":20,"actor_peer_pid":22044,"transport_listener":"tcp","transport_scheme":"http","transport_protocol":"HTTP/1.1","ownership":{"enabled":false,"owner":"","label_key":"com.sockguard.owner","ownership_scope":""},"listener_name":"discovery"}',
         },
         {
           k: "cmd",
@@ -204,15 +204,15 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: '{"time":"2026-12-29T07:55:44.985731-05:00","level":"INFO","msg":"request_would_deny","method":"DELETE","path":"/images/sha256:abc","request_id":"96a638baf3adce80e6d82e20001a3356","listener_name":"discovery","peer_uid":501,"peer_gid":20,"peer_pid":22073,"normalized_path":"/images/sha256:abc","decision":"would_deny","rule":2,"profile":"discovery","rollout_mode":"audit","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","trace_id":"d3ec4ef0c78f4fbd6f91d625bd92a548","trace_span_id":"b9682cb91e9f417c","trace_sampled":false,"status":200,"latency_ms":0.312,"bytes":2,"client":"unix"}',
+          s: '{"time":"2026-12-30T12:52:28.767889-05:00","level":"INFO","msg":"request_would_deny","method":"DELETE","path":"/images/sha256:abc","request_id":"6cfdf536d7327778f06acf429f19e0b3","listener_name":"discovery","peer_uid":501,"peer_gid":20,"peer_pid":98135,"normalized_path":"/images/sha256:abc","decision":"would_deny","rule":2,"profile":"discovery","rollout_mode":"audit","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","trace_id":"77de13f2fadb3d1d7ccec182ee69d985","trace_span_id":"f9c500c31fc1e569","trace_sampled":false,"status":200,"latency_ms":0.282,"bytes":2,"client":"unix"}',
+        },
+        {
+          k: "out",
+          s: '{"event_type":"http_request","timestamp":"2026-12-30T17:52:28.767882Z","request_id":"6cfdf536d7327778f06acf429f19e0b3","client_request_id":"","trace_id":"77de13f2fadb3d1d7ccec182ee69d985","trace_parent_id":"","trace_span_id":"f9c500c31fc1e569","trace_sampled":false,"method":"DELETE","raw_path":"/images/sha256:abc","normalized_path":"/images/sha256:abc","decision":"would_deny","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","matched_rule":2,"selected_profile":"discovery","rollout_mode":"audit","status":200,"actor_remote_addr":"","actor_source_ip":"","actor_peer_uid":501,"actor_peer_gid":20,"actor_peer_pid":98135,"transport_listener":"tcp","transport_scheme":"http","transport_protocol":"HTTP/1.1","ownership":{"enabled":false,"owner":"","label_key":"com.sockguard.owner","ownership_scope":""},"listener_name":"discovery"}',
         },
         {
           k: "out",
           s: "200",
-        },
-        {
-          k: "out",
-          s: '{"event_type":"http_request","timestamp":"2026-12-29T12:55:44.985725Z","request_id":"96a638baf3adce80e6d82e20001a3356","client_request_id":"","trace_id":"d3ec4ef0c78f4fbd6f91d625bd92a548","trace_parent_id":"","trace_span_id":"b9682cb91e9f417c","trace_sampled":false,"method":"DELETE","raw_path":"/images/sha256:abc","normalized_path":"/images/sha256:abc","decision":"would_deny","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","matched_rule":2,"selected_profile":"discovery","rollout_mode":"audit","status":200,"actor_remote_addr":"","actor_source_ip":"","actor_peer_uid":501,"actor_peer_gid":20,"actor_peer_pid":22073,"transport_listener":"tcp","transport_scheme":"http","transport_protocol":"HTTP/1.1","ownership":{"enabled":false,"owner":"","label_key":"com.sockguard.owner","ownership_scope":""},"listener_name":"discovery"}',
         },
       ],
     },
@@ -769,7 +769,7 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: 'time=2026-12-29T07:55:49.234-05:00 level=WARN msg="deny rule with match.query only matches the literal spellings it lists: the daemon accepts other spellings of the same value (signal=kill, signal=9, force=1, force=yes), which would not match; express this as an allow rule with query instead" rule=rules[10] method=GET path=/containers/*/top',
+          s: 'time=2026-12-30T12:52:33.042-05:00 level=WARN msg="deny rule with match.query only matches the literal spellings it lists: the daemon accepts other spellings of the same value (signal=kill, signal=9, force=1, force=yes), which would not match; express this as an allow rule with query instead" rule=rules[10] method=GET path=/containers/*/top',
         },
         {
           k: "out",
@@ -1690,7 +1690,7 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: '{"time":"2026-12-29T07:55:52.389636-05:00","level":"WARN","msg":"request_denied","method":"POST","path":"/containers/abc123/exec","request_id":"55c5958680d429af13a92552ebaa588f","listener_name":"discovery","peer_uid":501,"peer_gid":20,"peer_pid":22311,"normalized_path":"/containers/abc123/exec","decision":"deny","rule":2,"profile":"discovery","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","trace_id":"646fe757391cc59041e44612ff1461b4","trace_span_id":"9e3ee4359e7bab7e","trace_sampled":false,"status":403,"latency_ms":0.144,"bytes":49,"client":"unix"}',
+          s: '{"time":"2026-12-30T12:52:36.218865-05:00","level":"WARN","msg":"request_denied","method":"POST","path":"/containers/abc123/exec","request_id":"97d07a17c9d406b38d18f8653274c97c","listener_name":"discovery","peer_uid":501,"peer_gid":20,"peer_pid":98621,"normalized_path":"/containers/abc123/exec","decision":"deny","rule":2,"profile":"discovery","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","trace_id":"61051d16a44dc1538fc03e4bbae68058","trace_span_id":"af2934175607d3ea","trace_sampled":false,"status":403,"latency_ms":0.245,"bytes":49,"client":"unix"}',
         },
         {
           k: "out",
@@ -1711,14 +1711,14 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: "Traceparent: 00-646fe757391cc59041e44612ff1461b4-9e3ee4359e7bab7e-00",
+          s: "Traceparent: 00-61051d16a44dc1538fc03e4bbae68058-af2934175607d3ea-00",
           runs: [
             {
               t: "Traceparent",
               c: "sgr-bold",
             },
             {
-              t: ": 00-646fe757391cc59041e44612ff1461b4-9e3ee4359e7bab7e-00",
+              t: ": 00-61051d16a44dc1538fc03e4bbae68058-af2934175607d3ea-00",
             },
           ],
         },
@@ -1737,27 +1737,27 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: "X-Request-Id: 55c5958680d429af13a92552ebaa588f",
+          s: "X-Request-Id: 97d07a17c9d406b38d18f8653274c97c",
           runs: [
             {
               t: "X-Request-Id",
               c: "sgr-bold",
             },
             {
-              t: ": 55c5958680d429af13a92552ebaa588f",
+              t: ": 97d07a17c9d406b38d18f8653274c97c",
             },
           ],
         },
         {
           k: "out",
-          s: "Date: Tue, 29 Dec 2026 12:55:52 GMT",
+          s: "Date: Wed, 30 Dec 2026 17:52:36 GMT",
           runs: [
             {
               t: "Date",
               c: "sgr-bold",
             },
             {
-              t: ": Tue, 29 Dec 2026 12:55:52 GMT",
+              t: ": Wed, 30 Dec 2026 17:52:36 GMT",
             },
           ],
         },
@@ -1784,7 +1784,7 @@ export const TERMINAL = {
         },
         {
           k: "out",
-          s: '{"event_type":"http_request","timestamp":"2026-12-29T12:55:52.389627Z","request_id":"55c5958680d429af13a92552ebaa588f","client_request_id":"","trace_id":"646fe757391cc59041e44612ff1461b4","trace_parent_id":"","trace_span_id":"9e3ee4359e7bab7e","trace_sampled":false,"method":"POST","raw_path":"/containers/abc123/exec","normalized_path":"/containers/abc123/exec","decision":"deny","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","matched_rule":2,"selected_profile":"discovery","rollout_mode":"enforce","status":403,"actor_remote_addr":"","actor_source_ip":"","actor_peer_uid":501,"actor_peer_gid":20,"actor_peer_pid":22311,"transport_listener":"tcp","transport_scheme":"http","transport_protocol":"HTTP/1.1","ownership":{"enabled":false,"owner":"","label_key":"com.sockguard.owner","ownership_scope":""},"listener_name":"discovery"}',
+          s: '{"event_type":"http_request","timestamp":"2026-12-30T17:52:36.218848Z","request_id":"97d07a17c9d406b38d18f8653274c97c","client_request_id":"","trace_id":"61051d16a44dc1538fc03e4bbae68058","trace_parent_id":"","trace_span_id":"af2934175607d3ea","trace_sampled":false,"method":"POST","raw_path":"/containers/abc123/exec","normalized_path":"/containers/abc123/exec","decision":"deny","reason_code":"matched_deny_rule","reason":"discovery preset catch-all","matched_rule":2,"selected_profile":"discovery","rollout_mode":"enforce","status":403,"actor_remote_addr":"","actor_source_ip":"","actor_peer_uid":501,"actor_peer_gid":20,"actor_peer_pid":98621,"transport_listener":"tcp","transport_scheme":"http","transport_protocol":"HTTP/1.1","ownership":{"enabled":false,"owner":"","label_key":"com.sockguard.owner","ownership_scope":""},"listener_name":"discovery"}',
         },
         {
           k: "note",
