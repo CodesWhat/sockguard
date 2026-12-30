@@ -81,7 +81,7 @@ A preset's rules are only as good as the call list they were written from, so ea
 | `docker-volume-backup` | Unit-pinned | docker-volume-backup v2.52.0 (moby/client v0.6.3), read from source. Ping, /info, container and service list, stop and start, and exec as an opt-in. A one-off live run on Docker 29.9.1 stopped and restarted a labelled container around a backup, with and without the exec opt-in, with no refused calls. Swarm wasn't run. |
 | `ofelia` | Unit-pinned | Ofelia v0.3.23 (go-dockerclient 1.12.4), read from source. job-exec only: container list, /version and exec, with the 0.4.0 beta reads as an opt-in. A one-off live run on Docker 29.9.1 ran a listed job and got a 403 on an unlisted one. The 0.4.0 betas weren't run. |
 | `homepage` | Unit-pinned | Read from the gethomepage/homepage default branch with no version pinned. A one-off live run of Homepage v2.7.0 on Docker 29 found a labelled container and showed its status and stats with no refused calls. |
-| `portainer` | Policy-pinned | Only the inspect-output passthrough and the container-remove query controls are tested. There is no call-surface test and no live Portainer |
+| `portainer` | Unit-pinned | Portainer CE v2.45.6. Tests cover Recreate, the console and the restart policy editor. A one-off live run on Docker 29 also deployed, updated, stopped, started and deleted a stack. Swarm, image builds and the browser UI weren't run. |
 | `github-actions-runner`, `gitlab-runner`, `cis-docker-benchmark` | Policy-pinned | Run through the integration suite against a real dockerd, not against a live runner or the benchmark scanner. The GitHub Actions and GitLab runner presets also run under `ownership.implicit_volumes: create`; unit tests pin that a missing named volume is created with the owner label and a volume held by another owner is refused, and no live runner has exercised either |
 | `podman-readonly` | Policy-pinned | Representative requests on both the Docker-compatible and native `/libpod` paths, with no live monitoring consumer |
 | `readonly` | Policy-pinned | Generic read-only policy with no named consumer. Tests cover the WebSocket attach refusal |
@@ -510,6 +510,11 @@ Full Docker API access for Portainer management UI.
 
 Portainer's cleanup path uses force removal and anonymous-volume removal, so
 both controls are enabled. Docker's legacy link-removal mode stays denied.
+
+Recreate, the container console and the restart policy editor work. That means
+the preset allows root exec, forced network disconnects, and fixed IP and MAC
+addresses on containers. Privileged exec, memory and CPU changes, host mounts
+and networks with a custom subnet are refused.
 
 Container create allows the stock `runc` runtime, which Docker's inspect output
 names and Recreate sends back, and rejects other explicit runtimes. Add yours to

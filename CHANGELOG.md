@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Stop counting a canceled BuildKit call as a refused request. The tunnel closes after too many refused requests, so canceled ones could add up. A frontend's `Return` whose build ran out of time now gets `DEADLINE_EXCEEDED`.
 - Keep a BuildKit build ref reserved until the build's last calls have finished. A slow `Return` could otherwise reach a newer build that used the same ref.
+- Fix the Portainer preset refusing Recreate, the container console and restart policy changes. Recreate failed after Portainer had already stopped the container, which left it down. If you copied `portainer.yaml`, add its new `container_update`, `exec` and `network` settings under `request_body`.
 
 ## [3.6.3] - 2026-12-30
 

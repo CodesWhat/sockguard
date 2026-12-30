@@ -102,3 +102,45 @@ func filterInspectBody(t *testing.T, opts responsefilter.Options) []byte {
 	}
 	return got
 }
+
+// TestPortainerPresetConformance pins the calls Portainer CE 2.45.6 makes from
+// its container pages, taken from a live run on Docker 29 and from
+// api/docker/container.go (Recreate). Recreate stops and renames the old
+// container before it calls disconnect, create and connect, so a refusal there
+// leaves the user's container down or off its networks.
+func TestPortainerPresetConformance(t *testing.T) {
+	// One entry of NetworkSettings.Networks as inspect returns it. Recreate
+	// sends it back unchanged.
+	const endpoint = `{"IPAMConfig":null,"Links":null,"Aliases":null,"DriverOpts":null,"GwPriority":0,` +
+		`"NetworkID":"4f1c2a9d8b7e","EndpointID":"9e8d7c6b5a4f","Gateway":"172.17.0.1","IPAddress":"172.17.0.2",` +
+		`"MacAddress":"02:42:ac:11:00:02","IPPrefixLen":16,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":null}`
+	const fixedEndpoint = `{"IPAMConfig":{"IPv4Address":"10.77.0.9"},"MacAddress":"02:42:0a:4d:00:09","IPAddress":"10.77.0.9"}`
+
+	handler := buildDrydockPresetHandler(t, "portainer.yaml")
+	cases := []presetCase{
+		// Recreate, in the order Portainer calls it.
+		{"recreate-stop", http.MethodPost, "/containers/abc/stop", "", true},
+		{"recreate-rename", http.MethodPost, "/containers/abc/rename?name=web-old", "", true},
+		{"recreate-disconnect-force", http.MethodPost, "/networks/net/disconnect", `{"Container":"abc","Force":true}`, true},
+		{"recreate-create", http.MethodPost, "/containers/create?name=web", `{"Image":"nginx","HostConfig":{"NetworkMode":"bridge","Runtime":"runc"},"NetworkingConfig":{"EndpointsConfig":{"bridge":` + endpoint + `}}}`, true},
+		{"recreate-create-fixed-address", http.MethodPost, "/containers/create?name=web", `{"Image":"nginx","HostConfig":{"NetworkMode":"net"},"NetworkingConfig":{"EndpointsConfig":{"net":` + fixedEndpoint + `}}}`, true},
+		{"recreate-connect", http.MethodPost, "/networks/net/connect", `{"Container":"abc","EndpointConfig":` + endpoint + `}`, true},
+		{"recreate-start", http.MethodPost, "/containers/abc/start", "", true},
+		{"recreate-remove-old", http.MethodDelete, "/containers/abc", "", true},
+
+		// The console and the restart policy editor.
+		{"console-exec-create", http.MethodPost, "/containers/abc/exec", `{"AttachStdin":true,"AttachStdout":true,"AttachStderr":true,"Tty":true,"User":"","Cmd":["sh"]}`, true},
+		{"restart-policy", http.MethodPost, "/containers/abc/update", `{"RestartPolicy":{"Name":"always"}}`, true},
+
+		// What stays refused.
+		{"exec-privileged-denied", http.MethodPost, "/containers/abc/exec", `{"Privileged":true,"Cmd":["sh"]}`, false},
+		{"update-memory-denied", http.MethodPost, "/containers/abc/update", `{"Memory":1073741824}`, false},
+		{"create-privileged-denied", http.MethodPost, "/containers/create", `{"Image":"x","HostConfig":{"Privileged":true}}`, false},
+		{"create-root-bind-denied", http.MethodPost, "/containers/create", `{"Image":"x","HostConfig":{"Binds":["/:/host"]}}`, false},
+		{"network-custom-subnet-denied", http.MethodPost, "/networks/create", `{"Name":"x","IPAM":{"Config":[{"Subnet":"10.78.0.0/24"}]}}`, false},
+		{"connect-driver-options-denied", http.MethodPost, "/networks/net/connect", `{"Container":"abc","EndpointConfig":{"DriverOpts":{"a":"b"}}}`, false},
+	}
+	for _, c := range cases {
+		fireDrydockCase(t, handler, c)
+	}
+}
