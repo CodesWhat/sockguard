@@ -60,6 +60,22 @@ request_body:
     # on most daemons, so allowlist it.
     allowed_runtimes:
       - runc
+  container_update:
+    # The restart policy editor on a container's page. Memory, CPU and other
+    # resource changes stay denied (allow_resource_updates).
+    allow_restart_policy: true
+  exec:
+    # The container console sends an empty User unless you type one, and
+    # Sockguard counts that as root. Privileged exec stays denied.
+    allow_root_user: true
+  network:
+    # Recreate detaches the old container with Force: true after it has stopped
+    # and renamed it, so refusing this leaves the container down.
+    allow_disconnect_force: true
+    endpoint_config:
+      # Recreate replays each network's endpoint settings from inspect.
+      allow_static_addressing: true
+      allow_mac_pinning: true
   image_pull:
     allow_all_registries: true
   build:
@@ -72,7 +88,7 @@ request_body:
 
 # Portainer's container Recreate inspects the
 # container, then replays the inspect output into POST /containers/create
-# (verified against Portainer 2.45.3 api/docker/container.go: inspect, stop,
+# (verified against Portainer 2.45.6 api/docker/container.go: inspect, stop,
 # rename to <name>-old, NetworkDisconnect(network.NetworkID), then
 # ContainerCreate(container.Config, container.HostConfig, ...)). With the
 # default redactions, the create would otherwise carry Env=[] and redacted
