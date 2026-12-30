@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproto/control"
@@ -202,6 +203,61 @@ func TestBridgeCanceledStreamKeepsItsDenial(t *testing.T) {
 	b.handleStream(rec, req)
 	if got := rec.Header().Get("Grpc-Status"); got != "8" || !strings.Contains(logs.String(), "disposition=deny") {
 		t.Fatalf("status = %q, want the size denial kept\n%s", got, logs.String())
+	}
+}
+
+func TestBridgeCanceledStreamDistinguishesPacketDenialFromReadFailure(t *testing.T) {
+	packet := framedPackets(t, reqPacket(1))
+	for _, tc := range []struct {
+		name        string
+		request     []byte
+		response    []byte
+		truncated   bool
+		wantCode    int
+		wantDenials int
+	}{
+		{name: "invalid response packet", response: packet, wantCode: 3, wantDenials: 1},
+		{name: "invalid request packet", request: framedPackets(t, statPacket("file")), wantCode: 3, wantDenials: 1},
+		{name: "truncated response frame", response: packet[:len(packet)-1], truncated: true, wantCode: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			b := newUnitTestBridge(t, gatewayLifecycleLeg(func(r *http.Request) (*http.Response, error) {
+				if _, err := io.Copy(io.Discard, r.Body); err != nil {
+					return nil, err
+				}
+				var body io.Reader = bytes.NewReader(tc.response)
+				if tc.truncated {
+					body = io.MultiReader(body, iotest.ErrReader(r.Context().Err()))
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
+			}))
+			logs := &syncLogBuffer{}
+			b.logger = slog.New(slog.NewTextHandler(logs, nil))
+			b.legs.endpoint = EndpointSession
+			b.session = b.registry.Open(b.session.Key, EndpointSession, testBuildkitSessionID)
+			b.policy = Policy{Session: SessionPolicy{FileSync: FileSyncPolicy{Allow: true}}}
+			if got := b.registry.admitSolve(b.session, testBuildkitSessionID, "ref", nil, 1, 1); got != solveAdmissionSucceeded {
+				t.Fatalf("admitSolve = %v", got)
+			}
+			req := newFileSyncGRPCRequest(t, "", tc.request).WithContext(ctx)
+			rec := httptest.NewRecorder()
+			b.handleStream(rec, req)
+			if got, msg := grpcStatusOf(t, rec.Result()); got != tc.wantCode {
+				t.Errorf("Grpc-Status = %d (%s), want %d", got, msg, tc.wantCode)
+			}
+			out := logs.String()
+			if got := strings.Count(out, "disposition=deny"); got != tc.wantDenials {
+				t.Errorf("audit recorded %d denials, want %d\n%s", got, tc.wantDenials, out)
+			}
+			if tc.wantDenials > 0 && !strings.Contains(out, "reason_code=buildkit_protocol_error") {
+				t.Errorf("missing protocol error in audit log:\n%s", out)
+			}
+			if got := len(b.guard.events); got != tc.wantDenials {
+				t.Errorf("denied-stream budget recorded %d events, want %d", got, tc.wantDenials)
+			}
+		})
 	}
 }
 

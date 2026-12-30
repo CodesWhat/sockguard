@@ -33,6 +33,7 @@ func TestDockerDeviceRequestAllowEmptyDriver(t *testing.T) {
 		{"whitespace driver without opt-in", []AllowedDeviceRequestEntry{plain}, `{"Driver":"  ","Count":-1,"Capabilities":[["gpu"]]}`, noOptInReason},
 		{"count within max_count", []AllowedDeviceRequestEntry{bounded}, `{"Count":1,"Capabilities":[["gpu"]]}`, ""},
 		{"count over max_count", []AllowedDeviceRequestEntry{bounded}, `{"Count":2,"Capabilities":[["gpu"]]}`, notPermitted},
+		{"count over default cap", []AllowedDeviceRequestEntry{optIn}, `{"Driver":"","Count":1025,"Capabilities":[["gpu"]]}`, notPermitted},
 		{"all over max_count", []AllowedDeviceRequestEntry{bounded}, gpusAllDeviceRequest, notPermitted},
 		{"exact count mismatch", []AllowedDeviceRequestEntry{exactCount}, gpusAllDeviceRequest, notPermitted},
 		{"capability outside the set", []AllowedDeviceRequestEntry{optIn}, `{"Count":-1,"Capabilities":[["gpu","compute"]]}`, notPermitted},
