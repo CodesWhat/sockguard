@@ -120,7 +120,9 @@ func (r *streamRelayReader) Read(p []byte) (int, error) {
 			if errors.Is(ferr, errMessageTooLarge) {
 				r.denial.Store(deny(grpcCodeResourceExhausted, "buildkit_message_too_large", "a message exceeds sockguard's size cap"))
 			} else {
-				r.denial.Store(deny(grpcCodeInvalidArgument, "buildkit_protocol_error", "malformed BuildKit gRPC stream framing"))
+				d := deny(grpcCodeInvalidArgument, "buildkit_protocol_error", "malformed BuildKit gRPC stream framing")
+				d.frameReadFailed = true
+				r.denial.Store(d)
 			}
 			r.err = errStreamFrameProtocolError
 			return 0, r.err
@@ -174,7 +176,9 @@ func relayValidatedFrames(w http.ResponseWriter, src io.Reader, maxLen int64, va
 			if errors.Is(err, errMessageTooLarge) {
 				return deny(grpcCodeResourceExhausted, "buildkit_message_too_large", "a message exceeds sockguard's size cap"), nil
 			}
-			return deny(grpcCodeInvalidArgument, "buildkit_protocol_error", "malformed BuildKit gRPC stream framing"), nil
+			d := deny(grpcCodeInvalidArgument, "buildkit_protocol_error", "malformed BuildKit gRPC stream framing")
+			d.frameReadFailed = true
+			return d, nil
 		}
 		if d := validate(payload); d != nil {
 			return d, nil
@@ -304,9 +308,8 @@ func (b *bridge) forwardStreamRelay(
 	resp, err := b.clientLeg.RoundTrip(outReq.WithContext(r.Context()))
 	if err != nil {
 		d := reqRelay.Denial()
-		// A canceled stream's body read fails like bad framing does, so only
-		// a policy or size denial still counts against the client.
-		if (d == nil || d.reasonCode == "buildkit_protocol_error") && b.streamEnded(w, r, service, method, false, err) {
+		// Cancellation can interrupt a frame read. A validation or size denial still counts.
+		if (d == nil || d.frameReadFailed) && b.streamEnded(w, r, service, method, false, err) {
 			return
 		}
 		if d != nil {
@@ -339,9 +342,9 @@ func (b *bridge) forwardStreamRelay(
 	w.WriteHeader(resp.StatusCode)
 
 	denial, ioErr := relayResponse(w, resp.Body)
-	// As above, cancellation reads as a framing error on the response side.
+	// Cancellation can also interrupt a response frame read.
 	switch {
-	case denial != nil && denial.reasonCode == "buildkit_protocol_error" && b.streamEnded(w, r, service, method, true, errStreamFrameProtocolError):
+	case denial != nil && denial.frameReadFailed && b.streamEnded(w, r, service, method, true, errStreamFrameProtocolError):
 		return
 	case denial != nil:
 		writeGRPCTrailerStatus(w, denial.code, denial.message)

@@ -34,6 +34,9 @@ import (
 // OOMing the proxy with an unbounded body.
 const maxContainerCreateBodyBytes = 1 << 20 // 1 MiB
 
+// maxUnboundedDeviceCount limits the daemon's allocation for positive counts.
+const maxUnboundedDeviceCount = 1024
+
 // ImageTrustOptions configures cosign signature verification for images
 // referenced in POST /containers/create.
 type ImageTrustOptions struct {
@@ -1748,10 +1751,11 @@ func deviceRequestAllowed(req dockerDeviceRequest, driver string, allowlist []al
 		if unnamed && len(req.DeviceIDs) > 0 && len(entry.deviceIDs) == 0 {
 			continue
 		}
-		if !countAllowed(req.Count, entry.maxCount) {
+		if entry.count != nil && req.Count != *entry.count {
 			continue
 		}
-		if entry.count != nil && req.Count != *entry.count {
+		hasMaxCount := entry.maxCount != nil && *entry.maxCount != -1
+		if (entry.count == nil || hasMaxCount) && !countAllowed(req.Count, entry.maxCount) {
 			continue
 		}
 		// A count bound says how many devices; DeviceIDs name them directly
@@ -1760,7 +1764,7 @@ func deviceRequestAllowed(req dockerDeviceRequest, driver string, allowlist []al
 		// A single ID can name several devices ("all", "0,1,2",
 		// "nvidia.com/gpu=all"), so bounding len(DeviceIDs) would not help.
 		if len(entry.deviceIDs) == 0 && len(req.DeviceIDs) > 0 &&
-			((entry.maxCount != nil && *entry.maxCount != -1) || (entry.count != nil && *entry.count != -1)) {
+			(hasMaxCount || (entry.count != nil && *entry.count != -1)) {
 			continue
 		}
 		if !deviceIDsAllowed(req, entry.deviceIDs) {
@@ -1833,15 +1837,12 @@ func deviceOptionsAllowed(reqOptions, allowed map[string]string) bool {
 	return true
 }
 
-// countAllowed reports whether the request Count is permitted by maxCount.
-// If maxCount is nil, any count is allowed. Any negative Count means "all
-// devices" (the daemon's nvidia driver treats every Count < 0 that way, not
-// only -1), so it is only permitted when maxCount is -1, which in turn admits
-// every count. It does not bound the number of DeviceIDs, which
-// deviceRequestAllowed refuses next to a count bound.
+// countAllowed applies maxCount. A nil or -1 max allows all negative counts
+// (all devices) and caps positive counts at maxUnboundedDeviceCount.
+// A non-negative max only allows counts from zero through that max.
 func countAllowed(reqCount int, maxCount *int) bool {
 	if maxCount == nil || *maxCount == -1 {
-		return true
+		return reqCount <= maxUnboundedDeviceCount
 	}
 	if reqCount < 0 {
 		return false
