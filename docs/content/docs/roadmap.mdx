@@ -3,13 +3,21 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.6 is the current stable feature line, with v3.6.2 the latest release.
+Sockguard v3.6 is the current stable feature line, with v3.6.3 the latest release.
 It can hold a create that goes past a limit for an operator, force container settings, and limit more of what a client can choose. Read [Upgrading to v3.6](/migration#upgrading-to-v36) before you switch.
 Only the 3.6.x line gets security fixes. The 3.5.x, 3.4.x, 3.3.x, 3.2.x and 3.0.x lines are retired, so upgrade to 3.6.
 
 ## Planned work
 
 No feature release is scheduled yet. Fixes go into the next v3.6 patch, and the [release notes](https://github.com/CodesWhat/sockguard/releases) list what each one changes.
+
+## Shipped in v3.6.3
+
+Mediated BuildKit builds keep their session. A build that ran past about 10 seconds and then needed a secret, SSH, registry auth or a file transfer used to fail with `no active session`. You don't need to change your config.
+
+An `allowed_device_requests` entry can cover `docker run --gpus` with [`allow_empty_driver`](/container-policy). The updater and Compose manager presets have a commented example, and still deny GPU containers by default.
+
+A GPU entry without `device_ids` no longer lets other vendors' CDI devices through. If you need an ID that's now refused, list it in `device_ids`.
 
 ## Shipped in v3.6.2
 

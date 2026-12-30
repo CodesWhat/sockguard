@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.3] - 2026-12-30
+
+v3.6.3 fixes mediated BuildKit builds that lost their session after about 10 seconds. It also lets an allowlist entry cover `docker run --gpus`. If you list GPUs in `allowed_device_requests` and your containers ask for CDI device IDs, read the CDI fix below before you upgrade. Some IDs that got through before are now refused.
+
 ### Added
 
 - Add `allow_empty_driver` to `container_create.allowed_device_requests[]`. `docker run --gpus all` leaves `Driver` empty, so until now only `allow_device_requests: true` let an updater recreate those containers. Set it on an entry and that entry also matches an unnamed request, with all its other limits. An unnamed request that names device IDs (`docker run --gpus device=0`) needs an entry with `device_ids`. Such an entry refuses `--gpus all`, so add it as a second entry and keep the first. The daemon picks the driver by capability, so on a host with only AMD's GPU tooling, an entry that says `nvidia` grants the AMD GPUs. Podman's Docker-compatible API only acts on `cdi` requests, so a create there goes through and the container has no GPU. If you run Podman, leave it off. It needs `allowed_capabilities` and can't be used with `driver: cdi`. The Drydock, Portwing, Portainer, Watchtower, Dockge, Arcane with management and Komodo with deploy presets have a commented example and still deny GPU containers by default. The same block covers a Compose GPU reservation, with or without `driver: nvidia`.
