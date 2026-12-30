@@ -218,6 +218,34 @@ func TestGatewayRefStaysReservedWhileItsReturnIsInFlight(t *testing.T) {
 	}
 }
 
+// Closing the tunnel that owned a finished build doesn't free the ref early:
+// another tunnel of the same client can have the Return in flight.
+func TestGatewayRefStaysReservedAfterItsOwnerCloses(t *testing.T) {
+	b, g := newGatewayLifecycleBridge(t, nil)
+	r := b.registry
+	other := r.Open(b.session.Key, EndpointGRPC, "")
+	begin := func() (*gatewayBuild, *mediationDenial) {
+		return r.beginGatewayBuild(t.Context(), other, "build", testBuildkitSessionID, b.policy)
+	}
+	if !r.acquireGatewayCall(g) {
+		t.Fatal("an active build refused a call")
+	}
+	r.endGatewayBuild(g)
+	r.Close(b.session.ID)
+	if _, d := begin(); d == nil {
+		t.Error("another build took the ref while the old Return was in flight")
+	}
+	r.releaseGatewayCall(g)
+	next, d := begin()
+	if d != nil {
+		t.Fatalf("the ref stayed reserved after Return finished: %v", d)
+	}
+	r.endGatewayBuild(next)
+	if len(r.gatewayBuilds) != 0 {
+		t.Errorf("finished builds left behind: %v", r.gatewayBuilds)
+	}
+}
+
 // Canceling a stream doesn't take back a denial it already earned.
 func TestBridgeCanceledStreamKeepsItsDenial(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
