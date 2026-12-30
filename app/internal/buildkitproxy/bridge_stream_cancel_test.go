@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproto/control"
@@ -258,6 +259,179 @@ func TestBridgeCanceledStreamDistinguishesPacketDenialFromReadFailure(t *testing
 				t.Errorf("denied-stream budget recorded %d events, want %d", got, tc.wantDenials)
 			}
 		})
+	}
+}
+
+func TestBridgeUnaryRequestReadCancellation(t *testing.T) {
+	const protocolError = "buildkit_protocol_error"
+	for _, tc := range []struct {
+		name       string
+		wire       []byte
+		canceled   bool
+		wantStatus string
+		wantReason string
+		wantBudget int
+	}{
+		{"truncated while canceled", grpcFrameHeader(1), true, "1", "", 0},
+		{"live stream truncated", grpcFrameHeader(1), false, "3", protocolError, 1},
+		{"trailing bytes while canceled", append(grpcFrame(nil), 0), true, "3", protocolError, 1},
+	} {
+		for _, rpc := range []struct {
+			name string
+			path string
+		}{
+			{"Control", "/moby.buildkit.v1.Control/Status"},
+			{"Session", "/moby.buildkit.secrets.v1.Secrets/GetSecret"},
+			{"Gateway", "/" + gatewayService + "/Inputs"},
+		} {
+			t.Run(rpc.name+"/"+tc.name, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if tc.canceled {
+					cancel()
+				}
+				req := newGRPCRequest(t, rpc.path, "").WithContext(ctx)
+				req.Body = io.NopCloser(bytes.NewReader(tc.wire))
+				leg := &fakeClientLeg{err: io.ErrUnexpectedEOF}
+				var b *bridge
+				if rpc.name == "Gateway" {
+					b, _ = newGatewayLifecycleBridge(t, leg)
+					req.Header.Set(gatewayBuildHeader, "build")
+				} else {
+					b = newUnitTestBridge(t, leg)
+					if rpc.name == "Session" {
+						b.legs.endpoint = EndpointSession
+						b.session = b.registry.Open(b.session.Key, EndpointSession, testBuildkitSessionID)
+					}
+				}
+				logs := &syncLogBuffer{}
+				b.logger = slog.New(slog.NewTextHandler(logs, nil))
+				rec := httptest.NewRecorder()
+				b.handleStream(rec, req)
+				if leg.gotReq != nil {
+					t.Fatal("invalid request reached the daemon")
+				}
+				checkUnaryStreamOutcome(t, b, rec, logs, tc.wantStatus, tc.wantReason, tc.wantBudget)
+			})
+		}
+	}
+}
+
+func TestBridgeRefWaitCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		canceled   bool
+		wantStatus string
+		wantReason string
+		wantBudget int
+	}{
+		{"canceled request", true, "1", "", 0},
+		{"wait timed out", false, "7", "buildkit_ref_not_owned", 1},
+	} {
+		for _, gatewayCall := range []bool{false, true} {
+			name := "Status"
+			if gatewayCall {
+				name = "Gateway"
+			}
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					leg := &fakeClientLeg{err: io.ErrUnexpectedEOF}
+					b := newUnitTestBridge(t, leg)
+					var req *http.Request
+					if gatewayCall {
+						b.policy.Control.Solve.AllowFrontendGateway = true
+						req = newFramedGRPCRequest(t, "/"+gatewayService+"/Inputs", &gateway.InputsRequest{})
+						req.Header.Set(gatewayBuildHeader, "missing")
+					} else {
+						req = newFramedGRPCRequest(t, "/moby.buildkit.v1.Control/Status", &control.StatusRequest{Ref: "missing"})
+					}
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					if tc.canceled {
+						cancel()
+					}
+					logs := &syncLogBuffer{}
+					b.logger = slog.New(slog.NewTextHandler(logs, nil))
+					rec := httptest.NewRecorder()
+					b.handleStream(rec, req.WithContext(ctx))
+					if leg.gotReq != nil {
+						t.Fatal("request for a missing ref reached the daemon")
+					}
+					checkUnaryStreamOutcome(t, b, rec, logs, tc.wantStatus, tc.wantReason, tc.wantBudget)
+				})
+			})
+		}
+	}
+}
+
+func TestBridgeFilteredUnaryResponseReadCancellation(t *testing.T) {
+	wire := append(grpcFrameHeader(2), 0)
+	for _, tc := range []struct {
+		name       string
+		canceled   bool
+		wantStatus string
+		wantReason string
+	}{
+		{"truncated while canceled", true, "1", ""},
+		{"live stream truncated", false, "13", "buildkit_response_filter_failed"},
+	} {
+		for _, method := range []string{"Info", "Ping"} {
+			t.Run(method+"/"+tc.name, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var build *gatewayBuild
+				leg := gatewayLifecycleLeg(func(*http.Request) (*http.Response, error) {
+					if tc.canceled {
+						if build != nil {
+							build.cancel(context.Canceled)
+						} else {
+							cancel()
+						}
+					}
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(wire))}, nil
+				})
+				var b *bridge
+				var req *http.Request
+				if method == "Ping" {
+					b, build = newGatewayLifecycleBridge(t, leg)
+					req = newFramedGRPCRequest(t, "/"+gatewayService+"/Ping", &gateway.PingRequest{})
+					req.Header.Set(gatewayBuildHeader, "build")
+				} else {
+					b = newUnitTestBridge(t, leg)
+					req = newGRPCRequest(t, "/moby.buildkit.v1.Control/Info", "")
+				}
+				logs := &syncLogBuffer{}
+				b.logger = slog.New(slog.NewTextHandler(logs, nil))
+				rec := httptest.NewRecorder()
+				b.handleStream(rec, req.WithContext(ctx))
+				if rec.Body.Len() != 0 {
+					t.Errorf("filtered response sent %d bytes", rec.Body.Len())
+				}
+				checkUnaryStreamOutcome(t, b, rec, logs, tc.wantStatus, tc.wantReason, 0)
+			})
+		}
+	}
+}
+
+func checkUnaryStreamOutcome(t *testing.T, b *bridge, rec *httptest.ResponseRecorder, logs *syncLogBuffer, wantStatus, wantReason string, wantBudget int) {
+	t.Helper()
+	resp := rec.Result()
+	if statuses := append(resp.Header.Values("Grpc-Status"), resp.Trailer.Values("Grpc-Status")...); len(statuses) != 1 || statuses[0] != wantStatus {
+		t.Errorf("Grpc-Status values = %q, want [%q]", statuses, wantStatus)
+	}
+	out := logs.String()
+	if wantReason == "" {
+		if strings.Contains(out, "disposition=deny") {
+			t.Errorf("unexpected denial in audit log:\n%s", out)
+		}
+	} else if strings.Count(out, "disposition=deny") != 1 || !strings.Contains(out, "reason_code="+wantReason) {
+		t.Errorf("want one %s denial in audit log:\n%s", wantReason, out)
+	}
+	if got := len(b.guard.events); got != wantBudget {
+		t.Errorf("denied-stream budget recorded %d events, want %d", got, wantBudget)
+	}
+	if err := b.finalErr(); err != nil {
+		t.Errorf("stream closed the tunnel: %v", err)
 	}
 }
 

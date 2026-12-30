@@ -487,6 +487,9 @@ func isControlMediatedMethod(endpoint Endpoint, service, method string) bool {
 func (b *bridge) forwardControlMediated(w http.ResponseWriter, r *http.Request, service, method string) {
 	_, payload, err := readUnaryGRPCMessage(r.Body, b.limits.MaxMessageBytes)
 	if err != nil {
+		if errors.Is(err, errGRPCFrameRead) && b.streamEnded(w, r, service, method, false, err) {
+			return
+		}
 		if errors.Is(err, errMessageTooLarge) {
 			// Mirrors forward()'s own size-cap handling: a size-cap trip is a
 			// per-RPC condition, not evidence of connection-level abuse, so
@@ -533,6 +536,9 @@ func (b *bridge) forwardControlMediated(w http.ResponseWriter, r *http.Request, 
 			admitted := b.registry.waitForRef(ctx, b.session.Key, req.GetRef())
 			cancel()
 			if !admitted {
+				if b.streamEnded(w, r, service, method, false, ctx.Err()) {
+					return
+				}
 				d = deny(grpcCodePermissionDenied, "buildkit_ref_not_owned", "this ref does not belong to an admitted Solve for this client/profile")
 			}
 		}

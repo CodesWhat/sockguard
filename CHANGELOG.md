@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Stop counting a canceled BuildKit call as a refused request. The tunnel closes after too many refused requests, so canceled ones could add up. A frontend's `Return` whose build ran out of time now gets `DEADLINE_EXCEEDED`.
+
 ## [3.6.3] - 2026-12-30
 
 v3.6.3 fixes mediated BuildKit builds that lost their session after about 10 seconds. It also lets an allowlist entry cover `docker run --gpus`. If you list GPUs in `allowed_device_requests` and your containers ask for CDI device IDs, read the CDI fix below before you upgrade. Some IDs that got through before are now refused.

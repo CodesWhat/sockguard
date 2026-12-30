@@ -53,14 +53,16 @@ func filterGatewayPong(src io.Reader, maxLen int64, policy Policy) ([]byte, *med
 		return nil, deny(grpcCodeResourceExhausted, "buildkit_message_too_large", "frontend response exceeds size cap")
 	}
 	if err != nil {
-		return nil, denyControlResponseUnparsable()
-	}
-	if _, _, err := readGRPCFrame(src, maxLen); !errors.Is(err, io.EOF) {
-		return nil, denyControlResponseUnparsable()
+		d := denyControlResponseUnparsable()
+		d.frameReadFailed = errors.Is(err, errGRPCFrameRead)
+		return nil, d
 	}
 	var pong gateway.PongResponse
 	if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(payload, &pong); err != nil {
 		return nil, denyControlResponseUnparsable()
+	}
+	if d := checkUnaryResponseEnd(src); d != nil {
+		return nil, d
 	}
 	out := &gateway.PongResponse{}
 	for _, cap := range pong.FrontendAPICaps {
