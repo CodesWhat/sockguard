@@ -282,7 +282,8 @@ request_body:
       - driver: nvidia
         allowed_capabilities:
           - ["gpu", "compute"]
-        max_count: -1             # -1 = all devices; omit to allow any count
+        max_count: -1             # -1 = all devices; a positive count over 1024 needs its own limit
+        allow_empty_driver: false # true also matches an empty Driver, as sent by docker run --gpus all
       - driver: cdi
         device_ids: ["nvidia.com/gpu=0"]   # exact device IDs; every request ID must equal one byte for byte
       - driver: nvidia
@@ -483,7 +484,7 @@ request_body:
         allowed_exporters: []               # Exporters[].Type allowlist (e.g. image, oci, local); empty = deny
         allowed_exporter_registries: []     # registry host allowlist for an "image" or "moby" exporter with push=true
     session:
-      health: false  # passthrough grpc.health.v1.Health/{Check,Watch}
+      health: false  # grpc.health.v1.Health/{Check,Watch}; Check on /session is also admitted by control.solve.allow
       auth:
         allow: false             # moby.filesync.v1.Auth (Credentials/FetchToken/GetTokenAuthority/VerifyTokenAuthority)
         allowed_registries: []   # exact registry-host allowlist

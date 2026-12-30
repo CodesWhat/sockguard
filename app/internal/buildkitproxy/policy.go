@@ -147,7 +147,11 @@ func (p Policy) Allowed(endpoint Endpoint, service, rpcMethod string) bool {
 	case EndpointSession:
 		switch service {
 		case "grpc.health.v1.Health":
-			return rpcMethod == "Check" && p.Session.Health
+			// buildkitd checks every client session every 5s and
+			// closes it after two failures, taking secrets, SSH, auth and file
+			// transfers with it. It only asks whether the client is still
+			// there, so an admitted Solve carries this one method.
+			return rpcMethod == "Check" && (p.Session.Health || p.Control.Solve.Allow)
 		case "moby.filesync.v1.Auth":
 			switch rpcMethod {
 			case "Credentials", "FetchToken", "GetTokenAuthority", "VerifyTokenAuthority":

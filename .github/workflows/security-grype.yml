@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 env:
-  GOVULNCHECK_VERSION: v1.2.0
+  GOVULNCHECK_VERSION: v1.11.0
 
 concurrency:
   group: security-grype-${{ github.workflow }}-${{ github.ref }}
@@ -200,7 +200,7 @@ jobs:
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
         id: grype
         with:
-          grype-version: v0.121.0
+          grype-version: v0.122.1
           image: sockguard:grype-scan
           severity-cutoff: high
           fail-build: true
@@ -253,7 +253,7 @@ jobs:
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
         id: grype-deps
         with:
-          grype-version: v0.121.0
+          grype-version: v0.122.1
           path: .
           severity-cutoff: high
           fail-build: true
@@ -402,7 +402,7 @@ jobs:
       - name: Pull testssl.sh image
         # Pinned by digest (alongside the 3.2 tag) to match scripts/security-testssl.sh
         # so CI pulls exactly the scanner the script runs; bump both together.
-        run: docker pull drwetter/testssl.sh:3.2@sha256:76df1f7e31c305032b1d412aa420260ff7d9094710351854d7db0e0e4abbde3e
+        run: docker pull drwetter/testssl.sh:3.2@sha256:4d416222ad11e88e16c715e99ebb159a8f535e2f052dd722099e0a3955202e82
 
       - name: Run testssl.sh against a sockguard TLS listener
         run: scripts/security-testssl.sh
@@ -425,7 +425,7 @@ jobs:
             echo "### testssl.sh sockguard TLS posture"
             echo "- Probed a sockguard TCP+TLS listener with the production config builder"
             echo "- Fails on any HIGH or CRITICAL finding"
-            echo "- Tool: drwetter/testssl.sh:3.2 (DAST-class)"
+            echo "- Tool: drwetter/testssl.sh (DAST-class)"
           } >> "$GITHUB_STEP_SUMMARY"
 
   resolve-latest-release:
@@ -540,7 +540,7 @@ jobs:
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
         id: grype
         with:
-          grype-version: v0.121.0
+          grype-version: v0.122.1
           image: ${{ steps.platform_digest.outputs.ref }}
           severity-cutoff: high
           fail-build: true

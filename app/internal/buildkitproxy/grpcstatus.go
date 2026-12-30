@@ -33,7 +33,9 @@ import (
 // because the peer that produced those bytes is buildkitd, not the client
 // being answered — nothing the client sent is wrong.
 const (
+	grpcCodeCanceled           = 1
 	grpcCodeInvalidArgument    = 3
+	grpcCodeDeadlineExceeded   = 4
 	grpcCodePermissionDenied   = 7
 	grpcCodeResourceExhausted  = 8
 	grpcCodeFailedPrecondition = 9

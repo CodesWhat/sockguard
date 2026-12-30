@@ -84,9 +84,10 @@ import (
 // CLAUDE.md's "never log secret contents" constraint extended to gRPC status
 // messages a client can read back.
 type mediationDenial struct {
-	code       int
-	reasonCode string
-	message    string
+	code            int
+	reasonCode      string
+	message         string
+	frameReadFailed bool
 }
 
 func deny(code int, reasonCode, message string) *mediationDenial {

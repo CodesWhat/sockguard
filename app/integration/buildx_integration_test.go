@@ -145,3 +145,84 @@ func TestBuildxBuiltinDockerfileRealDaemon(t *testing.T) {
 		}
 	}
 }
+
+// buildkitd health-checks the client's session every 5s and
+// closes it after two failures. A secret read after a step longer than that
+// needs the session alive, with session.health left off.
+func TestBuildxSessionOutlivesLongStepRealDaemon(t *testing.T) {
+	socket := dockerSocketForIntegration(t)
+	direct := "unix://" + socket
+	env := append(os.Environ(), "DOCKER_CONFIG="+t.TempDir(), "DOCKER_CONTEXT=", "DOCKER_TLS_VERIFY=", "DOCKER_TLS=")
+	docker := func(host string, args ...string) (string, error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "docker", append([]string{"--host", host}, args...)...)
+		cmd.Env = env
+		output, err := cmd.CombinedOutput()
+		return string(output), err
+	}
+	if output, err := docker(direct, "buildx", "version"); err != nil {
+		t.Fatalf("Buildx must be installed for integration: %v: %s", err, output)
+	}
+	if output, err := docker(direct, "pull", busyboxPinnedRef); err != nil {
+		t.Fatalf("pull base image: %v: %s", err, output)
+	}
+	image := fmt.Sprintf("sockguard-buildx-session-%d:latest", time.Now().UnixNano())
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "docker", "--host", direct, "image", "rm", "--force", image)
+		cmd.Env = env
+		_ = cmd.Run()
+	})
+	cfg, err := config.Load(filepath.Join("..", "configs", "drydock-with-mediated-build.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := cfg.RequestBody.Buildkit.ToPolicy(cfg.RequestBody.Build)
+	if policy.Session.Health {
+		t.Fatal("preset turned session.health on; this test needs it off")
+	}
+	policy.Control.Solve.AllowRunInstructions = true
+	policy.Session.Secrets = buildkitproxy.SecretsPolicy{Allow: true, AllowedIDs: []string{"probe"}}
+	// Resolving the base image can ask the session for registry auth.
+	policy.Session.Auth = buildkitproxy.AuthPolicy{
+		Allow:             true,
+		AllowedRegistries: []string{"docker.io"},
+		AllowedRealms:     []string{"https://auth.docker.io/token"},
+		AllowedScopes:     []string{"repository:library/busybox:pull"},
+	}
+	logger := newIntegrationLogger()
+	mediator := buildkitproxy.NewMediator(llbDaemonDialer{socket}, logger)
+	ordinary := proxy.NewWithOptions(socket, logger, proxy.Options{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := buildkitproxy.SessionKey{ClientIdentity: "buildx-session-integration", Profile: "builder"}
+		switch r.URL.Path {
+		case "/grpc":
+			mediator.ServeGRPC(w, r, policy, key)
+		case "/session":
+			mediator.ServeSession(w, r, policy, key)
+		default:
+			ordinary.ServeHTTP(w, r)
+		}
+	}))
+	defer server.Close()
+	directory := t.TempDir()
+	secret := filepath.Join(t.TempDir(), "probe")
+	if err := os.WriteFile(secret, []byte("present"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dockerfile := "FROM " + busyboxPinnedRef + "\n" +
+		"RUN sleep 13\n" +
+		"RUN --mount=type=secret,id=probe,required=true test \"$(cat /run/secrets/probe)\" = present\n"
+	if err := os.WriteFile(filepath.Join(directory, "Dockerfile"), []byte(dockerfile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	host := "tcp://" + strings.TrimPrefix(server.URL, "http://")
+	output, err := docker(host, "buildx", "build", "--builder", "default", "--progress=plain", "--no-cache",
+		"--provenance=false", "--secret", "id=probe,src="+secret, "--load", "--tag", image, directory)
+	if err != nil {
+		t.Fatalf("build with a secret read after a long step failed: %v: %s", err, output)
+	}
+}

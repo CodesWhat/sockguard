@@ -616,6 +616,7 @@ func toFilterAllowedDeviceRequests(entries []AllowedDeviceRequest) []filter.Allo
 			DeviceIDs:           e.DeviceIDs,
 			Count:               e.Count,
 			Options:             e.Options,
+			AllowEmptyDriver:    e.AllowEmptyDriver,
 		})
 	}
 	return out

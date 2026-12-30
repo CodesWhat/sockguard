@@ -316,7 +316,7 @@ func prepareDir(dir string) (created bool, err error) {
 			return false, fmt.Errorf("create %s: %w", dir, err)
 		}
 		// Mkdir is subject to the umask; make the mode exact.
-		if err := os.Chmod(dir, dirMode); err != nil {
+		if err := os.Chmod(dir, dirMode); err != nil { // #nosec G302 -- a directory needs its owner execute bit; dirMode is 0700.
 			return true, cleanupDir(dir, true, fmt.Errorf("chmod %s: %w", dir, err))
 		}
 		return true, nil

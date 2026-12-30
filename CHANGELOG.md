@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.3] - 2026-12-30
+
+v3.6.3 fixes mediated BuildKit builds that lost their session after about 10 seconds. It also lets an allowlist entry cover `docker run --gpus`. If you list GPUs in `allowed_device_requests` and your containers ask for CDI device IDs, read the CDI fix below before you upgrade. Some IDs that got through before are now refused.
+
+### Added
+
+- Add `allow_empty_driver` to `container_create.allowed_device_requests[]`. `docker run --gpus all` leaves `Driver` empty, so until now only `allow_device_requests: true` let an updater recreate those containers. Set it on an entry and that entry also matches an unnamed request, with all its other limits. An unnamed request that names device IDs (`docker run --gpus device=0`) needs an entry with `device_ids`. Such an entry refuses `--gpus all`, so add it as a second entry and keep the first. The daemon picks the driver by capability, so on a host with only AMD's GPU tooling, an entry that says `nvidia` grants the AMD GPUs. Podman's Docker-compatible API only acts on `cdi` requests, so a create there goes through and the container has no GPU. If you run Podman, leave it off. It needs `allowed_capabilities` and can't be used with `driver: cdi`. The Drydock, Portwing, Portainer, Watchtower, Dockge, Arcane with management and Komodo with deploy presets have a commented example and still deny GPU containers by default. The same block covers a Compose GPU reservation, with or without `driver: nvidia`.
+
+### Fixed
+
+- Stop mediated BuildKit builds losing their session partway through. BuildKit health-checks the client's session every 5 seconds and closes it after two failures, and Sockguard refused those checks unless `request_body.buildkit.session.health` was `true`. It defaults to `false`, including in the two mediated-build presets, so a build that ran past about 10 seconds and then read a secret, forwarded SSH, asked for registry auth or moved files failed with `no active session for ...: context deadline exceeded`. `control.solve.allow` now admits that check. A call that's cancelled, or whose build is cancelled or runs out of time, now ends by itself instead of closing the whole tunnel. A frontend's `Return` that arrives after its build has ended is refused. On released versions, set `session.health: true` to work around it.
+- Stop a GPU allowlist entry from granting other CDI devices. An `allowed_device_requests` entry for a named driver such as `nvidia`, without `device_ids`, accepted any device ID. Docker 29.2 and later passes an ID containing `=` straight to CDI, so a request for `vendor.com/disk=all` got through. Such an ID is now refused unless it starts with `<driver>.com/`, like `nvidia.com/gpu=0`. `nvidia.cdi` and `nvidia.runtime-hook` use `nvidia.com/`. An ID with both `=` and `,` is refused too, because NVIDIA's runtime can split it on commas. IDs without `=` work as before, and so do `cdi` entries. If you need a refused ID, list it in `device_ids`.
+- Refuse a GPU request for more than 1,024 devices when the matching `allowed_device_requests` entry has no limit of its own. That's an entry with no `count`, and with `max_count` unset or `-1`. The Docker daemon builds a list as long as the count, so a huge one could use up its memory. Set `max_count` or `count` if you need more.
+
 ## [3.6.2] - 2026-12-29
 
 v3.6.2 checks more of `image_trust` when the config loads: signing keys everywhere, and the whole block for services. If you use `image_trust` or `service.image_trust`, run `sockguard validate -c <file>` with v3.6.2 before you upgrade. A broken block now stops startup, even in a `warn` or `audit` rollout.

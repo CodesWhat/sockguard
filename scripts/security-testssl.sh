@@ -47,7 +47,7 @@ LISTEN_PORT="${SOCKGUARD_TESTSSL_PORT:-18443}"
 # Pinned by digest (kept alongside the 3.2 tag) so the DAST run is reproducible
 # and a retag of drwetter/testssl.sh:3.2 can't silently change the scanner.
 # Bump the tag and digest together when refreshing.
-TESTSSL_IMAGE="${TESTSSL_IMAGE:-drwetter/testssl.sh:3.2@sha256:76df1f7e31c305032b1d412aa420260ff7d9094710351854d7db0e0e4abbde3e}"
+TESTSSL_IMAGE="${TESTSSL_IMAGE:-drwetter/testssl.sh:3.2@sha256:4d416222ad11e88e16c715e99ebb159a8f535e2f052dd722099e0a3955202e82}"
 
 if [ "${DRY_RUN}" -eq 1 ]; then
   cat <<EOF

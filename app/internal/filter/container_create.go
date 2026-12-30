@@ -34,6 +34,9 @@ import (
 // OOMing the proxy with an unbounded body.
 const maxContainerCreateBodyBytes = 1 << 20 // 1 MiB
 
+// maxUnboundedDeviceCount limits the daemon's allocation for positive counts.
+const maxUnboundedDeviceCount = 1024
+
 // ImageTrustOptions configures cosign signature verification for images
 // referenced in POST /containers/create.
 type ImageTrustOptions struct {
@@ -450,6 +453,7 @@ func newContainerCreatePolicy(opts ContainerCreateOptions) containerCreatePolicy
 			deviceIDs:           slices.Clone(entry.DeviceIDs),
 			count:               entry.Count,
 			options:             maps.Clone(entry.Options),
+			allowEmptyDriver:    entry.AllowEmptyDriver,
 		})
 	}
 
@@ -1732,14 +1736,26 @@ func (p containerCreatePolicy) denyDeviceRequestsReason(reqs []dockerDeviceReque
 // at least one allowlist entry. The caller already computed the lowercased
 // driver string.
 func deviceRequestAllowed(req dockerDeviceRequest, driver string, allowlist []allowedDeviceRequestEntry) bool {
+	// The daemon picks the driver for an empty Driver by the first capability
+	// set that matches, and an empty set matches every GPU driver.
+	unnamed := driver == ""
+	if unnamed && slices.ContainsFunc(req.Capabilities, func(set []string) bool { return len(canonicalizeCapabilitySet(set)) == 0 }) {
+		return false
+	}
 	for _, entry := range allowlist {
-		if entry.driver != driver {
+		if entry.driver != driver && (!unnamed || !entry.allowEmptyDriver) {
 			continue
 		}
-		if !countAllowed(req.Count, entry.maxCount) {
+		// The daemon hands any ID containing "=" to CDI, whatever the vendor,
+		// so an unnamed request may only name IDs an entry lists.
+		if unnamed && len(req.DeviceIDs) > 0 && len(entry.deviceIDs) == 0 {
 			continue
 		}
 		if entry.count != nil && req.Count != *entry.count {
+			continue
+		}
+		hasMaxCount := entry.maxCount != nil && *entry.maxCount != -1
+		if (entry.count == nil || hasMaxCount) && !countAllowed(req.Count, entry.maxCount) {
 			continue
 		}
 		// A count bound says how many devices; DeviceIDs name them directly
@@ -1748,10 +1764,15 @@ func deviceRequestAllowed(req dockerDeviceRequest, driver string, allowlist []al
 		// A single ID can name several devices ("all", "0,1,2",
 		// "nvidia.com/gpu=all"), so bounding len(DeviceIDs) would not help.
 		if len(entry.deviceIDs) == 0 && len(req.DeviceIDs) > 0 &&
-			((entry.maxCount != nil && *entry.maxCount != -1) || (entry.count != nil && *entry.count != -1)) {
+			(hasMaxCount || (entry.count != nil && *entry.count != -1)) {
 			continue
 		}
 		if !deviceIDsAllowed(req, entry.deviceIDs) {
+			continue
+		}
+		if len(entry.deviceIDs) == 0 && !unnamed && driver != "cdi" && slices.ContainsFunc(req.DeviceIDs, func(id string) bool {
+			return strings.Contains(id, "=") && (strings.Contains(id, ",") || !strings.HasPrefix(id, cdiVendorPrefix(driver)))
+		}) {
 			continue
 		}
 		if !deviceOptionsAllowed(req.Options, entry.options) {
@@ -1765,10 +1786,22 @@ func deviceRequestAllowed(req dockerDeviceRequest, driver string, allowlist []al
 	return false
 }
 
+// cdiVendorPrefix is the start of a CDI name that belongs to a named driver.
+// moby's nvidia.cdi and nvidia.runtime-hook drivers serve nvidia.com/ devices.
+func cdiVendorPrefix(driver string) string {
+	if driver == "nvidia.cdi" || driver == "nvidia.runtime-hook" {
+		driver = "nvidia"
+	}
+	return driver + ".com/"
+}
+
 // deviceIDsAllowed enforces an entry's exact device_ids list. An entry with no
-// list places no constraint on the IDs, except that an entry bounded by
-// max_count or count (other than -1) refuses a request naming IDs, see
-// deviceRequestAllowed. With a list, the request must name at
+// list places no constraint here. deviceRequestAllowed still limits it: an
+// entry bounded by max_count or count (other than -1) refuses a request naming
+// IDs, and a named driver other than cdi only accepts an ID containing "=" when
+// it starts with that driver's cdiVendorPrefix and has no comma, because the
+// daemon hands such IDs to CDI unchanged, whatever the vendor, and NVIDIA's
+// runtime can split them on commas. With a list, the request must name at
 // least one ID, every ID must equal a listed one exactly (no trimming, no case
 // folding, no globbing), and Count must be zero: the Docker daemon rejects a
 // request carrying both, and a leftover Count could widen what a runtime hands
@@ -1804,15 +1837,12 @@ func deviceOptionsAllowed(reqOptions, allowed map[string]string) bool {
 	return true
 }
 
-// countAllowed reports whether the request Count is permitted by maxCount.
-// If maxCount is nil, any count is allowed. Any negative Count means "all
-// devices" (the daemon's nvidia driver treats every Count < 0 that way, not
-// only -1), so it is only permitted when maxCount is -1, which in turn admits
-// every count. It does not bound the number of DeviceIDs, which
-// deviceRequestAllowed refuses next to a count bound.
+// countAllowed applies maxCount. A nil or -1 max allows all negative counts
+// (all devices) and caps positive counts at maxUnboundedDeviceCount.
+// A non-negative max only allows counts from zero through that max.
 func countAllowed(reqCount int, maxCount *int) bool {
 	if maxCount == nil || *maxCount == -1 {
-		return true
+		return reqCount <= maxUnboundedDeviceCount
 	}
 	if reqCount < 0 {
 		return false

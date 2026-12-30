@@ -120,7 +120,9 @@ func (r *streamRelayReader) Read(p []byte) (int, error) {
 			if errors.Is(ferr, errMessageTooLarge) {
 				r.denial.Store(deny(grpcCodeResourceExhausted, "buildkit_message_too_large", "a message exceeds sockguard's size cap"))
 			} else {
-				r.denial.Store(deny(grpcCodeInvalidArgument, "buildkit_protocol_error", "malformed BuildKit gRPC stream framing"))
+				d := deny(grpcCodeInvalidArgument, "buildkit_protocol_error", "malformed BuildKit gRPC stream framing")
+				d.frameReadFailed = true
+				r.denial.Store(d)
 			}
 			r.err = errStreamFrameProtocolError
 			return 0, r.err
@@ -174,7 +176,9 @@ func relayValidatedFrames(w http.ResponseWriter, src io.Reader, maxLen int64, va
 			if errors.Is(err, errMessageTooLarge) {
 				return deny(grpcCodeResourceExhausted, "buildkit_message_too_large", "a message exceeds sockguard's size cap"), nil
 			}
-			return deny(grpcCodeInvalidArgument, "buildkit_protocol_error", "malformed BuildKit gRPC stream framing"), nil
+			d := deny(grpcCodeInvalidArgument, "buildkit_protocol_error", "malformed BuildKit gRPC stream framing")
+			d.frameReadFailed = true
+			return d, nil
 		}
 		if d := validate(payload); d != nil {
 			return d, nil
@@ -303,7 +307,12 @@ func (b *bridge) forwardStreamRelay(
 	// forwardWithBody and httputil.ReverseProxy's own context propagation.
 	resp, err := b.clientLeg.RoundTrip(outReq.WithContext(r.Context()))
 	if err != nil {
-		if d := reqRelay.Denial(); d != nil {
+		d := reqRelay.Denial()
+		// Cancellation can interrupt a frame read. A validation or size denial still counts.
+		if (d == nil || d.frameReadFailed) && b.streamEnded(w, r, service, method, false, err) {
+			return
+		}
+		if d != nil {
 			writeGRPCStatus(w, d.code, d.message)
 			b.audit(service, method, Deny, d.reasonCode)
 			b.recordDeniedAndMaybeClose()
@@ -333,7 +342,10 @@ func (b *bridge) forwardStreamRelay(
 	w.WriteHeader(resp.StatusCode)
 
 	denial, ioErr := relayResponse(w, resp.Body)
+	// Cancellation can also interrupt a response frame read.
 	switch {
+	case denial != nil && denial.frameReadFailed && b.streamEnded(w, r, service, method, true, errStreamFrameProtocolError):
+		return
 	case denial != nil:
 		writeGRPCTrailerStatus(w, denial.code, denial.message)
 		b.audit(service, method, Deny, denial.reasonCode)
@@ -347,6 +359,9 @@ func (b *bridge) forwardStreamRelay(
 		// DeniedStreamBudget, exactly what that budget exists to bound.
 		b.recordDeniedAndMaybeClose()
 	case ioErr != nil:
+		if b.streamEnded(w, r, service, method, true, ioErr) {
+			return
+		}
 		b.logger.Warn("buildkit: relaying stream response failed; terminating tunnel",
 			"error", logging.SafeString(ioErr.Error()), "service", logging.SafeString(service), "method", logging.SafeString(method),
 			"endpoint", b.legs.endpoint.String(), "session_id", b.session.ID)

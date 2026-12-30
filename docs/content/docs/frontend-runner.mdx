@@ -55,8 +55,9 @@ registry, realm and scopes your build needs. The session provider supplies anony
 your Docker CLI credentials to the target BuildKit daemon. The runtime Docker
 CLI can still authenticate when pulling the selected frontend image. Private
 base images must already be available to the target daemon through an approved
-workflow. `session.health` permits the callback health check BuildKit uses to
-keep a session alive. `allowed_exporters: [moby]` permits the Docker-local
+workflow. `control.solve.allow` admits the health check BuildKit uses to keep a
+session alive, and `session.health` adds the other health calls.
+`allowed_exporters: [moby]` permits the Docker-local
 image output requested by `--output-image`; omit that exporter grant when
 you do not want image output.
 

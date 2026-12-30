@@ -121,7 +121,9 @@ describe("local-fuzz.sh", () => {
 
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /docker run --rm --platform linux\/amd64/);
-    assert.match(result.stdout, /golang:1\.27\.2/);
+    const image = readFileSync(scriptPath, "utf8").match(/DOCKER_IMAGE="(golang:\d+\.\d+\.\d+)"/u);
+    assert.ok(image, "local-fuzz.sh must default to an exact golang image version");
+    assert.ok(result.stdout.includes(image[1]));
     assert.match(result.stdout, /\/usr\/local\/go\/bin\/go test/);
     assert.match(result.stdout, /-timeout='10m1s'/);
     assert.match(result.stdout, /-parallel=2/);

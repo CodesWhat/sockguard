@@ -17,11 +17,18 @@ const SHARED_SHA = "9b49f002479b945204b61cc62c184f318b5de40c";
 // requiring an exact-text match.
 const FIXED_SCRIPTS = new Map([
   ["go-test.sh", ["go test -race", "COVERAGE_MIN", "internal/buildkitproto"]],
-  ["go-lint.sh", ["golangci-lint/v2/cmd/golangci-lint@v2.14.0", "gofmt -l", "GOLANGCI_LINT_CACHE"]],
+  [
+    "go-lint.sh",
+    [
+      /golangci-lint\/v2\/cmd\/golangci-lint@v\d+\.\d+\.\d+ run/u,
+      "gofmt -l",
+      "GOLANGCI_LINT_CACHE",
+    ],
+  ],
   [
     "go-release-check.sh",
     [
-      "goreleaser/goreleaser/v2@v2.18.0",
+      /goreleaser\/goreleaser\/v2@v\d+\.\d+\.\d+ /u,
       // `sign` is load-bearing, not cosmetic: the signs: blocks use keyless
       // cosign, which needs an OIDC identity only the tagged release run has.
       // Dropping it back to just "publish" fails this dry-run on any machine
@@ -254,7 +261,8 @@ function assertFixedScripts() {
       const source = fs.readFileSync(fd, "utf8");
       assert.match(source, /^#!\/usr\/bin\/env bash\nset -euo pipefail\n/u);
       for (const marker of markers) {
-        assert.ok(source.includes(marker), `scripts/ci/${name} is missing ${marker}`);
+        const found = marker instanceof RegExp ? marker.test(source) : source.includes(marker);
+        assert.ok(found, `scripts/ci/${name} is missing ${marker}`);
       }
       assert.doesNotMatch(source, /\beval\b/u, `scripts/ci/${name} must not evaluate caller text`);
     } finally {

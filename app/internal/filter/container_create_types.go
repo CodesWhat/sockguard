@@ -29,6 +29,11 @@ type AllowedDeviceRequestEntry struct {
 	// request may carry. Each request key and value must equal a listed pair
 	// byte for byte; a request with no Options still matches.
 	Options map[string]string
+	// AllowEmptyDriver also matches a request whose Driver is exactly empty.
+	// Every other limit on the entry still applies. Such a request may name
+	// DeviceIDs only against an entry that lists DeviceIDs, and may not carry
+	// an empty capability set.
+	AllowEmptyDriver bool
 }
 
 // allowedDeviceRequestEntry is the pre-processed form stored in
@@ -40,6 +45,7 @@ type allowedDeviceRequestEntry struct {
 	deviceIDs           []string          // exact, case-sensitive; empty means unconstrained
 	count               *int              // exact request Count; nil means unconstrained
 	options             map[string]string // exact allowed Options entries; empty means unconstrained
+	allowEmptyDriver    bool              // also matches a request with an empty Driver
 }
 
 // dockerDeviceRequest mirrors the Docker API HostConfig.DeviceRequests element.

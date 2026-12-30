@@ -820,4 +820,15 @@ export const roadmap: Milestone[] = [
       "Lets AI agents read the docs as Markdown, starting from llms.txt",
     ],
   },
+  {
+    version: "v3.6.3",
+    title: "Longer builds and GPU containers",
+    emoji: "🏗️",
+    status: "released",
+    items: [
+      "Keeps the BuildKit session open for the whole build",
+      "Lets a GPU allowlist entry cover docker run --gpus",
+      "Stops a GPU entry from letting other vendors' CDI devices through",
+    ],
+  },
 ];
