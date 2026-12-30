@@ -304,6 +304,9 @@ func (b *bridge) forwardFilteredUnary(w http.ResponseWriter, r *http.Request, se
 
 	frame, denial := filterResponse(newLimitedReadCloser(resp.Body, b.limits.MaxMessageBytes), b.limits.MaxMessageBytes)
 	if denial != nil {
+		if denial.frameReadFailed && b.streamEnded(w, r, service, method, false, errGRPCFrameRead) {
+			return
+		}
 		writeGRPCStatus(w, denial.code, denial.message)
 		b.audit(service, method, Deny, denial.reasonCode)
 		return
@@ -365,7 +368,9 @@ func filterControlUnaryResponse(src io.Reader, maxLen int64, table *responseFiel
 	case errors.Is(err, errMessageTooLarge):
 		return nil, nil, deny(grpcCodeResourceExhausted, "buildkit_message_too_large", "response message exceeds sockguard's size cap")
 	case err != nil:
-		return nil, nil, denyControlResponseUnparsable()
+		d := denyControlResponseUnparsable()
+		d.frameReadFailed = errors.Is(err, errGRPCFrameRead)
+		return nil, nil, d
 	}
 
 	filtered, drift, denial := filterControlResponseMessage(payload, table)
@@ -373,8 +378,8 @@ func filterControlUnaryResponse(src io.Reader, maxLen int64, table *responseFiel
 		return nil, nil, denial
 	}
 
-	if _, _, err := readGRPCFrame(src, maxLen); !errors.Is(err, io.EOF) {
-		return nil, nil, denyControlResponseUnparsable()
+	if d := checkUnaryResponseEnd(src); d != nil {
+		return nil, nil, d
 	}
 
 	frame := make([]byte, grpcMessageHeaderLen+len(filtered))
@@ -388,6 +393,18 @@ func filterControlUnaryResponse(src io.Reader, maxLen int64, table *responseFiel
 	binary.BigEndian.PutUint32(frame[1:grpcMessageHeaderLen], uint32(len(filtered)))
 	copy(frame[grpcMessageHeaderLen:], filtered)
 	return frame, drift, nil
+}
+
+func checkUnaryResponseEnd(src io.Reader) *mediationDenial {
+	// One extra byte is enough to reject a unary response.
+	var extra [1]byte
+	n, err := io.ReadFull(src, extra[:])
+	if n == 0 && errors.Is(err, io.EOF) {
+		return nil
+	}
+	d := denyControlResponseUnparsable()
+	d.frameReadFailed = n == 0 && err != nil && !errors.Is(err, errMessageTooLarge)
+	return d
 }
 
 // filterControlResponseMessage rewrites one protobuf message's wire bytes to

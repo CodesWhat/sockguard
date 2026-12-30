@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.4] - 2026-12-30
+
+v3.6.4 fixes the Portainer preset. Clicking Recreate in Portainer stopped the container and then failed, which left it down. If you copied `portainer.yaml`, add the settings listed below.
+
+### Fixed
+
+- Fix the Portainer preset refusing Recreate, the container console and restart policy changes. Recreate failed after Portainer had already stopped the container, which left it down. If you copied `portainer.yaml`, add its new `container_update`, `exec` and `network` settings under `request_body`.
+- Stop counting a canceled BuildKit call as a refused request. The tunnel closes after too many refused requests, so canceled ones could add up. A frontend's `Return` whose build ran out of time now gets `DEADLINE_EXCEEDED`.
+- Keep a BuildKit build ref reserved until the build's last calls have finished. A slow `Return` could otherwise reach a newer build that used the same ref.
+
 ## [3.6.3] - 2026-12-30
 
 v3.6.3 fixes mediated BuildKit builds that lost their session after about 10 seconds. It also lets an allowlist entry cover `docker run --gpus`. If you list GPUs in `allowed_device_requests` and your containers ask for CDI device IDs, read the CDI fix below before you upgrade. Some IDs that got through before are now refused.

@@ -831,4 +831,14 @@ export const roadmap: Milestone[] = [
       "Stops a GPU entry from letting other vendors' CDI devices through",
     ],
   },
+  {
+    version: "v3.6.4",
+    title: "Portainer Recreate works",
+    emoji: "🔧",
+    status: "released",
+    items: [
+      "Lets Portainer recreate containers, open a console and change restart policies",
+      "Stops canceled BuildKit calls from counting as refused requests",
+    ],
+  },
 ];

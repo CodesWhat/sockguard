@@ -102,7 +102,10 @@ func (b *bridge) admitCredentialCall() bool {
 // (Auth's four RPCs collapse to one readUnaryGRPCMessage call site each
 // serviced by forwardAuthMediated, plus Secrets and CheckAgent) rather than
 // Phase 3's two.
-func (b *bridge) denyFramingError(w http.ResponseWriter, service, method string, err error) {
+func (b *bridge) denyFramingError(w http.ResponseWriter, r *http.Request, service, method string, err error) {
+	if errors.Is(err, errGRPCFrameRead) && b.streamEnded(w, r, service, method, false, err) {
+		return
+	}
 	if errors.Is(err, errMessageTooLarge) {
 		writeGRPCStatus(w, grpcCodeResourceExhausted, "request message exceeds sockguard's size cap")
 		b.audit(service, method, Deny, "buildkit_message_too_large")
@@ -122,7 +125,7 @@ func (b *bridge) denyFramingError(w http.ResponseWriter, service, method string,
 func (b *bridge) forwardAuthMediated(w http.ResponseWriter, r *http.Request, service, method string) {
 	frame, payload, err := readUnaryGRPCMessage(r.Body, b.limits.MaxMessageBytes)
 	if err != nil {
-		b.denyFramingError(w, service, method, err)
+		b.denyFramingError(w, r, service, method, err)
 		return
 	}
 
@@ -190,7 +193,7 @@ func (b *bridge) forwardAuthMediated(w http.ResponseWriter, r *http.Request, ser
 func (b *bridge) forwardSecretsMediated(w http.ResponseWriter, r *http.Request, service, method string) {
 	frame, payload, err := readUnaryGRPCMessage(r.Body, b.limits.MaxMessageBytes)
 	if err != nil {
-		b.denyFramingError(w, service, method, err)
+		b.denyFramingError(w, r, service, method, err)
 		return
 	}
 
@@ -232,7 +235,7 @@ func (b *bridge) forwardSSHMediated(w http.ResponseWriter, r *http.Request, serv
 func (b *bridge) forwardCheckAgent(w http.ResponseWriter, r *http.Request, service, method string) {
 	frame, payload, err := readUnaryGRPCMessage(r.Body, b.limits.MaxMessageBytes)
 	if err != nil {
-		b.denyFramingError(w, service, method, err)
+		b.denyFramingError(w, r, service, method, err)
 		return
 	}
 

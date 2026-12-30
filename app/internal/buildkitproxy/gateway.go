@@ -35,10 +35,13 @@ func (b *bridge) forwardGatewayMediated(w http.ResponseWriter, r *http.Request, 
 	// briefly for that admission in every mode, as Control/Status does.
 	if g == nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		if b.registry.waitForRef(ctx, b.session.Key, ids[0]) {
-			g = b.registry.gatewayBuild(b.session.Key, ids[0])
-		}
+		admitted := b.registry.waitForRef(ctx, b.session.Key, ids[0])
 		cancel()
+		if admitted {
+			g = b.registry.gatewayBuild(b.session.Key, ids[0])
+		} else if b.streamEnded(w, r, gatewayService, method, false, ctx.Err()) {
+			return
+		}
 	}
 	if g == nil {
 		b.denyGateway(w, method, deny(grpcCodePermissionDenied, "buildkit_ref_not_owned", "frontend build is not active for this client/profile"))
@@ -46,6 +49,9 @@ func (b *bridge) forwardGatewayMediated(w http.ResponseWriter, r *http.Request, 
 	}
 	frame, payload, err := readUnaryGRPCMessage(r.Body, b.limits.MaxMessageBytes)
 	if err != nil {
+		if errors.Is(err, errGRPCFrameRead) && b.streamEnded(w, r, gatewayService, method, false, err) {
+			return
+		}
 		if errors.Is(err, errMessageTooLarge) {
 			b.denyGateway(w, method, deny(grpcCodeResourceExhausted, "buildkit_message_too_large", "frontend request exceeds sockguard's size cap"))
 			return
@@ -85,23 +91,21 @@ func (b *bridge) forwardGatewayMediated(w http.ResponseWriter, r *http.Request, 
 	}
 	var ctx context.Context
 	if method == "Return" {
+		deadline := time.Now().Add(30 * time.Second)
+		if buildDeadline, ok := g.ctx.Deadline(); ok && buildDeadline.Before(deadline) {
+			deadline = buildDeadline
+		}
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(r.Context(), 30*time.Second)
+		ctx, cancel = context.WithDeadline(r.Context(), deadline)
 		defer cancel()
 		stop := context.AfterFunc(g.ctx, func() {
-			// A successful Return can finish Control.Solve before its own reply
-			// is flushed. Let that already-admitted reply finish within its cap.
-			if !errors.Is(context.Cause(g.ctx), errGatewayComplete) {
+			// Let Return finish its reply after Solve completes, and let its
+			// own deadline report a timeout.
+			if g.ctx.Err() != context.DeadlineExceeded && !errors.Is(context.Cause(g.ctx), errGatewayComplete) {
 				cancel()
 			}
 		})
 		defer stop()
-		// The body can arrive long after the build was looked up, so the checks
-		// above only count if that build is still the active one for its ref.
-		if b.registry.gatewayBuild(b.session.Key, ids[0]) != g {
-			b.denyGateway(w, method, deny(grpcCodePermissionDenied, "buildkit_ref_not_owned", "frontend build is no longer active"))
-			return
-		}
 	} else {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(g.ctx)
@@ -115,6 +119,13 @@ func (b *bridge) forwardGatewayMediated(w http.ResponseWriter, r *http.Request, 
 	}
 	out := r.Clone(ctx)
 	out.Header.Set(gatewayBuildHeader, daemonBuildRef(b.session.Key, ids[0]))
+	// The checks above only count while this build still holds its ref. Keep the
+	// ref reserved until this call returns, so it can't land in a later build.
+	if !b.registry.acquireGatewayCall(g) {
+		b.denyGateway(w, method, deny(grpcCodePermissionDenied, "buildkit_ref_not_owned", "frontend build is no longer active"))
+		return
+	}
+	defer b.registry.releaseGatewayCall(g)
 	if method == "Ping" {
 		out.Body = io.NopCloser(bytes.NewReader(frame))
 		b.forwardFilteredUnary(w, out, gatewayService, method, func(src io.Reader, maxLen int64) ([]byte, *mediationDenial) {

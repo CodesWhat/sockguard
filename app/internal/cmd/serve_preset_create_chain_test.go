@@ -263,9 +263,13 @@ func TestPresetChainDrydockRefusesStartBody(t *testing.T) {
 // force-disconnect gates as any other. Docker registers connect and
 // disconnect as /networks/{id:.*}/..., so POST /networks/a/b/connect names the
 // network "a/b", and a matcher that stopped at the first slash skipped the
-// gates for it. The shipped Portainer preset allows /networks/** and leaves the
-// gates at their defaults.
+// gates for it. The shipped Portainer preset allows /networks/**. It also opens
+// the gates Recreate needs, so the test closes them again.
 func TestPresetChainPortainerGatesSlashBearingNetworkNames(t *testing.T) {
+	closeGates := func(cfg *config.Config) {
+		cfg.RequestBody.Network.AllowDisconnectForce = false
+		cfg.RequestBody.Network.EndpointConfig = config.EndpointConfigRequestBodyConfig{}
+	}
 	tests := []struct {
 		name string
 		path string
@@ -282,7 +286,7 @@ func TestPresetChainPortainerGatesSlashBearingNetworkNames(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			daemon := &presetCreateDaemon{}
-			addr := newPresetChain(t, "preset-netslash", "portainer.yaml", daemon, nil)
+			addr := newPresetChain(t, "preset-netslash", "portainer.yaml", daemon, closeGates)
 			status, out := presetChainPost(t, addr, tt.path, tt.body)
 			if status != http.StatusForbidden || !strings.Contains(out, tt.want) {
 				t.Errorf("status = %d, body = %s, want 403 naming %q", status, out, tt.want)
@@ -294,7 +298,7 @@ func TestPresetChainPortainerGatesSlashBearingNetworkNames(t *testing.T) {
 	}
 
 	daemon := &presetCreateDaemon{}
-	addr := newPresetChain(t, "preset-netslash-ok", "portainer.yaml", daemon, nil)
+	addr := newPresetChain(t, "preset-netslash-ok", "portainer.yaml", daemon, closeGates)
 	for _, path := range []string{"/networks/app/connect", "/networks/a/b/connect"} {
 		status, out := presetChainPost(t, addr, path, `{"Container":"c"}`)
 		if status != http.StatusOK {

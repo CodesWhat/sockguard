@@ -410,14 +410,14 @@ func fireDrydockCase(t *testing.T, handler http.Handler, c presetCase) {
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
-	allowed := rec.Code != http.StatusForbidden
-	if allowed == c.allowed {
-		return
+	// The stub upstream always answers 200, so any other status on an allowed
+	// call means Sockguard refused it.
+	want := http.StatusForbidden
+	if c.allowed {
+		want = http.StatusOK
 	}
-	verb := "denied"
-	if allowed {
-		verb = "allowed"
+	if rec.Code != want {
+		t.Errorf("%s: %s %s: status %d, want %d (body %q)",
+			c.name, c.method, c.path, rec.Code, want, strings.TrimSpace(rec.Body.String()))
 	}
-	t.Errorf("%s: %s %s was %s (status %d, body %q); want allowed=%v",
-		c.name, c.method, c.path, verb, rec.Code, strings.TrimSpace(rec.Body.String()), c.allowed)
 }

@@ -31,6 +31,8 @@ const PIN_PATTERNS = [
   /\b[A-Za-z_]\w*=["']?(?:\$\{\w+:-)?[\w.-]+(?:\/[\w.-]+)+:(?<version>v?\d+(?:\.\d+)*)/dg,
   // Image tags held in a known variable, an image: key or a docker command.
   /(?:(?:IMAGE\w*|image|probe|consumer|agent)(?:=|:[ \t]+)|\bdocker (?:pull|run)[ \t]+|^FROM[ \t]+)["']?(?:\$\{\w+:-)?[\w./-]+:(?<version>v?\d+(?:\.\d+)*)/dgm,
+  // A namespaced image after docker options, as in docker run --rm example/foo:1.2.3.
+  /\bdocker (?:pull|run)[ \t]+-[^\n]*?[ \t]["']?[\w.-]+(?:\/[\w.-]+)+:(?<version>v?\d+(?:\.\d+)*)/dg,
 ];
 const QLTY_PATTERN = /^version = "(?<version>\d[\d.]*)"/dgm;
 
@@ -145,6 +147,10 @@ test("a new version pin with no manager is reported", () => {
     "go run example.com/foo/cmd/foo@v1.2.3",
     "FOO_IMAGE=example/foo:1.2.3",
     "foo=registry.example/team/foo:v1.2.3",
+    "docker run example/foo:1.2.3",
+    "docker run --rm example/foo:1.2.3",
+    "docker run --rm -v /a:/b:ro -p 127.0.0.1:8080:80 --user 1:1 example/foo:1.2.3",
+    "docker pull --quiet example/foo:1.2.3",
   ]) {
     const found = findPins(".github/workflows/ci-verify.yml", fixture);
 
@@ -156,6 +162,12 @@ test("a new version pin with no manager is reported", () => {
       fixture,
     );
   }
+});
+
+test("docker option values are not read as pins", () => {
+  const fixture =
+    "docker run --rm -v /a:/b:ro -p 127.0.0.1:8080:80 --user 1:1 --platform linux/amd64 app";
+  assert.deepEqual(findPins(".github/workflows/ci-verify.yml", fixture), []);
 });
 
 test("every exemption still covers a real pin", () => {
