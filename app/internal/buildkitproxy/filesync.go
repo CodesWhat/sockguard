@@ -237,7 +237,9 @@ func (s *fileSyncRespRelay) relay(w http.ResponseWriter, src io.Reader, maxMessa
 			if errors.Is(err, errMessageTooLarge) {
 				return deny(grpcCodeResourceExhausted, "buildkit_message_too_large", "a message exceeds sockguard's size cap"), nil
 			}
-			return deny(grpcCodeInvalidArgument, "buildkit_protocol_error", "malformed BuildKit gRPC stream framing"), nil
+			d := deny(grpcCodeInvalidArgument, "buildkit_protocol_error", "malformed BuildKit gRPC stream framing")
+			d.frameReadFailed = true
+			return d, nil
 		}
 
 		pkt := &fsutiltypes.Packet{}

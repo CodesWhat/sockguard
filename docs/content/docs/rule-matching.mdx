@@ -85,7 +85,8 @@ anything that does not match is denied.
   `Count` to equal it exactly (`-1` for all devices). `max_count` stays a
   ceiling; set both and both apply. Any negative request `Count` is treated as
   all devices (the daemon does the same for every value below zero, not only
-  `-1`), so it is only allowed when `max_count` is `-1`.
+  `-1`), so a `max_count` of `0` or more refuses it. An entry with no `count`, and
+  with `max_count` unset or `-1`, refuses a positive `Count` over 1024.
 - `container_create.allowed_device_requests[].options` lists the only
   `Options` entries a request may carry. Each request key and value must equal
   a listed pair, so an option the grant did not name is denied. A request with
