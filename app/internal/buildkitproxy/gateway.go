@@ -106,12 +106,6 @@ func (b *bridge) forwardGatewayMediated(w http.ResponseWriter, r *http.Request, 
 			}
 		})
 		defer stop()
-		// The body can arrive long after the build was looked up, so the checks
-		// above only count if that build is still the active one for its ref.
-		if b.registry.gatewayBuild(b.session.Key, ids[0]) != g {
-			b.denyGateway(w, method, deny(grpcCodePermissionDenied, "buildkit_ref_not_owned", "frontend build is no longer active"))
-			return
-		}
 	} else {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(g.ctx)
@@ -125,6 +119,13 @@ func (b *bridge) forwardGatewayMediated(w http.ResponseWriter, r *http.Request, 
 	}
 	out := r.Clone(ctx)
 	out.Header.Set(gatewayBuildHeader, daemonBuildRef(b.session.Key, ids[0]))
+	// The checks above only count while this build still holds its ref. Keep the
+	// ref reserved until this call returns, so it can't land in a later build.
+	if !b.registry.acquireGatewayCall(g) {
+		b.denyGateway(w, method, deny(grpcCodePermissionDenied, "buildkit_ref_not_owned", "frontend build is no longer active"))
+		return
+	}
+	defer b.registry.releaseGatewayCall(g)
 	if method == "Ping" {
 		out.Body = io.NopCloser(bytes.NewReader(frame))
 		b.forwardFilteredUnary(w, out, gatewayService, method, func(src io.Reader, maxLen int64) ([]byte, *mediationDenial) {
