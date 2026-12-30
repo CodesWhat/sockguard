@@ -420,6 +420,7 @@ export const DOCS_SEARCH_ITEMS: [page: number, heading: string, anchor: string][
   [25,"Removed in v3.0.0","removed-in-v300"],
   [26,"",""],
   [26,"Planned work","planned-work"],
+  [26,"Shipped in v3.6.3","shipped-in-v363"],
   [26,"Shipped in v3.6.2","shipped-in-v362"],
   [26,"Shipped in v3.6.1","shipped-in-v361"],
   [26,"Shipped in v3.6.0","shipped-in-v360"],
