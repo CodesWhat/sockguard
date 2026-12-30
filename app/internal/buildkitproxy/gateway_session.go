@@ -23,6 +23,8 @@ type gatewayBuild struct {
 	ref       string
 	policy    Policy
 	solves    int
+	inFlight  int
+	ended     bool
 }
 
 func (r *SessionRegistry) beginGatewayBuild(ctx context.Context, s *Session, ref, sessionID string, policy Policy) (*gatewayBuild, *mediationDenial) {
@@ -61,6 +63,16 @@ func (r *SessionRegistry) beginGatewayBuild(ctx context.Context, s *Session, ref
 func (r *SessionRegistry) endGatewayBuild(g *gatewayBuild) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	g.ended = true
+	g.cancel(errGatewayComplete)
+	g.stopTimer()
+	r.removeEndedGatewayBuildLocked(g)
+}
+
+func (r *SessionRegistry) removeEndedGatewayBuildLocked(g *gatewayBuild) {
+	if !g.ended || g.inFlight != 0 {
+		return
+	}
 	builds := r.gatewayBuilds[g.session.Key]
 	if builds[g.ref] == g {
 		delete(builds, g.ref)
@@ -68,18 +80,37 @@ func (r *SessionRegistry) endGatewayBuild(g *gatewayBuild) {
 			delete(r.gatewayBuilds, g.session.Key)
 		}
 	}
-	g.cancel(errGatewayComplete)
-	g.stopTimer()
 }
 
 func (r *SessionRegistry) gatewayBuild(key SessionKey, ref string) *gatewayBuild {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.gatewayBuildLocked(key, ref)
+}
+
+func (r *SessionRegistry) gatewayBuildLocked(key SessionKey, ref string) *gatewayBuild {
 	g := r.gatewayBuilds[key][ref]
-	if g == nil || g.ctx.Err() != nil || r.sessions[g.session.ID] != g.session || r.refOwners[key][ref] == 0 || r.solveSessions[buildkitSessionKey{Principal: key, ID: g.sessionID}] == 0 {
+	if g == nil || g.ended || g.ctx.Err() != nil || r.sessions[g.session.ID] != g.session || r.refOwners[key][ref] == 0 || r.solveSessions[buildkitSessionKey{Principal: key, ID: g.sessionID}] == 0 {
 		return nil
 	}
 	return g
+}
+
+func (r *SessionRegistry) acquireGatewayCall(g *gatewayBuild) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.gatewayBuildLocked(g.session.Key, g.ref) != g {
+		return false
+	}
+	g.inFlight++
+	return true
+}
+
+func (r *SessionRegistry) releaseGatewayCall(g *gatewayBuild) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	g.inFlight--
+	r.removeEndedGatewayBuildLocked(g)
 }
 
 func (r *SessionRegistry) admitGatewaySolve(g *gatewayBuild) bool {

@@ -289,15 +289,13 @@ func (r *SessionRegistry) Close(id uint64) {
 		return
 	}
 	delete(r.sessions, id)
-	for ref, g := range r.gatewayBuilds[s.Key] {
+	for _, g := range r.gatewayBuilds[s.Key] {
 		if g.session == s {
+			g.ended = true
 			g.cancel(context.Canceled)
 			g.stopTimer()
-			delete(r.gatewayBuilds[s.Key], ref)
+			r.removeEndedGatewayBuildLocked(g)
 		}
-	}
-	if len(r.gatewayBuilds[s.Key]) == 0 {
-		delete(r.gatewayBuilds, s.Key)
 	}
 
 	refs := s.refsSnapshot()

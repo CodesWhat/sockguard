@@ -181,6 +181,71 @@ func TestGatewayReturnNeedsItsOwnBuildStillActive(t *testing.T) {
 	}
 }
 
+// A Return can still be waiting to reach BuildKit when its build finishes. The
+// ref names the build there, so no other build may take it until Return is done.
+func TestGatewayRefStaysReservedWhileItsReturnIsInFlight(t *testing.T) {
+	inflight, release := make(chan struct{}, 1), make(chan struct{})
+	b, g := newGatewayLifecycleBridge(t, gatewayLifecycleLeg(func(*http.Request) (*http.Response, error) {
+		inflight <- struct{}{}
+		<-release
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Grpc-Status": {"0"}}, Body: io.NopCloser(bytes.NewReader(grpcFrame(nil)))}, nil
+	}))
+	req := newFramedGRPCRequest(t, "/"+gatewayService+"/Return", &gateway.ReturnRequest{Result: &gateway.Result{Result: &gateway.Result_Ref{Ref: &gateway.Ref{Id: "result"}}}})
+	req.Header.Set(gatewayBuildHeader, "build")
+	rec := httptest.NewRecorder()
+	var wg sync.WaitGroup
+	wg.Go(func() { b.handleStream(rec, req) })
+	waitSignal(t, inflight, "Return to be forwarded")
+	b.registry.endGatewayBuild(g)
+	if b.registry.gatewayBuild(b.session.Key, "build") != nil {
+		t.Error("a finished build still accepts calls")
+	}
+	if _, d := b.registry.beginGatewayBuild(t.Context(), b.session, "build", testBuildkitSessionID, b.policy); d == nil {
+		t.Error("another build took the ref while the old Return was in flight")
+	}
+	close(release)
+	wg.Wait()
+	if got := rec.Header().Get("Grpc-Status"); got != "0" {
+		t.Errorf("Return Grpc-Status = %q, want its own reply", got)
+	}
+	next, d := b.registry.beginGatewayBuild(t.Context(), b.session, "build", testBuildkitSessionID, b.policy)
+	if d != nil {
+		t.Fatalf("the ref stayed reserved after Return finished: %v", d)
+	}
+	b.registry.endGatewayBuild(next)
+	if len(b.registry.gatewayBuilds) != 0 {
+		t.Errorf("finished builds left behind: %v", b.registry.gatewayBuilds)
+	}
+}
+
+// Closing the tunnel that owned a finished build doesn't free the ref early:
+// another tunnel of the same client can have the Return in flight.
+func TestGatewayRefStaysReservedAfterItsOwnerCloses(t *testing.T) {
+	b, g := newGatewayLifecycleBridge(t, nil)
+	r := b.registry
+	other := r.Open(b.session.Key, EndpointGRPC, "")
+	begin := func() (*gatewayBuild, *mediationDenial) {
+		return r.beginGatewayBuild(t.Context(), other, "build", testBuildkitSessionID, b.policy)
+	}
+	if !r.acquireGatewayCall(g) {
+		t.Fatal("an active build refused a call")
+	}
+	r.endGatewayBuild(g)
+	r.Close(b.session.ID)
+	if _, d := begin(); d == nil {
+		t.Error("another build took the ref while the old Return was in flight")
+	}
+	r.releaseGatewayCall(g)
+	next, d := begin()
+	if d != nil {
+		t.Fatalf("the ref stayed reserved after Return finished: %v", d)
+	}
+	r.endGatewayBuild(next)
+	if len(r.gatewayBuilds) != 0 {
+		t.Errorf("finished builds left behind: %v", r.gatewayBuilds)
+	}
+}
+
 // Canceling a stream doesn't take back a denial it already earned.
 func TestBridgeCanceledStreamKeepsItsDenial(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
