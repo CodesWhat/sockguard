@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/buildkitproto/gateway"
@@ -80,6 +82,78 @@ func TestGatewayReturnCompletionRace(t *testing.T) {
 			} else if got := rec.Header().Get("Grpc-Status"); got != "0" {
 				t.Fatalf("completed root canceled its successful Return: %s", got)
 			}
+		})
+	}
+}
+
+func TestGatewayReturnBuildDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		req := newFramedGRPCRequest(t, "/"+gatewayService+"/Return", &gateway.ReturnRequest{Result: &gateway.Result{Result: &gateway.Result_Ref{Ref: &gateway.Ref{Id: "result"}}}})
+		req.Header.Set(gatewayBuildHeader, "build")
+		leg := gatewayLifecycleLeg(func(r *http.Request) (*http.Response, error) {
+			select {
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			case <-time.After(100 * time.Millisecond):
+				t.Error("build deadline did not stop Return")
+				return nil, context.DeadlineExceeded
+			}
+		})
+		b := newUnitTestBridge(t, leg)
+		b.policy.Control.Solve.AllowFrontendGateway = true
+		t.Cleanup(func() { b.closeAll(nil) })
+		logs := &syncLogBuffer{}
+		b.logger = slog.New(slog.NewTextHandler(logs, nil))
+		rec := httptest.NewRecorder()
+
+		ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+		defer cancel()
+		g, d := b.registry.beginGatewayBuild(ctx, b.session, "build", testBuildkitSessionID, b.policy)
+		if d != nil {
+			t.Fatal(d)
+		}
+		t.Cleanup(func() { b.registry.endGatewayBuild(g) })
+		if result := b.registry.admitSolve(b.session, testBuildkitSessionID, "build", nil, 0, 0); result != solveAdmissionSucceeded {
+			t.Fatal(result)
+		}
+		b.handleStream(rec, req)
+		checkUnaryStreamOutcome(t, b, rec, logs, "4", "", 0)
+	})
+}
+
+func TestGatewayReturnBuildCancelAndCompletion(t *testing.T) {
+	for _, canceled := range []bool{false, true} {
+		name, wantStatus := "normal completion", "0"
+		wait := 5 * time.Millisecond
+		if canceled {
+			name, wantStatus = "build canceled", "1"
+			wait = 100 * time.Millisecond
+		}
+		t.Run(name, func(t *testing.T) {
+			var finish func()
+			leg := gatewayLifecycleLeg(func(r *http.Request) (*http.Response, error) {
+				finish()
+				select {
+				case <-r.Context().Done():
+				case <-time.After(wait):
+				}
+				if err := r.Context().Err(); err != nil {
+					return nil, err
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/grpc"}, "Grpc-Status": {"0"}}, Body: io.NopCloser(bytes.NewReader(grpcFrame(nil)))}, nil
+			})
+			b, g := newGatewayLifecycleBridge(t, leg)
+			finish = func() { b.registry.endGatewayBuild(g) }
+			if canceled {
+				finish = func() { g.cancel(context.Canceled) }
+			}
+			logs := &syncLogBuffer{}
+			b.logger = slog.New(slog.NewTextHandler(logs, nil))
+			req := newFramedGRPCRequest(t, "/"+gatewayService+"/Return", &gateway.ReturnRequest{Result: &gateway.Result{Result: &gateway.Result_Ref{Ref: &gateway.Ref{Id: "result"}}}})
+			req.Header.Set(gatewayBuildHeader, "build")
+			rec := httptest.NewRecorder()
+			b.handleStream(rec, req)
+			checkUnaryStreamOutcome(t, b, rec, logs, wantStatus, "", 0)
 		})
 	}
 }

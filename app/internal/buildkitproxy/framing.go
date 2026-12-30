@@ -28,6 +28,21 @@ const grpcMessageHeaderLen = 5
 // constraint that a single stream's decode failure stays stream-local.
 var errUnaryFrameProtocolError = errors.New("buildkitproxy: malformed or multi-message gRPC unary request framing")
 
+var errGRPCFrameRead = errors.New("buildkitproxy: gRPC frame read failed")
+
+// Mark read failures without changing their messages.
+type grpcFrameReadError struct{ error }
+
+func (e grpcFrameReadError) Is(target error) bool { return target == errGRPCFrameRead }
+func (e grpcFrameReadError) Unwrap() error        { return e.error }
+
+func wrapGRPCFrameReadError(protocolErr error, operation string, err error) error {
+	if !errors.Is(err, errMessageTooLarge) {
+		err = grpcFrameReadError{err}
+	}
+	return fmt.Errorf("%w: %s: %w", protocolErr, operation, err)
+}
+
 // grpcFrameEagerAllocBytes is the largest declared payload whose frame buffer
 // is allocated before the payload arrives. Past it the buffer grows with the
 // bytes actually received.
@@ -90,7 +105,7 @@ func readGRPCFrameBody(r io.Reader, header [grpcMessageHeaderLen]byte, length in
 func readUnaryGRPCMessage(r io.Reader, maxLen int64) (frame, payload []byte, err error) {
 	var header [grpcMessageHeaderLen]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
-		return nil, nil, fmt.Errorf("%w: reading message header: %w", errUnaryFrameProtocolError, err)
+		return nil, nil, wrapGRPCFrameReadError(errUnaryFrameProtocolError, "reading message header", err)
 	}
 	if header[0] != 0 {
 		return nil, nil, fmt.Errorf("%w: compressed message flag set", errUnaryFrameProtocolError)
@@ -103,7 +118,7 @@ func readUnaryGRPCMessage(r io.Reader, maxLen int64) (frame, payload []byte, err
 
 	frame, err = readGRPCFrameBody(r, header, length)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: reading message payload: %w", errUnaryFrameProtocolError, err)
+		return nil, nil, wrapGRPCFrameReadError(errUnaryFrameProtocolError, "reading message payload", err)
 	}
 	payload = frame[grpcMessageHeaderLen:]
 
@@ -115,7 +130,7 @@ func readUnaryGRPCMessage(r io.Reader, maxLen int64) (frame, payload []byte, err
 	case n > 0:
 		return nil, nil, fmt.Errorf("%w: trailing bytes after the single expected message", errUnaryFrameProtocolError)
 	case !errors.Is(err, io.EOF):
-		return nil, nil, fmt.Errorf("%w: confirming end of stream: %w", errUnaryFrameProtocolError, err)
+		return nil, nil, wrapGRPCFrameReadError(errUnaryFrameProtocolError, "confirming end of stream", err)
 	}
 
 	return frame, payload, nil

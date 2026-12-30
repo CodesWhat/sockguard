@@ -52,7 +52,7 @@ func readGRPCFrame(r io.Reader, maxLen int64) (frame, payload []byte, err error)
 		if n == 0 && errors.Is(err, io.EOF) {
 			return nil, nil, io.EOF
 		}
-		return nil, nil, fmt.Errorf("%w: reading message header: %w", errStreamFrameProtocolError, err)
+		return nil, nil, wrapGRPCFrameReadError(errStreamFrameProtocolError, "reading message header", err)
 	}
 	if header[0] != 0 {
 		return nil, nil, fmt.Errorf("%w: compressed message flag set", errStreamFrameProtocolError)
@@ -65,7 +65,7 @@ func readGRPCFrame(r io.Reader, maxLen int64) (frame, payload []byte, err error)
 
 	frame, err = readGRPCFrameBody(r, header, length)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: reading message payload: %w", errStreamFrameProtocolError, err)
+		return nil, nil, wrapGRPCFrameReadError(errStreamFrameProtocolError, "reading message payload", err)
 	}
 	payload = frame[grpcMessageHeaderLen:]
 
