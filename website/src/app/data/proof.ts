@@ -2,10 +2,10 @@
 // live-fetched: refresh them when cutting a release.
 export const PROOF_SNAPSHOT = {
   checkedAt: "2026-12-30",
-  stars: "24",
+  stars: "25",
   forks: "5",
-  // Docker Hub pull_count for codeswhat/sockguard, 107,602 on the date above.
-  pulls: "107K",
+  // Docker Hub pull_count for codeswhat/sockguard, 108,375 on the date above.
+  pulls: "108K",
 } as const;
 
 // "6 alternatives compared": Tecnativa, LinuxServer, wollomatic, 11notes, CetusGuard, YorvoGate.
