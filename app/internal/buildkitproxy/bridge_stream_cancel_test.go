@@ -174,11 +174,14 @@ func TestGatewayReturnNeedsItsOwnBuildStillActive(t *testing.T) {
 			t.Error(d)
 		}
 	}}
+	logs := &syncLogBuffer{}
+	b.logger = slog.New(slog.NewTextHandler(logs, nil))
 	rec := httptest.NewRecorder()
 	b.handleStream(rec, req)
-	if forwarded || rec.Header().Get("Grpc-Status") != "7" {
-		t.Fatalf("a Return outlived its build: forwarded=%v status=%q", forwarded, rec.Header().Get("Grpc-Status"))
+	if forwarded {
+		t.Fatal("a Return outlived its build")
 	}
+	checkUnaryStreamOutcome(t, b, rec, logs, "1", "", 0)
 }
 
 // A Return can still be waiting to reach BuildKit when its build finishes. The

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.5] - 2026-12-31
+
+### Fixed
+
+- Fix a case where canceling a BuildKit frontend call just before forwarding counted as a refusal. Enough cancellations could close the tunnel. A canceled `Solve` could also use up one of the build's allowed solves.
+
 ## [3.6.4] - 2026-12-30
 
 v3.6.4 fixes the Portainer preset. Clicking Recreate in Portainer stopped the container and then failed, which left it down. If you copied `portainer.yaml`, add the settings listed below.
