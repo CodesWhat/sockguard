@@ -247,6 +247,10 @@ The exception is `buildkit_tunnel_unmediated`: it refuses the `POST /session` or
 have the message `buildkit gRPC call routed` and `event: buildkit_rpc`. Denied
 calls log at INFO and allowed calls at DEBUG.
 
+If a BuildKit frontend cancels a call before Sockguard forwards it, look for
+`buildkit: stream ended early` at DEBUG. Canceled calls and timeouts don't
+count toward the tunnel's refusal limit.
+
 ## Refusal bodies
 
 Every JSON body Sockguard writes to refuse a request, or to say it couldn't

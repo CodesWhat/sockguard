@@ -85,7 +85,32 @@ func (b *bridge) forwardGatewayMediated(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 	}
-	if method == "Solve" && !b.registry.admitGatewaySolve(g) {
+	// Keep the ref reserved until this call returns, so it can't land in a
+	// later build. Recheck cancellation after the registry operations below.
+	acquired := b.registry.acquireGatewayCall(g)
+	if acquired {
+		defer b.registry.releaseGatewayCall(g)
+	}
+	solveLimited := method == "Solve" && acquired && r.Context().Err() == nil && !b.registry.admitGatewaySolve(g)
+	if err := r.Context().Err(); err != nil {
+		b.streamEnded(w, r, gatewayService, method, false, err)
+		return
+	}
+	// An admitted Return can finish its reply after successful build
+	// completion. All other calls stop when the build ends.
+	stopsReturn := func() bool {
+		err := g.ctx.Err()
+		return err != nil && err != context.DeadlineExceeded && !errors.Is(context.Cause(g.ctx), errGatewayComplete)
+	}
+	if err := g.ctx.Err(); err != nil && (!acquired || method != "Return" || stopsReturn()) {
+		b.streamEnded(w, r.WithContext(g.ctx), gatewayService, method, false, err)
+		return
+	}
+	if !acquired {
+		b.denyGateway(w, method, deny(grpcCodePermissionDenied, "buildkit_ref_not_owned", "frontend build is no longer active"))
+		return
+	}
+	if solveLimited {
 		b.denyGateway(w, method, deny(grpcCodeResourceExhausted, "buildkit_ref_limit_exceeded", "frontend solve limit reached or build closed"))
 		return
 	}
@@ -99,33 +124,31 @@ func (b *bridge) forwardGatewayMediated(w http.ResponseWriter, r *http.Request, 
 		ctx, cancel = context.WithDeadline(r.Context(), deadline)
 		defer cancel()
 		stop := context.AfterFunc(g.ctx, func() {
-			// Let Return finish its reply after Solve completes, and let its
-			// own deadline report a timeout.
-			if g.ctx.Err() != context.DeadlineExceeded && !errors.Is(context.Cause(g.ctx), errGatewayComplete) {
+			if stopsReturn() {
 				cancel()
 			}
 		})
 		defer stop()
+		if stopsReturn() {
+			cancel()
+		}
 	} else {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(g.ctx)
 		defer cancel()
 		stop := context.AfterFunc(r.Context(), cancel)
 		defer stop()
-		if ctx.Err() != nil || r.Context().Err() != nil {
-			b.denyGateway(w, method, deny(grpcCodePermissionDenied, "buildkit_ref_not_owned", "frontend request or build is no longer active"))
-			return
-		}
 	}
 	out := r.Clone(ctx)
-	out.Header.Set(gatewayBuildHeader, daemonBuildRef(b.session.Key, ids[0]))
-	// The checks above only count while this build still holds its ref. Keep the
-	// ref reserved until this call returns, so it can't land in a later build.
-	if !b.registry.acquireGatewayCall(g) {
-		b.denyGateway(w, method, deny(grpcCodePermissionDenied, "buildkit_ref_not_owned", "frontend build is no longer active"))
+	if err := r.Context().Err(); err != nil {
+		b.streamEnded(w, r, gatewayService, method, false, err)
 		return
 	}
-	defer b.registry.releaseGatewayCall(g)
+	if err := ctx.Err(); err != nil {
+		b.streamEnded(w, out, gatewayService, method, false, err)
+		return
+	}
+	out.Header.Set(gatewayBuildHeader, daemonBuildRef(b.session.Key, ids[0]))
 	if method == "Ping" {
 		out.Body = io.NopCloser(bytes.NewReader(frame))
 		b.forwardFilteredUnary(w, out, gatewayService, method, func(src io.Reader, maxLen int64) ([]byte, *mediationDenial) {

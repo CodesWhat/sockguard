@@ -319,37 +319,56 @@ func newGatewayLifecycleBridge(t *testing.T, leg clientLegConn) (*bridge, *gatew
 }
 
 func TestGatewayCancellationBeforeDispatch(t *testing.T) {
-	for _, method := range []string{"Inputs", "Ping"} {
-		for _, cause := range []string{"root canceled", "root completed", "request canceled"} {
+	for _, method := range []string{"Inputs", "Ping", "Return", "Solve"} {
+		for _, cause := range []string{"root canceled", "root completed", "request canceled", "request deadline"} {
 			t.Run(method+"/"+cause, func(t *testing.T) {
-				called := false
-				leg := gatewayLifecycleLeg(func(r *http.Request) (*http.Response, error) {
-					called = true
-					return nil, context.Canceled
-				})
-				b, g := newGatewayLifecycleBridge(t, leg)
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-				req := newFramedGRPCRequest(t, "/"+gatewayService+"/"+method, &gateway.InputsRequest{}).WithContext(ctx)
-				req.Header.Set(gatewayBuildHeader, "build")
-				req.Body = &gatewayEOFBody{ReadCloser: req.Body, atEOF: func() {
-					switch cause {
-					case "root canceled":
-						g.cancel(context.Canceled)
-					case "root completed":
-						b.registry.endGatewayBuild(g)
-					case "request canceled":
-						cancel()
+				synctest.Test(t, func(t *testing.T) {
+					called := false
+					leg := gatewayLifecycleLeg(func(r *http.Request) (*http.Response, error) {
+						called = true
+						return nil, context.Canceled
+					})
+					b, g := newGatewayLifecycleBridge(t, leg)
+					deadline := time.Now().Add(time.Second)
+					ctx, cancel := context.WithDeadline(t.Context(), deadline)
+					defer cancel()
+					logs := &syncLogBuffer{}
+					b.logger = slog.New(slog.NewTextHandler(logs, nil))
+					req := newFramedGRPCRequest(t, "/"+gatewayService+"/"+method, &gateway.InputsRequest{})
+					switch method {
+					case "Solve":
+						req = newFramedGRPCRequest(t, "/"+gatewayService+"/Solve", &gateway.SolveRequest{})
+					case "Return":
+						req = newFramedGRPCRequest(t, "/"+gatewayService+"/Return", &gateway.ReturnRequest{Result: &gateway.Result{Result: &gateway.Result_Ref{Ref: &gateway.Ref{Id: "result"}}}})
 					}
-				}}
-				rec := httptest.NewRecorder()
-				b.handleStream(rec, req)
-				if called {
-					t.Fatal("canceled gateway request reached daemon transport")
-				}
-				if got := rec.Header().Get("Grpc-Status"); got != "7" {
-					t.Fatalf("status = %q, want PermissionDenied", got)
-				}
+					req = req.WithContext(ctx)
+					req.Header.Set(gatewayBuildHeader, "build")
+					req.Body = &gatewayEOFBody{ReadCloser: req.Body, atEOF: func() {
+						switch cause {
+						case "root canceled":
+							g.cancel(context.Canceled)
+						case "root completed":
+							b.registry.endGatewayBuild(g)
+						case "request canceled":
+							cancel()
+						case "request deadline":
+							<-ctx.Done()
+						}
+					}}
+					rec := httptest.NewRecorder()
+					b.handleStream(rec, req)
+					if called {
+						t.Fatal("canceled gateway request reached daemon transport")
+					}
+					wantStatus := "1"
+					if cause == "request deadline" {
+						wantStatus = "4"
+					}
+					checkUnaryStreamOutcome(t, b, rec, logs, wantStatus, "", 0)
+					if g.solves != 0 {
+						t.Errorf("canceled call consumed %d frontend Solve slots", g.solves)
+					}
+				})
 			})
 		}
 	}

@@ -564,7 +564,7 @@ LinuxServer's socket-proxy env surface is already Tecnativa-compatible for the b
 
 <h2 align="center" id="roadmap">Roadmap</h2>
 
-Start with the [migration guide](https://www.getsockguard.com/docs/migration) before upgrading. The [roadmap](https://www.getsockguard.com/docs/roadmap) covers planned work and supported workflows. For individual patches and security fixes, see the [changelog](CHANGELOG.md).
+Start with the [migration guide](https://www.getsockguard.com/docs/migration) before upgrading. The [roadmap](https://www.getsockguard.com/docs/roadmap) covers planned work and supported workflows. For individual patches and security fixes, see the [changelog](CHANGELOG.md). For help distinguishing canceled BuildKit calls from policy refusals, see the [logging guide](https://www.getsockguard.com/docs/observability).
 
 | Release line | What changed |
 | --- | --- |
