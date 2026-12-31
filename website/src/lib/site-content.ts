@@ -841,4 +841,14 @@ export const roadmap: Milestone[] = [
       "Stops canceled BuildKit calls from counting as refused requests",
     ],
   },
+  {
+    version: "v3.6.5",
+    title: "BuildKit frontend cancellations",
+    emoji: "🔧",
+    status: "released",
+    items: [
+      "Keeps calls canceled just before forwarding from counting as refusals",
+      "Preserves the build's Solve allowance when a call is canceled before forwarding",
+    ],
+  },
 ];
