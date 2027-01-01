@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.6] - 2027-01-01
+
 ### Fixed
 
 - Readiness and `sockguard verify` now report an upstream failure if Docker sends a success status but the response stops early or times out.
